@@ -61,6 +61,7 @@ from services.knowledge.code_graph_records import (
 from services.knowledge.code_graph_refresh import refresh_write_args
 from services.knowledge.code_graph_scope import NODE_NAMESPACE_SEP, graph_where, scoped_module_path
 from services.knowledge.code_graph_shape_check import shape_of, shape_unchanged
+from services.knowledge.code_graph_walk import walk_with_context
 from services.knowledge.code_index_cache import CACHE_VERSION_KEY as _CACHE_VERSION_KEY  # noqa: F401  (re-exported)
 from services.knowledge.code_index_cache import SIGNATURE_KEY_PREFIX as _SIGNATURE_KEY_PREFIX
 from services.knowledge.code_index_cache import (
@@ -205,36 +206,25 @@ def _new_call_edge(
     }
 
 
-def _py_structural(node: Any, module_path: str, source_path: str, nodes: dict, current_class: str | None) -> None:
-    """Structural pass: record function/class nodes, tracking class scope (#13469).
+def _py_structural(root: Any, module_path: str, source_path: str, nodes: dict, current_class: str | None) -> None:
+    """Structural pass: record function/class nodes, tracking class scope (#13469), as ``_py_call_graph`` does."""
 
-    Fixes a pre-existing bug where class scope was tracked here but not by
-    ``_py_call_graph`` (below), so a method's node id and its call-graph
-    scope disagreed and its outgoing calls never attached to it — see
-    ``test_class_method_call_graph``, which failed on this before #13469.
-    """
-    if node.type == "function_definition":
+    def visit(node: Any, current_class: str | None) -> str | None:
+        if node.type not in ("function_definition", "class_definition"):
+            return current_class
         name_node = node.child_by_field_name("name")
-        if name_node:
-            name = name_node.text.decode("utf-8")
-            _store_node(node, name, module_path, source_path, nodes, "function", current_class)
-            for child in node.children:
-                _py_structural(child, module_path, source_path, nodes, current_class)
-            return
-    if node.type == "class_definition":
-        name_node = node.child_by_field_name("name")
-        if name_node:
-            class_name = name_node.text.decode("utf-8")
-            _store_node(node, class_name, module_path, source_path, nodes, "class", current_class)
-            for child in node.children:
-                _py_structural(child, module_path, source_path, nodes, class_name)
-            return
-    for child in node.children:
-        _py_structural(child, module_path, source_path, nodes, current_class)
+        if not name_node:
+            return current_class
+        name = name_node.text.decode("utf-8")
+        kind = "function" if node.type == "function_definition" else "class"
+        _store_node(node, name, module_path, source_path, nodes, kind, current_class)
+        return current_class if kind == "function" else name
+
+    walk_with_context(root, current_class, visit)
 
 
 def _py_call_graph(
-    node: Any,
+    root: Any,
     module_path: str,
     source_path: str,
     edges: list,
@@ -242,53 +232,44 @@ def _py_call_graph(
     current_scope: str | None,
     current_class: str | None,
 ) -> None:
-    """Call-graph pass: record raw call edges, now tracking class scope (#13469;
-    see the docstring on ``_py_structural`` for the bug this fixes)."""
-    if node.type == "function_definition":
-        name_node = node.child_by_field_name("name")
-        scope = (
-            _make_node_id(name_node.text.decode("utf-8"), module_path, current_class) if name_node else current_scope
-        )
-        for child in node.children:
-            _py_call_graph(child, module_path, source_path, edges, seen, scope, current_class)
-        return
-    if node.type == "class_definition":
-        name_node = node.child_by_field_name("name")
-        class_name = name_node.text.decode("utf-8") if name_node else current_class
-        for child in node.children:
-            _py_call_graph(child, module_path, source_path, edges, seen, current_scope, class_name)
-        return
-    if node.type == "call" and current_scope:
-        _record_call_edge(node, module_path, source_path, current_scope, current_class, edges, seen)
-    for child in node.children:
-        _py_call_graph(child, module_path, source_path, edges, seen, current_scope, current_class)
+    """Call-graph pass: record raw call edges, tracking function and class scope (#13469)."""
+
+    def visit(node: Any, context: tuple[str | None, str | None]) -> tuple[str | None, str | None]:
+        scope, klass = context
+        if node.type in ("function_definition", "class_definition"):
+            name_node = node.child_by_field_name("name")
+            if not name_node:
+                return context
+            name = name_node.text.decode("utf-8")
+            if node.type == "class_definition":
+                return scope, name
+            return _make_node_id(name, module_path, klass), klass
+        if node.type == "call" and scope:
+            _record_call_edge(node, module_path, source_path, scope, klass, edges, seen)
+        return context
+
+    walk_with_context(root, (current_scope, current_class), visit)
 
 
-def _js_structural(node: Any, module_path: str, source_path: str, nodes: dict, current_class: str | None) -> None:
-    """Structural pass for JS/TS/Vue. Fixes the same class-scope bug as ``_py_structural``:
-    the original never updated ``parent_scope`` when descending into a ``class_declaration``,
-    so JS/TS methods never nested under their class."""
-    if node.type in ("function_declaration", "arrow_function", "function_expression"):
+def _js_structural(root: Any, module_path: str, source_path: str, nodes: dict, current_class: str | None) -> None:
+    """Structural pass for JS/TS/Vue; methods nest under their class, as in ``_py_structural``."""
+
+    def visit(node: Any, current_class: str | None) -> str | None:
         name_node = node.child_by_field_name("name")
-        name = name_node.text.decode("utf-8") if name_node else f"anon_{node.start_point[0]}"
-        _store_node(node, name, module_path, source_path, nodes, "function", current_class)
-        for child in node.children:
-            _js_structural(child, module_path, source_path, nodes, current_class)
-        return
-    if node.type == "class_declaration":
-        name_node = node.child_by_field_name("name")
-        if name_node:
+        if node.type in ("function_declaration", "arrow_function", "function_expression"):
+            name = name_node.text.decode("utf-8") if name_node else f"anon_{node.start_point[0]}"
+            _store_node(node, name, module_path, source_path, nodes, "function", current_class)
+        elif node.type == "class_declaration" and name_node:
             class_name = name_node.text.decode("utf-8")
             _store_node(node, class_name, module_path, source_path, nodes, "class", current_class)
-            for child in node.children:
-                _js_structural(child, module_path, source_path, nodes, class_name)
-            return
-    for child in node.children:
-        _js_structural(child, module_path, source_path, nodes, current_class)
+            return class_name
+        return current_class
+
+    walk_with_context(root, current_class, visit)
 
 
 def _js_call_graph(
-    node: Any,
+    root: Any,
     module_path: str,
     source_path: str,
     edges: list,
@@ -297,24 +278,22 @@ def _js_call_graph(
     current_class: str | None,
 ) -> None:
     """Call-graph pass for JS/TS/Vue; mirrors ``_py_call_graph``."""
-    if node.type in ("function_declaration", "arrow_function", "function_expression"):
-        name_node = node.child_by_field_name("name")
-        scope = (
-            _make_node_id(name_node.text.decode("utf-8"), module_path, current_class) if name_node else current_scope
-        )
-        for child in node.children:
-            _js_call_graph(child, module_path, source_path, edges, seen, scope, current_class)
-        return
-    if node.type == "class_declaration":
-        name_node = node.child_by_field_name("name")
-        class_name = name_node.text.decode("utf-8") if name_node else current_class
-        for child in node.children:
-            _js_call_graph(child, module_path, source_path, edges, seen, current_scope, class_name)
-        return
-    if node.type == "call_expression" and current_scope:
-        _record_call_edge(node, module_path, source_path, current_scope, current_class, edges, seen)
-    for child in node.children:
-        _js_call_graph(child, module_path, source_path, edges, seen, current_scope, current_class)
+
+    def visit(node: Any, context: tuple[str | None, str | None]) -> tuple[str | None, str | None]:
+        scope, klass = context
+        if node.type in ("function_declaration", "arrow_function", "function_expression", "class_declaration"):
+            name_node = node.child_by_field_name("name")
+            if not name_node:
+                return context
+            name = name_node.text.decode("utf-8")
+            if node.type == "class_declaration":
+                return scope, name
+            return _make_node_id(name, module_path, klass), klass
+        if node.type == "call_expression" and scope:
+            _record_call_edge(node, module_path, source_path, scope, klass, edges, seen)
+        return context
+
+    walk_with_context(root, (current_scope, current_class), visit)
 
 
 def extract_javascript(source_path: str, content: bytes, source_id: str) -> dict:
@@ -478,9 +457,10 @@ class CodeIndexer:
                 return None
         try:
             extracted = await asyncio.to_thread(self._parse_source, file_path, rel_path, _EXTRACTORS[ext], force)
-        except OSError as e:
+        except Exception:  # one file's failure must not end the run: traceback logged, file counted and retried
+            logger.exception("code_indexer: could not read or parse %s, continuing with the other files", rel_path)
             result.failed += 1
-            result.errors.append(str(e))
+            result.errors.append(f"{rel_path}: could not be read or parsed")
             return None
         if extracted.get("dep_error"):
             result.failed += 1

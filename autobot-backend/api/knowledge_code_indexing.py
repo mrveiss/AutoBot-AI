@@ -29,6 +29,7 @@ logger = get_logger(__name__)
 IndexTrigger = Literal["backfill", "post-sync", "route"]
 
 _SOURCE_ID_REFUSED = "source_id is required: 1-128 letters, digits, '.', '_' or '-'"
+_RUN_FAILED = "Code indexing failed; the backend log has the details"
 
 
 def _coverage_note(unsupported: dict) -> str:
@@ -181,9 +182,9 @@ async def run_code_index(task_id: str, source_id: str, root_dir: str, force: boo
         logger.warning("[%s] Code indexing superseded: %s", task_id, e)
         await TaskStatusManager.fail_task(task_id=task_id, error_message="Superseded: another build owns this source")
         return False
-    except Exception as e:
-        logger.error("[%s] Background code indexing failed: %s", task_id, e)
-        await TaskStatusManager.fail_task(task_id=task_id, error_message=str(e))
+    except Exception:
+        logger.exception("[%s] Background code indexing failed", task_id)
+        await TaskStatusManager.fail_task(task_id=task_id, error_message=_RUN_FAILED)
         return False
 
 
