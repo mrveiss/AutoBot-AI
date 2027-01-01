@@ -77,3 +77,27 @@ async def test_a_non_admin_role_is_not_served_even_inside_its_own_org():
 
     assert result == {"authorized": False}
     assert all(call.kwargs.get("action") != "conversation_accessed" for call in audit.call_args_list)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["admin", "org_admin"])
+async def test_each_transcript_opened_writes_its_own_audit_record(role):
+    """Through ``validate_ownership``, the dependency of ``GET /chat/sessions/{id}``: a colleague's and one's own."""
+    validator = _validator("org-1")
+    user = {"username": "reviewer", "user_id": "u-1", "role": role, "org_id": "org-1"}
+    validator._get_authenticated_user = AsyncMock(return_value=user)
+    validator._get_enforcement_mode_for_request = AsyncMock(
+        return_value=ResolvedEnforcementMode(EnforcementMode.ENFORCED)
+    )
+    validator._resolve_fast_paths = AsyncMock(return_value=None)
+    other_session = "f" * 32
+    validator.get_session_owner = AsyncMock(side_effect=["someone-else", "reviewer"])
+    middleware = MagicMock()
+
+    with patch("security.session_ownership.get_auth_middleware", return_value=middleware):
+        await validator.validate_ownership(SESSION_ID, MagicMock())
+        await validator.validate_ownership(other_session, MagicMock())
+
+    records = [call.kwargs for call in middleware.security_layer.audit_log.call_args_list]
+    assert [record["action"] for record in records] == ["conversation_accessed"] * 2
+    assert [record["details"]["session_id"][:16] for record in records] == [SESSION_ID[:16], other_session[:16]]

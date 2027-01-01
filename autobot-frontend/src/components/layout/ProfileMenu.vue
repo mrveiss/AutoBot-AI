@@ -50,10 +50,10 @@
           <span>{{ $t(item.labelKey) }}</span>
         </router-link>
 
-        <template v-if="userStore.isAdmin">
+        <template v-if="adminItems.length">
           <hr class="my-1 border-autobot-border" />
           <p :class="headingClass">{{ $t('nav.adminPanel') }}</p>
-          <router-link v-for="item in adminMenuItems" :key="item.to" :to="item.to" role="menuitem" :class="rowClass" @click="open = false">
+          <router-link v-for="item in adminItems" :key="item.to" :to="item.to" role="menuitem" :class="rowClass" @click="open = false">
             <NavItemIcon :item="item" class="h-4 w-4 shrink-0" />
             <span>{{ $t(item.labelKey) }}</span>
           </router-link>
@@ -71,7 +71,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { BaseTooltip } from '@autobot/ui'
-import { adminMenuItems, filterByFeatureFlag, profileMenuItems } from '@/config/navItems'
+import { adminMenuItemsFor, filterByFeatureFlag, profileMenuItems } from '@/config/navItems'
 import { useUserStore } from '@/stores/useUserStore'
 import NavItemIcon from '@/components/layout/NavItemIcon.vue'
 
@@ -88,6 +88,7 @@ const rowClass =
 const headingClass = 'px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-autobot-text-secondary'
 
 const toolItems = computed(() => filterByFeatureFlag(profileMenuItems))
+const adminItems = computed(() => adminMenuItemsFor(userStore.isAdmin, userStore.currentUser?.role))
 
 // Issue #973: guard against a Promise being rendered as the username
 const displayUsername = computed(() => {

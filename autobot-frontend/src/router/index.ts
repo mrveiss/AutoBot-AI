@@ -39,7 +39,7 @@ import { llcCompanyParamGuard } from './llcGuards'
 import { approvalsRoutes, llcCompanyChildren } from './llcRoutes'
 import { preferencesRoutes } from './preferencesRoutes'
 import { slmRedirectRoutes } from './slmRedirectRoutes'
-import { adminRoutes, resolveAdminPermissionRedirect } from './adminRoutes'
+import { adminRoutes, admitsOrgAdmin, resolveAdminPermissionRedirect } from './adminRoutes'
 import { userToolRoutes } from './userToolRoutes'
 
 const logger = createLogger('Router');
@@ -1089,7 +1089,7 @@ router.beforeEach(async (to, from) => {
     }
 
     // Block admin-only routes for non-admin users
-    const requiresAdmin = to.matched.some(record => record.meta.admin === true)
+    const requiresAdmin = to.matched.some(record => record.meta.admin === true) && !admitsOrgAdmin(to, userStore)
     if (requiresAdmin && userStore.isAuthenticated && !userStore.isAdmin) {
       logger.debug('Admin route blocked for non-admin user, redirecting to home')
       return { path: '/home' }

@@ -6,9 +6,9 @@
 
   Org conversation review (#17832). The org-scoped session list and the transcript
   read were built, gated and audited at the API with no GUI. This screen only calls
-  them: the server decides who may list or open (administrative role AND the
-  session's org matching the caller's) and audits each transcript open. The route's
-  admin gate is presentation; a refusal from the server is shown as a refusal.
+  them: the server decides who may list or open (administrative role or org_admin,
+  AND the session's org matching the caller's) and audits each transcript open. The
+  route's gate is presentation; a refusal from the server is shown as a refusal.
 -->
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'

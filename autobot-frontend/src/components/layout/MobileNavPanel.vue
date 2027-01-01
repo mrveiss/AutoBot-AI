@@ -55,9 +55,9 @@
           </router-link>
         </div>
 
-        <div v-if="userStore.isAdmin" class="mt-1 border-t border-autobot-border pt-2">
+        <div v-if="adminItems.length" class="mt-1 border-t border-autobot-border pt-2">
           <p :class="headingClass">{{ $t('nav.adminPanel') }}</p>
-          <router-link v-for="item in adminMenuItems" :key="item.to" :to="item.to" :class="rowFor(item.to)" @click="emit('close')">
+          <router-link v-for="item in adminItems" :key="item.to" :to="item.to" :class="rowFor(item.to)" @click="emit('close')">
             <NavItemIcon :item="item" class="h-4 w-4 shrink-0" />
             <span>{{ $t(item.labelKey) }}</span>
           </router-link>
@@ -83,7 +83,7 @@
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import {
-  adminMenuItems,
+  adminMenuItemsFor,
   filterByFeatureFlag,
   navIconItems,
   profileMenuItems,
@@ -105,6 +105,7 @@ const rowIdle = `${rowClass} text-autobot-text-primary hover:bg-autobot-bg-terti
 const headingClass = 'px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-autobot-text-secondary'
 
 const toolItems = computed(() => filterByFeatureFlag(profileMenuItems))
+const adminItems = computed(() => adminMenuItemsFor(userStore.isAdmin, userStore.currentUser?.role))
 const clusterItems = computed(() =>
   navIconItems.filter((item) => item.requires !== 'admin' || userStore.isAdmin),
 )

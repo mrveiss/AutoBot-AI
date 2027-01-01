@@ -138,7 +138,7 @@ const router = useRouter()
 
 // Navigation comes from the nav registry — no hand-written entries (#17561)
 const navCommands = computed<Command[]>(() =>
-  paletteNavItems(userStore.isAdmin).map((item) => {
+  paletteNavItems(userStore.isAdmin, undefined, userStore.currentUser?.role).map((item) => {
     const label = t(item.labelKey)
     return {
       id: `nav:${item.to}`,

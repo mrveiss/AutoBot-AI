@@ -18,6 +18,7 @@
  */
 
 import { getSLMAdminUrl } from '@/config/ssot-config';
+import { mayReviewOrgConversations } from '@/constants/roles';
 import { ICONS } from '@/components/ui/Icon.vue';
 
 // iconRule is typed as a literal union to satisfy SVG fill-rule / clip-rule prop types (#4699)
@@ -198,6 +199,16 @@ export const adminMenuItems: NavItem[] = [
 ];
 
 /**
+ * The admin-menu entries a user is offered: all of them for an administrator, the conversation review
+ * alone for an `org_admin` (#17832), none otherwise. Presentation only; the server decides.
+ */
+export function adminMenuItemsFor(isAdmin: boolean, role?: string | null): NavItem[] {
+  if (isAdmin) return adminMenuItems;
+  if (!mayReviewOrgConversations(role)) return [];
+  return adminMenuItems.filter((item) => item.to === '/admin/conversations');
+}
+
+/**
  * Every destination the command palette offers (#17561): the primary nav,
  * the profile menu and — for admins — the admin menu, feature-flag filtered.
  * The palette has no navigation list of its own; this registry is the source.
@@ -205,8 +216,9 @@ export const adminMenuItems: NavItem[] = [
 export function paletteNavItems(
   isAdmin: boolean,
   env: Record<string, string | boolean | undefined> = import.meta.env,
+  role?: string | null,
 ): NavItem[] {
   const iconRoutes = navIconItems.filter((item): item is NavIconItem & { to: string } => !!item.to);
-  const items = [...navItems, ...iconRoutes, ...profileMenuItems, ...(isAdmin ? adminMenuItems : [])];
+  const items = [...navItems, ...iconRoutes, ...profileMenuItems, ...adminMenuItemsFor(isAdmin, role)];
   return filterByFeatureFlag(items, env);
 }

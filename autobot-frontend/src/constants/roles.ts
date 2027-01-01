@@ -59,6 +59,17 @@ export function isAdminRole(role: string | null | undefined): boolean {
 }
 
 /**
+ * The organization-level role the backend's org checks accept beside the administrative ones (#17832).
+ * It is a string those checks compare, not a member of the platform `Role`.
+ */
+export const ORG_ADMIN_ROLE = 'org_admin'
+
+/** Whom the server lets list and open an organization's conversations: an administrative role, or `org_admin`. */
+export function mayReviewOrgConversations(role: string | null | undefined): boolean {
+  return isAdminRole(role) || role === ORG_ADMIN_ROLE
+}
+
+/**
  * Role rank: the backend's authoritative ordering, generated from
  * `autobot_shared/auth/permissions.py::_ROLE_META` priorities (#16244, #16491)
  * rather than hand-copied, so a priority changed there reaches this guard with

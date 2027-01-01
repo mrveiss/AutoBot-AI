@@ -26,8 +26,7 @@ disposition is tracked in #13719.
 
 Each memory item returned by ``list_user_memories`` carries a ``store`` and
 ``memory_id`` field that the delete path uses to route the forget call to the
-right store without requiring the caller to understand the internals.
-"""
+right store without requiring the caller to understand the internals."""
 
 import asyncio
 import json
@@ -38,6 +37,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import utc_timestamp
 from memory._redis_util import redis_scan as _redis_scan
+from memory.amendable import listed_text
 from memory.storage.general_storage import LEGACY_UNSCOPED_OWNER
 from memory.working_memory import is_working_memory_key
 from utils.chroma_paging import gather_pages
@@ -118,7 +118,7 @@ async def _list_verbatim(user_id: str) -> List[Dict[str, Any]]:
             {
                 "memory_id": chunk_id,
                 "store": "verbatim",
-                "content": doc[:300] if doc else "",
+                **listed_text(doc or "", doc),
                 "provenance": meta or {},
                 "timestamp": (meta or {}).get("timestamp", ""),
             }
@@ -199,7 +199,7 @@ async def _list_working_memory(user_id: str) -> List[Dict[str, Any]]:
                 {
                     "memory_id": redis_key,
                     "store": "working_memory",
-                    "content": str(value)[:300],
+                    **listed_text(value, value.get("content")),
                     "provenance": {"session_id": session_id, "key": key_suffix},
                     "timestamp": value.get("timestamp", ""),
                 }

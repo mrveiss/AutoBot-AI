@@ -16,6 +16,7 @@
  * `resolveAdminPermissionRedirect` from its guard.
  */
 import i18n from '@/i18n'
+import { mayReviewOrgConversations } from '@/constants/roles'
 import type { RouteLocationNormalized, RouteLocationRaw, RouteRecordRaw } from 'vue-router'
 
 /**
@@ -32,6 +33,7 @@ export const ADMIN_SECTION_REQUIRED = 'admin'
 export interface AdminAccessState {
   isAuthenticated: boolean
   isAdmin: boolean
+  currentUser?: { role?: string | null } | null
 }
 
 /**
@@ -113,6 +115,7 @@ export const adminChildren: RouteRecordRaw[] = [
     component: () => import('@/views/AdminConversationsView.vue'),
     meta: adminMeta('admin.routes.conversations', {
       description: 'Review conversations in your organization',
+      orgAdmin: true, // the server admits org_admin too, see admitsOrgAdmin
     }),
   },
   {
@@ -148,6 +151,14 @@ export const adminRoutes: RouteRecordRaw[] = [
 ]
 
 /**
+ * Whether the signed-in user is an org admin, or an administrator, entering a screen the server opens to
+ * `org_admin` as well (`meta.orgAdmin`, #17832). Every other /admin screen stays with administrators.
+ */
+export function admitsOrgAdmin(to: RouteLocationNormalized, state: AdminAccessState): boolean {
+  return to.matched.some((r) => r.meta.orgAdmin === true) && mayReviewOrgConversations(state.currentUser?.role)
+}
+
+/**
  * Redirect target for a navigation into a route carrying the /admin section
  * admin role, or `null` when allowed or not an /admin route. Fails closed:
  * while auth is unresolved (no session) it never lets the navigation through,
@@ -161,6 +172,6 @@ export function resolveAdminPermissionRedirect(
   const gated = to.matched.some((r) => r.meta.adminSection === true)
   if (!gated) return null
   if (!state.isAuthenticated) return { name: 'login' }
-  if (state.isAdmin) return null
+  if (state.isAdmin || admitsOrgAdmin(to, state)) return null
   return { name: 'permission-denied', query: { required: ADMIN_SECTION_REQUIRED } }
 }

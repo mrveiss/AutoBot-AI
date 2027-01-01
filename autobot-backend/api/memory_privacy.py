@@ -39,6 +39,7 @@ from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import require_principal_id, resolve_audit_actor_id, resolve_principal_id
+from memory.amendable import AMEND_MAX_CHARS
 from security.human_admin import refuse_service_principal
 from services.audit_logger import audit_log
 
@@ -59,7 +60,7 @@ _VALID_STORES = frozenset({"verbatim", "trajectory", "working_memory", "graph", 
 class AmendRequest(BaseModel):
     """Body for PUT /memory/privacy/{store}/{memory_id}."""
 
-    content: str = Field(..., min_length=1, max_length=8192, description="Replacement content text")
+    content: str = Field(..., min_length=1, max_length=AMEND_MAX_CHARS, description="Replacement content text")
 
 
 # ---------------------------------------------------------------------------
@@ -338,7 +339,7 @@ async def export_memory(
 
 
 async def _amend_verbatim(user_id: str, chunk_id: str, new_content: str) -> bool:
-    """Replace a verbatim chunk's text (delete + re-add with same metadata)."""
+    """Replace a verbatim chunk's text in place, keeping its metadata (#18167)."""
     from memory.verbatim_store import get_verbatim_store
 
     store = await get_verbatim_store()
@@ -352,8 +353,7 @@ async def _amend_verbatim(user_id: str, chunk_id: str, new_content: str) -> bool
             "_amend_verbatim: tenant mismatch chunk=%s owner=%s caller=%s", chunk_id, meta.get("user_id"), user_id
         )
         return False
-    await collection.delete(ids=[chunk_id])
-    await collection.add(ids=[chunk_id], documents=[new_content], metadatas=[meta])
+    await store.replace_text(chunk_id, new_content, meta)
     logger.info("_amend_verbatim: amended chunk %s", chunk_id)
     return True
 
