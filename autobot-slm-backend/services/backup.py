@@ -19,7 +19,7 @@ import re
 import shlex
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Dict, Tuple
+from typing import Dict, Iterable, Tuple
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,7 +32,7 @@ from services.backup_checksum import backup_file_checksum
 from services.backup_file import (
     check_stored_backup,
     fail_backup,
-    path_in_storage,
+    file_on_server,
     record_copied_backup,
     shown_output,
 )
@@ -321,12 +321,14 @@ class BackupService:
         Returns (size_bytes, checksum). Both are the last line of the output: on a first connection ssh writes a
         warning above it. Anything there that is no sha256 gives no checksum.
         """
+        quoted = shlex.quote(rdb_path)
+
         # Get file size
         size_cmd = self._build_ssh_command(
             host,
             ssh_user,
             ssh_port,
-            f"stat -c '%s' {rdb_path} 2>/dev/null || echo '0'",
+            f"stat -c '%s' {quoted} 2>/dev/null || echo '0'",
         )
         success, size_output = await self._run_command(size_cmd, timeout=15)
         size_bytes = 0
@@ -340,7 +342,7 @@ class BackupService:
             host,
             ssh_user,
             ssh_port,
-            f"sha256sum {rdb_path} 2>/dev/null | cut -d' ' -f1",
+            f"sha256sum {quoted} 2>/dev/null | cut -d' ' -f1",
         )
         success, checksum = await self._run_command(checksum_cmd, timeout=60)
         checksum = checksum.strip().split("\n")[-1].strip()
@@ -434,26 +436,20 @@ class BackupService:
         return True, "Backup deleted"
 
     def _unlink_backup_file(self, backup: Backup) -> None:
-        """Remove a backup's local file, if it has one inside our storage dir.
+        """Remove a backup's file on the server, if the path it records is one of ours (``file_on_server``).
 
-        Scoped to BACKUP_STORAGE_DIR on purpose. Entries from before #24375 hold the
-        REMOTE path when the copy to SLM storage failed — for Redis that is the
-        live ``/var/lib/redis/dump.rdb`` on the target node, and deleting it
-        would destroy the data the backup exists to protect.
+        Entries from before #24375 hold the REMOTE path when the copy to SLM storage failed — for Redis that
+        is the live ``/var/lib/redis/dump.rdb`` on the target node, and deleting it would destroy the data the
+        backup exists to protect.
         """
-        path_str = backup.backup_path
-        if not path_str:
+        if not backup.backup_path:
             return
-
-        path = Path(path_str)
-        try:
-            path.relative_to(BACKUP_STORAGE_DIR)
-        except ValueError:
+        path = file_on_server(backup, BACKUP_STORAGE_DIR)
+        if path is None:
             logger.info(
-                "Backup %s points outside %s (%s) — record removed, file left alone",
+                "Backup %s holds a path on its node (%s) — record removed, file left alone",
                 backup.backup_id,
-                BACKUP_STORAGE_DIR,
-                path_str,
+                backup.backup_path,
             )
             return
 
@@ -461,6 +457,16 @@ class BackupService:
             path.unlink(missing_ok=True)
         except OSError as exc:
             logger.warning("Could not remove backup file %s: %s", path, exc)
+
+    @staticmethod
+    def _with_stored_file(backups: Iterable[Backup]) -> list[Backup]:
+        """Those of *backups* whose file lies in today's storage directory (#24375).
+
+        One without a file counts as little as a failed one and is not pruned. A file the server keeps elsewhere
+        is from before the storage directory changed: it is neither counted nor removed without being asked.
+        """
+        paths = ((backup, Path(backup.backup_path or "")) for backup in backups)
+        return [backup for backup, path in paths if path.is_relative_to(BACKUP_STORAGE_DIR) and path.is_file()]
 
     async def apply_retention(
         self,
@@ -492,8 +498,7 @@ class BackupService:
             )
             .order_by(Backup.created_at.desc())
         )
-        # #24375: an old entry without a file on the server counts as little as a failed one, and is not pruned.
-        completed = [b for b in result.scalars().all() if path_in_storage(b.backup_path, BACKUP_STORAGE_DIR)]
+        completed = await asyncio.to_thread(self._with_stored_file, result.scalars().all())
 
         doomed = {b.backup_id: b for b in completed[keep_count:]} if keep_count > 0 else {}
 

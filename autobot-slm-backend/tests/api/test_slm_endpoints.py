@@ -326,6 +326,7 @@ def no_bg_tasks(monkeypatch):
         return asyncio.Future()  # stands for a task that has not ended; its holds stay
 
     monkeypatch.setattr(_stateful, "fire_and_forget", _never_run)
+    monkeypatch.setattr(sys.modules["services.backup_jobs"], "_held", set())  # and end with the test
 
 
 @pytest.fixture
@@ -452,6 +453,17 @@ class TestStatefulBackups:
         assert not sys.modules["services.backup_jobs"].restore_running("bk-old")
         await db.refresh(row)
         assert (row.status, row.error, row.backup_path) == (BackupStatus.COMPLETED.value, None, path)
+
+    async def test_an_old_backup_in_an_earlier_storage_directory_is_offered(
+        self, db, no_bg_tasks, add_completed_backup, tmp_path
+    ):
+        """#13307 moved the storage directory; the file is still on the server."""
+        earlier = tmp_path / "bk-moved_20260101_000000.rdb"
+        await asyncio.to_thread(earlier.write_bytes, b"REDIS")
+        await add_completed_backup("bk-moved", path=str(earlier))
+        got = await _stateful.get_backup(backup_id="bk-moved", db=db, _=_PRINCIPAL)
+        assert (got.error, got.restorable) == (None, True)
+        assert (await _stateful.restore_backup(backup_id="bk-moved", db=db, _=_PRINCIPAL)).success
 
     async def test_restore_missing_backup_404(self, db, no_bg_tasks):
         with pytest.raises(HTTPException) as exc:

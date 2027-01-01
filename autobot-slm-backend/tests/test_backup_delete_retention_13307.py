@@ -205,6 +205,18 @@ async def test_delete_never_unlinks_a_path_outside_the_backup_store(service, tmp
     )
 
 
+async def test_delete_removes_the_servers_own_file_from_an_earlier_storage_directory(service, tmp_path):
+    """The directory has changed since; the name, which begins with the backup's id, tells whose file it is."""
+    earlier = tmp_path.parent / "abc_20260101_000000.rdb"
+    await asyncio.to_thread(earlier.write_bytes, b"rdb")
+    db = _fake_db([_FakeBackup("abc", path=str(earlier))])
+
+    ok, message = await service.delete_backup(db, "abc")
+
+    assert ok, message
+    assert not earlier.exists() and db.deleted
+
+
 async def test_an_in_progress_backup_is_not_deletable(service, backup_module):
     # The module's own enum, not a literal: models.database is stubbed in this
     # harness, so a hardcoded "in_progress" would never match its .value.
@@ -435,20 +447,34 @@ async def test_a_task_cancelled_before_its_first_step_gives_up_what_it_held(serv
 
 
 async def test_old_entries_without_a_file_on_the_server_do_not_push_out_the_last_good_backup(service, tmp_path):
-    """#24375: they say completed, but the path they hold is the node's own data file."""
+    """#24375: they say completed, but hold the path of the node's own data file, or of a file that is gone."""
     now = datetime.now(timezone.utc)
     good = _FakeBackup("good", path=str(tmp_path / "good.rdb"), created=now - timedelta(hours=3))
     await asyncio.to_thread(Path(good.backup_path).write_bytes, b"x")
-    never_copied = [
-        _FakeBackup(f"remote{hours}", path="/var/lib/redis/dump.rdb", created=now - timedelta(hours=hours))
-        for hours in (1, 2)
+    without_file = [
+        _FakeBackup(f"gone{hours}", path=path, created=now - timedelta(hours=hours))
+        for hours, path in enumerate(("/var/lib/redis/dump.rdb", str(tmp_path / "gone.rdb")), start=1)
     ]
-    db = _fake_db([*never_copied, good])
+    db = _fake_db([*without_file, good])
 
     removed = await service.apply_retention(db, "n1", "redis", keep_count=1, max_age_days=0)
 
     assert removed == [] and not db.deleted
     assert (tmp_path / "good.rdb").exists()
+
+
+async def test_retention_leaves_files_in_an_earlier_storage_directory(service, tmp_path):
+    """They were never pruned there: that they are found again must not remove them without anyone asking."""
+    now = datetime.now(timezone.utc)
+    rows = []
+    for age, directory in enumerate((tmp_path, tmp_path.parent)):
+        path = directory / f"kept{age}_20260101_000000.rdb"
+        await asyncio.to_thread(path.write_bytes, b"x")
+        rows.append(_FakeBackup(f"kept{age}", path=str(path), created=now - timedelta(days=age)))
+    db = _fake_db(rows)
+
+    assert await service.apply_retention(db, "n1", "redis", keep_count=1, max_age_days=0) == []
+    assert not db.deleted and Path(rows[1].backup_path).exists()
 
 
 async def test_retention_keeps_the_newest_n(service, tmp_path):

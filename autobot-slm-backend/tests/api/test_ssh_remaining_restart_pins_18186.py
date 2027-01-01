@@ -122,13 +122,13 @@ def _ssh(host="h", port=22):
     return redis_restore._SshTarget(host, "svc", port)
 
 
-async def test_backup_stop_redis_argv_no_dash_n_merged_stderr_timeout_30(monkeypatch):
+async def test_backup_stop_redis_argv_no_dash_n_merged_stderr_and_time_to_save(monkeypatch):
     run = _Runner(monkeypatch)
     await redis_restore._stop_redis_for_restore(_ssh("node.example.test", 2222))
     assert run.argv == [*_BACKUP_PREFIX, f"sudo systemctl stop -- {redis_restore.REDIS_UNIT}"]
     assert run.kwargs.get("stdin") is None
     assert (run.kwargs["stdout"], run.kwargs["stderr"]) == (asyncio.subprocess.PIPE, asyncio.subprocess.STDOUT)
-    assert run.timeouts == [30]
+    assert run.timeouts == [redis_restore.RESTORE_STEP_TIMEOUT_S], "Redis may write all its data before it stops"
 
 
 async def test_backup_stop_redis_raises_with_the_output_on_failure(monkeypatch):

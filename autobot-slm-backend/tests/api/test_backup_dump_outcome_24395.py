@@ -51,7 +51,7 @@ class _Node:
     """The node's shell, and a copy that works."""
 
     def __init__(self, root: Path) -> None:
-        self.root = root
+        self.root = self.data_dir = root
         self.copies = 0
         self.copied_mode: int | None = None
         self.bin = root / "bin"
@@ -126,7 +126,7 @@ class _RedisNode(_Node):
     async def run(self, cmd: list, timeout: int = 0, stdin: bytes | None = None):
         command = cmd[-1]
         if command.startswith("CONFIG GET"):
-            answer = f"dir\n{self.root}\ndbfilename\ndump.rdb\n" if self.config_answers else "(error) NOPERM\n"
+            answer = f"dir\n{self.data_dir}\ndbfilename\ndump.rdb\n" if self.config_answers else "(error) NOPERM\n"
             return True, answer
         if command == "BGSAVE":
             return True, self._bgsave()
@@ -221,6 +221,18 @@ async def test_a_short_save_is_recognised_at_the_first_look(place):
 
     assert ok, message
     assert node.looks == 1
+    assert _content(row) == NOW
+
+
+async def test_a_data_directory_with_an_unusual_name_is_backed_up(place):
+    node = place(_RedisNode)
+    node.data_dir = node.root / "redis's data"
+    node.data_dir.mkdir()
+    node.dump = node.data_dir / "dump.rdb"
+
+    ok, message, row = await _back_up("redis")
+
+    assert ok, message
     assert _content(row) == NOW
 
 

@@ -133,8 +133,8 @@ register_env_var(
         type=int,
         default=300,
         description=(
-            "Seconds each long step of restoring a Redis backup may take: the copy to the node, its checksum, and "
-            "Redis loading the data. Too short for the data size, a good restore is undone (#24367)."
+            "Seconds each long step of restoring a Redis backup may take: the copy to the node, its checksum, Redis "
+            "stopping, and Redis loading the data. Too short for the data size, a good restore is undone (#24367)."
         ),
         component="slm",
         range=(10, 7200),
@@ -147,8 +147,8 @@ register_env_var(
         type=int,
         default=300,
         description=(
-            "Seconds a Redis backup waits for Redis to save its data, and before that for a save that is already "
-            "running. Too short for the data size, the backup is failed (#24395)."
+            "Seconds a Redis backup, and a restore before it stops Redis, waits for Redis to save its data, and before "
+            "that for a save that is already running. Too short for the data size, neither is done (#24395)."
         ),
         component="slm",
         range=(10, 7200),

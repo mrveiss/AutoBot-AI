@@ -241,6 +241,18 @@ async def test_an_old_entry_with_the_path_on_the_node_says_that_its_file_is_not_
     assert answer["valid"] is False and answer["error"] == "The file of this backup is not on the server"
 
 
+@pytest.mark.parametrize("there", [True, False])
+async def test_a_file_in_an_earlier_storage_directory_is_checked_like_any_other(check, tmp_path, there):
+    """The server starts the name of each file it keeps with the backup's id; its directory can change."""
+    earlier = tmp_path / "bk1_20260101_000000.rdb"
+    if there:
+        await _write(earlier)
+
+    answer = await check(earlier, _sha256(DATA))
+
+    assert answer["valid"] is there and ("missing" in answer.get("error", "")) is not there
+
+
 @pytest.mark.parametrize(("content", "valid"), [(DATA, True), (NEWER, False)])
 async def test_contrast_the_checksum_decides_when_there_is_one(check, storage, content, valid):
     answer = await check(await _write(storage / "bk1.rdb", content), _sha256(DATA))

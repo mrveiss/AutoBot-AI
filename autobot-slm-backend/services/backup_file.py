@@ -6,8 +6,9 @@
 
 An entry is ``completed`` only when its file is on the server and is the file the node had. Entries from before that
 rule can be ``completed`` without one: when the copy failed they recorded the path on the node, which for Redis is its
-live data file. They are not changed; they are recognised by that path and say so when they are listed, checked or
-restored. An old entry whose damaged file was recorded with its own checksum can't be recognised by anything.
+live data file. They are not changed; :func:`file_on_server` tells them apart, and they say so when they are
+listed, checked or restored. An old entry whose damaged file was recorded with its own checksum can't be recognised by
+anything.
 """
 
 from __future__ import annotations
@@ -115,17 +116,22 @@ async def _judge_copy(
 # --- reading an entry --------------------------------------------------------
 
 
-def path_in_storage(backup_path: str | None, storage_dir: Path) -> Path | None:
-    """The file of an entry on the server, or None when the path it records does not lead into *storage_dir*."""
-    path = Path(backup_path or "")
-    return path if path.is_relative_to(storage_dir) else None
+def file_on_server(entry: "Backup | BackupResponse", storage_dir: Path) -> Path | None:
+    """Where the server keeps the file of *entry*, or None when the path it records is one on the node.
+
+    Storage was another directory before #13307, and ``SLM_BACKUP_DIR`` can be changed, so a file outside
+    *storage_dir* may be the server's own too. Its name tells: the server starts each with the backup's id, while
+    a node's path is Redis's own data file or ``slm-pg-<id>``. The file itself may be gone; the caller looks.
+    """
+    path = Path(entry.backup_path or "")
+    return path if path.is_relative_to(storage_dir) or path.name.startswith(f"{entry.backup_id}_") else None
 
 
-async def missing_file_reason(backup_path: str | None) -> str | None:
+async def missing_file_reason(entry: "Backup | BackupResponse") -> str | None:
     """What to say about a completed entry without a file on the server; None when the file is there."""
     from services.backup import BACKUP_STORAGE_DIR  # it imports this module
 
-    path = path_in_storage(backup_path, BACKUP_STORAGE_DIR)
+    path = file_on_server(entry, BACKUP_STORAGE_DIR)
     if path is not None and await asyncio.to_thread(os.path.isfile, path):
         return None
     return BACKUP_NOT_ON_SERVER
@@ -135,14 +141,14 @@ async def mark_missing_files(answers: "List[BackupResponse]") -> "List[BackupRes
     """Give each completed entry without a file on the server the reason as its ``error``, in the answer only."""
     for answer in answers:
         if answer.status == BackupStatus.COMPLETED.value and not answer.error:
-            answer.error = await missing_file_reason(answer.backup_path)
+            answer.error = await missing_file_reason(answer)
     return answers
 
 
 async def check_stored_backup(backup: "Backup", storage_dir: Path) -> Dict:
     """Compare the file with the recorded checksum; ``valid`` is True only when both are there and equal."""
     answer = {"valid": False, "backup_id": backup.backup_id}
-    path = path_in_storage(backup.backup_path, storage_dir)
+    path = file_on_server(backup, storage_dir)
     if path is None:
         return {**answer, "error": BACKUP_NOT_ON_SERVER}
     checksum = await backup_file_checksum(path)
