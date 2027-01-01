@@ -850,7 +850,8 @@ function handleWebSocketMessage(message: QualityWsMessage): void {
     case 'snapshot':
       // Update all data from snapshot
       if (message.data.health_score) {
-        healthScore.value = message.data.health_score as HealthScore;
+        // The live score is the short form: overall, grade and breakdown. The rest stays as it was read.
+        healthScore.value = { ...healthScore.value, ...(message.data.health_score as Partial<HealthScore>) };
       }
       break;
     case 'metric_update':
