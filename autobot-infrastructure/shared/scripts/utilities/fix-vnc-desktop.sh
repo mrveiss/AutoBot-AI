@@ -139,6 +139,7 @@ EOF
 # an equivalent pinned install) first so /opt/novnc exists.
 # Node TLS dir: a pinned copy of env_registry_tls.DEFAULT_TLS_REMOTE_CERT_DIR (#19366).
 TLS_REMOTE_CERT_DIR="${AUTOBOT_TLS_REMOTE_CERT_DIR:-/etc/autobot/certs}"
+NOVNC_PORT="${AUTOBOT_VNC_PORT}"  # set by ssot-config.sh; named here because the unit below may use only what this script assigns
 cat > /etc/systemd/system/novnc.service << EOF
 [Unit]
 Description=noVNC Web Interface
@@ -154,7 +155,7 @@ ExecStart=/usr/bin/websockify --web /opt/novnc \\
     --cert=${TLS_REMOTE_CERT_DIR}/server-cert.pem \\
     --key=${TLS_REMOTE_CERT_DIR}/server-key.pem \\
     --ssl-only \\
-    localhost:6080 localhost:5901
+    localhost:${NOVNC_PORT} localhost:5901
 Restart=always
 RestartSec=5
 
@@ -187,8 +188,8 @@ systemctl status novnc.service --no-pager -l || true
 
 echo ""
 echo "Checking ports..."
-ss -tlnp | grep -E "5901|6080" || echo "Waiting for ports..."
+ss -tlnp | grep -E "5901|${NOVNC_PORT}" || echo "Waiting for ports..."
 
 echo ""
-echo "Done! Access noVNC at http://localhost:6080"
+echo "Done! Access noVNC at http://localhost:${NOVNC_PORT}"
 echo "VNC password was displayed during setup (search output above)"
