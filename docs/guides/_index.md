@@ -33,7 +33,7 @@ aliases:
 
 | Document | Description |
 | --- | --- |
-| [LLM_Interface_Migration_Guide](LLM_Interface_Migration_Guide.md) | LLM interface migration |
+| [LLM_Interface_Migration_Guide](../migration/LLM_Interface_Migration_Guide.md) | LLM interface migration |
 | [VLLM_SETUP_GUIDE](VLLM_SETUP_GUIDE.md) | vLLM setup guide |
 | [chat-ollama-configuration](chat-ollama-configuration.md) | Ollama configuration |
 | [intelligent_agent_system](intelligent_agent_system.md) | Intelligent agent system |

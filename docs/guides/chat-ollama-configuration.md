@@ -1532,7 +1532,7 @@ Chat sampling has one home: `AUTOBOT_LLM_TEMPERATURE` and `AUTOBOT_LLM_TOP_P` se
 ## Related Documentation
 
 - [Configuration Guide](CONFIGURATION_GUIDE.md) -- Full backend configuration reference
-- [LLM Interface Migration Guide](LLM_Interface_Migration_Guide.md) -- Multi-provider setup
+- [LLM Interface Migration Guide](../migration/LLM_Interface_Migration_Guide.md) -- Multi-provider setup
 - [VLLM Setup Guide](VLLM_SETUP_GUIDE.md) -- Alternative inference backend
 - [Getting Started](GETTING_STARTED_COMPLETE.md) -- Initial setup walkthrough
 - [Developer Reference](../developer/AUTOBOT_REFERENCE.md) -- IPs, commands, playbooks
