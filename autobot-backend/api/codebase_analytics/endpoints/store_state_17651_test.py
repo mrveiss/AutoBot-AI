@@ -154,7 +154,9 @@ def _opened_path(module, opener, tmp_path):
 
 def test_analytics_store_path_comes_from_the_one_helper(tmp_path):
     """The path is the shared helper's, not a second spelling (#18143, #17651)."""
-    assert _opened_path(analytics_storage, analytics_storage.get_code_collection, tmp_path) == str(tmp_path / "store")
+    assert _opened_path(analytics_storage, lambda: analytics_storage.get_code_collection("src"), tmp_path) == str(
+        tmp_path / "store"
+    )
 
 
 def test_no_analytics_module_spells_the_store_path_itself():

@@ -17,7 +17,7 @@ import type {
 import ConnectorStatusCard from './ConnectorStatusCard.vue'
 import ConnectorConfigModal from './ConnectorConfigModal.vue'
 import ConnectorHistoryPanel from './ConnectorHistoryPanel.vue'
-import { BaseAlert, BaseModal, BaseButton } from '@autobot/ui'
+import { BaseAlert, BaseModal, BaseButton, ownValue } from '@autobot/ui'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import { createLogger } from '@/utils/debugUtils'
 import { useI18n } from 'vue-i18n'
@@ -160,16 +160,14 @@ async function refreshConnectorStatus(id: string) {
 }
 
 function getStatus(id: string): ConnectorStatus {
-  return (
-    store.connectorStatuses[id] || {
-      connector_id: id,
-      is_healthy: false,
-      last_sync_at: null,
-      last_sync_status: 'never',
-      documents_indexed: 0,
-      last_error: null
-    }
-  )
+  return ownValue(store.connectorStatuses, id, {
+    connector_id: id,
+    is_healthy: false,
+    last_sync_at: null,
+    last_sync_status: 'never',
+    documents_indexed: 0,
+    last_error: null
+  })
 }
 
 function setCardRef(id: string, el: InstanceType<typeof ConnectorStatusCard> | null) {

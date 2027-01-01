@@ -18,13 +18,16 @@ which aiohttp treats as absent) -- the bytes on the wire are identical.
 One deliberate change since the recording (#24189): ``detect_changes`` no longer stores the last-modified
 time, so ``stored_ts`` holds only the one that ``fetch_content`` stores.
 
+Another (#24333, #24246): the three Jira search requests in the recording pin the new search address, payload and
+time span. They no longer show the behaviour before the refactoring.
+
 The Basic credential is sent as an ``Authorization`` header (aiohttp deprecates ``auth=``); ``FakeHttp``
 decodes it back into the recorded ``auth`` pair, so a request that still used ``auth=`` records ``None``.
 """
 
 import base64
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -75,7 +78,7 @@ JIRA_ISSUE = {
 }
 JIRA_ROUTES = {
     ("GET", JIRA_BASE + "/rest/api/3/myself"): (200, {"accountId": "a"}),
-    ("POST", JIRA_BASE + "/rest/api/3/search"): (200, {"issues": [JIRA_ISSUE], "total": 1}),
+    ("POST", JIRA_BASE + "/rest/api/3/search/jql"): (200, {"issues": [JIRA_ISSUE], "isLast": True}),
     ("GET", JIRA_BASE + "/rest/api/3/issue/ABC-1"): (200, JIRA_ISSUE),
 }
 
@@ -199,7 +202,9 @@ async def observe_atlassian(conf_cls, jira_cls, conf_mod, jira_mod, conf_http, j
         out["jira_flows"] = await _flows(jc, ids["jira"])
     out["jira_calls"] = fake.calls
     out["confluence_transport"] = await _transport(conf_cls, conf_http, CONF_BASE, "/rest/api/space?limit=1")
-    out["jira_transport"] = await _transport(jira_cls, jira_http, JIRA_BASE, "/rest/api/3/myself", "/rest/api/3/search")
+    out["jira_transport"] = await _transport(
+        jira_cls, jira_http, JIRA_BASE, "/rest/api/3/myself", "/rest/api/3/search/jql"
+    )
     out["ids"] = [
         conf_mod._build_source_id("c", "9"),
         jira_mod._build_source_id("c", "A-1"),
@@ -286,7 +291,9 @@ def recorded():
 
 
 @pytest.mark.asyncio
-async def test_atlassian_requests_and_parsing_match_the_recorded_pre_refactor_behaviour(recorded):
+async def test_atlassian_requests_and_parsing_match_the_recorded_pre_refactor_behaviour(recorded, monkeypatch):
+    # The Jira query asks for a span that ends now (#24246): the clock stands 90 minutes after SINCE.
+    monkeypatch.setattr(jira, "now_utc", lambda: SINCE + timedelta(minutes=90))
     ids = {"confluence": "confluence:cid:page:111", "jira": "jira:cid:issue:ABC-1"}
     got = await observe_atlassian(
         confluence.ConfluenceConnector, jira.JiraConnector, confluence, jira, atlassian_base, atlassian_base, ids

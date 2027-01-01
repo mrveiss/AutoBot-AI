@@ -441,7 +441,7 @@ def _security_issue_count(source_id: str) -> int | None:
     """Count the source's security problems in ChromaDB; None when no collection exists (#22198)."""
     from api.codebase_analytics.storage import get_code_collection
 
-    code_collection = get_code_collection()
+    code_collection = get_code_collection(source_id)
     if not code_collection:
         return None
     pages = iter_collection_pages_sync(
@@ -562,7 +562,8 @@ async def get_code_quality_score(
     cached_analysis = await _cached_or_fresh_analysis(source_id)
 
     # Calculate quality factors (Issue #665: uses helper)
-    quality_factors = _calculate_quality_factors(cached_analysis, source_id)
+    # In a thread: the security factor reads the code collection.
+    quality_factors = await asyncio.to_thread(_calculate_quality_factors, cached_analysis, source_id)
 
     # Calculate overall score
     overall_score = sum(quality_factors.values()) / len(quality_factors)

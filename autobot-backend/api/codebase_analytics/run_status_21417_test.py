@@ -46,7 +46,7 @@ def collection():
     col = _Collection()
     col.source_exists = AsyncMock(return_value=True)  # a test sets .return_value = False once the source is deleted
     with (
-        patch.object(run_status, "get_code_collection_async", AsyncMock(return_value=col)),
+        patch.object(run_status, "get_run_collection_async", AsyncMock(return_value=col)),
         patch.object(run_status, "_source_exists", col.source_exists),
     ):
         yield col
@@ -201,7 +201,7 @@ class TestProposalHardening:
 
     @pytest.mark.asyncio
     async def test_an_unavailable_store_is_logged_and_nothing_is_raised(self, caplog):
-        with patch.object(run_status, "get_code_collection_async", AsyncMock(return_value=None)):
+        with patch.object(run_status, "get_run_collection_async", AsyncMock(return_value=None)):
             assert await proposals_mod.propose_run_record_removal("src", "atlas") is None
         assert "src" in caplog.text and "codebase_run_src" in caplog.text
 
