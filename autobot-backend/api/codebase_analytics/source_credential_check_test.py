@@ -4,9 +4,11 @@
 # Author: mrveiss
 """A repository's credential is checked before it is stored on a code source (#24471).
 
-The secrets store and ``check_admin_permission`` are the real ones; only who is signed in is set by the test.
+The secrets store is the real one. ``_sign_in`` puts the real ``auth_middleware`` in place of the suite's stand-in,
+whose ``check_admin_permission`` admits everyone; only who is signed in is set by the test.
 """
 
+import sys
 import uuid
 from unittest.mock import AsyncMock, MagicMock
 
@@ -14,7 +16,6 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi import HTTPException
 
-import auth_middleware
 from api import secrets as secrets_api
 from api.codebase_analytics import source_service
 from api.codebase_analytics.endpoints import sources as sources_ep
@@ -25,6 +26,7 @@ from api.codebase_analytics.source_models import (
     SourceStatus,
 )
 from llc.api import sprints
+from tests.conftest import load_real_auth_middleware
 
 _ADMIN = {"id": "alice", "user_id": "alice", "role": "admin"}
 _MEMBER = {"id": "bob", "user_id": "bob", "role": "user"}
@@ -76,10 +78,13 @@ def saved(monkeypatch):
 
 
 def _sign_in(monkeypatch, user):
-    monkeypatch.setattr("auth_middleware.get_current_user", AsyncMock(return_value=user))
-    monkeypatch.setattr("auth_middleware.admit_opted_in_service", AsyncMock(return_value=None))
+    # These two first: a first import while the real module is in place would stay bound to it in later tests.
     monkeypatch.setattr("services.mcp_admin_access.admin_gate_caller", AsyncMock(return_value=user))
     monkeypatch.setattr("auth_rbac.audit_role_denied", MagicMock())
+    real = load_real_auth_middleware()
+    monkeypatch.setitem(sys.modules, "auth_middleware", real)
+    monkeypatch.setattr(real, "get_current_user", AsyncMock(return_value=user))
+    monkeypatch.setattr(real, "admit_opted_in_service", AsyncMock(return_value=None))
 
 
 async def _create(credential_id, tmp_path, source_type):
@@ -100,7 +105,7 @@ async def _attach(credential_id, monkeypatch, tmp_path):
     monkeypatch.setattr(sprints, "_project_source_summary", AsyncMock(return_value=None))
     monkeypatch.setattr(sprints.ProjectResponse, "model_validate", MagicMock())
     body = sprints.AttachRepoRequest(repo="acme/site", credential_id=credential_id, branch="main")
-    user = await auth_middleware.get_current_user(None)
+    user = await sys.modules["auth_middleware"].get_current_user(None)
     await sprints.attach_project_repo(uuid.uuid4(), body, MagicMock(), AsyncMock(), user, MagicMock())
 
 
