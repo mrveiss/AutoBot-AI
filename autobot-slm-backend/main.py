@@ -623,9 +623,7 @@ app.include_router(code_source_router, prefix="/api", dependencies=_SM)
 app.include_router(personality_proxy_router, prefix="/api", dependencies=_SM)  # Issue #1145
 app.include_router(voice_proxy_router, prefix="/api", dependencies=_SM)  # Voice proxy for personality voice assignment
 app.include_router(wake_word_proxy_router, prefix="/api", dependencies=_SM)  # Wake word settings (#20976)
-# #12632: memory lifecycle aggregator. Admin-gated like the rest of the node
-# proxies — it exposes what the nightly decay would delete, which is operator
-# information, not user information.
+# #12632: memory lifecycle aggregator. Admin-gated: what the nightly decay would delete is operator information.
 app.include_router(memory_lifecycle_router, prefix="/api", dependencies=_SM)
 app.include_router(orchestration_router, prefix="/api", dependencies=_SM)
 app.include_router(discovery_router, prefix="/api", dependencies=_SM)
