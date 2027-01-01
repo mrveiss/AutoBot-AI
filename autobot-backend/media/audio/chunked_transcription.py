@@ -78,12 +78,14 @@ def _windows(seconds: float, window_seconds: float) -> int:
     return max(1, int(min(seconds / window_seconds + 1e-9, sys.maxsize)))  # a limit may be set to "inf"
 
 
-def plan_pieces(energy: AudioEnergy) -> list[tuple[int, int]]:
+def plan_pieces(energy: AudioEnergy, longest_seconds: float | None = None) -> list[tuple[int, int]]:
     """``(first, last)`` window indexes of each piece, cut at the quietest window before each boundary.
 
     The search covers at most half a piece, so a wide setting cannot shrink pieces to single windows.
+    *longest_seconds* is the piece length of a caller with its own, such as a long speaker turn (#23731).
     """
-    size = _windows(piece_seconds(), energy.window_seconds)
+    wanted = piece_seconds() if longest_seconds is None else longest_seconds
+    size = _windows(min(wanted, float(env("AUTOBOT_AUDIO_DECODE_MAX_SECONDS"))), energy.window_seconds)
     search = round(float(env("AUTOBOT_KB_AUDIO_CUT_SEARCH_SECONDS")) / energy.window_seconds)
     search = min(max(1, search), size // 2)
     pieces, first, total = [], 0, len(energy.levels)

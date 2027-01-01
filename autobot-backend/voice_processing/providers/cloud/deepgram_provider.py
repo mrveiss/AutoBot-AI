@@ -10,13 +10,16 @@ API:     Deepgram Listen REST API with diarize=true
 Privacy: Audio is sent off-box, only while it is the chosen provider; a stored key is not a choice (#18233).
 """
 
-import asyncio
-from pathlib import Path
-from typing import List, Optional
+from typing import BinaryIO, List, Optional
 
 from autobot_shared.logging_manager import get_logger
 from voice_processing.providers import AUTO_LANGUAGE, ProviderFailed, TranscriptSegment, failures_as_provider_failed
-from voice_processing.providers.cloud.base import _DEFAULT_TIMEOUT, CloudSpeechProvider, service_address
+from voice_processing.providers.cloud.base import (
+    _DEFAULT_TIMEOUT,
+    CloudSpeechProvider,
+    recording_stream,
+    service_address,
+)
 
 logger = get_logger(__name__)
 
@@ -31,11 +34,11 @@ class DeepgramProvider(CloudSpeechProvider):
         """Transcribe audio via Deepgram Listen API."""
         key = await self._ready_key(audio_path)
         with failures_as_provider_failed(self.provider_name):
-            audio_bytes = await asyncio.to_thread(Path(audio_path).read_bytes)
             language = None if language == AUTO_LANGUAGE else language
-            return await self._call_api(audio_bytes, language, key)
+            async with recording_stream(audio_path) as audio:
+                return await self._call_api(audio, language, key)
 
-    async def _call_api(self, audio_bytes: bytes, language: Optional[str], key: str) -> List[TranscriptSegment]:
+    async def _call_api(self, audio: BinaryIO, language: Optional[str], key: str) -> List[TranscriptSegment]:
         """POST audio to Deepgram and parse the response."""
         params = {"diarize": "true", "punctuate": "true", "utterances": "false"}
         if language:
@@ -53,7 +56,7 @@ class DeepgramProvider(CloudSpeechProvider):
             service_address("AUTOBOT_DEEPGRAM_LISTEN_URL"),
             params=params,
             headers=headers,
-            data=audio_bytes,
+            data=audio,
             timeout=_DEFAULT_TIMEOUT,
             guard_egress=False,  # public addresses only: the key and the recording go there
         ) as resp:

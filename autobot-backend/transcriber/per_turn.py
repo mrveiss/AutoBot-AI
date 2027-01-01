@@ -10,9 +10,11 @@ from dataclasses import dataclass, field, replace
 
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
+from media.audio.chunked_transcription import plan_pieces
 from media.audio.diarization_service import SpeakerSegment
 from media.audio.input_length import wav_seconds
 from media.audio.pipeline import TranscriptionEngineHung, whisper_engine_hung
+from media.audio.recording_energy import measure_wav_levels
 from media.audio.wav_slices import turn_slice
 from transcriber.draft import SINGLE_SPEAKER_LABEL, Draft, DraftSegment, SeparationResult
 from transcriber.turn_language import transcribe_turn_in
@@ -70,8 +72,8 @@ def _placed(piece: TranscriptSegment, turn) -> DraftSegment:
     """A turn-relative segment on the recording's clock; an untimed one takes the turn's bounds."""
     offset, length = turn.start_time, turn.end_time - turn.start_time
     start, end = min(piece.start_time, length), min(piece.end_time, length)
-    if end <= start:
-        start, end = 0.0, length
+    if end <= start:  # no end: it ends with the stretch, and one that starts nowhere takes all of it
+        start, end = (start if start < length else 0.0), length
     words = None
     if piece.words:
         words = [{**w, "start": w["start"] + offset, "end": w["end"] + offset} for w in piece.words]
@@ -98,6 +100,52 @@ def _is_noise(text: str, language: str | None, rms: float) -> bool:
     return hallucination_filter.is_silence_hallucination(text, language, rms=rms, log_text=False)
 
 
+def _pieces_of(turn_path: str, turn) -> list:
+    """*turn* as stretches no longer than the configured turn length, cut at quiet points. BLOCKING.
+
+    The stretches touch and never overlap, so no audio is heard twice or left out. *turn_path* is the turn's own.
+    """
+    longest = env("AUTOBOT_TRANSCRIBER_TURN_MAX_SECONDS")
+    if turn.end_time - turn.start_time <= longest:
+        return [turn]
+    energy = measure_wav_levels(turn_path)
+    step, start = energy.window_seconds, turn.start_time
+    return [
+        SpeakerSegment(turn.speaker_label, start + first * step, min(start + last * step, turn.end_time))
+        for first, last in plan_pieces(energy, longest)
+    ]
+
+
+async def _hear_pieces(registry, wav_path: str, path: str, rms: float, turn, route, session) -> list[tuple]:
+    """``(outcome, stretch, peak_rms)`` of each piece of *turn* with sound; to *route* it is one turn."""
+    pieces = await asyncio.to_thread(_pieces_of, path, turn)
+    if len(pieces) == 1:
+        return [(await route.transcribe(registry, path, turn, session), turn, rms)]
+    heard = []
+    for piece in pieces:
+        async with _slice_off_loop(wav_path, piece) as (piece_path, peak):
+            if peak >= hallucination_filter.SILENCE_RMS_THRESHOLD:
+                heard.append((await route.transcribe(registry, piece_path, turn, session), piece, peak))
+    return heard
+
+
+def _keep_speech(tally: _Tally, turn, language: str | None, heard: list[tuple]) -> None:
+    """Add the speech of one turn's *heard* pieces to *tally*; noise counts once for the turn."""
+    worded = [(s, outcome, piece, rms) for outcome, piece, rms in heard for s in outcome.segments if s.text.strip()]
+    kept = [(s, outcome, piece) for s, outcome, piece, rms in worded if not _is_noise(s.text, language, rms)]
+    if not kept:
+        tally.drop_as_noise(turn, "no speech recognised")
+        return
+    if len(kept) < len(worded):
+        tally.drop_as_noise(turn, f"{len(worded) - len(kept)} piece(s) of it are known noise artifacts")
+    tally.heard += 1
+    for segment, outcome, piece in kept:
+        name = getattr(outcome.provider, "provider_name", None)
+        if name and name not in tally.engines:
+            tally.engines.append(name)
+        tally.rows.append(_placed(segment, piece))
+
+
 async def _transcribe_turn(registry, wav_path: str, turn, route, session: ExternalSession, tally: _Tally) -> None:
     """One turn: transcribed, dropped as noise with a reason, or counted as failed. Never silently lost.
 
@@ -108,7 +156,7 @@ async def _transcribe_turn(registry, wav_path: str, turn, route, session: Extern
             tally.drop_as_noise(turn, f"peak audio RMS {rms:.5f} is below the silence floor")
             return
         try:
-            outcome = await route.transcribe(registry, path, turn, session)
+            heard = await _hear_pieces(registry, wav_path, path, rms, turn, route, session)
         except TranscriptionUnavailableError as exc:
             if engine_hung_in(exc):  # a run cut short is a failed run, also when the engine has since recovered
                 raise
@@ -117,19 +165,7 @@ async def _transcribe_turn(registry, wav_path: str, turn, route, session: Extern
             tally.reasons.extend(exc.reasons)
             tally.unrecognised.append([round(turn.start_time, 2), round(turn.end_time, 2), exc.code])
             return
-    language = route.language_of(turn)
-    worded = [s for s in outcome.segments if s.text.strip()]
-    kept = [s for s in worded if not _is_noise(s.text, language, rms)]
-    if not kept:
-        tally.drop_as_noise(turn, "no speech recognised")
-        return
-    if len(kept) < len(worded):
-        tally.drop_as_noise(turn, f"{len(worded) - len(kept)} piece(s) of it are known noise artifacts")
-    tally.heard += 1
-    name = getattr(outcome.provider, "provider_name", None)
-    if name and name not in tally.engines:
-        tally.engines.append(name)
-    tally.rows.extend(_placed(s, turn) for s in kept)
+    _keep_speech(tally, turn, route.language_of(turn), heard)
 
 
 def readable_turns(separation: SeparationResult) -> list:

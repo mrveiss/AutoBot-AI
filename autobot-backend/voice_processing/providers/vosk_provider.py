@@ -12,6 +12,7 @@ from typing import Any, List, Optional
 import numpy as np
 
 from autobot_shared.audio_params import STT_SAMPLE_RATE
+from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from media.audio.decode import decode_audio_bytes
@@ -40,6 +41,11 @@ class VoskProvider(SpeechProvider):
         self.model_path = model_path or config.vosk_model_path
         self.language = language
         self._model: Any | None = None
+
+    @property
+    def max_audio_seconds(self) -> float:
+        """The recogniser is handed decoded samples, so a file it takes whole is no longer than may be decoded."""
+        return float(env("AUTOBOT_AUDIO_DECODE_MAX_SECONDS"))
 
     def is_available(self) -> bool:
         """True when the vosk package imports and the model directory exists."""

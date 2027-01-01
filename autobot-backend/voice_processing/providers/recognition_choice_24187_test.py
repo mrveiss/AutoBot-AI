@@ -4,8 +4,8 @@
 # Author: mrveiss
 """#24187: nothing recognises speech until someone chose, and this server and a provider never replace each other."""
 
+import io
 import threading
-from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -148,13 +148,15 @@ def test_only_a_chosen_server_engine_may_load_by_name(monkeypatch, choice, asked
 
 @pytest.mark.asyncio
 async def test_the_audio_a_provider_is_sent_is_read_off_the_event_loop(tmp_path, monkeypatch):
+    from voice_processing.providers.cloud import base as cloud_base
     from voice_processing.providers.cloud.deepgram_provider import DeepgramProvider
 
     seen: list[int] = []
     provider = DeepgramProvider()
     monkeypatch.setattr(provider, "_ready_key", AsyncMock(return_value="key"))
     monkeypatch.setattr(provider, "_call_api", AsyncMock(return_value=[]))
-    monkeypatch.setattr(Path, "read_bytes", lambda path: seen.append(threading.get_ident()) or b"sound")
+    opened = lambda path, mode: seen.append(threading.get_ident()) or io.BytesIO(b"sound")  # noqa: E731
+    monkeypatch.setattr(cloud_base, "open", opened, raising=False)
 
     await provider.transcribe(str(tmp_path / "a.wav"), "en")
 

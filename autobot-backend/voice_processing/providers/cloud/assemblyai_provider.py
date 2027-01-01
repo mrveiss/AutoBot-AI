@@ -11,13 +11,17 @@ Privacy: Audio is sent off-box, only while it is the chosen provider; a stored k
 """
 
 import asyncio
-from pathlib import Path
-from typing import List, Optional
+from typing import BinaryIO, List, Optional
 
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from voice_processing.providers import AUTO_LANGUAGE, ProviderFailed, TranscriptSegment, failures_as_provider_failed
-from voice_processing.providers.cloud.base import _DEFAULT_TIMEOUT, CloudSpeechProvider, service_address
+from voice_processing.providers.cloud.base import (
+    _DEFAULT_TIMEOUT,
+    CloudSpeechProvider,
+    recording_stream,
+    service_address,
+)
 
 logger = get_logger(__name__)
 
@@ -49,8 +53,8 @@ class AssemblyAIProvider(CloudSpeechProvider):
         language = None if language == AUTO_LANGUAGE else language
         key = await self._ready_key(audio_path)
         with failures_as_provider_failed(self.provider_name):
-            audio_bytes = await asyncio.to_thread(Path(audio_path).read_bytes)
-            upload_url = await self._upload(audio_bytes, key)
+            async with recording_stream(audio_path) as audio:
+                upload_url = await self._upload(audio, key)
             transcript_id = await self._submit(upload_url, language, key)
             return await self._poll(transcript_id, language, key)
 
@@ -58,10 +62,10 @@ class AssemblyAIProvider(CloudSpeechProvider):
     def _headers(key: str) -> dict:
         return {"authorization": key, "content-type": "application/json"}
 
-    async def _upload(self, audio_bytes: bytes, key: str) -> str:
-        """Upload raw audio and return the AssemblyAI upload_url."""
+    async def _upload(self, audio: BinaryIO, key: str) -> str:
+        """Upload raw audio, read from disk in blocks, and return the AssemblyAI upload_url."""
         headers = {"authorization": key, "content-type": "application/octet-stream"}
-        async with _api_request("POST", "upload", headers=headers, data=audio_bytes) as resp:
+        async with _api_request("POST", "upload", headers=headers, data=audio) as resp:
             if resp.status != 200:
                 raise RuntimeError(f"AssemblyAI upload failed: {resp.status}")
             data = await resp.json()

@@ -70,7 +70,8 @@ register_env_var(
         default=5.0,
         description=(
             "How far back from a piece boundary knowledge ingest looks for the quietest point to cut at, so "
-            "words are not split (media/audio/chunked_transcription.py, #23678)."
+            "words are not split (media/audio/chunked_transcription.py, #23678). A long speaker turn of the "
+            "transcriber is cut the same way (#23731)."
         ),
         component="voice",
     )

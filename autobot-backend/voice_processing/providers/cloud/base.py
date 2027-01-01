@@ -14,10 +14,11 @@ All cloud ASR adapters extend CloudSpeechProvider which:
 """
 
 import asyncio
+import contextlib
 import logging
 import os
 from abc import abstractmethod
-from typing import List, Optional
+from typing import AsyncIterator, BinaryIO, List, Optional
 from urllib.parse import urlsplit
 
 import aiohttp
@@ -39,6 +40,16 @@ def service_address(setting: str) -> str:
     if urlsplit(address).scheme != "https":
         raise ProviderFailed(f"{setting} must be an https address")
     return address
+
+
+@contextlib.asynccontextmanager
+async def recording_stream(audio_path: str) -> AsyncIterator[BinaryIO]:
+    """*audio_path* opened off the loop, for a request body read from disk in blocks (#23731)."""
+    handle = await asyncio.to_thread(open, audio_path, "rb")
+    try:
+        yield handle
+    finally:
+        handle.close()
 
 
 class CloudSpeechProvider(SpeechProvider):
