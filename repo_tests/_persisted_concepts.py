@@ -115,7 +115,7 @@ def _redis_names(module: _Module) -> set[str]:
             names.add(_receiver(target))
     for node in module.nodes:
         if isinstance(node, ast.arg) and node.annotation is not None:
-            if "Redis" in ast.unparse(node.annotation):
+            if _REDIS_TYPE.search(ast.unparse(node.annotation)):
                 names.add(node.arg.lower())
         elif isinstance(node, ast.AnnAssign) and _REDIS_TYPE.search(ast.unparse(node.annotation)):
             names.add(_receiver(node.target))
