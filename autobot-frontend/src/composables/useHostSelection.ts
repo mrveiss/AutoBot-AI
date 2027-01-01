@@ -42,6 +42,10 @@ export interface InfrastructureHost {
   name: string;
   host: string;
   ssh_port?: number;
+  /** Raw VNC (RFB) port. */
+  vnc_port?: number;
+  /** Web (noVNC) port; unset means the configured default. */
+  novnc_port?: number;
   username?: string;
   auth_type?: 'ssh_key' | 'password';
   capabilities?: string[];
@@ -96,6 +100,8 @@ function createHostList() {
         name: h.name as string,
         host: h.host as string,
         ssh_port: (h.ssh_port as number) || DEFAULT_SSH_PORT,
+        vnc_port: (h.vnc_port as number) || undefined,
+        novnc_port: (h.novnc_port as number) || undefined,
         username: (h.username as string) || '',
         auth_type: (h.auth_type as 'ssh_key' | 'password') || 'password',
         capabilities: (h.capabilities as string[]) || [],

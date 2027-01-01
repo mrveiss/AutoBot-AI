@@ -315,6 +315,10 @@ const buildHostVncUrl = (h: SelectorHost): string =>
 const connectedHost = ref<SelectorHost | null>(null) // the address the viewer loaded, which is what is probed
 const desktopMoved = ref(false)
 
+const showDisconnected = (): void => {
+  connectionStatus.value = 'Disconnected'
+}
+
 /** #22311: the viewer's node is no longer the desktop. Take it down and ask for a reconnect. */
 const showDesktopMoved = (): void => {
   desktopMoved.value = true
@@ -322,7 +326,7 @@ const showDesktopMoved = (): void => {
   vncUrl.value = ''
   showTypeDialog.value = false
   loading.value = false
-  connectionStatus.value = 'Disconnected'
+  showDisconnected()
   error.value = t('desktop.interface.desktopMoved')
 }
 
@@ -337,7 +341,7 @@ const loadVncUrlFn = async () => {
   if (vm?.blockedKey) { vncUrl.value = ''; return handleDesktopError(new Error(t(vm.blockedKey))) }  // localised state, no iframe; blocked until a lookup succeeds
   // #22311: the address and the node id come from one server answer, so a control names the node shown.
   const endpoint = vm?.endpoint
-  connectedHost.value = endpoint ? { ...props.host, host: endpoint.host, vnc_port: endpoint.port } : props.host
+  connectedHost.value = endpoint ? { ...props.host, host: endpoint.host, novnc_port: endpoint.port } : props.host
   viewerNodeId.value = endpoint?.node_id ?? null
   vncUrl.value = buildHostVncUrl(connectedHost.value)
   // Clear any previous errors and update status
@@ -457,7 +461,7 @@ const checkConnection = async () => {
   errorCheck.value = null
   await wrapCheckConnection(checkConnectionFn).catch(err => {
     if (desktopMoved.value) return // the reconnect prompt stays up
-    connectionStatus.value = 'Disconnected'
+    showDisconnected()
 
     if (err.name === 'AbortError') {
       error.value = t('desktop.interface.errorServiceTimeout');

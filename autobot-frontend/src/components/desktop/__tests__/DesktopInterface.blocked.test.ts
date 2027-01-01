@@ -32,7 +32,7 @@ vi.mock('@/components/desktop/DesktopContextPanel.vue', () => ({ default: { temp
 import DesktopInterface from '../DesktopInterface.vue'
 import { DESKTOP_VM_HOST_ID } from '@/config/vnc-client'
 
-const host = { id: DESKTOP_VM_HOST_ID, name: 'Desktop', host: 'desk.example.test', vnc_port: 6090, capabilities: ['vnc'] }
+const host = { id: DESKTOP_VM_HOST_ID, name: 'Desktop', host: 'desk.example.test', novnc_port: 6090, capabilities: ['vnc'] }
 const mountIt = () =>
   mount(DesktopInterface, { props: { host } as never, global: { mocks: { $t: (k: string) => k } } })
 

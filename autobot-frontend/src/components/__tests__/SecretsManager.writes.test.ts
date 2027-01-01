@@ -188,6 +188,40 @@ describe('SecretsManager writes and reloads (#20732, #20734)', () => {
     expect(createSecret.mock.calls[1][0]).toMatchObject({ type: 'password', value: 'vnc-pw', metadata: { vnc_host_id: 'h1' } })
   })
 
+  const boxForm = (ports: Record<string, unknown>) => ({
+    type: 'infrastructure_host', name: 'box', host: 'vnc.example.test', username: 'alice', auth_type: 'password',
+    ssh_password: 'x'.repeat(12), capabilities: ['ssh', 'vnc'], ...ports,
+  })
+
+  it('saves the raw VNC port and the web port as two fields of the host (#24495)', async () => {
+    createSecret.mockResolvedValue({ data: { id: 'h1' } })
+    const { vm } = await mountManager()
+    vm.openCreateModal()
+    Object.assign(vm.secretForm, boxForm({ vnc_port: 5911, novnc_port: 6190 }))
+    await vm.saveSecret()
+    await flushPromises()
+    expect(createSecret.mock.calls[0][0]).toMatchObject({ metadata: { vnc_port: 5911, novnc_port: 6190 } })
+  })
+
+  it('does not save a host whose web port is no port number (#24495)', async () => {
+    const { vm } = await mountManager()
+    vm.openCreateModal()
+    Object.assign(vm.secretForm, boxForm({ vnc_port: 5911, novnc_port: 70000 }))
+    await vm.saveSecret()
+    await flushPromises()
+    expect(createSecret).not.toHaveBeenCalled()
+  })
+
+  it('drops a bad web port of a host that no longer offers VNC (#24495)', async () => {
+    createSecret.mockResolvedValue({ data: { id: 'h1' } })
+    const { vm } = await mountManager()
+    vm.openCreateModal()
+    Object.assign(vm.secretForm, boxForm({ capabilities: ['ssh'], vnc_port: 5911, novnc_port: 70000 }))
+    await vm.saveSecret()
+    await flushPromises()
+    expect(createSecret.mock.calls[0][0]).toMatchObject({ metadata: { vnc_port: 5911, novnc_port: null } })
+  })
+
   it('the database_url value field shows the whole connection-string placeholder (#23632)', async () => {
     const { wrapper, vm } = await mountManager()
     vm.openCreateModal()

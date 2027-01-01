@@ -34,7 +34,10 @@ export interface SelectorHost {
   name: string
   host: string
   ssh_port?: number
+  /** Raw VNC (RFB) port. */
   vnc_port?: number
+  /** Web (noVNC) port; unset means the configured default. */
+  novnc_port?: number
   username?: string
   os?: string
   /** Set for a chat-scoped host only (#22312). */
@@ -81,6 +84,8 @@ export function useHostSelector(options: UseHostSelectorOptions = {}) {
       name: h.name,
       host: h.host,
       ssh_port: h.ssh_port,
+      vnc_port: h.vnc_port,
+      novnc_port: h.novnc_port,
       username: h.username,
       os: h.os,
       chatId: h.chatId,

@@ -25,6 +25,7 @@ export interface InfraHost {
   host: string;
   ssh_port: number;
   vnc_port?: number | null;
+  novnc_port?: number | null;
   username: string;
   auth_type: string;
   capabilities?: Record<string, unknown>;
@@ -55,6 +56,7 @@ export function infraHostToSecret(host: InfraHost) {
       host: host.host,
       ssh_port: host.ssh_port,
       vnc_port: host.vnc_port,
+      novnc_port: host.novnc_port,
       username: host.username,
       auth_type: host.auth_type as 'ssh_key' | 'password',
       capabilities: host.capabilities as string[] | undefined

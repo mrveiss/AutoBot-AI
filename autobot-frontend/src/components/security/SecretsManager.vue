@@ -446,31 +446,11 @@
               </div>
             </div>
 
-            <!-- VNC Settings (if VNC enabled) -->
-            <div class="form-row two-col" v-if="secretForm.capabilities.includes('vnc')">
-              <div class="form-group">
-                <label>{{ $t('security.secretsManager.vncPort') }} <span class="required">*</span></label>
-                <input
-                  type="number"
-                  v-model.number="secretForm.vnc_port"
-                  required
-                  placeholder="5901"
-                  class="form-input"
-                  min="1"
-                  max="65535"
-                />
-              </div>
-              <div class="form-group">
-                <label>{{ $t('security.secretsManager.vncPassword') }}</label>
-                <input
-                  type="password"
-                  v-model="secretForm.vnc_password"
-                  :placeholder="t('security.secretsManager.vncPasswordPlaceholder')"
-                  class="form-input"
-                  autocomplete="new-password"
-                />
-              </div>
-            </div>
+            <HostVncFields
+              v-if="secretForm.capabilities.includes('vnc')"
+              v-model:vnc-port="secretForm.vnc_port"
+              v-model:web-port="secretForm.novnc_port"
+              v-model:password="secretForm.vnc_password" /> <!-- pragma: allowlist secret -->
 
             <!-- OS & Purpose (metadata for knowledge base) -->
             <div class="form-row two-col">
@@ -752,6 +732,8 @@ import LoadingSpinner from '@/components/ui/LoadingSpinner.vue';
 import ShareSecretDialog from '@/components/secrets/ShareSecretDialog.vue';
 import SystemVaultSecrets, { type SystemVaultListing } from '@/components/secrets/SystemVaultSecrets.vue';
 import SlackUserTokenForm from '@/components/secrets/SlackUserTokenForm.vue';
+import HostVncFields from '@/components/secrets/HostVncFields.vue';
+import { hostVncPortsValid, storedVncPorts } from '@/config/vnc-client';
 import SecretsStatsBar from '@/components/security/SecretsStatsBar.vue';
 import { BaseAlert, BaseModal, createRecencyFormatter, DEFAULT_SSH_PORT } from '@autobot/ui'
 import { getCssVar } from '@/composables/useCssVars'
@@ -770,6 +752,7 @@ interface SecretMetadata {
   host?: string
   ssh_port?: number
   vnc_port?: number | null
+  novnc_port?: number | null
   username?: string
   auth_type?: 'ssh_key' | 'password'
   capabilities?: string[]
@@ -935,6 +918,7 @@ const secretForm = reactive({
   host: '',
   ssh_port: DEFAULT_SSH_PORT,
   vnc_port: null as number | null,
+  novnc_port: null as number | null,
   username: 'root',
   auth_type: 'ssh_key' as 'ssh_key' | 'password',
   ssh_key: '',
@@ -1077,7 +1061,7 @@ const isFormValid = computed(() => {
     if (!secretForm.username.trim()) return false;
     if (secretForm.auth_type === 'ssh_key' && !showEditModal.value && !secretForm.ssh_key.trim()) return false;
     if (secretForm.auth_type === 'password' && !showEditModal.value && !secretForm.ssh_password.trim()) return false;
-    if (secretForm.capabilities.includes('vnc') && !secretForm.vnc_port) return false;
+    if (secretForm.capabilities.includes('vnc') && !hostVncPortsValid(secretForm)) return false;
     return true;
   }
 
@@ -1316,7 +1300,8 @@ const editSecret = (secret: Secret | null) => {
     const meta = secret.metadata;
     secretForm.host = meta.host || '';
     secretForm.ssh_port = meta.ssh_port || DEFAULT_SSH_PORT;
-    secretForm.vnc_port = meta.vnc_port || null;
+    secretForm.vnc_port = Number(meta.vnc_port) || null;
+    secretForm.novnc_port = Number(meta.novnc_port) || null;
     secretForm.username = meta.username || 'root';
     secretForm.auth_type = meta.auth_type || 'password';
     secretForm.capabilities = meta.capabilities || ['ssh'];
@@ -1401,7 +1386,7 @@ const saveSecret = async () => {
       secretData.metadata = {
         host: secretForm.host,
         ssh_port: secretForm.ssh_port,
-        vnc_port: secretForm.vnc_port,
+        ...storedVncPorts(secretForm),
         username: secretForm.username,
         auth_type: secretForm.auth_type,
         capabilities: secretForm.capabilities,
@@ -1468,6 +1453,7 @@ const resetForm = (type = '', scope = 'general') => {
     host: '',
     ssh_port: DEFAULT_SSH_PORT,
     vnc_port: null,
+    novnc_port: null,
     username: 'root',
     auth_type: 'ssh_key',
     ssh_key: '',

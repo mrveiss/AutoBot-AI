@@ -860,7 +860,8 @@ class InfrastructureHostItem(BaseModel):
     name: str
     host: str
     ssh_port: int
-    vnc_port: int | None = None
+    vnc_port: int | None = None  # raw VNC (RFB)
+    novnc_port: int | None = None  # noVNC web; unset = configured default
     username: str
     os: str | None = None
     description: str

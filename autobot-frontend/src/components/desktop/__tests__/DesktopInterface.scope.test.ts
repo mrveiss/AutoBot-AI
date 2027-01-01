@@ -37,8 +37,8 @@ vi.mock('@/components/desktop/DesktopContextPanel.vue', () => ({ default: { temp
 import DesktopInterface from '../DesktopInterface.vue'
 import { DESKTOP_VM_HOST_ID } from '@/config/vnc-client'
 
-const vmHost = { id: DESKTOP_VM_HOST_ID, name: 'Desktop', host: 'old.example.test', vnc_port: 6090, capabilities: ['vnc'] }
-const ownHost = { id: 's1', name: 'Mine', host: 'mine.example.test', vnc_port: 6090, capabilities: ['vnc'] }
+const vmHost = { id: DESKTOP_VM_HOST_ID, name: 'Desktop', host: 'old.example.test', novnc_port: 6090, capabilities: ['vnc'] }
+const ownHost = { id: 's1', name: 'Mine', host: 'mine.example.test', novnc_port: 6090, capabilities: ['vnc'] }
 const node = (name: string) => ({ endpoint: { host: `${name}.example.test`, port: 6090, node_id: name } })
 const moved = () => new HttpError(409, 'refused', { detail: { code: 'desktop_moved', message: 'English' } })
 

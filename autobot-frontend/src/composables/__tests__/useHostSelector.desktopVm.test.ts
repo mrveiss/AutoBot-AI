@@ -31,7 +31,7 @@ describe('chat Desktop picker', () => {
     await sel.loadHosts()
     expect(call).toHaveBeenCalledWith('get', '/api/vnc-proxy/desktop/endpoint')
     expect(sel.hosts.value.map((h) => h.id)).toEqual([DESKTOP_VM_HOST_ID, 's1'])
-    expect(sel.hosts.value[0]).toMatchObject({ host: 'desk.example.test', vnc_port: 6090 })
+    expect(sel.hosts.value[0]).toMatchObject({ host: 'desk.example.test', novnc_port: 6090 })
   })
 
   it('has no desktop VM entry when the backend returns no endpoint (none registered, no fallback)', async () => {

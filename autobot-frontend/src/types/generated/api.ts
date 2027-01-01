@@ -59345,6 +59345,8 @@ export interface components {
             ssh_port: number;
             /** Vnc Port */
             vnc_port?: number | null;
+            /** Novnc Port */
+            novnc_port?: number | null;
             /** Username */
             username: string;
             /** Os */

@@ -64,7 +64,8 @@ def _as_host(entry: Dict[str, Any]) -> Dict[str, Any]:
         "name": entry.get("name", ""),
         "host": meta.get("host", ""),
         "ssh_port": meta.get("ssh_port", DEFAULT_SSH_PORT),
-        "vnc_port": meta.get("vnc_port"),
+        "vnc_port": meta.get("vnc_port") or None,  # raw VNC (RFB): the Desktop controls
+        "novnc_port": meta.get("novnc_port") or None,  # noVNC web: the viewer; None = configured default
         "username": meta.get("username") or "",
         "os": meta.get("os"),
         "description": entry.get("description", ""),

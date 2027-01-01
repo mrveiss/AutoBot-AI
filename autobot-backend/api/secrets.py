@@ -30,7 +30,7 @@ from cryptography.fernet import Fernet
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
-from api.infrastructure_host_rules import refuse_incomplete_host
+from api.infrastructure_host_rules import refuse_bad_host_ports, refuse_incomplete_host
 from api.schemas_common import DataResponse
 from api.schemas_system import (
     ChatSecretScope,
@@ -375,6 +375,7 @@ class SecretsManager:
         if secret_data["scope"] == ChatSecretScope.CHAT:
             if not chat_id or secret_data["chat_id"] != chat_id:
                 raise PermissionError("Access denied: Cannot modify chat-scoped secret from " "different chat")
+        refuse_bad_host_ports(secret_data.get("type"), request.metadata)  # #24495: before anything changes
 
         # Update fields
         if request.name is not None:

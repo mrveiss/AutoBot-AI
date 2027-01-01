@@ -33,7 +33,28 @@ export const VNC_LOAD_TIMEOUT_MS: number = getEnvPositiveInt(import.meta.env, 'V
 
 export interface VncClientHost {
   host: string
-  vnc_port?: number | null
+  /** The web (noVNC) port; a host's `vnc_port` is its raw VNC (RFB) port and never addresses this page (#24495). */
+  novnc_port?: number | null
+}
+
+/** The TCP port range. */
+export const PORT_MIN = 1
+export const PORT_MAX = 65535
+
+export function isPortNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= PORT_MIN && value <= PORT_MAX
+}
+
+/** A saved VNC host needs its raw port; its web port is optional. */
+export function hostVncPortsValid(ports: { vnc_port: unknown; novnc_port: unknown }): boolean {
+  return isPortNumber(ports.vnc_port) && (ports.novnc_port === null || isPortNumber(ports.novnc_port))
+}
+
+/** The two ports to store: a host that offers no VNC keeps a port it has, but never a value that is no port. */
+export function storedVncPorts(host: { vnc_port: number | null; novnc_port: number | null; capabilities: string[] }) {
+  const stored = (port: number | null): number | null =>
+    host.capabilities.includes('vnc') || isPortNumber(port) ? port : null
+  return { vnc_port: stored(host.vnc_port), novnc_port: stored(host.novnc_port) }
 }
 
 /** What `GET /api/vnc-proxy/desktop/endpoint` returns: the one desktop-VM address the page and the controls share. */
@@ -49,13 +70,13 @@ export interface DesktopVmEndpoint {
  * registered VNC desktop node; there is no fallback, so no node means no entry): the same answer the controls use, so
  * there is no separate frontend guess of the host.
  */
-export function desktopVmEntry(endpoint: DesktopVmEndpoint): { id: string; host: string; vnc_port: number; capabilities: string[] } {
-  return { id: DESKTOP_VM_HOST_ID, host: endpoint.host, vnc_port: endpoint.port, capabilities: ['vnc'] }
+export function desktopVmEntry(endpoint: DesktopVmEndpoint): { id: string; host: string; novnc_port: number; capabilities: string[] } {
+  return { id: DESKTOP_VM_HOST_ID, host: endpoint.host, novnc_port: endpoint.port, capabilities: ['vnc'] }
 }
 
-/** noVNC web port for a host: its own port when set, else the SSOT desktop port. */
+/** noVNC web port for a host: its own web port when set, else the SSOT desktop web port. */
 export function getVncClientPort(h: VncClientHost): number {
-  return h.vnc_port || getConfig().vnc.desktop.port
+  return h.novnc_port || getConfig().vnc.desktop.port
 }
 
 /** A URL authority needs an IPv6 literal in brackets; hostnames, IPv4 and already-bracketed literals pass through. */

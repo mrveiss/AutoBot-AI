@@ -181,6 +181,7 @@ interface InfrastructureHost {
   host: string
   ssh_port?: number
   vnc_port?: number
+  novnc_port?: number
   chatId?: string
   capabilities?: string[]
 }

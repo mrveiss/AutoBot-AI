@@ -16,7 +16,7 @@ const meta = {
       control: 'object',
       description:
         'Optional SelectorHost record. When provided the VNC URL is derived directly ' +
-        'from host.host + host.vnc_port instead of loading from AppConfig.',
+        'from host.host + host.novnc_port instead of loading from AppConfig.',
     },
   },
   parameters: {
@@ -62,7 +62,7 @@ export const WithHostProp: Story = {
   args: {
     host: {
       host: 'desktop-vm.local',
-      vnc_port: 6080,
+      novnc_port: 6080,
       name: 'Frontend VM',
     } satisfies Partial<SelectorHost>,
   },
@@ -105,7 +105,7 @@ export const CustomVmHost: Story = {
   args: {
     host: {
       host: 'worker-vm.local',
-      vnc_port: 6080,
+      novnc_port: 6080,
       name: 'Worker VM',
     } satisfies Partial<SelectorHost>,
   },

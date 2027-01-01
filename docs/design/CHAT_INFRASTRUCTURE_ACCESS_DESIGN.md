@@ -222,7 +222,8 @@ Refactor the Chat Terminal and VNC tabs to use user-configured external hosts vi
         # Connection info (non-sensitive, stored in metadata)
         "host": "192.168.1.100",
         "ssh_port": 22,
-        "vnc_port": 5901,
+        "vnc_port": 5901,    # raw VNC (RFB): the Desktop controls
+        "novnc_port": 6080,  # optional web (noVNC) port: the viewer
         "capabilities": ["ssh", "vnc"],  # or ["ssh"] only
 
         # Knowledge base info
@@ -336,7 +337,8 @@ Refactor the Chat Terminal and VNC tabs to use user-configured external hosts vi
 │     GET /api/infrastructure/hosts/{id}                            │
 │     │                                                             │
 │     ▼                                                             │
-│  3. Frontend constructs noVNC URL with host:vnc_port              │
+│  3. Frontend constructs noVNC URL with host:novnc_port (or the    │
+│     configured desktop web port); controls use host:vnc_port      │
 │     │                                                             │
 │     ▼                                                             │
 │  4. If VNC password required:                                     │
@@ -646,6 +648,7 @@ Response:
       "host": "192.168.1.100",
       "ssh_port": 22,
       "vnc_port": 5901,
+      "novnc_port": null,
       "capabilities": ["ssh", "vnc"],
       "description": "Production web server",
       "tags": ["production", "web"],

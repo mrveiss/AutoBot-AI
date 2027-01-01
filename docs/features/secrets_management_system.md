@@ -298,6 +298,13 @@ Desktop and the terminal both drop such a host when the chat changes. For the de
 the page asks for a reconnect (#22311). A request without `node_id` acts on the current desktop VM. The control
 lock follows the same rule as opening the desktop.
 
+**The two VNC ports of a saved host** (#24495): `vnc_port` is the raw VNC (RFB) port, which the Desktop controls
+connect to. `novnc_port` is the web (noVNC) port, which the viewer loads; it is optional, and without it the
+configured desktop web port applies (`AUTOBOT_VNC_PORT`; the frontend build reads `VITE_DESKTOP_VNC_PORT`). A host
+saved before `novnc_port` existed is read as its stored raw port plus that default, and no stored data is rewritten.
+If such a host was saved with its web port in `vnc_port`, edit it: put the VNC server's port there and the web port
+in the web field. Saving a host refuses either port outside 1 to 65535.
+
 #### 3. Audit Logging
 ```python
 async def log_secret_access(secret_id: str, user_id: str, action: str,

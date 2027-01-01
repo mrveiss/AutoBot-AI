@@ -13,7 +13,7 @@ describe('useChatStore.getDesktopUrl', () => {
 
   it('is built from the selected host through the one URL builder, with the chat context', () => {
     const store = useChatStore()
-    const host = { host: 'box.example.test', vnc_port: 6081 }
+    const host = { host: 'box.example.test', novnc_port: 6081 }
     const url = store.getDesktopUrl('chat-1', host)
     expect(url.startsWith(`${buildVncBaseUrl(host)}/vnc.html?autoconnect=true&`)).toBe(true)
     expect(url).toContain('chatSession=chat-1')
