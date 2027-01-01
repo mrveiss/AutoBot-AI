@@ -1,0 +1,134 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""The token routes store a digest and the minter, and propose the re-key of older tokens (#22818, #22437)."""
+
+import json
+import uuid
+from unittest.mock import MagicMock
+
+import fakeredis
+import fakeredis.aioredis
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+import api.mcp_token_admin as route
+from api.user_management.dependencies import get_db_session
+from auth_middleware import get_current_user
+from models.approval import Approval
+from services.approval_gate_service import ApprovalGateService
+from testkit.canonical_gate import real_admin_gate
+from testkit.fake_async_session import FakeAsyncSession
+
+ADMIN = {"id": "account-1", "username": "renamed", "role": "admin"}
+OLD_RAW = "raw-token-value-old"
+TOKENS, REKEY = "/api/mcp/tokens", "/api/mcp/token-rekey"
+
+
+@pytest.fixture
+def store(monkeypatch):
+    server = fakeredis.FakeServer()
+
+    async def _client():
+        return fakeredis.aioredis.FakeRedis(server=server, decode_responses=True)
+
+    monkeypatch.setattr(route, "_get_redis", _client)
+    return fakeredis.FakeRedis(server=server, decode_responses=True)
+
+
+@pytest.fixture
+def audited(monkeypatch):
+    rows = []
+
+    async def _audit_log(operation, **kwargs):
+        rows.append((operation, kwargs))
+        return True
+
+    async def _noop():
+        return None
+
+    monkeypatch.setattr(ApprovalGateService, "_notify", lambda self, event, approval: _noop())
+    monkeypatch.setattr("services.kb_cleanup_proposals.audit_log", _audit_log)
+    return rows
+
+
+def _client(user: dict = ADMIN, session=None) -> TestClient:
+    app = FastAPI()
+    app.include_router(route.router, prefix="/api")
+    app.dependency_overrides[get_current_user] = lambda: user
+    app.dependency_overrides[get_db_session] = lambda: session or FakeAsyncSession(assign_ids=uuid.uuid4)
+    return TestClient(app)
+
+
+def _plant_old(store) -> None:
+    record = {"token_id": "old-1", "scopes": ["code"], "label": "", "created_at": 1.0, "last_used": None}
+    store.set(f"mcp:token:by_secret:{OLD_RAW}", json.dumps(record))
+    store.set("mcp:token:id:old-1", OLD_RAW)
+    store.sadd("mcp:tokens:index", "old-1")
+
+
+def _dump(store) -> dict:
+    return {key: store.smembers(key) if store.type(key) == "set" else store.get(key) for key in store.keys("*")}
+
+
+def test_a_new_token_is_stored_without_its_secret_and_names_the_account(store):
+    made = _client().post(TOKENS, json={"scopes": ["code"], "label": "Editor"})
+    assert made.status_code == 201, made.text
+    secret = made.json()["token"].split(":", 1)[0]
+
+    assert secret not in repr(_dump(store))
+    (record,) = [json.loads(value) for key, value in _dump(store).items() if ":by_digest:" in key]
+    assert record["minted_by"] == "account-1"
+    assert "renamed" not in repr(_dump(store))
+
+
+@pytest.mark.parametrize("scope", ["kb", "code"])
+def test_a_caller_without_an_account_mints_nothing_and_is_told_to_sign_in(store, scope):
+    made = _client({"username": "renamed", "sub": "renamed", "role": "admin"}).post(TOKENS, json={"scopes": [scope]})
+    assert made.status_code == 401
+    assert "Sign in to AutoBot to mint a token" in made.text
+    assert _dump(store) == {}
+
+
+def test_the_list_marks_only_a_token_that_names_no_minter(store):
+    _plant_old(store)
+    made = _client().post(TOKENS, json={"scopes": ["code"]}).json()
+    listed = _client().get(TOKENS)
+    assert {t["token_id"]: t["mint_again"] for t in listed.json()["tokens"]} == {"old-1": True, made["token_id"]: False}
+    assert OLD_RAW not in listed.text
+
+
+def test_a_non_admin_is_refused_on_the_rekey_routes(store):
+    auth = MagicMock()
+    auth.get_user_from_request.return_value = {"username": "u2", "role": "user", "user_id": "u2"}
+    with real_admin_gate(auth) as wire:
+        client = wire(_client())
+        assert client.get(REKEY).status_code in (401, 403)
+        assert client.post(f"{REKEY}/requests").status_code in (401, 403)
+
+
+def test_there_is_nothing_to_propose_without_an_older_token(store, audited):
+    _client().post(TOKENS, json={"scopes": ["kb"]})
+    session = FakeAsyncSession(assign_ids=uuid.uuid4)
+    assert _client().get(REKEY).json()["count"] == 0
+    assert _client(session=session).post(f"{REKEY}/requests").status_code == 409
+    assert audited == [] and not session.added
+
+
+def test_the_proposal_is_one_pending_request_that_changes_nothing_and_names_no_secret(store, audited):
+    _plant_old(store)
+    before = _dump(store)
+    session = FakeAsyncSession(assign_ids=uuid.uuid4)
+    assert _client().get(REKEY).json()["count"] == 1
+
+    made = _client(session=session).post(f"{REKEY}/requests")
+
+    assert made.status_code == 201, made.text
+    (approval,) = [o for o in session.added if isinstance(o, Approval)]
+    assert approval.status == "pending" and approval.approval_type == "destructive_action"
+    assert approval.context == {"action": "mcp_tokens_rekey", "scope": "all"}
+    assert [operation for operation, _ in audited] == ["mcp.tokens_rekey_proposed"]
+    assert OLD_RAW not in approval.title + approval.description + made.text + repr(audited)
+    assert _dump(store) == before

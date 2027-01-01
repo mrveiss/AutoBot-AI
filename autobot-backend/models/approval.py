@@ -420,3 +420,53 @@ Index(
     unique=True,
     postgresql_where=text(PENDING_FIELD_RESEAL_WHERE),
 ).ddl_if(dialect="postgresql")
+
+#: One PENDING request to store the older MCP client tokens as a digest (#22818); it covers all of them.
+PENDING_MCP_TOKENS_REKEY_INDEX = "uq_approvals_pending_mcp_tokens_rekey"
+PENDING_MCP_TOKENS_REKEY_WHERE = "status = 'pending' AND context ->> 'action' = 'mcp_tokens_rekey'"
+Index(
+    PENDING_MCP_TOKENS_REKEY_INDEX,
+    Approval.context["scope"].astext,
+    unique=True,
+    postgresql_where=text(PENDING_MCP_TOKENS_REKEY_WHERE),
+).ddl_if(dialect="postgresql")
+
+#: One PENDING request to copy the legacy stored credentials into the vault (#22646); it covers all of them.
+PENDING_CONNECTOR_VAULT_IMPORT_INDEX = "uq_approvals_pending_connector_vault_import"
+PENDING_CONNECTOR_VAULT_IMPORT_WHERE = "status = 'pending' AND context ->> 'action' = 'connector_vault_import'"
+Index(
+    PENDING_CONNECTOR_VAULT_IMPORT_INDEX,
+    Approval.context["scope"].astext,
+    unique=True,
+    postgresql_where=text(PENDING_CONNECTOR_VAULT_IMPORT_WHERE),
+).ddl_if(dialect="postgresql")
+
+#: One PENDING SLM secret migration per key set (#22655): ``node_id`` is the digest of the key names it covers.
+PENDING_SLM_SECRET_MIGRATE_INDEX = (
+    "uq_approvals_pending_slm_secret_vault_migrate"  # nosec B105  # pragma: allowlist secret -- an index name
+)
+PENDING_SLM_SECRET_MIGRATE_WHERE = (
+    "status = 'pending' AND context ->> 'action' = "
+    "'slm_secret_vault_migrate'"  # nosec B105  # pragma: allowlist secret -- an index predicate
+)
+Index(
+    PENDING_SLM_SECRET_MIGRATE_INDEX,
+    Approval.context["node_id"].astext,
+    unique=True,
+    postgresql_where=text(PENDING_SLM_SECRET_MIGRATE_WHERE),
+).ddl_if(dialect="postgresql")
+
+#: One PENDING removal of remote secret copies per key set (#22655), keyed like the migration above.
+PENDING_SLM_REMOTE_COPY_INDEX = (
+    "uq_approvals_pending_slm_secret_remote_copy_remove"  # nosec B105  # pragma: allowlist secret -- an index name
+)
+PENDING_SLM_REMOTE_COPY_WHERE = (
+    "status = 'pending' AND context ->> 'action' = "
+    "'slm_secret_remote_copy_remove'"  # nosec B105  # pragma: allowlist secret -- an index predicate
+)
+Index(
+    PENDING_SLM_REMOTE_COPY_INDEX,
+    Approval.context["node_id"].astext,
+    unique=True,
+    postgresql_where=text(PENDING_SLM_REMOTE_COPY_WHERE),
+).ddl_if(dialect="postgresql")

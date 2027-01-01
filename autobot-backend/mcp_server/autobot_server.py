@@ -40,7 +40,6 @@ Observability:
 """
 
 import asyncio
-import hashlib
 import json
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -49,11 +48,11 @@ from pydantic import ValidationError as PydanticValidationError
 
 from autobot_memory_graph.owner_scope import OwnerScopeRequired
 from autobot_shared.auth.jwt_core import JWTDecodeError, JWTExpiredError
+from autobot_shared.content_digest import content_digest
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.rate_limiter import RateLimiter
 from autobot_shared.redis_client import get_async_redis_client
-from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.security.constant_time import secure_compare
 from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_config import config
@@ -61,10 +60,11 @@ from autobot_shared.ssot_constants import QueryDefaults
 from knowledge.search_filters import filter_non_private_results, is_non_private, non_private_where
 from mcp_server.agent_registry import AGENT_REGISTRY as _AGENT_REGISTRY
 from mcp_server.auth_throttle import UNKNOWN_IP, get_pre_auth_throttle
-from mcp_server.code_graph_tools import CODE_TOOLS, CodeGraphToolsMixin
+from mcp_server.code_graph_tools import CODE_TOOLS, MINTED_BY, CodeGraphToolsMixin
 from mcp_server.memory_session_tools import SESSION_TOOLS, MemorySessionToolsMixin
 from mcp_server.memory_tools import MemoryToolsMixin
 from mcp_server.principal import STDIO_CLIENT, bind_owner, mcp_owner_scope, unbind_owner
+from services.mcp_client_tokens import use_token
 from services.run_jwt import validate_unbound_run_jwt
 
 logger = get_logger(__name__)
@@ -370,12 +370,11 @@ class AutoBotMCPServer(MemoryToolsMixin, MemorySessionToolsMixin, CodeGraphTools
         scopes = [s.strip() for s in scopes_part.split(",") if s.strip()]
         return scopes if scopes else None
 
-    async def _validate_redis_token(self, token: str) -> Optional[List[str]]:
-        """Look up *token* in Redis and return its scopes, or None if not found.
+    async def _validate_redis_token(self, token: str) -> Optional[Dict[str, Any]]:
+        """Look up *token* in Redis and return its record (with its scopes), or None if it is refused.
 
-        Token format: ``<secret>:<scope1>,<scope2>`` — the secret portion is
-        the Redis lookup key under ``mcp:token:by_secret:{secret}``.  On a
-        successful lookup ``last_used`` is updated in-place; a token removed meanwhile is refused (#24080).
+        Token format: ``<secret>:<scope1>,<scope2>`` — the record is found by the digest of the secret
+        portion (``services/mcp_client_tokens.py``). A lookup that cannot read Redis refuses.
 
         This method is called as a fallback when ``_validate_token()`` rejects
         the token (i.e. the secret does not match the static env-var secret).
@@ -395,18 +394,8 @@ class AutoBotMCPServer(MemoryToolsMixin, MemorySessionToolsMixin, CodeGraphTools
                 logger.warning("_validate_redis_token: Redis unavailable")
                 return None
 
-            key = f"mcp:token:by_secret:{secret_part}"
-            if (raw := await redis.get(key)) is None:
-                return None
-
-            record = json.loads(decode_redis_value(raw))
-            scopes: List[str] = record.get("scopes") or []
-            if not scopes:
-                return None
-
-            record["last_used"] = time.time()
-            kept = await redis.set(key, json.dumps(record, ensure_ascii=False), xx=True)
-            return scopes if kept else None
+            record = await use_token(redis, secret_part)
+            return record if record and record.get("scopes") else None
         except Exception as exc:
             logger.warning("_validate_redis_token: unexpected error: %s", describe_failure(exc))
             return None
@@ -432,34 +421,36 @@ class AutoBotMCPServer(MemoryToolsMixin, MemorySessionToolsMixin, CodeGraphTools
         auth_token: str,
         req_id: Any,
         client_ip: str,
-    ) -> Tuple[List[str] | None, bool, Dict[str, Any] | None, Any]:
+    ) -> Tuple[List[str] | None, bool, Dict[str, Any] | None, Any, str | None]:
         """Resolve granted scopes, metering failures against the pre-auth throttle.
 
         SEC-2 Phase 2 (#6473): a run JWT in ``params`` takes precedence over the
         legacy static token. Agents pass it as a top-level JSON-RPC param; the
         scheduler also exposes it via AUTOBOT_RUN_JWT for in-process callers.
 
-        Returns ``(scopes, using_run_jwt, error_response, owner)`` -- exactly one of
+        Returns ``(scopes, using_run_jwt, error_response, owner, minted_by)`` -- exactly one of
         *scopes* and *error_response* is non-None. *owner* is the authenticated
-        principal as an OwnerScope (None when the caller has no identity, #18825).
+        principal as an OwnerScope (None when the caller has no identity, #18825). *minted_by* is the
+        account that minted the token, None when the token names none (#22437).
         """
         run_jwt_token = params.pop("run_jwt", None) if isinstance(params, dict) else None
 
         if run_jwt_token:
             scopes, error, claims = await self._resolve_run_jwt(run_jwt_token)
             if error:
-                return None, False, self._reject_auth(client_ip, error, req_id), None
+                return None, False, self._reject_auth(client_ip, error, req_id), None, None
             get_pre_auth_throttle().record_success(client_ip)
-            return scopes, True, None, mcp_owner_scope(claims, auth_token, client_ip)
+            return scopes, True, None, mcp_owner_scope(claims, auth_token, client_ip), None
 
-        scopes = self._validate_token(auth_token)
+        scopes, minted_by = self._validate_token(auth_token), None
+        # Fallback: check Redis-issued tokens (Issue #6453)
+        if scopes is None and (record := await self._validate_redis_token(auth_token)) is not None:
+            scopes, minted_by = record["scopes"], record.get("minted_by")
         if scopes is None:
-            # Fallback: check Redis-issued tokens (Issue #6453)
-            scopes = await self._validate_redis_token(auth_token)
-        if scopes is None:
-            return None, False, self._reject_auth(client_ip, "Unauthorized: invalid or missing token", req_id), None
+            refusal = self._reject_auth(client_ip, "Unauthorized: invalid or missing token", req_id)
+            return None, False, refusal, None, None
         get_pre_auth_throttle().record_success(client_ip)
-        return scopes, False, None, mcp_owner_scope(None, auth_token, client_ip)
+        return scopes, False, None, mcp_owner_scope(None, auth_token, client_ip), minted_by
 
     @staticmethod
     def _reject_auth(client_ip: str, message: str, req_id: Any) -> Dict[str, Any]:
@@ -478,8 +469,7 @@ class AutoBotMCPServer(MemoryToolsMixin, MemorySessionToolsMixin, CodeGraphTools
     # ------------------------------------------------------------------
 
     async def _is_rate_limited(self, token_key: str) -> bool:
-        digest = hashlib.sha256(token_key.encode("utf-8")).hexdigest()
-        return not await _post_auth_limiter.acquire_window(digest, _RATE_LIMIT, _WINDOW_SECONDS)
+        return not await _post_auth_limiter.acquire_window(content_digest(token_key), _RATE_LIMIT, _WINDOW_SECONDS)
 
     # ------------------------------------------------------------------
     # Public dispatch
@@ -521,7 +511,7 @@ class AutoBotMCPServer(MemoryToolsMixin, MemorySessionToolsMixin, CodeGraphTools
         run_jwt_preview = params.get("run_jwt") if isinstance(params, dict) else None
         rate_key = run_jwt_preview or auth_token or ""
 
-        scopes, using_run_jwt, auth_error, owner = await self._authenticate(params, auth_token, req_id, ip)
+        scopes, using_run_jwt, auth_error, owner, minted_by = await self._authenticate(params, auth_token, req_id, ip)
         if auth_error is not None:
             return auth_error
 
@@ -548,9 +538,11 @@ class AutoBotMCPServer(MemoryToolsMixin, MemorySessionToolsMixin, CodeGraphTools
             tool_name = params.get("name", "")
             arguments = params.get("arguments", {})
             bound = bind_owner(owner)  # memory tools read under the authenticated principal (#18825)
+            minter = MINTED_BY.set(minted_by)  # code tools check who minted the token (#22437)
             try:
                 return await self._dispatch_tool(tool_name, arguments, scopes, req_id, using_run_jwt=using_run_jwt)
             finally:
+                MINTED_BY.reset(minter)
                 unbind_owner(bound)
 
         return _err(-32601, f"Method not found: {method}", req_id)

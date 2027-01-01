@@ -193,7 +193,7 @@ async def propose_credential_change(
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, _NOT_RECORDED)  # no row, so no proposal
     try:
         approval = await _create_proposal(service, action, body, approval_id, proposer)
-    except IntegrityError:  # uq_approvals_pending_{ssh_password_deletion,key_realign}: a concurrent request won
+    except IntegrityError:  # one pending per node or key set (models.approval): a concurrent request won
         await session.rollback()
         winner = await _open_approval(service, action, body.node_id)
         if winner is None:

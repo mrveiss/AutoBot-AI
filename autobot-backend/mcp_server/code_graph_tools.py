@@ -13,13 +13,15 @@ functions the HTTP routes call, so the tool and the route cannot give different 
 
 Read-only by construction: this module imports no indexing, deletion or storage-write function, and
 the tool table below is the whole surface. Access is the ``code`` MCP scope. Every tool is per source
-(#21010): ``source_id`` is required, the graph read is filtered by it, and the source is authorised as a
-caller with no owner identity -- only unowned, public or shared sources are readable.
+(#21010): ``source_id`` is required, and the graph read is filtered by it. A code tool checks the person who
+minted the token at each call, as the HTTP routes check their caller (#22437): an administrator now, and allowed to
+read the source. A token that names no minter is authorised as a caller with no owner identity.
 
 Every response is capped at ``CODE_TOOL_MAX_ITEMS`` entries per list and says what it omitted.
 """
 
 import asyncio
+from contextvars import ContextVar
 from typing import Any, Dict
 
 from fastapi import HTTPException
@@ -31,13 +33,17 @@ from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.error_boundaries import DEFAULT_ROUTE_DEADLINE_SECONDS
 from autobot_shared.logging_manager import get_logger
 from constants.threshold_constants import QueryDefaults
+from services.mcp_admin_access import administrator_now
 
 #: Entries kept per list in one tool response, so a large subgraph cannot flood a caller's context.
 CODE_TOOL_MAX_ITEMS = env_int_clamped("AUTOBOT_CODE_TOOL_MAX_ITEMS", 200, min_v=1, max_v=10_000)
 
 logger = get_logger(__name__)
 
-#: Source authorisation identity for MCP callers: truthy, no id, not the service principal, so
+#: Who minted the token of this request (an account id); None for a token that names nobody.
+MINTED_BY: ContextVar[str | None] = ContextVar("mcp_token_minted_by", default=None)
+
+#: Source authorisation identity for a token that names no minter: truthy, no id, not the service principal, so
 #: ``caller_owner_id`` fails closed and another owner's PRIVATE source stays invisible.
 _MCP_SOURCE_PRINCIPAL = {"mcp_client": True}
 
@@ -147,6 +153,7 @@ def _queries() -> Any:
 
 
 _REFUSED = "Code source not accessible"
+_MINTER_REFUSED = "The person who minted this token may no longer read code"
 # The caller-facing refusals: 404 keeps cross-tenant existence undisclosed, 503 is a registry fault (endpoints/shared).
 _REFUSALS: Dict[int, str] = {404: "Code source not found", 503: "Code source registry unavailable"}
 
@@ -159,8 +166,12 @@ class CodeGraphToolsMixin:
         """The error answer when the MCP caller may not read *source_id*, else None (404 on unknown or private)."""
         from api.codebase_analytics.endpoints.shared import authorize_source_access
 
+        minted_by = MINTED_BY.get()
+        if minted_by is not None and not await administrator_now(minted_by):
+            logger.info("code.* refused: the minter of the token is not an administrator now")
+            return {"error": _MINTER_REFUSED, "source_id": source_id}
         try:
-            await authorize_source_access(source_id, _MCP_SOURCE_PRINCIPAL)
+            await authorize_source_access(source_id, _MCP_SOURCE_PRINCIPAL if minted_by is None else {"id": minted_by})
         except HTTPException as exc:
             # A fixed answer per status, never the exception's own text (#17601); the detail stays in the log.
             logger.info("code.* refused source %s: %s %s", source_id, exc.status_code, exc.detail)
