@@ -17,36 +17,13 @@
     filesystem: "ext4"             # Default filesystem type
 
   tasks:
-    # #24498: from df, not ansible_facts['mounts'] -- the mount facts are all missing when one entry cannot be parsed.
-    - name: Read the size of the root filesystem
-      ansible.builtin.command:
-        cmd: df --block-size=1 --output=size /
-      register: root_df
-      changed_when: false
-      failed_when: false
-      check_mode: false
-
-    - name: Stop when the root filesystem size cannot be read
-      ansible.builtin.assert:
-        that:
-          - root_df.rc == 0
-          - (root_df.stdout_lines | default([]) | last | default('0', true) | trim | int) > 0
-        fail_msg: >-
-          Cannot read the size of the root filesystem with df, so the disk cannot be compared with its
-          target size. df said: {{ root_df.stderr | default('no output', true) }}
-
-    - name: Record the size of the root filesystem
-      ansible.builtin.set_fact:
-        root_size_gb: "{{ root_df.stdout_lines | last | trim | int // (1024*1024*1024) }}"
-
     - name: Display current system information
       debug:
         msg: |
           Configuring system: {{ inventory_hostname }}
           Target hostname: {{ vm_hostname | default(inventory_hostname) }}
           Target IP: {{ ansible_host }}
-          Target disk size: {{ vm_resources.disk_gb | default('N/A') }}GB
-          Current disk usage: {{ root_size_gb }}GB
+          Target disk size: {{ vm_resources.disk_gb | default('not given') }}
 
     - name: Set hostname
       hostname:
@@ -92,58 +69,88 @@
         msg: "{{ lvm_info.stdout_lines }}"
       when: lvm_info is defined
 
-    - name: Get available disk space
-      shell: vgs --noheadings --units g -o vg_free {{ volume_group }}
-      register: vg_free_space
-      ignore_errors: true
-
-    - name: Check if LVM expansion is needed
-      set_fact:
-        current_disk_size: "{{ root_size_gb }}"
-        target_disk_size: "{{ vm_resources.disk_gb | default(50) }}"
-        expansion_needed: "{{ (root_size_gb | int) < (vm_resources.disk_gb | default(50) | int) }}"
-      when: vm_resources is defined
-
-    - name: Display expansion analysis
+    # #24542: the size is vm_resources.disk_gb (GiB), per host in the inventory. Nothing is assumed without it.
+    - name: Say that no disk size is given, so the root volume is left as it is
       debug:
-        msg: |
-          Current disk size: {{ current_disk_size | default('N/A') }}GB
-          Target disk size: {{ target_disk_size | default('N/A') }}GB
-          Expansion needed: {{ expansion_needed | default(false) }}
-          Available free space in VG: {{ vg_free_space.stdout | default('unknown') }}
-      when: vm_resources is defined
+        msg: "No vm_resources.disk_gb for {{ inventory_hostname }}: the root volume is not changed."
+      when: vm_resources.disk_gb is not defined
 
-    - name: Scan for new disk space (rescan physical volumes)
-      shell: |
-        # Rescan for physical volume changes
-        pvresize /dev/sda3 || pvresize /dev/sda2 || echo "PV resize attempted"
-        # Refresh volume group
-        vgchange -a y {{ volume_group }}
-      when: vm_resources is defined and expansion_needed | default(false) | bool
-      ignore_errors: true
+    - name: Grow the root volume to the size asked for, never beyond it and never smaller
+      when: vm_resources.disk_gb is defined
+      vars:
+        root_volume: "/dev/{{ volume_group }}/{{ logical_volume }}"
+        target_bytes: "{{ (vm_resources.disk_gb | int) * 1024 * 1024 * 1024 }}"
+        lv_bytes: "{{ root_lv.stdout | default('') | trim | int }}"
+      block:
+        # The volume is compared, not the filesystem: df reports less than the volume holds.
+        - name: Read the size of the root volume
+          command:
+            argv: [lvs, --noheadings, --nosuffix, --units, b, -o, lv_size, "{{ root_volume }}"]
+          register: root_lv
+          changed_when: false
+          failed_when: false
+          check_mode: false
 
-    - name: Extend logical volume to use available space
-      lvol:
-        vg: "{{ volume_group }}"
-        lv: "{{ logical_volume }}"
-        size: "+100%FREE"
-        resizefs: true
-        force: true
-      when: vm_resources is defined and expansion_needed | default(false) | bool
-      register: lv_extend_result
-      ignore_errors: true
+        - name: Stop when the size asked for or the volume size cannot be read
+          assert:
+            that:
+              - (target_bytes | int) > 0
+              - root_lv.rc == 0
+              - (lv_bytes | int) > 0
+            fail_msg: >-
+              Cannot compare the root volume with its target size. vm_resources.disk_gb is
+              '{{ vm_resources.disk_gb }}' (a whole number of GiB is needed) and lvs said:
+              {{ root_lv.stderr | default('no output', true) }}
 
-    - name: Alternative LVM extension method (if first method fails)
-      shell: |
-        # Try to extend the logical volume manually
-        lvextend -l +100%FREE /dev/{{ volume_group }}/{{ logical_volume }}
-        # Resize the filesystem
-        resize2fs /dev/{{ volume_group }}/{{ logical_volume }}
-      when:
-        - expansion_needed | default(false) | bool
-        - lv_extend_result is failed
-      register: manual_extend
-      ignore_errors: true
+        - name: Say that the root volume is already large enough
+          debug:
+            msg: "{{ root_volume }} already holds {{ vm_resources.disk_gb }}GiB or more: not changed."
+          when: (lv_bytes | int) >= (target_bytes | int)
+
+        - name: Grow the smaller root volume
+          when: (lv_bytes | int) < (target_bytes | int)
+          block:
+            - name: Scan for new disk space (rescan physical volumes)
+              shell: |
+                # Rescan for physical volume changes
+                pvresize /dev/sda3 || pvresize /dev/sda2 || echo "PV resize attempted"
+                # Refresh volume group
+                vgchange -a y {{ volume_group }}
+              ignore_errors: true
+
+            - name: Read the free space of the volume group
+              command:
+                argv: [vgs, --noheadings, --nosuffix, --units, b, -o, vg_free, "{{ volume_group }}"]
+              register: root_vg_free
+              changed_when: false
+              failed_when: false
+              check_mode: false
+
+            - name: Stop when the free space cannot be read
+              assert:
+                that:
+                  - root_vg_free.rc == 0
+                  - root_vg_free.stdout | trim is match('[0-9]+$')
+                fail_msg: >-
+                  Cannot read the free space of {{ volume_group }}. vgs said:
+                  {{ root_vg_free.stderr | default('no output', true) }}
+
+            - name: Take the size asked for, or all there is when that is less
+              set_fact:
+                grown_bytes: >-
+                  {{ [target_bytes | int, (lv_bytes | int) + (root_vg_free.stdout | trim | int)] | min }}
+
+            - name: Extend the root volume and its filesystem
+              command:
+                argv: [lvextend, --resizefs, --size, "{{ grown_bytes }}b", "{{ root_volume }}"]
+              when: (grown_bytes | int) > (lv_bytes | int)
+
+            - name: Say that the volume group cannot give the size asked for
+              debug:
+                msg: >-
+                  {{ volume_group }} has no space for {{ vm_resources.disk_gb }}GiB:
+                  {{ root_volume }} can hold {{ (grown_bytes | int) // (1024 * 1024 * 1024) }}GiB.
+              when: (grown_bytes | int) < (target_bytes | int)
 
     - name: Verify disk expansion results
       shell: |
