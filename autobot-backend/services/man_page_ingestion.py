@@ -22,6 +22,7 @@ import os
 from functools import partial
 from typing import Callable, NamedTuple, Optional, Tuple
 
+from autobot_shared.content_digest import content_digest
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.subprocess_reap import kill_and_reap
 from knowledge.ingest_sanitize import sanitize_fact_content
@@ -45,6 +46,13 @@ MAN_CONTENT_TIMEOUT_SECONDS = 10
 
 #: Seconds ``man -w`` may run to resolve which section a bare command name belongs to.
 MAN_RESOLVE_TIMEOUT_SECONDS = 5
+
+#: ``man``'s exit status when there is no such page (man-db); any other non-zero status is a failed call.
+MAN_NOT_FOUND_EXIT = 16
+
+#: Fact metadata: the digest of the text ingestion last wrote, and whether that write is still unfinished.
+TEXT_DIGEST = "man_page_text_digest"
+TEXT_PENDING = "man_page_text_pending"
 
 
 async def _communicate(process, timeout: float) -> Tuple[bytes, bytes]:
@@ -263,7 +271,7 @@ async def _get_man_content(command: str, section: str) -> Optional[str]:
         section: Man section
 
     Returns:
-        Man page content string, empty string when ``man`` has none, None when it gave no answer in time
+        Man page content string, empty string when ``man`` has none, None when the call failed or timed out
     """
     env = os.environ.copy()
     env["MANWIDTH"] = "80"
@@ -284,7 +292,7 @@ async def _get_man_content(command: str, section: str) -> Optional[str]:
         return None
 
     if process.returncode != 0:
-        return ""
+        return "" if process.returncode == MAN_NOT_FOUND_EXIT else None
 
     return stdout.decode().strip()
 
@@ -324,23 +332,48 @@ def _format_man_content(command: str, section: str, description: str, man_conten
 async def store_page_text(kb, content: str, metadata: dict) -> Optional[bool]:
     """Make the knowledge base hold this text of a page (#24106).
 
-    A known ``unique_key`` is answered ``duplicate`` whatever the text says, so a changed page updates its fact.
-    None: it already held this text, nothing written; True: stored or updated; False: failed.
+    A known ``unique_key`` is answered ``duplicate`` whatever the text says, so a changed page updates its fact,
+    unless a person edited it. None: no text written (already held, or the edit is kept); True: stored or
+    updated; False: failed.
     """
-    result = await kb.store_fact(content=content, metadata=metadata) or {}
+    text = sanitize_fact_content(content, dict(metadata))[0]
+    marks = {TEXT_DIGEST: content_digest(text), TEXT_PENDING: False}
+    result = await kb.store_fact(content=content, metadata={**metadata, **marks}) or {}
     if result.get("status") != "duplicate":
         return result.get("status") == "success"
     fact = await asyncio.to_thread(kb.get_fact, result.get("fact_id"))
     if fact is None:
         return False
-    if fact["content"] == sanitize_fact_content(content, dict(metadata))[0]:
+    return await _refresh_page_fact(kb, fact, content, text)
+
+
+async def _refresh_page_fact(kb, fact: dict, content: str, text: str) -> Optional[bool]:
+    """Bring a held page fact up to *text* (*content* sanitized); a text ingestion did not write is kept."""
+    fact_id, held = fact["fact_id"], fact.get("metadata") or {}
+    ours = held.get(TEXT_DIGEST) == content_digest(fact["content"])
+    if fact["content"] == text and not held.get(TEXT_PENDING):
+        if ours:
+            return None
+        # Same text, no record of it (a fact stored before the digest): record it, so a later change is taken.
+        marked = await kb.update_fact(fact_id, metadata={TEXT_DIGEST: content_digest(text)}, touch=False)
+        return None if marked.get("status") == "success" else False
+    if not ours:
+        logger.info("Man page fact %s keeps its text: edited since ingestion, or no record of what was", fact_id)
         return None
-    updated = await kb.update_fact(fact["fact_id"], content=content)
-    if updated.get("status") == "success":
-        return True
-    # The text is written before the vectors: put the old one back, so the next scan sees a change and retries.
-    await kb.update_fact(fact["fact_id"], content=fact["content"])
-    return False
+    return await _write_page_text(kb, fact_id, content, content_digest(text))
+
+
+async def _write_page_text(kb, fact_id: str, content: str, digest: str) -> bool:
+    """Write the text with its digest and a pending mark; the mark is cleared only after the vectors.
+
+    A write that fails or is cancelled in between leaves the mark, so the next scan writes the page again.
+    """
+    marks = {TEXT_DIGEST: digest, TEXT_PENDING: True}
+    updated = await kb.update_fact(fact_id, content=content, metadata=marks, touch=False)
+    if updated.get("status") != "success":
+        return False
+    done = await kb.update_fact(fact_id, metadata={TEXT_PENDING: False}, touch=False)
+    return done.get("status") == "success"
 
 
 async def _store_page(
@@ -357,7 +390,7 @@ async def _store_page(
     """
     man_content = await _get_man_content(command, section)
     if not man_content:
-        if on_held and man_content is not None:  # a timeout (None) is tried again
+        if on_held and man_content is not None:  # a failed call (None) is tried again
             logger.info("No manual text for %s(%s): seen, offered again only when it changes", command, section)
             on_held()
         return None

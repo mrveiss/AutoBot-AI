@@ -222,7 +222,7 @@ class FastDocumentScanner:
                 self._cache_metadata(FileMtimeSnapshot(change["file_path"], change["mtime"], change["size"]))
 
     def record_without_text(self, change: Dict) -> None:
-        """A page that is empty or cannot be parsed is seen: offered again only when it changes (#24106)."""
+        """A page that was read and has no text is seen: offered again only when it changes (#24106)."""
         logger.info("No text in %s: seen, and offered again only when it changes", change.get("file_path"))
         self.record_stored([change])
 
@@ -456,12 +456,14 @@ class FastDocumentScanner:
             system_context: Optional system context for metadata
 
         Returns:
-            Dict with 'content' and 'metadata' keys, or None if failed
+            Dict with 'content' and 'metadata' keys; {} for a page without text, None if it could not be read
         """
         parsed = self.get_parsed_man_page(file_path, command, section)
 
-        if parsed is None or not parsed.parse_success or not parsed.raw_content.strip():
+        if parsed is None or not parsed.parse_success:
             return None
+        if not parsed.raw_content.strip():
+            return {}
 
         return {
             "content": parsed.get_structured_content(),
@@ -530,7 +532,7 @@ class FastDocumentScanner:
                             **storage_data,
                         }
                     )
-                else:
+                elif storage_data is not None:  # a failed read is tried again
                     self.record_without_text(change)
 
         scan_result["parsed_content"] = parsed_content

@@ -8,6 +8,7 @@ import asyncio
 import socket
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from autobot_shared.content_digest import content_digest
 from services import man_page_ingestion as ingest
 
 
@@ -221,7 +222,11 @@ def test_a_page_the_knowledge_base_already_holds_is_not_a_storage_failure():
     kb.store_fact = AsyncMock(
         side_effect=lambda content, metadata: sent.update(text=content) or {"status": "duplicate", "fact_id": "f1"}
     )
-    kb.get_fact = lambda fact_id: {"fact_id": fact_id, "content": sent["text"]}
+    kb.get_fact = lambda fact_id: {
+        "fact_id": fact_id,
+        "content": sent["text"],
+        "metadata": {ingest.TEXT_DIGEST: content_digest(sent["text"])},
+    }
     with (
         patch.object(ingest, "_get_man_content", AsyncMock(return_value="NAME ls")),
         patch.object(ingest, "_get_man_page_description", AsyncMock(return_value="list")),

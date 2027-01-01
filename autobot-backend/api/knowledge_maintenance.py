@@ -543,18 +543,18 @@ async def _vectorize_single_document(kb, scanner, doc_change: dict, machine_id: 
         return
 
     try:
-        content = scanner.read_man_page_content(file_path, command)
+        content = await asyncio.to_thread(scanner.read_man_page_content, file_path, command)  # may run ``man``
 
         if not content or len(content.strip()) < 10:
             results["failed"] += 1
-            _add_vectorization_detail(results, doc_id, command, "failed", reason="Empty or too short content")
-            await asyncio.to_thread(scanner.record_without_text, doc_change)
+            reason = "Could not read the page" if content is None else "Empty or too short content"
+            _add_vectorization_detail(results, doc_id, command, "failed", reason=reason)
+            if content is not None:  # a failed read is tried again
+                await asyncio.to_thread(scanner.record_without_text, doc_change)
             return
 
-        # Issue #620: Extracted metadata building
         metadata = _build_document_metadata(doc_change, machine_id, len(content))
 
-        # Add to knowledge base
         kb_result = await kb.add_document(content=content, metadata=metadata, doc_id=doc_id)
 
         if kb_result.get("status") in ("success", "duplicate"):  # duplicate: it holds this text

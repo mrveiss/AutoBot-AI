@@ -548,8 +548,8 @@ async def get_async_chromadb_client(
                     **chroma_client_auth_kwargs(),
                 ),
             )
-            async_client = AsyncChromaClient(lease_client(sync_client))
-            _async_client_cache[cache_key] = async_client
+            # A concurrent first caller may have cached one during the await: all callers get that one.
+            async_client = _async_client_cache.setdefault(cache_key, AsyncChromaClient(lease_client(sync_client)))
             logger.info(
                 "Async ChromaDB HTTP client connected to %s:%s",
                 _CHROMADB_HOST,
@@ -563,8 +563,7 @@ async def get_async_chromadb_client(
 
         chroma_path = Path(db_path or "data/chromadb")
         sync_client = await asyncio.to_thread(get_chromadb_client, str(chroma_path), allow_reset, anonymized_telemetry)
-        async_client = AsyncChromaClient(sync_client)
-        _async_client_cache[cache_key] = async_client
+        async_client = _async_client_cache.setdefault(cache_key, AsyncChromaClient(sync_client))
         logger.info("Async ChromaDB persistent client at: %s", chroma_path)
         return async_client
 

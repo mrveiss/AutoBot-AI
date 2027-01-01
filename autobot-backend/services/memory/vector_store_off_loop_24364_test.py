@@ -97,6 +97,25 @@ async def test_the_chromadb_http_client_is_built_off_the_loop(monkeypatch):
     assert seen == [True]
 
 
+@pytest.mark.parametrize("host", ["store-host", ""], ids=["server", "local"])
+@pytest.mark.asyncio
+async def test_two_first_callers_get_the_same_chromadb_client(monkeypatch, host):
+    import chromadb
+
+    from utils import async_chromadb_client, chromadb_client
+
+    monkeypatch.setattr(async_chromadb_client, "_CHROMADB_HOST", host)
+    monkeypatch.setattr(async_chromadb_client, "_async_client_cache", {})
+    monkeypatch.setattr(chromadb, "HttpClient", lambda **_kwargs: MagicMock())
+    monkeypatch.setattr(chromadb_client, "get_chromadb_client", lambda *_args: MagicMock())
+
+    first, second = await asyncio.gather(
+        async_chromadb_client.get_async_chromadb_client(), async_chromadb_client.get_async_chromadb_client()
+    )
+
+    assert first is second
+
+
 @pytest.mark.asyncio
 async def test_knowledge_stats_count_vectors_off_the_loop():
     from knowledge.stats import StatsMixin

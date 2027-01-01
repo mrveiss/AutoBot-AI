@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -27,6 +28,8 @@ class _Kb:
         self.writes: list = []
         self.refused: set = set()  # sections whose storage fails
         self.update_fails = False
+        self.metadata: dict = {}
+        self.cancel_vectors = False
 
     async def store_fact(self, content, metadata):
         key = metadata["unique_key"]
@@ -35,15 +38,20 @@ class _Kb:
         if key in self.texts:
             return {"status": "duplicate", "fact_id": key}
         self.texts[key] = sanitize_fact_content(content, dict(metadata))[0]
+        self.metadata[key] = dict(metadata)
         self.writes.append(key)
         return {"status": "success", "fact_id": key}
 
     def get_fact(self, fact_id):
-        return {"fact_id": fact_id, "content": self.texts[fact_id]}
+        return {"fact_id": fact_id, "content": self.texts[fact_id], "metadata": dict(self.metadata[fact_id])}
 
-    async def update_fact(self, fact_id, content):
-        self.texts[fact_id] = sanitize_fact_content(content, {})[0]  # written before the vectors, as the real one
-        self.writes.append(fact_id)
+    async def update_fact(self, fact_id, content=None, metadata=None, *, touch=True):
+        self.metadata[fact_id].update(metadata or {})
+        if content is not None:  # text and metadata are written before the vectors, as the real one
+            self.texts[fact_id] = sanitize_fact_content(content, {})[0]
+            self.writes.append(fact_id)
+            if self.cancel_vectors:
+                raise asyncio.CancelledError
         return {"status": "error" if self.update_fails else "success", "fact_id": fact_id}
 
     def text_of(self, section: str) -> str:
@@ -178,11 +186,66 @@ def test_a_failed_update_is_tried_again(monkeypatch, pages):
     kb.update_fails = True
 
     assert scan()["items_failed"] == 1
-    assert "second edition" not in kb.text_of("3")
     kb.update_fails = False
+    kb.writes.clear()
+    scan()
+
+    assert len(kb.writes) == 1
+    assert "second edition" in kb.text_of("3")
+
+
+@pytest.mark.parametrize("recorded", [True, False], ids=["ingested", "stored-before-digests"])
+def test_a_persons_edit_is_kept_when_the_page_changes(monkeypatch, pages, recorded):
+    scanner, kb = _scanner(monkeypatch, pages), _Kb()
+    scan = _changes_route(monkeypatch, scanner, kb, pages)
+    scan()
+    (key,) = [key for key in kb.texts if key.endswith(":3")]
+    if not recorded:
+        del kb.metadata[key][ingest.TEXT_DIGEST]
+    kb.texts[key] = "my own note"
+    pages[1].write_text("NAME printf, second edition", encoding="utf-8")
+    said = MagicMock()
+    monkeypatch.setattr(ingest.logger, "info", said)
+
+    result = scan()
+
+    assert kb.text_of("3") == "my own note"
+    assert (result["items_stored"], result["items_failed"]) == (0, 0)
+    assert any("keeps its text" in call.args[0] for call in said.call_args_list)
+    assert _offered(scanner.scan_for_changes(machine_id="host")) == []
+
+
+def test_an_unchanged_page_stored_before_digests_takes_a_later_change(monkeypatch, pages):
+    scanner, kb = _scanner(monkeypatch, pages), _Kb()
+    scan = _changes_route(monkeypatch, scanner, kb, pages)
+    scan()
+    for metadata in kb.metadata.values():
+        del metadata[ingest.TEXT_DIGEST]
+    os.utime(pages[1], (1, 1))  # offered again, same text
+    scan()
+    pages[1].write_text("NAME printf, second edition", encoding="utf-8")
     scan()
 
     assert "second edition" in kb.text_of("3")
+
+
+def test_a_cancel_before_the_vectors_is_written_again_by_the_next_scan(monkeypatch, pages):
+    scanner, kb = _scanner(monkeypatch, pages), _Kb()
+    scan = _changes_route(monkeypatch, scanner, kb, pages)
+    scan()
+    pages[1].write_text("NAME printf, second edition", encoding="utf-8")
+    kb.cancel_vectors = True
+    with pytest.raises(asyncio.CancelledError):
+        scan()
+    kb.cancel_vectors = False
+    kb.writes.clear()
+
+    scan()
+
+    assert len(kb.writes) == 1  # the same text again, for its vectors
+    os.utime(pages[1], (1, 1))
+    scan()
+    assert len(kb.writes) == 1  # finished: nothing is done again
 
 
 def test_a_change_in_any_sections_page_is_seen_without_reading_files(monkeypatch, pages):
@@ -236,10 +299,9 @@ async def test_the_host_scan_records_only_what_was_vectorized(monkeypatch, pages
     assert _offered(scanner.scan_for_changes(machine_id="host")) == [str(pages[1])]
 
 
-@pytest.mark.parametrize("damage", ["empty", "unparsable"])
-def test_the_scan_task_offers_a_page_without_text_again_only_when_it_changes(monkeypatch, tmp_path, damage):
-    page = tmp_path / ("blank.1" if damage == "empty" else "broken.1.gz")
-    page.write_text("" if damage == "empty" else "not gzip", encoding="utf-8")
+def test_the_scan_task_offers_a_page_without_text_again_only_when_it_changes(monkeypatch, tmp_path):
+    page = tmp_path / "blank.1"
+    page.write_text("", encoding="utf-8")
     scanner = _scanner(monkeypatch, [page])
     # The man directories and the ``man`` binary are the machine's; tmp_path stands in for them.
     monkeypatch.setattr("autobot_shared.security.path_validator.validate_path", lambda path, **_kw: path)
@@ -253,6 +315,19 @@ def test_the_scan_task_offers_a_page_without_text_again_only_when_it_changes(mon
     assert sum(call.args[0].startswith("No text in") for call in said.call_args_list) == 1
 
     page.write_text("changed", encoding="utf-8")
+    assert _offered(scanner.scan_for_changes(machine_id="host")) == [str(page)]
+
+
+def test_the_scan_task_offers_a_page_it_could_not_read_again(monkeypatch, tmp_path):
+    page = tmp_path / "broken.1.gz"
+    page.write_text("not gzip", encoding="utf-8")
+    scanner = _scanner(monkeypatch, [page])
+    monkeypatch.setattr("autobot_shared.security.path_validator.validate_path", lambda path, **_kw: path)
+    failed = MagicMock(return_value=SimpleNamespace(returncode=1, stdout="", stderr="failed"))
+    monkeypatch.setattr("services.man_page_parser.ManPageParser._run_man_subprocess", failed)
+
+    assert scanner.scan_and_parse_changes(machine_id="host")["parsed_content"] == []
+
     assert _offered(scanner.scan_for_changes(machine_id="host")) == [str(page)]
 
 
@@ -289,3 +364,31 @@ async def test_the_host_scan_records_a_page_without_text(monkeypatch, pages):
     await knowledge_maintenance._process_vectorization(SimpleNamespace(), scanner, scan, "host")
 
     assert _offered(scanner.scan_for_changes(machine_id="host")) == []
+
+
+@pytest.mark.parametrize("code,content", [(ingest.MAN_NOT_FOUND_EXIT, ""), (2, None)], ids=["no-page", "man-error"])
+@pytest.mark.asyncio
+async def test_only_a_missing_page_is_an_empty_manual(monkeypatch, code, content):
+    monkeypatch.setattr(ingest.asyncio, "create_subprocess_exec", AsyncMock(return_value=MagicMock(returncode=code)))
+    monkeypatch.setattr(ingest, "_communicate", AsyncMock(return_value=(b"", b"")))
+
+    assert await ingest._get_man_content("printf", "1") == content
+
+
+@pytest.mark.asyncio
+async def test_the_host_scan_retries_a_failed_read_made_off_the_loop(monkeypatch, pages):
+    from api import knowledge_maintenance
+
+    scanner = _scanner(monkeypatch, pages)
+    loop_thread, off_loop = threading.get_ident(), []
+
+    def failed_read(_path, _command):
+        off_loop.append(threading.get_ident() != loop_thread)
+
+    monkeypatch.setattr(scanner, "read_man_page_content", failed_read)
+    scan = scanner.scan_for_changes(machine_id="host")
+
+    await knowledge_maintenance._process_vectorization(SimpleNamespace(), scanner, scan, "host")
+
+    assert off_loop == [True, True]
+    assert len(_offered(scanner.scan_for_changes(machine_id="host"))) == 2
