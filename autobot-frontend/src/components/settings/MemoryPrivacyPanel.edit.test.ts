@@ -145,4 +145,29 @@ describe('MemoryPrivacyPanel edit (#18167)', () => {
 
     expect(wrapper.find('textarea').element.value).toBe('still typing')
   })
+
+  it.each([422, 409])('puts focus back on the text field after a %i', async (status) => {
+    vi.mocked(apiClient.put).mockRejectedValue(new HttpError(status, 'refused'))
+    const wrapper = await typeEdit('my correction')
+    ;(wrapper.find('[data-testid="memory-save"]').element as HTMLButtonElement).focus()
+    await save(wrapper)
+
+    expect(document.activeElement).toBe(wrapper.find('textarea').element)
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['is gone', [FIXED]],
+    ['can no longer be edited', [{ ...EDITABLE, editable: false }, FIXED]],
+  ])('says so when the new text cannot be loaded because the memory %s', async (_case, rows) => {
+    vi.mocked(apiClient.put).mockRejectedValue(new HttpError(409, 'changed'))
+    const wrapper = await typeEdit('my correction')
+    await save(wrapper)
+    vi.mocked(apiClient.get).mockResolvedValue({ memories: rows })
+    await wrapper.find('[data-testid="memory-load-new"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain(en.settings.memoryPrivacy.amendGone)
+    expect(wrapper.find('textarea').element.value).toBe('my correction')
+  })
 })

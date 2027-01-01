@@ -83,6 +83,12 @@ Issue #10554: Per-user memory transparency + edit/forget-everywhere + export
               </BaseButton>
             </template>
           </BaseAlert>
+          <BaseAlert
+            v-if="goneKeys.has(keyOf(item))"
+            variant="warning"
+            size="compact"
+            :message="t('settings.memoryPrivacy.amendGone')"
+          />
           <div class="item-actions">
             <BaseButton size="sm" data-testid="memory-save"
               :disabled="savingKeys.has(keyOf(item)) || !drafts[keyOf(item)].trim()"
@@ -184,6 +190,7 @@ const drafts = ref<Record<string, string>>({})
 const savingKeys = ref<Set<string>>(new Set())
 const failedKeys = ref<Set<string>>(new Set())
 const changedKeys = ref<Set<string>>(new Set())
+const goneKeys = ref<Set<string>>(new Set())
 // The text each edit started from: the server refuses to overwrite anything else.
 const bases: Record<string, string> = {}
 const listRef = ref<HTMLElement | null>(null)
@@ -236,6 +243,7 @@ function closeEdit(item: MemoryItem) {
   delete bases[key]
   failedKeys.value = toggled(failedKeys.value, key, false)
   changedKeys.value = toggled(changedKeys.value, key, false)
+  goneKeys.value = toggled(goneKeys.value, key, false)
 }
 
 function cancelEdit(item: MemoryItem) {
@@ -255,6 +263,8 @@ async function saveEdit(item: MemoryItem) {
   savingKeys.value = toggled(savingKeys.value, key, true)
   failedKeys.value = toggled(failedKeys.value, key, false)
   changedKeys.value = toggled(changedKeys.value, key, false)
+  goneKeys.value = toggled(goneKeys.value, key, false)
+  let refused = false
   try {
     await apiClient.put(`/api/memory/privacy/${item.store}/${encodeURIComponent(item.memory_id)}`, body)
     // A reload may have replaced the row while the save was in flight.
@@ -265,18 +275,27 @@ async function saveEdit(item: MemoryItem) {
     logger.warn('MemoryPrivacyPanel: amend failed', err)
     const flags = isHttpError(err) && err.status === 409 ? changedKeys : failedKeys
     flags.value = toggled(flags.value, key, true)
+    refused = true
   } finally {
     savingKeys.value = toggled(savingKeys.value, key, false)
   }
+  // The controls were disabled while saving, which drops focus.
+  if (refused) void focusRow(key, 'textarea')
 }
 
 /** Replaces the typed text with what is stored now, once the user asks for it. */
 async function loadNewText(item: MemoryItem) {
   const key = keyOf(item)
-  const row = (await loadMemories())?.find(m => keyOf(m) === key)
-  if (!row?.editable) return
+  const fetched = await loadMemories()
+  if (!fetched) return // the load has said that it failed
+  const row = fetched.find(m => keyOf(m) === key)
   changedKeys.value = toggled(changedKeys.value, key, false)
-  startEdit(row)
+  if (row?.editable) {
+    startEdit(row)
+    return
+  }
+  goneKeys.value = toggled(goneKeys.value, key, true)
+  void focusRow(key, 'textarea')
 }
 
 /** Rows being edited stay, even when the reloaded list no longer has them. */

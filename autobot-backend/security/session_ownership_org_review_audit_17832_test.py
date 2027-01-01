@@ -104,14 +104,12 @@ async def test_each_transcript_opened_writes_its_own_audit_record(role):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("role", "session_org", "records"),
-    [("org_admin", "org-1", 1), ("admin", "org-1", 1), ("admin", "org-2", 0), ("user", "org-1", 0)],
-)
-async def test_an_organisation_review_is_logged_with_enforcement_off_and_access_is_unchanged(
-    role, session_org, records
-):
-    validator = _validator(session_org)
+@pytest.mark.parametrize("role", ["admin", "org_admin", "user"])
+async def test_with_enforcement_off_a_session_whose_org_context_has_expired_is_still_logged(role):
+    """The context lives a day, the organisation's list far longer: the real lookup finds nothing here."""
+    redis = AsyncMock()
+    redis.hgetall.return_value = {}
+    validator = SessionOwnershipValidator(redis)
     user = {"username": "reviewer", "user_id": "u-1", "role": role, "org_id": "org-1"}
     validator._get_authenticated_user = AsyncMock(return_value=user)
     validator._get_enforcement_mode_for_request = AsyncMock(
@@ -123,6 +121,22 @@ async def test_an_organisation_review_is_logged_with_enforcement_off_and_access_
     with patch("security.session_ownership.get_auth_middleware", return_value=middleware):
         result = await validator.validate_ownership(SESSION_ID, MagicMock())
 
-    assert result["authorized"] is True
-    assert result["reason"] == "enforcement_disabled"
-    assert middleware.security_layer.audit_log.call_count == records
+    assert result == {"authorized": True, "user_data": user, "reason": "enforcement_disabled"}
+    middleware.security_layer.audit_log.assert_called_once()
+    record = middleware.security_layer.audit_log.call_args.kwargs
+    assert (record["action"], record["user"]) == ("conversation_accessed", "reviewer")
+    assert record["details"]["enforcement_mode"] == EnforcementMode.DISABLED.value
+
+
+@pytest.mark.asyncio
+async def test_the_organisation_of_a_session_is_kept_as_long_as_the_list_that_shows_it():
+    """A listed session whose organisation had expired was refused to the admin who may review it."""
+    redis = AsyncMock()
+    validator = SessionOwnershipValidator(redis)
+    org_list = validator._get_org_sessions_key("org-1")
+
+    await validator._index_session(org_list, SESSION_ID)
+    await validator._store_session_context(SESSION_ID, "org-1", None)
+
+    kept = {call.args[0]: call.args[1] for call in redis.expire.await_args_list}
+    assert kept[validator._get_session_context_key(SESSION_ID)] == kept[org_list]
