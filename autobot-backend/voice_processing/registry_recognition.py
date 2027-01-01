@@ -11,34 +11,19 @@ from the registry, so which provider hears the audio is decided by the same rule
 import asyncio
 import os
 import tempfile
-import wave
-from typing import Any, Dict
-
-import numpy as np
+from typing import Any, Dict, Optional
 
 from voice_processing.models import AudioInput
+from voice_processing.speech_audio import SpeechAudio, wav_bytes
+from voice_processing.speech_detection import timed_by_caller
 from voice_processing.speech_recognition import DEFAULT_COMMAND_LANGUAGE, SpeechRecognitionEngine
 
 
 def write_wav(audio_input: AudioInput, path: str) -> None:
-    """*audio_input* as a WAV file: a WAV upload as it is, otherwise 16-bit PCM bytes or float samples."""
-    data = audio_input.audio_data
-    if isinstance(data, bytes) and data[:4] == b"RIFF":
-        with open(path, "wb") as fh:
-            fh.write(data)
-        return
-    channels = 1
-    if isinstance(data, np.ndarray):
-        data = (np.clip(data, -1.0, 1.0) * 32767).astype(np.int16).tobytes()
-    elif isinstance(data, bytes):
-        channels = max(1, audio_input.channels)
-    else:
-        raise ValueError(f"Unsupported audio data type: {type(data)}")
-    with wave.open(path, "wb") as out:
-        out.setnchannels(channels)
-        out.setsampwidth(2)
-        out.setframerate(audio_input.sample_rate)
-        out.writeframes(data)
+    """*audio_input* written to *path* as a WAV file (:func:`wav_bytes`)."""
+    data = wav_bytes(audio_input)  # refused input leaves no file behind
+    with open(path, "wb") as fh:
+        fh.write(data)
 
 
 class RegistryRecognitionEngine(SpeechRecognitionEngine):
@@ -65,8 +50,13 @@ class RegistryRecognitionEngine(SpeechRecognitionEngine):
         providers = get_speech_provider_registry().get_all_providers(DEFAULT_COMMAND_LANGUAGE)
         return any(provider.is_external or provider.is_available() for provider in providers)
 
-    async def _perform_speech_recognition(self, audio_input: AudioInput, language: str = "en") -> Dict[str, Any]:
-        """The registry's answer for *language*; raises when no provider can run."""
+    async def _perform_speech_recognition(
+        self, audio_input: AudioInput, language: str = "en", audio: Optional[SpeechAudio] = None
+    ) -> Dict[str, Any]:
+        """The registry's answer for *language*; raises when no provider can run.
+
+        A provider takes a file and reads it itself, so the shared decoding *audio* is not used here.
+        """
         # Imported here: the registry's providers import the engine this class extends.
         from voice_processing.providers import registry_init  # noqa: F401 -- registers the providers on import
         from voice_processing.providers import get_speech_provider_registry
@@ -74,7 +64,8 @@ class RegistryRecognitionEngine(SpeechRecognitionEngine):
         with tempfile.TemporaryDirectory() as work_dir:
             path = os.path.join(work_dir, "command.wav")
             await asyncio.to_thread(write_wav, audio_input, path)
-            outcome = await get_speech_provider_registry().transcribe_with_fallback(path, language)
+            with timed_by_caller():  # this engine scans the audio itself; a provider need not scan it again
+                outcome = await get_speech_provider_registry().transcribe_with_fallback(path, language)
         spoken = [segment for segment in outcome.segments if segment.text]
         if not spoken:
             return {"transcription": "", "confidence": 0.0, "alternatives": [], "language": "unknown"}

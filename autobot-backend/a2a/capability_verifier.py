@@ -153,6 +153,8 @@ async def _fetch_and_verify(remote_url: str) -> CapabilityReport:
         return CapabilityReport(verified=False, warnings=[f"Invalid agent URL: {exc}"])
     except aiohttp.ClientError as exc:
         return CapabilityReport(verified=False, warnings=[f"Agent card fetch error: {exc}"])
+    except TimeoutError:  # the total timeout can end the body read
+        return CapabilityReport(verified=False, warnings=["Agent card fetch error: timed out"])
 
     if status != 200:
         return CapabilityReport(
