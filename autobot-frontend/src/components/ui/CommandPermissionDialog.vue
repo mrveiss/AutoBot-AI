@@ -463,12 +463,12 @@ const getRiskVariant = (riskLevel: string): 'success' | 'warning' | 'info' | 'pr
 
 .comment-textarea:disabled {
   background: var(--bg-secondary);
-  color: var(--text-disabled);
+  color: var(--text-tertiary);
   cursor: not-allowed;
 }
 
 .comment-textarea::placeholder {
-  color: var(--text-disabled);
+  color: var(--text-tertiary);
   font-style: italic;
 }
 

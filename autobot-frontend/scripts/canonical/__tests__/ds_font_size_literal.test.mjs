@@ -59,6 +59,43 @@ describe("ds-font-size-literal (#19907)", () => {
     expect(await linesFlagged("a.vue", body)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
   });
 
+  it("TRIPS on a bound ternary, an attribute set by script and a value on the next line", async () => {
+    const body = [
+      '<text :font-size="big ? 8 : 10">',
+      "el.setAttribute('font-size', '10')",
+      "  font-size:",
+      "    13px;",
+      "const a = { fontSize: wide ? '14px' : undefined }",
+    ].join("\n");
+    expect(await linesFlagged("m.vue", body)).toEqual([1, 2, 3, 5]);
+  });
+
+  it("PASSES on numbers a script only computes with, and on comments", async () => {
+    const body = [
+      "const a = { fontSize: size ?? 14 }",
+      "const b = { fontSize: props.sizes[0] }",
+      "const c = { fontSize: fontSize.value * 2 }",
+      "const d = 1 // font-size: 13px",
+      "/* was",
+      "   font-size: 13px",
+      "*/",
+      "<!-- was",
+      '     <text font-size="10">',
+      "-->",
+    ].join("\n");
+    expect(await linesFlagged("n.vue", body)).toEqual([]);
+  });
+
+  it("still reads past a slash-star or a double slash that opens no comment", async () => {
+    const body = [
+      '<input accept="image/*">',
+      "const url = 'https://example.invalid'; const a = { fontSize: 14 }",
+      "const glob = '**/*.vue'",
+      ".a { font-size: 13px; } /* after */",
+    ].join("\n");
+    expect(await linesFlagged("o.vue", body)).toEqual([2, 4]);
+  });
+
   it("PASSES on tokens, relative units, keywords, computed names and look-alikes", async () => {
     const body = [
       ".a { font-size: var(--text-sm); }",
@@ -71,7 +108,7 @@ describe("ds-font-size-literal (#19907)", () => {
       "  --btn-font-size: 14px;",
       ".g { line-height: 1.5; font: var(--text-sm)/1.5 sans-serif; }",
       "/* font-size: 13px is documented here */",
-      " * font-size: 14px",
+      "/**\n * font-size: 14px\n */",
       "const a = { fontSize: '0.9em' }",
       "const b = { fontSize: props.size }",
       "interface P { fontSize?: number }",
@@ -94,10 +131,15 @@ describe("ds-font-size-literal (#19907)", () => {
     const body = (n) => Array.from({ length: n }, () => ".a { font-size: 13px; }").join("\n");
     await writeFile(file, body(count), "utf-8");
     expect(await rule.check(file)).toEqual([]);
-    await writeFile(file, body(count + 1), "utf-8");
-    expect((await rule.check(file)).map((d) => d.line)).toEqual([count + 1]);
-    await writeFile(file, body(count - 1), "utf-8");
-    expect((await rule.check(file)).map((d) => d.message)).toEqual([expect.stringContaining("lower the entry")]);
+    const messages = async (n) => {
+      await writeFile(file, body(n), "utf-8");
+      return (await rule.check(file)).map((d) => d.message);
+    };
+    const lines = Array.from({ length: count + 1 }, (_, i) => i + 1).join(", ");
+    expect(await messages(count + 1)).toEqual([expect.stringContaining(`${count + 1} found on lines ${lines}`)]);
+    expect(await messages(count - 1)).toEqual([expect.stringContaining(`lower its count to ${count - 1}`)]);
+    expect(await messages(0)).toEqual([expect.stringContaining("delete the line")]);
+    expect((await messages(0))[0]).toContain("baselines/ds_font_size_literal.txt");
   });
 
   it("is scoped to both apps, the kit and the plugins, tests left out", async () => {

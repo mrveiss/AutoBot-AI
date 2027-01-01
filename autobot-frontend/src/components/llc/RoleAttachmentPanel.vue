@@ -148,7 +148,7 @@ function submit(): void {
 
 .attachment-title {
   margin: 0 0 var(--spacing-xs);
-  font-size: var(--font-size-md);
+  font-size: var(--text-base);
   color: var(--text-primary);
 }
 
@@ -188,7 +188,7 @@ function submit(): void {
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
-  font-size: var(--font-size-md);
+  font-size: var(--text-sm);
   line-height: 1;
   padding: 0;
 }

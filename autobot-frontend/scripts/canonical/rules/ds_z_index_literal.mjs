@@ -29,13 +29,13 @@ const isScriptLiteral = (value) => NUMBER.test(value.replace(TOKEN_REF, ""));
 
 const DETECTORS = [
   // CSS: a style block, a style attribute, or CSS text inside a .ts string.
-  [/(?<![\w-])z-index\s*:\s*([^;}"'`]*)/g, isLiteral],
+  [/(?<![\w-])z-index\s*:\s*([^;}"'`\n]*)/g, isLiteral],
   // Script and template bindings: zIndex: 5, 'z-index': '5', el.style.zIndex = 5.
   [/(?:(?<![\w-])zIndex|['"]z-index['"])\s*[:=](?!=)\s*([^,;}\n]*)/g, isScriptLiteral],
-  [/setProperty\(\s*['"]z-index['"]\s*,\s*([^)]*)/g, isScriptLiteral],
+  [/setProperty\(\s*['"]z-index['"]\s*,\s*([^)\n]*)/g, isScriptLiteral],
   // Tailwind: z-50, -z-10 and an arbitrary z-[...].
   [/(?<![\w-])-?z-(\d+)(?![\w-])/g, () => true],
-  [/(?<![\w-])-?z-\[([^\]]*)\]/g, isLiteral],
+  [/(?<![\w-])-?z-\[([^\]\n]*)\]/g, isLiteral],
 ];
 
 export async function check(filePath) {

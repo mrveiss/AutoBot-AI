@@ -56,11 +56,8 @@ UNDEFINED_CSS_VAR_NAMES: dict[str, int] = {
     "--color-surface-hover": 3,
     "--color-warning-bg-light": 2,
     "--errmon-y": 1,
-    "--font-size-md": 6,
     "--ring-primary": 3,
     "--status-warning": 3,
-    "--text-disabled": 2,
-    "--text-tertiary-alpha-10": 1,
     "--token-name": 1,
 }
 
@@ -68,4 +65,5 @@ UNDEFINED_CSS_VAR_NAMES: dict[str, int] = {
 # History: #18244 -6 (three vars cleared); #18819 -5 (ErrorBanner, ui/BaseAlert);
 # #22198 -5 (--bg-backdrop, --color-background-secondary cleared);
 # #22851 -62 (legacy terminal and replaced UI deleted; 31 names cleared, 9 lowered).
-TOTAL_SITES = 41
+# #19907 -9 (--font-size-md, --text-disabled, --text-tertiary-alpha-10 cleared).
+TOTAL_SITES = 32

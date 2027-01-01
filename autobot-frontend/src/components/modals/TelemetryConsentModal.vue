@@ -169,7 +169,7 @@ async function updateConsent(enabled: boolean) {
 }
 
 .consent-intro {
-  font-size: var(--font-size-md);
+  font-size: var(--text-base);
   color: var(--text-primary);
   line-height: 1.6;
   margin: 0;

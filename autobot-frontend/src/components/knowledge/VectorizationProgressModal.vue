@@ -314,7 +314,7 @@ const allCompleted = computed(() => {
 }
 
 .status-unknown .status-icon {
-  background: var(--text-tertiary-alpha-10);
+  background: var(--bg-tertiary);
   color: var(--text-muted);
 }
 

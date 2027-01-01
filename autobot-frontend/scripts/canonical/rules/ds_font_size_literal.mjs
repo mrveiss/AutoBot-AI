@@ -1,9 +1,7 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-
 import { makeDiagnostic } from "../diagnostic.mjs";
+import { readBaseline } from "../kit.mjs";
 import { literalsIn } from "../literals.mjs";
 
 export { EXTENSIONS, TARGETS } from "../literals.mjs";
@@ -26,36 +24,40 @@ export function isLiteral(value) {
   return ABSOLUTE_LENGTH.test(value.replace(TOKEN_REF, ""));
 }
 
-/** A script value may also be a bare number, which a chart or a terminal reads as pixels. */
+//: A ternary that picks between written numbers: x ? 8 : 10.
+const NUMBER_TERNARY = /\?\s*['"`]?\.?\d[\d.]*[a-z]*['"`]?\s*:\s*['"`]?\.?\d/;
+
+/**
+ * A script value is a literal when it is a number (a chart or a terminal reads it as pixels), holds a
+ * quoted length, or picks between numbers. A number a computation or a fallback merely uses is not.
+ */
 function isScriptLiteral(value) {
-  const rest = value.replace(TOKEN_REF, "").replace(/\d*\.?\d+(?:em|%)/g, "");
-  return /(?<![\w$.-])\.?\d/.test(rest);
+  const rest = value.replace(TOKEN_REF, "").replace(/\d*\.?\d+(?:em|%)/g, "").trim();
+  const quotedLength = /['"`]/.test(rest) && ABSOLUTE_LENGTH.test(rest);
+  return /^['"`]?\.?\d/.test(rest) || quotedLength || NUMBER_TERNARY.test(rest);
 }
 
 const DETECTORS = [
   // CSS: a style block, a style attribute, or CSS text inside a .ts string.
-  [/(?<![\w-])font-size\s*:\s*([^;}"'`]*)/g, isLiteral],
+  [/(?<![\w-])font-size\s*:\s*([^;}"'`\n]*)/g, isLiteral],
   // The `font:` shorthand, in CSS and as a canvas or chart option.
   [/(?<![\w-])font\s*:\s*['"`]?([^;}"'`\n]*)/g, isLiteral],
   [/\.font\s*=\s*['"`]([^'"`\n]*)/g, isLiteral],
   // Script and template bindings: fontSize: 14, 'font-size': '11px', el.style.fontSize = '12px'.
   [/(?:(?<![\w-])fontSize|['"]font-size['"])\s*[:=](?!=)\s*([^,;}\n]*)/g, isScriptLiteral],
-  // SVG: font-size="10", in user units.
-  [/(?<![\w-]):?font-size="'?([\d.]+(?:rem|px|pt)?)'?"/g, () => true],
+  // Script calls: setAttribute('font-size', '10'), d3's .attr() and .style().
+  [/(?:setAttribute|setProperty|\.attr|\.style)\(\s*['"]font-size['"]\s*,\s*([^)\n]*)/g, isScriptLiteral],
+  // SVG: font-size="10" in user units, and the bound :font-size="x ? 8 : 10".
+  [/(?<![\w-]):?font-size="([^"\n]*)"/g, isScriptLiteral],
   // Tailwind: text-[13px].
-  [/(?<![\w-])text-\[([^\]]*)\]/g, isLiteral],
+  [/(?<![\w-])text-\[([^\]\n]*)\]/g, isLiteral],
 ];
 
-const BASELINE = fileURLToPath(new URL("../baselines/ds_font_size_literal.txt", import.meta.url));
+const BASELINE_NAME = "ds_font_size_literal.txt";
+const BASELINE_PATH = `autobot-frontend/scripts/canonical/baselines/${BASELINE_NAME}`;
 
 /** The recorded files and how many literals each still holds. */
-const WAIVED_FILES = new Map(
-  readFileSync(BASELINE, "utf-8")
-    .split("\n")
-    .filter((line) => line.trim() && !line.startsWith("#"))
-    .map((line) => line.split("\t"))
-    .map(([file, count]) => [file, Number(count)]),
-);
+const WAIVED_FILES = readBaseline(BASELINE_NAME);
 
 export const waivedFilesForTest = () => new Map(WAIVED_FILES);
 
@@ -72,18 +74,26 @@ const report = (filePath, line, col, message, snippet) =>
     fixHint: FIX_HINT,
   });
 
+/** Why a recorded file no longer matches its entry, or "" when it does. */
+function mismatch(recorded, hits) {
+  const found = `${recorded} literal font sizes recorded, ${hits.length} found`;
+  if (hits.length === 0) return `${found} -- delete the line for this file in ${BASELINE_PATH}`;
+  if (hits.length < recorded) return `${found} -- lower its count to ${hits.length} in ${BASELINE_PATH}`;
+  if (hits.length === recorded) return "";
+  // Which of them is new is not known from a count, so all are named.
+  const lines = hits.map((h) => h.idx + 1).join(", ");
+  return `${found} on lines ${lines} -- convert the new one; the count in ${BASELINE_PATH} only goes down`;
+}
+
 export async function check(filePath) {
   const hits = await literalsIn(filePath, RULE_ID, DETECTORS);
   const norm = filePath.split("\\").join("/");
   const recorded = [...WAIVED_FILES].find(([f]) => norm.endsWith(f))?.[1] ?? 0;
-  // The list only shrinks: a file holding fewer than recorded must lower its count in the same change.
-  if (hits.length < recorded) {
-    const message = `${recorded} literal font sizes recorded, ${hits.length} found -- lower the entry in ${RULE_ID}'s baseline`;
-    return [report(filePath, 1, 0, message, "")];
+  if (recorded > 0) {
+    const message = mismatch(recorded, hits);
+    return message ? [report(filePath, (hits[0]?.idx ?? 0) + 1, 0, message, "")] : [];
   }
-  return hits
-    .slice(recorded)
-    .map(({ idx, col, line }) =>
-      report(filePath, idx + 1, col, "literal font-size -- use a --text-* / --aui-text-* token", line.trim().slice(0, 120)),
-    );
+  return hits.map(({ idx, col, line }) =>
+    report(filePath, idx + 1, col, "literal font-size -- use a --text-* / --aui-text-* token", line.trim().slice(0, 120)),
+  );
 }

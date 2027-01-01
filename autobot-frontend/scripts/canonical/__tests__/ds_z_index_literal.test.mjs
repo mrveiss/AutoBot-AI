@@ -75,7 +75,7 @@ describe("ds-z-index-literal (#19907)", () => {
       "  --z-10: 10;",
       ".d { max-z-index: 4; }",
       "/* z-index: 5 is documented here */",
-      " * z-index: 6",
+      "/**\n * z-index: 6\n */",
       '<div style="z-index: var(--z-10)" class="p-4">',
       '<div class="z-(--z-50) z-[var(--z-dropdown)] z-dropdown z-auto">',
       "const a = { zIndex: 'var(--z-50)' }",
@@ -84,6 +84,11 @@ describe("ds-z-index-literal (#19907)", () => {
       "const re = /[a-z-9]/",
     ].join("\n");
     expect(await linesFlagged("b.vue", body)).toEqual([]);
+  });
+
+  it("PASSES on a literal inside a trailing, block or HTML comment", async () => {
+    const body = ["const a = 1 // z-index: 5", "/* was", "   z-index: 5", "*/", "<!-- was", "  z-index: 5", "-->"];
+    expect(await linesFlagged("m.vue", body.join("\n"))).toEqual([]);
   });
 
   it("honours the line waiver", async () => {

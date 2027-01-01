@@ -1,7 +1,8 @@
 # Frozen baseline for ds-font-size-literal (#19907). Shrink-only: lower or delete a line in the change that removes a literal; never add or raise one.
 # Boundary: .vue, .css, .scss and .ts under autobot-frontend/src, autobot-slm-frontend/src, libs/autobot-ui/src and autobot-plugins, tests left out.
 # Counted: font-size and font: in CSS, fontSize / 'font-size' in script, SVG font-size="", Tailwind text-[13px]; rem, px, pt and bare numbers in script.
-# Not counted: em and % (relative to the parent), custom property declarations, chart options spelled `size:`, names computed at run time.
+# Not counted: em and % (relative to the parent), custom property declarations, chart options spelled `size:`, names computed at run time,
+# and in script a number that a computation or a fallback only uses (size ?? 14, value * 2, Math.max(10, x)).
 # Format: repo-relative path<TAB>count.
 autobot-frontend/src/components/admin/HealthBar.vue	2
 autobot-frontend/src/components/agents/AgentTaskDetail.vue	2

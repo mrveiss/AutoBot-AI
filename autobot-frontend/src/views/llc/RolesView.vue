@@ -929,7 +929,7 @@ onMounted(loadRoles)
 
 .roles-section-title {
   margin: 0 0 var(--spacing-xs);
-  font-size: var(--font-size-md);
+  font-size: var(--text-base);
   color: var(--text-primary);
 }
 
@@ -979,7 +979,7 @@ onMounted(loadRoles)
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
-  font-size: var(--font-size-md);
+  font-size: var(--text-sm);
   line-height: 1;
   padding: 0;
 }

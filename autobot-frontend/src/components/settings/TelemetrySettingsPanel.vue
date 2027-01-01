@@ -211,7 +211,7 @@ function announceChange(message: string): void {
   display: flex;
   align-items: center;
   gap: var(--spacing-sm);
-  font-size: var(--font-size-md);
+  font-size: var(--text-base);
   font-weight: 600;
   color: var(--text-primary);
   margin-bottom: var(--spacing-sm);
