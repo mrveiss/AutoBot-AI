@@ -24,6 +24,7 @@ let _unavailableNotifiedAt = 0
 let _voiceListFailures = 0
 let _voiceListFailedAt = 0
 let _tapHintNotifiedAt = 0
+let _voiceNotOfferedAt = 0
 
 // #11802: shared in-flight voice-list fetch. useApiResource aborts the prior request on every new load(), so
 // concurrent voice checks must await ONE fetch instead of racing and cancelling each other.
@@ -44,6 +45,19 @@ export function notifySpeechUnavailable(): void {
   _unavailableNotifiedAt = now
   logger.warn('TTS service cannot be reached')
   useToast().showToast(i18n.global.t('voice.speechUnavailable'), 'warning')
+}
+
+/** #24385: a chosen voice that is not offered gave way to the default one; a burst says so once. */
+export function notifyVoiceNotOffered(): void {
+  const now = Date.now()
+  if (now - _voiceNotOfferedAt < NOTICE_COOLDOWN) return
+  _voiceNotOfferedAt = now
+  useToast().showToast(i18n.global.t('voice.voiceNotOffered'), 'info')
+}
+
+/** #24385: the voice connection refused this person; the caller asks no more, so this is said once. */
+export function notifySpeechNotPermitted(): void {
+  useToast().showToast(i18n.global.t('voice.speechNotPermitted'), 'warning')
 }
 
 /** #12503: the browser blocks sound until a gesture; a burst of chunks says so once. */

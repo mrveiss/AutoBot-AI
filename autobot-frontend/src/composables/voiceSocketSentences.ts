@@ -7,12 +7,22 @@
 // (#13299), and the socket audio still on its way to the timeline. Each sentence is known by the id sent with it,
 // which the server echoes: the same text can be asked for twice.
 
-import { notifySpeechUnavailable } from '@/composables/voiceOutputNotices'
+import { notifySpeechUnavailable, notifyVoiceNotOffered } from '@/composables/voiceOutputNotices'
 import { usePreferences } from '@/composables/usePreferences'
 import { useVoiceProfiles } from '@/composables/useVoiceProfiles'
 
 /** The backend's code for a sentence that could not be synthesised. */
 export const SPEECH_UNAVAILABLE_CODE = 'voice.speech_unavailable'
+/** The backend's code for a named voice this person is not offered (#24385). */
+export const VOICE_NOT_OFFERED_CODE = 'voice.not_offered'
+
+/** Stop asking for a refused voice: the chosen one is let go, and the personality's is read again. */
+export function dropRefusedVoice(voiceId: string): void {
+  const { selectedVoiceId, selectVoice, fetchPersonalityVoice } = useVoiceProfiles()
+  if (selectedVoiceId.value === voiceId) selectVoice('')
+  void fetchPersonalityVoice()
+  notifyVoiceNotOffered()
+}
 
 /** A sentence as it was asked for: saying it again uses the same voice and language. */
 export interface Sentence {
@@ -116,7 +126,15 @@ export function handleSentenceError(
   const at = _at(msg.sentence_id)
   if (at < 0) return
   // A "speak" that a newer one replaces: neither said again nor reported, also before the newer one starts.
-  if (_awaited[at].reply && _awaited.slice(at + 1).some((later) => later.reply)) return
+  const replaced = _awaited[at].reply && _awaited.slice(at + 1).some((later) => later.reply)
+  if (msg.code === VOICE_NOT_OFFERED_CODE) {
+    // Not spoken, and no end follows: said once more without naming a voice, which is not refused.
+    const [refused] = _awaited.splice(at, 1)
+    dropRefusedVoice(refused.voiceId)
+    if (!replaced) sayAgain({ ...refused, voiceId: '' })
+    return
+  }
+  if (replaced) return
   if (msg.code === 'sentence_queue_full') {
     sayAgain(_awaited.splice(at, 1)[0]) // refused: nothing will end it, and none of it was heard
     return

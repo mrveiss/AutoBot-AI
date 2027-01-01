@@ -17,25 +17,33 @@ from auth_middleware import get_current_user
 from autobot_shared.auth.permissions import ADMIN_ROLES, is_admin_role, role_value
 from services.personality_service import get_personality_manager
 
-#: The right of the role table that listing the voices takes.
+#: The right of the role table that listing the voices and the voice connection take.
 SPEAK_RIGHT = "allow_voice_speak"
+#: The code a named voice that is not offered is refused with; the page then uses the default voice.
+VOICE_NOT_OFFERED_CODE = "voice.not_offered"
 #: All a non-administrator is told about a voice: no consent record, no creation date.
 _LISTED_FIELDS = ("id", "name", "builtin")
+_ADMIN_REQUIRED = "Admin permission required for this operation"
 
 
-def _refuse_non_admin(request: Request, user: dict) -> None:
+def _refuse_non_admin(request: Request, user: dict, detail: str | dict = _ADMIN_REQUIRED) -> None:
     """403, recorded as every administrator gate records its refusals."""
     from auth_rbac import audit_role_denied  # noqa: PLC0415  (auth_rbac imports the auth middleware)
 
     audit_role_denied(user, sorted(ADMIN_ROLES), role_value(user.get("role")).lower(), request)
-    raise HTTPException(status_code=403, detail="Admin permission required for this operation")
+    raise HTTPException(status_code=403, detail=detail)
+
+
+def may_speak(security_layer, user: dict) -> bool:
+    """Whether the role table gives *user* the speak right."""
+    return security_layer.check_permission(role_value(user.get("role")), SPEAK_RIGHT)
 
 
 async def require_voice_list(request: Request, current_user: dict = Depends(get_current_user)) -> dict:
     """The gate of ``GET /voices``: a signed-in user who may have speech, or the service the route names (#16333)."""
     if current_user.get("service"):
         return current_user
-    if not request.app.state.security_layer.check_permission(role_value(current_user.get("role")), SPEAK_RIGHT):
+    if not may_speak(request.app.state.security_layer, current_user):
         raise HTTPException(status_code=403, detail="Permission denied to list voices.")
     return current_user
 
@@ -60,14 +68,36 @@ def voices_for(user: dict, voices: list[dict]) -> list[dict]:
     ]
 
 
+class OfferedVoices:
+    """Which voices *user* may name: the one rule of the routes and of the voice connection.
+
+    The built-in voices are asked of the speech service once and remembered, so a connection that keeps this
+    does not ask for every sentence. The active personality is read on every check: when an administrator
+    changes its voice, the next sentence is judged by the new one.
+    """
+
+    def __init__(self, user: dict, provider: Callable) -> None:
+        self._user = user
+        self._provider = provider
+        self._builtin: set[str] | None = None
+
+    async def offers(self, voice_id: str) -> bool:
+        """Whether *voice_id*, as the caller named it (empty: none named), may be used."""
+        if not voice_id or is_admin_role(self._user.get("role")) or voice_id in _personality_voices():
+            return True
+        if self._builtin is None:
+            voices = await self._provider().list_voices()
+            self._builtin = {voice.get("id") for voice in voices if voice.get("builtin")}
+        return voice_id in self._builtin
+
+
 async def require_offered_voice(request: Request, user: dict, voice_id: str, provider: Callable) -> None:
     """403 when a non-administrator names a voice that :func:`voices_for` would not offer them."""
-    if not voice_id or is_admin_role(user.get("role")) or voice_id in _personality_voices():
-        return
     with speech_failures():
-        voices = await provider().list_voices()
-    if not any(voice.get("id") == voice_id and voice.get("builtin") for voice in voices):
-        _refuse_non_admin(request, user)
+        offered = await OfferedVoices(user, provider).offers(voice_id)
+    if not offered:
+        detail = {"code": VOICE_NOT_OFFERED_CODE, "message": "That voice is not available"}
+        _refuse_non_admin(request, user, detail)
 
 
 def require_admin_for_playback(request: Request, user: dict, play_locally: bool) -> None:
