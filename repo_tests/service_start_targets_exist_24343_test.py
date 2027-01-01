@@ -122,6 +122,7 @@ def test_the_native_playbook_takes_the_npu_worker_from_its_role() -> None:
     plays = yaml.safe_load(text)
     (tasks,) = [play["tasks"] for play in plays if play.get("hosts") == "npu"]
     (role,) = [task for task in tasks if "ansible.builtin.include_role" in task]
-    assert role["ansible.builtin.include_role"] == {"name": "npu-worker"}
+    assert role["ansible.builtin.include_role"] == {"name": "npu-worker", "apply": {"tags": ["npu"]}}
     assert role["vars"]["host_roles_known"] is False, "the role's wrong-node clean-up must remove nothing here"
+    assert role["vars"]["npu_retire_legacy_dirs"] is False, "nor may its legacy clean-up"
     assert "autobot-npu-worker.service" not in text and "autobot-ai-stack.service" not in text

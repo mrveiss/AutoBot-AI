@@ -22,6 +22,9 @@ StartLimitBurst=5
 Type=simple
 User={{ npu_user }}
 Group={{ npu_group }}
+{% if npu_device_groups | default([]) %}
+SupplementaryGroups={{ npu_device_groups | join(' ') }}
+{% endif %}
 WorkingDirectory={{ npu_install_dir }}
 Environment="PATH={{ npu_install_dir }}/venv/bin:/usr/local/bin:/usr/bin:/bin"
 EnvironmentFile={{ npu_install_dir }}/.env

@@ -6,6 +6,7 @@
 
 - name: Prepare All VMs
   hosts: all
+  tags: [frontend, npu]  # a tagged run needs the service user and folders too
   become: true
   gather_facts: true
 
@@ -241,6 +242,7 @@
 # Deploy Frontend natively on VM1
 - name: Deploy Frontend Natively
   hosts: frontend
+  tags: [frontend]
   become: true
   vars: *deploy_paths
 
@@ -248,6 +250,8 @@
     - name: Install Node.js
       ansible.builtin.include_role:
         name: nodejs
+        apply:
+          tags: [frontend]
 
     - name: Copy frontend source files from deployment directory
       copy:
@@ -374,6 +378,7 @@
 # Deploy NPU Worker natively on VM2 with hardware acceleration
 - name: Deploy NPU Worker Service Natively
   hosts: npu
+  tags: [npu]
   become: true
   vars: *deploy_paths
 
@@ -386,6 +391,15 @@
         apt install -y intel-level-zero-gpu intel-media-va-driver-non-free intel-media-driver
       args:
         creates: /etc/apt/sources.list.d/intel-graphics.list
+
+    # roles/npu-worker does not install these: level-zero is not in Ubuntu's archive, which the role relies on.
+    - name: Install the OpenCL and Level Zero runtime for NPU Worker
+      apt:
+        name:
+          - intel-opencl-icd
+          - level-zero
+        state: present
+        update_cache: true
 
     - name: Copy AutoBot source code for NPU Worker
       synchronize:
@@ -411,14 +425,28 @@
         name: "{{ autobot.group }}"
         system: true
 
+    # As the common role creates it; the NPU role gives its shared log folder to this user.
+    - name: Create the autobot user
+      user:
+        name: "{{ autobot.user }}"
+        group: "{{ autobot.group }}"
+        comment: "AutoBot Service User"
+        home: "{{ autobot.home_dir }}"
+        shell: /bin/bash
+        create_home: true
+
     # #24343: the worker, its venv, unit and firewall rule come from roles/npu-worker, the one definition
     # the normal deploy uses. This play wrote its own unit for a module that does not exist.
     - name: Install the NPU worker through its role
       ansible.builtin.include_role:
         name: npu-worker
+        apply:
+          tags: [npu]
       vars:
         code_source_dir: "{{ deployed_src_root }}"  # the tree synced above
-        host_roles_known: false  # this play installs only: the role's wrong-node clean-up removes nothing
+        # This play only installs: neither of the role's two clean-up steps removes a folder.
+        host_roles_known: false
+        npu_retire_legacy_dirs: false
 
 
 # Deploy AI Stack natively on VM4
@@ -630,18 +658,39 @@
         autobot_shared_manifests_staged: true
         browser_constraints_file: "{{ deployed_src_root }}/constraints/shared.txt"
 
+    # #24343: systemd knows no `&`, and ExecStartPre blocks, so the browser service never got past it.
+    - name: Create the virtual display service
+      copy:
+        content: |
+          [Unit]
+          Description=AutoBot Browser Display
+          After=network.target
+          StartLimitIntervalSec=120
+          StartLimitBurst=5
+
+          [Service]
+          Type=simple
+          User=autobot-service
+          ExecStart=/usr/bin/Xvfb :99 -screen 0 1920x1080x24
+          Restart=on-failure
+          RestartSec=10
+
+          [Install]
+          WantedBy=multi-user.target
+        dest: /etc/systemd/system/autobot-browser-display.service
+
     - name: Create Playwright service
       copy:
         content: |
           [Unit]
           Description=AutoBot Browser Service
-          After=network.target
+          After=network.target autobot-browser-display.service
+          Requires=autobot-browser-display.service
 
           [Service]
           Type=simple
           User=autobot-service
           WorkingDirectory={{ deployed_src_root }}
-          ExecStartPre=/usr/bin/Xvfb :99 -screen 0 1920x1080x24 &
           ExecStart=/usr/bin/node {{ deployed_src_root }}/autobot-browser-worker/playwright-server.js
           Environment="PLAYWRIGHT_PORT={{ browser_port }}"
           Environment="DISPLAY=:99"
@@ -680,6 +729,7 @@
         state: started
         daemon_reload: true
       loop:
+        - autobot-browser-display
         - autobot-browser
         - vnc-server
 
@@ -715,6 +765,7 @@
           'autobot-aiml':
             - ollama
           'autobot-browser':
+            - autobot-browser-display
             - autobot-browser
             - vnc-server
 
