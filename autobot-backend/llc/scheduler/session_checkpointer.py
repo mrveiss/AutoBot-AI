@@ -36,6 +36,7 @@ from user_management.database import get_async_session_factory
 from ..models.enums import LLCRunStatus
 from ..models.heartbeat_run import LLCHeartbeatRun
 from ..services.run_checkouts import ReleasedCheckout, ReleaseWhy, drop_released_fences, release_checkouts_for_run
+from ..services.run_liveness import stall_cutoff
 
 logger = get_logger(__name__)
 
@@ -231,6 +232,9 @@ async def recover_orphaned_queued_runs() -> None:
     tells it, not ``created_at``, which is old for a resumed run. Should a task still be that late, it does not run
     beside the recovery: only a ``queued`` run can be claimed (``run_status._claim_running``).
 
+    A row that is unchanged for longer than the stall limit (``LLC_RUN_STALL_TIMEOUT_SECONDS``) is stale work: its
+    agent is not woken for it. The stalled-run sweep closes it with its reason, and it does not keep the agent busy.
+
     Each worker asks at each poll; the row locks give each run to one of them. Never raises.
     """
     orphaned = (
@@ -238,6 +242,7 @@ async def recover_orphaned_queued_runs() -> None:
         .where(
             LLCHeartbeatRun.status == LLCRunStatus.QUEUED.value,
             LLCHeartbeatRun.updated_at < now_utc() - timedelta(seconds=QUEUED_RUN_GRACE_SECONDS),
+            LLCHeartbeatRun.updated_at > stall_cutoff(),
         )
         .with_for_update(skip_locked=True)
     )

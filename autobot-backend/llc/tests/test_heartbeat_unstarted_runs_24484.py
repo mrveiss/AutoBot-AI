@@ -25,6 +25,7 @@ from llc.models.enums import LLCRunStatus
 from llc.models.heartbeat_run import LLCHeartbeatRun
 from llc.scheduler import run_status, session_checkpointer
 from llc.scheduler.run_status import RunSuperseded, mark_running
+from llc.services.run_liveness import stall_timeout_seconds
 from llc.tests import test_heartbeat_controls_24484 as _controls
 from services.delegated_heartbeat import DelegatedHeartbeat
 from testkit.fake_async_session import FakeAsyncSession
@@ -54,10 +55,16 @@ async def _status(factory, run_id: uuid.UUID) -> str:  # noqa: ANN001
 
 
 @pytest.fixture
-def poll(factory, monkeypatch):  # noqa: ANN001, ANN201
+def schedule():  # noqa: ANN201
+    """The Redis client the recovery puts an agent on the schedule with."""
+    return AsyncMock()
+
+
+@pytest.fixture
+def poll(factory, schedule, monkeypatch):  # noqa: ANN001, ANN201
     """One poll of the session checkpointer."""
     monkeypatch.setattr(session_checkpointer, "get_async_session_factory", lambda: factory)
-    monkeypatch.setattr(session_checkpointer, "get_async_redis_client", AsyncMock(return_value=AsyncMock()))
+    monkeypatch.setattr(session_checkpointer, "get_async_redis_client", AsyncMock(return_value=schedule))
     return session_checkpointer.SessionCheckpointer()._tick
 
 
@@ -78,6 +85,22 @@ async def test_a_run_left_queued_by_a_stopped_process_frees_its_agent(
     await controls.start_pending()
     (request,) = await _requests(factory, node.agent_id)
     assert len(dispatched) == 2 and request.consumed_by_run_id == dispatched[1][1]
+
+
+@pytest.mark.parametrize(("past_the_stall_limit", "woken"), [(-60, True), (60, False)], ids=["recent", "stale"])
+async def test_a_stale_queued_run_is_kept_for_the_sweep_and_wakes_nobody(
+    factory, dispatched, controls, poll, schedule, past_the_stall_limit, woken  # noqa: ANN001
+) -> None:
+    node = await _agent(factory, ACTIVE)
+    await controls.wakeup(node.agent_id)
+    ((_, left, _),) = dispatched
+    unchanged = timedelta(seconds=stall_timeout_seconds() + past_the_stall_limit)
+    await _change(factory, left, created_at=now_utc() - unchanged, updated_at=now_utc() - unchanged)
+
+    await poll()
+
+    assert await _status(factory, left) == (LLCRunStatus.INTERRUPTED.value if woken else QUEUED)
+    assert [set(call.args[1]) for call in schedule.zadd.await_args_list] == ([{node.agent_id}] if woken else [])
 
 
 @pytest.mark.parametrize("created", [timedelta(0), timedelta(days=1)], ids=["new", "resumed"])

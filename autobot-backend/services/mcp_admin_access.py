@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+import uuid
 from dataclasses import replace
 from json import JSONDecodeError
 from typing import Any, Awaitable, Callable, Dict, Optional
@@ -69,6 +70,24 @@ async def administrator_now(user_id: Optional[str]) -> bool:
         return True
     current = await current_role_of(user_id) if user_id else None
     return current is not None and is_admin_role(current)
+
+
+def names_an_account(user_id: Optional[str]) -> bool:
+    """Whether *user_id* is an id :func:`administrator_now` can check: an account id.
+
+    With authentication off there are no accounts to read, and any id will do.
+    """
+    from auth_middleware import get_auth_middleware  # noqa: PLC0415  (imports this module)
+
+    if user_id is None:
+        return False
+    if not get_auth_middleware().enable_auth:
+        return True
+    try:
+        uuid.UUID(user_id)
+    except ValueError:
+        return False
+    return True
 
 
 async def role_for_dispatch(user_id: Optional[str], role: str, bridge: str, tool: str) -> str:

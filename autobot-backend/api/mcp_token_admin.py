@@ -38,6 +38,7 @@ from models.approval import Approval
 from services.approval_gate_service import ApprovalGateService
 from services.audit.taxonomy import AuditAction
 from services.kb_cleanup_proposals import cleanup_proposal, create_proposal_once, record_cleanup_proposed
+from services.mcp_admin_access import names_an_account
 from services.mcp_client_tokens import list_tokens, older_form_ids, remove_token, store_token
 from services.mcp_token_rekey_action import ACTION, RESOURCE, register_mcp_token_rekey_action
 
@@ -83,7 +84,7 @@ class TokenRecord(BaseModel):
     created_at: float
     last_used: float | None
     masked_secret: str  # fixed-width; token_id and label identify the token (#18221)
-    mint_again: bool  # it names no minter: code.* then serves only unowned and public sources (#22437)
+    mint_again: bool  # it names no account as its minter, so code.* serves it less or nothing (#22437)
 
 
 class CreateTokenResponse(BaseModel):
@@ -215,7 +216,8 @@ async def list_mcp_tokens(
     """List all active MCP tokens.
 
     Secrets are masked so the response is safe to log and display in the admin
-    UI.  ``mint_again`` marks a token that does not name its minter.
+    UI.  ``mint_again`` marks a token that does not name the account of its
+    minter; with sign-in off there are no accounts, and any minter will do.
     """
     records = [
         TokenRecord(
@@ -225,7 +227,7 @@ async def list_mcp_tokens(
             created_at=data["created_at"],
             last_used=data.get("last_used"),
             masked_secret=REDACTED_PLACEHOLDER,
-            mint_again=data.get("minted_by") is None,
+            mint_again=not names_an_account(data.get("minted_by")),
         )
         for data in await list_tokens(await _get_redis())
     ]

@@ -20,6 +20,7 @@ from api.codebase_analytics.source_models import SourceAccess
 from mcp_server.autobot_server import AutoBotMCPServer
 from mcp_server.code_graph_tools import _MINTER_REFUSED, MINTED_BY
 from services import mcp_admin_access
+from services.mcp_admin_access import current_role_of
 from services.mcp_client_tokens import store_token
 from testkit.fake_graph_collection import SOURCE, FakeGraphCollection, sample_records
 
@@ -73,6 +74,18 @@ async def test_a_minter_who_lost_the_role_is_refused_and_an_administrator_is_ser
     assert await _call(name) == REFUSED
     assert (world.graph.reads, world.similar.await_count) == (reads, searches)
     world.role.assert_awaited_with(MINTER)
+
+
+@pytest.mark.asyncio
+async def test_an_account_that_cannot_be_read_is_refused_without_a_claim_about_the_person(world):
+    await _token(world, minted_by=MINTER)
+    world.role.side_effect = current_role_of  # the real one, on an account store that does not answer
+    unread = AsyncMock(side_effect=ConnectionError("down"))
+    with patch("services.workflow_automation.command_step.current_role", unread):
+        answer = await _call("code.affected")
+    unread.assert_awaited_once_with(MINTER)
+    assert answer == REFUSED and world.graph.reads == 0
+    assert "could not be confirmed" in answer["error"] and "no longer" not in answer["error"]
 
 
 @pytest.mark.asyncio

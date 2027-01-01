@@ -8,7 +8,7 @@ Redis layout (database ``main``)::
 
     mcp:token:by_digest:{digest}  JSON record {token_id, scopes, label, created_at, last_used, minted_by}
     mcp:token:id:{token_id}       "sha256:{digest}", to find the record for the list and for a revoke
-    mcp:tokens:index              set of token ids
+    mcp:tokens:index              set of token ids; a token that is not in it is refused
 
 A token in the older form has its record under ``mcp:token:by_secret:{secret}`` and the secret under its id, and
 no ``minted_by``. It keeps working as it is. Nothing here changes its form except :func:`rekey_token`, which only
@@ -74,7 +74,8 @@ async def use_token(redis: Any, secret: str) -> dict[str, Any] | None:
     """The record of the token with this *secret*, stamped as used now; None when there is none.
 
     The digest is asked first and, after the older form, again: an approved re-key can move the record between two
-    steps. The stamp writes over a record, never a new one, so a token removed meanwhile is refused (#24080).
+    steps. A token that is not in the list is refused: minting adds it to the list with its record, in one
+    transaction. The stamp writes over a record, never a new one, so a token removed meanwhile is refused (#24080).
     """
     key = _digest_record_key(content_digest(secret))
     with _no_command_in_errors():
@@ -82,6 +83,8 @@ async def use_token(redis: Any, secret: str) -> dict[str, Any] | None:
             if (raw := await redis.get(candidate)) is None:
                 continue
             record = json.loads(decode_redis_value(raw))
+            if not await redis.sismember(_INDEX_KEY, record["token_id"]):
+                return None
             record["last_used"] = time.time()
             if await redis.set(candidate, json.dumps(record, ensure_ascii=False), xx=True):
                 return record

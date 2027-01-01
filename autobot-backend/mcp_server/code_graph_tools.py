@@ -153,7 +153,7 @@ def _queries() -> Any:
 
 
 _REFUSED = "Code source not accessible"
-_MINTER_REFUSED = "The person who minted this token may no longer read code"
+_MINTER_REFUSED = "It could not be confirmed that the person who minted this token may read code now"
 # The caller-facing refusals: 404 keeps cross-tenant existence undisclosed, 503 is a registry fault (endpoints/shared).
 _REFUSALS: Dict[int, str] = {404: "Code source not found", 503: "Code source registry unavailable"}
 
@@ -168,7 +168,7 @@ class CodeGraphToolsMixin:
 
         minted_by = MINTED_BY.get()
         if minted_by is not None and not await administrator_now(minted_by):
-            logger.info("code.* refused: the minter of the token is not an administrator now")
+            logger.info("code.* refused: the minter of the token is not confirmed as an administrator now")
             return {"error": _MINTER_REFUSED, "source_id": source_id}
         try:
             await authorize_source_access(source_id, _MCP_SOURCE_PRINCIPAL if minted_by is None else {"id": minted_by})

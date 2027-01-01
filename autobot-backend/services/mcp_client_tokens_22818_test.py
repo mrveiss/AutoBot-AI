@@ -164,6 +164,23 @@ async def test_a_revoke_removes_every_form(redis, store, form):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("form", ["old", "new"])
+async def test_a_token_that_is_not_in_the_list_is_refused(redis, store, form):
+    if form == "old":
+        _plant_old(store)
+    else:
+        await tokens.store_token(redis, RAW, _record())
+    assert (await tokens.use_token(redis, RAW))["token_id"] == TOKEN_ID
+    store.srem("mcp:tokens:index", TOKEN_ID)
+    store.delete(OLD_ID_KEY)
+    before = _everything(store)
+
+    assert await tokens.use_token(redis, RAW) is None
+    assert await tokens.list_tokens(redis) == []
+    assert _everything(store) == before  # refused without a stamp, and nothing is deleted
+
+
+@pytest.mark.asyncio
 async def test_sign_in_and_rate_limit_use_the_one_digest(redis, store):
     await tokens.store_token(redis, RAW, _record())
     window = AsyncMock(return_value=True)
