@@ -85,3 +85,97 @@ register_env_var(
         component="execution",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODEEXEC_IMPORT_ALLOWLIST",
+        type=str,
+        default="autobot_tools,asyncio,json,re,math",
+        description="Modules sandboxed code may import.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODEEXEC_BUILTINS_ALLOWLIST",
+        type=str,
+        default=(
+            "len,range,enumerate,zip,sorted,reversed,sum,min,max,abs,round,all,any,map,filter,"
+            "str,int,float,bool,list,dict,set,tuple,frozenset,bytes,bytearray,repr,format,"
+            "isinstance,issubclass,ord,chr,divmod,pow,hex,oct,bin,slice"
+        ),
+        description="Builtins sandboxed code may use.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODEEXEC_INJECTABLE_TOOLS",
+        type=str,
+        default=None,
+        description="Tools sandboxed code may call. Unset: the tools with the isolated read effect.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODEEXEC_READONLY_TOOLS",
+        type=str,
+        default=None,
+        description="Injectable tools counted as read-only. Unset: the tools with the isolated read effect.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_FEATURE_CLAUDE_CODE_EXECUTION",
+        type=bool,
+        default=False,
+        description="Enable the Claude Code execution backend.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WORKSPACE_IMAGE",
+        type=str,
+        default="alpine:3.18",
+        description="Container image of a task workspace.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WORKSPACE_MEM_LIMIT",
+        type=str,
+        default="512m",
+        description="Memory limit of a task workspace container.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WORKSPACE_RUN_AS_UID",
+        type=str,
+        default="",
+        description="User id the task workspace container runs as.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WORKSPACE_WS_OUTPUT_CAP_MB",
+        type=int,
+        default=25,
+        description="Most output in MB one workspace exec streams to the client.",
+        component="backend",
+    )
+)
