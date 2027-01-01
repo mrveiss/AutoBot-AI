@@ -18,17 +18,22 @@ what this file asserts.
 Follows the render-test precedent in test_backend_service_faulthandler_12777.py.
 """
 
+import base64
 import os
 import re
 from pathlib import Path
 
 import pytest
+import yaml
 
 jinja2 = pytest.importorskip("jinja2")
 
 _ROLE_DIR = Path(__file__).resolve().parents[1] / "ansible" / "roles" / "backend"
 _TEMPLATE_DIR = _ROLE_DIR / "templates"
 _TEMPLATE = "autobot-backend.service.j2"
+_ANSIBLE_DIR = _ROLE_DIR.parents[1]
+_HOST_MEMORY = _ANSIBLE_DIR / "_shared" / "tasks" / "host_memory_mb.yml"
+_HARDWARE_FACT = re.compile(r"""ansible_(facts(\[['"]|\.))?(memtotal_mb|processor|mounts|devices|swaptotal)""")
 
 # The host the incident was reported from. Its hand-applied override was
 # MemoryHigh=8589934592 (8 GiB) / MemoryMax=12884901888 (12 GiB).
@@ -78,7 +83,7 @@ def test_template_actually_derives_from_the_memory_fact():
     assertions would hold. Assert the mechanism is present first.
     """
     source = (_TEMPLATE_DIR / _TEMPLATE).read_text(encoding="utf-8")
-    assert "ansible_memtotal_mb" in source, "unit no longer derives limits from the host memory fact"
+    assert "host_memtotal_mb" in source, "unit no longer derives limits from the host memory fact"
     assert "MemoryHigh=" in source
     assert "backend_memory_floor_mb" in source
 
@@ -89,8 +94,8 @@ def test_two_hosts_with_different_ram_render_different_limits():
     A literal in the template would make these identical — which is the defect
     the owner rejected, not a smaller version of it.
     """
-    small_high, small_max = _limits(_render(ansible_memtotal_mb=16384))
-    large_high, large_max = _limits(_render(ansible_memtotal_mb=65536))
+    small_high, small_max = _limits(_render(host_memtotal_mb=16384))
+    large_high, large_max = _limits(_render(host_memtotal_mb=65536))
 
     assert small_high is not None and large_high is not None
     assert small_high != large_high
@@ -108,7 +113,7 @@ def test_derivation_reproduces_the_hand_applied_override():
     different numbers would silently change the incident host's behaviour under
     cover of a fix.
     """
-    high, hard = _limits(_render(ansible_memtotal_mb=_INCIDENT_HOST_MB))
+    high, hard = _limits(_render(host_memtotal_mb=_INCIDENT_HOST_MB))
     assert high == _INCIDENT_HIGH_MB
     assert hard == _INCIDENT_MAX_MB
 
@@ -130,7 +135,7 @@ def test_sensible_limits_across_the_hardware_range(total_mb, expected_high, expe
     where either exceeds physical memory — has a limit that can never bind, or
     one that binds before the other in the wrong order.
     """
-    high, hard = _limits(_render(ansible_memtotal_mb=total_mb))
+    high, hard = _limits(_render(host_memtotal_mb=total_mb))
     assert (high, hard) == (expected_high, expected_max)
     assert high < hard < total_mb
 
@@ -142,7 +147,7 @@ def test_small_hosts_get_no_limits_rather_than_a_cap_they_cannot_meet(total_mb):
     Emitting a smaller cap for a smaller host would reproduce the incident by
     template on every small install, so below the floor the unit emits nothing.
     """
-    rendered = _render(ansible_memtotal_mb=total_mb)
+    rendered = _render(host_memtotal_mb=total_mb)
     assert _limits(rendered) == (None, None)
     # And says so, so `systemctl cat` distinguishes "evaluated, left unlimited"
     # from "the fact never resolved".
@@ -158,19 +163,19 @@ def test_accounting_is_emitted_even_when_no_limits_are():
     accounting on the limits would leave exactly the small hosts dark.
     """
     for total_mb in (2048, 16384):
-        assert re.search(r"(?m)^MemoryAccounting=yes$", _render(ansible_memtotal_mb=total_mb))
+        assert re.search(r"(?m)^MemoryAccounting=yes$", _render(host_memtotal_mb=total_mb))
 
 
 def test_percentages_are_tunable_and_the_template_holds_no_byte_literal():
     """The owner rejected a literal; a default that ignores its var is one."""
-    high, hard = _limits(_render(ansible_memtotal_mb=32768, backend_memory_high_pct=25, backend_memory_max_pct=40))
+    high, hard = _limits(_render(host_memtotal_mb=32768, backend_memory_high_pct=25, backend_memory_max_pct=40))
     assert (high, hard) == (8192, 13107)
 
 
 def test_floor_is_tunable_so_a_deliberate_small_host_can_opt_in():
     """Raising the floor must remove limits a lower floor would have emitted."""
-    assert _limits(_render(ansible_memtotal_mb=16384)) == (_INCIDENT_HIGH_MB, _INCIDENT_MAX_MB)
-    assert _limits(_render(ansible_memtotal_mb=16384, backend_memory_floor_mb=999999)) == (None, None)
+    assert _limits(_render(host_memtotal_mb=16384)) == (_INCIDENT_HIGH_MB, _INCIDENT_MAX_MB)
+    assert _limits(_render(host_memtotal_mb=16384, backend_memory_floor_mb=999999)) == (None, None)
 
 
 def test_missing_memory_fact_does_not_render_a_confident_zero():
@@ -193,7 +198,7 @@ def test_the_role_guarantees_the_fact_before_rendering():
     builtin updater silently renders every host unlimited.
     """
     guard = (_ROLE_DIR / "tasks" / "memory_limits.yml").read_text(encoding="utf-8")
-    assert "ansible.builtin.setup" in guard
+    assert "host_memory_mb.yml" in guard
     assert "ansible.builtin.assert" in guard
     # MemoryHigh throttles and MemoryMax kills, so an inverted pair gives a unit
     # killed before it is ever throttled — the warning band gone and the gentler
@@ -225,3 +230,66 @@ def test_out_of_band_override_is_removed_only_when_the_unit_carries_limits():
     assert "backend_unit_declares_memory_limits" in text
     # The removal is conditional, and the condition is the observation.
     assert re.search(r"when:\s*backend_unit_declares_memory_limits \| bool", text)
+
+
+def _memory_tasks() -> list[dict]:
+    return yaml.safe_load(_HOST_MEMORY.read_text(encoding="utf-8"))
+
+
+def _memtotal_for(meminfo: str | None) -> int:
+    """Evaluate the task's own expression, with stand-ins for the two Ansible filters it uses."""
+    env = jinja2.Environment()
+    env.filters["b64decode"] = lambda v: base64.b64decode(v).decode("utf-8")
+    env.filters["regex_search"] = lambda v, pattern: (m := re.search(pattern, v)) and m.group(0)
+    read = {} if meminfo is None else {"content": base64.b64encode(meminfo.encode("utf-8")).decode("ascii")}
+    expression = _memory_tasks()[1]["ansible.builtin.set_fact"]["host_memtotal_mb"]
+    return int(env.from_string(expression).render(_host_meminfo=read))
+
+
+def test_memory_is_read_from_proc_without_the_hardware_fact_subset():
+    """#24498: one unparsable mount entry empties the whole `hardware` subset, memory included."""
+    read = _memory_tasks()[0]
+
+    assert read["ansible.builtin.slurp"] == {"src": "/proc/meminfo"}
+    assert read["failed_when"] is False, "the caller's assert, not the module, must report an unreadable size"
+    assert not any("ansible.builtin.setup" in task or "when" in task for task in _memory_tasks())
+    for path in (_ROLE_DIR / "tasks" / "memory_limits.yml", _HOST_MEMORY):
+        tasks = yaml.safe_load(path.read_text(encoding="utf-8"))
+        assert not any("ansible.builtin.setup" in task for task in tasks), path.name
+
+
+@pytest.mark.parametrize(
+    ("meminfo", "expected"),
+    [
+        ("MemTotal:       49334412 kB\nMemFree:         1024 kB\n", 48178),
+        ("MemFree:         1024 kB\n", 0),
+        (None, 0),
+    ],
+)
+def test_the_meminfo_expression_gives_megabytes_or_zero(meminfo, expected):
+    assert _memtotal_for(meminfo) == expected
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "health-check.yml",
+        "playbooks/setup-vm-names-and-lvm.yml",
+        "roles/backend/tasks/memory_limits.yml",
+        "roles/backend/templates/autobot-backend.service.j2",
+    ],
+)
+def test_no_reader_here_depends_on_a_hardware_fact(relative):
+    lines = (_ANSIBLE_DIR / relative).read_text(encoding="utf-8").splitlines()
+
+    assert lines, relative
+    assert not [line for line in lines if not line.lstrip().startswith("#") and _HARDWARE_FACT.search(line)]
+
+
+def test_the_disk_playbook_stops_with_a_message_when_the_size_cannot_be_read():
+    (play,) = yaml.safe_load((_ANSIBLE_DIR / "playbooks" / "setup-vm-names-and-lvm.yml").read_text(encoding="utf-8"))
+    read, stop = play["tasks"][:2]
+
+    assert read["ansible.builtin.command"]["cmd"].startswith("df ")
+    assert read["check_mode"] is False and read["failed_when"] is False
+    assert "Cannot read the size of the root filesystem" in stop["ansible.builtin.assert"]["fail_msg"]
