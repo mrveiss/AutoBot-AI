@@ -364,7 +364,7 @@ class BackupResponse(BaseModel):
     @computed_field
     @property
     def restorable(self) -> bool:
-        return BackupServiceType.is_restorable(self.service_type)
+        return not self.error and BackupServiceType.is_restorable(self.service_type)
 
 
 class BackupListResponse(BaseModel):

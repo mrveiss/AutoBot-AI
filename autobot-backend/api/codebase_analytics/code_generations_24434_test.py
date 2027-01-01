@@ -222,6 +222,20 @@ async def test_deleting_a_source_removes_its_generations_and_no_other(client):
     assert await _read_ids(SID_B) == ["b1"]
 
 
+async def test_removal_without_approval_reaches_only_the_sources_own_run_collections(client):
+    kept = [LEGACY, code_generations.RUNS_COLLECTION, "code_kb", "autobot_code_graph", f"code_{SID_A}"]
+    kept += [f"code_{SID_A}_g0000abcd_copy", code_generations.generation_name(SID_B)]
+    for name in kept:
+        await client.get_or_create_collection(name)
+
+    for _ in range(3):  # the third run removes the first one's collection
+        await _write_run(SID_A, "a1")
+    assert set(kept) <= set(client.collections)
+
+    await collection_retirement.purge_source_generations(SID_A)
+    assert set(client.collections) == set(kept)
+
+
 class _SyncCodeStore:
     """The sync client of the same rows, as the leased delete uses it."""
 
