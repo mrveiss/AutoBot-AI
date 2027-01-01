@@ -283,7 +283,7 @@ def _yaml_declaring(tmp_path, value: str):
     return path
 
 
-def _shell_declared(path, database: str):
+def _shell_declared(path, database: str, **overrides: str):
     """``autobot_redis_db DATABASE`` with *path* as the YAML: the finished process."""
     import shutil
     import subprocess  # nosec B404  # fixed argv, no shell string from input
@@ -293,7 +293,7 @@ def _shell_declared(path, database: str):
     assert bash, "bash is required to check the shell SSOT library"
     lib = Path(__file__).resolve().parents[2] / "autobot-infrastructure/shared/scripts/lib/ssot-config.sh"
     script = 'source "$1"; _AUTOBOT_REDIS_DATABASES_YAML="$2"; autobot_redis_db "$3"'
-    env = {"PATH": "/usr/bin:/bin", "PROJECT_ROOT": str(lib.parents[4])}
+    env = {"PATH": "/usr/bin:/bin", "PROJECT_ROOT": str(lib.parents[4]), **overrides}
     argv = [bash, "-c", script, "bash", str(lib), str(path), database]
     return subprocess.run(  # nosec B603  # fixed argv, no shell string from input
         argv, env=env, capture_output=True, text=True
@@ -326,6 +326,29 @@ def test_the_shell_refuses_a_declared_number_with_a_leading_zero(tmp_path):
     refused = _shell_declared(_yaml_declaring(tmp_path, "010"), "knowledge")
     assert refused.returncode != 0 and refused.stdout == ""
     assert "010" in refused.stderr
+
+
+@pytest.mark.parametrize(
+    "main",
+    [
+        "  main:\n    db: 00\n",
+        "  main: {db: 0}\n",
+        "  main:\n    description: x\n",
+        "  main:\n      db: 0\n",
+        "  main:\n    db: 0\n  read-model:\n    db: 3\n",
+    ],
+    ids=["leading-zero", "one-line", "no-db-line", "deeper-indent", "hyphen-in-a-key"],
+)
+def test_a_number_the_shell_cannot_read_refuses_every_override(tmp_path, main):
+    """#24268: a number the shell cannot read refuses every override."""
+    path = tmp_path / "redis-databases.yaml"
+    path.write_text(f"redis_databases:\n{main}  cache:\n    db: 5\n", encoding="utf-8")
+
+    refused = _shell_declared(path, "cache", AUTOBOT_REDIS_DB_CACHE="0")
+
+    assert refused.returncode != 0 and refused.stdout == ""
+    assert "AUTOBOT_REDIS_DB_CACHE=0" in refused.stderr
+    assert _shell_declared(path, "cache").stdout.strip() == "5"  # with no override the others still answer
 
 
 def test_the_shell_reads_a_number_with_a_comment_behind_it(tmp_path):
@@ -435,6 +458,31 @@ def test_the_standalone_ansible_inventory_fails_closed_without_the_yaml(monkeypa
     inventory = module.AutoBotInventory()  # constructing it must not exit (#19232 review)
     assert json.loads(inventory.list_inventory()) == inventory.build_fallback_inventory()
     assert "cannot read Redis databases" in capsys.readouterr().err
+
+
+def test_the_inventory_falls_back_when_main_declares_no_number(tmp_path, monkeypatch, capsys):
+    """#24268: ``main: {}`` passed the reader and ``connect_redis`` then stopped with a KeyError."""
+    path = tmp_path / "redis-databases.yaml"
+    path.write_text("redis_databases:\n  main: {}\n  knowledge:\n    db: 1\n", encoding="utf-8")
+    module = _inventory_module()
+    monkeypatch.setattr(module, "_DATABASES_YAML", path)
+
+    assert module.AutoBotInventory().connect_redis() is None
+    assert "'main' declares no db" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", ["REDIS_PORT", "AUTOBOT_REDIS_PORT"])
+@pytest.mark.parametrize("bad", ["abc", "0", "65536", "-1"])
+def test_the_inventory_refuses_an_impossible_redis_port(name, bad, monkeypatch, capsys):
+    for variable in ("REDIS_PORT", "AUTOBOT_REDIS_PORT"):
+        monkeypatch.delenv(variable, raising=False)
+    module = _inventory_module()
+    monkeypatch.setenv(name, bad)
+
+    assert module.AutoBotInventory().redis_port == module._DEFAULT_REDIS_PORT
+    assert f"{name}={bad!r} is not a port" in capsys.readouterr().err
+    monkeypatch.setenv(name, "6391")
+    assert module.AutoBotInventory().redis_port == 6391
 
 
 def test_a_blank_override_is_no_request_and_no_warning():
