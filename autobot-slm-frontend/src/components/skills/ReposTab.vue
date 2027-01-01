@@ -104,7 +104,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { SkillRepo } from '@/composables/useSkills'
 import { formatFleetDateTime } from '@/composables/useTimezone'
-import { BaseBadge, BaseModal, BaseTable, type BadgeTone, type BadgeVariant, type BaseTableColumn } from '@autobot/ui'
+import { BaseBadge, BaseModal, BaseTable, type BadgeTone, type BadgeVariant, type BaseTableColumn, ownValue } from '@autobot/ui'
 
 const props = defineProps<{ repos: readonly SkillRepo[] }>()
 const { t } = useI18n()
@@ -121,7 +121,7 @@ const newRepo = ref<Omit<SkillRepo, 'id' | 'skill_count' | 'status' | 'last_sync
 })
 
 const BADGE_VARIANT: Record<string, BadgeVariant> = { git: 'primary', local: 'neutral', http: 'info', mcp: 'info' }
-const repoBadgeVariant = (repoType: string): BadgeVariant => BADGE_VARIANT[repoType] ?? 'neutral'
+const repoBadgeVariant = (repoType: string): BadgeVariant => ownValue(BADGE_VARIANT, repoType, 'neutral')
 // mcp shares http's colour, told apart by an outline instead of a tint; no status colour implies a state.
 const repoBadgeTone = (repoType: string): BadgeTone => (repoType === 'mcp' ? 'outline' : 'subtle')
 

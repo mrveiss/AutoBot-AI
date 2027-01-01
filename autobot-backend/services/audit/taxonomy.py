@@ -178,6 +178,12 @@ class AuditAction(str, Enum):
     DATA_STORAGE_CLEANUP = "data_storage.cleanup"  # #23984: an admin removes stored reports, scans or old backups
     CONVERSATION_FILE_CLEANUP_RESET = "conversation_file.cleanup_reset"
     TASK_MEMORY_CLEANUP = "task_memory.cleanup"  # #16248: an admin removes old task records
+    # #21123: older agent-written files are charged to the owners of their conversations, on an approved request
+    CONVERSATION_FILE_QUOTA_OWNER_PROPOSED = "conversation_file.quota_owner_proposed"
+    CONVERSATION_FILE_QUOTA_OWNER_ASSIGN = "conversation_file.quota_owner_assign"
+    # #24033: files whose chat is gone are removed, on an approved request
+    CONVERSATION_FILE_GONE_CHAT_PROPOSED = "conversation_file.gone_chat_proposed"
+    CONVERSATION_FILE_GONE_CHAT_CLEANUP = "conversation_file.gone_chat_cleanup"
     CODE_SOURCE_RUN_RECORD_CLEANUP = "code_source.run_record_cleanup"  # #21417: approved run-record removal
     CODE_SOURCE_GRAPH_CLEANUP = "code_source.graph_cleanup"  # #23514: approved removal of a deleted source's graph
     WORKFLOW_GRANT_REMAP_PROPOSED = (

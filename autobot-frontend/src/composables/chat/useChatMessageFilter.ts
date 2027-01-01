@@ -10,6 +10,7 @@
 import { computed, ref, watch } from 'vue'
 import { visibleMessages } from '@/utils/internalMessage'
 import type { ChatMessage } from '@/stores/useChatStore'
+import { ownValue } from '@autobot/ui'
 
 export interface DisplaySettingsLike {
   showUtility?: boolean
@@ -33,7 +34,7 @@ const GATES: Record<string, keyof DisplaySettingsLike> = {
 /** Issue #650: both the top-level type and `metadata.display_type` count. */
 export function isMessageShown(message: ChatMessage, settings: DisplaySettingsLike): boolean {
   const displayType = message.type || message.metadata?.display_type || 'response'
-  const gate = GATES[String(displayType)]
+  const gate = ownValue(GATES, String(displayType), null)
   return gate ? !!settings[gate] : true
 }
 

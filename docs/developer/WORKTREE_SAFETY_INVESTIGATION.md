@@ -73,22 +73,14 @@ Runs **at pre-commit stage (BEFORE stash)** to detect and block commits when:
 
 **Message:** Instructs user to either remove the worktree or work inside it.
 
-### Layer 2: Flock Serialization (Issue #1684)
+### Layer 2: Flock Serialization (Issue #1684), removed by #24335
 
-**File:** `autobot-infrastructure/shared/scripts/hooks/inject-flock-wrapper`  
-**Injected by:** `scripts/hooks/post-checkout`
-
-When multiple worktrees run pre-commit simultaneously:
-- Git stash operations can collide on the shared `.git/refs/stash`
-- Files can be staged on the wrong branch
-
-**Protection:** Exclusive lock (flock) serializes pre-commit across all worktrees:
-```bash
-flock -x 200  # Exclusive lock on fd 200
-pre-commit run --files
-```
-
-**Result:** Only one pre-commit hook runs at a time across all worktrees.
+The lock serialised pre-commit across all worktrees against `git stash` collisions on
+`.git/refs/stash`. pre-commit uses no git stash: it writes unstaged changes to a patch file
+in its own cache, and with `--files` (how this repo runs it) it sets nothing aside. The lock
+also gave up after 120 s and ran anyway. `inject-flock-wrapper` now removes the block from
+installed hooks. The one shared write it covered, the `install-post-*` hook copies, is
+done by rename.
 
 ### Layer 3: Record & Guard Branch Refs (Issues #1670, #1689)
 
@@ -144,7 +136,6 @@ The multi-layer system is validated by three mechanisms:
 
 ### 1. Pre-Commit Enforcement (Before Corruption)
 - `worktree-branch-guard`: Block if branch is checked out twice ✓
-- `flock`: Serialize stash operations across worktrees ✓
 - `record-branch` + `branch-guard`: Detect silent branch switches ✓
 
 ### 2. Late-Stage Detection (After Corruption)
@@ -219,7 +210,7 @@ pre-commit run --all-files
 | Layer | Issue | Prevention |
 |-------|-------|-----------|
 | 1 | Branch shared | `worktree-branch-guard` blocks |
-| 2 | Stash collision | `flock` serializes |
+| 2 | Stash collision | none needed: pre-commit uses no git stash (#24335) |
 | 3 | Silent switch | `record-branch` + `branch-guard` detect |
 | 4 | Untracked staging | `warn-untracked-files` alerts |
 | 5 | Commit corruption | `post-commit` heals |
@@ -250,7 +241,6 @@ pre-commit run --all-files
 
 - [x] Root cause identified: branch checked out twice
 - [x] Layer 1 safeguard in place: `worktree-branch-guard`
-- [x] Layer 2 safeguard in place: `flock` serialization
 - [x] Layer 3 safeguard in place: `record-branch` + `branch-guard`
 - [x] Layer 4 safeguard in place: `warn-untracked-files`
 - [x] Layer 5 safeguard in place: `post-commit` healing

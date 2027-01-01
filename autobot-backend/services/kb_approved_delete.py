@@ -12,6 +12,7 @@ keep only what differs (the scope check, the delete itself, the detail fields):
 * :func:`pending_approval` -- the pending proposal of an action, optionally narrowed to one scope, or also one that
   was sent back for a revision;
 * :func:`the_only_proposer` -- before that question, so that two requests at the same moment raise one proposal;
+* :func:`no_proposal_while` -- the same lock held while an approved action runs;
 * :func:`write_audit` -- one durable entry, resource ``knowledge_base``;
 * :func:`refuse_more_than_approved` -- delete nothing when more is in scope now than the approver saw;
 * :func:`run_audited_delete` -- the paper trail around a delete, through ``services.audit.outcome`` (#22130): the
@@ -26,7 +27,8 @@ shape. ``run_audited_delete`` takes the action and a ``details`` shaper instead.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select, text
@@ -86,6 +88,19 @@ async def the_only_proposer(session: "AsyncSession", name: str) -> None:
     action, or the action with its scope.
     """
     await session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:name))").bindparams(name=name))
+
+
+@asynccontextmanager
+async def no_proposal_while(name: str) -> AsyncIterator[None]:
+    """Hold the proposers' lock of *name* for the block, so none raises a request while an approved one runs.
+
+    The lock ends with its own transaction, also when the process dies.
+    """
+    from user_management.database import get_async_session_factory
+
+    async with get_async_session_factory()() as db:
+        await the_only_proposer(db, name)
+        yield
 
 
 async def write_audit(

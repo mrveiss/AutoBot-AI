@@ -10,6 +10,7 @@
  * AutoBot - AI-Powered Automation Platform
  * Author: mrveiss
  */
+import { ownValue } from '@autobot/ui'
 import type { HardcodedValue, Problem, DuplicateCode, Declaration } from '@/composables/analytics/analyticsTypes'
 import i18n from '@/i18n'
 import { duplicateSummary, rowPlaces } from './duplicatePayload'
@@ -292,12 +293,13 @@ function _generateEnvCategories(env: EnvExportData): string {
 
 function _generateEnvHardcodedValues(env: EnvExportData): string {
   if (!env.hardcoded_values || env.hardcoded_values.length === 0) return ''
-  const byPriority = { high: [], medium: [], low: [] } as Record<string, typeof env.hardcoded_values>
-  env.hardcoded_values.forEach(v => {
-    const sev = (v.severity || 'low').toLowerCase()
-    if (!byPriority[sev]) byPriority[sev] = []
-    byPriority[sev].push(v)
+  const byPriority: Record<string, typeof env.hardcoded_values> = Object.assign(Object.create(null), {
+    high: [],
+    medium: [],
+    low: [],
   })
+  // a priority without a heading of its own is written with the low ones, so that no finding is missing
+  env.hardcoded_values.forEach(v => ownValue(byPriority, (v.severity || 'low').toLowerCase(), byPriority.low).push(v))
   let md = ''
   const levels = [
     { key: 'high', emoji: '🔴' },
