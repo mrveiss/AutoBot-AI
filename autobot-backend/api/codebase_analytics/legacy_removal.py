@@ -7,7 +7,8 @@
 Once every registered source is read from a generation of its own, nothing reads ``autobot_code``. It still holds
 the entries deleted vectors left behind, so it is worth removing, but code never does that on its own: the proposal
 only asks. Approving it runs :func:`execute_legacy_removal`, which checks again that no source is still read from
-the collection and copies any run record that exists only there before deleting it.
+the collection, that it holds no more folder analyses than the approver was told, and copies any run record
+that exists only there before deleting it.
 
 Two runs finishing together can each raise a proposal (no unique index). Approving the second removes nothing.
 """
@@ -45,11 +46,15 @@ async def propose_legacy_removal() -> str | None:
     from services.approval_gate_service import ApprovalGateService  # noqa: PLC0415
     from user_management.database import get_async_session_factory  # noqa: PLC0415
 
-    from .collection_retirement import index_client, sources_still_in_legacy  # noqa: PLC0415
+    from .collection_retirement import index_client, legacy_holdings  # noqa: PLC0415
 
     client = await index_client()
-    if await client.get_collection_or_none(LEGACY_COLLECTION) is None or await sources_still_in_legacy(client):
+    if await client.get_collection_or_none(LEGACY_COLLECTION) is None:
         return None
+    holdings = await legacy_holdings(client)
+    if holdings.registered:
+        return None
+    folders = len(holdings.folders)
     async with get_async_session_factory()() as db:
         if LEGACY_COLLECTION in await proposed_values(db, REQUESTED_BY, ACTION, "collection"):
             return None
@@ -59,10 +64,11 @@ async def propose_legacy_removal() -> str | None:
             requested_by=REQUESTED_BY,
             title="Remove the old shared code index collection",
             description=(
-                "Every code source is now indexed in its own collection. The old shared collection is no longer "
-                "read; removing it frees the space its deleted entries take. Run records in it are copied first."
+                "Every registered code source is now indexed in its own collection. Removing the old shared "
+                "collection frees the space its deleted entries take. Run records in it are copied first. "
+                f"It also holds {folders} folder analyses without a collection of their own; they are removed too."
             ),
-            context={"action": ACTION, "collection": LEGACY_COLLECTION},
+            context={"action": ACTION, "collection": LEGACY_COLLECTION, "folder_analyses": folders},
         )
     return str(approval.id) if approval else None
 
@@ -81,7 +87,7 @@ async def execute_legacy_removal(approval: "Approval", session: "AsyncSession") 
             raise ValueError("this action removes the old shared code collection only")
         from .collection_retirement import remove_legacy_collection  # noqa: PLC0415
 
-        removed = await remove_legacy_collection()
+        removed = await remove_legacy_collection(int((approval.context or {}).get("folder_analyses") or 0))
     except Exception as exc:
         logger.error("Approved removal of %s failed: %s", collection, exc)
         reason = f"the removal did not complete ({type(exc).__name__})"

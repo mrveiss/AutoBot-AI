@@ -562,7 +562,8 @@ async def get_code_quality_score(
     cached_analysis = await _cached_or_fresh_analysis(source_id)
 
     # Calculate quality factors (Issue #665: uses helper)
-    quality_factors = _calculate_quality_factors(cached_analysis, source_id)
+    # In a thread: the security factor reads the code collection.
+    quality_factors = await asyncio.to_thread(_calculate_quality_factors, cached_analysis, source_id)
 
     # Calculate overall score
     overall_score = sum(quality_factors.values()) / len(quality_factors)

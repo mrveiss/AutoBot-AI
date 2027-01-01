@@ -320,6 +320,8 @@ async def _initialize_chromadb_collection(
     Issue #1710: Cleanup is scoped to the run's source; a run without one is refused (#23166).
     """
     require_source_id(source_id, "index run")  # #23166: refuse before any cache or collection is touched
+    if not INCREMENTAL_INDEXING_ENABLED:
+        generation_name(source_id)  # #24434: an id that cannot have a generation is refused here too
     update_phase("init", "running")
     await update_progress(
         operation="Preparing storage",

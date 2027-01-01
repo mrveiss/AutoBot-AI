@@ -10,7 +10,7 @@ makes it the live one once the run has completed. A source with no pointer is st
 collection. The pointers and the run records sit in a small collection that is never rebuilt: a run record is not
 derived from the repository and cannot be recreated.
 
-Nothing here removes anything; ``collection_retirement`` does.
+Nothing here removes anything.
 """
 
 import re
@@ -26,7 +26,7 @@ LEGACY_COLLECTION = "autobot_code"
 RUNS_COLLECTION = "autobot_code_runs"
 CODE_COLLECTION_DESCRIPTION = "Codebase analytics: functions, classes, problems, duplicates"
 
-#: A registered source id is a UUID; a ``root_path`` run is indexed under ``api.source_scope.analysis_scope``.
+#: A registered source id is a UUID; a ``root_path`` run is indexed under a ``root-`` scope id of its folder.
 _SOURCE = r"root-[0-9a-f]{16}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 _NAMEABLE = re.compile(_SOURCE)
 _GENERATION = re.compile(rf"code_(?P<source>{_SOURCE})_g(?P<generation>[0-9a-f]{{8}})")
@@ -124,8 +124,8 @@ async def live_generations(client: Any) -> dict[str, str]:
 
 
 class RunRecords:
-    """The runs collection, as ``run_status`` uses it. A record the old collection still holds is read from there
-    until the run's next write puts it here: copied, never removed by code."""
+    """The runs collection, as the writer of run records uses it. A record the old collection still holds is read
+    from there until the run's next write puts it here: copied, never removed by code."""
 
     def __init__(self, runs: Any, client: Any) -> None:
         self._runs, self._client = runs, client

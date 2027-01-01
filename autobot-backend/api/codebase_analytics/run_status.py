@@ -235,6 +235,7 @@ async def record_run_started(source_id: str | None, run_id: str) -> bool:
             "latest_run_id": run_id,
             _SEEN_KEY: _with_seen(old, run_id),
             "latest_status": STATUS_RUNNING,
+            "latest_mode": "incremental" if truthy(config.codebase_index_incremental) else "full",  # #24434
             "latest_reason": "",
             "latest_started_at": _now().isoformat(),
             "latest_finished_at": "",
@@ -263,6 +264,7 @@ def _finish(old: dict, run_id: str, status: str, reason: str, gone: bool) -> dic
     new[_SEEN_KEY] = _with_seen(old, run_id)
     if newest != run_id:
         new["latest_started_at"] = ""  # its start was never recorded
+        new["latest_mode"] = ""  # nor its mode, so nothing is claimed about what it changed
     if status == STATUS_COMPLETED:
         new["last_completed_run_id"] = run_id
         new["last_completed_at"] = finished
@@ -394,16 +396,17 @@ async def describe_run_state(
         return None
     at = _as_utc(now) if now else _now()
     state = _present(meta, await _is_gone(meta, hard_timeout, at))
-    return await _say_what_is_shown(collection, source_id, state)
+    return await _say_what_is_shown(collection, source_id, state, meta.get("latest_mode"))
 
 
-async def _say_what_is_shown(collection, source_id: str, state: dict) -> dict:
+async def _say_what_is_shown(collection, source_id: str, state: dict, mode: str | None) -> dict:
     """#24434: with a live generation, an unfinished full run changed none of the stored findings readers see.
 
     Hardcoded values are in Redis, which a run clears at its start, so they are named as the exception. An
-    incremental run writes into the live generation, so nothing is claimed for it.
+    incremental run writes into the live generation, so nothing is claimed for it, nor for a run whose
+    mode was not recorded.
     """
-    if not state["partial"] or truthy(config.codebase_index_incremental) or not is_nameable(source_id):
+    if not state["partial"] or mode != "full" or not is_nameable(source_id):
         return state
     try:
         got = await collection.get(ids=[pointer_id(source_id)], include=["metadatas"])

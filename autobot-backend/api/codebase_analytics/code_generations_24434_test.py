@@ -8,6 +8,8 @@ The real naming, pointer, switch and removal code runs against a client whose co
 The fake cannot show that ChromaDB frees the entries of a deleted collection.
 """
 
+from contextlib import contextmanager
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -18,6 +20,7 @@ from api.codebase_analytics import (
     index_fence,
     legacy_removal,
     run_status,
+    scanner,
     source_storage,
     storage,
 )
@@ -27,6 +30,7 @@ from tests.fixtures.paged_collection import PagedCollection
 SID_A = "0a1b2c3d-0000-4000-8000-00000000000a"
 SID_B = "0a1b2c3d-0000-4000-8000-00000000000b"
 LEGACY = code_generations.LEGACY_COLLECTION
+FOLDER = "root-0123456789abcdef"
 
 
 class _GenerationCollection(PagedCollection):
@@ -96,6 +100,7 @@ async def _write_run(source_id: str, *row_ids: str, complete: bool = True) -> st
         await collection.upsert(*_indexed_row(row_id, source_id))
     if complete:
         await collection_retirement.switch_to_run_generation(source_id)
+        await collection_retirement.retire_superseded(source_id)
     code_generations._RUN_GENERATION.set(None)  # the run's process ends
     return collection.name
 
@@ -155,6 +160,7 @@ async def test_outside_a_claim_no_generation_is_removed(client):
     code_generations.set_run_generation(SID_A, code_generations.generation_name(SID_A))
 
     await collection_retirement.switch_to_run_generation(SID_A)
+    await collection_retirement.retire_superseded(SID_A)
 
     assert old in client.collections
 
@@ -216,24 +222,119 @@ async def test_deleting_a_source_removes_its_generations_and_no_other(client):
     assert await _read_ids(SID_B) == ["b1"]
 
 
-async def test_the_old_collection_goes_only_when_no_source_reads_it_and_run_records_are_kept(client, monkeypatch):
+class _SyncCodeStore:
+    """The sync client of the same rows, as the leased delete uses it."""
+
+    def __init__(self, fake: _GenerationClient):
+        self.fake = fake
+
+    def get_collection(self, name):
+        return PagedCollection(self.fake.collections[name].rows)
+
+    def delete_collection(self, name):
+        del self.fake.collections[name]
+
+
+async def _old_installation(client, monkeypatch, on_lease=lambda: None):
+    """SID_A's rows, one folder analysis and one run record in the old collection; SID_A and SID_B registered."""
     legacy = await client.get_or_create_collection(LEGACY)
     await legacy.upsert(*_indexed_row("old-a", SID_A))
+    await legacy.upsert(*_indexed_row("folder", FOLDER))
     await legacy.upsert(["codebase_run_x"], ["record"], [{"type": "run_status", "latest_status": "completed"}])
-    monkeypatch.setattr(source_storage, "get_source", AsyncMock(return_value=object()))
-    monkeypatch.setattr(collection_retirement, "_drop_leased", lambda _raw, name: client.collections.pop(name))
-    monkeypatch.setattr("knowledge.backends.get_default_client", lambda **_: object())
+    registered = AsyncMock(side_effect=lambda source_id: object() if source_id in (SID_A, SID_B) else None)
+    monkeypatch.setattr(source_storage, "get_source", registered)
+    monkeypatch.setattr("knowledge.backends.get_default_client", lambda **_: _SyncCodeStore(client))
 
-    with pytest.raises(RuntimeError):
-        await collection_retirement.remove_legacy_collection()
+    @contextmanager
+    def lease(_name):
+        on_lease()
+        yield MagicMock(still_held=lambda: True)
+
+    monkeypatch.setattr(collection_retirement, "delete_lease", lease)
+    return legacy
+
+
+async def test_the_old_collection_goes_only_when_no_source_reads_it_and_run_records_are_kept(client, monkeypatch):
+    await _old_installation(client, monkeypatch)
+
+    with pytest.raises(RuntimeError, match="still read"):
+        await collection_retirement.remove_legacy_collection(1)
     assert LEGACY in client.collections
 
     await _write_run(SID_A, "a1")
 
-    assert await collection_retirement.remove_legacy_collection() is True
+    assert await collection_retirement.remove_legacy_collection(1) is True
     assert LEGACY not in client.collections
     kept = await client.collections[code_generations.RUNS_COLLECTION].get(ids=["codebase_run_x"], include=["metadatas"])
     assert kept["metadatas"][0]["latest_status"] == "completed"
+
+
+async def test_folder_analyses_are_counted_and_more_than_approved_is_refused(client, monkeypatch):
+    await _old_installation(client, monkeypatch)
+    await _write_run(SID_A, "a1")
+
+    assert (await collection_retirement.legacy_holdings(client)).folders == {FOLDER}
+    with pytest.raises(RuntimeError, match="folder analyses"):
+        await collection_retirement.remove_legacy_collection(0)
+    assert LEGACY in client.collections
+
+
+async def test_a_copy_never_overwrites_a_newer_run_record(client, monkeypatch):
+    await _old_installation(client, monkeypatch)
+    await _write_run(SID_A, "a1")
+    runs = await client.get_or_create_collection(code_generations.RUNS_COLLECTION)
+    await runs.upsert(["codebase_run_x"], ["record"], [{"type": "run_status", "latest_status": "failed"}])
+
+    await collection_retirement.remove_legacy_collection(1)
+
+    kept = await runs.get(ids=["codebase_run_x"], include=["metadatas"])
+    assert kept["metadatas"][0]["latest_status"] == "failed"
+
+
+async def test_a_source_that_wrote_there_meanwhile_stops_the_delete(client, monkeypatch):
+    late = lambda: client.collections[LEGACY].rows.append(("late", {"source_id": SID_B}, ""))  # noqa: E731
+    await _old_installation(client, monkeypatch, on_lease=late)
+    await _write_run(SID_A, "a1")
+
+    with pytest.raises(RuntimeError, match="meanwhile"):
+        await collection_retirement.remove_legacy_collection(1)
+    assert LEGACY in client.collections
+
+
+async def test_a_failure_in_retirement_leaves_the_run_completed_and_the_pointer_new(client, monkeypatch):
+    await _write_run(SID_A, "f1")
+    await _write_run(SID_A, "f1")
+    index_fence.bind_run(SID_A, None, "task")
+    new = (await chromadb_storage._recreate_chromadb_collection("task", SID_A)).name
+    for step in ("_save_task_to_redis_bound", "_verify_chromadb_storage", "_run_cross_file_rules"):
+        monkeypatch.setattr(scanner, step, AsyncMock())
+    monkeypatch.setattr(scanner, "_mark_task_completed_bound", MagicMock())
+    recorded = AsyncMock()
+    monkeypatch.setattr(scanner, "record_run_finished", recorded)
+    removals = []
+
+    async def lost_claim(name):
+        removals.append(recorded.await_count)
+        raise index_fence.IndexLeaseLost(name)
+
+    monkeypatch.setattr(client, "delete_collection", lost_claim)
+
+    await scanner._finish_run("task", "/folder", SID_A, {}, 0, MagicMock(), AsyncMock())
+
+    recorded.assert_awaited_once_with(SID_A, "task", run_status.STATUS_COMPLETED)
+    assert removals == [1]  # tried, and only after the record
+    assert await code_generations.live_name(client, SID_A) == new
+
+
+@pytest.mark.parametrize("source_id", ["src-1", SID_A.upper()])
+async def test_a_refused_id_keeps_its_cached_data(client, monkeypatch, source_id):
+    clear = AsyncMock()
+    monkeypatch.setattr(chromadb_storage, "INCREMENTAL_INDEXING_ENABLED", False)
+    monkeypatch.setattr(chromadb_storage, "_clear_redis_codebase_cache", clear)
+
+    with pytest.raises(ValueError):
+        await chromadb_storage._initialize_chromadb_collection("task", AsyncMock(), MagicMock(), source_id=source_id)
+    clear.assert_not_awaited()
 
 
 async def _failed_after_completed(client, monkeypatch) -> dict:
@@ -268,3 +369,14 @@ async def test_a_record_still_in_the_old_collection_is_read_from_there(client, m
     monkeypatch.setattr(run_status, "get_run_collection_async", storage.get_run_collection_async)
 
     assert (await run_status.describe_run_state(SID_A))["run_id"] == "r0"
+
+
+async def test_the_run_record_carries_the_mode_of_its_run(client, monkeypatch):
+    await _write_run(SID_A, "a1")
+    monkeypatch.setattr(run_status, "config", SimpleNamespace(codebase_index_incremental="true"))
+    await _failed_after_completed(client, monkeypatch)
+    monkeypatch.setattr(run_status, "config", SimpleNamespace(codebase_index_incremental=""))
+
+    state = await run_status.describe_run_state(SID_A)  # the setting has changed since that run
+
+    assert state["partial"] is True and "shows_last_complete" not in state

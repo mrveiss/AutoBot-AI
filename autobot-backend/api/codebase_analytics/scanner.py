@@ -50,7 +50,7 @@ from .chromadb_storage import (
     PARALLEL_BATCH_COUNT,
     _verify_chromadb_storage,
 )
-from .collection_retirement import switch_to_run_generation
+from .collection_retirement import retire_superseded, switch_to_run_generation
 from .file_analyzer import _determine_analyzer_type  # noqa: F401
 from .file_analyzer import _enrich_items_with_metadata  # noqa: F401
 from .file_analyzer import (  # noqa: F401
@@ -501,6 +501,7 @@ async def _finish_run(
     # #21003: only this advances the "latest complete run" pointer.
     await record_run_finished(source_id, task_id, STATUS_COMPLETED)
     logger.info("[Task %s] Indexing completed successfully", task_id)
+    await retire_superseded(source_id)  # only once the run is recorded completed; it never raises
 
 
 async def do_indexing_with_progress(task_id: str, root_path: str, source_id: str | None = None):
