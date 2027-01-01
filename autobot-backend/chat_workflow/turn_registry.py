@@ -29,6 +29,18 @@ BUSY_RESUME_TEXT = (
 )
 NOT_APPLIED_TEXT = "Your decision was not applied: the reply was stopped before it started. You can decide again."
 STILL_RUNNING_TEXT = "An action that had begun is still running. Its result is added to the chat when it ends."
+#: The key the chat page translates each text by; the English text is the fallback.
+I18N_KEYS = {
+    BUSY_TEXT: "chat.turn.busy",
+    BUSY_RESUME_TEXT: "chat.turn.busyResume",
+    NOT_APPLIED_TEXT: "chat.turn.notApplied",
+    STILL_RUNNING_TEXT: "chat.turn.stillRunning",
+}
+
+
+def notice(kind: str, text: str) -> Dict[str, Any]:
+    """An event telling the client how a turn ended."""
+    return {"type": kind, "content": text, "metadata": {"i18n_key": I18N_KEYS[text]}}
 
 
 @dataclass

@@ -54,6 +54,7 @@ async def test_a_turn_stopped_before_it_started_claims_no_steps(chat, message):
         assert chat == ["again", unfinished_turn.NOT_STARTED_TEXT] and kinds == ["cancelled"]
     else:  # an error event makes the page offer the decision again
         assert chat == [turn_control.NOT_APPLIED_TEXT] and kinds == ["error", "cancelled"]
+        assert request.out[0].metadata == {"i18n_key": "chat.turn.notApplied"}
     await other.release()
 
 
@@ -68,6 +69,7 @@ async def test_a_resume_that_finds_the_thread_busy_leaves_the_approval_open(chat
 
     assert graph.runs == 0 and chat == [turn_control.BUSY_RESUME_TEXT]
     assert [(m.type, m.content) for m in request.out] == [("error", turn_control.BUSY_RESUME_TEXT)]
+    assert request.out[0].metadata == {"i18n_key": "chat.turn.busyResume"}
     graph_module.delete_thread_checkpoints.assert_not_awaited()
     await other.release()
 

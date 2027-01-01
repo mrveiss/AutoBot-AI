@@ -62,6 +62,7 @@ from .turn_registry import (  # noqa: F401 -- callers import several of these fr
     _Turn,
     has_active_turn,
     is_finishing,
+    notice,
 )
 from .withheld_notice_delivery import delivering_withheld_notices
 
@@ -265,10 +266,10 @@ async def _drop_own_checkpoint(turn: _Turn) -> None:
 
 def _say_how_it_ended(turn: _Turn, queue: BoundedEventQueue) -> None:
     if not turn.begun and turn.not_begun_text:
-        queue.put_overbound({"type": "error", "content": turn.not_begun_text})
+        queue.put_overbound(notice("error", turn.not_begun_text))
     if turn.strays:
         # not "error": the page reads that as "your decision was not applied", and this one is running
-        queue.put_overbound({"type": "system", "content": STILL_RUNNING_TEXT})
+        queue.put_overbound(notice("system", STILL_RUNNING_TEXT))
 
 
 async def _finish_cancelled(turn: _Turn, queue: BoundedEventQueue) -> None:
@@ -285,7 +286,7 @@ async def _finish_busy(turn: _Turn, queue: BoundedEventQueue) -> None:
     turn.ending = True
     logger.error("Chat turn not started, an earlier one may still be writing: session=%s", turn.session_id)
     await _record_unfinished(turn, REASON_BUSY)
-    queue.put_overbound({"type": "error", "content": turn.busy_text})
+    queue.put_overbound(notice("error", turn.busy_text))
 
 
 def _failure_outcome(session_id: str, exc: Exception, deadline_expired: bool) -> tuple[str, str]:

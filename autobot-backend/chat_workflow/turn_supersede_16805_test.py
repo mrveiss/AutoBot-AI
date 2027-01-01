@@ -70,6 +70,7 @@ async def test_a_turn_another_worker_does_not_end_in_time_keeps_the_new_one_out(
     assert graph.runs == 0
     assert chat == ["again", turn_control.BUSY_TEXT]
     assert [(m.type, m.content) for m in send.out] == [("error", turn_control.BUSY_TEXT)]
+    assert send.out[0].metadata == {"i18n_key": "chat.turn.busy"}
     graph_module.delete_thread_checkpoints.assert_not_awaited()
     await other_worker.release()
 
@@ -263,6 +264,7 @@ async def test_past_the_write_limit_the_turn_ends_but_the_thread_stays_closed(ch
     await asyncio.wait_for(first.task, 5)
 
     assert (first.out[0].type, first.out[0].content) == ("system", turn_control.STILL_RUNNING_TEXT)
+    assert first.out[0].metadata == {"i18n_key": "chat.turn.stillRunning"}
     assert turn_redis.claims, "the thread is still claimed"
     await asyncio.wait_for(_send(manager, next_graph, "next").task, 5)
     assert next_graph.runs == 0 and turn_control.BUSY_TEXT in chat

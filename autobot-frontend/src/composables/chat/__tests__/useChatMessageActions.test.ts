@@ -51,6 +51,19 @@ describe('useChatMessageActions', () => {
     expect(h.controller.sendMessage).toHaveBeenCalledTimes(1)
   })
 
+  it('a retry pressed twice posts once, and the message can be retried again afterwards', async () => {
+    let end!: () => void
+    h.controller.sendMessage.mockImplementationOnce(() => new Promise<void>((resolve) => { end = resolve }))
+    const { retryMessage } = useChatMessageActions()
+    const first = retryMessage('m1')
+    await retryMessage('m1')
+    expect(h.controller.sendMessage).toHaveBeenCalledTimes(1)
+    end()
+    await first
+    await retryMessage('m1')
+    expect(h.controller.sendMessage).toHaveBeenCalledTimes(2)
+  })
+
   it('retry rethrows a failed send so the caller can tell it from a success', async () => {
     h.controller.sendMessage.mockRejectedValueOnce(new Error('down'))
     await expect(useChatMessageActions().retryMessage('m1')).rejects.toThrow('down')

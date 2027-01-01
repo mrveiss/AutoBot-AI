@@ -47,13 +47,16 @@ export function useComposerSend(deps: ComposerSendDeps) {
   const submitOverseerQuery = inject<(query: string) => Promise<boolean>>('submitOverseerQuery', async () => false)
 
   const inFlight = ref(0)
-  const overseerSubmitting = ref(false)
-  // #16805: a new message may replace a running reply, but only once the server has answered the one before it:
-  // until then there may be no chat, and no turn to replace
+  const overseerChat = ref<string>() // the chat whose Overseer query is being submitted
+  // #16805: a new message may replace a running reply, but only once the server has answered the one before it in
+  // this chat: until then there may be no turn to replace. Closed too while a chat is being created.
   const isSending = computed(() => {
     if (inFlight.value === 0) return false
-    const last = store.currentSession?.messages?.filter((m) => m.sender === 'user').at(-1)
-    return overseerSubmitting.value || !last || last.status === 'sending'
+    const chat = store.currentSession
+    if (!chat || overseerChat.value === chat.id) return true
+    // an Overseer query replaces no turn, so it waits for the running reply
+    if (store.isTyping && !usesCanonicalRoute(overseerEnabled.value, deps.serverFileIds(deps.attachedFiles.value))) return true
+    return chat.messages?.filter((m) => m.sender === 'user').at(-1)?.status === 'sending'
   })
   const canSend = computed(
     () => deps.messageText.value.trim().length > 0 && !isSending.value && !deps.isVoiceRecording.value && !deps.hasPendingUploads.value,
@@ -82,11 +85,11 @@ export function useComposerSend(deps: ComposerSendDeps) {
     // #23167: a restored id the list lacks (a company chat on /chat) gets a new chat, as the controller send does
     const shownIn = store.currentSession?.id ?? (await controller.createNewSession())
     const shownId = store.addMessage({ content: message, sender: 'user', status: 'sent', type: 'message' }, shownIn)
-    overseerSubmitting.value = true
+    overseerChat.value = shownIn
     try {
       if (await submitOverseerQuery(message)) return
     } finally {
-      overseerSubmitting.value = false
+      overseerChat.value = undefined
     }
     logger.warn('[ChatInput] Overseer submission failed, falling back to normal flow')
     // the controller adds the user turn itself: drop ours so the fall-back yields exactly one

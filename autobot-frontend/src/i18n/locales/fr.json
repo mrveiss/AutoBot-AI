@@ -83,6 +83,12 @@
     "logsLoadFailed": "Échec du chargement des journaux : {error}"
   },
   "chat": {
+    "turn": {
+      "busy": "Ce message n'a pas été traité : une action précédente de cette conversation est encore en cours ou attend votre approbation. Votre message est enregistré ; renvoyez-le quand ce sera terminé.",
+      "busyResume": "Votre décision n'a pas été appliquée : une action précédente de cette conversation est encore en cours. Décidez à nouveau quand elle sera terminée.",
+      "notApplied": "Votre décision n'a pas été appliquée : la réponse a été arrêtée avant de commencer. Vous pouvez décider à nouveau.",
+      "stillRunning": "Une action commencée est encore en cours. Son résultat sera ajouté à la conversation quand elle se terminera."
+    },
     "sendMessage": "Envoyer un message...",
     "newChat": "Nouvelle discussion",
     "clearChat": "Effacer le chat",

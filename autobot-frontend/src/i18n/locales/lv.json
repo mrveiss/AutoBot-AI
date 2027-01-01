@@ -87,6 +87,12 @@
     "logsLoadFailed": "Neizdevās ielādēt žurnālus: {error}"
   },
   "chat": {
+    "turn": {
+      "busy": "Šī ziņa netika apstrādāta: agrāka darbība šajā tērzēšanā vēl notiek vai gaida jūsu apstiprinājumu. Jūsu ziņa ir saglabāta; nosūtiet to vēlreiz, kad tas būs pabeigts.",
+      "busyResume": "Jūsu lēmums netika piemērots: agrāka darbība šajā tērzēšanā vēl notiek. Izlemiet vēlreiz, kad tā būs pabeigta.",
+      "notApplied": "Jūsu lēmums netika piemērots: atbilde tika apturēta, pirms tā sākās. Varat izlemt vēlreiz.",
+      "stillRunning": "Iesākta darbība vēl notiek. Tās rezultāts tiks pievienots tērzēšanai, kad tā beigsies."
+    },
     "sendMessage": "Nosūtīt ziņu...",
     "newChat": "Jauna tērzēšana",
     "clearChat": "Notīrīt tērzēšanu",

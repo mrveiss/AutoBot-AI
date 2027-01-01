@@ -85,6 +85,12 @@
     "logsLoadFailed": "No se pudieron cargar los registros: {error}"
   },
   "chat": {
+    "turn": {
+      "busy": "Este mensaje no se ha procesado: una acción anterior de este chat sigue en curso o espera su aprobación. Su mensaje está guardado; vuelva a enviarlo cuando haya terminado.",
+      "busyResume": "Su decisión no se ha aplicado: una acción anterior de este chat sigue en curso. Decida de nuevo cuando haya terminado.",
+      "notApplied": "Su decisión no se ha aplicado: la respuesta se detuvo antes de empezar. Puede decidir de nuevo.",
+      "stillRunning": "Una acción que había comenzado sigue en curso. Su resultado se añadirá al chat cuando termine."
+    },
     "sendMessage": "Enviar un mensaje...",
     "newChat": "Nuevo chat",
     "clearChat": "Borrar chat",

@@ -3,7 +3,7 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 // #16805: the server replaces the sender's running turn when the next message arrives; the page sends no cancel.
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 
 const { post } = vi.hoisted(() => ({ post: vi.fn() }))
@@ -13,6 +13,8 @@ vi.mock('@/models/repositories', async () => {
   return { chatRepository: new mod.ChatRepository() }
 })
 
+import i18n from '@/i18n'
+import en from '@/i18n/locales/en.json'
 import { ChatController } from '../ChatController'
 import { chatRepository } from '@/models/repositories'
 import { useChatStore } from '@/stores/useChatStore'
@@ -38,6 +40,8 @@ describe('a new message while a reply streams (#16805)', () => {
   let chat: ChatController
   let store: ReturnType<typeof useChatStore>
   let chatId: string
+
+  beforeAll(() => i18n.global.setLocaleMessage('en', en))
 
   beforeEach(() => {
     vi.restoreAllMocks()
@@ -156,5 +160,40 @@ describe('a new message while a reply streams (#16805)', () => {
     one.close()
 
     await expect(done).resolves.toBe(true) // useGraphApproval offers the decision again on true
+  })
+
+  it('a later message the server rejects replaces nothing, also when the reply is cut before it is rejected', async () => {
+    Object.assign(chat, { retryAttempts: 1 })
+    const one = controlledStream()
+    let reject!: (e: Error) => void
+    const send = vi.spyOn(chatRepository, 'sendMessage')
+      .mockResolvedValueOnce(streaming(one))
+      .mockImplementationOnce(() => new Promise<never>((_, no) => { reject = no }))
+
+    const first = chat.sendMessage('one')
+    const firstFails = expect(first).rejects.toThrow()
+    one.push(reply('r1', 'half an ans'))
+    await vi.waitFor(() => expect(messages()[1]?.content).toBe('half an ans'))
+    const second = chat.sendMessage('two')
+    const secondFails = expect(second).rejects.toThrow()
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+    one.cut()
+    reject(new Error('offline'))
+    await Promise.all([firstFails, secondFails])
+
+    expect(messages()[1]).toMatchObject({ content: 'Response was interrupted due to an error.', status: 'error' })
+  })
+
+  it('shows the busy answer and the still-running line in the page\'s language, by their keys', async () => {
+    const one = controlledStream()
+
+    const done = chat.handleStreamingResponse(one.response, chatId)
+    one.push({ type: 'system', id: 's1', content: 'server text', metadata: { i18n_key: 'chat.turn.stillRunning' } })
+    one.push({ type: 'error', id: 'e1', content: 'server text', metadata: { i18n_key: 'chat.turn.busy' } })
+    one.push({ type: 'system', id: 's2', content: 'a newer server\'s text', metadata: { i18n_key: 'chat.turn.unknown' } })
+    one.close()
+    await done
+
+    expect(messages().map((m) => m.content)).toEqual([en.chat.turn.stillRunning, en.chat.turn.busy, "a newer server's text"])
   })
 })
