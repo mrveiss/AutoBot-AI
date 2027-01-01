@@ -80,7 +80,7 @@ async def _persist_to_chromadb(
         )
         from api.codebase_analytics.storage import get_code_collection_async
 
-        collection = await get_code_collection_async()
+        collection = await get_code_collection_async(source_id)
         if collection is None:
             logger.warning("[#6747] Cross-file findings ready but ChromaDB unavailable; skipping persistence")
             return 0

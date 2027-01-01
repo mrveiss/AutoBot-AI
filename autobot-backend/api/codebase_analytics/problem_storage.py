@@ -123,7 +123,7 @@ async def _retry_problem_chunk(
 ) -> bool:
     """Issue #1712: retry a chunk once on a freshly fetched collection (mirrors #1249); False when it cannot land."""
     logger.warning("Problems collection stale, recreating (#1712): %s", stale_err)
-    fresh = await get_code_collection_async()
+    fresh = await get_code_collection_async(metadatas[0].get("source_id"))
     if fresh is None:
         logger.error("Cannot retry — collection unavailable (#1712)")
         return False

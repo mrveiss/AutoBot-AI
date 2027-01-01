@@ -8,22 +8,22 @@ A run that was killed (exit -9) keeps the findings it had already stored, and
 those were shown afterwards as if they were the whole result.  Task records
 live in Redis for a day, so nothing durable said the run never finished.
 
-One record per source lives in the same ChromaDB collection as the findings,
-which is the system of record for ``codebase_analytics``
-(``autobot_shared.store_authority``):
+One record per source lives in ChromaDB, which is the system of record for
+``codebase_analytics`` (``autobot_shared.store_authority``), in the runs
+collection that is never rebuilt (#24434, ``knowledge/code_generations.py``;
+a record still in the old shared collection is read from there):
 
 * ``latest_*``         -- the newest run and how it ended;
 * ``last_completed_*`` -- the pointer only a ``completed`` finish advances.
 
-The record names its source under ``owner_source``, never ``source_id``: every
-per-source reindex starts by deleting ``where={"source_id": ...}``
-(``chromadb_storage._delete_source_documents``), and a record that matched
-would be deleted by the very next run together with its pointer.  A reindex
-with no source drops the whole collection, record included; no findings are
-left for the record to describe in that case.
+The record names its source under ``owner_source``, never ``source_id``: a
+per-source delete (``where={"source_id": ...}``,
+``chromadb_storage._delete_source_documents``) must not take it, and its
+pointer, with the findings.
 
-A failed, killed or cancelled run never moves the pointer.  Its findings stay
-stored and are served marked partial (:func:`run_response_fields`).  Nothing
+A failed, killed or cancelled run never moves the pointer.  It is served marked
+partial (:func:`run_response_fields`); ``shows_last_complete`` says when the
+findings shown are nevertheless the last completed run's (#24434).  Nothing
 here deletes or rewrites findings.
 
 ``abandoned`` is never stored.  A record still ``running`` whose run is gone
@@ -76,13 +76,15 @@ from datetime import datetime, timedelta, timezone
 from fastapi.responses import JSONResponse, PlainTextResponse
 
 from api.source_scope import require_source_id
-from autobot_shared.env_utils import env_int_clamped
+from autobot_shared.env_utils import env_int_clamped, truthy
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_config import config
 from autobot_shared.store_authority import system_of_record
 from autobot_shared.time_utils import parse_utc_iso
+from knowledge.code_generations import is_nameable, pointer_id, pointer_of
 
 from .indexing_executor import _SUBPROCESS_HARD_TIMEOUT, _SUBPROCESS_PROGRESS_TIMEOUT
-from .storage import get_code_collection_async
+from .storage import get_run_collection_async
 
 logger = get_logger(__name__)
 
@@ -182,7 +184,7 @@ async def _update(source_id: str | None, change) -> bool:
     """
     if not source_id:
         return False
-    collection = await get_code_collection_async()
+    collection = await get_run_collection_async()
     if collection is None:
         logger.warning("Run status not recorded for %s: code collection unavailable (#21003)", source_id)
         return False
@@ -374,7 +376,7 @@ async def describe_run_state(
 ) -> dict | None:
     """The newest run's state, or ``None`` when no run was ever recorded for the source.
 
-    One read, no write.  ``partial`` is true when the newest run did not
+    A read, no write.  ``partial`` is true when the newest run did not
     complete, i.e. the findings in storage may come from an interrupted run.
     ``last_completed_at`` is when the last complete run finished (empty if none
     ever did).  A naive ``now`` is read as UTC.  ``strict`` raises when the
@@ -382,7 +384,7 @@ async def describe_run_state(
     """
     if not source_id:
         return None
-    collection = await get_code_collection_async()
+    collection = await get_run_collection_async()
     if collection is None:
         if strict:
             raise RuntimeError("code collection unavailable")
@@ -391,7 +393,28 @@ async def describe_run_state(
     if not meta or not _belongs_to(meta, source_id):
         return None
     at = _as_utc(now) if now else _now()
-    return _present(meta, await _is_gone(meta, hard_timeout, at))
+    state = _present(meta, await _is_gone(meta, hard_timeout, at))
+    return await _say_what_is_shown(collection, source_id, state)
+
+
+async def _say_what_is_shown(collection, source_id: str, state: dict) -> dict:
+    """#24434: with a live generation, an unfinished full run changed none of the stored findings readers see.
+
+    Hardcoded values are in Redis, which a run clears at its start, so they are named as the exception. An
+    incremental run writes into the live generation, so nothing is claimed for it.
+    """
+    if not state["partial"] or truthy(config.codebase_index_incremental) or not is_nameable(source_id):
+        return state
+    try:
+        got = await collection.get(ids=[pointer_id(source_id)], include=["metadatas"])
+    except Exception as exc:
+        logger.warning("Live pointer of %s unreadable, nothing claimed about its findings: %s", source_id, exc)
+        return state
+    if not pointer_of(got).get("live"):
+        return state
+    note = "the findings shown are from the last completed run, hardcoded values excepted"
+    reason = f"{state['reason']}; {note}" if state["reason"] else note
+    return {**state, "reason": reason, "shows_last_complete": True}
 
 
 def _belongs_to(meta: dict, source_id: str) -> bool:
@@ -407,7 +430,7 @@ async def delete_run_record(source_id: str) -> bool:
     (``services/source_run_record_cleanup_action.py``, #17038); the delete path of a source
     only proposes it.  A record that names another source is left alone.
     """
-    collection = await get_code_collection_async()
+    collection = await get_run_collection_async()
     if collection is None:
         raise RuntimeError("code collection unavailable")
     async with _UPDATE_LOCK:
@@ -452,9 +475,10 @@ def with_run_state(handler):
     race: a run records ``completed`` only after its last write, so when a run
     completes between the two reads the body says ``partial`` (read afterwards, it
     would label findings from before the last writes as complete).  One window
-    remains: a reindex that STARTS between the two reads deletes the source's
-    findings first, so the handler can read thin findings under the previous
-    run's ``completed``.  The next request reads ``running`` and is labelled.
+    remains: a reindex that STARTS between the two reads rewrites what an
+    incremental run changes (a full run writes beside the live collection, #24434)
+    and clears the hardcoded values, so the handler can read those under the
+    previous run's ``completed``.  The next request reads ``running`` and is labelled.
     """
     signature = inspect.signature(handler)
 
@@ -476,6 +500,11 @@ def partial_report_banner(run: dict | None) -> str:
     if not run or not run["partial"]:
         return ""
     since = run["last_completed_at"] or "never"
+    if run.get("shows_last_complete"):
+        return (
+            f"> **The newest indexing run did not complete** (status: {run['status']}). These findings are from the "
+            f"last completed run: {since}.\n\n"
+        )
     return (
         f"> **Partial results.** The newest indexing run did not complete (status: {run['status']}). "
         f"These findings may come from the interrupted run. Last completed run: {since}.\n\n"

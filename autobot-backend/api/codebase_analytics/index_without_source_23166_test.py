@@ -84,10 +84,10 @@ async def test_initialising_a_run_with_no_source_is_refused_before_any_cleanup(m
     update_phase.assert_not_called()
 
 
-async def test_a_scoped_run_deletes_only_its_own_rows(shared):
+async def test_a_scoped_run_deletes_no_rows(shared):
     collection, client = shared
-    await chromadb_storage._recreate_chromadb_collection("task", source_id="src-a")
-    assert collection.rows == {"b1": "src-b"}
+    await chromadb_storage._recreate_chromadb_collection("task", source_id=analysis_scope("/work/a"))
+    assert collection.rows == {"a1": "src-a", "a2": "src-a", "b1": "src-b"}
     assert client.dropped is False
 
 

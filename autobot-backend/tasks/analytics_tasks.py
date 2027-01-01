@@ -287,7 +287,7 @@ def run_dependency_analysis(self, source_id: "str | None" = None) -> dict:
         )
         from api.codebase_analytics.storage import get_code_collection
 
-        code_collection = await asyncio.to_thread(get_code_collection)
+        code_collection = await asyncio.to_thread(get_code_collection, source_id)
         modules: Dict[str, Dict] = {}
         import_relationships: List[Dict] = []
         external_deps: Dict[str, int] = {}

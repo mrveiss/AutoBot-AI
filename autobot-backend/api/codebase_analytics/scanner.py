@@ -50,6 +50,7 @@ from .chromadb_storage import (
     PARALLEL_BATCH_COUNT,
     _verify_chromadb_storage,
 )
+from .collection_retirement import switch_to_run_generation
 from .file_analyzer import _determine_analyzer_type  # noqa: F401
 from .file_analyzer import _enrich_items_with_metadata  # noqa: F401
 from .file_analyzer import (  # noqa: F401
@@ -490,9 +491,10 @@ async def _finish_run(
     await _save_task_to_redis_bound(task_id)  # saved before the finalize work starts
 
     await ensure_lease()
-    await _verify_chromadb_storage(task_id, analysis_results)
+    await _verify_chromadb_storage(task_id, analysis_results, source_id)
     await _run_cross_file_rules(task_id, root_path, source_id, update_progress)
     await ensure_lease()
+    await switch_to_run_generation(source_id)  # #24434: only a completed run becomes what is read
     _mark_task_completed_bound(task_id, analysis_results, hardcodes_stored, "chromadb")
     update_phase("finalize", "completed")
     await _save_task_to_redis_bound(task_id)

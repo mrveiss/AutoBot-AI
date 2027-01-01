@@ -20,7 +20,7 @@ from api.codebase_analytics import problem_storage, run_status
 
 @pytest.fixture(autouse=True)
 def _no_real_run_record_store():
-    with patch.object(run_status, "get_code_collection_async", AsyncMock(return_value=None)):
+    with patch.object(run_status, "get_run_collection_async", AsyncMock(return_value=None)):
         yield
 
 
