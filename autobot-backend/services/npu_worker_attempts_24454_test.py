@@ -6,11 +6,12 @@
 
 import asyncio
 import time
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from services import npu_worker_routing
+from services import npu_worker_manager, npu_worker_routing
 from services.npu_client import NPUClient
 
 _HUNG, _HEALTHY = "http://hung:1", "http://healthy:1"
@@ -65,3 +66,33 @@ def test_a_connection_has_a_limit_of_its_own():
         5,
     )
     assert npu_worker_routing.attempt_timeout(2).sock_connect == 2
+
+
+def _registry(*urls: str) -> SimpleNamespace:
+    """A worker registry that found the workers at *urls* healthy."""
+    workers = [
+        SimpleNamespace(
+            config=SimpleNamespace(url=url, priority=number),
+            status=SimpleNamespace(status="online", current_load=0),
+        )
+        for number, url in enumerate(urls)
+    ]
+    return SimpleNamespace(get_healthy_workers_sorted=AsyncMock(return_value=workers))
+
+
+@pytest.mark.parametrize(
+    ("registered", "expected"),
+    [
+        ((), [60]),
+        ((_HEALTHY,), [60, 60]),
+        ((_HEALTHY, _HUNG), [40, 60, 60]),
+    ],
+    ids=["before-the-first-health-read", "one-worker-spelled-twice", "two-usable-workers"],
+)
+async def test_only_a_healthy_registered_worker_behind_shortens_an_attempt(registered, expected):
+    with patch.object(npu_worker_manager, "_worker_manager", _registry(*registered)):
+        urls = await npu_worker_routing.npu_worker_urls("http://also-healthy:1")
+
+    given = [seconds for _, seconds in npu_worker_routing.worker_attempts(urls, 60)]
+
+    assert given == [pytest.approx(seconds, abs=1) for seconds in expected]

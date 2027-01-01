@@ -5,11 +5,16 @@
 """The container worker loads a real model or none, and answers no request with text it made up (#24449)."""
 
 import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
+from api import npu_workers
 from autobot_shared.npu import worker_requests
 from npu_integration import NPUWorkerClient
+from services.npu_client import NPUClient
+from services.npu_worker_status import status_of_an_answer
 from testkit.npu_worker_http import WorkerHttp, add_model_file, container_worker
 
 _MODEL = "llama3"
@@ -25,6 +30,19 @@ def _client(app) -> tuple[NPUWorkerClient, WorkerHttp]:
     client = NPUWorkerClient("http://worker")
     client._http_client = http
     return client, http
+
+
+class _Opened:
+    """The pending answer of a request, as ``async with session.get(...)`` reads it."""
+
+    def __init__(self, request) -> None:
+        self._request = request
+
+    async def __aenter__(self):
+        return await self._request
+
+    async def __aexit__(self, *_exc):
+        return False
 
 
 @pytest.mark.parametrize(
@@ -73,7 +91,7 @@ async def test_a_configured_model_without_a_file_does_not_stop_the_start(monkeyp
 
 
 async def test_the_hardware_accelerator_does_not_route_to_a_worker_that_takes_nothing():
-    from unittest.mock import AsyncMock, MagicMock, patch
+    from unittest.mock import MagicMock, patch
 
     from ai_hardware_accelerator import AIHardwareAccelerator, HardwareDevice
 
@@ -86,3 +104,49 @@ async def test_the_hardware_accelerator_does_not_route_to_a_worker_that_takes_no
         await accelerator._probe_npu_worker("http://worker")
 
     assert accelerator.device_status[HardwareDevice.NPU]["available"] is False
+
+
+async def test_embeddings_are_not_available_from_a_worker_that_takes_none(monkeypatch, tmp_path):
+    server, _ = container_worker(monkeypatch, tmp_path)
+    http = WorkerHttp(server.app)
+    client = NPUClient("http://worker")
+
+    async def _session():
+        return SimpleNamespace(get=lambda url, **_options: _Opened(http.get(url)))
+
+    monkeypatch.setattr(client, "_get_session", _session)
+    monkeypatch.setattr("services.npu_client.assert_egress_policy", AsyncMock())
+
+    assert await client.is_available(force_check=True) is False
+
+
+async def test_the_pool_summary_does_not_count_a_worker_that_takes_nothing(monkeypatch):
+    workers = [
+        SimpleNamespace(
+            config=SimpleNamespace(url=url, enabled=True, max_concurrent_tasks=2),
+            status=SimpleNamespace(status="online", current_load=0),
+        )
+        for url in ("http://nothing:1", "http://vectors:1")
+    ]
+    manager = SimpleNamespace(
+        list_workers=AsyncMock(return_value=workers),
+        get_load_balancing_config=lambda: SimpleNamespace(strategy="round_robin"),
+    )
+    worker_requests.remember_task_types("http://nothing:1", {"task_types": []})
+    monkeypatch.setattr(npu_workers, "get_worker_manager", AsyncMock(return_value=manager))
+
+    summary = await npu_workers.get_npu_status(admin_check=True)
+
+    assert (summary["online_workers"], summary["offline_workers"], summary["total_capacity"]) == (1, 0, 2)
+    assert status_of_an_answer("w1", {"status": "healthy", "task_types": []}).error_message == (
+        "The worker takes no tasks"
+    )
+
+
+async def test_a_file_outside_the_model_folder_is_refused_whether_or_not_it_exists(monkeypatch, tmp_path):
+    server, _ = container_worker(monkeypatch, tmp_path / "models")
+    client, http = _client(server.app)
+
+    await client.load_model("../not-there")
+
+    assert http.calls[-1] == ("POST", "/models/load", 400)

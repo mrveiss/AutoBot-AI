@@ -45,6 +45,11 @@ def takes_in(health: Dict[str, Any], task_type: str) -> bool:
     return not isinstance(listed, list) or wire_task_type(task_type) in listed
 
 
+def healthy_and_takes(health: Dict[str, Any], task_type: str) -> bool:
+    """Whether the worker of this ``/health`` answer is healthy and takes *task_type*."""
+    return health.get("status") == "healthy" and takes_in(health, task_type)
+
+
 def remember_task_types(url: str, health: Dict[str, Any]) -> Dict[str, Any]:
     """Keep what the worker at *url* listed, for a caller that picks a worker without asking it; returns *health*."""
     listed = health.get("task_types")
@@ -59,6 +64,11 @@ def worker_takes(url: str, task_type: str) -> bool:
     """Whether the worker at *url* takes *task_type*, as far as it has said."""
     listed = _task_types.get(url.rstrip("/"))
     return listed is None or wire_task_type(task_type) in listed
+
+
+def takes_nothing(url: str) -> bool:
+    """Whether the worker at *url* said it takes no task."""
+    return _task_types.get(url.rstrip("/")) == ()
 
 
 def taking(urls: List[str], task_type: str) -> List[str]:

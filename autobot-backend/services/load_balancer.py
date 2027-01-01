@@ -491,6 +491,7 @@ class NPULoadBalancer:
                 # Retry on different worker if configured
                 if max_retries > 0 and result.get("fallback"):
                     logger.info(f"Retrying task on different worker (retries left: {max_retries})"),
+                    tried = tried | {worker_id}
                     alternative = await self.select_worker(tried)
                     if alternative and alternative.worker_id != worker_id:
                         again = (alternative.worker_id, task_type, task_data, max_retries - 1, tried)

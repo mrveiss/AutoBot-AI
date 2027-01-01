@@ -35,7 +35,7 @@ from autobot_shared.env_utils import env_float_clamped, env_int_clamped
 from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY, assert_egress_policy
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.npu.worker_requests import EMBED, remember_task_types, taking
+from autobot_shared.npu.worker_requests import EMBED, healthy_and_takes, remember_task_types, taking
 from autobot_shared.ollama_urls import ollama_api_url
 from autobot_shared.ssot_config import config, get_config
 from autobot_shared.ssot_constants import PATH_OLLAMA_EMBEDDINGS
@@ -203,7 +203,7 @@ class NPUClient:
         return await npu_worker_urls(self.base_url)
 
     async def _worker_is_healthy(self, base_url: str) -> bool:
-        """Whether one worker answers its health check as healthy."""
+        """Whether one worker answers its health check as healthy and takes embeddings."""
         try:
             session = await self._get_session()
             url = f"{base_url}/health"
@@ -214,7 +214,7 @@ class NPUClient:
                 allow_redirects=False,
             ) as response:
                 if response.status == 200:
-                    return remember_task_types(base_url, await response.json()).get("status") == "healthy"
+                    return healthy_and_takes(remember_task_types(base_url, await response.json()), EMBED)
         except Exception as e:
             logger.debug(f"NPU worker not available: {e}")
         return False

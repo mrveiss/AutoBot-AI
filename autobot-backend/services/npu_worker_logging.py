@@ -32,11 +32,28 @@ def _client() -> httpx.AsyncClient:
 
 def _answer(response: httpx.Response) -> Dict[str, Any]:
     """The worker's answer; 400 with its reason when it refused, 500 for any other failure."""
+    if response.status_code == 404:
+        raise_invalid_input("worker", "it is too old to read or set its log level: update it")
     if response.status_code == 200:
         return response.json()
     if 400 <= response.status_code < 500:
         raise_invalid_input("worker", f"it refused the request: {response.text[:_MAX_WORKER_REASON]}")
     raise_internal_error(f"Worker returned error: {response.status_code}")
+
+
+async def _pairing_instance(client: httpx.AsyncClient, base: str) -> str:
+    """What the worker's requests are signed for; empty for a worker that gives none.
+
+    A worker whose preload failed answers ``/health`` with 503, and gives it all the same.
+    """
+    response = await client.get(f"{base}/health")
+    if response.status_code not in (200, 503):
+        raise_internal_error(f"Worker returned error: {response.status_code}")
+    try:
+        health = response.json()
+    except ValueError:
+        return ""
+    return str(health.get("pairing_instance") or "") if isinstance(health, dict) else ""
 
 
 async def read_worker_log_level(worker_url: str) -> Dict[str, Any]:
@@ -52,8 +69,7 @@ async def change_worker_log_level(worker_url: str, level: str) -> Dict[str, Any]
     body = json.dumps({"level": level}).encode("utf-8")
     async with _client() as client:
         # pending #18257: node-registry provider / admin-only pairing to a registered node
-        health = _answer(await client.get(f"{base}/health"))
-        headers = await pairing_headers(_PATH, body, str(health.get("pairing_instance") or ""), method="PUT")
+        headers = await pairing_headers(_PATH, body, await _pairing_instance(client, base), method="PUT")
         result = _answer(await client.put(f"{base}{_PATH}", content=body, headers=headers))
     logger.info("Set log level to %s on the worker at %s", level, base)
     return result

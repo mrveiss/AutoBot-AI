@@ -43,6 +43,7 @@ from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.http_egress_guard import assert_egress_policy
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.npu.worker_requests import takes_nothing
 from autobot_shared.redis_management.types import DATABASE_MAPPING
 from autobot_shared.ssot_config import DEFAULT_EMBEDDING_MODEL, DEFAULT_LLM_MODEL
 from autobot_shared.ssot_config import config as _ssot_config
@@ -558,15 +559,18 @@ async def get_npu_status(admin_check: bool = Depends(check_admin_permission)):
 
         # Aggregate statistics
         total_workers = len(workers)
-        online_workers = sum(1 for w in workers if w.status.status == "online")
-        total_capacity = sum(w.config.max_concurrent_tasks for w in workers if w.config.enabled)
+        reachable = sum(1 for w in workers if w.status.status == "online")
+        # A worker that takes no task adds nothing to what the pool can do (#24449)
+        usable = [w for w in workers if not takes_nothing(w.config.url)]
+        online_workers = sum(1 for w in usable if w.status.status == "online")
+        total_capacity = sum(w.config.max_concurrent_tasks for w in usable if w.config.enabled)
         current_load = sum(w.status.current_load for w in workers)
 
         return {
             "status": "healthy" if online_workers > 0 else "degraded",
             "total_workers": total_workers,
             "online_workers": online_workers,
-            "offline_workers": total_workers - online_workers,
+            "offline_workers": total_workers - reachable,
             "total_capacity": total_capacity,
             "current_load": current_load,
             "utilization_percent": round((current_load / total_capacity * 100) if total_capacity > 0 else 0, 2),

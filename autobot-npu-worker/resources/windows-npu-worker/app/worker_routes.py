@@ -71,6 +71,7 @@ class WorkerRoutesMixin:
         @self.app.put("/config/logging", dependencies=MAIN_HOST_ONLY)
         async def change_level(request: WorkerLogLevel):
             logging.getLogger().setLevel(request.level)
+            logging.getLogger("uvicorn.error").setLevel(request.level)  # uvicorn gave it a level of its own
             logger.warning("The main host set the log level to %s", request.level)
             return {"level": request.level}
 

@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
 
 from api import npu_workers
 from services import npu_worker_logging, npu_worker_pairing
@@ -40,10 +40,12 @@ def _reached(app):
 @pytest.fixture(autouse=True)
 def _root_level():
     """The tests set the root logger's level; put it back."""
-    before = logging.getLogger().level
-    logging.getLogger().setLevel(logging.INFO)
+    loggers = [logging.getLogger(), logging.getLogger("uvicorn.error")]
+    before = [logger.level for logger in loggers]
+    loggers[0].setLevel(logging.INFO)
     yield
-    logging.getLogger().setLevel(before)
+    for logger, level in zip(loggers, before):
+        logger.setLevel(level)
 
 
 def _keys(monkeypatch, backend_key: str) -> None:
@@ -80,3 +82,32 @@ async def test_the_container_worker_answers_and_refuses_a_change(monkeypatch, tm
 
     assert refused.value.status_code == 400
     assert logging.getLogger().level == logging.INFO
+
+
+async def test_the_level_can_be_set_on_a_worker_whose_preload_failed(monkeypatch):
+    _keys(monkeypatch, _KEY)
+    worker = windows_worker()
+    worker._preload_failed = True  # /health answers 503
+    with _reached(worker.app):
+        changed = await npu_workers.set_worker_log_level(admin_check=True, worker_id="w1", level="WARNING")
+
+    assert changed == {"level": "WARNING"}
+    assert logging.getLogger("uvicorn.error").level == logging.WARNING
+
+
+@pytest.mark.parametrize("call", ["read", "set"])
+async def test_a_worker_without_the_route_is_said_to_be_too_old(monkeypatch, call):
+    older = FastAPI()
+
+    @older.get("/health")
+    async def health():
+        return {"status": "healthy"}
+
+    monkeypatch.setattr(npu_worker_pairing, "_npu_worker_key", AsyncMock(return_value=_KEY))
+    with _reached(older), pytest.raises(HTTPException) as refused:
+        if call == "read":
+            await npu_workers.get_worker_log_level(admin_check=True, worker_id="w1")
+        else:
+            await npu_workers.set_worker_log_level(admin_check=True, worker_id="w1", level="DEBUG")
+
+    assert refused.value.status_code == 400 and "too old" in str(refused.value.detail)

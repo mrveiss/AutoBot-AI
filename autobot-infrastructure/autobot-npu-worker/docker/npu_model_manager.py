@@ -192,8 +192,9 @@ class NPUModelManager:
             self.model_cache_dir / f"{model_id}.xml",
         ]
         for candidate in candidates:
-            if candidate.exists():
-                return self._in_model_dir(candidate)  # the model ID comes from the request too
+            resolved = self._in_model_dir(candidate)  # the model ID comes from the request too: folder first
+            if resolved.exists():
+                return resolved
 
         return None
 

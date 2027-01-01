@@ -177,7 +177,7 @@ async def test_the_container_worker_takes_no_tasks_and_is_not_asked(monkeypatch,
     await manager._check_worker_health(_ID)
 
     assert [method for method, _, _ in http.calls] == ["GET", "GET"]
-    assert await _shown(manager) == (WorkerStatus.ONLINE, "Not probed: the worker takes no tasks")
+    assert await _shown(manager) == (WorkerStatus.ONLINE, "The worker takes no tasks")
     assert await _failures(manager) == "2"  # neither added to nor cleared
 
 

@@ -54,6 +54,13 @@ async def _paired_worker_origins() -> List[str]:
 register_internal_origin_provider(_paired_worker_origins)
 
 
+class _Unconfirmed(str):
+    """The configured address, listed after the registry's workers: not known to be a worker of its own (#24454).
+
+    It may be one of them under another spelling, so no attempt is shortened to leave it time.
+    """
+
+
 async def npu_worker_urls(configured_url: str) -> List[str]:
     """Healthy paired workers in dispatch order, then the configured URL.
 
@@ -73,7 +80,7 @@ async def npu_worker_urls(configured_url: str) -> List[str]:
         logger.warning("NPU worker registry unreadable, using the configured URL: %s", exc)
         return [configured_url]
     urls = [w.config.url.rstrip("/") for w in _spread(workers)]
-    return urls if configured_url in urls else [*urls, configured_url]
+    return urls if configured_url in urls else [*urls, _Unconfirmed(configured_url)]
 
 
 async def _post_inference(url: str, request_data: Dict[str, Any], timeout_seconds: float) -> Dict[str, Any]:
@@ -103,8 +110,9 @@ def worker_attempts(urls: List[str], total_seconds: float) -> Iterator[Tuple[str
     """Each worker with its time, all within *total_seconds* (#24454).
 
     A worker that hangs must leave time for the next, and a worker that is slow but working must not be cut off early:
-    large embedding batches run one text after another. So an attempt with a worker behind it gets most of what is
-    left, not an equal part, and the last one, a single worker too, gets all of it.
+    large embedding batches run one text after another. So an attempt is shortened only when another worker the
+    registry found healthy waits behind it, and then gets most of what is left, not an equal part. Any other attempt,
+    a single worker's too, gets all of it.
     """
     deadline = time.monotonic() + total_seconds
     for position, url in enumerate(urls, start=1):
@@ -112,7 +120,8 @@ def worker_attempts(urls: List[str], total_seconds: float) -> Iterator[Tuple[str
         if left <= 0:
             logger.warning("NPU request ran out of time before trying %s", url)
             return
-        yield url, left if position == len(urls) else left * _ATTEMPT_SHARE
+        backup = any(other != url and not isinstance(other, _Unconfirmed) for other in urls[position:])
+        yield url, left * _ATTEMPT_SHARE if backup else left
 
 
 def attempt_timeout(seconds: float) -> aiohttp.ClientTimeout:

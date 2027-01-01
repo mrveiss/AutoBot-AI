@@ -256,3 +256,25 @@ def test_a_worker_that_lists_nothing_is_sent_what_it_was_sent():
     worker_requests.remember_task_types(_URL, {"status": "healthy"})
 
     assert worker_requests.worker_takes(_URL, "text_analysis")
+
+
+async def test_the_load_balancer_tries_each_failing_worker_once(monkeypatch):
+    asked: list[str] = []
+
+    def _client(npu_endpoint):
+        async def _offload(*_task):
+            asked.append(npu_endpoint)
+            return {"success": False, "fallback": True}
+
+        return AsyncMock(offload_heavy_processing=_offload)
+
+    monkeypatch.setattr(load_balancer, "publish_event", AsyncMock())
+    monkeypatch.setattr(load_balancer, "NPUWorkerClient", _client)
+    balancer = load_balancer.NPULoadBalancer()
+    for url in (_SEARCHES, _WRITES):
+        balancer._workers[url] = load_balancer.Worker(worker_id=url, endpoint=url, status=WorkerStatus.ONLINE)
+    balancer._workers[_SEARCHES].current_load = 1
+
+    result = await balancer.submit_task(_SEARCHES, "text_analysis", {}, max_retries=3)
+
+    assert result["success"] is False and asked == [_SEARCHES, _WRITES]

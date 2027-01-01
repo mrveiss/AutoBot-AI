@@ -17,6 +17,9 @@ def status_of_an_answer(worker_id: str, health_data: dict[str, Any]) -> NPUWorke
     healthy = health_data.get("status") == "healthy"
     # "unavailable" is the client's word for a worker it could not connect to (#24446)
     down = WorkerStatus.OFFLINE if health_data.get("status") == "unavailable" else WorkerStatus.ERROR
+    said = None if healthy else health_data.get("error")
+    if healthy and health_data.get("task_types") == []:
+        said = "The worker takes no tasks"
     return NPUWorkerStatus(
         id=worker_id,
         status=WorkerStatus.ONLINE if healthy else down,
@@ -25,7 +28,7 @@ def status_of_an_answer(worker_id: str, health_data: dict[str, Any]) -> NPUWorke
         total_tasks_failed=int(figures["failed_count"] or 0),
         uptime_seconds=figures["uptime_seconds"] or 0.0,
         last_heartbeat=now_utc(),
-        error_message=None if healthy else health_data.get("error"),
+        error_message=said,
     )
 
 
