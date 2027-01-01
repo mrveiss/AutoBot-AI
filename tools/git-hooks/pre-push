@@ -799,6 +799,15 @@ failure_excerpt() {
     }')
   if [ -n "$excerpt$summary" ]; then
     printf '%s\n' "$excerpt" "$summary" | grep -v '^$'
+    # #19536: with no test named (pytest died outside one) an error line alone gives nothing to
+    # act on, so also show how the output ended: its last traceback, or its last lines.
+    if ! grep -qE '^ *(FAIL |× |✗ |FAILED |ERROR )|Unhandled (Error|Rejection)' <<<"$clean"; then
+      printf '%s\n' '--- end of the output ---'
+      printf '%s\n' "$clean" | awk -v cap="${FAILURE_EXCERPT_LINES:-60}" '
+        /Traceback \(most recent call last\)/ { tb = NR }
+        { line[NR] = $0 }
+        END { from = NR - cap + 1; if (tb > from) from = tb; for (i = (from > 1 ? from : 1); i <= NR; i++) print line[i] }'
+    fi
   else
     printf '%s\n' "$1" | tail -25
   fi
@@ -1406,16 +1415,19 @@ while read -r local_ref local_sha remote_ref remote_sha; do
       for group in "$other_py_tests" "$slm_py_tests"; do
         [ -z "$group" ] && continue
         group_exit=0
-        group_output=$(
-          # -m "not reach_floor" (#17810): repo_tests/reach_declarations_test.py walks the
-          # REAL tree once per declared reach floor, and was 156.75s of a 214s budget on its
-          # own -- a cost that grows with every new declare() and is paid by pushes that did
-          # not add one. The empty-tree proof, which is what makes a floor provable, carries
-          # no marker and still runs here; the floor-versus-population half is a ratchet and
-          # runs in CI. `reach_declarations_test` asserts BOTH ends of that split, so the
-          # marker cannot quietly become a way of running the check nowhere.
-          timeout "$PYTEST_TIMEOUT" "$PYTEST_PYTHON" -m pytest -xvs $PYTEST_XDIST_ARGS -m "not reach_floor" $group 2>&1
-        ) || group_exit=$?
+        # -m "not reach_floor" (#17810): repo_tests/reach_declarations_test.py walks the
+        # REAL tree once per declared reach floor, and was 156.75s of a 214s budget on its
+        # own -- a cost that grows with every new declare() and is paid by pushes that did
+        # not add one. The empty-tree proof, which is what makes a floor provable, carries
+        # no marker and still runs here; the floor-versus-population half is a ratchet and
+        # runs in CI. `reach_declarations_test` asserts BOTH ends of that split, so the
+        # marker cannot quietly become a way of running the check nowhere.
+        # #19536: into a file, not a pipe. O_NONBLOCK set on a pipe by anything that shares it
+        # makes a write into the full pipe raise BlockingIOError; a regular file never does.
+        group_log=$(mktemp)
+        timeout "$PYTEST_TIMEOUT" "$PYTEST_PYTHON" -m pytest -xvs $PYTEST_XDIST_ARGS -m "not reach_floor" $group >"$group_log" 2>&1 || group_exit=$?
+        group_output=$(cat "$group_log")
+        rm -f "$group_log"
         if [ "$group_exit" = "124" ]; then
           pytest_timed_out=1
         elif [ "$group_exit" != "0" ]; then
