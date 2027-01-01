@@ -34,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.secrets_envelope import derive_vault_key, seal, wrap_dek
 from autobot_shared.secrets_vault import VaultKind, VaultRef
+from autobot_shared.time_utils import parse_utc_iso
 from models.secret import Secret
 from models.secret_grant import SecretGrant
 from services.legacy_secrets_migrator import existing_markers
@@ -56,7 +57,7 @@ class ImportReport:
 
 #: The rows an import may read: active, and not past their expiry (the store's own test, as in its listing).
 _ACTIVE_ROWS = (
-    "SELECT id, name, description, secret_type, encrypted_value, scope, chat_id, created_by "
+    "SELECT id, name, description, secret_type, encrypted_value, scope, chat_id, created_by, expires_at "
     "FROM secrets WHERE is_active = 1 AND (expires_at IS NULL OR datetime(expires_at) > datetime('now'))"
 )
 
@@ -90,6 +91,7 @@ def _build_secret_grant(row: dict, plaintext: bytes, owner: uuid.UUID, root_key:
     sid = str(new_id)
     vault = VaultRef(VaultKind.USER, str(owner))
     sealed, dek = seal(plaintext, secret_id=sid)
+    expiry = row.get("expires_at")
     wrapped = wrap_dek(dek, derive_vault_key(root_key, vault.to_str()), vault.to_str(), secret_id=sid)
     secret = Secret(
         id=new_id,
@@ -101,6 +103,7 @@ def _build_secret_grant(row: dict, plaintext: bytes, owner: uuid.UUID, root_key:
         sealed_value=sealed.to_dict(),
         version=1,
         description=row.get("description"),
+        expires_at=parse_utc_iso(expiry) if expiry else None,
         extra_data={_MARKER: str(row["id"]), "legacy_scope": row.get("scope"), "legacy_chat_id": row.get("chat_id")},
     )
     grant = SecretGrant(secret_id=new_id, grantee=vault.to_str(), wrapped_dek=wrapped.to_dict(), created_by=owner)
@@ -160,7 +163,7 @@ async def import_sqlite_secrets(
                 session.add(grant)
                 await session.flush()
             report.imported += 1
-        except SQLAlchemyError as exc:
+        except (SQLAlchemyError, ValueError) as exc:  # ValueError: an expiry that is not a date
             report.failed.append(f"{src}: persist failed ({exc})")
 
     return report

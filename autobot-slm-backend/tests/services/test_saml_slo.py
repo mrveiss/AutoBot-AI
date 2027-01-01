@@ -548,3 +548,37 @@ class TestBuildSsoLogoutUrl:
             result = await _build_sso_logout_url(link, MagicMock(), "saml_user")
 
         assert result == expected_url
+
+
+class TestSamlNameIdLookup:
+    """#22504: the logout finds the account by the login's own lookup, so by its case policy."""
+
+    @pytest.fixture
+    def lookup(self, monkeypatch):
+        found = AsyncMock(return_value=None)
+        service = MagicMock(return_value=types.SimpleNamespace(get_user_by_username_for_auth=found))
+        monkeypatch.setitem(
+            sys.modules, "user_management.services.user_service", types.SimpleNamespace(UserService=service)
+        )
+        monkeypatch.setitem(
+            sys.modules, "saml2.saml", types.SimpleNamespace(NameID=lambda **parts: types.SimpleNamespace(**parts))
+        )
+        monkeypatch.setattr(_sso_mod, "Saml2Client", MagicMock())
+        return found
+
+    @pytest.mark.asyncio
+    async def test_a_name_the_login_refuses_has_no_link_and_is_not_queried(self, lookup):
+        session = MagicMock(execute=AsyncMock())
+        assert await _make_service(session).get_saml_name_id_for_user("BOB") == (None, None)
+        lookup.assert_awaited_once_with("BOB")
+        session.execute.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_the_account_the_login_finds_gives_its_link(self, lookup):
+        lookup.return_value = types.SimpleNamespace(id=uuid.uuid4())
+        link = types.SimpleNamespace(provider_id=uuid.uuid4(), external_id="ext-1", sso_metadata=None)
+        session = MagicMock(execute=AsyncMock(return_value=MagicMock(scalar_one_or_none=lambda: link)))
+        service, provider = _make_service(session), _mock_saml_provider()
+        with patch.object(service, "get_provider", AsyncMock(return_value=provider)):
+            name_id, found = await service.get_saml_name_id_for_user("Bob")
+        assert name_id.text == "ext-1" and found is provider

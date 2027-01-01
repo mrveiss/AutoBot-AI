@@ -21,6 +21,7 @@ from cryptography.fernet import InvalidToken
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import LOG_MASK
 from autobot_shared.singleton_factory import lazy_singleton
+from services.secrets_audit_store import REASON_NOT_FOUND
 from services.secrets_service import SecretsService, get_secrets_service
 
 logger = get_logger(__name__)
@@ -181,10 +182,27 @@ class WorkflowSecretService:
             scope=WORKFLOW_SCOPE,
             chat_id=self._build_chat_id(workflow_id),
         )
-        # Filter by owner_id using the created_by field that SecretsService
-        # returns in list results.  This is the authoritative ownership check
-        # at this layer — not a hint. (Issue #2321)
-        return [r for r in rows if r.get("created_by") == owner_id]
+        return self._owned(rows, owner_id)
+
+    @staticmethod
+    def _owned(rows: List[Dict], owner_id: str) -> List[Dict]:
+        """The one ownership rule (#2321): a row belongs to the principal id in ``created_by``, or to nobody."""
+        return [row for row in rows if owner_id and row.get("created_by") == owner_id]
+
+    def _find(
+        self, name: str, owner_id: str, *, include_value: bool = False, accessed_by: str | None = None
+    ) -> Dict | None:
+        """The ONE lookup by name: *owner_id*'s live secret called *name*, else ``None``.
+
+        Reading, updating and deleting all go through it. Another person's secret of that name answers exactly as an
+        unknown name does. When the owner stored the name more than once (for several workflows), the oldest is taken.
+        """
+        rows = self._svc.list_secrets(scope=WORKFLOW_SCOPE, include_expired=True)  # newest first
+        mine = [row for row in self._owned(rows, owner_id) if row["name"] == name]
+        if not mine:
+            self._svc.record_access_failure(REASON_NOT_FOUND, name=name, scope=WORKFLOW_SCOPE, accessed_by=accessed_by)
+            return None
+        return self._svc.get_secret(secret_id=mine[-1]["id"], include_value=include_value, accessed_by=accessed_by)
 
     def get_secret_value(self, name: str, owner_id: str) -> str | None:
         """
@@ -194,19 +212,14 @@ class WorkflowSecretService:
 
         Args:
             name: Secret name.
-            owner_id: Requesting user — used for audit trail only at this layer.
+            owner_id: Principal id of the person the secret must belong to.
 
         Returns:
-            Plaintext secret value, or None if not found.
+            Plaintext secret value, or None when that person has no such secret.
 
         Issue #2153.
         """
-        secret = self._svc.get_secret(
-            name=name,
-            scope=WORKFLOW_SCOPE,
-            include_value=True,
-            accessed_by=f"workflow_resolver:{owner_id}",
-        )
+        secret = self._find(name, owner_id, include_value=True, accessed_by=f"workflow_resolver:{owner_id}")
         if secret is None:
             return None
         return secret.get("value")
@@ -218,18 +231,14 @@ class WorkflowSecretService:
         Args:
             name: Secret name to update.
             new_value: New plaintext value — encrypted before storage.
-            owner_id: Requesting user — used for audit trail.
+            owner_id: Principal id of the person the secret must belong to.
 
         Returns:
-            True if the secret was found and updated, False otherwise.
+            True if that person's secret was updated, False when they have none of that name.
 
         Issue #2153.
         """
-        existing = self._svc.get_secret(
-            name=name,
-            scope=WORKFLOW_SCOPE,
-            include_value=False,
-        )
+        existing = self._find(name, owner_id)
         if existing is None:
             logger.warning("update_secret: secret not found owner=%s", owner_id)
             return False
@@ -248,18 +257,14 @@ class WorkflowSecretService:
 
         Args:
             name: Secret name.
-            owner_id: Requesting user — used for audit trail.
+            owner_id: Principal id of the person the secret must belong to.
 
         Returns:
-            True if deleted, False if not found.
+            True if that person's secret was deleted, False when they have none of that name.
 
         Issue #2153.
         """
-        existing = self._svc.get_secret(
-            name=name,
-            scope=WORKFLOW_SCOPE,
-            include_value=False,
-        )
+        existing = self._find(name, owner_id)
         if existing is None:
             return False
         deleted = self._svc.delete_secret(
@@ -282,6 +287,7 @@ class WorkflowSecretService:
         """
         Replace every ${secrets.NAME} token in *text* with its plaintext value.
 
+        Only *owner_id*'s own secrets are used.
         Tokens that reference an unknown or expired secret are left unchanged
         so that downstream execution fails visibly rather than silently.
 
@@ -290,7 +296,7 @@ class WorkflowSecretService:
 
         Args:
             text: Command string potentially containing ${secrets.NAME} tokens.
-            owner_id: User on whose behalf resolution is performed.
+            owner_id: Principal id of the person the run belongs to.
 
         Returns:
             Tuple of (resolved_text, step_secrets). ``step_secrets`` holds the values

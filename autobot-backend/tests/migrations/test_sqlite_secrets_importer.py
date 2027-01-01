@@ -12,12 +12,14 @@ EnvelopeSecretsService owned by the creator's user vault.
 import base64
 import sqlite3
 import uuid
+from datetime import timedelta
 
 import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from autobot_shared.secrets_vault import VaultKind, VaultRef
+from autobot_shared.time_utils import now_utc
 from services.envelope_secrets_service import EnvelopeSecretsService
 from services.sqlite_secrets_importer import import_sqlite_secrets
 from tests.migrations.conftest import requires_postgres, run_alembic
@@ -97,11 +99,11 @@ async def test_imports_and_envelope_readable(session, tmp_path):
 async def test_only_unexpired_rows_with_the_prefix_are_imported(session, tmp_path):
     """#22647"""
     db = str(tmp_path / "secrets.db")
-    owner = {"created_by": str(_ALICE)}
+    owner, expiry = {"created_by": str(_ALICE)}, now_utc() + timedelta(days=1)
     _make_db(
         db,
         [
-            {"id": "c1", "name": "connector:a:auth", "value": b"v1", **owner},
+            {"id": "c1", "name": "connector:a:auth", "value": b"v1", "expires_at": expiry.isoformat(), **owner},
             {
                 "id": "c2",
                 "name": "connector:b:auth",
@@ -119,7 +121,7 @@ async def test_only_unexpired_rows_with_the_prefix_are_imported(session, tmp_pat
     assert report.total == 1 and report.imported == 1 and report.failed == []
     alice = {VaultRef(VaultKind.USER, str(_ALICE))}
     stored = await EnvelopeSecretsService(root_key=_ROOT).list_for_vaults(session, accessible_vaults=alice)
-    assert [row.name for row in stored] == ["connector:a:auth"]
+    assert [(row.name, row.expires_at) for row in stored] == [("connector:a:auth", expiry)]
 
 
 async def test_idempotent_skips_already_imported(session, tmp_path):

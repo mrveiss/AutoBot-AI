@@ -148,14 +148,17 @@ async def test_a_session_account_is_looked_up_by_the_logins_case_policy(session,
     assert (await _session_account(session, monkeypatch, "Carol")).username == "carol"
 
 
-@pytest.mark.parametrize("rel", ("api/auth.py", "api/mfa.py", "api/api_keys.py", "services/auth.py"))
+@pytest.mark.parametrize(
+    "rel",
+    ("api/auth.py", "api/mfa.py", "api/api_keys.py", "services/auth.py", "user_management/services/sso_service.py"),
+)
 def test_no_session_route_matches_a_username_by_its_own_query(rel):
-    """#22504: the one lookup is ``auth_service.get_user_by_username``; a second query would be a second policy."""
+    """#22504: the one lookup is the user service's ``*_for_auth``; a second query would be a second policy."""
     tree = ast.parse((_SLM / rel).read_text(encoding="utf-8"))
     own = [
         node.lineno
         for node in ast.walk(tree)
-        if isinstance(node, ast.Compare) and ast.unparse(node.left) == "User.username"
+        if isinstance(node, ast.Compare) and ast.unparse(node.left).endswith("User.username")
     ]
     assert own == []
 

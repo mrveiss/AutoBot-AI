@@ -2,18 +2,19 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Which legacy rows an import reads (#22647). The write into the vault is covered by ``tests/migrations``."""
+"""Which legacy rows an import reads, and the expiry they keep (#22647); ``tests/migrations`` covers the write."""
 
 from __future__ import annotations
 
 import sqlite3
+import uuid
 from datetime import timedelta
 
 import pytest
 
-from autobot_shared.time_utils import now_utc
+from autobot_shared.time_utils import now_utc, parse_utc_iso
 from services.credential_write import CONNECTOR_NAME_PREFIX
-from services.sqlite_secrets_importer import _read_active_rows
+from services.sqlite_secrets_importer import _build_secret_grant, _read_active_rows
 
 _PAST = (now_utc() - timedelta(minutes=5)).isoformat()
 _FUTURE = (now_utc() + timedelta(days=1)).isoformat()
@@ -61,3 +62,11 @@ def test_without_a_prefix_every_active_unexpired_row_is_read(legacy_store) -> No
 
 def test_a_wildcard_in_the_prefix_is_an_ordinary_character(legacy_store) -> None:
     assert _ids(legacy_store, name_prefix="%") == set()
+
+
+def test_a_future_expiry_is_kept_and_no_expiry_stays_none(legacy_store) -> None:
+    rows = {row["id"]: row for row in _read_active_rows(legacy_store, name_prefix=CONNECTOR_NAME_PREFIX)}
+    kept = {
+        row_id: _build_secret_grant(row, b"v", uuid.uuid4(), bytes(32))[0].expires_at for row_id, row in rows.items()
+    }
+    assert kept == {"no-expiry": None, "later": parse_utc_iso(_FUTURE)}
