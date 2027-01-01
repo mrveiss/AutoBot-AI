@@ -23,41 +23,25 @@ They use different playbooks, different schedules, and different node-restart po
 ### Overview
 
 ```
-Dev Machine                 SLM Server (.19)              Fleet Node
-──────────                  ────────────────              ──────────
+Code-source node                         SLM server
+────────────────                         ──────────
 git commit
   │
   ▼
 post-commit hook
   │
-  ├─ detect changed roles
-  │   (git diff HEAD~1)
-  │
-  ├─ rsync changed roles ──────────────────────────────►
-  │   to /opt/autobot/cache/                            /opt/autobot/cache/
-  │                                                       autobot-backend/
-  │                                                       autobot_shared/
-  │
-  └─ POST /api/code-source/notify ───────────────────►
-       { changed_roles, commit_hash }
-                                        │
-                                        ├─ mark affected nodes OUTDATED
-                                        │   (per-role in DB)
-                                        │
-                                        └─ (optional: auto-update)
+  ├─ notify the local SLM agent ───────► agent: POST /api/code-sync/notify
+  │                                         │
+  └─ agent not reachable: ──────────────► POST /api/code-sync/notify (internal key)
+                                            │
+                                            ├─ store the commit as the latest one
+                                            └─ mark the other nodes OUTDATED
 
-Operator: POST /api/code-sync/update-all ──► Ansible deploy
-  or: SLM GUI "Update All"               update-all-nodes.yml
-                                            │
-                                            ├─ Play 1: SLM self-update (if SLM is in scope)
-                                            │   - rsync cache → /opt/autobot/ on .19
-                                            │   - restart autobot-slm-backend
-                                            │
-                                            └─ Play 2: fleet nodes
-                                                - rsync cache → /opt/autobot/ on each node
-                                                - restart affected services
-                                                - POST /api/code-sync/nodes/{id}/mark-synced
-                                                  → node status → UP_TO_DATE
+Operator: "Update All" (POST /api/code-sync/update-all) ──► update-all-nodes.yml
+  ├─ Play 0: sync code_source, build archives from the deploy ref
+  ├─ Play 1: SLM server: unpack, restart, health check,
+  │          POST /api/code-source/notify, then mark-synced
+  └─ Play 2: fleet nodes: unpack, restart services, then mark-synced
 ```
 
 ### Step-by-Step
@@ -70,54 +54,53 @@ git commit -m "feat(backend): add NL-SQL endpoint (#723)"
 git push
 ```
 
-**2. Post-commit hook fires:**
+**2. Post-commit hook fires** on the code-source node
+(`autobot-infrastructure/shared/scripts/hooks/slm-post-commit`, installed by `ansible/playbooks/enroll-node.yml`).
+It sends the new commit to the local SLM agent, which posts it to `/api/code-sync/notify`. With no agent reachable,
+the hook posts to that route itself, over https, with the internal API key. It also writes the agent's
+`version.json`. It copies no code and does not work out which roles changed.
 
-```bash
-# scripts/hooks/slm-post-commit
-curl -sk -X POST https://<slm-manager-ip>/api/code-source/notify \
-  -H "Authorization: Bearer ${SLM_API_TOKEN}" \
-  -d '{"commit": "abc123", "changed_roles": ["autobot-backend"]}'
-```
-
-**3. SLM marks nodes outdated:**
-
-- `01-Backend` → `OUTDATED` (has `autobot-backend`)
-- Other nodes unchanged
+**3. SLM records the commit** as the latest one and marks the other nodes whose version differs as `OUTDATED`.
 
 **4. Operator triggers update via SLM GUI** (or `POST /api/code-sync/update-all`).
 
-**5. Ansible runs `update-all-nodes.yml`:**
+**5. Ansible runs `update-all-nodes.yml`.** One commit, the one `deploy_ref` resolves to, is what the archives are
+built from and what every record of the run names.
 
 ```
-Play 1 (SLM self): if SLM node is in scope
-  - rsync autobot-slm-backend/ from cache → /opt/autobot/
-  - systemctl restart autobot-slm-backend
-  - wait for health check to pass
+Play 1 (SLM server): if the SLM node is in scope
+  - unpack the archives into /opt/autobot/
+  - restart autobot-slm-backend and wait for the health check
+  - sign in with the playbooks' service token
+  - POST /api/code-source/notify: the commit the SLM now runs. Sent only by a full, forward deployment of the
+    SLM (not a rollback, no `--tags`, none of the SLM's tags skipped)
+  - POST /api/code-sync/nodes/{id}/mark-synced with that commit
 
-Play 2 (fleet nodes): all nodes except SLM
-  - rsync changed role dirs from cache → /opt/autobot/
-  - systemctl restart <role-service>
-  - call /api/code-sync/nodes/{id}/mark-synced with new commit hash
+Play 2 (fleet nodes): all nodes except the SLM
+  - unpack the archives, restart the role's services
+  - POST /api/code-sync/nodes/{id}/mark-synced with that commit
 ```
 
-**6. Node status → `UP_TO_DATE`:**
+`/api/code-source/notify` takes an administrator's sign-in or the playbooks' token, a `node_id` that is the active
+code source, a full commit id and known role names.
 
-- `node_code_versions` DB row updated with commit hash
-- SLM dashboard reflects all-green
+**6. Node status follows from the recorded version:** `mark-synced` stores the commit it is given, and the node
+reads as `UP_TO_DATE` when that is the latest commit, `OUTDATED` when it is not (after a rollback, for example).
 
 ---
 
 ### Per-Role Version Tracking
 
-Each node tracks each role's version independently in `node_code_versions`:
+`node_code_versions` holds a version per node and role:
 
 ```sql
-SELECT node_id, role, commit_hash, updated_at
+SELECT node_id, role_name, commit_hash, status, updated_at
 FROM node_code_versions
 WHERE node_id = '01-Backend';
 ```
 
-A node is `UP_TO_DATE` when all its roles match the latest commit hash in SLM.
+The update playbooks do not write these rows. `/api/code-source/notify` (when it names changed roles) and the
+package upload route do.
 
 ---
 

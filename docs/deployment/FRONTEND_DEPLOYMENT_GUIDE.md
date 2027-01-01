@@ -169,10 +169,11 @@ The Code Source card will now show:
 
 **Post-Commit Hook Flow:**
 1. Developer commits to git on Main server (.20)
-2. `.git/hooks/post-commit` executes `scripts/hooks/slm-post-commit`
-3. Hook calls `POST https://<slm-manager-ip>/api/code-source/notify`
-4. SLM updates `CodeSource` table with new commit hash
-5. SLM marks all fleet nodes as `CodeStatus.OUTDATED`
+2. `.git/hooks/post-commit` runs (a copy of `autobot-infrastructure/shared/scripts/hooks/slm-post-commit`)
+3. Hook notifies the local SLM agent, which calls `POST https://<slm-manager-ip>/api/code-sync/notify`; with no
+   agent reachable the hook calls that route itself, with the internal API key
+4. SLM stores the commit as the latest one
+5. SLM marks the other nodes whose version differs as `CodeStatus.OUTDATED`
 6. Nodes appear in Code Sync "Pending Updates" table
 
 **Node Sync Process:**
@@ -200,7 +201,8 @@ The Code Source card will now show:
 **Code Source Management:**
 - `GET /api/code-source` - Get active code source
 - `POST /api/code-source/assign` - Assign code source node
-- `POST /api/code-source/notify` - Git post-commit notification
+- `POST /api/code-source/notify` - Commit the update playbook deployed to the SLM (administrator or playbook token)
+- `POST /api/code-sync/notify` - Git post-commit notification, from the agent or the hook
 - `DELETE /api/code-source` - Remove code source
 
 **Code Sync Operations:**
@@ -260,7 +262,7 @@ SLM_SSH_KEY=/home/autobot/.ssh/autobot_key
 
 **Git Hook (Code Source Node):**
 ```bash
-# .git/hooks/post-commit (symlink to scripts/hooks/slm-post-commit)
+# .git/hooks/post-commit (copy of autobot-infrastructure/shared/scripts/hooks/slm-post-commit)
 # Automatically notifies SLM of commits
 ```
 

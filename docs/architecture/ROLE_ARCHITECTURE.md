@@ -179,17 +179,16 @@ Updates (code sync) run phases 2, 4, 5, 6 only — clean and system deps are ski
 ## Code Sync Flow
 
 ```
-git push (dev machine)
-  ↓ post-commit hook detects changed role dirs (git diff)
-  ↓ rsync changed roles → /opt/autobot/cache/<role>/ on .19
-  ↓ POST /api/code-source/notify (changed_roles + commit hash)
-  ↓ SLM marks affected nodes OUTDATED
+git commit (code-source node)
+  ↓ post-commit hook notifies the local SLM agent
+  ↓ POST /api/code-sync/notify (commit hash)
+  ↓ SLM marks the other nodes OUTDATED
   ↓ Operator triggers update (or auto)
-  ↓ Ansible update-node.yml deploys from cache → node (scoped)
-  ↓ Node agent reports UP_TO_DATE with commit hash
+  ↓ Ansible deploys the commit: update-all-nodes.yml (fleet) or update-node.yml (one node)
+  ↓ mark-synced records the deployed commit; the node reads UP_TO_DATE when it is the latest one
 ```
 
-Each role on each node tracks its own commit hash independently in `node_code_versions` DB table.
+See [UPDATE_FLOWS.md](UPDATE_FLOWS.md) for each step.
 
 ---
 

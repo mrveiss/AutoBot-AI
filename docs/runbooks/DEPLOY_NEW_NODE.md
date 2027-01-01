@@ -185,7 +185,7 @@ ansible-playbook playbooks/provision-fleet-roles.yml \
 | `Permission denied (publickey)` | SSH key not deployed | Re-run Step 2 |
 | `UNREACHABLE` in Ansible | Wrong IP or SSH port | Check inventory IP, test `ssh autobot@IP` |
 | Phase 3 fails (apt) | Node has no internet | Run apt-get with proxy, or pre-cache packages |
-| Node stays OUTDATED | SLM notify not triggered | Run `POST /api/code-source/notify` manually |
+| Node stays OUTDATED | The node's recorded version is not the latest commit | Run the update from the SLM ("Update All", or the node's sync); the post-commit hook reports new commits by itself |
 | TLS cert issuing fails | CA key not on .19 | Run `setup-internal-ca.yml --tags ca` on .19 first |
 | Service fails to start | Missing .env file | Re-run `provision-fleet-roles.yml --tags secrets` |
 

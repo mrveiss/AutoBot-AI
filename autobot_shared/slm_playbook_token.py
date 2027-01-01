@@ -28,7 +28,7 @@ from typing import Any, Dict, Mapping, Optional, Sequence
 
 from autobot_shared.auth.jwt_core import decode_jwt_claims_unverified, decode_jwt_or_none, encode_jwt
 from autobot_shared.env_file import EnvFileUnreadable, parse_env_file
-from autobot_shared.env_utils import env_str, parse_int_or_default
+from autobot_shared.env_utils import env_as_set, parse_int_or_default
 from autobot_shared.secret_file import (
     SLM_ENV_FILE_CANDIDATES,
     SLM_KEYS_FILE,
@@ -88,7 +88,7 @@ def load_slm_settings(secrets_file: Path) -> Dict[str, str]:
     """What the SLM's settings see: its env files, the environment over them, and *secrets_file* on top.
 
     *secrets_file* is what its unit loads into the environment. A file this user cannot read is skipped,
-    as the SLM's settings skip it.
+    as the SLM's settings skip it. A variable that is set but empty overrides the env files, as it does there.
     """
     values: Dict[str, str] = {}
     for name in SLM_ENV_FILE_CANDIDATES:
@@ -96,12 +96,12 @@ def load_slm_settings(secrets_file: Path) -> Dict[str, str]:
         if os.access(path, os.R_OK):
             values.update(parse_env_file(path))
     environment = {
-        "SLM_JWT_SECRET_FILE": env_str("SLM_JWT_SECRET_FILE", ""),
-        "SLM_SECRET_KEY": env_str("SLM_SECRET_KEY", ""),
-        "SLM_DATA_DIR": env_str("SLM_DATA_DIR", ""),
-        "SLM_PLAYBOOK_TOKEN_TTL_SECONDS": env_str("SLM_PLAYBOOK_TOKEN_TTL_SECONDS", ""),
+        "SLM_JWT_SECRET_FILE": env_as_set("SLM_JWT_SECRET_FILE"),
+        "SLM_SECRET_KEY": env_as_set("SLM_SECRET_KEY"),
+        "SLM_DATA_DIR": env_as_set("SLM_DATA_DIR"),
+        "SLM_PLAYBOOK_TOKEN_TTL_SECONDS": env_as_set("SLM_PLAYBOOK_TOKEN_TTL_SECONDS"),
     }
-    values.update({name: value for name, value in environment.items() if value})
+    values.update({name: value for name, value in environment.items() if value is not None})
     if os.access(secrets_file, os.R_OK):
         values.update(parse_env_file(secrets_file))
     return values
@@ -118,8 +118,9 @@ def resolve_slm_secret(values: Mapping[str, str]) -> str:
     configured = (values.get("SLM_SECRET_KEY") or "").strip()
     if configured:
         return configured
-    data_dir = values.get("SLM_DATA_DIR") or _SLM_BACKEND_DIR / "data"  # the SLM's own default
-    return read_persisted_keys(Path(data_dir) / SLM_KEYS_FILE).get("SLM_SECRET_KEY", "")
+    # "data" is the SLM's own default. A relative directory, an empty one too, is under its working directory.
+    data_dir = _SLM_BACKEND_DIR / values.get("SLM_DATA_DIR", "data")
+    return read_persisted_keys(data_dir / SLM_KEYS_FILE).get("SLM_SECRET_KEY", "")
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

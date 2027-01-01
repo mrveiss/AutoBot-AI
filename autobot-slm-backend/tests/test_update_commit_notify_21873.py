@@ -26,11 +26,30 @@ def _task(fragment: str) -> dict:
 
 def _announces(**state: object) -> bool:
     """Whether a run in *state* announces a commit, by the play's own expression."""
-    expression = _task("Decide whether this run announces")["set_fact"]["slm_commit_announced"]
+    decide = _task("Decide whether this run announces")
+    expression = decide["set_fact"]["slm_commit_announced"]
     env = jinja2.Environment(autoescape=False)  # noqa: S701 - a condition, not markup
     env.filters["bool"] = lambda value: str(value).lower() in {"true", "yes", "1"}
     base = {"inventory_hostname": "slm", "slm_manager_node_id": "slm"}
-    return env.from_string(expression).render(**(base | state)).strip() == "True"
+    return env.from_string(expression).render(**(base | decide["vars"] | state)).strip() == "True"
+
+
+def _tags(tasks: list[dict]) -> set[str]:
+    """Every tag of *tasks*, those inside blocks too."""
+    found: set[str] = set()
+    for task in tasks:
+        tags = task.get("tags", [])
+        found |= {tags} if isinstance(tags, str) else set(tags)
+        for part in ("block", "rescue", "always"):
+            found |= _tags(task.get(part, []))
+    return found
+
+
+def test_every_tag_of_the_slms_play_stops_the_announcement_except_the_agents() -> None:
+    for tag in _tags(_play("Play 1 ")) - {"always", "slm-agent"}:
+        assert not _announces(ansible_skip_tags=[tag]), tag
+    assert _announces(ansible_skip_tags=["slm-agent"])
+    assert _announces(ansible_skip_tags=["another-plays-tag"])
 
 
 def test_it_is_sent_once_and_only_after_the_slm_is_deployed_restarted_and_healthy() -> None:
@@ -52,6 +71,10 @@ def test_it_is_sent_once_and_only_after_the_slm_is_deployed_restarted_and_health
         {"ansible_skip_tags": ["slm"]},
         {"ansible_skip_tags": ["slm-backend"]},
         {"ansible_skip_tags": ["restart"]},
+        {"ansible_skip_tags": ["shared"]},
+        {"ansible_skip_tags": ["deps"]},
+        {"ansible_skip_tags": ["migrate"]},
+        {"ansible_skip_tags": ["systemd"]},
     ),
 )
 def test_a_run_that_does_not_deploy_and_restart_the_slm_announces_nothing(state) -> None:
@@ -67,6 +90,26 @@ def test_it_goes_to_the_slm_with_the_playbooks_token_and_does_not_stop_the_run()
     assert notify["uri"]["status_code"] == [200]
     assert notify["ignore_errors"] is True
     assert notify["no_log"] is True
+
+
+def test_the_playbooks_token_is_obtained_before_the_notification() -> None:
+    names = [t["name"] for t in _play("Play 1 ")]
+    auth = _task("Authenticate to the SLM")
+    assert auth["tags"] == ["always"]
+    assert auth["ansible.builtin.import_tasks"].endswith("slm_api_auth.yml")
+    assert names.index(auth["name"]) < names.index(_task(_NOTIFY)["name"])
+
+
+def test_it_names_the_commit_resolved_from_deploy_ref() -> None:
+    assert _task(_NOTIFY)["uri"]["body"]["commit"] == "{{ hostvars['localhost']['deploy_commit_full'].stdout }}"
+    (resolve,) = [t for play in _plays() for t in play.get("tasks", []) if t.get("register") == "deploy_commit_full"]
+    assert resolve["command"].strip().endswith("{{ deploy_ref }}")
+
+
+def test_it_is_sent_from_the_controller_without_privilege() -> None:
+    notify = _task(_NOTIFY)
+    assert notify["delegate_to"] == "localhost"
+    assert notify["become"] is False
 
 
 def test_anything_but_200_is_reported() -> None:

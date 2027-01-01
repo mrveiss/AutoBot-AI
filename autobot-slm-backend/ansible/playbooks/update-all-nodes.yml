@@ -850,9 +850,13 @@
           {{ (slm_node_id | default(inventory_hostname)) == slm_manager_node_id
           and not (deploy_is_rollback | default(false) | bool)
           and 'all' in (ansible_run_tags | default(['all']))
-          and 'slm' not in (ansible_skip_tags | default([]))
-          and 'slm-backend' not in (ansible_skip_tags | default([]))
-          and 'restart' not in (ansible_skip_tags | default([])) }}
+          and (ansible_skip_tags | default([])) | select('in', slm_deployment_tags) | list | length == 0 }}
+      vars:
+        # Every tag of this play's tasks that deploys or restarts the SLM. Not slm-agent: the agent is its own
+        # component, and skipping it leaves the SLM's code and services as deployed.
+        slm_deployment_tags:
+          [slm, slm-backend, slm-frontend, shared, libs, plugins, deps, migrate, systemd, secrets, credentials,
+           postgresql, restart, nginx]
       tags: [always]
 
     - name: "[PLAY 1] SLM | Notify SLM of the deployed commit (#21873)"

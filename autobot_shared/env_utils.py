@@ -54,6 +54,15 @@ def env_raw(name: str) -> str | None:
     return raw if blank_to_none(raw) is not None else None
 
 
+def env_as_set(name: str) -> str | None:
+    """The variable exactly as set, a blank one included; ``None`` only when it is not set.
+
+    For reading settings the way pydantic ``BaseSettings`` does, where a variable that is present but
+    empty overrides an env file. Everywhere else blank means absent: use :func:`env_raw` or :func:`env_str`.
+    """
+    return os.environ.get(name)
+
+
 def env_str(name: str, default: str) -> str:
     """Read a string env var, falling back to *default* when absent OR blank (#12782)."""
     return env_raw(name) or default

@@ -84,6 +84,6 @@ depends_on:
 ansible_role: slm_manager
 notes: |
   SLM server is the distribution hub — all code syncs through /opt/autobot/cache/ here.
-  Post-commit hook notifies via POST /api/code-source/notify.
+  Post-commit hook notifies via the SLM agent: POST /api/code-sync/notify.
   PostgreSQL DB (autobot_slm) lives on this same node (autobot-slm-database role).
   Ansible runs FROM this node to deploy to fleet.

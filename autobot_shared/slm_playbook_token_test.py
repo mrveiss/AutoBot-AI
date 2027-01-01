@@ -84,6 +84,20 @@ def test_a_secret_set_only_in_the_slms_env_file_wins_over_a_persisted_key(tmp_pa
     assert tokens.verified_claims(capsys.readouterr().out.splitlines()[-1], configured)
 
 
+def test_a_variable_set_but_empty_overrides_the_env_files_as_for_the_slm(tmp_path, monkeypatch) -> None:
+    (tmp_path / "slm").mkdir()
+    (tmp_path / "slm" / ".env").write_text(f"SLM_SECRET_KEY={_secret()}\n", encoding="utf-8")
+    monkeypatch.setenv("SLM_SECRET_KEY", "")
+    assert tokens.load_slm_settings(_secrets_file(tmp_path))["SLM_SECRET_KEY"] == ""
+
+
+def test_an_unset_variable_leaves_the_env_files_value(tmp_path) -> None:
+    configured = _secret()
+    (tmp_path / "slm").mkdir()
+    (tmp_path / "slm" / ".env").write_text(f"SLM_SECRET_KEY={configured}\n", encoding="utf-8")
+    assert tokens.load_slm_settings(_secrets_file(tmp_path))["SLM_SECRET_KEY"] == configured
+
+
 def test_without_a_secret_the_command_fails_creates_none_and_prints_no_value(tmp_path, capsys) -> None:
     other = _secret()
     env = _secrets_file(tmp_path, UNRELATED=other, SLM_DATA_DIR=tmp_path / "data")

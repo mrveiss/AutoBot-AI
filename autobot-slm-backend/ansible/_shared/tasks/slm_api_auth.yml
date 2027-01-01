@@ -94,6 +94,9 @@
     status_code: [200]
     timeout: 10
   register: _slm_api_health
+  until: (_slm_api_health.status | default(0)) == 200  # one lost request must not end the transition
+  retries: 5
+  delay: 3
   failed_when: false
   ignore_errors: true  # no answer: not confirmed
   delegate_to: localhost
