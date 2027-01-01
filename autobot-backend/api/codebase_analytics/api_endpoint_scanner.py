@@ -10,9 +10,11 @@ frontend TypeScript/Vue files for API calls.
 """
 
 import ast
+import os
 import re
 import threading
 from datetime import datetime, timezone
+from functools import cached_property
 from pathlib import Path
 from typing import Dict, List, Set
 
@@ -20,6 +22,7 @@ from api.codebase_analytics.comment_blanking import blank_comments
 from autobot_shared.api_routing import router_prefixes as _routing
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.testfile_names import is_test_filename
+from code_intelligence.python_files import discover_files
 
 from .endpoints.shared import resolve_git_repo_root
 from .models import (
@@ -222,6 +225,11 @@ class BackendEndpointScanner:
         """True once the caller has stopped waiting for this scan (#14256)."""
         return self._cancel_token is not None and self._cancel_token.is_set()
 
+    @cached_property
+    def _api_files(self) -> List[Path]:
+        """The ``*.py`` files under ``api/``: walked once, read by both passes (#21004)."""
+        return discover_files(self.backend_path)
+
     def scan_all_endpoints(self) -> List[APIEndpointItem]:
         """
         Scan all backend API files for endpoint definitions.
@@ -243,7 +251,7 @@ class BackendEndpointScanner:
         self._external_router_prefixes = self._registry_router_files()
 
         # Second pass: scan all Python files
-        scan_targets = list(self.backend_path.rglob("*.py")) + list(self._external_router_prefixes)
+        scan_targets = self._api_files + list(self._external_router_prefixes)
         for index, py_file in enumerate(scan_targets):
             # #14256: checked every CANCEL_CHECK_INTERVAL files, not every file --
             # matches duplicate_detector.py's own cadence: cheap enough that the
@@ -257,9 +265,7 @@ class BackendEndpointScanner:
                 break
             if py_file.name.startswith("__"):
                 continue
-            if "archive" in str(py_file).lower():
-                continue
-            if _is_test_file(py_file):
+            if _is_test_file(Path(os.path.relpath(py_file, self.project_root))):
                 continue
 
             try:
@@ -545,8 +551,7 @@ class BackendEndpointScanner:
         # Compile patterns (Issue #665: extracted)
         import_pattern, import_modules_pattern, include_pattern = self._compile_router_patterns()
 
-        # Issue #2652: Use rglob to include subdirectory router files
-        for py_file in self.backend_path.rglob("*.py"):
+        for py_file in self._api_files:
             if py_file.name.startswith("__"):
                 continue
 
@@ -989,31 +994,26 @@ class FrontendAPICallScanner:
             logger.warning("Frontend path not found: %s", self.frontend_path)
             return calls
 
-        # Scan TypeScript and Vue files
-        index = 0
-        for pattern in ("*.ts", "*.vue", "*.tsx", "*.js"):
-            for file in self.frontend_path.rglob(pattern):
-                # #14256: same cadence as BackendEndpointScanner -- a route
-                # timeout used to cancel only the AWAIT, leaving this loop
-                # running to completion in its executor thread.
-                if index % CANCEL_CHECK_INTERVAL == 0 and self._cancelled():
-                    logger.info("Frontend API call scan cancelled after %d calls found", len(calls))
-                    return calls
-                index += 1
+        # Scan TypeScript and Vue files: one walk, shared exclusions (#21004)
+        files = discover_files(self.frontend_path, ("*.ts", "*.vue", "*.tsx", "*.js"))
+        for index, file in enumerate(files):
+            # #14256: same cadence as BackendEndpointScanner -- a route
+            # timeout used to cancel only the AWAIT, leaving this loop
+            # running to completion in its executor thread.
+            if index % CANCEL_CHECK_INTERVAL == 0 and self._cancelled():
+                logger.info("Frontend API call scan cancelled after %d calls found", len(calls))
+                return calls
 
-                if "node_modules" in str(file):
-                    continue
-                if file.name.endswith(".d.ts"):
-                    continue
-                # Skip test files - they contain mock data, not real API calls
-                if "__tests__" in str(file) or is_test_filename(file.name):
-                    continue
+            if file.name.endswith(".d.ts"):
+                continue
+            # Skip test files - they contain mock data, not real API calls
+            if "__tests__" in file.relative_to(self.frontend_path).parts or is_test_filename(file.name):
+                continue
 
-                try:
-                    file_calls = self._scan_file(file)
-                    calls.extend(file_calls)
-                except Exception as e:
-                    logger.debug("Error scanning %s: %s", file, e)
+            try:
+                calls.extend(self._scan_file(file))
+            except Exception as e:
+                logger.debug("Error scanning %s: %s", file, e)
 
         logger.info("Found %d frontend API calls", len(calls))
         return calls

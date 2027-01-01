@@ -18,6 +18,7 @@ Issue #554: Enhanced with Vector/Redis/LLM infrastructure:
 - LLM embeddings for detecting semantically similar code patterns
 """
 
+import asyncio
 import os
 import re
 import threading
@@ -29,6 +30,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import project_root as canonical_project_root
+from utils.cancel_tokens import new_cancel_token, run_cancellable
 from utils.file_categorization import (
     JS_EXTENSIONS,
     PYTHON_EXTENSIONS,
@@ -37,6 +39,7 @@ from utils.file_categorization import (
     VUE_EXTENSIONS,
     is_skipped_path,
 )
+from utils.io_executor import get_analytics_executor
 
 from .duplicate_blocks import JS_FAMILY_SUFFIXES, MIN_DUPLICATE_LINES, CodeBlock, make_block
 from .duplicate_clusters import (
@@ -499,6 +502,14 @@ class DuplicateCodeDetector(_BaseClass):
                 logger.debug("Failed to process %s: %s", file_path, e)
         return all_blocks
 
+    def _load_blocks(self) -> Tuple[List[Path], List[CodeBlock]]:
+        """The files to scan and the code blocks in them. Blocking."""
+        files = self._get_files_to_scan()
+        logger.info("Found %d files to scan", len(files))
+        all_blocks = self._extract_all_blocks(files)
+        logger.info("Extracted %d code blocks", len(all_blocks))
+        return files, all_blocks
+
     def _to_clusters(self, all_blocks: List[CodeBlock], pairs: List[DuplicatePair]) -> List[DuplicateCluster]:
         """Clusters of identical blocks plus clustered fuzzy pairs, adjacent ones merged (#22157).
 
@@ -678,12 +689,7 @@ class DuplicateCodeDetector(_BaseClass):
         """
         logger.info("Starting duplicate code detection in %s", self.project_root)
 
-        files = self._get_files_to_scan()
-        logger.info("Found %d files to scan", len(files))
-
-        # Extract all code blocks
-        all_blocks = self._extract_all_blocks(files)
-        logger.info("Extracted %d code blocks", len(all_blocks))
+        files, all_blocks = self._load_blocks()
         if self._cancelled():
             # #13602: abandoned before the expensive similarity phases. Returning
             # an empty analysis is honest — the caller has already stopped
@@ -790,25 +796,15 @@ class DuplicateCodeDetector(_BaseClass):
         self,
         all_blocks: List[CodeBlock],
     ) -> List[DuplicatePair]:
-        """
-        Collect duplicates using all detection methods.
-
-        Issue #665: Extracted from run_analysis_async to reduce function length.
-
-        Args:
-            all_blocks: List of code blocks to analyze
-
-        Returns:
-            List of all detected duplicate clusters
-        """
+        """Collect duplicates using all detection methods (#665); the CPU work runs off the loop."""
         seen_pairs: Set[Tuple[str, str]] = set()
-        pairs = self._find_similar_duplicates(all_blocks, seen_pairs)
+        pairs = await asyncio.to_thread(self._find_similar_duplicates, all_blocks, seen_pairs)
 
         # Add semantic duplicates if enabled
         if self.use_semantic_analysis:
             pairs.extend(await self._find_semantic_duplicates_async(all_blocks, seen_pairs))
 
-        return self._to_clusters(all_blocks, pairs)
+        return await asyncio.to_thread(self._to_clusters, all_blocks, pairs)
 
     def _build_duplicate_analysis(self, duplicates: List[DuplicateCluster], files_count: int) -> DuplicateAnalysis:
         """Build DuplicateAnalysis from duplicate clusters (#665).
@@ -858,12 +854,14 @@ class DuplicateCodeDetector(_BaseClass):
                 logger.info("Returning cached duplicate analysis")
                 return cached
 
-        files = self._get_files_to_scan()
-        logger.info("Found %d files to scan", len(files))
-
-        # Extract all code blocks
-        all_blocks = self._extract_all_blocks(files)
-        logger.info("Extracted %d code blocks", len(all_blocks))
+        # #21004: the walk and the reads run off the event loop, in one piece.
+        self._cancel_token = self._cancel_token or new_cancel_token()
+        files, all_blocks = await run_cancellable(
+            get_analytics_executor(),
+            self._load_blocks,
+            operation="duplicate_detection",
+            cancel_token=self._cancel_token,
+        )
         if self._cancelled():
             # #13602: abandoned before the expensive similarity phases. Returning
             # an empty analysis is honest — the caller has already stopped

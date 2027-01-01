@@ -21,6 +21,7 @@ path is.
 
 from __future__ import annotations
 
+import asyncio
 import shutil
 import time
 from datetime import datetime, timezone
@@ -50,18 +51,10 @@ def _resolved_clone_dir(candidate_id: str) -> Path | None:
     return clone_dir
 
 
-async def _list_candidates():
-    from services.orphan_storage import OrphanCandidate, orphan_grace_period_hours
+def _stale_clones(known_ids: set[str], grace_seconds: float) -> list:
+    """The unrecorded clones past the grace period, with their sizes. Blocking: run it in a thread."""
+    from services.orphan_storage import OrphanCandidate
 
-    if not CODE_SOURCES_BASE.is_dir():
-        return []
-    # Raises RegistryUnavailable on an outage -- propagated to
-    # list_all_candidates(), which records this provider as unavailable
-    # rather than reading the outage as "zero known ids" (#17039 review).
-    # Membership-only (no per-id fetch), so one record's own fetch failing
-    # can never drop its id and falsely orphan its directory.
-    known_ids = await registered_source_ids()
-    grace_seconds = orphan_grace_period_hours() * 3600
     now = time.time()
     candidates = []
     for entry in CODE_SOURCES_BASE.iterdir():
@@ -81,6 +74,21 @@ async def _list_candidates():
             )
         )
     return candidates
+
+
+async def _list_candidates():
+    from services.orphan_storage import orphan_grace_period_hours
+
+    if not CODE_SOURCES_BASE.is_dir():
+        return []
+    # Raises RegistryUnavailable on an outage -- propagated to
+    # list_all_candidates(), which records this provider as unavailable
+    # rather than reading the outage as "zero known ids" (#17039 review).
+    # Membership-only (no per-id fetch), so one record's own fetch failing
+    # can never drop its id and falsely orphan its directory.
+    known_ids = await registered_source_ids()
+    # #21004: every file of every clone is sized, so the whole pass leaves the event loop.
+    return await asyncio.to_thread(_stale_clones, known_ids, orphan_grace_period_hours() * 3600)
 
 
 async def _delete(candidate_id: str):
@@ -106,7 +114,7 @@ async def _delete(candidate_id: str):
     if age_seconds < grace_seconds:
         return DeleteResult(deleted=False, reason="no longer past the grace period")
     try:
-        shutil.rmtree(clone_dir)
+        await asyncio.to_thread(shutil.rmtree, clone_dir)
     except OSError as exc:
         logger.error("Failed to remove orphan clone dir for %s: %s", candidate_id, exc)
         return DeleteResult(deleted=False, reason=f"removal failed: {safe_error_reason(exc)}")

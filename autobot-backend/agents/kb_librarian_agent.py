@@ -27,6 +27,7 @@ from autobot_shared.ssot_config import (
 # instantiation of this class raised AttributeError. The runtime,
 # GUI-editable settings this reads are ``config_manager``'s (ConfigManager),
 # reached via ``from config import config_manager``.
+from code_intelligence.python_files import discover_files
 from config import config_manager
 from constants.path_constants import PATH
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
@@ -340,35 +341,18 @@ class KBLibrarianAgent(StandardizedAgent):
         return (".md", ".txt", ".py", ".yaml", ".yml")
 
     async def _scan_directory_for_docs(self, docs_dir: str) -> None:
-        """Scan directory for documents to import (Issue #334 - extracted helper)."""
-        import os
-
-        # Issue #358 - avoid blocking
-        if not await asyncio.to_thread(os.path.exists, docs_dir):
-            return
-
-        extensions = self._get_learning_extensions()
-        for root, dirs, files in os.walk(docs_dir):
-            for file in files:
-                if not file.endswith(extensions):
-                    continue
-                file_path = os.path.join(root, file)
-                await self._import_document(file_path)
+        """Import every document below *docs_dir*, found by the shared walk off the loop (#21004)."""
+        patterns = [f"*{extension}" for extension in self._get_learning_extensions()]
+        for file_path in await asyncio.to_thread(discover_files, docs_dir, patterns):
+            await self._import_document(str(file_path))
 
     async def _trigger_auto_learning(self, question: str):
         """Trigger auto-learning process for missing knowledge."""
         try:
             logger.info("AUTO-LEARNING: Triggered for question: %s", question)
 
-            docs_dirs = [
-                f"{PATH.PROJECT_ROOT}/docs",
-                f"{PATH.PROJECT_ROOT}",
-                f"{PATH.PROJECT_ROOT}/config",
-                f"{PATH.PROJECT_ROOT}/scripts",
-            ]
-
-            for docs_dir in docs_dirs:
-                await self._scan_directory_for_docs(docs_dir)
+            # docs, config and scripts are below the root: one walk reads each file once
+            await self._scan_directory_for_docs(str(PATH.PROJECT_ROOT))
 
             await (await self._resolve_kb()).populate_knowledge_base()
 

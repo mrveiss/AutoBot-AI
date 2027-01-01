@@ -239,11 +239,11 @@ class DocsCommand(Command):
         Returns:
             Relative path if matched, None otherwise.
         """
-        md_file_str_lower = str(md_file).lower()
-        if self._is_excluded_path(md_file_str_lower):
+        rel_path = md_file.relative_to(self.docs_base_path)
+        # Judged below the docs root: a root under an "archive" folder is not empty (#21004)
+        if self._is_excluded_path(str(rel_path).lower()):
             return None
 
-        rel_path = md_file.relative_to(self.docs_base_path)
         file_name = md_file.stem.lower().replace("_", " ").replace("-", " ")
 
         if query_lower in file_name or query_lower in str(rel_path).lower():
