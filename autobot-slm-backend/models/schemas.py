@@ -1592,15 +1592,6 @@ class NodeSyncRequest(BaseModel):
     strategy: str = Field(default="graceful", pattern=r"^(immediate|graceful|manual)\z")
 
 
-class NodeSyncResponse(BaseModel):
-    """Response from node sync operation."""
-
-    success: bool
-    message: str
-    node_id: str
-    job_id: str | None = None
-
-
 class FleetSyncRequest(BaseModel):
     """Request to sync code to multiple nodes."""
 

@@ -60,11 +60,40 @@ async def get_nodes_offline_after_update(
     }
 
 
-@router.get("/update-all/report")
+class UpdateReportDeploy(BaseModel):
+    """One role deploy made since the reported run started."""
+
+    node_id: str
+    roles: list[str]
+    status: str
+    started_at: str | None = None
+    error: str | None = None
+
+
+class UpdateReport(BaseModel):
+    """What the last run in the self-update log did; ``run_started_at`` says which run that is."""
+
+    target_commit: str | None = None
+    run_started_at: str | None = None
+    log_present: bool
+    log_unreadable: bool
+    finished: bool
+    last_stage: str | None = None
+    failed_hosts: int
+    unreachable_hosts: int
+    from_rotated_log: bool
+    summary: str
+    failed_task: str | None = None
+    error: str | None = None
+    warnings: list[str]
+    deploy_runs: list[UpdateReportDeploy]
+
+
+@router.get("/update-all/report", response_model=UpdateReport)
 async def get_update_report(
     _: Annotated[dict, Depends(require_permission(Permission.ADMIN_SYSTEM))],
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> dict[str, Any]:
+) -> dict[str, Any]:  # validated by response_model
     """The last update's target, stage, result, failed task, error and role deploys."""
     from api.code_sync import _get_slm_deployed_commit  # code_sync mounts this router
 

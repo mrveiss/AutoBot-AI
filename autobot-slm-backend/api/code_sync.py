@@ -25,7 +25,7 @@ from urllib.parse import unquote, urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy import or_ as sa_or
 from sqlalchemy import select
@@ -55,6 +55,7 @@ from api._tree_copies import (
     restart_window,
     snapshot_gap,
 )
+from api._update_warnings import note_stage_warnings, playbook_node_response
 
 # _CONSTRAINTS_SOURCE_SUBDIR / _REPO_ROOT_REQUIREMENT_FILES: re-exported only —
 # code_sync.py's own code no longer reads them, but external test modules
@@ -115,7 +116,6 @@ from models.schemas import (
     FleetSyncRequest,
     FleetSyncResponse,
     NodeSyncRequest,
-    NodeSyncResponse,
     PendingNodeResponse,
     PendingNodesResponse,
     ScheduleCreate,
@@ -123,7 +123,7 @@ from models.schemas import (
     ScheduleRunResponse,
     ScheduleUpdate,
 )
-from models.schemas_code_sync import MarkSyncedRequest, MarkSyncedResponse
+from models.schemas_code_sync import MarkSyncedRequest, MarkSyncedResponse, NodeSyncResponse
 from services.ansible_utils import ansible_run_failure, parse_unreachable_hosts, summarize_playbook_failure
 from services.auth import get_current_user
 from services.code_distributor import get_code_distributor
@@ -3067,13 +3067,7 @@ async def _execute_node_playbook(
     if playbook_result["success"]:
         await _update_node_version_after_sync(db, node, node_id)
 
-    return NodeSyncResponse(
-        success=playbook_result["success"],
-        message=(
-            playbook_result["output"] if playbook_result["success"] else f"Playbook failed: {playbook_result['output']}"
-        ),
-        node_id=node_id,
-    )
+    return playbook_node_response(playbook_result, node_id)
 
 
 async def _broadcast_sync_progress(node_id: str, progress: Dict[str, str]) -> None:
@@ -4321,6 +4315,7 @@ class UpdateAllStage(BaseModel):
     sha: Optional[str] = None  # git SHA relevant to this stage
     deps_changed: bool = False
     log_lines: List[str] = []
+    warnings: List[str] = Field(default_factory=list)  # #23756: optional steps that failed inside this stage
     started_at: Optional[str] = None
     completed_at: Optional[str] = None
 
@@ -4928,6 +4923,7 @@ async def _record_fleet_node_outcome(
     while the node stays stale — the defect this change exists to end, wearing
     a skip's costume.
     """
+    note_stage_warnings(stage, playbook_result)
     if playbook_result["success"]:
         await _update_fleet_node_version(node_id)
         job.completed_fleet_nodes += 1

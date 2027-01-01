@@ -21,7 +21,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useSlmWebSocket } from '@/composables/useSlmWebSocket'
 import { useSlmDensity } from '@/composables/useSlmDensity'
 import { useSlmTheme } from '@/composables/useSlmTheme'
-import { lastSyncActions } from '@/composables/syncActions'
+import { clearSyncRecord } from '@/composables/syncActions'
 import { ensureTimezone } from '@/composables/useTimezone'
 import FleetIncompleteNotice from '@/components/FleetIncompleteNotice.vue'
 import OptionalStepWarnings from '@/components/OptionalStepWarnings.vue'
@@ -46,7 +46,7 @@ watch(
       await initializeApp()
     } else {
       ws.disconnect()
-      lastSyncActions.value = [] // they name nodes: nothing of them outlives the session
+      clearSyncRecord() // they name nodes: nothing of them outlives the session
     }
   }
 )
