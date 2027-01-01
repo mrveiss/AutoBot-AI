@@ -137,7 +137,7 @@ const WAIVED_FILES = new Map([
   ["autobot-slm-frontend/src/components/RoleManagementModal.vue", { count: 3, pr: "#19907" }],
   ["autobot-slm-frontend/src/components/agents/ConfigHistoryTab.vue", { count: 6, pr: "#19907" }],
   ["autobot-slm-frontend/src/components/agents/OrgChartTab.vue", { count: 10, pr: "#19907" }],
-  ["autobot-slm-frontend/src/components/agents/OrgTreeNode.vue", { count: 2, pr: "#19907" }],
+  ["autobot-slm-frontend/src/components/agents/AgentOrgTreeRow.vue", { count: 2, pr: "#19907" }],
   ["autobot-slm-frontend/src/components/agents/ProcessMonitorTab.vue", { count: 3, pr: "#19907" }],
   ["autobot-slm-frontend/src/components/common/CodeSyncBadge.vue", { count: 1, pr: "#19907" }],
   ["autobot-slm-frontend/src/components/common/Sidebar.vue", { count: 1, pr: "#19907" }],

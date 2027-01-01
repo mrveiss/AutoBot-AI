@@ -5,13 +5,13 @@
 
 import type { Meta } from '@storybook/vue3'
 import { BaseTree } from '@autobot/ui'
-import OrgTreeNode from './OrgTreeNode.vue'
+import AgentOrgTreeRow from './AgentOrgTreeRow.vue'
 
 const meta = {
-  title: 'Agents/OrgTreeNode',
-  component: OrgTreeNode,
+  title: 'Agents/AgentOrgTreeRow',
+  component: AgentOrgTreeRow,
   tags: ['autodocs'],
-} satisfies Meta<typeof OrgTreeNode>
+} satisfies Meta<typeof AgentOrgTreeRow>
 
 export default meta
 
@@ -68,7 +68,7 @@ const org = [
 // How the org chart mounts the row: inside the kit BaseTree's `node` slot.
 export const InBaseTree = {
   render: () => ({
-    components: { BaseTree, OrgTreeNode },
+    components: { BaseTree, AgentOrgTreeRow },
     setup: () => ({
       org,
       expanded: new Set(['agent-001']),
@@ -78,7 +78,7 @@ export const InBaseTree = {
     }),
     template: `<BaseTree :items="org" :expanded="expanded" label="Agent hierarchy"
       :get-key="key" :get-label="name" :get-children="kids">
-      <template #node="{ item }"><OrgTreeNode :node="item" /></template>
+      <template #node="{ item }"><AgentOrgTreeRow :node="item" /></template>
     </BaseTree>`,
   }),
 }
