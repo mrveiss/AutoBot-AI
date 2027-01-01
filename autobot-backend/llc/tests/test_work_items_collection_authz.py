@@ -215,6 +215,7 @@ class TestListWorkItemsAuthz:
             new=AsyncMock(return_value=[item]),
         ).start()
         patch("llc.api.work_items._relations_to_list", new=AsyncMock(return_value=[])).start()
+        patch("llc.api.work_items._relation_targets", new=AsyncMock(return_value={})).start()  # the page's one read
         app = _make_app(org_id=org)
         client = TestClient(app, raise_server_exceptions=False)
         resp = client.get("/work-items", params={"company_id": org})
@@ -257,6 +258,7 @@ class TestListWorkItemsAuthz:
             new=AsyncMock(return_value=[item]),
         ).start()
         patch("llc.api.work_items._relations_to_list", new=AsyncMock(return_value=[])).start()
+        patch("llc.api.work_items._relation_targets", new=AsyncMock(return_value={})).start()  # the page's one read
         app = _make_app(org_id=org)
         client = TestClient(app, raise_server_exceptions=False)
         resp = client.get("/work-items", params={"company_id": org, "assignee_user_id": user_id})

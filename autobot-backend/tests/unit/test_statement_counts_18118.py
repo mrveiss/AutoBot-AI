@@ -19,10 +19,11 @@ from api import canvas as canvas_api
 from api.schemas_canvas import CanvasPutRequest
 from autobot_shared.testkit.statement_count import count_statements, selects
 from canvas.models import Canvas, CanvasCell
+from llc.api import work_items
 from llc.kb.inheritance import KbInheritanceResolver
 from llc.models.enums import WorkItemStatus, WorkItemType
 from llc.models.goal import LLCGoal
-from llc.models.work_item import LLCWorkItem
+from llc.models.work_item import LLCWorkItem, LLCWorkItemRelation
 from llc.services import budget, work_item_hierarchy
 from llc.services.backlog import BacklogService
 from llc.services.company import CompanyNotFoundError, CompanyService
@@ -34,12 +35,14 @@ from llc.services.template import _upsert_tags
 
 # The harness registers the SQLite compile shims and adapts the LLC tables before any schema is built.
 from llc.tests import _e2e_harness as harness
+from models.agent_org import AgentOrgNode
 from models.code_pattern import CodePattern
 from models.session_share import SessionShare, SessionShareAdoption
 from routers.code_completion import _store_patterns
 from security import session_shares
 from user_management.models.base import Base
 from user_management.models.organization import Organization
+from user_management.models.user import User
 
 ROWS = (1, 10)
 
@@ -376,3 +379,37 @@ async def test_a_budget_row_in_hand_is_not_read_again(monkeypatch) -> None:
 
     assert (remaining, over, alert) == (4, False, False)
     db.execute.assert_not_awaited()
+
+
+def _assigned_item(company_id: uuid.UUID, index: int, person: uuid.UUID, agent: uuid.UUID, target: uuid.UUID):
+    item = _work_item(company_id)
+    item.assignee_type = "agent" if index % 2 else "user"
+    item.assignee_agent_id, item.assignee_user_id = (agent, None) if index % 2 else (None, person)
+    item.outgoing_relations = [LLCWorkItemRelation(id=uuid.uuid4(), target_id=target, relation_type="blocks")]
+    return item
+
+
+@pytest.mark.asyncio
+async def test_a_page_of_work_items_reads_names_and_targets_once(database) -> None:
+    engine, maker = database
+    company, person, agent = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    mine, foreign = _work_item(company), _work_item(uuid.uuid4())
+    await _store(
+        maker,
+        User(id=person, email="u@example.com", username="ada", display_name="Ada"),
+        AgentOrgNode(id=agent, agent_id="bot-1", name="Bot", org_role="worker", company_id=company),
+        mine,
+        foreign,
+    )
+    counts = []
+    for rows in (1, 20):
+        targets = [mine.id, mine.id, foreign.id]
+        page = [_assigned_item(company, n, person, agent, targets[n % 3]) for n in range(rows)]
+        async with maker() as db:
+            with count_statements(engine) as sent:
+                answered = await work_items._items_to_dicts(page, db)
+        counts.append(len(sent))
+
+    assert counts == [2, 2]
+    assert [a["assignee_display"]["name"] for a in answered[:2]] == ["Ada", "Bot"]
+    assert [a["relations"][0]["target_title"] for a in answered[:3]] == ["item", "item", None]

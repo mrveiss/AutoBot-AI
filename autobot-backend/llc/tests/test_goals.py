@@ -8,7 +8,9 @@ import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+import pytest_asyncio
 from fastapi import HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from llc.models.goal import GoalLevel, GoalStatus, LLCGoal
 from llc.services.activity_log import LLCActivityLogService
@@ -20,6 +22,17 @@ from llc.services.goal import GoalService
 @pytest.fixture
 def svc() -> GoalService:
     return GoalService(activity_log=AsyncMock(spec=LLCActivityLogService))
+
+
+@pytest_asyncio.fixture
+async def db():
+    """A session over an in-memory database with the goals table: ancestry is judged from real rows."""
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")  # canonical: ignore py-adhoc-db-engine (test-local)
+    async with engine.begin() as conn:
+        await conn.run_sync(LLCGoal.__table__.create)
+    async with AsyncSession(engine, expire_on_commit=False) as session:
+        yield session
+    await engine.dispose()
 
 
 def _make_goal(
@@ -330,37 +343,31 @@ async def test_delete_goal_with_goals_below_it_is_refused(svc: GoalService) -> N
 # ------------------------------------------------------ Ancestry traversal
 
 
+async def _stored_chain(db: AsyncSession, company_id: str = "co1") -> list[LLCGoal]:
+    """A stored vision, mission and objective, each the parent of the next; root first."""
+    vision = _make_goal(company_id, title="Vision", level=GoalLevel.VISION.value)
+    mission = _make_goal(company_id, "Mission", GoalLevel.MISSION.value, parent_goal_id=vision.id)
+    objective = _make_goal(company_id, "Objective", GoalLevel.OBJECTIVE.value, parent_goal_id=mission.id)
+    for goal in (vision, mission, objective):
+        db.add(goal)
+        await db.flush()
+    return [vision, mission, objective]
+
+
 @pytest.mark.asyncio
-async def test_get_ancestors_empty_for_root(svc: GoalService) -> None:
-    root = _make_goal()
-    session = AsyncMock()
+async def test_get_ancestors_empty_for_root(svc: GoalService, db: AsyncSession) -> None:
+    vision, _, _ = await _stored_chain(db)
 
-    with patch.object(svc, "get", new=AsyncMock(return_value=root)):
-        ancestors = await svc.get_ancestors(session, root.id, company_id="co1")
-
-    assert ancestors == []
+    assert await svc.get_ancestors(db, vision.id, company_id="co1") == []
 
 
 @pytest.mark.asyncio
-async def test_get_ancestors_chain(svc: GoalService) -> None:
-    vision = _make_goal(title="Vision", level=GoalLevel.VISION.value)
-    mission = _make_goal(title="Mission", level=GoalLevel.MISSION.value)
-    objective = _make_goal(title="Objective", level=GoalLevel.OBJECTIVE.value)
-    mission.parent_goal_id = vision.id
-    objective.parent_goal_id = mission.id
+async def test_get_ancestors_chain(svc: GoalService, db: AsyncSession) -> None:
+    vision, mission, objective = await _stored_chain(db)
 
-    lookup = {vision.id: vision, mission.id: mission, objective.id: objective}
+    ancestors = await svc.get_ancestors(db, objective.id, company_id="co1")
 
-    async def _get(session: object, goal_id: uuid.UUID) -> LLCGoal | None:
-        return lookup.get(goal_id)
-
-    session = AsyncMock()
-    with patch.object(svc, "get", new=_get):
-        ancestors = await svc.get_ancestors(session, objective.id, company_id="co1")
-
-    assert len(ancestors) == 2
-    assert ancestors[0] is vision
-    assert ancestors[1] is mission
+    assert [g.id for g in ancestors] == [vision.id, mission.id]
 
 
 @pytest.mark.asyncio
@@ -411,51 +418,36 @@ async def test_get_subtree_with_children(svc: GoalService) -> None:
 
 
 @pytest.mark.asyncio
-async def test_get_goal_ancestry_for_work_item_not_found(svc: GoalService) -> None:
-    session = AsyncMock()
-    with patch.object(svc, "get", new=AsyncMock(return_value=None)):
-        result = await svc.get_goal_ancestry_for_work_item(session, uuid.uuid4(), company_id="co1")
-    assert result == []
+async def test_get_goal_ancestry_for_work_item_not_found(svc: GoalService, db: AsyncSession) -> None:
+    await _stored_chain(db)  # goals exist: the empty answer is about the id asked for
+
+    assert await svc.get_goal_ancestry_for_work_item(db, uuid.uuid4(), company_id="co1") == []
 
 
 @pytest.mark.asyncio
-async def test_get_goal_ancestry_for_work_item_root_goal(svc: GoalService) -> None:
-    vision = _make_goal(title="Company Vision", level=GoalLevel.VISION.value)
-    session = AsyncMock()
+async def test_get_goal_ancestry_for_work_item_of_another_company(svc: GoalService, db: AsyncSession) -> None:
+    _, _, objective = await _stored_chain(db)
 
-    async def _get(s: object, gid: uuid.UUID) -> LLCGoal | None:
-        return vision if gid == vision.id else None
-
-    with patch.object(svc, "get", new=_get):
-        result = await svc.get_goal_ancestry_for_work_item(session, vision.id, company_id="co1")
-
-    assert len(result) == 1
-    assert result[0]["title"] == "Company Vision"
-    assert result[0]["level"] == GoalLevel.VISION.value
-    assert result[0]["id"] == str(vision.id)
+    assert await svc.get_goal_ancestry_for_work_item(db, objective.id, company_id="co2") == []
+    assert await svc.get_ancestors(db, objective.id, company_id="co2") == []
 
 
 @pytest.mark.asyncio
-async def test_get_goal_ancestry_for_work_item_chain(svc: GoalService) -> None:
-    vision = _make_goal(title="Vision", level=GoalLevel.VISION.value)
-    mission = _make_goal(title="Mission", level=GoalLevel.MISSION.value)
-    objective = _make_goal(title="Objective", level=GoalLevel.OBJECTIVE.value)
-    mission.parent_goal_id = vision.id
-    objective.parent_goal_id = mission.id
+async def test_get_goal_ancestry_for_work_item_root_goal(svc: GoalService, db: AsyncSession) -> None:
+    vision, _, _ = await _stored_chain(db)
 
-    lookup = {vision.id: vision, mission.id: mission, objective.id: objective}
+    result = await svc.get_goal_ancestry_for_work_item(db, vision.id, company_id="co1")
 
-    async def _get(s: object, gid: uuid.UUID) -> LLCGoal | None:
-        return lookup.get(gid)
+    assert [(n["id"], n["title"], n["level"]) for n in result] == [(str(vision.id), "Vision", GoalLevel.VISION.value)]
 
-    session = AsyncMock()
-    with patch.object(svc, "get", new=_get):
-        result = await svc.get_goal_ancestry_for_work_item(session, objective.id, company_id="co1")
 
-    assert len(result) == 3
-    assert result[0]["title"] == "Vision"
-    assert result[1]["title"] == "Mission"
-    assert result[2]["title"] == "Objective"
+@pytest.mark.asyncio
+async def test_get_goal_ancestry_for_work_item_chain(svc: GoalService, db: AsyncSession) -> None:
+    _, _, objective = await _stored_chain(db)
+
+    result = await svc.get_goal_ancestry_for_work_item(db, objective.id, company_id="co1")
+
+    assert [n["title"] for n in result] == ["Vision", "Mission", "Objective"]
 
 
 # ------------------------------------------------------- KB indexing

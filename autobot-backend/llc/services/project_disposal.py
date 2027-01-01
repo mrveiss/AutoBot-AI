@@ -23,6 +23,7 @@ from llc.services.accessors import get_attachment_service
 from llc.services.after_commit import defer_until_commit
 from llc.services.code_source_removal import drain_source_removals, enqueue_source_removal
 from llc.services.delete_guard import lock_row, release_project_boards, release_sprints
+from llc.services.goal_lineage_cache import forget_lineages_after_commit
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +74,7 @@ async def dispose(project: LLCProject, session: AsyncSession) -> Removals:
     # #22642: the source removal is recorded here and performed after the commit, retried until it succeeds.
     source_entry_ids = [enqueue_source_removal(session, project, code_source_id).id] if code_source_id else []
     _drop_kb_after_commit(session, project_id, list(child_work_items), list(child_sprints))
+    forget_lineages_after_commit(session)  # #13803: the disposed work items' cached goal chains
     logger.info("Disposed project %s (source=%s)", project_id, code_source_id)
     return root, entry_ids, source_entry_ids
 

@@ -29,6 +29,7 @@ from autobot_shared.security.path_validator import validate_path
 from llc.models.attachment import LLCWorkItemAttachment
 from llc.services import attachment_files as files
 from llc.services import attachment_outbox as outbox
+from llc.services.goal_lineage_cache import forget_lineages_after_commit
 from llc.storage_root import (
     LLC_ATTACHMENT_STAGING_MAX_AGE_SECONDS,
     company_confined_path,
@@ -447,6 +448,7 @@ class AttachmentService:
         """
         root, entry_ids = await self.record_removals_for_work_items(session, str(item.company_id), [item.id])
         await session.delete(item)
+        forget_lineages_after_commit(session, (str(item.id), str(item.company_id)))  # #13803
         await session.commit()
         await self.drain_after_work_item_delete(session, root, entry_ids)
 

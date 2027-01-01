@@ -11,7 +11,7 @@ from typing import Any, Callable, Coroutine, Dict, List, Optional
 from fastapi import HTTPException
 from sqlalchemy import ColumnElement, delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, lazyload
 
 from autobot_shared.after_commit import defer_until_commit
 from autobot_shared.async_compat import fire_and_forget
@@ -290,7 +290,8 @@ class GoalService(LLCServiceBase):
         """
         above = walk_up(LLCGoal.id, LLCGoal.parent_goal_id, start)
         is_start = (LLCGoal.id == start).label("is_start")
-        rows = (await session.execute(select(LLCGoal, is_start).where(LLCGoal.id.in_(select(above.c.id))))).all()
+        stmt = select(LLCGoal, is_start).where(LLCGoal.id.in_(select(above.c.id)))
+        rows = (await session.execute(stmt.options(lazyload(LLCGoal.children)))).all()
         by_id = {goal.id: goal for goal, _ in rows}
         current: Optional[LLCGoal] = next((goal for goal, first in rows if first), None)
         lineage: List[LLCGoal] = []

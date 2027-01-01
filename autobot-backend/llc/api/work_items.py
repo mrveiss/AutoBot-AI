@@ -27,12 +27,12 @@ Routes:
 """
 
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import literal, null, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.user_management.dependencies import get_current_user, require_org_context
@@ -223,91 +223,84 @@ class ReviewChangesRequest(BaseModel):
     return_to_agent_id: Optional[str] = None
 
 
-async def _assignee_display(item: Any, session: AsyncSession) -> Optional[Dict[str, Any]]:
-    """Return structured assignee display info resolved from user_management.users (GH#8476)."""
-    if item.assignee_type == AssigneeType.USER.value and item.assignee_user_id:
-        row = (
-            await session.execute(select(User.display_name, User.username).where(User.id == item.assignee_user_id))
-        ).one_or_none()
-        name = resolve_display_name(row.display_name, row.username) if row else None
-        return {
-            "type": AssigneeType.USER.value,
-            "id": str(item.assignee_user_id),
-            "display_name": name,
-            "name": name,
-        }
-    if item.assignee_type == AssigneeType.AGENT.value and item.assignee_agent_id:
-        row = (
-            await session.execute(select(AgentOrgNode.name).where(AgentOrgNode.id == item.assignee_agent_id))
-        ).one_or_none()
-        name = row.name if row else None
-        return {
-            "type": AssigneeType.AGENT.value,
-            "id": str(item.assignee_agent_id),
-            "display_name": name,
-            "name": name,
-        }
+def _holder(kind: Any, user_id: Any, agent_id: Any) -> Optional[Tuple[str, Any]]:
+    """``(type, id)`` of the user or agent that *kind* names, ``None`` when it names nobody."""
+    for each, holder in ((AssigneeType.USER, user_id), (AssigneeType.AGENT, agent_id)):
+        if kind == each.value and holder:
+            return each.value, holder
     return None
+
+
+def _assignee_key(item: Any) -> Optional[Tuple[str, Any]]:
+    return _holder(item.assignee_type, item.assignee_user_id, item.assignee_agent_id)
+
+
+async def _assignee_names(items: Sequence[Any], session: AsyncSession) -> Dict[Tuple[str, str], Optional[str]]:
+    """The display names of the assignees of *items*, users and agents in one statement (GH#8476, #18118)."""
+    wanted = {(kind, str(holder)): holder for kind, holder in filter(None, map(_assignee_key, items))}
+    if not wanted:
+        return {}
+    user, agent = AssigneeType.USER.value, AssigneeType.AGENT.value
+    users = select(literal(user).label("kind"), User.id, User.display_name, User.username)
+    agents = select(literal(agent), AgentOrgNode.id, AgentOrgNode.name, null())
+    stmt: Any = union_all(
+        users.where(User.id.in_([h for (kind, _), h in wanted.items() if kind == user])),
+        agents.where(AgentOrgNode.id.in_([h for (kind, _), h in wanted.items() if kind == agent])),
+    )
+    return {
+        (r.kind, str(r.id)): resolve_display_name(r.display_name, r.username) if r.kind == user else r.display_name
+        for r in await session.execute(stmt)
+    }
+
+
+def _assignee_display(item: Any, names: Dict[Tuple[str, str], Optional[str]]) -> Optional[Dict[str, Any]]:
+    """Return structured assignee display info from *names* (:func:`_assignee_names`)."""
+    key = _assignee_key(item)
+    if key is None:
+        return None
+    name = names.get((key[0], str(key[1])))
+    return {"type": key[0], "id": str(key[1]), "display_name": name, "name": name}
 
 
 def _coworker_display(item: Any) -> Optional[Dict[str, Any]]:
     """Return structured co-worker display info (GH#8230)."""
     if not item.co_working_enabled:
         return None
-    if item.co_worker_type == AssigneeType.USER.value and item.co_worker_user_id:
-        return {
-            "type": AssigneeType.USER.value,
-            "id": str(item.co_worker_user_id),
-            "display_name": None,
-            "name": None,
-        }
-    if item.co_worker_type == AssigneeType.AGENT.value and item.co_worker_agent_id:
-        return {
-            "type": AssigneeType.AGENT.value,
-            "id": str(item.co_worker_agent_id),
-            "display_name": None,
-            "name": None,
-        }
-    return None
+    key = _holder(item.co_worker_type, item.co_worker_user_id, item.co_worker_agent_id)
+    return {"type": key[0], "id": str(key[1]), "display_name": None, "name": None} if key else None
 
 
-async def _relations_to_list(item: Any, session: AsyncSession) -> List[Dict[str, Any]]:
-    """Serialize outgoing relations for the response (GH#8252).
+async def _relation_targets(items: Sequence[Any], session: AsyncSession) -> Dict[Tuple[Any, Any], Any]:
+    """The serialized columns of every relation target of *items*, keyed by ``(company, target id)``.
+    #11686: columns, not entities, so no target's ``lazy=selectin`` subtree is loaded. A target is read only
+    for the company of the item naming it (#15989). A page of one company's items is one statement (#18118).
+    """
+    wanted: Dict[Any, set] = {}
+    for item in items:
+        for rel in await item.awaitable_attrs.outgoing_relations:
+            wanted.setdefault(item.company_id, set()).add(rel.target_id)
+    columns = select(LLCWorkItem.id, LLCWorkItem.identifier, LLCWorkItem.title, LLCWorkItem.status)
+    targets: Dict[Tuple[Any, Any], Any] = {}
+    for company_id, ids in wanted.items():
+        stmt = columns.where(LLCWorkItem.id.in_(ids), LLCWorkItem.company_id == company_id)
+        targets.update({(company_id, row.id): row for row in await session.execute(stmt)})
+    return targets
 
-    #11684: use ``awaitable_attrs`` so relationship access is async-safe. Items
-    reach here loaded three ways — eager-loaded (list path), bare-loaded
-    (get/update/transition via ``_service().get()``), or freshly created
-    (create path). Under an AsyncSession a plain ``item.outgoing_relations`` on a
-    not-yet-loaded relationship raises ``MissingGreenlet`` (sync IO in an async
-    context) → the endpoint 500s even though the row exists. ``awaitable_attrs``
-    returns the cached value when already loaded and awaits a load otherwise, so
-    every path serializes correctly.
 
-    #11686: fetch the referenced targets' three serialized columns
-    (``identifier``/``title``/``status``) in a single bulk query keyed by
-    ``target_id`` instead of lazy-loading each ``rel.target`` (N+1). Selecting
-    columns rather than the ``LLCWorkItem`` entity also avoids eager-loading each
-    target's ``children``/``comments``/``work_products``/relations subtree (all
-    ``lazy=selectin``) — only the fields actually serialized are read.
+async def _relations_to_list(item: Any, session: AsyncSession, targets: Optional[dict] = None) -> List[Dict[str, Any]]:
+    """Serialize outgoing relations (GH#8252). *targets* is the page's :func:`_relation_targets`, else read here.
+
+    #11684: an item may arrive bare-loaded, and a plain ``item.outgoing_relations`` then raises
+    ``MissingGreenlet`` under an AsyncSession; ``awaitable_attrs`` returns the loaded value or awaits the load.
     """
     outgoing = await item.awaitable_attrs.outgoing_relations
     if not outgoing:
         return []
-
-    target_ids = {rel.target_id for rel in outgoing}
-    result = await session.execute(
-        select(
-            LLCWorkItem.id,
-            LLCWorkItem.identifier,
-            LLCWorkItem.title,
-            LLCWorkItem.status,
-        ).where(LLCWorkItem.id.in_(target_ids), LLCWorkItem.company_id == item.company_id)
-    )
-    targets = {row.id: row for row in result}
-
+    if targets is None:
+        targets = await _relation_targets([item], session)
     rows = []
     for rel in outgoing:
-        tgt = targets.get(rel.target_id)
+        tgt = targets.get((item.company_id, rel.target_id))
         rows.append(
             {
                 "id": str(rel.id),
@@ -321,7 +314,14 @@ async def _relations_to_list(item: Any, session: AsyncSession) -> List[Dict[str,
     return rows
 
 
-async def _item_to_dict(item: Any, session: AsyncSession) -> Dict[str, Any]:
+async def _items_to_dicts(items: Sequence[Any], session: AsyncSession) -> List[Dict[str, Any]]:
+    """:func:`_item_to_dict` for a page: names and relation targets are read once for all of it (#18118)."""
+    batch = (await _assignee_names(items, session), await _relation_targets(items, session))
+    return [await _item_to_dict(item, session, batch) for item in items]
+
+
+async def _item_to_dict(item: Any, session: AsyncSession, batch: Optional[tuple] = None) -> Dict[str, Any]:
+    names, targets = batch or (await _assignee_names([item], session), None)
     return {
         "id": str(item.id),
         "company_id": str(item.company_id),
@@ -344,7 +344,7 @@ async def _item_to_dict(item: Any, session: AsyncSession) -> Dict[str, Any]:
         "assignee_agent_id": (str(item.assignee_agent_id) if item.assignee_agent_id else None),
         "assignee_user_id": (str(item.assignee_user_id) if item.assignee_user_id else None),
         "assignee_type": item.assignee_type,
-        "assignee_display": await _assignee_display(item, session),
+        "assignee_display": _assignee_display(item, names),
         "checkout_run_id": item.checkout_run_id,
         "checkout_locked_at": (item.checkout_locked_at.isoformat() if item.checkout_locked_at else None),
         "checkout_intent": item.checkout_intent,  # GH#9532
@@ -362,7 +362,7 @@ async def _item_to_dict(item: Any, session: AsyncSession) -> Dict[str, Any]:
         "has_human_handoff_context": bool(getattr(item, "review_brief", None)),
         "created_at": item.created_at.isoformat() if item.created_at else None,
         "updated_at": item.updated_at.isoformat() if item.updated_at else None,
-        "relations": await _relations_to_list(item, session),
+        "relations": await _relations_to_list(item, session, targets),
     }
 
 
@@ -452,7 +452,7 @@ async def list_work_items(
         limit=limit,
         offset=offset,
     )
-    return [await _item_to_dict(i, session) for i in items]
+    return await _items_to_dicts(items, session)
 
 
 @router.get("/{work_item_id}")

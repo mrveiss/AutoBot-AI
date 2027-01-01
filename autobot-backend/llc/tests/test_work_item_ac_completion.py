@@ -63,7 +63,7 @@ class TestSerialization:
         item.labels = []
         session = AsyncMock()
         with (
-            patch.object(work_items, "_assignee_display", new=AsyncMock(return_value=None)),
+            patch.object(work_items, "_assignee_names", new=AsyncMock(return_value={})),
             patch.object(work_items, "_relations_to_list", new=AsyncMock(return_value=[])),
         ):
             result = await work_items._item_to_dict(item, session)
@@ -79,7 +79,7 @@ class TestSerialization:
         item.labels = []
         session = AsyncMock()
         with (
-            patch.object(work_items, "_assignee_display", new=AsyncMock(return_value=None)),
+            patch.object(work_items, "_assignee_names", new=AsyncMock(return_value={})),
             patch.object(work_items, "_relations_to_list", new=AsyncMock(return_value=[])),
         ):
             result = await work_items._item_to_dict(item, session)
