@@ -23,6 +23,7 @@ import math
 import os
 import re
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Callable, Optional, Sequence
@@ -53,6 +54,24 @@ def transient_pattern() -> "re.Pattern[str]":
     if not parts:
         raise RuntimeError(f"GH_TRANSIENT_ERE not found in {RETRY_LIB}")
     return re.compile("".join(parts), re.MULTILINE)
+
+
+_RATE_ASSIGNMENT = re.compile(r"^GH_RATE_LIMITED_ERE='(?P<ere>[^']*)'\s*$")
+
+
+@functools.lru_cache(maxsize=1)
+def rate_limited_pattern() -> "re.Pattern[str]":
+    """``GH_RATE_LIMITED_ERE`` as read from retry.sh (#22968). Raises when it is not there."""
+    for line in RETRY_LIB.read_text(encoding="utf-8").splitlines():
+        found = _RATE_ASSIGNMENT.match(line)
+        if found:
+            return re.compile(found.group("ere"), re.MULTILINE)
+    raise RuntimeError(f"GH_RATE_LIMITED_ERE not found in {RETRY_LIB}")
+
+
+def is_rate_limited_gh_failure(output: str) -> bool:
+    """True when *output* reads as a spent primary API quota: not transient, a retry seconds later cannot help."""
+    return rate_limited_pattern().search(output) is not None
 
 
 def _env_number(name: str, default: float, kind: Callable[[str], float]) -> float:
@@ -104,6 +123,11 @@ def _reads_transient(error: subprocess.CalledProcessError) -> bool:
         return False
 
 
+def _reads_rate_limited(error: subprocess.CalledProcessError) -> bool:
+    """Whether *error* is a spent primary quota; raises when the pattern is unreadable (the shell fails alike)."""
+    return is_rate_limited_gh_failure(f"{error.stdout or ''}\n{error.stderr or ''}")
+
+
 def _repeat_verdict(
     error: subprocess.CalledProcessError,
     attempt: int,
@@ -113,6 +137,13 @@ def _repeat_verdict(
     landed: Optional[Callable[[], bool]],
 ) -> Optional[bool]:
     """After a failed attempt: False = repeat it, True = it already took effect, None = stop with this failure."""
+    if _reads_rate_limited(error):
+        # A workflow command must start its line, which a log record's prefix would break: write it plainly.
+        sys.stderr.write(
+            f"::error title=rate limited::{error.cmd[:2]} hit the GitHub API rate limit; the quota resets hourly, "
+            "so it is not retried. This is a spent quota, not a code failure: re-run after the reset.\n"
+        )
+        return None
     if attempt >= tries or not _reads_transient(error):
         return None
     logger.warning("gh retry: attempt %d/%d of %s failed transiently; retrying", attempt, tries, error.cmd[:2])

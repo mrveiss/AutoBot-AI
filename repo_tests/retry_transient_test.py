@@ -116,7 +116,7 @@ def _top_level_alternatives(ere: str) -> list[str]:
 _TRANSIENT_SAMPLES = (
     "HTTP 502",
     "HTTP 429",
-    "API rate limit exceeded",
+    "You have exceeded a secondary rate limit",
     "dial tcp: i/o timeout",
     "request timed out",
     "connection reset by peer",
@@ -149,3 +149,36 @@ def test_issue_22803_every_cancel_run_transient_alternative_has_a_matching_sampl
     assert len(alternatives) >= 12
     for alt in alternatives:
         assert any(re.search(alt, text) for text in _TRANSIENT_SAMPLES), f"no sample matches {alt!r}"
+
+
+def _gh_retry_script(tmp_path, stderr: str, attempts: int = 3) -> tuple[subprocess.CompletedProcess, int]:
+    """Run retry_gh against a fake `gh` that always fails with *stderr*; returns the result and the call count."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    gh = bin_dir / "gh"
+    gh.write_text(f"#!/bin/bash\necho x >> {tmp_path}/calls\necho '{stderr}' >&2\nexit 1\n", encoding="utf-8")
+    gh.chmod(0o755)
+    script = f'source "{_LIB}"; rc=0; retry_gh issue view 1 || rc=$?; exit $rc'
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "GH_RETRY_ATTEMPTS": str(attempts), "GH_RETRY_BACKOFF_SECONDS": "0"}
+    done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, check=False)
+    calls = len((tmp_path / "calls").read_text(encoding="utf-8").splitlines())
+    return done, calls
+
+
+def test_issue_22968_a_spent_installation_quota_is_not_retried_and_reads_as_rate_limited(tmp_path) -> None:
+    done, calls = _gh_retry_script(tmp_path, "gh: API rate limit exceeded for installation")
+    assert (done.returncode, calls) == (1, 1)
+    assert "::error title=rate limited::" in done.stderr
+    assert "not a code failure" in done.stderr
+
+
+def test_issue_22968_a_secondary_rate_limit_is_still_retried_to_the_bound(tmp_path) -> None:
+    done, calls = _gh_retry_script(tmp_path, "You have exceeded a secondary rate limit")
+    assert (done.returncode, calls) == (1, 3)
+    assert "title=rate limited" not in done.stderr
+
+
+def test_issue_22968_a_plain_failure_carries_no_rate_limited_line(tmp_path) -> None:
+    done, calls = _gh_retry_script(tmp_path, "could not find issue")
+    assert (done.returncode, calls) == (1, 1)
+    assert "title=rate limited" not in done.stderr
