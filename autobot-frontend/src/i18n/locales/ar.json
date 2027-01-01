@@ -1468,7 +1468,17 @@
         "location": "الملف والسطر",
         "finding": "النتيجة",
         "block": "{lines} أسطر مكررة في {places} مواضع",
-        "morePlaces": "مواضع أخرى: {count}"
+        "morePlaces": "مواضع أخرى: {count}",
+        "retry": "إعادة المحاولة",
+        "files": {
+          "notRead": "ملفات تعذرت قراءتها: {count}",
+          "notIndexed": "ملفات تعذرت فهرستها: {count}",
+          "leftOut": "ملفات استُبعدت لكبر حجمها: {count}",
+          "removed": "ملفات حُذفت في هذه الأثناء: {count}"
+        },
+        "incompleteNote": "لم تُفحص بعض الملفات، لذا فالأعداد هي أقل ما يمكن.",
+        "nothingFoundPartial": "لم يُعثر على شيء في الملفات التي فُحصت. لم تُفحص بعض الملفات.",
+        "noPreview": "لا تتوفر معاينة."
       },
       "status": {
         "title": "حالة فهرس البحث",

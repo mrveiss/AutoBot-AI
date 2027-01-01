@@ -22,9 +22,25 @@ const columns = computed<BaseTableColumn[]>(() => [
 const shown = computed(() => props.report.rows.slice(0, MAX_ROWS))
 const rows = computed(() => shown.value.map((row, id) => ({ ...row, id })))
 
-/** A count, said as a floor when the server stopped at a limit. */
+/** A count, said as a floor when the server stopped at a limit or did not look at every file. */
 function atLeast(count: number, capped: boolean): string {
-  return capped ? t('views.devSpeedup.analysis.atLeast', { count }) : String(count)
+  return capped || props.report.incomplete ? t('views.devSpeedup.analysis.atLeast', { count }) : String(count)
+}
+
+/** The file counts worth saying, by message key. */
+const fileNotes = computed(() => {
+  const files = props.report.files
+  return [
+    { key: 'notRead', count: files.not_read },
+    { key: 'notIndexed', count: files.failed_to_index },
+    { key: 'leftOut', count: files.left_out_large },
+    { key: 'removed', count: files.removed },
+  ].filter((note) => note.count > 0)
+})
+
+/** Places not listed: counted from all that hold the finding, which may be more than the server sends. */
+function morePlaces(row: FindingRow): number {
+  return (row.places ?? row.locations.length) - Math.min(row.locations.length, MAX_LOCATIONS)
 }
 
 /** The table hands a slot its row untyped. */
@@ -43,24 +59,35 @@ function heading(row: FindingRow): string {
         {{ entry.name }}: {{ atLeast(entry.count, entry.capped) }}
       </BaseBadge>
     </div>
-    <p class="text-sm findings-total">{{ $t('views.devSpeedup.analysis.total', { count: atLeast(report.total, report.capped) }) }}</p>
+    <ul v-if="fileNotes.length" class="text-sm file-notes">
+      <li v-for="note in fileNotes" :key="note.key">
+        {{ $t(`views.devSpeedup.analysis.files.${note.key}`, { count: note.count }) }}
+      </li>
+    </ul>
+    <p v-if="report.incomplete" class="text-sm text-muted">{{ $t('views.devSpeedup.analysis.incompleteNote') }}</p>
     <p v-if="report.capped" class="text-sm text-muted">{{ $t('views.devSpeedup.analysis.cappedNote') }}</p>
-    <p v-if="!report.total" class="text-sm">{{ $t('views.devSpeedup.analysis.nothingFound') }}</p>
+    <p v-if="!report.total" class="text-sm">
+      {{ report.incomplete ? $t('views.devSpeedup.analysis.nothingFoundPartial') : $t('views.devSpeedup.analysis.nothingFound') }}
+    </p>
     <template v-else>
+      <p class="text-sm findings-total">
+        {{ $t('views.devSpeedup.analysis.total', { count: atLeast(report.total, report.capped) }) }}
+      </p>
       <p v-if="shown.length < report.total" class="text-sm text-muted">
         {{ $t('views.devSpeedup.analysis.shown', { shown: shown.length, total: atLeast(report.total, report.capped) }) }}
       </p>
       <BaseTable :columns="columns" :rows="rows" row-key="id" :aria-label="$t('views.devSpeedup.analysis.title')">
         <template #cell-locations="{ row }">
           <div v-for="location in finding(row).locations.slice(0, MAX_LOCATIONS)" :key="location">{{ location }}</div>
-          <div v-if="finding(row).locations.length > MAX_LOCATIONS" class="text-muted">
-            {{ $t('views.devSpeedup.analysis.morePlaces', { count: finding(row).locations.length - MAX_LOCATIONS }) }}
+          <div v-if="morePlaces(finding(row)) > 0" class="text-muted">
+            {{ $t('views.devSpeedup.analysis.morePlaces', { count: morePlaces(finding(row)) }) }}
           </div>
         </template>
         <template #cell-title="{ row }">
           <strong>{{ heading(finding(row)) }}</strong>
           <div v-if="finding(row).note" class="text-muted">{{ finding(row).note }}</div>
           <pre v-if="finding(row).excerpt" class="whitespace-pre-wrap font-mono text-xs">{{ finding(row).excerpt }}</pre>
+          <div v-else-if="finding(row).blockLines" class="text-muted">{{ $t('views.devSpeedup.analysis.noPreview') }}</div>
         </template>
       </BaseTable>
     </template>

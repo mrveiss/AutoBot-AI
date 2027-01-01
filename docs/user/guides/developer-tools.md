@@ -29,7 +29,9 @@ The result is one of:
 - **The server refused the request** or **The analysis failed**, with the server's reason.
 - A message that no answer came in time. This is not the same as finding nothing.
 - **The analysis ran and found nothing.**
-- The findings, each with its file and line. At most 100 rows are shown, and the total is given. **at least** means the search stopped at a limit.
+- The findings, each with its file and line. At most 100 rows are shown, and the total is given. **at least** means the search stopped at a limit or did not look at every file.
+
+The page says how many files could not be read, could not be indexed or were left out as too large. "Nothing found" then covers only the other files. **Try again** appears after a failure or a time limit.
 
 Names and suggestions of findings are in English. The findings come from text patterns, so check each one before changing code.
 

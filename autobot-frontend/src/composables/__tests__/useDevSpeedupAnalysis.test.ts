@@ -11,7 +11,8 @@ vi.mock('@/utils/ApiClient', () => ({ default: { get } }))
 
 import { useDevSpeedupAnalysis, type AnalysisKind, type AnalysisReport } from '@/composables/useDevSpeedupAnalysis'
 
-const block = { content_preview: 'x = 1', locations: [['a.py', 1], ['b.py', 9]], size_lines: 5 }
+const files = { seen: 2, read: 2, not_read: 0, removed: 0, failed_to_index: 0, left_out_large: 0 }
+const block = { content_preview: 'x = 1', locations: [['a.py', 1], ['b.py', 9]], total_places: 25, capped: true, size_lines: 5 }
 
 /** One answer per route, and the report it becomes. */
 const ROUTES: [AnalysisKind, unknown, Partial<AnalysisReport>][] = [
@@ -37,8 +38,8 @@ const ROUTES: [AnalysisKind, unknown, Partial<AnalysisReport>][] = [
   ],
   [
     'duplicates',
-    { total_duplicates: 1, function_duplicates: [], code_block_duplicates: [block] },
-    { total: 1, rows: [{ locations: ['a.py:1', 'b.py:9'], title: '', excerpt: 'x = 1', blockLines: 5, places: 2 }] },
+    { total_duplicates: 1, function_duplicates: [], code_block_duplicates: [block], capped: true },
+    { total: 1, capped: false, rows: [{ locations: ['a.py:1', 'b.py:9'], title: '', excerpt: 'x = 1', blockLines: 5, places: 25 }] },
   ],
 ]
 
@@ -48,7 +49,7 @@ describe('useDevSpeedupAnalysis', () => {
   })
 
   it.each(ROUTES)('requests /%s once for the folder and reports its answer', async (kind, results, report) => {
-    get.mockResolvedValue({ results })
+    get.mockResolvedValue({ results: { files, ...(results as object) } })
     const { state, run } = useDevSpeedupAnalysis()
 
     await run(kind, 'my folder')
@@ -73,10 +74,24 @@ describe('useDevSpeedupAnalysis', () => {
     expect(state.value).toEqual(expected)
   })
 
+  it.each([
+    ['not_read', true],
+    ['failed_to_index', true],
+    ['left_out_large', true],
+    ['removed', false],
+  ])('knows whether %s leaves the counts incomplete', async (field, incomplete) => {
+    get.mockResolvedValue({ results: { potential_dead_code: [], total_issues: 0, files: { ...files, [field]: 1 } } })
+    const { state, run } = useDevSpeedupAnalysis()
+
+    await run('dead-code', 'src')
+
+    expect(state.value).toMatchObject({ report: { incomplete } })
+  })
+
   it('does not let a late answer of an older run replace the newer one', async () => {
     let answerOlder: (value: unknown) => void = () => {}
     get.mockImplementationOnce(() => new Promise((resolve) => (answerOlder = resolve)))
-    get.mockResolvedValueOnce({ results: { potential_dead_code: [], total_issues: 0 } })
+    get.mockResolvedValueOnce({ results: { potential_dead_code: [], total_issues: 0, files } })
     const { state, run } = useDevSpeedupAnalysis()
 
     const older = run('patterns', 'src')

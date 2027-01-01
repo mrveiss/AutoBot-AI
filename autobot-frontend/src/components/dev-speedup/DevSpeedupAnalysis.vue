@@ -65,6 +65,12 @@ function start() {
         <p v-else-if="state.status === 'cancelled'" class="text-sm">{{ $t('views.devSpeedup.analysis.cancelled') }}</p>
         <DevSpeedupFindings v-else-if="report" :report="report" />
         <p v-else class="text-sm">{{ $t('views.devSpeedup.analysis.notRun') }}</p>
+
+        <div v-if="state.status === 'failed' || state.status === 'timeout'">
+          <BaseButton size="sm" variant="ghost" class="analysis-retry" @click="start">
+            {{ $t('views.devSpeedup.analysis.retry') }}
+          </BaseButton>
+        </div>
       </div>
     </div>
   </div>

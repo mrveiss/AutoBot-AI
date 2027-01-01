@@ -7200,7 +7200,17 @@
         "location": "File and line",
         "finding": "Finding",
         "block": "{lines} lines repeated in {places} places",
-        "morePlaces": "More places: {count}"
+        "morePlaces": "More places: {count}",
+        "retry": "Try again",
+        "files": {
+          "notRead": "Files that could not be read: {count}",
+          "notIndexed": "Files that could not be indexed: {count}",
+          "leftOut": "Files left out because they are too large: {count}",
+          "removed": "Files deleted in the meantime: {count}"
+        },
+        "incompleteNote": "Some files were not looked at, so the counts are the lowest possible numbers.",
+        "nothingFoundPartial": "Nothing was found in the files that were looked at. Some files were not looked at.",
+        "noPreview": "No preview is available."
       },
       "status": {
         "title": "Search index status",

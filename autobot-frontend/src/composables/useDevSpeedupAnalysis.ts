@@ -45,11 +45,24 @@ export interface NamedCount {
   capped: boolean
 }
 
+/** What the server looked at. `removed` files were deleted in the meantime and do not make counts floors. */
+export interface FileCounts {
+  seen: number
+  read: number
+  not_read: number
+  removed: number
+  failed_to_index: number
+  left_out_large: number
+}
+
 export interface AnalysisReport {
   /** All findings the server counted; it may send fewer rows than this. */
   total: number
   /** The server stopped at a limit, so every count here is a floor. */
   capped: boolean
+  /** Some files were not looked at, so every count here is a floor as well. */
+  incomplete: boolean
+  files: FileCounts
   rows: FindingRow[]
   /** Counts per pattern, or per imported module. */
   counts: NamedCount[]
@@ -60,21 +73,24 @@ export type AnalysisState =
   | { status: 'refused' | 'failed'; message: string }
   | { status: 'done'; report: AnalysisReport }
 
-interface PatternResults {
+interface Looked {
+  files: FileCounts
+}
+interface PatternResults extends Looked {
   patterns: { pattern_type: string; occurrences: [string, number][]; total_occurrences: number; suggestion: string; capped?: boolean }[]
   capped?: boolean
 }
-interface DeadCodeResults {
+interface DeadCodeResults extends Looked {
   potential_dead_code: { type: string; file: string; line: number; content: string; suggestion: string }[]
   total_issues: number
   capped?: boolean
 }
-interface QualityResults {
+interface QualityResults extends Looked {
   quality_issues: { issue_type: string; file_path: string; line_number: number; description: string; suggestion: string }[]
   total_issues: number
   capped?: boolean
 }
-interface ImportResults {
+interface ImportResults extends Looked {
   most_used_modules: [string, number][]
   potential_unused_imports: { file: string; line: number; import: string }[]
   total_potential_unused_imports: number
@@ -82,10 +98,13 @@ interface ImportResults {
 }
 interface DuplicateBlock {
   content_preview: string
+  /** At most 20 places; `total_places` is how many hold it, and `capped` that some are left off. */
   locations: [string, number][]
+  total_places: number
+  capped: boolean
   size_lines: number
 }
-interface DuplicateResults {
+interface DuplicateResults extends Looked {
   total_duplicates: number
   code_block_duplicates: DuplicateBlock[]
   function_duplicates: DuplicateBlock[]
@@ -93,9 +112,15 @@ interface DuplicateResults {
 
 const place = ([file, line]: [string, number]): string => `${file}:${line}`
 
+/** The part of a report that says how much of the folder it covers. */
+function coverage({ files }: Looked): Pick<AnalysisReport, 'files' | 'incomplete'> {
+  return { files, incomplete: files.not_read + files.failed_to_index + files.left_out_large > 0 }
+}
+
 function patternReport(results: PatternResults): AnalysisReport {
   const { patterns } = results
   return {
+    ...coverage(results),
     total: patterns.reduce((sum, p) => sum + p.total_occurrences, 0),
     capped: !!results.capped,
     rows: patterns.flatMap((p) => p.occurrences.map((at) => ({ locations: [place(at)], title: p.pattern_type, note: p.suggestion }))),
@@ -110,7 +135,7 @@ function deadCodeReport(results: DeadCodeResults): AnalysisReport {
     note: f.suggestion,
     excerpt: f.content,
   }))
-  return { total: results.total_issues, capped: !!results.capped, rows, counts: [] }
+  return { ...coverage(results), total: results.total_issues, capped: !!results.capped, rows, counts: [] }
 }
 
 function qualityReport(results: QualityResults): AnalysisReport {
@@ -119,12 +144,13 @@ function qualityReport(results: QualityResults): AnalysisReport {
     title: q.issue_type,
     note: `${q.description}. ${q.suggestion}`,
   }))
-  return { total: results.total_issues, capped: !!results.capped, rows, counts: [] }
+  return { ...coverage(results), total: results.total_issues, capped: !!results.capped, rows, counts: [] }
 }
 
 function importReport(results: ImportResults): AnalysisReport {
   const capped = !!results.capped
   return {
+    ...coverage(results),
     total: results.total_potential_unused_imports,
     capped,
     rows: results.potential_unused_imports.map((u) => ({ locations: [place([u.file, u.line])], title: '', excerpt: u.import })),
@@ -138,9 +164,10 @@ function duplicateReport(results: DuplicateResults): AnalysisReport {
     title: '',
     excerpt: d.content_preview,
     blockLines: d.size_lines,
-    places: d.locations.length,
+    places: d.total_places,
   }))
-  return { total: results.total_duplicates, capped: false, rows, counts: [] }
+  // The server's `capped` here means shortened lists only: the total stays exact.
+  return { ...coverage(results), total: results.total_duplicates, capped: false, rows, counts: [] }
 }
 
 interface Answer<T> {

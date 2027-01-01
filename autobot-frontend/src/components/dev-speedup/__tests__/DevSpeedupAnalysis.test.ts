@@ -5,6 +5,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { HttpError } from '@autobot/ui'
 import i18n from '@/i18n'
 
 const get = vi.hoisted(() => vi.fn())
@@ -12,8 +13,11 @@ vi.mock('@/utils/ApiClient', () => ({ default: { get } }))
 
 import DevSpeedupAnalysis from '@/components/dev-speedup/DevSpeedupAnalysis.vue'
 
-const deadCode = (count: number, capped: boolean) => ({
+const files = { seen: 1, read: 1, not_read: 0, removed: 0, failed_to_index: 0, left_out_large: 0 }
+
+const deadCode = (count: number, capped: boolean, seen: Partial<typeof files> = {}) => ({
   results: {
+    files: { ...files, ...seen },
     potential_dead_code: Array.from({ length: count }, (_, i) => ({
       type: 'Dead if conditions',
       file: 'a.py',
@@ -61,5 +65,61 @@ describe('DevSpeedupAnalysis', () => {
     await wrapper.find('input').setValue('other')
 
     expect(wrapper.text()).toContain('Nothing has been run yet.')
+  })
+
+  it('says which files were not looked at, and does not call that finding nothing', async () => {
+    const wrapper = await runDeadCode(deadCode(0, false, { left_out_large: 2 }))
+
+    expect(wrapper.text()).toContain('Files left out because they are too large: 2')
+    expect(wrapper.text()).toContain('Some files were not looked at.')
+    expect(wrapper.text()).not.toContain('The analysis ran and found nothing.')
+  })
+
+  it('words the counts as floors when a file could not be read', async () => {
+    const wrapper = await runDeadCode(deadCode(1, false, { not_read: 1 }))
+
+    expect(wrapper.text()).toContain('Findings: at least 1')
+  })
+
+  it('keeps a shortened duplicate total exact and counts the places that are not listed', async () => {
+    get.mockResolvedValue({
+      results: {
+        files,
+        total_duplicates: 1,
+        capped: true,
+        function_duplicates: [],
+        code_block_duplicates: [
+          { content_preview: '', locations: [['a.py', 1], ['b.py', 2]], total_places: 25, capped: true, size_lines: 5 },
+        ],
+      },
+    })
+    const wrapper = mount(DevSpeedupAnalysis, { global: { plugins: [i18n] } })
+    await wrapper.find('input').setValue('src')
+    await wrapper.find('select').setValue('duplicates')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Findings: 1')
+    expect(wrapper.text()).toContain('5 lines repeated in 25 places')
+    expect(wrapper.text()).toContain('More places: 23')
+    expect(wrapper.text()).toContain('No preview is available.')
+  })
+
+  it('shows a failed analysis as a failure that can be tried again', async () => {
+    get.mockRejectedValueOnce(HttpError.withDetail(500, 'Server Error', 'Dead code detection failed'))
+    get.mockResolvedValueOnce(deadCode(0, false))
+    const wrapper = mount(DevSpeedupAnalysis, { global: { plugins: [i18n] } })
+    await wrapper.find('input').setValue('src')
+    await wrapper.find('select').setValue('dead-code')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Dead code detection failed')
+    expect(wrapper.text()).not.toContain('found nothing')
+
+    await wrapper.find('.analysis-retry').trigger('click')
+    await flushPromises()
+
+    expect(get).toHaveBeenCalledTimes(2)
   })
 })
