@@ -62,15 +62,6 @@ from repo_tests.uncollected_class_model import (
 # they are filed with per-file counts, and this ceiling stops the population
 # growing back. "Nearly": #14979 found two that dialled nothing at all.
 _KNOWN_OFFENDERS = {
-    # 77 -> 59 (#14927): takeover_manager_e2e_test.py, temporal_invalidation_test.py
-    # 59 -> 8  (#14979): the eight backend drivers from that issue's table
-    #   (hardware_metrics, comprehensive_system_validation, chat_knowledge_system_e2e,
-    #   monitoring_and_alerts, multi_agent_workflow_validation, npu_integration_e2e,
-    #   async_baseline_performance, knowledge_performance).
-    # The 8 left are NOT from that table -- they are whatever else in this tree
-    # still puts test_* methods in a class pytest will not collect. Nothing in
-    # #14979 was meant to reach them, and the ceiling now pins them exactly.
-    "autobot-backend": (8, 18000),
     # 19 -> 11 (#14979): the two files under `shared/tests` were converted, and
     # that tree IS named by a marker-tests.yml root, so their markers select
     # somewhere and the conversion is real.
@@ -86,10 +77,11 @@ _KNOWN_OFFENDERS = {
     # `analysis/` and double-running the 18 `hooks/` tests the unit gate already
     # covers -- a separate decision with its own blast radius, tracked by #15178.
     "autobot-infrastructure": (11, 250),
-    # autobot-frontend is gone from this dict rather than left at 0: it drained
-    # in #14979 and the ratchet requires a drained entry be deleted, so the tree
-    # is pinned at zero by derivation. Its one module is now named by a
-    # marker-tests.yml root, so its markers actually select.
+    # autobot-backend (drained in #15043) and autobot-frontend (drained in
+    # #14979) are gone from this dict rather than left at 0: the ratchet requires
+    # a drained entry be deleted, so each tree is pinned at zero by derivation.
+    # The frontend's one module is named by a marker-tests.yml root, so its
+    # markers actually select.
 }
 
 # Floors under the whole population, for the same reason as the per-tree ones.
