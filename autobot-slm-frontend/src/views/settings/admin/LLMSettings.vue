@@ -3,7 +3,7 @@
 // Author: mrveiss
 
 <script setup lang="ts">
-import { BaseAlert, Icon, EmptyState } from '@autobot/ui'
+import { BaseAlert, Icon, EmptyState, BaseSpinner } from '@autobot/ui'
 /**
  * LLMSettings - LLM Provider Configuration (#2371)
  *
@@ -282,7 +282,7 @@ onMounted(fetchConfig)
 
     <!-- Loading -->
     <div v-if="loading" class="flex items-center justify-center py-12">
-      <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-autobot-primary"></div>
+      <BaseSpinner size="lg" class="text-autobot-primary" :label="$t('settings.admin.configDefaultsSettings.loading')" />
     </div>
 
     <!-- Providers Tab -->

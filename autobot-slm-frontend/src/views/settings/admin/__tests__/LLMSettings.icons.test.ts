@@ -5,7 +5,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
-import { EmptyState, ICONS } from '@autobot/ui'
+import { BaseSpinner, EmptyState, ICONS } from '@autobot/ui'
 import en from '@/locales/en.json'
 import LLMSettings from '../LLMSettings.vue'
 
@@ -48,5 +48,20 @@ describe('LLMSettings empty state (#24451)', () => {
   it('shows none once a provider exists', async () => {
     const provider = { name: 'openai', enabled: true, endpoint: '', model: '', temperature: 0.7 }
     expect((await page({ providers: [provider] })).findComponent(EmptyState).exists()).toBe(false)
+  })
+})
+
+describe('LLMSettings loading (#24451)', () => {
+  it('shows a large, labelled BaseSpinner until the configuration is read', async () => {
+    llm.getConfig.mockReturnValue(new Promise(() => {}))
+    const wrapper = mount(LLMSettings, { global: { plugins: [i18n] } })
+    await flushPromises()
+    const spinner = wrapper.getComponent(BaseSpinner)
+    expect(spinner.classes()).toContain('aui-spinner--lg')
+    expect(spinner.text()).toBe(en.settings.admin.configDefaultsSettings.loading)
+  })
+
+  it('shows none once it is read', async () => {
+    expect((await page({})).findComponent(BaseSpinner).exists()).toBe(false)
   })
 })
