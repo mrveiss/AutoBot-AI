@@ -96,21 +96,7 @@ class FastDocumentScanner:
         size: int | None = None,
         mtime: float | None = None,
     ) -> DocumentChange:
-        """
-        Create a DocumentChange record for a command.
-
-        Issue #281: Extracted helper to reduce repetition in _detect_changes.
-
-        Args:
-            command: The command name
-            change_type: Type of change ('added', 'updated', 'removed')
-            file_path: Path to the file (optional for 'removed')
-            size: File size in bytes (optional)
-            mtime: File modification time (optional)
-
-        Returns:
-            DocumentChange record
-        """
+        """A DocumentChange record for a command; ``removed`` names no file (#281)."""
         return DocumentChange(
             document_id=f"man-{command}",
             command=command,
@@ -150,15 +136,7 @@ class FastDocumentScanner:
         return command_files
 
     def _get_file_metadata(self, file_path: str) -> FileMtimeSnapshot | None:
-        """
-        Get file metadata (FAST - no content reading).
-
-        Args:
-            file_path: Absolute path to file
-
-        Returns:
-            FileMtimeSnapshot or None if file doesn't exist
-        """
+        """The file's size and time, or None when it cannot be read; the content is not opened."""
         try:
             stat = os.stat(file_path)
             return FileMtimeSnapshot(path=file_path, mtime=stat.st_mtime, size=stat.st_size, exists=True)
@@ -166,15 +144,7 @@ class FastDocumentScanner:
             return None
 
     def _get_cached_metadata(self, file_path: str) -> FileMtimeSnapshot | None:
-        """
-        Get cached file metadata from Redis.
-
-        Args:
-            file_path: Absolute path to file
-
-        Returns:
-            Cached FileMtimeSnapshot or None
-        """
+        """The saved size and time of a file, or None."""
         cache_key = f"{self.CACHE_KEY_PREFIX}{file_path}"
         cached_data = self.redis.hgetall(cache_key)
 
@@ -189,12 +159,7 @@ class FastDocumentScanner:
         )
 
     def _cache_metadata(self, metadata: FileMtimeSnapshot) -> None:
-        """
-        Cache file metadata in Redis.
-
-        Args:
-            metadata: File metadata to cache
-        """
+        """Save a file's size and time in Redis."""
         cache_key = f"{self.CACHE_KEY_PREFIX}{metadata.path}"
         self.redis.hset(
             cache_key,
@@ -215,52 +180,46 @@ class FastDocumentScanner:
         changes: Dict[str, List],
         limit: int | None,
     ) -> None:
-        """Check files for new/updated changes. Helper extracted for #665. Ref: #1088."""
+        """Check every file of every command, each section's page by itself (#24106). Ref: #665, #1088."""
         checked_count = 0
 
         for command in commands_to_check:
             if checked_count >= (limit or float("inf")):
                 break
 
-            file_paths = current_files.get(command, [])
-            if not file_paths:
-                continue
+            paths = current_files.get(command, [])
+            seen = [self._check_file(command, path, len(paths) > 1, changes) for path in paths]
+            checked_count += any(seen)
 
-            # Use first file path (prefer section 1)
-            file_path = file_paths[0]
+    def _check_file(self, command: str, file_path: str, shared: bool, changes: Dict[str, List]) -> bool:
+        """Offer one file when new or changed; only ``record_stored`` saves its new state. False: unreadable."""
+        current_meta = self._get_file_metadata(file_path)
+        if not current_meta:
+            return False
 
-            # Get current file metadata
-            current_meta = self._get_file_metadata(file_path)
-            if not current_meta:
-                continue
+        cached_meta = self._get_cached_metadata(file_path)
+        if cached_meta is None:
+            kind = "added"
+        elif current_meta.mtime != cached_meta.mtime or current_meta.size != cached_meta.size:
+            kind = "updated"
+        else:
+            self._cache_metadata(current_meta)  # unchanged: keep the entry from expiring
+            return True
 
-            # Get cached metadata and detect change
-            cached_meta = self._get_cached_metadata(file_path)
+        change = self._create_document_change(command, kind, file_path, current_meta.size, current_meta.mtime)
+        if shared:  # one document per page, or a second section would overwrite the first
+            change.document_id = f"man-{command}.{self._extract_section_from_path(file_path)}"
+        changes[kind].append(change)
+        return True
 
-            if cached_meta is None:
-                changes["added"].append(
-                    self._create_document_change(
-                        command,
-                        "added",
-                        file_path,
-                        current_meta.size,
-                        current_meta.mtime,
-                    )
-                )
-            elif current_meta.mtime != cached_meta.mtime or current_meta.size != cached_meta.size:
-                changes["updated"].append(
-                    self._create_document_change(
-                        command,
-                        "updated",
-                        file_path,
-                        current_meta.size,
-                        current_meta.mtime,
-                    )
-                )
+    def record_stored(self, changes: List[Dict]) -> None:
+        """Save size and time of the pages now in the knowledge base (#24106).
 
-            # Cache current metadata
-            self._cache_metadata(current_meta)
-            checked_count += 1
+        *changes* are entries of a scan: the state it saw, so a file changed since then is offered again.
+        """
+        for change in changes:
+            if change.get("file_path") and change.get("mtime") is not None:
+                self._cache_metadata(FileMtimeSnapshot(change["file_path"], change["mtime"], change["size"]))
 
     def _detect_changes(
         self,
@@ -326,10 +285,10 @@ class FastDocumentScanner:
         total_available = len(command_files)
         logger.info("Found %s man pages on system", total_available)
 
-        # Detect changes using metadata (ULTRA FAST)
         changes = self._detect_changes(command_files, machine_id, limit)
 
         scan_duration = time.time() - start_time
+        changed = {change.command for change in changes["added"] + changes["updated"]}
 
         result = {
             "status": "success",
@@ -348,7 +307,7 @@ class FastDocumentScanner:
                 "added": len(changes["added"]),
                 "updated": len(changes["updated"]),
                 "removed": len(changes["removed"]),
-                "unchanged": ((limit or total_available) - len(changes["added"]) - len(changes["updated"])),
+                "unchanged": (limit or total_available) - len(changed),
             },
         }
 
@@ -562,6 +521,7 @@ class FastDocumentScanner:
                             "section": section,
                             "change_type": change_type,
                             "file_path": file_path,
+                            **{key: change.get(key) for key in ("size", "mtime")},
                             **storage_data,
                         }
                     )

@@ -188,6 +188,7 @@ def test_the_security_score_scans_and_caches_under_the_resolved_source(method, r
         patch.object(_shared(), "resolve_source_root", AsyncMock(return_value=tmp_path)),
         patch.object(mod, "get_latest_task_result", AsyncMock(return_value=None)),
         patch.object(mod, "store_latest_task_id", AsyncMock()) as store,
+        patch.object(mod, "answer_for_unfinished_task", AsyncMock(return_value=None)),
         patch.object(mod.run_security_analysis, "delay", MagicMock(return_value=task)) as delay,
     ):
         response = _call(_client(), method, route, {"source_id": "src-a", "path": "/somewhere/else"})
@@ -226,6 +227,7 @@ def test_a_stored_score_that_does_not_name_the_source_is_scanned_again_not_serve
         patch.object(_shared(), "resolve_source_root", AsyncMock(return_value=tmp_path)),
         patch.object(mod, "get_latest_task_result", latest),
         patch.object(mod, "store_latest_task_id", AsyncMock()),
+        patch.object(mod, "answer_for_unfinished_task", AsyncMock(return_value=None)),
         patch.object(mod.run_security_analysis, "delay", MagicMock(return_value=SimpleNamespace(id="t"))) as delay,
     ):
         score = _call(_client(), "get", "security/score", {"source_id": "src-a"})

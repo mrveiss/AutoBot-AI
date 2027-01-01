@@ -216,8 +216,12 @@ def test_the_changes_endpoint_uses_this_path():
 
 
 def test_a_page_the_knowledge_base_already_holds_is_not_a_storage_failure():
-    kb = MagicMock()
-    kb.store_fact = AsyncMock(return_value={"status": "duplicate", "fact_id": "f1"})
+    sent = {}
+    kb = MagicMock(update_fact=AsyncMock())
+    kb.store_fact = AsyncMock(
+        side_effect=lambda content, metadata: sent.update(text=content) or {"status": "duplicate", "fact_id": "f1"}
+    )
+    kb.get_fact = lambda fact_id: {"fact_id": fact_id, "content": sent["text"]}
     with (
         patch.object(ingest, "_get_man_content", AsyncMock(return_value="NAME ls")),
         patch.object(ingest, "_get_man_page_description", AsyncMock(return_value="list")),
@@ -225,6 +229,7 @@ def test_a_page_the_knowledge_base_already_holds_is_not_a_storage_failure():
     ):
         outcome = asyncio.run(ingest.index_commands_in_batches(kb, [("ls", "1")], _ctx("host-a")))
     assert outcome == ingest.BatchOutcome(0, 0)
+    kb.update_fact.assert_not_awaited()
 
 
 def test_a_suffixed_section_is_fetched_as_itself_and_keyed_as_its_directory():

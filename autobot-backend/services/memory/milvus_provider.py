@@ -4,9 +4,11 @@
 # Author: mrveiss
 """Milvus Memory Provider (Issue #4344)"""
 
+import asyncio
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_config import config
 
 logger = get_logger(__name__)
 
@@ -17,34 +19,42 @@ class MilvusMemoryProvider:
     def __init__(self, host: str = "localhost", port: int = 19530) -> None:
         self.host = host
         self.port = port
-        self.client = None
+        self.client: Any = None
         self.collection_name = "autobot_memories"
 
     async def initialize(self) -> None:
+        """Connect and make sure the collection exists, off the event loop and within a bound (#24364)."""
         try:
-            from pymilvus import MilvusClient
-
-            self.client = MilvusClient(
-                uri=f"http://{self.host}:{self.port}",
-                db_name="autobot",
-            )
-            if not self.client.has_collection(self.collection_name):
-                self.client.create_collection(
-                    collection_name=self.collection_name,
-                    dimension=768,
-                    metric_type="COSINE",
-                    overwrite=False,
-                )
-                logger.info(f"Created Milvus collection: {self.collection_name}")
-            else:
-                logger.info(f"Using existing Milvus collection: {self.collection_name}")
+            self.client = await asyncio.wait_for(asyncio.to_thread(self._connect), timeout=config.timeout.http)
             logger.info("Milvus memory provider initialized")
         except ImportError:
             logger.error("pymilvus not installed. Install with: pip install pymilvus")
             raise
+        except asyncio.TimeoutError:
+            logger.error("Milvus memory provider setup gave no answer within %ss", config.timeout.http)
+            raise
         except Exception as e:
             logger.error(f"Failed to initialize Milvus memory provider: {e}")
             raise
+
+    def _connect(self) -> Any:
+        """The blocking setup. Each call carries its own time limit, so an abandoned thread ends too."""
+        from pymilvus import MilvusClient
+
+        limit = config.timeout.http
+        client = MilvusClient(uri=f"http://{self.host}:{self.port}", db_name="autobot", timeout=limit)
+        if not client.has_collection(self.collection_name, timeout=limit):
+            client.create_collection(
+                collection_name=self.collection_name,
+                dimension=768,
+                metric_type="COSINE",
+                overwrite=False,
+                timeout=limit,
+            )
+            logger.info(f"Created Milvus collection: {self.collection_name}")
+        else:
+            logger.info(f"Using existing Milvus collection: {self.collection_name}")
+        return client
 
     async def close(self) -> None:
         if self.client:
@@ -113,7 +123,9 @@ class MilvusMemoryProvider:
         if not self.client:
             return False
         try:
-            return self.client.has_collection(self.collection_name)
+            return await asyncio.to_thread(
+                self.client.has_collection, self.collection_name, timeout=config.timeout.health_check
+            )
         except Exception as e:
             logger.error(f"Milvus memory provider health check failed: {e}")
             return False

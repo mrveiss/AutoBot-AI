@@ -539,7 +539,8 @@ async def get_async_chromadb_client(
 
     try:
         if _CHROMADB_HOST:
-            sync_client = chromadb.HttpClient(
+            sync_client = await asyncio.to_thread(  # it connects on construction (#24364)
+                chromadb.HttpClient,
                 host=_CHROMADB_HOST,
                 port=_CHROMADB_PORT,
                 settings=ChromaSettings(

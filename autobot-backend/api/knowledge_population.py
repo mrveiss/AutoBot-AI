@@ -42,6 +42,7 @@ from knowledge_factory import get_or_create_knowledge_base
 from services.man_page_ingestion import (
     changed_commands,
     get_all_available_commands,
+    held_changes,
     index_commands_in_batches,
     key_section,
 )
@@ -1008,17 +1009,16 @@ async def scan_man_pages_changes(
     kb_to_use = await get_or_create_knowledge_base(req.app, force_refresh=False)
     if kb_to_use is None:
         return {"status": "error", "message": "Knowledge base not initialized"}
-
     limit = request.get("limit") if request else None
     system_context = get_system_context()
     machine_id = socket.gethostname()  # the scanner's state is kept under the hostname, as before (#22272)
     scanner = FastDocumentScanner(get_redis_client(async_client=False, database="main"))
 
-    # Issue #666: Wrap blocking scanner call in asyncio.to_thread to avoid event loop blocking
     scan_result = await asyncio.to_thread(scanner.scan_for_changes, machine_id=machine_id, limit=limit)
     commands = changed_commands(scan_result)
-    outcome = await index_commands_in_batches(kb_to_use, commands, system_context)
-
+    held: list = []
+    outcome = await index_commands_in_batches(kb_to_use, commands, system_context, on_held=held.append)
+    await asyncio.to_thread(scanner.record_stored, held_changes(scan_result, held))  # only now seen (#24106)
     return {
         "status": "success",
         "machine_id": machine_id,

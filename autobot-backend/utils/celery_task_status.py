@@ -14,8 +14,10 @@ Celery states:   PENDING → "pending"
                  FAILURE → "failed" with error string
 """
 
+from datetime import timedelta
 from typing import Any, Dict
 
+from celery import current_app
 from celery.result import AsyncResult
 from fastapi import HTTPException
 
@@ -29,6 +31,14 @@ from autobot_shared.redis_utils import decode_redis_value
 _LATEST_TASK_KEY_TTL = 86400  # 24 h
 
 
+def _latest_task_key_ttl() -> int:
+    """Never longer than Celery keeps the result: an expired result reads as PENDING, like a queued task (#23729)."""
+    expires = current_app.conf.result_expires
+    if isinstance(expires, timedelta):
+        expires = expires.total_seconds()
+    return min(_LATEST_TASK_KEY_TTL, int(expires)) if expires else _LATEST_TASK_KEY_TTL
+
+
 async def store_latest_task_id(prefix: str, task_id: str) -> None:
     """Persist *task_id* under ``{prefix}latest_task_id`` in analytics Redis."""
     try:
@@ -36,17 +46,13 @@ async def store_latest_task_id(prefix: str, task_id: str) -> None:
 
         redis = await get_async_redis_client(database="analytics")
         if redis:
-            await redis.set(f"{prefix}latest_task_id", task_id, ex=_LATEST_TASK_KEY_TTL)
+            await redis.set(f"{prefix}latest_task_id", task_id, ex=_latest_task_key_ttl())
     except Exception:
         pass  # non-fatal; cached endpoint returns no_data
 
 
-async def get_latest_task_result(prefix: str) -> Dict[str, Any] | None:
-    """Return the latest completed task result for *prefix*, or *None*.
-
-    Reads the stored Celery task_id and fetches its AsyncResult.
-    Returns *None* when no completed result is available.
-    """
+async def _latest_task_status(prefix: str) -> Dict[str, Any] | None:
+    """Status of the task stored for *prefix*, or None when none is stored or it cannot be read."""
     try:
         from autobot_shared.redis_client import get_async_redis_client
 
@@ -56,19 +62,43 @@ async def get_latest_task_result(prefix: str) -> Dict[str, Any] | None:
         raw = await redis.get(f"{prefix}latest_task_id")
         if not raw:
             return None
-        task_id = decode_redis_value(raw)
-        result = AsyncResult(task_id)
-        status = celery_result_to_status(result)
-        if status and status["status"] == "completed" and status["result"]:
-            return {"result": status["result"], "completed_at": status.get("completed_at")}
-        if status and status["status"] == "failed":
-            # #17982: a failed scan is not "no data". Callers that read only
-            # ``result`` see no result, as before; those that read ``error`` can
-            # now tell the two apart.
-            return {"error": status["error"], "completed_at": status.get("completed_at")}
+        return celery_result_to_status(AsyncResult(decode_redis_value(raw)))
     except Exception:
         pass
     return None
+
+
+async def get_latest_task_result(prefix: str) -> Dict[str, Any] | None:
+    """Return the latest completed task result for *prefix*, or *None*.
+
+    Reads the stored Celery task_id and fetches its AsyncResult.
+    Returns *None* when no completed result is available.
+    """
+    status = await _latest_task_status(prefix)
+    if status and status["status"] == "completed" and status["result"]:
+        return {"result": status["result"], "completed_at": status.get("completed_at")}
+    if status and status["status"] == "failed":
+        # #17982: a failed scan is not "no data". Callers that read only
+        # ``result`` see no result, as before; those that read ``error`` can
+        # now tell the two apart.
+        return {"error": status["error"], "completed_at": status.get("completed_at")}
+    return None
+
+
+async def answer_for_unfinished_task(prefix: str) -> Dict[str, Any] | None:
+    """What a read answers instead of queueing again, or None when it may queue (#23729).
+
+    A pending or running task is answered with its own id; a failed one is reported, and
+    only an explicit start asks for another. The task's error text is not passed on.
+    """
+    status = await _latest_task_status(prefix)
+    if not status or status["status"] == "completed":
+        return None
+    if status["status"] == "failed":
+        message = "The last analysis failed; start a new one to try again."
+        return {"status": "failed", "task_id": status["task_id"], "message": message}
+    message = "Analysis is queued or running; poll this endpoint, or start a new one with the POST analyze route."
+    return {"status": "pending", "task_id": status["task_id"], "message": message}
 
 
 def _refusal_message(returned: Any) -> str | None:

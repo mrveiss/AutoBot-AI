@@ -557,7 +557,8 @@ async def _vectorize_single_document(kb, scanner, doc_change: dict, machine_id: 
         # Add to knowledge base
         kb_result = await kb.add_document(content=content, metadata=metadata, doc_id=doc_id)
 
-        if kb_result.get("status") == "success":
+        if kb_result.get("status") in ("success", "duplicate"):  # duplicate: it holds this text
+            await asyncio.to_thread(scanner.record_stored, [doc_change])  # only now seen (#24106)
             results["successful"] += 1
             _add_vectorization_detail(results, doc_id, command, "success", fact_id=kb_result.get("fact_id"))
         else:
@@ -580,7 +581,6 @@ async def _process_vectorization(kb, scanner, result: dict, machine_id: str) -> 
     """Process vectorization for added/updated documents (Issue #281: extracted)."""
     vectorization_results = _create_vectorization_result()
 
-    # Vectorize added and updated documents
     documents_to_vectorize = result["changes"]["added"] + result["changes"]["updated"]
 
     for doc_change in documents_to_vectorize:

@@ -19,10 +19,12 @@ Callers: ``index_all_man_pages()`` below (the CLI script and the Celery refresh)
 
 import asyncio
 import os
-from typing import NamedTuple, Optional, Tuple
+from functools import partial
+from typing import Callable, NamedTuple, Optional, Tuple
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.subprocess_reap import kill_and_reap
+from knowledge.ingest_sanitize import sanitize_fact_content
 from knowledge.ingestion_visibility import INGESTED_DOCUMENT_VISIBILITY
 from services.man_page_self_model import MAN_PAGE_TYPE, host_node_id, link_fields
 from utils.system_context import generate_unique_key, get_compatible_os_list, get_system_context
@@ -106,6 +108,14 @@ def changed_commands(scan_result: dict) -> list:
     changes = scan_result.get("changes", {})
     entries = [*changes.get("added", []), *changes.get("updated", [])]
     return [(e["command"], _section_of_path(e.get("file_path") or "")) for e in entries if e.get("command")]
+
+
+def held_changes(scan_result: dict, held: list) -> list:
+    """The added and updated entries of *scan_result* whose ``(command, section)`` is in *held* (#24106)."""
+    changes = scan_result.get("changes", {})
+    entries = [*changes.get("added", []), *changes.get("updated", [])]
+    kept = set(held)
+    return [e for e in entries if (e.get("command"), _section_of_path(e.get("file_path") or "")) in kept]
 
 
 async def get_all_available_commands(sections=INDEXED_SECTIONS):
@@ -311,10 +321,40 @@ def _format_man_content(command: str, section: str, description: str, man_conten
 """
 
 
+async def store_page_text(kb, content: str, metadata: dict) -> Optional[bool]:
+    """Make the knowledge base hold this text of a page (#24106).
+
+    A known ``unique_key`` is answered ``duplicate`` whatever the text says, so a changed page updates its fact.
+    None: it already held this text, nothing written; True: stored or updated; False: failed.
+    """
+    result = await kb.store_fact(content=content, metadata=metadata) or {}
+    if result.get("status") != "duplicate":
+        return result.get("status") == "success"
+    fact = await asyncio.to_thread(kb.get_fact, result.get("fact_id"))
+    if fact is None:
+        return False
+    if fact["content"] == sanitize_fact_content(content, dict(metadata))[0]:
+        return None
+    updated = await kb.update_fact(fact["fact_id"], content=content)
+    if updated.get("status") == "success":
+        return True
+    # The text is written before the vectors: put the old one back, so the next scan sees a change and retries.
+    await kb.update_fact(fact["fact_id"], content=fact["content"])
+    return False
+
+
 async def _store_page(
-    kb_v2, command: str, section: str, system_ctx: dict, node_id: Optional[str] = None
+    kb_v2,
+    command: str,
+    section: str,
+    system_ctx: dict,
+    node_id: Optional[str] = None,
+    on_held: Optional[Callable[[], None]] = None,
 ) -> Optional[bool]:
-    """Store one page. None: nothing to store (no manual, or already held); True: stored; False: storage failed."""
+    """Store one page. None: nothing to write (no manual, or this text is held); True: stored; False: failed.
+
+    ``on_held`` is called when the knowledge base has this text of the page afterwards.
+    """
     man_content = await _get_man_content(command, section)
     if not man_content:
         return None
@@ -324,20 +364,21 @@ async def _store_page(
     unique_key = generate_unique_key(system_ctx["machine_id"], system_ctx["os_name"], command, keyed)
     metadata = build_man_page_metadata(command, keyed, system_ctx, unique_key, node_id)
     try:
-        result = await kb_v2.store_fact(content=content, metadata=metadata)
+        stored = await store_page_text(kb_v2, content, metadata)
     except Exception as e:
         logger.warning("Storage failed for %s(%s): %s", command, section, e)
         return False
-    if result.get("status") == "duplicate":
-        return None
-    return result.get("status") == "success"
+    if on_held and stored is not False:
+        on_held()
+    return stored
 
 
-async def index_command_batch(kb_v2, commands_batch, system_ctx=None) -> BatchOutcome:
+async def index_command_batch(kb_v2, commands_batch, system_ctx=None, on_held=None) -> BatchOutcome:
     """Index a batch of ``(command, section)`` pairs with OS/machine context.
 
     A ``None`` section means "whichever section ``man`` resolves for the command"; the resolved
-    section is what the fact's key, ``section`` and ``title`` record.
+    section is what the fact's key, ``section`` and ``title`` record. ``on_held`` is given each pair, as passed in,
+    whose page the knowledge base has afterwards.
     """
     indexed = storage_failed = 0
     if system_ctx is None:
@@ -347,7 +388,8 @@ async def index_command_batch(kb_v2, commands_batch, system_ctx=None) -> BatchOu
     for command, section in commands_batch:
         try:
             resolved = section or await resolve_man_section(command)
-            stored = await _store_page(kb_v2, command, resolved, system_ctx, node_id) if resolved else None
+            note = partial(on_held, (command, section)) if on_held else None
+            stored = await _store_page(kb_v2, command, resolved, system_ctx, node_id, note) if resolved else None
         except Exception as e:
             logger.warning("Error indexing %s: %s", command, e)
             continue
@@ -359,7 +401,7 @@ async def index_command_batch(kb_v2, commands_batch, system_ctx=None) -> BatchOu
     return BatchOutcome(indexed, storage_failed)
 
 
-async def index_commands_in_batches(kb_v2, all_commands, system_ctx: dict) -> BatchOutcome:
+async def index_commands_in_batches(kb_v2, all_commands, system_ctx: dict, on_held=None) -> BatchOutcome:
     """
     Index commands in batches and return how many pages were stored and how many failed to store.
 
@@ -371,13 +413,14 @@ async def index_commands_in_batches(kb_v2, all_commands, system_ctx: dict) -> Ba
         kb_v2: KnowledgeBase instance
         all_commands: List of (command, section-or-None) tuples
         system_ctx: System context dict
+        on_held: Called with each pair whose page the knowledge base has afterwards
     """
     batch_size = MAN_PAGE_BATCH_SIZE
     total_indexed = total_failed = 0
 
     for i in range(0, len(all_commands), batch_size):
         batch = all_commands[i : i + batch_size]
-        outcome = await index_command_batch(kb_v2, batch, system_ctx)
+        outcome = await index_command_batch(kb_v2, batch, system_ctx, on_held)
         total_indexed += outcome.indexed
         total_failed += outcome.storage_failed
 

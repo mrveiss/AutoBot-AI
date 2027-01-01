@@ -206,24 +206,23 @@ async def _store_man_pages_to_kb(kb, man_pages: list, delay: float) -> tuple[int
     return items_added, items_failed
 
 
-async def _store_scan_results_to_kb(kb, scan_result: dict) -> tuple:
-    """Helper for _scan_man_page_changes_async. Ref: #1088.
+async def _store_scan_results_to_kb(kb, scan_result: dict, scanner) -> tuple:
+    """Store the parsed pages; returns (items_added, items_failed). Ref: #1088.
 
-    Iterates over parsed_content in scan_result and stores each item to the
-    knowledge base.  Returns (items_added, items_failed).
+    A page is recorded as seen only when the knowledge base holds its text (#24106).
     """
+    from services.man_page_ingestion import store_page_text
+
     items_added = 0
     items_failed = 0
     for parsed in scan_result.get("parsed_content", []):
         try:
-            result = await kb.store_fact(
-                content=parsed.get("content", ""),
-                metadata={**parsed.get("metadata", {}), "ingest_route": "man_page_scan_task"},
-            )
-            if result and result.get("status") == "success":
-                items_added += 1
-            else:
-                items_failed += 1
+            metadata = {**parsed.get("metadata", {}), "ingest_route": "man_page_scan_task"}
+            stored = await store_page_text(kb, parsed.get("content", ""), metadata)
+            if stored is not False:
+                await asyncio.to_thread(scanner.record_stored, [parsed])
+            items_added += stored is True
+            items_failed += stored is False
         except Exception as e:
             logger.error("Error storing parsed man page: %s", e)
             items_failed += 1
@@ -266,7 +265,7 @@ async def _scan_man_page_changes_async(machine_id: str, limit: int | None = None
         )
 
         kb = await get_knowledge_base()
-        items_added, items_failed = await _store_scan_results_to_kb(kb, scan_result)
+        items_added, items_failed = await _store_scan_results_to_kb(kb, scan_result, scanner)
 
         return {
             "status": "success",

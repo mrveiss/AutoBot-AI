@@ -147,7 +147,7 @@ class StatsMixin:
             vector_count = 0
             if self.vector_store:
                 try:
-                    vector_count = self.vector_store._collection.count()
+                    vector_count = await asyncio.to_thread(self.vector_store._collection.count)
                 except Exception as e:
                     logger.debug("Could not get vector count: %s", e)
 
@@ -273,7 +273,7 @@ class StatsMixin:
 
         try:
             chroma_collection = self.vector_store._collection
-            vector_count = chroma_collection.count()
+            vector_count = await asyncio.to_thread(chroma_collection.count)
             stats["index_available"] = True
             stats["indexed_documents"] = vector_count
             stats["chromadb_collection"] = self.chromadb_collection
@@ -313,7 +313,7 @@ class StatsMixin:
             return 0, 0
         try:
             chroma_collection = self.vector_store._collection
-            vector_count = chroma_collection.count()
+            vector_count = await asyncio.to_thread(chroma_collection.count)
             return 0, vector_count
         except Exception as e:
             logger.error("Error getting ChromaDB count: %s", e)

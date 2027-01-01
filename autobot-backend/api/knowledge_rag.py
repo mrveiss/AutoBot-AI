@@ -359,6 +359,52 @@ async def get_rag_stats(
     }
 
 
+async def _run_ephemeral_benchmark(split_name: str, k: int):
+    """Seed an in-process collection, run the suite on it off the loop, drop it; returns the report."""
+    import asyncio
+
+    import chromadb
+
+    from knowledge.rag_benchmarks import (
+        _TOPIC_DOCS,
+        BenchmarkHarness,
+        BenchmarkSplit,
+        _deterministic_embed,
+        get_default_dataset,
+        run_benchmark_suite,
+    )
+
+    _DIM = 128
+    client = chromadb.EphemeralClient()
+    collection = client.create_collection(
+        name="benchmark_run",
+        metadata={"hnsw:space": "cosine"},
+    )
+    await asyncio.to_thread(  # builds the index: off the loop (#24364)
+        lambda: collection.add(
+            ids=[doc_id for doc_id, _, _ in _TOPIC_DOCS],
+            embeddings=[_deterministic_embed(text, _DIM) for _, text, _ in _TOPIC_DOCS],
+            documents=[text for _, text, _ in _TOPIC_DOCS],
+            metadatas=[{"topic": topic} for _, _, topic in _TOPIC_DOCS],
+        )
+    )
+
+    split = BenchmarkSplit(split_name)
+    harness = BenchmarkHarness(dataset=get_default_dataset())
+
+    def _runner(ds):
+        return run_benchmark_suite(collection, k=k, dataset=ds, split=split)
+
+    loop = asyncio.get_running_loop()
+    report = await loop.run_in_executor(None, harness.run, _runner, split)
+
+    try:
+        await asyncio.to_thread(client.delete_collection, "benchmark_run")
+    except Exception as exc:
+        logger.warning("benchmark cleanup failed: %s", exc)
+    return report
+
+
 @router.post("/benchmark/run", response_model=BenchmarkRunResponse)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -398,51 +444,12 @@ async def run_rag_benchmark(
     - **held_out_score**: True iff split==test AND no dev leakage occurred.
     - **mean_precision_at_k**: Mean precision@k across the run.
     """
-    import asyncio
     from datetime import datetime, timezone
 
-    import chromadb
-
     from autobot_shared.redis_client import get_async_redis_client
-    from knowledge.rag_benchmarks import (
-        _BENCHMARK_USER,
-        _TOPIC_DOCS,
-        BenchmarkHarness,
-        BenchmarkSplit,
-        _deterministic_embed,
-        get_default_dataset,
-        publish_feedback_events,
-        run_benchmark_suite,
-    )
+    from knowledge.rag_benchmarks import _BENCHMARK_USER, publish_feedback_events
 
-    # Build an ephemeral ChromaDB collection seeded with the domain corpus.
-    _DIM = 128
-    client = chromadb.EphemeralClient()
-    collection = client.create_collection(
-        name="benchmark_run",
-        metadata={"hnsw:space": "cosine"},
-    )
-    collection.add(
-        ids=[doc_id for doc_id, _, _ in _TOPIC_DOCS],
-        embeddings=[_deterministic_embed(text, _DIM) for _, text, _ in _TOPIC_DOCS],
-        documents=[text for _, text, _ in _TOPIC_DOCS],
-        metadatas=[{"topic": topic} for _, _, topic in _TOPIC_DOCS],
-    )
-
-    split = BenchmarkSplit(request.split)
-    dataset = get_default_dataset()
-    harness = BenchmarkHarness(dataset=dataset)
-
-    def _runner(ds):
-        return run_benchmark_suite(collection, k=request.k, dataset=ds, split=split)
-
-    loop = asyncio.get_running_loop()
-    report = await loop.run_in_executor(None, harness.run, _runner, split)
-
-    try:
-        client.delete_collection("benchmark_run")
-    except Exception as exc:
-        logger.warning("benchmark cleanup failed: %s", exc)
+    report = await _run_ephemeral_benchmark(request.split, request.k)
 
     redis = await get_async_redis_client(database="analytics")
     if redis is None:
