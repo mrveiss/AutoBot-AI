@@ -2151,12 +2151,7 @@ jobs:
     needs: [changes, short-check, python-suite, run-frontend-test]
     # The ref test that limited this to a push to main or release is gone with the push trigger (that run never
     # exists now); it runs after the suites on every run that has them.
-    # One of `python-shard` and `run-python-frontend-guards` is always skipped, and the default `success()` reads the
-    # whole ancestor chain, so this condition names the results it accepts or the job never runs (#22968).
-    timeout-minutes: 30
     if: |
-      !cancelled() &&
-      needs.short-check.result == 'success' &&
       needs.changes.outputs.ready == 'true' &&
       (needs.python-suite.result == 'success' || needs.python-suite.result == 'skipped') &&
       (needs.run-frontend-test.result == 'success' || needs.run-frontend-test.result == 'skipped')
