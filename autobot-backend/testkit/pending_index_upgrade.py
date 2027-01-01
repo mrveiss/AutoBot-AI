@@ -41,7 +41,7 @@ def approvals_table() -> Iterator[sa.Connection]:
     engine.dispose()
 
 
-def stamp(second: int) -> str:
+def row_created_at(second: int) -> str:
     return (datetime(2026, 1, 1) + timedelta(seconds=second)).isoformat(sep=" ", timespec="microseconds")
 
 
@@ -51,7 +51,7 @@ def insert_pending(conn: sa.Connection, row_id: int, action: str, **context: str
         sa.text("INSERT INTO approvals VALUES (:id, 'pending', :created, :context)"),
         {
             "id": f"00000000-0000-0000-0000-{row_id:012d}",
-            "created": stamp(row_id),
+            "created": row_created_at(row_id),
             "context": json.dumps({"action": action, **context}),
         },
     )

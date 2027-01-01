@@ -20,8 +20,8 @@ from testkit.pending_index_upgrade import (
     approvals_table,
     insert_pending,
     load_revision,
+    row_created_at,
     run_upgrade,
-    stamp,
     stored_rows,
 )
 
@@ -74,7 +74,7 @@ def test_old_duplicates_stay_outside_the_index_and_no_row_changes(conn, monkeypa
 
     assert stored_rows(conn) == before
     assert set(predicates) == {_COPY_INDEX, _RESEAL_INDEX}
-    assert predicates[index].endswith(f"AND created_at > TIMESTAMP '{stamp(3)}'")
+    assert predicates[index].endswith(f"AND created_at > TIMESTAMP '{row_created_at(3)}'")
     _insert(conn, 4, action)
     with pytest.raises(IntegrityError):
         _insert(conn, 5, action)

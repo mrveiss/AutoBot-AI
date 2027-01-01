@@ -15,8 +15,8 @@ from testkit.pending_index_upgrade import (
     approvals_table,
     insert_pending,
     load_revision,
+    row_created_at,
     run_upgrade,
-    stamp,
     stored_rows,
 )
 
@@ -55,7 +55,7 @@ def test_existing_duplicates_do_not_fail_the_upgrade_and_no_row_changes(conn, mo
     predicates = run_upgrade(load_revision(_NAME), conn, monkeypatch)
 
     assert stored_rows(conn) == before
-    assert predicates[_SECRET].endswith(f"AND created_at > TIMESTAMP '{stamp(3)}'")
+    assert predicates[_SECRET].endswith(f"AND created_at > TIMESTAMP '{row_created_at(3)}'")
     insert_pending(conn, 6, "secret_duplicate_cleanup", group_digest="dup")  # the old rows are outside the index
     with pytest.raises(IntegrityError):
         insert_pending(conn, 7, "secret_duplicate_cleanup", group_digest="dup")  # two new ones are still stopped
@@ -70,7 +70,7 @@ def test_the_predicate_does_not_grow_with_the_duplicates(conn, monkeypatch, copi
 
     expected = (
         "status = 'pending' AND context ->> 'action' = 'secret_duplicate_cleanup' "
-        f"AND created_at > TIMESTAMP '{stamp(copies)}'"
+        f"AND created_at > TIMESTAMP '{row_created_at(copies)}'"
     )
     assert predicate == expected and len(predicate) < 200
 
