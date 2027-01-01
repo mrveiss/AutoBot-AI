@@ -483,11 +483,11 @@
         </BaseButton>
       </div>
 
-      <!-- Complete -->
       <div v-if="currentStep === 'complete'" class="step-panel complete-panel">
         <div class="success-icon">&#10003;</div>
         <h2>{{ $t('setupWizardView.setupComplete') }}</h2>
         <p>{{ $t('setupWizardView.yourAutoBotFleetIs') }}</p>
+        <SpeechRecognitionStep />
         <BaseButton @click="goToDashboard">
           {{ $t('setupWizardView.goToDashboard') }}
         </BaseButton>
@@ -506,6 +506,7 @@ import { useRouter } from 'vue-router'
 import { useSlmApi } from '@/composables/useSlmApi'
 import { useProvisionStore } from '@/stores/provision'
 import ModelTokenHelp from '@/components/ModelTokenHelp.vue'
+import SpeechRecognitionStep from '@/components/speech/SpeechRecognitionStep.vue'
 import type { NodeRole } from '@/types/slm'
 import { useToast } from '@/composables/useToast'
 import { useWizardSecretStatus } from '@/composables/useWizardSecretStatus'
@@ -513,7 +514,6 @@ import { useI18n } from 'vue-i18n'
 import { PollingPausedAlert, BaseButton, createLogger, ownValue } from '@autobot/ui'
 
 const logger = createLogger('SetupWizard')
-
 const router = useRouter()
 const {
   getNodes: fetchNodes,

@@ -126,11 +126,11 @@ export interface SpokenText {
   notice: TranscriptionNotice | null
 }
 
-/** The words in *audio*. */
-export async function transcribeSpeech(audio: Blob, language: string, signal?: AbortSignal): Promise<SpokenText> {
+/** The words in *audio*. The interface language goes along as a hint only: nobody said it is the one spoken. */
+export async function transcribeSpeech(audio: Blob, interfaceLanguage: string, signal?: AbortSignal): Promise<SpokenText> {
   const form = new FormData()
   form.append('audio', audio, recordingName('speech', audio.type))
-  if (language) form.append('language', language)
+  if (interfaceLanguage) form.append('language_hint', interfaceLanguage)
   const response = await apiClient.callRaw('post', '/api/voice/transcribe', {
     body: form,
     signal,

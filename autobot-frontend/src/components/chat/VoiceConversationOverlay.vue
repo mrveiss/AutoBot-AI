@@ -78,6 +78,7 @@
             :notices="voice.transcriptionNotices.value"
             @dismiss-notice="voice.dismissNotice"
             @open-recording="close"
+            @follow-link="close"
             :show-insecure-context="view.showInsecureContextWarning.value"
             :origin="origin"
           />

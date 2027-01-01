@@ -18,8 +18,10 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import Response
 
+from autobot_shared.auth import slm_action
 from services.auth import get_current_user
 from services.main_backend_client import forward_to_main_backend  # #20760: the one client
+from services.speech_action_permission import permission_headers  # #24187
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +37,99 @@ async def voice_list_voices(
 ) -> Response:
     """List the voices available for personality voice assignment."""
     return await forward_to_main_backend(request, "voice/voices", "Voice")
+
+
+# The calls of the SLM's speech recognition page (#24187). The choice and the models live on the main backend;
+# nothing about them is stored here. A change carries a single-use permission for exactly that request, given to a
+# usable administrator account only, and names who made it in this log.
+async def _send_change(request: Request, current_user: dict, action: str, api_path: str, what: str) -> Response:
+    permission = await permission_headers(request, current_user, action)
+    logger.info("%s by %s", what, current_user.get("sub"))
+    return await forward_to_main_backend(request, api_path, "Voice", extra_headers=permission)
+
+
+@router.get("/speech-setup")
+async def speech_setup(request: Request, current_user: Annotated[dict, Depends(get_current_user)]) -> Response:
+    """The speech recognition choice and which providers have a key."""
+    return await forward_to_main_backend(request, "voice/speech-setup", "Voice")
+
+
+#: The body is passed on as it is; declared here so that the generated client types carry it.
+_CHOICE_BODY = {
+    "requestBody": {
+        "required": True,
+        "content": {
+            "application/json": {
+                "schema": {
+                    "type": "object",
+                    "properties": {"choice": {"anyOf": [{"type": "string"}, {"type": "null"}]}},
+                }
+            }
+        },
+    }
+}
+
+
+@router.put("/speech-setup/choice", openapi_extra=_CHOICE_BODY)
+async def speech_setup_choice(request: Request, current_user: Annotated[dict, Depends(get_current_user)]) -> Response:
+    """Choose how speech is recognised (admin)."""
+    return await _send_change(
+        request,
+        current_user,
+        slm_action.SPEECH_CHOOSE,
+        "voice/speech-setup/choice",
+        "Speech recognition choice changed",
+    )
+
+
+_MODEL_BODY = {
+    "requestBody": {
+        "required": True,
+        "content": {
+            "application/json": {
+                "schema": {"type": "object", "properties": {"model_id": {"type": "string"}}, "required": ["model_id"]}
+            }
+        },
+    }
+}
+
+
+@router.get("/speech-models")
+async def speech_models(request: Request, current_user: Annotated[dict, Depends(get_current_user)]) -> Response:
+    """The optional speech models, their size, licence and state."""
+    return await forward_to_main_backend(request, "voice/speech-models", "Voice")
+
+
+@router.post("/speech-models/download", openapi_extra=_MODEL_BODY)
+async def speech_model_download(request: Request, current_user: Annotated[dict, Depends(get_current_user)]) -> Response:
+    """Start, or continue, downloading a model (admin)."""
+    return await _send_change(
+        request,
+        current_user,
+        slm_action.SPEECH_MODEL_DOWNLOAD,
+        "voice/speech-models/download",
+        "Speech model download started",
+    )
+
+
+@router.post("/speech-models/stop", openapi_extra=_MODEL_BODY)
+async def speech_model_stop(request: Request, current_user: Annotated[dict, Depends(get_current_user)]) -> Response:
+    """Stop a running download (admin)."""
+    return await _send_change(
+        request, current_user, slm_action.SPEECH_MODEL_STOP, "voice/speech-models/stop", "Speech model download stopped"
+    )
+
+
+@router.post("/speech-models/remove", openapi_extra=_MODEL_BODY)
+async def speech_model_remove(request: Request, current_user: Annotated[dict, Depends(get_current_user)]) -> Response:
+    """Delete a model's files from AutoBot (admin)."""
+    return await _send_change(
+        request,
+        current_user,
+        slm_action.SPEECH_MODEL_REMOVE,
+        "voice/speech-models/remove",
+        "Speech model removal asked for",
+    )
 
 
 @router.api_route(

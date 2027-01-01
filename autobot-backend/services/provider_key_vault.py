@@ -376,6 +376,9 @@ async def mirror_provider_key_best_effort(name: str, value: str, created_by: uui
             if wrote:
                 await session.commit()
                 refresh_hydrated_key(name, value)  # only after the commit: a rolled-back write stays unserved
+                from services.provider_key_generation import announce_change
+
+                await announce_change()
             return wrote
     except Exception as exc:  # noqa: BLE001 - vault is optional in dev/test; never break the caller
         # No credential name or value is logged (#17850): only the failure class.

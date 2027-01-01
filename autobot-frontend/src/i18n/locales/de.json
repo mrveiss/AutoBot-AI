@@ -6231,18 +6231,6 @@
       "submit": "Hochladen und verarbeiten",
       "uploading": "Wird hochgeladen…"
     },
-    "asr": {
-      "heading": "Anbieter für Spracherkennung",
-      "help": "Wählen Sie, welcher Cloud-Anbieter Aufnahmen transkribiert. Wählbar sind nur Anbieter mit einem auf dem Server hinterlegten API-Schlüssel. Bei Auswahl eines Cloud-Anbieters wird der Ton zur Verarbeitung an diesen gesendet.",
-      "loading": "Anbieter werden geladen…",
-      "empty": "Keine Anbieter für Spracherkennung verfügbar. Hinterlegen Sie einen API-Schlüssel auf dem Server, um die Cloud-Transkription zu aktivieren.",
-      "activeProvider": "Aktiver Anbieter",
-      "selectPlaceholder": "Anbieter wählen…",
-      "optionNotConfigured": "{name} — nicht konfiguriert",
-      "saving": "Wird gespeichert…",
-      "notConfigured": "nicht konfiguriert",
-      "notConfiguredHelp": "Als „nicht konfiguriert“ markierte Anbieter benötigen einen API-Schlüssel auf dem Server, bevor sie wählbar sind."
-    },
     "unsaved": {
       "title": "Nicht gespeicherter Text",
       "explain": "Wenn Sie fortfahren, geht dieser Text verloren. Kopieren Sie ihn, falls Sie ihn noch brauchen.",

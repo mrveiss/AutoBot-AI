@@ -34,6 +34,7 @@ from media.audio.pipeline import (
     whisper_loadable,
 )
 from media.audio.speech_input import samples_from_file
+from voice_processing import by_choice
 from voice_processing.hallucination_filter import is_silence_hallucination, peak_window_rms
 
 from ..base import BaseModalProcessor
@@ -246,6 +247,11 @@ class VoiceProcessor(BaseModalProcessor):
             result.metadata[USER_ERROR_KEY] = {"status": e.status_code, "detail": e.user_message}
             return result
 
+        except by_choice.RecognitionRefused as e:  # #24187: said as it is, nothing else is tried
+            result = self._failure_result(input_data, time.time() - start_time, e.detail)
+            result.metadata[USER_ERROR_KEY] = {"status": e.status_code, "detail": e.detail}
+            return result
+
         except Exception as e:
             self.logger.error("Voice processing failed: %s", e)
             return self._failure_result(input_data, time.time() - start_time, str(e))
@@ -265,11 +271,14 @@ class VoiceProcessor(BaseModalProcessor):
                 return await asyncio.wait_for(self._process_audio(clip), timeout=self.processing_timeout)
         except UndecodableAudioError:
             # Without the models no other format would help either, so that is what the user is told (#466).
-            self._validate_audio_models_available()
+            if await by_choice.chosen_provider() is None:
+                self._validate_audio_models_available()
             raise
 
     async def _process_recording(self, wav_path: str) -> Dict[str, Any]:
         """The transcript of a long recording on disk, piece by piece: no command, no embedding of the whole."""
+        if (text := await by_choice.file_text(wav_path)) is not None:  # #24187: the chosen provider's
+            return {"type": "voice_command", "transcribed_text": text, "command_type": "unknown", "confidence": 0.9}
         try:
             transcript, seconds = await transcribe_long_recording(wav_path, language="")
         except asyncio.TimeoutError as exc:  # one piece, or the wait for the model: not processing_timeout
@@ -366,7 +375,9 @@ class VoiceProcessor(BaseModalProcessor):
 
     async def _process_audio(self, input_data: MultiModalInput) -> Dict[str, Any]:
         """Process audio input with GPU-accelerated Whisper and Wav2Vec2 models. Issue #620."""
-        self._validate_audio_models_available()
+        provider = await by_choice.chosen_provider()  # #24187: raises when not configured
+        if provider is None:
+            self._validate_audio_models_available()
         # leaves the rest of processing_timeout to answer in, should the embedding stall
         deadline = asyncio.get_running_loop().time() + self.processing_timeout * 0.9
 
@@ -377,7 +388,10 @@ class VoiceProcessor(BaseModalProcessor):
             audio_array, sampling_rate = await asyncio.to_thread(self._prepare_audio_data, input_data)
 
             # Process with Whisper for transcription (Issue #315 - extracted method)
-            transcribed_text = await run_inference(self._transcribe_with_whisper, audio_array, sampling_rate)
+            if provider is None:
+                transcribed_text = await run_inference(self._transcribe_with_whisper, audio_array, sampling_rate)
+            else:
+                transcribed_text = await by_choice.samples_text(audio_array, sampling_rate)
 
             # Issue #13104: Whisper answers silence with a confident phantom
             # phrase; drop it here so it never becomes a user turn downstream.
@@ -399,8 +413,8 @@ class VoiceProcessor(BaseModalProcessor):
                 audio_embedding,
             )
 
-        except MediaLimitError:
-            raise  # process() answers it in its own words
+        except (by_choice.RecognitionRefused, MediaLimitError):
+            raise  # process() answers each in its own words
         except Exception as e:
             self.logger.error("Error during GPU-accelerated audio processing: %s", e)
             self._release_card_memory()

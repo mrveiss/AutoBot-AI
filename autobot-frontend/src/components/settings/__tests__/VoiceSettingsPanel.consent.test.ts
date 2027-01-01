@@ -8,10 +8,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
-import { ref } from 'vue'
+import { nextTick, ref } from 'vue'
 import { createI18n } from 'vue-i18n'
 import en from '@/i18n/locales/en.json'
-import { browserSpeechChosen } from '@/composables/browserSpeech'
+import { browserSpeechChosen, conversationMode } from '@/composables/browserSpeech'
+import SpeechRecognitionNotice from '@/components/speech/SpeechRecognitionNotice.vue'
 import { useUserStore, type UserProfile } from '@/stores/useUserStore'
 import type { VoiceProfile } from '@/composables/useVoiceProfiles'
 
@@ -54,7 +55,7 @@ async function mountPanel() {
   const { default: VoiceSettingsPanel } = await import('../VoiceSettingsPanel.vue')
   const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
   return mount(VoiceSettingsPanel, {
-    global: { plugins: [i18n], stubs: { Icon: true, VoiceBundleInfo: true } },
+    global: { plugins: [i18n], stubs: { Icon: true, VoiceBundleInfo: true, SpeechRecognitionNotice: true } },
   })
 }
 
@@ -83,6 +84,15 @@ describe('VoiceSettingsPanel consent (#23316)', () => {
     expect(submit(wrapper).attributes('disabled')).toBeDefined()
     await wrapper.find('fieldset input[type="text"]').setValue('   ')
     expect(submit(wrapper).attributes('disabled')).toBeDefined()
+  })
+
+  it('hands the chosen recording and the attestation to "try this voice" (#23397)', async () => {
+    const wrapper = await openFilledDialog()
+    await wrapper.find('fieldset input[type="checkbox"]').setValue(true)
+
+    const tryOut = wrapper.findComponent({ name: 'VoiceCloneTryOut' })
+    expect(tryOut.props()).toMatchObject({ filename: 'sample.wav', consent: { self: true } })
+    expect(tryOut.props('audio')).toBeInstanceOf(File)
   })
 
   it('sends a self attestation when the voice is the creator\'s own', async () => {
@@ -154,5 +164,22 @@ describe('VoiceSettingsPanel speech engine (#20094)', () => {
     expect(browserSpeechChosen.value).toBe(true)
     await box.setValue(false)
     expect(browserSpeechChosen.value).toBe(false)
+  })
+})
+
+describe('VoiceSettingsPanel: realtime mode (#24187)', () => {
+  it('follows a change of mode while it is open', async () => {
+    conversationMode.value = 'walkie-talkie'
+    const wrapper = await mountPanel()
+    const shown = () => wrapper.findComponent(SpeechRecognitionNotice).exists()
+    expect(shown()).toBe(true)
+
+    conversationMode.value = 'realtime-webrtc'
+    await nextTick()
+    expect(shown()).toBe(false)
+
+    conversationMode.value = 'walkie-talkie'
+    await nextTick()
+    expect(shown()).toBe(true)
   })
 })

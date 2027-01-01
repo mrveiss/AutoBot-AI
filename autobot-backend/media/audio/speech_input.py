@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from dataclasses import dataclass
 from typing import Any, Callable
 
 import numpy as np
@@ -37,6 +38,22 @@ from media.audio.work_dir import decode_work_dir
 #: A WAV holding more bytes a second than 48 kHz stereo is reduced by the decoder before it is read into memory.
 _MAX_OWN_BYTES_PER_SECOND = 192_000
 _TOO_LONG = "The recording is too long to be taken whole here."
+
+
+@dataclass(frozen=True)
+class WhisperTranscription:
+    """What Whisper returned, before any caller-specific shaping (#17780).
+
+    Deliberately NOT the result dict either caller returns: the two disagree on
+    field names, on the confidence floor for empty text, and on whether a
+    silence-hallucination filter applies. Those are real differences in what the
+    two features promise, so they stay with the callers; only the inference is
+    shared.
+    """
+
+    text: str
+    language: str
+    chunks: list
 
 
 def read_wav(path: str) -> np.ndarray:

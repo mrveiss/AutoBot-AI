@@ -5731,18 +5731,6 @@
       "submit": "Importer et traiter",
       "uploading": "Importation…"
     },
-    "asr": {
-      "heading": "Fournisseur de reconnaissance vocale",
-      "help": "Choisissez le fournisseur cloud qui transcrit les enregistrements. Seuls les fournisseurs dont une clé API est configurée sur le serveur sont sélectionnables. Choisir un fournisseur cloud implique que l'audio lui est envoyé pour traitement.",
-      "loading": "Chargement des fournisseurs…",
-      "empty": "Aucun fournisseur de reconnaissance vocale disponible. Configurez une clé API de fournisseur sur le serveur pour activer la transcription cloud.",
-      "activeProvider": "Fournisseur actif",
-      "selectPlaceholder": "Sélectionnez un fournisseur…",
-      "optionNotConfigured": "{name} — non configuré",
-      "saving": "Enregistrement…",
-      "notConfigured": "non configuré",
-      "notConfiguredHelp": "Les fournisseurs marqués « non configuré » nécessitent une clé API sur le serveur avant de pouvoir être sélectionnés."
-    },
     "unsaved": {
       "title": "Texte non enregistré",
       "explain": "Ce texte sera perdu si vous continuez. Copiez-le si vous en avez encore besoin.",

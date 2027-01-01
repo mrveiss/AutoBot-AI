@@ -119,17 +119,16 @@ def test_the_status_agrees_with_the_chain(sends, monkeypatch, choice, expected):
 
 @pytest.fixture()
 def saved(tmp_path, monkeypatch):
-    """Write the settings file the choice is read from; the process cache is never consulted."""
+    """Write the file the choice is read from; the process cache is never consulted."""
     import config
 
-    manager = SimpleNamespace(settings_file=tmp_path / "settings.json", base_config_file=tmp_path / "config.yaml")
-    monkeypatch.setattr(config, "config_manager", manager, raising=False)
+    monkeypatch.setattr(config, "config_manager", SimpleNamespace(config_dir=tmp_path), raising=False)
     monkeypatch.setenv("TRANSCRIBER_ASR_PROVIDER", "google")
 
     def write(choice):
-        manager.settings_file.write_text(json.dumps({"transcriber": {"asr_provider": choice}}), encoding="utf-8")
+        write.file.write_text(json.dumps({"asr_provider": choice}), encoding="utf-8")
 
-    write.file = manager.settings_file
+    write.file = tmp_path / "speech_recognition.json"
     return write
 
 
@@ -184,9 +183,14 @@ async def test_a_choice_withdrawn_after_the_chain_was_built_stops_the_send(saved
 
 
 @pytest.mark.parametrize("character", ["\x7f", "\x92"])
-def test_a_character_yaml_refuses_does_not_hide_the_choice(saved, character):
+def test_a_character_yaml_refuses_does_not_hide_an_earlier_choice(tmp_path, monkeypatch, character):
+    import config
+
+    settings = tmp_path / "settings.json"
     data = {"ui": {"title": f"a{character}b"}, "transcriber": {"asr_provider": "google"}}
-    saved.file.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    settings.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    manager = SimpleNamespace(config_dir=tmp_path, settings_file=settings, base_config_file=tmp_path / "config.yaml")
+    monkeypatch.setattr(config, "config_manager", manager, raising=False)
 
     assert selection.get_active_asr_provider_id() == "google"
 

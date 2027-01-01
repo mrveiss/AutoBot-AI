@@ -20,7 +20,7 @@ const find = (sel: string) => document.body.querySelector(sel) as HTMLElement | 
 const mountOverlay = () =>
   mount(VoiceConversationOverlay, {
     attachTo: document.body,
-    global: { mocks: { $t: (k: string) => k }, stubs: { Icon: true, Transition: false, TransitionGroup: false } },
+    global: { mocks: { $t: (k: string) => k }, stubs: { Icon: true, SpeechRecognitionNotice: true, Transition: false, TransitionGroup: false } },
   })
 
 describe('VoiceConversationOverlay (#22349)', () => {

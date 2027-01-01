@@ -3,10 +3,27 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import SpeechModelHint from '@/components/speech/SpeechModelHint.vue'
 import type { Recording } from '@/composables/transcriber/useTranscriberApi'
 
 const props = defineProps<{ recording: Recording }>()
 const { t, te } = useI18n()
+
+const clock = (seconds: number) =>
+  `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`
+
+/** One line per reason, naming the turns it covers (#24187). */
+function unrecognised(turns: [number, number, string][]): string[] {
+  const spans = new Map<string, string[]>()
+  for (const [start, end, code] of turns) {
+    spans.set(code, [...(spans.get(code) ?? []), `${clock(start)}-${clock(end)}`])
+  }
+  return [...spans].map(([code, list]) => {
+    const key = `transcriber.notices.unrecognisedReason.${code}`
+    const reason = t(te(key) ? key : 'transcriber.notices.unrecognisedReason.engine_failed')
+    return t('transcriber.notices.unrecognisedTurns', { turns: list.join(', '), reason })
+  })
+}
 
 const notices = computed(() => {
   const list: string[] = []
@@ -19,6 +36,7 @@ const notices = computed(() => {
   const { failed_turns: failed, noise_turns: noise } = props.recording
   if (failed) list.push(t('transcriber.notices.failedTurns', { count: failed }))
   if (noise) list.push(t('transcriber.notices.noiseTurns', { count: noise }))
+  list.push(...unrecognised(props.recording.unrecognised_turns ?? []))
   const { speech_model_note: note, speech_model: model } = props.recording
   if (note) {
     const key = note === 'language_model_not_installed' ? 'languageModelNotInstalled' : 'smallerModel'
@@ -35,5 +53,6 @@ const notices = computed(() => {
     role="status"
   >
     <li v-for="notice in notices" :key="notice">{{ notice }}</li>
+    <li v-if="recording.speech_model_note === 'language_model_not_installed'"><SpeechModelHint missing /></li>
   </ul>
 </template>

@@ -6,9 +6,10 @@
 
 A long turn decides its own language from the audio. A short one never does: it takes its speaker's
 language from that speaker's longer turns, else the recording's. A doubtful long turn is tried in the
-likeliest languages on this host and the better-scoring one is kept; that turn is not sent to another party
+likeliest languages and the better-scoring one is kept; that turn is not sent to another party
 (a provider that names speakers has had the whole file before any turn is judged). Neither is a long turn
-the model could not judge at all: the language it inherits is a hint for this host, not a decision.
+the model could not judge at all: the language it inherits is a hint for this host, not a decision. While an
+external provider is chosen such a turn is not recognised: it may not be sent, and this server does not take over.
 No decoder prompt is used anywhere, so no prompt text can be transcribed as speech.
 """
 
@@ -28,7 +29,6 @@ from media.audio.pipeline import (
 )
 from media.audio.recorded_model import recorded_pipeline
 from media.audio.wav_slices import turn_slice
-from voice_processing.providers import TranscriptionUnavailableError
 
 logger = get_logger(__name__)
 
@@ -36,7 +36,7 @@ logger = get_logger(__name__)
 @dataclass(frozen=True)
 class TurnLanguage:
     code: str | None
-    decided: bool  # False: nothing decided it, so the turn stays on this host
+    decided: bool  # False: nothing decided it, so the turn is never sent to a provider
 
 
 class WhisperEar:
@@ -111,20 +111,11 @@ def plan_languages(ear, wav_path: str, turns: list, recording_language: str | No
 
 
 async def transcribe_turn_in(registry, path: str, code: str, session):
-    """Transcribe in *code*. When only the chosen provider covers it and that one fails, this host takes the turn."""
+    """Transcribe in *code* with what was chosen. What that cannot do is not recognised, never taken over (#24187)."""
     chain = await asyncio.to_thread(registry.get_all_providers, code)
-    if not chain:
+    if not chain:  # no engine registered for it: this server's, or nothing while a provider is chosen
         return await registry.transcribe_local(path, code)
-    try:
-        return await registry.transcribe_with_fallback(path, code, session)
-    except TranscriptionUnavailableError as exc:
-        if any(not provider.is_external for provider in chain):
-            raise  # an engine on this host has tried the turn already
-        reasons = exc.reasons
-    try:
-        return await registry.transcribe_local(path, code)
-    except TranscriptionUnavailableError as exc:
-        raise TranscriptionUnavailableError(code, [*reasons, *exc.reasons]) from exc
+    return await registry.transcribe_with_fallback(path, code, session)
 
 
 class TurnLanguageRoute:

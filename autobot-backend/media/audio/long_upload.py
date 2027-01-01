@@ -65,7 +65,7 @@ async def is_long_upload(data: bytes) -> bool:
     return seconds > float(env("AUTOBOT_AUDIO_DECODE_MAX_SECONDS"))
 
 
-async def transcribe_if_long(data: bytes, language: str) -> dict | None:
+async def transcribe_if_long(data: bytes, language: str, model_language: str = "") -> dict | None:
     """The piece-by-piece result for a long upload; None for one the caller takes whole.
 
     Audio that cannot be decoded here is also the caller's: its own path answers for it, as before.
@@ -76,7 +76,10 @@ async def transcribe_if_long(data: bytes, language: str) -> dict | None:
         async with decoded_audio(data) as audio:
             if not isinstance(audio, str):
                 return None
-            transcript, _seconds = await transcribe_long_recording(audio, language=language)
+            transcript, _seconds = await transcribe_long_recording(
+                audio, language=language, model_language=model_language
+            )
     except UndecodableAudioError:
         return None
-    return {"text": transcript.text, "language": "unknown", "confidence": 0.9 if transcript.text else 0.0}
+    used = transcript.given_language or "unknown"
+    return {"text": transcript.text, "language": used, "confidence": 0.9 if transcript.text else 0.0}

@@ -5075,18 +5075,6 @@
       "submit": "Prześlij i przetwórz",
       "uploading": "Przesyłanie…"
     },
-    "asr": {
-      "heading": "Dostawca zamiany mowy na tekst",
-      "help": "Wybierz dostawcę w chmurze, który transkrybuje nagrania. Można wybrać tylko dostawców z kluczem API skonfigurowanym na serwerze. Wybór dostawcy w chmurze oznacza, że dźwięk jest do niego wysyłany w celu przetworzenia.",
-      "loading": "Wczytywanie dostawców…",
-      "empty": "Brak dostępnych dostawców zamiany mowy na tekst. Skonfiguruj na serwerze klucz API dostawcy, aby włączyć transkrypcję w chmurze.",
-      "activeProvider": "Aktywny dostawca",
-      "selectPlaceholder": "Wybierz dostawcę…",
-      "optionNotConfigured": "{name} — nieskonfigurowany",
-      "saving": "Zapisywanie…",
-      "notConfigured": "nieskonfigurowany",
-      "notConfiguredHelp": "Dostawcy oznaczeni jako „nieskonfigurowany” wymagają klucza API na serwerze, zanim będzie można ich wybrać."
-    },
     "unsaved": {
       "title": "Niezapisany tekst",
       "explain": "Jeśli przejdziesz dalej, ten tekst zostanie utracony. Skopiuj go, jeśli jest jeszcze potrzebny.",

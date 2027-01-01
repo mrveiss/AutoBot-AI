@@ -95,6 +95,9 @@ def parse_litellm(document: object, now: datetime) -> dict[str, ModelPricing]:
             output_per_1m=out,
             cache_read_per_1m=per_1m(entry.get("cache_read_input_token_cost")),
             cache_write_per_1m=per_1m(entry.get("cache_creation_input_token_cost")),
+            audio_input_per_1m=per_1m(entry.get("input_cost_per_audio_token")),
+            audio_output_per_1m=per_1m(entry.get("output_cost_per_audio_token")),
+            audio_cache_read_per_1m=per_1m(entry.get("cache_read_input_audio_token_cost")),
             updated_at=now,
             source="litellm",
         )

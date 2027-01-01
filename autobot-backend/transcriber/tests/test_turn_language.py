@@ -14,7 +14,7 @@ import pytest
 from media.audio.diarization_service import SpeakerSegment
 from media.audio.pipeline import LanguageGuess, transcribe_path
 from transcriber.draft import SeparationResult
-from transcriber.orchestrator import TranscriberOrchestrator
+from transcriber.orchestrator import TranscriberOrchestrator, _failure_reason
 from transcriber.per_turn import draft_per_turn
 from transcriber.turn_language import TurnLanguageRoute
 from voice_processing import language_detection
@@ -75,6 +75,8 @@ def _registry(*codes, external=None):
             registry.register(code, external, priority=10)
             registry.declare_opt_in(external, lambda: True)
         registry.register(code, local, priority=1)
+    if external is not None:  # the provider was chosen (#24187)
+        registry.declare_choice(lambda: external.provider_name)
     return registry, local
 
 
@@ -104,15 +106,26 @@ async def test_a_short_turn_takes_its_speakers_language_and_is_never_heard(tmp_p
 
 
 @pytest.mark.asyncio
-async def test_a_turn_of_undecided_language_stays_on_this_host(tmp_path):
+async def test_a_turn_of_undecided_language_is_recognised_here_when_this_server_is_chosen(tmp_path):
+    registry, local = _registry("lv", "de")
+    wav = _audio(tmp_path / "a.wav", [(4, 9000)])
+    ear = _Ear([("de", 0.3), ("lv", 0.2)], scores={"de": -1.4, "lv": -0.2})
+    draft = await _draft(registry, wav, [("A", 0, 3), ("B", 3, 4)], ear)
+    assert [s.text for s in draft.segments] == ["words in lv", f"words in {AUTO_LANGUAGE}"]
+    assert local.transcribe.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_with_a_provider_chosen_an_undecided_turn_is_not_recognised_by_anything(tmp_path):
     external = _provider("cloud", external=True)
     registry, local = _registry("lv", "de", external=external)
     wav = _audio(tmp_path / "a.wav", [(4, 9000)])
     ear = _Ear([("de", 0.3), ("lv", 0.2)], scores={"de": -1.4, "lv": -0.2})
-    draft = await _draft(registry, wav, [("A", 0, 3), ("B", 3, 4)], ear)
+    with pytest.raises(TranscriptionUnavailableError) as caught:
+        await _draft(registry, wav, [("A", 0, 3), ("B", 3, 4)], ear)
+    assert caught.value.code == "language_undecided"
     external.transcribe.assert_not_called()
-    assert [s.text for s in draft.segments] == ["words in lv", f"words in {AUTO_LANGUAGE}"]
-    assert local.transcribe.await_count == 2
+    local.transcribe.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -159,42 +172,45 @@ async def test_a_doubtful_turn_reaches_the_local_engine_of_its_language(tmp_path
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("local_works", [True, False])
-async def test_a_turn_only_the_failed_cloud_covers_is_taken_on_this_host(tmp_path, local_works):
-    registry, local = _registry()
-    cloud = _provider("cloud", external=True)
-    cloud.transcribe = AsyncMock(side_effect=RuntimeError("down"))
-    registry.register("lv", cloud)
-    registry.declare_opt_in(cloud, lambda: True)
+async def test_a_turn_the_chosen_provider_fails_is_marked_and_no_engine_here_takes_it(tmp_path):
+    external = _provider("cloud", external=True)
+    external.transcribe = AsyncMock(side_effect=[[TranscriptSegment("said", 0.0, 0.0, 0.9)], RuntimeError("down")])
+    registry, local = _registry("lv", external=external)
     wav = _audio(tmp_path / "a.wav", [(6, 9000)])
-    turns, ear = [("A", 0, 3), ("B", 3, 6)], _Ear([("lv", 0.9)], [("lv", 0.9)])
-    if local_works:
-        draft = await _draft(registry, wav, turns, ear)
-        assert [s.label for s in draft.segments] == ["A", "B"] and draft.failed_turns == 0
-    else:
-        local.transcribe = AsyncMock(side_effect=RuntimeError("no model"))
-        with pytest.raises(TranscriptionUnavailableError) as caught:
-            await _draft(registry, wav, turns, ear)
-        assert {"cloud: RuntimeError", "local: RuntimeError"} <= set(caught.value.reasons)
-    assert cloud.transcribe.await_count == 1
+    draft = await _draft(registry, wav, [("A", 0, 3), ("B", 3, 6)], _Ear([("lv", 0.9)], [("lv", 0.9)]))
+    assert [s.text for s in draft.segments] == ["said"]
+    assert draft.failed_turns == 1 and draft.unrecognised == [[3, 6, "provider_failed"]]
+    local.transcribe.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_a_speaker_only_heard_in_doubt_keeps_their_own_language_on_this_host(tmp_path, monkeypatch):
-    monkeypatch.setenv("AUTOBOT_TRANSCRIBER_TURN_JOIN_GAP_SECONDS", "0")  # keep the short turn apart
+@pytest.mark.parametrize(("chosen", "code"), [("cloud", "language_not_supported"), (None, "not_configured")])
+async def test_a_language_the_choice_cannot_take_is_never_taken_by_another_engine(tmp_path, chosen, code):
     external = _provider("cloud", external=True)
-    registry, _ = _registry("lv", "en", external=external)
+    registry, local = _registry("en", external=external)
+    registry.declare_choice(lambda: chosen)
+    wav = _audio(tmp_path / "a.wav", [(3, 9000)])
+    with pytest.raises(TranscriptionUnavailableError) as caught:
+        await _draft(registry, wav, [("A", 0, 3)], _Ear([("lv", 0.9)]))
+    assert caught.value.code == code
+    external.transcribe.assert_not_called()
+    local.transcribe.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_speaker_only_heard_in_doubt_keeps_their_own_language(tmp_path, monkeypatch):
+    monkeypatch.setenv("AUTOBOT_TRANSCRIBER_TURN_JOIN_GAP_SECONDS", "0")  # keep the short turn apart
+    registry, _ = _registry("lv", "en")
     wav = _audio(tmp_path / "a.wav", [(4, 9000)])
     ear = _Ear([("lv", 0.3)], scores={"lv": -0.2})
     draft = await _draft(registry, wav, [("A", 0, 3), ("A", 3.2, 4)], ear, language="en")
     assert draft.speaker_languages == {"A": "lv"}
     assert [s.text for s in draft.segments] == ["words in lv", "words in lv"]
-    external.transcribe.assert_not_called()
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("ranking", [[], [("ru", 0.9)]])  # nothing heard; only a language that is not configured
-async def test_a_long_turn_nobody_could_judge_stays_on_this_host_though_the_recording_has_a_language(
+async def test_a_long_turn_nobody_could_judge_is_never_sent_though_the_recording_has_a_language(
     tmp_path, monkeypatch, ranking
 ):
     monkeypatch.setenv("AUTOBOT_TRANSCRIBER_TURN_LANGUAGES", "en,lv")
@@ -204,25 +220,25 @@ async def test_a_long_turn_nobody_could_judge_stays_on_this_host_though_the_reco
     wav = _audio(tmp_path / "a.wav", [(8, 9000)])
     ear = _Ear(ranking, [("en", 0.9)])
     draft = await _draft(registry, wav, [("A", 0, 3), ("A", 3.2, 4), ("B", 4, 7)], ear, language="en")
-    assert len(draft.segments) == 3 and draft.failed_turns == 0
-    assert local.transcribe.await_count == 2  # the long turn of A, and the short one that has nothing else to go by
+    assert len(draft.segments) == 1 and draft.failed_turns == 2  # A's long turn, and its short one
+    local.transcribe.assert_not_called()
     assert external.transcribe.await_count == 1  # contrast: the turn of B was heard, and it is sent
 
 
 @pytest.mark.asyncio
-async def test_an_unjudged_turn_of_a_speaker_with_a_known_language_stays_on_this_host_too(tmp_path, monkeypatch):
+async def test_an_unjudged_turn_of_a_speaker_with_a_known_language_is_not_sent_either(tmp_path, monkeypatch):
     monkeypatch.setenv("AUTOBOT_TRANSCRIBER_TURN_JOIN_GAP_SECONDS", "0")
     external = _provider("cloud", external=True)
     registry, local = _registry("lv", external=external)
     wav = _audio(tmp_path / "a.wav", [(7, 9000)])
     await _draft(registry, wav, [("A", 0, 3), ("A", 3.2, 7)], _Ear([("lv", 0.9)], []))
-    assert (external.transcribe.await_count, local.transcribe.await_count) == (1, 1)
+    assert (external.transcribe.await_count, local.transcribe.await_count) == (1, 0)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("heard", [True, False])
 async def test_a_default_language_nobody_heard_sends_no_turn_out(tmp_path, monkeypatch, heard):
-    """The configured default is where the local engine starts, not a decision about the audio."""
+    """The configured default is not a decision about the audio."""
     external = _provider("cloud", external=True)
     registry, local = _registry("en", external=external)
     wav = _audio(tmp_path / "a.wav", [(1, 9000)])
@@ -234,8 +250,42 @@ async def test_a_default_language_nobody_heard_sends_no_turn_out(tmp_path, monke
 
     routing, language = await orchestrator._route_language(1, wav, "a.wav")
     separation = SeparationResult("ran", turns=[SpeakerSegment("A", 0, 1)])  # one short turn: it is never heard
-    draft = await draft_per_turn(registry, wav, separation, orchestrator._turn_route({}, wav, routing, language))
+    turns = orchestrator._turn_route({}, wav, routing, language)
 
     assert (routing, language) == ("en", "en" if heard else None)
-    assert (external.transcribe.await_count, local.transcribe.await_count) == ((1, 0) if heard else (0, 1))
-    assert [s.text for s in draft.segments] == ["words in en"]  # the default still helps the local engine
+    if heard:
+        await draft_per_turn(registry, wav, separation, turns)
+    else:
+        with pytest.raises(TranscriptionUnavailableError):
+            await draft_per_turn(registry, wav, separation, turns)
+    assert (external.transcribe.await_count, local.transcribe.await_count) == ((1, 0) if heard else (0, 0))
+
+
+@pytest.mark.asyncio
+async def test_a_provider_that_drops_out_gets_no_later_turn(tmp_path):
+    external = _provider("cloud", external=True)
+    external.is_available.side_effect = [True, False, True]
+    external.transcribe = AsyncMock(return_value=[TranscriptSegment("said", 0.0, 0.0, 0.9)])
+    registry, _local = _registry("lv", external=external)
+    wav = _audio(tmp_path / "a.wav", [(9, 9000)])
+    ear = _Ear([("lv", 0.9)], [("lv", 0.9)], [("lv", 0.9)])
+
+    draft = await _draft(registry, wav, [("A", 0, 3), ("B", 3, 6), ("C", 6, 9)], ear)
+
+    external.transcribe.assert_awaited_once()
+    assert draft.unrecognised == [[3, 6, "provider_unavailable"], [6, 9, "provider_unavailable"]]
+
+
+@pytest.mark.asyncio
+async def test_a_run_that_recognises_no_turn_keeps_why_each_one_was_not(tmp_path):
+    external = _provider("cloud", external=True)
+    external.transcribe = AsyncMock(side_effect=RuntimeError("down"))
+    registry, _local = _registry("lv", external=external)
+    wav = _audio(tmp_path / "a.wav", [(6, 9000)])
+
+    with pytest.raises(TranscriptionUnavailableError) as caught:
+        await _draft(registry, wav, [("A", 0, 3), ("B", 3, 6)], _Ear([("lv", 0.9)], [("lv", 0.9)]))
+
+    reason = _failure_reason(caught.value)
+    assert "0.00-3.00s provider_failed; 3.00-6.00s provider_failed" in reason
+    assert reason.endswith("[provider_failed]")

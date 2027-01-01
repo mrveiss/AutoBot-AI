@@ -182,6 +182,25 @@ async def test_assemblyai_transcribe_request_shape(audio_file, speech_vault):
 
 
 @pytest.mark.asyncio
+async def test_a_provider_that_detects_is_asked_to_when_no_language_is_named(speech_vault):
+    speech_vault("DEEPGRAM_API_KEY", "k")
+    speech_vault("ASSEMBLYAI_API_KEY", "k")
+    answer = AsyncMock(status=200)
+    answer.json = AsyncMock(return_value={"id": "t1"})
+    answer.__aenter__ = AsyncMock(return_value=answer)
+    answer.__aexit__ = AsyncMock(return_value=False)
+    from autobot_shared.http_client import get_http_client
+
+    with patch.object(get_http_client(), "tracked_request", return_value=answer) as sent:
+        await DeepgramProvider()._call_api(b"audio", None, "k")
+        await AssemblyAIProvider()._submit("https://fake/audio", None, "k")
+
+    deepgram, assemblyai = sent.call_args_list
+    assert deepgram.kwargs["params"]["detect_language"] == "true" and "language" not in deepgram.kwargs["params"]
+    assert assemblyai.kwargs["json"]["language_detection"] is True and "language_code" not in assemblyai.kwargs["json"]
+
+
+@pytest.mark.asyncio
 async def test_assemblyai_no_key_is_unavailable(audio_file):
     provider = AssemblyAIProvider()
     with pytest.raises(ProviderUnavailable):

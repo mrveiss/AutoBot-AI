@@ -71,6 +71,7 @@ vi.mock('@/composables/browserSpeech', async () => {
     browserSpeechChosen: vueRef(false),
     browserSpeechOffline: () => undefined,
     browserLanguageTag: (lang: string) => lang,
+    conversationMode: vueRef('walkie-talkie'),
   }
 })
 vi.mock('@/composables/micCapture', () => ({ canOpenMic: () => true, openMicStream: vi.fn() }))

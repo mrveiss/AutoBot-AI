@@ -94,7 +94,7 @@ class SpeechModelUnavailableError(RuntimeError):
 
 
 async def _transcribe_with_pipeline(audio_path: str, language: str | None, timeout: float) -> "PieceTranscript":
-    """Transcribe on this node with the one pinned pipeline, piece by piece, behind an acoustic silence check.
+    """Transcribe by the chosen engine (#24187); on this node piece by piece, behind an acoustic silence check.
 
     The pipeline returns text only (no ``no_speech_prob``), so the energy of the recording is measured first.
     A recording that cannot be measured raises ``UnmeasurableAudioError``: unchecked text is never ingested.
@@ -102,11 +102,14 @@ async def _transcribe_with_pipeline(audio_path: str, language: str | None, timeo
     """
     # Imported here, not at module level: the registry loads this module for every connector-type listing, and the
     # media.audio and voice_processing package __init__s pull the decode and speech stacks (#17138).
-    from media.audio.chunked_transcription import piece_seconds, transcribe_in_pieces
+    from media.audio.chunked_transcription import PieceTranscript, piece_seconds, transcribe_in_pieces
     from media.audio.pipeline import TranscriptionEngineHung
     from media.audio.recording_energy import decode_and_measure
     from media.audio.work_dir import decode_work_dir
+    from voice_processing import by_choice
 
+    if (text := await by_choice.file_text(audio_path, language or "")) is not None:  # the chosen provider's
+        return PieceTranscript(text=text)
     with decode_work_dir() as work_dir:
         wav_path, energy = await decode_and_measure(audio_path, work_dir)
         try:

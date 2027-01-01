@@ -274,3 +274,31 @@ register_env_var(
         component="voice",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_STT_MODEL_DOWNLOAD_STALL_SECONDS",
+        type=int,
+        default=60,
+        description=(
+            "How long a speech model download a person started may receive nothing before it is given up "
+            "on. What was received is kept, and the download continues from there (#24022)."
+        ),
+        component="voice",
+        range=(5, 3600),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_STT_MODEL_IN_USE_TTL_SECONDS",
+        type=int,
+        default=60,
+        description=(
+            "How long a language's speech model still counts as in use after its last load or transcription. "
+            "The mark lapses by itself after a crash (#24022)."
+        ),
+        component="voice",
+        range=(10, 3600),
+    )
+)

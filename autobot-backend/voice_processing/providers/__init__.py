@@ -20,6 +20,7 @@ from typing import Callable, Dict, Iterator, List, Optional
 from autobot_shared.http_client_manager import checked_before_send
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.pinned_model_registry import ModelIntegrityError
+from voice_processing.providers.unnamed_language import SPEECH_LANGUAGE_SETTING, configured_speech_language
 
 logger = get_logger(__name__)
 
@@ -60,6 +61,11 @@ class SpeechProvider(ABC):
     #: True when the audio leaves this host (cloud ASR, Tilde, recognize_google). Such a provider is
     #: in a chain only while the user has chosen it (:meth:`SpeechProviderRegistry.declare_opt_in`).
     is_external: bool = False
+
+    #: The longest audio, in seconds, one call takes; None when a whole file of any length may be sent.
+    max_audio_seconds: Optional[float] = None
+    #: True when it detects the language of audio sent without one, so AUTO_LANGUAGE may be given to it (#24187).
+    detects_language: bool = False
 
     def is_available(self) -> bool:
         """Whether the provider can transcribe right now (default: yes).
@@ -123,12 +129,25 @@ def failures_as_provider_failed(name: str) -> Iterator[None]:
         raise ProviderFailed(f"{name} failed: {type(exc).__name__}: {exc}") from exc
 
 
+#: Why nothing was recognised, as a code a caller or a page can name (#24187).
+NOT_CONFIGURED = "not_configured"
+LANGUAGE_UNDECIDED = "language_undecided"
+LANGUAGE_NOT_SUPPORTED = "language_not_supported"
+LANGUAGE_NOT_SET = "language_not_set"
+PROVIDER_UNAVAILABLE = "provider_unavailable"
+PROVIDER_FAILED = "provider_failed"
+ENGINE_FAILED = "engine_failed"
+
+
 class TranscriptionUnavailableError(RuntimeError):
     """No provider produced a transcript and at least one could not run or raised."""
 
-    def __init__(self, language: str, reasons: List[str], hint: str = ""):
+    def __init__(self, language: str, reasons: List[str], hint: str = "", code: str = ENGINE_FAILED):
         self.language = language
         self.reasons = list(reasons)
+        self.code = code
+        #: ``[start, end, code]`` of each turn, when a run that went turn by turn recognised none.
+        self.unrecognised: List[list] = []
         message = f"No speech provider could transcribe language {language!r}: " + "; ".join(self.reasons)
         super().__init__(f"{message}. {hint}" if hint else message)
 
@@ -148,19 +167,22 @@ class ExternalSession:
     provider: Optional[SpeechProvider] = None
     #: Set once single turns are sent: a provider may refuse a whole file and still take short turns.
     by_turn: bool = False
-    #: A turn failed there, so the rest of the recording stays on this host.
-    given_up: bool = False
+    #: How the turn that did not run ended, once one did not: the rest of the recording is not sent.
+    given_up: str = ""
 
     def refuses(self, candidate: SpeechProvider) -> bool:
-        """True for a second external provider, and for the one that already failed a turn."""
+        """True for a second external provider, and for any once a turn did not run there."""
         if not candidate.is_external:
             return False
-        return self.given_up or (self.provider is not None and candidate is not self.provider)
+        return bool(self.given_up) or (self.provider is not None and candidate is not self.provider)
 
     def note(self, candidate: SpeechProvider, status: str) -> None:
-        if candidate.is_external and status != _UNAVAILABLE:
+        if not candidate.is_external:
+            return
+        if status != _UNAVAILABLE:
             self.provider = candidate
-            self.given_up = self.given_up or (self.by_turn and status == _RAISED)
+        if self.by_turn and status != _RAN:
+            self.given_up = status
 
 
 _ONE_READ: ContextVar[Optional[dict]] = ContextVar("speech_choice_read", default=None)
@@ -224,6 +246,7 @@ class SpeechProviderRegistry:
         """Initialize empty provider registry."""
         self._providers: Dict[str, List[SpeechProvider]] = {}
         self._opt_in: Dict[SpeechProvider, Callable[[], bool]] = {}
+        self._choice: Optional[Callable[[], Optional[str]]] = None
         self.defaults_registered = False
 
     @contextmanager
@@ -245,16 +268,48 @@ class SpeechProviderRegistry:
         """
         self._opt_in[provider] = chosen
 
+    def declare_choice(self, choice: Callable[[], Optional[str]]) -> None:
+        """Say how to read what was chosen: None (not configured), "local" or a provider id (#24187)."""
+        self._choice = choice
+
+    def _external_choice(self) -> Optional[str]:
+        """The chosen external provider's id; None for this server or without a declared choice. BLOCKING."""
+        chosen = self._choice() if self._choice else None
+        return None if chosen == "local" else chosen
+
+    def external_provider_chosen(self) -> bool:
+        """True while an external provider is the choice. BLOCKING: reads the saved choice."""
+        return self._external_choice() is not None
+
+    def _language_to_send(self) -> str:
+        """For audio nobody could name: AUTO_LANGUAGE where it is taken, else the one set for speech. BLOCKING.
+
+        Only an external choice without a provider that detects the language changes it (#24187).
+        """
+        with one_read():
+            if self._external_choice() is None or self._chain(AUTO_LANGUAGE):
+                return AUTO_LANGUAGE
+            if configured := configured_speech_language():
+                return configured
+            missing = f"set {SPEECH_LANGUAGE_SETTING}"
+            raise TranscriptionUnavailableError(AUTO_LANGUAGE, [missing], code=LANGUAGE_NOT_SET)
+
     def _chain(self, language: str) -> List[tuple]:
         """The registered ``(provider, priority)`` pairs that may be used now.
 
-        Owner ruling of 2026-10-30/31: audio reaches an external provider only when the user chose it.
+        Owner ruling of 2026-10-30/31: audio reaches an external provider only when the user chose it. With a
+        declared choice (#24187), nothing runs while recognition is not configured, and a chosen external
+        provider has no local engine behind it: nothing it cannot do is done on this server instead.
         """
         with one_read():
+            chosen = self._choice() if self._choice else None
+            if self._choice and chosen is None:
+                return []
+            external = self._choice is not None and chosen != "local"
             allowed = [
                 (p, priority)
                 for p, priority in self._providers.get(language, [])
-                if not p.is_external or (p in self._opt_in and self._opt_in[p]())
+                if (not p.is_external or (p in self._opt_in and self._opt_in[p]())) and (not external or p.is_external)
             ]
         # The provider the user chose is tried first, whatever it was registered at (stable otherwise).
         return sorted(allowed, key=lambda pair: not pair[0].is_external)
@@ -325,9 +380,9 @@ class SpeechProviderRegistry:
         """Transcribe with the first provider that RUNS for *language* (#17778, #17781, #18233).
 
         Fall through ONLY when a provider is unavailable or raised; the first provider that ran ends
-        the chain, an empty result (no speech) included, so the same audio is never replayed. The chain
-        holds local providers and at most the external one the user chose, so a failed chosen provider
-        falls back to local engines, and audio never reaches a second third party.
+        the chain, an empty result (no speech) included, so the same audio is never replayed. The chain holds
+        the engines on this server, or only the external provider the user chose (#24187): neither kind takes
+        over from the other, and audio never reaches a second third party.
 
         Returns ``ProviderTranscription(provider, segments)``; ``provider`` is the one that ran
         (segments may be empty: a genuine empty transcript).
@@ -338,32 +393,65 @@ class SpeechProviderRegistry:
             ModelIntegrityError, TypeError, AttributeError, NameError: propagated at once,
                 never disguised as a provider failure.
         """
-        if not self._providers.get(language):
+        if not self._providers.get(language) and not self._choice:
             raise ValueError(f"No speech provider available for language: {language}")
+        if language == AUTO_LANGUAGE:
+            language = await asyncio.to_thread(self._language_to_send)
         providers = await asyncio.to_thread(self.get_all_providers, language)  # reads the saved choice
         reasons: List[str] = []
         external_attempted = False
+        statuses: List[str] = []
         for provider in providers:
             second = external_attempted or (session is not None and session.refuses(provider))
             if provider.is_external and second:
                 reasons.append(f"{provider.provider_name}: external fallthrough refused")
+                if session is not None and session.given_up:
+                    statuses.append(session.given_up)  # marked like the turn that did not run
                 continue
             status, segments = await self._attempt(provider, audio_path, language, reasons, self._withdrawn)
+            statuses.append(status)
             if session is not None:
                 session.note(provider, status)
             if status == _RAN:
                 return ProviderTranscription(provider, segments)
             external_attempted = external_attempted or provider.is_external
-        hint = "" if any(p.is_external for p in providers) else CHOOSE_CLOUD_HINT
-        raise TranscriptionUnavailableError(language, reasons or ["no local speech engine for this language"], hint)
+        if not providers and self._choice:  # nothing is chosen, or the choice cannot take this audio (#24187)
+            raise await asyncio.to_thread(self._nothing_runs, language)
+        external = any(p.is_external for p in providers)
+        code = ENGINE_FAILED
+        if external and self._choice:  # refused after an earlier failure counts as failed
+            code = PROVIDER_UNAVAILABLE if statuses and set(statuses) == {_UNAVAILABLE} else PROVIDER_FAILED
+        hint = "" if external or self._choice else CHOOSE_CLOUD_HINT
+        reasons = reasons or ["no local speech engine for this language"]
+        raise TranscriptionUnavailableError(language, reasons, hint, code)
+
+    def _nothing_runs(self, language: str) -> TranscriptionUnavailableError:
+        """Why the choice gives *language* no engine at all. BLOCKING: reads the saved choice."""
+        with one_read():
+            if self._choice and self._choice() is None:
+                return TranscriptionUnavailableError(
+                    language, ["speech recognition is not configured"], code=NOT_CONFIGURED
+                )
+            chosen = self._external_choice()
+            if chosen is None:
+                return TranscriptionUnavailableError(language, ["no local speech provider"])
+            if language == AUTO_LANGUAGE or self._chain(language):
+                reason, code = "the language is not decided, so nothing is sent to a provider", LANGUAGE_UNDECIDED
+            else:
+                reason, code = f"{chosen} does not take this language", LANGUAGE_NOT_SUPPORTED
+        return TranscriptionUnavailableError(language, [reason], code=code)
 
     async def transcribe_local(self, audio_path: str, language: str) -> ProviderTranscription:
         """Transcribe on this host only: audio of undecided language never leaves it (#23663).
 
-        The local engines of *language* go first (#18233), then those that take undecided audio.
+        The local engines of *language* go first (#18233), then those that take undecided audio. While an external
+        provider is chosen there are none: the audio is then not recognised at all (#24187).
         """
         reasons: List[str] = []
-        for provider in await asyncio.to_thread(self._local_chain, language):
+        providers = await asyncio.to_thread(self._local_chain, language)
+        if not providers and self._choice:
+            raise await asyncio.to_thread(self._nothing_runs, language)
+        for provider in providers:
             status, segments = await self._attempt(provider, audio_path, language, reasons)
             if status == _RAN:
                 return ProviderTranscription(provider, segments)
@@ -371,8 +459,8 @@ class SpeechProviderRegistry:
 
     def _local_chain(self, language: str) -> List[SpeechProvider]:
         """BLOCKING: each chain reads the saved provider choice."""
-        chain = self.get_all_providers(language) + self.get_all_providers(AUTO_LANGUAGE)
-        return [p for p in dict.fromkeys(chain) if not p.is_external]
+        chain = self._chain(language) + self._chain(AUTO_LANGUAGE)
+        return [p for p in dict.fromkeys(p for p, _ in chain) if not p.is_external]
 
     @staticmethod
     async def _attempt(
@@ -390,9 +478,11 @@ class SpeechProviderRegistry:
             reasons.append(f"{name}: no longer the chosen provider")
             return _UNAVAILABLE, []
         logger.info("Transcribing with %s (lang=%s)", name, language)
+        from voice_processing.long_audio import transcribe_within_limit  # loads the audio stack
+
         try:
             with _sending_to(provider, withdrawn):
-                return _RAN, await provider.transcribe(audio_path, language) or []
+                return _RAN, await transcribe_within_limit(provider, audio_path, language)
         except _NEVER_FALL_THROUGH:
             logger.error("Provider %s failed with an error that must not fall through", name, exc_info=True)
             raise

@@ -8,6 +8,11 @@ vi.mock('@/config/AppConfig.js', () => ({ default: { getTimeout: (key: string) =
 vi.mock('@/utils/debugUtils', () => ({ createLogger: () => ({ debug: vi.fn(), warn: vi.fn(), error: vi.fn() }) }))
 vi.mock('@autobot/ui', () => ({ useToast: () => ({ showToast: vi.fn() }) }))
 vi.mock('@/i18n', () => ({ default: { global: { t: (key: string) => key } } }))
+vi.mock('@/composables/useRealtimeProvider', () => ({
+  shownRealtimeProvider: () => 'openai',
+  realtimeProviderLookup: () => ({ shown: 'OpenAI Realtime', unusable: '', failed: false }),
+  refreshRealtimeProvider: vi.fn(),
+}))
 
 const mockCallRaw = vi.fn()
 vi.mock('@/utils/ApiClient', () => ({

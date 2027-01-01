@@ -5094,18 +5094,6 @@
       "submit": "Augšupielādēt un apstrādāt",
       "uploading": "Augšupielādē…"
     },
-    "asr": {
-      "heading": "Runas pārvēršanas tekstā nodrošinātājs",
-      "help": "Izvēlieties, kurš mākoņa nodrošinātājs atšifrē ierakstus. Izvēlēties var tikai tos, kuriem serverī ir iestatīta API atslēga. Izvēloties mākoņa nodrošinātāju, audio tiek nosūtīts tam apstrādei.",
-      "loading": "Ielādē nodrošinātājus…",
-      "empty": "Nav pieejams neviens runas pārvēršanas tekstā nodrošinātājs. Lai iespējotu atšifrēšanu mākonī, iestatiet serverī nodrošinātāja API atslēgu.",
-      "activeProvider": "Aktīvais nodrošinātājs",
-      "selectPlaceholder": "Izvēlieties nodrošinātāju…",
-      "optionNotConfigured": "{name} — nav iestatīts",
-      "saving": "Saglabā…",
-      "notConfigured": "nav iestatīts",
-      "notConfiguredHelp": "Nodrošinātājiem ar atzīmi «nav iestatīts» vispirms serverī jāiestata API atslēga."
-    },
     "unsaved": {
       "title": "Nesaglabāts teksts",
       "explain": "Ja turpināsiet, šis teksts tiks zaudēts. Nokopējiet to, ja tas vēl ir vajadzīgs.",

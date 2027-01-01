@@ -8,7 +8,9 @@
 -->
 <template>
   <div class="flex flex-col gap-2">
+    <SpeechRecognitionNotice v-if="modeUsesRecognitionChoice() && !browserSpeechInUse()" />
     <BaseAlert v-if="error" variant="error" size="compact" :message="error" data-testid="voice-error" />
+    <RealtimePriceNotice v-if="error && error === realtimePriceNotice" @follow="$emit('follow-link')" />
     <BaseAlert
       v-for="notice in notices"
       :key="`${notice.messageKey}-${notice.recordingId}`"
@@ -48,7 +50,10 @@
 
 <script setup lang="ts">
 import { BaseAlert } from '@autobot/ui'
-import { browserSpeechInUse } from '@/composables/browserSpeech'
+import RealtimePriceNotice from '@/components/chat/RealtimePriceNotice.vue'
+import { realtimePriceNotice } from '@/composables/realtimePriceNotice'
+import SpeechRecognitionNotice from '@/components/speech/SpeechRecognitionNotice.vue'
+import { browserSpeechInUse, modeUsesRecognitionChoice } from '@/composables/browserSpeech'
 import { recordingRoute, type TranscriptionNotice } from '@/composables/transcriber/queuedTranscription'
 
 defineProps<{
@@ -58,5 +63,9 @@ defineProps<{
   /** Recordings left to the background run, and refused ones (#23731). */
   notices?: TranscriptionNotice[]
 }>()
-defineEmits<{ (e: 'dismiss-notice', notice: TranscriptionNotice): void; (e: 'open-recording'): void }>()
+defineEmits<{
+  (e: 'dismiss-notice', notice: TranscriptionNotice): void
+  (e: 'open-recording'): void
+  (e: 'follow-link'): void
+}>()
 </script>

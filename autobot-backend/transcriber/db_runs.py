@@ -43,16 +43,17 @@ _DONE_FIELDS = (
     "speech_model",
     "speech_model_revision",
     "speech_model_note",
+    "unrecognised_turns",
 )
 _PUBLISH_SQL = """UPDATE recordings SET status='complete', transcript_version=?, language_detected=?,
     speaker_count=?, process_seconds=?, engine_used=?, separation_status=?, separation_reason=?,
     failed_turns=COALESCE(?, 0), noise_turns=COALESCE(?, 0), speech_model=?, speech_model_revision=?,
-    speech_model_note=?, failure_stage=NULL, failure_reason=NULL WHERE id=? AND run_id=?"""
+    speech_model_note=?, unrecognised_turns=?, failure_stage=NULL, failure_reason=NULL WHERE id=? AND run_id=?"""
 _KEEP_VERSION_SQL = """INSERT OR IGNORE INTO transcript_versions (recording_id, version, engine_used,
     language_detected, separation_status, separation_reason, failed_turns, noise_turns, speech_model,
-    speech_model_revision, speech_model_note) SELECT id, transcript_version, engine_used,
+    speech_model_revision, speech_model_note, unrecognised_turns) SELECT id, transcript_version, engine_used,
     language_detected, separation_status, separation_reason, failed_turns, noise_turns, speech_model,
-    speech_model_revision, speech_model_note FROM recordings WHERE id=?"""
+    speech_model_revision, speech_model_note, unrecognised_turns FROM recordings WHERE id=?"""
 #: An upload that no run has finished has nothing to list; a finished run is listed even when nothing was said,
 #: also one from before versions were kept.
 _KEEP_SHOWN_SQL = (
@@ -76,9 +77,9 @@ _RESTORE_SQL = """UPDATE recordings SET transcript_version=?, status='complete',
     failure_stage=NULL, failure_reason=NULL,
     speaker_count=(SELECT COUNT(*) FROM speakers WHERE recording_id=? AND version=?),
     (engine_used, language_detected, separation_status, separation_reason, failed_turns, noise_turns,
-     speech_model, speech_model_revision, speech_model_note) =
+     speech_model, speech_model_revision, speech_model_note, unrecognised_turns) =
     (SELECT engine_used, language_detected, separation_status, separation_reason, failed_turns, noise_turns,
-     speech_model, speech_model_revision, speech_model_note FROM transcript_versions
+     speech_model, speech_model_revision, speech_model_note, unrecognised_turns FROM transcript_versions
      WHERE recording_id=? AND version=?)
     WHERE id=? AND (status IN ('complete','error')
         OR (status='processing' AND (heartbeat_at IS NULL OR heartbeat_at<?))) AND EXISTS

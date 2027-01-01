@@ -5440,18 +5440,6 @@
       "submit": "Carregar e processar",
       "uploading": "A carregar…"
     },
-    "asr": {
-      "heading": "Fornecedor de voz para texto",
-      "help": "Escolha o fornecedor na nuvem que transcreve as gravações. Só podem ser selecionados fornecedores com uma chave API configurada no servidor. Escolher um fornecedor na nuvem significa que o áudio lhe é enviado para processamento.",
-      "loading": "A carregar fornecedores…",
-      "empty": "Não há fornecedores de voz para texto disponíveis. Configure uma chave API de um fornecedor no servidor para ativar a transcrição na nuvem.",
-      "activeProvider": "Fornecedor ativo",
-      "selectPlaceholder": "Selecione um fornecedor…",
-      "optionNotConfigured": "{name} — não configurado",
-      "saving": "A guardar…",
-      "notConfigured": "não configurado",
-      "notConfiguredHelp": "Os fornecedores marcados «não configurado» precisam de uma chave API no servidor antes de poderem ser selecionados."
-    },
     "unsaved": {
       "title": "Texto não guardado",
       "explain": "Este texto perder-se-á se continuar. Copie-o se ainda precisar dele.",

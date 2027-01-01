@@ -27,6 +27,16 @@ export const KNOWLEDGE_BASE_REASON_KEYS: Readonly<Record<string, string>> = {
     'transcriber.kbPush.similarKept',
 }
 
+/** Why nothing was recognised, when the backend's reason ends in "[code]": the texts are those of single turns. */
+export const RECOGNITION_CODES: readonly string[] = [
+  'not_configured',
+  'language_undecided',
+  'language_not_supported',
+  'language_not_set',
+  'provider_unavailable',
+  'provider_failed',
+]
+
 // Own keys only: a stage is server text, and "constructor" is not one. (`Object.hasOwn` is past this build's lib.)
 const has = (map: object, key: string) => Object.prototype.hasOwnProperty.call(map, key)
 
@@ -34,6 +44,10 @@ export function failureKey(recording: { failure_stage?: string | null; failure_r
   const { failure_stage: stage, failure_reason: reason } = recording
   if (stage === 'KnowledgeBase' && reason && has(KNOWLEDGE_BASE_REASON_KEYS, reason)) {
     return KNOWLEDGE_BASE_REASON_KEYS[reason]
+  }
+  if (stage === 'TranscriptionUnavailableError') {
+    const code = reason?.match(/\[(\w+)\]$/)?.[1]
+    if (code && RECOGNITION_CODES.indexOf(code) >= 0) return `transcriber.notices.unrecognisedReason.${code}`
   }
   return stage && has(STAGE_KEYS, stage) ? STAGE_KEYS[stage] : 'transcriber.view.failed'
 }

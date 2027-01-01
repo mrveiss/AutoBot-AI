@@ -153,7 +153,6 @@ BASELINE = (
     "autobot-backend/services/workflow_automation/routes.py::present_plan",
     "autobot-backend/services/workflow_automation/routes.py::update_notification_config",
     "autobot-backend/transcriber/routes/media.py::issue_media_ticket",
-    "autobot-backend/transcriber/routes/providers.py::set_provider",
     "autobot-backend/transcriber/routes/recordings.py::audio_waveform",
     "autobot-backend/transcriber/routes/transcripts.py::merge_speakers",
     "autobot-slm-backend/api/auth.py::logout",

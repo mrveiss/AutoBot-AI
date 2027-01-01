@@ -66,8 +66,10 @@ class CloudSpeechProvider(SpeechProvider):
         """
         if not self._api_key_env:
             return None
+        from services.provider_key_generation import rehydrate_if_changed
         from services.provider_key_vault import VaultKeyUnavailableError, resolve_provider_key
 
+        rehydrate_if_changed()  # #24187: a key stored in another process since
         try:
             return resolve_provider_key(self._api_key_env, "") or None
         except VaultKeyUnavailableError as exc:

@@ -278,7 +278,7 @@ def test_only_the_selected_cloud_joins_a_chain_and_leads_it(monkeypatch, chosen)
 
     monkeypatch.setattr(selection, "_PROVIDER_MAP", {"first": _First, "second": _Second})
     monkeypatch.setattr(selection, "_stored", lambda: chosen)
-    monkeypatch.delenv("TRANSCRIBER_ASR_PROVIDER", raising=False)
+    monkeypatch.setenv("TRANSCRIBER_ASR_PROVIDER", "none")  # recognition configured, on this server (#24187)
     registry = _registry_with_defaults(monkeypatch, cloud_key=True)
 
     chains = {code: [type(p).__name__ for p in registry.get_all_providers(code)] for code in ("en", "lv")}
@@ -294,7 +294,7 @@ async def test_latvian_without_late_is_transcribed_by_local_whisper_and_no_exter
 
     monkeypatch.setattr(selection, "_PROVIDER_MAP", {})
     monkeypatch.setattr(selection, "_stored", lambda: None)
-    monkeypatch.delenv("TRANSCRIBER_ASR_PROVIDER", raising=False)
+    monkeypatch.setenv("TRANSCRIBER_ASR_PROVIDER", "none")  # recognition configured, on this server (#24187)
     registry = _registry_with_defaults(monkeypatch, cloud_key=False)
     late = registry.get_all_providers("lv")[0]
     monkeypatch.setattr(late, "is_available", lambda: False)

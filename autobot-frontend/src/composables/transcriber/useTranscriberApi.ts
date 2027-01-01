@@ -41,6 +41,8 @@ export interface Recording {
   expected_speakers?: number | null
   failed_turns?: number
   noise_turns?: number
+  /** Turns left without text because what was chosen could not recognise them: start, end (seconds), reason. */
+  unrecognised_turns?: [number, number, string][]
   speech_model?: string | null
   speech_model_revision?: string | null
   speech_model_note?: string | null
@@ -123,20 +125,6 @@ export interface KbPushStatus {
   pushed_at: string | null
   kb_collection_id: string | null
   pushed_by: string | null
-}
-
-// Cloud ASR (speech-to-text) provider selection (#10147). The backend never
-// returns API keys; `configured` reflects whether a server-side key is present.
-export interface AsrProvider {
-  id: string
-  name: string
-  configured: boolean
-  languages: string[]
-}
-
-export interface AsrProvidersResponse {
-  selected: string | null
-  providers: AsrProvider[]
 }
 
 export function useTranscriberApi() {
@@ -257,8 +245,5 @@ export function useTranscriberApi() {
     kbStatus: (recordingId: number) =>
       api.get<KbPushStatus>(`${base}/recordings/${recordingId}/kb/status`),
 
-    // Cloud ASR provider selection (#10147)
-    listAsrProviders: () => api.get<AsrProvidersResponse>(`${base}/providers`),
-    setAsrProvider: (id: string | null) => api.patch(`${base}/providers`, { provider: id }),
   }
 }

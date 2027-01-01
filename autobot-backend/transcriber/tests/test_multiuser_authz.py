@@ -377,9 +377,9 @@ def test_authenticate_records_identity_and_admin_flag():
 
 def test_every_transcriber_router_requires_authentication():
     """#15758: each mounted sub-router carries the authenticate dependency."""
-    from transcriber.routes import ai, export, kb, projects, providers, recordings, transcripts
+    from transcriber.routes import ai, export, kb, projects, recordings, transcripts
 
-    for module in (ai, export, kb, projects, providers, recordings, transcripts):
+    for module in (ai, export, kb, projects, recordings, transcripts):
         deps = [d.dependency for d in module.router.dependencies]
         assert authenticate in deps, f"{module.__name__} is mounted without authentication"
 

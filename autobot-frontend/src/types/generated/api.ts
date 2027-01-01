@@ -7220,6 +7220,118 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/voice/speech-setup/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["speech_setup_status_api_voice_speech_setup_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/voice/speech-setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["read_speech_setup_api_voice_speech_setup_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/voice/speech-setup/choice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["choose_speech_recognition_api_voice_speech_setup_choice_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/voice/speech-models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_speech_models_api_voice_speech_models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/voice/speech-models/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["download_speech_model_api_voice_speech_models_download_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/voice/speech-models/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["stop_speech_model_download_api_voice_speech_models_stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/voice/speech-models/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["remove_speech_model_api_voice_speech_models_remove_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/voice/realtime/bundle/me": {
         parameters: {
             query?: never;
@@ -7746,22 +7858,6 @@ export interface paths {
         options?: never;
         head?: never;
         patch: operations["update_project_api_transcriber_projects__project_id__patch"];
-        trace?: never;
-    };
-    "/api/transcriber/providers": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["list_providers_api_transcriber_providers_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch: operations["set_provider_api_transcriber_providers_patch"];
         trace?: never;
     };
     "/api/transcriber/projects/{project_id}/recordings": {
@@ -43099,8 +43195,8 @@ export interface components {
         Body_create_realtime_session_api_voice_realtime_session_post: {
             /** Sdp */
             sdp: string;
-            /** Session */
-            session: string;
+            /** Provider */
+            provider: string;
         } & {
             [key: string]: unknown;
         };
@@ -43397,6 +43493,11 @@ export interface components {
              * @default
              */
             language: string;
+            /**
+             * Language Hint
+             * @default
+             */
+            language_hint: string;
         } & {
             [key: string]: unknown;
         };
@@ -68890,16 +68991,16 @@ export interface components {
             input_per_1m: number;
             /** Output Per 1M */
             output_per_1m: number;
-            /**
-             * Cache Read Per 1M
-             * @default 0
-             */
-            cache_read_per_1m: number;
-            /**
-             * Cache Write Per 1M
-             * @default 0
-             */
-            cache_write_per_1m: number;
+            /** Cache Read Per 1M */
+            cache_read_per_1m?: number | null;
+            /** Cache Write Per 1M */
+            cache_write_per_1m?: number | null;
+            /** Audio Input Per 1M */
+            audio_input_per_1m?: number | null;
+            /** Audio Output Per 1M */
+            audio_output_per_1m?: number | null;
+            /** Audio Cache Read Per 1M */
+            audio_cache_read_per_1m?: number | null;
         } & {
             [key: string]: unknown;
         };
@@ -70255,7 +70356,7 @@ export interface components {
             /** Tool Calls */
             tool_calls: number;
             /** Estimated Cost Usd */
-            estimated_cost_usd: number;
+            estimated_cost_usd: number | null;
             /** Disconnect Reason */
             disconnect_reason: string;
         } & {
@@ -70330,6 +70431,15 @@ export interface components {
             speech_model_revision?: string | null;
             /** Speech Model Note */
             speech_model_note?: string | null;
+            /**
+             * Unrecognised Turns
+             * @default []
+             */
+            unrecognised_turns: [
+                number,
+                number,
+                string
+            ][];
             /**
              * Has Transcript
              * @default false
@@ -71134,6 +71244,12 @@ export interface components {
              * @default 0
              */
             cached_input_tokens: number;
+            /** Audio Input Tokens */
+            audio_input_tokens?: number | null;
+            /** Audio Output Tokens */
+            audio_output_tokens?: number | null;
+            /** Cached Audio Tokens */
+            cached_audio_tokens?: number | null;
             /**
              * Audio In S
              * @default 0
@@ -71144,6 +71260,8 @@ export interface components {
              * @default 0
              */
             audio_out_s: number;
+            /** Status */
+            status?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -74564,13 +74682,6 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** SetProviderRequest */
-        SetProviderRequest: {
-            /** Provider */
-            provider: string | null;
-        } & {
-            [key: string]: unknown;
-        };
         /** SetRealtimeProviderRequest */
         SetRealtimeProviderRequest: {
             /** Provider */
@@ -75396,6 +75507,96 @@ export interface components {
             host_id: string;
             /** Key */
             key: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SpeechChoice */
+        SpeechChoice: {
+            /** Choice */
+            choice?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SpeechModelList */
+        SpeechModelList: {
+            /** Supported */
+            supported: boolean;
+            /** Cache Writable */
+            cache_writable: boolean;
+            /** Free Bytes */
+            free_bytes: number;
+            /** Models */
+            models: components["schemas"]["SpeechModelOut"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** SpeechModelOut */
+        SpeechModelOut: {
+            /** Model Id */
+            model_id: string;
+            /** Language */
+            language: string;
+            /** Language Codes */
+            language_codes: string[];
+            /** License */
+            license: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "not_installed" | "downloading" | "stopped" | "failed" | "installed";
+            /** Done Bytes */
+            done_bytes: number;
+            /**
+             * Error
+             * @default
+             */
+            error: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SpeechModelRequest */
+        SpeechModelRequest: {
+            /** Model Id */
+            model_id: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SpeechProviderState */
+        SpeechProviderState: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Configured */
+            configured: boolean;
+            /** Languages */
+            languages: string[];
+        } & {
+            [key: string]: unknown;
+        };
+        /** SpeechSetup */
+        SpeechSetup: {
+            /** Choice */
+            choice: string | null;
+            /** Providers */
+            providers: components["schemas"]["SpeechProviderState"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** SpeechSetupStatus */
+        SpeechSetupStatus: {
+            /** Configured */
+            configured: boolean;
+            /** External */
+            external: boolean;
+            /**
+             * Local Model Missing
+             * @default false
+             */
+            local_model_missing: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -78710,28 +78911,6 @@ export interface components {
              * @default
              */
             description: string;
-        } & {
-            [key: string]: unknown;
-        };
-        /** TranscriberProviderInfo */
-        TranscriberProviderInfo: {
-            /** Id */
-            id: string;
-            /** Name */
-            name: string;
-            /** Configured */
-            configured: boolean;
-            /** Languages */
-            languages: string[];
-        } & {
-            [key: string]: unknown;
-        };
-        /** TranscriberProvidersResponse */
-        TranscriberProvidersResponse: {
-            /** Selected */
-            selected: string | null;
-            /** Providers */
-            providers: components["schemas"]["TranscriberProviderInfo"][];
         } & {
             [key: string]: unknown;
         };
@@ -96983,6 +97162,187 @@ export interface operations {
             };
         };
     };
+    speech_setup_status_api_voice_speech_setup_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpeechSetupStatus"];
+                };
+            };
+        };
+    };
+    read_speech_setup_api_voice_speech_setup_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpeechSetup"];
+                };
+            };
+        };
+    };
+    choose_speech_recognition_api_voice_speech_setup_choice_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpeechChoice"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpeechSetup"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_speech_models_api_voice_speech_models_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpeechModelList"];
+                };
+            };
+        };
+    };
+    download_speech_model_api_voice_speech_models_download_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpeechModelRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpeechModelOut"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_speech_model_download_api_voice_speech_models_stop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpeechModelRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpeechModelOut"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_speech_model_api_voice_speech_models_remove_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpeechModelRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpeechModelOut"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_my_bundle_api_voice_realtime_bundle_me_get: {
         parameters: {
             query?: never;
@@ -98122,58 +98482,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectOut"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_providers_api_transcriber_providers_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TranscriberProvidersResponse"];
-                };
-            };
-        };
-    };
-    set_provider_api_transcriber_providers_patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SetProviderRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
                 };
             };
             422: {

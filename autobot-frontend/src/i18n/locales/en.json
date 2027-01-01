@@ -1,4 +1,15 @@
 {
+  "speechRecognition": {
+    "notConfigured": "Speech recognition is not configured, so speech is not recognised.",
+    "local": "Speech recognition runs on AutoBot's own servers.",
+    "external": "Speech is recognised by a provider outside AutoBot: audio is sent to it.",
+    "configureLink": "Set it up in the SLM admin pages",
+    "askAdministrator": "Ask an administrator to set it up.",
+    "localModelMissing": "Speech is set to be recognised on AutoBot's own servers, but the speech model is not downloaded.",
+    "modelMissing": "The speech model for this language is not installed.",
+    "modelLink": "Download it in the SLM admin pages",
+    "modelAskAdministrator": "Ask an administrator to download it."
+  },
   "common": {
     "appName": "AutoBot",
     "submit": "Submit",
@@ -888,6 +899,18 @@
       "hintTapToSpeak": "Tap to speak",
       "realtimeWebrtc": "Realtime WebRTC",
       "realtimeConnecting": "Connecting to Realtime...",
+      "realtimeProviderChanged": "The voice provider was changed to {name}. Start again to use it.",
+      "realtimeProviderNamed": "Realtime voice uses {name}. Start again to use it.",
+      "realtimeNotShown": "Realtime voice is not configured.",
+      "realtimeListUnavailable": "The list of voice providers could not be loaded. Try again shortly.",
+      "realtimeUnavailableFor": "Realtime voice with {name} is not available.",
+      "realtimeUnavailable": "Realtime voice is unavailable. For a normal voice conversation, choose another voice mode; it uses the speech engine configured for it.",
+      "realtimeNotConfigured": "{label} · not configured; an administrator sets AUTOBOT_VOICE_REALTIME_PROVIDER",
+      "realtimeProviderOff": "{label} · {name} · not available",
+      "realtimePriceUnknown": "The price of the realtime voice model is not known, so the call was not started.",
+      "realtimePriceSet": "Set it on the model pricing page; a new price applies within a few minutes.",
+      "realtimePriceAsk": "Ask an administrator to set it.",
+      "realtimePriceListUnavailable": "The price list is not available right now. Try again shortly.",
       "realtimeConnected": "Realtime — speak anytime",
       "micRequired": "Mic access required for {mode} mode.",
       "micUnavailable": "Mic access unavailable for {mode} mode. Your browser requires a trusted HTTPS certificate. Fix: install the AutoBot CA cert as a trusted root, or in Chrome/Edge open chrome://flags/#unsafely-treat-insecure-origin-as-secure and add {origin}.",
@@ -909,7 +932,8 @@
         "speakingInterrupt": "Speaking — interrupt anytime",
         "speaking": "AutoBot is speaking...",
         "serverError": "The voice service reported an error. Try again.",
-        "sessionLimit": "The voice session reached its limit and was ended."
+        "sessionLimit": "The voice session reached its limit and was ended.",
+        "costUnknown": "The voice session was ended because its cost cannot be calculated, so the cost limit could not be checked."
       }
     },
     "typing": {
@@ -1350,7 +1374,15 @@
     },
     "browserSpeech": {
       "label": "Use the browser's speech recognition",
-      "hint": "Off: AutoBot recognises your speech itself and the recording stays within AutoBot. On: walkie-talkie, full-duplex and dictation use the browser's recognition, which may send your speech to the browser maker's servers on the internet."
+      "hint": "Off: AutoBot recognises your speech as your administrator set it up, on its own server or through the chosen external provider, which then receives the recording. On: walkie-talkie, full-duplex and dictation use the browser's recognition, which may send your speech to the browser maker's servers on the internet."
+    },
+    "costUnknown": "Unknown",
+    "costUnknownSessions": "Not counted: {count} of unknown cost",
+    "tryOut": {
+      "label": "Text to try",
+      "button": "Try this voice",
+      "running": "Generating…",
+      "failed": "The voice could not be tried. Try again."
     },
     "consent": {
       "title": "Speaker consent",
@@ -11008,6 +11040,10 @@
       "fieldInputPrice": "Input price (per 1M tokens)",
       "fieldOutputPrice": "Output price (per 1M tokens)",
       "fieldCacheReadPrice": "Cache read price (per 1M tokens)",
+      "fieldAudioInputPrice": "Audio input price per 1M tokens",
+      "fieldAudioOutputPrice": "Audio output price per 1M tokens",
+      "fieldAudioCachePrice": "Cached audio input price per 1M tokens",
+      "realtimeRates": "Realtime voice needs the input, output, cache read, audio input and audio output prices. A cache or audio price left empty is taken from the price list.",
       "fieldCacheWritePrice": "Cache write price (per 1M tokens)"
     },
     "mcpServers": {
@@ -11587,20 +11623,6 @@
     }
   },
   "transcriber": {
-    "asr": {
-      "heading": "Speech-to-text provider",
-      "help": "Choose which cloud provider transcribes recordings. Only providers with a server-side API key configured are selectable. Selecting a cloud provider means audio is sent to that provider for processing.",
-      "loading": "Loading providers…",
-      "empty": "No speech-to-text providers are available. Configure a provider API key on the server to enable cloud transcription.",
-      "activeProvider": "Active provider",
-      "selectPlaceholder": "Select a provider…",
-      "localOnly": "Only on this computer (no cloud provider)",
-      "unlistedActive": "{id} is active: audio leaves this computer",
-      "optionNotConfigured": "{name} — not configured",
-      "saving": "Saving…",
-      "notConfigured": "not configured",
-      "notConfiguredHelp": "Providers marked \"not configured\" require a server-side API key before they can be selected."
-    },
     "layout": {
       "settingsButton": "Settings",
       "hideSettingsButton": "Hide settings",
@@ -11644,6 +11666,16 @@
       },
       "failedTurns": "Speaker turns that could not be transcribed: {count}.",
       "noiseTurns": "Turns dropped as noise only: {count}.",
+      "unrecognisedTurns": "Not recognised: {turns}. {reason}",
+      "unrecognisedReason": {
+        "not_configured": "Speech recognition was not configured.",
+        "language_undecided": "The language could not be identified, so the audio was not sent to the provider.",
+        "language_not_supported": "The chosen speech provider does not take this language.",
+        "language_not_set": "The chosen speech provider cannot detect the language. Name it, or set voice_interface.stt_language.",
+        "provider_unavailable": "The chosen speech provider could not be used. Check that its key is stored.",
+        "provider_failed": "The chosen speech provider failed. Run the recording again to retry.",
+        "engine_failed": "Speech recognition failed. Run the recording again to retry."
+      },
       "smallerModel": "The smaller model {model} was used because the configured one could not be.",
       "languageModelNotInstalled": "The speech model for this language is not installed, so {model} was used."
     },

@@ -8,6 +8,7 @@ The offline speech engine, Vosk, microphone capture and the voice processing sys
 The providers are registered at startup, apart from the transcriber."""
 
 import ast
+import asyncio
 import sys
 import threading
 import wave
@@ -73,7 +74,17 @@ async def test_the_captured_phrase_is_transcribed_by_the_provider_registry(inter
     with patch(_CAPTURE, return_value=b"RIFF"), patch(_REGISTRY, return_value=registry):
         result = await interface.listen_and_convert_to_text()
     assert (result["status"], result["text"]) == ("success", "open the browser")
-    assert registry.transcribe_with_fallback.await_args.args[1] == "en"
+    assert registry.transcribe_with_fallback.await_args.args[1] == "auto"
+
+
+@pytest.mark.asyncio
+async def test_a_set_speech_language_is_the_one_asked_for(tmp_path):
+    saved = "voice_interface:\n  stt_language: lv-LV\n"
+    await asyncio.to_thread((tmp_path / "config.yaml").write_text, saved, encoding="utf-8")
+    registry = _registry("labdien")
+    with patch(_CAPTURE, return_value=b"RIFF"), patch(_REGISTRY, return_value=registry):
+        await VoiceInterface(str(tmp_path / "config.yaml")).listen_and_convert_to_text()
+    assert registry.transcribe_with_fallback.await_args.args[1] == "lv"
 
 
 @pytest.mark.asyncio

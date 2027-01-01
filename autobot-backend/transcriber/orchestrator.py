@@ -9,6 +9,7 @@
 """Orchestration service for the transcription pipeline."""
 
 import asyncio
+import json
 import os
 import time
 from pathlib import Path
@@ -19,7 +20,7 @@ from autobot_shared.logging_manager import get_logger
 from media.audio.diarization_service import SpeakerSegment, get_diarization_service, is_diarization_available
 from media.audio.disk_reserve import MediaLimitError
 from media.audio.ffmpeg_service import get_ffmpeg_service
-from media.audio.pipeline import SpeechModelStalledError
+from media.audio.pipeline import SpeechModelStalledError, may_load
 from media.audio.recorded_model import tracking_models
 from media.audio.work_dir import decode_work_dir
 from transcriber.database import Database, get_transcriber_db
@@ -43,6 +44,7 @@ from transcriber.per_turn import RecordingRoute, draft_per_turn, engine_hung_in
 from transcriber.turn_language import TurnLanguageRoute
 from transcriber.turns import speaker_of
 from voice_processing.language_detection import SOURCE_DEFAULT, detect_audio_language
+from voice_processing.long_audio import fits
 from voice_processing.providers import (
     AUTO_LANGUAGE,
     ExternalSession,
@@ -73,12 +75,14 @@ class TranscriberOrchestrator:
         audio nobody could decide, are both routed as AUTO_LANGUAGE: Whisper transcribes with no hint.
         The recorded language is the decided code. Undecided audio records None, not its below-threshold
         guess, so a stored language is never a guess passed off as a decision, nor the routing key. The configured
-        default, used when the audio could not be heard, is no decision either: it routes, and records None.
+        default, used when the audio could not be heard, is no decision either: it records None, and routes only on
+        this server. With a provider chosen such a recording is routed as unnamed (#24187).
         """
         detected = await detect_audio_language(audio_path=wav_path, filename_hint=filename)
         if detected is None:
             raise FileNotFoundError(f"Recording {recording_id}: extracted audio is missing: {wav_path}")
-        routing = detected.code if await self._providers_for(detected.code) else AUTO_LANGUAGE
+        unnamed = detected.source == SOURCE_DEFAULT and await self._external_chosen()
+        routing = await self._routing(AUTO_LANGUAGE if unnamed else detected.code)  # a fallback was not stated
         recorded = None if detected.uncertain or detected.source == SOURCE_DEFAULT else detected.code
         logger.info(
             "Recording %d: language=%s routed=%s source=%s confidence=%s",
@@ -168,8 +172,7 @@ class TranscriberOrchestrator:
         requested = recording.get("requested_language")
         if not requested:
             return await self._route_language(recording["id"], wav_path, recording["filename"])
-        routing = requested if await self._providers_for(requested) else AUTO_LANGUAGE
-        return routing, requested
+        return await self._routing(requested), requested
 
     async def _publish(
         self, recording_id: int, run_id: int, draft: Draft, models: list, language: str | None, start_ts: float
@@ -217,11 +220,39 @@ class TranscriberOrchestrator:
         """The registry's chain for *language*, off the loop: it reads the saved provider choice from disk."""
         return await asyncio.to_thread(self.provider_registry.get_all_providers, language)
 
-    async def _provider_separates(self, routing: str) -> bool:
-        """True when the provider that would take this audio names the speakers itself (#23662)."""
+    async def _routing(self, code: str) -> str:
+        """*code* when a provider takes it, else AUTO_LANGUAGE.
+
+        A chosen external provider is told the code all the same, so it refuses that language by name instead of
+        being handed the audio as if nobody knew it (#24187).
+        """
+        if await self._providers_for(code):
+            return code
+        return code if await self._external_chosen() else AUTO_LANGUAGE
+
+    async def _external_chosen(self) -> bool:
+        return await asyncio.to_thread(self.provider_registry.external_provider_chosen) is True
+
+    async def _turns_can_be_judged(self, recording: dict) -> bool:
+        """False when each turn's language would have to be heard here and no model on this host can (#24187).
+
+        The whole file then goes to the chosen provider, which detects the language or is told the configured one,
+        and the separated speakers are placed on its result.
+        """
+        if recording.get("requested_language") or not await self._external_chosen():
+            return True
+        return await asyncio.to_thread(may_load)
+
+    async def _provider_separates(self, routing: str, wav_path: str) -> bool:
+        """True when the provider that would take this audio names the speakers itself (#23662).
+
+        Not for audio it takes only in pieces: its speaker names do not carry from one piece to the next.
+        """
         for provider in await self._providers_for(routing):
             if await asyncio.to_thread(provider.is_available):
-                return getattr(provider, "diarizes", False) is True
+                if getattr(provider, "diarizes", False) is not True:
+                    return False
+                return await asyncio.to_thread(fits, wav_path, getattr(provider, "max_audio_seconds", None))
         return False
 
     async def _build_draft(self, recording: dict, wav_path: str, routing: str, language: str | None) -> Draft:
@@ -232,12 +263,11 @@ class TranscriberOrchestrator:
         second third party out.
         """
         expected = recording.get("expected_speakers")
-        # A handed-over recording's audio stays on this host, and its speakers are separated only when asked
-        # for: separating takes memory that grows with the square of the length (#23731).
-        local_only = handover_of(recording) is not None
-        separate = not local_only or bool(expected)
-        session, whole, failure = ExternalSession(given_up=local_only), None, None
-        if separate and await self._provider_separates(routing):
+        # A handed-over recording is recognised like any other (#24187). Its speakers are separated only when
+        # asked for: separating takes memory that grows with the square of the length (#23731).
+        separate = handover_of(recording) is None or bool(expected)
+        session, whole, failure = ExternalSession(), None, None
+        if separate and await self._provider_separates(routing, wav_path):
             try:
                 whole = await self.provider_registry.transcribe_with_fallback(wav_path, routing, session)
             except TranscriptionUnavailableError as exc:
@@ -248,13 +278,13 @@ class TranscriberOrchestrator:
             if whole and provider_diarizes(whole.provider, whole.segments):
                 return draft_from_provider(whole.provider, whole.segments)
         separation = await self._diarize(wav_path, expected) if separate else SeparationResult(None)
-        if env("AUTOBOT_TRANSCRIBER_SEGMENTATION") != "whole_file" and separation.turns:
+        per_turn = env("AUTOBOT_TRANSCRIBER_SEGMENTATION") != "whole_file" and separation.turns
+        if per_turn and await self._turns_can_be_judged(recording):
             route = self._turn_route(recording, wav_path, routing, language)
             return await draft_per_turn(self.provider_registry, wav_path, separation, route, session)
         if failure is not None:
             raise failure  # no turns to try instead
-        only = session if local_only else None
-        whole = whole or await self.provider_registry.transcribe_with_fallback(wav_path, routing, only)
+        whole = whole or await self.provider_registry.transcribe_with_fallback(wav_path, routing)
         if provider_diarizes(whole.provider, whole.segments):
             return draft_from_provider(whole.provider, whole.segments)
         return draft_from_whole_file(whole.provider, whole.segments, separation)
@@ -275,6 +305,7 @@ def _run_metadata(draft: Draft, models: list) -> dict:
         "separation_reason": draft.separation.reason,
         "failed_turns": draft.failed_turns,
         "noise_turns": draft.noise_turns,
+        "unrecognised_turns": json.dumps(draft.unrecognised) if draft.unrecognised else None,
         "speech_model": choice.model_id if choice else None,
         "speech_model_revision": choice.revision if choice else None,
         "speech_model_note": choice.note if choice else None,
@@ -286,7 +317,9 @@ def _failure_reason(exc: Exception) -> str:
     if isinstance(exc, (MediaLimitError, SpeechModelStalledError)):
         return str(exc)
     if isinstance(exc, TranscriptionUnavailableError):
-        return "No speech provider could transcribe this recording — " + "; ".join(exc.reasons)
+        turns = "".join(f"; {start:.2f}-{end:.2f}s {code}" for start, end, code in exc.unrecognised)
+        reasons = "; ".join(exc.reasons) + turns
+        return f"No speech provider could transcribe this recording — {reasons} [{exc.code}]"  # the page reads the code
     return "Processing failed — see backend logs"
 
 

@@ -14,5 +14,10 @@ from pydantic import BaseModel, Field
 class PricingOverrideRequest(BaseModel):
     input_per_1m: float = Field(..., gt=0, description="Input cost per 1M tokens (USD)")
     output_per_1m: float = Field(..., gt=0, description="Output cost per 1M tokens (USD)")
-    cache_read_per_1m: float = Field(0.0, ge=0)
-    cache_write_per_1m: float = Field(0.0, ge=0)
+    # An optional rate left out is not stored; the price list's is used when the price is read
+    cache_read_per_1m: float | None = Field(None, ge=0)
+    cache_write_per_1m: float | None = Field(None, ge=0)
+    # Realtime audio tokens (#16326); left out, usage of that kind has no price rather than the text price
+    audio_input_per_1m: float | None = Field(None, gt=0)
+    audio_output_per_1m: float | None = Field(None, gt=0)
+    audio_cache_read_per_1m: float | None = Field(None, ge=0)

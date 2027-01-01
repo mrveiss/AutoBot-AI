@@ -162,9 +162,10 @@ class TestWhisperDevice:
         monkeypatch.setattr(module, "_whisper_pipeline", None)
         monkeypatch.setattr(module, "_whisper_retry_at", 0.0)
         monkeypatch.setattr("autobot_shared.pinned_model_registry.load_verified", lambda repo, loader: (loader("REV"),))
+        monkeypatch.setattr(module.model_load, "local_copy", lambda _model_id: "/cache/snapshot")
         assert module.get_whisper_pipeline() is hf.return_value
         hf.assert_called_once_with(
-            "automatic-speech-recognition", model="openai/whisper-base", revision="REV", device="cpu"
+            "automatic-speech-recognition", model="/cache/snapshot", revision="REV", device="cpu"
         )
 
     def test_auto_with_cuda_is_cuda_fp16(self, monkeypatch):

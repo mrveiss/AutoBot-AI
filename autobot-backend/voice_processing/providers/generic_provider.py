@@ -10,6 +10,7 @@ for languages without specialized providers.
 Part of Issue MVA-2185.
 """
 
+import asyncio
 import os
 import time
 from typing import List, Optional
@@ -49,6 +50,8 @@ class GenericProvider(SpeechProvider):
     # recognize_google sends the audio to a third party, so this runs only when chosen: never as an automatic
     # fallback (owner rulings of 2026-10-30/31 on #18229, which replace #17781 AC3).
     is_external = True
+    #: The web service behind ``recognize_google`` publishes no limit; a minute, as for Google Cloud.
+    max_audio_seconds = 60
 
     def __init__(self):
         """Initialize generic provider with speech recognition engine."""
@@ -97,7 +100,7 @@ class GenericProvider(SpeechProvider):
             AudioInput; on an unreadable file one with empty data and ``load_error``.
         """
         try:
-            return self._wav_audio_input(audio_path)
+            return await asyncio.to_thread(self._wav_audio_input, audio_path)
         except Exception as e:
             logger.error(f"Failed to load audio file {audio_path}: {e}")
             return AudioInput(

@@ -19,7 +19,8 @@ vi.mock('@/utils/ApiClient', () => ({ default: {
   },
 } }))
 
-import { browserSpeechChosen } from '@/composables/browserSpeech'
+import { browserSpeechChosen, conversationMode } from '@/composables/browserSpeech'
+import SpeechRecognitionNotice from '@/components/speech/SpeechRecognitionNotice.vue'
 import VoiceStateRing from '../VoiceStateRing.vue'
 import VoiceMicButton from '../VoiceMicButton.vue'
 import VoiceConversationNotices from '../VoiceConversationNotices.vue'
@@ -182,6 +183,8 @@ describe('VoiceModeControls (#22349)', () => {
     const usable = label === 'the provider is chosen and configured'
     expect(options[3].label.includes('OpenAI Realtime')).toBe(usable)
     expect(Boolean(options[3].disabled)).toBe(!usable)
+    const off = selected ? 'chat.voice.realtimeProviderOff' : 'chat.voice.realtimeNotConfigured'
+    if (!usable) expect(options[3].label).toBe(off)
   })
 
   it('says that the provider lookup failed, and offers realtime after a retry', async () => {
@@ -191,6 +194,8 @@ describe('VoiceModeControls (#22349)', () => {
     await flushPromises()
     const notice = wrapper.get('[data-testid="voice-provider-failed"]')
     expect(notice.text()).toContain('common.errorBoundary.fetchError')
+    const unknown = wrapper.findComponent(BaseSelectMenu).props('options') as { label: string }[]
+    expect(unknown[3].label).toBe('chat.voice.realtimeWebrtc') // no list: nothing is said about the setting
 
     providers.down = false
     await notice.get('button').trigger('click')
@@ -228,5 +233,26 @@ describe('VoiceConversationNotices: several notices (#22861)', () => {
     expect(shown).toHaveLength(2)
     await shown[1].get('button').trigger('click')
     expect(wrapper.emitted('dismiss-notice')).toEqual([[notices[1]]])
+  })
+})
+
+describe('VoiceConversationNotices: realtime mode (#24187)', () => {
+  it('asks about recognition only in a mode that uses the choice', async () => {
+    browserSpeechChosen.value = false
+    conversationMode.value = 'walkie-talkie'
+    const wrapper = mount(VoiceConversationNotices, {
+      props: { error: null, showInsecureContext: false, origin: 'o' },
+      global: { ...global, stubs: { Icon: true, SpeechRecognitionNotice: true } },
+    })
+    const shown = () => wrapper.findComponent(SpeechRecognitionNotice).exists()
+    expect(shown()).toBe(true)
+
+    conversationMode.value = 'realtime-webrtc'
+    await nextTick()
+    expect(shown()).toBe(false)
+
+    conversationMode.value = 'walkie-talkie'
+    await nextTick()
+    expect(shown()).toBe(true)
   })
 })

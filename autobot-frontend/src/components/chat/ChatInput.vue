@@ -14,6 +14,7 @@
       class="flex flex-col gap-2 rounded-[var(--aui-radius-lg)] border bg-[var(--aui-color-surface)] p-3 transition-colors"
       :class="isInputFocused ? 'border-[var(--aui-color-border-strong)] ring-1 ring-[var(--aui-color-focus-ring)]' : 'border-[var(--aui-color-border)]'"
     >
+      <SpeechRecognitionNotice v-if="!browserSpeechInUse()" />
       <label for="chat-message-input" class="sr-only">{{ $t('chat.input.chatMessage') }}</label>
       <textarea
         id="chat-message-input"
@@ -131,6 +132,8 @@ import { useChatModelSelection } from '@/composables/chat/useChatModelSelection'
 import { useChatKnowledge } from '@/composables/chat/useChatKnowledge'
 import { useComposerUploads } from '@/composables/chat/useComposerUploads'
 import { useComposerVoice } from '@/composables/chat/useComposerVoice'
+import { browserSpeechInUse } from '@/composables/browserSpeech'
+import SpeechRecognitionNotice from '@/components/speech/SpeechRecognitionNotice.vue'
 import { useComposerSend } from '@/composables/chat/useComposerSend'
 import { MAX_CHARACTERS, resetTextareaHeight, useComposerInput } from '@/composables/chat/useComposerInput'
 import { useComposerImageGen } from '@/composables/chat/useComposerImageGen'

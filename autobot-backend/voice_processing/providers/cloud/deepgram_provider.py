@@ -10,10 +10,12 @@ API:     Deepgram Listen REST API with diarize=true
 Privacy: Audio is sent off-box, only while it is the chosen provider; a stored key is not a choice (#18233).
 """
 
+import asyncio
+from pathlib import Path
 from typing import List, Optional
 
 from autobot_shared.logging_manager import get_logger
-from voice_processing.providers import ProviderFailed, TranscriptSegment, failures_as_provider_failed
+from voice_processing.providers import AUTO_LANGUAGE, ProviderFailed, TranscriptSegment, failures_as_provider_failed
 from voice_processing.providers.cloud.base import _DEFAULT_TIMEOUT, CloudSpeechProvider, service_address
 
 logger = get_logger(__name__)
@@ -23,13 +25,14 @@ class DeepgramProvider(CloudSpeechProvider):
     """Deepgram batch-transcription provider with built-in speaker diarization."""
 
     _api_key_env = "DEEPGRAM_API_KEY"
+    detects_language = True
 
     async def transcribe(self, audio_path: str, language: Optional[str] = None) -> List[TranscriptSegment]:
         """Transcribe audio via Deepgram Listen API."""
         key = await self._ready_key(audio_path)
         with failures_as_provider_failed(self.provider_name):
-            with open(audio_path, "rb") as fh:
-                audio_bytes = fh.read()
+            audio_bytes = await asyncio.to_thread(Path(audio_path).read_bytes)
+            language = None if language == AUTO_LANGUAGE else language
             return await self._call_api(audio_bytes, language, key)
 
     async def _call_api(self, audio_bytes: bytes, language: Optional[str], key: str) -> List[TranscriptSegment]:
@@ -37,6 +40,8 @@ class DeepgramProvider(CloudSpeechProvider):
         params = {"diarize": "true", "punctuate": "true", "utterances": "false"}
         if language:
             params["language"] = language
+        else:
+            params["detect_language"] = "true"  # without it the service assumes English
         headers = {
             "Authorization": self._auth_header(key),
             "Content-Type": "audio/wav",

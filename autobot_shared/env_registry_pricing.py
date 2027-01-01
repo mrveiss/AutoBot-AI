@@ -104,9 +104,10 @@ register_env_var(
         default=10.0,
         description=(
             "Bound, in seconds, on a pricing refresh that somebody waits for: the first one at startup "
-            "(#16230), and the one a cost event asks for on a cold cache (#24192). Exceeding the bound "
-            "is non-fatal: the cache stays cold, budget.py refuses the cost event rather than recording "
-            "zero, and the next scheduled tick fills the cache."
+            "(#16230), the one a cost event asks for on a cold cache (#24192), and the one a realtime "
+            "voice call asks for when the list is cold or stale (#16326). Exceeding the bound is "
+            "non-fatal: the cache stays as it was, budget.py refuses the cost event rather than "
+            "recording zero, and the next scheduled tick fills the cache."
         ),
         component="pricing",
     )

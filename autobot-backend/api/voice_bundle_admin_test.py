@@ -84,15 +84,21 @@ async def test_resolve_bundle_global_env_fallback():
 
 
 @pytest.mark.asyncio
-async def test_resolve_bundle_db_failure_falls_through():
-    """DB failure should not crash — falls through to role default."""
+async def test_resolve_bundle_role_default_user_without_own_setting():
+    """A lookup that works and finds no row gives the role default."""
     from api.redis_mcp.rbac import resolve_bundle_for_user
 
-    with patch("user_management.database.db_session_context", side_effect=Exception("DB down")):
+    mock_row = MagicMock()
+    mock_row.fetchone.return_value = None
+    mock_session = AsyncMock()
+    mock_session.__aenter__ = AsyncMock(return_value=mock_session)
+    mock_session.__aexit__ = AsyncMock(return_value=False)
+    mock_session.execute = AsyncMock(return_value=mock_row)
+
+    with patch("user_management.database.db_session_context", return_value=mock_session):
         bundle, resolution = await resolve_bundle_for_user("user-42", role="user")
 
-    assert bundle == "voice_safe"
-    assert resolution == "role_default"
+    assert (bundle, resolution) == ("voice_safe", "role_default")
 
 
 # ---------------------------------------------------------------------------

@@ -38,10 +38,7 @@ async def override_model_pricing(
     pricing = ModelPricing(
         provider=provider,
         model_id=model,
-        input_per_1m=body.input_per_1m,
-        output_per_1m=body.output_per_1m,
-        cache_read_per_1m=body.cache_read_per_1m,
-        cache_write_per_1m=body.cache_write_per_1m,
+        **body.model_dump(),  # only what was typed
         updated_at=datetime.now(tz=timezone.utc),
         source="override",
     )

@@ -6239,18 +6239,6 @@
       "submit": "Subir y procesar",
       "uploading": "Subiendo…"
     },
-    "asr": {
-      "heading": "Proveedor de voz a texto",
-      "help": "Elija qué proveedor en la nube transcribe las grabaciones. Solo se pueden seleccionar proveedores con una clave API configurada en el servidor. Elegir un proveedor en la nube significa que el audio se le envía para procesarlo.",
-      "loading": "Cargando proveedores…",
-      "empty": "No hay proveedores de voz a texto disponibles. Configure una clave API de un proveedor en el servidor para activar la transcripción en la nube.",
-      "activeProvider": "Proveedor activo",
-      "selectPlaceholder": "Seleccione un proveedor…",
-      "optionNotConfigured": "{name} — sin configurar",
-      "saving": "Guardando…",
-      "notConfigured": "sin configurar",
-      "notConfiguredHelp": "Los proveedores marcados «sin configurar» necesitan una clave API en el servidor antes de poder seleccionarse."
-    },
     "unsaved": {
       "title": "Texto sin guardar",
       "explain": "Este texto se perderá si continúa. Cópielo si aún lo necesita.",

@@ -29,12 +29,13 @@ from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_MODEL, is_language_speech_model
 from llm_shared.torch_loader import LazyAttr, lazy_torch, modules_available, recorded_failure
-from media.audio import cpu_fallback, model_load
+from media.audio import cpu_fallback, model_load, model_use
 from media.audio.container import identify_bytes
 from media.audio.decode import UNDECODABLE_MESSAGE, NotPcmWavError, UndecodableAudioError, decode_audio_bytes
 from media.audio.input_length import wav_seconds as _wav_seconds  # noqa: F401  (re-exported)
 from media.audio.mime_suffixes import WHISPER_MIME_SUFFIXES, suffix_for_mime  # noqa: F401  (re-exported)
-from media.audio.speech_input import pcm_for_model
+from media.audio.model_gate import may_load  # re-exported: callers ask the pipeline (#24187)
+from media.audio.speech_input import WhisperTranscription, pcm_for_model
 from media.audio.wav_reader import open_wav
 
 # Optional: transformers Whisper pipeline for transcription, resolved on first use. Importing transformers here
@@ -155,22 +156,6 @@ WHISPER_MODEL = SPEECH_TO_TEXT_MODEL  # the one definition: autobot_shared/ssot_
 WHISPER_LOAD_RETRY_SECONDS = env_float("AUTOBOT_WHISPER_LOAD_RETRY_SECONDS", 60.0)
 
 
-@dataclass(frozen=True)
-class WhisperTranscription:
-    """What Whisper returned, before any caller-specific shaping (#17780).
-
-    Deliberately NOT the result dict either caller returns: the two disagree on
-    field names, on the confidence floor for empty text, and on whether a
-    silence-hallucination filter applies. Those are real differences in what the
-    two features promise, so they stay with the callers; only the inference is
-    shared.
-    """
-
-    text: str
-    language: str
-    chunks: list
-
-
 def whisper_device_kwargs() -> dict:
     """Extra ``pipeline()`` kwargs for ``AUTOBOT_WHISPER_DEVICE`` (#17778).
 
@@ -241,20 +226,24 @@ def loaded_whisper_pipeline() -> Any | None:
 def get_whisper_pipeline() -> Any | None:
     """Lazy-load the Whisper pipeline; None if unavailable (thread-safe). BLOCKING on first use.
 
-    Public since #17780. Call it from a worker thread (``asyncio.to_thread``), never
-    on the event loop -- the first call downloads/loads the model. Use
-    :func:`whisper_loadable` for a cheap availability check.
+    Public since #17780. Call it from a worker thread (``asyncio.to_thread``), never on the event loop --
+    the first call downloads/loads the model. Use :func:`whisper_loadable` for a cheap availability check.
 
     Raises:
         ModelIntegrityError: the cached model does not match its pin. Remembered, so
             every later call raises too.
     """
-    if not _TRANSFORMERS_AVAILABLE:
+    if not _TRANSFORMERS_AVAILABLE or not may_load():
         return None
     if _whisper_pipeline is not None:
         return _whisper_pipeline
+    global _whisper_integrity_error  # noqa: PLW0603
     model_load.needs(WHISPER_MODEL)
     with _whisper_pipeline_lock:
+        if _whisper_integrity_error is not None:  # replaced files are tried again
+            from media.audio import recorded_model  # it imports this module
+
+            _whisper_integrity_error = recorded_model.still_failing(WHISPER_MODEL, _whisper_integrity_error)
         if _whisper_integrity_error is not None:
             raise _whisper_integrity_error
         if _whisper_pipeline is None and time.monotonic() >= _whisper_retry_at:
@@ -271,10 +260,13 @@ def build_speech_pipeline(model_id: str, revision: str, off_card: bool = False) 
 
     def build(on_cpu: bool) -> Any:
         kwargs, model = cpu_fallback.load_kwargs(whisper_device_kwargs, on_cpu), model_id  # #20095
-        if is_language_speech_model(model_id):
-            model = _local_copy(model_id)
-            if kwargs["device"] == "cpu":
-                kwargs = {**kwargs, "torch_dtype": "float32"}  # stored as float16, which a CPU computes badly
+        from voice_processing.providers import selection  # here: it loads the cloud providers
+
+        language = is_language_speech_model(model_id)
+        if language or model_id == WHISPER_MODEL or selection.recognition_choice() != selection.LOCAL:
+            model = model_load.local_copy(model_id)  # then the hub is asked nothing (#24187)
+        if language and kwargs["device"] == "cpu":
+            kwargs = {**kwargs, "torch_dtype": "float32"}  # stored as float16, which a CPU computes badly
         return hf_pipeline("automatic-speech-recognition", model=model, revision=revision, **kwargs)
 
     rebuild = partial(cpu_fallback.load_again, model_id, partial(build_speech_pipeline, off_card=True))
@@ -283,8 +275,14 @@ def build_speech_pipeline(model_id: str, revision: str, off_card: bool = False) 
 
 def _swap_pipeline(pipe: Any, fresh: Any) -> None:
     global _whisper_pipeline  # noqa: PLW0603
-    if _whisper_pipeline is pipe:
-        _whisper_pipeline = fresh
+    if _whisper_pipeline is not pipe:
+        return
+    _whisper_pipeline = fresh
+    model_use.forget_pipeline(pipe)
+    if fresh is None:
+        model_use.no_longer_loaded(WHISPER_MODEL)
+    else:
+        model_use.register_pipeline(fresh, WHISPER_MODEL)
 
 
 cpu_fallback.on_unusable(_swap_pipeline)
@@ -302,34 +300,30 @@ def _on_engine(pipe: Any, seconds: float | None, call: Callable[[Any], Any]) -> 
         return cpu_fallback.retry_on_cpu(pipe, call, renew)
 
 
-def _local_copy(model_id: str) -> str:
-    """The cached directory of *model_id*: loading from it asks the hub nothing (#20110)."""
-    from autobot_shared.pinned_model_registry import cached_snapshot
-
-    if (folder := cached_snapshot(model_id)) is None:
-        raise FileNotFoundError(f"{model_id} is not completely in the model cache")
-    return folder
-
-
 def _attempt_load() -> None:
     """One load attempt; the caller holds ``_whisper_pipeline_lock``. Records failure state."""
     global _whisper_pipeline, _whisper_retry_at, _whisper_integrity_error  # noqa: PLW0603
     try:
-        # #17780: pinned and integrity-verified through `load_verified`, the
-        # canonical path. #17124: assigning the model before
-        # `verify_cached_model` ran left a tampered model reachable when a
-        # broad `except` swallowed `ModelIntegrityError`.
+        # #17780: verified by `load_verified`. #17124: assign only after, or a swallowed integrity error keeps it.
         from autobot_shared.pinned_model_registry import ModelIntegrityError, load_verified
+        from media.audio import recorded_model  # it imports this module
 
-        (_whisper_pipeline,) = load_verified(
-            WHISPER_MODEL, lambda revision: build_speech_pipeline(WHISPER_MODEL, revision)
-        )
+        with model_use.holding(WHISPER_MODEL, from_files=True):  # not removed under the load (#24022)
+            (_whisper_pipeline,) = load_verified(
+                WHISPER_MODEL, lambda revision: build_speech_pipeline(WHISPER_MODEL, revision)
+            )
+            model_use.register_pipeline(_whisper_pipeline, WHISPER_MODEL)
+            model_use.stays_loaded(WHISPER_MODEL)
         logger.info("Whisper pipeline loaded: %s on %s", WHISPER_MODEL, whisper_device())
+    except model_use.BeingRemoved:
+        logger.info("Whisper model not loaded: it is being removed")  # half removed files are no failed load
     except ModelIntegrityError as exc:
         logger.error("SECURITY: Whisper model failed its integrity check; refusing to serve: %s", exc)
         _whisper_integrity_error = exc
+        recorded_model.mark_damaged(WHISPER_MODEL)
         raise
     except Exception as exc:
+        recorded_model.check_after_failed_load(WHISPER_MODEL)
         logger.warning("Failed to load Whisper pipeline (retry in %.0fs): %s", WHISPER_LOAD_RETRY_SECONDS, exc)
         _whisper_pipeline = None
         _whisper_retry_at = time.monotonic() + WHISPER_LOAD_RETRY_SECONDS
@@ -363,7 +357,8 @@ def _call_pipe(
         return model_pipe(given, return_timestamps=timestamps, generate_kwargs=generate_kwargs or {})
 
     seconds = len(inputs["raw"]) / inputs["sampling_rate"] if isinstance(inputs, dict) else None  # for its budget
-    return _as_transcription(_on_engine(pipe, seconds, call))
+    with model_use.transcribing(pipe):  # its files are not removed under a transcription (#24022)
+        return _as_transcription(_on_engine(pipe, seconds, call))
 
 
 def transcribe_path(
@@ -573,15 +568,18 @@ def _transcribe_file_blocking(path: str, language: str) -> str | None:
 async def transcribe_file(path: str, *, language: str = "", timeout: float | None = None) -> str | None:
     """Transcribe a local audio file on this node with the one pinned pipeline (#20604).
 
-    The single entry point for callers that hold a file path and want text (the
-    knowledge-base audio connector, ``NPUClient.transcribe_audio``). Audio never
-    leaves this node: there is no HTTP hop, and no NPU transcription route exists
-    for one to use. Returns None when the pipeline is unavailable, so the caller
-    can fall back; raises ``asyncio.TimeoutError`` once *timeout* seconds have passed AND the inference
-    thread has ended, so the caller's fallback never runs beside it (#23121). An inference past its own
-    budget is not waited for: :class:`TranscriptionEngineHung` is raised. A first model load has no budget, so a
-    caller that arrives during one waits for it past *timeout*.
+    The single entry point for callers that hold a file path and want text
+    (``NPUClient.transcribe_audio``). A chosen external provider gets the file (#24187); else it is
+    recognised on this node, with no HTTP hop: no NPU transcription route exists. Returns None when the
+    pipeline is unavailable, so the caller can fall back; raises ``asyncio.TimeoutError`` once *timeout*
+    seconds have passed AND the inference thread has ended, so the caller's fallback never runs beside it
+    (#23121). An inference past its own budget is not waited for: :class:`TranscriptionEngineHung` is
+    raised. A first model load has no budget, so a caller that arrives during one waits for it past *timeout*.
     """
+    from voice_processing import by_choice
+
+    if (text := await by_choice.file_text(path, language)) is not None:
+        return text
     work, needed = _in_thread(_transcribe_file_blocking, path, language)
     try:
         return await asyncio.wait_for(asyncio.shield(work), timeout)

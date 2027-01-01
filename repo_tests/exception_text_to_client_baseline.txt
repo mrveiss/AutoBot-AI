@@ -188,7 +188,6 @@ autobot-backend/tools/tool_registry.py::ToolRegistry.crawl_site::return-dict::23
 autobot-backend/tools/tool_registry.py::ToolRegistry.extract_structured_data::return-dict::23bc3d28
 autobot-backend/tools/tool_registry.py::ToolRegistry.map_site::return-dict::23bc3d28
 autobot-backend/tools/tool_registry.py::ToolRegistry.scrape_url::return-dict::23bc3d28
-autobot-backend/transcriber/routes/providers.py::set_provider::HTTPException::f198836b
 autobot-backend/transcriber/routes/transcripts.py::merge_speakers::HTTPException::760f6653
 autobot-backend/utils/command_utils.py::execute_shell_command::return-dict::3b09cd40
 autobot-backend/utils/gpu_optimization/optimization_strategies.py::enable_mixed_precision::return-dict::91c0fa09

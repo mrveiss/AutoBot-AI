@@ -4,6 +4,7 @@
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BaseButton, BaseModal, isHttpError } from '@autobot/ui'
+import SpeechModelHint from '@/components/speech/SpeechModelHint.vue'
 import { useTranscriberApi, type Recording } from '@/composables/transcriber/useTranscriberApi'
 import { createLogger } from '@/utils/debugUtils'
 
@@ -79,6 +80,7 @@ async function run() {
         {{ t('transcriber.rerun.language') }}
         <input v-model="language" type="text" maxlength="3" />
       </label>
+      <SpeechModelHint :language="language" />
       <p v-if="needsConfirm" role="alert">{{ t('transcriber.rerun.confirmCorrections') }}</p>
       <p v-if="message" role="alert">{{ message }}</p>
     </div>

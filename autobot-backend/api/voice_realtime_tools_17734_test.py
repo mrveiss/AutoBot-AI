@@ -41,7 +41,9 @@ def test_servers_that_do_not_answer_are_a_failure_not_an_empty_toolset():
     client = MagicMock()
     client.__aenter__ = AsyncMock(side_effect=ConnectionRefusedError("down"))
     client.__aexit__ = AsyncMock(return_value=False)
-    with patch("services.realtime_mcp_bridge._get_mcp_client_class", return_value=lambda uri: client):
+    resolved = AsyncMock(return_value=("voice_safe", "role_default"))
+    own_setting = patch("api.redis_mcp.rbac.resolve_bundle_for_user", resolved)
+    with own_setting, patch("services.realtime_mcp_bridge._get_mcp_client_class", return_value=lambda uri: client):
         response = _get_tools(RealtimeMCPBridge(server_uris=["http://mcp.invalid"]))
 
     assert response.status_code == 500

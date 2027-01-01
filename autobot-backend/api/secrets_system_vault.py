@@ -30,6 +30,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.secrets_vault import VaultKind, VaultRef
 from models.secret import Secret
 from services.envelope_secrets_service import AmbiguousSecretError, SecretAccessError, SecretConflictError
+from services.provider_key_generation import announce_change
 from services.provider_key_vault import evict_hydrated_key, refresh_hydrated_key
 from services.secret_names import ReservedSecretNameError
 
@@ -125,6 +126,7 @@ async def create_system_vault_secret(request: SecretCreateRequest, owner_id: str
             raise error_for(exc) from None  # the fixed 409 (#17850); the route re-raises an HTTPException as is
         await session.commit()
         refresh_hydrated_key(secret.name, request.value)  # #22614: a saved provider key applies without a restart
+        await announce_change()  # #24187: and in the other processes
         return {**_summary(secret), "already_existed": True} if secret.already_existed else _summary(secret)
     raise RuntimeError("get_session() yielded no session")  # pragma: no cover -- defensive, generator always yields
 
@@ -175,6 +177,7 @@ async def rotate_system_vault_secret(
         )
         await session.commit()
         refresh_hydrated_key(secret.name, value)  # #22614: a rotated provider key applies without a restart
+        await announce_change()  # #24187: and in the other processes
         return _summary(secret)
     return None  # pragma: no cover -- defensive, generator always yields
 
@@ -242,6 +245,7 @@ async def delete_system_vault_secret(
         await session.commit()
         if name:
             evict_hydrated_key(name)  # #22614: a deleted provider key stops resolving in this process
+            await announce_change()
         return True
     return False  # pragma: no cover -- defensive, generator always yields
 

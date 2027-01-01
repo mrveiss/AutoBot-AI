@@ -48,7 +48,11 @@ class VoiceInterface:
                 "this host only for the selected speech provider."
             )
         self.preferred_tts = self.voice_config.get("preferred_tts", "pyttsx3")
-        self.stt_language = self.voice_config.get("stt_language", "en").split("-")[0].lower()
+        from voice_processing.providers import AUTO_LANGUAGE
+
+        # Unset is unnamed, and the registry decides what an unnamed language is sent as (#24187).
+        stt = str(self.voice_config.get("stt_language") or "").split("-")[0].strip().lower()
+        self.stt_language = stt or AUTO_LANGUAGE
 
     def _load_config(self, config_path: str) -> dict:
         """Load YAML configuration from file path via the shared loader (#17855).

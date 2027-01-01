@@ -42,6 +42,7 @@ Issue #1330: Language switcher component in Settings
           </select>
           <Icon name="chevron-down" class="select-icon" aria-hidden="true" />
         </div>
+        <SpeechModelHint :language="selectedLanguage" />
       </fieldset>
     </div>
   </form>
@@ -57,6 +58,7 @@ import { useNotificationBus } from '@/composables/useNotificationBus'
 import { createLogger } from '@/utils/debugUtils'
 import { useAnnounce } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
+import SpeechModelHint from '@/components/speech/SpeechModelHint.vue'
 
 const logger = createLogger('LanguageSettingsPanel')
 const { t } = useI18n()

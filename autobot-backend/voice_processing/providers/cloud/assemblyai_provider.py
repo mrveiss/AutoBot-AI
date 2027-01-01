@@ -11,11 +11,12 @@ Privacy: Audio is sent off-box, only while it is the chosen provider; a stored k
 """
 
 import asyncio
+from pathlib import Path
 from typing import List, Optional
 
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
-from voice_processing.providers import ProviderFailed, TranscriptSegment, failures_as_provider_failed
+from voice_processing.providers import AUTO_LANGUAGE, ProviderFailed, TranscriptSegment, failures_as_provider_failed
 from voice_processing.providers.cloud.base import _DEFAULT_TIMEOUT, CloudSpeechProvider, service_address
 
 logger = get_logger(__name__)
@@ -41,13 +42,14 @@ class AssemblyAIProvider(CloudSpeechProvider):
     """AssemblyAI batch-transcription provider with speaker diarization."""
 
     _api_key_env = "ASSEMBLYAI_API_KEY"
+    detects_language = True
 
     async def transcribe(self, audio_path: str, language: Optional[str] = None) -> List[TranscriptSegment]:
         """Upload, submit, poll AssemblyAI; return diarized segments."""
+        language = None if language == AUTO_LANGUAGE else language
         key = await self._ready_key(audio_path)
         with failures_as_provider_failed(self.provider_name):
-            with open(audio_path, "rb") as fh:
-                audio_bytes = fh.read()
+            audio_bytes = await asyncio.to_thread(Path(audio_path).read_bytes)
             upload_url = await self._upload(audio_bytes, key)
             transcript_id = await self._submit(upload_url, language, key)
             return await self._poll(transcript_id, language, key)
@@ -70,6 +72,8 @@ class AssemblyAIProvider(CloudSpeechProvider):
         payload: dict = {"audio_url": upload_url, "speaker_labels": True}
         if language:
             payload["language_code"] = language
+        else:
+            payload["language_detection"] = True
         async with _api_request("POST", "transcript", headers=self._headers(key), json=payload) as resp:
             if resp.status != 200:
                 raise RuntimeError(f"AssemblyAI submit failed: {resp.status}")

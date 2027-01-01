@@ -45,6 +45,9 @@ export interface PricingOverrideInput {
   output_per_1m: number
   cache_read_per_1m?: number | null
   cache_write_per_1m?: number | null
+  audio_input_per_1m?: number | null
+  audio_output_per_1m?: number | null
+  audio_cache_read_per_1m?: number | null
 }
 
 export interface UseAdminPricingApiReturn {

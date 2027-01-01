@@ -19,5 +19,5 @@ class RealtimeSessionSummary(BaseModel):
     input_tokens: int
     output_tokens: int
     tool_calls: int
-    estimated_cost_usd: float
+    estimated_cost_usd: float | None  # None: unknown, never zero (#16326)
     disconnect_reason: str
