@@ -39,6 +39,7 @@ import asyncio
 import time
 from urllib.parse import urlparse
 
+from autobot_shared.http_body import read_limited
 from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
@@ -190,7 +191,8 @@ async def _fetch_jina_impl(url: str, timeout: float) -> str | None:
             suppress_error_log=True,
         ) as resp:
             if resp.status == 200:
-                return await resp.text(encoding="utf-8", errors="replace")
+                body, longer = await read_limited(resp, WEB_FETCH_MAX_BYTES)
+                return None if longer else body.decode("utf-8", errors="replace")
     except Exception as exc:
         logger.debug("Jina fetch failed for %s: %s", url, exc)
     return None
@@ -203,7 +205,7 @@ async def _fetch_bs4(url: str, timeout: float) -> tuple[str | None, int | None, 
     the caller dispatches on what the server said the body is (#18826).
     The body is decoded in its declared charset (:func:`decode_body`), not always UTF-8.
 
-    Single round-trip (#7459): streams the response body in 64 KiB chunks,
+    Single round-trip (#7459): streams the response body (:func:`read_limited`),
     enforces ``WEB_FETCH_MAX_BYTES``, and returns ``("", status, content_type)`` for empty
     bodies — the prior implementation issued a 1-byte probe request and
     then re-fetched the full URL, doubling HTTP load on every fast-path
@@ -230,11 +232,9 @@ async def _fetch_bs4(url: str, timeout: float) -> tuple[str | None, int | None, 
             "GET", url, headers=headers, timeout=aio_timeout, max_redirects=_MAX_REDIRECTS
         ) as resp:
             content_type = resp.headers.get("Content-Type")
-            content = b""
-            async for chunk in resp.content.iter_chunked(65536):
-                content += chunk
-                if len(content) > WEB_FETCH_MAX_BYTES:
-                    return None, None, None  # too large
+            content, longer = await read_limited(resp, WEB_FETCH_MAX_BYTES)
+            if longer:
+                return None, None, None  # too large
             if not content:
                 return "", resp.status, content_type
             return decode_body(content, content_type), resp.status, content_type
