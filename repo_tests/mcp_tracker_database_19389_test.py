@@ -275,7 +275,7 @@ def test_each_redis_diagnostic_of_the_readme_runs_the_checked_in_script(section:
     assert "$AUTOBOT_REDIS_" not in readme, "a command reads a setting the reader's shell does not hold"
     block = readme.split(section, 1)[1].split("```bash\n", 1)[1].split("```", 1)[0]
     lines = block.splitlines()
-    told = next(at for at, line in enumerate(lines) if line.startswith("#") and "Redis connection" in line)
+    told = next(at for at, line in enumerate(lines) if "Redis connection" in line)
     assert lines[told + 1] == "bash check-redis.sh"
     assert (_TRACKER / "check-redis.sh").is_file()
 
