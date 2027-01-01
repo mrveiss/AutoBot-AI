@@ -6,8 +6,6 @@
 
 from __future__ import annotations
 
-import uuid
-
 import pytest
 
 from models.heartbeat import AgentRuntimeState, HeartbeatStatus, holds_automatic_pause, is_automatic_pauser
@@ -23,7 +21,7 @@ AUTOMATIC = [
     " ",
     None,
 ]
-PEOPLE = [str(uuid.uuid4()), "principal-7", "admin", "alice", "user", "user:alice"]
+PEOPLE = ["00000000-0000-4000-8000-000000008734", "principal-7", "admin", "alice", "user", "user:alice"]
 
 
 def _state(paused_by: str | None, status: HeartbeatStatus = HeartbeatStatus.PAUSED) -> AgentRuntimeState:

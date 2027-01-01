@@ -47,8 +47,9 @@ AGENT = "agent-42"
 BUDGET = "budget_policy:policy-1"
 PAUSED, ACTIVE, ERROR = (s.value for s in (HeartbeatStatus.PAUSED, HeartbeatStatus.ACTIVE, HeartbeatStatus.ERROR))
 OFF = HeartbeatStatus.DISABLED.value
-MANAGER = {"id": str(uuid.uuid4()), "username": "alice", "role": "user"}
-ADMIN = {"id": str(uuid.uuid4()), "username": "boss", "role": "admin"}
+# Fixed ids: some tests are parametrized with them, and every xdist worker has to collect the same names.
+MANAGER = {"id": "00000000-0000-4000-8000-000000008731", "username": "alice", "role": "user"}
+ADMIN = {"id": "00000000-0000-4000-8000-000000008732", "username": "boss", "role": "admin"}
 
 
 class Harness:
@@ -256,7 +257,9 @@ async def test_an_admin_ends_an_automatic_pause_at_once(harness, role, paused_by
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("paused_by", [str(uuid.uuid4()), "principal-1", "admin", "user", "user:alice"])
+@pytest.mark.parametrize(
+    "paused_by", ["00000000-0000-4000-8000-000000008733", "principal-1", "admin", "user", "user:alice"]
+)
 async def test_a_pause_a_person_made_ends_without_a_request(harness, paused_by):
     harness.agent(paused_by)
 
