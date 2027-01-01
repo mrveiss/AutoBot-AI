@@ -5,6 +5,8 @@
 /**
  * #22388: the one streaming send. The body it really sends is compiled against the request model that
  * the generated api.ts declares for POST /api/chat/stream, so a body that diverges fails here.
+ * That model ends in an index signature, so the compiler accepts any extra key: the sent keys are
+ * therefore also compared with the properties the model declares by name.
  */
 import { resolve } from 'node:path'
 import ts from 'typescript'
@@ -15,8 +17,8 @@ import { ApiClient } from '@/utils/ApiClient'
 // Never written to disk: the compiler host serves it from memory, next to `types/`.
 const VIRTUAL = resolve(__dirname, '../../__chat_stream_contract__.ts')
 
-/** The type errors of `body` used as the route's request body; empty when it fits. */
-function typeErrors(body: unknown): string[] {
+/** A program in which `body` is used as the route's request body. */
+function compileAsBody(body: unknown): ts.Program {
   const source = [
     "import type { paths } from './types/generated/api'",
     "type Body = NonNullable<paths['/api/chat/stream']['post']['requestBody']>['content']['application/json']",
@@ -37,10 +39,24 @@ function typeErrors(body: unknown): string[] {
   host.fileExists = (file) => file === VIRTUAL || fileExists(file)
   host.getSourceFile = (file, language, ...rest) =>
     file === VIRTUAL ? ts.createSourceFile(file, source, language, true) : getSourceFile(file, language, ...rest)
-  const program = ts.createProgram([VIRTUAL], options, host)
+  return ts.createProgram([VIRTUAL], options, host)
+}
+
+/** The type errors of `body` used as the route's request body; empty when it fits. */
+function typeErrors(program: ts.Program): string[] {
   return ts
     .getPreEmitDiagnostics(program, program.getSourceFile(VIRTUAL))
     .map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'))
+}
+
+/** The keys of `body` the request model does not declare by name; its index signature declares none. */
+function undeclaredKeys(program: ts.Program, body: unknown): string[] {
+  const alias = program.getSourceFile(VIRTUAL)?.statements.find(ts.isTypeAliasDeclaration)
+  if (!alias) throw new Error('the Body type is missing from the compiled source')
+  const model = program.getTypeChecker().getTypeAtLocation(alias.name)
+  const declared = new Set(model.getProperties().map((property) => property.getName()))
+  expect(declared).toContain('session_id') // an unresolved model would declare nothing
+  return Object.keys(body as object).filter((key) => !declared.has(key))
 }
 
 function clientReplying(reply: Response) {
@@ -61,11 +77,24 @@ describe('ApiClient.sendStreamingMessage (#22388)', () => {
     expect(endpoint).toBe('/api/chat/stream')
     expect(init?.method).toBe('POST')
     expect(init?.body).toMatchObject({ content: 'hello', session_id: 'chat-1' })
-    expect(typeErrors(init?.body)).toEqual([])
+    const program = compileAsBody(init?.body)
+    expect(typeErrors(program)).toEqual([])
+    expect(undeclaredKeys(program, init?.body)).toEqual([])
+  })
+
+  it('known-bad control: a misnamed optional key is undeclared although it compiles', { timeout: 120_000 }, async () => {
+    const { client, send } = clientReplying(new Response(STREAM))
+    await client.sendStreamingMessage('hello', 'chat-1')
+    const misnamed = { ...(send.mock.calls[0][1]?.body as object), langauge: 'lv' }
+
+    const program = compileAsBody(misnamed)
+
+    expect(typeErrors(program)).toEqual([]) // the compiler alone does not notice it
+    expect(undeclaredKeys(program, misnamed)).toEqual(['langauge'])
   })
 
   it('known-bad control: the old repository body does not fit', { timeout: 120_000 }, () => {
-    const errors = typeErrors({ message: 'hello', chat_id: 'chat-1', stream: true })
+    const errors = typeErrors(compileAsBody({ message: 'hello', chat_id: 'chat-1', stream: true }))
 
     expect(errors.join('\n')).toMatch(/message/)
   })
