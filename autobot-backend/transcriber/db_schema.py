@@ -304,3 +304,11 @@ ALTER TABLE transcript_versions ADD COLUMN unrecognised_turns TEXT;
 """,
     )
 )
+# How each version's speakers were separated, windows and settings, so that runs can be compared (#23944).
+MIGRATIONS.append(
+    (
+        17,
+        "CREATE TABLE IF NOT EXISTS separation_runs (recording_id INTEGER NOT NULL REFERENCES recordings(id) "
+        "ON DELETE CASCADE, version INTEGER NOT NULL, method TEXT NOT NULL, PRIMARY KEY (recording_id, version));",
+    )
+)

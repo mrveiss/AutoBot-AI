@@ -71,6 +71,10 @@ class RecordingOut(BaseModel):
     expected_speakers: int | None = None
     failed_turns: int = 0
     noise_turns: int = 0
+    #: More than one: the shown transcript's speakers were separated in parts (#23944).
+    separation_windows: int | None = None
+    #: The number of speakers asked for, when fewer were found.
+    separation_requested_speakers: int | None = None
     speech_model: str | None = None
     speech_model_revision: str | None = None
     speech_model_note: str | None = None

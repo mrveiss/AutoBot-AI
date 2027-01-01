@@ -44,6 +44,8 @@ class SeparationResult:
     reason: str | None = None
     #: The turns with no two speakers at once, for cutting audio; empty when the separator gives none.
     exclusive_turns: list = field(default_factory=list)
+    #: Windows and settings the local separation used (#23944); None when it did not run here.
+    method: dict | None = None
 
 
 def library_missing() -> SeparationResult:
@@ -84,7 +86,8 @@ async def run_separation(service, wav_path: str, expected_speakers: int | None =
         return SeparationResult(SEPARATION_FAILED, reason=REASON_ERROR)
     logger.info("Speaker separation: %d turns", len(turns))
     exclusive = getattr(turns, "exclusive", None) or []
-    return SeparationResult(SEPARATION_RAN, turns=turns, exclusive_turns=exclusive)
+    method = getattr(turns, "method", None)
+    return SeparationResult(SEPARATION_RAN, turns=turns, exclusive_turns=exclusive, method=method)
 
 
 SINGLE_SPEAKER_LABEL = "SPEAKER_00"
@@ -122,6 +125,8 @@ class Draft:
 async def store_draft(db: Database, recording_id: int, draft: Draft, language: str | None) -> tuple[int, int]:
     """Write speakers and segments as a new, not yet visible version; return ``(version, speaker count)``."""
     version = await db.next_version(recording_id)
+    if draft.separation.method is not None:
+        await db.record_separation_method(recording_id, version, draft.separation.method)
     speaker_ids: dict[str, int] = {}
     for label in draft.labels():
         spoken = draft.speaker_languages.get(label) or language

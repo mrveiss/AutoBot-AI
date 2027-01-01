@@ -33,6 +33,10 @@ const notices = computed(() => {
     list.push(t(`transcriber.notices.separation.${status}`))
     list.push(t(te(key) ? key : 'transcriber.notices.separationReason.error'))
   }
+  const parts = props.recording.separation_windows ?? 1
+  if (parts > 1) list.push(t('transcriber.notices.separatedInWindows', { parts }))
+  const requested = props.recording.separation_requested_speakers
+  if (requested) list.push(t('transcriber.notices.fewerSpeakersThanRequested', { requested }))
   const { failed_turns: failed, noise_turns: noise } = props.recording
   if (failed) list.push(t('transcriber.notices.failedTurns', { count: failed }))
   if (noise) list.push(t('transcriber.notices.noiseTurns', { count: noise }))

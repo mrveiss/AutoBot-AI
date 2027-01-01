@@ -70409,6 +70409,10 @@ export interface components {
              * @default 0
              */
             noise_turns: number;
+            /** Separation Windows */
+            separation_windows?: number | null;
+            /** Separation Requested Speakers */
+            separation_requested_speakers?: number | null;
             /** Speech Model */
             speech_model?: string | null;
             /** Speech Model Revision */

@@ -6,9 +6,11 @@
 
 The library compares every speaker sample with every other one, so clustering memory grows with the square of
 their number. A process the kernel kills for that never reaches the fallback that stores a transcript without
-speakers. The samples can be counted from the segmentation result, before any of that memory is taken.
+speakers. The samples can be counted from the segmentation result, before any of that memory is taken. A run
+refused here, or one that runs out of memory, is separated in windows instead (#23944).
 """
 
+import errno
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +18,7 @@ import numpy as np
 
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
+from media.audio.cpu_fallback import is_out_of_memory
 from media.audio.diarization_loader import REASON_MEMORY, SeparationError
 
 logger = get_logger(__name__)
@@ -81,6 +84,18 @@ def available_memory_bytes() -> int:
     available = int(psutil.virtual_memory().available)
     limited = cgroup_headroom_bytes()
     return available if limited is None else min(available, limited)
+
+
+def lacked_memory(exc: BaseException) -> bool:
+    """True for a run that was refused or failed for lack of memory, on the card or on the host."""
+    if isinstance(exc, SeparationError):
+        return exc.reason == REASON_MEMORY
+    if isinstance(exc, MemoryError) or is_out_of_memory(exc):
+        return True
+    if isinstance(exc, OSError):
+        return exc.errno == errno.ENOMEM  # a mapping or a thread that could not be had
+    # torch on the host, and C++ code under it
+    return isinstance(exc, RuntimeError) and any(m in str(exc) for m in ("can't allocate memory", "std::bad_alloc"))
 
 
 def require_clustering_memory(samples: int) -> None:

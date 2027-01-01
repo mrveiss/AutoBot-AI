@@ -98,10 +98,52 @@ register_env_var(
         default=0.8,
         description=(
             "Share of the available host memory speaker separation may take for clustering. A recording that "
-            "needs more is transcribed without speakers (media/audio/separation_memory.py, #23731)."
+            "needs more is separated in windows (#23944); when a window needs more too, it is transcribed "
+            "without speakers (media/audio/separation_memory.py, #23731)."
         ),
         component="voice",
         range=(0.1, 1.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_SEPARATION_WINDOW_SECONDS",
+        type=float,
+        default=1800.0,
+        description=(
+            "Length of the windows used when a whole recording cannot be separated in one run for lack of memory. "
+            "Their speakers are matched by voice; memory grows with the square of the window "
+            "(media/audio/speaker_windows.py, #23944). A recording that fits is not cut, however long."
+        ),
+        component="voice",
+        range=(600.0, 14400.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_SEPARATION_OVERLAP_SECONDS",
+        type=float,
+        default=120.0,
+        description="Seconds neighbouring speaker-separation windows share; each answers for half of it (#23944).",
+        component="voice",
+        range=(10.0, 240.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_SEPARATION_LINK_DISTANCE",
+        type=float,
+        default=0.35,
+        description=(
+            "Largest cosine distance between two voice embeddings from different windows for them to count as one "
+            "person. Higher joins more; a number of speakers the user gave goes before it. The default is a guess "
+            "that has not been measured on any recording (#23944)."
+        ),
+        component="voice",
+        range=(0.0, 2.0),
     )
 )
 

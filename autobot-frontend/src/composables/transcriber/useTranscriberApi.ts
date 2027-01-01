@@ -43,6 +43,8 @@ export interface Recording {
   noise_turns?: number
   /** Turns left without text because what was chosen could not recognise them: start, end (seconds), reason. */
   unrecognised_turns?: [number, number, string][]
+  separation_windows?: number | null
+  separation_requested_speakers?: number | null
   speech_model?: string | null
   speech_model_revision?: string | null
   speech_model_note?: string | null

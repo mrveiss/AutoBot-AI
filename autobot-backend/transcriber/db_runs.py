@@ -281,6 +281,13 @@ class RunStore:
             (stage, reason, process_seconds, recording_id, run_id),
         )
 
+    async def record_separation_method(self, recording_id: int, version: int, method: dict) -> None:
+        """Keep how *version*'s speakers were separated; versions are never reused, so it stays with its turns."""
+        await self._change(
+            "INSERT OR REPLACE INTO separation_runs (recording_id, version, method) VALUES (?,?,?)",
+            (recording_id, version, json.dumps(method)),
+        )
+
     async def list_versions(self, recording_id: int) -> list[dict]:
         cur = await self._db().execute(
             "SELECT v.version, v.created_at, v.engine_used, v.version=r.transcript_version AS is_current "

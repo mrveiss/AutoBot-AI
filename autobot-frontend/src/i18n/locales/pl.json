@@ -4952,12 +4952,14 @@
         "token_unreadable": "HF_TOKEN jest zapisany, ale nie można go odczytać. Sprawdź stronę sekretów.",
         "licence_not_accepted": "Licencja modelu nie została zaakceptowana dla tego tokenu. Zaakceptuj ją na huggingface.co.",
         "model_integrity": "Pliki modelu nie zgadzają się z przypiętymi sumami; nic nie załadowano.",
-        "not_enough_memory": "Serwer nie miał dość wolnej pamięci, aby rozdzielić mówców w tak długim nagraniu. Tekst jest kompletny.",
+        "not_enough_memory": "Serwer nie miał dość wolnej pamięci, aby rozdzielić mówców w tym nagraniu. Tekst jest kompletny.",
         "disk_full": "Serwer nie miał dość wolnego miejsca na dysku, aby rozdzielić mówców. Tekst jest kompletny.",
         "error": "Przyczynę sprawdź w dziennikach serwera."
       },
       "failedTurns": "Nieprzepisane wypowiedzi: {count}.",
       "noiseTurns": "Wypowiedzi pominięte jako sam szum: {count}.",
+      "separatedInWindows": "Zabrakło pamięci, aby rozdzielić mówców za jednym razem, więc zrobiono to w {parts} częściach, a następnie dopasowano głosy. Sprawdź nazwy mówców.",
+      "fewerSpeakersThanRequested": "Znaleziono mniej mówców niż żądana liczba ({requested}).",
       "smallerModel": "Użyto mniejszego modelu {model}, ponieważ skonfigurowanego nie można było użyć."
     },
     "expectedSpeakers": "Oczekiwana liczba mówców (opcjonalnie)",

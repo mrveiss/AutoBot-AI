@@ -4971,12 +4971,14 @@
         "token_unreadable": "HF_TOKEN ir saglabāts, bet to nevar nolasīt. Pārbaudiet noslēpumu lapu.",
         "licence_not_accepted": "Modeļa licence šai pilnvarai nav akceptēta. Akceptējiet to vietnē huggingface.co.",
         "model_integrity": "Modeļa faili neatbilst fiksētajām kontrolsummām; nekas netika ielādēts.",
-        "not_enough_memory": "Serverim nepietika brīvas atmiņas, lai tik garā ierakstā nošķirtu runātājus. Teksts ir pilnīgs.",
+        "not_enough_memory": "Serverim nepietika brīvas atmiņas, lai šajā ierakstā nošķirtu runātājus. Teksts ir pilnīgs.",
         "disk_full": "Serverim nepietika brīvas vietas diskā, lai nošķirtu runātājus. Teksts ir pilnīgs.",
         "error": "Cēloni skatiet servera žurnālos."
       },
       "failedTurns": "Netranskribēti runas posmi: {count}.",
       "noiseTurns": "Posmi, kas atmesti kā troksnis: {count}.",
+      "separatedInWindows": "Brīvās atmiņas nepietika, lai runātājus nošķirtu vienā piegājienā, tāpēc tas paveikts {parts} daļās un balsis pēc tam saskaņotas. Pārbaudiet runātāju vārdus.",
+      "fewerSpeakersThanRequested": "Atrasts mazāk runātāju, nekā prasīts ({requested}).",
       "smallerModel": "Izmantots mazākais modelis {model}, jo konfigurēto nevarēja izmantot."
     },
     "expectedSpeakers": "Paredzamais runātāju skaits (neobligāti)",

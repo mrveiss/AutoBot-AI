@@ -11648,7 +11648,7 @@
         "token_unreadable": "HF_TOKEN is stored but cannot be read. Check the Secrets page.",
         "licence_not_accepted": "The model licence is not accepted for this token. Accept it on huggingface.co.",
         "model_integrity": "The model files do not match their pinned digests; nothing was loaded.",
-        "not_enough_memory": "The server did not have enough free memory to separate the speakers of a recording this long. The text is complete.",
+        "not_enough_memory": "The server did not have enough free memory to separate the speakers of this recording. The text is complete.",
         "disk_full": "The server did not have enough free disk space to separate the speakers. The text is complete.",
         "error": "See the server logs for the cause."
       },
@@ -11664,6 +11664,8 @@
         "provider_failed": "The chosen speech provider failed. Run the recording again to retry.",
         "engine_failed": "Speech recognition failed. Run the recording again to retry."
       },
+      "separatedInWindows": "There was not enough memory to separate the speakers in one pass, so it was done in {parts} parts and the voices were then matched. Check the speaker names.",
+      "fewerSpeakersThanRequested": "Fewer speakers were found than the {requested} asked for.",
       "smallerModel": "The smaller model {model} was used because the configured one could not be.",
       "languageModelNotInstalled": "The speech model for this language is not installed, so {model} was used."
     },

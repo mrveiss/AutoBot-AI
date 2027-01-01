@@ -49,3 +49,28 @@ describe('RecordingNotices.vue turns that were not recognised (#24187)', () => {
     expect(text).toContain(en.transcriber.notices.unrecognisedReason.provider_failed)
   })
 })
+
+describe('RecordingNotices.vue separation in parts (#23944)', () => {
+  const shown = (separation_windows: number | null) =>
+    mount(RecordingNotices, {
+      props: { recording: { separation_status: 'ran', separation_windows } as Recording },
+      global: { plugins: [i18n] },
+    }).text()
+
+  it('says the speakers were separated in parts', () => {
+    expect(shown(3)).toBe(en.transcriber.notices.separatedInWindows.replace('{parts}', '3'))
+  })
+
+  it.each([1, null])('says nothing for a recording separated in one run (%s)', (windows) => {
+    expect(shown(windows)).toBe('')
+  })
+})
+
+describe('RecordingNotices.vue fewer speakers than asked for (#23944)', () => {
+  it('says how many were asked for', () => {
+    const recording = { separation_status: 'ran', separation_requested_speakers: 5 } as Recording
+    const text = mount(RecordingNotices, { props: { recording }, global: { plugins: [i18n] } }).text()
+
+    expect(text).toBe(en.transcriber.notices.fewerSpeakersThanRequested.replace('{requested}', '5'))
+  })
+})

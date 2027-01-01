@@ -29,10 +29,14 @@ _WRITABLE_RECORDING_FIELDS = frozenset(
 )
 
 
-#: A recording row, with whether its current version holds a transcript.
+#: A recording row, with whether its current version holds a transcript and how many windows separated it.
 _RECORDING_ROWS = (
     "SELECT *, EXISTS(SELECT 1 FROM segments s WHERE s.recording_id=recordings.id "
-    "AND s.version=recordings.transcript_version) AS has_transcript FROM recordings"
+    "AND s.version=recordings.transcript_version) AS has_transcript, "
+    "(SELECT json_extract(r.method, '$.windows') FROM separation_runs r WHERE r.recording_id=recordings.id "
+    "AND r.version=recordings.transcript_version) AS separation_windows, "
+    "(SELECT json_extract(r.method, '$.requested_speakers') FROM separation_runs r WHERE r.recording_id=recordings.id "
+    "AND r.version=recordings.transcript_version) AS separation_requested_speakers FROM recordings"
 )
 
 

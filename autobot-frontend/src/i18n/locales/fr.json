@@ -5608,12 +5608,14 @@
         "token_unreadable": "HF_TOKEN est enregistré mais illisible. Vérifiez la page Secrets.",
         "licence_not_accepted": "La licence du modèle n’est pas acceptée pour ce jeton. Acceptez-la sur huggingface.co.",
         "model_integrity": "Les fichiers du modèle ne correspondent pas aux empreintes épinglées ; rien n’a été chargé.",
-        "not_enough_memory": "Le serveur n’avait pas assez de mémoire libre pour séparer les locuteurs d’un enregistrement aussi long. Le texte est complet.",
+        "not_enough_memory": "Le serveur n’avait pas assez de mémoire libre pour séparer les locuteurs de cet enregistrement. Le texte est complet.",
         "disk_full": "Le serveur n’avait pas assez d’espace disque libre pour séparer les locuteurs. Le texte est complet.",
         "error": "Consultez les journaux du serveur pour connaître la cause."
       },
       "failedTurns": "Prises de parole non transcrites : {count}.",
       "noiseTurns": "Prises de parole écartées comme bruit : {count}.",
+      "separatedInWindows": "La mémoire disponible ne suffisait pas pour séparer les locuteurs en une seule passe : la séparation a été faite en {parts} parties, puis les voix ont été rapprochées. Vérifiez les noms des locuteurs.",
+      "fewerSpeakersThanRequested": "Moins de locuteurs ont été trouvés que les {requested} demandés.",
       "smallerModel": "Le modèle plus petit {model} a été utilisé car le modèle configuré ne pouvait pas l’être."
     },
     "expectedSpeakers": "Nombre de locuteurs attendu (facultatif)",

@@ -71,7 +71,7 @@ def load_again(model_id: str, build: Callable[[str, str], Any]) -> Any:
     return pipe
 
 
-def _out_of_memory(exc: BaseException) -> bool:
+def is_out_of_memory(exc: BaseException) -> bool:
     if type(exc).__name__ == "OutOfMemoryError":  # torch's; Python's own is MemoryError
         return True
     return isinstance(exc, RuntimeError) and "cuda out of memory" in str(exc).lower()
@@ -80,7 +80,7 @@ def _out_of_memory(exc: BaseException) -> bool:
 def is_gpu_failure(exc: BaseException) -> bool:
     if type(exc).__name__ == "ModelIntegrityError":
         return False
-    return _out_of_memory(exc) or (isinstance(exc, RuntimeError) and bool(_GPU_FAILURE.search(str(exc))))
+    return is_out_of_memory(exc) or (isinstance(exc, RuntimeError) and bool(_GPU_FAILURE.search(str(exc))))
 
 
 def _rest() -> None:
@@ -121,7 +121,7 @@ def release_cached_memory() -> None:
         _releasing.release()
 
 
-def _free_gpu_memory() -> None:
+def free_gpu_memory() -> None:
     gc.collect()
     release_cached_memory()
 
@@ -141,7 +141,7 @@ def _to_cpu(pipe: Any) -> None:
     except Exception:
         _rest()  # a card that refuses the move rests
         raise
-    _free_gpu_memory()
+    free_gpu_memory()
 
 
 def _replace(pipe: Any, failure: Exception) -> Any:
@@ -210,7 +210,7 @@ def build_with_fallback(
             _come_back(pipe, "cuda", lazy_torch().float16)
         setattr(pipe, _REBUILD, rebuild)
         return pipe
-    _free_gpu_memory()  # outside the handler: the traceback held the half-built model
+    free_gpu_memory()  # outside the handler: the traceback held the half-built model
     pipe = build(True)
     _come_back(pipe, "cuda", lazy_torch().float16)
     setattr(pipe, _REBUILD, rebuild)
@@ -231,7 +231,7 @@ def retry_on_cpu(pipe: Any, call: Callable[[Any], Any], renew: Callable[[bool], 
         device = _device(pipe)
         if not device.startswith("cuda") or not is_gpu_failure(exc):
             raise
-        if not _out_of_memory(exc):
+        if not is_out_of_memory(exc):
             _rest()
         logger.error("The card failed (%s); %s runs on the processor for now", type(exc).__name__, _name(pipe))
     renew(True)

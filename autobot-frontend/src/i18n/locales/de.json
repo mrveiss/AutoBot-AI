@@ -6108,12 +6108,14 @@
         "token_unreadable": "HF_TOKEN ist gespeichert, kann aber nicht gelesen werden. Prüfen Sie die Seite „Secrets“.",
         "licence_not_accepted": "Die Modelllizenz wurde für dieses Token nicht akzeptiert. Akzeptieren Sie sie auf huggingface.co.",
         "model_integrity": "Die Modelldateien stimmen nicht mit den festgelegten Prüfsummen überein; nichts wurde geladen.",
-        "not_enough_memory": "Der Server hatte nicht genug freien Speicher, um die Sprecher einer so langen Aufnahme zu trennen. Der Text ist vollständig.",
+        "not_enough_memory": "Der Server hatte nicht genug freien Speicher, um die Sprecher dieser Aufnahme zu trennen. Der Text ist vollständig.",
         "disk_full": "Der Server hatte nicht genug freien Speicherplatz, um die Sprecher zu trennen. Der Text ist vollständig.",
         "error": "Die Ursache steht in den Serverprotokollen."
       },
       "failedTurns": "Nicht transkribierte Redebeiträge: {count}.",
       "noiseTurns": "Als reines Geräusch verworfene Beiträge: {count}.",
+      "separatedInWindows": "Der verfügbare Speicher reichte nicht, um die Sprecher in einem Durchgang zu trennen. Dies geschah in {parts} Teilen, die Stimmen wurden danach abgeglichen. Bitte die Sprechernamen prüfen.",
+      "fewerSpeakersThanRequested": "Es wurden weniger Sprecher gefunden als die verlangten {requested}.",
       "smallerModel": "Das kleinere Modell {model} wurde verwendet, weil das konfigurierte nicht nutzbar war."
     },
     "expectedSpeakers": "Erwartete Anzahl Sprecher (optional)",
