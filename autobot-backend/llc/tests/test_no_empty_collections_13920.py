@@ -70,6 +70,7 @@ class _FakeChroma:
 class _FakeCollection:
     def __init__(self, name):
         self.name = name
+        self.id = uuid.uuid4()
         self.deleted_ids: list = []
 
     def delete(self, ids=None, where=None):

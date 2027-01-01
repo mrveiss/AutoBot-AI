@@ -59,7 +59,9 @@ const security = (i: number) => ({
 })
 
 beforeAll(() => loadLocaleMessages('en'))
-beforeEach(() => vi.mocked(fetchWithAuth).mockReset())
+beforeEach(() => {
+  vi.mocked(fetchWithAuth).mockReset()
+})
 
 describe('code intelligence findings export (#24509)', () => {
   const rows = Array.from({ length: 5000 }, (_, i) => security(i))

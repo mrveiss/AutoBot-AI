@@ -15,7 +15,12 @@ import { describe, expect, it } from 'vitest'
 
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const page = readFileSync(resolve(SRC, 'components/analytics/CodebaseAnalytics.vue'), 'utf-8')
-const template = page.slice(page.indexOf('<template>'), page.indexOf('<script setup')).replace(/<!--[\s\S]*?-->/g, '')
+/** Split at each comment's start: what follows its end is markup, and an unclosed comment hides the rest. */
+const template = page
+  .slice(page.indexOf('<template>'), page.indexOf('<script setup'))
+  .split('<!--')
+  .map((part, i) => (i === 0 ? part : part.split('-->').slice(1).join('-->')))
+  .join('')
 
 /** Controls, progress, dialogs and the page's frame: they hold no analysis result. */
 const NOT_A_RESULT = [
