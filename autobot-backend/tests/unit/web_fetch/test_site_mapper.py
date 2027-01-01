@@ -10,14 +10,18 @@ All HTTP fetches are mocked — no network calls.
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from autobot_shared.testkit.http_responses import streamed_content
 from web_fetch.site_mapper import (
     SiteMapEntry,
     SiteMapper,
     _domain_to_seed,
+    _fetch_xml,
     _parse_sitemapindex,
     _parse_urlset,
     _resolve_sitemap_urls,
@@ -285,3 +289,22 @@ class TestSiteMapEntry:
         entry = SiteMapEntry("https://example.com/", None, 0)
         d = entry.to_dict()
         assert d["title"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("limit", "expected"), [(100, "<urlset/>"), (4, None)])
+async def test_a_sitemap_is_read_whole_or_not_at_all(limit, expected) -> None:
+    """#24260: a sitemap in several pieces is joined; one over the limit is skipped, never parsed cut."""
+
+    @asynccontextmanager
+    async def _answer(method, url, **kwargs):
+        async def _text(**kwargs):  # a real response offers this too: reading by it must fail the limit case
+            return "<urlset/>"
+
+        yield SimpleNamespace(status=200, content=streamed_content(b"<urls", b"et/>"), text=_text)
+
+    with (
+        patch("autobot_shared.security.ssrf_guard.pinned_request_with_redirects", _answer),
+        patch("web_fetch.site_mapper._SITEMAP_MAX_BYTES", limit),
+    ):
+        assert await _fetch_xml("https://example.com/sitemap.xml") == expected
