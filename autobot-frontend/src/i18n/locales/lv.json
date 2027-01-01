@@ -4370,11 +4370,14 @@
       "seeActivity": "Skatīt nesenās darbības",
       "noMatch": "Neviens apstiprinājums neatbilst šiem filtriem",
       "loadFailed": "Neizdevās ielādēt apstiprinājumus",
-      "pendingRemovals": {
-        "waiting": "{count} dzēsts fails ({size}) pirms noņemšanas gaida apstiprinājumu. | Dzēsti faili, kas pirms noņemšanas gaida apstiprinājumu: {count} ({size}).",
-        "hint": "Nekas netiek noņemts, kamēr kāds to nav apstiprinājis. Noņemšanas priekšlikumi tiek veidoti pēc grafika un ir redzami šajā lapā lēmuma pieņemšanai.",
+      "deletedOnDisk": {
+        "count": "{count} dzēsts fails ({size}) joprojām ir diskā. | Dzēsti faili, kas joprojām ir diskā: {count} ({size}).",
+        "hint": "Neviens netiek noņemts bez apstiprinājuma. Priekšlikums parādās šajā lapā, kad pienāk faila termiņš. Noraidīts priekšlikums netiek atkārtots.",
         "stuckIncluded": "Arī iestrēgušie faili ir ieskaitīti. Tie netiek ierosināti atkārtoti, kamēr jūs to nepieprasāt.",
-        "none": "Neviens dzēsts fails negaida apstiprinājumu."
+        "none": "Diskā vairs nav dzēstu failu."
+      },
+      "removals": {
+        "truncated": "Ielasīti tikai jaunākie gaidošie apstiprinājumi (ierobežojums: {limit}), tāpēc šeit var trūkt vecāku noņemšanas priekšlikumu."
       }
     },
     "goals": {

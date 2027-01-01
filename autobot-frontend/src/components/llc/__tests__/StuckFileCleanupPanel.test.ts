@@ -96,29 +96,29 @@ describe('StuckFileCleanupPanel (#20234)', () => {
   })
 })
 
-describe('StuckFileCleanupPanel pending removals (#20487)', () => {
+describe('StuckFileCleanupPanel deleted files on disk (#20487)', () => {
   const NOTHING_STUCK = { ...STATUS, stuck_cleanup_files: 0, stuck_cleanup_bytes: 0, stuck_cleanup: [] }
-  const text = en.llc.approvals.pendingRemovals
+  const text = en.llc.approvals.deletedOnDisk
   const serve = (status: object) =>
     get.mockImplementation((url: string) => Promise.resolve(url.includes('/approval-gates/pending') ? [] : status))
-  const summary = (wrapper: Awaited<ReturnType<typeof mountPanel>>) => wrapper.find('[data-testid="pending-removals"]')
+  const summary = (wrapper: Awaited<ReturnType<typeof mountPanel>>) => wrapper.find('[data-testid="deleted-on-disk"]')
 
-  it('says how many files and bytes wait, and that nothing is removed without approval', async () => {
+  it('says how many files and bytes are on disk, and that none is removed without approval', async () => {
     const wrapper = await mountPanel()
-    expect(summary(wrapper).text()).toContain(`3 deleted files (${formatBytes(2048)}) are waiting for approval`)
+    expect(summary(wrapper).text()).toContain(`3 deleted files (${formatBytes(2048)}) are still on disk`)
     expect(summary(wrapper).text()).toContain(text.hint)
     expect(summary(wrapper).text()).toContain(text.stuckIncluded)
   })
 
-  it('shows the waiting files when none is stuck', async () => {
+  it('shows the files on disk when none is stuck', async () => {
     serve({ ...NOTHING_STUCK, pending_cleanup_files: 1 })
     const wrapper = await mountPanel()
-    expect(summary(wrapper).text()).toContain(`1 deleted file (${formatBytes(2048)}) is waiting for approval`)
+    expect(summary(wrapper).text()).toContain(`1 deleted file (${formatBytes(2048)}) is still on disk`)
     expect(summary(wrapper).text()).not.toContain(text.stuckIncluded)
     expect(wrapper.find('[data-testid="stuck-files"]').exists()).toBe(false)
   })
 
-  it('says that nothing is waiting', async () => {
+  it('says that no deleted file is left on disk', async () => {
     serve({ ...NOTHING_STUCK, pending_cleanup_files: 0, pending_cleanup_bytes: 0 })
     const wrapper = await mountPanel()
     expect(summary(wrapper).text()).toBe(text.none)
@@ -132,6 +132,41 @@ describe('StuckFileCleanupPanel pending removals (#20487)', () => {
     await flushPromises()
     expect(summary(wrapper).exists()).toBe(false)
     expect(wrapper.get('[data-testid="load-error"]').text()).toContain(en.llc.approvals.stuckCleanup.loadError)
+  })
+})
+
+describe('StuckFileCleanupPanel removal proposals past one page (#20487)', () => {
+  const OTHERS = Array.from({ length: 1000 }, (_, i) => ({ ...PROPOSALS[1], id: `o${i}` }))
+  const serve = (page: (url: string) => object[]) =>
+    get.mockImplementation((url: string) =>
+      Promise.resolve(url.includes('/approval-gates/pending') ? page(url) : STATUS)
+    )
+
+  it('reads on until a short page and lists a proposal found there', async () => {
+    serve((url) => (url.endsWith('offset=0') ? OTHERS : [PROPOSALS[0]]))
+    const wrapper = await mountPanel()
+    expect(get).toHaveBeenCalledWith('/api/approval-gates/pending?limit=1000&offset=1000')
+    expect(wrapper.findAll('[data-testid="removal-proposals"] li')).toHaveLength(1)
+    expect(wrapper.find('[data-testid="removals-truncated"]').exists()).toBe(false)
+  })
+
+  it('stops at the page bound and says that proposals may be missing', async () => {
+    serve(() => OTHERS)
+    const wrapper = await mountPanel()
+    expect(get).toHaveBeenCalledTimes(6) // the status and five pages
+    expect(wrapper.get('[data-testid="removals-truncated"]').text()).toContain('5000')
+  })
+
+  it('leaves no old proposal and no stuck list when the reload after a decision fails', async () => {
+    const wrapper = await mountPanel()
+    await wrapper.get('[data-testid="approval-details-toggle"]').trigger('click')
+    get.mockRejectedValue(new HttpError(500, 'boom'))
+    await wrapper.findAll('[data-testid="removal-proposals"] li button')[0].trigger('click')
+    await flushPromises()
+    expect(post).toHaveBeenCalledWith('/api/approval-gates/a1/approve', {})
+    expect(wrapper.find('[data-testid="removal-proposals"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="stuck-files"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="load-error"]').exists()).toBe(true)
   })
 })
 

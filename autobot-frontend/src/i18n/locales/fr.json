@@ -4341,11 +4341,14 @@
       "seeActivity": "Voir l'activité récente",
       "noMatch": "Aucune approbation ne correspond à ces filtres",
       "loadFailed": "Impossible de charger les approbations",
-      "pendingRemovals": {
-        "waiting": "{count} fichier supprimé ({size}) attend une approbation avant d’être effacé. | {count} fichiers supprimés ({size}) attendent une approbation avant d’être effacés.",
-        "hint": "Rien n’est effacé tant que personne ne l’a approuvé. Les propositions d’effacement sont créées à intervalles programmés et listées sur cette page pour décision.",
+      "deletedOnDisk": {
+        "count": "{count} fichier supprimé ({size}) est encore sur le disque. | {count} fichiers supprimés ({size}) sont encore sur le disque.",
+        "hint": "Aucun n’est effacé sans approbation. Une proposition apparaît sur cette page quand un fichier arrive à échéance. Un fichier refusé n’est pas reproposé.",
         "stuckIncluded": "Les fichiers bloqués sont aussi comptés ici. Ils ne sont pas reproposés tant que vous ne le demandez pas.",
-        "none": "Aucun fichier supprimé n’attend d’approbation."
+        "none": "Il ne reste aucun fichier supprimé sur le disque."
+      },
+      "removals": {
+        "truncated": "Seules les {limit} approbations en attente les plus récentes ont été lues : des propositions d’effacement plus anciennes peuvent manquer ici."
       }
     },
     "boards": {

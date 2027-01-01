@@ -9530,7 +9530,8 @@
         "hint": "Approving permanently removes the named data; rejecting keeps it and the proposal is not repeated.",
         "approve": "Approve",
         "reject": "Reject",
-        "decideError": "Could not record the decision."
+        "decideError": "Could not record the decision.",
+        "truncated": "Only the newest {limit} pending approvals were read, so older removal proposals may be missing here."
       },
       "stuckCleanup": {
         "title": "{count} deleted file(s), {size}, are stuck: removal was refused repeatedly and they are no longer proposed.",
@@ -9564,11 +9565,11 @@
       "seeActivity": "See recent activity",
       "noMatch": "No approvals match these filters",
       "loadFailed": "Could not load the approvals",
-      "pendingRemovals": {
-        "waiting": "{count} deleted file ({size}) is waiting for approval before removal. | {count} deleted files ({size}) are waiting for approval before removal.",
-        "hint": "Nothing is removed until someone approves it. Removal proposals are raised on a schedule and listed on this page for a decision.",
+      "deletedOnDisk": {
+        "count": "{count} deleted file ({size}) is still on disk. | {count} deleted files ({size}) are still on disk.",
+        "hint": "None is removed without approval. A proposal appears on this page when a file comes due. A rejected one is not proposed again.",
         "stuckIncluded": "Stuck files are counted here too. They are not proposed again until you ask for it.",
-        "none": "No deleted files are waiting for approval."
+        "none": "No deleted files are left on disk."
       }
     },
     "boards": {

@@ -4369,11 +4369,14 @@
       "seeActivity": "Zobacz ostatnią aktywność",
       "noMatch": "Żadne zatwierdzenia nie pasują do tych filtrów",
       "loadFailed": "Nie udało się wczytać zatwierdzeń",
-      "pendingRemovals": {
-        "waiting": "{count} usunięty plik ({size}) czeka na zatwierdzenie przed usunięciem z dysku. | Usunięte pliki czekające na zatwierdzenie przed usunięciem z dysku: {count} ({size}).",
-        "hint": "Nic nie zostanie usunięte, dopóki ktoś tego nie zatwierdzi. Propozycje usunięcia powstają według harmonogramu i są widoczne na tej stronie do decyzji.",
+      "deletedOnDisk": {
+        "count": "{count} usunięty plik ({size}) nadal jest na dysku. | Usunięte pliki, które nadal są na dysku: {count} ({size}).",
+        "hint": "Żaden nie zostanie usunięty z dysku bez zatwierdzenia. Propozycja pojawia się na tej stronie, gdy nadejdzie termin pliku. Odrzucona nie jest ponawiana.",
         "stuckIncluded": "Zablokowane pliki też są tu liczone. Nie są ponownie proponowane, dopóki o to nie poprosisz.",
-        "none": "Żadne usunięte pliki nie czekają na zatwierdzenie."
+        "none": "Na dysku nie ma już usuniętych plików."
+      },
+      "removals": {
+        "truncated": "Wczytano tylko najnowsze oczekujące zatwierdzenia (limit: {limit}), więc może tu brakować starszych propozycji usunięcia."
       }
     },
     "goals": {

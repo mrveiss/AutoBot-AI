@@ -9,24 +9,31 @@
       </template>
     </BaseAlert>
     <BaseAlert v-if="reloadNeeded" variant="warning" class="mb-3" :message="$t('approvals.version.reload')" data-testid="approval-reload" />
-    <section v-if="status" class="p-3 mb-3 border rounded-md" data-testid="pending-removals">
+    <section v-if="status" class="p-3 mb-3 border rounded-md" data-testid="deleted-on-disk">
       <template v-if="status.pending_cleanup_files > 0">
         <p class="font-semibold">
           {{
             $t(
-              'llc.approvals.pendingRemovals.waiting',
+              'llc.approvals.deletedOnDisk.count',
               { count: status.pending_cleanup_files, size: formatBytes(status.pending_cleanup_bytes) },
               status.pending_cleanup_files,
             )
           }}
         </p>
-        <p class="text-sm text-secondary">{{ $t('llc.approvals.pendingRemovals.hint') }}</p>
+        <p class="text-sm text-secondary">{{ $t('llc.approvals.deletedOnDisk.hint') }}</p>
         <p v-if="status.stuck_cleanup_files > 0" class="text-sm text-secondary">
-          {{ $t('llc.approvals.pendingRemovals.stuckIncluded') }}
+          {{ $t('llc.approvals.deletedOnDisk.stuckIncluded') }}
         </p>
       </template>
-      <p v-else class="text-sm text-secondary">{{ $t('llc.approvals.pendingRemovals.none') }}</p>
+      <p v-else class="text-sm text-secondary">{{ $t('llc.approvals.deletedOnDisk.none') }}</p>
     </section>
+    <BaseAlert
+      v-if="truncated"
+      variant="warning"
+      class="mb-3"
+      :message="$t('llc.approvals.removals.truncated', { limit: PAGE_SIZE * MAX_PAGES })"
+      data-testid="removals-truncated"
+    />
     <section v-if="pending.length > 0" class="p-3 mb-3 border rounded-md" data-testid="removal-proposals">
       <p class="font-semibold">{{ $t('llc.approvals.removals.title', { count: pending.length }) }}</p>
       <p class="text-sm text-secondary mb-2">{{ $t('llc.approvals.removals.hint') }}</p>
@@ -71,8 +78,8 @@
 
 <script setup lang="ts">
 /**
- * Admin-only. Says how many deleted files, and how many bytes, still wait for approval (#20487).
- * Deleted conversation files wait for a person: the pending destructive-action proposals
+ * Admin-only. Says how many deleted files, and how many bytes, are still on disk (#20487): due or not,
+ * rejected, refused or stuck. Removing one takes a person: the pending destructive-action proposals
  * (non-company approvals, `GET /api/approval-gates/pending`) are approved or rejected here through the
  * existing approval-gate routes, and a file stuck after repeated refusals can be proposed again (#20234).
  * A decision names the version of the proposal that was read (#23882).
@@ -98,6 +105,10 @@ interface CleanupStatus {
   stuck_cleanup: StuckFile[]
 }
 
+// The removal proposals have no source or risk tier to filter by, so all pages are read, up to a bound.
+const PAGE_SIZE = 1000 // the route's maximum
+const MAX_PAGES = 5
+
 const logger = createLogger('StuckFileCleanupPanel')
 const api = useApiClient()
 const { t } = useI18n()
@@ -106,6 +117,7 @@ const isAdmin = ref(false)
 const loadFailed = ref(false)
 const status = ref<CleanupStatus | null>(null)
 const pending = ref<PendingApproval[]>([])
+const truncated = ref(false)
 const resetting = ref(new Set<string>())
 const deciding = ref(new Set<string>())
 
@@ -117,6 +129,25 @@ const { needReload, reloadNeeded } = useReloadNotice(() => pending.value)
 /** 401/403 mean the caller is not an admin: the panel hides. Any other failure is shown with a Retry. */
 function isNotAdmin(err: unknown): boolean {
   return isHttpError(err) && (err.status === 401 || err.status === 403)
+}
+
+/** Every pending approval, page by page; `more` is true when the bound was reached. */
+async function readPending(): Promise<{ rows: PendingApproval[]; more: boolean }> {
+  const byId = new Map<string, PendingApproval>() // a new arrival shifts the pages and repeats a row
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const query = `limit=${PAGE_SIZE}&offset=${page * PAGE_SIZE}`
+    const rows: PendingApproval[] = await api.get(`/api/approval-gates/pending?${query}`)
+    rows.forEach((row) => byId.set(row.id, row))
+    if (rows.length < PAGE_SIZE) return { rows: [...byId.values()], more: false }
+  }
+  return { rows: [...byId.values()], more: true }
+}
+
+/** After a failed load nothing from an earlier one stays on screen as current, or decidable. */
+function forget() {
+  status.value = null
+  pending.value = []
+  truncated.value = false
 }
 
 async function load() {
@@ -132,19 +163,22 @@ async function load() {
       return
     }
     logger.error('Cleanup status failed to load', err)
-    status.value = null // figures from an earlier load are not shown as current ones
+    forget()
     loadFailed.value = true
     return
   }
   try {
-    const rows: PendingApproval[] = await api.get('/api/approval-gates/pending')
+    const { rows, more } = await readPending()
     pending.value = rows.filter((row) => row.approval_type === 'destructive_action')
+    truncated.value = more
   } catch (err) {
     if (isNotAdmin(err)) {
       isAdmin.value = false
       return
     }
     logger.error('Failed to load pending removal proposals', err)
+    pending.value = []
+    truncated.value = false
     loadFailed.value = true
   }
 }

@@ -4813,11 +4813,14 @@
       "seeActivity": "Ver actividad reciente",
       "noMatch": "Ninguna aprobación coincide con estos filtros",
       "loadFailed": "No se pudieron cargar las aprobaciones",
-      "pendingRemovals": {
-        "waiting": "{count} archivo eliminado ({size}) espera aprobación antes de borrarse. | {count} archivos eliminados ({size}) esperan aprobación antes de borrarse.",
-        "hint": "No se borra nada hasta que alguien lo apruebe. Las propuestas de borrado se crean de forma programada y aparecen en esta página para decidir.",
+      "deletedOnDisk": {
+        "count": "{count} archivo eliminado ({size}) sigue en el disco. | {count} archivos eliminados ({size}) siguen en el disco.",
+        "hint": "Ninguno se borra sin aprobación. La propuesta aparece en esta página cuando a un archivo le llega su fecha. Si se rechaza, no se vuelve a proponer.",
         "stuckIncluded": "Los archivos atascados también se cuentan aquí. No se vuelven a proponer hasta que usted lo pida.",
-        "none": "Ningún archivo eliminado espera aprobación."
+        "none": "No quedan archivos eliminados en el disco."
+      },
+      "removals": {
+        "truncated": "Solo se han leído las {limit} aprobaciones pendientes más recientes, así que aquí pueden faltar propuestas de borrado más antiguas."
       }
     },
     "boards": {
