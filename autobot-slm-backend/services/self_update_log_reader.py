@@ -36,6 +36,8 @@ _PLAY_HEADER = re.compile(r"^PLAY \[(?P<name>[^\]]*)\]", re.MULTILINE)
 _NODES_OFFLINE = re.compile(r"NODES OFFLINE AFTER UPDATE:\s+(\d+)\s+of\s+(\d+)")  # #20250: update-all-nodes.yml
 _PLAY_RECAP = re.compile(r"^PLAY RECAP", re.MULTILINE)
 TASK_LINE = re.compile(r"^TASK \[(?P<name>.*?)\] \*+\s*$", re.MULTILINE)
+# What a failure can belong to: a handler (a service restart, say) fails under its own header, not a TASK one.
+STEP_LINE = re.compile(r"^(?:TASK|RUNNING HANDLER) \[(?P<name>.*?)\] \*+\s*$", re.MULTILINE)
 # RECAP lines look like: host : ok=12 changed=3 unreachable=0 failed=0 skipped=1
 _RECAP_COUNTS = re.compile(r"\b(?P<key>failed|unreachable)=(?P<count>\d+)")
 #: A failed task (`fatal: [host]: FAILED! => {...}`) or one failed item of a loop (`failed: [host] (item=x) => {...}`).
@@ -315,8 +317,9 @@ def _run_is_at_or_after(run_started_at: str | None, not_before: str | None) -> b
     return started >= fired
 
 
-def _first_failed_task(text: str, tasks: list[re.Match[str]]) -> str | None:
-    """The name of the task that failed first, or None when the log does not name one."""
+def _first_failed_task(text: str) -> str | None:
+    """The name of the task or handler that failed first, or None when the log does not name one."""
+    tasks = list(STEP_LINE.finditer(text))
     found = min(_real_failures(text, tasks), key=lambda real: real[1].start(), default=None)
     return tasks[found[0]].group("name") if found and found[0] >= 0 else None
 
@@ -375,7 +378,7 @@ def read_self_update_verdict(
     nodes_offline, nodes_total = (int(offline[-1][0]), int(offline[-1][1])) if offline else (0, 0)
     tasks = list(TASK_LINE.finditer(text))
     verdict = SelfUpdateVerdict(
-        failed_task=_first_failed_task(text, tasks) if failed else None,
+        failed_task=_first_failed_task(text) if failed else None,
         nodes_offline=nodes_offline,
         nodes_total=nodes_total,
         log_present=True,

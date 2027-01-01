@@ -19,7 +19,7 @@ from typing import Any, Iterable
 
 from autobot_shared.secret_redaction import redact_content, redact_text
 from services.self_update_log_reader import (
-    TASK_LINE,
+    STEP_LINE,
     _read_log_text,
     _real_failures,
     read_self_update_verdict,
@@ -56,7 +56,7 @@ def _decoded(message: str) -> str:
 
 def first_failure(log_text: str) -> dict[str, str] | None:
     """The task that failed first and its error; later failures usually follow from it."""
-    tasks = list(TASK_LINE.finditer(log_text))
+    tasks = list(STEP_LINE.finditer(log_text))
     found = min(_real_failures(log_text, tasks), key=lambda real: real[1].start(), default=None)
     if found is None:
         return None
