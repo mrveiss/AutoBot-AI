@@ -304,6 +304,56 @@ jobs:
         run: |
           rm -rf autobot-frontend/node_modules autobot-frontend/dist || true
 
+  # #21745: text-on-primary contrast as a browser paints it, under every theme and accent. A body job like
+  # Build Test: it runs whenever ci.yml calls this file (the frontend filter covers autobot-frontend/** and
+  # libs/autobot-ui/**), reports for itself, and a failure fails `run-frontend-test`.
+  # Hosted on purpose: the browser needs system libraries, which `playwright install --with-deps` installs with
+  # sudo; the pool's runner user has no general sudo, and Docker is no requirement of its hosts (RUNNER_PROVISIONING.md).
+  rendered-contrast:
+    name: Rendered contrast check
+    needs: [unit-tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30  # #11077: fail fast; not GitHub's 24h default
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up the frontend toolchain
+        uses: ./.github/actions/setup-frontend
+        with:
+          cache-dependency-path: autobot-frontend/package-lock.json
+          package-dirs: autobot-frontend
+
+      - name: Build application
+        working-directory: autobot-frontend
+        run: npm run build-only
+
+      - name: Install the browser of the installed Playwright version
+        working-directory: autobot-frontend
+        run: npx --no-install playwright install --with-deps chromium
+
+      - name: Measure the rendered labels
+        working-directory: autobot-frontend
+        run: npm run test:contrast
+
+      - name: Upload the ratio tables
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rendered-contrast-ratios
+          path: autobot-frontend/contrast-report/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload the traces of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rendered-contrast-traces
+          path: autobot-frontend/test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
   # Job 4: Test Summary and Reporting
   test-summary:
     name: Test Summary

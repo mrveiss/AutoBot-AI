@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # ONE home for the frontend toolchain setup (#22114): the Node major from the repo-root .nvmrc (#19328), the npm cache,
-# and the dependency install of each named package. Used by ci.yml (frontend-tests, frontend-related-specs); it
-# used to be written inline in each. The caller checks the repository out first.
+# and the dependency install of each named package. Used by ci.yml (frontend-related-specs) and _gate-frontend-test.yml
+# (rendered-contrast); it used to be written inline in each. The caller checks the repository out first.
 name: Set up the frontend toolchain
 description: >-
   setup-node on .nvmrc with the npm cache, install each package's dependencies,

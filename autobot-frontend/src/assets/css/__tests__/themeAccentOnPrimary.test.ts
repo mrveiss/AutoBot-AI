@@ -9,23 +9,11 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, it, expect } from 'vitest'
+import { contrastRatio as ratio } from '../../../test/wcagContrast'
 
 const themes = resolve(__dirname, '../themes')
 const read = (file: string): string =>
   readFileSync(resolve(themes, file), 'utf-8').replace(/\/\*[\s\S]*?\*\//g, '')
-
-const channel = (v: number): number => {
-  const c = v / 255
-  return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
-}
-function luminance(hex: string): number {
-  const n = parseInt(hex.slice(1), 16)
-  return 0.2126 * channel(n >> 16) + 0.7152 * channel((n >> 8) & 255) + 0.0722 * channel(n & 255)
-}
-function ratio(a: string, b: string): number {
-  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
-  return (hi + 0.05) / (lo + 0.05)
-}
 
 /** accent name -> { fill, label } from the hex block, which ends where the OKLCH block starts. */
 function accents(): Map<string, { fill: string; label: string | undefined }> {
