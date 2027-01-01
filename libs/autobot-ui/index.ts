@@ -62,6 +62,10 @@ export type { TableFilters } from './src/utils/tableView'
 
 export { default as EmptyState } from './src/components/EmptyState.vue'
 
+// The one icon component and its drawings (#24451); `@autobot/ui/icon` is the same module.
+export { default as Icon, ICONS } from './src/components/BaseIcon.vue'
+export type { IconName } from './src/components/BaseIcon.vue'
+
 // The one toast host for both apps (#19903); the caller supplies the translated labels.
 export { default as ToastContainer } from './src/components/ToastContainer.vue'
 export type { ToastContainerProps } from './src/components/ToastContainer.vue'

@@ -8,6 +8,7 @@
     "paths": {
       "@/*": ["./src/*"],
       "@autobot/ui": ["../libs/autobot-ui/index.ts"],
+      "@autobot/ui/icon": ["../libs/autobot-ui/src/components/BaseIcon.vue"],
       "vue": ["./node_modules/vue"],
       "dompurify": ["./node_modules/dompurify/dist/purify.es.d.mts"],
       "reka-ui": ["./node_modules/reka-ui/dist/index.d.ts"],

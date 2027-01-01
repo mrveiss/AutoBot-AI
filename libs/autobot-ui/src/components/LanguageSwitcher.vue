@@ -17,6 +17,7 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, useId } from 'vue'
 import type { LocaleOption } from '../utils/locales'
+import Icon from './BaseIcon.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -114,10 +115,7 @@ onBeforeUnmount(() => document.removeEventListener('click', onOutside))
         :aria-controls="`${uid}-list`"
         @click="toggle"
       >
-        <svg class="aui-lang__globe" viewBox="0 0 24 24" aria-hidden="true">
-          <circle cx="12" cy="12" r="9" />
-          <path d="M3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18" />
-        </svg>
+        <Icon name="language-globe" class="aui-lang__globe" />
       </button>
       <ul v-if="open" :id="`${uid}-list`" role="listbox" class="aui-lang__list" :aria-label="label">
         <li
@@ -192,14 +190,6 @@ onBeforeUnmount(() => document.removeEventListener('click', onOutside))
 .aui-lang__option:focus-visible {
   outline: 2px solid var(--aui-color-focus-ring);
   outline-offset: 2px;
-}
-
-.aui-lang__globe {
-  width: 1.25rem;
-  height: 1.25rem;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
 }
 
 .aui-lang__list {

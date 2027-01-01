@@ -10,7 +10,7 @@ are those of the ``Icon`` component, so ``<Icon :name="..." />`` is what was mea
 
 **The boundary.** Every empty ``<i>`` in the template of a ``.vue`` file in both frontends. A class
 value fails when the static ``class`` together with one literal of the ``:class`` (a string or an
-object key) holds a name from ``Icon.vue``'s registry and no Font Awesome class. Comments are skipped, and
+object key) holds a name from ``BaseIcon.vue``'s registry and no Font Awesome class. Comments are skipped, and
 a string that is only compared with (``x === 'lock'``) is not a class.
 
 **The blind spot.** A name the script computes (``:class="iconFor(x)"``) is not read. There are no
@@ -28,7 +28,7 @@ from repo_tests._paths import repo_root
 
 from tools.lint._comment_syntax import strip_html_comments
 
-_ICON_COMPONENT = "autobot-frontend/src/components/ui/Icon.vue"
+_ICON_COMPONENT = "libs/autobot-ui/src/components/BaseIcon.vue"
 _REGISTRY = re.compile(r"export const ICONS = \{(.*?)\n\}", re.S)
 _REGISTRY_KEY = re.compile(r"^\s*'?([a-z][\w-]*)'?\s*:", re.M)
 _TEMPLATE = re.compile(r"<template>(.*)</template>", re.S)

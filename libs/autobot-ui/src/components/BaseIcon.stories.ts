@@ -1,10 +1,10 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
 import type { Meta, StoryObj } from '@storybook/vue3';
-import Icon from './Icon.vue';
+import Icon from './BaseIcon.vue';
 
 const meta = {
-  title: 'Components/UI/Icon',
+  title: 'Kit/BaseIcon',
   component: Icon,
   argTypes: {
     name: {
@@ -38,6 +38,8 @@ const meta = {
         'code', 'bug', 'copy',
         'leaf', 'rocket',
         'users-cog', 'shield-alt', 'language', 'brain',
+        'caret-down', 'alert-success', 'alert-info', 'alert-warning', 'alert-error',
+        'checkbox-check', 'checkbox-dash', 'language-globe',
       ],
       description: 'Icon name from the ICONS registry',
     },

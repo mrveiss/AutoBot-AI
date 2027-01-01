@@ -5,7 +5,8 @@
 // listed as meaning the same.
 
 import { describe, expect, it } from 'vitest'
-import { ICONS } from '@/components/ui/Icon.vue'
+import { Icon as KitIcon, ICONS as KIT_ICONS } from '@autobot/ui'
+import AppIcon, { ICONS } from '@/components/ui/Icon.vue'
 import { bounds } from '@/test/utils/svgPath'
 
 const SIZE = 24
@@ -49,6 +50,13 @@ describe('the measure itself', () => {
     expect(
       leavesBox('M9 9V5m0 0H5m4 0L3 3m12 6h4m0 0v-4m0 4l-6-6M9 15v4m0 0H5m4 0l-6 6m12-6h4m0 0v4m0-4l-6 6'),
     ).toBe(true)
+  })
+})
+
+describe('the main app path of the icon component (#24451)', () => {
+  it('is the kit component itself, with the same drawings', () => {
+    expect(AppIcon).toBe(KitIcon)
+    expect(ICONS).toBe(KIT_ICONS)
   })
 })
 

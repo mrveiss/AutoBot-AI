@@ -3,6 +3,7 @@
 import { ref } from 'vue'
 import type { Meta, StoryObj } from '@storybook/vue3'
 import BaseChip from './BaseChip.vue'
+import Icon from './BaseIcon.vue'
 
 const meta = {
   title: 'Kit/BaseChip',
@@ -26,10 +27,10 @@ export const Disabled: Story = { args: { disabled: true } }
 
 export const WithIcon: Story = {
   render: (args) => ({
-    components: { BaseChip },
+    components: { BaseChip, Icon },
     setup: () => ({ args, on: ref(true) }),
     template: `<BaseChip v-bind="args" v-model:pressed="on">
-      <template #icon><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9" /></svg></template>
+      <template #icon><Icon name="circle" size="xs" /></template>
       Web
     </BaseChip>`,
   }),

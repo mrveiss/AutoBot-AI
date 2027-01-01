@@ -23,6 +23,7 @@
 /** `canonical`: `owner` is the one module. `undecided`: the population is not yet
  *  reduced to a single home -- `note` and `issue` say who is deciding. */
 export const AUTHORITY = Object.freeze({
+  "icon": { status: "canonical", owner: "libs/autobot-ui/src/components/BaseIcon.vue", issue: "#24451" },
   "button": { status: "canonical", owner: "libs/autobot-ui/src/components/BaseButton.vue", issue: "#14776" },
   "card": { status: "canonical", owner: "libs/autobot-ui/src/components/BaseCard.vue", issue: "#14776" },
   "badge": { status: "canonical", owner: "libs/autobot-ui/src/components/BaseBadge.vue", issue: "#14776" },

@@ -183,7 +183,7 @@ const meta = {
     docs: {
       description: {
         component:
-          'Catalog of every icon in the AutoBot `Icon.vue` registry, grouped by category. ' +
+          'Catalog of every icon in the shared kit registry, BaseIcon.vue, grouped by category. ' +
           'Use the `name` prop to render an icon and `size`, `spin`, `filled`, and `strokeWidth` ' +
           'props to control presentation.',
       },

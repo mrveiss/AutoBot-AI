@@ -22,6 +22,7 @@ describe('autobotUiResolve', () => {
 
   it.each([
     ['@autobot/ui', 'index.ts'],
+    ['@autobot/ui/icon', 'src/components/BaseIcon.vue'],
     ['@autobot/ui/tokens', 'src/tokens/contract.css'],
     ['@autobot/ui/adapter', 'src/tokens/adapter.css'],
   ])('vite resolves %s to the in-tree kit file', async (specifier, relative) => {

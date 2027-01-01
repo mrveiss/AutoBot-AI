@@ -26,6 +26,7 @@
 <script setup lang="ts">
 import { nextTick, ref } from 'vue'
 import { useSplitAttrs } from '../composables/useSplitAttrs'
+import Icon from './BaseIcon.vue'
 
 defineOptions({ inheritAttrs: false })
 
@@ -75,10 +76,11 @@ defineExpose({ focus: () => inputRef.value?.focus(), blur: () => inputRef.value?
         :disabled="disabled"
         @change="onChange"
       />
-      <svg data-slot="checkbox-mark" viewBox="0 0 24 24" aria-hidden="true">
-        <path v-if="indeterminate" d="M6 12h12" />
-        <path v-else d="M5 12l5 5 9-10" />
-      </svg>
+      <Icon
+        data-slot="checkbox-mark"
+        :name="indeterminate ? 'checkbox-dash' : 'checkbox-check'"
+        :stroke-width="3"
+      />
     </span>
     <span v-if="$slots.default" data-slot="checkbox-label"><slot /></span>
   </component>
@@ -156,7 +158,8 @@ defineExpose({ focus: () => inputRef.value?.focus(), blur: () => inputRef.value?
   background-clip: content-box;
 }
 
-[data-slot="checkbox-mark"] {
+/* Two parts, so that size and `display` win over the icon's own classes in any load order (#24451). */
+[data-slot="checkbox"] [data-slot="checkbox-mark"] {
   position: absolute;
   display: none;
   width: 12px;

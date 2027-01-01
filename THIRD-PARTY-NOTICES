@@ -9,7 +9,7 @@ listed paths in this repository.
 
 ---------------------------------------------------------------------------
 Heroicons (icon path data)
-  Path:        autobot-frontend/src/components/ui/Icon.vue, and path data copied
+  Path:        libs/autobot-ui/src/components/BaseIcon.vue, and path data copied
                into pages of autobot-frontend/, autobot-slm-frontend/ and
                libs/autobot-ui/
   License:     MIT (text below)

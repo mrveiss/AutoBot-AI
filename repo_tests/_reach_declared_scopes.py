@@ -83,7 +83,7 @@ _HERE_DECLARED_SCOPES = {
     "autobot-has-no-pro-tier-in-user-text": ("autobot-frontend/src", "autobot-slm-frontend/src"),
     "dead-icon-selector-vue-files": ("autobot-frontend/src",),
     "icon-font-size-rule-vue-files": ("autobot-frontend/src",),
-    "inline-svg-icon-source-files": ("autobot-frontend/src", "libs/autobot-ui/src"),
+    "inline-svg-icon-source-files": ("autobot-frontend/src", "libs/autobot-ui/src", "autobot-slm-frontend/src"),
     "primary-fill-white-label-files": ("autobot-frontend/src",),
     "primary-fill-class-label-files": ("autobot-frontend/src", "autobot-slm-frontend/src"),
     "kit-shadow-ts-files-scanned-14908": ("autobot-frontend/src", "autobot-slm-frontend/src"),

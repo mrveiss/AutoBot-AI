@@ -42,8 +42,8 @@ MID: dict[str, tuple[str, str, str]] = {
     "inline-svg-icon-source-files": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
-        "Non-test `.vue`, `.ts` and `.tsx` of one frontend and the kit (#12729), a subset of all tracked ones; the "
-        "other frontend grows at its own rate.",
+        "Non-test `.vue`, `.ts` and `.tsx` of both frontends and the kit (#12729, #24451), a subset of all tracked "
+        "ones; plugins and infrastructure grow at their own rate.",
     ),
     "primary-fill-white-label-files": (
         ABSOLUTE,

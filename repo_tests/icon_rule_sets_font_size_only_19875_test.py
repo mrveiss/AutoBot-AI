@@ -4,8 +4,8 @@
 # Author: mrveiss
 """A ``.icon`` rule in a component that renders ``Icon`` must size it with width/height (#19875).
 
-**The defect.** ``Icon.vue`` renders ``<svg class="icon icon-md">`` and sizes it with the scoped
-``.icon-xs..icon-xl`` classes (fixed ``width``/``height`` in rem). It has no ``font-size``
+**The defect.** ``Icon`` (the kit's ``BaseIcon.vue``) renders ``<svg class="icon icon-md">`` and
+sizes it with the scoped ``.icon-xs..icon-xl`` classes (fixed ``width``/``height`` in rem). It has no ``font-size``
 dependency, so the ``.icon { font-size: X }`` rules carried over from the ``<i class="fa">`` era
 (#19491) changed nothing: a 48px placeholder icon rendered at 1.25rem.
 
@@ -16,8 +16,8 @@ exception, so each is retargeted to ``width``/``height`` at its own rule.
 **The boundary.** The count is every rule, in a ``.vue`` file under ``autobot-frontend/src``
 whose ``<template>`` renders ``<Icon``, whose selector names the bare ``.icon`` class and whose
 declarations set ``font-size`` but neither ``width`` nor ``height``. A file that renders no
-``Icon`` is out of scope (its ``.icon`` may be a text glyph that font-size does size). The user
-app is the only app that has ``Icon``: ``autobot-slm-frontend/src`` renders none.
+``Icon`` is out of scope (its ``.icon`` may be a text glyph that font-size does size). Only the
+user app is scanned: the admin app got ``Icon`` with #24451 and its pages have no ``.icon`` rule.
 
 **The pin.** Rules in files held by open pull requests when this landed, so they could not be
 edited here. Pinned per file and selector, down-only against the base (#19283).

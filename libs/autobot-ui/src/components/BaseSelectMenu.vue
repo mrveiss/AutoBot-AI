@@ -33,6 +33,7 @@ import {
 } from 'reka-ui'
 import { computed } from 'vue'
 import { resolveDirection, type KitDirection } from '../utils/direction'
+import Icon from './BaseIcon.vue'
 
 export type SelectMenuSize = 'sm' | 'md' | 'lg'
 export type SelectMenuVariant = 'default' | 'subtle'
@@ -88,21 +89,7 @@ const direction = computed(() => resolveDirection(props.dir))
       :aria-label="label"
     >
       <SelectValue :placeholder="placeholder" />
-      <svg
-        class="aui-select__chevron"
-        viewBox="0 0 20 20"
-        width="16"
-        height="16"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-        focusable="false"
-      >
-        <path d="M5 8l5 5 5-5" />
-      </svg>
+      <Icon name="caret-down" size="sm" :stroke-width="2.4" class="aui-select__chevron" />
     </SelectTrigger>
     <SelectPortal>
       <SelectContent class="aui-select" position="popper" :side-offset="4">

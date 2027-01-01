@@ -156,7 +156,7 @@ Coverage = whatever has a `*.stories.ts`. Currently:
 
 **Gaps worth filling** (touched recently, no story → no visual coverage):
 
-- `ui/Icon.vue` (added in #4805 — the icon registry)
+- `ui/Icon.vue` (added in #4805; since #24451 the path of the kit's `BaseIcon.vue`, which holds the icon registry)
 - `ui/ThemeToggle.vue`
 - `ui/BaseModal.vue`, `ui/CommandPermissionDialog.vue`, `ui/PreferencesPanel.vue`
 - `ui/HostSelector.vue`, `ui/HostSelectionDialog.vue`
