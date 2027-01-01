@@ -35,11 +35,23 @@ async def test_full_auto_skips_approval():
 @pytest.mark.anyio
 async def test_semi_auto_requires_review():
     """SEMI_AUTO mode creates a pending approval requiring human review."""
-    engine = GovernanceEngine(mode=GovernanceMode.SEMI_AUTO)
-    result = await engine.request_activation("test-skill", "autobot-self", "gap")
+    with patch("skills.governance._persist_approval", new_callable=AsyncMock):
+        with patch("skills.governance.GovernanceEngine._notify_admin", new_callable=AsyncMock):
+            engine = GovernanceEngine(mode=GovernanceMode.SEMI_AUTO)
+            result = await engine.request_activation("test-skill", "autobot-self", "gap")
     assert not result.approved
     assert result.requires_human_review is True
     assert result.approval_id is not None
+
+
+@pytest.mark.anyio
+async def test_an_approval_that_cannot_be_stored_is_an_error_and_notifies_nobody():
+    """The caller gets the storage error, never the id of a request that does not exist (#8734)."""
+    with patch("skills.db.skills_session_context", side_effect=OSError("disk full")):
+        with patch("skills.governance.GovernanceEngine._notify_admin", new_callable=AsyncMock) as notify:
+            with pytest.raises(OSError):
+                await GovernanceEngine(mode=GovernanceMode.SEMI_AUTO).request_activation("s", "autobot-self", "gap")
+    notify.assert_not_awaited()
 
 
 @pytest.mark.anyio

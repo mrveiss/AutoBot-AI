@@ -80,7 +80,7 @@ def _say(socket, voice_id: str, kind: str = "speak_sentence", sentence_id: str =
     return answer
 
 
-@pytest.mark.parametrize("role", ["readonly", "operator", "developer"])
+@pytest.mark.parametrize("role", ["readonly"])
 def test_a_role_without_the_right_is_closed(role, fixture_wav) -> None:
     with _connection(role, fixture_wav) as (socket, _, _):
         with pytest.raises(WebSocketDisconnect) as closed:
@@ -95,6 +95,10 @@ def test_a_role_without_the_right_is_closed(role, fixture_wav) -> None:
         ("user", "own00001", False),
         ("editor", "no-such", False),
         ("user", "alba", True),
+        ("operator", "alba", True),
+        ("developer", "alba", True),
+        ("operator", "own00001", False),
+        ("developer", "own00001", False),
         ("user", "pers0001", True),
         ("user", "", True),
         ("admin", "own00001", True),

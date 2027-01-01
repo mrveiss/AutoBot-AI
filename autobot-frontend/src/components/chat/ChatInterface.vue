@@ -260,7 +260,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useBackoffPoller } from '@/composables/useBackoffPoller'
-import { useFocusTrap, useFocusRestore, useInitialFocus, useBodyScrollLock, saveTextFile } from '@autobot/ui'
+import { useFocusTrap, useFocusRestore, useInitialFocus, useBodyScrollLock, saveTextFile, ownValue } from '@autobot/ui'
 import { useVoiceOutput } from '@/composables/useVoiceOutput'
 import { useVoiceConversation } from '@/composables/useVoiceConversation'
 import { useChatStore } from '@/stores/useChatStore'
@@ -828,7 +828,7 @@ const handleVisionSendToChat = (payload: {
     automation: 'Automation Detection',
     content_generation: 'Content Generation',
   }
-  const intentLabel = intentLabels[payload.intent] || payload.intent
+  const intentLabel = ownValue(intentLabels, payload.intent, payload.intent)
 
   // Add user message
   store.addMessage({

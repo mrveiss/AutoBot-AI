@@ -104,7 +104,7 @@ async def voice_listen_api(request: Request, current_user: dict = Depends(get_cu
 
     result = await voice_interface.listen_and_convert_to_text()
     if result["status"] == "success":
-        security_layer.audit_log("voice_listen", user_role, "success", {"text": result["text"]})
+        security_layer.audit_log("voice_listen", user_role, "success", {"text_length": len(result["text"])})
         return {"message": "Speech recognized.", "text": result["text"]}
     else:
         security_layer.audit_log("voice_listen", user_role, "failure", {"reason": result.get("message")})
@@ -141,10 +141,10 @@ async def voice_clone_api(
     consent_speaker: str = Form(""),
 ):
     """Zero-shot voice cloning via TTS worker; the speaker's consent is attested first (#23316). Returns audio/wav."""
-    security_layer = request.app.state.security_layer
-    user_role = role_value(current_user.get("role"))
+    security_layer, user_role = request.app.state.security_layer, role_value(current_user.get("role"))
     if not security_layer.check_permission(user_role, "allow_voice_speak"):
-        security_layer.audit_log("voice_clone", user_role, "denied", {"reason": "permission_denied"})
+        details = {"reason": "permission_denied", "text_length": len(text)}
+        security_layer.audit_log("voice_clone", user_role, "denied", details)
         return JSONResponse(
             status_code=403,
             content={"message": "Permission denied to clone voice."},
@@ -157,7 +157,7 @@ async def voice_clone_api(
             content = await speech_output.cloned_wav(text, ref_bytes)
     except TTSReferenceAudioRejected as exc:
         raise reference_rejected(exc) from exc
-    security_layer.audit_log("voice_clone", user_role, "success", {"text_preview": text[:50], "consent": consent})
+    security_layer.audit_log("voice_clone", user_role, "success", {"text_length": len(text), "consent": consent})
     return Response(
         content=content,
         media_type="audio/wav",
@@ -322,10 +322,5 @@ async def voice_transcribe_api(
     except TranscriptionFailed as exc:
         security_layer.audit_log("voice_transcribe", user_role, "failure", {"reason": str(exc)})
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
-    security_layer.audit_log(
-        "voice_transcribe",
-        user_role,
-        "success",
-        {"text_preview": result.get("text", "")[:50]},
-    )
+    security_layer.audit_log("voice_transcribe", user_role, "success", {"text_length": len(result.get("text", ""))})
     return result

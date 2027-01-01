@@ -40,6 +40,7 @@ from autobot_shared.http_egress_guard import (
 # pure re-export of ssot_constants — so autobot_shared depended on the backend
 # to reach its own constants, and could not be imported standalone.
 from autobot_shared.security.failure_description import describe_failed_request, describe_failure, keep_failed_address
+from autobot_shared.single_flight import SingleFlight
 from autobot_shared.ssot_constants import TimingConstants
 from autobot_shared.tracing import get_trace_context
 
@@ -113,6 +114,7 @@ class HTTPClientManager:
             self._session = None
             self._connector: TCPConnector | None = None
             self._closed = False
+            self._session_flight: SingleFlight[None, None] = SingleFlight()
             self._request_count = 0
             self._error_count = 0
             self._counter_lock = asyncio.Lock()  # Lock for thread-safe counter access
@@ -127,25 +129,22 @@ class HTTPClientManager:
             self._pending_pool_recreation = False  # Issue #352: Track deferred recreation
 
     async def get_session(self) -> ClientSession:
-        """
-        Get or create the singleton aiohttp ClientSession.
-
-        Returns:
-            ClientSession: The shared aiohttp session
-        """
+        """The shared aiohttp session, opened on first use or after it was closed."""
         if self._closed:
             raise RuntimeError("HTTPClientManager has been closed")
 
         if self._session is None or self._session.closed:
-            async with self._lock:
-                if self._closed:  # close() ran while this call waited for the lock
-                    raise RuntimeError("HTTPClientManager has been closed")
-                # Double-check after acquiring lock
-                if self._session is None or self._session.closed:
-                    await self._create_session()
-
-        assert self._session is not None  # _create_session() always sets it
+            await self._session_flight.run(None, self._open_session)
+        if self._closed or self._session is None:  # close() began or ran before this caller resumed
+            raise RuntimeError("HTTPClientManager has been closed")
         return self._session
+
+    async def _open_session(self) -> None:
+        async with self._lock:  # close() and a pool recreation take it too
+            if self._closed:  # close() ran while this call waited for the lock
+                raise RuntimeError("HTTPClientManager has been closed")
+            if self._session is None or self._session.closed:
+                await self._create_session()
 
     async def _create_session(self) -> None:
         """Create a new aiohttp ClientSession with optimized settings."""
@@ -561,6 +560,7 @@ class HTTPClientManager:
     async def close(self) -> None:
         """Close the HTTP client session and cleanup resources."""
         async with self._lock:
+            self._closed = True  # before the first await: from here on no caller is handed the session
             if self._session and not self._session.closed:
                 await self._session.close()
                 logger.info(
@@ -571,7 +571,6 @@ class HTTPClientManager:
 
             self._session = None
             self._connector = None
-            self._closed = True
 
     def get_stats(self) -> Dict[str, Any]:
         """Get client usage statistics."""

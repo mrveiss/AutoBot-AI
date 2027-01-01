@@ -35,6 +35,8 @@ export interface CodebaseRunState {
   ordered_at: string
   finished_at: string
   last_completed_at: string
+  /** #24434: the unfinished run changed none of the stored findings, which are the last completed run's. */
+  shows_last_complete?: boolean
 }
 
 /** The fields every results route and the run-state route add to their body (#21003). */

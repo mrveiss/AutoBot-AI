@@ -44,7 +44,7 @@ from utils.request_utils import generate_request_id
 logger = get_logger(__name__)
 
 # Issue #380: Pre-compiled regex for session ID validation
-_SESSION_ID_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
+_SESSION_ID_RE = re.compile(r"[a-zA-Z0-9_-]+")
 
 
 # =============================================================================
@@ -94,15 +94,13 @@ def validate_chat_session_id(session_id: str) -> bool:
     """
     Validate chat session ID format with backward compatibility.
 
-    Accepts:
-    - Valid UUIDs (standard format)
-    - UUIDs with suffixes (e.g., "uuid-imported-123")
+    An accepted ID is 1 to 255 ASCII letters, digits, "_" and "-", and nothing else.
+    The whole ID is checked, whatever it starts with. This covers:
+    - UUIDs (standard format)
+    - UUIDs with suffixes (e.g., "uuid-imported-123", "uuid_terminal")
+    - IDs the product makes with a prefix (e.g., "chat-<milliseconds>-<hex>",
+      "telegram_<chat id>", "whatsapp_<number>", "eval-<name>-<hex>", "acp-<uuid>")
     - Legacy/test IDs (alphanumeric with underscores/hyphens)
-
-    Security:
-    - Rejects path traversal attempts (/, \\, ..)
-    - Rejects null bytes
-    - Enforces maximum length (255 characters)
 
     Args:
         session_id: Session ID string to validate
@@ -115,43 +113,15 @@ def validate_chat_session_id(session_id: str) -> bool:
         True
         >>> validate_chat_session_id("test_session_123")
         True
-        >>> validate_chat_session_id("../../../etc/passwd")
+        >>> validate_chat_session_id("test session")
         False
         >>> validate_chat_session_id("")
         False
     """
-    import uuid
-
-    if not session_id or len(session_id) > 255:
+    # Issue #328 - uses shared validation
+    if not session_id or len(session_id) > 255 or contains_injection_patterns(session_id):
         return False
-
-    # Security: reject path traversal and null bytes (Issue #328 - uses shared validation)
-    if contains_injection_patterns(session_id):
-        return False
-
-    # Accept if it's a valid UUID
-    try:
-        uuid.UUID(session_id)
-        return True
-    except ValueError:
-        logger.debug("Session ID is not a valid UUID, checking other formats")
-
-    # Accept if starts with UUID (with suffix like "uuid-imported-123")
-    parts = session_id.split("-")
-    if len(parts) >= 5:
-        try:
-            uuid_part = "-".join(parts[:5])
-            uuid.UUID(uuid_part)
-            return True
-        except ValueError as e:
-            logger.debug("Value parsing failed: %s", e)
-
-    # Accept legacy/test session IDs (alphanumeric + underscore + hyphen)
-    # This allows "test_conv" while rejecting malicious inputs
-    if _SESSION_ID_RE.match(session_id):
-        return True
-
-    return False
+    return _SESSION_ID_RE.fullmatch(session_id) is not None
 
 
 def validate_message_content(content: str) -> bool:

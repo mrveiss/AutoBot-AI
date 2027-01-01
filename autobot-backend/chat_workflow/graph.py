@@ -65,6 +65,7 @@ from chat_workflow.tool_call_loop import (
     planned_loop_update,
 )
 from chat_workflow.turn_identity import turn_kb_principal
+from chat_workflow.turn_marks import keep_turn, own_turn_id, records_results
 from chat_workflow.turn_reset import fresh_turn_state
 from chat_workflow.typed_values import mask_replies
 from chat_workflow.verifier_flag import needs_card
@@ -208,7 +209,7 @@ async def initialize_session(state: ChatState, config: RunnableConfig) -> dict:
         return {
             "terminal_session_id": terminal_session_id,
             "user_wants_exit": user_wants_exit,
-            "turn_id": str(uuid.uuid4()),  # #21904: scopes the stored reply ids to this turn; survives a resume
+            "turn_id": own_turn_id(),  # #21904: scopes the stored reply ids to this turn; survives a resume
             **fresh_turn_state(),  # #23891: the checkpoint would otherwise carry the last turn's values
         }
     except Exception as exc:
@@ -912,13 +913,11 @@ async def _persist_error_turn(manager, state: ChatState) -> None:
             )
         ]
     try:
-        # Issue #13295: no completed response exists on this path — an empty
-        # list (not "") falls through _build_persist_batch's iteration loop
-        # untouched, so every wf_messages entry is appended via its unchanged
-        # leftover fallback, exactly as before.
+        # Issue #13295: no completed response exists on this path, and an empty list (not "") falls through
+        # _build_persist_batch's iteration loop, so every wf_messages entry is appended as a leftover.
         # #22123: the turn's model; without it every stored entry says "unknown" (a failed turn still has one).
         model = (state.get("llm_params") or {}).get("selected_model", "")
-        await manager._persist_workflow_messages(session_id, wf_messages, [], selected_model=model)
+        await keep_turn(manager._persist_workflow_messages(session_id, wf_messages, [], selected_model=model))
     except Exception as exc:  # noqa: BLE001
         logger.error("Failed to persist error turn for session %s: %s", session_id, exc, exc_info=True)
 
@@ -1141,7 +1140,7 @@ def build_chat_graph() -> StateGraph:
     builder.add_node("reflect_on_response", reflect_on_response)
     builder.add_node("inline_judge_response", inline_judge_response)  # Issue #10599
     builder.add_node("request_approval", request_approval)
-    builder.add_node("execute_tools", execute_tools)
+    builder.add_node("execute_tools", records_results(execute_tools))
     add_stall_nodes(builder)  # Issue #21022
     builder.add_node("force_final_answer", force_final_answer)
     builder.add_node("abort_invalid_tools", abort_invalid_tools)  # Issue #20848
@@ -1209,21 +1208,20 @@ async def get_redis_checkpointer() -> "AsyncRedisSaver":  # type: ignore[return]
     return saver
 
 
-async def delete_thread_checkpoints(thread_id: str) -> None:
-    """Delete all LangGraph checkpoints for a session thread.
+async def delete_thread_checkpoints(thread_id: str) -> bool:
+    """Delete all LangGraph checkpoints for a session thread; False when that failed (logged, never raised).
 
     Issue #1475: Called after unrecoverable graph errors to prevent corrupted
     checkpoints from blocking future invocations on the same chat session.
-
-    Args:
-        thread_id: The session ID whose checkpoints should be deleted.
     """
     try:
         checkpointer = await get_redis_checkpointer()
         await checkpointer.adelete_thread(thread_id)
         logger.info("Cleared LangGraph checkpoints for thread: %s", thread_id)
+        return True
     except Exception as exc:
         logger.warning("Failed to clear checkpoints for thread %s: %s", thread_id, describe_error(exc))
+        return False
 
 
 async def get_compiled_graph(manager):

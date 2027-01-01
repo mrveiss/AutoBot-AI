@@ -388,7 +388,7 @@ class RealtimeMCPBridge:
                 user_id=user_id,
                 session_id=session_id,
                 resource=name,
-                details={**audit_details, "error": str(exc)},
+                details={**audit_details, "error": type(exc).__name__},  # its words may repeat what was said (#24443)
             )
             await self._emit_telemetry(session_id, name, latency_s, "error")
             return RealtimeToolResult(content=framed_tool_output(str(exc)), is_error=True)

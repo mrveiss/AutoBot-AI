@@ -17,7 +17,6 @@ import asyncio
 import json
 import logging
 import uuid
-from datetime import datetime
 from typing import Any, Dict, List, NamedTuple
 from uuid import uuid4
 
@@ -43,6 +42,7 @@ from api.chat_streaming import (
     resume_decision,
     stream_chat_response,
 )
+from api.chat_turn_access import check_turn_session, record_new_chat_owner
 from api.schemas_chat import (
     ChatCapabilitiesData,
     ChatData,
@@ -74,15 +74,17 @@ from autobot_shared.partial_search import PartialSearch
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import CategoryDefaults
 from autobot_shared.time_utils import utc_timestamp
-from chat_history.deduplication import parse_message_timestamp, timestamp_sort_key
-from chat_history.message_schema import llm_role, message_text, message_type
+from chat_history.deduplication import timestamp_sort_key
+from chat_history.message_schema import COMPLETED_KEY, llm_role, message_text, message_type
 
 # Import context overflow protection (#9043)
 from chat_history.overflow_integration import create_summary_message, handle_message_completion
+from chat_history.partial_copies import with_longer_stored_versions, without_partial_copies, without_sent
 from chat_history.session_merge import dropped_keys
 from chat_workflow.reasoning_kwargs import chat_turn_request_kwargs, effort_context, resolve_reasoning_effort
 from chat_workflow.session_work_item import SessionWorkItemService
 from chat_workflow.stall_pending import guarded_resume
+from chat_workflow.turn_marks import claim_turn
 from constants.threshold_constants import TimingConstants
 
 # Import dependencies and utilities - Using available dependencies
@@ -128,6 +130,8 @@ async def validate_chat_ownership(chat_id: str, request: Request) -> Dict:
     Returns:
         Dict with authorization status and user data
     """
+    if not validate_chat_session_id(chat_id):  # a chat id is checked before it is used
+        raise HTTPException(status_code=400, detail="Invalid session ID format")
     # chat_id IS the session_id - just pass it through with the correct name
     return await validate_session_ownership(session_id=chat_id, request=request)
 
@@ -173,31 +177,6 @@ def handle_api_error(error: Exception, request_id: str = "unknown") -> Dict[str,
 # ====================================================================
 
 
-def _should_start_new_streaming_group(current_ts: datetime, last_streaming_ts: datetime | None) -> bool:
-    """Check if a new streaming group should start (Issue #315)."""
-    if last_streaming_ts is None:
-        return False
-    time_diff = abs((current_ts - last_streaming_ts).total_seconds())
-    return time_diff > 120  # 2 minutes = new streaming session
-
-
-def _has_longer_streaming_response(
-    msg: Dict,
-    msg_sender: str,
-    msg_content_len: int,
-    messages: List[Dict],
-    is_streaming_fn,
-) -> bool:
-    """Check if any message has longer streaming content (Issue #315)."""
-    return any(
-        m.get("sender", "") == msg_sender
-        and is_streaming_fn(m)
-        and len(m.get("text", "") or m.get("content", "")) > msg_content_len
-        for m in messages
-        if m is not msg
-    )
-
-
 def _is_streaming_response(msg: Dict) -> bool:
     """Check if message is a streaming LLM response (Issue #281: module-level helper)."""
     return message_type(msg) in STREAMING_MESSAGE_TYPES
@@ -211,8 +190,9 @@ def _get_message_signature(msg: Dict) -> tuple:
     Previously, streaming messages with same content but different IDs would
     both be kept, causing duplicate "Hello there!" type issues.
 
-    For user and assistant messages, use sender + content (truncated) for deduplication.
-    For terminal/system messages, use ID if available, else timestamp + content prefix.
+    For user and assistant messages, use sender + content for deduplication.
+    For terminal/system messages, use ID if available, else timestamp + content.
+    The whole content counts: two messages that only begin alike are different (#24478).
     """
     msg_type = message_type(msg)
     sender = msg.get("sender", "")
@@ -220,100 +200,19 @@ def _get_message_signature(msg: Dict) -> tuple:
 
     # For USER messages: deduplicate by sender + content
     if sender == CategoryDefaults.ROLE_USER:
-        return (CategoryDefaults.ROLE_USER, text_content[:200])
+        return (CategoryDefaults.ROLE_USER, text_content)
 
     # Issue #716: ASSISTANT messages by content, so one with the same content and another ID is a duplicate
     if sender == CategoryDefaults.ROLE_ASSISTANT:
-        # The first 300 chars are enough to identify a message, whitespace at its ends aside
-        normalized_content = text_content.strip()[:300]
-        return (CategoryDefaults.ROLE_ASSISTANT, msg_type, normalized_content)
+        # Whitespace at its ends aside
+        return (CategoryDefaults.ROLE_ASSISTANT, msg_type, text_content.strip())
 
     # For TERMINAL/SYSTEM messages: use ID if available
     msg_id = msg.get("id") or msg.get("messageId")
     if msg_id:
         return ("id", msg_id)
 
-    return (msg.get("timestamp", ""), sender, text_content[:100])
-
-
-def _filter_preserved_messages(existing: List[Dict], new: List[Dict], new_sigs: set, new_by_id: Dict) -> List[Dict]:
-    """Filter existing messages to preserve backend-added ones (Issue #281: extracted)."""
-    preserved = []
-    for msg in existing:
-        sig = _get_message_signature(msg)
-        msg_id = msg.get("id") or msg.get("messageId")
-
-        # If message has an ID and new set has same ID, skip (use new version)
-        if msg_id and msg_id in new_by_id:
-            continue
-
-        # If signature matches, skip (deduplicate)
-        if sig in new_sigs:
-            continue
-
-        # For streaming responses without IDs, check if there's a longer version
-        if _is_streaming_response(msg):
-            msg_sender = msg.get("sender", "")
-            msg_content_len = len(msg.get("text", "") or msg.get("content", ""))
-
-            has_longer_existing = _has_longer_streaming_response(
-                msg, msg_sender, msg_content_len, existing, _is_streaming_response
-            )
-            has_longer_new = _has_longer_streaming_response(
-                msg, msg_sender, msg_content_len, new, _is_streaming_response
-            )
-            if has_longer_existing or has_longer_new:
-                continue
-
-        preserved.append(msg)
-    return preserved
-
-
-def _process_streaming_groups(merged: List[Dict]) -> List[Dict]:
-    """
-    Process merged messages, grouping streaming responses by time window (Issue #281: extracted).
-
-    Groups streaming messages by 2-minute windows and keeps only the longest per group.
-    This preserves multiple LLM responses across different conversation turns.
-    """
-    final_merged = []
-    streaming_groups: List[List[Dict]] = []
-    current_group: List[Dict] = []
-    last_streaming_ts = None
-
-    for msg in merged:
-        if _is_streaming_response(msg):
-            msg_ts_str = msg.get("timestamp", "")
-            current_ts = parse_message_timestamp(msg_ts_str)
-
-            if current_ts and _should_start_new_streaming_group(current_ts, last_streaming_ts):
-                if current_group:
-                    streaming_groups.append(current_group)
-                current_group = []
-
-            if current_ts:
-                last_streaming_ts = current_ts
-
-            current_group.append(msg)
-        else:
-            # Non-streaming message - finalize current streaming group
-            if current_group:
-                streaming_groups.append(current_group)
-                current_group = []
-                last_streaming_ts = None
-            final_merged.append(msg)
-
-    # Don't forget the last group
-    if current_group:
-        streaming_groups.append(current_group)
-
-    # Keep only the longest streaming message from each group
-    for group in streaming_groups:
-        if group:
-            longest = max(group, key=lambda m: len(m.get("text", "") or m.get("content", "")))
-            final_merged.append(longest)
-
-    return final_merged
+    return (msg.get("timestamp", ""), sender, text_content)
 
 
 # ====================================================================
@@ -418,6 +317,8 @@ def _to_persisted_message(api_data: Dict[str, Any], default_type: str) -> Dict[s
     }
     if "authorId" in api_data:
         persisted["authorId"] = api_data["authorId"]
+    if default_type == "response":  # stored whole, never an unfinished streaming state (#24478)
+        persisted["metadata"] = {**persisted["metadata"], COMPLETED_KEY: True}
     return persisted
 
 
@@ -937,15 +838,10 @@ async def send_message(
 
     # Validate message content
     if not message.content or not message.content.strip():
-        (
-            AutoBotError,
-            InternalError,
-            ResourceNotFoundError,
-            ValidationError,
-            get_error_code,
-        ) = get_exceptions_lazy()
+        *_, ValidationError, _ = get_exceptions_lazy()
         raise ValidationError("Message content cannot be empty", client_message="Message content cannot be empty")
 
+    await check_turn_session(message.session_id, request)  # SECURITY: before the id is used
     # Get dependencies from request state
     chat_history_manager = get_chat_history_manager(request)
     llm_service = get_llm_service()
@@ -1029,6 +925,7 @@ async def stream_message(
             },
         )
 
+    await check_turn_session(message.session_id, request)  # SECURITY: before the id is used
     # Get dependencies from request state
     chat_history_manager = get_chat_history_manager(request)
     llm_service, message.content = get_llm_service(), scan_chat_message(message.content, message.session_id)
@@ -1431,9 +1328,9 @@ async def send_chat_message_by_id(
     chat_history_manager = get_chat_history_manager(request)
     chat_workflow_manager = await get_chat_workflow_manager(request)
     _validate_chat_services(chat_history_manager, chat_workflow_manager)
+    await record_new_chat_owner(chat_id, request, ownership)  # before the workflow stores anything
 
-    # Issue #1325: Inject language into context for system prompt resolution
-    # Issue #8993: Inject thinking mode parameters into context
+    # #1325: language for system prompt resolution; #8993: thinking mode parameters
     context = request_data.get("context", {})
     language = request_data.get("language")
     if language:
@@ -1450,15 +1347,16 @@ async def send_chat_message_by_id(
     if reasoning_effort is not None:
         context["reasoning_effort"] = reasoning_effort
 
-    # #11585: per-request model/provider override — validate the provider (422 on
-    # unknown) and pin it to this conversation; the model rides in context so the
-    # workflow's request-scoped model resolution picks it up.
+    # #11585: a known provider is pinned to this conversation (unknown: 422); the model rides in context.
     model_override = request_data.get("model") or context.get("model")
     provider_override = request_data.get("provider") or context.get("provider")
     _validate_and_pin_provider(provider_override, chat_id)
     if model_override:
         context["model"] = model_override
 
+    auth_scope = await attach_scope(current_user, chat_id, request, context)  # #18430/#20195: verified
+    stream_format = parse_stream_format(request_data)  # #23257: "delta" opts in; default is cumulative
+    await claim_turn(chat_id, current_user)  # #16805: supersedes the sender's earlier turns, so after every refusal
     return _create_streaming_response(
         _stream_chat_workflow_messages(
             chat_workflow_manager,
@@ -1466,12 +1364,9 @@ async def send_chat_message_by_id(
             message,
             context,
             request_id,
-            # #13821: the RBAC role from the authenticated session, NOT from
-            # request_data — `context` above is the caller's own bag and is
-            # explicitly not trusted for this.
-            auth_role=(current_user or {}).get("role"),
-            auth_scope=await attach_scope(current_user, chat_id, request, context),  # #18430/#20195: verified
-            stream_format=parse_stream_format(request_data),  # #23257: "delta" opts in; default is cumulative
+            auth_role=(current_user or {}).get("role"),  # #13821: the session's; `context` is the caller's own bag
+            auth_scope=auth_scope,
+            stream_format=stream_format,
         )
     )
 
@@ -1508,6 +1403,7 @@ async def resume_chat_graph(
     strict = await resume_attachment_verdict(chat_workflow_manager, chat_id, current_user, request)  # #21939
 
     async def _open():  # #21022
+        await claim_turn(chat_id, current_user, new_message=False)  # a later message may supersede it
         # auth_scope: the budget gate names this user (#16845, #19241)
         return _stream_graph_resume(
             chat_workflow_manager, chat_id, decision, request_id, strict, auth_scope=principal_scope(current_user)
@@ -1526,7 +1422,8 @@ async def merge_messages(existing: List[Dict], new: List[Dict]) -> List[Dict]:
     backend-added messages that don't exist in the new message set.
 
     CRITICAL FIX: Uses message ID for deduplication when available to handle
-    streaming scenarios where text content accumulates progressively.
+    streaming scenarios where text content accumulates progressively. An earlier state
+    of a streaming reply is dropped by the rule of ``chat_history.partial_copies``.
 
     Args:
         existing: Existing messages from file/cache (may include backend-added messages)
@@ -1535,27 +1432,11 @@ async def merge_messages(existing: List[Dict], new: List[Dict]) -> List[Dict]:
     Returns:
         Merged message list, sorted by timestamp, with duplicates removed
     """
-    # Build set of new message signatures (Issue #281: uses helper)
-    new_sigs = {_get_message_signature(msg) for msg in new}
-
-    # Track new messages by ID for update detection
-    new_by_id = {}
-    for msg in new:
-        msg_id = msg.get("id") or msg.get("messageId")
-        if msg_id:
-            new_by_id[msg_id] = msg
-
-    # Filter preserved messages (Issue #281: uses helper)
-    preserved = _filter_preserved_messages(existing, new, new_sigs, new_by_id)
-
-    # Combine: preserved messages + new messages
-    merged = preserved + new
-
-    # Process streaming groups (Issue #281: uses helper)
-    final_merged = _process_streaming_groups(merged)
-
-    # Sort by timestamp to maintain chronological order
-    final_merged.sort(key=timestamp_sort_key)  # #21846: old and new timestamp formats order together
+    new = with_longer_stored_versions(existing, new, _is_streaming_response)
+    merged = without_sent(existing, new, _get_message_signature) + new
+    merged.sort(key=timestamp_sort_key)  # #21846: old and new timestamp formats order together
+    # In time order, so that a message between two replies keeps them apart (#24478)
+    final_merged = without_partial_copies(merged, _is_streaming_response)
 
     logger.debug(
         f"Merged messages: {len(existing)} existing + {len(new)} new = "
@@ -1758,11 +1639,11 @@ async def send_direct_chat_response(
     # command approval — and with remember_choice, persist that decision for
     # future turns in a chat they do not own.
     #
-    # `Depends(validate_chat_ownership)` cannot be reused here: it resolves
-    # `chat_id` as a path parameter and this endpoint takes it from the body, so
-    # the dependency would validate a different value than the one used. The
-    # explicit call is the same pattern the session endpoints above use.
-    _, message = await validate_chat_ownership(chat_id, request), scan_chat_message(message, chat_id)  # #16529/#16530
+    # `Depends(validate_chat_ownership)` cannot be reused here: it resolves `chat_id` as a path parameter and
+    # this endpoint takes it from the body, so the dependency would validate a different value than the one
+    # used. The explicit call is the same pattern the session endpoints above use.
+    ownership, message = await validate_chat_ownership(chat_id, request), scan_chat_message(message, chat_id)  # #16529
+    await record_new_chat_owner(chat_id, request, ownership)
 
     chat_workflow_manager = await get_chat_workflow_manager(request)
     _validate_workflow_manager(chat_workflow_manager)
@@ -2229,6 +2110,7 @@ async def chat_ai_stack(
 
     Issue #744: Requires authenticated user.
     """
+    await check_turn_session(message.session_id, request)  # SECURITY: before the id is used
     request_id, message.content = generate_request_id(), scan_chat_message(message.content, message.session_id)
 
     try:
@@ -2293,6 +2175,7 @@ async def stream_ai_stack_chat(
 
     Issue #744: Requires authenticated user.
     """
+    await check_turn_session(message.session_id, request)  # SECURITY: before the id is used
     request_id, message.content = generate_request_id(), scan_chat_message(message.content, message.session_id)
 
     return StreamingResponse(
