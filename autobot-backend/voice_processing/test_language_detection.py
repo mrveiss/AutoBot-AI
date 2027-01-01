@@ -21,7 +21,7 @@ import numpy as np
 import pytest
 
 from media.audio import pipeline
-from media.audio.pipeline import LanguageGuess, best_language, identify_language_path
+from media.audio.pipeline import NOTHING_HEARD, LanguageGuess, best_language, identify_language_path
 from voice_processing.language_detection import (
     SOURCE_AUDIO,
     SOURCE_DEFAULT,
@@ -36,12 +36,12 @@ from voice_processing.providers import AUTO_LANGUAGE
 _RATE = 16000
 
 
-def _wav(path, seconds: float) -> str:
+def _wav(path, seconds: float, level: int = 0) -> str:
     with wave.open(str(path), "wb") as out:
         out.setnchannels(1)
         out.setsampwidth(2)
         out.setframerate(_RATE)
-        out.writeframes(np.zeros(int(_RATE * seconds), dtype=np.int16).tobytes())
+        out.writeframes(np.full(int(_RATE * seconds), level, dtype=np.int16).tobytes())
     return str(path)
 
 
@@ -118,7 +118,7 @@ class TestWhisperLanguageId:
         assert guess.code == "lv" and guess.confidence == pytest.approx(expected)
 
     def test_identification_reads_only_the_leading_window_and_runs_one_decoder_step(self, tmp_path):
-        path = _wav(tmp_path / "long.wav", 40.0)
+        path = _wav(tmp_path / "long.wav", 40.0, level=3000)
         seen = {}
 
         def features(clip, sampling_rate, return_tensors):
@@ -137,6 +137,15 @@ class TestWhisperLanguageId:
         assert seen == {"samples": 30 * _RATE, "rate": _RATE}
         assert guess.code == "lv" and guess.confidence > 0.99
         torch.tensor.assert_called_once_with([[50258]], device=model.device)
+
+    @pytest.mark.parametrize(("hint", "code"), [(None, AUTO_LANGUAGE), ("lv", "lv")])
+    def test_a_silent_clip_gets_no_language_from_the_audio(self, tmp_path, hint, code):
+        model = MagicMock()
+        model.generation_config.lang_to_id = {"<|en|>": 1}
+        guess = identify_language_path(types.SimpleNamespace(model=model), _wav(tmp_path / "quiet.wav", 1.0))
+        decided = decide_language(guess, hint)
+        assert guess == NOTHING_HEARD and not model.called
+        assert (decided.code, decided.guess, decided.confidence) == (code, None, None)
 
     def test_an_english_only_model_or_unreadable_audio_gives_no_guess(self, tmp_path):
         english_only = types.SimpleNamespace(model=types.SimpleNamespace(generation_config=None))

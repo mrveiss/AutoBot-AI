@@ -11,7 +11,8 @@ The audio decides (#22302). Whisper's own language identification runs over the 
 the transcriber already loads. A filename language token only breaks the tie when that guess is below
 ``AUTOBOT_TRANSCRIBER_LANGUAGE_ID_MIN_CONFIDENCE``. Uncertain audio with no token in its name is routed as
 :data:`AUTO_LANGUAGE`, so Whisper transcribes it with no hint instead of a forced default. The default
-language applies only when the audio could not be heard at all.
+language applies only when the audio could not be heard at all. A silent leading clip names no language: the filename
+token decides, else AUTO.
 """
 
 import os
@@ -23,6 +24,7 @@ from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.pinned_model_registry import ModelIntegrityError
 from media.audio.pipeline import (
+    NOTHING_HEARD,
     LanguageGuess,
     TranscriptionEngineHung,
     get_whisper_pipeline,
@@ -100,6 +102,8 @@ def decide_language(guess: Optional[LanguageGuess], hint: Optional[str]) -> Dete
     Below the threshold a filename token wins even when it contradicts the guess. The uploader named the
     language, and an uncertain guess is no better evidence than that.
     """
+    if guess == NOTHING_HEARD:
+        return DetectedLanguage(hint, SOURCE_FILENAME) if hint else DetectedLanguage(AUTO_LANGUAGE, SOURCE_AUDIO)
     if guess is not None and guess.confidence >= env("AUTOBOT_TRANSCRIBER_LANGUAGE_ID_MIN_CONFIDENCE"):
         return DetectedLanguage(guess.code, SOURCE_AUDIO, guess.code, guess.confidence)
     heard = (guess.code, guess.confidence) if guess is not None else (None, None)

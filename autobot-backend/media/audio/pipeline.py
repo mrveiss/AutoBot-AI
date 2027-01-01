@@ -425,6 +425,10 @@ class LanguageGuess:
     confidence: float
 
 
+#: The guess for a silent clip: no language was heard, so none may be chosen from it (#22302).
+NOTHING_HEARD = LanguageGuess(code="", confidence=0.0)
+
+
 def identify_language_path(pipe: Any, path: str) -> LanguageGuess | None:
     """Whisper's own language identification over the first window of the WAV at *path*. BLOCKING (#22302).
 
@@ -436,6 +440,10 @@ def identify_language_path(pipe: Any, path: str) -> LanguageGuess | None:
     clip = _leading_clip(path, SHORT_FORM_SECONDS)
     if clip is None or not lang_to_id:
         return None
+    from voice_processing.hallucination_filter import SILENCE_RMS_THRESHOLD, peak_window_rms
+
+    if peak_window_rms(clip, STT_SAMPLE_RATE) < SILENCE_RMS_THRESHOLD:
+        return NOTHING_HEARD
     return best_language(_first_step_logits(pipe, clip), lang_to_id)
 
 
