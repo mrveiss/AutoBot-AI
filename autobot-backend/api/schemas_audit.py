@@ -49,6 +49,32 @@ class AuditQueryResponse(BaseModel):
     query: dict
 
 
+class AuditTopUser(BaseModel):
+    """One of the most active actors. ``user_name`` is absent when the actor is not a user row (#22387)."""
+
+    user_id: str
+    user_name: Optional[str] = None
+    count: int
+
+
+class AuditServerStatistics(BaseModel):
+    """Audit figures. The counts of stored records cover the last 24 hours and are null when the trail is unreadable."""
+
+    total_logged: int
+    total_failed: int
+    redis_available: bool
+    entries_last_24h: Optional[int] = None
+    top_users: Optional[List[AuditTopUser]] = None
+
+
+class AuditStatisticsResponse(BaseModel):
+    """``GET /audit/statistics``: the figures, and the host the records come from."""
+
+    success: bool
+    statistics: AuditServerStatistics
+    vm_info: dict
+
+
 class AuditIntegrityFinding(BaseModel):
     """One finding of an audit-chain verification, positioned at the ``chain_seq`` where it was found (#17219)."""
 

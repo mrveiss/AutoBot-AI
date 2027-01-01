@@ -106,7 +106,7 @@ class BaselinePricingSource(PricingSource):
     Concrete subclasses set two class attributes:
         _PROVIDER: str — provider name (also assigned to `provider`).
         _BASELINE: list of (model_id, input_per_1m, output_per_1m[, cache_read_per_1m])
-                   tuples. The optional 4th element defaults to 0.0 when omitted.
+                   tuples. Without the 4th element the cache-read price is unknown (None).
     """
 
     _PROVIDER: str = ""
@@ -116,7 +116,7 @@ class BaselinePricingSource(PricingSource):
         result: dict[str, ModelPricing] = {}
         for entry in self._BASELINE:
             model_id, inp, out = entry[0], entry[1], entry[2]
-            cache_read = entry[3] if len(entry) > 3 else 0.0
+            cache_read = entry[3] if len(entry) > 3 else None
             result[model_id] = ModelPricing(
                 provider=self._PROVIDER,
                 model_id=model_id,

@@ -22,7 +22,7 @@ once a full verification came out clean, triggers refuse an UPDATE or DELETE (``
 from datetime import datetime, timezone
 from typing import Any, Dict, List
 
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, select
 
 from autobot_shared.store_authority import system_of_record
 from autobot_shared.user_management.audit_rows import ACTION_FULL_KEY, audit_row
@@ -117,3 +117,13 @@ async def count_events(from_ts: float) -> int:
     async with db_session_context() as session:
         stmt = select(func.count()).select_from(AuditLog).where(AuditLog.created_at >= since)
         return int((await session.execute(stmt)).scalar_one())
+
+
+async def count_by_actor(from_ts: float, limit: int) -> list[tuple[str, int]]:
+    """The *limit* actors with the most rows recorded at or after *from_ts*, most first."""
+    since = datetime.fromtimestamp(from_ts, tz=timezone.utc)
+    actor = func.coalesce(AuditLog.actor, cast(AuditLog.user_id, String))  # the same actor ``row_to_event`` reports
+    stmt = select(actor, func.count()).where(AuditLog.created_at >= since, actor.is_not(None))
+    stmt = stmt.group_by(actor).order_by(func.count().desc(), actor).limit(limit)
+    async with db_session_context() as session:
+        return [(str(name), int(total)) for name, total in (await session.execute(stmt)).all()]

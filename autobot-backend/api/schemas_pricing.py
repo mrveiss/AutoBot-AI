@@ -14,5 +14,6 @@ from pydantic import BaseModel, Field
 class PricingOverrideRequest(BaseModel):
     input_per_1m: float = Field(..., gt=0, description="Input cost per 1M tokens (USD)")
     output_per_1m: float = Field(..., gt=0, description="Output cost per 1M tokens (USD)")
-    cache_read_per_1m: float = Field(0.0, ge=0)
-    cache_write_per_1m: float = Field(0.0, ge=0)
+    # None means the price is not stated, which is not the same as free (#22618).
+    cache_read_per_1m: float | None = Field(None, ge=0)
+    cache_write_per_1m: float | None = Field(None, ge=0)

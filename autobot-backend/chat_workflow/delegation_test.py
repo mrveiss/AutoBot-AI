@@ -401,3 +401,27 @@ class TestAgentContext:
         assert d["max_depth"] == 5
         assert d["session_id"] == "session"
         assert d["can_delegate"] is True
+
+
+# --- #22305: the delegate path through the dispatch seam ----------------------
+
+
+async def _dispatch_delegate(results: list, enabled: bool) -> list:
+    mixin = _mixin()
+    mixin._seam_guard_message = AsyncMock(return_value=None)
+    with (
+        patch("chat_workflow.tool_handler.permission_denial", new=AsyncMock(return_value=None)),
+        patch.object(delegation, "DELEGATION_ENABLED", enabled),
+        patch.object(delegation, "run_delegated_subtask", new=AsyncMock(return_value="done")),
+    ):
+        call = {"name": "delegate", "params": {"task": "x"}}
+        return [m async for m in mixin._dispatch_tool_call(call, "s1", "t1", "", "", results, [])]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enabled,status", [(False, "pending_delegation"), (True, "completed")])
+async def test_delegate_through_dispatch_tool_call(enabled, status):
+    results: list = []
+    msgs = await _dispatch_delegate(results, enabled)
+    assert [m.type for m in msgs] == ["delegation"]
+    assert [r["status"] for r in results] == [status]

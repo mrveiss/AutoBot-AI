@@ -102,7 +102,7 @@ async def test_workflow_endpoints():
                         print(f"   Status: {status.get('status', 'unknown')}")  # noqa: print  # noqa: print
                         print(f"   Progress: {status.get('progress', 0):.1%}")  # noqa: print  # noqa: print
                         print(  # noqa: print
-                            f"   Current step: {status.get('current_step', 0) + 1}/{status.get('total_steps', 0)}"
+                            f"   Current step: {status.get('current_step', 0)}/{status.get('total_steps', 0)}"
                         )
                     else:
                         print(f"❌ Status endpoint failed: {response.status}")  # noqa: print  # noqa: print

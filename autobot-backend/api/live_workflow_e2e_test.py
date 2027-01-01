@@ -161,9 +161,7 @@ async def monitor_workflow_progress(session, base_url, workflow_id):
                     progress = status.get("progress", 0) * 100
                     workflow_status = status.get("status", "unknown")
 
-                    print(  # noqa: print
-                        f"   Step {current_step + 1}/{total_steps} - {progress:.0f}% - {workflow_status}"
-                    )
+                    print(f"   Step {current_step}/{total_steps} - {progress:.0f}% - {workflow_status}")  # noqa: print
 
                     if workflow_status in ["completed", "failed", "cancelled"]:
                         print(f"   🏁 Workflow {workflow_status}")  # noqa: print

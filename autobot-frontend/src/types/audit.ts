@@ -96,8 +96,15 @@ export interface AuditServerStatistics {
   success_rate?: number
   operations_by_type?: Record<string, number>
   entries_by_hour?: Record<string, number>
-  top_users?: Array<{ user_id: string; count: number }>
+  top_users?: AuditTopUser[] | null
   top_operations?: Array<{ operation: string; count: number }>
+}
+
+/** One of the most active actors; `user_name` is absent when the actor is not a user (#22387). */
+export interface AuditTopUser {
+  user_id: string
+  user_name?: string | null
+  count: number
 }
 
 /**
@@ -125,7 +132,7 @@ export interface AuditStatistics {
   success_rate: number
   operations_by_type: Record<string, number>
   entries_by_hour: Record<string, number>
-  top_users: Array<{ user_id: string; count: number }>
+  top_users: AuditTopUser[]
   top_operations: Array<{ operation: string; count: number }>
 }
 

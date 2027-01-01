@@ -37,7 +37,7 @@ Check all items before flipping ``AUTOBOT_DELEGATION_ENABLED=true`` in productio
       ``run_delegated_subtask`` before any engine is invoked.  Verify via the
       ``test_run_delegated_subtask_depth_guard`` test.
 - [ ] Per-turn subtask limit: ``AUTOBOT_MAX_DELEGATIONS_PER_TURN`` (default 5)
-      is enforced in ``_handle_delegate_tool`` (tool_handler.py) before calling
+      is enforced in ``handle_delegation`` before calling
       ``run_delegated_subtask``.  Verify via ``test_delegate_tool_per_turn_limit``.
 - [ ] Forbidden-work on internal engine: ``agent_context.agent_id`` is set on the
       ``LLMIterationContext`` so every tool call goes through ``_enforce_forbidden_work``
@@ -348,3 +348,60 @@ async def run_delegation_call(task: str, params: Dict[str, Any], ctx: Any, execu
         content=f"Subagent ({agent_type}) completed: {result[:200]}",
         metadata={"message_type": "delegate_tool", "agent_type": agent_type, "engine": engine},
     )
+
+
+def _record_only_delegation(params: Dict[str, Any], execution_results: list):
+    """Delegation off: record the request without running it (#657)."""
+    from async_chat_workflow import WorkflowMessage
+
+    task = params.get("task", "")
+    reason = params.get("reason", "Task delegation")
+    logger.info("[Issue #657] Delegate tool invoked (record-only): task=%s, reason=%s", task[:100], reason)
+    execution_results.append(
+        {
+            "tool": "delegate",
+            "task": task,
+            "reason": reason,
+            "wait_for_result": params.get("wait_for_result", True),
+            "status": "pending_delegation",
+        }
+    )
+    return WorkflowMessage(
+        type="delegation",
+        content=f"Delegating subtask: {task[:100]}...",
+        metadata={"message_type": "delegate_tool", "reason": reason, "task": task},
+    )
+
+
+def _claim_turn_slot(task: str, ctx: Any, execution_results: list):
+    """Count this call against the per-turn fan-out limit (GH#11266); the refusal message when it is used up."""
+    from async_chat_workflow import WorkflowMessage
+
+    ctx_dict = (getattr(ctx, "context", None) or {}) if ctx else {}
+    used: int = ctx_dict.get("delegations_this_turn", 0)
+    if used >= MAX_DELEGATIONS_PER_TURN:
+        error = f"per-turn delegation limit ({MAX_DELEGATIONS_PER_TURN}) reached"
+        logger.warning("[GH#11266] %s", error)
+        execution_results.append({"tool": "delegate", "task": task, "status": "error", "error": error})
+        return WorkflowMessage(
+            type="error",
+            content=f"Delegation blocked: {error}",
+            metadata={"message_type": "delegate_tool", "error": True},
+        )
+    if ctx is not None and ctx.context is not None:
+        ctx.context["delegations_this_turn"] = used + 1
+    return None
+
+
+async def handle_delegation(params: Dict[str, Any], execution_results: list, ctx: Any):
+    """A permitted ``delegate`` call: record only when off, else run it within the per-turn limit."""
+    if not DELEGATION_ENABLED:
+        yield _record_only_delegation(params, execution_results)
+        return
+    task = params.get("task", "")
+    refusal = _claim_turn_slot(task, ctx, execution_results)
+    if refusal is not None:
+        yield refusal
+        return
+    async for msg in run_delegation_call(task, params, ctx, execution_results):
+        yield msg

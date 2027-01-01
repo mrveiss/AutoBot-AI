@@ -27,6 +27,7 @@ import pytest
 from fastapi import HTTPException
 
 from api import workflow as workflow_api
+from services.workflow_automation.models import ActiveWorkflow
 from tests._behaviour_app import LEAK, assert_error_envelope, behaviour_client, build_app
 
 _WF = "/api/workflow"
@@ -172,7 +173,7 @@ def test_listing_returns_a_summary_of_each_in_memory_workflow(client, store) -> 
     assert (response.status_code, body["success"], body["active_workflows"]) == (200, True, 1)
     summary = body["workflows"][0]
     assert (summary["workflow_id"], summary["user_message"], summary["classification"]) == ("wf-1", "build", "deploy")
-    assert (summary["total_steps"], summary["current_step"], summary["status"]) == (2, 1, "running")
+    assert (summary["total_steps"], summary["current_step"], summary["status"]) == (2, 2, "running")  # 1-based
 
 
 # --------------------------------------------------------- GET /workflow/{id} and /status
@@ -184,7 +185,9 @@ def test_details_return_the_workflow(client, store) -> None:
     response = client.get(f"{_WF}/workflow/wf-1")
 
     assert response.status_code == 200
-    assert response.json() == {"success": True, "workflow": store.active["wf-1"]}
+    expected = {**store.active["wf-1"], "current_step": 1, "started_at": None}  # 1-based on the wire
+    assert response.json() == {"success": True, "workflow": expected}
+    assert store.active["wf-1"]["current_step"] == 0
 
 
 def test_status_reports_the_progress_and_the_current_step(client, store) -> None:
@@ -195,7 +198,7 @@ def test_status_reports_the_progress_and_the_current_step(client, store) -> None
     body = response.json()
     assert response.status_code == 200
     assert (body["workflow_id"], body["status"]) == ("wf-1", "running")
-    assert (body["current_step"], body["total_steps"]) == (1, 2)
+    assert (body["current_step"], body["total_steps"]) == (2, 2)  # 1-based
     assert (body["progress"], body["estimated_remaining"]) == (0.5, "2m")
     assert body["current_step_info"]["step_id"] == "s2"
 
@@ -209,6 +212,32 @@ def test_status_past_the_last_step_or_without_steps_has_no_current_step(
     body = client.get(f"{_WF}/workflow/wf-1/status").json()
 
     assert (body["current_step_info"], body["progress"], body["estimated_remaining"]) == (None, progress, "unknown")
+    assert body["current_step"] == len(steps)
+
+
+@pytest.mark.parametrize("index", [0, 1, 2])
+def test_every_answer_names_the_step_the_automation_api_names(client, store, index) -> None:
+    store.active["wf-1"] = _workflow(current_step=index)
+    automation = ActiveWorkflow("wf-1", "n", "d", "s", steps=[object(), object()], current_step_index=index)
+
+    listed = client.get(f"{_WF}/workflows").json()["workflows"][0]["current_step"]
+    detail = client.get(f"{_WF}/workflow/wf-1").json()["workflow"]["current_step"]
+    status = client.get(f"{_WF}/workflow/wf-1/status").json()["current_step"]
+
+    assert listed == detail == status == automation.current_step_number
+
+
+def test_the_listing_carries_the_run_stamps(client, store) -> None:
+    workflow = _workflow(completed_at="2026-01-01T01:00:00+00:00")
+    workflow["steps"][0]["started_at"] = "2026-01-01T00:00:00+00:00"
+    store.active["wf-1"] = workflow
+
+    summary = client.get(f"{_WF}/workflows").json()["workflows"][0]
+
+    assert (summary["started_at"], summary["completed_at"]) == (
+        "2026-01-01T00:00:00+00:00",
+        "2026-01-01T01:00:00+00:00",
+    )
 
 
 # --------------------------------------------------------------------- POST /workflow/{id}/approve

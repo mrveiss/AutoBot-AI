@@ -1244,7 +1244,7 @@ class WorkflowSummary(BaseModel):
     classification: str
     status: str
     total_steps: int
-    current_step: int
+    current_step: int  # 1-based (#22457)
     started_at: str | None = None
     completed_at: str | None = None
 
@@ -1270,7 +1270,7 @@ class WorkflowStatusResponse(BaseModel):
     success: bool
     workflow_id: str
     status: str
-    current_step: int
+    current_step: int  # 1-based (#22457)
     total_steps: int
     progress: float
     current_step_info: Metadata | None = None

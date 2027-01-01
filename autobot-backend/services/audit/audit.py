@@ -334,6 +334,15 @@ async def count_since(from_ts: float) -> int | None:
         return None
 
 
+async def top_actors_since(from_ts: float, limit: int) -> list[tuple[str, int]] | None:
+    """``(actor_id, count)`` of the most active actors since *from_ts*; ``None`` when the store cannot be reached."""
+    try:
+        return await store.count_by_actor(from_ts, limit)
+    except Exception as exc:  # noqa: BLE001 -- None is the "unreachable" answer
+        logger.warning("audit: cannot count records by actor: %s", type(exc).__name__)
+        return None
+
+
 async def rebuild_projection(from_ts: float, limit: int = 10_000) -> int:
     """Re-project up to *limit* rows recorded since *from_ts* from ``audit_logs`` into Redis."""
     redis = await get_async_redis_client(database="main")

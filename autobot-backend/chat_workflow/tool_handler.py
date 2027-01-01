@@ -2139,26 +2139,14 @@ class ToolHandlerMixin(InterpretationTurnMixin, ModuleToolMixin):
         session_id: str = "",
         role: str = "user",
     ):
-        """Handle the 'delegate' tool (Issue #657; GH#11207 execution).
-
-        When ``AUTOBOT_DELEGATION_ENABLED`` is off (default) this keeps the original
-        record-only behaviour — no change to the live chat path. When on, it runs
-        the subtask as a governed subagent (its ``forbidden_work`` constrains it) via
-        the selected engine and returns the result. Yields WorkflowMessage(s).
+        """Handle the 'delegate' tool (#657): permission here, the rest in ``delegation.handle_delegation``.
 
         #14529: gated on AGENT_EXECUTE, ABOVE the DELEGATION_ENABLED check
         on purpose — below it, the permission would depend on a feature flag.
         """
-        from chat_workflow.delegation import (
-            DELEGATION_ENABLED,
-            MAX_DELEGATIONS_PER_TURN,
-            run_delegation_call,
-        )
+        from chat_workflow.delegation import handle_delegation
 
         params = tool_call.get("params", {})
-        task = params.get("task", "")
-        reason = params.get("reason", "Task delegation")
-
         denial = await permission_denial(
             "delegate", params, session_id, Permission.AGENT_EXECUTE.value, role, execution_results
         )
@@ -2166,41 +2154,7 @@ class ToolHandlerMixin(InterpretationTurnMixin, ModuleToolMixin):
             yield denial
             return
 
-        if not DELEGATION_ENABLED:
-            logger.info("[Issue #657] Delegate tool invoked (record-only): task=%s, reason=%s", task[:100], reason)
-            execution_results.append(
-                {
-                    "tool": "delegate",
-                    "task": task,
-                    "reason": reason,
-                    "wait_for_result": params.get("wait_for_result", True),
-                    "status": "pending_delegation",
-                }
-            )
-            yield WorkflowMessage(
-                type="delegation",
-                content=f"Delegating subtask: {task[:100]}...",
-                metadata={"message_type": "delegate_tool", "reason": reason, "task": task},
-            )
-            return
-
-        # GH#11266: enforce per-turn delegation fan-out limit.
-        ctx_dict = (getattr(ctx, "context", None) or {}) if ctx else {}
-        delegations_this_turn: int = ctx_dict.get("delegations_this_turn", 0)
-        if delegations_this_turn >= MAX_DELEGATIONS_PER_TURN:
-            error = f"per-turn delegation limit ({MAX_DELEGATIONS_PER_TURN}) reached"
-            logger.warning("[GH#11266] %s", error)
-            execution_results.append({"tool": "delegate", "task": task, "status": "error", "error": error})
-            yield WorkflowMessage(
-                type="error",
-                content=f"Delegation blocked: {error}",
-                metadata={"message_type": "delegate_tool", "error": True},
-            )
-            return
-        if ctx is not None and ctx.context is not None:
-            ctx.context["delegations_this_turn"] = delegations_this_turn + 1
-
-        async for msg in run_delegation_call(task, params, ctx, execution_results):
+        async for msg in handle_delegation(params, execution_results, ctx):
             yield msg
 
     # #14469: the browser-tool handling below moved to browser_tool_handler.py

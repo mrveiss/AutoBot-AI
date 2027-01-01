@@ -31,12 +31,14 @@ from api.schemas_audit import (
     AuditIntegrityRequest,
     AuditIntegrityStatus,
     AuditQueryResponse,
+    AuditServerStatistics,
+    AuditStatisticsResponse,
+    AuditTopUser,
 )
 from api.schemas_system import (
     AuditCleanupData,
     AuditCleanupRequest,
     AuditOperationsData,
-    AuditStatisticsResponse,
 )
 from auth_middleware import check_admin_permission
 from autobot_shared.audit_chain_writer import ChainKeyUnavailable
@@ -58,6 +60,9 @@ from utils.catalog_http_exceptions import (
 
 router = APIRouter(prefix="/audit", tags=["audit"])
 logger = get_logger(__name__)
+
+#: How many of the most active actors the statistics name.
+_TOP_USERS_LIMIT = 5
 
 #: One verification at a time per process: it streams the whole chain, so a second run only adds load (#17219).
 _verify_in_flight = asyncio.Lock()
@@ -116,18 +121,32 @@ async def _actor_filter(user_id: str | None) -> list[str] | None:
     return [user_id, str(user.id)] if user else [user_id]
 
 
+async def _names_of(actors: list[str]) -> dict[str, str]:
+    """Stored actor value -> display name in one batch; empty when the user DB cannot answer."""
+    try:
+        async with db_session_context() as session:
+            return await actor_names(session, actors)
+    except _USER_DB_ERRORS:
+        logger.warning("audit actor names could not be resolved; showing the raw ids", exc_info=True)
+        return {}
+
+
+async def _top_users(audit_logger) -> list[AuditTopUser] | None:
+    """The most active actors with their names (#22387); ``None`` when the trail cannot be read."""
+    counts = await audit_logger.get_top_actors(_TOP_USERS_LIMIT)
+    if counts is None:
+        return None
+    names = await _names_of([actor for actor, _ in counts])
+    return [AuditTopUser(user_id=actor, user_name=names.get(actor), count=count) for actor, count in counts]
+
+
 async def _entry_dicts(entries) -> list[dict]:
     """The response rows, each with ``user_name``: its actor id resolved to a display name in one batch (#22338).
 
     ``service:<caller>``, ``system`` and an id with no user row get no name, so the client shows the stored value.
     """
     rows = [e.to_response_dict() for e in entries]
-    try:
-        async with db_session_context() as session:
-            names = await actor_names(session, (r.get("user_id") or "" for r in rows))
-    except _USER_DB_ERRORS:
-        logger.warning("audit actor names could not be resolved; showing the raw ids", exc_info=True)
-        return rows
+    names = await _names_of([r.get("user_id") or "" for r in rows])
     return [{**r, "user_name": names.get(r.get("user_id") or "")} for r in rows]
 
 
@@ -217,7 +236,7 @@ async def get_audit_statistics(request: Request, admin_check: bool = Depends(che
 
         return AuditStatisticsResponse(
             success=True,
-            statistics=stats,
+            statistics=AuditServerStatistics.model_validate({**stats, "top_users": await _top_users(audit_logger)}),
             vm_info={
                 # display_host resolves a routable host when vm_source is a
                 # bind-all/loopback address (e.g. 0.0.0.0 in prod) — #10502 #11.
