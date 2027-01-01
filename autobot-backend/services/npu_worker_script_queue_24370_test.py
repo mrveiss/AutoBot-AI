@@ -8,32 +8,39 @@ import asyncio
 import importlib.util
 import json
 import logging
+from unittest.mock import AsyncMock
 
 import fakeredis
 import pytest
+from fastapi.testclient import TestClient
 
 from autobot_shared.paths import project_root
+from autobot_shared.redis_management.config import SOCKET_TIMEOUT_S
 
 _SCRIPT = project_root() / "autobot-infrastructure" / "shared" / "scripts" / "utilities" / "npu_worker.py"
 _PENDING, _PROCESSING = "npu_tasks_pending", "npu_tasks_processing"
 _COMPLETED, _FAILED = "npu_tasks_completed", "npu_tasks_failed"
-_TASK = json.dumps({"task_id": "t1", "task_type": "text_classification", "model_name": "m", "input_data": {}})
+_TASK = json.dumps({"task_id": "t1", "task_type": "text_classification", "model_name": "m", "input_data": {}}).encode()
 
 
-def _worker(redis_client):
+def _script():
     spec = importlib.util.spec_from_file_location("npu_worker_script_24370", _SCRIPT)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    worker = module.NPUWorker()
+    return module
+
+
+def _worker(redis_client):
+    worker = _script().NPUWorker()
     worker.redis_client = redis_client
     return worker
 
 
 def _redis():
-    return fakeredis.FakeAsyncRedis(server=fakeredis.FakeServer(), decode_responses=True)
+    return fakeredis.FakeAsyncRedis(server=fakeredis.FakeServer())  # bytes, as the script asks for
 
 
-async def _queues(redis) -> dict[str, list[str]]:
+async def _queues(redis) -> dict[str, list[bytes]]:
     return {name: await redis.lrange(name, 0, -1) for name in (_PENDING, _PROCESSING, _COMPLETED, _FAILED)}
 
 
@@ -103,7 +110,9 @@ async def test_a_completed_task_has_one_outcome_and_leaves_the_processing_queue(
     assert (queues[_PENDING], queues[_PROCESSING], queues[_FAILED], worker.failed_count) == ([], [], [], 0)
 
 
-@pytest.mark.parametrize("unreadable", ["not json", "[1]"])
+@pytest.mark.parametrize(
+    "unreadable", [b"not json", b"[1]", b'{"task_id": "\xff"}'], ids=["no-json", "no-object", "no-utf-8"]
+)
 async def test_a_task_that_cannot_be_parsed_is_published_as_failed_and_counted(unreadable):
     redis = _redis()
     await redis.rpush(_PENDING, unreadable)
@@ -113,11 +122,11 @@ async def test_a_task_that_cannot_be_parsed_is_published_as_failed_and_counted(u
 
     queues = await _queues(redis)
     (failed,) = [json.loads(entry) for entry in queues[_FAILED]]
-    assert (failed["status"], failed["raw_task"]) == ("failed", unreadable)
+    assert (failed["status"], failed["raw_task"]) == ("failed", unreadable.decode(errors="backslashreplace"))
     assert (queues[_PENDING], queues[_PROCESSING], queues[_COMPLETED], worker.failed_count) == ([], [], [], 1)
 
 
-async def test_a_removal_that_fails_publishes_no_second_outcome():
+async def test_a_removal_that_fails_publishes_no_second_outcome(caplog):
     redis = _redis()
     await redis.rpush(_PENDING, _TASK)
     worker = _worker(_CannotRemove(redis))
@@ -129,6 +138,49 @@ async def test_a_removal_that_fails_publishes_no_second_outcome():
     assert len(queues[_COMPLETED]) + len(queues[_FAILED]) <= 1
     assert (queues[_FAILED], worker.failed_count) == ([], 0)
     assert queues[_PROCESSING] == [_TASK]
+    assert "Task t1: outcome not published" in caplog.text
+
+
+async def test_the_client_is_asked_for_bytes(monkeypatch):
+    module = _script()
+    asked: dict = {}
+
+    async def _client(**kwargs):
+        asked.update(kwargs)
+
+    monkeypatch.setattr(module, "get_async_redis_client", _client)
+    worker = module.NPUWorker()
+    worker.initialize_npu = AsyncMock()
+
+    await worker.initialize()
+
+    assert asked == {"database": "main", "decode_responses": False}
+
+
+async def test_the_take_blocks_for_less_than_the_socket_timeout():
+    redis = AsyncMock()
+    redis.blmove.return_value = None
+
+    await _worker(redis).take_next_task()
+
+    assert redis.blmove.await_args.args[2] < SOCKET_TIMEOUT_S
+
+
+async def test_a_failed_answer_does_not_carry_the_exception_text(caplog):
+    redis = _redis()
+    await redis.rpush(_PENDING, _TASK)
+    worker = _worker(redis)
+    worker.process_task = AsyncMock(side_effect=ValueError("private detail"))
+
+    await worker.take_next_task()
+
+    (failed,) = (await _queues(redis))[_FAILED]
+    assert b"private detail" not in failed
+    assert json.loads(failed)["error"] == "Task processing failed (ValueError)"
+    assert "private detail" in caplog.text
+    request = {"task_type": "text_classification", "model_name": "m", "input_data": {}}
+    answer = TestClient(worker.app).post("/inference", json=request).json()
+    assert answer["error"] == "Task processing failed (ValueError)"
 
 
 async def test_tasks_left_by_an_earlier_run_are_reported_and_stay_where_they_are(caplog):

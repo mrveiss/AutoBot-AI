@@ -36,7 +36,8 @@ _WORKER = WorkerApp(
 _MODEL = "nomic-embed-text"
 _OPENVINO = "OpenVINOExecutionProvider"
 _HELD_AT_MOST_S = 5.0
-_MEETING_S = 0.5
+_MEETING_S = 0.5  # how long calls that must not meet are waited for
+_MUST_MEET_S = 30.0  # reached only when calls that should run together do not
 
 
 @pytest.fixture(autouse=True)
@@ -165,13 +166,13 @@ async def test_no_request_lists_devices(monkeypatch, tmp_path):
     assert detail["model_manager"]["openvino_devices"] == ["CPU", "NPU"]
 
 
-async def _met(threads, first: str, second: str) -> list[bool]:
+async def _met(threads, first: str, second: str, wait_s: float) -> list[bool]:
     """Whether two calls, for these two models, were ever in their threads together."""
     barrier = threading.Barrier(2)
 
     def _meet() -> bool:
         try:
-            barrier.wait(timeout=_MEETING_S)
+            barrier.wait(timeout=wait_s)
         except threading.BrokenBarrierError:
             return False
         return True
@@ -190,7 +191,9 @@ async def _met(threads, first: str, second: str) -> list[bool]:
 async def test_how_many_model_calls_run_at_once(limit, second, together):
     threads = _WORKER["inference_threads"].InferenceThreads(limit)
 
-    assert await _met(threads, "a", second) == [together, together]
+    wait_s = _MUST_MEET_S if together else _MEETING_S
+
+    assert await _met(threads, "a", second, wait_s) == [together, together]
 
 
 async def test_a_cancelled_call_keeps_its_model_until_its_thread_ends():
@@ -215,7 +218,81 @@ async def test_a_cancelled_call_keeps_its_model_until_its_thread_ends():
     await threads.close()
 
 
-@pytest.mark.parametrize(("configured", "expected"), [(5, 5), (None, 3), (0, 3), ("many", 3)])
+async def test_a_cancelled_load_keeps_the_next_one_waiting_until_its_thread_ends(monkeypatch, tmp_path):
+    _runtime(monkeypatch, [])
+    manager = _WORKER["model_manager"].ONNXModelManager(models_dir=tmp_path)
+    manager.ensure_model_downloaded = AsyncMock(return_value=tmp_path)
+    started, release = threading.Event(), threading.Event()
+    created: list[str] = []
+
+    def _create(model_name, _path):
+        created.append(model_name)
+        started.set()
+        release.wait(_HELD_AT_MOST_S)
+        manager._sessions[model_name] = object()
+        return True
+
+    manager._create_inference_session = _create
+    first = asyncio.create_task(manager.load_model(_MODEL))
+    await eventually(started.is_set, watch=first)
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    second = asyncio.create_task(manager.load_model(_MODEL))
+    done, _ = await asyncio.wait({second}, timeout=_MEETING_S)
+
+    assert not done
+    release.set()
+    assert await second is True
+    assert created == [_MODEL]
+
+
+@pytest.mark.parametrize("queued", [True, False], ids=["queued-at-shutdown", "asked-after-shutdown"])
+async def test_a_call_the_shutdown_kept_from_running_says_so(queued):
+    threads = _WORKER["inference_threads"].InferenceThreads(1)
+    started, release = threading.Event(), threading.Event()
+
+    def _held():
+        started.set()
+        release.wait(_HELD_AT_MOST_S)
+
+    running = asyncio.create_task(threads.run("a", _held))
+    await eventually(started.is_set, watch=running)
+    waiting = asyncio.create_task(threads.run("b", lambda: "ran")) if queued else None
+    await asyncio.sleep(0)  # one turn, so that the call for "b" is handed to the executor
+    closing = asyncio.create_task(threads.close())
+    # A queued call is dropped while the other still runs; releasing first could let it start
+    await eventually(waiting.done if waiting else lambda: threads._closing)
+    release.set()
+    await closing
+
+    with pytest.raises(RuntimeError, match="shutting down"):
+        await (waiting or threads.run("b", lambda: "ran"))
+
+
+@pytest.mark.parametrize(
+    ("providers", "mem_pattern"),
+    [(["DmlExecutionProvider", "CPUExecutionProvider"], False), ([_OPENVINO, "CPUExecutionProvider"], True)],
+    ids=["directml", "openvino"],
+)
+async def test_directml_gets_a_session_without_memory_pattern(monkeypatch, tmp_path, providers, mem_pattern):
+    _runtime(monkeypatch, [])
+    options: list = []
+    ort = sys.modules["onnxruntime"]
+    monkeypatch.setattr(ort, "get_available_providers", lambda: providers)
+    session = ort.InferenceSession
+
+    def _noted(path, sess_options, providers):
+        options.append(sess_options)
+        return session(path, sess_options=sess_options, providers=providers)
+
+    monkeypatch.setattr(ort, "InferenceSession", _noted)
+    await _loaded_manager(tmp_path)
+
+    assert [entry.enable_mem_pattern for entry in options] == [mem_pattern]
+
+
+@pytest.mark.parametrize(("configured", "expected"), [(5, 5), (None, 3), (0, 3), (True, 3), ("many", 3)])
 def test_the_limit_is_the_workers_setting(monkeypatch, configured, expected):
     settings = _WORKER["worker_settings"]
     monkeypatch.setattr(settings, "config", {"performance": {"max_concurrent_tasks": configured}})

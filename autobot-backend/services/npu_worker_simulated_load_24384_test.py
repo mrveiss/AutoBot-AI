@@ -18,7 +18,9 @@ from fastapi.testclient import TestClient
 
 from testkit.npu_worker_app import WorkerApp
 
-_WORKER = WorkerApp("worker_inference", "worker_metrics", "worker_routes", "worker_startup", "worker_state")
+_WORKER = WorkerApp(
+    "worker_caller_auth", "worker_inference", "worker_metrics", "worker_routes", "worker_startup", "worker_state"
+)
 _MODEL = "nomic-embed-text"
 _OTHER = "all-MiniLM-L6-v2"
 
@@ -90,6 +92,25 @@ def test_a_failed_real_load_answers_with_the_stand_in_and_says_so_everywhere():
     assert client.get("/stats").json()["loaded_models"][_MODEL]["real_inference"] is False
     benchmarks = client.get("/performance/benchmark").json()["benchmark_results"]["benchmarks"]
     assert [benchmark["mock"] for benchmark in benchmarks.values()] == [True, True]
+
+
+@pytest.mark.parametrize(("model_name", "simulated"), [(_MODEL, True), (_OTHER, False)])
+def test_optimize_says_whether_the_model_is_simulated(model_name, simulated):
+    worker = _Worker(allow_simulated=True)
+    for guard in _WORKER["worker_caller_auth"].MAIN_HOST_ONLY:
+        worker.app.dependency_overrides[guard.dependency] = lambda: None
+
+    answer = TestClient(worker.app).post("/model/optimize", params={"model_name": model_name})
+
+    assert answer.json()["mock"] is simulated
+
+
+def test_a_real_model_without_a_load_record_is_not_called_simulated():
+    client = TestClient(_Worker(allow_simulated=True).app)
+
+    answer = client.post("/embedding/generate", json=["a"], params={"model_name": _OTHER}).json()
+
+    assert (answer["mock"], answer["real_inference"]) == (False, True)
 
 
 def test_answers_of_a_simulated_model_are_not_counted_as_inferences():

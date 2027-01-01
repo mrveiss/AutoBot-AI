@@ -38,6 +38,9 @@ PENDING_QUEUE = "npu_tasks_pending"
 PROCESSING_QUEUE = "npu_tasks_processing"
 COMPLETED_QUEUE = "npu_tasks_completed"
 FAILED_QUEUE = "npu_tasks_failed"
+# Well below the shared client's socket timeout (5 s): a block as long as that can time out on the client after the
+# server has already moved a task
+TAKE_BLOCK_S = 1
 
 
 class NPUTaskRequest(BaseModel):
@@ -158,9 +161,9 @@ class NPUWorker:
                 )
 
             except Exception as e:
-                logger.error("Inference failed for task %s: %s", task_id, e)
+                logger.error("Inference failed for task %s: %s", task_id, e, exc_info=True)
                 self.failed_count += 1
-                return NPUTaskResponse(task_id=task_id, status="failed", error=str(e))
+                return NPUTaskResponse(task_id=task_id, status="failed", error=self._error_for_caller(e))
 
         @self.app.post("/model/load")
         async def load_model(model_name: str):
@@ -197,7 +200,8 @@ class NPUWorker:
 
         # Initialize Redis connection using centralized client
         try:
-            self.redis_client = await get_async_redis_client(database="main")
+            # Bytes, not text: an entry that is not UTF-8 must reach the parser, not fail inside the move
+            self.redis_client = await get_async_redis_client(database="main", decode_responses=False)
             if self.redis_client:
                 logger.info("✅ Connected to Redis via centralized client")
             else:
@@ -353,12 +357,12 @@ class NPUWorker:
 
     async def take_next_task(self):
         """Move the oldest pending task to the processing queue in one step (Redis 6.2+), and handle it."""
-        raw = await self.redis_client.blmove(PENDING_QUEUE, PROCESSING_QUEUE, 5, src="LEFT", dest="RIGHT")
+        raw = await self.redis_client.blmove(PENDING_QUEUE, PROCESSING_QUEUE, TAKE_BLOCK_S, src="LEFT", dest="RIGHT")
         if raw is not None:
             await self.handle_queued_task(raw)
 
     async def handle_queued_task(self, raw):
-        """Run a taken task and publish its one outcome. ``raw`` is its entry in the processing queue."""
+        """Run a taken task and publish the outcome of that run. ``raw`` is its entry in the processing queue."""
         queue, outcome = await self._outcome_of(raw)
         await self._publish_outcome(raw, queue, outcome)
         if queue == FAILED_QUEUE:
@@ -372,7 +376,8 @@ class NPUWorker:
             task = None
         if not isinstance(task, dict):
             logger.error("❌ A queued task is not a JSON object")
-            text = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else raw
+            # Bytes that are no UTF-8 are written as \\xNN, so the answer still holds them
+            text = raw.decode("utf-8", errors="backslashreplace") if isinstance(raw, bytes) else raw
             # The entry leaves the processing queue with this answer, so the answer keeps what it held
             return self._failure(None, "Task is not a JSON object", raw_task=text)
 
@@ -392,8 +397,13 @@ class NPUWorker:
             }
             return COMPLETED_QUEUE, json.dumps(response)
         except Exception as e:
-            logger.error("❌ Task %s failed: %s", task_id, e)
-            return self._failure(task_id, str(e))
+            logger.error("❌ Task %s failed: %s", task_id, e, exc_info=True)
+            return self._failure(task_id, self._error_for_caller(e))
+
+    @staticmethod
+    def _error_for_caller(error: Exception) -> str:
+        """The kind of error only: what an exception says stays in the log (#24370)."""
+        return f"Task processing failed ({type(error).__name__})"
 
     def _failure(self, task_id: Optional[str], error: str, **extra: str) -> tuple[str, str]:
         """A failed outcome, for the failed queue."""
@@ -410,13 +420,24 @@ class NPUWorker:
     async def _publish_outcome(self, raw, queue: str, outcome: str):
         """Publish and remove the processing entry in one transaction.
 
-        When it fails, no second outcome is made up: the entry stays in the processing queue.
+        When it fails, no other outcome is made up and the entry stays in the processing queue. The shared client
+        repeats a transaction whose reply was lost, so one outcome can be published twice (same ``task_id``).
         """
-        async with self.redis_client.pipeline(transaction=True) as pipe:
-            pipe.lpush(queue, outcome)
-            pipe.lrem(PROCESSING_QUEUE, 1, raw)
-            await pipe.execute()
-        logger.info("Outcome published to %s", queue)
+        task_id = json.loads(outcome)["task_id"]
+        try:
+            async with self.redis_client.pipeline(transaction=True) as pipe:
+                if queue == COMPLETED_QUEUE:  # each queue named in its own push: the store guard reads these names
+                    pipe.lpush(COMPLETED_QUEUE, outcome)
+                else:
+                    pipe.lpush(FAILED_QUEUE, outcome)
+                pipe.lrem(PROCESSING_QUEUE, 1, raw)
+                _, removed = await pipe.execute()
+        except Exception:
+            logger.error("Task %s: outcome not published to %s; see %s", task_id, queue, PROCESSING_QUEUE)
+            raise
+        logger.info("Task %s: outcome published to %s", task_id, queue)
+        if not removed:
+            logger.warning("Task %s: no processing entry was left; %s may hold it twice", task_id, queue)
 
     async def process_task(self, task_id: str, task_data: Dict[str, Any]) -> Dict[str, Any]:
         """Process a specific task."""

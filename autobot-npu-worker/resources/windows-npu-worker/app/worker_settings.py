@@ -175,7 +175,15 @@ def get_parallel_device_config() -> Dict[str, Any]:
 def get_max_concurrent_tasks() -> int:
     """How many model calls may run at once: ``performance.max_concurrent_tasks``, if it is a positive number."""
     value = (config.get("performance") or {}).get("max_concurrent_tasks")
-    return value if isinstance(value, int) and value > 0 else DEFAULT_MAX_CONCURRENT_TASKS
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    if value is not None:
+        logger.warning(
+            "performance.max_concurrent_tasks is not a positive whole number (%r); using %s",
+            value,
+            DEFAULT_MAX_CONCURRENT_TASKS,
+        )
+    return DEFAULT_MAX_CONCURRENT_TASKS
 
 
 def load_config() -> Dict[str, Any]:

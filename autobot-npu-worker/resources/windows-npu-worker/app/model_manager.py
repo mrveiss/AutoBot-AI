@@ -71,8 +71,13 @@ class ONNXModelManager(OpenVINODeviceSelectionMixin, ModelConversionMixin):
         """
         Load ONNX model and create inference session with DirectML.
 
-        Returns True if model is ready for inference.
+        Returns True if model is ready for inference. A cancelled caller leaves the load running with the lock
+        held: its thread can't be stopped, and a second load must not run beside it.
         """
+        return await asyncio.shield(self._load_under_lock(model_name))
+
+    async def _load_under_lock(self, model_name: str) -> bool:
+        """One load at a time, until its thread has ended."""
         async with self._lock:
             if model_name in self._sessions:
                 logger.debug(f"Model {model_name} already loaded")
@@ -140,7 +145,8 @@ class ONNXModelManager(OpenVINODeviceSelectionMixin, ModelConversionMixin):
             # Session options for optimization
             sess_options = ort.SessionOptions()
             sess_options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-            sess_options.enable_mem_pattern = True
+            # DirectML refuses a session with memory pattern on; execution is sequential unless set otherwise (#24371)
+            sess_options.enable_mem_pattern = "DmlExecutionProvider" not in providers
             sess_options.enable_cpu_mem_arena = True
 
             # Create session with provider fallback

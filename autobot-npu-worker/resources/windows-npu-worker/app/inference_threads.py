@@ -19,6 +19,8 @@ import weakref
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 
+_STOPPING = "The worker is shutting down; the model call was not run"
+
 
 def _free(lock: asyncio.Lock, done: asyncio.Future) -> None:
     """The thread has ended: the model is free again."""
@@ -34,23 +36,33 @@ class InferenceThreads:
         self._executor = ThreadPoolExecutor(max_workers=limit, thread_name_prefix="npu-inference")
         # Weak: a name sent by a caller keeps no lock once nobody holds or awaits it
         self._model_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
+        self._closing = False
 
     async def run(self, model_name: str, work: Callable[..., Any], *args: Any) -> Any:
         """``work(*args)`` in a thread, once no other call for this model runs.
 
         The lock is given back by the thread's end, not by the caller's: a cancelled request leaves its thread
-        running, and the model stays taken until that thread is done.
+        running, and the model stays taken until that thread is done. A call that the shutdown kept from running
+        raises ``RuntimeError``.
         """
         lock = self._model_locks.setdefault(model_name, asyncio.Lock())
         await lock.acquire()
         try:
+            if self._closing:
+                raise RuntimeError(_STOPPING)
             future = asyncio.get_running_loop().run_in_executor(self._executor, work, *args)
         except BaseException:
             lock.release()
             raise
         future.add_done_callback(lambda done: _free(lock, done))
-        return await asyncio.shield(future)
+        try:
+            return await asyncio.shield(future)
+        except asyncio.CancelledError:
+            if not future.cancelled():  # the caller was cancelled, not the queued call
+                raise
+            raise RuntimeError(_STOPPING) from None
 
     async def close(self) -> None:
         """Wait for the calls that run; the ones still queued are dropped."""
+        self._closing = True
         await asyncio.to_thread(self._executor.shutdown, wait=True, cancel_futures=True)

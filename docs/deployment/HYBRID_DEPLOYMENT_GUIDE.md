@@ -90,6 +90,8 @@ stays in `npu_tasks_processing` until its outcome is published. The script moves
 nothing back on its own, because another worker may be working on it: at start it
 logs how many tasks are there, and an operator who knows that no other worker runs
 moves each back with `LMOVE npu_tasks_processing npu_tasks_pending RIGHT LEFT`.
+Read the two outcome queues by `task_id`: when the reply to a publish is lost,
+the Redis client repeats it, and the same outcome is there twice.
 
 ### Step 2: Configure WSL2 Main System
 

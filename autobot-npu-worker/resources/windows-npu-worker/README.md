@@ -182,7 +182,7 @@ device selection; a session can be on another one, which `selected_device` and t
 
 Tokenizing and inference run in threads, so `/health` answers while a model works. One call runs per model at a time,
 and at most `performance.max_concurrent_tasks` (`config/npu_worker.yaml`, 3 when unset) in all. OpenVINO devices are
-listed once, at start: restart the worker to see a device that appeared or went.
+listed at start only, never for a request: restart the worker to see a device that appeared or went.
 
 Where simulated inference is allowed (`NPU_WORKER_ALLOW_MOCK_INFERENCE`), a model whose real load failed is listed and
 answers with a stand-in vector. Its answers say `mock: true`, are not counted as inferences, and `/stats` shows

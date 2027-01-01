@@ -115,7 +115,7 @@ class WorkerRoutesMixin:
                 "loaded_models": {
                     name: {
                         "device": info.get("device"),
-                        "real_inference": info.get("real_inference", False),
+                        "real_inference": not self._is_simulated(name),
                         "estimated_size_mb": info.get("size_mb", 0),
                         "load_time": info.get("load_time", "unknown"),
                         "last_used": info.get("last_used", "never"),
@@ -173,7 +173,7 @@ class WorkerRoutesMixin:
             info["loaded_models"] = {
                 name: {
                     "device": model_info.get("device"),
-                    "real_inference": model_info.get("real_inference", False),
+                    "real_inference": not self._is_simulated(name),
                     "optimized_for_npu": model_info.get("optimized_for_npu", False),
                     "backend": model_info.get("backend", "Unknown"),
                 }
@@ -266,8 +266,7 @@ class WorkerRoutesMixin:
                 counted.simulated = mock
             processing_time = (time.time() - start_time) * 1000
 
-            model_info = self.loaded_models.get(model_name, {})
-            real_inference = model_info.get("real_inference", False)
+            real_inference = not self._is_simulated(model_name)
 
             return {
                 "embeddings": embeddings,
@@ -330,6 +329,7 @@ class WorkerRoutesMixin:
                     "status": "success",
                     "model": model_name,
                     "optimization_level": optimization_level,
+                    "mock": self._is_simulated(model_name),
                     "optimized_for_npu": self.loaded_models.get(model_name, {}).get("optimized_for_npu", False),
                 }
             except Exception as e:
