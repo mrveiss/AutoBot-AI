@@ -78,6 +78,21 @@ function torchNotPinnedNodes(output: string | null | undefined): string {
   return [...new Set([...marks].map((mark) => mark[1]))].join(', ')
 }
 
+/** The nodes the run's recap counts as unreachable or failed, without those refused for their torch. */
+function otherFailedNodes(output: string, refused: string): string {
+  const recap = output.slice(Math.max(output.lastIndexOf('PLAY RECAP'), 0))
+  const failed = recap.matchAll(/^\s*(\S+)\s*:\s*ok=\d+.*?(?:unreachable|failed)=[1-9]/gm)
+  return [...failed].map((line) => line[1]).filter((node) => !refused.split(', ').includes(node)).join(', ')
+}
+
+function applyFailureText({ output, message }: Awaited<ReturnType<typeof api.applyToNodes>>): string {
+  const nodes = torchNotPinnedNodes(output)
+  if (!nodes) return message || t('settings.admin.ttsWorkerSettings.applyFailed')
+  const refused = t('settings.admin.ttsWorkerSettings.torchNotPinned', { nodes })
+  const others = otherFailedNodes(output ?? '', nodes)
+  return others ? `${refused} ${t('settings.admin.ttsWorkerSettings.otherNodesFailed', { nodes: others })}` : refused
+}
+
 async function applyToNodes(): Promise<void> {
   if (hasUnsavedChanges.value) {
     error.value = t('settings.admin.ttsWorkerSettings.saveBeforeApply')
@@ -90,10 +105,7 @@ async function applyToNodes(): Promise<void> {
     if (resp.success) {
       showSuccessMsg(t('settings.admin.ttsWorkerSettings.applied', { count: resp.node_count }))
     } else {
-      const nodes = torchNotPinnedNodes(resp.output)
-      error.value = nodes
-        ? t('settings.admin.ttsWorkerSettings.torchNotPinned', { nodes })
-        : resp.message || t('settings.admin.ttsWorkerSettings.applyFailed')
+      error.value = applyFailureText(resp)
     }
   } catch (e: unknown) {
     error.value = autobotApiErrorMessage(e, t('settings.admin.ttsWorkerSettings.failedToApply'))

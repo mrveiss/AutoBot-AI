@@ -269,7 +269,8 @@ def test_the_settings_apply_installs_only_beside_the_pinned_torch(installed: str
 
     assert read["ansible.builtin.include_tasks"]["file"] == "torch_versions.yml"
     assert check["vars"] == {"_tts_torch_kept": "{{ _tts_torch_before }}"}
-    assert check["ansible.builtin.assert"]["that"] == "tts_torch_pin_held | bool"
+    asked = [condition.split(" |")[0] for condition in check["ansible.builtin.assert"]["that"]]
+    assert asked == ["_tts_torch_before.stdout", "_tts_torch_pin", "tts_torch_pin_held"]
     assert _value(held, _tts_torch_kept=kept, _tts_torch_pin="torch==2.14.1") is installs
     assert "failed_when" not in check and "ignore_errors" not in check
 
@@ -291,12 +292,21 @@ def test_the_apply_asks_before_it_installs_and_before_it_renders_the_switch() ->
     assert "ignore_errors" not in playbook
 
 
+def test_the_page_looks_for_the_marker_the_role_prints() -> None:
+    page = (repo_root() / "autobot-slm-frontend/src/views/settings/admin/TtsWorkerSettings.vue").read_text("utf-8")
+    message = _task_file("require_pinned_torch.yml")[1]["ansible.builtin.assert"]["fail_msg"]
+
+    assert "TTS_TORCH_NOT_PINNED[{{ inventory_hostname }}]" in message and r"TTS_TORCH_NOT_PINNED\[([^\]]+)\]" in page
+
+
 def test_the_update_runs_the_same_package_tasks_as_an_install_before_the_restart() -> None:
     text = _UPDATE.read_text(encoding="utf-8")
 
     for name in ("main.yml", "packages_install.yml"):
         included = [task.get("ansible.builtin.include_tasks") for task in _all_tasks(_task_file(name))]
         assert [i for i in included if isinstance(i, dict) and i["file"] == "packages.yml"], name
+    (beside,) = [t for t in _task_file("main.yml") if t.get("args") and "watermark_packages" in str(t)]
+    assert "deps" in beside["tags"]  # left out with packages.yml, which reads the torch they go beside
     assert text.index("tasks_from: packages_update") < text.index("[PLAY 2] TTS | Restart service")
     assert "tts_packages_report" in text
 

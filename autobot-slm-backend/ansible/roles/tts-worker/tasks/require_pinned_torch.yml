@@ -18,12 +18,16 @@
 # there answers False too. TTS_TORCH_NOT_PINNED[host] is what the SLM's TTS worker page looks for in the output.
 - name: "TTS Worker | The venv must hold the pinned torch before the Apply installs (#24399)"
   ansible.builtin.assert:
-    that: tts_torch_pin_held | bool
+    # The first two: with a value unread, tts_torch_pin_held takes the torch for not asked about and answers True.
+    that:
+      - _tts_torch_before.stdout | default('', true) | length > 0
+      - _tts_torch_pin | default('', true) | length > 0
+      - tts_torch_pin_held | bool
     fail_msg: >-
       TTS_TORCH_NOT_PINNED[{{ inventory_hostname }}] Nothing is installed and the running worker is left as it is: the
       speech venv holds torch {{ _tts_torch_before.stdout | default('', true) or 'none' }}, not
-      {{ _tts_torch_pin }}, and pip would replace it from its default index. Update the node, or run a full provision
-      of the tts-worker role, where {{ _tts_torch_pin }} can be downloaded, then apply again.
+      {{ _tts_torch_pin | default('the pinned one', true) }}, and pip would replace it from its default index. Update
+      the node, or run a full provision of the tts-worker role, where that torch can be downloaded, then apply again.
   vars:
     _tts_torch_kept: "{{ _tts_torch_before }}"
   when: not ansible_check_mode
