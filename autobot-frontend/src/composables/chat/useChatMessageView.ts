@@ -10,6 +10,7 @@
  */
 import type { IconName } from '@/components/ui/Icon.vue'
 import type { ChatMessage } from '@/stores/useChatStore'
+import { KNOWLEDGE_LOOKUP_TYPE } from '@/utils/knowledgeLookup'
 import { ownValue } from '@autobot/ui'
 
 type Translate = (key: string) => string
@@ -20,8 +21,8 @@ export interface MessageTypeBadge {
   type: string
 }
 
-/** Types that never get a `type-*` class (#680: streaming types must not pick a wrong badge). */
-const NO_TYPE_CLASS = ['response', 'message', 'default', 'llm_response', 'llm_response_chunk']
+/** Types that never get a `type-*` class: streaming types (#680), and a lookup, which has its badge (#24536). */
+const NO_TYPE_CLASS = ['response', 'message', 'default', 'llm_response', 'llm_response_chunk', KNOWLEDGE_LOOKUP_TYPE]
 
 const TYPE_ICONS: Record<string, IconName> = {
   thought: 'brain',
@@ -36,6 +37,7 @@ const TYPE_ICONS: Record<string, IconName> = {
   overseer_step: 'tasks',
   llm_response: 'robot',
   llm_response_chunk: 'robot',
+  [KNOWLEDGE_LOOKUP_TYPE]: 'book',
 }
 
 const SENDER_ICONS: Record<string, IconName> = {
@@ -94,6 +96,7 @@ const BADGES: Record<string, { key: string; icon: IconName }> = {
   debug: { key: 'badgeDebug', icon: 'bug' },
   utility: { key: 'badgeUtility', icon: 'wrench' },
   sources: { key: 'badgeSources', icon: 'book-open' },
+  [KNOWLEDGE_LOOKUP_TYPE]: { key: 'badgeKnowledgeLookup', icon: 'book' },
 }
 
 /** Issue #1310: visible badge for typed messages so they are clearly distinguishable. */

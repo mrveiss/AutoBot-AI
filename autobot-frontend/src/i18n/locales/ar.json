@@ -181,6 +181,7 @@
       "senderOutput": "الناتج",
       "badgeThought": "فكرة",
       "badgeSources": "المصادر",
+      "badgeKnowledgeLookup": "بحث في قاعدة المعرفة",
       "statusSending": "جارٍ الإرسال...",
       "statusSent": "تم الإرسال",
       "statusFailed": "فشل الإرسال"
@@ -327,6 +328,10 @@
         "stdout": "مخرجات أداة",
         "unknown": "مصدر خارجي"
       }
+    },
+    "knowledgeLookup": {
+      "found": "لا يتوفر أي نموذج لغوي. هذه المقاطع من قاعدة المعرفة تطابق سؤالك:",
+      "nothingFound": "لا يتوفر أي نموذج لغوي، ولا يوجد في قاعدة المعرفة مقطع مطابق لعرضه."
     },
     "attachmentNotice": {
       "unavailable": "تعذّر العثور على ملف مرفق في هذه المحادثة، لذلك لم يُستخدم.",

@@ -534,6 +534,7 @@
       "badgeDebug": "Debug",
       "badgeUtility": "Utility",
       "badgeSources": "Sources",
+      "badgeKnowledgeLookup": "Knowledge base lookup",
       "statusSending": "Sending...",
       "statusSent": "Sent",
       "statusFailed": "Failed to send",
@@ -997,6 +998,10 @@
         "stdout": "a tool's output",
         "unknown": "an outside source"
       }
+    },
+    "knowledgeLookup": {
+      "found": "No language model is available. These passages from the knowledge base match your question:",
+      "nothingFound": "No language model is available, and the knowledge base has no matching passage to show."
     },
     "attachmentNotice": {
       "unavailable": "An attached file could not be found in this conversation, so it was not used.",

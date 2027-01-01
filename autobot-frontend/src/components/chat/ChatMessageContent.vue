@@ -142,6 +142,7 @@ import { getContentClass } from '@/composables/chat/useChatMessageView'
 import { compactToolOutput, isLongToolOutput, isToolOutputMessage } from '@/utils/compactToolOutput'
 import { messageCitations, proofIsPartial, unprovenValues } from '@/utils/messageCitations'
 import { shownModel } from '@/utils/internalMessage'
+import { lookupText } from '@/utils/knowledgeLookup'
 import type { ChatMessage } from '@/stores/useChatStore'
 
 const props = withDefaults(defineProps<{
@@ -161,7 +162,7 @@ const handleContentClick = createEntityAnchorClickHandler(router)
 
 // Sanitised at the sink: all three v-html bindings read this value (#19118, #21771).
 const isToolOutput = computed(() => isToolOutputMessage(props.message))
-const compact = computed(() => (isToolOutput.value ? compactToolOutput(props.message.content) : props.message.content))
+const compact = computed(() => (isToolOutput.value ? compactToolOutput(props.message.content) : lookupText(props.message)))
 const isLong = computed(() => isLongToolOutput(compact.value))
 const html = computed(() => sanitizeChatHtml(formatMessageContent(compact.value, props.message.id)))
 const contentClass = computed(() => getContentClass(props.message))

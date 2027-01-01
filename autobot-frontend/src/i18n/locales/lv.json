@@ -300,6 +300,7 @@
       "badgeDebug": "Atkļūdošana",
       "badgeUtility": "Lietderība",
       "badgeSources": "Avoti",
+      "badgeKnowledgeLookup": "Meklēšana zināšanu bāzē",
       "statusSending": "Notiek sūtīšana...",
       "statusSent": "Nosūtīts",
       "statusFailed": "Neizdevās nosūtīt",
@@ -654,6 +655,10 @@
         "stdout": "rīka izvade",
         "unknown": "ārējs avots"
       }
+    },
+    "knowledgeLookup": {
+      "found": "Neviens valodas modelis nav pieejams. Šie zināšanu bāzes fragmenti atbilst jūsu jautājumam:",
+      "nothingFound": "Neviens valodas modelis nav pieejams, un zināšanu bāzē nav atbilstoša fragmenta, ko parādīt."
     },
     "attachmentNotice": {
       "unavailable": "Pievienotais fails šajā sarunā netika atrasts, tāpēc tas netika izmantots.",

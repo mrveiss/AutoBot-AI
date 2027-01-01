@@ -292,6 +292,7 @@
       "badgeDebug": "Debuggen",
       "badgeUtility": "Dienstprogramm",
       "badgeSources": "Quellen",
+      "badgeKnowledgeLookup": "Suche in der Wissensdatenbank",
       "statusSending": "Senden...",
       "statusSent": "Gesendet",
       "statusFailed": "Senden fehlgeschlagen",
@@ -639,6 +640,10 @@
         "stdout": "die Ausgabe eines Werkzeugs",
         "unknown": "eine externe Quelle"
       }
+    },
+    "knowledgeLookup": {
+      "found": "Es ist kein Sprachmodell verfügbar. Diese Textstellen aus der Wissensdatenbank passen zu Ihrer Frage:",
+      "nothingFound": "Es ist kein Sprachmodell verfügbar, und die Wissensdatenbank enthält keine passende Textstelle, die angezeigt werden kann."
     },
     "attachmentNotice": {
       "unavailable": "Eine angehängte Datei wurde in dieser Unterhaltung nicht gefunden und wurde nicht verwendet.",

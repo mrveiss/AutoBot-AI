@@ -79,8 +79,9 @@ ATTACHMENT_NOTICE_TYPE = "attachment_notice"
 #: A stored notice that the content firewall held something back (#17820). Shown to the user, never a turn.
 CONTENT_NOTICE_TYPE = "content_notice"
 
-#: Every stored notice kind: what a model never reads as conversation.
-NOTICE_MESSAGE_TYPES = frozenset({ATTACHMENT_NOTICE_TYPE, CONTENT_NOTICE_TYPE})
+#: Every stored notice kind: what a model never reads as conversation. A knowledge lookup is one: no model said it,
+#: and its passages would come back into a prompt without passing the content firewall again (#24536).
+NOTICE_MESSAGE_TYPES = frozenset({ATTACHMENT_NOTICE_TYPE, CONTENT_NOTICE_TYPE, MessageTypes.KNOWLEDGE_LOOKUP.value})
 
 #: Stored kinds that record what a turn DID (a command's output, a request for approval), not what was said in
 #: it (#21228). ``as_llm_messages`` skips them, so skill distillation never reads them as dialogue.

@@ -296,7 +296,8 @@
       "statusSending": "Envoi...",
       "statusSent": "Envoyé",
       "statusFailed": "Échec de l'envoi",
-      "confirmDelete": "Supprimer ce message ? Cette action ne peut pas être annulée."
+      "confirmDelete": "Supprimer ce message ? Cette action ne peut pas être annulée.",
+      "badgeKnowledgeLookup": "Recherche dans la base de connaissances"
     },
     "approval": {
       "autoApproved": "Approuvé automatiquement",
@@ -638,6 +639,10 @@
         "stdout": "la sortie d'un outil",
         "unknown": "une source externe"
       }
+    },
+    "knowledgeLookup": {
+      "found": "Aucun modèle de langage n'est disponible. Ces passages de la base de connaissances correspondent à votre question :",
+      "nothingFound": "Aucun modèle de langage n'est disponible et la base de connaissances ne contient aucun passage correspondant à afficher."
     },
     "attachmentNotice": {
       "unavailable": "Un fichier joint est introuvable dans cette conversation et n'a pas été utilisé.",

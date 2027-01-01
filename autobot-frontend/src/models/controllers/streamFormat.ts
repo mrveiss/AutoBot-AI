@@ -7,6 +7,7 @@
 
 import i18n from '@/i18n'
 import { TOOL_OUTPUT_TYPE } from '@/utils/compactToolOutput'
+import { KNOWLEDGE_LOOKUP_TYPE } from '@/utils/knowledgeLookup'
 import { stripProtocolTagsForDisplay } from '@/utils/llmProtocolTags'
 
 /**
@@ -63,11 +64,11 @@ export function extractStreamingPreview(content: string, messageType?: string): 
 export function mapMessageType(
   backendType?: string,
   metadataType?: string
-): 'thought' | 'planning' | 'debug' | 'utility' | 'sources' | 'json' | 'response' | 'human_question' | undefined {
+): 'thought' | 'planning' | 'debug' | 'utility' | 'sources' | 'json' | 'response' | 'human_question' | typeof KNOWLEDGE_LOOKUP_TYPE | undefined {
   const type = backendType || metadataType
   if (!type) return 'response'
 
-  if (type === 'human_question') return type // #21022
+  if (type === 'human_question' || type === KNOWLEDGE_LOOKUP_TYPE) return type // #21022, #24536
   if (type === 'thought' || type.includes('thought')) return 'thought'
   if (type.includes('planning')) return 'planning'
   if (type.includes('debug')) return 'debug'

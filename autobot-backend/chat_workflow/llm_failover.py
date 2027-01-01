@@ -15,7 +15,10 @@ Where "acted" is decided, in order of when it becomes true:
 2. a non-error message already in ``ctx.workflow_messages`` -- something was shown before the first LLM call.
 3. ``emitted`` below -- this iteration yielded a chunk before it failed.
 
-A model the user picked by hand (``model_override``) never fails over: its error is surfaced.
+A model the user picked by hand (``model_override``) never fails over.
+
+When no model answers and the turn has not acted, the turn answers with the knowledge passages that match
+(``knowledge_lookup``, #24536). "Surfaced" below is what happens when there is no such answer either.
 
 Images: the only image on this path is the last tool screenshot (``_extract_latest_tool_screenshot``),
 read from ``execution_history``; a turn that has one has run a tool, so it is already "acted" and
@@ -64,6 +67,7 @@ from llm_shared.types import LLMType
 from services.llm_default_route import switch_allows
 
 from .attachment_context import NOTICE_TYPE, send_point_notices
+from .knowledge_lookup import lookup_items
 from .llm_provider import configured_provider
 from .models import LLMIterationContext
 
@@ -188,17 +192,23 @@ async def _held_primary_items(call: IterationCall) -> Optional[list]:
 
 
 async def _failure_items(call: IterationCall, failure: ProviderFailure, *, emitted: bool) -> Optional[list]:
-    """Items from the next model after the primary failed, or ``None`` to surface the original error."""
+    """Items from the next model, else the knowledge lookup; ``None`` to surface the original error."""
     acted = emitted or turn_has_acted(call.ctx, call.iteration)
+    response = None
     if not acted and await _hand_picked(call):
-        logger.info("failover: %s failure on a hand-picked model -- surfaced, no hop", failure.category.value)
+        logger.info("failover: %s failure on a hand-picked model -- no hop", failure.category.value)
+    else:
+        response = await _recover(call, failure, acted=acted, held=False)
+    if response is not None:
+        return [item async for item in _recovered_items(call, response)]
+    if acted:
         return None
-    response = await _recover(call, failure, acted=acted, held=False)
-    return None if response is None else [item async for item in _recovered_items(call, response)]
+    logger.warning("No model answered the turn: %s failure, status %s", failure.category.value, failure.status)
+    return await lookup_items(call.manager, call.ctx)  # #24536: the passages that match, instead of an error
 
 
 async def stream_with_failover(call: IterationCall, open_stream: Callable[[], AsyncIterator]) -> AsyncIterator:
-    """Run one LLM iteration; on a pre-output provider failure, answer from the next model instead.
+    """Run one LLM iteration; on a pre-output provider failure, answer from the next model or the knowledge base.
 
     *open_stream* is not called at all while the primary is held out. A failure after text was yielded,
     or on a turn that already ran a tool, is surfaced as before: the service-error message, or the re-raise.

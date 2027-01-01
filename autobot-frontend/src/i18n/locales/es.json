@@ -298,6 +298,7 @@
       "badgeDebug": "Depurar",
       "badgeUtility": "Utilidad",
       "badgeSources": "Fuentes",
+      "badgeKnowledgeLookup": "Búsqueda en la base de conocimientos",
       "statusSending": "Envío...",
       "statusSent": "Enviado",
       "statusFailed": "No se pudo enviar",
@@ -649,6 +650,10 @@
         "stdout": "la salida de una herramienta",
         "unknown": "una fuente externa"
       }
+    },
+    "knowledgeLookup": {
+      "found": "No hay ningún modelo de lenguaje disponible. Estos pasajes de la base de conocimientos coinciden con su pregunta:",
+      "nothingFound": "No hay ningún modelo de lenguaje disponible y la base de conocimientos no tiene ningún pasaje coincidente que mostrar."
     },
     "attachmentNotice": {
       "unavailable": "No se encontró un archivo adjunto en esta conversación, así que no se usó.",

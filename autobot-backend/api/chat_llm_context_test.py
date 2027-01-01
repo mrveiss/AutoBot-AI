@@ -259,12 +259,13 @@ class TestWebsocketTelemetryPinnedDecision:
         # #21006: the stored attachment notice is not a websocket dispatch type
         # (it is written straight to history), but it is a non-conversational
         # entry the LLM context builders must exclude, so the set carries it
-        # on top of the dispatch table.
+        # on top of the dispatch table. So is a knowledge lookup (#24536).
         from chat_history.message_schema import ATTACHMENT_NOTICE_TYPE, CONTENT_NOTICE_TYPE
+        from type_defs.common import MessageTypes
 
         assert NON_CONVERSATIONAL_WEBSOCKET_MESSAGE_TYPES == (
             set(MESSAGE_TYPE_FORMATTERS) - {"user_message", "llm_response"}
-        ) | {ATTACHMENT_NOTICE_TYPE, CONTENT_NOTICE_TYPE}
+        ) | {ATTACHMENT_NOTICE_TYPE, CONTENT_NOTICE_TYPE, MessageTypes.KNOWLEDGE_LOOKUP.value}
         assert ATTACHMENT_NOTICE_TYPE in NON_CONVERSATIONAL_WEBSOCKET_MESSAGE_TYPES
         assert ATTACHMENT_NOTICE_TYPE not in MESSAGE_TYPE_FORMATTERS
         assert "tool_output" in NON_CONVERSATIONAL_WEBSOCKET_MESSAGE_TYPES
