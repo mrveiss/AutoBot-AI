@@ -4042,6 +4042,19 @@
         "done": "Ukończone",
         "blocked": "Zablokowane",
         "cancelled": "Anulowane"
+      },
+      "goalStatus": {
+        "draft": "Szkic",
+        "active": "Aktywny",
+        "achieved": "Osiągnięty",
+        "cancelled": "Anulowany",
+        "on_hold": "Wstrzymany"
+      },
+      "goalLevel": {
+        "vision": "Wizja",
+        "mission": "Misja",
+        "objective": "Cel",
+        "key_result": "Kluczowy wynik"
       }
     },
     "orgPeople": {

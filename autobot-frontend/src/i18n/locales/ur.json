@@ -1361,6 +1361,19 @@
         "done": "مکمل",
         "blocked": "مسدود",
         "cancelled": "منسوخ"
+      },
+      "goalStatus": {
+        "draft": "مسودہ",
+        "active": "فعال",
+        "achieved": "حاصل شدہ",
+        "cancelled": "منسوخ",
+        "on_hold": "مؤخر"
+      },
+      "goalLevel": {
+        "vision": "وژن",
+        "mission": "مشن",
+        "objective": "مقصد",
+        "key_result": "کلیدی نتیجہ"
       }
     },
     "orgPeople": {

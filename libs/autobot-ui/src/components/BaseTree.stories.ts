@@ -36,8 +36,9 @@ export const Default: Story = { render }
 export const CustomRows: Story = {
   render: (args) => ({
     components: { BaseTree },
-    setup: () => ({ args, items, expanded: ref(new Set(['src', 'src/ui'])) }),
-    template: `<BaseTree v-model:expanded="expanded" v-bind="args" :items="items" label="Project files">
+    // Rows with buttons give their own name, or the buttons' names are read as part of the row's.
+    setup: () => ({ args, items, expanded: ref(new Set(['src', 'src/ui'])), name: (item: { label: string }) => item.label }),
+    template: `<BaseTree v-model:expanded="expanded" v-bind="args" :items="items" :get-name="name" label="Project files">
       <template #icon="{ hasChildren }">{{ hasChildren ? 'D' : 'F' }}</template>
       <template #actions="{ item }"><button type="button">{{ item.id.length }}</button></template>
     </BaseTree>`,

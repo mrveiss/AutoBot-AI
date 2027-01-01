@@ -90,6 +90,15 @@ describe('ChatFolderTree structure and opening', () => {
     expect(isOpen('folder:ideas')).toBe(false)
   })
 
+  it('names a folder row by name and chat count, and leaves a chat row to its title', () => {
+    store.folders.push(folder('empty'))
+    show()
+    expect(row('folder:work').attributes('aria-label')).toBe('work, 1')
+    expect(row('folder:empty').attributes('aria-label')).toBe('empty')
+    expect(row('session:work:s1').attributes('aria-label')).toBeUndefined()
+    expect(row('session:work:s1').text()).toBe('First chat')
+  })
+
   it('opens and closes on a row click, and remembers a child across closing its parent', async () => {
     show()
     await own('folder:sub', '.truncate').trigger('click')

@@ -2127,6 +2127,19 @@
         "done": "منجز",
         "blocked": "محظور",
         "cancelled": "ملغى"
+      },
+      "goalStatus": {
+        "draft": "مسودة",
+        "active": "نشط",
+        "achieved": "محقَّق",
+        "cancelled": "ملغى",
+        "on_hold": "معلّق"
+      },
+      "goalLevel": {
+        "vision": "رؤية",
+        "mission": "مهمة",
+        "objective": "هدف",
+        "key_result": "نتيجة رئيسية"
       }
     },
     "orgPeople": {

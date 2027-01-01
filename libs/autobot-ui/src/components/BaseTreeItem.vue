@@ -26,6 +26,7 @@ export interface TreeNodeScope<T> {
 export interface TreeContext<T> {
   getKey: (item: T) => string
   getLabel: (item: T) => string
+  getName?: (item: T) => string | undefined
   getChildren: (item: T) => T[] | undefined
   isExpanded: (key: string) => boolean
   isSelected: (key: string) => boolean
@@ -85,7 +86,7 @@ const rowIndent = computed(
     class="aui-tree__item"
     role="treeitem"
     :data-tree-key="key"
-    :aria-label="scope.label || undefined"
+    :aria-label="ctx.getName?.(item) || undefined"
     :aria-level="level"
     :aria-expanded="hasChildren ? open : undefined"
     :aria-selected="selected"

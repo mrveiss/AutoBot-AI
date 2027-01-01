@@ -142,14 +142,24 @@ describe('GoalTree', () => {
 describe('GoalTree with the server shape', () => {
   const part = (key: string, id: string) => wrapper.find(`[data-tree-key="${key}"] > div [data-testid="${id}"]`)
 
-  it('shows each level and status readably, each status with its colour', async () => {
+  it('shows each level and status in words, each status with its colour', async () => {
     await show()
     await press('ArrowRight', 'b')
-    expect(part('a', 'goal-level').text()).toBe('vision')
-    expect(part('c', 'goal-level').text()).toBe('key result')
+    const { goalStatus, goalLevel } = en.llc.enums
+    expect(part('a', 'goal-level').text()).toBe(goalLevel.vision)
+    expect(part('c', 'goal-level').text()).toBe(goalLevel.key_result)
     const statuses = ['a', 'b', 'd', 'e', 'f'].map((key) => part(key, 'goal-status'))
-    expect(statuses.map((s) => s.text())).toEqual(['active', 'on hold', 'achieved', 'draft', 'cancelled'])
+    expect(statuses.map((s) => s.text())).toEqual(
+      [goalStatus.active, goalStatus.on_hold, goalStatus.achieved, goalStatus.draft, goalStatus.cancelled],
+    )
     expect(new Set(statuses.map((s) => s.classes().join(' '))).size).toBe(5)
+  })
+
+  it('still shows a level and status this build does not know, readably', async () => {
+    list = () => Promise.resolve([goal('z', null, { level: 'north_star', status: 'needs_review' })])
+    await show()
+    expect(part('z', 'goal-level').text()).toBe('north star')
+    expect(part('z', 'goal-status').text()).toBe('needs review')
   })
 
   it('names the owner by node id or slug, and never shows an id it cannot name', async () => {

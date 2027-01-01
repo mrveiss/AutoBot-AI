@@ -15,6 +15,7 @@
       :label="label ?? $t('chat.folders.folders')"
       :get-key="nodeKey"
       :get-label="nodeName"
+      :get-name="spokenName"
       :get-children="nodeChildren"
       class="[--aui-tree-indent:0.75rem]"
       @update:selected="keepSelection"
@@ -24,6 +25,7 @@
         <ChatFolderNode
           :folder="item.folder"
           :session="item.session"
+          :chat-count="item.chatCount"
           :level="level"
           :open="open || expanded.has(item.key)"
           :current="item.session?.id === currentSessionId"
@@ -67,6 +69,8 @@ interface FolderTreeNode {
   key: string
   folder: ChatFolder
   session?: ChatSession
+  // A folder's own chats plus those of its direct subfolders.
+  chatCount?: number
   children?: FolderTreeNode[]
 }
 
@@ -86,12 +90,14 @@ const emit = defineEmits<{
 const folderStore = useFolderStore()
 
 function toNode(folder: ChatFolder): FolderTreeNode {
-  const folders = folderStore.childrenOf(folder.id).map(toNode)
+  const subfolders = folderStore.childrenOf(folder.id)
+  const chatCount = subfolders.reduce((sum, child) => sum + child.session_ids.length, folder.session_ids.length)
+  const folders = subfolders.map(toNode)
   const chats = props.sessions
     .filter((session) => folder.session_ids.includes(session.id))
     // A chat can sit in two folders, so its row is keyed by both.
     .map((session) => ({ key: `session:${folder.id}:${session.id}`, folder, session }))
-  return { key: `folder:${folder.id}`, folder, children: [...folders, ...chats] }
+  return { key: `folder:${folder.id}`, folder, chatCount, children: [...folders, ...chats] }
 }
 
 const nodes = computed(() => (props.roots ?? folderStore.rootFolders).map(toNode))
@@ -99,6 +105,13 @@ const nodes = computed(() => (props.roots ?? folderStore.rootFolders).map(toNode
 const nodeKey = (node: FolderTreeNode): string => node.key
 const nodeName = (node: FolderTreeNode): string => node.session?.title ?? node.folder.name
 const nodeChildren = (node: FolderTreeNode): FolderTreeNode[] | undefined => node.children
+
+// A folder row holds action buttons, so it is named here: its name and the count it shows. A chat
+// row holds none and is named by its content.
+function spokenName(node: FolderTreeNode): string | undefined {
+  if (node.session) return undefined
+  return node.chatCount ? `${node.folder.name}, ${node.chatCount}` : node.folder.name
+}
 
 function chatRowKey(rows: FolderTreeNode[], sessionId: string): string | null {
   for (const row of rows) {

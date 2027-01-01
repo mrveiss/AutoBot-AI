@@ -1362,6 +1362,19 @@
         "done": "انجام شده",
         "blocked": "مسدود",
         "cancelled": "لغو شده"
+      },
+      "goalStatus": {
+        "draft": "پیش‌نویس",
+        "active": "فعال",
+        "achieved": "محقق‌شده",
+        "cancelled": "لغو شده",
+        "on_hold": "متوقف‌شده"
+      },
+      "goalLevel": {
+        "vision": "چشم‌انداز",
+        "mission": "مأموریت",
+        "objective": "هدف",
+        "key_result": "نتیجه کلیدی"
       }
     },
     "orgPeople": {

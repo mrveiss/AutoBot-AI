@@ -10028,6 +10028,19 @@
         "active": "Active",
         "review": "Review",
         "closed": "Closed"
+      },
+      "goalStatus": {
+        "draft": "Draft",
+        "active": "Active",
+        "achieved": "Achieved",
+        "cancelled": "Cancelled",
+        "on_hold": "On hold"
+      },
+      "goalLevel": {
+        "vision": "Vision",
+        "mission": "Mission",
+        "objective": "Objective",
+        "key_result": "Key result"
       }
     },
     "routines": {

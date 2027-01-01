@@ -1361,6 +1361,19 @@
         "done": "הושלם",
         "blocked": "חסום",
         "cancelled": "בוטל"
+      },
+      "goalStatus": {
+        "draft": "טיוטה",
+        "active": "פעיל",
+        "achieved": "הושג",
+        "cancelled": "בוטל",
+        "on_hold": "בהמתנה"
+      },
+      "goalLevel": {
+        "vision": "חזון",
+        "mission": "משימה",
+        "objective": "יעד",
+        "key_result": "תוצאת מפתח"
       }
     },
     "orgPeople": {

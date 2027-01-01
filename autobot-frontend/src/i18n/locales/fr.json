@@ -4726,6 +4726,17 @@
         "active": "Actif",
         "review": "Révision",
         "closed": "Clôturé"
+      },
+      "goalStatus": {
+        "draft": "Brouillon",
+        "active": "Actif",
+        "achieved": "Atteint",
+        "cancelled": "Annulé",
+        "on_hold": "En attente"
+      },
+      "goalLevel": {
+        "objective": "Objectif",
+        "key_result": "Résultat clé"
       }
     },
     "orgPeople": {

@@ -5211,6 +5211,19 @@
         "active": "Activo",
         "review": "Revisión",
         "closed": "Cerrado"
+      },
+      "goalStatus": {
+        "draft": "Borrador",
+        "active": "Activo",
+        "achieved": "Logrado",
+        "cancelled": "Cancelado",
+        "on_hold": "En espera"
+      },
+      "goalLevel": {
+        "vision": "Visión",
+        "mission": "Misión",
+        "objective": "Objetivo",
+        "key_result": "Resultado clave"
       }
     },
     "orgPeople": {

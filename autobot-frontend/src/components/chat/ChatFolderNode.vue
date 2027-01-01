@@ -44,10 +44,10 @@
 
       <!-- Session count badge -->
       <span
-        v-if="!editing && totalSessionCount > 0"
+        v-if="!editing && chatCount"
         class="text-xs text-[var(--aui-color-text-muted)] shrink-0"
       >
-        {{ totalSessionCount }}
+        {{ chatCount }}
       </span>
 
       <!-- Folder actions (on hover) -->
@@ -131,7 +131,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, nextTick } from 'vue'
+import { ref, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { BaseButton } from '@autobot/ui'
@@ -145,6 +145,7 @@ const { confirm } = useConfirmDialog()
 const props = defineProps<{
   folder: ChatFolder
   session?: ChatSession
+  chatCount?: number
   level: number
   open: boolean
   current: boolean
@@ -163,12 +164,6 @@ const childInput = ref<HTMLInputElement>()
 // The name being saved, and whether the field lost focus before the new name arrived.
 let savingName: string | null = null
 let leftWhileSaving = false
-
-const childFolders = computed(() => folderStore.childrenOf(props.folder.id))
-
-const totalSessionCount = computed(
-  () => props.folder.session_ids.length + childFolders.value.reduce((acc, c) => acc + c.session_ids.length, 0)
-)
 
 function startRename() {
   editName.value = props.folder.name

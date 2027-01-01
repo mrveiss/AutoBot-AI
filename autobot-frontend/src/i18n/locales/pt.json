@@ -4418,6 +4418,19 @@
         "active": "Ativo",
         "review": "Revisão",
         "closed": "Fechado"
+      },
+      "goalStatus": {
+        "draft": "Rascunho",
+        "active": "Ativo",
+        "achieved": "Alcançado",
+        "cancelled": "Cancelado",
+        "on_hold": "Em espera"
+      },
+      "goalLevel": {
+        "vision": "Visão",
+        "mission": "Missão",
+        "objective": "Objetivo",
+        "key_result": "Resultado-chave"
       }
     },
     "orgPeople": {

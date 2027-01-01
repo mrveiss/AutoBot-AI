@@ -83,10 +83,17 @@ describe('BaseTree structure and ARIA', () => {
 })
 
 describe('BaseTree names and hit areas', () => {
-  it('names a treeitem by its label, not by the buttons or children in it', () => {
-    const w = render({}, { actions: '<template #actions><button>Delete</button></template>' })
-    expect(row(w, 'a').attributes('aria-label')).toBe('Alpha')
-    expect(row(w, 'a1').attributes('aria-label')).toBe('Alpha one')
+  it('without getName leaves a treeitem to be named by what its row shows', () => {
+    const w = render({}, { node: '<template #node="{ item }">{{ item.label }} <b>paused</b></template>' })
+    expect(w.findAll('[role="treeitem"][aria-label]')).toHaveLength(0)
+    expect(row(w, 'b').text()).toBe('Beta paused')
+  })
+
+  it('with getName names a treeitem by it, and by its content where it returns nothing', () => {
+    const getName = (item: { id: string; label: string }) => (item.id === 'b' ? undefined : `${item.label}, 2`)
+    const w = render({ getName }, { actions: '<template #actions><button>Delete</button></template>' })
+    expect(row(w, 'a').attributes('aria-label')).toBe('Alpha, 2')
+    expect(row(w, 'b').attributes('aria-label')).toBeUndefined()
   })
 
   // jsdom applies no scoped styles, so the 24px target is read from the component's style block.

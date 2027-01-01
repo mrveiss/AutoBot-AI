@@ -9,7 +9,8 @@
   roving tabindex: one item is in the tab order, the arrows move within the tree.
 
     props   : items, label (names the tree), getKey / getLabel / getChildren / getDisabled (accessors;
-              default to item.id / item.label / item.children / item.disabled). A disabled item
+              default to item.id / item.label / item.children / item.disabled), getName (optional,
+              below). A disabled item
               carries aria-disabled, is skipped by the arrows, Home and End, and cannot be chosen
     models  : v-model:expanded (Set of keys), v-model:selected (key or null)
     emits   : activate (an item was chosen by click, Enter or Space)
@@ -19,7 +20,9 @@
     keys    : Up/Down move, Right opens or enters the first child, Left closes or goes to the
               parent, Home/End jump, Enter/Space select and activate; with Alt, Ctrl or Meta held
               the key is left to the browser
-    names   : a treeitem is named by getLabel, not by what its slots draw (badges, buttons)
+    names   : a treeitem is named by what its row shows. Where rows hold buttons, getName gives the
+              name instead (aria-label), so the buttons' names are not read as the row's; for an
+              item it returns nothing for, the content names the row
 
   The kit ships no user-facing text: `label` and the empty slot come from the app. Deferred:
   checkbox multi-select, lazy children, type-ahead, drag and virtualisation.
@@ -46,6 +49,7 @@ const props = withDefaults(
     getLabel?: (item: T) => string
     getChildren?: (item: T) => T[] | undefined
     getDisabled?: (item: T) => boolean
+    getName?: (item: T) => string | undefined
   }>(),
   {
     getKey: (item: unknown) => (item as { id: string }).id,
@@ -118,6 +122,7 @@ function choose(item: T): void {
 const ctx = computed<TreeContext<T>>(() => ({
   getKey: props.getKey,
   getLabel: props.getLabel,
+  getName: props.getName,
   getChildren: props.getChildren,
   isExpanded: (key) => expanded.value.has(key),
   isSelected: (key) => selected.value === key,

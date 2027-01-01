@@ -4037,6 +4037,19 @@
         "done": "Pabeigts",
         "blocked": "Bloķēts",
         "cancelled": "Atcelts"
+      },
+      "goalStatus": {
+        "draft": "Melnraksts",
+        "active": "Aktīvs",
+        "achieved": "Sasniegts",
+        "cancelled": "Atcelts",
+        "on_hold": "Atlikts"
+      },
+      "goalLevel": {
+        "vision": "Vīzija",
+        "mission": "Misija",
+        "objective": "Mērķis",
+        "key_result": "Galvenais rezultāts"
       }
     },
     "orgPeople": {

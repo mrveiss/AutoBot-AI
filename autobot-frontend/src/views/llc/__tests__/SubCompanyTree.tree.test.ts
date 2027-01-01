@@ -52,6 +52,14 @@ describe('SubCompanyTree', () => {
     expect(row('c').exists()).toBe(false)
   })
 
+  it('says the status its dot shows in colour', async () => {
+    get.mockImplementation((url: string) =>
+      Promise.resolve(url === '/api/llc/companies/' ? [{ id: 'a' }] : { ...node('a'), llc_status: 'paused' }),
+    )
+    await show()
+    expect(row('a').get('[role="img"]').attributes('aria-label')).toBe(en.llcCompanyStatus.paused)
+  })
+
   it('goes to the company on a card click, not on a chevron click', async () => {
     await show()
     await wrapper.find('[data-tree-key="b"] > div .aui-tree__chevron').trigger('click')
