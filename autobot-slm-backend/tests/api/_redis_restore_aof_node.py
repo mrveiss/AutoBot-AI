@@ -40,7 +40,10 @@ class AppendOnlyNode(RedisNode):
         self.aof = self.directory / AOF
         self._write_aof(OLD)
         self.version_fields = "redis_version:7.2.4\r\nredis_mode:standalone\r\n"
-        self.maxmemory = 0
+        self.maxmemory, self.policy = 0, "allkeys-lru"
+        self.acl_refuses_mark = False
+        self.append_dir_is_mount = False
+        self.put_back: str | None = None  # "fails": the line is refused; "lies": it succeeds and does nothing
         self.module_settings: dict[str, str] = {}
         self.append_dir_name = AOF
         self.modules = LIVE_MODULES
@@ -132,7 +135,7 @@ class AppendOnlyNode(RedisNode):
 
     def _facts(self) -> str:
         server = f"{self.version_fields}process_id:4242\r\nexecutable:/opt/redis-stack/bin/redis-server\r\n"
-        memory = f"used_memory:1000\r\nmaxmemory:{self.maxmemory}\r\n"
+        memory = f"used_memory:1000\r\nmaxmemory:{self.maxmemory}\r\nmaxmemory_policy:{self.policy}\r\n"
         return f"# Server\r\n{server}config_file:/etc/redis-stack.conf\r\n# Memory\r\n{memory}"
 
     def _settings(self) -> str:
@@ -146,6 +149,8 @@ class AppendOnlyNode(RedisNode):
             return True, self.modules
         if "CONFIG GET" in command and "--json" in command:
             return True, self._settings()
+        if "slm:restore-mark:probe" in command:
+            return True, "NOPERM No permissions to access a key\n" if self.acl_refuses_mark else "\n0\n"
         if "slm:restore-mark" in command:
             if " DEL " in command:
                 return True, "1\n"
@@ -180,6 +185,10 @@ class AppendOnlyNode(RedisNode):
             return self._start_temporary(command)
         if command.startswith("systemctl is-active -- slm-redis-restore"):
             return (True, "active\n") if self.temporary else (False, "inactive\n")
+        if self.put_back and "unused-restore" in command and "sudo mv -f -T" in command:
+            return self.put_back == "lies", "refused"
+        if self.append_dir_is_mount and command.startswith("sudo mountpoint"):
+            return True, "mount=0\n"
         if "MemAvailable" in command:
             return self._room(command)
         if self.aof_swap_fails and "sudo mv -f -T" in command and "sudo test -d" in command:

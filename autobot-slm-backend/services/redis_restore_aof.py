@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Tuple
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.secret_redaction import is_credential_field
 from autobot_shared.ssot_constants import TTL_24_HOURS
 from services.redis_cli_auth import mask_redis_password
 from services.redis_restore_files import RestoreFiles
@@ -45,6 +46,11 @@ _CLI_TIMEOUT_S = 15  # seconds; as for every redis-cli call of a restore
 _RUNTIME_STEPS = 3  # loading, writing the append-only files, stopping: what the temporary server may live for
 _MEMORY_MARGIN = 1.25  # on top of what the dump says its data took in memory
 _MEMORY_PER_DUMP_BYTE = 4  # for a dump that does not say it
+# How far above maxmemory a dump's used-mem may be where Redis evicts: used-mem is all the allocator held, client and
+# persistence buffers included, which Redis partly leaves out when it decides to evict. A full node with allkeys-lru,
+# the role's default, therefore records a little more than maxmemory.
+_EVICTING_MARGIN = 1.10
+_NOEVICTION_MARGIN = 1.0  # nothing is evicted, and every write is refused from the first byte above maxmemory
 _DUMP_HEADER_BYTES = 4096
 _USED_MEM_FIELD = b"\xfa\x08used-mem"  # the auxiliary field of a dump that holds the memory its data took
 _INT_ENCODINGS = {0xC0: 1, 0xC1: 2, 0xC2: 4}
@@ -72,6 +78,7 @@ class AppendOnlyPlan:
     file_name: str
     used_memory: int
     maxmemory: int
+    maxmemory_policy: str
 
 
 def _info_fields(output: str) -> dict[str, str]:
@@ -121,9 +128,41 @@ def _require_passable(plan: AppendOnlyPlan) -> None:
         raise _CannotBuild("A module's path, argument or setting holds a $, which systemd would replace")
     if any(word.startswith("--") for _, args in plan.modules for word in args):
         raise _CannotBuild("A module's argument begins with --, which redis-server would take for a setting of its own")
+    names = [name for name, _ in plan.settings] + [word for _, args in plan.modules for word in args]
+    if any(is_credential_field(name.replace(".", "_").replace("-", "_")) for name in names):
+        raise _CannotBuild(
+            "A module's setting or argument is named like a credential, and the temporary server's command line can be "
+            "read by others on the node"
+        )
 
 
-async def _read_plan(ssh, ask: AskRedis) -> AppendOnlyPlan:
+async def _require_movable(ssh, folder: str) -> None:
+    """The live append-only folder has to be a plain folder, which a rename moves with its data."""
+    quoted = shlex.quote(folder)
+    ok, output = await ssh.run(f"LC_ALL=C sudo stat -c %F -- {quoted}")  # the words below are English
+    kind = output.strip().splitlines()[-1] if output.strip() else ""
+    if not ok and "No such file" in output:
+        raise _CannotBuild(f"Its folder for that, {folder}, is not there")
+    if ok and kind == "symbolic link":
+        raise _CannotBuild(f"{folder} is a symbolic link: the restore would move the link and not the data")
+    if not ok or kind != "directory":
+        raise _CannotBuild(f"The node did not say that {folder} is a folder")
+    _, output = await ssh.run(f'sudo mountpoint -q -- {quoted}; echo "mount=$?"')
+    if "mount=0" in output.split():
+        raise _CannotBuild(f"{folder} is a mount point, which can't be renamed")
+    if not {"mount=1", "mount=32"} & set(output.split()):  # what mountpoint ends with for "no mount point"
+        raise _CannotBuild(f"The node did not say whether {folder} is a mount point")
+
+
+async def _require_mark_access(ask: AskRedis) -> None:
+    """Refuse now, not after the exchange, when the SLM's Redis user may not read and remove the restore's mark."""
+    probe = _restore_mark("probe")
+    ok, output = await ask(f"GET {probe}", f"DEL {probe}")
+    if not ok or "0" not in output.split() or any(word in output for word in ("NOPERM", "NOAUTH", "ERR")):
+        raise _CannotBuild("The SLM's Redis user may not read and delete the key the restore checks its result with")
+
+
+async def _read_plan(ssh, ask: AskRedis, directory: str) -> AppendOnlyPlan:
     ok, output = await ask("INFO server", "INFO memory")
     fields = _info_fields(output)
     if not ok or not fields.get("executable") or not fields.get("process_id", "").isdigit():
@@ -138,12 +177,16 @@ async def _read_plan(ssh, ask: AskRedis) -> AppendOnlyPlan:
         )
     if not fields.get("used_memory", "").isdigit() or not fields.get("maxmemory", "").isdigit():
         raise _CannotBuild("Redis did not say how much memory it uses and may use")
+    if not fields.get("maxmemory_policy"):
+        raise _CannotBuild("Redis did not say what it does when its memory is full")
     values = await _settings(ask)
     folder, file_name = values.get("appenddirname", ""), values.get("appendfilename", "")
     if not folder or not file_name or "/" in folder + file_name or folder in (".", ".."):
         raise _CannotBuild("Redis did not name the folder and file of its append-only data")
     if not values.get("databases", "").isdigit():
         raise _CannotBuild("Redis did not say how many databases it has")
+    await _require_movable(ssh, f"{directory}/{folder}")
+    await _require_mark_access(ask)
     ok, listed = await ask("--json MODULE LIST")
     modules = _modules_in(listed if ok else "")
     settings = tuple(
@@ -162,15 +205,16 @@ async def _read_plan(ssh, ask: AskRedis) -> AppendOnlyPlan:
         file_name=file_name,
         used_memory=int(fields["used_memory"]),
         maxmemory=int(fields["maxmemory"]),
+        maxmemory_policy=fields["maxmemory_policy"],
     )
     _require_passable(plan)
     return plan
 
 
-async def read_append_only_plan(ssh, ask: AskRedis) -> Tuple[AppendOnlyPlan | None, str]:
+async def read_append_only_plan(ssh, ask: AskRedis, directory: str) -> Tuple[AppendOnlyPlan | None, str]:
     """(the plan, ""), or (None, why no append-only data can be made on this node). Changes nothing."""
     try:
-        return await _read_plan(ssh, ask), ""
+        return await _read_plan(ssh, ask, directory), ""
     except _CannotBuild as reason:
         return None, str(reason)
 
@@ -206,7 +250,8 @@ async def _require_room(ssh, files: RestoreFiles, plan: AppendOnlyPlan, backup_p
     if int(free.group(1)) * 1024 < 2 * dump_bytes:
         raise _CannotBuild(f"The disk of Redis's data has less than {2 * dump_bytes} bytes free")
     said = await asyncio.to_thread(dump_used_memory, backup_path)
-    if plan.maxmemory and said and said > plan.maxmemory:
+    margin = _NOEVICTION_MARGIN if plan.maxmemory_policy == "noeviction" else _EVICTING_MARGIN
+    if plan.maxmemory and said and said > plan.maxmemory * margin:
         raise _CannotBuild(
             f"The backup's data took {said} bytes and Redis may use {plan.maxmemory} (maxmemory): after the start it "
             "would evict keys or refuse writes"

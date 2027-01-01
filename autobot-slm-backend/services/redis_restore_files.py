@@ -7,6 +7,9 @@
 Two rules hold in the lines below. A ``sudo`` that fails is never taken for an answer: a line goes on only after a
 command that ran and said yes, so "it is not there" is asked as such. And a line that was given up by the SLM may
 still run on the node later: what it needs is renamed or removed before the restore ends, so it then does nothing.
+For the append-only folder that is the folder made from the backup: without it under its name, the live one is not
+moved. A Redis that starts without the live folder begins an empty one and ignores the data file, so the SLM asks for
+it before every start of the way back.
 """
 
 from __future__ import annotations
@@ -42,6 +45,11 @@ class RestoreFiles:
     def made(self) -> str:
         """The append-only folder made from the backup, until it takes the live one's place."""
         return f"{self.workdir}/{PurePosixPath(self.append_only).name}"
+
+    @property
+    def made_unused(self) -> str:
+        """The made folder on the way back, out of reach of a swap that is still to come."""
+        return f"{self.made}.unused"
 
     @property
     def append_only_previous(self) -> str:
@@ -110,7 +118,8 @@ def swap_command(files: RestoreFiles) -> str:
     made, live = shlex.quote(files.made), shlex.quote(files.append_only)
     return (
         f"sudo test -d {made} && sudo test -d {live} && {line} && "
-        f"sudo mv -T -- {live} {shlex.quote(files.append_only_previous)} && sudo mv -T -- {made} {live}"
+        f"sudo test -d {made} && sudo mv -T -- {live} {shlex.quote(files.append_only_previous)} && "
+        f"sudo mv -T -- {made} {live}"
     )
 
 
@@ -137,6 +146,7 @@ def put_back_command(files: RestoreFiles, attempt: int) -> str:
     data_file, previous = shlex.quote(files.data_file), shlex.quote(files.previous)
     aside = shlex.quote(files.set_aside(attempt))
     return (
+        f"{_disarm_append_only(files)}"
         f"{{ sudo mv -f -T -- {staged} {unused} 2>/dev/null || sudo test ! -e {staged}; }} && "
         f"{{ sudo test -e {unused} || sudo test {data_file} -ef {previous} || "
         f"{{ sudo test -e {previous} && "
@@ -146,6 +156,20 @@ def put_back_command(files: RestoreFiles, attempt: int) -> str:
         f"sudo test -e {data_file}"
         f"{_put_back_append_only(files, attempt)}"
     )
+
+
+def _disarm_append_only(files: RestoreFiles) -> str:
+    """Rename the made folder first, so that a late swap no longer moves the live folder away."""
+    if not files.append_only:
+        return ""
+    made, unused = shlex.quote(files.made), shlex.quote(files.made_unused)
+    return f"{{ sudo mv -T -- {made} {unused} 2>/dev/null || sudo test ! -e {made}; }} && "
+
+
+def start_guard_command(files: RestoreFiles) -> str:
+    """Succeeds only when a start can't begin an empty append-only folder in place of the previous one."""
+    live, previous = shlex.quote(files.append_only), shlex.quote(files.append_only_previous)
+    return f"sudo test -d {live} || {{ sudo test -d {shlex.quote(files.directory)} && sudo test ! -e {previous}; }}"
 
 
 def _put_back_append_only(files: RestoreFiles, attempt: int) -> str:

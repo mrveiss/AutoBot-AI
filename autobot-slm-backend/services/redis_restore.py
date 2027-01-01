@@ -56,6 +56,7 @@ from services.redis_restore_files import (
     keep_command,
     put_back_command,
     stage_command,
+    start_guard_command,
     swap_command,
     what_is_left,
 )
@@ -193,7 +194,7 @@ async def _files_of_running_redis(ssh: _SshTarget) -> Tuple[RestoreFiles, Append
     files = RestoreFiles(data_file=data_file, token=token)
     if appendonly == "no":
         return files, None
-    plan, reason = await read_append_only_plan(ssh, functools.partial(_ask_redis, ssh))
+    plan, reason = await read_append_only_plan(ssh, functools.partial(_ask_redis, ssh), files.directory)
     if plan is None:
         raise _RestoreRefused(f"Redis on the node keeps an append-only file. {reason}")
     return replace(files, append_only=f"{files.directory}/{plan.folder_name}"), plan
@@ -208,7 +209,7 @@ async def _make_append_only(ssh: _SshTarget, files: RestoreFiles, plan: AppendOn
     except BaseException:
         await _remove_own_copy(ssh, files.staged, tree=files.workdir)
         raise
-    return f". The backup held {keys} keys"
+    return f". {keys} keys of the backup were loaded; keys that had expired by then are not counted"
 
 
 async def _stage(ssh: _SshTarget, files: RestoreFiles, backup_path: str, checksum: str) -> None:
@@ -337,13 +338,12 @@ class _Outcome:
         files = self.files
         if not files.append_only or self.confirmed:
             return ""
-        if self.in_place:
+        if self.in_place or self.exchanged:
             return f". Its append-only files were in their place in {files.append_only}"
-        if self.left is not None and files.append_only_previous in self.left:
-            return f". Its append-only files are in {files.append_only_previous}"
         return (
-            f". Its append-only files are in {files.append_only_previous} or, if that folder does not exist, in "
-            f"{files.append_only}"
+            f". Do not start Redis before its append-only files are back: if {files.append_only_previous} exists, move "
+            f"{files.append_only} aside if it is there, then rename {files.append_only_previous} to "
+            f"{files.append_only}. With that folder missing, Redis starts on a new, empty one"
         )
 
     def _kept_in(self) -> str:
@@ -372,8 +372,6 @@ async def _switch_over(ssh: _SshTarget, files: RestoreFiles) -> Tuple[bool, str]
             elsewhere = await restored_mark_problem(functools.partial(_ask_redis, ssh), files.token)
         if elsewhere:
             raise _StepFailed(f"Redis was started, but {elsewhere}")
-        if files.append_only:
-            await _remove_own_copy(ssh, tree=files.workdir)
     except BaseException as exc:
         if not isinstance(exc, (_StepFailed, asyncio.CancelledError)):
             logger.exception("Restore failed after Redis was asked to stop")
@@ -383,6 +381,8 @@ async def _switch_over(ssh: _SshTarget, files: RestoreFiles) -> Tuple[bool, str]
         if not isinstance(exc, Exception):
             raise
         return False, f"{reason}. {outcome}"
+    if files.append_only:  # after the try: a cancel here no longer undoes a restore that was verified
+        await _remove_own_copy(ssh, tree=files.workdir)
     logger.info("Restore completed on %s", ssh.host)
     return True, _Outcome(files, files.kept, _RUNNING, status.strip(), restored=True).text()
 
@@ -505,6 +505,8 @@ class _WayBack:
             await self._put_back()
         elif self.tries == 1:  # Redis did not confirm its stop; it is started whether or not this works
             await self.ssh.run(keep_command(self.files))
+        if self.files.append_only and not (await self.ssh.run(start_guard_command(self.files)))[0]:
+            raise _StepFailed("The append-only folder is not back in its place, so Redis was not started")
         ok, status = await _start_and_verify_redis(self.ssh)
         if not ok and not (await _redis_answers(self.ssh))[0]:  # it may run although the start was refused
             raise _StepFailed(status)

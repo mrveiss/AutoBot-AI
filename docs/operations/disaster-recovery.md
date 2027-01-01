@@ -361,9 +361,9 @@ when Redis keeps an append-only file:
 | Step | When it fails |
 |---|---|
 | 1. The stored file is there, and its sha256 is the recorded one | Refused, Redis is not touched |
-| 2. Redis says where its data is, whether it keeps an append-only file, and that it is no replica. With the file: also its program, modules and their settings, user, database count, file names and `maxmemory`; no cluster, and Redis 7 or newer | Refused, Redis is not touched |
+| 2. Redis says where its data is, whether it keeps an append-only file, and that it is no replica. With the file: also its program, modules and their settings, user, database count, file names and `maxmemory`; no cluster, and Redis 7 or newer. `appendonlydir` is a plain folder (no symbolic link, no mount point), and the SLM's Redis user may read and delete the restore's mark key | Refused, Redis is not touched |
 | 3. The file is copied into Redis's directory as `dump.rdb.restore-<token>`, and its sha256 is compared there | Refused, the copy is removed, Redis is not touched |
-| 3a. The disk has twice the backup's size free, the memory has room for a second copy of the data, and the data fits in `maxmemory` | Refused, the copy is removed, Redis is not touched |
+| 3a. The disk has twice the backup's size free, the memory has room for a second copy of the data, and the data is not clearly larger than `maxmemory` | Refused, the copy is removed, Redis is not touched |
 | 3b. A second, temporary `redis-server` loads the copy in `slm-restore-<token>/` and writes an append-only folder from it; it is then stopped | Refused, the temporary server is stopped, its folder is removed, Redis is not touched |
 | 4. Redis saves its data (`BGSAVE`) | Refused, the copy is removed, Redis is not stopped |
 | 5. Redis is stopped | Redis is started again |
@@ -377,10 +377,13 @@ when Redis keeps an append-only file:
   socket is in a folder that only its user and `sudo` can enter. It is a transient systemd unit,
   `slm-redis-restore-<token>`, which the node stops by itself after three step times, also when the SLM is gone. Nothing
   in Redis's configuration is changed. Redis before version 7 keeps a single append-only file; a restore there is
-  refused, so restore by hand. So is a module path, argument or setting that holds `$`, which systemd would replace.
+  refused, so restore by hand. So is a module path, argument or setting that holds `$`, which systemd would replace, a
+  module argument that begins with `--`, and a module setting or argument named like a credential, which others on the
+  node could read.
 - **Room.** With the append-only file the node needs, while Redis runs, free memory for a second copy of the data and
   free disk for a second copy of the backup and for the new append-only files. With too little, nothing is done. The same
-  when the backup says its data took more than `maxmemory`: Redis would evict keys or refuse writes after the start.
+  when the backup says its data took more than `maxmemory` (with an evicting policy, more than 110 percent of it, since
+  the recorded figure includes buffers): Redis would evict keys or refuse writes after the start.
 - **Writes during the restore** are not in the backup and not in the restored data. With an append-only file they are
   in the previous one up to the stop.
 - **How recent the previous data is.** It is the save of step 4, and the answer gives its time. What was written after it
@@ -418,7 +421,23 @@ when Redis keeps an append-only file:
   with that reason; make it again when the restore has ended. PostgreSQL and secrets backups are not affected.
 - **If the SLM stops or restarts during a restore**, it undoes the restore first. Its unit allows 45 seconds for a stop.
   If that is too short, or the SLM is killed, nothing is left to start Redis again: start it on the node. If Redis does
-  not run on `dump.rdb`, the previous data is in the `before-restore` file.
+  not run on `dump.rdb`, the previous data is in the `before-restore` file. With an append-only file, read the next point
+  **before** you start it.
+- **An interrupted restore with an append-only file: put the folder back before any start.** If the SLM, the connection or
+  the node stopped during a restore, and the SLM's log has no "completed" line for it, look for
+  `appendonlydir.before-restore-<token>` with that restore's token (its start time). If it is there, the live folder may
+  be missing or may be the restored one, and a Redis that starts without the folder begins an empty one and ignores
+  `dump.rdb`. A node restart starts Redis by itself; stop it then. Folders of earlier, completed restores carry other
+  tokens: leave them.
+  ```bash
+  sudo systemctl stop redis-stack-server
+  ls -d <dir>/appendonlydir*
+  # only if <dir>/appendonlydir is there: move it aside, never delete it
+  sudo mv -T <dir>/appendonlydir <dir>/appendonlydir.set-aside
+  sudo mv -T <dir>/appendonlydir.before-restore-<token> <dir>/appendonlydir
+  sudo systemctl start redis-stack-server
+  ```
+  These commands were not tried on an AutoBot node.
 - `AUTOBOT_SLM_REDIS_RESTORE_STEP_TIMEOUT_S` (default 300) is the time for the copy, again for Redis to stop, and again
   for it to load the data. With an append-only file the temporary server has the same time to load the backup and again
   to write the files. Raise it for a large dataset: a restore that takes longer there is undone, or refused. The save of step 4

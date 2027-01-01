@@ -14,6 +14,7 @@ import asyncio
 import hashlib
 import importlib
 import shlex
+import shutil
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -99,7 +100,7 @@ async def test_the_backup_is_in_redis_and_in_a_new_append_only_folder(node, stor
     assert node.files()["aof"] == SAVED and node.files()["data"] == SAVED
     assert node.temporary is None
     assert node.calls == ["copy", "build", "end", "save", "stop", "start"], "the files are made while Redis runs"
-    assert "The backup held 7 keys" in message
+    assert "7 keys of the backup were loaded; keys that had expired by then are not counted" in message
 
 
 async def test_a_later_restart_still_shows_the_restored_data(node, stored):
@@ -301,7 +302,7 @@ async def test_a_redis_that_starts_without_its_append_only_file_is_no_completed_
 
     assert not ok and "since its start it keeps none" in message
     assert node.files()["aof"] == OLD, "the old folder is back under its name"
-    assert "Its append-only files are in" in message
+    assert "Its append-only files were in their place in" in message
 
 
 async def test_a_cancel_after_the_exchange_still_puts_both_back(node, stored):
@@ -314,3 +315,106 @@ async def test_a_cancel_after_the_exchange_still_puts_both_back(node, stored):
         await task
 
     assert _runs_as_before(node)
+
+
+# --- a folder that is not there, or not a plain folder -----------------------
+
+
+def _link_the_folder(node, tmp_path) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    node.aof.rename(elsewhere)
+    node.aof.symlink_to(elsewhere)
+
+
+@pytest.mark.parametrize(
+    ("how", "text"), [("link", "is a symbolic link"), ("mount", "is a mount point"), ("missing", "is not there")]
+)
+async def test_an_append_only_folder_that_a_rename_can_not_move_is_refused(node, stored, tmp_path, how, text):
+    if how == "link":
+        await asyncio.to_thread(_link_the_folder, node, tmp_path)
+    elif how == "mount":
+        node.append_dir_is_mount = True
+    else:
+        await asyncio.to_thread(shutil.rmtree, node.aof)
+
+    ok, message = await _restore(stored)
+
+    assert not ok and text in message and "Redis was not stopped" in message
+    assert node.calls == []
+
+
+@pytest.mark.parametrize("put_back", ["fails", "lies"])
+async def test_redis_is_not_started_while_its_append_only_folder_is_missing(node, stored, put_back):
+    """The swap ended between its two moves, and the way back does not bring the folder back."""
+    node.aof_swap_fails, node.put_back = True, put_back
+
+    ok, message = await _restore(stored)
+
+    assert not ok and "start" not in node.calls and node.memory is None
+    assert node.files()["aof.before-restore"] == OLD and not node.aof.exists()
+    if put_back == "fails":
+        assert "Do not start Redis before its append-only files are back" in message
+
+
+async def test_the_rest_of_a_late_swap_does_not_move_the_folder_away(node, stored):
+    """The line had passed its first questions when the SLM gave it up; it goes on after the way back."""
+    node.swap = "after"
+    ok, message = await _restore(stored)
+    assert not ok and "Redis runs on the data it had before" in message
+    rest = node.late_command.split(" && sudo mv -f -T -- ", 1)[1].split(" && ", 1)[1]
+
+    done, _ = await asyncio.to_thread(node._shell, rest)
+
+    assert not done and node.files() == BEFORE
+
+
+async def test_a_cancel_while_the_working_folder_is_removed_leaves_the_restore_in_place(node, stored):
+    node.hang_last_cleanup = True
+    task = asyncio.create_task(_restore(stored))
+    await eventually(lambda: node.hanging, watch=task)
+
+    task.cancel()
+    await asyncio.wait({task})
+
+    assert node.memory == SAVED and node.files()["aof"] == SAVED
+    assert node.calls.count("stop") == 1, "nothing was undone"
+
+
+# --- what Redis may hold, and what the SLM's user may do ---------------------
+
+
+@pytest.mark.parametrize(
+    ("policy", "used", "accepted"),
+    [
+        ("allkeys-lru", 1_050_000, True),
+        ("allkeys-lru", 1_200_000, False),
+        ("noeviction", 999_000, True),
+        ("noeviction", 1_050_000, False),
+    ],
+)
+async def test_only_a_backup_clearly_above_maxmemory_is_refused(node, stored, policy, used, accepted):
+    node.maxmemory, node.policy = 1_000_000, policy
+    content = b"REDIS0011\xfa\x08used-mem\xc2" + used.to_bytes(4, "little") + b"\xfe\x00"
+    await asyncio.to_thread(stored.write_bytes, content)
+
+    ok, message = await _restore(stored, content)
+
+    assert ok is accepted, message
+    assert accepted or "maxmemory" in message
+
+
+@pytest.mark.parametrize(
+    ("setting", "text"),
+    [
+        ({"acl_refuses_mark": True}, "may not read and delete"),
+        ({"module_settings": {"search.auth-password": "x" * 12}}, "named like a credential"),
+    ],
+)
+async def test_what_would_only_show_later_or_to_others_is_refused_before_the_stop(node, stored, setting, text):
+    for name, value in setting.items():
+        setattr(node, name, value)
+
+    ok, message = await _restore(stored)
+
+    assert not ok and text in message and "Redis was not stopped" in message
+    assert node.calls == [] and not any("x" * 12 in command for command in node.commands)
