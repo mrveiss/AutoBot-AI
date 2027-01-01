@@ -35,49 +35,9 @@ the datum is genuinely ephemeral, and the guard enforces that it is non-empty.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from enum import Enum
 from pathlib import Path
-from typing import Tuple
 
-
-class Store(str, Enum):
-    """A place bytes can outlive the process that wrote them."""
-
-    POSTGRES = "postgres"
-    REDIS = "redis"
-    CHROMADB = "chromadb"
-    DISK = "disk"
-    #: Process memory that outlives the request but not the process (#17450).
-    #: NOT a place bytes survive, and named here precisely so a concept kept
-    #: this way can be DECLARED and seen to be inadequate. Before this member
-    #: existed the MCP pre-auth lockout could not be written down at all: it is
-    #: not one of the durable stores, so `stores_written()` correctly reported
-    #: nothing, every entry was correct and every audit passed. An absence
-    #: nobody could have corrected is a gap in the type, not in the table.
-    #:
-    #: A concept declared PROCESS is a finding, not a resting state.
-    PROCESS = "process"
-
-
-@dataclass(frozen=True)
-class Concept:
-    """One persisted concept, its authoritative store, and its copies."""
-
-    name: str
-    system_of_record: Store
-    #: Every other store holding the same datum. Each must be rebuildable.
-    projections: Tuple[Store, ...]
-    #: Repo-relative modules that write this concept to any of its stores.
-    write_sites: Tuple[str, ...]
-    #: How a projection is reconstructed from the system of record -- a symbol,
-    #: a command, or the sentence that makes the rebuild obvious. Rule 2 is only
-    #: worth stating if the reconstruction actually exists.
-    rebuilt_by: str
-    #: Why this authority, and -- when the system of record is Redis -- why the
-    #: datum is genuinely ephemeral. Required for a Redis system of record.
-    note: str = ""
-
+from autobot_shared.store_authority_types import Concept, Store
 
 _FACTS = "autobot-backend/knowledge/facts.py"
 
@@ -556,6 +516,17 @@ STORE_AUTHORITY: dict[str, Concept] = {
         "checks and the recent-sessions view. Redis is shared by every worker, so updates are made under "
         "WATCH/MULTI; a local copy read first would go stale and let session end overwrite another "
         "worker's usage.",
+    ),
+    "voice_realtime_call": Concept(
+        name="voice_realtime_call",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/services/voice_realtime_calls.py",),
+        rebuilt_by="Nothing rebuilds it: an entry lives from the call's negotiation until the server or the client "
+        "ends the call. If it is lost the server can no longer end that call.",
+        note="The realtime voice calls in progress and the time each has to end by. Operational state shared by "
+        "every worker, kept whatever the telemetry consent; it holds ids and a deadline, nothing said in the call, "
+        "and expires a day after the deadline.",
     ),
     "task_events": Concept(
         name="task_events",

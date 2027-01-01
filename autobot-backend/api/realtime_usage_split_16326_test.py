@@ -15,7 +15,13 @@ from fastapi.testclient import TestClient
 
 from api.realtime_session import ResponseDoneRequest, _record_usage, _token_kinds, router
 from api.user_management.dependencies import get_current_user
-from tests.helpers._voice_realtime_fakes import FakeRedis, bare_telemetry, make_record, realtime_price
+from tests.helpers._voice_realtime_fakes import (
+    FakeRedis,
+    bare_telemetry,
+    calls_over_fake_redis,
+    make_record,
+    realtime_price,
+)
 
 _SPLIT = {"audio_input_tokens": 30, "audio_output_tokens": 15, "cached_audio_tokens": 0}
 
@@ -128,6 +134,7 @@ async def test_a_reply_that_is_not_measured_adds_no_counts_to_the_session():
 def call(monkeypatch):
     """A priced session in a shared store, and the endpoint that takes its usage reports."""
     monkeypatch.setattr("services.voice_realtime_telemetry.get_telemetry_settings", lambda: {"enabled": True})
+    calls_over_fake_redis(monkeypatch)
     server = FakeRedis()
     telemetry = bare_telemetry(server)
     telemetry._prom = MagicMock()
@@ -196,3 +203,42 @@ async def test_a_late_report_for_a_finished_session_updates_its_cost(call):
 
     await telemetry.record_response_done("s1", unmeasured_replies=1)
     assert stored()["estimated_cost_usd"] is None
+
+
+def test_a_reply_that_could_not_be_measured_leaves_an_open_call_with_an_unknown_cost(call):
+    report, _, stored = call
+
+    report({"status": "cancelled"})
+
+    assert stored()["ended_at"] is None and stored()["estimated_cost_usd"] is None
+
+
+@pytest.mark.asyncio
+async def test_measured_replies_are_costed_as_they_arrive_and_the_end_does_not_count_them_again(call):
+    _, telemetry, stored = call
+    reply = {"output_tokens": 1_000, "audio_output_tokens": 1_000}  # $0.064 at 64 per million
+
+    await telemetry.record_response_done("s1", **reply)
+    await telemetry.record_response_done("s1", **reply)
+    assert stored()["ended_at"] is None and stored()["estimated_cost_usd"] == pytest.approx(0.128)
+
+    await telemetry.session_end("s1")
+    assert stored()["estimated_cost_usd"] == pytest.approx(0.128)
+
+
+@pytest.mark.asyncio
+async def test_a_call_that_has_reported_nothing_has_an_unknown_cost(call):
+    _, telemetry, _ = call
+
+    await telemetry.session_start("s2", user_id="alice", price=realtime_price().to_dict())
+    assert (await telemetry.get_session("s2")).estimated_cost_usd is None
+
+    await telemetry.record_tool_call("s2", tool="search")
+    assert (await telemetry.get_session("s2")).estimated_cost_usd is None
+
+
+@pytest.mark.asyncio
+async def test_an_open_call_saved_with_a_zero_cost_is_read_as_unknown(call):
+    _, telemetry, _ = call  # the fixture's record is such a one: open, and stored as 0.0
+
+    assert (await telemetry.get_session("s1")).estimated_cost_usd is None

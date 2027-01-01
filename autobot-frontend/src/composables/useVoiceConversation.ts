@@ -808,7 +808,7 @@ export function useVoiceConversation() {
 
   function startListening(): void {
     // Realtime has a live connection of its own: a recording beside it would be answered twice (#20094).
-    if (mode.value === 'realtime-webrtc') return
+    if (mode.value === 'realtime-webrtc') return _realtimeVoice.connectIfClosed(() => { errorMessage.value = '' }) // #9025
     _stoppedByHand = false
     if (state.value === 'speaking') { // a tap interrupts at once (#16805)
       _replies.interrupt(_openChat())
