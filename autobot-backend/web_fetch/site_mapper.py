@@ -25,6 +25,8 @@ import xml.etree.ElementTree as ET  # nosec B405  # sitemap XML from crawled URL
 from typing import List
 from urllib.parse import urlparse
 
+from autobot_shared.env_utils import env_registered
+from autobot_shared.http_body import read_limited
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config as _ssot_config
 
@@ -32,6 +34,7 @@ logger = get_logger(__name__)
 
 _SITEMAP_NS = "http://www.sitemaps.org/schemas/sitemap/0.9"
 _SITEMAP_TIMEOUT = 15.0  # seconds
+_SITEMAP_MAX_BYTES: int = env_registered("AUTOBOT_SITEMAP_MAX_BYTES")
 
 
 class SiteMapEntry:
@@ -76,7 +79,11 @@ async def _fetch_xml(url: str) -> str | None:
         # and pinned to a public address by the shared guarded fetch instead of followed by the pooled client.
         async with pinned_request_with_redirects("GET", url, timeout=timeout) as resp:
             if resp.status == 200:
-                return await resp.text(encoding="utf-8", errors="replace")
+                body, longer = await read_limited(resp, _SITEMAP_MAX_BYTES)
+                if not longer:
+                    return body.decode("utf-8", errors="replace")
+                logger.debug("sitemap longer than %d bytes, skipped: %s", _SITEMAP_MAX_BYTES, url)
+                return None
             logger.debug("sitemap fetch HTTP %s for %s", resp.status, url)
             return None
     except Exception as exc:
