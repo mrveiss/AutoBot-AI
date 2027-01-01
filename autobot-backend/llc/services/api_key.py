@@ -14,6 +14,7 @@ from typing import Optional, Tuple
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.ids import time_ordered_id
 from llc.models.api_key import LLCApiKey
 from llc.models.enums import ActivityEventType
 
@@ -33,7 +34,7 @@ def _build_key(agent_id: str, company_id: str, name: str, expires_at: Optional[d
     """Build an unsaved key record and its plaintext."""
     raw = _KEY_PREFIX + secrets.token_urlsafe(48)
     record = LLCApiKey(
-        id=uuid.uuid4(),
+        id=time_ordered_id(),
         agent_id=agent_id,
         company_id=company_id,
         name=name,

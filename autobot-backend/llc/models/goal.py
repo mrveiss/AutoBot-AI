@@ -17,6 +17,7 @@ from sqlalchemy import DateTime, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import Uuid
 
+from autobot_shared.ids import time_ordered_id
 from user_management.models.base import Base
 
 
@@ -49,7 +50,7 @@ class LLCGoal(Base):
 
     __tablename__ = "llc_goals"
 
-    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=time_ordered_id)
     company_id: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     parent_goal_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         Uuid(as_uuid=True),

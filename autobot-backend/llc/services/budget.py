@@ -21,6 +21,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.ids import time_ordered_id
 from autobot_shared.local_models import is_local_model
 from autobot_shared.redis_client import get_async_redis_client
 from llc.config import DEFAULT_BUDGET_LIMIT
@@ -55,7 +56,7 @@ def limit_snapshot(row: LLCAgentBudget) -> dict:
 def _default_budget_row(agent_id: str, company_id: str, limit: Decimal) -> LLCAgentBudget:
     """An unsaved dollar-mode budget row with nothing spent."""
     return LLCAgentBudget(
-        id=uuid.uuid4(),
+        id=time_ordered_id(),
         company_id=company_id,
         agent_id=agent_id,
         budget_mode="dollars",

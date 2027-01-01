@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.ids import time_ordered_id
 from autobot_shared.logging_manager import get_logger
 from llc.models.goal import LLCGoal
 from llc.services.work_item_import import (
@@ -209,7 +210,7 @@ class PortabilityImportMixin:
         if existing:
             return None
 
-        new_id = uuid.uuid4()
+        new_id = time_ordered_id()
         obj = LLCGoal(
             id=new_id,
             company_id=str(company_id),

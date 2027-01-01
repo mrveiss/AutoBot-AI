@@ -38,6 +38,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
+from autobot_shared.ids import time_ordered_id
 from user_management.models.base import Base
 
 
@@ -53,7 +54,7 @@ class LLCRoleAssignment(Base):
 
     __tablename__ = "llc_role_assignments"
 
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=time_ordered_id)
 
     # Denormalised from the role's org_id on purpose: every query in this module carries
     # its own WHERE company_id rather than reaching it through a join, so a lost

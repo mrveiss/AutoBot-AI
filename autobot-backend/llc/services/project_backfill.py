@@ -31,6 +31,8 @@ from typing import Dict, Optional, Set, Tuple
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.ids import time_ordered_id
+
 from ..models.sprint import LLCProject
 from ..models.work_item import LLCWorkItem
 from .work_item_hierarchy import MAX_HIERARCHY_DEPTH
@@ -136,7 +138,7 @@ async def apply_project_backfill(session: AsyncSession, company_id: uuid.UUID) -
     plan, conflicts, default_id = await _plan_for(session, company_id)
     result = _counts(plan, default_id is not None, conflicts)
     if result["default_project_would_be_created"]:
-        default_id = uuid.uuid4()
+        default_id = time_ordered_id()
         session.add(LLCProject(id=default_id, company_id=company_id, name=DEFAULT_PROJECT_NAME))
         await session.flush()
     target = {i: (p if p is not None else default_id) for i, (p, _) in plan.items()}

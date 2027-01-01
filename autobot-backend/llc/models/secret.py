@@ -12,6 +12,7 @@ import sqlalchemy as sa
 from sqlalchemy import UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
+from autobot_shared.ids import time_ordered_id
 from user_management.models.base import Base
 
 
@@ -27,7 +28,7 @@ class LLCSecret(Base):
 
     __tablename__ = "llc_secrets"
 
-    id: Mapped[uuid.UUID] = mapped_column(sa.Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id: Mapped[uuid.UUID] = mapped_column(sa.Uuid(as_uuid=True), primary_key=True, default=time_ordered_id)
     company_id: Mapped[str] = mapped_column(sa.String(255), nullable=False, index=True)
     name: Mapped[str] = mapped_column(sa.String(255), nullable=False)
     value: Mapped[bytes] = mapped_column(sa.LargeBinary, nullable=False)

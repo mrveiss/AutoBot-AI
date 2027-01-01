@@ -20,6 +20,7 @@ from decimal import Decimal
 import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
 
+from autobot_shared.ids import time_ordered_id
 from autobot_shared.store_authority import system_of_record
 from user_management.models.base import Base
 
@@ -46,7 +47,7 @@ class CompanyOsCostEvent(Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(sa.Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id: Mapped[uuid.UUID] = mapped_column(sa.Uuid(as_uuid=True), primary_key=True, default=time_ordered_id)
     company_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid(as_uuid=True), nullable=False, index=True)
     agent_id: Mapped[str] = mapped_column(sa.String(255), nullable=False)
     work_item_id: Mapped[uuid.UUID | None] = mapped_column(

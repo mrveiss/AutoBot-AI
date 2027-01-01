@@ -28,6 +28,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
+from autobot_shared.ids import time_ordered_id
 from autobot_shared.store_authority import system_of_record
 from user_management.models.base import Base
 
@@ -40,7 +41,7 @@ def _now_column() -> Mapped[datetime]:
 
 
 def _uuid_pk() -> Mapped[uuid.UUID]:
-    return mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    return mapped_column(UUID(as_uuid=True), primary_key=True, default=time_ordered_id)
 
 
 def _wf_fk(columns: list, ondelete: str, tag: str, table: str = "nodes") -> sa.ForeignKeyConstraint:

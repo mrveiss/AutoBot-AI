@@ -10,6 +10,7 @@ from decimal import Decimal
 from sqlalchemy import BigInteger, Float, Numeric, String, UniqueConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
+from autobot_shared.ids import time_ordered_id
 from llc.models.enums import BudgetMode
 from user_management.models.base import Base
 
@@ -59,7 +60,7 @@ class LLCAgentBudget(Base):
     __tablename__ = "llc_agent_budgets"
     __table_args__ = (UniqueConstraint("company_id", "agent_id", name="uq_llc_agent_budgets_company_id_agent_id"),)
 
-    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=time_ordered_id)
     company_id: Mapped[str] = mapped_column(String(255), index=True, nullable=False)
     #: Per-company slug. NOT globally unique (#15812): global uniqueness made
     #: "is this slug taken?" answerable across the tenant boundary, and the slug

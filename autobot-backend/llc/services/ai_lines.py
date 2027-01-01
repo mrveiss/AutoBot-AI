@@ -20,6 +20,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.ai_lines import SCOPE_COMPANY, AiLine, fallback_keys, parse_line
+from autobot_shared.ids import time_ordered_id
 from autobot_shared.logging_manager import get_logger
 
 from ..models.ai_line import ACTION_KEY_LENGTH, LLCAiLine
@@ -91,7 +92,7 @@ async def record_approved_line(
     )
     row = rows.scalar_one_or_none()
     if row is None:
-        row = LLCAiLine(id=uuid.uuid4(), company_id=company_id, scope_kind=kind, action_key=key, line=line.value)
+        row = LLCAiLine(id=time_ordered_id(), company_id=company_id, scope_kind=kind, action_key=key, line=line.value)
         session.add(row)
     row.line = line.value
     row.approval_id = approval_id

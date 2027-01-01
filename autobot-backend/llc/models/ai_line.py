@@ -20,6 +20,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
+from autobot_shared.ids import time_ordered_id
 from user_management.models.base import Base
 
 #: ``<tool>`` or ``<tool>:<action>`` -- wider than ``llc_role_tools.tool_name`` by the action.
@@ -31,7 +32,7 @@ class LLCAiLine(Base):
 
     __tablename__ = "llc_ai_lines"
 
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=time_ordered_id)
     #: The scope's id: the company's id when ``scope_kind`` is ``company``, the user's id when it is ``user``
     #: (a user with no company has personal lines, same store). The name predates the personal scope.
     company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)

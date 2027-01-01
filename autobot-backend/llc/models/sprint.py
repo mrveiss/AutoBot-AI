@@ -23,6 +23,7 @@ from sqlalchemy import Date, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
+from autobot_shared.ids import time_ordered_id
 from user_management.models.base import Base
 
 from .enums import PlanGroupStatus, ProjectWorkStatus, SprintStatus, pg_enum_values
@@ -34,7 +35,7 @@ class LLCPortfolio(Base):
     __tablename__ = "llc_portfolios"
 
     id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()")
+        UUID(as_uuid=True), primary_key=True, default=time_ordered_id, server_default=sa.text("gen_random_uuid()")
     )
     company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
     name: Mapped[str] = mapped_column(String(256), nullable=False)
@@ -63,7 +64,7 @@ class LLCProgram(Base):
     __tablename__ = "llc_programs"
 
     id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()")
+        UUID(as_uuid=True), primary_key=True, default=time_ordered_id, server_default=sa.text("gen_random_uuid()")
     )
     company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
     portfolio_id: Mapped[Optional[uuid.UUID]] = mapped_column(
@@ -98,7 +99,7 @@ class LLCProject(Base):
     __tablename__ = "llc_projects"
 
     id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()")
+        UUID(as_uuid=True), primary_key=True, default=time_ordered_id, server_default=sa.text("gen_random_uuid()")
     )
     company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
     program_id: Mapped[Optional[uuid.UUID]] = mapped_column(
@@ -172,7 +173,7 @@ class LLCSprint(Base):
     __tablename__ = "llc_sprints"
 
     id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()")
+        UUID(as_uuid=True), primary_key=True, default=time_ordered_id, server_default=sa.text("gen_random_uuid()")
     )
     company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
     project_id: Mapped[uuid.UUID] = mapped_column(
