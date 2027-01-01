@@ -34,9 +34,9 @@ _ANALYSIS = {
 }
 
 
-async def _text(monkeypatch, *, analysis, failed=False) -> str:
+async def _text(monkeypatch, *, analysis, problem=None) -> str:
     monkeypatch.setattr(runs, "latest_analysis", AsyncMock(return_value=analysis))
-    monkeypatch.setattr(runs, "last_run_failed", AsyncMock(return_value=failed))
+    monkeypatch.setattr(runs, "last_run_problem", AsyncMock(return_value=problem))
     section = await report._get_cross_language_analysis(source_id="A")
     return "\n".join(section.lines)
 
@@ -47,7 +47,7 @@ async def test_a_stored_analysis_is_reported_with_its_date(monkeypatch):
     assert "Analysis of 2027-01-01T08:30:00+00:00." in text
     assert "`User`" in text and "`src/a.ts:7`" in text
     assert "failed" not in text
-    runs.latest_analysis.assert_awaited_once_with("A")
+    runs.latest_analysis.assert_awaited_once_with("A", strict=True)
 
 
 async def test_no_stored_analysis_is_said(monkeypatch):
@@ -57,19 +57,40 @@ async def test_no_stored_analysis_is_said(monkeypatch):
 
 
 @pytest.mark.parametrize("earlier", [None, _ANALYSIS])
-async def test_a_failed_last_run_is_said(monkeypatch, earlier):
-    text = await _text(monkeypatch, analysis=earlier, failed=True)
+@pytest.mark.parametrize("problem, said", [("failed", "run failed"), ("unfinished", "run did not finish")])
+async def test_a_last_run_without_a_result_is_said(monkeypatch, earlier, problem, said):
+    text = await _text(monkeypatch, analysis=earlier, problem=problem)
 
-    assert "last cross-language analysis run failed" in text
+    assert said in text
     assert ("earlier run" in text) is (earlier is not None)
 
 
-async def test_an_unreadable_store_is_not_called_an_empty_one(monkeypatch):
-    monkeypatch.setattr(runs, "last_run_failed", AsyncMock(side_effect=runs.RunStoreUnavailable("down")))
+@pytest.mark.parametrize("broken", ["last_run_problem", "latest_analysis"])
+async def test_an_unreadable_store_is_not_called_an_empty_one(monkeypatch, broken):
+    monkeypatch.setattr(runs, "last_run_problem", AsyncMock(return_value=None))
+    monkeypatch.setattr(runs, broken, AsyncMock(side_effect=ConnectionError("down")))
 
     text = "\n".join((await report_cross_language.stored_section("A")).lines)
 
     assert "could not be read" in text and "No stored" not in text
+
+
+async def test_a_quick_report_writes_the_section_too(monkeypatch):
+    section = report_cross_language.CrossLanguageSection(["## Cross"])
+    monkeypatch.setattr(report, "stored_section", AsyncMock(return_value=section))
+    flags = dict.fromkeys(("include_bug_prediction", "include_api_analysis", "include_duplicate_analysis"), True)
+
+    analyses = await report._resolve_analyses(
+        quick=True,
+        include_cross_language_analysis=True,
+        include_pattern_analysis=True,
+        use_semantic=False,
+        source_id="A",
+        scan_root=None,
+        **flags,
+    )
+
+    assert analyses["cross_language"] is section and analyses["duplicate"] is None
 
 
 def test_a_report_with_no_other_findings_still_says_it():

@@ -66,7 +66,7 @@ async def _analyse(task_id: str, source_id: str, use_llm: bool, use_cache: bool,
     root, refusal = await _scan_root_or_refusal(source_id)
     if refusal is not None:
         return refusal
-    with runs.renewing_claim(source_id, task_id):
+    async with runs.renewing_claim(source_id, task_id):
         analysis = await _run_detector(root, source_id, use_llm, use_cache)
     if analysis.errors:  # run_analysis catches its own failures and lists them here
         logger.error("Cross-language analysis of %s failed: %d error(s)", source_id, len(analysis.errors))

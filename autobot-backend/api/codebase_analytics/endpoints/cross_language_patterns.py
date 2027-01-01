@@ -48,11 +48,11 @@ async def _enqueue(task_id: str, source_id: str, use_llm: bool, use_cache: bool)
             expires=runs.QUEUE_SECONDS,
         )
     except asyncio.CancelledError:
-        await runs.release_analysis(source_id, task_id)
+        await runs.abandon_analysis(source_id, task_id)
         raise
     except Exception as exc:
         logger.error("Cross-language analysis not enqueued: %s", type(exc).__name__)
-        await runs.release_analysis(source_id, task_id)
+        await runs.abandon_analysis(source_id, task_id)
         raise HTTPException(status_code=503, detail=_NOT_STARTED) from None
     await runs.keep_queued(source_id, task_id)
 

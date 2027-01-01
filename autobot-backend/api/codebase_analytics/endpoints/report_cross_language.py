@@ -21,7 +21,10 @@ _NONE_STORED = (
     "No stored cross-language analysis for this source: none has succeeded, or the last one is older than "
     "24 hours. Nothing is said here about mismatches; run the analysis on the Cross-Language panel."
 )
-_LAST_FAILED = "**The last cross-language analysis run failed.** Its cause is in the worker log."
+_PROBLEMS = {
+    "failed": "**The last cross-language analysis run failed.** Its cause is in the server log.",
+    "unfinished": "**The last cross-language analysis run did not finish.** It was stopped or lost.",
+}
 _UNREADABLE = "The stored cross-language analysis could not be read. Nothing is said here about mismatches."
 
 
@@ -112,7 +115,9 @@ def _validation_duplications(analysis: Dict[str, Any]) -> List[str]:
         rows,
         10,
     )
-    advice = "**Recommendation:** Consider using a shared validation schema (e.g., JSON Schema, Zod)."
+    advice = (
+        "**Recommendation:** Consider using a shared validation schema (e.g., JSON Schema, Zod) to ensure consistency."
+    )
     return [*lines, advice, ""] if lines else []
 
 
@@ -126,13 +131,15 @@ def _semantic_matches(analysis: Dict[str, Any]) -> List[str]:
             f"| {match['similarity_score']:.0%} | `{names.get('python_name', 'Unknown')}` "
             f"| `{names.get('typescript_name', 'Unknown')}` |"
         )
-    return _table(
+    lines = _table(
         "### 🔵 Semantic Pattern Matches",
         "Similar code patterns detected across Python and TypeScript using AI embeddings.",
         "| Similarity | Python Pattern | TypeScript Pattern |",
         rows,
         10,
     )
+    note = "**Note:** High semantic similarity may indicate duplicated business logic that could be consolidated."
+    return [*lines, note, ""] if lines else []
 
 
 def _severity_summary(statistics: Dict[str, Any]) -> List[str]:
@@ -168,12 +175,12 @@ def _section(body: List[str], total_patterns: int = 0) -> CrossLanguageSection:
 async def stored_section(source_id: str) -> CrossLanguageSection:
     """The section for *source_id*'s last successful analysis, dated, or a sentence saying there is none."""
     try:
-        failed = await runs.last_run_failed(source_id)
-        analysis = await runs.latest_analysis(source_id)
+        problem = _PROBLEMS.get(await runs.last_run_problem(source_id))
+        analysis = await runs.latest_analysis(source_id, strict=True)
         if analysis is None:
-            return _section([_LAST_FAILED if failed else _NONE_STORED, ""])
+            return _section([problem or _NONE_STORED, ""])
         dated = f"Analysis of {analysis['scan_timestamp']}."
-        notice = [_LAST_FAILED + " The results below are from an earlier run.", ""] if failed else []
+        notice = [problem + " The results below are from an earlier run.", ""] if problem else []
         return _section([*notice, dated, "", *_findings(analysis)], analysis["statistics"]["total_patterns"])
     except Exception as exc:
         logger.error("Cross-language section of the report not read: %s", type(exc).__name__)

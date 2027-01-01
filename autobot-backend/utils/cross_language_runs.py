@@ -23,10 +23,9 @@ import asyncio
 import contextlib
 import threading
 import uuid
-from typing import Any, Dict, Iterator, Tuple
+from typing import Any, AsyncIterator, Dict, Tuple
 
 from celery import states
-from celery.result import AsyncResult
 
 from api.source_scope import source_scoped_prefix
 from autobot_shared.coordination.work_claims import (
@@ -43,7 +42,13 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_constants import TTL_1_HOUR, TTL_24_HOURS
-from utils.celery_task_status import celery_result_to_status, get_latest_task_result, store_latest_task_id
+from utils.celery_task_status import (
+    celery_result_to_status,
+    get_latest_task_result,
+    read_latest_task_result,
+    store_latest_task_id,
+    task_result,
+)
 
 logger = get_logger(__name__)
 
@@ -99,10 +104,22 @@ async def _take(source_id: str, task_id: str, ttl_s: int):
     )
 
 
-async def _is_over(task_id: str) -> bool:
-    """True once Celery holds a final state for *task_id*: success, failure or revoked."""
-    state = await asyncio.to_thread(lambda: AsyncResult(task_id).state)
-    return state in states.READY_STATES
+async def _state(task_id: str) -> str:
+    return await asyncio.to_thread(lambda: task_result(task_id).state)
+
+
+async def _is_over(source_id: str, task_id: str) -> bool:
+    """True once *task_id* will not touch the source again.
+
+    A failed or revoked task is. A successful one still publishes after its result is stored, so it is
+    over only once it left its published mark or noted its outcome; without either, its claim expires.
+    """
+    state = await _state(task_id)
+    if state != states.SUCCESS:
+        return state in states.READY_STATES
+    if await (await _redis()).get(_published_key(task_id)):
+        return True
+    return await _run_state(source_id) in ("completed", "failed")
 
 
 async def claim_analysis(source_id: str) -> Tuple[str, bool]:
@@ -112,7 +129,7 @@ async def claim_analysis(source_id: str) -> Tuple[str, bool]:
         # The record first: whoever sees the claim must be able to look the task up.
         await (await _redis()).set(_record_key(task_id), source_id, ex=TTL_24_HOURS)
         outcome = await _take(source_id, task_id, LEASE_SECONDS)
-        if isinstance(outcome, ClaimConflict) and await _is_over(outcome.holder.task_id):
+        if isinstance(outcome, ClaimConflict) and await _is_over(source_id, outcome.holder.task_id):
             # Its task ended without giving the claim back (killed, revoked, or the release failed).
             await release_analysis(source_id, outcome.holder.task_id)
             outcome = await _take(source_id, task_id, LEASE_SECONDS)
@@ -121,6 +138,7 @@ async def claim_analysis(source_id: str) -> Tuple[str, bool]:
         raise RunStoreUnavailable("the run could not be claimed") from exc
     if isinstance(outcome, ClaimConflict):
         return outcome.holder.task_id, False
+    await _note_run_state(source_id, "started")
     return task_id, True
 
 
@@ -143,14 +161,27 @@ async def release_analysis(source_id: str, task_id: str) -> None:
         logger.warning("Cross-language claim not released, it will expire: %s", type(exc).__name__)
 
 
+async def abandon_analysis(source_id: str, task_id: str) -> None:
+    """A claimed run that was not enqueued: it failed, and the source is free again."""
+    await note_run_outcome(source_id, False)
+    await release_analysis(source_id, task_id)
+
+
 async def _extend(source_id: str, task_id: str, ttl_s: int) -> bool:
     return await renew(_scope(source_id), agent_id=_CLAIM_AGENT, task_id=task_id, ttl_s=ttl_s)
 
 
 async def keep_queued(source_id: str, task_id: str) -> None:
-    """Hold the claim for as long as the enqueued task may wait. A failure leaves the short claim."""
+    """Hold the claim for as long as the enqueued task may wait. A failure leaves the short claim.
+
+    A task that already started keeps its own short lease, so a dead one frees the source soon.
+    """
     try:
+        if await _state(task_id) != states.PENDING:
+            return
         await _extend(source_id, task_id, QUEUE_SECONDS)
+        if await _state(task_id) != states.PENDING:  # it started while the claim was being extended
+            await _extend(source_id, task_id, LEASE_SECONDS)
     except Exception as exc:
         logger.warning("Cross-language claim not extended for the queue: %s", type(exc).__name__)
 
@@ -187,8 +218,8 @@ def _renew_until(stopped: threading.Event, source_id: str, task_id: str) -> None
             logger.warning("Cross-language claim renewal failed: %s", type(exc).__name__)
 
 
-@contextlib.contextmanager
-def renewing_claim(source_id: str, task_id: str) -> Iterator[None]:
+@contextlib.asynccontextmanager
+async def renewing_claim(source_id: str, task_id: str) -> AsyncIterator[None]:
     """Keep the claim alive for the block, from a thread of its own.
 
     Not from the event loop: parts of the detector are plain CPU and file work inside ``async def``, and a
@@ -204,7 +235,7 @@ def renewing_claim(source_id: str, task_id: str) -> Iterator[None]:
     finally:
         stopped.set()
         # Waited for, so a renewal in flight cannot take the claim again after it was released.
-        renewer.join(timeout=LEASE_SECONDS / _RENEWALS_PER_LEASE)
+        await asyncio.to_thread(renewer.join, LEASE_SECONDS / _RENEWALS_PER_LEASE)
 
 
 async def publish_result(source_id: str, task_id: str) -> bool:
@@ -226,22 +257,43 @@ def _outcome_key(source_id: str) -> str:
     return f"{source_scoped_prefix(RESULT_PREFIX, source_id)}last_outcome"
 
 
+async def _note_run_state(source_id: str, state: str) -> None:
+    try:
+        await (await _redis()).set(_outcome_key(source_id), state, ex=TTL_24_HOURS)
+    except Exception as exc:
+        logger.warning("Cross-language run state not noted: %s", type(exc).__name__)
+
+
+async def _run_state(source_id: str) -> "str | None":
+    return decode_redis_value(await (await _redis()).get(_outcome_key(source_id)))
+
+
 async def note_run_outcome(source_id: str, succeeded: bool) -> None:
     """Note how *source_id*'s last run ended, for the report (#24520). A failure to note it is logged."""
-    try:
-        await (await _redis()).set(_outcome_key(source_id), "completed" if succeeded else "failed", ex=TTL_24_HOURS)
-    except Exception as exc:
-        logger.warning("Cross-language outcome not noted: %s", type(exc).__name__)
+    await _note_run_state(source_id, "completed" if succeeded else "failed")
 
 
-async def last_run_failed(source_id: str) -> bool:
-    """True when the last run that ended did not succeed. A killed worker notes nothing."""
-    return decode_redis_value(await (await _redis()).get(_outcome_key(source_id))) == "failed"
+async def last_run_problem(source_id: str) -> "str | None":
+    """``failed``, ``unfinished`` or None for the last run of *source_id*.
+
+    ``unfinished``: it was started, noted no end and holds no claim any more (killed, over its hard
+    limit, revoked, or expired in the queue).
+    """
+    state = await _run_state(source_id)
+    if state == "started" and await analysis_holder(source_id) is None:
+        state = await _run_state(source_id)  # a run that just ended noted its end before releasing
+        if state == "started":
+            return "unfinished"
+    return "failed" if state == "failed" else None
 
 
-async def latest_analysis(source_id: str) -> "Dict[str, Any] | None":
-    """The ``to_dict()`` of the last successful analysis of *source_id*, or None."""
-    latest = await get_latest_task_result(source_scoped_prefix(RESULT_PREFIX, source_id))
+async def latest_analysis(source_id: str, *, strict: bool = False) -> "Dict[str, Any] | None":
+    """The ``to_dict()`` of the last successful analysis of *source_id*, or None.
+
+    With *strict*, a result that cannot be read raises instead of reading as none.
+    """
+    read = read_latest_task_result if strict else get_latest_task_result
+    latest = await read(source_scoped_prefix(RESULT_PREFIX, source_id))
     return latest.get("result") if latest else None
 
 
@@ -263,7 +315,7 @@ async def analysis_status(task_id: str, source_id: str) -> Dict[str, Any]:
     # The claim BEFORE the state: the task releases it only after its result is stored, so a claim
     # found gone here is followed by a final state, never by a still-"running" one.
     held = await analysis_holder(source_id) == task_id
-    task = await asyncio.to_thread(lambda: celery_result_to_status(AsyncResult(task_id)))
+    task = await asyncio.to_thread(lambda: celery_result_to_status(task_result(task_id)))
     if task["status"] == "completed":
         # Read after the claim, like the state: a released claim means publishing was already tried.
         if await redis.get(_published_key(task_id)):

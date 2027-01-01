@@ -98,24 +98,24 @@ def test_the_task_outlasts_the_run_it_bounds():
     assert runs.RUN_TIMEOUT_SECONDS < task.soft_time_limit < task.time_limit
 
 
-def test_the_claim_is_renewed_while_the_loop_is_blocked(monkeypatch):
+async def test_the_claim_is_renewed_while_the_loop_is_blocked(monkeypatch):
     """The renewal has its own thread: this block never yields to an event loop."""
     renewed = threading.Event()
     monkeypatch.setattr(runs, "LEASE_SECONDS", 0.04)
     monkeypatch.setattr(runs, "renew_sync", lambda *_a, **_k: renewed.set() or True)
 
-    with runs.renewing_claim("A", "t1"):
+    async with runs.renewing_claim("A", "t1"):
         assert renewed.wait(timeout=10)
 
 
 @pytest.mark.parametrize("still_held", [True, False])
-def test_a_claim_that_expired_under_a_live_run_is_taken_again(monkeypatch, still_held):
+async def test_a_claim_that_expired_under_a_live_run_is_taken_again(monkeypatch, still_held):
     renewed, retaken = threading.Event(), threading.Event()
     monkeypatch.setattr(runs, "LEASE_SECONDS", 0.04)
     monkeypatch.setattr(runs, "renew_sync", lambda *_a, **_k: renewed.set() or still_held)
     monkeypatch.setattr(runs, "try_acquire_sync", lambda *_a, **kw: retaken.set() if kw["task_id"] == "t1" else None)
 
-    with runs.renewing_claim("A", "t1"):
+    async with runs.renewing_claim("A", "t1"):
         assert (renewed if still_held else retaken).wait(timeout=10)
 
     assert retaken.is_set() is not still_held  # leaving the block waited for the renewer's last turn

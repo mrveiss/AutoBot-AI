@@ -1825,9 +1825,7 @@ async def _resolve_analyses(
 ) -> dict:
     """Helper for generate_analysis_report. Resolve analysis results or quick-mode blanks. Ref: #1088.
 
-    Issue #12372: source_id/scan_root are threaded through to every
-    sub-analysis so report generation never falls back to scanning AutoBot's
-    own tree for a different source.
+    Issue #12372: source_id/scan_root reach every sub-analysis, so no report scans AutoBot's tree for another source.
     """
     if quick:
         logger.info("Quick mode: Skipping expensive analyses")
@@ -1835,7 +1833,9 @@ async def _resolve_analyses(
             "bug_prediction": None,
             "api_endpoint": None,
             "duplicate": None,
-            "cross_language": None,
+            "cross_language": (
+                await _get_cross_language_analysis(source_id) if include_cross_language_analysis else None
+            ),
             "pattern_analysis": None,
         }
     return await _run_parallel_analyses(

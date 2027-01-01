@@ -41,11 +41,11 @@ def celery_states(monkeypatch):
     """What the result backend says per task id; an id it never heard of is PENDING, as in Celery."""
     states: dict = {}
 
-    def _result(task_id):
+    def _result(task_id, app=None):
         state, info = states.get(task_id, ("PENDING", None))
         return SimpleNamespace(id=task_id, state=state, info=info)
 
-    monkeypatch.setattr(runs, "AsyncResult", _result)
+    monkeypatch.setattr("utils.celery_task_status.AsyncResult", _result)
     return states
 
 
@@ -135,6 +135,8 @@ async def test_another_source_cannot_read_a_task(redis, celery_states, enqueued)
 async def test_a_claim_left_by_an_ended_task_is_taken_over(redis, celery_states, enqueued, final):
     first = await _start()
     celery_states[first["task_id"]] = (final, {})  # ended, and nothing released the claim
+    if final == "SUCCESS":
+        await runs.note_run_outcome("A", True)
 
     second = await _start()
 
@@ -177,10 +179,9 @@ def _stored_analysis() -> dict:
 
 
 async def test_a_published_result_is_read_by_the_routes_until_cleared(redis, celery_states, enqueued, monkeypatch):
-    monkeypatch.setattr("utils.celery_task_status.AsyncResult", runs.AsyncResult)
     task_id = (await _start())["task_id"]
     running = json.loads((await clp.get_cross_language_summary(source_id="A")).body)
-    assert running["status"] == "no_data" and running["running_task_id"] == task_id
+    assert running["status"] == "empty" and running["running_task_id"] == task_id
     celery_states[task_id] = ("SUCCESS", {"result": _stored_analysis()})
     await runs.publish_result("A", task_id)
     await runs.release_analysis("A", task_id)
@@ -199,3 +200,40 @@ def test_the_summary_of_a_stored_result_carries_its_own_fields():
     summary = clp._summary_of(_stored_analysis())
 
     assert summary["analysis_id"] == "cla_1" and summary["files_analyzed"]["total"] == 2
+
+
+async def test_a_successful_task_that_is_still_publishing_keeps_the_source(redis, celery_states, enqueued):
+    first = await _start()
+    celery_states[first["task_id"]] = ("SUCCESS", {"result": {}})  # no mark, no outcome yet
+
+    assert (await _start())["task_id"] == first["task_id"]
+
+
+@pytest.mark.parametrize("state, short", [("PENDING", False), ("STARTED", True)])
+async def test_only_a_task_that_has_not_started_gets_the_queue_time(redis, celery_states, enqueued, state, short):
+    task_id = "t-queued"
+    await work_claims.try_acquire(
+        runs._scope("A"), agent_id=runs._CLAIM_AGENT, task_id=task_id, intent="test", ttl_s=runs.LEASE_SECONDS
+    )
+    celery_states[task_id] = (state, {})
+
+    await runs.keep_queued("A", task_id)
+
+    (key,) = await redis.keys("*cross-language.A|*")
+    assert (await redis.ttl(key) <= runs.LEASE_SECONDS) is short
+
+
+async def test_the_last_run_is_told_per_source(redis, celery_states, enqueued):
+    await runs.note_run_outcome("A", False)
+
+    assert await runs.last_run_problem("A") == "failed"
+    assert await runs.last_run_problem("B") is None
+
+
+async def test_a_run_that_noted_no_end_is_unfinished_once_its_claim_is_gone(redis, celery_states, enqueued):
+    task_id = (await _start())["task_id"]
+    assert await runs.last_run_problem("A") is None, "it is still queued or running"
+
+    await runs.release_analysis("A", task_id)  # as when the claim of a killed run expires
+
+    assert await runs.last_run_problem("A") == "unfinished"

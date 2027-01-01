@@ -42,7 +42,7 @@ describe('useCrossLanguageAnalysis scan task (#22612)', () => {
     runningTaskId = null
     fetchWithAuth.mockReset()
     fetchWithAuth.mockImplementation(async (url: string) => {
-      if (url.includes('/analyze')) return ok({ status: 'running', task_id: 't1' })
+      if (url.includes('/analyze')) return ok({ status: 'running', task_id: url.includes('source_id=s2') ? 't2' : 't1' })
       if (url.includes('/status/')) return ok({ status })
       return ok({ status: 'empty', running_task_id: runningTaskId })
     })

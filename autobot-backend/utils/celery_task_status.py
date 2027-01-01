@@ -44,33 +44,48 @@ async def store_latest_task_id(prefix: str, task_id: str) -> bool:
     return False
 
 
+def task_result(task_id: str) -> AsyncResult:
+    """The ``AsyncResult`` of *task_id*, bound to AutoBot's Celery app.
+
+    Celery's current app is per thread: a pool thread otherwise gets an unconfigured one, whose result
+    backend is disabled.
+    """
+    from celery_app import celery_app
+
+    return AsyncResult(task_id, app=celery_app)
+
+
 async def get_latest_task_result(prefix: str) -> Dict[str, Any] | None:
     """Return the latest completed task result for *prefix*, or *None*.
 
-    Reads the stored Celery task_id and fetches its AsyncResult.
-    Returns *None* when no completed result is available.
+    Returns *None* when no completed result is available, and when it could not be read.
     """
     try:
-        from autobot_shared.redis_client import get_async_redis_client
-
-        redis = await get_async_redis_client(database="analytics")
-        if not redis:
-            return None
-        raw = await redis.get(f"{prefix}latest_task_id")
-        if not raw:
-            return None
-        task_id = decode_redis_value(raw)
-        # The result backend is a blocking client, and a stored analysis can be large to decode.
-        status = await asyncio.to_thread(lambda: celery_result_to_status(AsyncResult(task_id)))
-        if status and status["status"] == "completed" and status["result"]:
-            return {"result": status["result"], "completed_at": status.get("completed_at")}
-        if status and status["status"] == "failed":
-            # #17982: a failed scan is not "no data". Callers that read only
-            # ``result`` see no result, as before; those that read ``error`` can
-            # now tell the two apart.
-            return {"error": status["error"], "completed_at": status.get("completed_at")}
+        return await read_latest_task_result(prefix)
     except Exception:
-        pass
+        return None
+
+
+async def read_latest_task_result(prefix: str) -> Dict[str, Any] | None:
+    """:func:`get_latest_task_result` for a caller that must tell "none" from "could not read": it raises."""
+    from autobot_shared.redis_client import get_async_redis_client
+
+    redis = await get_async_redis_client(database="analytics")
+    if not redis:
+        raise RuntimeError("analytics Redis is unavailable")
+    raw = await redis.get(f"{prefix}latest_task_id")
+    if not raw:
+        return None
+    task_id = decode_redis_value(raw)
+    # The result backend is a blocking client, and a stored analysis can be large to decode.
+    status = await asyncio.to_thread(lambda: celery_result_to_status(task_result(task_id)))
+    if status and status["status"] == "completed" and status["result"]:
+        return {"result": status["result"], "completed_at": status.get("completed_at")}
+    if status and status["status"] == "failed":
+        # #17982: a failed scan is not "no data". Callers that read only
+        # ``result`` see no result, as before; those that read ``error`` can
+        # now tell the two apart.
+        return {"error": status["error"], "completed_at": status.get("completed_at")}
     return None
 
 
@@ -176,7 +191,7 @@ def known_task_status_or_404(task_id: str) -> Dict[str, Any]:
     3-line check verbatim (#18557); endpoints that must return PENDING keep
     calling :func:`celery_result_to_status` directly.
     """
-    status = celery_result_to_status(AsyncResult(task_id))
+    status = celery_result_to_status(task_result(task_id))
     if status is None or status["status"] == "pending":
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
     return status

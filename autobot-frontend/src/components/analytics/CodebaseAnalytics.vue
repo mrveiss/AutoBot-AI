@@ -872,12 +872,9 @@ const runFullAnalysis = async () => {
         }
       },
     },
-    {
-      id: 'crossLanguage',
-      label: t('analytics.codebase.scans.crossLanguage'),
-      run: async () => void runCrossLanguageAnalysis(), // a background task: Stop and the run do not wait for it
-    },
   ])
+  // A background task, so not a counted step: the panel shows how it ends. Not started after Stop.
+  if (!scanRunner.cancelled.value) void runCrossLanguageAnalysis()
   reportScanRun(scanRunner)
   if (scanRunner.failedCount.value > 0) {
     const failedNames = scanRunner.results.value
