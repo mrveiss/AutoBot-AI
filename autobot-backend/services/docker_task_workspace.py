@@ -40,7 +40,8 @@ import json
 import os
 import shlex
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 from autobot_shared.container_hardening import CONTAINER_PIDS_LIMIT, hardening_kwargs
@@ -48,8 +49,11 @@ from autobot_shared.env_utils import env_flag, env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from constants.ttl_constants import TTL_7_DAYS
-from services.docker_workspace_removal import destroy_each, remove_container_and_volume
+from services.docker_workspace_removal import container_for_resume, destroy_each, remove_container_and_volume
 from services.task_workspace_common import validate_task_id
+from services.task_workspace_record import WorkspaceInfo
+from services.task_workspace_record import deserialize_info as _deserialize_info
+from services.task_workspace_record import serialize_info as _serialize_info
 
 logger = get_logger(__name__)
 
@@ -133,19 +137,6 @@ except ImportError:
 
 
 @dataclass
-class WorkspaceInfo:
-    """Metadata for a live task workspace."""
-
-    task_id: str
-    container_id: str
-    volume_name: str
-    image: str
-    created_at: float
-    last_active: float
-    checkpoint_tags: list[str] = field(default_factory=list)
-
-
-@dataclass
 class ExecResult:
     """Result of a command exec'd into a workspace container."""
 
@@ -201,13 +192,11 @@ class TaskWorkspaceManager:
     async def create(self, task_id: str) -> WorkspaceInfo:
         """Create or resume a workspace for *task_id*.  Idempotent."""
         validate_task_id(task_id)
-        existing = await self.get(task_id)
-        if existing is not None:
-            logger.info("workspace: resuming container for task=%s", task_id)
-            await self._touch_active(task_id)
-            return existing
-
-        async with self._lock:
+        async with self._lock:  # read inside it: two resumes must not each start a replacement container
+            existing = await self.get(task_id)
+            if existing is not None:
+                logger.info("workspace: resuming container for task=%s", task_id)
+                return await asyncio.to_thread(self._resume_sync, existing)
             await self._enforce_quota()
             return await asyncio.to_thread(self._create_workspace_sync, task_id)
 
@@ -378,6 +367,14 @@ class TaskWorkspaceManager:
     # ------------------------------------------------------------------
     # Thread-pool sync helpers (blocking Docker SDK calls)
     # ------------------------------------------------------------------
+
+    def _resume_sync(self, info: WorkspaceInfo) -> WorkspaceInfo:
+        """Resume on the recorded container, or on a new one when a removal left only the volume (#20976)."""
+        start = partial(self._start_container_sync, info.task_id, info.volume_name, info.image)
+        info.container_id = container_for_resume(self._docker, info.container_id, info.volume_name, NotFound, start)
+        info.last_active = time.time()
+        self._redis.set(_redis_meta_key(info.task_id), _serialize_info(info), ex=TTL_7_DAYS)
+        return info
 
     def _create_workspace_sync(self, task_id: str) -> WorkspaceInfo:
         volume_name = f"{_CONTAINER_PREFIX}{task_id}-vol"
@@ -613,32 +610,6 @@ def _snapshot_image_tag(task_id: str, checkpoint_name: str) -> str:
 
 def _redis_meta_key(task_id: str) -> str:
     return f"{_REDIS_KEY_PREFIX}{task_id}:meta"
-
-
-def _serialize_info(info: WorkspaceInfo) -> str:
-    d = {
-        "task_id": info.task_id,
-        "container_id": info.container_id,
-        "volume_name": info.volume_name,
-        "image": info.image,
-        "created_at": info.created_at,
-        "last_active": info.last_active,
-        "checkpoint_tags": info.checkpoint_tags,
-    }
-    return json.dumps(d)
-
-
-def _deserialize_info(raw: bytes | str) -> WorkspaceInfo:
-    d = json.loads(raw)
-    return WorkspaceInfo(
-        task_id=d["task_id"],
-        container_id=d["container_id"],
-        volume_name=d["volume_name"],
-        image=d["image"],
-        created_at=float(d["created_at"]),
-        last_active=float(d["last_active"]),
-        checkpoint_tags=d.get("checkpoint_tags", []),
-    )
 
 
 # ---------------------------------------------------------------------------

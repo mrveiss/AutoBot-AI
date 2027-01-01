@@ -61,7 +61,7 @@ from services.docker_task_workspace import (
     WorkspaceInfo,
     get_task_workspace_manager,
 )
-from services.docker_workspace_removal import WorkspaceRemovalError
+from services.docker_workspace_removal import WorkspaceRemovalError, WorkspaceVolumeMissingError
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/workspace", tags=["task-workspace"])
@@ -89,6 +89,10 @@ async def create_workspace(
         info = await mgr.create(task_id)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc))
+    except WorkspaceVolumeMissingError as exc:
+        logger.error("workspace: task=%s not resumed: %s", task_id, exc)
+        detail = "The workspace volume is gone; remove the workspace, then create it again"
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
     except WorkspaceRemovalError as exc:
         logger.error("workspace: no room for task=%s: %s", task_id, exc)
         detail = "Workspace limit reached and the oldest workspace could not be removed"

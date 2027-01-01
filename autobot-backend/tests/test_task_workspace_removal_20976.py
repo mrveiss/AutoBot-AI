@@ -8,7 +8,7 @@ import pytest
 
 import services.docker_task_workspace as dtw
 from services.docker_task_workspace import _redis_meta_key
-from services.docker_workspace_removal import WorkspaceRemovalError
+from services.docker_workspace_removal import WorkspaceRemovalError, WorkspaceVolumeMissingError
 from tests import test_task_workspace as base
 
 manager, mock_docker, mock_redis = base.manager, base.mock_docker, base.mock_redis  # its fixtures
@@ -67,3 +67,31 @@ async def test_at_the_limit_a_failed_removal_destroys_no_other_workspace(manager
 
     assert mock_redis.get(_redis_meta_key("task-old")) is not None
     assert mock_redis.get(_redis_meta_key("task-new")) is not None
+
+
+@pytest.mark.asyncio
+async def test_a_half_removed_workspace_resumes_in_a_new_container_on_the_kept_volume(manager, mock_redis, mock_docker):
+    _stored(mock_redis, "task-half")
+    mock_docker.containers.get.side_effect = dtw.NotFound("no such container")
+
+    info = await manager.create("task-half")
+
+    assert info.container_id == "abc123def456"
+    assert (await manager.get("task-half")).container_id == "abc123def456"
+    assert info.volume_name in mock_docker.containers.run.call_args.kwargs["volumes"]
+    mock_docker.volumes.create.assert_not_called()
+    mock_docker.volumes.get.return_value.remove.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_whose_volume_is_gone_is_not_given_an_empty_one(manager, mock_redis, mock_docker):
+    _stored(mock_redis, "task-empty")
+    mock_docker.containers.get.side_effect = dtw.NotFound("no such container")
+    mock_docker.volumes.get.side_effect = dtw.NotFound("no such volume")
+
+    with pytest.raises(WorkspaceVolumeMissingError):
+        await manager.create("task-empty")
+
+    mock_docker.containers.run.assert_not_called()
+    mock_docker.volumes.create.assert_not_called()
+    assert mock_redis.get(_redis_meta_key("task-empty")) is not None

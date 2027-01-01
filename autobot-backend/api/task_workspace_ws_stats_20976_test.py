@@ -18,7 +18,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from services.docker_task_workspace import WorkspaceInfo
-from services.docker_workspace_removal import WorkspaceRemovalError
+from services.docker_workspace_removal import WorkspaceRemovalError, WorkspaceVolumeMissingError
 from tests.conftest import load_real_auth_middleware
 
 _ROUTES = {"stats": ("GET", "/api/workspace/stats"), "remove": ("DELETE", "/api/workspace/tasks/task-7")}
@@ -87,3 +87,14 @@ def test_a_removal_docker_refused_is_503_without_dockers_text(client) -> None:
 
     assert reply.status_code == 503
     assert "daemon-says" not in reply.text and "v-7" not in reply.text
+
+
+def test_a_resume_whose_volume_is_gone_is_409(client) -> None:
+    test_client, identity, manager = client
+    identity.user = _person("admin")
+    manager.create = AsyncMock(side_effect=WorkspaceVolumeMissingError("volume v-7 is gone"))
+
+    reply = test_client.post("/api/workspace/tasks/task-7/create")
+
+    assert reply.status_code == 409
+    assert "v-7" not in reply.text

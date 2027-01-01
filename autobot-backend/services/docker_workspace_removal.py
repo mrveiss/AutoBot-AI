@@ -3,11 +3,11 @@
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
 """
-Removal of a task workspace's Docker objects (#20976).
+Removal of a task workspace's Docker objects, and resuming after a partial one (#20976).
 
 A removal answers truthfully: an object that is not there counts as removed, and any
 other error raises :class:`WorkspaceRemovalError`, so the caller keeps its
-record and can try again.
+record and can try again. A record kept that way may name a container that is gone.
 """
 
 from __future__ import annotations
@@ -22,6 +22,27 @@ logger = get_logger(__name__)
 
 class WorkspaceRemovalError(Exception):
     """Docker did not remove a workspace's container or volume; its record is still kept."""
+
+
+class WorkspaceVolumeMissingError(Exception):
+    """A workspace's container and volume are both gone; resuming would put an empty volume in its place."""
+
+
+def container_for_resume(
+    client: Any, container_id: str, volume_name: str, not_found: type[Exception], start: Callable[[], str]
+) -> str:
+    """The recorded container, or one *start* makes on the kept volume when the recorded one is gone."""
+    try:
+        client.containers.get(container_id)
+        return container_id
+    except not_found:
+        pass
+    try:
+        client.volumes.get(volume_name)  # Docker would create a missing named volume, empty, without saying so
+    except not_found as exc:
+        raise WorkspaceVolumeMissingError(f"volume {volume_name} is gone") from exc
+    logger.warning("workspace: container %s is gone, starting another on volume %s", container_id, volume_name)
+    return start()
 
 
 def _remove(kind: str, fetch: Callable[[str], Any], name: str, not_found: type[Exception]) -> None:
