@@ -432,3 +432,126 @@ register_env_var(
         range=(1, 32),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VOICE_INGEST_MAX_FRAME_BYTES",
+        type=int,
+        default=32000,
+        description=("Largest binary message of the live audio channel; 32000 is one second (#22986)."),
+        component="voice",
+        range=(320, 1000000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VOICE_INGEST_MAX_CONTROL_CHARS",
+        type=int,
+        default=4096,
+        description=("Longest text message the live audio channel reads (#22986)."),
+        component="voice",
+        range=(256, 65536),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VOICE_INGEST_RATE_FACTOR",
+        type=float,
+        default=1.25,
+        description=("How many times faster than real time live audio may arrive, once the burst is used (#22986)."),
+        component="voice",
+        range=(1.0, 100.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VOICE_INGEST_BURST_SECONDS",
+        type=float,
+        default=5.0,
+        description=("Seconds of live audio a session may send at once, ahead of the rate (#22986)."),
+        component="voice",
+        range=(1.0, 600.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VOICE_INGEST_PENDING_UTTERANCES",
+        type=int,
+        default=3,
+        description=("Utterances of one session that may wait for recognition; the next is refused (#22986)."),
+        component="voice",
+        range=(1, 100),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VOICE_INGEST_MAX_SESSION_SECONDS",
+        type=int,
+        default=1800,
+        description=("Longest live audio session; the page opens another if it still listens (#22986)."),
+        component="voice",
+        range=(10, 86400),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VOICE_INGEST_IDLE_SECONDS",
+        type=int,
+        default=60,
+        description=("A live audio session that receives nothing for this long is closed (#22986)."),
+        component="voice",
+        range=(5, 3600),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VOICE_INGEST_SESSIONS_PER_USER",
+        type=int,
+        default=2,
+        description=("Live audio sessions one user may have open, across all worker processes (#22986)."),
+        component="voice",
+        range=(1, 100),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VOICE_INGEST_SESSIONS_PER_WORKER",
+        type=int,
+        default=8,
+        description=("Live audio sessions one worker process serves at once (#22986)."),
+        component="voice",
+        range=(1, 10000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VOICE_INGEST_HEARTBEAT_SECONDS",
+        type=int,
+        default=10,
+        description=("How often a live audio session renews its slot and checks the sign-in again (#22986)."),
+        component="voice",
+        range=(1, 300),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VOICE_INGEST_SLOT_TTL_SECONDS",
+        type=int,
+        default=30,
+        description=(
+            "How long a live session's slot lasts unrenewed, after a worker dies; above the heartbeat (#22986)."
+        ),
+        component="voice",
+        range=(5, 3600),
+    )
+)

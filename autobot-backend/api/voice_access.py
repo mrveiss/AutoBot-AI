@@ -13,7 +13,7 @@ import time
 from collections.abc import Callable
 from weakref import WeakKeyDictionary
 
-from fastapi import Depends, HTTPException, Request
+from fastapi import Depends, HTTPException, Request, WebSocket
 
 from api.voice_failures import speech_failures
 from auth_middleware import get_current_user
@@ -23,6 +23,8 @@ from services.personality_service import get_personality_manager
 
 #: The right of the role table that listing the voices and the voice connection take.
 SPEAK_RIGHT = "allow_voice_speak"
+#: The right that transcribing and the live audio channel take.
+LISTEN_RIGHT = "allow_voice_listen"
 #: The code a named voice that is not offered is refused with; the page then uses the default voice.
 VOICE_NOT_OFFERED_CODE = "voice.not_offered"
 #: All a non-administrator is told about a voice: no consent record, no creation date.
@@ -45,6 +47,17 @@ def _refuse_non_admin(request: Request, user: dict, detail: str | dict = _ADMIN_
 def may_speak(security_layer, user: dict) -> bool:
     """Whether the role table gives *user* the speak right."""
     return security_layer.check_permission(role_value(user.get("role")), SPEAK_RIGHT)
+
+
+def refused_connection(websocket: WebSocket, user: dict | None, right: str, audit_name: str) -> tuple[int, str] | None:
+    """The close code and reason of a voice connection that is not taken; None for one that is."""
+    if user is None:
+        return 4001, "Authentication required"
+    security_layer = websocket.app.state.security_layer
+    if security_layer.check_permission(role_value(user.get("role")), right):
+        return None
+    security_layer.audit_log(audit_name, role_value(user.get("role")), "denied", {"reason": "permission_denied"})
+    return 4003, "Voice permission required"
 
 
 async def require_voice_list(request: Request, current_user: dict = Depends(get_current_user)) -> dict:

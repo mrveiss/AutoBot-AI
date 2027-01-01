@@ -7,6 +7,7 @@ Voice Stream WebSocket Endpoint (#1031, #1319)
 
 Provides a bidirectional WebSocket for voice conversations.
 Supports full-duplex mode AND sentence-level streaming TTS for all modes.
+A second one, ``/stream/audio``, takes live microphone audio (#22986, services/voice_audio_protocol.py).
 
 Protocol (JSON messages):
   Client -> Server:
@@ -42,11 +43,13 @@ import asyncio
 import base64
 from collections.abc import Callable
 from contextlib import aclosing
+from functools import partial
 
 from fastapi import APIRouter, WebSocket
 from starlette.websockets import WebSocketState
 
-from api.voice_access import VOICE_NOT_OFFERED_CODE, OfferedVoices, may_speak
+from api.voice import recognise_clip
+from api.voice_access import LISTEN_RIGHT, SPEAK_RIGHT, VOICE_NOT_OFFERED_CODE, OfferedVoices, refused_connection
 from api.voice_failures import SPEECH_SERVICE_DOWN, SPEECH_UNAVAILABLE_CODE
 from api.ws_security import enforce_ws_origin
 from auth_middleware import authenticate_websocket
@@ -61,6 +64,7 @@ from autobot_shared.monitoring.metrics.websocket import DROP_NS_QUEUES, DROP_REA
 from autobot_shared.websocket_subprotocol import accept_websocket
 from services import speech_output
 from services.synthetic_audio import mark_synthetic
+from services.voice_audio_session import serve_audio
 
 logger = get_logger(__name__)
 router = APIRouter()
@@ -446,17 +450,6 @@ async def _cleanup_ws_tasks(
         tts_task.cancel()
 
 
-def _refused_connection(websocket: WebSocket, user: dict | None) -> tuple[int, str] | None:
-    """The close code and reason of a connection that is not taken; None for one that is."""
-    if user is None:
-        return 4001, "Authentication required"
-    security_layer = websocket.app.state.security_layer
-    if may_speak(security_layer, user):
-        return None
-    security_layer.audit_log("voice_speak", role_value(user.get("role")), "denied", {"reason": "permission_denied"})
-    return 4003, "Voice permission required"
-
-
 @router.websocket("/stream")
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -471,7 +464,7 @@ async def voice_stream_ws(websocket: WebSocket) -> None:
     # before accepting, but accept-then-close on rejection so the client gets
     # a real close frame (code + reason) rather than an HTTP 403 (#12366).
     user = await authenticate_websocket(websocket)
-    refused = _refused_connection(websocket, user)
+    refused = refused_connection(websocket, user, SPEAK_RIGHT, "voice_speak")
     await accept_websocket(websocket)
     if refused:
         await websocket.close(code=refused[0], reason=refused[1])
@@ -516,3 +509,30 @@ async def voice_stream_ws(websocket: WebSocket) -> None:
     finally:
         await _cleanup_ws_tasks(ctx.get("queue_worker_task"), cancel_tts, tts_task)
         logger.info("Voice stream WebSocket closed")
+
+
+@router.websocket("/stream/audio")
+@with_error_handling(
+    category=ErrorCategory.SERVER_ERROR,
+    operation="voice_audio_stream_ws",
+    error_code_prefix="VOICE_STREAM",
+)
+async def voice_audio_stream_ws(websocket: WebSocket) -> None:
+    """Live microphone audio in, what was said out (#22986); the channel asks the same right as the voice routes."""
+    if not await enforce_ws_origin(websocket):
+        return
+    user = await authenticate_websocket(websocket)
+    refused = refused_connection(websocket, user, LISTEN_RIGHT, "voice_listen")
+    await accept_websocket(websocket)
+    if refused:
+        await websocket.close(code=refused[0], reason=refused[1])
+        return
+
+    async def _still_admitted() -> tuple[int, str] | None:
+        """Asked through a long session, so that a revoked sign-in or a withdrawn right ends it."""
+        return refused_connection(websocket, await authenticate_websocket(websocket), LISTEN_RIGHT, "voice_listen")
+
+    speaker = str(user.get("user_id") or user.get("username"))
+    served = await serve_audio(websocket, speaker, partial(recognise_clip, user_id=speaker), _still_admitted)
+    outcome = "failure" if served["code"] else "success"
+    websocket.app.state.security_layer.audit_log("voice_audio_stream", role_value(user.get("role")), outcome, served)

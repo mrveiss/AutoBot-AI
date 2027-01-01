@@ -51,7 +51,7 @@ _MODULES = {
     "api.terminal": 2,
     "api.transcripts": 1,
     "api.vnc_proxy": 1,
-    "api.voice_stream": 1,
+    "api.voice_stream": 2,
     "api.websockets": 3,
     "services.workflow_automation.routes": 1,
 }
