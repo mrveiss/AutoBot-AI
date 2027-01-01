@@ -3889,7 +3889,9 @@
       "selectSprint": "Izvēlieties sprintu…",
       "loadingProjects": "Ielādē projektus…",
       "loadingSprints": "Ielādē sprintus…",
-      "noSprints": "Šajā projektā nav atvērtu sprintu."
+      "noSprints": "Šajā projektā nav atvērtu sprintu.",
+      "moveUp": "Pārvietot augšup: {title}",
+      "moveDown": "Pārvietot lejup: {title}"
     },
     "workItem": {
       "errors": {

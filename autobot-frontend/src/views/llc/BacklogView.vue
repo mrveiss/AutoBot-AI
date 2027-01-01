@@ -69,8 +69,10 @@
 
     <BaseAlert v-if="openFailed" variant="error" :message="t('llc.board.itemLoadFailed')" data-testid="item-open-failed" />
 
+    <BaseAlert v-if="reorderFailed" variant="error" :message="t('llc.board.moveFailed')" data-testid="reorder-failed" />
+
     <!-- Table -->
-    <div class="backlog-table-wrapper">
+    <div ref="tableRoot" class="backlog-table-wrapper">
       <table class="backlog-table">
         <thead>
           <tr>
@@ -116,7 +118,16 @@
             <td class="col-type">
               <WorkItemBadge kind="type" :value="item.type" />
             </td>
-            <td class="col-title">{{ item.title }}</td>
+            <td class="col-title">
+              <BacklogTitleCell
+                :item="item"
+                :busy="isReordering"
+                :can-move-up="!!neighbour(item.id, -1)"
+                :can-move-down="!!neighbour(item.id, 1)"
+                @open="openDetail(item)"
+                @move="(step, control) => moveItem(item, step, control)"
+              />
+            </td>
             <td class="col-priority">
               <WorkItemBadge kind="priority" :value="item.priority" />
             </td>
@@ -167,24 +178,26 @@
       :key="detailItem.id"
       :item="detailItem"
       :company-id="companyId"
-      @close="detailItem = null"
+      @close="closeDetail"
       @updated="onItemUpdated"
     />
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, nextTick, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useApiClient } from '@/plugins/api'
 import { useAssignableProjects } from '@/composables/llc/useAssignableProjects'
 import { useBacklogItems } from '@/composables/llc/useBacklogItems'
+import { useBacklogReorder } from '@/composables/llc/useBacklogReorder'
 import { useQueryTarget } from '@/composables/useQueryTarget'
 import { TASK_QUERY_KEY, taskIdFromQuery } from '@/composables/workflow/workflowDeepLink'
 import { createLogger } from '@/utils/debugUtils'
 import WorkItemDetail from './WorkItemDetail.vue'
 import WorkItemBadge from '@/components/llc/WorkItemBadge.vue'
+import BacklogTitleCell from '@/components/llc/BacklogTitleCell.vue'
 import BacklogCreateModal from '@/components/llc/BacklogCreateModal.vue'
 import BacklogBulkAssignModal from '@/components/llc/BacklogBulkAssignModal.vue'
 import BacklogHierarchyPanel from '@/components/llc/BacklogHierarchyPanel.vue'
@@ -230,6 +243,8 @@ const filteredItems = computed(() => {
   })
 })
 
+const { isReordering, reorderFailed, reorder, neighbour, moveBy } = useBacklogReorder(companyId, items, filteredItems)
+
 const allSelected = computed(() =>
   filteredItems.value.length > 0 && filteredItems.value.every(i => selectedIds.value.has(i.id))
 )
@@ -269,11 +284,33 @@ async function openById(id: string): Promise<void> {
   }
 }
 
+// Focus goes back to the row's title button, found by id: the row may have been re-read or moved meanwhile.
+// The drawer's own restore holds the old element, and a pointer click on the row focused nothing.
+const tableRoot = ref<HTMLElement | null>(null)
+let openerId: string | null = null
+
+function rowControl(key: string): HTMLElement | null {
+  return tableRoot.value?.querySelector<HTMLElement>(`[data-row-control="${key}"]`) ?? null
+}
+
 function openDetail(row: WorkItem) {
+  openerId = row.id
   void openById(row.id)
 }
 
-useQueryTarget(TASK_QUERY_KEY, taskIdFromQuery, openById)
+async function closeDetail() {
+  const id = openerId
+  openerId = null
+  detailItem.value = null
+  if (!id) return
+  await nextTick()
+  rowControl(`open:${id}`)?.focus()
+}
+
+useQueryTarget(TASK_QUERY_KEY, taskIdFromQuery, (id) => {
+  openerId = null // opened by a link: no row to return to
+  return openById(id)
+})
 
 function onItemUpdated(updated: WorkItem) {
   const idx = items.value.findIndex(i => i.id === updated.id)
@@ -285,33 +322,25 @@ function onDragStart(item: WorkItem) {
 }
 
 async function onDrop(target: WorkItem) {
-  if (!draggedItem.value || draggedItem.value.id === target.id) return
-  const fromIdx = items.value.findIndex(i => i.id === draggedItem.value!.id)
-  const toIdx = items.value.findIndex(i => i.id === target.id)
-  if (fromIdx === -1 || toIdx === -1) return
-
-  const previous = [...items.value]
-  const reordered = [...items.value]
-  const [moved] = reordered.splice(fromIdx, 1)
-  reordered.splice(toIdx, 0, moved)
-  items.value = reordered
+  const dragged = draggedItem.value
+  if (!dragged) return
   draggedItem.value = null
-
-  await persistBacklogOrder(reordered, previous)
+  await reorder(dragged.id, target.id)
 }
 
-// Persist the new ordering (full desired order; backend assigns positions
-// 0..n-1). On failure, revert to the pre-drag order so the UI never diverges
-// from the server. Backend: POST /api/llc/companies/{id}/backlog/reorder (#9861).
-async function persistBacklogOrder(ordered: WorkItem[], previous: WorkItem[]): Promise<void> {
-  try {
-    await api.post(`/api/llc/companies/${companyId.value}/backlog/reorder`, {
-      work_item_ids: ordered.map(i => i.id),
-    })
-  } catch (err) {
-    logger.error('Backlog reorder failed; reverting order', err)
-    items.value = previous
-  }
+// Moving a row in the DOM drops focus to the page; so does a rollback. Put it back, but never take it
+// from something else the person has gone to meanwhile.
+async function keepFocus(key: string) {
+  await nextTick()
+  if (document.activeElement === document.body) rowControl(key)?.focus()
+}
+
+async function moveItem(item: WorkItem, step: -1 | 1, control: string) {
+  if (isReordering.value) return
+  const moved = moveBy(item, step)
+  await keepFocus(control)
+  await moved
+  await keepFocus(control)
 }
 
 function openCreateForm() {

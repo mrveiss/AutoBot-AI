@@ -4448,7 +4448,9 @@
       "loadingSprints": "Chargement des sprints…",
       "noSprints": "Aucun sprint ouvert dans ce projet.",
       "assigning": "Affectation...",
-      "assign": "Affecter"
+      "assign": "Affecter",
+      "moveUp": "Monter {title}",
+      "moveDown": "Descendre {title}"
     },
     "workItem": {
       "priority": "Priorité",

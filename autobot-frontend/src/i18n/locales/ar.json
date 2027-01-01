@@ -1977,7 +1977,9 @@
       "selectSprint": "اختر سبرنتًا…",
       "loadingProjects": "جارٍ تحميل المشاريع…",
       "loadingSprints": "جارٍ تحميل السبرنتات…",
-      "noSprints": "لا توجد سبرنتات مفتوحة في هذا المشروع."
+      "noSprints": "لا توجد سبرنتات مفتوحة في هذا المشروع.",
+      "moveUp": "نقل {title} إلى الأعلى",
+      "moveDown": "نقل {title} إلى الأسفل"
     },
     "workItem": {
       "errors": {

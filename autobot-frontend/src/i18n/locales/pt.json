@@ -4131,7 +4131,9 @@
       "loadingSprints": "Carregando sprints…",
       "noSprints": "Nenhum sprint aberto neste projeto.",
       "assigning": "Atribuindo...",
-      "assign": "Atribuir"
+      "assign": "Atribuir",
+      "moveUp": "Mover {title} para cima",
+      "moveDown": "Mover {title} para baixo"
     },
     "workItem": {
       "priority": "Prioridade",

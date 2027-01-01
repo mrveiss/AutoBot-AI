@@ -4963,7 +4963,9 @@
       "loadingSprints": "Sprints werden geladen…",
       "noSprints": "Keine offenen Sprints in diesem Projekt.",
       "assigning": "Wird zugewiesen...",
-      "assign": "Zuweisen"
+      "assign": "Zuweisen",
+      "moveUp": "{title} nach oben verschieben",
+      "moveDown": "{title} nach unten verschieben"
     },
     "workItem": {
       "priority": "Priorität",

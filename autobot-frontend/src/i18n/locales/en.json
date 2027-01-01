@@ -9719,7 +9719,9 @@
       "assigning": "Assigning...",
       "assign": "Assign",
       "createError": "Couldn't create the work item. Please try again.",
-      "createErrorDetail": "Couldn't create the work item: {detail}"
+      "createErrorDetail": "Couldn't create the work item: {detail}",
+      "moveUp": "Move {title} up",
+      "moveDown": "Move {title} down"
     },
     "workItem": {
       "priority": "Priority",

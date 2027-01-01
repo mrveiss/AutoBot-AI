@@ -1211,7 +1211,9 @@
       "selectSprint": "בחרו ספרינט…",
       "loadingProjects": "טוען פרויקטים…",
       "loadingSprints": "טוען ספרינטים…",
-      "noSprints": "אין ספרינטים פתוחים בפרויקט זה."
+      "noSprints": "אין ספרינטים פתוחים בפרויקט זה.",
+      "moveUp": "הזזת {title} למעלה",
+      "moveDown": "הזזת {title} למטה"
     },
     "workItem": {
       "errors": {

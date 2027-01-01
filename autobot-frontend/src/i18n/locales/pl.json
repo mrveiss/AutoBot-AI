@@ -3896,7 +3896,9 @@
       "selectSprint": "Wybierz sprint…",
       "loadingProjects": "Ładowanie projektów…",
       "loadingSprints": "Ładowanie sprintów…",
-      "noSprints": "Brak otwartych sprintów w tym projekcie."
+      "noSprints": "Brak otwartych sprintów w tym projekcie.",
+      "moveUp": "Przenieś w górę: {title}",
+      "moveDown": "Przenieś w dół: {title}"
     },
     "workItem": {
       "errors": {
