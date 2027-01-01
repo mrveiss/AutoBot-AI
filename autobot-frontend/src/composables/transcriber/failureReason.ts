@@ -30,6 +30,7 @@ export const KNOWLEDGE_BASE_REASON_KEYS: Readonly<Record<string, string>> = {
 /** Why nothing was recognised, when the backend's reason ends in "[code]": the texts are those of single turns. */
 export const RECOGNITION_CODES: readonly string[] = [
   'not_configured',
+  'no_speech_detected',
   'language_undecided',
   'language_not_supported',
   'language_not_set',

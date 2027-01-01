@@ -4985,7 +4985,10 @@
       "noiseTurns": "Wypowiedzi, z których pominięto szum: {count}.",
       "separatedInWindows": "Zabrakło pamięci, aby rozdzielić mówców za jednym razem, więc zrobiono to w {parts} częściach, a następnie dopasowano głosy. Sprawdź nazwy mówców.",
       "fewerSpeakersThanRequested": "Znaleziono mniej mówców niż żądana liczba ({requested}).",
-      "smallerModel": "Użyto mniejszego modelu {model}, ponieważ skonfigurowanego nie można było użyć."
+      "smallerModel": "Użyto mniejszego modelu {model}, ponieważ skonfigurowanego nie można było użyć.",
+      "unrecognisedReason": {
+        "no_speech_detected": "Nie wykryto mowy, więc dźwięk nie został wysłany do dostawcy."
+      }
     },
     "expectedSpeakers": "Oczekiwana liczba mówców (opcjonalnie)",
     "overlap": "Nakładająca się mowa",

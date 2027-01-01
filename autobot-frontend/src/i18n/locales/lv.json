@@ -5004,7 +5004,10 @@
       "noiseTurns": "Posmi, no kuriem atmests troksnis: {count}.",
       "separatedInWindows": "Brīvās atmiņas nepietika, lai runātājus nošķirtu vienā piegājienā, tāpēc tas paveikts {parts} daļās un balsis pēc tam saskaņotas. Pārbaudiet runātāju vārdus.",
       "fewerSpeakersThanRequested": "Atrasts mazāk runātāju, nekā prasīts ({requested}).",
-      "smallerModel": "Izmantots mazākais modelis {model}, jo konfigurēto nevarēja izmantot."
+      "smallerModel": "Izmantots mazākais modelis {model}, jo konfigurēto nevarēja izmantot.",
+      "unrecognisedReason": {
+        "no_speech_detected": "Runa netika konstatēta, tāpēc audio netika nosūtīts pakalpojumu sniedzējam."
+      }
     },
     "expectedSpeakers": "Paredzamais runātāju skaits (neobligāti)",
     "overlap": "Runā vienlaikus",

@@ -6141,7 +6141,10 @@
       "noiseTurns": "Sprecherbeiträge, aus denen Geräusche verworfen wurden: {count}.",
       "separatedInWindows": "Der verfügbare Speicher reichte nicht, um die Sprecher in einem Durchgang zu trennen. Dies geschah in {parts} Teilen, die Stimmen wurden danach abgeglichen. Bitte die Sprechernamen prüfen.",
       "fewerSpeakersThanRequested": "Es wurden weniger Sprecher gefunden als die verlangten {requested}.",
-      "smallerModel": "Das kleinere Modell {model} wurde verwendet, weil das konfigurierte nicht nutzbar war."
+      "smallerModel": "Das kleinere Modell {model} wurde verwendet, weil das konfigurierte nicht nutzbar war.",
+      "unrecognisedReason": {
+        "no_speech_detected": "Es wurde keine Sprache erkannt, daher wurde das Audio nicht an den Anbieter gesendet."
+      }
     },
     "expectedSpeakers": "Erwartete Anzahl Sprecher (optional)",
     "overlap": "Überlappende Sprache",

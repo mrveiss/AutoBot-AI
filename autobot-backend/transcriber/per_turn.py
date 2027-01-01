@@ -15,7 +15,7 @@ from media.audio.input_length import wav_seconds
 from media.audio.pipeline import TranscriptionEngineHung, whisper_engine_hung
 from media.audio.recording_energy import measure_wav_levels
 from transcriber.draft import SINGLE_SPEAKER_LABEL, Draft, DraftSegment, SeparationResult
-from transcriber.turn_language import transcribe_turn_in
+from transcriber.turn_language import NO_SPEECH_DETECTED, transcribe_turn_in
 from transcriber.turns import cut_turn, is_overlapping, join_turns, overlap_regions, work_slice
 from voice_processing import hallucination_filter
 from voice_processing.providers import (
@@ -200,9 +200,14 @@ def with_stretches(wav_path: str, separation: SeparationResult) -> SeparationRes
     return replace(separation, turns=turns)
 
 
+def _failed_codes(unrecognised: list) -> set[str]:
+    """Why turns failed. One without detected speech that was not sent is listed, but fails no run (#22302)."""
+    return {code for _start, _end, code in unrecognised if code != NO_SPEECH_DETECTED}
+
+
 def unrecognised_error(language: str, reasons: list, unrecognised: list) -> TranscriptionUnavailableError:
     """Why a run failed whose turns were not recognised; *unrecognised* is kept in its failure reason."""
-    codes = {code for _start, _end, code in unrecognised}
+    codes = _failed_codes(unrecognised) or {code for _start, _end, code in unrecognised}
     code = codes.pop() if len(codes) == 1 else ENGINE_FAILED
     error = TranscriptionUnavailableError(language, sorted(set(reasons)), code=code)
     error.unrecognised = unrecognised
@@ -229,7 +234,7 @@ async def draft_per_turn(
     session.by_turn = True  # from here a failure ends that provider's part in this recording
     for turn in turns:
         await _transcribe_turn(registry, wav_path, turn, route, session, tally)
-    if tally.failed and not tally.heard:
+    if _failed_codes(tally.unrecognised) and not tally.heard:
         raise unrecognised_error(route.recording_route, tally.reasons, tally.unrecognised)
     _mark_overlaps(tally.rows, separation)
     return Draft(

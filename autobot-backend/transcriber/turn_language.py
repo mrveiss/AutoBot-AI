@@ -11,7 +11,10 @@ language from that speaker's longer turns, else the recording's. A doubtful long
 likeliest languages and the better-scoring one is kept; that turn is not sent to another party. Neither is a long turn
 the model could not judge at all: the language it inherits is a hint for this host, not a decision. While an
 external provider is chosen such a turn is not recognised: it may not be sent, and this server does not take over.
-A silent turn decides no language and puts none in doubt. With an external provider chosen, a whole recording goes
+A silent turn decides no language and puts none in doubt.
+Neither does a long turn in which the speech detector hears no speech. It is never dropped for that, as the detector
+can miss quiet or sung speech: this server transcribes it, and while an external provider is chosen it is not sent
+but listed as not recognised. With an external provider chosen, a whole recording goes
 to it only when every turn with sound is of one decided language (:meth:`TurnLanguageRoute.only_language`).
 No decoder prompt is used anywhere, so no prompt text can be transcribed as speech.
 """
@@ -24,6 +27,7 @@ from dataclasses import dataclass
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from media.audio.pipeline import (
+    NOTHING_HEARD,
     SHORT_FORM_SECONDS,
     LanguageGuess,
     get_whisper_pipeline,
@@ -35,8 +39,12 @@ from media.audio.recorded_model import recorded_pipeline
 from media.audio.recording_energy import measure_wav_levels
 from transcriber.turns import cut_turn, work_slice
 from voice_processing.hallucination_filter import SILENCE_RMS_THRESHOLD
+from voice_processing.providers import TranscriptionUnavailableError
 
 logger = get_logger(__name__)
+
+#: Why a turn without detected speech is listed as not recognised while an external provider is chosen (#22302).
+NO_SPEECH_DETECTED = "no_speech_detected"
 
 
 @dataclass(frozen=True)
@@ -44,6 +52,7 @@ class TurnLanguage:
     code: str | None
     decided: bool  # False: nothing decided it, so the turn is never sent to a provider
     silent: bool = False  # no sound: the turn is dropped as noise, and says nothing about languages
+    speechless: bool = False  # sound in which no speech was detected: kept, and says nothing about languages
 
 
 class WhisperEar:
@@ -71,7 +80,10 @@ def _hear_turn(ear, wav_path: str, turn) -> TurnLanguage | None:
     """What the turn's own audio says; ``None`` when the model cannot tell anything at all. BLOCKING."""
     allowed = configured_languages()
     with work_slice(wav_path, turn) as (path, _rms):
-        guesses = [g for g in ear.rank(path) if not allowed or g.code in allowed]
+        ranked = ear.rank(path)
+        if ranked == [NOTHING_HEARD]:  # a stretch is the checked window, or that and a short tail (longest_judged)
+            return TurnLanguage(None, False, speechless=True)
+        guesses = [g for g in ranked if not allowed or g.code in allowed]
         if not guesses:
             return None
         if guesses[0].confidence >= env("AUTOBOT_TRANSCRIBER_LANGUAGE_ID_MIN_CONFIDENCE"):
@@ -97,25 +109,27 @@ def _is_silent(wav_path: str, turn) -> bool:
     return measure_wav_levels(wav_path, turn.start_time, turn.end_time).peak_rms < SILENCE_RMS_THRESHOLD
 
 
-def _hear_long_turns(ear, wav_path: str, turns: list, silent: set[int]) -> tuple[dict, dict]:
-    """``(language per turn heard, speaker per turn nobody could judge)``, by turn index. BLOCKING."""
-    heard, unheard = {}, {}
+def _hear_long_turns(ear, wav_path: str, turns: list, silent: set[int]) -> tuple[dict, dict, set]:
+    """``(language per turn heard, speaker per turn nobody could judge, turns without speech)``. BLOCKING."""
+    heard, unheard, speechless = {}, {}, set()
     for index, turn in enumerate(turns):
         if index in silent or _is_short(turn):
             continue
         language = _hear_turn(ear, wav_path, turn)
         if language is None:
             unheard[index] = turn.speaker_label
+        elif language.speechless:
+            speechless.add(index)
         else:
             heard[index] = language
-    return heard, unheard
+    return heard, unheard, speechless
 
 
 def plan_languages(ear, wav_path: str, turns: list, recording_language: str | None) -> tuple[list, dict]:
     """``(language per turn, language per speaker)``. BLOCKING."""
     started = time.monotonic()
     silent = {index for index, turn in enumerate(turns) if _is_silent(wav_path, turn)}
-    heard, unheard = _hear_long_turns(ear, wav_path, turns, silent)
+    heard, unheard, speechless = _hear_long_turns(ear, wav_path, turns, silent)
     sure = speaker_majorities(turns, heard)
     doubtful = speaker_majorities(turns, heard, decided=False)
     speakers, in_doubt = {**doubtful, **sure}, {*doubtful, *unheard.values()}
@@ -124,8 +138,10 @@ def plan_languages(ear, wav_path: str, turns: list, recording_language: str | No
         label = turn.speaker_label
         inherited = speakers.get(label) or recording_language
         is_decided = inherited is not None and index not in unheard and (label in sure or label not in in_doubt)
-        own = heard.get(index)
-        plan.append(own or TurnLanguage(inherited, is_decided, silent=index in silent))
+        if index in speechless:
+            plan.append(TurnLanguage(inherited, False, speechless=True))
+        else:
+            plan.append(heard.get(index) or TurnLanguage(inherited, is_decided, silent=index in silent))
     logger.info("Turn languages: %d turns planned in %.1fs", len(turns), time.monotonic() - started)
     return plan, speakers
 
@@ -178,9 +194,9 @@ class TurnLanguageRoute:
         self._judged = {_span(t) for t in turns}
 
     async def only_language(self, turns: list) -> str | None:
-        """The one decided language of every turn with sound in *turns*; None when there is no such one."""
+        """The one decided language of every turn with speech in *turns*; None when there is no such one."""
         await self.prepare(turns)
-        spoken = [language for language in self._plan.values() if not language.silent]
+        spoken = [heard for heard in self._plan.values() if not (heard.silent or heard.speechless)]
         codes = {language.code for language in spoken}
         if len(codes) == 1 and all(language.decided for language in spoken):
             return codes.pop()
@@ -188,6 +204,9 @@ class TurnLanguageRoute:
 
     async def transcribe(self, registry, path: str, turn, session):
         language = self._plan[_span(turn)]
+        if language.speechless and await asyncio.to_thread(registry.external_provider_chosen):
+            reason = "no speech was detected, so nothing is sent to a provider"
+            raise TranscriptionUnavailableError(self.recording_route, [reason], code=NO_SPEECH_DETECTED)
         if not language.decided:
             return await registry.transcribe_local(path, language.code or self.recording_route)
         return await transcribe_turn_in(registry, path, language.code, session)

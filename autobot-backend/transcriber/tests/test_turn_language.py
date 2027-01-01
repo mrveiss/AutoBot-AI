@@ -289,3 +289,64 @@ async def test_a_run_that_recognises_no_turn_keeps_why_each_one_was_not(tmp_path
     reason = _failure_reason(caught.value)
     assert "0.00-3.00s provider_failed; 3.00-6.00s provider_failed" in reason
     assert reason.endswith("[provider_failed]")
+
+
+_NO_SPEECH = [("", 0.0)]  # what a ranking says of sound without speech
+
+
+@pytest.mark.asyncio
+async def test_this_server_still_transcribes_turns_in_which_no_speech_was_detected(tmp_path):
+    registry, local = _registry("en")
+    wav = _audio(tmp_path / "a.wav", [(6, 9000)])
+    draft = await _draft(registry, wav, [("A", 0, 3), ("B", 3, 6)], _Ear(_NO_SPEECH, _NO_SPEECH))
+    assert (local.transcribe.await_count, draft.noise_turns, draft.failed_turns) == (2, 0, 0)
+    assert len(draft.segments) == 2
+
+
+@pytest.mark.asyncio
+async def test_with_a_provider_chosen_speechless_turns_are_listed_not_sent_and_the_run_completes(tmp_path):
+    external = _provider("cloud", external=True)
+    registry, local = _registry("en", external=external)
+    wav = _audio(tmp_path / "a.wav", [(6, 9000)])
+    draft = await _draft(registry, wav, [("A", 0, 3), ("B", 3, 6)], _Ear(_NO_SPEECH, _NO_SPEECH))
+    assert draft.segments == []
+    assert draft.unrecognised == [[0, 3, "no_speech_detected"], [3, 6, "no_speech_detected"]]
+    assert (external.transcribe.await_count, local.transcribe.await_count) == (0, 0)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_turn_beside_a_speechless_one_still_fails_the_run(tmp_path):
+    external = _provider("cloud", external=True)
+    external.transcribe = AsyncMock(side_effect=RuntimeError("down"))
+    registry, _local = _registry("lv", external=external)
+    wav = _audio(tmp_path / "a.wav", [(6, 9000)])
+    with pytest.raises(TranscriptionUnavailableError) as caught:
+        await _draft(registry, wav, [("A", 0, 3), ("B", 3, 6)], _Ear([("lv", 0.9)], _NO_SPEECH))
+    assert caught.value.code == "provider_failed"
+
+
+@pytest.mark.asyncio
+async def test_a_speechless_stretch_does_not_split_the_language_or_withhold_short_turns(tmp_path, monkeypatch):
+    monkeypatch.setenv("AUTOBOT_TRANSCRIBER_TURN_JOIN_GAP_SECONDS", "0")
+    external = _provider("cloud", external=True)
+    registry, local = _registry("lv", external=external)
+    wav = _audio(tmp_path / "a.wav", [(7, 9000)])
+    turns = [SpeakerSegment("A", 0, 3), SpeakerSegment("B", 3, 6), SpeakerSegment("B", 6.2, 7)]
+    route = TurnLanguageRoute(wav, "lv", "lv", _Ear([("lv", 0.9)], _NO_SPEECH))
+
+    assert await route.only_language(turns) == "lv"
+    draft = await draft_per_turn(registry, wav, SeparationResult("ran", turns=turns), route)
+
+    assert draft.unrecognised == [[3, 6, "no_speech_detected"]]  # shown, not dropped
+    assert (external.transcribe.await_count, local.transcribe.await_count, draft.noise_turns) == (2, 0, 0)
+
+
+@pytest.mark.asyncio
+async def test_a_long_turn_without_speech_is_listed_as_one_stretch(tmp_path):
+    """It is judged in stretches, and none of them was sent or dropped."""
+    external = _provider("cloud", external=True)
+    registry, _local = _registry("en", external=external)
+    wav = _audio(tmp_path / "a.wav", [(75, 9000)])
+    draft = await _draft(registry, wav, [("A", 0, 75)], _Ear(*[_NO_SPEECH] * 5))
+    assert draft.unrecognised == [[0, 75, "no_speech_detected"]]
+    assert external.transcribe.await_count == 0

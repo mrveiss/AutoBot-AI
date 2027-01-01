@@ -368,3 +368,26 @@ async def test_nothing_queues_between_the_choice_check_and_the_send():
     ):
         assert await engine._recognize_audio(object(), "en") == [{"text": "hi"}]
     assert events[:2] == ["check", "send"]
+
+
+@pytest.mark.parametrize(("found", "nothing"), [([], True), ([{"start": 0, "end": RATE}], False)])
+def test_the_blocking_check_reports_no_speech_only_after_a_scan(found, nothing):
+    with patch(TIMESTAMPS, return_value=found):
+        assert speech_detection.finds_no_speech(_audible(1.0)) is nothing
+
+
+@pytest.mark.parametrize("failure", [SpeechDetectionUnavailable("no package"), RuntimeError("scan")])
+def test_the_blocking_check_claims_nothing_when_it_cannot_scan(failure):
+    with patch(TIMESTAMPS, side_effect=failure):
+        assert speech_detection.finds_no_speech(_audible(1.0)) is False
+
+
+def test_the_blocking_check_gives_up_on_a_scan_that_does_not_answer(monkeypatch):
+    monkeypatch.setenv("AUTOBOT_VAD_WAIT_SECONDS", "0.01")
+    release = threading.Event()
+    with patch(TIMESTAMPS, side_effect=lambda _samples: release.wait() and []):
+        try:
+            assert speech_detection.finds_no_speech(_audible(1.0)) is False
+        finally:
+            release.set()
+            speech_detection._scanner.submit(lambda: None).result()  # the scan has ended before the patch does
