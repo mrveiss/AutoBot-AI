@@ -12,6 +12,8 @@ import { openMicStream } from '@/composables/micCapture'
 // One frame of audio. The server takes no binary message over one second, and no more than 50 messages a second.
 const FRAME_MS = Math.min(1000, Math.max(40, getEnvPositiveInt(import.meta.env, 'VITE_VOICE_PCM_FRAME_MS', 100)))
 const PCM_FRAME_SAMPLES = (16000 * FRAME_MS) / 1000 // at the 16 kHz the worklet gives
+// A microphone that is listened to gives frames all the time, silent ones too: none for this long means it is gone.
+const MIC_SILENT_MS = getEnvPositiveInt(import.meta.env, 'VITE_VOICE_MIC_SILENT_MS', 5000)
 
 let _context: AudioContext | null = null
 let _node: AudioWorkletNode | null = null
@@ -19,6 +21,8 @@ let _stream: MediaStream | null = null
 let _opening: Promise<void> | null = null
 let _run = 0 // counts closes, so a microphone that opens after one is closed again
 let _pcmSink: PcmSink | null = null // takes the audio while somebody listens to it
+let _lost: (() => void) | null = null // told when the microphone stops giving audio
+let _silence: ReturnType<typeof setTimeout> | undefined
 
 type OffsetFrames = (sampleRate: number) => number
 type PcmSink = (frame: ArrayBuffer) => void
@@ -27,10 +31,27 @@ function _askForPcm(): void {
   _node?.port.postMessage({ type: 'pcm', on: _pcmSink !== null, frameSamples: PCM_FRAME_SAMPLES })
 }
 
-/** Hand each frame of the open microphone to *sink*, or stop doing so. Opening and closing stay the caller's. */
-export function listenPcm(sink: PcmSink | null): void {
+/** A dead microphone is closed, so that the next open makes a new one, and whoever listened is told. */
+function _lose(): void {
+  const lost = _lost
+  closeBargeInMonitor()
+  lost?.()
+}
+
+function _expectAudio(): void {
+  clearTimeout(_silence)
+  if (_pcmSink && _lost) _silence = setTimeout(_lose, MIC_SILENT_MS)
+}
+
+/**
+ * Hand each frame of the open microphone to *sink*, or stop doing so. Opening and closing stay the caller's, except
+ * that a microphone which ends or gives no more frames is closed here, and *lost* is called.
+ */
+export function listenPcm(sink: PcmSink | null, lost?: () => void): void {
   _pcmSink = sink
+  _lost = lost ?? null
   _askForPcm()
+  _expectAudio()
 }
 
 async function _open(offsetFrames: OffsetFrames, onVoice: (speaking: boolean) => void): Promise<void> {
@@ -39,6 +60,12 @@ async function _open(offsetFrames: OffsetFrames, onVoice: (speaking: boolean) =>
     const stream = await openMicStream()
     if (run !== _run) return stream.getTracks().forEach((t) => t.stop())
     _stream = stream
+    // Unplugged, or the permission withdrawn.
+    stream.getTracks().forEach((track) => {
+      track.onended = () => {
+        if (run === _run) _lose()
+      }
+    })
     const context = new AudioContext()
     _context = context
     await context.audioWorklet.addModule('/audio-vad-processor.js')
@@ -50,8 +77,9 @@ async function _open(offsetFrames: OffsetFrames, onVoice: (speaking: boolean) =>
       processorOptions: { offsetFrames: offsetFrames(context.sampleRate) },
     })
     _node.port.onmessage = (event) => {
-      if (event.data.type === 'pcm') _pcmSink?.(event.data.buffer)
-      else onVoice(Boolean(event.data.speaking))
+      if (event.data.type !== 'pcm') return onVoice(Boolean(event.data.speaking))
+      _expectAudio()
+      _pcmSink?.(event.data.buffer)
     }
     source.connect(_node)
     if (_pcmSink) _askForPcm()
@@ -77,6 +105,8 @@ export function openBargeInMonitor(offsetFrames: OffsetFrames, onVoice: (speakin
 export function closeBargeInMonitor(): void {
   _run++
   _pcmSink = null
+  _lost = null
+  clearTimeout(_silence)
   _opening = null
   _node?.disconnect()
   _node = null

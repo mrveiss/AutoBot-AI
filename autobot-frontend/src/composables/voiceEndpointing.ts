@@ -8,6 +8,8 @@
 // and the AudioWorklet silence window; 800ms lets a conversational half-second pause through.
 
 export const DEFAULT_SILENCE_THRESHOLD_MS = 800
+/** How long after a reply its echo may still be heard (#1371). */
+export const ECHO_TAIL_MS = 350
 const MIN_SILENCE_THRESHOLD_MS = 500
 const MAX_SILENCE_THRESHOLD_MS = 3000
 

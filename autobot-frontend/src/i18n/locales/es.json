@@ -593,6 +593,7 @@
         "utteranceLost": "Se perdió la conexión y, con ella, lo que estaba diciendo. Repítalo.",
         "connectionSlow": "La conexión es lenta, así que se omitió parte de lo que dijo.",
         "recognitionBehind": "El reconocimiento de voz va con retraso, así que se omitió una frase. Repítala.",
+        "micLost": "El micrófono dejó de dar sonido. Compruébelo y vuelva a iniciar la escucha.",
         "accessRefused": "Su inicio de sesión o sus permisos no permiten la entrada de voz.",
         "fullDuplexInitFailed": "No se pudo iniciar el modo dúplex completo.",
         "micInitFailed": "No se pudo iniciar el micrófono.",

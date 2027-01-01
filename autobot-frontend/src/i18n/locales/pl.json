@@ -591,6 +591,7 @@
         "utteranceLost": "Połączenie zostało przerwane, a wraz z nim to, co właśnie mówiłeś. Powtórz.",
         "connectionSlow": "Połączenie jest wolne, więc część wypowiedzi została pominięta.",
         "recognitionBehind": "Rozpoznawanie mowy nie nadąża, więc jedno zdanie zostało pominięte. Powtórz je.",
+        "micLost": "Mikrofon przestał przekazywać dźwięk. Sprawdź go i ponownie rozpocznij słuchanie.",
         "accessRefused": "Twoje logowanie lub uprawnienia nie pozwalają na wprowadzanie głosowe.",
         "fullDuplexInitFailed": "Nie udało się uruchomić trybu pełnego dupleksu.",
         "micInitFailed": "Nie udało się uruchomić mikrofonu.",

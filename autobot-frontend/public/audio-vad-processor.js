@@ -16,6 +16,22 @@
 
 // The rate the server's live audio channel takes (#22986).
 const PCM_RATE = 16000
+// Low-pass ahead of the rate change, so that sound above 8 kHz does not fold into speech: a windowed sinc.
+const FILTER_TAPS = 63
+const FILTER_CUTOFF_HZ = 7200
+
+function lowPass(rate) {
+  const cutoff = Math.min(FILTER_CUTOFF_HZ, 0.45 * rate) / rate
+  const middle = (FILTER_TAPS - 1) / 2
+  const taps = new Float64Array(FILTER_TAPS)
+  for (let n = 0; n < FILTER_TAPS; n++) {
+    const x = n - middle
+    const sinc = x === 0 ? 2 * cutoff : Math.sin(2 * Math.PI * cutoff * x) / (Math.PI * x)
+    taps[n] = sinc * (0.54 - 0.46 * Math.cos((2 * Math.PI * n) / (FILTER_TAPS - 1)))
+  }
+  const gain = taps.reduce((sum, tap) => sum + tap, 0)
+  return taps.map((tap) => tap / gain)
+}
 
 // RMS threshold for speech detection (0.0-1.0 range for float32 samples)
 const SPEECH_THRESHOLD = 0.015
@@ -45,29 +61,41 @@ class VadProcessor extends AudioWorkletProcessor {
 
   _takeRequest(request) {
     if (!request || request.type !== 'pcm') return
-    // phase, sum and count carry the downsampling across render blocks.
+    // The history, its position and the phase carry the downsampling across render blocks.
     this._pcm = request.on
-      ? { frame: new Int16Array(request.frameSamples), filled: 0, phase: 0, sum: 0, count: 0 }
+      ? {
+          frame: new Int16Array(request.frameSamples),
+          filled: 0,
+          phase: 0,
+          taps: lowPass(sampleRate),
+          history: new Float64Array(FILTER_TAPS),
+          at: 0,
+        }
       : null
   }
 
-  // Each output sample is the average of the input samples it spans: a plain low-pass, then the rate change.
+  // Each output sample is the filtered input at that moment; the filter is worked only where a sample is taken.
   // `sampleRate` is the context's own, a global of the worklet scope.
   _collect(samples) {
     const pcm = this._pcm
     for (let i = 0; i < samples.length; i++) {
-      pcm.sum += samples[i]
-      pcm.count++
+      pcm.history[pcm.at] = samples[i]
+      pcm.at = (pcm.at + 1) % FILTER_TAPS
       pcm.phase += PCM_RATE
       if (pcm.phase < sampleRate) continue
-      const value = Math.max(-1, Math.min(1, pcm.sum / pcm.count))
-      pcm.sum = 0
-      pcm.count = 0
+      const value = Math.max(-1, Math.min(1, this._filtered()))
       while (pcm.phase >= sampleRate) {
         pcm.phase -= sampleRate
         this._push(Math.round(value * 32767))
       }
     }
+  }
+
+  _filtered() {
+    const { taps, history, at } = this._pcm
+    let sum = 0
+    for (let n = 0; n < FILTER_TAPS; n++) sum += taps[n] * history[(at + n) % FILTER_TAPS]
+    return sum
   }
 
   _push(value) {

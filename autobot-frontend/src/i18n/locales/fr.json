@@ -581,6 +581,7 @@
         "utteranceLost": "La connexion a été perdue, et avec elle ce que vous étiez en train de dire. Répétez-le.",
         "connectionSlow": "La connexion est lente, une partie de vos paroles a donc été omise.",
         "recognitionBehind": "La reconnaissance vocale a pris du retard, une phrase a donc été omise. Répétez-la.",
+        "micLost": "Le microphone ne transmet plus de son. Vérifiez-le et relancez l'écoute.",
         "accessRefused": "Votre connexion ou vos droits ne permettent pas la saisie vocale.",
         "fullDuplexInitFailed": "Impossible de démarrer le mode duplex intégral.",
         "micInitFailed": "Impossible de démarrer le micro.",

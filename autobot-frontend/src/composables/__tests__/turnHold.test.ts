@@ -106,4 +106,28 @@ describe('createTurnHold: words still to come from the server (#22986)', () => {
 
     expect(send).toHaveBeenCalledWith('Turn it up.')
   })
+
+  it('holds a cut piece in any language, past the usual limit, until the rest is taken', () => {
+    const hold = held()
+    hold.speaking()
+    hold.goesOn()
+    expect(hold.take('ļoti garš', 'lv')).toBe('')
+    vi.advanceTimersByTime(1000)
+    expect(send).not.toHaveBeenCalled()
+
+    hold.transcribing()
+    expect(hold.take('teikums', 'lv')).toBe('ļoti garš teikums')
+  })
+
+  it('sends a cut piece whose rest comes to nothing', () => {
+    const hold = held()
+    hold.speaking()
+    hold.goesOn()
+    hold.take('ļoti garš', 'lv')
+
+    hold.quiet()
+    vi.advanceTimersByTime(0)
+
+    expect(send).toHaveBeenCalledWith('ļoti garš')
+  })
 })

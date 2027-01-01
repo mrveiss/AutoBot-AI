@@ -7,7 +7,7 @@
 // microphone to the server's live channel, which finds each utterance (#22986). Where that cannot be used, Silero VAD
 // finds them in the page and each is uploaded. Walkie-talkie hands its recording in here too.
 
-import type { Ref } from 'vue'
+import { watch, type Ref } from 'vue'
 import { openMicStream } from '@/composables/micCapture'
 import { _silenceMsToRedemptionMs } from '@/composables/voiceEndpointing'
 import { isMicRefusal, transcribeSpeech } from '@/composables/localSpeech'
@@ -67,6 +67,8 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let sileroVad: any = null
   let detectorRun = 0 // counts starts and stops of the detector, so a late load can tell it was stopped
+  let loading = false // the detector is on its way
+  let fallingBack = false // it is taking over from the live channel
   // Aborts an in-flight transcription when a new one starts.
   let controller: AbortController | null = null
   let turn = 0 // the utterance being transcribed; a teardown moves it on, so a late answer changes nothing
@@ -92,7 +94,7 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
 
   /** A turn that produced nothing to send: while something still listens, listening goes on. */
   function awaitNextSpeech(): void {
-    const listening = sileroVad || stream.active || hooks.recogniserOpen()
+    const listening = sileroVad || loading || stream.active || hooks.recogniserOpen()
     state.value = isActive.value && listening ? 'listening' : 'idle'
   }
 
@@ -216,7 +218,7 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
 
   /** Listen for each utterance of hands-free and full-duplex: on the server, else with the page's detector. */
   async function start(): Promise<void> {
-    if (sileroVad || stream.active) {
+    if (sileroVad || loading || stream.active) {
       state.value = 'listening'
       return
     }
@@ -232,6 +234,7 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
   async function startDetector(): Promise<void> {
     const modeKey = micMode()
     const run = ++detectorRun
+    loading = true
     state.value = 'listening'
     try {
       const { MicVAD } = await import('@ricky0123/vad-web')
@@ -242,9 +245,12 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
       }
       sileroVad = detector
       sileroVad.start()
+      loading = fallingBack = false
+      settle()
       logger.debug('Silero VAD started:', modeKey)
     } catch (e) {
       if (run !== detectorRun) return
+      loading = fallingBack = false
       logger.error('Silero VAD init failed:', e)
       detectorFailed(e instanceof Error ? e : new Error(String(e)), modeKey)
     }
@@ -253,15 +259,27 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
   /** The live channel cannot be used: the detector takes over, and a reply being spoken goes on. */
   function fallBack(): void {
     const spoken = state.value === 'speaking' || replies.following ? state.value : null
+    fallingBack = true
     void startDetector()
     if (spoken) state.value = spoken
   }
 
-  const stream = createStreamRecognition({ ...hooks, heard, nothingHeard, goOn, awaitNextSpeech, fallBack })
+  /** "Listening" is shown only while audio is really taken; until then "connecting" (#22986). */
+  function settle(): void {
+    const deaf = (stream.active && !stream.hearing) || (fallingBack && loading)
+    if (deaf && state.value === 'listening') state.value = 'connecting'
+    else if (!deaf && state.value === 'connecting') awaitNextSpeech()
+  }
+
+  const stream = createStreamRecognition({
+    ...hooks, heard, nothingHeard, goOn, awaitNextSpeech, fallBack, changed: settle,
+  })
+  watch(state, settle, { flush: 'sync' }) // whoever says "listening" while nothing is heard is corrected at once
 
   function stop(): void {
-    stream.stop()
     detectorRun++
+    loading = fallingBack = false
+    stream.stop()
     if (sileroVad) {
       try { sileroVad.destroy() } catch { /* ignore */ }
       sileroVad = null
@@ -291,6 +309,7 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
       inSpeech = false
       transcribing = false
       sileroVad = null
+      loading = fallingBack = false
       detectorRun++
       controller = null
     },
@@ -301,7 +320,7 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
       return transcribing || stream.awaiting
     },
     get detecting(): boolean {
-      return sileroVad !== null || stream.active
+      return sileroVad !== null || loading || stream.active
     },
   }
 }

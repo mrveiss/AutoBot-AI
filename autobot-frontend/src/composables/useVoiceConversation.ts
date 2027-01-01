@@ -27,7 +27,7 @@ import { usePreferences } from '@/composables/usePreferences'
 import { createLogger } from '@/utils/debugUtils'
 import { canOpenMic } from '@/composables/micCapture'
 import { closeBargeInMonitor, openBargeInMonitor } from '@/composables/bargeInMonitor'
-import { DEFAULT_SILENCE_THRESHOLD_MS, _silenceMsToOffsetFrames, _silenceMsToRedemptionMs } from '@/composables/voiceEndpointing'
+import { DEFAULT_SILENCE_THRESHOLD_MS, ECHO_TAIL_MS, _silenceMsToOffsetFrames, _silenceMsToRedemptionMs } from '@/composables/voiceEndpointing'
 import { createSpokenMemory } from '@/utils/echoText'
 import { browserLanguageTag, browserRecogniser, browserSpeechChosen, browserSpeechOffline, conversationMode, type Recognition } from '@/composables/browserSpeech'
 import { canRecord, isMicRefusal, maxUtteranceMinutes, recordUtterance, type UtteranceRecording } from '@/composables/localSpeech'
@@ -44,6 +44,7 @@ export { DEFAULT_SILENCE_THRESHOLD_MS, _silenceMsToOffsetFrames, _silenceMsToRed
 export type ConversationMode = 'walkie-talkie' | 'hands-free' | 'full-duplex' | 'realtime-webrtc'
 export type ConversationState =
   | 'idle'
+  | 'connecting'
   | 'listening'
   | 'processing'
   | 'speaking'
@@ -80,11 +81,7 @@ let _stoppedByHand = false // the person stopped listening: nothing opens the mi
 let _recording: UtteranceRecording | null = null // walkie-talkie: from opening the microphone to its end
 
 // Issue #1371: Cooldown timer to prevent TTS echo from triggering VAD.
-let _ttsCooldownTimer: ReturnType<typeof setTimeout> | null = null
-// #12505: the cooldown must outlast the VAD silence-redemption window (now
-// `silenceThreshold`), plus a margin, so buffered TTS echo has fully ended
-// before mic input is accepted again. Computed per-resume from the live knob.
-const _TTS_COOLDOWN_MARGIN_MS = 350
+let _ttsCooldownTimer: ReturnType<typeof setTimeout> | null = null // #12505: outlasts the silence window and the echo
 
 /** A message of the voice session in the user's language. */
 function _say(key: string): string {
@@ -417,7 +414,7 @@ function _startCooldown(): void {
   if (_ttsCooldownTimer) clearTimeout(_ttsCooldownTimer)
   _ttsCooldownTimer = setTimeout(() => {
     _ttsCooldownTimer = null
-  }, silenceThreshold.value + _TTS_COOLDOWN_MARGIN_MS)
+  }, silenceThreshold.value + ECHO_TAIL_MS)
 }
 
 /** Resume listening for auto modes (hands-free / full-duplex) after idle. */
@@ -585,6 +582,7 @@ export function useVoiceConversation() {
     switch (state.value) {
       case 'idle':
         return auto ? _say('ready') : i18n.global.t('chat.voice.hintTapToSpeak')
+      case 'connecting': return _say('connecting')
       case 'listening': return _say('listening')
       case 'processing': return i18n.global.t('chat.voice.hintProcessing')
       case 'speaking':
@@ -669,7 +667,7 @@ export function useVoiceConversation() {
   }
 
   function toggleListening(): void {
-    if (state.value === 'listening') {
+    if (state.value === 'listening' || state.value === 'connecting') {
       stopListening()
     } else if (state.value === 'idle' || state.value === 'speaking') {
       startListening()

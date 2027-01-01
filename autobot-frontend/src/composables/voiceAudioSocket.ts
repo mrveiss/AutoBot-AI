@@ -18,7 +18,8 @@ const PCM_BYTES_PER_SECOND = PCM_RATE * 2
 const READY_TIMEOUT_MS = getEnvPositiveInt(import.meta.env, 'VITE_VOICE_AUDIO_READY_TIMEOUT_MS', 15000)
 // The server closes a channel that hears nothing for a minute.
 const PING_MS = getEnvPositiveInt(import.meta.env, 'VITE_VOICE_AUDIO_PING_MS', 20000)
-const AHEAD_SECONDS = 1 // how far audio may run ahead of the clock, so that uneven delivery drops nothing
+// How far audio may run ahead of the clock: what the page kept back goes at once. The server allows 5 seconds.
+const AHEAD_SECONDS = 4
 const MAX_BUFFERED_BYTES = PCM_BYTES_PER_SECOND // more than a second unsent: the connection is not keeping up
 
 export interface ChannelMessage {
@@ -123,8 +124,10 @@ export function openVoiceAudioSocket(start: Record<string, unknown>, events: Voi
         stalled = true
         return
       }
-      stalled = false
-      if (admits(frame.byteLength)) ws.send(frame)
+      const admitted = admits(frame.byteLength)
+      if (admitted) ws.send(frame)
+      else if (!stalled) events.stalled()
+      stalled = !admitted
     },
     close() {
       if (done) return

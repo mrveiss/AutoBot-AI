@@ -53,7 +53,24 @@ describe('audio-vad-processor PCM (#22986)', () => {
     const frames = pcm(posted)
     expect(frames).toHaveLength(10)
     expect(frames.every((frame) => frame.length === 1600)).toBe(true)
-    expect(frames[9][1599]).toBe(16384)
+    expect(Math.abs(frames[9][1599] - 16384)).toBeLessThanOrEqual(1)
+  })
+
+  it.each([
+    [1000, 0.45, 0.55],
+    [12000, 0, 0.01], // above half of 16 kHz: it would fold into speech
+  ])('passes a %i Hz tone at between %f and %f of full scale', (hertz, least, most) => {
+    const { node, posted } = processor(48000)
+    ask(node, true)
+
+    for (let done = 0; done < 9600; done += 128) {
+      const block = Float32Array.from({ length: 128 }, (_, i) => 0.5 * Math.sin((2 * Math.PI * hertz * (done + i)) / 48000))
+      node.process([[block]])
+    }
+
+    const peak = Math.max(...pcm(posted)[1].map(Math.abs)) / 32767
+    expect(peak).toBeGreaterThanOrEqual(least)
+    expect(peak).toBeLessThanOrEqual(most)
   })
 
   it('clips what is outside the range', () => {
@@ -62,7 +79,7 @@ describe('audio-vad-processor PCM (#22986)', () => {
 
     feed(node, 4800, -2)
 
-    expect(pcm(posted)[0][0]).toBe(-32767)
+    expect(pcm(posted)[0][1599]).toBe(-32767)
   })
 
   it('posts no audio unless asked, and stops when told to', () => {

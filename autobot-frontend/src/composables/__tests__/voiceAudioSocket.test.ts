@@ -58,13 +58,15 @@ describe('voiceAudioSocket (#22986)', () => {
     const { channel, ws } = open()
     ws.say({ type: 'ready' })
 
-    channel.audio(second())
+    for (let i = 0; i < 4; i++) channel.audio(second()) // what the page kept back may go at once
     channel.audio(tenth())
-    expect(ws.frames).toHaveLength(1)
+    channel.audio(tenth())
+    expect(ws.frames).toHaveLength(4)
+    expect(events.stalled).toHaveBeenCalledTimes(1)
 
     vi.advanceTimersByTime(100)
     channel.audio(tenth())
-    expect(ws.frames).toHaveLength(2)
+    expect(ws.frames).toHaveLength(5)
   })
 
   it('drops audio while the connection does not keep up, and says so once', () => {

@@ -71,6 +71,35 @@ describe('bargeInMonitor', () => {
     expect(m.asked).toHaveBeenLastCalledWith({ type: 'pcm', on: false, frameSamples: 1600 })
   })
 
+  it('closes a microphone that ends, tells who listens, and opens a new one next time (#22986)', async () => {
+    const lost = vi.fn()
+    await open()
+    listenPcm(vi.fn(), lost)
+
+    ;(track as unknown as { onended: () => void }).onended()
+
+    expect(lost).toHaveBeenCalledTimes(1)
+    expect(track.stop).toHaveBeenCalled()
+    await open()
+    expect(m.open).toHaveBeenCalledTimes(2)
+  })
+
+  it('takes a microphone that gives no audio for gone (#22986)', async () => {
+    const lost = vi.fn()
+    await open()
+    vi.useFakeTimers()
+    listenPcm(vi.fn(), lost)
+
+    vi.advanceTimersByTime(4000)
+    m.port!.onmessage!({ data: { type: 'pcm', buffer: new ArrayBuffer(2) } })
+    vi.advanceTimersByTime(4999)
+    expect(lost).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+
+    expect(lost).toHaveBeenCalledTimes(1)
+    vi.useRealTimers()
+  })
+
   it('asks the worklet for audio when somebody was listening before it opened (#22986)', async () => {
     listenPcm(vi.fn())
 

@@ -584,6 +584,7 @@
         "utteranceLost": "Die Verbindung wurde unterbrochen, und damit auch das, was Sie gerade gesagt haben. Bitte wiederholen Sie es.",
         "connectionSlow": "Die Verbindung ist langsam, deshalb wurde ein Teil des Gesprochenen ausgelassen.",
         "recognitionBehind": "Die Spracherkennung kommt nicht nach, deshalb wurde ein Satz ausgelassen. Bitte wiederholen Sie ihn.",
+        "micLost": "Das Mikrofon liefert keinen Ton mehr. Prüfen Sie es und starten Sie das Zuhören erneut.",
         "accessRefused": "Ihre Anmeldung oder Berechtigung erlaubt keine Spracheingabe.",
         "fullDuplexInitFailed": "Vollduplex konnte nicht gestartet werden.",
         "micInitFailed": "Das Mikrofon konnte nicht gestartet werden.",

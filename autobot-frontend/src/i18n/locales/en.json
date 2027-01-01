@@ -925,6 +925,7 @@
         "utteranceLost": "The connection was lost, and with it what you were saying. Say it again.",
         "connectionSlow": "The connection is slow, so some of your speech was left out.",
         "recognitionBehind": "Speech recognition is behind, so one sentence was left out. Say it again.",
+        "micLost": "The microphone stopped giving sound. Check it and start listening again.",
         "accessRefused": "Your sign-in or your permission does not allow voice input.",
         "fullDuplexInitFailed": "Full-duplex mode could not be started.",
         "micInitFailed": "The microphone could not be started.",

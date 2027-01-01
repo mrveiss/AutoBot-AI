@@ -596,6 +596,7 @@
         "utteranceLost": "Savienojums pārtrūka, un līdz ar to arī tas, ko teicāt. Pasakiet vēlreiz.",
         "connectionSlow": "Savienojums ir lēns, tāpēc daļa jūsu runas tika izlaista.",
         "recognitionBehind": "Runas atpazīšana kavējas, tāpēc viens teikums tika izlaists. Pasakiet to vēlreiz.",
+        "micLost": "Mikrofons vairs nedod skaņu. Pārbaudiet to un sāciet klausīšanos vēlreiz.",
         "accessRefused": "Jūsu pieteikšanās vai atļauja neļauj izmantot balss ievadi.",
         "fullDuplexInitFailed": "Neizdevās palaist pilndupleksa režīmu.",
         "micInitFailed": "Neizdevās palaist mikrofonu.",

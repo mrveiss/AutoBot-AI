@@ -12,14 +12,16 @@ import { getEnvPositiveInt } from '@autobot/ui'
 import { closeBargeInMonitor, listenPcm, openBargeInMonitor } from '@/composables/bargeInMonitor'
 import { openVoiceAudioSocket, type ChannelMessage, type VoiceAudioSocket } from '@/composables/voiceAudioSocket'
 import { createStreamUtterances, type UtteranceHooks } from '@/composables/voiceStreamUtterances'
+import { createFrameGate, type Taking } from '@/composables/voiceFrameGate'
 import { _silenceMsToOffsetFrames, _silenceMsToRedemptionMs } from '@/composables/voiceEndpointing'
 import { isMicRefusal } from '@/composables/localSpeech'
 import { notifyLiveAudioUnavailable } from '@/composables/voiceOutputNotices'
-import { previousLanguage, shortLanguage } from '@/composables/voiceTurnLanguage'
+import { previousLanguage, shortLanguage, spokenIn } from '@/composables/voiceTurnLanguage'
 import type { ConversationMode } from '@/composables/useVoiceConversation'
 import type { MicMode } from '@/composables/voiceOwnRecognition'
 import { buildAuthenticatedWsSubprotocols } from '@/utils/buildAuthenticatedWsUrl'
 import { createLogger } from '@/utils/debugUtils'
+import { hasEndWords } from '@/utils/turnEnd'
 import i18n from '@/i18n'
 
 const logger = createLogger('voiceStreamRecognition')
@@ -27,6 +29,10 @@ const logger = createLogger('voiceStreamRecognition')
 const RETRIES = getEnvPositiveInt(import.meta.env, 'VITE_VOICE_AUDIO_RETRIES', 3)
 const RETRY_MS = getEnvPositiveInt(import.meta.env, 'VITE_VOICE_AUDIO_RETRY_MS', 500)
 const STABLE_MS = 60000 // a connection that lasted this long starts the count of failures again
+// After a drop the server may still count the old connection against this person for a while.
+const SLOT_RETRY_MS = getEnvPositiveInt(import.meta.env, 'VITE_VOICE_AUDIO_SLOT_RETRY_MS', 10000)
+const TOO_MANY_SESSIONS = 4029
+const VOICED_LEVEL = 0.15 // the worklet's own threshold for a voice, on the meter's scale
 const NOT_CONFIGURED = 'speech.not_configured'
 const NOT_ADMITTED = [4001, 4003]
 // Said before the close when sign-in or the right is lost while connected.
@@ -42,6 +48,8 @@ export interface StreamHooks extends UtteranceHooks {
   micContextError: (modeKey: MicMode) => string
   /** Go on without the channel: record and upload each utterance. */
   fallBack: () => void
+  /** Whether audio can be taken has changed. */
+  changed: () => void
 }
 
 const level = (frame: ArrayBuffer): number => {
@@ -62,7 +70,11 @@ export function createStreamRecognition(hooks: StreamHooks) {
   let retry: ReturnType<typeof setTimeout> | undefined
   let code = '' // the last error that named no utterance
   let told = '' // the settings the server has
-  let pausing = false
+  let everReady = false // it has taken audio since listening began
+  const gate = createFrameGate(
+    (frame) => socket?.audio(frame),
+    () => socket?.control({ type: 'reset' }),
+  )
   let unwatch: (() => void) | null = null
 
   const settings = () => ({
@@ -80,16 +92,25 @@ export function createStreamRecognition(hooks: StreamHooks) {
     socket.control({ type: 'config', ...now })
   }
 
-  /** Hands-free has no barge-in: a reply and its echo are not sent to be recognised. */
-  const paused = (): boolean =>
-    mode.value === 'hands-free' && (replies.following || state.value === 'speaking' || hooks.coolingDown())
+  /** What the page would do with what is said now decides whether it is sent at all. */
+  function taking(): Taking {
+    if (replies.overheard) return 'open' // words over a reply decide whether it is interrupted
+    if (replies.following || state.value === 'speaking') return 'reply'
+    if (utterances.wantedSpeech) return 'open'
+    const behind = utterances.awaiting && !utterances.continuing
+    if (behind && !hasEndWords(spokenIn(hooks.preferred()))) return 'waiting'
+    return hooks.coolingDown() ? 'tail' : 'open'
+  }
 
   function onFrame(frame: ArrayBuffer): void {
-    hooks.audioLevel.value = level(frame)
-    const pause = paused()
-    if (pause && !pausing) socket?.control({ type: 'reset' })
-    pausing = pause
-    if (!pause) socket?.audio(frame)
+    const loud = readyAt === null ? 0 : level(frame) // the meter must not move while nothing is heard
+    hooks.audioLevel.value = loud
+    if (readyAt !== null) gate.pass(frame, taking(), loud > VOICED_LEVEL)
+  }
+
+  /** Take down the notices named, which no longer describe the connection. */
+  function over(...keys: string[]): void {
+    if (keys.some((key) => errorMessage.value === hooks.say(key))) errorMessage.value = ''
   }
 
   function onMessage(message: ChannelMessage): void {
@@ -98,7 +119,10 @@ export function createStreamRecognition(hooks: StreamHooks) {
       return
     }
     if (message.type === 'speech_start') sync()
-    if (message.type === 'final') failures = 0
+    if (message.type === 'final') {
+      failures = 0
+      over('connectionSlow', 'utteranceLost')
+    }
     utterances.take(message)
   }
 
@@ -112,6 +136,10 @@ export function createStreamRecognition(hooks: StreamHooks) {
       {
         ready: () => {
           readyAt = performance.now()
+          everReady = true
+          gate.reset()
+          over('connectionSlow')
+          hooks.changed()
           sync()
         },
         message: onMessage,
@@ -130,13 +158,15 @@ export function createStreamRecognition(hooks: StreamHooks) {
     readyAt = null
     logger.warn('The live audio channel closed:', closeCode, why)
     utterances.lost()
+    hooks.changed()
     if (why === NOT_CONFIGURED) return halt(i18n.global.t('speechRecognition.notConfigured'))
     if (NOT_ADMITTED.includes(closeCode) || ACCESS_LOST.includes(why)) return halt(hooks.say('accessRefused'))
-    if (UNUSABLE.includes(closeCode)) return giveUpChannel()
+    const held = closeCode === TOO_MANY_SESSIONS && everReady // by this page's own connection that dropped
+    if (UNUSABLE.includes(closeCode) && !held) return giveUpChannel()
     if (closeCode === 1000 && lasted !== null) return connect() // the longest session, or an idle one
     if (lasted !== null && lasted >= STABLE_MS) failures = 0
     if (++failures > RETRIES) return giveUpChannel()
-    retry = setTimeout(connect, RETRY_MS * 2 ** (failures - 1))
+    retry = setTimeout(connect, held ? SLOT_RETRY_MS : RETRY_MS * 2 ** (failures - 1))
   }
 
   function stop(): void {
@@ -148,8 +178,10 @@ export function createStreamRecognition(hooks: StreamHooks) {
     socket = null
     readyAt = null
     utterances.forget()
-    if (!wanted) return
+    const was = wanted
     wanted = false
+    hooks.changed()
+    if (!was) return
     listenPcm(null)
     closeBargeInMonitor()
   }
@@ -184,8 +216,9 @@ export function createStreamRecognition(hooks: StreamHooks) {
   async function start(): Promise<void> {
     wanted = true
     failures = 0
+    everReady = false
     const mine = ++run
-    state.value = 'listening'
+    state.value = 'listening' // shown as connecting until the server takes audio
     const duplex = mode.value === 'full-duplex'
     watchSignIn()
     try {
@@ -201,7 +234,7 @@ export function createStreamRecognition(hooks: StreamHooks) {
       return giveUpChannel()
     }
     if (mine !== run) return
-    listenPcm(onFrame)
+    listenPcm(onFrame, () => halt(hooks.say('micLost')))
     connect()
   }
 
@@ -220,6 +253,10 @@ export function createStreamRecognition(hooks: StreamHooks) {
     },
     get active(): boolean {
       return wanted
+    },
+    /** The server takes audio now. */
+    get hearing(): boolean {
+      return readyAt !== null
     },
     get speaking(): boolean {
       return utterances.speaking

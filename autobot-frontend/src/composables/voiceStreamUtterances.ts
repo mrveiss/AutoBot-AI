@@ -36,21 +36,28 @@ export interface UtteranceHooks {
 
 interface Begun {
   overReply: boolean
-  /** It began during a reply or its echo cooldown, with nothing heard over the reply. */
+  /** It began during a reply, with nothing heard over the reply. */
   ignored: boolean
   /** It is the rest of an utterance the server cut at its longest. */
   continues: boolean
 }
 
+interface Awaited {
+  overReply: boolean
+  heardAt: number
+  /** The server cut it at its longest: the next one goes on with it. */
+  cut: boolean
+}
+
 export function createStreamUtterances(hooks: UtteranceHooks) {
   const { state, replies, hold, currentTranscript } = hooks
   const begun = new Map<number, Begun>() // being spoken
-  const awaited = new Map<number, { overReply: boolean; heardAt: number }>() // ended, their words not yet here
+  const awaited = new Map<number, Awaited>() // ended, their words not yet here
   let cut = false // the last one that ended was cut short, so the next one goes on with it
 
+  // The echo cooldown is judged when an utterance ends, as the page's detector did: an answer may begin in it.
   function started(utterance: number): void {
-    const ignored =
-      !replies.overheard && (hooks.coolingDown() || (state.value !== 'listening' && awaited.size === 0))
+    const ignored = !replies.overheard && state.value !== 'listening' && awaited.size === 0
     begun.set(utterance, { overReply: replies.overheard, ignored, continues: cut })
     cut = false
     hold.speaking()
@@ -83,13 +90,13 @@ export function createStreamUtterances(hooks: UtteranceHooks) {
     }
     const overReply = replies.overheard || !!began?.overReply
     cut = cutShort
-    awaited.set(utterance, { overReply, heardAt: performance.now() })
+    awaited.set(utterance, { overReply, heardAt: performance.now(), cut: cutShort })
     hold.transcribing()
     if (!replies.overheard) state.value = 'processing' // over a reply, only words change the state
   }
 
   /** Take *utterance* off the list, and tell the hold whether more words are still to come. */
-  function settle(utterance: number): { overReply: boolean; heardAt: number } | undefined {
+  function settle(utterance: number): Awaited | undefined {
     const waiting = awaited.get(utterance)
     if (!waiting) return undefined
     awaited.delete(utterance)
@@ -102,6 +109,7 @@ export function createStreamUtterances(hooks: UtteranceHooks) {
     const waiting = settle(utterance)
     if (!waiting) return
     const text = (message.text ?? '').trim()
+    if (waiting.cut) hold.goesOn() // in every language: one long utterance is one message
     hooks.heard(text, answeredLanguage(message), waiting.overReply, waiting.heardAt)
   }
 
@@ -140,9 +148,10 @@ export function createStreamUtterances(hooks: UtteranceHooks) {
     forget,
     /** The connection went, and with it what was being said or recognised; held words stay with the hold. */
     lost(): void {
-      const midway = begun.size > 0 || awaited.size > 0
+      const midway = awaited.size > 0 || [...begun.values()].some((began) => !began.ignored)
       forget()
       hold.quiet()
+      hold.nothing()
       if (!midway) return
       currentTranscript.value = ''
       hooks.errorMessage.value = hooks.say('utteranceLost')
@@ -151,6 +160,14 @@ export function createStreamUtterances(hooks: UtteranceHooks) {
     },
     get speaking(): boolean {
       return begun.size > 0
+    },
+    /** Something is being said whose words will be wanted. */
+    get wantedSpeech(): boolean {
+      return [...begun.values()].some((began) => !began.ignored)
+    },
+    /** The last utterance was cut and the rest of it has not begun. */
+    get continuing(): boolean {
+      return cut
     },
     get awaiting(): boolean {
       return awaited.size > 0

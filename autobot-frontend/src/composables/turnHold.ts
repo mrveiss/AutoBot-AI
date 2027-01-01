@@ -14,6 +14,8 @@ import { endsUnfinished, hasEndWords } from '@/utils/turnEnd'
 
 export const TURN_HOLD_MS = getEnvPositiveInt(import.meta.env, 'VITE_VOICE_TURN_HOLD_MS', 4000)
 export const TURN_HOLD_MAX_MS = getEnvPositiveInt(import.meta.env, 'VITE_VOICE_TURN_HOLD_MAX_MS', 15000)
+// A piece the server cut waits for the rest of it, which may itself be as long as the server lets one be (#22986).
+export const TURN_CUT_MAX_MS = getEnvPositiveInt(import.meta.env, 'VITE_VOICE_TURN_CUT_MAX_MS', 120000)
 
 export interface TurnHoldHooks {
   send: (text: string) => void
@@ -31,6 +33,7 @@ export function createTurnHold(hooks: TurnHoldHooks, holdMs: number = TURN_HOLD_
   let talking = false
   let transcribing = false
   let expected = false // words of theirs are still to come from the server (#22986)
+  let cutShort = false // the words about to be taken are only the first part of what was said
   const deferred: Blob[] = [] // speech that ended while earlier speech was being transcribed
   let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -68,6 +71,7 @@ export function createTurnHold(hooks: TurnHoldHooks, holdMs: number = TURN_HOLD_
     talking = false
     transcribing = false
     expected = false
+    cutShort = false
   }
 
   return {
@@ -77,11 +81,14 @@ export function createTurnHold(hooks: TurnHoldHooks, holdMs: number = TURN_HOLD_
       const kept = pending
       const whole = kept ? `${kept} ${text}` : text
       const unfinished = endsUnfinished(whole, language)
-      const more = (talking || expected || deferred.length > 0) && hasEndWords(language)
+      const cut = cutShort
+      cutShort = false
+      const more = cut || ((talking || expected || deferred.length > 0) && hasEndWords(language))
       transcribing = false
       clear()
       if (!unfinished && !more) return whole
-      if (!kept) [latest, heldAt] = [Date.now() + maxMs, hooks.mark()]
+      if (!kept) heldAt = hooks.mark()
+      if (!kept || cut) latest = Date.now() + (cut ? TURN_CUT_MAX_MS : maxMs)
       due = unfinished ? Math.min(Date.now() + holdMs, latest) : Date.now()
       pending = whole
       arm()
@@ -94,7 +101,14 @@ export function createTurnHold(hooks: TurnHoldHooks, holdMs: number = TURN_HOLD_
     /** Their speech is being transcribed. */
     transcribing: (): void => now(false, true),
     /** The transcription brought no words. */
-    nothing: (): void => now(talking, false),
+    nothing: (): void => {
+      cutShort = false
+      now(talking, false)
+    },
+    /** The words taken next were cut off: they wait for the rest, whatever the language. */
+    goesOn(): void {
+      cutShort = true
+    },
     /** Whether words of speech that has already ended are still to come. */
     expecting(more: boolean): void {
       expected = more
