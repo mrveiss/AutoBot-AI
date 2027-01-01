@@ -34,6 +34,16 @@ class FakeWebSocket {
 }
 
 describe('useVoiceOutput: a long text in parts', () => {
+  it('opens the connection before there is a sentence to send (#21365)', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket)
+    const { prepareSpeech, wsConnected } = useVoiceOutput()
+
+    prepareSpeech()
+
+    await vi.waitFor(() => expect(wsConnected.value).toBe(true))
+    expect(sent).toEqual([])
+  })
+
   it('sends each part as its own sentence, none over the limit', async () => {
     vi.stubGlobal('WebSocket', FakeWebSocket)
     const { speakStreaming, stopSpeaking } = useVoiceOutput()
