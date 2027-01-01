@@ -35,12 +35,9 @@ from services.database import db_service
 from services.inventory_builder import _DECLARED_ONLY_GROUPS, _declared_roles, groups_for_role_tokens
 from services.llm_placement import llm_infra_vars
 from services.playbook_executor import get_playbook_executor
-from services.provision_progress import PROVISION_STALE_SECONDS
-from services.provision_progress import append_line as _append_line
-from services.provision_progress import handle_provision_result
+from services.provision_progress import PROVISION_STALE_SECONDS, ProvisionRun, handle_provision_result
 from services.provision_progress import is_stale as _provision_is_stale
 from services.provision_progress import mark_progress as _mark_provision_progress
-from services.provision_progress import progress_line_type as _progress_line_type
 from services.provision_progress import write_provision_log as _write_provision_log
 from services.role_registry import ROLE_ANSIBLE_GROUPS
 from services.ssh_utils import ssh_destination_args, ssh_options
@@ -943,25 +940,15 @@ async def _complete_wizard_deployments(
 _ALL_UNREACHABLE_ERROR = "All nodes are unreachable -- ensure nodes are enrolled before provisioning"
 
 
-async def _fail_provisioning(error: str, file_log: str | None = None) -> None:
-    """Record a failed run in the state, the provision log and the websocket."""
-    _provision_state["status"] = "failed"
-    _provision_state["error"] = error
-    _provision_state["finished_at"] = time.time()
-    _write_provision_log(f"ERROR: {file_log or error}")
-    await ws_manager.send_provision_status("failed", "", 0, error=error)
-    await ws_manager.send_provision_log("error", error)
-
-
-async def _fail_all_unreachable(node_to_deployment: dict[str, str]) -> None:
-    """Fail the run because the SSH pre-check reached no node, and close its deployment records."""
-    await _fail_provisioning(_ALL_UNREACHABLE_ERROR, "All nodes are unreachable")
+async def _fail_all_unreachable(run: ProvisionRun, node_to_deployment: dict[str, str]) -> None:
+    """Fail the run because the SSH pre-check reached no node, after closing its deployment records."""
     await _complete_wizard_deployments(
         node_to_deployment, success=False, output="", error=_ALL_UNREACHABLE_ERROR, reachable_nodes=None
     )
+    await run.fail(_ALL_UNREACHABLE_ERROR, "All nodes are unreachable")
 
 
-async def _warn_unreachable(unreachable: list[str], inventory_text: str) -> None:
+async def _warn_unreachable(run: ProvisionRun, unreachable: list[str], inventory_text: str) -> None:
     """Log and broadcast one warning per node the SSH pre-check could not reach (#2897)."""
     inv_hosts = yaml.safe_load(inventory_text).get("all", {}).get("hosts", {})
     for hostname in unreachable:
@@ -969,52 +956,27 @@ async def _warn_unreachable(unreachable: list[str], inventory_text: str) -> None
         ip = host_vars.get("ansible_host", hostname) if isinstance(host_vars, dict) else hostname
         msg = f"Node {hostname} ({ip}) is unreachable -- skipping (not enrolled?)"
         _write_provision_log(f"WARNING: {msg}")
-        await ws_manager.send_provision_log("warning", msg)
+        await run.log("warning", msg)
 
 
-async def _provision_log_callback(progress: dict) -> None:
-    """Playbook progress -> provision log, state and websocket (#2754)."""
-    msg = progress.get("message", "")
-    stage = progress.get("stage", "")
-    if not msg:
-        return
-    log_type = _append_line(_provision_state, msg, _progress_line_type(stage, msg))
-    _write_provision_log(msg)
-    _mark_provision_progress(_provision_state)  # #14856
-    await ws_manager.send_provision_log(log_type, msg, line=len(_provision_state["output_lines"]))
-    elapsed = time.time() - (_provision_state.get("started_at") or time.time())
-    await ws_manager.send_provision_status("running", stage, elapsed)
-
-
-async def _report_provision_outcome(result: dict) -> None:
-    """Send the final completed/failed status and log line for a finished playbook run."""
-    elapsed = time.time() - (_provision_state.get("started_at") or time.time())
-    if result.get("success"):
-        await ws_manager.send_provision_log("success", "Fleet provisioning completed successfully")
-        await ws_manager.send_provision_status("completed", "complete", elapsed)
-    else:
-        human_error = _provision_state.get("error", "Provisioning failed")
-        await ws_manager.send_provision_status("failed", "", elapsed, error=human_error)
-        await ws_manager.send_provision_log("error", f"Provisioning failed — {human_error}")
-
-
-async def _run_provisioning_task(node_ids: list[str] | None) -> None:
-    """Run Ansible provisioning in background (#1384)."""
+async def _run_provisioning_task(node_ids: list[str] | None, state: dict) -> None:
+    """Run Ansible provisioning in background (#1384), writing only to its own *state* (#21849)."""
+    run = ProvisionRun(state, ws_manager)
     _write_provision_log(
         f"\n{'=' * 60}\n"
         f"Provisioning started at {time.strftime('%Y-%m-%d %H:%M:%S')}\n"
         f"Node IDs: {node_ids or 'all'}\n"
         f"{'=' * 60}"
     )
-    await ws_manager.send_provision_status("running", "starting", 0)
-    await ws_manager.send_provision_log("info", "Provisioning started")
+    await run.status("running", "starting")
+    await run.log("info", "Provisioning started")
 
     temp_inventory_path = None
     node_to_deployment: dict[str, str] = {}
     try:
         temp_inventory_path = await _generate_dynamic_inventory(node_ids)
         if not temp_inventory_path:
-            await _fail_provisioning("No nodes found for provisioning")
+            await run.fail("No nodes found for provisioning")
             return
 
         inventory_text = await asyncio.to_thread(temp_inventory_path.read_text, encoding="utf-8")
@@ -1029,10 +991,10 @@ async def _run_provisioning_task(node_ids: list[str] | None) -> None:
         reachable = [h for h, ok in reachability.items() if ok]
 
         if unreachable:
-            await _warn_unreachable(unreachable, inventory_text)
+            await _warn_unreachable(run, unreachable, inventory_text)
 
         if not reachable:
-            await _fail_all_unreachable(node_to_deployment)
+            await _fail_all_unreachable(run, node_to_deployment)
             return
 
         # Build --limit to include only reachable nodes (#2897)
@@ -1049,16 +1011,17 @@ async def _run_provisioning_task(node_ids: list[str] | None) -> None:
             playbook_name="playbooks/provision-fleet-roles.yml",
             limit=reachability_limit,
             inventory_path=temp_inventory_path,
-            progress_callback=_provision_log_callback,
+            progress_callback=run.progress,
         )
-        handle_provision_result(_provision_state, result)
+        outcome = handle_provision_result(state, result)
+        _mark_provision_progress(state)  # the closing work below gets the full silence limit
 
         # Update Deployment records with playbook outcome (#3032)
         await _complete_wizard_deployments(
             node_to_deployment,
             success=bool(result.get("success")),
             output=result.get("output", ""),
-            error=(None if result.get("success") else _provision_state.get("error")),
+            error=(None if result.get("success") else state.get("error")),
             reachable_nodes=None,
         )
 
@@ -1066,19 +1029,21 @@ async def _run_provisioning_task(node_ids: list[str] | None) -> None:
         # Even with partial failures, roles on reachable nodes were deployed.
         await _activate_provisioned_roles(reachable or node_ids)
 
-        await _report_provision_outcome(result)
+        # Only now: a run that reads as ended can be retried, and this one is still writing until here.
+        run.finish(outcome)
+        await run.report()
     except Exception as exc:
-        _provision_state["status"] = "failed"
-        _provision_state["error"] = str(exc)
+        # Sanitize -- Ansible exceptions may contain credentials (#2754), and /provision-status answers this text
+        state["error"] = "internal error"
         _write_provision_log(f"EXCEPTION: {exc}")
         logger.exception("Fleet provisioning error: %s", exc)
-        elapsed = time.time() - (_provision_state.get("started_at") or time.time())
-        # Sanitize -- Ansible exceptions may contain credentials (#2754)
-        await ws_manager.send_provision_status("failed", "", elapsed, error="internal error")
-        await ws_manager.send_provision_log("error", "Provisioning error: internal error (see server logs)")
         await _complete_wizard_deployments(node_to_deployment, False, "", "internal error", None)
+        run.finish("failed")
+        await run.status("failed", error="internal error")
+        await run.log("error", "Provisioning error: internal error (see server logs)")
     finally:
-        _provision_state["finished_at"] = time.time()
+        if state["status"] == "running":  # cancelled, or the closing of a failure broke too
+            run.finish("failed")
         if temp_inventory_path and temp_inventory_path.exists():
             temp_inventory_path.unlink(missing_ok=True)
 
@@ -1219,16 +1184,16 @@ async def provision_fleet(
             "output_lines": [],
             "error": None,
         }
-        ws_manager.provision_run = _provision_state["started_at"]  # the run's identity (#21849)
+        state = _provision_state  # this run's own, however long it lives
 
     logger.info("Starting fleet provisioning (nodes: %s)", request.node_ids or "all")
 
-    fire_and_forget(_run_provisioning_task(request.node_ids), name="fleet-provisioning")
+    fire_and_forget(_run_provisioning_task(request.node_ids, state), name="fleet-provisioning")
 
     return {
         "status": "started",
         "message": "Provisioning started in background",
-        "run": ws_manager.provision_run,
+        "run": state["started_at"],
     }
 
 

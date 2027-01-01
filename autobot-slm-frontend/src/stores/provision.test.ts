@@ -192,6 +192,33 @@ describe('replayed lines and run identity (#21849)', () => {
   })
 })
 
+describe('lines around a replaced or ended run (#21849)', () => {
+  it('reads a newer run from its first line, not from the old offset', async () => {
+    const { store, socket } = started()
+    socket.emit({ ...log(1, 'old one'), run: 1 })
+    socket.emit({ ...log(2, 'old two'), run: 1 })
+    const lines = ['new one', 'new two', 'new three']
+    api.getProvisionStatus.mockImplementation(async (since: number) => ({
+      status: 'running', lines: lines.slice(since), total_lines: lines.length, error: null, run: 2,
+    }))
+    socket.onclose?.()
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(messages(store)).toEqual(lines)
+    expect(api.getProvisionStatus.mock.calls.slice(0, 2).map((call) => call[0])).toEqual([2, 0])
+  })
+
+  it('reads the missing lines of a run that ended within the cool-down', async () => {
+    api.getProvisionStatus.mockRejectedValueOnce(new Error('down'))
+    const { store, socket } = started()
+    socket.emit(log(2, 'two'))
+    await vi.advanceTimersByTimeAsync(0)
+    serverLog(['one', 'two'], 'completed')
+    socket.emit({ type: 'status', status: 'completed', elapsed_seconds: 1 })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(messages(store)).toEqual(['one', 'two'])
+  })
+})
+
 describe('a run that could not be asked for (#21849)', () => {
   const running = { status: 'running', lines: ['one'], types: ['task'], total_lines: 1, error: null, run: 7 }
 

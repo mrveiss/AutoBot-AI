@@ -124,10 +124,35 @@ async def test_provision_fleet_still_409s_a_genuinely_running_run() -> None:
 
 
 @pytest.mark.asyncio
-async def test_the_closing_line_is_sent_before_the_status_that_closes_the_socket() -> None:
-    """#21849: a watcher closes its socket on the final status, so the line must come first."""
-    _reset_state(status="completed", started_at=time.time())
-    manager = AsyncMock()
-    with patch.object(sw, "ws_manager", manager):
-        await sw._report_provision_outcome({"success": True})
-    assert [call[0] for call in manager.method_calls] == ["send_provision_log", "send_provision_status"]
+@pytest.mark.parametrize("closing_fails", [False, True])
+async def test_the_run_reads_as_running_until_its_closing_work_is_done(closing_fails) -> None:
+    """#21849: a Retry accepted during the closing work would start beside a run still writing."""
+    _reset_state(status="running", started_at=time.time())
+    state = sw._provision_state
+    seen = []
+
+    async def closing(*_):
+        seen.append(state["status"])
+        if closing_fails:
+            raise RuntimeError("broke")
+
+    executor = AsyncMock()
+    executor.execute_playbook.return_value = {"success": True, "output": ""}
+    inventory = AsyncMock()
+    inventory.exists = lambda: False
+    inventory.read_text = lambda **_: ""
+    with (
+        patch.object(sw, "ws_manager", AsyncMock()),
+        patch.object(sw, "_write_provision_log"),
+        patch.object(sw, "_generate_dynamic_inventory", AsyncMock(return_value=inventory)),
+        patch.object(sw, "_create_wizard_deployments", AsyncMock(return_value={})),
+        patch.object(sw, "_check_node_reachability", AsyncMock(return_value={"node": True})),
+        patch.object(sw, "get_playbook_executor", return_value=executor),
+        patch.object(sw, "_complete_wizard_deployments", AsyncMock()),
+        patch.object(sw, "_activate_provisioned_roles", closing),
+    ):
+        await sw._run_provisioning_task(None, state)
+
+    assert seen == ["running"]
+    assert state["status"] == ("failed" if closing_fails else "completed")
+    assert state["error"] == ("internal error" if closing_fails else None)  # never the exception's own text

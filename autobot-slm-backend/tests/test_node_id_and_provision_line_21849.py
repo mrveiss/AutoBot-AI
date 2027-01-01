@@ -14,6 +14,7 @@ import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from pydantic import ValidationError
@@ -65,8 +66,7 @@ async def test_a_log_frame_carries_its_line_and_a_message_outside_the_log_none(m
     assert "line" not in sent[1]
     assert "run" not in sent[1]
 
-    manager.provision_run = 12.5
-    await manager.send_provision_status("running")
+    await manager.send_provision_status("running", run=12.5)
     assert sent[2]["run"] == 12.5
 
 
@@ -90,3 +90,37 @@ def test_a_replayed_line_has_the_type_its_live_frame_had():
     progress.append_line(state, "TASK [Provision Phase 0: Shared Dependencies]")
 
     assert state["line_types"] == ["heartbeat", "phase", "info"]
+
+
+def _run(started_at):
+    state = {"status": "running", "started_at": started_at, "output_lines": [], "error": None}
+    return progress.ProvisionRun(state, AsyncMock())
+
+
+async def test_a_superseded_run_writes_into_its_own_state_under_its_own_id(monkeypatch):
+    monkeypatch.setattr(progress, "write_provision_log", lambda line: None)
+    old, new = _run(1.0), _run(2.0)
+
+    await old.progress({"stage": "task", "message": "late line"})
+    old.finish("failed")
+
+    assert old.state["output_lines"] == ["late line"]
+    assert (new.state["output_lines"], new.state["status"]) == ([], "running")
+    assert old.channel.send_provision_log.await_args.kwargs == {"line": 1, "run": 1.0}
+
+
+def test_the_playbook_result_leaves_the_run_running_until_it_is_finished(monkeypatch):
+    monkeypatch.setattr(progress, "write_provision_log", lambda line: None)
+    run = _run(1.0)
+
+    assert progress.handle_provision_result(run.state, {"success": True}) == "completed"
+    assert run.state["status"] == "running"
+
+
+async def test_the_closing_line_is_sent_before_the_status_that_closes_the_socket():
+    run = _run(1.0)
+    run.finish("completed")
+
+    await run.report()
+
+    assert [call[0] for call in run.channel.method_calls] == ["send_provision_log", "send_provision_status"]

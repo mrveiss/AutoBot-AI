@@ -245,8 +245,11 @@ def append_line(state: dict, line: str, line_type: str = "info") -> str:
     return line_type
 
 
-def handle_provision_result(state: dict, result: dict) -> None:
-    """Record a finished provisioning run's outcome into *state* and the log (#1455)."""
+def handle_provision_result(state: dict, result: dict) -> str:
+    """Record a finished playbook run in *state* and the log (#1455); answer "completed" or "failed".
+
+    The status is not set here: the run is still "running" until its closing work is done (#21849).
+    """
     raw_output = result.get("output", "")
     if raw_output:
         for line in raw_output.splitlines():
@@ -254,13 +257,71 @@ def handle_provision_result(state: dict, result: dict) -> None:
             write_provision_log(line)
 
     if result.get("success"):
-        state["status"] = "completed"
         write_provision_log("SUCCESS: Fleet provisioning completed")
         logger.info("Fleet provisioning completed successfully")
+        return "completed"
     else:
         rc = result.get("returncode", -1)
-        state["status"] = "failed"
         summary = _extract_failure_summary(raw_output)
         state["error"] = summary or f"Ansible exited with code {rc}"
         write_provision_log(f"FAILED: {state['error']}")
         logger.error("Fleet provisioning failed (rc=%s): %s", rc, state["error"])
+        return "failed"
+
+
+class ProvisionRun:
+    """One run: its own state, and frames under its own identity (#21849).
+
+    All a run writes goes to the state it was started with, so a run that was given up as stale and
+    still reports cannot touch the log or the outcome of the run that replaced it. ``channel`` is the
+    websocket manager.
+    """
+
+    def __init__(self, state: dict, channel) -> None:
+        self.state = state
+        self.channel = channel
+        self.run_id = state["started_at"]
+
+    async def log(self, log_type: str, message: str, line: int | None = None) -> None:
+        await self.channel.send_provision_log(log_type, message, line=line, run=self.run_id)
+
+    async def status(self, status: str, stage: str = "", error: str | None = None) -> None:
+        elapsed = time.time() - (self.run_id or time.time())
+        await self.channel.send_provision_status(status, stage, elapsed, error=error, run=self.run_id)
+
+    async def progress(self, progress: dict) -> None:
+        """Playbook progress -> provision log, state and websocket (#2754)."""
+        message = progress.get("message", "")
+        stage = progress.get("stage", "")
+        if not message:
+            return
+        log_type = append_line(self.state, message, progress_line_type(stage, message))
+        line = len(self.state["output_lines"])
+        write_provision_log(message)
+        mark_progress(self.state)  # #14856
+        await self.log(log_type, message, line=line)
+        await self.status("running", stage)
+
+    def finish(self, outcome: str) -> None:
+        """End the run as "completed" or "failed": from here a new one may be started."""
+        self.state["status"] = outcome
+        self.state["finished_at"] = time.time()
+
+    async def fail(self, error: str, file_log: str | None = None) -> None:
+        """Record a failed run in the state, the provision log and the websocket."""
+        self.state["error"] = error
+        self.finish("failed")
+        write_provision_log(f"ERROR: {file_log or error}")
+        await self.status("failed", error=error)
+        await self.log("error", error)
+
+    async def report(self) -> None:
+        """Send the final log line and status of a playbook run that has been finished."""
+        if self.state["status"] == "completed":
+            # The line goes first: a watcher closes its socket on the final status.
+            await self.log("success", "Fleet provisioning completed successfully")
+            await self.status("completed", "complete")
+        else:
+            error = self.state.get("error") or "Provisioning failed"
+            await self.status("failed", error=error)
+            await self.log("error", f"Provisioning failed — {error}")

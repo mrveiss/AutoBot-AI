@@ -219,6 +219,23 @@ export const useProvisionStore = defineStore('provision', () => {
     runId = run
   }
 
+  /** Read from the held offset; a read that turns out to be of a newer run is made again from its start. */
+  async function readRun(): Promise<ProvisionRead> {
+    const offset = linesSeen
+    const held = runId
+    const result = await api.getProvisionStatus(offset)
+    const newer = held !== null && typeof result.run === 'number' && result.run > held
+    return newer && offset > 0 ? api.getProvisionStatus(0) : result
+  }
+
+  /** The run ended with lines still missing: nothing else will ask for them, so read once more now. */
+  function readRest(): void {
+    if (linesSeen >= linesNamed) return
+    catchUpAfter = 0
+    catchingUp = null
+    void catchUp()
+  }
+
   /**
    * Read on from the held offset: on taking over from a snapshot, and for lines the socket named
    * but did not deliver. The read also says how the run stands.
@@ -231,7 +248,7 @@ export const useProvisionStore = defineStore('provision', () => {
       let before: number
       do {
         before = linesSeen
-        const result = await api.getProvisionStatus(linesSeen)
+        const result = await readRun()
         if (run !== runNumber) return
         applyPolled(result)
       } while (linesSeen < linesNamed && linesSeen > before)
@@ -281,6 +298,7 @@ export const useProvisionStore = defineStore('provision', () => {
       finish(msg.status, msg.error)
       if (msg.status === 'failed' && error.value) logs.value.push({ type: 'error', message: error.value })
       disconnectWs()
+      readRest()
     } else if (msg.status === 'running' && status.value === 'idle') {
       // Provision started elsewhere (e.g. from another tab) — pick up state
       status.value = 'running'
@@ -349,7 +367,7 @@ export const useProvisionStore = defineStore('provision', () => {
     if (pollInFlight === generation) return
     pollInFlight = generation
     try {
-      const result = await api.getProvisionStatus(linesSeen)
+      const result = await readRun()
       if (generation === pollGeneration) applyPolled(result)
     } finally {
       if (pollInFlight === generation) pollInFlight = null
