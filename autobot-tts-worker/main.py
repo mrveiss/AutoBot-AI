@@ -4,8 +4,8 @@
 # Author: mrveiss
 """AutoBot TTS Worker - Pocket TTS text-to-speech service.
 
-Deploys to the NPU node on port 8083 (#3431: 8082 is WSL2/Hyper-V reserved on
-that host class, which is why the port moved -- see #3464 for the incident).
+Deployed by the tts-worker role to whichever node holds that role, on port 8083
+(#3431: 8082 is WSL2/Hyper-V reserved on the NPU host class, see #3464).
 The authoritative value is ``tts_port`` in
 ``autobot-slm-backend/ansible/roles/tts-worker/defaults/main.yml``; this file is
 a signpost and must not become a second place to read a port from (#17782).

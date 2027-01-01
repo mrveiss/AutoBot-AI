@@ -59,11 +59,9 @@ fi
 # checkout than the one being pushed. Every "hooks green" claim made while that
 # was installed described a gate nobody could name.
 #
-# `pre-push` ONLY, deliberately. `pre-commit` is already kept in step above, by
-# a comparison that strips the separately-injected flock block -- pointing a
-# second mechanism at the same file is how two managers of one thing drift, and
-# it would re-copy the template on every checkout, stripping a flock that the
-# later step then re-injects.
+# `pre-push` ONLY, deliberately. `pre-commit` is already kept in step above (by
+# post-checkout), and pointing a second mechanism at the same file is how two
+# managers of one thing drift.
 #
 # The installer is reused rather than a third content-diff written here: it
 # skips a pre-commit-framework-generated hook, replaces a symlink with a real

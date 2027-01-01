@@ -38,7 +38,7 @@ describe('useConversationFiles preview pane (#20906)', () => {
     vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window)
     window.URL.createObjectURL = vi.fn(() => 'blob:x')
     window.URL.revokeObjectURL = vi.fn()
-    rawRequest.mockResolvedValue({ blob: async () => new Blob(['x']) })
+    rawRequest.mockResolvedValue({ ok: true, blob: async () => new Blob(['x']) })
   })
 
   it('fills the pane for a text file', async () => {

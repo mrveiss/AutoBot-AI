@@ -152,5 +152,6 @@ def test_a_client_keeps_its_own_redis_port_and_otherwise_follows_the_server() ->
     # A vars file outranks the inventory, so an operator's own value would be lost.
     shared = yaml.safe_load((_ANSIBLE / "playbooks/vars/backend-env.yml").read_text(encoding="utf-8"))
     assert "backend_redis_port" not in shared
+    assert "backend_llm_endpoint" not in shared
     (redis_play,) = yaml.safe_load((_ANSIBLE / "setup-redis-stack.yml").read_text(encoding="utf-8"))
     assert "redis_port" not in redis_play["vars"]

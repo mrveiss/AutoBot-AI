@@ -119,6 +119,15 @@ export async function httpErrorFrom(response: Response): Promise<HttpError> {
   return new HttpError(response.status, info.message, info.details)
 }
 
+/**
+ * `response` itself when it is a 2xx, else the client's HttpError with the server's reason. `rawRequest` and
+ * `callRaw` do not throw for a refusal, so whoever reads their body as a file asks this first (#24278).
+ */
+export async function requireOk(response: Response): Promise<Response> {
+  if (!response.ok) throw await httpErrorFrom(response)
+  return response
+}
+
 /** A 2xx body as JSON; a 204 or a non-JSON body reads as `{}`. */
 export async function parseJsonBody<T>(response: Response): Promise<T> {
   if (response.status === 204) return {} as T
