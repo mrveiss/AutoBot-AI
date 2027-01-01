@@ -74,14 +74,14 @@ def _gate_inputs(job: dict) -> dict:
 
 
 def _skips_when_short_check_fails(jobs: dict, name: str) -> bool:
-    """A job whose need failed is skipped unless its own `if` names a status function."""
+    """A job whose need failed is skipped, unless its own `if` names a status function and accepts that."""
     job = jobs[name]
     condition = str(job.get("if", ""))
+    needs = [n for n in job_needs(job) if n != "changes"]
     if any(fn in condition for fn in _STATUS_FUNCTIONS):
-        return False
-    return "short-check" in job_needs(job) or any(
-        _skips_when_short_check_fails(jobs, n) for n in job_needs(job) if n != "changes"
-    )
+        # #21350: such a job is skipped only when it requires the success of a need that is.
+        needs = [n for n in needs if f"needs.{n}.result == 'success' &&" in " ".join(condition.split())]
+    return "short-check" in needs or any(_skips_when_short_check_fails(jobs, n) for n in needs)
 
 
 def _needs_context(job: dict, short_check: str, work: str, affected: bool) -> dict:
@@ -234,3 +234,19 @@ def test_triage_structure_has_no_event_level_condition() -> None:
     """#21854 replaced the #20552 label filter: a skipped run still takes the single pending
     slot, so every run sweeps and the window (issue_structure.py) decides what is checked."""
     assert "if" not in _doc(_TRIAGE)["jobs"]["structure"]
+
+
+_TYPES_STAGED = ("provision-packages", "run-frontend-test")
+_TYPES_ACCEPTED = "(needs.run-generated-types.result == 'success' || needs.run-generated-types.result == 'skipped')"
+
+
+def test_issue_21350_the_heavy_suites_wait_for_the_generated_types_verdict() -> None:
+    """A red types verdict stops the long suites, and a skipped one (no types apply) does not."""
+    jobs = _jobs()
+    for name in _TYPES_STAGED:
+        assert {"short-check", "run-generated-types"} <= set(job_needs(jobs[name])), name
+        assert _TYPES_ACCEPTED in " ".join(str(jobs[name]["if"]).split()), name
+    # The shards run behind provision-packages. A skipped ancestor skips every job without a status
+    # function, so the shards name their own need's result too.
+    shard = " ".join(str(jobs["python-shard"]["if"]).split())
+    assert "!cancelled() && needs.provision-packages.result == 'success'" in shard

@@ -699,8 +699,15 @@ jobs:
   # This job runs the setup action UNCHANGED, not a second copy of its apt retry logic, and warms the venv cache.
   provision-packages:
     name: provision-packages${{ matrix.pool && ' (pool)' || '' }}
-    needs: [changes, short-check]
-    if: ${{ needs.changes.outputs.run_python_suite == 'true' && (needs.changes.outputs.ready == 'true' || inputs.nightly == true) }}
+    # #21350: also waits for the generated-types verdict, so a stale api.ts stops the shards before they start.
+    # `run-generated-types` is skipped when no types apply, and GitHub's default `success()` reads the whole
+    # ancestor chain, so this job, the shards and the frontend suite each name the results they accept.
+    needs: [changes, short-check, run-generated-types]
+    if: >-
+      ${{ !cancelled() && needs.short-check.result == 'success'
+      && (needs.run-generated-types.result == 'success' || needs.run-generated-types.result == 'skipped')
+      && needs.changes.outputs.run_python_suite == 'true'
+      && (needs.changes.outputs.ready == 'true' || inputs.nightly == true) }}
     # #22912 / #23081: one entry per runner kind the shards route to. On the pool it builds the venv cache of the one
     # host it lands on (#23660) before the pool shards start, skipping the apt archive steps (the host carries the
     # tools); the setup action skips apt and the actions/cache round-trip there. On a hosted runner it fetches the
@@ -808,7 +815,8 @@ jobs:
     name: python-suite shard ${{ matrix.shard }}/${{ strategy.job-total }}
     needs: [changes, provision-packages]
     if: >-
-      ${{ needs.changes.outputs.run_python_suite == 'true'
+      ${{ !cancelled() && needs.provision-packages.result == 'success'
+      && needs.changes.outputs.run_python_suite == 'true'
       && (needs.changes.outputs.ready == 'true' || inputs.nightly == true)
       && needs.changes.outputs.frontend_only != 'true' }}
     # #22910: the self-hosted `autobot-heavy` runners for a trusted run (see `changes.outputs.runner`), else
@@ -1788,8 +1796,13 @@ jobs:
           held: ${{ needs.changes.outputs.held }}
 
   run-frontend-test:
-    needs: [changes, short-check]
-    if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.trusted == 'true' && needs.changes.outputs.run_unit_tests == 'true' }}
+    # #21350: the frontend suite type-checks against api.ts, so it waits for the types verdict as well.
+    needs: [changes, short-check, run-generated-types]
+    if: >-
+      ${{ !cancelled() && needs.short-check.result == 'success'
+      && (needs.run-generated-types.result == 'success' || needs.run-generated-types.result == 'skipped')
+      && needs.changes.outputs.ready == 'true' && needs.changes.outputs.trusted == 'true'
+      && needs.changes.outputs.run_unit_tests == 'true' }}
     uses: ./.github/workflows/_gate-frontend-test.yml
     with:
       runner: ${{ needs.changes.outputs.runner }}
