@@ -178,7 +178,7 @@ defineExpose({ focus: () => inputRef.value?.focus(), blur: () => inputRef.value?
 
 /* High-contrast mode drops the fill, so the mark takes the system text colour. */
 @media (forced-colors: active) {
-  [data-slot="checkbox-mark"] {
+  [data-slot="checkbox"] [data-slot="checkbox-mark"] {
     stroke: CanvasText;
   }
 }
