@@ -17,11 +17,24 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from api.heartbeat_controls import Control, apply_control, halt_changes, resume_changes
+from api.heartbeat_controls import (
+    Control,
+    apply_control,
+    apply_resume,
+    halt_changes,
+    reinstate_pause_changes,
+    resume_changes,
+    start_if_active,
+)
 from api.heartbeat_responses import (
     _run_to_response,
     _state_to_response,
     _wakeup_to_response,
+)
+from api.heartbeat_resume_request import (
+    queue_resume_request,
+    register_resume_request_action,
+    withdraw_resume_request,
 )
 from api.heartbeat_scope import AgentScope, manage_scope, may_see_user, read_scope
 from api.schemas_heartbeat import (
@@ -42,7 +55,6 @@ from api.schemas_system import (
 )
 from api.user_management.dependencies import get_db_session
 from auth_middleware import get_current_user
-from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
@@ -56,8 +68,10 @@ from models.heartbeat import (
     AgentWakeupRequest,
     HeartbeatRun,
     HeartbeatStatus,
-    WakeupTrigger,
+    automatic_pause_id,
+    holds_automatic_pause,
     new_control_id,
+    status_before_stop,
 )
 from services.audit.taxonomy import AuditAction
 from services.heartbeat_scheduler import HeartbeatScheduler, _find_state, _get_or_create_state
@@ -82,6 +96,9 @@ def _get_scheduler() -> HeartbeatScheduler:
             detail="Heartbeat scheduler not initialised",
         )
     return _scheduler
+
+
+register_resume_request_action(_get_scheduler)  # with the router, so the handler exists before any approval
 
 
 def _default_state(agent_id: str) -> AgentRuntimeState:
@@ -123,13 +140,20 @@ async def update_config(
     scheduler: HeartbeatScheduler = Depends(_get_scheduler),
     scope: AgentScope = Depends(manage_scope),
 ) -> HeartbeatConfigResponse:
-    """Update heartbeat config for an agent and sync the scheduler (#1407, GH#6476)."""
-    state = await _get_or_create_state(session, agent_id)
+    """Update heartbeat config for an agent and sync the scheduler (#1407, GH#6476).
+
+    409 for an agent that is paused, or in error under an automatic pause (#8734), or terminated.
+    """
+    state = await _get_or_create_state(session, agent_id, for_update=True)
     if state.status == HeartbeatStatus.TERMINATED.value:
         raise HTTPException(status_code=409, detail="Agent is terminated and cannot be reconfigured")
     # P0-2: block re-enable via config while PAUSED — use POST /{agent_id}/resume (GH#6476)
     if state.status == HeartbeatStatus.PAUSED.value:
         raise HTTPException(status_code=409, detail="Agent is paused; use POST /{agent_id}/resume to re-enable")
+    if holds_automatic_pause(state):
+        raise HTTPException(
+            status_code=409, detail="Agent was paused automatically; use POST /{agent_id}/recover first"
+        )
     was_enabled = state.heartbeat_enabled
     state.heartbeat_enabled = body.heartbeat_enabled  # drives status via hybrid setter
     state.heartbeat_interval_seconds = body.heartbeat_interval_seconds
@@ -276,20 +300,26 @@ async def trigger_manual(
     scheduler: HeartbeatScheduler = Depends(_get_scheduler),
     _scope: AgentScope = Depends(manage_scope),
 ) -> Dict[str, str]:
-    """Immediately queue a manual heartbeat run for an agent; refused with 409 unless it is ACTIVE (#1407, #21992)."""
-    if await scheduler._should_skip_heartbeat(agent_id):
-        raise HTTPException(status_code=409, detail="Agent is not active, so it cannot be run now")
-    fire_and_forget(
-        scheduler._run_once(agent_id, WakeupTrigger.MANUAL),
-        name=f"hb-manual-{agent_id}",
-    )
+    """Immediately queue a manual heartbeat run for an agent; 409 with the reason when it may not run
+    (#1407, #21992, #24484)."""
+    if (refusal := await scheduler.trigger_now(agent_id)) is not None:
+        raise HTTPException(status_code=409, detail=refusal)
     return {"agent_id": agent_id, "status": "triggered"}
+
+
+def _claims_of(user: Any) -> Dict[str, Any]:
+    """The verified caller's claims: ``user`` is the claims dict, or an object with them as attributes."""
+    return user if isinstance(user, dict) else vars(user)
 
 
 def _actor_id(user: Any) -> str:
     """The verified caller's audit actor id (human id or admitted service), 401 if none (#21136, #21368)."""
-    claims = user if isinstance(user, dict) else vars(user)
-    return require_audit_actor_id(claims)
+    return require_audit_actor_id(_claims_of(user))
+
+
+def _must_ask_before_resume(state: AgentRuntimeState, user: Any) -> bool:
+    """Whether this caller has to ask before the agent leaves its pause: an automatic one, and no admin (#8734)."""
+    return holds_automatic_pause(state) and not is_admin_role(_claims_of(user).get("role") or "")
 
 
 @router.post("/{agent_id}/pause", response_model=HeartbeatConfigResponse)
@@ -309,7 +339,9 @@ async def pause_agent(
     """Pause an agent's heartbeat (GH#6476).
 
     Transitions status to PAUSED, cancels the scheduler loop, and records
-    who paused it and why.  Does not affect TERMINATED agents.
+    who paused it and why.  Does not affect TERMINATED agents.  An automatic
+    pause stays one: pausing an agent that is in error under it puts the agent
+    back under that pause (#8734).
     """
     state = await _get_or_create_state(session, agent_id, for_update=True)  # one request per transition (#21375)
     if state.status == HeartbeatStatus.TERMINATED.value:
@@ -318,30 +350,14 @@ async def pause_agent(
         return await _state_response(session, state, scope)
     # The verified caller is the only actor; body.paused_by is never trusted (#21136).
     actor = _actor_id(_user)
-    changes = halt_changes(HeartbeatStatus.PAUSED, actor, body.reason)
+    kept = holds_automatic_pause(state)
+    changes = (
+        reinstate_pause_changes(state) if kept else halt_changes(state, HeartbeatStatus.PAUSED, actor, body.reason)
+    )
     control = Control(AuditAction.AGENT_PAUSE, agent_id, actor, changes, body.reason)
     await apply_control(session, state, control, lambda: scheduler.disable_agent(agent_id))
     logger.info("Agent %s paused by %s: %s", agent_id, actor, body.reason)
     return await _state_response(session, state, scope)
-
-
-async def _request_skill_approval_for_resume(agent_id: str, paused_by: str, requested_by: str) -> str:
-    """Queue a SkillApproval for a non-admin resume of a system-paused agent (GH#8734).
-
-    Delegates to GovernanceEngine so the request appears in the SLM Approvals
-    dashboard and is persisted to the skills DB for audit.  Returns the
-    approval_id that the caller should surface in the 202 response.
-    """
-    from skills.governance import GovernanceEngine
-
-    engine = GovernanceEngine()
-    result = await engine.request_activation(
-        skill_name="agent.resume",
-        skill_id=f"agent:resume:{agent_id}",
-        requested_by=requested_by,
-        reason=f"resume agent {agent_id} (auto-paused by {paused_by})",
-    )
-    return result.approval_id or ""
 
 
 def _require_resumable(state: AgentRuntimeState) -> None:
@@ -350,29 +366,6 @@ def _require_resumable(state: AgentRuntimeState) -> None:
         raise HTTPException(status_code=409, detail="Agent is terminated; cannot resume")
     if state.status != HeartbeatStatus.PAUSED.value:
         raise HTTPException(status_code=409, detail=f"Agent is not paused (status={state.status})")
-
-
-async def _queue_system_pause_resume(agent_id: str, paused_by: str, user: Any) -> Any:
-    """A 202 response when a non-admin resumes a system-paused agent (GH#8734), else None.
-
-    ``user`` is a dict with ``role`` and ``username`` keys, or an object with those attributes.
-    """
-    from fastapi.responses import JSONResponse
-
-    if not paused_by.startswith("system:"):
-        return None
-    claims = user if isinstance(user, dict) else vars(user)
-    if is_admin_role(claims.get("role", "")):
-        return None
-    approval_id = await _request_skill_approval_for_resume(agent_id, paused_by, claims.get("username", ""))
-    return JSONResponse(
-        status_code=202,
-        content={
-            "approval_id": approval_id,
-            "status": "pending",
-            "message": f"Agent was paused by {paused_by}; resume request queued for admin approval",
-        },
-    )
 
 
 @router.post("/{agent_id}/resume", response_model=HeartbeatConfigResponse)
@@ -391,25 +384,25 @@ async def resume_agent(
 ) -> HeartbeatConfigResponse:
     """Resume a paused agent's heartbeat (GH#6476, GH#8734).
 
-    Transitions PAUSED → ACTIVE.  System-paused agents (paused_by starts with
-    "system:") go through the SkillApproval governance workflow (GH#8734 AC-6):
-    admins resume immediately; non-admins receive HTTP 202 with an approval_id
-    that an admin must approve via the SLM dashboard before the agent resumes.
+    Transitions PAUSED → ACTIVE, or → DISABLED when the heartbeat was off before
+    the pause (#24484).  An automatic pause (one no person made, such as
+    a budget's) asks for approval before it ends: admins resume immediately;
+    non-admins receive HTTP 202 with the approval_id of a request in the approval
+    queue, and the agent resumes when an admin approves it (GH#8734).
     User-paused agents can be resumed by an owner/admin of the agent's company (#21376).
     DISABLED and TERMINATED agents are not affected — use PUT /config instead.
     """
     state = await _get_or_create_state(session, agent_id, for_update=True)
     _require_resumable(state)
-    queued = await _queue_system_pause_resume(agent_id, state.paused_by or "", _user)
-    if queued is not None:
-        return queued
+    if _must_ask_before_resume(state, _user):
+        return await queue_resume_request(session, state, _claims_of(_user))  # type: ignore[return-value]
     # No resumer column on the row (would need a migration); the audit rows name the caller.
     resumer = _actor_id(_user)
-    interval = state.heartbeat_interval_seconds
-    control = Control(AuditAction.AGENT_RESUME, agent_id, resumer, resume_changes())
-    await apply_control(session, state, control, lambda: scheduler.enable_agent(agent_id, interval))
-    logger.info("Agent %s resumed by %s", agent_id, resumer)
-    return await _state_response(session, state, scope)
+    pause_id = automatic_pause_id(state)
+    await apply_resume(session, state, scheduler, resumer)
+    response = await _state_response(session, state, scope)  # first: a failed withdrawal expires the row
+    await withdraw_resume_request(session, agent_id, pause_id, resumer)
+    return response
 
 
 @router.post("/{agent_id}/terminate", response_model=HeartbeatConfigResponse)
@@ -435,7 +428,7 @@ async def terminate_agent(
     if state.status == HeartbeatStatus.TERMINATED.value:
         return await _state_response(session, state, scope)
     actor = _actor_id(_user)
-    changes = halt_changes(HeartbeatStatus.TERMINATED, actor, body.reason)
+    changes = halt_changes(state, HeartbeatStatus.TERMINATED, actor, body.reason)
     control = Control(AuditAction.AGENT_TERMINATE, agent_id, actor, changes, body.reason)
     await apply_control(session, state, control, lambda: scheduler.disable_agent(agent_id))
     logger.info("Agent %s terminated: %s", agent_id, body.reason)
@@ -458,19 +451,23 @@ async def set_agent_error(
     """Transition an agent to ERROR status (MVA-1411).
 
     Suspends heartbeat execution and records error metadata.  The agent stays
-    in ERROR until recovered via POST /{agent_id}/recover.  TERMINATED agents
+    in ERROR until recovered via POST /{agent_id}/recover.  A paused agent keeps
+    its pause; the record of a pause that is over is cleared.  TERMINATED agents
     are not affected.
     """
-    state = await _get_or_create_state(session, agent_id)
+    state = await _get_or_create_state(session, agent_id, for_update=True)
     if state.status == HeartbeatStatus.TERMINATED.value:
         raise HTTPException(status_code=409, detail="Agent is terminated; cannot set error state")
     if state.status == HeartbeatStatus.ERROR.value:
         return await _state_response(session, state, scope)
+    if state.status != HeartbeatStatus.PAUSED.value:
+        state.paused_reason = state.paused_at = state.paused_by = None
+        state.control_id = new_control_id()
+    state.pre_pause_status = status_before_stop(state)
     state.status = HeartbeatStatus.ERROR.value
     state.error_detail = body.error_detail
     state.error_at = now_utc()
     state.error_code = body.error_code
-    state.control_id = new_control_id()
     await session.commit()
     await session.refresh(state)
     await scheduler.disable_agent(agent_id)
@@ -490,31 +487,40 @@ async def recover_agent(
     session: AsyncSession = Depends(get_db_session),
     scheduler: HeartbeatScheduler = Depends(_get_scheduler),
     scope: AgentScope = Depends(manage_scope),
+    _user=Depends(get_current_user),
 ) -> HeartbeatConfigResponse:
     """Recover an agent from ERROR status back to ACTIVE (MVA-1411).
 
-    Clears error metadata and re-enables the heartbeat loop.  Only valid for
-    ERROR-state agents; raises 409 for any other status.
+    Clears error metadata and re-enables the heartbeat loop; an agent whose
+    heartbeat was off before goes back to DISABLED (#24484).  Only valid for
+    ERROR-state agents; raises 409 for any other status.  An agent in error under
+    an automatic pause goes back to PAUSED for a non-admin: that pause asks for
+    approval before it ends, through POST /{agent_id}/resume (#8734).
     """
-    state = await _get_or_create_state(session, agent_id)
+    state = await _get_or_create_state(session, agent_id, for_update=True)
     if state.status != HeartbeatStatus.ERROR.value:
         raise HTTPException(status_code=409, detail=f"Agent is not in error state (status={state.status})")
-    state.status = HeartbeatStatus.ACTIVE.value
+    still_paused = _must_ask_before_resume(state, _user)
+    ended = None if still_paused else automatic_pause_id(state)
+    ended_by = _actor_id(_user) if ended else ""  # before the change: a caller without an id changes nothing
+    for column, value in (reinstate_pause_changes(state) if still_paused else resume_changes(state)).items():
+        setattr(state, column, value)
     state.error_detail = None
     state.error_at = None
     state.error_code = None
-    state.control_id = new_control_id()
     await session.commit()
     await session.refresh(state)
-    await scheduler.enable_agent(agent_id, state.heartbeat_interval_seconds)
-    logger.info("Agent %s recovered from error state", agent_id)
-    return await _state_response(session, state, scope)
+    await start_if_active(scheduler, state)
+    logger.info("Agent %s recovered from error state to %s", agent_id, state.status)
+    response = await _state_response(session, state, scope)
+    await withdraw_resume_request(session, agent_id, ended, ended_by)
+    return response
 
 
 async def _paused_by_name(session: AsyncSession, paused_by: str | None) -> str | None:
     """The display name of the user whose principal id is ``paused_by``, or None (#21136).
 
-    None for no actor, a ``system:*`` actor, a legacy free-text actor, or an unknown user; the
+    None for no actor, an automatic pause, a legacy free-text actor, or an unknown user; the
     client then shows the system label or the raw value.
     """
     try:

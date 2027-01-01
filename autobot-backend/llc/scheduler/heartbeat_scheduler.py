@@ -54,6 +54,7 @@ from ..services.controls_service import ControlsService
 from ..services.work_item_queue import has_pending_work
 from .adapter_dispatch import _dispatch_adapter
 from .auth_failure import pause_after_auth_failure
+from .controlled_runner import ControlledRunner
 from .dispatch_gate import dispatch_block_reason, note_refused_wake, require_dispatchable
 
 # Aliased to the name `_run_adapter` already calls (#17726). Renaming the call
@@ -87,7 +88,7 @@ _IDLE_WAKE_KEY_PREFIX = "llc:heartbeat:idle:"
 _IDLE_WAKE_TTL_SECONDS = env_float_clamped("AUTOBOT_LLC_HEARTBEAT_IDLE_WAKE_TTL_SECONDS", 604800.0, min_v=60.0)
 
 
-class LLCHeartbeatScheduler:
+class LLCHeartbeatScheduler(ControlledRunner):
     """Cron-driven heartbeat dispatcher backed by a Redis sorted set.
 
     Instantiate once and call ``start()`` inside the application lifespan.
@@ -114,8 +115,6 @@ class LLCHeartbeatScheduler:
             return
         self._running = True
         await self._repopulate_schedule()
-        # GH#8494: assign to self._poll_task so the reference is held and GC cannot
-        # collect the task while the scheduler is running.
         self._poll_task = asyncio.create_task(self._poll_loop(), name="heartbeat-scheduler")
         logger.info("LLCHeartbeatScheduler started")
 
@@ -236,6 +235,7 @@ class LLCHeartbeatScheduler:
                 await self._dispatch_due()
             except Exception:
                 logger.exception("Heartbeat poll error")
+            await self._run_after_poll()
             await asyncio.sleep(_POLL_INTERVAL)
 
     async def _dispatch_due(self) -> None:

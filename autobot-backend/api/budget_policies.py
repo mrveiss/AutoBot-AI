@@ -16,12 +16,15 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from api.heartbeat import _get_scheduler
+from api.heartbeat_controls import apply_resume
+from api.heartbeat_resume_request import withdraw_resume_request
 from api.user_management.dependencies import get_db_session
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import require_audit_actor_id
-from models.heartbeat import AgentRuntimeState
+from models.heartbeat import AgentRuntimeState, HeartbeatStatus, automatic_pause_id
 from services.budget_policy import (
     BudgetPolicy,
     create_policy,
@@ -30,8 +33,8 @@ from services.budget_policy import (
     list_all_policies,
     list_policies_for_scope,
     patch_policy,
-    resume_agent,
 )
+from services.heartbeat_scheduler import HeartbeatScheduler, _find_state
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/budget-policies")
@@ -239,15 +242,20 @@ async def resume_paused_agent(
     agent_id: str,
     _admin: bool = Depends(check_admin_permission),
     current_user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+    scheduler: HeartbeatScheduler = Depends(_get_scheduler),
 ) -> ResumeAgentResponse:
-    """Resume a budget-paused agent (admin only); the verified caller is the recorded approver."""
+    """Resume a paused agent (admin only) with the same control as the heartbeat resume route (#8734)."""
     approver = require_audit_actor_id(current_user)
-    success = await resume_agent(agent_id, approved_by=approver)
-    if not success:
+    state = await _find_state(session, agent_id, for_update=True)
+    if state is None or state.status != HeartbeatStatus.PAUSED.value:
         return ResumeAgentResponse(
             success=False,
             message=f"Agent {agent_id} is not paused or not found",
         )
+    pause_id = automatic_pause_id(state)
+    await apply_resume(session, state, scheduler, approver)
+    await withdraw_resume_request(session, agent_id, pause_id, approver)
     return ResumeAgentResponse(
         success=True,
         message=f"Agent {agent_id} resumed successfully",

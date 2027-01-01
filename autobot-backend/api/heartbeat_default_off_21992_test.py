@@ -68,24 +68,15 @@ async def test_event_wakeup_runs_nothing_for_a_disabled_agent():
     scheduler._invoke_agent.assert_not_awaited()
 
 
-def _trigger_scheduler(skip):
-    return MagicMock(_should_skip_heartbeat=AsyncMock(return_value=skip), _run_once=MagicMock())
-
-
 @pytest.mark.asyncio
-async def test_run_now_for_an_agent_that_is_not_active_answers_409(monkeypatch):
-    fired = MagicMock()
-    monkeypatch.setattr(heartbeat, "fire_and_forget", fired)
+async def test_run_now_answers_409_with_the_reason_when_the_agent_may_not_run():
     with pytest.raises(HTTPException) as refused:
-        await heartbeat.trigger_manual("a1", _trigger_scheduler(True), SCOPE)
-    assert refused.value.status_code == 409
-    fired.assert_not_called()
+        await heartbeat.trigger_manual("a1", MagicMock(trigger_now=AsyncMock(return_value="it is paused")), SCOPE)
+    assert (refused.value.status_code, refused.value.detail) == (409, "it is paused")
 
 
 @pytest.mark.asyncio
-async def test_run_now_for_an_active_agent_is_accepted(monkeypatch):
-    fired = MagicMock()
-    monkeypatch.setattr(heartbeat, "fire_and_forget", fired)
-    result = await heartbeat.trigger_manual("a1", _trigger_scheduler(False), SCOPE)
-    assert result == {"agent_id": "a1", "status": "triggered"}
-    fired.assert_called_once()
+async def test_run_now_is_accepted_when_the_run_was_started():
+    scheduler = MagicMock(trigger_now=AsyncMock(return_value=None))
+    assert await heartbeat.trigger_manual("a1", scheduler, SCOPE) == {"agent_id": "a1", "status": "triggered"}
+    scheduler.trigger_now.assert_awaited_once_with("a1")
