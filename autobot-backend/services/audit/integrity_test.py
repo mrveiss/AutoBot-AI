@@ -237,8 +237,10 @@ async def test_the_summary_shape(chained) -> None:
         "mark_rebuilt_at",
         "finding_counts",
         "findings",
+        "accepted_counts",
+        "accepted_findings",
     }
-    assert summary["findings"] == []
+    assert summary["findings"] == [] and summary["accepted_findings"] == []
 
 
 @pytest.mark.asyncio

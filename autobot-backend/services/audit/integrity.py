@@ -15,14 +15,18 @@ published in Redis (``chain_head``, #22005); ``tail_check`` says how that compar
 stated: rows removed before their head was published, or before a lost head was made again, are not
 detectable, and whoever owns the tables can take off the triggers that refuse a change (``db_guard``,
 #22004). A failed verification is a report, never a lockout: nothing here blocks an operation.
+
+Findings an administrator accepted through an approval (``acceptance``, #23983) are listed apart and do not
+fail a report.
 """
 
 from __future__ import annotations
 
+import hashlib
 from collections import Counter
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
-from typing import Any, Iterable
+from typing import Any, Iterable, Iterator
 
 from sqlalchemy import func, select
 
@@ -33,7 +37,8 @@ from autobot_shared.env_utils import env_int, env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.user_management.models.audit import AuditLog
 from autobot_shared.user_management.models.audit_chain_anchor import GENESIS_KIND, AuditChainAnchor
-from services.audit import chain_head
+from services.audit import acceptance, chain_head
+from services.audit.acceptance import Accepted
 from services.audit.chain_head import HeadMark, Published
 from services.audit.taxonomy import AuditAction
 from user_management.database import db_session_context
@@ -45,6 +50,10 @@ VERIFY_BATCH_SIZE = env_int("AUTOBOT_AUDIT_VERIFY_BATCH_SIZE", 1000)
 #: Findings in rows a report lists; past it they are only counted, so a chain broken at every row stays a small
 #: report. What the tail comparison found is always listed, and first.
 MAX_LISTED_FINDINGS = env_int_clamped("AUTOBOT_AUDIT_VERIFY_MAX_FINDINGS", 200, min_v=1)
+#: Open findings one acceptance can hold (#23983); with more, none can be proposed, as nobody would see them all.
+MAX_ACCEPTABLE_FINDINGS = env_int_clamped("AUTOBOT_AUDIT_ACCEPT_MAX_FINDINGS", 200, min_v=1)
+#: Below every ``chain_seq`` a BIGINT column can hold.
+_LOWEST_SEQ = -(2**63)
 
 #: Failure events looked through for the breaks on record: a day of hourly runs without Redis, and some room.
 _EVENTS_READ = 50
@@ -89,10 +98,33 @@ class IntegrityReport:
     on_record: int = 0
     #: The published state read before this run, which its writes are checked against.
     published: Published = field(default_factory=lambda: Published(chain_head.UNAVAILABLE), repr=False)
+    #: What administrators have accepted (#23983), by finding identity; set before any finding is added.
+    acceptances: dict[tuple[str, int, str], Accepted] = field(default_factory=dict, repr=False)
+    #: The accepted findings that are there: at most ``MAX_LISTED_FINDINGS`` listed, all counted by kind.
+    accepted_findings: list[tuple[Finding, Accepted]] = field(default_factory=list)
+    accepted_counts: Counter[str] = field(default_factory=Counter)
+    #: The open findings an acceptance can take, at most ``MAX_ACCEPTABLE_FINDINGS``, and how many there are.
+    acceptable: list[Finding] = field(default_factory=list)
+    acceptable_total: int = 0
+
+    def _open(self, found: Iterable[Finding]) -> Iterator[Finding]:
+        """The findings of *found* that nobody accepted; an accepted one is set apart."""
+        for finding in found:
+            accepted = self.acceptances.get(audit_chain.identity(finding))
+            if accepted is not None:
+                self.accepted_counts[finding.kind] += 1
+                if len(self.accepted_findings) < MAX_LISTED_FINDINGS:
+                    self.accepted_findings.append((finding, accepted))
+                continue
+            if finding.state:
+                self.acceptable_total += 1
+                if len(self.acceptable) < MAX_ACCEPTABLE_FINDINGS:
+                    self.acceptable.append(finding)
+            yield finding
 
     def add(self, found: Iterable[Finding]) -> None:
-        """Count every finding and list the first ones; any finding makes the report a failed one."""
-        for finding in found:
+        """Count every open finding and list the first ones; any open finding makes the report a failed one."""
+        for finding in self._open(found):
             self.ok = False
             self.finding_counts[finding.kind] += 1
             if len(self.findings) < MAX_LISTED_FINDINGS:
@@ -100,8 +132,9 @@ class IntegrityReport:
 
     def add_tail(self, fresh: list[Finding], on_record: list[Finding]) -> None:
         """Count and list what the tail comparison found, ahead of the findings in rows whatever their number."""
-        self.tail_findings, self.on_record = fresh, len(on_record)
-        found = [*fresh, *on_record]
+        self.tail_findings, repeated = list(self._open(fresh)), list(self._open(on_record))
+        self.on_record = len(repeated)
+        found = [*self.tail_findings, *repeated]
         self.ok = self.ok and not found
         self.finding_counts.update(finding.kind for finding in found)
         self.findings[:0] = found
@@ -162,6 +195,9 @@ async def tail_report(published: Published) -> IntegrityReport:
         await _snapshot(session)
         head_seq, head_hash = await current_head(session)
         report = IntegrityReport(ok=True, checked_at=datetime.now(timezone.utc), from_seq=head_seq + 1)
+        report.acceptances, _unsealed = await acceptance.load_acceptances(
+            session, chain_key
+        )  # a verification reports those
         report.head_seq, report.head_hash = head_seq, head_hash
         await _check_tail(session, report, published)
         genesis = await _genesis(session) if report.tail_findings else None
@@ -180,12 +216,13 @@ def breaks_named_by(events: Iterable[dict[str, Any] | None]) -> tuple[dict[str, 
     """Every break in the *details* of failure events, oldest event first, each once.
 
     All of the events count, not the newest alone: a long run that began before a break was recorded, or one
-    without Redis, writes a later event that does not name it.
+    without Redis, writes a later event that does not name it. A break is one by the time it was found too: a
+    second cut at the same place must not pass for an earlier one that was accepted (#23983).
     """
-    found: dict[tuple[str, int], dict[str, Any]] = {}
+    found: dict[tuple[str, int, str], dict[str, Any]] = {}
     for details in events:
         for item in (details or {}).get("breaks") or ():
-            found.setdefault((item["kind"], item["seq"]), item)
+            found.setdefault((item["kind"], item["seq"], item["at"]), item)
     return chain_head.kept_breaks(found.values())
 
 
@@ -228,18 +265,37 @@ def _tail_status(report: IntegrityReport, published: Published) -> str:
     broken = any(finding.kind != audit_chain.MARK_INVALID for finding in report.tail_findings)
     if published.status == chain_head.UNAVAILABLE:
         return TAIL_UNAVAILABLE  # breaks known from the audit log are findings, but this tail was not compared
-    if broken or published.breaks:
+    if broken or report.on_record:  # an accepted break no longer marks the tail as broken
         return TAIL_BROKEN
     if published.status == chain_head.MISSING and not report.head_seq:
         return TAIL_NOT_STARTED
     return TAIL_MATCHED if published.mark else _UNREADABLE_TAIL[published.status]
 
 
+def _break_state(kind: str, seq: int, detail: str, at: str) -> str:
+    """The state of a break at the tail: what is kept on record about it."""
+    return audit_chain.state_digest("break", kind, seq, detail, at)
+
+
+def _stated_break(finding: Finding, at: str) -> Finding:
+    """A break found now, with the state it will have on record; a head that does not verify has none."""
+    if finding.kind == audit_chain.MARK_INVALID:
+        return finding
+    return replace(finding, state=_break_state(finding.kind, finding.seq, finding.detail, at))
+
+
+def _recorded_finding(item: dict[str, Any]) -> Finding:
+    """A break on record as a finding."""
+    kind, seq, detail, at = item["kind"], item["seq"], item["detail"], item["at"]
+    return Finding(kind, seq, f"{detail} (found {at})", _break_state(kind, seq, detail, at))
+
+
 async def _check_tail(session: Any, report: IntegrityReport, published: Published) -> None:
     """Compare the tail with the published state, and repeat every break already on record."""
     report.published = published
-    earlier = [Finding(b["kind"], b["seq"], f"{b['detail']} (found {b['at']})") for b in published.breaks]
-    report.add_tail(await _published_findings(session, published, report.head_seq), earlier)
+    at = report.checked_at.isoformat()
+    fresh = [_stated_break(found, at) for found in await _published_findings(session, published, report.head_seq)]
+    report.add_tail(fresh, [_recorded_finding(item) for item in published.breaks])
     report.mark_rebuilt_at = published.mark.rebuilt_at if published.mark else None
     report.tail_check = _tail_status(report, published)
 
@@ -251,10 +307,12 @@ async def _start_hash(session: Any, genesis: Any, start_seq: int) -> str | None:
     return await _hash_of(session, start_seq)
 
 
-async def _batches(session: Any, after_seq: int):
+async def _batches(session: Any, after_seq: int, below: int | None = None):
     """Chained rows after *after_seq*, ``VERIFY_BATCH_SIZE`` at a time, in sequence order."""
     while True:
         stmt = select(AuditLog).where(AuditLog.chain_seq > after_seq).order_by(AuditLog.chain_seq)
+        if below is not None:
+            stmt = stmt.where(AuditLog.chain_seq < below)
         rows = (await session.execute(stmt.limit(VERIFY_BATCH_SIZE))).scalars().all()
         if not rows:
             return
@@ -270,7 +328,22 @@ async def _unchained_finding(session: Any, genesis: Any, head_seq: int) -> tuple
         return count, None
     where = await _position_of(session, genesis, head_seq)
     detail = f"{count} row(s) without a chain entry; the genesis recorded {genesis.pre_chain_count}"
-    return count, Finding(audit_chain.UNCHAINED, where, detail)
+    return count, Finding(audit_chain.UNCHAINED, where, detail, await _unchained_state(session, genesis))
+
+
+async def _unchained_state(session: Any, genesis: Any) -> str:
+    """One digest over every unchained row, so another row in the place of an accepted one is another state (#23983)."""
+    digest, last = hashlib.sha256(f"unchained:{int(genesis.pre_chain_count)}".encode("ascii")), None
+    unchained = select(AuditLog).where(AuditLog.chain_seq.is_(None)).order_by(AuditLog.id)
+    while True:
+        after = unchained if last is None else unchained.where(AuditLog.id > last)
+        rows = (await session.execute(after.limit(VERIFY_BATCH_SIZE))).scalars().all()
+        if not rows:
+            return digest.hexdigest()
+        for row in rows:
+            digest.update(audit_chain.row_state(row).encode("ascii"))
+        last = rows[-1].id
+        session.expunge_all()
 
 
 async def _position_of(session: Any, genesis: Any, head_seq: int) -> int:
@@ -292,26 +365,27 @@ async def _position_of(session: Any, genesis: Any, head_seq: int) -> int:
 def _genesis_findings(genesis: Any, key: bytes) -> list[Finding]:
     """The anchor is itself covered: its hash binds the pre-chain count, its MAC the hash."""
     expected = audit_chain.genesis_hash(int(genesis.pre_chain_count), genesis.pre_chain_max_created_at)
+    stored = (genesis.pre_chain_count, genesis.pre_chain_max_created_at, genesis.hash, genesis.mac, genesis.key_id)
+    state = audit_chain.state_digest("genesis", *stored)
     found = []
     if not audit_chain.same_digest(expected, genesis.hash):
-        found.append(
-            Finding(audit_chain.MODIFIED, audit_chain.GENESIS_SEQ, "genesis hash does not match its recorded count")
-        )
+        detail = "genesis hash does not match its recorded count"
+        found.append(Finding(audit_chain.MODIFIED, audit_chain.GENESIS_SEQ, detail, state))
     if not (
         audit_chain.is_digest(genesis.hash)
         and audit_chain.same_digest(audit_chain.row_mac(key, genesis.hash), genesis.mac)
     ):
-        found.append(
-            Finding(audit_chain.MAC_INVALID, audit_chain.GENESIS_SEQ, "genesis mac does not verify under the key")
-        )
+        detail = "genesis mac does not verify under the key"
+        found.append(Finding(audit_chain.MAC_INVALID, audit_chain.GENESIS_SEQ, detail, state))
     return found
 
 
-async def _verify(session: Any, genesis: Any, from_seq: int) -> IntegrityReport:
+async def _verify(session: Any, genesis: Any, from_seq: int, accepted: dict) -> IntegrityReport:
     key, _kid = chain_key()
     start_seq = max(from_seq - 1, audit_chain.GENESIS_SEQ)
     head_seq, head_hash = await current_head(session)
     report = IntegrityReport(ok=True, checked_at=datetime.now(timezone.utc), chain_started=True, from_seq=start_seq + 1)
+    report.acceptances = accepted
     report.head_seq, report.head_hash, report.pre_chain_count = head_seq, head_hash, int(genesis.pre_chain_count)
     report.add(_genesis_findings(genesis, key))
     start_hash = await _start_hash(session, genesis, start_seq)
@@ -327,24 +401,25 @@ async def _verify(session: Any, genesis: Any, from_seq: int) -> IntegrityReport:
     return report
 
 
-async def _without_genesis(session: Any) -> IntegrityReport:
+async def _without_genesis(session: Any, accepted: dict) -> IntegrityReport:
     """No genesis anchor: fine before the first chained insert, a finding once any row is chained."""
     head_seq, head_hash = await current_head(session)
     report = IntegrityReport(ok=True, checked_at=datetime.now(timezone.utc), head_seq=head_seq, head_hash=head_hash)
+    report.acceptances = accepted
     if head_seq:
         detail = "genesis anchor missing although chained rows exist"
         report.add([Finding(audit_chain.GENESIS_MISSING, audit_chain.GENESIS_SEQ, detail)])
     return report
 
 
-async def _invalid_sequences(session: Any) -> list[Finding]:
+async def _add_invalid_sequences(session: Any, report: IntegrityReport) -> None:
     """Stored rows whose ``chain_seq`` is below 1: the scan starts above 0, so they would otherwise go unread.
 
     Sequence 0 belongs to the genesis anchor, never to an ``audit_logs`` row. Reads stored rows only.
     """
-    stmt = select(AuditLog.chain_seq).where(AuditLog.chain_seq < 1).order_by(AuditLog.chain_seq)
-    seqs = (await session.execute(stmt)).scalars().all()
-    return [Finding(audit_chain.MODIFIED, int(seq), "chain_seq below 1: the row is outside the chain") for seq in seqs]
+    detail = "chain_seq below 1: the row is outside the chain"
+    async for rows in _batches(session, _LOWEST_SEQ, below=1):
+        report.add(Finding(audit_chain.MODIFIED, int(r.chain_seq), detail, audit_chain.row_state(r)) for r in rows)
 
 
 async def _snapshot(session: Any) -> None:
@@ -356,8 +431,13 @@ async def _snapshot(session: Any) -> None:
 async def _run(session: Any, from_seq: int | None, published: Published) -> IntegrityReport:
     await _snapshot(session)
     genesis = await _genesis(session)
-    report = await (_without_genesis(session) if genesis is None else _verify(session, genesis, from_seq or 1))
-    report.add(await _invalid_sequences(session))
+    accepted, unsealed = await acceptance.load_acceptances(session, chain_key)
+    if genesis is None:
+        report = await _without_genesis(session, accepted)
+    else:
+        report = await _verify(session, genesis, from_seq or 1, accepted)
+    report.add(unsealed)
+    await _add_invalid_sequences(session, report)
     await _check_tail(session, report, published)
     return report
 
@@ -395,6 +475,10 @@ def report_summary(report: IntegrityReport) -> dict[str, Any]:
         "mark_rebuilt_at": report.mark_rebuilt_at,
         "finding_counts": dict(report.finding_counts),
         "findings": [{"kind": f.kind, "seq": f.seq, "detail": f.detail} for f in report.findings],
+        "accepted_counts": dict(report.accepted_counts),
+        "accepted_findings": [
+            {"kind": f.kind, "seq": f.seq, "detail": f.detail, **asdict(who)} for f, who in report.accepted_findings
+        ],
     }
 
 

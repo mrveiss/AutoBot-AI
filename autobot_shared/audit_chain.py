@@ -27,7 +27,7 @@ import hmac
 import json
 import re
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Iterable, Mapping
@@ -71,6 +71,8 @@ GENESIS_MISSING = "genesis_missing"
 TAIL_TRUNCATED = "truncated_tail"
 HEAD_REPLACED = "replaced_head"
 MARK_INVALID = "published_head_invalid"
+# An acceptance of earlier findings whose seal does not verify (#23983).
+ACCEPTANCE_INVALID = "acceptance_invalid"
 #: Every kind, so a counter per kind can exist before the first finding.
 FINDING_KINDS = (
     MODIFIED,
@@ -82,6 +84,7 @@ FINDING_KINDS = (
     TAIL_TRUNCATED,
     HEAD_REPLACED,
     MARK_INVALID,
+    ACCEPTANCE_INVALID,
 )
 
 _HEX_DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -180,6 +183,32 @@ class Finding:
     kind: str
     seq: int
     detail: str = ""
+    #: A digest of the thing found, which changes when that thing changes (#23983). Empty: cannot be accepted.
+    state: str = field(default="", compare=False)
+
+
+def identity(finding: Finding) -> tuple[str, int, str]:
+    """What an acceptance matches a finding by (#23983).
+
+    The sequence of an ``unchained_row`` finding is only a guess by time and moves as the chain grows, so it
+    is left out: the state covers every unchained row.
+    """
+    return finding.kind, 0 if finding.kind == UNCHAINED else finding.seq, finding.state
+
+
+def state_digest(*values: Any) -> str:
+    """Hex SHA-256 over *values*, the ``state`` of a finding."""
+    return hashlib.sha256(json.dumps(values, default=str, ensure_ascii=True).encode("ascii")).hexdigest()
+
+
+def row_state(row: Any, *extra: Any) -> str:
+    """The state of *row*: its covered columns, its stored chain fields and *extra*."""
+    try:
+        covered = canonical_bytes(covered_values(row)).decode("ascii")
+    except (ValueError, TypeError, OverflowError):  # values the encoder refuses are still told apart
+        covered = repr([getattr(row, name, None) for name in COVERED_FIELDS])
+    stored = [getattr(row, name, None) for name in ("chain_seq", "prev_hash", "row_hash", "row_mac", "key_id")]
+    return state_digest(covered, stored, list(extra))
 
 
 class ChainVerifier:
@@ -199,6 +228,9 @@ class ChainVerifier:
             found += self._content(row, seq)
         else:
             found.append(Finding(MODIFIED, seq, "a stored hash or mac is not 64 lowercase hex characters"))
+        if found:
+            state = row_state(row)
+            found = [finding if finding.state else replace(finding, state=state) for finding in found]
         self._prev_seq = seq
         self._prev_hash = row.row_hash if is_digest(row.row_hash) else ""
         self.rows_checked += 1
@@ -207,9 +239,12 @@ class ChainVerifier:
     def _ordering(self, row: Any, seq: int) -> list[Finding]:
         found = []
         if seq != self._prev_seq + 1:
-            found.append(Finding(GAP, self._prev_seq + 1, f"{seq - self._prev_seq - 1} sequence number(s) missing"))
+            detail = f"{seq - self._prev_seq - 1} sequence number(s) missing"
+            missing = state_digest("missing", self._prev_seq + 1, seq - 1)
+            found.append(Finding(GAP, self._prev_seq + 1, detail, missing))
         if not same_digest(row.prev_hash, self._prev_hash):
-            found.append(Finding(REORDERED, seq, "prev_hash does not link to the previous row"))
+            linked = row_state(row, self._prev_hash)
+            found.append(Finding(REORDERED, seq, "prev_hash does not link to the previous row", linked))
         return found
 
     def _content(self, row: Any, seq: int) -> list[Finding]:

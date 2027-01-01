@@ -112,6 +112,8 @@ MIGRATIONS = [
     # Issue #14654: the timestamps of add_role_permission_audit_log_timestamps once more, for an installation that
     # recorded that one as applied while it still looked in the wrong database.
     "repair_role_permission_audit_log_timestamps",
+    # Issue #23983: the sealed content of an accepted set of audit chain findings.
+    "add_audit_chain_anchors_acceptance",
 ]
 
 

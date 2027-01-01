@@ -17,16 +17,21 @@ Endpoints:
 - POST /api/audit/cleanup - Trigger cleanup of old audit logs (admin only)
 - GET /api/audit/integrity - Last audit-chain verification and the chain's current head (admin only)
 - POST /api/audit/integrity/verify - Run the audit-chain verification (admin only, human only)
+- POST /api/audit/integrity/acceptance-requests - PROPOSE accepting the open findings (admin only, human only)
 """
 
 import asyncio
+import uuid
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.approval_gates_requester import actor_names, is_actor_id
 from api.schemas_audit import (
+    AuditAcceptanceRequest,
+    AuditAcceptanceResponse,
     AuditIntegrityReport,
     AuditIntegrityRequest,
     AuditIntegrityStatus,
@@ -38,7 +43,9 @@ from api.schemas_system import (
     AuditOperationsData,
     AuditStatisticsResponse,
 )
-from auth_middleware import check_admin_permission
+from api.user_management.dependencies import get_db_session
+from api.user_management.human_decider import require_interactive_human
+from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.audit_chain_writer import ChainKeyUnavailable
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
@@ -46,9 +53,22 @@ from autobot_shared.models.pagination import PaginationParams
 from autobot_shared.time_utils import parse_utc_iso
 from autobot_shared.user_management.user_service_errors import DuplicateUserError
 from security.human_admin import refuse_service_principal
+from services.approval_gate_service import ApprovalGateService
+from services.audit import integrity
+from services.audit.acceptance import as_record
 from services.audit.chain_watch import StartBeyondHead, last_result, verify_now
-from services.audit.integrity import current_head, report_summary
+from services.audit.integrity import IntegrityReport, current_head, report_summary
+from services.audit.taxonomy import AuditAction
+from services.audit_acceptance_action import ACTION as ACCEPT_ACTION
+from services.audit_acceptance_action import RESOURCE as ACCEPT_RESOURCE
+from services.audit_acceptance_action import SCOPE, describe_acceptance, register_audit_findings_accept
 from services.audit_logger import AuditResult, get_audit_logger
+from services.kb_cleanup_proposals import (
+    cleanup_proposal,
+    create_proposal_once,
+    find_pending_proposal,
+    record_cleanup_proposed,
+)
 from user_management.database import db_session_context
 from user_management.services.user_service import UserService
 from utils.catalog_http_exceptions import (
@@ -61,6 +81,9 @@ logger = get_logger(__name__)
 
 #: One verification at a time per process: it streams the whole chain, so a second run only adds load (#17219).
 _verify_in_flight = asyncio.Lock()
+
+# Registered at this router's import time so the handler exists before any approve() can reach it.
+register_audit_findings_accept()
 
 
 def _build_query_dict(
@@ -468,14 +491,105 @@ async def verify_audit_integrity(
     admin_check: bool = Depends(check_admin_permission),
 ):
     """Verify the audit hash chain now. A failed verification is reported, never enforced (#17219)."""
+    return report_summary(await _verify_one_at_a_time(body.from_seq if body else None))
+
+
+async def _verify_one_at_a_time(from_seq: int | None) -> IntegrityReport:
+    """One verification on demand, refused while another runs."""
     if _verify_in_flight.locked():
         raise HTTPException(status_code=409, detail="An audit chain verification is already running")
     async with _verify_in_flight:
         try:
-            report = await verify_now(body.from_seq if body else None)
+            return await verify_now(from_seq)
         except StartBeyondHead as exc:
             raise HTTPException(status_code=422, detail="from_seq is past the end of the audit chain") from exc
         except ChainKeyUnavailable as exc:
             logger.error("Audit chain verification cannot run: the chain key is unavailable")
             raise HTTPException(status_code=503, detail="The audit chain key is unavailable") from exc
-    return report_summary(report)
+
+
+_ACCEPTANCE_PENDING = "An acceptance of audit findings is already waiting for a decision"
+
+
+def _acceptable_findings(report: IntegrityReport) -> list[dict]:
+    """The open findings of *report* a proposal can name; 409 when there are none, or too many to be seen."""
+    if report.acceptable_total > integrity.MAX_ACCEPTABLE_FINDINGS:
+        raise HTTPException(409, "Too many open findings to review in one acceptance; see AUDIT_SYSTEMS.md")
+    if not report.acceptable:
+        raise HTTPException(409, "There is no open finding that can be accepted")
+    return [as_record(finding) for finding in report.acceptable]
+
+
+async def _create_acceptance_proposal(
+    service: ApprovalGateService,
+    current_user: dict,
+    findings: list[dict],
+    reason: str,
+    others: int,
+    approval_id: uuid.UUID,
+):
+    """Audit-log, then create, the pending proposal (the audit row names the approval it precedes)."""
+    await record_cleanup_proposed(
+        approval_id,
+        current_user,
+        operation=AuditAction.AUDIT_FINDINGS_ACCEPT_PROPOSED.value,
+        resource=ACCEPT_RESOURCE,
+    )
+    return await service.create_approval(
+        **cleanup_proposal(
+            current_user,
+            title=f"Accept {len(findings)} audit chain finding(s)",
+            description=describe_acceptance(findings, reason, others),
+            context={"action": ACCEPT_ACTION, "scope": SCOPE, "findings": findings, "reason": reason},
+            approval_id=approval_id,
+        )
+    )
+
+
+async def _propose_acceptance_once(
+    service: ApprovalGateService, current_user: dict, findings: list[dict], reason: str, others: int
+):
+    """Create the proposal; 409 when another one was created meanwhile, whose findings and reason are not these."""
+    created: list[uuid.UUID] = []
+
+    async def _create(approval_id: uuid.UUID):
+        created.append(approval_id)
+        return await _create_acceptance_proposal(service, current_user, findings, reason, others, approval_id)
+
+    approval = await create_proposal_once(
+        service, ACCEPT_ACTION, "scope", SCOPE, _create, current_user=current_user, resource=ACCEPT_RESOURCE
+    )
+    if approval.id not in created:
+        raise HTTPException(409, _ACCEPTANCE_PENDING)
+    return approval
+
+
+@router.post("/integrity/acceptance-requests", response_model=AuditAcceptanceResponse, status_code=201)
+@with_error_handling(
+    category=ErrorCategory.SERVER_ERROR,
+    operation="propose_audit_acceptance",
+    error_code_prefix="AUDIT",
+)
+async def propose_audit_acceptance(
+    request: Request,
+    body: AuditAcceptanceRequest,
+    current_user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+    _human: None = Depends(refuse_service_principal),
+    admin_check: bool = Depends(check_admin_permission),
+):
+    """Verify, then PROPOSE accepting the open findings (#23983) -- a request, not an acceptance."""
+    require_interactive_human(current_user, "audit finding acceptance proposal")
+    service = ApprovalGateService(session)
+    if await find_pending_proposal(service, ACCEPT_ACTION, "scope", SCOPE):
+        raise HTTPException(409, _ACCEPTANCE_PENDING)
+    report = await _verify_one_at_a_time(None)
+    findings = _acceptable_findings(report)
+    others = report.finding_counts.total() - report.acceptable_total
+    approval = await _propose_acceptance_once(service, current_user, findings, body.reason, others)
+    return AuditAcceptanceResponse(
+        approval_id=str(approval.id),
+        status=approval.status,
+        finding_count=len(findings),
+        not_acceptable_count=others,
+    )

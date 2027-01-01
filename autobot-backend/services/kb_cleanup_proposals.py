@@ -23,7 +23,8 @@ from sqlalchemy.exc import IntegrityError
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import require_audit_actor_id
 from models.approval import Approval, ApprovalComment, ApprovalStatus, ApprovalType
-from services.audit.taxonomy import AuditAction
+from services.audit.outcome import FAILED, SUCCESS, record_control_outcome
+from services.audit.taxonomy import AuditAction, AuditEvent
 from services.audit_logger import audit_log
 
 if TYPE_CHECKING:
@@ -166,10 +167,12 @@ async def record_cleanup_outcome(
     summary: str,
     reason: str | None,
     partial: bool = False,
+    attempt: AuditEvent | None = None,
 ) -> None:
     """Leave the outcome (done, partial or not, and why) as a comment on the approval and as a durable audit entry.
 
     ``partial``: some of the work was done before it stopped; never worded as zero work, and never ``done``.
+    ``attempt``: the row ``record_control_attempt`` wrote before the work; the audit entry is then its outcome row.
     """
     verb = "PARTIALLY done (some rows deleted, the rest remain)" if partial else "done" if done else "did NOT run"
     body = f"{summary} {verb} for {resource}"
@@ -182,15 +185,18 @@ async def record_cleanup_outcome(
         )
     )
     await session.commit()
-    await _audit_outcome(approval, session, operation, done, resource, reason)
+    if attempt is not None:
+        written = await record_control_outcome(attempt, SUCCESS if done else FAILED)
+    else:
+        written = await _outcome_written(approval, operation, done, resource, reason)
+    if not written:
+        await _warn_unaudited(approval, session, resource)
 
 
-async def _audit_outcome(
-    approval: "Approval", session: "AsyncSession", operation: str, done: bool, resource: str, reason: str | None
-) -> None:
-    """Write the outcome audit row; a failure is logged and shown on the approval, never silent."""
+async def _outcome_written(approval: "Approval", operation: str, done: bool, resource: str, reason: str | None) -> bool:
+    """Whether the outcome audit row of work that had no attempt row was committed."""
     try:
-        written = await audit_log(
+        return await audit_log(
             operation,
             result="success" if done else "failed",
             user_id=approval.decided_by_user,
@@ -200,9 +206,11 @@ async def _audit_outcome(
         )
     except Exception:
         logger.exception("Cleanup outcome %s: the audit write raised", approval.id)
-        written = False
-    if written:
-        return
+        return False
+
+
+async def _warn_unaudited(approval: "Approval", session: "AsyncSession", resource: str) -> None:
+    """An outcome without its audit entry is logged and shown on the approval, never silent."""
     logger.error("Cleanup outcome for approval %s (%s) was NOT audit-logged", approval.id, resource)
     await report_missing_outcome(approval, session, resource)
 
