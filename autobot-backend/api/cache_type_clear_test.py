@@ -265,6 +265,7 @@ def test_the_clear_is_audited_durably_intent_first_then_outcome(monkeypatch):
     _stub_llm_clear(monkeypatch, calls)
     _clear("llm")
     assert [e["details"]["phase"] for e in _AUDITED] == ["intent", "completion"]
+    assert [e["result"] for e in _AUDITED] == ["attempted", "success"]  # nothing is claimed done before it is
     assert all(e["durable"] is True for e in _AUDITED)
 
 

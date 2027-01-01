@@ -42195,6 +42195,8 @@ export interface components {
             operation: string;
             /** Result */
             result: string;
+            /** Result Group */
+            result_group?: string | null;
             /** User Id */
             user_id?: string | null;
             /** User Name */

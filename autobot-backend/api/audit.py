@@ -74,6 +74,16 @@ _OPERATION_GROUPS: dict[str, frozenset[str]] = {
 }
 
 
+def _query_time(value: str | None, name: str) -> datetime | None:
+    """The time a query parameter names, ``None`` when unset; 422 when it is not ISO 8601."""
+    if not value:
+        return None
+    try:
+        return parse_utc_iso(value)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"{name} is not an ISO 8601 time") from exc
+
+
 def _build_query_dict(
     start_time: str | None,
     end_time: str | None,
@@ -170,8 +180,8 @@ async def query_audit_logs(
     """
     try:
         audit_logger = await get_audit_logger()
-        start_dt = parse_utc_iso(start_time) if start_time else None
-        end_dt = parse_utc_iso(end_time) if end_time else None
+        start_dt = _query_time(start_time, "start_time")
+        end_dt = _query_time(end_time, "end_time")
 
         entries = await audit_logger.query(
             start_time=start_dt,
@@ -254,8 +264,8 @@ async def get_audit_statistics(
     try:
         audit_logger = await get_audit_logger()
         stats = await audit_logger.get_statistics(
-            start_time=parse_utc_iso(start_time) if start_time else None,
-            end_time=parse_utc_iso(end_time) if end_time else None,
+            start_time=_query_time(start_time, "start_time"),
+            end_time=_query_time(end_time, "end_time"),
             operation=operation,
             user_ids=await _actor_filter(user_id),
             session_id=session_id,
@@ -275,6 +285,8 @@ async def get_audit_statistics(
             },
         )
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Failed to get audit statistics: %s", e)
         raise_server_error("API_0003", "Statistics error")

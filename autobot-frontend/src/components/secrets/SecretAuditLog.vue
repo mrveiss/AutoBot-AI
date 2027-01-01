@@ -13,7 +13,7 @@ import { useI18n } from 'vue-i18n'
 import { createDateFormatter, createRecencyFormatter, ownValue } from '@autobot/ui'
 import { useSecretsAuditApi } from '@/composables/useSecretsAuditApi'
 import { createLogger } from '@/utils/debugUtils'
-import { auditTimestampToDate, getDateRangeForFilter, type AuditFilter } from '@/types/audit'
+import { auditTimestampToDate, getDateRangeForFilter, localInputToIso, type AuditFilter } from '@/types/audit'
 
 const logger = createLogger('SecretAuditLog')
 const { t, locale } = useI18n()
@@ -96,10 +96,9 @@ const period = (): { startTime: string; endTime?: string } => {
     const { start, end } = getDateRangeForFilter(dateRange.value)
     return { startTime: start.toISOString(), endTime: end.toISOString() }
   }
-  const iso = (local: string) => new Date(local).toISOString()
   return {
-    startTime: startDate.value ? iso(startDate.value) : new Date(0).toISOString(),
-    endTime: endDate.value ? iso(endDate.value) : undefined
+    startTime: startDate.value ? localInputToIso(startDate.value) : new Date(0).toISOString(),
+    endTime: endDate.value ? localInputToIso(endDate.value) : undefined
   }
 }
 
@@ -363,7 +362,7 @@ const prevPage = async () => {
 
     <!-- Pagination Controls -->
     <div
-      v-if="!auditApi.loading.value && !auditApi.failed.value && auditApi.entries.value.length > 0"
+      v-if="!auditApi.loading.value && !auditApi.failed.value && (auditApi.entries.value.length > 0 || currentPage > 0)"
       class="px-4 py-3 border-t border-autobot-border-strong flex items-center justify-between"
     >
       <div class="text-xs text-autobot-text-muted">

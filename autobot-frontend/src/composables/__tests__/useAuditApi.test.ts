@@ -221,6 +221,46 @@ describe('useAuditState statistics (#21513)', () => {
   })
 })
 
+describe('useAuditState rows and times (#21513)', () => {
+  const row = (id: string, result: string, result_group: string) => ({ id, operation: 'op', result, result_group, timestamp: 1 })
+  const page = (entries: unknown[]) => ({ success: true, total_returned: entries.length, has_more: false, query: {}, entries })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('counts a row as what the server says it is', async () => {
+    mockGet.mockResolvedValue(page([row('1', 'failure', 'failed'), row('2', 'blocked', 'denied'), row('3', 'approved', 'other')]))
+    const api = useAuditState()
+    await api.loadLogs()
+
+    expect(api.failedEntries.value.map((e) => e.id)).toEqual(['1', '2'])
+    expect(api.deniedEntries.value.map((e) => e.id)).toEqual(['2'])
+  })
+
+  it('ignores a slower answer for an earlier list request', async () => {
+    let release: (value: unknown) => void = () => {}
+    mockGet.mockImplementationOnce(() => new Promise((resolve) => (release = resolve)))
+    mockGet.mockResolvedValue(page([row('new', 'success', 'success')]))
+    const api = useAuditState()
+    const slow = api.loadLogs()
+    await api.loadLogs()
+    release(page([row('old', 'success', 'success')]))
+    await slow
+
+    expect(api.entries.value.map((e) => e.id)).toEqual(['new'])
+  })
+
+  it('sends a custom time as the instant it names locally', async () => {
+    mockGet.mockResolvedValue(page([]))
+    const api = useAuditState()
+    await api.setFilter({ dateRange: 'custom', startDate: '2026-10-01T00:00' })
+
+    const url = String(mockGet.mock.calls.find((c) => String(c[0]).includes('/audit/logs'))![0])
+    expect(new URLSearchParams(url.split('?')[1]).get('start_time')).toBe(new Date('2026-10-01T00:00').toISOString())
+  })
+})
+
 describe('useAuditApi.queryEventLogs', () => {
   beforeEach(() => {
     vi.clearAllMocks()

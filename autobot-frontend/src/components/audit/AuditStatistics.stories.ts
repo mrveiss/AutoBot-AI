@@ -4,7 +4,9 @@ import type { Meta, StoryObj } from '@storybook/vue3';
 import AuditStatistics from './AuditStatistics.vue';
 
 const fullStatistics = {
-  total_entries: 12340,
+  total_entries: 12392,
+  attempted_count: 40,
+  other_count: 12,
   success_count: 11200,
   denied_count: 820,
   failed_count: 240,
@@ -87,6 +89,9 @@ export const LowSuccessRate: Story = {
   args: {
     statistics: {
       ...fullStatistics,
+      total_entries: 12340,
+      attempted_count: 0,
+      other_count: 0,
       success_count: 600,
       denied_count: 5200,
       failed_count: 4200,
@@ -103,6 +108,8 @@ export const HighThroughput: Story = {
     statistics: {
       ...fullStatistics,
       total_entries: 2500000,
+      attempted_count: 0,
+      other_count: 0,
       success_count: 2450000,
       denied_count: 35000,
       failed_count: 10000,

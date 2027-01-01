@@ -84,7 +84,7 @@
         <input
           id="user-id"
           type="text"
-          :value="filter.userId || ''"
+          :value="drafts.userId"
           :placeholder="$t('audit.filters.userPlaceholder')"
           @input="handleUserIdChange"
         />
@@ -96,7 +96,7 @@
         <input
           id="session-id"
           type="text"
-          :value="filter.sessionId || ''"
+          :value="drafts.sessionId"
           :placeholder="$t('audit.filters.sessionPlaceholder')"
           @input="handleSessionIdChange"
         />
@@ -108,7 +108,7 @@
         <input
           id="vm-name"
           type="text"
-          :value="filter.vmName || ''"
+          :value="drafts.vmName"
           :placeholder="$t('audit.filters.vmPlaceholder')"
           @input="handleVmNameChange"
         />
@@ -154,7 +154,8 @@
 <script setup lang="ts">
 import { BaseButton } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
-import { computed } from 'vue'
+import { computed, reactive, watch } from 'vue'
+import { useDebouncedFn } from '@/composables/useDebounce'
 import type { AuditFilter, AuditResult } from '@/types/audit'
 
 interface Props {
@@ -217,19 +218,45 @@ function handleResultChange(event: Event) {
   })
 }
 
+// A text field reloads the list and the figures once typing pauses. One timer each, so one field never drops
+// another's text; a reset cancels them, or a waiting one would put its text back.
+type TextField = 'userId' | 'sessionId' | 'vmName'
+// What each text box shows. It follows its own filter value only, so a reload set off by one field cannot put the
+// old value back over text another field has not sent yet.
+const drafts = reactive<Record<TextField, string>>({ userId: '', sessionId: '', vmName: '' })
+for (const field of ['userId', 'sessionId', 'vmName'] as const) {
+  watch(() => props.filter[field], (value) => (drafts[field] = value || ''), { immediate: true })
+}
+
+const typed = (field: TextField) =>
+  useDebouncedFn((value: string) => emit('update:filter', { [field]: value || null }))
+const userIdTyped = typed('userId')
+const sessionIdTyped = typed('sessionId')
+const vmNameTyped = typed('vmName')
+
+function cancelTyped() {
+  userIdTyped.cancel()
+  sessionIdTyped.cancel()
+  vmNameTyped.cancel()
+  Object.assign(drafts, { userId: '', sessionId: '', vmName: '' })
+}
+
 function handleUserIdChange(event: Event) {
   const target = event.target as HTMLInputElement
-  emit('update:filter', { userId: target.value || null })
+  drafts.userId = target.value
+  userIdTyped.debouncedFn(target.value)
 }
 
 function handleSessionIdChange(event: Event) {
   const target = event.target as HTMLInputElement
-  emit('update:filter', { sessionId: target.value || null })
+  drafts.sessionId = target.value
+  sessionIdTyped.debouncedFn(target.value)
 }
 
 function handleVmNameChange(event: Event) {
   const target = event.target as HTMLInputElement
-  emit('update:filter', { vmName: target.value || null })
+  drafts.vmName = target.value
+  vmNameTyped.debouncedFn(target.value)
 }
 
 function handleLimitChange(event: Event) {
@@ -242,10 +269,12 @@ function applyFilters() {
 }
 
 function resetFilters() {
+  cancelTyped()
   emit('reset')
 }
 
 function clearFilters() {
+  cancelTyped()
   emit('update:filter', {
     operation: null,
     result: null,

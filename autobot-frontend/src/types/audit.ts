@@ -41,6 +41,14 @@ export function isTerminalAuditResult(result: string): boolean {
 }
 
 /**
+ * The result a row counts and is styled as: the server's `result_group` (it knows that `failure` is a failed row),
+ * else the stored word.
+ */
+export function auditResultKey(row: { result: string; result_group?: string | null }): string {
+  return row.result_group ?? row.result
+}
+
+/**
  * One row as `GET /audit/logs` sends it: the generated `AuditEntryResponse`
  * (backend `api/schemas_audit.py`). `timestamp` is epoch SECONDS (a float),
  * the operation's data is in `details`, and there is no `metadata`,
@@ -197,6 +205,14 @@ export const DEFAULT_AUDIT_FILTER: AuditFilter = {
   vmName: null,
   result: null,
   limit: 100
+}
+
+/**
+ * The instant a `datetime-local` input's text names in the browser's time zone, as ISO 8601 with its offset. Sent
+ * as typed, the text has no zone and the server reads it as UTC.
+ */
+export function localInputToIso(value: string): string {
+  return new Date(value).toISOString()
 }
 
 /**

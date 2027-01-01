@@ -54,7 +54,7 @@ async def _user_session():
     yield MagicMock()
 
 
-async def _get(params: dict | None = None, names: dict | None = None, admin=lambda: True):
+async def _get(params: dict | None = None, names: dict | None = None, admin=lambda: True, path="statistics"):
     app = FastAPI()
     app.include_router(router, prefix="/api")
     app.dependency_overrides[check_admin_permission] = admin
@@ -69,7 +69,7 @@ async def _get(params: dict | None = None, names: dict | None = None, admin=lamb
     ):
         transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            return await client.get("/api/audit/statistics", params=params or _RANGE)
+            return await client.get(f"/api/audit/{path}", params=params or _RANGE)
 
 
 async def _figures(params: dict | None = None, **kw) -> dict:
@@ -98,6 +98,62 @@ async def test_outcomes_outside_the_vocabulary_do_not_move_the_rate(trail) -> No
     await trail(*(_event(o) for o in ["success", "failed", "approved", "verified", "pending"]))
     got = await _figures()
     assert (got["success_rate"], got["other_count"], got["total_entries"]) == (50.0, 3, 5)
+
+
+async def test_refused_accesses_are_not_hidden_behind_one_success(trail) -> None:
+    await trail(_event("success"), *(_event("failure") for _ in range(99)))
+    got = await _figures()
+    assert (got["success_rate"], got["failed_count"], got["other_count"]) == (1.0, 99, 0)
+
+
+@pytest.mark.parametrize(
+    ("stored", "counted_as"),
+    [
+        ("ok", "success"),
+        ("granted", "success"),
+        ("released", "success"),
+        ("completed", "success"),
+        ("blocked", "denied"),
+        ("refused", "denied"),
+        ("rejected", "denied"),
+        ("not_owned", "denied"),
+        ("failure", "failed"),
+        ("lost", "failed"),
+        ("cancelled", "error"),
+        ("redis_error", "error"),
+        ("redis_unavailable", "error"),
+        ("admitted", "attempted"),
+        ("approved", "other"),
+        ("verified", "other"),
+    ],
+)
+async def test_a_stored_word_is_counted_as_its_result(trail, stored, counted_as) -> None:
+    await trail(_event(stored))
+    got = await _figures()
+    assert [k for k in got if k.endswith("_count") and got[k]] == [f"{counted_as}_count"]
+
+
+async def test_the_list_filtered_on_a_result_shows_its_other_spellings_unchanged(trail) -> None:
+    await trail(_event("failure"), _event("failed"), _event("success"))
+    body = (await _get({**_RANGE, "result": "failed"}, path="logs")).json()
+    assert sorted((e["result"], e["result_group"]) for e in body["entries"]) == [
+        ("failed", "failed"),
+        ("failure", "failed"),
+    ]
+
+
+async def test_a_user_filter_that_matches_nobody_counts_nothing(trail) -> None:
+    await trail(_event("success"))
+    got = await _figures({**_RANGE, "user_id": "nobody"})
+    assert (got["total_entries"], got["top_users"]) == (0, [])
+    assert "success_rate" not in got
+
+
+@pytest.mark.parametrize("path", ["logs", "statistics"])
+@pytest.mark.parametrize("name", ["start_time", "end_time"])
+async def test_a_malformed_time_is_refused_as_such(trail, path, name) -> None:
+    response = await _get({**_RANGE, name: "yesterday"}, path=path)
+    assert response.status_code == 422
 
 
 @pytest.mark.parametrize("outcomes", [[], ["attempted"], ["approved", "verified"]])

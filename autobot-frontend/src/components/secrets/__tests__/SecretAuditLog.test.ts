@@ -164,6 +164,16 @@ describe('SecretAuditLog server-side filters (#20173)', () => {
     expect(userSelect(wrapper).findAll('option')).toHaveLength(3)
   })
 
+  it('keeps a way back from an empty later page', async () => {
+    const wrapper = await opened(page([named], true))
+    get.mockResolvedValue(page([]))
+    await nextButton(wrapper).trigger('click')
+    await flushPromises()
+
+    const previous = wrapper.findAll('button').find((b) => b.text() === en.common.previous)
+    expect(previous?.attributes('disabled')).toBeUndefined()
+  })
+
   it('says the log could not be read instead of showing it empty', async () => {
     get.mockReset()
     get.mockRejectedValue(new Error('500'))

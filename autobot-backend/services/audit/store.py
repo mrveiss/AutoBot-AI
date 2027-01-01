@@ -69,6 +69,8 @@ def _column_filters(flt: AuditFilter) -> list:
     clauses = [column == value for column, value in pairs if value is not None]
     if flt.actor_ids is not None:
         clauses.append(AuditLog.actor.in_(sorted(flt.actor_ids)))
+    if flt.outcomes is not None:
+        clauses.append(AuditLog.outcome.in_(sorted(flt.outcomes)))
     return clauses
 
 

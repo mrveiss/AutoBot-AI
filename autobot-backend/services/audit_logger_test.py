@@ -133,6 +133,7 @@ class TestAuditEntry:
             "date",
             "operation",
             "result",
+            "result_group",
             "user_id",
             "session_id",
             "ip_address",
@@ -211,7 +212,8 @@ class TestAuditLoggerQuery:
                 start_time=start, end_time=end, user_id="u", vm_name="backend", result="denied", operation=None, limit=5
             )
         flt = query.call_args.args[0]
-        assert (flt.actor_id, flt.outcome, flt.action) == ("u", "denied", None)
+        assert (flt.actor_id, flt.action) == ("u", None)
+        assert flt.outcomes == {"denied", "blocked", "refused", "rejected", "not_owned"}
         assert flt.metadata == (("vm_name", "backend"),)
         assert (flt.from_ts, flt.to_ts) == (start.timestamp(), end.timestamp())
         assert flt.category is None, "the operation view spans every category -- one trail"

@@ -9,6 +9,7 @@ import { mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import en from '@/i18n/locales/en.json'
 import AuditLogTable from '../AuditLogTable.vue'
+import AuditTimeline from '../AuditTimeline.vue'
 
 const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', missingWarn: false, messages: { en } })
 const L = en.audit.logTable
@@ -62,5 +63,32 @@ describe('AuditLogTable with an off-vocabulary result', () => {
     const badge = w.find('.result-badge')
     expect(badge.text()).toContain('verified')
     expect(badge.find('icon-stub').attributes('name')).toBe('question-circle')
+  })
+})
+
+describe('result styling follows the server grouping (#21513)', () => {
+  const entry = {
+    id: 'e2', timestamp: 1_700_000_000, date: '2023-11-14', operation: 'secret.access', result: 'failure',
+    result_group: 'failed', user_id: 'alice', details: {}
+  }
+
+  it('styles a `failure` row as failed and still reads `failure`', () => {
+    const w = render({ entries: [entry], currentPage: 1, hasMore: false })
+    const badge = w.find('.result-badge')
+
+    expect(badge.classes()).toContain('badge-failed')
+    expect(w.find('.entry-row').classes()).toContain('result-failed')
+    expect(badge.text()).toContain('failure')
+    expect(badge.find('icon-stub').attributes('name')).toBe('times-circle')
+  })
+
+  it('does the same in the timeline', () => {
+    const w = mount(AuditTimeline, {
+      props: { type: 'user', entityId: 'alice', entries: [entry], loading: false },
+      global: { plugins: [i18n], stubs: { Icon: true } }
+    })
+
+    expect(w.find('.result-badge').classes()).toContain('badge-failed')
+    expect(w.find('.result-badge').text()).toBe('failure')
   })
 })

@@ -45,10 +45,12 @@ Both routes also take `operation_group`, which narrows them to a named set of op
 The one group is `secret`, which the Secrets audit log uses: the values of `SECRET_OPERATIONS`
 (`api/secrets_audit.py`) and `AuditAction.SECRET_DUPLICATE_CLEANUP`, the approved removal of duplicate secrets.
 
-* One count per operation result (`success`, `denied`, `failed`, `error`, `attempted`), and `other_count` for outcomes
-  outside that vocabulary (identity and security-layer rows), so the counts add up to `total_entries`.
-* `success_rate` is `success` as a percentage of `success + denied + failed + error`. `attempted` rows and outcomes
-  outside the vocabulary are in neither side. With no finished row it is absent.
+* One count per operation result (`success`, `denied`, `failed`, `error`, `attempted`) and `other_count`, adding up to
+  `total_entries`. Writers use more words than the five; `services/audit/outcome.py` holds the one table of which word
+  counts as which (`failure` is `failed`, `blocked` is `denied`). Stored rows keep their word; each row of the list
+  carries `result_group`, and the list's `result` filter matches every spelling of a result.
+* `success_rate` is `success` as a percentage of `success + denied + failed + error`, other spellings included.
+  `attempted` and `other` rows are in neither side. With no finished row it is absent.
 * The five most frequent operations and actors. An actor recorded by username before #22338 is counted apart from the
   same user's id.
 * `total_logged` and `total_failed` are the answering process's write counters; `entries_last_24h` ignores the filters.

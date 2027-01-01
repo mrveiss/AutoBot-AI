@@ -143,3 +143,14 @@ def test_the_writer_uses_the_shared_reserved_constant():
 
     assert user_service.refuse_reserved_username is user_schemas.refuse_reserved_username
     assert "frozenset" not in inspect.getsource(user_service)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("found", [None, MagicMock(username="alice", password_hash=None)])
+async def test_a_sign_in_that_failed_is_recorded_as_failed(found):
+    svc = _service()
+    svc.get_user_by_email_for_auth = AsyncMock(return_value=found)
+    svc.get_user_by_username_for_auth = AsyncMock(return_value=None)
+    assert await svc.authenticate("alice", "wrong") is None
+    assert svc._audit_log.await_args.args[0] == IdentityAuditAction.LOGIN_FAILED
+    assert svc._audit_log.await_args.kwargs == {"outcome": "failure"}

@@ -27,6 +27,8 @@ class AuditEntryResponse(BaseModel):
     date: str
     operation: str
     result: str
+    #: What ``result`` counts as: one of the operation results, or ``other`` (``services/audit/outcome.py``).
+    result_group: Optional[str] = None
     user_id: Optional[str] = None
     user_name: Optional[str] = None
     ip_address: Optional[str] = None
@@ -97,7 +99,7 @@ class AuditStatisticsVm(BaseModel):
 
 
 class AuditStatisticsResponse(BaseModel):
-    """Audit statistics response."""
+    """The store's counts for the asked time range and filters, and the node that counted them."""
 
     success: bool
     statistics: AuditStatisticsFigures

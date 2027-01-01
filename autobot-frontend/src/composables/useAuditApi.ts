@@ -31,9 +31,11 @@ import type {
 } from '@/types/audit'
 import {
   DEFAULT_AUDIT_FILTER,
+  auditResultKey,
   auditTimestampToDate,
   getDateRangeForFilter,
   isTerminalAuditResult,
+  localInputToIso,
 } from '@/types/audit'
 import { getApiBase } from '@/config/ssot-config'
 import appConfig from '@/config/AppConfig.js'
@@ -238,11 +240,11 @@ export function useAuditState() {
   const sessionTrail = ref<AuditEntry[]>([])
   const userTrail = ref<AuditEntry[]>([])
 
-  const successEntries = computed(() => entries.value.filter((e) => e.result === 'success'))
+  const successEntries = computed(() => entries.value.filter((e) => auditResultKey(e) === 'success'))
   // An `attempted` row has no outcome yet, so it is neither a success nor a failure (#20665).
-  const terminalEntries = computed(() => entries.value.filter((e) => isTerminalAuditResult(e.result)))
-  const failedEntries = computed(() => terminalEntries.value.filter((e) => e.result !== 'success'))
-  const deniedEntries = computed(() => entries.value.filter((e) => e.result === 'denied'))
+  const terminalEntries = computed(() => entries.value.filter((e) => isTerminalAuditResult(auditResultKey(e))))
+  const failedEntries = computed(() => terminalEntries.value.filter((e) => auditResultKey(e) !== 'success'))
+  const deniedEntries = computed(() => entries.value.filter((e) => auditResultKey(e) === 'denied'))
 
   const uniqueOperations = computed(() => {
     const ops = new Set(entries.value.map((e) => e.operation))
@@ -258,8 +260,8 @@ export function useAuditState() {
   function buildScopeParams(): AuditStatisticsParams {
     const params: AuditStatisticsParams = {}
     if (filter.value.dateRange === 'custom') {
-      if (filter.value.startDate) params.start_time = filter.value.startDate
-      if (filter.value.endDate) params.end_time = filter.value.endDate
+      if (filter.value.startDate) params.start_time = localInputToIso(filter.value.startDate)
+      if (filter.value.endDate) params.end_time = localInputToIso(filter.value.endDate)
     } else {
       const { start, end } = getDateRangeForFilter(filter.value.dateRange)
       params.start_time = start.toISOString()
@@ -282,12 +284,17 @@ export function useAuditState() {
     return params
   }
 
+  // As for the statistics below: a slower answer for an earlier filter must not replace the current one.
+  let logsRequest = 0
+
   async function loadLogs() {
+    const request = ++logsRequest
     error.value = null
     await wrap(async () => {
       try {
         const params = buildQueryParams()
         const result = await auditApi.queryLogs(params)
+        if (request !== logsRequest) return
         if (result && result.success) {
           entries.value = result.entries
           hasMore.value = result.has_more

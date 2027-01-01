@@ -35,12 +35,12 @@
         <div
           v-for="(entry, index) in entries"
           :key="entry.id"
-          :class="['timeline-item', `result-${entry.result}`]"
+          :class="['timeline-item', `result-${auditResultKey(entry)}`]"
         >
           <!-- Timeline Node -->
           <div class="timeline-node">
-            <div :class="['node-dot', `dot-${entry.result}`]">
-              <Icon :name="resultIcon(entry.result)" />
+            <div :class="['node-dot', `dot-${auditResultKey(entry)}`]">
+              <Icon :name="resultIcon(auditResultKey(entry))" />
             </div>
             <div v-if="index < entries.length - 1" class="node-line"></div>
           </div>
@@ -49,7 +49,7 @@
           <div class="timeline-entry">
             <div class="entry-header">
               <span class="entry-time">{{ formatTime(entry.timestamp) }}</span>
-              <span :class="['result-badge', `badge-${entry.result}`]">
+              <span :class="['result-badge', `badge-${auditResultKey(entry)}`]">
                 {{ entry.result }}
               </span>
             </div>
@@ -111,7 +111,7 @@ import Icon from '@/components/ui/Icon.vue'
 import { computed } from 'vue'
 import { useExpansion } from '@/composables/useExpansion'
 import type { AuditEntry } from '@/types/audit'
-import { AUDIT_RESULT_CONFIG, auditTimestampToDate } from '@/types/audit'
+import { AUDIT_RESULT_CONFIG, auditTimestampToDate, auditResultKey } from '@/types/audit'
 import { createDateFormatter } from '@/utils/formatHelpers'
 
 interface Props {

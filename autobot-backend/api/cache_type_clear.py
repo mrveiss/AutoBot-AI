@@ -15,6 +15,7 @@ from typing import Awaitable, Callable, Dict
 from fastapi import HTTPException
 
 from autobot_shared.logging_manager import get_logger
+from services.audit.outcome import ATTEMPTED
 from services.audit.taxonomy import AuditAction
 from services.audit_logger import audit_log
 
@@ -143,7 +144,7 @@ async def clear_type_and_audit(cache_type: str, actor: str) -> Dict[str, int]:
             status_code=400,
             detail=f"Unknown cache type '{cache_type}'. Available: {', '.join(clearable_cache_types())}",
         )
-    if not await _audit(cache_type, actor, "success", {"phase": "intent"}):
+    if not await _audit(cache_type, actor, ATTEMPTED, {"phase": "intent"}):
         logger.error("Cache %s clear by %s refused: the intent audit row was not committed", cache_type, actor)
         raise HTTPException(status_code=503, detail="The cache clear could not be audited, so it did not run")
     cleared = await _clear_and_record_outcome(cache_type, actor, clearer)

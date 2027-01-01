@@ -37,7 +37,7 @@ from autobot_shared.secret_redaction import MatchPolicy, is_credential_entry
 from autobot_shared.ssot_config import config
 from constants.network_constants import NetworkConstants
 from services.audit import audit as canonical
-from services.audit.outcome import ATTEMPTED
+from services.audit.outcome import ATTEMPTED, OTHER, outcomes_in_group, result_group
 from services.audit.taxonomy import AuditCategory, AuditEvent, AuditFilter
 from type_defs.common import Metadata
 
@@ -121,8 +121,8 @@ class AuditEntry:
     performance_ms: float | None = None
 
     def to_response_dict(self) -> Dict[str, Any]:
-        """Every field, for the audit API response."""
-        return dict(self.__dict__)
+        """Every field, for the audit API response; ``result_group`` is what ``result`` counts as."""
+        return {**self.__dict__, "result_group": result_group(self.result)}
 
     def sanitize(self) -> "AuditEntry":
         """Drop sensitive keys from ``details`` (OWASP: never log secrets)."""
@@ -180,7 +180,7 @@ def _entry_filter(start: datetime, end: datetime, **filters: Any) -> AuditFilter
         action=filters.get("operation"),
         actions=frozenset(filters["operations"]) if filters.get("operations") else None,
         session_id=filters.get("session_id"),
-        outcome=filters.get("result"),
+        outcomes=outcomes_in_group(filters["result"]) if filters.get("result") else None,
         metadata=(("vm_name", vm_name),) if vm_name else (),
         from_ts=start.timestamp(),
         to_ts=end.timestamp(),
@@ -197,18 +197,20 @@ def _window_filter(start_time: datetime | None, end_time: datetime | None, filte
 def _outcome_figures(counts: Dict[str, int]) -> Metadata:
     """One count per :data:`AuditResult`, the total, and the success rate (#21513).
 
-    ``other_count`` holds the outcomes outside the operation vocabulary (``approved``, ``verified``, ``pending``
-    and more), so the counts add up to the total. The rate is ``success`` among the finished results of the
-    vocabulary: every one but ``attempted`` (unfinished, #20665). An outcome outside it is neither a success nor a
-    failure and does not move the rate. With no finished row there is no ``success_rate`` key at all.
+    Stored spellings are counted under their result (``failure`` as ``failed``, ``blocked`` as ``denied``:
+    ``services.audit.outcome``). ``other_count`` holds the rest, so the counts add up to the total. The rate is
+    ``success`` among the finished results: every one but ``attempted`` (unfinished, #20665). ``other`` rows do not
+    move it. With no finished row there is no ``success_rate`` key at all.
     """
-    total = sum(counts.values())
-    figures: Metadata = {f"{name}_count": counts.get(name, 0) for name in get_args(AuditResult)}
-    figures["other_count"] = total - sum(figures.values())
-    figures["total_entries"] = total
-    finished = sum(figures[f"{name}_count"] for name in get_args(AuditResult) if name != ATTEMPTED)
+    grouped: Counter = Counter()
+    for outcome, count in counts.items():
+        grouped[result_group(outcome)] += count
+    figures: Metadata = {f"{name}_count": grouped[name] for name in get_args(AuditResult)}
+    figures["other_count"] = grouped[OTHER]
+    figures["total_entries"] = sum(grouped.values())
+    finished = sum(grouped[name] for name in get_args(AuditResult) if name != ATTEMPTED)
     if finished:
-        figures["success_rate"] = round(100 * figures["success_count"] / finished, 1)
+        figures["success_rate"] = round(100 * grouped["success"] / finished, 1)
     return figures
 
 

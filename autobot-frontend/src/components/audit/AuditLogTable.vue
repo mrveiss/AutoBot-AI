@@ -83,7 +83,7 @@
           <tr
             v-for="entry in sortedEntries"
             :key="entry.id"
-            :class="['entry-row', `result-${entry.result}`]"
+            :class="['entry-row', `result-${auditResultKey(entry)}`]"
             @click="selectEntry(entry)"
           >
             <td class="col-timestamp">
@@ -94,8 +94,8 @@
               <span class="operation-name">{{ formatOperationName(entry.operation) }}</span>
             </td>
             <td class="col-result">
-              <span :class="['result-badge', `badge-${entry.result}`]">
-                <Icon :name="resultIcon(entry.result)" />
+              <span :class="['result-badge', `badge-${auditResultKey(entry)}`]">
+                <Icon :name="resultIcon(auditResultKey(entry))" />
                 {{ entry.result }}
               </span>
             </td>
@@ -179,8 +179,8 @@
             </div>
             <div class="detail-item">
               <label>{{ $t('audit.logTable.result') }}</label>
-              <span :class="['result-badge', `badge-${selectedEntry.result}`]">
-                <Icon :name="resultIcon(selectedEntry.result)" />
+              <span :class="['result-badge', `badge-${auditResultKey(selectedEntry)}`]">
+                <Icon :name="resultIcon(auditResultKey(selectedEntry))" />
                 {{ selectedEntry.result }}
               </span>
             </div>
@@ -225,7 +225,7 @@ import Icon, { type IconName } from '@/components/ui/Icon.vue'
 import { BaseModal, BasePagination, createRecencyFormatter } from '@autobot/ui'
 import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AUDIT_RESULT_CONFIG, auditTimestampToDate, type AuditEntry } from '@/types/audit'
+import { AUDIT_RESULT_CONFIG, auditResultKey, auditTimestampToDate, type AuditEntry } from '@/types/audit'
 import { formatDateTime } from '@/utils/formatHelpers'
 
 interface Props {

@@ -32,6 +32,32 @@ FAILED = "failed"
 DENIED = "denied"  # a refusal (permission, dependents, a conflict): nothing was changed on purpose
 ERROR = "error"  # the control raised or was cancelled part-way, so how far it got is not known (#22130)
 
+OTHER = "other"  # not a result of the operation vocabulary; never written, only counted and shown
+
+#: Every spelling a writer stores for each operation result (#21513). Rows keep the word they were written with; the
+#: figures, the list's result filter and ``result_group`` on each row read them through this one table. A word not
+#: listed (``approved``, ``verified``, ``pending``, ``accepted``, ``partial``, ``unknown``, ``warning``, ...) is
+#: neither a success nor a failure: a decision, a state, or an outcome nobody can tell.
+_SPELLINGS: dict[str, frozenset[str]] = {
+    SUCCESS: frozenset({SUCCESS, "ok", "granted", "released", "completed"}),
+    DENIED: frozenset({DENIED, "blocked", "refused", "rejected", "not_owned"}),
+    FAILED: frozenset({FAILED, "failure", "lost"}),
+    ERROR: frozenset({ERROR, "cancelled", "redis_error", "redis_unavailable"}),
+    ATTEMPTED: frozenset({ATTEMPTED, "admitted"}),
+}
+_GROUP_OF = {spelling: group for group, spellings in _SPELLINGS.items() for spelling in spellings}
+
+
+def result_group(outcome: str) -> str:
+    """The operation result a stored *outcome* counts as, or :data:`OTHER`."""
+    return _GROUP_OF.get(outcome, OTHER)
+
+
+def outcomes_in_group(result: str) -> frozenset[str]:
+    """Every stored outcome that counts as *result*."""
+    return _SPELLINGS.get(result, frozenset({result}))
+
+
 #: Stable log marker: a bare ``attempted`` row whose change happened can be found by searching for it.
 OUTCOME_MISSING_MARKER = "AUDIT_OUTCOME_MISSING"
 
