@@ -346,7 +346,7 @@ class ZeroDowntimeDeployer:
             all_healthy = True
             for service_name, service_info in green_services.items():
                 try:
-                    async with aiohttp.ClientSession() as session:
+                    async with aiohttp.ClientSession() as session:  # raw-session: gate: needs a new connection
                         async with session.get(service_info["health_url"], timeout=5) as response:
                             if response.status != 200:
                                 all_healthy = False
@@ -596,7 +596,7 @@ class ZeroDowntimeDeployer:
         start_time = time.time()
         while time.time() - start_time < timeout:
             try:
-                async with aiohttp.ClientSession() as session:
+                async with aiohttp.ClientSession() as session:  # raw-session: gate: needs a new connection
                     async with session.get(health_url, timeout=5) as response:
                         if response.status == 200:
                             self.print_step(f"{service_name} is healthy", "success")

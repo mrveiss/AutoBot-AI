@@ -810,7 +810,7 @@ async def _execute_on_node(
     connector = aiohttp.TCPConnector(ssl=ssl_ctx)
 
     try:
-        async with aiohttp.ClientSession(headers=headers, connector=connector) as session:
+        async with aiohttp.ClientSession(headers=headers, connector=connector) as session:  # raw-session: custom TLS
             async with session.post(url, json=payload, timeout=aiohttp.ClientTimeout(total=timeout + 30)) as resp:
                 if resp.status == 200:
                     data = await resp.json()
