@@ -252,7 +252,7 @@ async function handleLogin() {
       credentials.username = ''
       credentials.password = ''
 
-      await router.push(afterSignIn())
+      await router.replace(afterSignIn())
 
     } else {
       loginError.value = response.message || t('auth.login.loginFailed')
@@ -282,7 +282,7 @@ async function handleLogin() {
 onMounted(async () => {
   // Already signed in, here or in another tab: go on
   if (userStore.isAuthenticated) {
-    await router.push(afterSignIn())
+    await router.replace(afterSignIn())
     return
   }
 
@@ -290,7 +290,7 @@ onMounted(async () => {
   userStore.initializeFromStorage()
 
   if (userStore.isAuthenticated) {
-    await router.push(afterSignIn())
+    await router.replace(afterSignIn())
   }
 })
 </script>

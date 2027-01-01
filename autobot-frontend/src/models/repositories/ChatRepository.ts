@@ -585,7 +585,7 @@ export class ChatRepository {
   /** Clear stored auth and redirect to login on a 401, mirroring the old interceptor (#967). */
   private _redirectOnUnauthorized(error: unknown): void {
     const status = (error as { response?: { status?: number } })?.response?.status
-    if (status === 401) {
+    if (status === 401 && typeof window !== 'undefined' && !window.location.pathname.includes('/login')) {
       logger.warn('401 Unauthorized — ending the session')
       leaveRejectedSession()
     }

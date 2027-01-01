@@ -24,6 +24,7 @@ import type { WorkflowTemplateDetail } from '@/types/workflowTemplates';
 import { useWebSocket } from '@/composables/useWebSocket';
 import { useStepAnswerState, stepSendResult } from '@/composables/useStepAnswerState';
 import { useWorkflowStatusRefresh } from '@/composables/workflow/useWorkflowStatusRefresh';
+import { patchWorkflowFromEvent } from '@/composables/workflow/patchWorkflowFromEvent';
 import { useWorkflowListLoaders } from '@/composables/workflow/useWorkflowListLoaders';
 import { useLatestRequest } from '@/composables/useLatestRequest';
 import { refreshIfDisplayed, useWorkflowSocketNotices } from '@/composables/useWorkflowSocketNotices';
@@ -1084,50 +1085,27 @@ export function useWorkflowBuilder() {
   }
 
   /**
-   * Apply a workflow progress event to the active list in place (#17643).
-   *
-   * The dashboard's progress events carry exactly the fields its card renders
-   * -- the step index, the total, and the step's own id -- so the matching
-   * workflow is patched instead of the whole list being refetched. This is the
-   * handler `@workflow-update` was written for and never bound to (#17364's
-   * fourth criterion); binding it is what makes per-step events affordable,
-   * so the dashboard can listen to them without the refetch cost #17477
-   * objected to.
-   *
-   * A workflow that is not in the list is ignored on purpose: membership only
+   * Apply a live event of the dashboard to the active list (#17643): patched in place where the event carries the
+   * new state, read again where it does not (#17477). A workflow that is not listed is ignored: membership only
    * changes on a terminal event, and those refetch.
    */
   function applyWorkflowProgress(payload: Record<string, unknown>): void {
-    const workflowId = payload.workflow_id;
-    if (typeof workflowId !== 'string') return;
-    const workflow = activeWorkflows.value.find(
-      (wf) => wf.workflow_id === workflowId,
-    );
-    if (!workflow) return;
+    const workflow = activeWorkflows.value.find((wf) => wf.workflow_id === payload.workflow_id);
+    if (workflow && !patchWorkflowFromEvent(workflow, payload)) rereadWorkflow(workflow.workflow_id);
+  }
 
-    if (typeof payload.step_index === 'number') {
-      // The legacy publisher's step_index is 0-based; current_step is 1-based like the status API. Converted here only (#21171).
-      workflow.current_step = payload.step_index + 1;
-    }
-    if (typeof payload.total_steps === 'number') {
-      workflow.total_steps = payload.total_steps;
-    }
-
-    const stepId = payload.step_id;
-    if (typeof stepId !== 'string') return;
-    const step = workflow.steps.find((s) => s.step_id === stepId);
-    if (!step) return;
-    step.status =
-      payload.event_type === 'workflow_step_completed' ? 'completed'
-        : payload.event_type === 'workflow_approval_required' ? 'waiting_approval' : 'executing';
+  /** The step's new state lives on the server's workflow: read the shown one and the list again. */
+  function rereadWorkflow(workflowId: string): void {
+    void refreshIfDisplayed(currentWorkflow, workflowId, (id) => apiClient.getWorkflowStatus(id));
+    loadActiveWorkflows();
   }
 
   /** Tell the user, then refresh the workflow the step belongs to (#17677). */
   function onWorkflowNotice(data: Record<string, unknown>): void {
     const workflowId = showWorkflowNotice(data);
     if (data.type === 'automation_control_refused') return;
-    if (workflowId) void refreshIfDisplayed(currentWorkflow, workflowId, (id) => apiClient.getWorkflowStatus(id)); // the step's new status lives on the workflow
-    loadActiveWorkflows();
+    if (workflowId) rereadWorkflow(workflowId);
+    else loadActiveWorkflows();
   }
 
   /**

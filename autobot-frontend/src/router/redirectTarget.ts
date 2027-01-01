@@ -18,7 +18,7 @@
 // address. This module imports no router: ApiClient uses it, and the router
 // imports the stores that use ApiClient.
 
-import type { RouteLocationRaw, Router } from 'vue-router'
+import type { RouteLocationNormalizedLoaded, RouteLocationRaw, Router } from 'vue-router'
 import { PROVIDER_OAUTH_CALLBACK_PATH } from '@/utils/providerOAuth'
 
 /**
@@ -43,6 +43,12 @@ const SECRET_NAME = /(token|secret|password|passwd|api_?key|ticket|signature)$|^
 const ENCODED_PATH_TRICK = /%(25)*(2e|2f|5c|7f|[01][0-9a-f])/i
 
 const CATCH_ALL_PATH = '/:pathMatch(.*)*'
+
+/**
+ * Longest address carried whole. Encoded into `?redirect=` it can triple, and a web server refuses a request line
+ * of a few thousand characters, which would lose the login page itself.
+ */
+export const MAX_RETURN_ADDRESS_LENGTH = 1500
 
 const pathOf = (address: string): string => address.split(/[?#]/)[0]
 
@@ -86,19 +92,21 @@ function carriesSecret(address: string): boolean {
 }
 
 /**
- * What of `address` may be kept as a place to return to: nothing for the pages
- * above, the bare path when the query or hash names a secret, else all of it.
+ * What of `address` may be kept as a place to return to: nothing for the pages above or for `/` (it only leads on,
+ * and signing in has its own first page), the bare path when the query or hash names a secret or the whole is too
+ * long, else all of it.
  */
 export function returnAddress(address: string): string | null {
   const path = pathOf(address)
-  const normalised = path.replace(/\/+$/, '').toLowerCase() // vue-router matches case-insensitively
-  if (NEVER_RETURN_TO.some((prefix) => isUnder(normalised, prefix))) return null
-  return carriesSecret(address) ? path : address
+  const normalised = path.replace(/\/+$/, '').toLowerCase() // vue-router matches case-insensitively; '/' becomes ''
+  if (!normalised || NEVER_RETURN_TO.some((prefix) => isUnder(normalised, prefix))) return null
+  if (!carriesSecret(address) && address.length <= MAX_RETURN_ADDRESS_LENGTH) return address
+  return path.length <= MAX_RETURN_ADDRESS_LENGTH ? path : null
 }
 
-/** The login route, remembering the page at `fullPath`. */
-export function loginRoute(fullPath: string): RouteLocationRaw {
-  const redirect = returnAddress(fullPath)
+/** The login route, remembering the page of `route`. A visit that `/` led there names no page. */
+export function loginRoute(route: Pick<RouteLocationNormalizedLoaded, 'fullPath' | 'redirectedFrom'>): RouteLocationRaw {
+  const redirect = route.redirectedFrom?.path === '/' ? null : returnAddress(route.fullPath)
   return redirect ? { name: 'login', query: { redirect } } : { name: 'login' }
 }
 

@@ -1078,7 +1078,7 @@ router.beforeEach(async (to, from) => {
         })
       }
 
-      return loginRoute(to.fullPath)
+      return loginRoute(to)
     }
 
     // /admin section permission (#19833): table-derived, fails closed
@@ -1156,7 +1156,7 @@ router.beforeEach(async (to, from) => {
 
       // If the route requires auth, redirect to login
       if (requiresAuth) {
-        return loginRoute(to.fullPath)
+        return loginRoute(to)
       }
     }
 

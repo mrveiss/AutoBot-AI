@@ -109,6 +109,13 @@ describe('router.beforeEach on the login page (#21941)', { timeout: 60_000 }, ()
     expect(router.currentRoute.value.query.redirect).toBe('/home?view=list')
   })
 
+  it('names no page when the session ran out before a visit to the root (#14080)', async () => {
+    await router.push('/about').catch(() => undefined)
+    vi.setSystemTime(Date.now() + 120_000)
+    await router.push('/').catch(() => undefined)
+    expect(router.currentRoute.value.fullPath).toBe('/login')
+  })
+
   it('opens for a person whose token ran out while the page was open, and ends that session', async () => {
     vi.setSystemTime(Date.now() + 61_000)
     await router.push('/login').catch(() => undefined)

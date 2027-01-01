@@ -31,19 +31,19 @@ describe('LoginForm, opened with a return address', () => {
     const routes = ['/login', '/chat', '/settings'].map((path) => ({ path, component: page }))
     const router = createRouter({ history: createMemoryHistory(), routes })
     await router.push({ path: '/login', query: { redirect } })
-    const push = vi.spyOn(router, 'push')
+    const moved = vi.spyOn(router, 'replace') // Back must not lead to the login address again
     const form = mount(LoginForm, { global: { plugins: [i18n, router] } })
     await form.get('#username').setValue('alice')
     await form.get('#password').setValue('secret')
     await form.get('form').trigger('submit')
     await flushPromises()
-    return { pushed: push.mock.calls, at: router.currentRoute.value.fullPath }
+    return { replaced: moved.mock.calls, at: router.currentRoute.value.fullPath }
   }
 
   it.each(['https://evil.example/', '//evil.example', '/\\evil.example', 'javascript:alert(1)'])(
     'opens a page of the app after signing in, not %s',
     async (redirect) => {
-      expect(await signInFrom(redirect)).toEqual({ pushed: [['/chat']], at: '/chat' })
+      expect(await signInFrom(redirect)).toEqual({ replaced: [['/chat']], at: '/chat' })
     },
   )
 

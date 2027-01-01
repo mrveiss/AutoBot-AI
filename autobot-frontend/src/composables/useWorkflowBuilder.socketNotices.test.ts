@@ -278,21 +278,43 @@ describe('useWorkflowBuilder progress index base (#21171)', () => {
     expect(getWorkflowStepDisplay(b.activeWorkflows.value[0])).toMatchObject({ current: 1, total: 2 });
   });
 
-  // #17477: the entry patched by an event reads as the one a refetch would have brought.
-  it.each([
-    ['workflow_step_started', 'executing'],
-    ['workflow_step_completed', 'completed'],
-    ['workflow_approval_required', 'waiting_approval'],
-  ])('after %s the step status and the counter match the status answer', async (eventType, status) => {
-    const entry = (current_step: number, stepStatus: string) => ({
-      ...started, current_step, steps: [{ step_id: 's1', status: stepStatus }],
-    });
-    const b = await setup(entry(0, 'pending'));
-    b.applyWorkflowProgress({ ...legacy(0), event_type: eventType, step_id: 's1' });
-    const patched = b.activeWorkflows.value[0];
-    const answer = entry(1, status); // what the server answers at that moment
-    expect([patched.current_step, patched.steps[0].status]).toEqual([answer.current_step, answer.steps[0].status]);
+  // #17477: the entry patched by an event reads as the one a refetch would have brought. Payloads as published.
+  const ids = { workflow_id: 'wf-p', step_id: 's2' };
+  const request = { ...ids, description: 'd', context: { step_index: 1, agent_type: 'system', action: 'a' } };
+  const pending = { workflow_id: 'wf-p', approval_id: 'ap-1', status: 'pending', workflow_step: 's2' };
+  const entry = (current_step: number, second: string) => ({
+    ...started, current_step, steps: [{ step_id: 's1', status: 'completed' }, { step_id: 's2', status: second }],
   });
+
+  it.each([
+    ['workflow_step_started', { ...ids, description: 'd', step_index: 1, total_steps: 2 }, 'executing'],
+    ['workflow_step_completed', { ...ids, description: 'd', result: 'ok' }, 'completed'],
+    ['workflow_approval_required', request, 'waiting_approval'],
+    ['workflow_approval', { ...ids, approved: true, user_input: null }, 'approved'],
+    ['workflow_approval', { ...ids, approved: false, user_input: null }, 'skipped'],
+    ['approval_pending', pending, 'waiting_approval'],
+  ])('after %s the step status and the counter match the status answer', async (eventType, payload, status) => {
+    const movesCounter = ['workflow_step_started', 'workflow_approval_required', 'approval_pending'].includes(eventType);
+    const b = await setup(entry(movesCounter ? 1 : 2, 'pending'));
+    http.get.mockClear();
+    b.applyWorkflowProgress({ ...payload, event_type: eventType });
+    await flush();
+    const patched = b.activeWorkflows.value[0];
+    expect([patched.current_step, patched.steps[1].status]).toEqual([2, status]);
+    expect(getUrls()).toBe(''); // patched, not read again
+  });
+
+  it.each(['approved', 'rejected', 'revision_requested', 'withdrawn', 'expired'])(
+    'reads the workflow again when its approval is %s',
+    async (status) => {
+      const b = await setup(entry(2, 'waiting_approval'));
+      http.get.mockClear();
+      b.applyWorkflowProgress({ ...pending, status, event_type: `approval_${status}` });
+      await flush();
+      expect(getUrls()).toContain('active_workflows');
+      expect(getUrls()).toContain('workflow_status/wf-p');
+    },
+  );
 
   it('the last legacy step (index 1 of 2) shows 2 / 2 and progress is 50', async () => {
     const b = await setup(started);

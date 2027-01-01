@@ -158,6 +158,23 @@ describe('WorkflowLiveDashboard subscriptions', () => {
     expect(payload.step_id).toBe('s1')
   })
 
+  it.each([
+    'approval_pending',
+    'approval_approved',
+    'approval_rejected',
+    'approval_revision_requested',
+    'approval_withdrawn',
+    'approval_expired',
+  ])('passes %s on to the list instead of refetching everything (#17477)', (eventType) => {
+    const dashboard = mountWith(['wf-a'])
+    const payload = { approval_id: 'ap-1', status: eventType.slice(9), workflow_id: 'wf-a', workflow_step: 's1' }
+
+    subscribed.get('workflow:wf-a')!.callback({ event_type: eventType, payload })
+
+    expect(dashboard.emitted('refresh')).toBeUndefined()
+    expect(dashboard.emitted('workflow-update')).toEqual([[{ ...payload, event_type: eventType }]])
+  })
+
   it('rejects the two names the backend never published', () => {
     // The contrast case for the fix: these are the exact strings the filter
     // used to hold. If either is ever reinstated, this fails.

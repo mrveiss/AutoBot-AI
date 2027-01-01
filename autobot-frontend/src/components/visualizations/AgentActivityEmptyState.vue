@@ -8,7 +8,7 @@
   <EmptyState :description="$t(messageKey)" compact>
     <template #icon><Icon :name="failure ? 'exclamation-triangle' : 'pause-circle'" size="xl" /></template>
     <template v-if="failure === 'session'" #actions>
-      <RouterLink v-slot="{ href, navigate }" :to="loginRoute(route.fullPath)" custom>
+      <RouterLink v-slot="{ href, navigate }" :to="loginRoute(route)" custom>
         <a :href="href" class="text-sm font-medium underline" @click="signIn(navigate, $event)">
           {{ $t('visualizations.agentActivity.signIn') }}
         </a>

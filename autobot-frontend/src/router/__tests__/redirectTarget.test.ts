@@ -8,7 +8,7 @@
 
 import { describe, it, expect } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import { loginRoute, loginUrl, safeRedirectTarget, safeReturnTarget } from '../redirectTarget'
+import { MAX_RETURN_ADDRESS_LENGTH, loginRoute, loginUrl, safeRedirectTarget, safeReturnTarget } from '../redirectTarget'
 
 const page = { render: () => null }
 const router = createRouter({
@@ -98,6 +98,8 @@ describe('safeReturnTarget: where a person is taken after signing in (#14080)', 
     ['an encoded backslash', '/%5Cevil.example'],
     ['an encoded line break', '/settings/%0a'],
     ['a page that is no route of the app', '/nowhere'],
+    ['the root, which only leads on', '/'],
+    ['the root with a query', '/?tab=a'],
     ['the login page', '/login'],
     ['the login page in another spelling', '/LOGIN/?redirect=%2Fchat'],
     ['the provider sign-in callback', '/preferences/oauth/callback?code=c&state=s'],
@@ -116,11 +118,11 @@ describe('nothing secret travels in the login address (#14080)', () => {
     ['/chat?code=x&state=y', '/chat'],
     ['/chat?tab=a#step-3', '/chat?tab=a#step-3'],
   ])('keeps of %s only %s', (from, kept) => {
-    expect(loginRoute(from)).toEqual({ name: 'login', query: { redirect: kept } })
+    expect(loginRoute({ fullPath: from, redirectedFrom: undefined })).toEqual({ name: 'login', query: { redirect: kept } })
   })
 
   it('names no page for a shared conversation, whose path is the secret', () => {
-    expect(loginRoute('/shared/abc')).toEqual({ name: 'login' })
+    expect(loginRoute({ fullPath: '/shared/abc', redirectedFrom: undefined })).toEqual({ name: 'login' })
     expect(loginUrl({ pathname: '/shared/abc', search: '', hash: '' })).toBe('/login')
   })
 
@@ -128,5 +130,27 @@ describe('nothing secret travels in the login address (#14080)', () => {
     expect(loginUrl({ pathname: '/chat', search: '?view=list', hash: '#m3' })).toBe(
       '/login?redirect=%2Fchat%3Fview%3Dlist%23m3',
     )
+  })
+})
+
+describe('a return address that says nothing or too much (#14080)', () => {
+  const homeFromRoot = { fullPath: '/home', redirectedFrom: { path: '/' } as never }
+
+  it('names no page for a visit that the root led to /home', () => {
+    expect(loginRoute(homeFromRoot)).toEqual({ name: 'login' })
+    expect(loginUrl({ pathname: '/', search: '', hash: '' })).toBe('/login')
+  })
+
+  it('keeps a /home that was asked for itself', () => {
+    expect(loginRoute({ fullPath: '/home', redirectedFrom: undefined })).toEqual({
+      name: 'login',
+      query: { redirect: '/home' },
+    })
+  })
+
+  it('drops the query and hash of an address above the cap', () => {
+    const long = `/chat?q=${'x'.repeat(MAX_RETURN_ADDRESS_LENGTH)}#m`
+    expect(loginUrl({ pathname: '/chat', search: long.slice(5, -2), hash: '#m' })).toBe('/login?redirect=%2Fchat')
+    expect(safeReturnTarget(long, router)).toBe('/chat')
   })
 })
