@@ -159,19 +159,18 @@ import { moveFailureText } from './boardMoveRefusal'
 import HandoffModal from '@/components/llc/HandoffModal.vue'
 import { useReviewDrop, type BoardColumn } from '@/composables/llc/useReviewDrop'
 import WorkItemBadge from '@/components/llc/WorkItemBadge.vue'
-import { useLiveEvents } from '@/composables/useLiveEvents'
+import { useBoardLiveCards } from '@/composables/llc/useBoardLiveCards'
 import { useI18n } from 'vue-i18n'
 
 const logger = createLogger('KanbanBoardView')
 const api = useApiClient()
 const route = useRoute()
-const live = useLiveEvents()
 const { t } = useI18n()
 
 const companyId = computed(() => route.params.companyId as string)
 const boardId = computed(() => route.params.boardId as string)
 
-import type { BoardCard, WorkItem, WorkItemSummary } from './workItemTypes'
+import { cardAfterUpdate, type BoardCard, type WorkItem } from './workItemTypes'
 
 
 const columns = ref<BoardColumn[]>([])
@@ -211,7 +210,7 @@ function isWipExceeded(col: BoardColumn) {
 }
 
 /**
- * #14044: the board only has an 11-field summary, so opening a card must
+ * #14044: the board only has a summary, so opening a card must
  * fetch the item. Previously this assigned the summary straight into
  * `detailItem`, and every detail-only field — description, labels,
  * acceptance criteria, reviewers, linked PRs — read as undefined and rendered
@@ -231,26 +230,12 @@ async function openDetail(summary: BoardCard) {
   }
 }
 
-/**
- * The detail panel emits a full item; the board list holds summaries. Copy
- * across only the fields the summary declares, so a board card cannot start
- * carrying detail fields that `WorkItemSummary` says are not there (#14075).
- */
+/** The detail panel saved: redraw the card from the fields a summary holds (#14075). */
 function onItemUpdated(updated: WorkItem) {
   const idx = items.value.findIndex(i => i.id === updated.id)
   if (idx === -1) return
-  const current = items.value[idx]
-  items.value[idx] = {
-    ...current,
-    title: updated.title,
-    type: updated.type,
-    status: updated.status,
-    priority: updated.priority,
-    story_points: updated.story_points,
-    assignee_agent_id: updated.assignee_agent_id ?? null,
-    assignee_user_id: updated.assignee_user_id ?? null,
-    assignee_type: updated.assignee_type ?? null,
-  }
+  items.value[idx] = cardAfterUpdate(items.value[idx], updated)
+  noteSaved(updated.id)
   if (detailItem.value?.id === updated.id) detailItem.value = updated
 }
 
@@ -267,6 +252,10 @@ function setMoving(id: string, moving: boolean) {
   else next.delete(id)
   movingIds.value = next
 }
+
+// Live updates on the canonical /ws/live bus (channel board:{id}).
+const onLiveMove = (id: string) => { if (isMoving(id)) liveMovedIds.add(id) }
+const { subscribeBoard, noteSaved } = useBoardLiveCards({ boardId, items, isMoving, onLiveMove })
 
 function onDragStart(item: BoardCard) {
   if (isMoving(item.id)) return
@@ -302,19 +291,6 @@ async function onDrop(colId: string) {
   }
 }
 
-// Live board updates via the canonical /ws/live event bus (channel board:{id}).
-function subscribeBoard() {
-  live.subscribe(`board:${boardId.value}`, (ev) => {
-    const wid = ev.payload?.work_item_id as string | undefined
-    const col = ev.payload?.column_id as string | undefined
-    if (!wid || !col) return
-    const item = items.value.find(i => i.id === wid)
-    if (!item) return
-    item.column_id = col
-    if (isMoving(wid)) liveMovedIds.add(wid)
-  })
-}
-
 async function fetchBoard() {
   isLoading.value = true
   // #14064: cleared here, not in the catch, so a retry starts from a clean
@@ -325,7 +301,7 @@ async function fetchBoard() {
       api.get<{ columns: BoardColumn[] }>(`/api/llc/boards/${boardId.value}`),
       // GH#13993: the board-items endpoint nests items inside each column —
       // there is no top-level `items` key. Flatten before storing.
-      // #14075: the endpoint sends an 11-field summary, not a WorkItem.
+      // #14075: the endpoint sends a summary, not a WorkItem.
       api.get<{ columns: Array<{ id: string; items: BoardCard[] }> }>(`/api/llc/boards/${boardId.value}/items`),
     ])
     columns.value = boardData.columns ?? []

@@ -7,7 +7,7 @@
 
 import { describe, it, expect } from 'vitest'
 import en from '@/i18n/locales/en.json'
-import { PRIORITIES, WORK_ITEM_TYPES } from '../workItemTypes'
+import { cardAfterUpdate, PRIORITIES, WORK_ITEM_TYPES, type BoardCard, type WorkItem } from '../workItemTypes'
 
 function resolve(key: string): unknown {
   return key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], en)
@@ -33,5 +33,17 @@ describe('workItemTypes label mapping', () => {
     const priorities = Object.keys(resolve('llc.enums.priority') as object).sort()
     expect(types).toEqual(WORK_ITEM_TYPES.map(t => t.value).sort())
     expect(priorities).toEqual(PRIORITIES.map(p => p.value).sort())
+  })
+})
+
+describe('cardAfterUpdate (#15431)', () => {
+  const card = { id: 'wi-1', column_id: 'col-ready', assignee_name: 'Pat Person', linked_pr_urls: ['pr-1'] } as BoardCard
+
+  it('takes the new assignee name from the saved item, and keeps the column', () => {
+    const next = cardAfterUpdate(card, { id: 'wi-1', assignee_name: 'Ada Agent', linked_pr_urls: ['pr-2'] } as WorkItem)
+
+    expect(next.assignee_name).toBe('Ada Agent')
+    expect(next.linked_pr_urls).toEqual(['pr-2'])
+    expect(next.column_id).toBe('col-ready')
   })
 })

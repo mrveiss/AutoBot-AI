@@ -37,6 +37,8 @@ vi.mock('@/composables/useLiveEvents', () => ({
 }))
 
 import KanbanBoardView from '../KanbanBoardView.vue'
+import contractCard from '../boardCardContract.json'
+import { CARD_REREAD_DELAY_MS } from '@/composables/llc/useBoardLiveCards'
 
 interface WorkItemLike {
   id: string
@@ -72,6 +74,8 @@ const BOARD_ITEMS_RESPONSE = {
           assignee_agent_id: null,
           assignee_user_id: 'u1',
           assignee_type: 'user',
+          assignee_name: 'Pat Person',
+          linked_pr_urls: [],
           column_id: 'col-ready',
         },
       ],
@@ -95,6 +99,8 @@ const BOARD_ITEMS_RESPONSE = {
           assignee_agent_id: 'a1',
           assignee_user_id: null,
           assignee_type: 'agent',
+          assignee_name: 'Ada Agent',
+          linked_pr_urls: [],
           column_id: 'col-progress',
         },
       ],
@@ -155,6 +161,33 @@ describe('KanbanBoardView items wiring (GH#13993)', () => {
     expect(wrapper.findAll('.work-card')).toHaveLength(2)
     expect(wrapper.text()).toContain('First')
     expect(wrapper.text()).toContain('Second')
+  })
+
+  // #15431: the card is the one `test_board_assignee_names_15431.py` proves the board endpoint builds.
+  it('shows the assignee avatar and the PR mark for the card the endpoint sends', async () => {
+    const column = { ...BOARD_ITEMS_RESPONSE.columns[0], items: [contractCard] }
+    get.mockImplementation((url: string) =>
+      Promise.resolve(url.endsWith('/items') ? { columns: [column] } : BOARD_RESPONSE),
+    )
+    const wrapper = mount(KanbanBoardView, { global: { plugins: [i18n], stubs: { WorkItemDetail: true } } })
+    await flushPromises()
+
+    expect(wrapper.find('.work-card .card-avatar').exists()).toBe(true)
+    expect(wrapper.find('.work-card .pr-badge').exists()).toBe(true)
+  })
+
+  it('shows neither for a card with nobody assigned and no PR', async () => {
+    const bare = { ...contractCard, assignee_name: null, linked_pr_urls: [] }
+    const column = { ...BOARD_ITEMS_RESPONSE.columns[0], items: [bare] }
+    get.mockImplementation((url: string) =>
+      Promise.resolve(url.endsWith('/items') ? { columns: [column] } : BOARD_RESPONSE),
+    )
+    const wrapper = mount(KanbanBoardView, { global: { plugins: [i18n], stubs: { WorkItemDetail: true } } })
+    await flushPromises()
+
+    expect(wrapper.findAll('.work-card')).toHaveLength(1)
+    expect(wrapper.find('.card-avatar').exists()).toBe(false)
+    expect(wrapper.find('.pr-badge').exists()).toBe(false)
   })
 
   it('renders each column header from the `name` the board API actually sends', async () => {
@@ -344,5 +377,24 @@ describe('KanbanBoardView drop into In Review (#21645)', () => {
     expect(card.column_id).toBe('col-progress')
     const dialog = wrapper.findComponent({ name: 'HandoffModal' })
     expect(dialog.props()).toMatchObject({ workItemId: 'wi-2', direction: 'to_human' })
+  })
+})
+
+describe('KanbanBoardView live reassignment (#24503)', () => {
+  it('shows the new assignee and moves the card to their swimlane', async () => {
+    get.mockReset()
+    const wrapper = await mountView()
+    await wrapper.find('.swimlane-toggle input').setValue(true)
+    const saved = { id: 'wi-1', type: 'task', title: 'First', status: 'ready', priority: 'medium',
+      assignee_type: 'agent', assignee_agent_id: 'a2', assignee_name: 'Grace Agent', linked_pr_urls: [] }
+    get.mockResolvedValue(saved)
+    vi.useFakeTimers()
+    liveHandlers.at(-1)!({ payload: { work_item_id: 'wi-1', column_id: 'col-ready' } })
+    await vi.advanceTimersByTimeAsync(CARD_REREAD_DELAY_MS)
+    vi.useRealTimers()
+    await flushPromises()
+
+    const vm = wrapper.vm as unknown as { agentItems(col: string): Array<{ assignee_name: string }> }
+    expect(vm.agentItems('col-ready').map(i => i.assignee_name)).toEqual(['Grace Agent'])
   })
 })

@@ -7,6 +7,7 @@ Provides:
 - company_factory: creates a minimal company row
 - agent_factory: creates a minimal agent row attached to a company
 - no_capability_index_run: a commit in a test starts no indexing run
+- no_board_announcement: nor a board announcement, which reads the real database
 """
 
 import sys
@@ -28,6 +29,14 @@ def no_capability_index_run(monkeypatch) -> None:
     if module is not None:
         monkeypatch.setattr(module, "_index", AsyncMock())
         monkeypatch.setattr(module, "_remove", AsyncMock())
+
+
+@pytest.fixture(autouse=True)
+def no_board_announcement(monkeypatch) -> None:
+    """A committed work item change announces itself to boards (#24503) from its own database session."""
+    module = sys.modules.get("llc.services.board_events")
+    if module is not None:
+        monkeypatch.setattr(module, "_announce", AsyncMock())
 
 
 @pytest_asyncio.fixture
