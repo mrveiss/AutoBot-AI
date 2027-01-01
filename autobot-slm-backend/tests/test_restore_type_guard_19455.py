@@ -11,6 +11,7 @@ starts, and the service refuses before Redis is touched.
 from __future__ import annotations
 
 import ast
+import functools
 import importlib.util
 import logging
 import sys
@@ -69,16 +70,11 @@ def service(monkeypatch):
     svc = backup.BackupService.__new__(backup.BackupService)
     calls: list[str] = []
 
-    async def _stop(*_a):
-        calls.append("stop")
-
-    async def _ok(*_a):
-        calls.append("step")
+    async def _restore(*_a):
+        calls.append("restore")
         return True, ""
 
-    svc._stop_redis_for_restore = _stop
-    svc._verify_remote_backup_exists = _ok
-    svc._start_and_verify_redis = _ok
+    monkeypatch.setattr(backup, "restore_redis_backup", _restore)
     return svc, calls
 
 
@@ -88,14 +84,14 @@ async def test_the_service_never_touches_redis_for_another_type(service, service
     node = SimpleNamespace(ip_address="192.0.2.10", ssh_user="autobot", ssh_port=22)
     ok, message = await svc.execute_restore(FakeAsyncSession(default_result=[_row(service_type)]), "bk1", node)
     assert not ok and service_type in message
-    assert calls == [], "a non-Redis backup reached the Redis stop/copy steps"
+    assert calls == [], "a non-Redis backup reached the restore"
 
 
 async def test_contrast_a_redis_backup_still_restores(service):
     svc, calls = service
     node = SimpleNamespace(ip_address="192.0.2.10", ssh_user="autobot", ssh_port=22)
     ok, _ = await svc.execute_restore(FakeAsyncSession(default_result=[_row("redis")]), "bk1", node)
-    assert ok and calls[0] == "stop"
+    assert ok and calls == ["restore"]
 
 
 def _real_restore_route(started: list):
@@ -113,8 +109,11 @@ def _real_restore_route(started: list):
         "BackupServiceType": ENUMS.BackupServiceType,
         "HTTPException": HTTPException,
         "status": SimpleNamespace(HTTP_404_NOT_FOUND=404, HTTP_400_BAD_REQUEST=400),
+        "missing_file_reason": _noop,  # the file is there
         "uuid": __import__("uuid"),
-        "fire_and_forget": lambda coro, **_: (started.append(coro), coro.close()),
+        "functools": functools,
+        "fire_and_forget": None,
+        "backup_jobs": SimpleNamespace(start_restore=lambda *args, **_: started.append(args) or True),
         "_run_restore": lambda *a: _noop(),
         "logger": logging.getLogger("stateful-restore-test"),
         "BackupRestoreResponse": lambda **kw: SimpleNamespace(**kw),
@@ -123,7 +122,7 @@ def _real_restore_route(started: list):
     return scope["restore_backup"]
 
 
-async def _noop():
+async def _noop(*_):
     return None
 
 
@@ -147,6 +146,6 @@ async def test_contrast_the_route_starts_a_redis_restore():
 def test_the_response_tells_the_gui_where_restore_is_offered():
     """The GUI shows Restore only where ``restorable`` is true (BackupsView.vue)."""
     schemas = (ROOT / "models" / "schemas.py").read_text(encoding="utf-8")
-    assert "def restorable(self) -> bool:\n        return BackupServiceType.is_restorable(self.service_type)" in schemas
+    assert "return not self.error and BackupServiceType.is_restorable(self.service_type)" in schemas
     view = (ROOT.parent / "autobot-slm-frontend" / "src" / "views" / "BackupsView.vue").read_text(encoding="utf-8")
     assert "v-if=\"backup.status === 'completed' && backup.restorable\"" in view

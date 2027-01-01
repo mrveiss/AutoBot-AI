@@ -229,3 +229,80 @@ def test_the_repository_has_no_unbaselined_unregistered_names(checker):
     )
 
     assert missing == [], f"neither registered nor baselined: {missing}"
+
+
+# ---------------------------------------------------------------------------
+# The other spellings of a read (#15719)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'import os\nx = os.environ.get("AUTOBOT_E", "1")\n',
+        'from os import environ\nx = environ.get("AUTOBOT_E")\n',
+        'from os import environ as env_map\nx = env_map.get("AUTOBOT_E")\n',
+        'import os\nNAME = "AUTOBOT_E"\nx = os.environ.get(NAME)\n',
+        'NAME: str = "AUTOBOT_E"\nx = env_flag(NAME)\n',
+        'import os\ndef read(name):\n    return os.environ.get(name)\nx = read("AUTOBOT_E")\n',
+        'import os as _os\nx = _os.environ.get("AUTOBOT_E")\n',
+        'import os\nNAME, OTHER = "AUTOBOT_E", "x"\nx = os.getenv(NAME)\n',
+        'import os\nclass C:\n    def read(self, name):\n        return os.getenv(name)\n    def go(self):\n        return self.read("AUTOBOT_E")\n',
+    ],
+    ids=[
+        "environ-get",
+        "imported-environ",
+        "aliased-environ",
+        "constant-name",
+        "constant-helper",
+        "local-wrapper",
+        "aliased-os",
+        "unpacked-constant",
+        "method-wrapper",
+    ],
+)
+def test_every_other_spelling_of_a_read_is_seen(checker, tmp_path, source):
+    assert _extract(checker, tmp_path, source) == ["AUTOBOT_E"]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'x = other.environ.get("AUTOBOT_F")\n',
+        'x = environ.get("AUTOBOT_F")\n',
+        'import os\nos.environ["AUTOBOT_F"] = "1"\n',
+        'import os\nx = os.environ["AUTOBOT_F"]\n',
+        'import os\ndef read(name):\n    return lookup(name)\nx = read("AUTOBOT_F")\n',
+        'import os\nNAME = "AUTOBOT_F"\nos.environ[NAME] = "1"\nx = os.environ.get(NAME)\n',
+        'import os\ndef get(name):\n    return os.getenv(name)\nx = settings.get("AUTOBOT_F")\n',
+    ],
+    ids=[
+        "other-environ",
+        "environ-not-from-os",
+        "write",
+        "subscript-read",
+        "wrapper-of-no-read",
+        "self-provided",
+        "other-object-get",
+    ],
+)
+def test_a_near_miss_is_not_reported(checker, tmp_path, source):
+    assert _extract(checker, tmp_path, source) == []
+
+
+#: Measured by this sweep's own rules when it landed: 450 files and 842 names. The floors sit under
+#: that, so a matcher that narrows fails here instead of reporting a clean tree.
+MIN_FILES_WITH_A_READ = 400
+MIN_DISTINCT_NAMES_READ = 780
+
+
+def test_the_extractor_still_reaches_the_tree(checker):
+    found = {
+        relative: checker._extract_autobot_getenv_names(_REPO_ROOT / relative)
+        for relative in checker._discover_python_files(_REPO_ROOT)
+    }
+    names = {name for reads in found.values() for _, name in reads}
+    files = sum(1 for reads in found.values() if reads)
+
+    assert files >= MIN_FILES_WITH_A_READ, f"only {files} files with an AUTOBOT_* read"
+    assert len(names) >= MIN_DISTINCT_NAMES_READ, f"only {len(names)} distinct names read"
