@@ -32,7 +32,8 @@ theme fails the run, so a new theme cannot opt out of the gate by omission.
 
 Error words (``--alert-text``, the status pill, the SLM's dark bar) are held to
 4.5:1 on every surface of every theme, also over a tint of the status red (#23967);
-the good, warning and info words the same way, and on their pill (#24014, #24016).
+the good, warning and info words the same way, and on their pill (#24016), and plain and quiet text on every surface
+(#24014).
 See ``TEXT_THEMES``.
 
 Usage:
@@ -490,18 +491,20 @@ def _ground_pairs(text: str, fill: str, decls: Dict[str, str]) -> List[Tuple[str
 
 
 def _error_text_pairs(decls: Dict[str, str]) -> List[Tuple[str, str | None, str, str | None]]:
-    """``(text name, its colour, background name, its colour)`` for every place status words stand in one theme."""
+    """``(text name, its colour, background name, its colour)`` for every place words stand in one theme."""
     own = [(f"--{status}-fg", f"--{status}-bg") for status in ("bad", *STATUS_WORDS)]
     if "--slm-bar" in decls:
         own += [(f"--slm-bar-{word}", "--slm-bar") for word in ("alert", "ok", "warn")]
     pairs = [(text, resolve_colour(text, decls), ground, resolve_colour(ground, decls)) for text, ground in own]
+    grounds = [(name, resolve_colour(name, decls)) for name in ERROR_SURFACES]
+    pairs += [(text, resolve_colour(text, decls), *ground) for text in _BODY_TEXT_TOKENS for ground in grounds]
     for text, fill in [(ERROR_TEXT, "error"), *((f"--{status}-fg", name) for status, name in STATUS_WORDS.items())]:
         pairs += _ground_pairs(text, fill, decls)
     return pairs
 
 
 def check_error_text(themes: List[ThemeSpec] = TEXT_THEMES, required: float = AA_NORMAL) -> Tuple[List[str], List[str]]:
-    """Return ``(report_lines, failure_lines)`` for error and status words on every surface of every theme."""
+    """Return ``(report_lines, failure_lines)`` for every word colour on every surface of every theme."""
     lines: List[str] = []
     failures: List[str] = []
     cache: Dict[Path, List] = {}
@@ -515,8 +518,7 @@ def check_error_text(themes: List[ThemeSpec] = TEXT_THEMES, required: float = AA
         failures += [f"{theme.name}: {pair} = {ratio:.2f}:1 < {required}" for ratio, pair in ratios if ratio < required]
         if ratios:
             lines.append(
-                f"[contrast] -- error and status words: {theme.name}: {len(ratios)} pairs, lowest %.2f:1 (%s)"
-                % min(ratios)
+                f"[contrast] -- words on surfaces: {theme.name}: {len(ratios)} pairs, lowest %.2f:1 (%s)" % min(ratios)
             )
     return lines, failures
 

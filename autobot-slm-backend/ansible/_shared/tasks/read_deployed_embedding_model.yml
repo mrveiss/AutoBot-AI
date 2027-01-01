@@ -38,20 +38,24 @@
 - name: "Ask the model server whether the deployed embedding model can embed (#19736)"
   ansible.builtin.shell:
     cmd: |
-      host=""; port=""
-      # Host and port come from the file the model came from (the first that names one, as the read
-      # above picks it), so the probe asks the server THAT file's backend uses, not a mix of files.
+      url=""
+      # The address is asked of the deployed code, for the file the model came from (the first that names
+      # one, as the read above picks it). Code too old to answer, or no interpreter, leaves it "unknown".
       for f in {{ deployed_embedding_env_files | join(' ') }}; do
-        grep -qE '^(export[[:space:]]+)?AUTOBOT_EMBEDDING_MODEL=[^[:space:]]' "$f" 2>/dev/null || continue
-        host=$(grep -m1 -E '^(export[[:space:]]+)?AUTOBOT_OLLAMA_HOST=' "$f" 2>/dev/null \
-          | sed -E "s/^(export[[:space:]]+)?AUTOBOT_OLLAMA_HOST=//; s/\r\$//; s/^[\"']//; s/[\"']\$//")
-        port=$(grep -m1 -E '^(export[[:space:]]+)?AUTOBOT_OLLAMA_PORT=' "$f" 2>/dev/null \
-          | sed -E "s/^(export[[:space:]]+)?AUTOBOT_OLLAMA_PORT=//; s/\r\$//; s/^[\"']//; s/[\"']\$//")
+        v=$(grep -m1 -E '^(export[[:space:]]+)?AUTOBOT_EMBEDDING_MODEL=' "$f" 2>/dev/null \
+          | sed -E "s/^(export[[:space:]]+)?AUTOBOT_EMBEDDING_MODEL=//; s/\r\$//; s/^[\"']//; s/[\"']\$//")
+        [ -n "$v" ] || continue
+        for py in "$SHARED_ROOT/autobot-backend/venv/bin/python" "$SHARED_ROOT/venv/bin/python"; do
+          [ -x "$py" ] || continue
+          # The file is opened here and handed over: the unprivileged interpreter needs no right to it.
+          url=$(cd / && ${RUN_AS:+runuser -u "$RUN_AS" --} env PYTHONPATH="$SHARED_ROOT" \
+            "$py" -m autobot_shared.ssot_ollama_env_file --embedding --service-env < "$f" 2>/dev/null) || url=""
+          [ -z "$url" ] || break  # one that cannot answer leaves it to the next (#23916)
+        done
         break
       done
-      [ -z "$host" ] || [ "$host" = "0.0.0.0" ] && host="$DEFAULT_HOST"
-      body=$(curl -s -m "$PROBE_TIMEOUT_S" -d "{\"model\": \"$MODEL\"}" \
-        "http://${host}:${port:-$DEFAULT_PORT}/api/show" 2>/dev/null) || body=""
+      case "$url" in http://*|https://*) ;; *) echo unknown; exit 0 ;; esac
+      body=$(curl -s -m "$PROBE_TIMEOUT_S" -d "{\"model\": \"$MODEL\"}" "$url/api/show" 2>/dev/null) || body=""
       # A non-empty list only: an empty or absent one says nothing about the model, so "unknown".
       caps=$(printf '%s' "$body" | tr -d '\n' | grep -o '"capabilities":[[:space:]]*\[[[:space:]]*"[^]]*\]')
       if [ -z "$caps" ]; then echo unknown
@@ -59,9 +63,9 @@
       else echo not-embedding; fi
   environment:
     MODEL: "{{ _embedding_model_probe.stdout | trim }}"
-    # The same host/port defaults backend.env.j2 renders, so the probe asks the server the backend uses.
-    DEFAULT_HOST: "{{ backend_ollama_host | default('127.0.0.1') }}"
-    DEFAULT_PORT: "{{ backend_ollama_port | default('11434') }}"
+    # autobot_shared and the backend venvs sit under it; the interpreter runs as the service user, not root.
+    SHARED_ROOT: "{{ (autobot | default({})).base_dir | default('') }}"
+    RUN_AS: "{{ backend_user | default('autobot') }}"
     PROBE_TIMEOUT_S: "{{ embedding_kind_probe_timeout_s | default(5) }}"
   register: _embedding_kind_probe
   changed_when: false

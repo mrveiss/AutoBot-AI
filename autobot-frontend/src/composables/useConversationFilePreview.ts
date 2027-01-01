@@ -4,7 +4,9 @@
  * Preview behaviour for conversation files (#20906, #21159): the server-built text pane, with the bytes
  * (authenticated blob tab or download) as the fallback. The pane state is owned by the latest request.
  */
+import { isHttpError, requireOk } from '@autobot/ui'
 import { ref, type Ref } from 'vue'
+import type { ApiClientType } from '@/plugins/api'
 import type { ConversationFilePreview } from '@/utils/conversationFilePreview'
 import { createLogger } from '@/utils/debugUtils'
 import { useLatestRequest } from './useLatestRequest'
@@ -48,10 +50,7 @@ export interface PreviewFile {
 }
 
 export interface PreviewDeps {
-  api: {
-    get: <T>(url: string) => Promise<T>
-    rawRequest: (url: string, init: { method: string }) => Promise<Response>
-  }
+  api: Pick<ApiClientType, 'call' | 'rawRequest'>
   conversationApi: () => string
   currentSessionId: () => string
   files: Ref<PreviewFile[]>
@@ -70,7 +69,7 @@ async function openAuthenticatedPreview(deps: PreviewDeps, fileId: string, shown
   const tab = window.open('', '_blank')
   try {
     const response = await deps.api.rawRequest(`${deps.conversationApi()}/download/${fileId}`, { method: 'GET' })
-    const blob = new Blob([await response.blob()], { type: shownType })
+    const blob = new Blob([await (await requireOk(response)).blob()], { type: shownType })
     if (!isCurrent()) {
       tab?.close()
       return
@@ -99,7 +98,10 @@ type PreviewFetch = { failed: false; data: ConversationFilePreview | null } | { 
 
 async function fetchPreview(deps: PreviewDeps, fileId: string): Promise<PreviewFetch> {
   try {
-    const data: ConversationFilePreview | null = await deps.api.get(`${deps.conversationApi()}/preview/${fileId}`)
+    const data: ConversationFilePreview | null = await deps.api.call(
+      'get', '/api/conversation-files/conversation/{session_id}/preview/{file_id}',
+      { path: { session_id: deps.currentSessionId(), file_id: fileId } },
+    )
     return { failed: false, data }
   } catch (err: unknown) {
     logger.warn('Preview route failed, falling back to the bytes:', err)
@@ -165,7 +167,8 @@ export function useConversationFilePreview(deps: PreviewDeps) {
       previewLoading.value = false
       const fallback = deps.tr('previewFailed')
       // When the preview request itself failed too, the bytes error is not the whole story: say the preview failed.
-      deps.error.value = routeFailed ? fallback : deps.failureText(err, fallback)
+      // A refusal of the bytes is the server's own answer, so its reason is shown either way (#24278).
+      deps.error.value = routeFailed && !isHttpError(err) ? fallback : deps.failureText(err, fallback)
     } finally {
       if (isCurrent()) pendingFileId = null
     }

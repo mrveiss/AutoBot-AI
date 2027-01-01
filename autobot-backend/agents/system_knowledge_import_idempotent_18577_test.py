@@ -43,7 +43,7 @@ class _FakeKB:
     def get_fact(self, fact_id):
         return {"id": fact_id, "metadata": self.meta.get(fact_id, {})} if fact_id in self.facts else None
 
-    async def store_fact(self, content, metadata=None, fact_id=None):
+    async def store_fact(self, content, metadata=None, fact_id=None, *, near_match=False):
         if self.fail:
             return {"status": "error", "message": "Knowledge operation failed"}
         if self.duplicate:

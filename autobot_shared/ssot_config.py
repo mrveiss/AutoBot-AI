@@ -51,12 +51,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from autobot_shared import deployment_profile as _profile  # #19315/#19316: environment/mode/debug home
 from autobot_shared import postgres_identity as _pg
-from autobot_shared.env_utils import env_int_clamped
+from autobot_shared.env_utils import env_flag, env_int_clamped
 from autobot_shared.log_dir import DEFAULT_LOG_LEVEL, LOGS_DIR_DEFAULT, resolve_logs_dir
 from autobot_shared.paths import install_base_dir, project_root
 from autobot_shared.secret_redaction import RedactedReprMixin
 from autobot_shared.ssot_chat_graph_settings import ChatGraphSettings
-from autobot_shared.ssot_checked_values import LowerCase, PositiveSecondsSettings
+from autobot_shared.ssot_checked_values import LowerCase, PortNumberSettings, PositiveSecondsSettings
 from autobot_shared.ssot_claude_cli import ClaudeCliSettings
 from autobot_shared.ssot_company_os_flags import CompanyOsFeatureFlags
 from autobot_shared.ssot_llm_oauth_config import LlmOAuthConfig
@@ -100,36 +100,32 @@ INSTRUCTION_MODEL = "mistral:7b-instruct"  # RAG, entity extraction, instruction
 SYSTEM_MODEL = "dolphin-llama3:8b"  # System commands, security (uncensored)
 QUALITY_MODEL = DEFAULT_LLM_MODEL  # User-facing chat, research, code analysis
 
-# Truthy env-var values — shared by every boolean flag below.
-_TRUE_VALUES = {"1", "true", "yes"}
 MIN_LLM_TIMEOUT_SECONDS = 1  # the int views of TimeoutConfig.llm (#17419) never round a sub-second value to 0
 # Best-of-N plan selection (#10583)
 # AUTOBOT_PLAN_BEST_OF_N_ENABLED=true  → opt-in path (default: off)
 # AUTOBOT_PLAN_BEST_OF_N_COUNT=3       → number of candidate plans (default: 3, max: 5)
-PLAN_BEST_OF_N_ENABLED: bool = os.environ.get("AUTOBOT_PLAN_BEST_OF_N_ENABLED", "false").lower() in _TRUE_VALUES
+PLAN_BEST_OF_N_ENABLED: bool = env_flag("AUTOBOT_PLAN_BEST_OF_N_ENABLED")
 # Reuse the shared env_int_clamped helper (safe-parse — no import-time crash on
 # bad input — + clamp); do NOT reimplement it locally (#11022 audit follow-up).
 PLAN_BEST_OF_N_COUNT: int = env_int_clamped("AUTOBOT_PLAN_BEST_OF_N_COUNT", 3, 2, 5)
 
 # #10602: ClaimVerifier wiring — adds KB RAG + optional research-agent LLM call per claim.
 # Default OFF because it adds latency/cost; set AUTOBOT_CLAIM_VERIFICATION_ENABLED=true to opt in.
-CLAIM_VERIFICATION_ENABLED: bool = os.environ.get("AUTOBOT_CLAIM_VERIFICATION_ENABLED", "false").lower() in _TRUE_VALUES
+CLAIM_VERIFICATION_ENABLED: bool = env_flag("AUTOBOT_CLAIM_VERIFICATION_ENABLED")
 
 # #10602: Self-improvement write path — pure plumbing, no extra LLM calls until outcomes exist.
 # Default ON.  Set AUTOBOT_SELF_IMPROVEMENT_ENABLED=false to disable.
-SELF_IMPROVEMENT_ENABLED: bool = os.environ.get("AUTOBOT_SELF_IMPROVEMENT_ENABLED", "true").lower() in _TRUE_VALUES
+SELF_IMPROVEMENT_ENABLED: bool = env_flag("AUTOBOT_SELF_IMPROVEMENT_ENABLED", True)
 
 # #11015: Planning context (learned-strategy + similar-trajectory retrieval) at plan time.
 # Kill-switch for the always-on ChromaDB/Redis I/O added by #10580/#10581 — set
 # AUTOBOT_PLANNING_CONTEXT_ENABLED=false to disable the retrieval entirely (e.g. when
 # the vector store is cold/slow). Default ON to preserve the shipped behaviour.
-PLANNING_CONTEXT_ENABLED: bool = os.environ.get("AUTOBOT_PLANNING_CONTEXT_ENABLED", "true").lower() in _TRUE_VALUES
+PLANNING_CONTEXT_ENABLED: bool = env_flag("AUTOBOT_PLANNING_CONTEXT_ENABLED", True)
 
 # #10602: Subagent reflection pass — adds LLM score + optional revision per task.
 # Default OFF; set AUTOBOT_SUBAGENT_REFLECTION_ENABLED=true to opt in.
-SUBAGENT_REFLECTION_ENABLED: bool = (
-    os.environ.get("AUTOBOT_SUBAGENT_REFLECTION_ENABLED", "false").lower() in _TRUE_VALUES
-)
+SUBAGENT_REFLECTION_ENABLED: bool = env_flag("AUTOBOT_SUBAGENT_REFLECTION_ENABLED")
 
 
 class RedactedSettings(RedactedReprMixin, BaseSettings):
@@ -179,7 +175,7 @@ class VMConfig(RedactedSettings):
     _blank_ollama_host = model_validator(mode="before")(without_blank_ollama_host)  # blank is unset (#18357)
 
 
-class PortConfig(RedactedSettings):
+class PortConfig(RedactedSettings, PortNumberSettings):
     """Service port configuration."""
 
     model_config = SettingsConfigDict(env_file=ssot_env_file(), env_file_encoding="utf-8", extra="ignore")
@@ -913,7 +909,7 @@ class CacheL2Config(RedactedSettings):
         alias="AUTOBOT_KB_DEDUP_THRESHOLD",
         description=(
             "Cosine similarity threshold for KB fact deduplication (0.5-1.0). "
-            "Facts whose nearest ChromaDB neighbour exceeds this score are skipped."
+            "Applies where a caller asks for it: a single fact whose nearest neighbour exceeds this score is skipped."
         ),
     )
 
@@ -1071,7 +1067,7 @@ class PermissionMode(str, Enum):
     - ACCEPT_EDITS: Auto-approve file edit operations for session
     - PLAN: Read-only mode - no modifications allowed
     - DONT_ASK: Auto-approve all commands (ADMIN ONLY - dangerous)
-    - BYPASS: Skip all security checks (ADMIN ONLY - very dangerous)
+    - BYPASS: Skip every question; deny rules still refuse (ADMIN ONLY)
     """
 
     DEFAULT = "default"
@@ -1142,9 +1138,9 @@ class PermissionConfig(RedactedSettings):
 
     # Permission rules file path (relative to project root)
     rules_file: str = Field(
-        default="config/permission_rules.yaml",
+        default="",
         alias="AUTOBOT_PERMISSION_RULES_FILE",
-        description="Path to permission rules YAML file",
+        description="Extra permission rules YAML file, added to the base ruleset",
     )
 
     # Admin-only modes - users without admin role cannot use these
@@ -1816,11 +1812,9 @@ class MiscConfig(RedactedSettings, MiscSplitSettings):
         default=SERVICE_AUTH_ENFORCEMENT_MODE_DEFAULT,
         alias="SERVICE_AUTH_ENFORCEMENT_MODE",
         description=(
-            "Master switch for service-auth enforcement, compared case-insensitively "
-            "against the literal 'true'. ANY other value - including the empty "
-            "string - explicitly DISABLES enforcement and selects LOGGING MODE: "
-            "unauthenticated service calls are logged and allowed through. "
-            "Issue #13335."
+            "Master switch for service-auth enforcement, on by default. 0/false/no/off "
+            "DISABLES it and selects LOGGING MODE: unauthenticated service calls are "
+            "logged and allowed through. Blank or unreadable keeps it on. Issue #13335."
         ),
     )
     service_auth_override_token: str = Field(default="", alias="SERVICE_AUTH_OVERRIDE_TOKEN")

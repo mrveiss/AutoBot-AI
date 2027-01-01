@@ -106,8 +106,8 @@ You are helping diagnose and resolve AutoBot issues. Focus on systematic debuggi
 *Symptom*: Services can't reach other VMs
 
 *Diagnosis Steps*:
-1. Test network: `ping 172.16.168.XX` from each VM
-2. Check SSH connectivity: `ssh -i ~/.ssh/autobot_key autobot@172.16.168.XX`
+1. Test network: `ping <address>` from each machine to the others; the addresses are under Test Connectivity
+2. Check SSH connectivity: `ssh -i ~/.ssh/autobot_key autobot@<address>`
 3. Verify firewall rules on each VM
 4. Check Docker network configuration
 
@@ -184,7 +184,9 @@ journalctl -u autobot -f
 **Test Connectivity:**
 ```bash
 # Network test
-for i in {20..25}; do ping -c 1 172.16.168.$i; done
+for address in {{ vm_main }} {{ vm_frontend }} {{ vm_npu }} {{ vm_redis }} {{ vm_aistack }} {{ vm_browser }}; do
+  ping -c 1 "$address"
+done
 
 # SSH test
 ssh -i ~/.ssh/autobot_key autobot@{{ vm_frontend }} 'echo OK'

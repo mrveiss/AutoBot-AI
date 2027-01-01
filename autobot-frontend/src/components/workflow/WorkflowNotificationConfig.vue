@@ -147,12 +147,10 @@
       <div class="config-actions">
         <BaseButton
           size="sm"
+          :loading="saving"
           :disabled="saving || hasValidationErrors"
           @click="handleSave"
         >
-          <svg v-if="saving" class="spinner" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" stroke-dasharray="30 70" />
-          </svg>
           {{ saving ? $t('workflow.notifications.saving') : $t('workflow.notifications.save') }}
         </BaseButton>
         <span v-if="saveSuccess" class="save-success">
@@ -476,11 +474,6 @@ watch(saveSuccess, (val) => {
   width: 1.25rem;
   height: 1.25rem;
   animation: spin 0.8s linear infinite;
-}
-
-.config-actions .spinner {
-  width: 1rem;
-  height: 1rem;
 }
 
 @keyframes spin {

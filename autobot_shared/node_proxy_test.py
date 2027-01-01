@@ -94,6 +94,22 @@ def test_key_headers_send_the_key_only_when_configured(monkeypatch) -> None:
     assert node_proxy.key_headers() == {}
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("url", "this_machine", "sent"),
+    [
+        ("https://node.example.com:8443", False, True),
+        ("http://node.example.com:8001", True, True),
+        ("http://node.example.com:8001", False, False),
+    ],
+)
+async def test_the_key_never_goes_over_plain_http_to_another_host(monkeypatch, url, this_machine, sent) -> None:
+    """#22474: the registry's own listing requests carry the key, and their URL may name another host."""
+    monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", "k")
+    monkeypatch.setattr(node_proxy, "is_local_host", lambda _url: this_machine)
+    assert await node_proxy.key_headers_for(url) == ({"X-Internal-API-Key": "k"} if sent else {})
+
+
 @pytest.mark.parametrize("value,expected", [("true", False), ("TRUE", False), ("false", True), ("", True)])
 def test_only_the_documented_opt_out_disables_verification(monkeypatch, value: str, expected: bool) -> None:
     monkeypatch.setenv("AUTOBOT_SKIP_TLS_VERIFY", value)

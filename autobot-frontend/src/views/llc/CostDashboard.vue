@@ -399,7 +399,7 @@ function eventMoney(total: number): string {
 }
 
 const agentTotals = computed(() => {
-  const map: Record<string, number> = {}
+  const map: Record<string, number> = Object.create(null)
   for (const ev of costEvents.value) {
     map[ev.agent_id] = ownValue(map, ev.agent_id, 0) + costOf(ev)
   }

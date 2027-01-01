@@ -5,7 +5,7 @@
 """Env vars for the bounds on files attached to a chat message (chat_workflow/limits.py, #20195).
 
 A sibling of ``env_registry_backend_services.py``, which sat too close to the file-size ceiling to take
-them; it imports this module.
+them; it imports this module. The largest file a conversation stores (#22202) is here too.
 """
 
 from __future__ import annotations
@@ -65,6 +65,20 @@ register_env_var(
         description=(
             "Bytes of one attached file on disk that text extraction is attempted for "
             "(chat_workflow/limits.py, #20195). A larger file is reported to the user and never read. Minimum 1."
+        ),
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CONVERSATION_FILE_MAX_BYTES",
+        type=int,
+        default=50 * 1024 * 1024,
+        range=(1, None),
+        description=(
+            "Bytes of one file that a conversation stores (conversation_file_quota.py, #22202). How much of a file "
+            "the chat reads is AUTOBOT_CHAT_ATTACHMENT_MAX_FILE_BYTES. Minimum 1."
         ),
         component="backend",
     )

@@ -14,6 +14,7 @@ import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PollingPausedAlert, createLogger, saveTextFile } from '@autobot/ui'
 import { throwUnlessLoaded, useDashboardPoller } from '@/composables/useDashboardPoller'
+import { useFigureText } from '@/composables/useFigureText'
 import { useFleetMetrics } from '@/composables/useFleetMetrics'
 import FleetMetricsCard from '@/components/monitoring/FleetMetricsCard.vue'
 import NodeMetricsGrid from '@/components/monitoring/NodeMetricsGrid.vue'
@@ -33,6 +34,7 @@ const {
 } = useFleetMetrics({ autoFetch: false, pollInterval: 0 })
 
 const { t } = useI18n()
+const shown = useFigureText()
 
 const showNPUMetrics = ref(false)
 const REFRESH_INTERVAL_MS = MONITORING_POLL_INTERVAL_MS
@@ -40,7 +42,7 @@ const REFRESH_INTERVAL_MS = MONITORING_POLL_INTERVAL_MS
 async function loadMetrics() {
   const loaded = await refreshMetrics()
   // Check if NPU nodes exist
-  if (npuFleetMetrics.value && npuFleetMetrics.value.total_npu_nodes > 0) {
+  if (npuFleetMetrics.value && npuFleetMetrics.value.total_nodes) {
     showNPUMetrics.value = true
   }
   return loaded
@@ -180,26 +182,26 @@ onMounted(() => metricsPoller.start(''))
         <div class="space-y-2">
           <div class="text-sm font-medium text-autobot-text-tertiary">{{ $t('monitoring.metricsDetailsView.nPUNodes') }}</div>
           <div class="text-3xl font-bold text-autobot-text-primary">
-            {{ npuFleetMetrics.online_npu_nodes }}/{{ npuFleetMetrics.total_npu_nodes }}
+            {{ npuFleetMetrics.online_nodes }}/{{ npuFleetMetrics.total_nodes }}
           </div>
           <div class="text-xs text-autobot-text-secondary">{{ $t('monitoring.metricsDetailsView.online') }}</div>
         </div>
         <div class="space-y-2">
-          <div class="text-sm font-medium text-autobot-text-tertiary">{{ $t('monitoring.metricsDetailsView.activeWorkers') }}</div>
+          <div class="text-sm font-medium text-autobot-text-tertiary">{{ $t('fleet.nPUPerformanceMetrics.avgLatencyMs') }}</div>
           <div class="text-3xl font-bold text-autobot-text-primary">
-            {{ npuFleetMetrics.active_workers }}/{{ npuFleetMetrics.total_workers }}
+            {{ shown(npuFleetMetrics.avg_latency_ms, 1) }}
           </div>
         </div>
         <div class="space-y-2">
           <div class="text-sm font-medium text-autobot-text-tertiary">{{ $t('monitoring.metricsDetailsView.avgUtilization') }}</div>
           <div class="text-3xl font-bold text-autobot-primary">
-            {{ npuFleetMetrics.avg_utilization_percent.toFixed(1) }}%
+            {{ shown(npuFleetMetrics.avg_utilization, 1, '%') }}
           </div>
         </div>
         <div class="space-y-2">
           <div class="text-sm font-medium text-autobot-text-tertiary">{{ $t('monitoring.metricsDetailsView.totalInferences') }}</div>
           <div class="text-3xl font-bold text-autobot-text-primary">
-            {{ npuFleetMetrics.total_inferences.toLocaleString() }}
+            {{ shown(npuFleetMetrics.total_inference_count) }}
           </div>
         </div>
       </div>

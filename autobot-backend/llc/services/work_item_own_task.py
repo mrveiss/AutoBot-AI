@@ -14,11 +14,13 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
+from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value, delete_if_value
+from security.named_company import parse_uuid
 
 from ..exceptions import PublicMessageMixin
 from ..models.enums import AssigneeType, WorkItemStatus
@@ -58,6 +60,18 @@ class CheckoutConflict(PublicMessageMixin, Exception):
     Public: the holder is a member or agent of the company the caller is already authorised for, and
     telling the caller who holds the item is the route's contract.
     """
+
+
+def locked_item_query(work_item_id: str, company_id: object) -> Select:
+    """The company's item under its row lock, read fresh even when this session already holds a copy of it (#21645).
+
+    A caller with a change on the item it has not flushed must flush first: this read would drop it.
+    """
+    query = select(LLCWorkItem).where(
+        LLCWorkItem.id == uuid.UUID(work_item_id), LLCWorkItem.company_id == parse_uuid(company_id)
+    )  # no company, or a malformed one, matches no row
+    query = query.with_for_update()
+    return query.execution_options(populate_existing=True)
 
 
 def refuse_past_reviewer(item: LLCWorkItem, acting_user: Optional[uuid.UUID], new_status: WorkItemStatus) -> None:
@@ -234,6 +248,13 @@ def checkout_fence_value(agent_id: str, run_id: Optional[str]) -> str:
     """
     ensure_fence_safe_agent_id(agent_id)
     return f"{agent_id}{_FENCE_GENERATION_SEP}{run_id}" if run_id else agent_id
+
+
+async def fence_refusal(get: Any, session: AsyncSession, item_id: str, company_id: str, holder: str) -> Exception:
+    """The refusal for a fence *holder* keeps: only the item's own company learns that it is held, and by whom."""
+    if await get(session, item_id, company_id=company_id) is None:
+        return CompanyOsNotFound(f"Work item {item_id} not found")
+    return CheckoutConflict(f"Work item {item_id} is already held by {holder}")
 
 
 async def drop_fence(redis: Any, key: str, value: str, acquired: bool) -> None:

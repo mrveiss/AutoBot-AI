@@ -124,7 +124,7 @@ const deletingIds = ref<Set<string>>(new Set())
 // ---------------------------------------------------------------------------
 
 const storeCounts = computed(() => {
-  const counts: Record<string, number> = {}
+  const counts: Record<string, number> = Object.create(null)
   for (const m of memories.value) {
     counts[m.store] = ownValue(counts, m.store, 0) + 1
   }

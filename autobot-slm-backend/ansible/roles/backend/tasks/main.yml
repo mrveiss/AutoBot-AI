@@ -20,6 +20,23 @@
   ansible.builtin.import_tasks: core_capture.yml
   tags: ['backend', 'diagnostics']
 
+# #23757: before anything syncs, chowns, deletes .pyc files in or rebuilds the backend tree: the copy an interrupted
+# update left is the venv that worked. `always`, so that no tag selection can start the service without it.
+- name: "Backend | Put back a venv an interrupted install left (#23757)"
+  ansible.builtin.include_tasks:
+    file: ../../_shared/tasks/venv_recover_interrupted.yml
+    apply:
+      tags: [always]
+  vars:
+    venv_path: "{{ backend_code_dir }}/venv"
+  tags: [always]
+
+- name: "Backend | Stop this host while an interrupted install cannot be put back (#23757)"
+  ansible.builtin.assert:
+    that: venv_recover_error | length == 0
+    fail_msg: "{{ venv_recover_error }}. Fix the cause and run again; the copy is kept."
+  tags: [always]
+
 # ============================================================
 # Per-role service account  (#926 Phase 4)
 # ============================================================
@@ -306,11 +323,10 @@
 # out-of-box. Previously the unit was deployed after the MVA-1633 start task, so
 # first-run on a clean node failed: "Could not find the requested service
 # autobot-backend". Tagged backend,config so tag-filtered runs register it too.
-# #13765: the unit below derives MemoryHigh/MemoryMax from ansible_memtotal_mb.
-# A full role run normally has facts, but this role is also reached with
-# gather_facts disabled, and an absent fact renders NO limits while looking
-# exactly like a deliberately-unlimited small host. Same include as
-# unit_only.yml so there is one place that guarantees the fact.
+# #13765: the unit below derives MemoryHigh/MemoryMax from host_memtotal_mb.
+# An absent value renders NO limits while looking exactly like a
+# deliberately-unlimited small host. Same include as
+# unit_only.yml so there is one place that guarantees the value.
 - name: "Backend | Resolve host memory before rendering the unit (#13765)"
   ansible.builtin.include_tasks:
     file: memory_limits.yml
@@ -522,6 +538,19 @@
       app_log_dir_group: "{{ backend_group }}"
     tags: ['backend', 'config']
 
+  - name: "Backend | Keep the Redis address in use, or take the fleet's (#24030)"
+    ansible.builtin.include_tasks:
+      file: ../../../_shared/tasks/keep_redis_address.yml
+      apply:
+        tags: ['backend', 'config']
+    vars:
+      redis_address_for: backend
+      redis_address_var: backend_redis_host
+      redis_address_files:
+        - "{{ backend_code_dir | default(backend_install_dir) }}/.env"
+        - "{{ autobot_backend_env_file }}"
+    tags: ['backend', 'config']
+
   - name: "Backend | Deploy /etc/autobot/autobot-backend.env"
     ansible.builtin.template:
       src: backend.env.j2
@@ -530,30 +559,10 @@
       owner: root
       group: "{{ backend_service_account }}"
     diff: false  # the env carries secrets (#20941)
+    when: redis_address_readable | default(true) | bool  # #24030: left alone when its address cannot be read
     tags: ['backend', 'config']
     vars:
       internal_api_key_render: "{{ (internal_api_key_by_file | default({})).get(autobot_backend_env_file, internal_api_key_resolved | default(autobot_internal_api_key)) }}"  # #20750: the file keeps its key
-
-  # Issue #2953: Write deployment.mode into config/config.yaml so the backend
-  # config loader can read it without relying on env alone.
-  - name: "Backend | Ensure config directory exists"
-    ansible.builtin.file:
-      path: "{{ backend_code_dir }}/config"
-      state: directory
-      mode: "0755"
-      owner: "{{ backend_user }}"
-      group: "{{ backend_group }}"
-    tags: ['backend', 'config']
-
-  - name: "Backend | Write deployment section to config/config.yaml (#2953)"
-    ansible.builtin.template:
-      src: config.yaml.j2
-      dest: "{{ backend_code_dir }}/config/config.yaml"
-      mode: "0644"
-      owner: "{{ backend_user }}"
-      group: "{{ backend_group }}"
-      force: false  # Never overwrite an existing config.yaml — it may have user customisations
-    tags: ['backend', 'config']
 
   # ============================================================
   # Backend-specific system dependencies (Python 3.14 now in shared Phase 0)
@@ -600,15 +609,9 @@
         - xvfb
         - x11-utils
         - x11-apps
-        # Audio / voice processing (PyAudio, librosa, Whisper)
-        - ffmpeg
-        - libsndfile1
+        # Headers for building the audio bindings; the run-time packages are in the lists read below (#19866)
         - libsndfile1-dev
         - portaudio19-dev
-        # Text-to-speech engine for pyttsx3 (#10566): without espeak-ng the backend
-        # reports "no speech voices installed" and TTS output is unavailable.
-        - espeak-ng
-        - espeak-ng-data
         # OCR / CAPTCHA solver (tesseract, Issue #206)
         - tesseract-ocr
         - libtesseract-dev
@@ -618,6 +621,23 @@
         # of a REMOTE (colocated SLM) Postgres before Alembic upgrades (#10045)
         - postgresql-client
       state: present
+    tags: ['backend', 'packages']
+
+  # #19866: a component declares its own run-time packages in a list file, read on the controller. This role
+  # installs what the files hold and names no component. A missing file fails the task.
+  - name: "Backend | Read the system packages components declare (#19866)"
+    ansible.builtin.set_fact:
+      _backend_declared_packages: >-
+        {{ _backend_declared_packages | default([])
+           + (lookup('file', item).splitlines() | map('trim') | reject('match', '^(#|$)') | list) }}
+    loop: "{{ backend_system_package_lists }}"
+    tags: ['backend', 'packages']
+
+  - name: "Backend | Install the declared system packages (#19866)"
+    ansible.builtin.apt:
+      name: "{{ _backend_declared_packages }}"
+      state: present
+    when: _backend_declared_packages | default([]) | length > 0
     tags: ['backend', 'packages']
 
 
@@ -655,6 +675,7 @@
         - "--exclude=*.egg-info"
         - "--exclude=.git"
         - "--exclude=venv"
+        - "--exclude=/config/config.yaml"  # #23815: a host's copy is never overwritten
     notify:
       - restart backend
       - restart celery
@@ -731,6 +752,7 @@
         - "--chmod=o-w"  # #19503
         - "--exclude=__pycache__"
         - "--exclude=*.pyc"
+        - "--exclude=/config.yaml"  # #23815: a host's copy is never overwritten
     notify: restart backend
     tags: ['backend', 'deploy']
 
@@ -854,28 +876,11 @@
       owner: "{{ backend_user }}"
       group: "{{ backend_group }}"
 
-  # Issue #3873: permission_rules.yaml is read from /opt/autobot/config/ at
-  # runtime (three levels up from services/permission_matcher.py).  The clean
-  # task that previously wiped /opt/autobot/config has been removed; this task
-  # ensures the directory and file are always present after each deploy.
-  - name: "Backend | Ensure {{ autobot.base_dir }}/config directory exists (#3873)"
-    ansible.builtin.file:
-      path: "{{ backend_install_dir | dirname }}/config"
-      state: directory
-      mode: "0755"
-      owner: "{{ backend_user }}"
-      group: "{{ backend_group }}"
-    tags: ['backend', 'config']
-
-  - name: "Backend | Deploy permission_rules.yaml to infrastructure config path (#3873)"
-    ansible.builtin.copy:
-      # #18556: one copy, in the backend tree.
-      src: "{{ code_source_dir }}/autobot-backend/config/permission_rules.yaml"
-      dest: "{{ backend_install_dir | dirname }}/config/permission_rules.yaml"
-      mode: "0644"
-      owner: "{{ backend_user }}"
-      group: "{{ backend_group }}"
-    notify: restart backend
+  - name: "Backend | Deploy the base permission ruleset (#3873, #17852)"
+    ansible.builtin.include_tasks:
+      file: permission_rules.yml
+      apply:
+        tags: ['backend', 'config']
     tags: ['backend', 'config']
 
   - name: Check if backend code already synced
@@ -898,6 +903,8 @@
     ansible.builtin.include_role:
       name: python_interpreter
       tasks_from: resolve
+      apply:
+        tags: [always]
     tags: ['always']
 
   - name: Check if venv directory itself is a symlink (legacy layout)
@@ -1036,10 +1043,10 @@
   - name: Create filtered backend requirements (on the controller, #17242, #17331)
     ansible.builtin.shell:
       cmd: >-
-        bash {{ code_source_dir }}/scripts/build-filtered-requirements.sh
-        {{ code_source_dir }}/autobot-backend/requirements.txt
-        {{ code_source_dir }}
-        {{ autobot.base_dir }}
+        bash {{ code_source_dir | quote }}/scripts/build-filtered-requirements.sh
+        {{ code_source_dir | quote }}/autobot-backend/requirements.txt
+        {{ code_source_dir | quote }}
+        {{ autobot.base_dir | quote }}
         > /tmp/filtered-requirements.{{ inventory_hostname }}.{{ _req_run_id }}.txt
     changed_when: false
     delegate_to: localhost
@@ -1072,6 +1079,27 @@
     timeout: 600  # Issue #2835: prevent indefinite hang on dependency resolution conflicts
     register: pip_install_result
 
+  # #23815: after the venv, which the script runs in. The move comes before the template, so an
+  # operator's values are not shadowed by a freshly written file.
+  - name: "Backend | Move config.yaml values to the config home (#23815)"
+    ansible.builtin.include_tasks:
+      file: config_adopt.yml
+      apply:
+        tags: ['backend', 'config']
+    tags: ['backend', 'config']
+
+  - name: "Backend | Write config.yaml when the config home has none (#2953, #23815)"
+    ansible.builtin.template:
+      src: config.yaml.j2
+      dest: "{{ backend_config_home }}/config.yaml"
+      mode: "0644"
+      owner: "{{ backend_user }}"
+      group: "{{ backend_group }}"
+      force: false  # never over an existing file: it holds what the operator and the backend saved
+    # After a move that failed, a freshly written file would win over the operator's values next time.
+    when: not (_backend_config_adopted.stdout | default('') is match('NOT moved'))
+    tags: ['backend', 'config']
+
   # #23661: optional media libraries, on their own step so they never gate the deploy. Same generate-on-the-
   # controller path as the manifest above (#17242).
   - name: "Backend | Optional media libraries (#23661)"
@@ -1079,10 +1107,10 @@
       - name: "Backend | Filter requirements-media.txt on the controller (#23661)"
         ansible.builtin.shell:
           cmd: >-
-            bash {{ code_source_dir }}/scripts/build-filtered-requirements.sh
-            {{ code_source_dir }}/autobot-backend/requirements-media.txt
-            {{ code_source_dir }}
-            {{ autobot.base_dir }}
+            bash {{ code_source_dir | quote }}/scripts/build-filtered-requirements.sh
+            {{ code_source_dir | quote }}/autobot-backend/requirements-media.txt
+            {{ code_source_dir | quote }}
+            {{ autobot.base_dir | quote }}
             > /tmp/filtered-requirements-media.{{ inventory_hostname }}.{{ _req_run_id }}.txt
         changed_when: false
         delegate_to: localhost
@@ -1120,69 +1148,17 @@
   # silently kept the CPU-only torch from requirements.txt. vllm itself stays
   # opt-in (#10251/#10287) since it drags the CUDA toolkit + extra wheels, but
   # CUDA torch/torchvision install whenever a GPU is present, vLLM or not.
-  # nvidia-smi exits rc != 0 when no GPU is present; the result only gates the
-  # optional GPU-reqs installs below, so a non-zero rc is expected on CPU nodes.
-  - name: "Backend | Detect NVIDIA GPU (#10288, #15162, #19731)"
-    ansible.builtin.include_tasks: ../../_shared/tasks/detect_nvidia_gpu.yml
-    when: backend_has_gpu == "auto"
-
-  - name: "Backend | Resolve GPU availability (#10288, #15162)"
-    ansible.builtin.set_fact:
-      backend_gpu_available: "{{ (nvidia_smi_probe.rc | default(1)) == 0 and (nvidia_smi_probe.stdout | default('') | trim | length > 0) if backend_has_gpu == 'auto' else (backend_has_gpu | bool) }}"
-
-  # Install CUDA-built torch/torchvision whenever a GPU is present, regardless
-  # of vLLM. This is the fix for #15162: a GPU host that does not opt into
-  # vLLM used to keep the CPU-only torch from requirements.txt with nothing
-  # reporting the downgrade. Uses the repo-root requirements-gpu-torch.txt from
-  # code_source (sibling of the autobot-backend subtree; not part of the
-  # backend code rsync).
-  # #17243: these three manifests sit at the REPO ROOT inside code_source. The
-  # backend sync copies only code_source/autobot-backend/, so on a non-manager
-  # backend the root-level files are absent and pip aborts -- the same defect as
-  # #17242, one directory up, and missed by the first sweep because these are
-  # `pip:` tasks rather than shell ones. Stage them from the controller.
-  # These three manifests sit at the REPO ROOT inside code_source, which is the
-  # controller's checkout; the backend sync copies only autobot-backend/, so the
-  # root-level files are absent on a non-manager backend and pip aborts (#17243).
-  #
-  # Filtered through the canonical script rather than copied raw: a file copied
-  # out of the repo lands at a different depth, so any relative -c/-r include it
-  # gains later would resolve somewhere else (#14272). requirements-gpu-torch.txt
-  # carries `-c constraints/shared.txt` since #19330, so the rewrite is load-bearing:
-  # it points that include at the staged constraints file on the node.
-  #
-  # One task per manifest, not a loop: a loop renders the destination as a
-  # template, and the manifest-resolution guard cannot tie that back to the
-  # manifest it carries.
-  - name: "Backend | Filter requirements-gpu-torch.txt on the controller (#17243)"
-    ansible.builtin.shell:
-      cmd: >-
-        bash {{ code_source_dir }}/scripts/build-filtered-requirements.sh
-        {{ code_source_dir }}/requirements-gpu-torch.txt
-        {{ code_source_dir }}
-        {{ autobot.base_dir }}
-        > /tmp/filtered-requirements-gpu-torch.{{ inventory_hostname }}.{{ _req_run_id }}.txt
-    changed_when: false
-    delegate_to: localhost
-    become: false
-    when: backend_gpu_available | default(false) | bool
-
-  - name: "Backend | Stage filtered requirements-gpu-torch.txt onto the target (#17243)"
-    ansible.builtin.copy:
-      src: "/tmp/filtered-requirements-gpu-torch.{{ inventory_hostname }}.{{ _req_run_id }}.txt"
-      dest: "{{ backend_code_dir }}/filtered-requirements-gpu-torch.txt"
-      owner: "{{ backend_user }}"
-      mode: "0644"
-    become: true
-    when: backend_gpu_available | default(false) | bool
+  # Detection and the CUDA torch install are in gpu_torch.yml, which the builtin update runs too (#23757).
+  - name: "Backend | GPU detection and CUDA torch (#15162, #23757)"
+    ansible.builtin.include_tasks: gpu_torch.yml
 
   - name: "Backend | Filter requirements-gpu-faiss.txt on the controller (#17243)"
     ansible.builtin.shell:
       cmd: >-
-        bash {{ code_source_dir }}/scripts/build-filtered-requirements.sh
-        {{ code_source_dir }}/requirements-gpu-faiss.txt
-        {{ code_source_dir }}
-        {{ autobot.base_dir }}
+        bash {{ code_source_dir | quote }}/scripts/build-filtered-requirements.sh
+        {{ code_source_dir | quote }}/requirements-gpu-faiss.txt
+        {{ code_source_dir | quote }}
+        {{ autobot.base_dir | quote }}
         > /tmp/filtered-requirements-gpu-faiss.{{ inventory_hostname }}.{{ _req_run_id }}.txt
     changed_when: false
     delegate_to: localhost
@@ -1201,10 +1177,10 @@
   - name: "Backend | Filter requirements-gpu.txt on the controller (#17243)"
     ansible.builtin.shell:
       cmd: >-
-        bash {{ code_source_dir }}/scripts/build-filtered-requirements.sh
-        {{ code_source_dir }}/requirements-gpu.txt
-        {{ code_source_dir }}
-        {{ autobot.base_dir }}
+        bash {{ code_source_dir | quote }}/scripts/build-filtered-requirements.sh
+        {{ code_source_dir | quote }}/requirements-gpu.txt
+        {{ code_source_dir | quote }}
+        {{ autobot.base_dir | quote }}
         > /tmp/filtered-requirements-gpu.{{ inventory_hostname }}.{{ _req_run_id }}.txt
     changed_when: false
     delegate_to: localhost
@@ -1219,41 +1195,6 @@
       mode: "0644"
     become: true
     when: backend_gpu_available | default(false) | bool
-
-  # #20082: a large download can drop or run out of disk. Retry it, and name the room left if it fails.
-  - name: "Backend | Install CUDA torch requirements (requirements-gpu-torch.txt) (#15162)"
-    ansible.builtin.pip:
-      requirements: "{{ backend_code_dir }}/filtered-requirements-gpu-torch.txt"
-      # #19805: `==2.14.1` also matches an installed +cpu build, so without --upgrade pip keeps it.
-      extra_args: "--upgrade --index-url {{ backend_torch_cuda_index_url }}"
-      virtualenv: "{{ backend_code_dir }}/venv"
-      # #16641: see "Upgrade pip" above.
-      virtualenv_command: "{{ python_interpreter_binary }} -m venv"
-    become_user: "{{ backend_user }}"
-    environment:
-      PIP_DEFAULT_TIMEOUT: "120"
-    timeout: 1800  # CUDA-built torch is large
-    when: backend_gpu_available | default(false) | bool
-    register: _gpu_torch_install
-    until: _gpu_torch_install is succeeded
-    retries: "{{ backend_torch_install_retries }}"
-    delay: "{{ backend_torch_install_retry_delay }}"
-    ignore_errors: true
-
-  - name: "Backend | Read the free disk space for a failed CUDA torch install"
-    ansible.builtin.command:
-      cmd: "df -h --output=avail {{ backend_code_dir }}"
-    register: _gpu_torch_disk
-    changed_when: false
-    failed_when: false
-    when: _gpu_torch_install is failed
-
-  - name: "Backend | Stop this host, naming the failed CUDA torch install"
-    ansible.builtin.fail:
-      msg: >-
-        Installing CUDA torch failed after {{ backend_torch_install_retries }} retries.
-        Free space for {{ backend_code_dir }}: {{ _gpu_torch_disk.stdout_lines | default([]) | last | default('unknown') }}.
-    when: _gpu_torch_install is failed
 
   # Install GPU-built faiss whenever a GPU is present, the same gate as CUDA
   # torch above and independent of vLLM (#15163: gpu_vector_search.py's
@@ -1377,6 +1318,8 @@
   - name: "Backend | Configure PostgreSQL for user management (#2953)"
     ansible.builtin.include_role:
       name: postgresql
+      apply:
+        tags: [backend, postgresql]
     vars:
       db_user: "{{ backend_postgres_user | default('autobot_app') }}"
       db_env_prefix: "AUTOBOT"
@@ -1502,6 +1445,7 @@
       owner: "{{ backend_user }}"
       group: "{{ backend_group }}"
     diff: false  # the env carries secrets (#20941)
+    when: redis_address_readable | default(true) | bool  # #24030: left alone when its address cannot be read
     tags: ['backend', 'config']  # No backup: true (#20517): each render left another copy of the secrets
     vars:
       internal_api_key_render: "{{ (internal_api_key_by_file | default({})).get((backend_code_dir | default(backend_install_dir)) ~ '/.env', internal_api_key_resolved | default(autobot_internal_api_key)) }}"  # #20750: the file keeps its key
@@ -1601,12 +1545,22 @@
     # guard can never itself abort the `always` (the always must never fail-out).
     # Tagged backend,config to match the MVA-1633 stop above, so any run that can
     # stop the service (backend/config tags, or a full run) also runs the guard.
+    # #23757: a venv a failed put-back left without an interpreter cannot start; the failure above stays the report.
+    - name: "Backend | See that the venv still has its interpreter (#23757)"
+      ansible.builtin.stat:
+        path: "{{ backend_code_dir }}/venv/bin/python"
+        follow: true
+      register: _backend_interpreter
+      failed_when: false
+      tags: ['backend', 'config']
+
     - name: "Backend | Always-restart guard so backend can't be left dead (#12139)"
       ansible.builtin.systemd:
         name: autobot-backend
         state: started
         daemon_reload: true
       failed_when: false
+      when: _backend_interpreter.stat.exists | default(true)
       tags: ['backend', 'config']
 
 # Issue #863: Deploy Celery worker service for background tasks
@@ -1825,6 +1779,18 @@
   failed_when: false
   changed_when: false
   tags: ['backend', 'cognition-seed']
+
+# #23757: after every pip step of this provision. A copy an interrupted update left must not come back later.
+- name: "Backend | Clear the venv copies an interrupted update left"
+  ansible.builtin.include_tasks:
+    file: ../../_shared/tasks/venv_clear_copies.yml
+    apply:
+      tags: [backend, deps]
+  vars:
+    venv_path: "{{ backend_code_dir }}/venv"
+    venv_user: "{{ backend_user }}"
+    venv_import_check: import torch
+  tags: [backend, deps]
 
 # ==========================================================
 # Post-deploy smoke test (#3687)

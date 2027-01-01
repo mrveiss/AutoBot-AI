@@ -1365,34 +1365,35 @@ WebSocket-based real-time updates.
 
 ### API Endpoints
 
-All endpoints are under `/api/operations`.
+All endpoints are under `/api/long-running`. Each needs a login; starting work needs an admin.
 
 | Method      | Path                           | Description                              |
 |-------------|--------------------------------|------------------------------------------|
-| `POST`      | `/codebase/index`              | Start codebase indexing                  |
+| `POST`      | `/codebase/index`              | Answers 501 until #17023                 |
 | `POST`      | `/testing/comprehensive`       | Start comprehensive test suite           |
-| `POST`      | `/knowledge-base/populate`     | Start knowledge base population          |
-| `POST`      | `/security/scan`               | Start security scan                      |
+| `POST`      | `/knowledge-base/populate`     | Answers 501 until #17023                 |
+| `POST`      | `/security/scan`               | Answers 501 (#17023)                     |
 | `POST`      | `/migrate/existing`            | Migrate legacy timeout-based operation   |
 | `GET`       | `/{operation_id}`              | Get operation status                     |
 | `GET`       | `/`                            | List operations with filters             |
 | `POST`      | `/{operation_id}/cancel`       | Cancel a running operation               |
 | `POST`      | `/{operation_id}/resume`       | Resume from latest checkpoint            |
 | `WebSocket` | `/{operation_id}/progress`     | Real-time progress stream                |
-| `GET`       | `/health`                      | Health check for operations service      |
 
 ### Starting a Long-Running Operation
 
+Service health is the `long_running` entry of `/api/system/health`.
+
+Codebase indexing is not started here: `/codebase/index` answers `501 Not Implemented` until #17023.
+A test suite run is started like this:
+
 ```bash
-curl -sk -X POST https://<backend-ip>:8443/api/operations/codebase/index \
+curl -sk -X POST https://<backend-ip>:8443/api/long-running/testing/comprehensive \
     -H "Authorization: Bearer $TOKEN" \
     -H "Content-Type: application/json" \
     -d '{
-        "codebase_path": "/opt/autobot",
-        "file_patterns": ["*.py", "*.js", "*.vue", "*.ts"],
-        "include_tests": true,
-        "include_docs": true,
-        "max_file_size": 1048576,
+        "test_path": "autobot-backend/tests",
+        "test_patterns": ["test_*.py"],
         "priority": "normal"
     }'
 ```
@@ -1410,26 +1411,26 @@ Response:
 
 ```javascript
 const ws = new WebSocket(
-    `wss://<backend-ip>:8443/api/operations/${operationId}/progress`
+    `wss://<backend-ip>:8443/api/long-running/${operationId}/progress`
 );
 
 ws.onmessage = (event) => {
     const message = JSON.parse(event.data);
-    if (message.type === "current_progress") {
-        console.log(`Progress: ${message.data.progress_percent}%`);
+    if (message.type === "current_progress" || message.type === "progress_update") {
+        console.log(`Progress: ${message.data.progress}%`);
     }
 };
 ```
 
 ### Checkpoint and Resume
 
-Operations create checkpoints at safe boundaries. If an operation is
-interrupted, it can be resumed from the most recent checkpoint:
+Running operations save checkpoints, and an operation can be resumed from the most recent one.
+Resume queues the operation again with the checkpoint attached. Finished work is skipped only if the operation function reads the checkpoint, and none of the operations the served routes start does: they run from the beginning.
 
 ```bash
 # Resume an interrupted operation
 curl -sk -X POST \
-    https://<backend-ip>:8443/api/operations/${OPERATION_ID}/resume \
+    https://<backend-ip>:8443/api/long-running/${OPERATION_ID}/resume \
     -H "Authorization: Bearer $TOKEN"
 ```
 

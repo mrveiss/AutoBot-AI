@@ -30,7 +30,7 @@ _KEY_EXTENSIONS: tuple[str, ...] = (
 SECRET_FILE_GLOBS: tuple[str, ...] = (
     *(glob for ext in _KEY_EXTENSIONS for glob in (f"*.{ext}", f"*.{ext}.*")),
     "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
-    ".env", ".env.*", "*.env", "*.env.*", ".netrc", ".pgpass", ".htpasswd",
+    ".env", ".env.*", "*.env", "*.env.*", ".env[-_]*", ".envrc", ".netrc", ".pgpass", ".htpasswd",
     ".npmrc", ".pypirc", "shadow", "gshadow", "shadow-", "gshadow-", "credentials*.json",
     # Client configs that hold a password or token in plain text (#23674).
     ".my.cnf", ".s3cfg", ".boto", ".dockercfg", ".terraformrc",
@@ -64,25 +64,28 @@ _STAMP_RUN_RE = re.compile(r"([._-]\d+)(?:[._-]\d+)+")
 _MAX_COPY_MARKS = 8
 
 
-def is_secret_file_name(name: str) -> bool:
+def is_secret_file_name(name: str, *, by_stem: bool = True) -> bool:
     """Whether the file called *name* (a base name, not a path) looks like it holds a secret.
 
     The name is judged, then judged again each time a copy mark is taken off (``.netrc.bak~``, ``.netrc.bak``,
     ``.netrc``), so a copy of a secret file, a backup or an editor's working file, is a secret too. A run of ``~`` is
     one mark. A name with marks still on it past the bound is judged once more with each run of number stamps as one
     mark, so the OID ``1.3.6.1.4.1.311.21.8.1`` stays ordinary; if that does not reach the end either, it is secret.
+
+    Without *by_stem* only the shapes in :data:`SECRET_FILE_GLOBS` count, not a credential word in the stem: for a
+    caller that knows the name is a source file's, where ``secrets`` names the subject.
     """
     lowered = re.sub(r"~{2,}", "~", name.lower())
-    verdict = _judge_copy_marks(lowered)
+    verdict = _judge_copy_marks(lowered, by_stem)
     if verdict is None:
-        verdict = _judge_copy_marks(_STAMP_RUN_RE.sub(r"\1", lowered))
+        verdict = _judge_copy_marks(_STAMP_RUN_RE.sub(r"\1", lowered), by_stem)
     return verdict is not False
 
 
-def _judge_copy_marks(lowered: str) -> bool | None:
+def _judge_copy_marks(lowered: str, by_stem: bool) -> bool | None:
     """Whether *lowered*, or a name it is a copy of, has a secret shape; ``None`` if the bound ran out first."""
     for _ in range(_MAX_COPY_MARKS + 1):
-        if _has_secret_shape(lowered):
+        if _has_secret_shape(lowered, by_stem):
             return True
         original = _without_copy_mark(lowered)
         if original in (lowered, ""):
@@ -110,9 +113,11 @@ def _without_copy_mark(lowered: str) -> str:
     return lowered[1:] if lowered.startswith(".") else lowered
 
 
-def _has_secret_shape(lowered: str) -> bool:
-    """Whether the lower-cased name matches a secret file glob or its stem names a credential."""
+def _has_secret_shape(lowered: str, by_stem: bool) -> bool:
+    """Whether the lower-cased name matches a secret file glob or, with *by_stem*, its stem names a credential."""
     if any(fnmatch.fnmatch(lowered, glob) for glob in SECRET_FILE_GLOBS):
         return True
+    if not by_stem:
+        return False
     stem, _dot, suffix = lowered.rpartition(".") if "." in lowered.lstrip(".") else (lowered, "", "")
     return is_credential_file_stem(stem, data_file=suffix in _KEY_DATA_SUFFIXES)

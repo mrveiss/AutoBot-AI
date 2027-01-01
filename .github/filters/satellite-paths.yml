@@ -69,6 +69,9 @@ ansible-role-facts-test:
   - 'autobot-slm-backend/ansible/playbooks/remove-role.yml'
   - 'autobot-slm-backend/ansible/requirements.yml'
   - 'repo_tests/remove_role_rejects_hostile_dir_22030_test.py'
+  - 'autobot-slm-backend/ansible/_shared/tasks/keep_redis_address.yml'
+  - 'repo_tests/ansible_keeps_redis_address_in_use_24030_test.py'
+  - 'repo_tests/service_keys_per_host_24048_test.py'
   - 'autobot-slm-backend/ansible/playbooks/update-all-nodes.yml'
   - 'autobot-slm-backend/ansible/update-all-nodes.yml'
   - 'autobot-slm-backend/ansible/roles/*/tasks/clean.yml'
@@ -86,6 +89,9 @@ ansible-role-facts-test:
   - 'autobot-slm-backend/ansible/roles/postgresql/**'
   - 'repo_tests/postgresql_fleet_address_gathers_its_facts_19944_test.py'
   - 'repo_tests/gpu_detection_finds_wsl2_19731_test.py'
+  - 'repo_tests/gpu_torch_update_23757_test.py'
+  - 'repo_tests/tts_restart_19930_test.py'
+  - 'repo_tests/backend_role_tasks.py'
   - '.github/workflows/ansible-role-facts-test.yml'
 clean-install:
   - 'install.sh'
@@ -140,13 +146,17 @@ company-os-workflow-e2e:
   - '.github/workflows/company-os-workflow-e2e.yml'
 constraint-drift:
   - '**/requirements*.txt'
-  - 'requirements*/*.txt'
+  - '**/requirements*/*.txt'
   - 'constraints/shared.txt'
   - '**/pyproject.toml'
   - '**/setup.py'
+  # #18060: the check also reads the packages that these install by name.
+  - '.github/workflows/**'
+  - '.github/actions/**'
+  - '**/*.sh'
+  - '**/*Dockerfile*'
   - 'scripts/check_constraint_drift.py'
   - 'scripts/check_websockets_floor.py'
-  - '.github/workflows/constraint-drift.yml'
 coverage:
   # #22910: the nightly-only workflow lost its push trigger; a stack that touches what it measures (`--cov=`) or the
   # trees whose tests it runs (the roots of its two pytest invocations) runs the threshold (`fail_under` in
@@ -237,6 +247,43 @@ frontend-codegen-drift:
   - 'constraints/shared.txt'
 # #23520: the frontend-typecheck-regression key is gone with its workflow (the same check at zero tolerance is
 # `npm run type-check` in _gate-frontend-test.yml); a key with no workflow file would 404 the fan-out dispatch.
+# #15361: only what the hardened overlay adds to the plain smoke test (`docker` in docker-paths.yml), which runs for every
+# image source: read-only root filesystems, PID limits, file secrets, the shared JWT secret and the SLM GUI alone.
+# Everything else is covered every Sunday by the workflow's own schedule.
+hardened-smoke-test:
+  - 'docker/**'
+  - 'docker-compose*.yml'
+  - '.dockerignore'
+  - '.env.example'
+  # What is installed in the images: a package can write to a place of its own at import.
+  - '**/Dockerfile*'
+  - '**/requirements*.txt'
+  - 'constraints/**'
+  - '.github/smoke/**'
+  - '.github/workflows/hardened-smoke-test.yml'
+  - '.github/actions/build-smoke-images/**'
+  - '.github/actions/save-smoke-images-cache/**'
+  - '.github/actions/free-disk-space/**'
+  # Where a process puts its files: a new place outside the volumes meets the read-only root filesystem.
+  - 'autobot_shared/ssot_config.py'
+  - 'autobot_shared/log_dir.py'
+  - 'autobot_shared/runtime_data_paths.py'
+  - 'autobot_shared/logging_manager.py'
+  - 'autobot-backend/initialization/lifespan.py'
+  - 'autobot-backend/api/secrets.py'
+  - 'autobot-backend/services/secrets_service.py'
+  - 'autobot-backend/conversation_file_manager.py'
+  # The secrets read from files, and both ends of the token slm_service_jwt_probe.py sends.
+  - 'autobot_shared/ssot_jwt_secret_file.py'
+  - 'autobot_shared/slm_rest_url.py'
+  - 'autobot_shared/ws_no_redirect.py'
+  - 'autobot_shared/websocket_subprotocol.py'
+  - 'autobot_shared/auth/interactive_principal.py'
+  - 'autobot-backend/services/slm_client.py'
+  - 'autobot-slm-backend/config.py'
+  - 'autobot-slm-backend/services/admin_seed_password.py'
+  - 'autobot-slm-backend/services/auth.py'
+  - 'autobot-slm-backend/api/websocket.py'
 import-hermeticity-sweep:
   - 'autobot-backend/**'
   - 'autobot-slm-backend/**'
@@ -266,6 +313,7 @@ llm-optimization-real-torch:
   - 'autobot_shared/doc_chunking.py'
   - 'autobot_shared/egress_allowlist.py'
   - 'autobot_shared/env_utils.py'
+  - 'autobot_shared/http_body.py'  # #24260: ssrf_guard imports it
   - 'autobot_shared/http_client.py'
   - 'autobot_shared/http_client_manager.py'
   - 'autobot_shared/http_egress_guard.py'
@@ -296,6 +344,7 @@ llm-optimization-real-torch:
   - 'autobot_shared/secret_redaction_vocabulary.py'
   - 'autobot_shared/secrets_vault.py'
   - 'autobot_shared/security/__init__.py'
+  - 'autobot_shared/security/failure_description.py'
   - 'autobot_shared/security/input_sanitizer.py'
   - 'autobot_shared/security/password_weakness.py'
   - 'autobot_shared/security/path_validator.py'
@@ -354,11 +403,13 @@ slm-migration-gate:
   - 'autobot-slm-backend/migrations/**'
   - 'autobot-slm-backend/models/database.py'
   - 'autobot-slm-backend/user_management/models/**'
+  - 'autobot_shared/audit_chain_guard.py'  # #22004: the triggers one migration installs
   - '.github/workflows/slm-migration-gate.yml'
 slm-postgres-copy:
   - 'docker/postgres/**'
   - 'docker-compose.yml'
   - 'repo_tests/slm_postgres_copy_20639_test.py'
+  - 'autobot_shared/audit_chain_guard.py'  # #22004: a guarded database is copied and restored
   - '.github/workflows/slm-postgres-copy.yml'
 ssot-coverage:
   - '**/*.py'

@@ -37,6 +37,14 @@ describe("ds-analysis-panel-unstyled (#24015)", () => {
     expect(await messages(panel('<div :class="{ muted, [kind]: true }" /><i :class="{ \'list-item\': x }" />'))).toEqual([[2, ".muted"], [2, ".list-item"]]);
   });
 
+  it("TRIPS on attributes in single quotes", async () => {
+    expect(await messages(panel(`<b class='refresh-btn' /><i :class='["list-item"]' />`))).toEqual([[2, ".refresh-btn"], [2, ".list-item"]]);
+  });
+
+  it("TRIPS when the shared stylesheet is commented out", async () => {
+    expect(await messages(panel('<b class="refresh-btn" />', `<!-- ${LOADED} -->`))).toEqual([[2, ".refresh-btn"]]);
+  });
+
   it("TRIPS on the class that is left when the panel styles another one itself", async () => {
     const own = "<style scoped>\n.summary-card { padding: 0; }\n</style>";
     expect(await messages(panel('<div class="summary-card"><b class="summary-value" /></div>', own))).toEqual([[2, ".summary-value"]]);

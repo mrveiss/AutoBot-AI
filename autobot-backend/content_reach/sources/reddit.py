@@ -13,20 +13,21 @@ Chain priority:
 from __future__ import annotations
 
 import json
-import logging
 from urllib.parse import urlparse
 
 import httpx
 
+from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.ssrf_guard import SSRFError
 from content_reach._http import http_get
 from content_reach._url_guard import ensure_public_url
 from content_reach.backends.browser import BrowserContentBackend
 from content_reach.base import BackendError, ContentBackend, ContentReachResult, ContentRequest
-from content_reach.chain import ContentSourceChain
+from content_reach.chain import ContentSourceChain, outbound_request
+from services.web_search_privacy import safe_search_params
 from source_attribution import SourceKind, SourceReliability
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # Reddit API user-agent string.
 _USER_AGENT = "autobot-content-reach/1.0"
@@ -84,11 +85,11 @@ class RedditJsonBackend(ContentBackend):
                     "https://www.reddit.com/search.json",
                     client=self._client,
                     headers=headers,
-                    params={"q": request.query, "limit": request.limit},
+                    params={"q": request.query, "limit": request.limit, **safe_search_params("reddit")},
                 )
             except httpx.HTTPError as exc:
-                logger.debug("RedditJsonBackend: HTTP error for query %r: %s", request.query, exc)
-                raise BackendError(str(exc)) from exc
+                logger.debug("RedditJsonBackend: search HTTP error: %s", type(exc).__name__)
+                raise BackendError(f"Reddit search: {type(exc).__name__}") from exc
             except SSRFError as exc:
                 logger.warning("RedditJsonBackend: blocked by SSRF guard at connect time: %s", exc)
                 raise BackendError(str(exc)) from exc
@@ -160,8 +161,8 @@ class HnAlgoliaBackend(ContentBackend):
                 params={"query": request.query, "hitsPerPage": request.limit},
             )
         except httpx.HTTPError as exc:
-            logger.debug("HnAlgoliaBackend: HTTP error for query %r: %s", request.query, exc)
-            raise BackendError(str(exc)) from exc
+            logger.debug("HnAlgoliaBackend: HTTP error: %s", type(exc).__name__)
+            raise BackendError(f"HN Algolia: {type(exc).__name__}") from exc
         except SSRFError as exc:
             logger.warning("HnAlgoliaBackend: blocked by SSRF guard at connect time: %s", exc)
             raise BackendError(str(exc)) from exc
@@ -206,5 +207,6 @@ def build_reddit_chain() -> ContentSourceChain:
     return ContentSourceChain(
         source="reddit",
         source_type=SourceKind.REDDIT,
+        prepare=outbound_request,
         backends=[RedditJsonBackend(), HnAlgoliaBackend(), BrowserContentBackend(SourceKind.REDDIT)],
     )

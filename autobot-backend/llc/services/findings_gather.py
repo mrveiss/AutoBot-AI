@@ -3,7 +3,7 @@
 """Gather analytics findings for a project, scoped by code source (#11271).
 
 Real analytics fetch call (from api/codebase_analytics/endpoints/stats.py):
-  - ``get_code_collection()`` from ``api.codebase_analytics.storage`` (sync, run via asyncio.to_thread)
+  - ``get_code_collection(source_id)`` from ``api.codebase_analytics.storage`` (sync, run via asyncio.to_thread)
   - ``_fetch_problems_from_chromadb(collection, problem_type=None, source_id=<str>)``
     from ``api.codebase_analytics.endpoints.stats``
   Both are lazy-imported here to avoid the heavy ``api.codebase_analytics.__init__``
@@ -101,17 +101,19 @@ async def gather_findings(project, min_severity: str, session) -> list[dict]:
 
 
 async def _get_source(code_source_id: str):
-    """Lazy-import get_source and call it."""
+    """Lazy-import get_source and call it; a record that holds another source's checkout is no source (#12358)."""
+    from api.codebase_analytics.source_paths import holds_foreign_clone  # noqa: PLC0415
     from api.codebase_analytics.source_storage import get_source  # noqa: PLC0415
 
-    return await get_source(code_source_id)
+    source = await get_source(code_source_id)
+    return None if source is not None and holds_foreign_clone(source) else source
 
 
 async def _fetch_all_problems(source_id: str, source_root: Path) -> list[dict]:
     """Lazy-import ChromaDB helpers and return all problems for *source_id*.
 
     Mirrors the /problems endpoint (stats.py):
-      1. get_code_collection()  — sync, run in thread
+      1. get_code_collection(source_id)  — sync, run in thread
       2. _fetch_problems_from_chromadb(collection, problem_type=None, source_id=source_id,
          source_root=source_root)  — source_root drives the file-existence filter (#2724)
     Returns an empty list when ChromaDB is unavailable.
@@ -121,7 +123,7 @@ async def _fetch_all_problems(source_id: str, source_root: Path) -> list[dict]:
     )
     from api.codebase_analytics.storage import get_code_collection  # noqa: PLC0415
 
-    collection = await asyncio.to_thread(get_code_collection)
+    collection = await asyncio.to_thread(get_code_collection, source_id)
     if not collection:
         logger.warning("_fetch_all_problems: ChromaDB collection unavailable for source=%s", source_id)
         return []

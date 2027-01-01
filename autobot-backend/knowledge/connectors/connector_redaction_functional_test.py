@@ -73,6 +73,9 @@ class _FakeKB(FactsMixin):
     async def _check_for_duplicates(self, content, metadata, **_kwargs):
         return None
 
+    async def _fact_to_replace(self, _fact_id):
+        return None
+
 
 def _config(connector_type: str, config: dict) -> ConnectorConfig:
     return ConnectorConfig(
@@ -142,7 +145,7 @@ async def test_jira_redacts_a_credential():
 @pytest.mark.asyncio
 async def test_notion_redacts_a_credential():
     connector = NotionConnector(_config("notion", {"token": "t", "database_ids": ["d"]}))
-    page = {"url": "https://notion.so/p", "last_edited_time": "2026-01-01T00:00:00Z"}
+    page = {"url": "https://notion.so/p", "last_edited_time": "2026-01-01T00:00:00Z", "properties": {}}
     blocks = {
         "results": [{"type": "paragraph", "paragraph": {"rich_text": [{"plain_text": "the token is %s" % _SECRET}]}}]
     }

@@ -54,7 +54,8 @@ class KnowledgeWriteToolsMixin:
             return {"tool_name": "store_fact", "tool_args": args, "result": _KB_UNAVAILABLE, "status": "error"}
         try:
             with agent_write_scope():
-                result = await kb.store_fact(content, {**(metadata or {}), "ingest_route": "agent_tool"})
+                stamped = {**(metadata or {}), "ingest_route": "agent_tool"}
+                result = await kb.store_fact(content, stamped, near_match=True)
             message = result.get("message", "Fact stored successfully")
             return {"tool_name": "store_fact", "tool_args": args, "result": message,
                     "status": result.get("status", "success")}  # fmt: skip

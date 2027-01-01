@@ -21,7 +21,7 @@ for navigation and content extraction.
 
 from __future__ import annotations
 
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urlencode
 
 from autobot_shared.browser import (
     BrowserCapability,
@@ -31,6 +31,7 @@ from autobot_shared.browser import (
 from autobot_shared.logging_manager import get_logger
 from content_reach._url_guard import ensure_public_url, ensure_robots_allowed
 from content_reach.base import BackendError, ContentBackend, ContentReachResult, ContentRequest
+from services.web_search_privacy import safe_search_params
 from source_attribution import SourceKind, SourceReliability
 
 logger = get_logger(__name__)
@@ -163,7 +164,8 @@ class BrowserSearchBackend(BrowserContentBackend):
 
     async def fetch(self, request: ContentRequest) -> ContentReachResult:
         """Build a DDG search URL from request.query and fetch via browser."""
-        search_url = _DDG_SEARCH_URL.format(quote_plus(request.query))
+        safety = urlencode(safe_search_params("duckduckgo"))
+        search_url = f"{_DDG_SEARCH_URL.format(quote_plus(request.query))}&{safety}"
         await ensure_public_url(search_url)
         search_request = ContentRequest(
             query=request.query,

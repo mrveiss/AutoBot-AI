@@ -69,7 +69,7 @@ check = _floor.check
 counts_by_root = _floor.counts_by_root
 nodeids = _floor.nodeids
 roots_in = _floor.roots_in
-workflow_roots = _floor.workflow_roots
+workflow_invocations = _floor.workflow_invocations
 
 
 def _result(stdout: str = "", returncode: int = 0, stderr: str = ""):
@@ -166,7 +166,7 @@ class TestRootDerivation:
         assert roots_in(["ghost_tree"], tmp_path) == []
 
     def test_the_real_workflow_yields_its_roots(self):
-        derived = workflow_roots(WORKFLOW)
+        derived = {root for roots in workflow_invocations(WORKFLOW) for root in roots}
         assert "autobot-infrastructure/shared/tests" in derived, (
             "the root #15161 is about is no longer derived from marker-tests.yml, so the "
             "floor would stop checking the very tree it was written for"
@@ -202,15 +202,14 @@ class TestRootDerivation:
         """The script reads the raw text; this reads the YAML. A regex that quietly
         stopped matching an invocation would narrow the check without any failure."""
         job = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["marker-tests"]
-        expected: list[str] = []
+        expected: list[list[str]] = []
         for step in job["steps"]:
             tokens = self._command_tokens(step.get("run", ""))
             for start in self._invocation_starts(tokens):
-                for root in roots_in(tokens[start:], REPO_ROOT):
-                    if root not in expected:
-                        expected.append(root)
+                if roots := roots_in(tokens[start:], REPO_ROOT):
+                    expected.append(roots)
         assert expected, "this comparison parsed no invocation, so it compares nothing"
-        assert workflow_roots(WORKFLOW) == expected
+        assert workflow_invocations(WORKFLOW) == expected
 
     def test_a_comment_naming_pytest_does_not_become_a_root(self):
         """The exact #15051 regression, pinned: prose must not feed the parse."""
@@ -229,6 +228,49 @@ class TestRootDerivation:
         """`pip install pytest ...` names packages, not roots."""
         tokens = self._command_tokens("          pip install pytest pytest-asyncio libs\n")
         assert self._invocation_starts(tokens) == []
+
+
+class TestOneProcessPerInvocation:
+    """Both backends define `config`, `models` and `api`, so one process cannot hold both (#23021)."""
+
+    @staticmethod
+    def _collect_from(answers: dict, seen: list):
+        def collect(roots):
+            seen.append(list(roots))
+            return answers[roots[0]]
+
+        return collect
+
+    def test_the_two_backends_are_never_collected_together(self):
+        invocations = workflow_invocations(WORKFLOW)
+        assert ["autobot-slm-backend"] in invocations
+        assert not [roots for roots in invocations if {"autobot-backend", "autobot-slm-backend"} <= set(roots)]
+
+    def test_each_invocation_gets_a_process_with_its_own_roots(self, monkeypatch, capsys):
+        seen: list = []
+        answers = {"a": _result("a/test_a.py::test_x\n"), "b": _result("b/test_b.py::test_y\n")}
+        monkeypatch.setattr(_floor, "collect", self._collect_from(answers, seen))
+        assert _floor.check_invocations([["a"], ["b"]]) == 0
+        assert seen == [["a"], ["b"]]
+        assert "OK" in capsys.readouterr().out
+
+    @pytest.mark.parametrize("bad", [_result("no tests ran\n", returncode=5), _result("", returncode=4)])
+    @pytest.mark.parametrize("order", [["a", "b"], ["b", "a"]])
+    def test_one_failed_invocation_fails_the_run_and_the_others_are_still_checked(self, monkeypatch, bad, order):
+        seen: list = []
+        answers = {"a": bad, "b": _result("b/test_b.py::test_y\n")}
+        monkeypatch.setattr(_floor, "collect", self._collect_from(answers, seen))
+        assert _floor.check_invocations([[root] for root in order]) == 1
+        assert seen == [[root] for root in order]
+
+    def test_a_root_that_only_one_of_two_invocations_reaches_fails(self, monkeypatch):
+        """The #15161 shape: the same root collects in one company of roots and not in another."""
+        results = iter([_result("libs/test_a.py::test_x\n"), _result("tools/test_b.py::test_y\n")])
+        monkeypatch.setattr(_floor, "collect", lambda roots: next(results))
+        assert _floor.check_invocations([["libs"], ["tools", "libs"]]) == 1
+
+    def test_no_invocation_at_all_fails(self):
+        assert _floor.check_invocations([]) == 1
 
 
 class TestTheGuardIsWired:

@@ -11,6 +11,7 @@ the two transfer destinations' external services are faked. Each route is exerci
 from __future__ import annotations
 
 import asyncio
+import json
 import sqlite3
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -20,6 +21,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 
 from api.conversation_files_owner_upload_20133_test import _ADMIN, _ALICE, world  # noqa: F401 -- fixture
 from conversation_file_manager import ConversationFileManager
+from conversation_file_route_api import SOURCE_CHANGED
 
 _BODY = b"hello from the real manager\n"
 _SESSION = "s-real"
@@ -71,13 +73,13 @@ def test_upload_stores_the_file_on_disk_and_in_the_db_with_a_valid_response(real
         "notes.txt",
         "notes.txt",
         len(_BODY),
-        "alice",
+        "u-alice",
     )
     assert info["session_id"] == _SESSION and "file_path" not in info
     on_disk = [p for p in (real.tmp / "storage").rglob("*") if p.is_file()]
     assert [p.read_bytes() for p in on_disk] == [_BODY]
     assert _rows(real, "SELECT file_id, uploaded_by, file_size FROM conversation_files") == [
-        (info["file_id"], "alice", len(_BODY))
+        (info["file_id"], "u-alice", len(_BODY))
     ]
 
 
@@ -279,3 +281,101 @@ def test_only_the_owner_reads_the_transferred_fact_through_the_real_search_filte
     assert asyncio.run(visible_to(user_dict)) == results
     assert asyncio.run(visible_to({"username": "mallory", "role": "user"})) == []
     assert asyncio.run(visible_to({"username": "mallory", "role": "user", "user_id": "uid-9"})) == []
+
+
+@pytest.mark.parametrize("copy", [True, False])
+def test_a_kb_transfer_names_the_principal_id_not_the_username(destinations, copy):
+    """#22338: the fact's ``uploaded_by``, and a move's delete entry, name who transferred."""
+    file_id = _seed(destinations)
+    assert _transfer(destinations, file_id, "kb", copy=copy).json()["total_transferred"] == 1
+    assert destinations.kb.add_document.await_args.args[1]["uploaded_by"] == "u-root"
+    deleted_by = _rows(destinations, "SELECT accessed_by FROM file_access_log WHERE access_type = 'delete'")
+    assert deleted_by == ([] if copy else [("u-root",)])
+
+
+def test_the_delete_route_logs_who_deleted(real):
+    file_id = _seed(real)
+    assert _as_admin(real).client.delete(f"/api/conversation/{_SESSION}/files/{file_id}").status_code == 200
+    assert _rows(real, "SELECT accessed_by FROM file_access_log WHERE access_type = 'delete'") == [("u-root",)]
+
+
+def _copy(w, file_id, **body) -> str:
+    response = _as_admin(w).client.post(f"/api/conversation/{_SESSION}/files/{file_id}/copy", json=body)
+    assert response.status_code == 200, response.text
+    return response.json()["file_info"]["file_id"]
+
+
+def _names(w) -> dict:
+    listed = _as_admin(w).client.get(f"/api/conversation/{_SESSION}/list").json()["files"]
+    return {f["file_id"]: f["filename"] for f in listed}
+
+
+def _text(w, file_id) -> bytes:
+    return w.client.get(f"/api/conversation/{_SESSION}/download/{file_id}").content
+
+
+@pytest.mark.parametrize("changed", [0, 1])
+def test_a_copy_is_a_file_of_its_own_and_editing_renaming_or_deleting_either_leaves_the_other(real, changed):
+    source = _seed(real)
+    pair = [source, _copy(real, source, new_filename="second.txt")]
+    mine, other = pair[changed], pair[1 - changed]
+    assert mine != other and _names(real) == {source: "notes.txt", pair[1]: "second.txt"}
+    other_name = _names(real)[other]
+    url = f"/api/conversation/{_SESSION}/files/{mine}"
+    assert real.client.put(f"{url}/content", json={"content": "edited"}).status_code == 200
+    assert real.client.put(f"{url}/rename", json={"new_filename": "renamed.txt"}).status_code == 200
+    assert (_text(real, mine), _text(real, other)) == (b"edited", _BODY)
+    assert _names(real)[other] == other_name
+    assert real.client.delete(url).status_code == 200
+    assert _names(real) == {other: other_name} and _text(real, other) == _BODY
+
+
+def test_a_copy_has_the_default_name_and_logs_the_copy_its_source_and_the_copier(real):
+    source = _seed(real)
+    copied = _copy(real, source)
+    assert _names(real)[copied] == "Copy of notes.txt"
+    (row,) = _rows(
+        real, "SELECT file_id, accessed_by, access_metadata FROM file_access_log WHERE access_type = 'reference'"
+    )
+    assert row[:2] == (copied, "u-root") and json.loads(row[2])["copied_from"] == source
+    assert _rows(real, "SELECT uploaded_by, quota_owner FROM conversation_files WHERE file_id = ?", (copied,)) == [
+        ("u-root", "root")
+    ]
+
+
+def test_an_upload_after_a_copy_dedupes_onto_the_oldest_file_still_held(real):
+    source = _seed(real)
+    copied = _copy(real, source)
+    assert _upload(real).json()["file_info"]["file_id"] == source
+    assert _as_admin(real).client.delete(f"/api/conversation/{_SESSION}/files/{source}").status_code == 200
+    assert _upload(real).json()["file_info"]["file_id"] == copied
+    assert _rows(real, "SELECT COUNT(*) FROM conversation_files") == [(2,)]
+
+
+def _edit_after_sending(w, monkeypatch, file_id, content):
+    """Save an edit between the transfer of *file_id* and the removal of its source."""
+    remove = w.real._remove_moved_source
+
+    async def edit_then_remove(*args):
+        await w.real.update_file_content(_SESSION, file_id, content)
+        await remove(*args)
+
+    monkeypatch.setattr(w.real, "_remove_moved_source", edit_then_remove)
+
+
+@pytest.mark.parametrize("destination", ["shared", "kb"])
+def test_a_move_keeps_a_source_edited_after_it_was_sent_and_says_so(destinations, monkeypatch, destination):
+    file_id = _seed(destinations)
+    _edit_after_sending(destinations, monkeypatch, file_id, "saved in between")
+    out = _transfer(destinations, file_id, destination).json()
+    assert (out["total_transferred"], out["total_failed"]) == (1, 0)
+    assert out["transferred_files"][0]["source_delete_error"] == SOURCE_CHANGED
+    assert "sent_sha256" not in out["transferred_files"][0]
+    assert _text(destinations, file_id) == b"saved in between"
+
+
+def test_a_move_to_the_knowledge_base_removes_an_unchanged_source_with_windows_newlines(destinations):
+    file_id = _seed(destinations, body=b"one\r\ntwo\r\n")
+    entry = _transfer(destinations, file_id, "kb").json()["transferred_files"][0]
+    assert "source_delete_error" not in entry and file_id not in _names(destinations)
+    assert destinations.kb.add_document.await_args.args[0] == "one\ntwo\n"

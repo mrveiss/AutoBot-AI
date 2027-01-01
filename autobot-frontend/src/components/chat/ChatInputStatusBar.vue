@@ -37,10 +37,10 @@
     </div>
 
     <div class="flex items-center gap-3">
-      <span v-if="stopFailed" class="text-autobot-error" role="status" data-testid="stop-failed">{{ $t('chat.input.stopFailed') }}</span>
+      <span v-if="stopFailed" class="text-[var(--aui-color-error-text)]" role="status" data-testid="stop-failed">{{ $t('chat.input.stopFailed') }}</span>
       <span v-if="voiceRecording" class="inline-flex items-center gap-1 text-[var(--aui-color-error-text)]" role="status">
         <Icon name="circle" size="xs" class="animate-pulse fill-current motion-reduce:animate-none" />
-        {{ $t('chat.input.recording') }}
+        {{ transcribing ? $t('chat.voice.hintTranscribing') : $t('chat.input.recording') }}
       </span>
       <span class="hidden sm:block">{{ $t(streaming ? 'chat.input.stopHint' : 'chat.input.keyboardHint') }}<span class="adv"> · {{ $t('chat.input.keyboardHintAdvanced') }}</span></span>
     </div>
@@ -61,7 +61,9 @@ withDefaults(defineProps<{
   voiceRecording: boolean
   /** A reply streams: Esc stops it. */
   streaming?: boolean
+  /** The dictation was recorded and its words are being worked out. */
+  transcribing?: boolean
   /** Translated names of the options that are on but hidden in Minimal mode. */
   hiddenActive?: string[]
-}>(), { hiddenActive: () => [], overLimit: false, stopFailed: false, streaming: false })
+}>(), { hiddenActive: () => [], overLimit: false, stopFailed: false, streaming: false, transcribing: false })
 </script>

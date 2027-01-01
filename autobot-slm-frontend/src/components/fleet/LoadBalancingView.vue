@@ -19,6 +19,8 @@ import { BaseAlert, BaseSwitch, PollingPausedAlert, useToast, createLogger } fro
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useFleetStore } from '@/stores/fleet'
+import { useFigureText } from '@/composables/useFigureText'
+import NPUUsageBar from './NPUUsageBar.vue'
 import { throwIfFailed, useDashboardPoller } from '@/composables/useDashboardPoller'
 import type {
   NPULoadBalancingConfig,
@@ -62,19 +64,20 @@ const currentConfig = computed<NPULoadBalancingConfig | null>(
 
 const maxQueueDepth = computed(() => {
   if (workerMetrics.value.length === 0) return 1
-  return Math.max(...workerMetrics.value.map(w => w.queue_depth), 1)
+  return Math.max(...workerMetrics.value.map(w => w.queue_depth ?? 0), 1)
 })
 
-const totalQueueDepth = computed(() => {
-  return workerMetrics.value.reduce((sum, w) => sum + w.queue_depth, 0)
-})
+/** The sum over the workers that report it; null when none does. */
+const totalQueueDepth = computed(() => fleetMetrics.value?.total_queue_depth ?? null)
+
+const shown = useFigureText()
 
 /**
- * Workers sorted by utilization, highest first.
+ * Workers sorted by utilization, highest first; those that do not report it last.
  */
 const sortedWorkers = computed(() => {
   return [...workerMetrics.value].sort(
-    (a, b) => b.utilization - a.utilization
+    (a, b) => (b.utilization ?? -1) - (a.utilization ?? -1)
   )
 })
 
@@ -123,20 +126,12 @@ function queueBarColor(queueDepth: number): string {
 }
 
 /**
- * Return the bar width percentage for a given queue depth.
+ * The worker's share of all queued tasks in percent, or null when it did not report its queue.
  */
-function queueBarWidth(queueDepth: number): number {
-  if (totalQueueDepth.value === 0) return 0
+function queueShare(queueDepth: number | null | undefined): number | null {
+  if (queueDepth === null || queueDepth === undefined) return null
+  if (!totalQueueDepth.value) return 0
   return Math.round((queueDepth / totalQueueDepth.value) * 100)
-}
-
-/**
- * Return the utilization bar color class.
- */
-function utilizationColor(utilization: number): string {
-  if (utilization >= 80) return 'bg-autobot-dot-bad'
-  if (utilization >= 60) return 'bg-autobot-dot-warn'
-  return 'bg-autobot-dot-ok'
 }
 
 // ============================================================
@@ -233,7 +228,9 @@ const autoRebalanceRecommendation = computed(() => {
   if (!autoRebalance.value) return null
   if (workerMetrics.value.length < 2) return 'Need at least 2 workers for rebalancing.'
 
-  const utils = workerMetrics.value.map(w => w.utilization)
+  const utils = workerMetrics.value.map(w => w.utilization).filter((u): u is number => typeof u === 'number')
+  if (utils.length < 2) return t('fleet.loadBalancingView.utilizationNotReported')
+
   const maxUtil = Math.max(...utils)
   const minUtil = Math.min(...utils)
   const spread = maxUtil - minUtil
@@ -328,19 +325,20 @@ onMounted(() => refreshPoller.start(''))
           <!-- Bar -->
           <div class="flex-1 h-6 bg-autobot-bg-tertiary rounded-full overflow-hidden relative">
             <div
+              v-if="worker.queue_depth !== null && worker.queue_depth !== undefined"
               :class="['h-full rounded-full transition-all duration-500', queueBarColor(worker.queue_depth)]"
-              :style="{ width: `${Math.max(queueBarWidth(worker.queue_depth), 2)}%` }"
+              :style="{ width: `${Math.max(queueShare(worker.queue_depth) ?? 0, 2)}%` }"
             />
             <span
-              v-if="worker.queue_depth > 0"
+              v-if="worker.queue_depth"
               class="absolute inset-0 flex items-center justify-center text-xs font-medium"
-              :class="queueBarWidth(worker.queue_depth) > 40 ? 'text-white' : 'text-autobot-text-secondary'"
+              :class="(queueShare(worker.queue_depth) ?? 0) > 40 ? 'text-white' : 'text-autobot-text-secondary'"
             >{{ $t('fleet.loadBalancingView.value0Tasks', { value0: worker.queue_depth }) }}</span>
           </div>
 
           <!-- Percentage -->
-          <div class="w-14 text-right text-sm font-medium text-autobot-text-secondary">
-            {{ queueBarWidth(worker.queue_depth) }}%
+          <div class="shrink-0 text-right text-sm font-medium text-autobot-text-secondary">
+            {{ shown(queueShare(worker.queue_depth), 0, '%') }}
           </div>
         </div>
       </div>
@@ -351,7 +349,7 @@ onMounted(() => refreshPoller.start(''))
         class="mt-4 pt-3 border-t border-autobot-border-subtle flex items-center justify-between text-sm text-autobot-text-tertiary"
       >
         <span>{{ $t('fleet.loadBalancingView.totalQueueDepthAcross') }}</span>
-        <span class="font-medium text-autobot-text-primary">{{ totalQueueDepth }}</span>
+        <span class="font-medium text-autobot-text-primary">{{ shown(totalQueueDepth) }}</span>
       </div>
     </div>
 
@@ -380,23 +378,17 @@ onMounted(() => refreshPoller.start(''))
           </div>
 
           <!-- Utilization bar -->
-          <div class="mb-3">
-            <div class="flex items-center justify-between text-xs text-autobot-text-tertiary mb-1">
-              <span>{{ $t('fleet.loadBalancingView.utilization') }}</span>
-              <span class="font-medium">{{ worker.utilization.toFixed(1) }}%</span>
-            </div>
-            <div class="w-full h-2 bg-autobot-bg-active rounded-full overflow-hidden">
-              <div
-                :class="['h-full rounded-full transition-all duration-500', utilizationColor(worker.utilization)]"
-                :style="{ width: `${worker.utilization}%` }"
-              />
-            </div>
-          </div>
+          <NPUUsageBar
+            class="mb-3"
+            :label="$t('fleet.loadBalancingView.utilization')"
+            :text="shown(worker.utilization, 1, '%')"
+            :percent="worker.utilization"
+          />
 
           <!-- Stats grid -->
           <div class="grid grid-cols-2 gap-2 text-center">
             <div class="p-2 bg-autobot-bg-secondary rounded-sm">
-              <p class="text-sm font-semibold text-autobot-text-primary">{{ worker.queue_depth }}</p>
+              <p class="text-sm font-semibold text-autobot-text-primary">{{ shown(worker.queue_depth) }}</p>
               <p class="text-xs text-autobot-text-tertiary">{{ $t('fleet.loadBalancingView.queueDepth') }}</p>
             </div>
             <div class="p-2 bg-autobot-bg-secondary rounded-sm">

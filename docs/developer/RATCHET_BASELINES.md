@@ -522,6 +522,13 @@ which is a superset scope, since it reads whole files and not just `<script>`. I
 and a control string matched. A number with any other unit (`24h`, `3d`) is still not matched:
 `3d` is a view-mode identifier in `KnowledgeGraph.vue`.
 
+**Third widening, no freeze (#17688).** The scan removed every `{{ }}` before it looked for prose, so
+`{{ pushing ? 'Pushing…' : 'Confirm' }}` held two English texts that neither guard saw. The kind
+`interpolation` reads the literals an expression can evaluate to (`repo_tests/_ui_literal_interpolation.py`
+lists the places). **True count: 58**, 51 in 23 main-GUI files and 7 in the SLM console. All were moved to
+`t()` in the change that added the kind, so the baseline gained nothing, and the SLM console's zero now
+covers interpolations too.
+
 ## Down-only tables are compared with the base, not with a hand total (#19283)
 
 A per-entry table (file-size `KNOWN_LARGE` until #19673, the colour and palette baselines) used to carry a

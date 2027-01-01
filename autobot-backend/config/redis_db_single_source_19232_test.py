@@ -16,7 +16,8 @@ import config as config_pkg
 from autobot_shared.redis_management import types as _types
 from config import defaults
 
-_OVERRIDES = {"AUTOBOT_REDIS_DB_MAIN": "12", "AUTOBOT_REDIS_DB_KNOWLEDGE": "0", "AUTOBOT_REDIS_DB_TASKS": "1"}
+# Three databases trade numbers: every number 0-15 is declared (#19389), so there is no free one.
+_OVERRIDES = {"AUTOBOT_REDIS_DB_MAIN": "1", "AUTOBOT_REDIS_DB_KNOWLEDGE": "7", "AUTOBOT_REDIS_DB_TASKS": "0"}
 
 
 @pytest.fixture
@@ -33,25 +34,25 @@ def overridden(monkeypatch):
 
 
 def test_the_canonical_redis_config_follows_main(overridden):
-    assert config_pkg.config_manager.get_redis_config()["db"] == 12
+    assert config_pkg.config_manager.get_redis_config()["db"] == 1
 
 
 def test_the_reentry_stub_follows_main(overridden, monkeypatch):
     monkeypatch.setattr("config.manager_stub._real_manager", lambda: None)  # else it forwards (#23781)
-    assert config_pkg._ConfigStub().get_redis_config()["db"] == 12
+    assert config_pkg._ConfigStub().get_redis_config()["db"] == 1
 
 
 def test_the_defaults_follow_main_knowledge_and_workflows(overridden):
-    assert defaults._get_redis_config("h", 1)["db"] == 12
-    assert defaults._get_memory_config("h", 1)["redis"]["db"] == 0
-    assert defaults._get_task_transport_config("h", 1)["redis"]["db"] == 1
+    assert defaults._get_redis_config("h", 1)["db"] == 1
+    assert defaults._get_memory_config("h", 1)["redis"]["db"] == 7
+    assert defaults._get_task_transport_config("h", 1)["redis"]["db"] == 0
 
 
 def test_the_cache_api_reports_the_moved_numbers(overridden):
     from api.cache_management import redis_databases
 
     databases = redis_databases()
-    assert (databases["main"], databases["knowledge"]) == (12, 0)
+    assert (databases["main"], databases["knowledge"]) == (1, 7)
     assert "websockets" not in databases, "a name nothing declares is not offered"
     assert None not in databases.values()
 

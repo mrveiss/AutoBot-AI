@@ -82,7 +82,7 @@ _READ = re.compile(
     r"|(?:getenv|environ\.get|environ\[|\benv)\(?\s*['\"](?:AUTOBOT_)?SLM_ADMIN_PASSWORD['\"]"
 )
 _LOGIN = re.compile(r"password:\s*['\"]\{\{\s*slm_admin_password\b")
-_SUFFIXES = ("*.py", "*.sh", "*.yml", "*.yaml", "*.j2", "*.env*", "Dockerfile*")
+_SUFFIXES = ("*.py", "*.sh", "*.yml", "*.yaml", "*.j2", "*.env*", "Dockerfile*", "**/Dockerfile*", "*.Dockerfile")
 
 
 def _code_files(root: Path) -> list[str]:
@@ -108,7 +108,7 @@ def _suffix_matched_count(root: Path) -> int:
     return sum(
         1
         for rel in listed
-        if any(fnmatch.fnmatch(rel.rsplit("/", 1)[-1], p) for p in _SUFFIXES)
+        if any(fnmatch.fnmatch(rel.rsplit("/", 1)[-1], p.removeprefix("**/")) for p in _SUFFIXES)
         and not any(fnmatch.fnmatch(rel.rsplit("/", 1)[-1], t) for t in tests)
     )
 
@@ -162,6 +162,14 @@ def _sweep(check) -> list[str]:
         text = (root / rel).read_text(encoding="utf-8", errors="replace")
         out += [f"{rel}: {f}" for f in check(text, rel)]
     return out
+
+
+def test_every_tracked_dockerfile_is_swept() -> None:
+    """#23863: a bare ``Dockerfile*`` matches at the repository root only; ``**/`` matches below it."""
+    root = repo_root()
+    names = {rel: rel.rsplit("/", 1)[-1] for rel in tracked_paths(root)}
+    dockerfiles = {rel for rel, name in names.items() if name.startswith("Dockerfile") or name.endswith(".Dockerfile")}
+    assert dockerfiles and dockerfiles <= set(REACH.examined(root))
 
 
 def test_no_literal_default_for_the_admin_password() -> None:

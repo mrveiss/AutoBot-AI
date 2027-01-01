@@ -39,6 +39,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from autobot_shared.env_utils import env_flag
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.singleton_factory import SHUTDOWN_SETUP_WAIT_SECONDS, async_lazy_singleton
 from autobot_shared.workflow import ExecutionStrategy
 from config.manager import get_config_manager as _get_config_manager
 from constants.threshold_constants import LLMDefaults, TimingConstants
@@ -958,7 +959,7 @@ class Orchestrator(_DeprecatedRequestMixin):
                     "global",
                     "settings_update",
                     {"phi2_enabled": enabled},
-                    persist=PersistStrategy.NONE,
+                    persist=PersistStrategy.BOTH,
                 )
             )
         except RuntimeError:
@@ -1040,25 +1041,25 @@ async def create_and_execute_workflow(goal: str, context: Dict[str, Any] | None 
 
 
 _orchestrator_instance = None
-_orchestrator_lock = asyncio.Lock()
 
 
-async def get_orchestrator() -> Orchestrator:
-    global _orchestrator_instance
-    if _orchestrator_instance is None:
-        async with _orchestrator_lock:
-            if _orchestrator_instance is None:
-                _orchestrator_instance = Orchestrator()
-                await _orchestrator_instance.initialize()
-    return _orchestrator_instance
+async def _initialized_orchestrator() -> Orchestrator:
+    """The shared instance, initialised; the sync accessor may have built it already (#24257)."""
+    orchestrator = get_orchestrator_sync()
+    await orchestrator.initialize()
+    return orchestrator
+
+
+get_orchestrator = async_lazy_singleton(_initialized_orchestrator)
 
 
 async def shutdown_orchestrator():
     global _orchestrator_instance
-    async with _orchestrator_lock:
-        if _orchestrator_instance:
-            await _orchestrator_instance.shutdown()
-            _orchestrator_instance = None
+    await get_orchestrator.drain(SHUTDOWN_SETUP_WAIT_SECONDS)  # a set-up under way would subscribe after this
+    if _orchestrator_instance:
+        await _orchestrator_instance.shutdown()
+        _orchestrator_instance = None
+    await get_orchestrator.reset()
 
 
 _sync_instance_lock = __import__("threading").Lock()
@@ -1067,8 +1068,7 @@ _sync_instance_lock = __import__("threading").Lock()
 def get_orchestrator_sync() -> Orchestrator:
     """Return the shared Orchestrator singleton (sync-safe).
 
-    Issue #3393: sync accessor.  Use async get_orchestrator() when inside an
-    async context and the fully-initialised instance is needed.
+    Issue #3393: in async code that needs it initialised, use get_orchestrator().
     """
     global _orchestrator_instance
     if _orchestrator_instance is None:

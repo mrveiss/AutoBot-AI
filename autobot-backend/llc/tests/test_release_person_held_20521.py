@@ -44,7 +44,7 @@ async def test_service_release_of_a_person_held_item_raises_checkout_conflict_an
     item = _person_held()
     service = wis.WorkItemService(activity_log=MagicMock(record=AsyncMock()))
     with pytest.raises(wis.CheckoutConflict, match=f"held by user {_USER}"):
-        await service.release(_session(item), str(_ITEM_ID), _AGENT)
+        await service.release(_session(item), str(_ITEM_ID), _AGENT, company_id=str(_ORG))
     assert item.checkout_locked_at is not None
     assert item.version == 1
 

@@ -275,7 +275,7 @@ onMounted(async () => {
           >{{ $t('settings.admin.personalitySettings.active') }}</span>
           <span
             v-if="p.is_system"
-            class="px-1.5 py-0.5 rounded-sm text-xs bg-autobot-bg-tertiary text-autobot-text-tertiary"
+            class="px-1.5 py-0.5 rounded-sm text-xs bg-autobot-pill-idle-bg text-autobot-pill-idle-fg"
           >{{ $t('settings.admin.personalitySettings.system') }}</span>
         </li>
       </ul>
@@ -321,7 +321,7 @@ onMounted(async () => {
           <div>
             <h3 class="text-lg font-semibold text-autobot-text-primary">{{ editForm.name }}</h3>
             <p class="text-xs text-autobot-text-tertiary mt-0.5">
-              {{ editForm.is_system ? $t('settings.admin.personalitySettings.systemProfile') : `Created by ${editForm.created_by}` }}
+              {{ editForm.is_system ? $t('settings.admin.personalitySettings.systemProfile') : $t('settings.admin.personalitySettings.createdBy', { name: editForm.created_by }) }}
             </p>
           </div>
           <!-- Action buttons -->

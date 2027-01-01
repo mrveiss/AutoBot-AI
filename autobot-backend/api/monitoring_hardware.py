@@ -9,8 +9,8 @@ Issue #729: Infrastructure monitoring moved to slm-server.
 Issue #10717: Replace static stubs with real local GPU/NPU detection.
 
 GPU and NPU status are detected on the local machine using the existing
-HardwareAccelerationManager (hardware_acceleration.py), which probes
-nvidia-smi/rocm-smi/lspci for GPU and OpenVINO/lspci/device-files for NPU.
+HardwareAccelerationManager (hardware_acceleration.py), which asks
+utils/hardware_presence.py, as the monitoring overview does (#22160).
 Detection runs in a thread pool to avoid blocking the async event loop.
 
 For fleet-wide infrastructure monitoring, use SLM Admin → Monitoring.
@@ -22,54 +22,59 @@ from typing import Any, Dict
 import psutil
 
 from autobot_shared.logging_manager import get_logger
+from utils.hardware_presence import npu_driver_loaded
 
 logger = get_logger(__name__)
+
+
+#: The answer when the detection itself failed: unknown, which is neither present nor absent (#22160).
+_UNKNOWN = {"available": None, "error": "Detection failed"}
 
 
 def _detect_gpu_sync() -> Dict[str, Any]:
     """Run GPU detection synchronously (called via asyncio.to_thread).
 
-    Reuses HardwareAccelerationManager which already handles NVIDIA/AMD/Intel
-    detection with graceful fallback on each tool being absent.
+    ``name`` is None and ``devices`` is empty when the name of a GPU cannot be read.
     """
     try:
         from hardware_acceleration import AccelerationType, get_hardware_acceleration_manager
 
         mgr = get_hardware_acceleration_manager()
-        if mgr.gpu_available:
-            info = mgr.available_devices.get(AccelerationType.GPU) or mgr._get_gpu_info()
-            return {
-                "available": True,
-                "vendor": info.get("vendor", "Unknown"),
-                "devices": info.get("devices", []),
-            }
-        return {"available": False}
+        if AccelerationType.GPU in mgr.detection_failed:
+            return dict(_UNKNOWN)
+        if not mgr.gpu_available:
+            return {"available": False}
+        info = mgr.available_devices[AccelerationType.GPU]
+        return {"available": True, "name": info["name"], "vendor": info["vendor"], "devices": info["devices"]}
     except Exception as exc:
         logger.warning("GPU detection error: %s", exc)
-        return {"available": False, "error": "Detection failed"}
+        return dict(_UNKNOWN)
 
 
 def _detect_npu_sync() -> Dict[str, Any]:
     """Run NPU detection synchronously (called via asyncio.to_thread).
 
-    Reuses HardwareAccelerationManager which checks /dev/intel_npu*, lspci,
-    and OpenVINO device enumeration.
+    Available means that AutoBot can use it, through OpenVINO. ``hardware_detected`` says when the
+    system has an NPU all the same.
     """
     try:
         from hardware_acceleration import AccelerationType, get_hardware_acceleration_manager
 
         mgr = get_hardware_acceleration_manager()
-        if mgr.npu_available:
-            info = mgr.available_devices.get(AccelerationType.NPU) or mgr._get_npu_info()
-            return {
-                "available": True,
-                "devices": info.get("devices", []),
-                "openvino_support": info.get("openvino_support", False),
-            }
-        return {"available": False}
+        if AccelerationType.NPU in mgr.detection_failed:
+            return dict(_UNKNOWN)
+        if not mgr.npu_available:
+            return {"available": False, "hardware_detected": npu_driver_loaded()}
+        info = mgr.available_devices[AccelerationType.NPU]
+        return {
+            "available": True,
+            "hardware_detected": True,
+            "devices": info["devices"],
+            "openvino_support": info["openvino_support"],
+        }
     except Exception as exc:
         logger.warning("NPU detection error: %s", exc)
-        return {"available": False, "error": "Detection failed"}
+        return dict(_UNKNOWN)
 
 
 class LocalHardwareMonitor:
@@ -78,7 +83,7 @@ class LocalHardwareMonitor:
 
     Issue #729: Fleet infrastructure monitoring lives in the SLM server.
     Issue #10717: get_gpu_status / get_npu_status detect real local hardware
-    via HardwareAccelerationManager (nvidia-smi / rocm-smi / lspci / OpenVINO).
+    via HardwareAccelerationManager.
 
     Distinct from utils/hardware_metrics.HardwarePerformanceMonitor, which
     collects continuous perf-dashboard metrics (GPU utilisation, buffers, alerts).
@@ -140,28 +145,26 @@ class LocalHardwareMonitor:
     async def get_gpu_status(self) -> Dict[str, Any]:
         """Detect local GPU availability via HardwareAccelerationManager (#10717).
 
-        Returns real detection results (available, vendor, devices) when a GPU
-        is found via nvidia-smi, rocm-smi, or lspci. Falls back to
-        available=False on any error — never raises.
+        Returns real detection results (available, name, vendor, devices) when a GPU
+        is found. An error answers available=None, "unknown" — never raises.
         """
         try:
             return await asyncio.to_thread(_detect_gpu_sync)
         except Exception as exc:
             logger.warning("GPU status detection failed: %s", exc)
-            return {"available": False, "error": "Detection failed"}
+            return dict(_UNKNOWN)
 
     async def get_npu_status(self) -> Dict[str, Any]:
         """Detect local NPU availability via HardwareAccelerationManager (#10717).
 
         Returns real detection results (available, devices, openvino_support)
-        when an Intel NPU is found via /dev, lspci, or OpenVINO. Falls back to
-        available=False on any error — never raises.
+        when OpenVINO offers an NPU. An error answers available=None, "unknown" — never raises.
         """
         try:
             return await asyncio.to_thread(_detect_npu_sync)
         except Exception as exc:
             logger.warning("NPU status detection failed: %s", exc)
-            return {"available": False, "error": "Detection failed"}
+            return dict(_UNKNOWN)
 
 
 # Singleton for this node's point-in-time hardware availability queries.

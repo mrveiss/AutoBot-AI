@@ -178,3 +178,85 @@ register_env_var(
         component="workspace",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WORKSPACE_DISK_QUOTA_ENABLED",
+        type=bool,
+        default=False,
+        description=(
+            "Whether a task workspace container gets a disk size quota " "(services/docker_task_workspace.py, #11694)."
+        ),
+        component="workspace",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_FIELD_ENCRYPTION_KEY",
+        type=str,
+        default="",
+        description="Legacy field encryption key, still read for old values.",
+        component="security",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SECRETS_ROOT_KEY",
+        type=str,
+        default="",
+        description="Root key of the unified secrets store; required, never logged.",
+        component="security",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SECRETS_ROOT_KEY_PREVIOUS",
+        type=str,
+        default="",
+        description="The root key a rotation moves away from (#20744).",
+        component="security",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_JWT_SECRET",
+        type=str,
+        default="",
+        description="Secret that signs session tokens.",
+        component="security",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SECRETS_JSON_UNIFIED_READ",
+        type=bool,
+        default=False,
+        description="Read former JSON secrets from the unified store.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SECRETS_LLC_UNIFIED_READ",
+        type=bool,
+        default=False,
+        description="Read Company OS secrets from the unified store.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SERVICE_KEYS_KEEP_COUNT",
+        type=int,
+        default=1,
+        description="How many service key export files a rotation keeps.",
+        component="security",
+    )
+)

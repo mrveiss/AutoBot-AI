@@ -59,10 +59,10 @@ Issue GH#4459: Web push notifications for async task completion
           <span class="toggle-text">
             <template v-if="loading">
               <BaseSpinner size="sm" />
-              {{ subscribed ? 'Disabling…' : 'Enabling…' }}
+              {{ $t(subscribed ? 'settings.pushNotifications.disabling' : 'settings.pushNotifications.enabling') }}
             </template>
             <template v-else>
-              {{ subscribed ? 'On' : 'Off' }}
+              {{ $t(subscribed ? 'settings.pushNotifications.on' : 'settings.pushNotifications.off') }}
             </template>
           </span>
         </button>

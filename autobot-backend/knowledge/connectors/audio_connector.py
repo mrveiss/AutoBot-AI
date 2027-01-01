@@ -102,7 +102,7 @@ async def _transcribe_with_pipeline(audio_path: str, language: str | None, timeo
     """
     # Imported here, not at module level: the registry loads this module for every connector-type listing, and the
     # media.audio and voice_processing package __init__s pull the decode and speech stacks (#17138).
-    from media.audio.chunked_transcription import transcribe_in_pieces
+    from media.audio.chunked_transcription import piece_seconds, transcribe_in_pieces
     from media.audio.pipeline import TranscriptionEngineHung
     from media.audio.recording_energy import decode_and_measure
     from media.audio.work_dir import decode_work_dir
@@ -114,7 +114,7 @@ async def _transcribe_with_pipeline(audio_path: str, language: str | None, timeo
                 wav_path,
                 energy,
                 language=language or "",
-                piece_timeout=max(timeout, float(env("AUTOBOT_KB_AUDIO_CHUNK_SECONDS"))),
+                piece_timeout=max(timeout, piece_seconds()),
                 keep=lambda piece, rms: _reject_hallucinated_transcript(piece, language, rms),
             )
         except TranscriptionEngineHung as exc:  # #23121
@@ -336,10 +336,14 @@ class AudioConnector(AbstractConnector):
         with tempfile.TemporaryDirectory() as tmp_dir:
             if is_remote:
                 audio_path, extra_meta = await self._resolve_remote(source, tmp_dir)
+                claimed = ""  # a remote server's name for its file is no claim of the person's
             else:
                 _validate_local_path(source)
-                audio_path = source
+                audio_path = claimed = source
                 extra_meta = {}
+            from media.audio.container import require_file_matches  # the media package is not inert (#17138)
+
+            await asyncio.to_thread(require_file_matches, audio_path, claimed, audio_path)  # #17993
 
             transcript = await self._run_transcription(audio_path)
 

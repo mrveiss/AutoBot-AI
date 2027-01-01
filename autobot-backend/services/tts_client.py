@@ -250,6 +250,20 @@ class TTSVoiceInUse(RuntimeError):
     """The worker refused to delete a voice a running synthesis holds (HTTP 409); retry once it ends (#23315)."""
 
 
+#: What the worker's 404 detail holds for a voice it does not have; any other 404 is a route it does not serve.
+UNKNOWN_VOICE_DETAIL = "Voice profile not found"
+
+
+class TTSVoiceNotFound(RuntimeError):
+    """The worker holds no voice with the requested id (HTTP 404): the request's fault, not the worker's (#19866)."""
+
+
+def _raise_for_unknown_voice(status: int, body: str) -> None:
+    """Raise ``TTSVoiceNotFound`` when the worker's answer says it does not have the voice."""
+    if status == 404 and UNKNOWN_VOICE_DETAIL in body:
+        raise TTSVoiceNotFound(f"TTS worker error {status}: {body}")
+
+
 class TTSWorkerUnavailable(RuntimeError):
     """The worker answered with a server error (HTTP 5xx): the worker is at fault, not the request (#17783).
 
@@ -258,10 +272,15 @@ class TTSWorkerUnavailable(RuntimeError):
     """
 
 
-def raise_for_worker_status(status: int, body: str) -> None:
-    """Raise ``TTSWorkerUnavailable`` for a 5xx and a plain ``RuntimeError`` for any other non-200 status."""
-    error = TTSWorkerUnavailable if status >= HTTP_SERVER_ERROR_MIN else RuntimeError
-    raise error(f"TTS worker error {status}: {body}")
+#: An answer that says the route is not served. An unknown voice is a 404 too, and is told apart before this.
+_ROUTE_NOT_SERVED = (404, 405)
+
+
+def raise_for_worker_status(status: int, body: str, what: str = "TTS worker error") -> None:
+    """Raise ``TTSWorkerUnavailable`` for a 5xx or a route nothing serves, else a plain ``RuntimeError`` (#19866)."""
+    down = status >= HTTP_SERVER_ERROR_MIN or status in _ROUTE_NOT_SERVED
+    error = TTSWorkerUnavailable if down else RuntimeError
+    raise error(f"{what} {status}: {body}")
 
 
 def _is_unsupported_audio(body: str) -> bool:
@@ -345,7 +364,9 @@ class TTSClient:
             "POST", f"{self.base_url}/tts/synthesize", data=data, timeout=timeout, guard_egress=EGRESS_POLICY
         ) as resp:
             if resp.status != 200:
-                raise_for_worker_status(resp.status, await _error_body(resp))
+                body = await _error_body(resp)
+                _raise_for_unknown_voice(resp.status, body)
+                raise_for_worker_status(resp.status, body)
             return await resp.read()
 
     async def synthesize_stream(self, text: str, voice_id: str = "", language: str = "") -> AsyncIterator[bytes]:
@@ -374,7 +395,9 @@ class TTSClient:
             headers={STREAM_END_MARKER_HEADER: "1"},  # ask for terminal frames; an older worker ignores it (#23372)
             guard_egress=EGRESS_POLICY,
         ) as resp:
-            if resp.status in (404, 405):
+            if resp.status in _ROUTE_NOT_SERVED:
+                # An unknown voice is a 404 too, and says nothing about the route (#19866).
+                _raise_for_unknown_voice(resp.status, await _error_body(resp))
                 # Route table skew, not a synthesis failure — see #12886.
                 raise TTSStreamUnsupported(f"TTS worker error {resp.status}: worker does not serve the stream route")
             if resp.status != 200:
@@ -484,7 +507,10 @@ class TTSClient:
             return await resp.read()
 
     async def list_voices(self) -> list[dict]:
-        """List available voice profiles from TTS worker."""
+        """The worker's voice profiles; raises ``TTSWorkerUnavailable`` when they cannot be read (#24149).
+
+        An empty list says that no voices are installed, so a worker that cannot be asked must not answer one.
+        """
         timeout = aiohttp.ClientTimeout(total=HEALTH_TIMEOUT)
         try:
             client = get_http_client()
@@ -492,10 +518,15 @@ class TTSClient:
                 "GET", f"{self.base_url}/voices", timeout=timeout, suppress_error_log=True, guard_egress=EGRESS_POLICY
             ) as resp:
                 if resp.status == 200:
-                    return await resp.json()
+                    voices = await resp.json()
+                    if isinstance(voices, list) and all(isinstance(voice, dict) for voice in voices):
+                        return voices
+                    raise ValueError("the answer is not a voice list")
+                status = resp.status
         except Exception as e:
-            logger.warning("Failed to list voices: %s", e)
-        return []
+            logger.warning("Failed to list voices: %s", type(e).__name__)
+            raise TTSWorkerUnavailable("The voice list could not be read") from e
+        raise TTSWorkerUnavailable(f"Voice list error {status}")
 
     async def create_voice(
         self, name: str, audio_bytes: bytes, filename: str = "ref.wav", consent: dict | None = None
@@ -520,7 +551,7 @@ class TTSClient:
                 body = await _error_body(resp)
                 if resp.status == 422 and _is_unsupported_audio(body):
                     raise TTSReferenceAudioRejected(f"Voice create rejected the reference audio: {body}")
-                raise RuntimeError(f"Voice create error {resp.status}: {body}")
+                raise_for_worker_status(resp.status, body, "Voice create error")
             return await resp.json()
 
     async def delete_voice(self, voice_id: str) -> bool:

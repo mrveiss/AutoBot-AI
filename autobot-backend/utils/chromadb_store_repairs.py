@@ -360,16 +360,22 @@ def _infer_hnsw_dimensionality(segment_dir: Path) -> int:
 # only its OWN read, performed solely to patch legacy metadata shapes before
 # ChromaDB's loader runs (#1390).
 #
-# Trust boundary: the file lives under the local ChromaDB persist directory,
-# which resolves under the SSOT/legacy data roots excluded from the filesystem
-# MCP bridge (api/filesystem_mcp.py _EXCLUDED_DIR_PATHS, #14081/#14124). The only
-# writers are ChromaDB's own segment code and this function, both running inside
-# the backend process -- there is no known external write path today. Because
+# Trust boundary: the default persist directory is the RELATIVE path
+# "data/chromadb", so where the file lies depends on the directory the backend is
+# started in. The filesystem MCP bridge excludes the data roots
+# (api/filesystem_mcp.py _EXCLUDED_DIR_PATHS, #14081/#14124); it covers this file
+# only while the start directory puts it under one of them (#14438, #18308). Do
+# not count on that exclusion. The only known writers are ChromaDB's own segment
+# code and this function, both running inside the backend process. Because
 # "no known path today" is not proof for tomorrow (#14124's own history), the
 # read here is restricted rather than trusted outright: find_class allows
 # exactly ChromaDB's PersistentData class and nothing else, so a file written
 # by anything other than ChromaDB's own persistence code fails closed instead
 # of executing arbitrary code during deserialization.
+#
+# Revisit (#14438): ChromaDB has a restricted unpickler of its own on its main
+# branch. Once the version in constraints/shared.txt contains it, decide whether
+# this class stays as a second layer.
 _ALLOWED_HNSW_PICKLE_CLASSES = frozenset(
     {
         ("chromadb.segment.impl.vector.local_persistent_hnsw", "PersistentData"),

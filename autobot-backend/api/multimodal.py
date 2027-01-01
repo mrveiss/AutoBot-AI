@@ -44,6 +44,9 @@ from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import resolve_principal_id
+
+# Import AutoBot multi-modal components
+from knowledge.search_filters import caller_reader
 from media.audio.upload_limits import read_audio_upload, read_capped_audio
 from media.image_upload import require_image_upload
 from multimodal_processor import (
@@ -53,8 +56,6 @@ from multimodal_processor import (
     MultimodalResult,
     processor,
 )
-
-# Import AutoBot multi-modal components
 from npu_semantic_search import get_npu_search_engine
 
 logger = get_logger(__name__)
@@ -287,11 +288,7 @@ async def cross_modal_search(
     request: CrossModalSearchRequest,
     current_user: dict = Depends(get_current_user),
 ):
-    """
-    Perform cross-modal similarity search.
-
-    Issue #744: Requires authenticated user.
-    """
+    """Perform cross-modal similarity search. Issue #744: requires authenticated user."""
     start_time = time.time()
 
     search_engine = await get_npu_search_engine()
@@ -301,6 +298,7 @@ async def cross_modal_search(
         target_modalities=request.target_modalities,
         limit=request.limit,
         similarity_threshold=request.similarity_threshold,
+        principal=caller_reader(current_user),  # only what the caller may read; an admin read is audited (#16654)
     )
     serialized_results, total_found = serialize_search_results(results)
     processing_time = time.time() - start_time

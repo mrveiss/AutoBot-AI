@@ -12,6 +12,7 @@ Provides a unified interface for certificate lifecycle management.
 This is the primary entry point for all PKI operations in AutoBot.
 """
 
+import asyncio
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -165,7 +166,7 @@ class PKIManager:
         # Stage 2: Generation
         self._stage = PKIStage.GENERATION
         logger.info("PKI Stage: Certificate Generation")
-        if not self.generator.generate_all(force=force_regenerate):
+        if not await asyncio.to_thread(self.generator.generate_all, force=force_regenerate):
             self._errors.append("Certificate generation failed")
             self._stage = PKIStage.FAILED
             return False
@@ -292,9 +293,9 @@ class PKIManager:
             vm_info = self.config.get_vm_cert_info(cert_name, vm_ip)
 
             if preserve_keys:
-                renewed = self.generator._renew_service_cert(vm_info)
+                renewed = await asyncio.to_thread(self.generator._renew_service_cert, vm_info)
             else:
-                renewed = self.generator._generate_service_cert(vm_info, force=True)
+                renewed = await asyncio.to_thread(self.generator._generate_service_cert, vm_info, force=True)
 
             if not renewed:
                 logger.error("Failed to renew certificate for %s", cert_name)

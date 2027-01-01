@@ -79,7 +79,7 @@ The themed tables below break down the capabilities inside the core and these mo
 | Code intelligence dashboard | Shipped | [code-intelligence-dashboard-design](../archives/plans/2026-02-04-code-intelligence-dashboard-design.md) | [#9876][i-code] | Real-time code-health dashboard with bug-prediction trends (`useCodeIntelligence`) |
 | Code pattern detection | Shipped | [Graph_code_patern_detection](Graph_code_patern_detection.md) | [#9876][i-code] | RAG-based duplicate/anti-pattern detection (ChromaDB + NPU embeddings), dead-code/complexity |
 | Error monitoring | Partial | [code-intelligence-dashboard-design](../archives/plans/2026-02-04-code-intelligence-dashboard-design.md) | [#9876][i-code] | 12 backend endpoints shipped; **no frontend consumer** (wire-in [#9891](https://github.com/mrveiss/AutoBot-AI/issues/9891)) |
-| Causal inference engine | Partial | [changelog](../changelog/_index.md) | [#9876][i-code] | Root-cause/confounder analysis shipped (`/diagnostics/analyze-failure`); **no UI consumer** (wire-in [#9892](https://github.com/mrveiss/AutoBot-AI/issues/9892)) |
+| Causal inference engine | Partial | [feature record](../feature-records/_index.md) | [#9876][i-code] | Root-cause/confounder analysis shipped (`/diagnostics/analyze-failure`); **no UI consumer** (wire-in [#9892](https://github.com/mrveiss/AutoBot-AI/issues/9892)) |
 | Advanced visualizations | Shipped | [ADVANCED_VISUALIZATIONS](ADVANCED_VISUALIZATIONS.md) | [#9876][i-code] | Resource heatmaps, workflow graphs, agent-activity dashboards (in `CustomDashboard.vue`) |
 
 ## Vision, Browser & Desktop

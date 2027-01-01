@@ -8,9 +8,10 @@
 # a deployed TTS worker without re-running provisioning.
 #
 # Everything main.yml does around these — creating the service account, building
-# the venv, pip-installing torch/pocket-tts, pre-downloading a gated HuggingFace
-# model — is provisioning work that must NOT run on every update. Those steps are
-# slow, need network, and can fail on a box that is already correctly installed.
+# the venv, pre-downloading a gated HuggingFace model — is provisioning work that
+# must NOT run on every update. Those steps are slow, need network, and can fail on
+# a box that is already correctly installed. The Python packages are the exception:
+# the update runs them through packages_update.yml (#19930).
 #
 # main.yml includes this file rather than repeating it, so there is exactly one
 # definition of "deploy the TTS service files". Copying the tasks into the
@@ -41,6 +42,16 @@
   notify: restart tts-worker
   tags: ['tts', 'deploy']
 
+- name: "TTS Worker | Deploy tts_device.py (#13766)"
+  ansible.builtin.copy:
+    src: tts_device.py
+    dest: "{{ tts_install_dir }}/tts_device.py"
+    mode: "0644"
+    owner: "{{ tts_user }}"
+    group: "{{ tts_group }}"
+  notify: restart tts-worker
+  tags: ['tts', 'deploy']
+
 - name: "TTS Worker | Deploy tts-watermark.py (#23316)"
   ansible.builtin.template:
     src: tts-watermark.py.j2
@@ -49,6 +60,19 @@
     owner: "{{ tts_user }}"
     group: "{{ tts_group }}"
   notify: restart tts-worker
+  tags: ['tts', 'deploy']
+
+- name: "TTS Worker | Keep the Redis address in use, or take the fleet's (#24030)"
+  ansible.builtin.include_tasks:
+    file: ../../../_shared/tasks/keep_redis_address.yml
+    apply:
+      tags: ['tts', 'deploy']
+  vars:
+    redis_address_for: TTS worker
+    redis_address_var: tts_redis_host
+    redis_address_files:
+      - "{{ tts_install_dir }}/.env"
+      - /etc/autobot/autobot-tts-worker.env
   tags: ['tts', 'deploy']
 
 - name: "TTS Worker | Deploy .env file"
@@ -60,6 +84,7 @@
     group: "{{ tts_group }}"
   diff: false  # the file carries secrets (#20941)
   notify: restart tts-worker
+  when: redis_address_readable | default(true) | bool  # #24030: left alone when its address cannot be read
   tags: ['tts', 'deploy']
 
 - name: "TTS Worker | Deploy systemd service"
@@ -70,4 +95,12 @@
   notify:
     - reload systemd
     - restart tts-worker
+  tags: ['tts', 'deploy']
+
+# Every path that deploys these files may notify the restart, so each leaves the handler its answer.
+- name: "TTS Worker | See that the worker can start before any restart"
+  ansible.builtin.include_tasks:
+    file: can_start.yml
+    apply:
+      tags: [tts, deploy, always]  # #20782: an include hands its own tags on
   tags: ['tts', 'deploy']

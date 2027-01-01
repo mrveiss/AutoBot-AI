@@ -59,7 +59,9 @@ echo "✓ Service files copied"
 
 # Step 2: Install services to systemd
 echo "[2/5] Installing systemd services..."
-# The units ship with the default ports; the installed ones use the configured ports (#23821).
+# The units ship with the default ports and login methods; the installed ones use the configured ones (#23821, #13148).
+VNC_SECURITY_TYPES="$(ssot_vnc_security_types)" || exit 1  # #13148
+run_on_browser_vm "sed -i 's|-SecurityTypes [^ ]*|-SecurityTypes ${VNC_SECURITY_TYPES}|' /tmp/browser-vnc.service"
 run_on_browser_vm "sed -i 's|-rfbport [0-9]*|-rfbport ${AUTOBOT_VNC_SERVER_PORT}|' /tmp/browser-vnc.service"
 run_on_browser_vm "sed -i 's|0\.0\.0\.0:[0-9]*|0.0.0.0:${AUTOBOT_VNC_PORT}|' /tmp/browser-vnc-websockify.service"
 run_on_browser_vm "sed -i 's|localhost:[0-9]*|localhost:${AUTOBOT_VNC_SERVER_PORT}|' /tmp/browser-vnc-websockify.service"

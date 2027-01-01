@@ -50,6 +50,11 @@ BACKEND_TOOLS: dict[str, str] = {
         "ssot_config and psutil, so it is no pure helper to move to autobot_shared"
     ),
     _P
+    + "owned_database_optimization.py": (
+        "backend tool: asks the backend's ConversationFileManager where it opens the database that "
+        "apply_memory_optimizations.py may change (#23791)"
+    ),
+    _P
     + "monitoring/monitoring_backends.py": (
         "backend tool: the launcher's performance and hardware backends, split from start_monitoring.py "
         "(#17906); imports utils.performance_monitor or utils.hardware_metrics when selected"

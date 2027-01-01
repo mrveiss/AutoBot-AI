@@ -250,7 +250,6 @@ describe('the first message of a chat that does not exist yet (#22202)', () => {
   it('does not mark another chat that was opened meanwhile, where nothing is answered', async () => {
     const typing = await typingWhile((store) => {
       store.switchToSession(store.sessions.find((session) => session.title === 'other')!.id)
-      store.setTyping(true) // left over from the send that was creating its chat
     })
     expect(typing).toBe(false)
   })

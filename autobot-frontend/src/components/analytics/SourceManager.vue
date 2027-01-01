@@ -22,7 +22,7 @@
               <Icon name="clock" />
               {{ queueLength }} {{ $t('analytics.sources.queued') }}
             </span>
-            <BaseButton variant="info" size="sm" @click="$emit('open-add-source')">
+            <BaseButton :variant="sources.length ? 'primary' : 'secondary'" size="sm" @click="$emit('open-add-source')">
               <Icon name="plus" />
               {{ $t('analytics.sources.addSource') }}
             </BaseButton>
@@ -50,7 +50,7 @@
           <Icon name="folder-open" />
           <p>{{ $t('analytics.sources.noSources') }}</p>
           <p class="panel-empty-hint">{{ $t('analytics.sources.noSourcesHint') }}</p>
-          <BaseButton variant="info" size="sm" @click="$emit('open-add-source')">
+          <BaseButton variant="primary" size="sm" @click="$emit('open-add-source')">
             <Icon name="plus" />
             {{ $t('analytics.sources.addFirstSource') }}
           </BaseButton>
@@ -79,9 +79,9 @@
                   <span class="source-name-text">{{ source.name }}</span>
                   <!-- GH#11129: LLC project label per source row -->
                   <span
-                    v-if="projectLabels?.[source.id]"
+                    v-if="ownValue(projectLabels ?? {}, source.id, '')"
                     class="source-project-label"
-                  >{{ projectLabels![source.id] }}</span>
+                  >{{ ownValue(projectLabels ?? {}, source.id, '') }}</span>
                 </div>
                 <div class="source-meta">
                   <span v-if="source.repo" class="source-repo">{{ source.repo }}</span>
@@ -616,7 +616,7 @@ defineExpose({ loadSources })
   flex-shrink: 0;
   font-size: 0.7em;
   font-weight: 500;
-  color: var(--color-accent-text, var(--color-accent));
+  color: var(--text-secondary);
   background: var(--bg-hover);
   padding: 0.1rem 0.4rem;
   border-radius: 999px;

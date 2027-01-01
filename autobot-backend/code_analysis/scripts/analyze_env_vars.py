@@ -161,8 +161,9 @@ async def demonstrate_specific_fixes():
         {
             "title": "API Base URL",
             "before": f'base_url = "http://{NetworkConstants.LOCALHOST_NAME}:{NetworkConstants.BACKEND_PORT}"',
-            "after": 'base_url = config.get("api.base_url")',
-            "env_var": f"AUTOBOT_API_BASE_URL=http://{NetworkConstants.LOCALHOST_NAME}:{NetworkConstants.BACKEND_PORT}",
+            "after": "base_url = config.backend_url",
+            "env_var": f"AUTOBOT_BACKEND_HOST={NetworkConstants.LOCALHOST_NAME}\n"
+            f"AUTOBOT_BACKEND_PORT={NetworkConstants.BACKEND_PORT}",
         },
         {
             "title": "File Paths",

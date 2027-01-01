@@ -27,6 +27,10 @@ withDefaults(
     approveLabel?: string
     rejectLabel?: string
     deciding?: boolean
+    /** Approve waits for something the person has not done yet (#23882); reject does not. */
+    approveBlocked?: boolean
+    /** The id of the text saying why it waits. */
+    approveDescribedby?: string
   }>(),
   {
     risk: undefined,
@@ -34,6 +38,8 @@ withDefaults(
     approveLabel: undefined,
     rejectLabel: undefined,
     deciding: false,
+    approveBlocked: false,
+    approveDescribedby: undefined,
   },
 )
 
@@ -54,7 +60,7 @@ const { t } = useI18n()
     <slot />
     <template #footer>
       <div class="flex justify-end gap-3">
-        <BaseButton variant="success" size="sm" :disabled="deciding" @click="$emit('approve')">
+        <BaseButton variant="success" size="sm" :disabled="deciding || approveBlocked" :aria-describedby="approveBlocked ? approveDescribedby : undefined" @click="$emit('approve')">
           {{ approveLabel ?? t('approvals.envelope.approve') }}
         </BaseButton>
         <BaseButton variant="error" size="sm" :disabled="deciding" @click="$emit('reject')">

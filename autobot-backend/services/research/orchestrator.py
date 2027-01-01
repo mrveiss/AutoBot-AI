@@ -29,6 +29,7 @@ import hashlib
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Tuple
 
+from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from knowledge.write_scope import internal_write_scope
@@ -37,6 +38,7 @@ from services.claim_verifier import ClaimVerifier, CorroborationResult
 from services.knowledge_grounding_models import KBSource
 from services.llm_service import get_llm_service
 from services.plateau_detector import plateau_reached
+from services.web_search_privacy import QueryBlocked, outbound_query
 
 from .extractor import extract_claims
 from .models import ExtractedClaim, ResearchBudget, ResearchFactOut, ResearchResponse, StoredFact
@@ -81,26 +83,41 @@ async def _fetch_source(url: str, timeout: float) -> Any:
     return result if result.success and result.markdown.strip() else None
 
 
+async def _checked_text(text: str, url: str, title: str = "") -> str | None:
+    """The form of fetched *text* that may be stored, or None. A failed check stores nothing (#23753)."""
+    from web_fetch.ingest import storable_page_text  # noqa: PLC0415
+
+    try:
+        return await storable_page_text(text, url, title)
+    except Exception as exc:  # noqa: BLE001 — one source must not sink the run
+        logger.warning("ResearchOrchestrator: content check failed: %s", type(exc).__name__)
+        return None
+
+
 def _claim_unique_key(url: str, claim_text: str) -> str:
     """Stable dedup key: same (source, claim) across runs collapses to one fact."""
     digest = hashlib.sha256(f"{url}::{claim_text.strip().lower()}".encode("utf-8")).hexdigest()
     return f"research:{digest[:32]}"
 
 
-async def _store_source_document(kb: Any, url: str, title: str, markdown: str) -> str | None:
-    """Store the fetched page as the KB document of record (design §4.5)."""
+async def _store_source_document(kb: Any, url: str, title: str, markdown: str) -> tuple[str, str] | None:
+    """Store the fetched page as the KB document of record (design §4.5); returns its id and the stored text."""
     metadata = {
         "source_type": "web_research",
         "url": url,
         "title": title,
         "collection": config.research_quarantine_collection,
     }
+    content = await _checked_text(markdown, url, title)
+    if content is None:
+        return None
     with internal_write_scope():
-        result = await kb.add_document(content=markdown, metadata=metadata)
+        result = await kb.add_document(content=content, metadata=metadata)
     if result.get("status") not in ("success", "duplicate"):
         logger.warning("ResearchOrchestrator: add_document failed for %s: %s", url, result)
         return None
-    return result.get("fact_id")
+    doc_id = result.get("fact_id")
+    return None if doc_id is None else (doc_id, content)
 
 
 async def _store_claim(kb: Any, claim: ExtractedClaim) -> StoredFact | None:
@@ -113,15 +130,18 @@ async def _store_claim(kb: Any, claim: ExtractedClaim) -> StoredFact | None:
         "confidence": claim.confidence,
         "unique_key": _claim_unique_key(claim.source_url, claim.content),
     }
+    content = await _checked_text(claim.content, claim.source_url)
+    if content is None:
+        return None
     with internal_write_scope():
-        result = await kb.store_fact(claim.content, metadata=metadata)
+        result = await kb.store_fact(content, metadata=metadata, near_match=True)
     if result.get("status") not in ("success", "duplicate"):
         logger.warning("ResearchOrchestrator: store_fact failed: %s", result)
         return None
     is_new = result.get("status") == "success"
     return StoredFact(
         fact_id=result["fact_id"],
-        content=claim.content,
+        content=content,
         confidence=claim.confidence,
         source_url=claim.source_url,
         source_doc_id=claim.source_doc_id,
@@ -238,12 +258,13 @@ class ResearchOrchestrator:
         fetch_result = await _fetch_source(url, budget.fetch_timeout_seconds)
         if fetch_result is None:
             return []
-        doc_id = await _store_source_document(kb, url, fetch_result.title, fetch_result.markdown)
-        if doc_id is None:
+        document = await _store_source_document(kb, url, fetch_result.title, fetch_result.markdown)
+        if document is None:
             return []
-        self._record_truncation_if_needed(url, fetch_result.markdown, budget)
+        doc_id, text = document  # claims are read from the checked text, not from the page as fetched (#23753)
+        self._record_truncation_if_needed(url, text, budget)
         llm = await self._llm()
-        claims = await extract_claims(llm, fetch_result.markdown, url, doc_id, budget.max_content_chars)
+        claims = await extract_claims(llm, text, url, doc_id, budget.max_content_chars)
         stored = [await _store_claim(kb, claim) for claim in claims]
         return [fact for fact in stored if fact is not None]
 
@@ -255,6 +276,7 @@ class ResearchOrchestrator:
         budget: ResearchBudget,
         remaining_sources: int,
         user_id: str | None = None,
+        not_checked: List[str] | None = None,
     ) -> Tuple[List[StoredFact], int]:
         """One planner round: decompose -> prune -> skip-known -> fetch (design §4.3).
 
@@ -263,14 +285,19 @@ class ResearchOrchestrator:
         """
         sub_questions = await decompose_question(llm, question)
         kept, _pruned = prune_low_value(sub_questions)
-        to_search, _skipped = await filter_skip_known(kb, kept, user_id)
+        to_search, _skipped = await filter_skip_known(kb, kept, user_id, not_checked)
         landed: List[StoredFact] = []
         used = 0
         for sub in to_search:
             if used >= remaining_sources:
                 break
             count = min(budget.max_sources, remaining_sources - used)
-            urls = await _discover_sources(sub.text, count)
+            try:
+                urls = await _discover_sources(sub.text, count)
+            except QueryBlocked:  # the person's own question was checked in research()
+                if not_checked is not None:
+                    not_checked.append("a sub-question, because its search query may not be sent")
+                continue
             for url in urls:
                 if used >= remaining_sources:
                     break
@@ -279,7 +306,13 @@ class ResearchOrchestrator:
         return landed, used
 
     async def _plan_and_fetch(
-        self, kb: Any, llm: Any, question: str, budget: ResearchBudget, user_id: str | None = None
+        self,
+        kb: Any,
+        llm: Any,
+        question: str,
+        budget: ResearchBudget,
+        user_id: str | None = None,
+        not_checked: List[str] | None = None,
     ) -> Tuple[List[StoredFact], int]:
         """Run the bounded round loop until saturation, the round cap, or the
         total-source budget stops it — whichever comes first (#12624; never
@@ -297,7 +330,7 @@ class ResearchOrchestrator:
                     "ResearchOrchestrator: total-source budget (%d) exhausted before round %d", max_total, round_num
                 )
                 break
-            landed, used = await self._run_one_round(kb, llm, question, budget, remaining, user_id)
+            landed, used = await self._run_one_round(kb, llm, question, budget, remaining, user_id, not_checked)
             all_facts.extend(landed)
             sources_used += used
             round_progress.append(any(f.is_new for f in landed))
@@ -309,7 +342,7 @@ class ResearchOrchestrator:
         return all_facts, sources_used
 
     async def _corroborate_material_facts(
-        self, kb: Any, material_facts: List[StoredFact]
+        self, kb: Any, material_facts: List[StoredFact], not_checked: List[str] | None = None
     ) -> tuple[List[dict], Dict[str, float]]:
         """N-source corroboration + promotion gate for cited (material) facts only (#12623).
 
@@ -323,7 +356,13 @@ class ResearchOrchestrator:
         contradictions: List[dict] = []
         confidence_overrides: Dict[str, float] = {}
         for fact in material_facts:
-            candidates = await _gather_candidate_sources(kb, fact)
+            try:
+                candidates = await _gather_candidate_sources(kb, fact)
+            except SearchFailedError as exc:  # #22373: the fact stays quarantined, uncorroborated
+                logger.warning("ResearchOrchestrator: cannot corroborate %s: %s", fact.fact_id, exc)
+                if not_checked is not None:
+                    not_checked.append(f"other sources for: {fact.content[:120]}")
+                continue
             result = await verifier.corroborate(fact.content, candidates, claim_url=fact.source_url)
             if result.verified:
                 await _promote_fact(kb, fact, result)
@@ -339,18 +378,20 @@ class ResearchOrchestrator:
 
         ``user_id`` is the asking user (#16665): the skip-known read only counts facts they may read.
         """
+        outbound_query(question)  # a refused question ends the run before anything is stored (#19225)
         budget = _resolve_budget(options or {})
         kb = await get_knowledge_base_or_none()
         if kb is None:
             return ResearchResponse(answer="Knowledge base unavailable; cannot perform research.", confidence=0.0)
 
         llm = await self._llm()
-        all_facts, sources_fetched = await self._plan_and_fetch(kb, llm, question, budget, user_id)
+        not_checked: List[str] = []
+        all_facts, sources_fetched = await self._plan_and_fetch(kb, llm, question, budget, user_id, not_checked)
 
         synthesis = await synthesize_answer(llm, question, all_facts)
         cited_ids = {c.fact_id for c in synthesis.citations}
         material_facts = [f for f in all_facts if f.fact_id in cited_ids]
-        contradictions, confidence_overrides = await self._corroborate_material_facts(kb, material_facts)
+        contradictions, confidence_overrides = await self._corroborate_material_facts(kb, material_facts, not_checked)
         facts_out = [
             ResearchFactOut(
                 fact_id=f.fact_id,
@@ -360,8 +401,10 @@ class ResearchOrchestrator:
             )
             for f in material_facts
         ]
+        unchecked = "".join(f"\n- {item}" for item in not_checked)
         return ResearchResponse(
-            answer=synthesis.answer,
+            answer=synthesis.answer + (f"\n\nNot checked:{unchecked}" if unchecked else ""),
+            not_checked=not_checked,
             citations=synthesis.citations,
             facts=facts_out,
             contradictions=contradictions,

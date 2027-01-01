@@ -229,6 +229,18 @@ def test_manual_mcp_tools_resolve_to_mcp_read():
         assert required_permission(name, "manual_mcp") == Permission.MCP_READ, name
 
 
+def test_a_connector_name_is_not_a_tool(tmp_path):
+    """#13228: `mcp_crawl` is a ConnectorConfig name in a handler, not a registered tool."""
+    probe = tmp_path / "probe_mcp.py"
+    probe.write_text(
+        'MCPTool(name="real_tool")\nConnectorConfig(connector_id="a", name="not_a_tool", config={"urls": urls})\n',
+        encoding="utf-8",
+    )
+
+    assert declared_tools(probe) == {"real_tool"}
+    assert "mcp_crawl" not in TOOL_PERMISSIONS
+
+
 def test_readonly_holds_no_control_grant():
     """The role split has to mean something at the weakest role."""
     readonly = set(ROLE_PERMISSIONS[Role.READONLY])

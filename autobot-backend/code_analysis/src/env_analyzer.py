@@ -22,6 +22,8 @@ from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_generate_url, ollama_tags_url
 from autobot_shared.paths import project_root
+from autobot_shared.redis_mixin import AsyncRedisAttributeMixin
+from autobot_shared.security.path_validator import stays_in_root
 from autobot_shared.slug import sanitize_token
 from autobot_shared.ssot_config import QUALITY_MODEL, config
 from autobot_shared.ssot_constants import TTL_1_HOUR
@@ -349,7 +351,7 @@ class ConfigRecommendation:
     priority: str  # high, medium, low
 
 
-class EnvironmentAnalyzer:
+class EnvironmentAnalyzer(AsyncRedisAttributeMixin):
     """Analyzes code for hardcoded values that should be configurable"""
 
     def __init__(self, redis_client=None):
@@ -411,13 +413,6 @@ class EnvironmentAnalyzer:
             self._compiled_patterns[category] = re.compile(combined)
 
         logger.info("Environment Analyzer initialized")
-
-    async def _ensure_redis(self):
-        """Lazy-init async Redis client on first use (#2725)."""
-        if self.redis_client is None:
-            from autobot_shared.redis_client import get_async_redis_client
-
-            self.redis_client = await get_async_redis_client()
 
     async def analyze_codebase(self, root_path: str = ".", patterns: list[str] = None) -> dict[str, Any]:
         """Analyze entire codebase for hardcoded values"""
@@ -522,15 +517,12 @@ class EnvironmentAnalyzer:
             if pattern in file_name.lower():
                 return True
 
-        # Skip compiled Python files
-        if file_name.endswith(".pyc"):
+        # Issue #632: Skip compiled Python and markdown documentation files
+        if file_name.endswith((".pyc", ".md")):
             return True
 
-        # Issue #632: Skip markdown documentation files
-        if file_name.endswith(".md"):
-            return True
-
-        return False
+        # A `..` in a glob pattern or a link can lead out of the scan root (#12358).
+        return root is not None and not stays_in_root(file_path, root)
 
     async def _scan_file_for_hardcoded_values(self, file_path: str) -> list[HardcodedValue]:
         """Scan a single file for hardcoded values"""

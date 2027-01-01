@@ -325,7 +325,9 @@ def test_every_opt_autobot_child_the_roles_write_is_classified() -> None:
     ]
     for path in _role_files() + code:
         children |= set(pattern.findall(path.read_text(encoding="utf-8")))
-    assert len(children) >= 25, f"read {len(children)} /opt/autobot children -- the scan is broken"
+    # 24, not 25: the scan reads raw text, and autobot-vue was named only in a comment that #16258 removed.
+    # uninstall.sh still lists it, because an older machine may still have that folder.
+    assert len(children) >= 24, f"read {len(children)} /opt/autobot children -- the scan is broken"
     unclassified = sorted(children - data - code_dirs)
     assert not unclassified, f"/opt/autobot children neither OPT_DATA nor OPT_CODE: {unclassified}"
     assert {"backups", "data", "models", ".env"} <= data

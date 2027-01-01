@@ -46,7 +46,10 @@ export interface ChunkedUploadFields {
 
 /** An answer from the server that retrying won't change; `code` is what the person is told. */
 export class UploadRefused extends Error {
-  constructor(readonly code: string) {
+  constructor(
+    readonly code: string,
+    readonly params: Record<string, string> = {},
+  ) {
     super(code)
   }
 }
@@ -58,6 +61,8 @@ const REASON_KEYS: Record<string, string> = {
   'upload.checksum_mismatch': 'checksum',
   'upload.keeps_failing': 'keepsFailing',
   'upload.still_processing': 'stillProcessing',
+  'upload.content_mismatch': 'contentMismatch',
+  'upload.content_unknown': 'contentUnknown',
 }
 
 const CHUNK_TIMEOUT_MS = 120_000
@@ -90,28 +95,61 @@ function remember(key: string, id: string | null): void {
   }
 }
 
+/** What the person entered for the kept session; a server session never takes over later changes. */
+const fieldsKey = (file: File): string => `${resumeKey(file)}:fields`
+
+/** Give up the session *id* and free what was staged for it. */
+async function discard(id: string): Promise<void> {
+  await apiClient.rawRequest(`${uploadsUrl()}/${id}`, { method: 'DELETE' }).catch((error: unknown) => {
+    logger.warn('Could not cancel the upload; it stays on the review list', error)
+  })
+}
+
 async function refusalFrom(response: Response): Promise<UploadRefused> {
   return new UploadRefused((await httpErrorFrom(response)).code || 'upload.refused')
 }
 
-async function sessionFor(file: File, fields: ChunkedUploadFields): Promise<UploadState> {
+/** The server refused the finished file for its content: the two types it names, when it knows both. */
+function contentRefusal(error: unknown): UploadRefused | null {
+  const refused = error as { code?: string; details?: { detail?: { claimed?: string; content?: string } } }
+  if (refused?.code !== 'upload.content_mismatch') return null
+  const { claimed, content } = refused.details?.detail ?? {}
+  return claimed && content
+    ? new UploadRefused(refused.code, { claimed, content })
+    : new UploadRefused('upload.content_unknown')
+}
+
+async function sessionFor(file: File, fields: ChunkedUploadFields, signal: AbortSignal): Promise<UploadState> {
+  const entered = JSON.stringify(fields)
   const known = remembered(resumeKey(file))
-  if (known) {
+  if (known && remembered(fieldsKey(file)) !== entered) { // or kept before the fields were noted
+    await discard(known) // resumed, it would silently keep the earlier title, category or tags
+    remember(resumeKey(file), null)
+  } else if (known) {
     try {
       const state: UploadState = await apiClient.get(`${uploadsUrl()}/${known}`)
-      if (state.state === 'receiving' && !state.expired) return state
+      // whole on the server but not handed over (#17993): ask for that again, sending nothing
+      const kept = state.state === 'failed' && state.error === 'upload.handoff_failed' && state.received === file.size
+      if (!state.expired && (state.state === 'receiving' || kept)) return state
     } catch {
       // gone: start again
     }
     remember(resumeKey(file), null) // expired, failed or already done: a new session, never a dead end
   }
+  if (signal.aborted) throw new UploadRefused('upload.cancelled')
   const response = await apiClient.rawRequest(uploadsUrl(), {
     method: 'POST',
     body: { filename: file.name, total_size: file.size, ...fields },
   })
   if (!response.ok) throw await refusalFrom(response)
   const created: UploadState = await response.json()
+  if (signal.aborted) {
+    await discard(created.upload_id) // cancelled while it was being made, so nobody else knows its id
+    throw new UploadRefused('upload.cancelled')
+  }
+  remember(fieldsKey(file), null) // what an earlier upload left must not pass for this one's when storing fails
   remember(resumeKey(file), created.upload_id)
+  remember(fieldsKey(file), entered)
   return created
 }
 
@@ -155,6 +193,7 @@ async function sendAll(
 ): Promise<void> {
   let offset = state.received
   let failures = 0
+  if (offset >= file.size) onProgress(100)
   while (offset < file.size) {
     if (signal.aborted) throw new UploadRefused('upload.cancelled')
     try {
@@ -172,7 +211,9 @@ async function sendAll(
 }
 
 async function handOver(id: string, signal: AbortSignal): Promise<UploadState> {
-  await apiClient.post(`${uploadsUrl()}/${id}/complete`, {})
+  await apiClient.post(`${uploadsUrl()}/${id}/complete`, {}).catch((error: unknown) => {
+    throw contentRefusal(error) ?? error
+  })
   const giveUpAt = Date.now() + HANDOFF_WATCH_MS
   while (Date.now() < giveUpAt && !signal.aborted) {
     const state: UploadState = await apiClient.get(`${uploadsUrl()}/${id}`)
@@ -217,7 +258,7 @@ export function useChunkedUpload(documentAccept = '') {
     const controller = new AbortController()
     running.set(resumeKey(file), controller)
     try {
-      const state = await sessionFor(file, fields)
+      const state = await sessionFor(file, fields, controller.signal)
       await sendAll(state, file, onProgress, controller.signal)
       const done = await handOver(state.upload_id, controller.signal)
       remember(resumeKey(file), null)
@@ -225,7 +266,7 @@ export function useChunkedUpload(documentAccept = '') {
     } catch (error) {
       if (!(error instanceof UploadRefused)) throw error
       const reason = ownValue(REASON_KEYS, error.code, 'failed')
-      throw new Error(t(`knowledge.upload.chunked.${reason}`))
+      throw new Error(t(`knowledge.upload.chunked.${reason}`, error.params))
     } finally {
       running.delete(resumeKey(file))
     }
@@ -237,9 +278,7 @@ export function useChunkedUpload(documentAccept = '') {
     const id = remembered(resumeKey(file))
     if (!id) return
     remember(resumeKey(file), null)
-    await apiClient.rawRequest(`${uploadsUrl()}/${id}`, { method: 'DELETE' }).catch((error: unknown) => {
-      logger.warn('Could not cancel the upload; it stays on the review list', error)
-    })
+    await discard(id)
   }
 
   return { loadLimits, uploadInChunks, cancelUpload, isMedia, uploadAccept, maxBytesFor }

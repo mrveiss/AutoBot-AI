@@ -33,6 +33,7 @@ from ..models.enums import ActivityEventType, LLCAgentStatus, RoleHolderType
 from ..models.membership import LLCCompanyMembership
 from .activity_log import LLCActivityLogService
 from .base import LLCServiceBase
+from .capability_index import index_after_commit
 from .company_os.audit import audit_company_os
 from .company_os.errors import CompanyOsError
 from .heartbeat_activity import record_heartbeat_set
@@ -262,8 +263,8 @@ class CompanyCEOService(LLCServiceBase):
     ) -> None:
         """Switch off every heartbeat of a company that is being soft-deleted (#15907).
 
-        The scheduler and the dispatch gate never read ``organizations.deleted_at``,
-        so a deleted company's agents would keep running. Each agent switched off gets
+        The dispatch gate refuses the runs of a deleted company (#24103); switching the
+        heartbeats off also ends the attempts. Each agent switched off gets
         the same activity row as the single-agent toggle. The CEO then goes through the
         one retire path; no row is deleted and the setting stays switchable.
         """
@@ -376,6 +377,7 @@ class CompanyCEOService(LLCServiceBase):
                 )
                 session.add(agent)
                 await session.flush()
+            index_after_commit(session, [slug], company_id)
             return agent
         except IntegrityError:
             # Someone else inserted it between the read and the write. Re-read

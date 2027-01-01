@@ -19,10 +19,14 @@ Endpoints:
 from fastapi import APIRouter, Depends, HTTPException
 
 from auth_middleware import get_current_user
+from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from knowledge.schemas import ExpandQueryResponse, RecordClickResponse, SearchAnalyticsResponse
 
 router = APIRouter(tags=["knowledge-search"], dependencies=[Depends(get_current_user)])
+
+#: The analytics that carry other people's query text; only an admin is given them.
+_ADMIN_ONLY_STATS = frozenset({"popular_queries", "recent_failed_queries"})
 
 
 @router.get("/search_analytics", response_model=SearchAnalyticsResponse)
@@ -31,7 +35,7 @@ router = APIRouter(tags=["knowledge-search"], dependencies=[Depends(get_current_
     operation="get_search_analytics",
     error_code_prefix="KNOWLEDGE_SEARCH",
 )
-async def get_search_analytics():
+async def get_search_analytics(current_user: dict = Depends(get_current_user)):
     """
     Get search analytics and performance metrics.
 
@@ -50,11 +54,10 @@ async def get_search_analytics():
     try:
         from knowledge.search_quality import get_search_analytics
 
-        analytics = get_search_analytics()
-        return {
-            "success": True,
-            "analytics": analytics.get_search_performance_stats(),
-        }
+        stats = get_search_analytics().get_search_performance_stats()
+        if not is_admin_role(current_user.get("role")):
+            stats = {key: value for key, value in stats.items() if key not in _ADMIN_ONLY_STATS}
+        return {"success": True, "analytics": stats}
     except ImportError:
         return {
             "success": False,

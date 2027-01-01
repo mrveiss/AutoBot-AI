@@ -16,10 +16,13 @@ import logging
 
 import httpx
 
+from autobot_shared.env_registry import env
+from autobot_shared.security.failure_description import describe_failure
+
 logger = logging.getLogger(__name__)
 
 HF_WHOAMI_URL = "https://huggingface.co/api/whoami-v2"
-HF_PROBE_TIMEOUT_SECONDS = 10.0
+HF_PROBE_TIMEOUT_SECONDS = env("AUTOBOT_SLM_HF_PROBE_TIMEOUT_SECONDS")
 
 UNREACHABLE_WARNING = "Could not reach HuggingFace to validate the token; saved without verification."
 
@@ -40,7 +43,7 @@ async def probe_hf_token(token: str) -> tuple[bool | None, str | None]:
                 headers={"Authorization": f"Bearer {token}"},
             )
     except httpx.HTTPError as exc:
-        logger.warning("HuggingFace token probe failed (network error): %s", exc)
+        logger.warning("HuggingFace token probe failed (network error): %s", describe_failure(exc))
         return None, UNREACHABLE_WARNING
 
     if response.status_code == 401:

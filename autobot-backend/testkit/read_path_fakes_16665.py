@@ -54,7 +54,7 @@ class FakeKB:
     async def search(self, *args, **kwargs):
         return all_facts()
 
-    async def get_all_facts(self, limit=None, offset=0):
+    async def get_all_facts(self, limit=None, offset=0, **_):
         return all_facts()
 
     def get_fact(self, fact_id):
@@ -96,7 +96,7 @@ class QuarantineGatedKB(FakeKB):
         hits = await gate_response(self._held(), include_unservable, include_quarantined, audit_actor)
         return {"results": hits} if self.dict_results else hits
 
-    async def get_all_facts(self, limit=None, offset=0, include_quarantined=False, audit_actor=None):
+    async def get_all_facts(self, limit=None, offset=0, include_quarantined=False, audit_actor=None, **_):
         return await apply_quarantine(self._held(), include_quarantined, audit_actor)
 
 
@@ -209,11 +209,13 @@ class SetRedis:
 
     async def eval(self, script, numkeys, *args):
         """The scripts the category code runs (#21984, #22239), each applied atomically (no await inside)."""
-        from knowledge.category_quarantine import _FLOOR_DECR_LUA, _MEMBERSHIP_LUA, _SET_CATEGORY_LUA
+        from knowledge.category_quarantine import _FLOOR_DECR_LUA, _LEAVE_LUA, _MEMBERSHIP_LUA, _SET_CATEGORY_LUA
 
         keys, argv = args[:numkeys], args[numkeys:]
         if script == _MEMBERSHIP_LUA:
             return self._membership(keys, argv)
+        if script == _LEAVE_LUA:
+            return self._leave(keys, argv)
         if script == _SET_CATEGORY_LUA:  # only while the hash exists (#22239)
             if keys[0] not in self.hashes:
                 return 0
@@ -240,6 +242,20 @@ class SetRedis:
             row[b"fact_count"] = self._b(int(row.get(b"fact_count", b"0")) + 1)
         held_set = self.sets.setdefault(held_key, set())
         held_set.add(fact_id) if held == "1" else held_set.discard(fact_id)
+        return 1
+
+    def _leave(self, keys, argv) -> int:
+        """``_LEAVE_LUA``: leave the set, the index and the count unless the hash holds *category_id* again."""
+        hash_key, facts_key, held_key, count_key = keys
+        category_id, fact_id = argv
+        if self.hashes.get(hash_key, {}).get(b"category_id") == self._b(category_id):
+            return 0
+        self.sets.get(held_key, set()).discard(fact_id)
+        if fact_id in self.sets.get(facts_key, set()):
+            self.sets[facts_key].discard(fact_id)
+            row = self.hashes.get(count_key, {})
+            if int(row.get(b"fact_count", b"0")) > 0:
+                row[b"fact_count"] = self._b(int(row[b"fact_count"]) - 1)
         return 1
 
 

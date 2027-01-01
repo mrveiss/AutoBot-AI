@@ -107,6 +107,51 @@ Deleting the last rows leaves a chain that still verifies, so the head is also p
 * Alerts (`autobot-monitoring/alerts-audit-chain.yml`): a failure, a head that went down, no clean run for too long,
   no full run at all, and no known state.
 
+### Database guard (#22004)
+
+The chain shows a change afterwards; the guard makes the statement fail. Both databases get the same triggers from
+`autobot_shared/audit_chain_guard.py`, through Alembic revision `20261227_141` and the SLM migration
+`add_audit_logs_guard`. Apart from one rule of order (below), they refuse nothing until `audit_chain_anchors` holds a
+row of kind `guard`. `services/audit/db_guard.py` writes that row after the first clean verification of the whole
+chain whose tail matched: the daily run, a run over new rows that had to become a full one, or `POST
+/api/audit/integrity/verify`. The run that makes the published head does not count, so where nothing was published
+before it takes a second full run. Right after that the whole chain is verified once more: only from then on do the
+rows stay as they are, so that run judges what the guard keeps.
+
+| Table | Refused once the guard is on | Still allowed |
+|---|---|---|
+| `audit_logs` | DELETE, TRUNCATE (also through a CASCADE), an INSERT without `chain_seq` or without well-formed digests in `row_hash` and `row_mac`, every other UPDATE that changes something | an INSERT with a chain entry; `user_id` or `org_id` becoming NULL with every other column unchanged, which is what deleting a user or an organisation does |
+| `audit_chain_anchors` | UPDATE, DELETE, TRUNCATE, a second genesis | an anchor of another kind |
+
+One thing is refused also before that: a `guard` row while there is no genesis.
+
+* **What it stops:** a mistaken, buggy or injected statement, also one that runs as the application's own role.
+* **What it does not stop:** the role that owns the tables can drop or disable a trigger or drop the table, and a
+  superuser can do anything. The runtime role is most likely the owner today; splitting the two is the open part of
+  #22004. The chain and its published head still show such a change.
+* **A damaged chain is not guarded.** While a full verification finds a fault, the guard does not switch on, also for a
+  fault that stays on record for good; each such run logs a warning saying so. Accepting a known fault is #23983.
+* **Inserts stay possible**, and a row that is in cannot be removed. Whoever can run SQL can still add a false row with
+  made-up hashes. The verification reports it, but the writer numbers on from it, and with the highest possible
+  `chain_seq` no further audit row can be written until the table's owner removes that row.
+* **Is it on?** `SELECT seq, created_at FROM audit_chain_anchors WHERE kind = 'guard'`: `seq` is the last row that was
+  verified before.
+* **Lifting it.** No code path, no agent and no automatic step does, and none may: it is a decision for a person. The
+  database does not enforce that. Whoever uses the role that owns the tables, or a superuser, can run
+  `ALTER TABLE audit_logs DISABLE TRIGGER <name>`, and `ENABLE` afterwards. Rolling the migration back leaves the guard
+  on, on purpose.
+* **Is lifting recorded?** Not by PostgreSQL. Every full verification by the daily task or the admin route, clean or not,
+  looks for the triggers; the command line only reads the chain. When one is missing or disabled, it
+  records an `audit.guard_missing` event with the name, each time until it is back. Two things leave no event: lifting
+  the guard and putting it back between two full runs, and replacing a trigger's function. A change to a chained row
+  made meanwhile is still found by the chain.
+* An `UPDATE` of stored audit rows in a migration fails, as it should (#17038). `ALTER TABLE` is **not** guarded: a
+  changed column type or a dropped column rewrites or loses stored values without firing a trigger. Review those by hand.
+* **Restoring a backup** works as described in [disaster-recovery.md](../operations/disaster-recovery.md): a whole dump
+  removes the database, or the triggers, first and creates them again after the rows. The guard is then as it was in
+  the backup. A backup older than the published head is reported as a cut tail (#23983). Loading **only the data** into
+  a guarded database is refused at the first row from before the chain; restore the whole backup instead.
+
 Limits:
 
 * Rows removed from the end before their head was published are not detectable. That is normally up to one publication
@@ -126,7 +171,8 @@ Limits:
 * Every run counts the rows without a chain entry, which no index covers: one scan of the table per run.
 * The backend and SLM databases do not publish their heads to each other, and the SLM chain has no scheduled
   verification (#23981).
-* The database does not yet refuse an UPDATE or DELETE (#22004); the owning role could also disable a trigger.
+* The guard above does not stop the role that owns the tables, nor a superuser. The SLM database has the triggers,
+  but nothing puts them into effect there yet (#23981).
 * An attacker with the database, the root key and a published head defeats the chain.
 * `key_id` is **not** covered by the hash: it names the key a row was MACed with, and the MAC itself binds the
   row to that key. Key rotation (a second `key_id`, a rotation anchor) is #23982; today there is one key.
@@ -149,7 +195,7 @@ Limits:
 
 | # | Module | Store | Status | Writers | Retention | Tamper protection |
 |---|---|---|---|---|---|---|
-| 1 | `services/audit/` (canonical) | Postgres `audit_logs` (row 9), projected to Redis `audit:unified` + `audit:category:<cat>` | **Canonical.** `store_authority.py`: `audit_trail`, POSTGRES, projection REDIS. | All of rows 2, 3, 4, 7, 8 below, plus direct `emit`/`record` producers | Projection: `retention.py` table. Rows: not purged (see D5). | Hash chain with a keyed MAC from the genesis anchor (see "Tamper evidence", #17219). The database does not yet refuse a change (#22004). |
+| 1 | `services/audit/` (canonical) | Postgres `audit_logs` (row 9), projected to Redis `audit:unified` + `audit:category:<cat>` | **Canonical.** `store_authority.py`: `audit_trail`, POSTGRES, projection REDIS. | All of rows 2, 3, 4, 7, 8 below, plus direct `emit`/`record` producers | Projection: `retention.py` table. Rows: not purged (see D5). | Hash chain with a keyed MAC from the genesis anchor (see "Tamper evidence", #17219). Triggers refuse a change once a full verification came out clean (see "Database guard", #22004). |
 | 2 | `services/audit/audit_log.py` | Redis `audit_log:<user>` / `audit_log:global` | **Retired (D2), module deleted.** `AuditAction` moved to `taxonomy.py`; `audit_record` is the canonical helper. | 0. Callers already used the canonical bridge: 14 `audit_record` sites in `api/chat_sessions.py` (3), `api/knowledge.py` (5), `api/secrets.py` (2), `services/device_jwt.py` (1), `services/run_jwt.py` (3) | Old keys expire by their 90-day TTL | n/a |
 | 3 | `services/audit_logger.py` | Redis `audit` database (db 10): daily `audit:log:<date>` and five index zsets, JSONL fallback | **Adapter (D3).** Stores nothing; `AuditEntry` is recorded as a SECURITY `AuditEvent` and read back from #1. | `audit_log()`: 18 sites in 11 modules (`api/feature_flags.py` 2, `api/knowledge_source_liveness.py` 1, `api/mcp_external_servers.py` 1, `api/memory_privacy.py` 6, `api/scheduler_toggles.py` 2, `services/approval_execution.py` 1, `services/mcp_external_bridge.py` 1, `services/orphan_repair.py` 1, `services/orphan_storage_cleanup_action.py` 1, `services/realtime_mcp_bridge.py` 1, `scripts/migrate_shared_facts_index.py` 1); `get_audit_logger().log`: 4 (`middleware/audit_middleware.py` 3, `services/gateway/egress_governor.py` 1). Reader: `api/audit.py` (6 endpoints). | db-10 keys expire by the TTL they were written with | n/a |
 | 4 | `security_layer.py` `SecurityLayer.audit_log` | The canonical audit service (the former `audit_log_file` setting was retired, #18280) | **Routed through #1 (D6).** One tamper mechanism (the chain on `audit_logs`); no second hash chain. A record that cannot be scheduled is counted (`autobot_audit_write_failures_total`, `NotScheduled`). | 64 call sites in 15 modules (`api/agent.py`, `auth_middleware.py`, `auth_rbac.py`, `worker_node.py`, ...). Readers `get_command_history` and `get_audit_entries` (`api/security.py`). | Table (SECURITY) | via #1 |

@@ -115,6 +115,7 @@
       :streaming="isStreaming"
       :stop-failed="stopFailed && isStreaming"
       :voice-recording="isVoiceRecording"
+      :transcribing="isTranscribing"
       :hidden-active="hiddenActive"
     />
 
@@ -208,7 +209,7 @@ const { enabled: useKnowledge } = useChatKnowledge()
 const { attachedFiles, uploadProgress, hasPendingUploads, isCancellable, cancelUpload, serverFileIds, uploadFiles, showRefused, refusalText, maxFileBytes, dropHint, dismissUpload, retryUpload, removeFile, clearAllFiles, chatKey, restoreFiles } =
   useComposerUploads()
 const { stopping, failed: stopFailed, stop } = useStopGeneration()
-const { isVoiceRecording, toggleVoiceInput } = useComposerVoice(messageText)
+const { isVoiceRecording, isTranscribing, toggleVoiceInput } = useComposerVoice(messageText)
 const thinking = useThinkingMode(() => store.currentSessionId)
 const { enabled: thinkingEnabled, budgetTokens: thinkingBudget, toggle: toggleThinking, setBudget: setThinkingBudget } = thinking
 const { selectedModel, pickerModels, overrideFields, fetchModels, error: modelsError } = useChatModelSelection()
@@ -244,6 +245,7 @@ function onEscape(event: KeyboardEvent): void {
 }
 
 const inputPlaceholder = computed(() => {
+  if (isTranscribing.value) return t('chat.voice.hintTranscribing')
   if (isVoiceRecording.value) return t('voice.listening')
   if (store.isTyping) return t('chat.input.aiResponding')
   if (isSending.value) return t('chat.input.sendingMessage')

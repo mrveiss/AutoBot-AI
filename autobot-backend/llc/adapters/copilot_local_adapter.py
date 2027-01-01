@@ -24,7 +24,6 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import time
 import uuid
 from typing import Optional
 
@@ -32,14 +31,13 @@ from autobot_shared.logging_manager import get_logger
 
 from .subprocess_base import DEFAULT_OUTPUT_DIR as _DEFAULT_OUTPUT_DIR
 from .subprocess_base import SIGTERM_GRACE_SECONDS as _SIGTERM_GRACE_SECONDS
-from .subprocess_base import SubprocessLifecycleAdapter, placeholder_run_id
+from .subprocess_base import SubprocessLifecycleAdapter, build_run_state, placeholder_run_id
 from .subprocess_base import resolve_first_output_deadline as _resolve_first_output_deadline
 from .subprocess_base import resolve_stall_deadline as _resolve_stall_deadline
 from .subprocess_base import resolve_timeout as _resolve_timeout
 from .subprocess_support import (
     inject_agent_credentials,
     serialize_invoke_context,
-    spawn_create_time,
     spawn_with_workspace_retry,
 )
 
@@ -56,7 +54,6 @@ __all__ = [
     "_resolve_timeout",
     "_SIGTERM_GRACE_SECONDS",
     "_DEFAULT_OUTPUT_DIR",
-    "build_copilot_state",
 ]
 
 
@@ -75,38 +72,6 @@ def _output_path(output_dir: str, agent_id: str, run_id: str) -> str:
 def _state_path(output_dir: str, run_id: str) -> str:
     safe_run = run_id.replace("/", "_")
     return os.path.join(output_dir, f"llc_copilot_state_{safe_run}.json")
-
-
-def build_copilot_state(
-    proc,
-    session_id: str,
-    agent_id: str,
-    output_file: str,
-    stderr_file: str | None,
-    timeout_sec: int,
-    first_output_sec: int,
-    stall_sec: int,
-) -> dict:
-    """Assemble a Copilot-family run's persisted state, incl. its psutil
-    create_time (PR#16284 review) — shared by :class:`CopilotLocalAdapter`
-    and :class:`CopilotSubscriptionAdapter` so the two stay in lock-step.
-    ``stderr_file=None`` (subscription mode discards stderr to DEVNULL)
-    omits that key instead of recording a nonexistent sidecar file.
-    """
-    state = {
-        "pid": proc.pid,
-        "session_id": session_id,
-        "agent_id": agent_id,
-        "output_file": output_file,
-        "started_at": time.time(),
-        "create_time": spawn_create_time(proc.pid),  # PR#16284 review
-        "timeout_seconds": timeout_sec,
-        "first_output_deadline_seconds": first_output_sec,  # GH#13099
-        "stall_deadline_seconds": stall_sec,  # GH#13099
-    }
-    if stderr_file is not None:
-        state["stderr_file"] = stderr_file  # GH#9992
-    return state
 
 
 class CopilotLocalAdapter(SubprocessLifecycleAdapter):
@@ -193,7 +158,7 @@ class CopilotLocalAdapter(SubprocessLifecycleAdapter):
             output_file,
         )
 
-        state = build_copilot_state(
+        state = build_run_state(
             proc, session_id, agent_id, output_file, stderr_file, timeout_sec, first_output_sec, stall_sec
         )
         with open(_state_path(output_dir, run_id), "w", encoding="utf-8") as fh:

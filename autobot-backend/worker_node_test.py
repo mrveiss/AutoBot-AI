@@ -350,12 +350,15 @@ class TestNvidiaSmiDetails:
 
 
 def _accessor_patched(accessor):
-    """Patch the accessor in the globals ``resolve_knowledge_base`` actually reads.
+    """Patch the accessor in the globals the worker's resolver actually reads.
 
     ``patch("worker_node...")`` targets whatever ``sys.modules["worker_node"]`` is NOW; a suite
     that reloads the module leaves ``WorkerNode`` (imported above) bound to the old globals.
     """
-    return patch.dict(WorkerNode.resolve_knowledge_base.__globals__, {"get_knowledge_base_async": accessor})
+    return patch.dict(
+        WorkerNode.resolve_knowledge_base.__globals__["resolve_knowledge_base_async"].__globals__,
+        {"get_knowledge_base_async": accessor},
+    )
 
 
 class TestResolveKnowledgeBase:
@@ -394,3 +397,26 @@ class TestResolveKnowledgeBase:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+@pytest.mark.asyncio
+async def test_the_legacy_listener_does_not_claim_readiness():
+    """Nothing publishes to the channel (#17290): the log must say so, not that the worker is listening."""
+    pubsub = MagicMock()
+    pubsub.listen.return_value = iter(())
+    log = MagicMock()
+    with patch("worker_node.get_redis_client", return_value=None):
+        worker = WorkerNode()
+    worker.redis_client = MagicMock()
+    worker.redis_client.pubsub.return_value = pubsub
+    module_globals = WorkerNode.listen_for_tasks.__globals__
+
+    with patch.dict(module_globals, {"logger": log}):
+        await worker.listen_for_tasks()
+
+    channel = module_globals["LEGACY_TASK_CHANNEL"]
+    pubsub.subscribe.assert_called_once_with(channel)
+    log.info.assert_not_called()
+    log.warning.assert_called_once()
+    assert "nothing publishes to it" in log.warning.call_args.args[0]
+    assert channel in log.warning.call_args.args

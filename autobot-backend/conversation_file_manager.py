@@ -30,6 +30,8 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import RedisError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 
+from autobot_shared.async_compat import finish_through_cancel
+from autobot_shared.generated_file_output import NAME_MAX_BYTES, fit_filename, write_atomically
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client as get_redis_manager
 from autobot_shared.runtime_data_paths import runtime_data_dir
@@ -74,7 +76,7 @@ class ConversationFileManager(ConversationFileRouteApi):
     SESSION_DIR_PREFIX = "sessions"  # Issue #70: Session-isolated file storage
 
     @staticmethod
-    def _get_default_paths() -> tuple:
+    def default_paths() -> tuple:
         """Get default storage directory and database path from environment or defaults."""
         data = runtime_data_dir(_PROJECT_ROOT / "data")
         storage = Path(getattr(config, "storage_dir", None) or str(data / "conversation_files"))
@@ -105,7 +107,7 @@ class ConversationFileManager(ConversationFileRouteApi):
             redis_host: Redis server host
             redis_port: Redis server port
         """
-        default_storage, default_db = self._get_default_paths()
+        default_storage, default_db = self.default_paths()
         self.storage_dir = storage_dir or default_storage
         self.db_path = db_path or default_db
         self.storage_dir.mkdir(parents=True, exist_ok=True)
@@ -196,7 +198,7 @@ class ConversationFileManager(ConversationFileRouteApi):
             filename: Name for the new file
             content: Text content for the file
             mime_type: MIME type of the file
-            created_by: Username of creator (agent name or user)
+            created_by: The writer, an agent name or the user's principal id
             file_type: Type tag ('generated', 'created', 'edited')
             metadata: Optional additional metadata
             quota_owner: Who the bytes are charged to (#20678); defaults to ``created_by``
@@ -204,7 +206,7 @@ class ConversationFileManager(ConversationFileRouteApi):
         Returns:
             Dict with file information
         """
-        file_content = content.encode("utf-8")
+        file_content = await asyncio.to_thread(content.encode, "utf-8")
         combined_metadata = {"file_type": file_type}
         if metadata:
             combined_metadata.update(metadata)
@@ -312,25 +314,31 @@ class ConversationFileManager(ConversationFileRouteApi):
         Helper for update_file_content (Issue #70).
         """
         file_path = Path(row["file_path"])
-        encoded = content.encode("utf-8")
-        new_hash = self._compute_file_hash(encoded)
+        encoded = await asyncio.to_thread(content.encode, "utf-8")
+        new_hash = await self.hash_content(encoded)
 
         await resize_within_quota(connection, row, len(encoded), new_hash)  # before the write: a refusal writes nothing
-        async with aiofiles.open(file_path, "wb") as f:
-            await f.write(encoded)
-        await connection.commit()
-        await self._invalidate_session_cache(session_id)
+        await finish_through_cancel(
+            self._replace_and_commit(connection, file_path, content, session_id), name="conversation file update"
+        )
         return {
             "file_id": row["file_id"],
             "filename": row["original_filename"],
             "size": len(encoded),
         }
 
+    async def _replace_and_commit(self, connection, file_path: Path, content: str, session_id: str) -> None:
+        """Swap the new content in whole, so no reader sees half a file, record it and drop the cached list."""
+        await asyncio.to_thread(write_atomically, file_path, content)
+        await connection.commit()
+        await self._invalidate_session_cache(session_id)
+
     async def update_file_content(self, session_id: str, file_id: str, content: str) -> Dict[str, Any]:
         """Update the content of a text file (Issue #70)."""
         async with self._lock:
             connection = await self._get_async_db_connection()
             try:
+                await connection.execute("BEGIN IMMEDIATE")  # a move may be removing this file (#24161)
                 row = await self._lookup_session_file(connection, session_id, file_id)
                 return await self._write_and_update_file(connection, row, content, session_id)
             except (RuntimeError, UploadRefused):
@@ -342,42 +350,6 @@ class ConversationFileManager(ConversationFileRouteApi):
                 raise RuntimeError(f"Failed to update file: {e}")
             finally:
                 await connection.close()
-
-    async def copy_file(self, session_id: str, file_id: str, new_filename: str | None = None) -> Dict[str, Any]:
-        """Copy a file within a session (Issue #70).
-
-        Args:
-            session_id: Chat session identifier
-            file_id: Source file identifier
-            new_filename: Optional new name (defaults to 'Copy of {original}')
-
-        Returns:
-            Dict with new file information
-        """
-        connection = await self._get_async_db_connection()
-        try:
-            row = await self._lookup_session_file(connection, session_id, file_id)
-            file_path = Path(row["file_path"])
-            if not await asyncio.to_thread(file_path.exists):
-                raise RuntimeError("Source file not found on disk")
-
-            async with aiofiles.open(file_path, "rb") as f:
-                content = await f.read()
-
-            copy_name = new_filename or f"Copy of {row['original_filename']}"
-            return await self.add_file(
-                session_id=session_id,
-                file_content=content,
-                original_filename=copy_name,
-                mime_type=row["mime_type"],
-            )
-        except (RuntimeError, UploadRefused):
-            raise
-        except Exception as e:
-            logger.error("Error copying file: %s", e)
-            raise RuntimeError(f"Failed to copy file: {e}")
-        finally:
-            await connection.close()
 
     async def search_files(self, session_id: str, query: str) -> List[Dict[str, Any]]:
         """Search files by filename within a session (Issue #70).
@@ -563,7 +535,8 @@ class ConversationFileManager(ConversationFileRouteApi):
         # Sanitize original filename (remove path separators)
         safe_filename = Path(original_filename).name
 
-        return f"{hash_prefix}_{unique_id}_{safe_filename}"
+        prefix = f"{hash_prefix}_{unique_id}_"
+        return prefix + fit_filename(safe_filename, NAME_MAX_BYTES - len(prefix))
 
     async def _cache_session_files(self, session_id: str, file_list: List[Dict[str, Any]]) -> None:
         """
@@ -621,13 +594,13 @@ class ConversationFileManager(ConversationFileRouteApi):
         return file_size
 
     async def _check_existing_file(self, connection, session_id: str, file_hash: str):
-        """Find an identical file stored by THIS session; never another session's (#20133)."""
+        """This session's oldest live file with these bytes; never another session's (#20133, #24161)."""
         async with connection.execute(
             """
             SELECT file_id, stored_filename, file_path
             FROM conversation_files
             WHERE file_hash = ? AND session_id = ? AND is_deleted = 0
-            LIMIT 1
+            ORDER BY uploaded_at, rowid LIMIT 1
             """,
             (file_hash, session_id),
         ) as cursor:
@@ -725,7 +698,9 @@ class ConversationFileManager(ConversationFileRouteApi):
 
     async def _store_new_file(self, connection, file_info: UploadInfo, file_content: bytes) -> Dict[str, Any]:
         """Store a new file to disk and database (Issue #375: uses UploadInfo dataclass)."""
-        await self._write_file_to_disk(file_info.file_path, file_content)
+        await finish_through_cancel(  # a cancel is raised after the write, so the cleanup finds all of it
+            self._write_file_to_disk(file_info.file_path, file_content), name="conversation file write"
+        )
         logger.info("Stored file: %s (%d bytes)", file_info.stored_filename, file_info.file_size)
 
         await self._insert_file_record(connection, file_info)
@@ -790,7 +765,8 @@ class ConversationFileManager(ConversationFileRouteApi):
         file_hash: str | None = None,
     ) -> Dict[str, Any]:
         """Add a file to the conversation file system; *file_hash* is its SHA-256 if the caller already computed it."""
-        async with self._lock:
+        file_hash = file_hash or await self.hash_content(file_content)
+        async with self._storing_into(session_id):
             file_info = self._prepare_file_info(
                 session_id,
                 file_content,
@@ -811,10 +787,10 @@ class ConversationFileManager(ConversationFileRouteApi):
                     deduplicated = True
                     return await self._handle_deduplicated_file(connection, existing_file, file_info)
                 return await self._store_new_file(connection, file_info, file_content)
-            except Exception as e:
+            except BaseException as e:
                 await abandon(connection, file_info.file_path, remove_bytes=not deduplicated)
-                if isinstance(e, UploadRefused):
-                    raise  # a refusal (quota, #20217) keeps its 413 and stable code
+                if isinstance(e, UploadRefused) or not isinstance(e, Exception):
+                    raise  # a refusal (quota, #20217) keeps its 413 and stable code; a cancel stays a cancel
                 logger.error("Error adding file: %s", e)
                 raise RuntimeError(f"Failed to add file: {e}")
             finally:
@@ -974,7 +950,7 @@ class ConversationFileManager(ConversationFileRouteApi):
         """Get all file records for a session."""
         async with connection.execute(
             """
-            SELECT DISTINCT cf.file_id, cf.file_path, cf.stored_filename
+            SELECT DISTINCT cf.file_id, cf.file_path, cf.stored_filename, cf.original_filename
             FROM conversation_files cf
             JOIN session_file_associations sfa ON cf.file_id = sfa.file_id
             WHERE sfa.session_id = ? AND cf.is_deleted = 0
@@ -1011,12 +987,12 @@ class ConversationFileManager(ConversationFileRouteApi):
         return len(file_ids)
 
     async def delete_session_files(self, session_id: str, hard_delete: bool = False) -> int:
-        """Delete all files associated with a session."""
+        """Take a session's files and return how many; one that another session uses stays there (#24033)."""
         async with self._lock:
             connection = await self._get_async_db_connection()
             try:
-                files = await self._get_session_file_ids(connection, session_id)
-                deleted_count = await self._delete_files_batch(connection, files, hard_delete)
+                files, released = await self._release_shared_files(connection, session_id)
+                deleted_count = released + await self._delete_files_batch(connection, files, hard_delete)
                 await connection.commit()
                 await self._invalidate_session_cache(session_id)
                 logger.info(

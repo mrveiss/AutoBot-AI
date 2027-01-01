@@ -9,16 +9,21 @@ directory except the legacy conversation transcripts, which live where their
 retired writer put them (``legacy_conversation_transcripts_dir``). That category
 is PROTECTED: bulk cleanup cannot remove sessions whose turns exist only there. So
 are the chat sessions (#21988), wherever they are configured to be: each delete is recorded, one chat at a time.
+So are the files attached to chats (#23984): their bytes wait for an approval (``conversation_file_cleanup``, #20234),
+and removing them here would leave their database records pointing at nothing.
 """
 
 from pathlib import Path
 
 from autobot_shared.store_authority import legacy_conversation_transcripts_dir
 from chat_history.base import configured_chats_directory
+from conversation_file_manager import ConversationFileManager
 
 #: The category id of the legacy transcripts -- the store_authority concept name, not
 #: a directory: the directory comes from SSOT config (#18293).
 LEGACY_TRANSCRIPTS_CATEGORY = "legacy_conversation_transcripts"
+#: The files attached to chats (#23984).
+ATTACHMENTS_CATEGORY = "conversation_files"
 
 
 def category_dir(data_dir: Path, category_path: str) -> Path:
@@ -33,12 +38,28 @@ def category_dir(data_dir: Path, category_path: str) -> Path:
 # =============================================================================
 
 
+def _overlaps(directory: Path, paths: list[Path]) -> bool:
+    """Whether *directory* is in, or holds, one of *paths*."""
+    target = directory.resolve()
+    return any(target.is_relative_to(path) or path.is_relative_to(target) for path in (p.resolve() for p in paths))
+
+
+def holds_attachments(data_dir: Path, directory: Path) -> bool:
+    """Whether cleaning *directory* would reach files attached to chats, or their database, wherever they are."""
+    return _overlaps(directory, [data_dir / ATTACHMENTS_CATEGORY, *ConversationFileManager.default_paths()])
+
+
 def is_protected_dir(data_dir: Path, directory: Path) -> bool:
     """Whether cleaning *directory* would reach a protected category, whatever the request called it."""
-    target = directory.resolve()
     protected = [category_dir(data_dir, category["path"]) for category in get_protected_categories()]
     protected.append(Path(configured_chats_directory()))  # may be any folder, one of the cleanable ones too
-    return any(target.is_relative_to(path) or path.is_relative_to(target) for path in (p.resolve() for p in protected))
+    return _overlaps(directory, protected) or holds_attachments(data_dir, directory)
+
+
+def is_cleanable_dir(data_dir: Path, directory: Path) -> bool:
+    """Whether *directory* is, or is in, a category offered for cleanup; any other folder is not (#23984)."""
+    offered = [(data_dir / category["path"]).resolve() for category in get_cleanable_categories()]
+    return any(directory.resolve().is_relative_to(path) for path in offered)
 
 
 def get_protected_categories() -> list[dict]:
@@ -91,6 +112,12 @@ def get_protected_categories() -> list[dict]:
             "description": "Chat sessions and terminal transcripts; deleted one at a time, or by chat retention",
         },
         {
+            # #23984: a deleted file's bytes go only with an approved proposal (#17038, #20234).
+            "name": "Conversation Files",
+            "path": ATTACHMENTS_CATEGORY,
+            "description": "Files attached to conversations; a deleted file is removed after an approval",
+        },
+        {
             # #18293: read-only legacy store; disposal goes through the #17038 review queue.
             "name": "Conversation Transcripts (legacy)",
             "path": LEGACY_TRANSCRIPTS_CATEGORY,
@@ -107,11 +134,6 @@ def get_cleanable_categories() -> list[dict]:
     These are user data and reports that can be safely removed.
     """
     return [
-        {
-            "name": "Conversation Files",
-            "path": "conversation_files",
-            "description": "Files attached to conversations",
-        },
         {
             "name": "Anti-Pattern Reports",
             "path": "anti_pattern_reports",

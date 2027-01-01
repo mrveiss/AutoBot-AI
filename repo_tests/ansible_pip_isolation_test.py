@@ -17,7 +17,7 @@ capability rather than failing a deploy.
 
 Two shapes install packages, and a guard that reads only the first would miss half the
 surface: the `pip:` module (`virtualenv:` key) and raw `pip install` inside `command:`
-or `shell:` (venv-scoped either by an explicit `.../venv/bin/pip` path or by a preceding
+(its script or its `argv:`) or `shell:` (venv-scoped either by an explicit `.../venv/bin/pip` path or by a preceding
 `source .../venv/bin/activate` in the same block).
 
 Exemptions are listed here with a reason rather than inferred. There is exactly one, and
@@ -33,6 +33,7 @@ describe it.
 from __future__ import annotations
 
 import pytest
+from repo_tests._ansible_argv import argv_words
 from repo_tests._paths import repo_root
 
 yaml = pytest.importorskip("yaml")
@@ -56,7 +57,7 @@ _EXEMPT: dict[tuple[str, str], str] = {
 # Floors, not censuses: a walk that silently stops matching must fail loudly rather
 # than pass by reaching nothing.
 _MIN_PIP_MODULE_TASKS = 25
-_MIN_RAW_PIP_COMMANDS = 6
+_MIN_RAW_PIP_COMMANDS = 12  # 15 with the speech role's `argv:` installs (#19930)
 
 
 def _ansible_documents():
@@ -88,19 +89,19 @@ def _collect_pip_module_tasks() -> list[tuple[str, str, bool]]:
     return found
 
 
-def _collect_raw_pip_commands() -> list[tuple[str, str, bool]]:
+def _collect_raw_pip_commands(documents=None) -> list[tuple[str, str, bool]]:
     """(file, task name, venv-scoped) for every raw `pip install` in command/shell."""
     found: list[tuple[str, str, bool]] = []
 
     def scoped(script: str) -> bool:
-        return "/venv/bin/pip" in script or "venv/bin/activate" in script
+        return any(part in script for part in ("/venv/bin/pip", "/venv/bin/python -m pip", "venv/bin/activate"))
 
     def walk(node, where: str) -> None:
         if isinstance(node, dict):
             for key, value in node.items():
                 if key in ("command", "shell", "ansible.builtin.command", "ansible.builtin.shell"):
                     script = value.get("cmd", "") if isinstance(value, dict) else value
-                    script = str(script)
+                    script = " ".join(argv_words(value)) or str(script)
                     if "pip install" in script:
                         found.append((where, str(node.get("name", "<unnamed>")), scoped(script)))
                 walk(value, where)
@@ -108,7 +109,7 @@ def _collect_raw_pip_commands() -> list[tuple[str, str, bool]]:
             for item in node:
                 walk(item, where)
 
-    for where, document in _ansible_documents():
+    for where, document in _ansible_documents() if documents is None else documents:
         walk(document, where)
     return found
 
@@ -170,3 +171,25 @@ def test_exemptions_still_correspond_to_real_tasks():
     stale = [key for key in _EXEMPT if key not in actual]
 
     assert not stale, f"_EXEMPT names tasks that no longer exist — remove them: {stale}"
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["timeout", "-k", "30", "600", "/usr/bin/python3", "-m", "pip", "install", "requests"],
+        "{{ ['timeout', '-k', '30', limit | string, '/usr/bin/python3', '-m', 'pip', 'install'] + names }}",
+    ],
+    ids=["list", "expression"],
+)
+def test_a_system_wide_install_given_as_argv_is_an_offender(argv: object) -> None:
+    """The planted case: the words ``pip`` and ``install`` apart, behind ``timeout``."""
+    planted = [("roles/x/tasks/main.yml", [{"name": "planted", "ansible.builtin.command": {"argv": argv}}])]
+
+    assert _collect_raw_pip_commands(planted) == [("roles/x/tasks/main.yml", "planted", False)]
+
+
+def test_a_venv_install_given_as_argv_is_read_as_scoped() -> None:
+    argv = "{{ ['timeout', '-k', '30', limit, install_dir ~ '/venv/bin/python', '-m', 'pip', 'install', pin] }}"
+    planted = [("roles/x/tasks/main.yml", [{"name": "planted", "ansible.builtin.command": {"argv": argv}}])]
+
+    assert _collect_raw_pip_commands(planted) == [("roles/x/tasks/main.yml", "planted", True)]

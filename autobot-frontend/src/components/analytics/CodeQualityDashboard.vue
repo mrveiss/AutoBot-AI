@@ -17,7 +17,7 @@
           {{ loading ? $t('analytics.codeQuality.loading') : $t('analytics.codeQuality.refresh') }}
         </BaseButton>
         <div class="export-dropdown" v-click-outside="closeExportMenu">
-          <BaseButton variant="info" size="sm" @click="exportMenuOpen = !exportMenuOpen">
+          <BaseButton variant="secondary" size="sm" @click="exportMenuOpen = !exportMenuOpen">
             <span class="icon">↓</span>
             {{ $t('analytics.codeQuality.export') }}
           </BaseButton>

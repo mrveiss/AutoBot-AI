@@ -104,7 +104,7 @@
           class="url-input"
           @keyup.enter="checkUrl"
         />
-        <BaseButton variant="info"
+        <BaseButton variant="primary"
           @click="checkUrl"
           :disabled="checkLoading || !urlToCheck || !status.any_service_configured"
         >
