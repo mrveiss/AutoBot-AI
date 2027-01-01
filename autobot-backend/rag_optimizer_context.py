@@ -15,6 +15,7 @@ from __future__ import annotations
 import dataclasses
 from typing import TYPE_CHECKING, List, Tuple
 
+from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.logging_manager import get_llm_logger
 from autobot_shared.partial_search import SEARCH_FAILED_MESSAGE, was_degraded, with_partial_note
 from knowledge.search_filters import KbPrincipal, require_kb_principal
@@ -136,10 +137,12 @@ class OptimizedContextMixin:
         try:
             results, metrics = await self.search_visible(query, CONTEXT_MAX_RESULTS, principal)
             if not results:  # a partly failed search can't say there is nothing (#22373)
-                return SEARCH_FAILED_MESSAGE if metrics.degraded else "No relevant information found.", metrics
+                if metrics.degraded:  # a failed leg and nothing to show is a failed search, not context text
+                    raise SearchFailedError(SEARCH_FAILED_MESSAGE)
+                return "No relevant information found.", metrics
             return await self._render_context(query, results, max_context_length), metrics
+        except SearchFailedError:
+            raise  # #22373: never handed to the model as knowledge
         except Exception as e:
             logger.error("Context optimization failed: %s", e)
-            from advanced_rag_optimizer import RAGMetrics
-
-            return "Error retrieving context", RAGMetrics()
+            raise SearchFailedError(SEARCH_FAILED_MESSAGE) from e

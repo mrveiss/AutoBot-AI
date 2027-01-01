@@ -208,3 +208,18 @@ async def test_an_optimizer_error_after_retrieval_is_a_failed_search():
 
     with pytest.raises(SearchFailedError):
         await optimizer.advanced_search("a query nothing has cached, after retrieval")
+
+
+@pytest.mark.parametrize("broken", ["no_optimizer", "search_fails", "no_hit_left"])
+@pytest.mark.asyncio
+async def test_a_failed_search_is_not_returned_as_context_text(broken):
+    svc = _rag_service()
+    if broken == "no_optimizer":
+        svc.initialize = AsyncMock(return_value=False)
+    elif broken == "search_fails":
+        svc.optimizer.advanced_search = AsyncMock(side_effect=ValueError("broken"))
+    else:
+        svc.optimizer.kb.get_all_facts = AsyncMock(return_value=[])
+
+    with pytest.raises(SearchFailedError):
+        await svc.get_optimized_context(QUERY, principal=SYSTEM_SCOPE)

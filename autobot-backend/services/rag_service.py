@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Tuple
 
 from advanced_rag_optimizer import AdvancedRAGOptimizer, RAGMetrics, RankedResult
+from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.logging_manager import get_llm_logger
 from autobot_shared.partial_search import PartialSearch
 from autobot_shared.redis_client import get_async_redis_client
@@ -524,7 +525,7 @@ class RAGService(RAGDerivedContextMixin, RAGCacheTiersMixin, RAGLegsMixin, RAGLe
         """
         principal = require_kb_principal(principal)  # before any read (#18944)
         if not await self.initialize():
-            return "RAG optimizer not available", RAGMetrics()
+            raise SearchFailedError("RAG optimizer not available")  # #22373: not context text
 
         context_length = max_context_length or self.config.default_context_length
 
@@ -555,9 +556,11 @@ class RAGService(RAGDerivedContextMixin, RAGCacheTiersMixin, RAGLegsMixin, RAGLe
 
             return context, metrics
 
-        except Exception as e:  # safe fallback (#20384): error string, no fact leaks
+        except SearchFailedError:
+            raise
+        except Exception as e:  # fixed message, no fact leaks (#20384); never context text (#22373)
             logger.error("Failed to get optimized context: %s", e)
-            return "Error: RAG context retrieval failed", RAGMetrics()
+            raise SearchFailedError("RAG context retrieval failed") from e
 
     async def _get_kb_synthesis_context(self, query: str, principal: KbPrincipal) -> str:
         """Query all KB synthesis ChromaDB collections for enrichment (Issue #4564, #4635).

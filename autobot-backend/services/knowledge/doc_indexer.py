@@ -43,6 +43,7 @@ from knowledge.query_sanitizer import sanitize_document as _sanitize_document
 from knowledge.source_file import entry_name
 from services.knowledge import doc_index_store_guard as store_guard
 from services.knowledge.doc_index_orphans import chunk_base_id, drop_collection, reindex_file, resolve_collection
+from services.knowledge.doc_index_reopen import attach_collection, retry_open_later, stored_space
 from services.knowledge.doc_markdown_chunks import (
     _chunk_markdown,
     _extract_tags,
@@ -353,12 +354,8 @@ class DocIndexerService:
             )
         return schema
 
-    async def initialize(self) -> bool:
-        """Initialize ChromaDB client and embedding model.
-
-        Returns:
-            True if initialization successful.
-        """
+    async def initialize(self, create: bool = True) -> bool:
+        """Open the store and embed model; True when ready. ``create=False`` only attaches (the search's retry)."""
         if self._initialized:
             return True
 
@@ -397,7 +394,12 @@ class DocIndexerService:
             embed_dim = await asyncio.to_thread(
                 self._resolve_embed_dim, embed_model_name, effective.embedding_dimension
             )
-            self._collection = await resolve_collection(self, embed_model_name, embed_dim)
+            open_collection = resolve_collection if create else attach_collection
+            collection = await open_collection(self, embed_model_name, embed_dim)
+            if collection is None:  # a retry found nothing ever built, which is not a failure
+                self._open_failed = False
+                return False
+            self._collection = collection
 
             doc_count = store_guard.read_count(self._collection)
             logger.info(
@@ -522,11 +524,7 @@ class DocIndexerService:
         """
         if embed_dim is None:
             embed_dim = _KNOWN_DIMS.get(model_name)
-        stored = self._read_collection_provenance(self.COLLECTION_NAME)
-        if stored is not None:
-            old_dim, old_model = stored.dim, stored.model_name
-        else:
-            old_dim, old_model = self._peek_collection_dim(self.COLLECTION_NAME), "(legacy/unknown)"
+        old_dim, old_model = stored_space(self)
         if old_dim is not None and embed_dim is not None and old_dim != embed_dim:
             self._handle_dim_mismatch(old_model, old_dim, model_name, embed_dim)
         return self._create_collection(self.COLLECTION_NAME, model_name, embed_dim)
@@ -1017,7 +1015,8 @@ class DocIndexerService:
         """
         from advanced_rag_optimizer import RankedResult
 
-        if self._open_failed:
+        if self._open_failed and not self._initialized:
+            retry_open_later(self)
             raise SearchFailedError("the documentation index could not be opened")
         if not self._initialized or self._collection is None or self._embed_model is None:
             return []

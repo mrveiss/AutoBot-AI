@@ -314,3 +314,17 @@ register_env_var(
         component="rag",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_DOC_INDEX_REOPEN_COOLDOWN_SECONDS",
+        type=float,
+        default=60.0,
+        description=(
+            "Seconds between the background retries of a documentation index whose set-up failed; a search "
+            "starts one (services/knowledge/doc_index_reopen.py, #22373)."
+        ),
+        component="knowledge",
+        range=(1.0, 3600.0),
+    )
+)
