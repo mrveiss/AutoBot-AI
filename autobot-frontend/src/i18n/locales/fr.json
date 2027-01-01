@@ -1530,7 +1530,8 @@
         "saving": "Enregistrement...",
         "namePlaceholder": "Saisir le nom de la source",
         "branchPlaceholder": "Saisir la branche",
-        "credentialRefused": "L'identifiant sélectionné ne peut pas être utilisé pour cette source."
+        "credentialRefused": "L'identifiant sélectionné ne peut pas être utilisé pour cette source.",
+        "saveFailed": "Échec de l'enregistrement : {error}"
       }
     },
     "codeQuality": {

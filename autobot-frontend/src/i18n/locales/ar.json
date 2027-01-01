@@ -640,7 +640,8 @@
         "cancel": "إلغاء",
         "saving": "جارٍ الحفظ...",
         "close": "إغلاق",
-        "credentialRefused": "لا يمكن استخدام بيانات الاعتماد المحددة لهذا المصدر."
+        "credentialRefused": "لا يمكن استخدام بيانات الاعتماد المحددة لهذا المصدر.",
+        "saveFailed": "فشل الحفظ: {error}"
       }
     },
     "codeGeneration": {

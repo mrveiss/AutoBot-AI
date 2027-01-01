@@ -1373,7 +1373,8 @@
     },
     "sources": {
       "form": {
-        "credentialRefused": "Izvēlētos piekļuves datus šim avotam nevar izmantot."
+        "credentialRefused": "Izvēlētos piekļuves datus šim avotam nevar izmantot.",
+        "saveFailed": "Saglabāšana neizdevās: {error}"
       }
     }
   },

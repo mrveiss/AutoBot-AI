@@ -1372,7 +1372,8 @@
     },
     "sources": {
       "form": {
-        "credentialRefused": "A credencial selecionada não pode ser usada para esta fonte."
+        "credentialRefused": "A credencial selecionada não pode ser usada para esta fonte.",
+        "saveFailed": "Falha ao salvar: {error}"
       }
     }
   },

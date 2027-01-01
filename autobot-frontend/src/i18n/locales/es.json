@@ -1553,7 +1553,8 @@
         "saving": "Guardando...",
         "namePlaceholder": "Introducir nombre de fuente",
         "branchPlaceholder": "Introducir rama",
-        "credentialRefused": "La credencial seleccionada no se puede usar para esta fuente."
+        "credentialRefused": "La credencial seleccionada no se puede usar para esta fuente.",
+        "saveFailed": "Error al guardar: {error}"
       }
     },
     "codeGeneration": {

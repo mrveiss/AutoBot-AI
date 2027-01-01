@@ -1369,7 +1369,8 @@
     },
     "sources": {
       "form": {
-        "credentialRefused": "Wybranych danych uwierzytelniających nie można użyć dla tego źródła."
+        "credentialRefused": "Wybranych danych uwierzytelniających nie można użyć dla tego źródła.",
+        "saveFailed": "Zapisywanie nie powiodło się: {error}"
       }
     }
   },

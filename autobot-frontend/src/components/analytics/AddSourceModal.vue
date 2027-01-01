@@ -360,7 +360,7 @@ async function handleSubmit() {
     logger.error('Save failed:', msg)
     submitError.value = isCredentialRefusal(err)
       ? t('analytics.sources.form.credentialRefused')
-      : `Save failed: ${msg}`
+      : t('analytics.sources.form.saveFailed', { error: msg })
   } finally {
     submitting.value = false
   }

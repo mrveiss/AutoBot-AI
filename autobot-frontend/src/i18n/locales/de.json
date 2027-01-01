@@ -1537,7 +1537,8 @@
         "saving": "Speichere...",
         "namePlaceholder": "Quellname eingeben",
         "branchPlaceholder": "Branch eingeben",
-        "credentialRefused": "Die ausgewählten Zugangsdaten können für diese Quelle nicht verwendet werden."
+        "credentialRefused": "Die ausgewählten Zugangsdaten können für diese Quelle nicht verwendet werden.",
+        "saveFailed": "Speichern fehlgeschlagen: {error}"
       }
     },
     "codeGeneration": {

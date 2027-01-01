@@ -2332,7 +2332,8 @@
         "repoPlaceholder": "owner/repository",
         "branchPlaceholder": "main",
         "localPathPlaceholder": "/home/user/projects/myapp",
-        "credentialRefused": "The selected credential cannot be used for this source."
+        "credentialRefused": "The selected credential cannot be used for this source.",
+        "saveFailed": "Save failed: {error}"
       }
     },
     "codeGeneration": {
