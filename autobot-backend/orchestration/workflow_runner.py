@@ -519,7 +519,7 @@ class WorkflowRunner:
                 return replan_result
 
         for fallback in plan.fallback_plans or []:
-            fallback.metadata["max_parallel_tasks"] = plan.metadata.get("max_parallel_tasks")  # #24510
+            fallback.metadata.update({k: plan.metadata.get(k) for k in ("max_parallel_tasks", "requested_strategy")})
             try:
                 return await self.execute_workflow(fallback, _depth + 1)
             except Exception as fe:

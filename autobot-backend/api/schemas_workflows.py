@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field, HttpUrl, field_validator
 from api.schemas_chat_memory import MemoryCleanupResult
 from api.schemas_common import MAX_THOUGHT_COUNT, SuccessMessageResponse
 from autobot_shared.ssot_config import config as _ssot_config
+from autobot_shared.workflow import ExecutionStrategy
 from constants.path_constants import PATH
 from services.trigger_service import TriggerType
 from type_defs.common import Metadata
@@ -566,10 +567,7 @@ class SkillsAllHealthResponse(BaseModel):
 
 
 class SkillsInitializeResponse(BaseModel):
-    """Response for POST /skills/initialize.
-
-    Shape from manager.initialize() — opaque; extra allowed.
-    """
+    """Response for POST /skills/initialize. Shape from manager.initialize() — opaque; extra allowed."""
 
     model_config = {"extra": "allow"}
 
@@ -2230,8 +2228,10 @@ class VCSProviderInfo(BaseModel):
 class WorkflowRequest(BaseModel):
     """Request body for orchestration workflow execution."""
 
+    model_config = {"use_enum_values": True}
+
     goal: str
-    strategy: str | None = None
+    strategy: ExecutionStrategy | None = None  # followed where dependencies allow (#24522)
     context: dict | None = None
     max_parallel_tasks: int | None = Field(default=None, ge=1)  # this run's own (#24510)
 

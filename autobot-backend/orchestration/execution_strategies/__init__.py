@@ -31,6 +31,7 @@ from ._adaptive import AdaptiveStrategy
 from ._collaborative import CollaborativeStrategy
 from ._parallel import ParallelStrategy
 from ._pipeline import PipelineStrategy
+from ._requested import apply_requested_strategy, with_strategy_report
 from ._sequential import SequentialStrategy
 
 logger = get_logger(__name__)
@@ -75,7 +76,10 @@ class ExecutionStrategyHandler:
 
         ``plan.metadata["max_parallel_tasks"]`` lowers the limit for this run only
         (#24510); it can never raise it above this handler's own.
+        ``plan.metadata["requested_strategy"]`` replaces the planner's strategy
+        where the plan's dependencies allow it (#24522).
         """
+        apply_requested_strategy(plan, self._deps.topological_sort_tasks)
         limit = plan.metadata.get("max_parallel_tasks")
         if limit and limit < self.max_parallel_tasks:
             return await self._for_one_run(limit).execute_by_strategy(plan)
@@ -101,4 +105,4 @@ class ExecutionStrategyHandler:
         )
 
 
-__all__ = ["ExecutionStrategyHandler"]
+__all__ = ["ExecutionStrategyHandler", "with_strategy_report"]

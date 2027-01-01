@@ -74,6 +74,7 @@ from orchestration.causal_error_analyzer import (  # noqa: F401 (GH #6816)
     CausalErrorAnalyzer,
 )
 from orchestration.causal_validator import CausalValidator  # noqa: F401 (GH #6816)
+from orchestration.execution_strategies import with_strategy_report
 from orchestration.orchestrator_config import OrchestratorConfig
 from orchestration.orchestrator_legacy_api import _DeprecatedRequestMixin
 from orchestration.orchestrator_prompts import build_planning_prompt
@@ -1030,13 +1031,13 @@ class Orchestrator(_DeprecatedRequestMixin):
 
 
 async def create_and_execute_workflow(
-    goal: str, context: Dict[str, Any] | None = None, max_parallel_tasks: int | None = None
+    goal: str, context: Dict[str, Any] | None = None, max_parallel_tasks: int | None = None, strategy: str | None = None
 ) -> Dict[str, Any]:
-    """Create and execute a multi-agent workflow plan (#5040); *max_parallel_tasks* is this run's own (#24510)."""
+    """Create and execute a workflow plan (#5040) with this run's own limit (#24510) and strategy (#24522)."""
     orch = get_orchestrator_sync()
     plan = await orch.create_workflow_plan(goal, context)
-    plan.metadata["max_parallel_tasks"] = max_parallel_tasks
-    return await orch.execute_workflow(plan)
+    plan.metadata.update(max_parallel_tasks=max_parallel_tasks, requested_strategy=strategy)
+    return with_strategy_report(await orch.execute_workflow(plan), plan)
 
 
 _orchestrator_instance = None

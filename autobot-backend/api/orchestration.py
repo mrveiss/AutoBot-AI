@@ -140,9 +140,9 @@ async def execute_workflow(
     try:
         logger.info("Executing workflow for goal: %s", request.goal)
 
-        # #24510: the request's limit is this run's own, never above the configured one
+        # The request's limit (#24510, never above the configured one) and strategy (#24522) are this run's own
         context, asked = _with_identity(request.context, current_user), request.max_parallel_tasks
-        result = await create_and_execute_workflow(request.goal, context, asked)
+        result = await create_and_execute_workflow(request.goal, context, asked, request.strategy)
         configured = orchestrator.config.max_parallel_tasks
         result["max_parallel_tasks"] = min(asked or configured, configured)
 

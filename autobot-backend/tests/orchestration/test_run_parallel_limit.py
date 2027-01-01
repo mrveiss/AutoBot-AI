@@ -208,12 +208,12 @@ def _route_world(monkeypatch):
 @pytest.mark.parametrize("asked, used", [(1, 1), (None, _CONFIGURED), (50, _CONFIGURED)])
 async def test_a_request_names_the_limit_used_and_leaves_the_status_alone(monkeypatch, asked, used):
     run = _route_world(monkeypatch)
-    request = WorkflowRequest(goal="list files", max_parallel_tasks=asked)
+    request = WorkflowRequest(goal="list files", strategy="parallel", max_parallel_tasks=asked)
 
     answer = await orchestration.execute_workflow(request, MagicMock(), {"user_id": "alice"})
     status = await orchestration.get_orchestration_status(True)
 
-    assert run.await_args.args[2] == asked
+    assert run.await_args.args[2:] == (asked, "parallel")
     assert json.loads(answer.body)["details"]["max_parallel_tasks"] == used
     assert json.loads(status.body)["max_parallel_tasks"] == _CONFIGURED
 
