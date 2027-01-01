@@ -49,7 +49,7 @@ from .npu_code_search_patterns import (
     source_kb_filters,
 )
 from .npu_code_search_reader import cache_reader, serialize_results
-from .npu_code_search_scan import REGEX_NOT_OFFERED, delete_matching, indexed_entries
+from .npu_code_search_scan import REGEX_NOT_OFFERED, CodeIndexError, delete_matching, indexed_entries
 from .npu_code_search_status import fetch_index_status
 from .standardized_agent import ActionHandler, StandardizedAgent
 
@@ -345,7 +345,9 @@ class NPUCodeSearchAgent(StandardizedAgent):
                 continue
             relative_path = os.path.relpath(path, root_path)
             try:
-                await self._index_file(path, relative_path, root_path, source_id)
+                if await self._index_file(path, relative_path, root_path, source_id) is False:
+                    skipped += 1  # blank: it gets no index entry, so it is not counted as indexed
+                    continue
                 indexed += 1
                 if indexed % 100 == 0:
                     self.logger.info("Indexed %s files...", indexed)
@@ -366,11 +368,14 @@ class NPUCodeSearchAgent(StandardizedAgent):
         """Generate the source's index key for a root path (Issue #398: extracted)."""
         return f"{self._scope(source_id)}meta:{hashlib.md5(root_path.encode(), usedforsecurity=False).hexdigest()}"
 
-    async def _store_index_metadata(self, index_key: str, root_path: str, indexed_files: int) -> None:
+    async def _store_index_metadata(
+        self, index_key: str, root_path: str, indexed_files: int, failed_files: int = 0
+    ) -> None:
         """Store indexing metadata to Redis (Issue #398: extracted)."""
         metadata = {
             "root_path": root_path,
             "indexed_files": indexed_files,
+            "failed_files": failed_files,
             "timestamp": time.time(),
             "npu_available": self.npu_available,
         }
@@ -429,7 +434,7 @@ class NPUCodeSearchAgent(StandardizedAgent):
 
             indexed_files, skipped_files = await self._index_tree(root_path, errors, source_id)
             if indexed_files or not errors:  # a run where every file failed is tried again (#24409)
-                await self._store_index_metadata(index_key, root_path, indexed_files)
+                await self._store_index_metadata(index_key, root_path, indexed_files, len(errors))
             execution_time = time.time() - start_time
             self.logger.info("Indexing complete: %d files in %.2fs", indexed_files, execution_time)
             return self._build_index_result(indexed_files, skipped_files, errors, execution_time, index_key)
@@ -570,7 +575,7 @@ class NPUCodeSearchAgent(StandardizedAgent):
                 content = await f.read()
 
             if not content.strip():
-                return
+                return False
 
             file_ext = os.path.splitext(file_path)[1]
             language = language_name_for_extension(file_ext)
@@ -707,13 +712,15 @@ class NPUCodeSearchAgent(StandardizedAgent):
 
         try:
             semantic_results = await self._search_code_embeddings(query, language, max_results * 2, source_id)
-        except EmbeddingUnavailableError:
+        except (EmbeddingUnavailableError, CodeIndexError):
             raise  # never keyword-only results in place of a refused semantic half (#18185)
         except Exception as e:
             self.logger.warning("Hybrid: semantic search failed: %s", e)
 
         try:
             keyword_results = await self._search_exact(query, language, max_results * 2, source_id)
+        except CodeIndexError:
+            raise  # an index that cannot be read is a failed search (#24409)
         except Exception as e:
             self.logger.warning("Hybrid: keyword search failed: %s", e)
 
@@ -797,6 +804,8 @@ class NPUCodeSearchAgent(StandardizedAgent):
 
         except EmbeddingUnavailableError:
             raise  # a refused query space is a failed search, never "no matches" (#18185)
+        except CodeIndexError:
+            raise  # nor is an index that cannot be read (#24409)
         except Exception as e:
             self.logger.error("Code search failed: %s", e)
             return []

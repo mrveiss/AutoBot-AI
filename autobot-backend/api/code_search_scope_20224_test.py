@@ -16,7 +16,7 @@ from api.schemas_code import CodeAnalyticsRequest
 
 
 def test_the_declarations_summary_names_its_source_and_no_longer_claims_the_whole_index() -> None:
-    summary = build_declarations_summary({}, [], "/project", "src-a")["summary"]
+    summary = build_declarations_summary({}, [], {}, "/project", "src-a")["summary"]
     assert summary["analysis_root"] == "/project"
     assert summary["source_id"] == "src-a"
     assert "results_scope" not in summary
@@ -46,7 +46,7 @@ def _patched(search):
 
 @pytest.mark.asyncio
 async def test_declarations_index_and_search_only_the_requests_source() -> None:
-    analyze = AsyncMock(return_value=({}, []))
+    analyze = AsyncMock(return_value=({}, [], {}))
     patches, indexed, allowed = _patched(AsyncMock(return_value=[]))
     with patches[0], patches[1], patches[2], patch.object(mod, "analyze_all_declarations", analyze):
         with patch.object(mod, "_get_code_search_agent", return_value=MagicMock()):
@@ -54,7 +54,7 @@ async def test_declarations_index_and_search_only_the_requests_source() -> None:
 
     allowed.assert_awaited_once_with("src-a", {"u": 1})
     assert indexed.await_args.kwargs["source_id"] == "src-a"
-    assert analyze.await_args.args[1] == "src-a"
+    assert analyze.await_args.args[1:] == ("src-a", "/p")
     assert json.loads(response.body)["summary"]["source_id"] == "src-a"
 
 

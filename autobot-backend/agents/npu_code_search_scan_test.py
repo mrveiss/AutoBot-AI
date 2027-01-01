@@ -11,6 +11,7 @@ import pytest
 from fastapi import HTTPException
 
 from agents import npu_code_search_agent as agent_module
+from agents import npu_code_search_scan as scan_module
 from agents.development_speedup_agent import DevelopmentSpeedupAgent
 from agents.development_speedup_patterns import (
     ANTI_PATTERNS,
@@ -20,8 +21,17 @@ from agents.development_speedup_patterns import (
     MISSING_DOCSTRING,
 )
 from agents.npu_code_search_agent_test import _AsyncView, _FakeRedis, _make_agent
-from agents.npu_code_search_scan import REGEX_NOT_OFFERED, CodeIndexError, PatternScan, _match_file
+from agents.npu_code_search_scan import (
+    REGEX_NOT_OFFERED,
+    CodeIndexError,
+    PatternScan,
+    ScanPattern,
+    _match_file,
+    count_names,
+    scan_patterns,
+)
 from api import code_search as mod
+from api.code_search_declarations import build_declarations_summary
 from api.schemas_code import CodeAnalyticsRequest, CodeSearchRequest
 from autobot_shared.security import path_validator
 
@@ -210,3 +220,138 @@ async def test_the_duplicate_block_size_is_the_calls_own(tmp_path, indexer):
     assert (await speedup.find_duplicate_code(root, 3))["code_block_duplicates"]
     assert not (await speedup.find_duplicate_code(root))["code_block_duplicates"]
     assert speedup.min_duplicate_lines == 5
+
+
+_ALL = {"todo": _NAMED["TODO/FIXME Comments"]}
+
+
+def _put(root, name: str, source: str) -> None:
+    path = root / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(source, encoding="utf-8")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lost", ["files", "entries"])
+async def test_an_index_that_yields_nothing_is_a_failure(tmp_path, indexer, lost):
+    root = _write(tmp_path, _SHOP)
+    await indexer.index_codebase(root, source_id="src-a")
+    if lost == "files":
+        (tmp_path / "shop.py").unlink()
+    else:
+        for key in [k for k in indexer.redis_client.data if ":file:" in k]:
+            del indexer.redis_client.data[key]
+
+    with pytest.raises(CodeIndexError):
+        await scan_patterns(indexer, "src-a", _ALL, root=root)
+
+
+@pytest.mark.asyncio
+async def test_files_that_failed_to_index_are_said_in_the_answer(tmp_path, indexer):
+    _put(tmp_path, "good.py", "x = 1\n")
+    _put(tmp_path, "bad.py", "y = 2\n")
+    real = indexer._index_file
+
+    async def _fail_one(path, *args):
+        if path.endswith("bad.py"):
+            raise OSError("broke")
+        return await real(path, *args)
+
+    indexer._index_file = _fail_one
+
+    found = await _speedup(indexer).identify_code_patterns(str(tmp_path.resolve()))
+
+    assert (found["files"]["read"], found["files"]["failed_to_index"]) == (1, 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("search_type", ["exact", "hybrid"])
+async def test_a_search_over_an_unavailable_index_fails(indexer, search_type):
+    indexer.redis_async_client = None
+    indexer._ensure_redis = AsyncMock()
+    indexer._search_code_embeddings = AsyncMock(return_value=[])
+
+    with pytest.raises(CodeIndexError):
+        await indexer.search_code("total", search_type, source_id="src-a")
+
+
+def test_declaration_totals_are_counted_before_the_lists_are_cut():
+    items = [
+        {"name": f"n{i}", "definition_count": 4, "usage_count": 60 - i, "reusability_score": 10.0} for i in range(60)
+    ]
+
+    body = build_declarations_summary({"functions": items}, [], {}, "/r", "src-a")
+
+    assert body["summary"]["total_declarations"] == 60
+    assert body["summary"]["shortened_pattern_types"] == ["functions"]
+    assert len(body["declarations_by_type"]["functions"]) == 50
+
+
+@pytest.mark.asyncio
+async def test_only_the_requested_folder_is_scanned_and_each_file_once(tmp_path, indexer):
+    _put(tmp_path, "top.py", "# TODO top\n")
+    _put(tmp_path, "sub/inner.py", "# TODO inner\n")
+    root = tmp_path.resolve()
+    await indexer.index_codebase(str(root), source_id="src-a")
+    await indexer.index_codebase(str(root / "sub"), source_id="src-a")
+
+    whole = await scan_patterns(indexer, "src-a", _ALL, root=str(root))
+    part = await scan_patterns(indexer, "src-a", _ALL, root=str(root / "sub"))
+
+    assert sorted(hit.content for hit in whole.hits["todo"]) == ["# TODO inner", "# TODO top"]
+    assert [hit.content for hit in part.hits["todo"]] == ["# TODO inner"]
+
+
+@pytest.mark.asyncio
+async def test_names_are_counted_in_the_given_source_only(tmp_path, indexer):
+    for name in ("a", "b"):
+        _put(tmp_path, f"{name}/mod.py", "total = 1\n" * (1 if name == "a" else 3))
+        await indexer.index_codebase(str((tmp_path / name).resolve()), source_id=f"src-{name}")
+
+    assert (await count_names(indexer, "src-a", {"total"}))["total"] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_file_above_the_size_limit_is_left_out_and_counted(tmp_path, indexer, monkeypatch):
+    monkeypatch.setattr(scan_module, "MAX_FILE_BYTES", 40)
+    _put(tmp_path, "small.py", "x = 1\n")
+    _put(tmp_path, "large.py", "# TODO\n" + "y = 2\n" * 20)
+
+    found = await _speedup(indexer).identify_code_patterns(str(tmp_path.resolve()))
+
+    assert found["files"]["left_out_large"] == 1
+    assert found["high_priority_issues"] == 0
+
+
+@pytest.mark.asyncio
+async def test_one_long_duplicate_is_one_finding(tmp_path, indexer):
+    block = "".join(f"value_number_{i} = compute_something_long({i})\n" for i in range(12))
+    root = _write(tmp_path, f"{block}separator = 0\n{block}")
+
+    found = await _speedup(indexer).find_duplicate_code(root)
+
+    (only,) = found["code_block_duplicates"]
+    assert (only["size_lines"], [line for _, line in only["locations"]]) == (12, [1, 14])
+    assert (found["total_duplicates"], found["capped"]) == (1, False)
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("Code after return", 'def f():\n    return """\n    text\n    """\n'),
+        ("Code after return", 'def f():\n    """Say:\n        return x\n        y\n    """\n'),
+        ("camel", "def setUp(self):\n    pass\ndef visit_Name(self, node):\ndef do_GET(self):\n"),
+    ],
+)
+def test_strings_and_framework_names_are_not_findings(name, text):
+    assert _lines_found(name, text) == []
+
+
+def test_tab_indented_nesting_is_found():
+    assert _lines_found("Deep Nesting", "\t\t\t\tif ready:\n") == [1]
+
+
+def test_a_pattern_runs_on_its_own_languages_only():
+    pattern = ScanPattern(_NAMED["camel"].regex, ("python", "ruby"))
+
+    assert (pattern.applies("ruby"), pattern.applies("markdown")) == (True, False)

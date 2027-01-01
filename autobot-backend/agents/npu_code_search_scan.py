@@ -10,12 +10,16 @@ honest time limit and the ``regex`` search type is not offered to callers.
 """
 
 import asyncio
+import io
 import json
+import os
 import re
+import tokenize
 from collections import Counter
-from dataclasses import dataclass, field
-from typing import Any, AsyncIterator, Dict, List, Mapping, Set, Tuple
+from dataclasses import asdict, dataclass, field
+from typing import Any, AsyncIterator, Callable, Dict, List, Mapping, Set, Tuple
 
+from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_scan import REDIS_SCAN_COUNT, scan_keys
 from utils.line_index import LineIndex
@@ -27,6 +31,14 @@ REGEX_NOT_OFFERED = (
     "Regex search is not offered: a typed pattern cannot be given a time limit. Use exact, semantic or element."
 )
 
+#: A larger file is left out of an analysis and counted as left out.
+MAX_FILE_BYTES = env_int_clamped("AUTOBOT_CODE_ANALYSIS_MAX_FILE_BYTES", 1_000_000, 1_000, 100_000_000)
+#: How much of a matched line, and of a match, a hit keeps.
+SNIPPET_CHARS = 200
+_CAPTURE_CHARS = 2000
+#: Index entries hold a file's elements, so they are fetched in smaller batches than keys are walked.
+_MGET_BATCH = 100
+
 _WORD = re.compile(r"\w+")
 
 
@@ -36,11 +48,20 @@ class CodeIndexError(RuntimeError):
 
 @dataclass(frozen=True)
 class ScanPattern:
-    """One built-in pattern. A group named ``at`` marks the line to report; otherwise the match's start."""
+    """One built-in pattern. A group named ``at`` marks the line to report; otherwise the match's start.
+
+    ``code_only`` matches Python with the inner lines of multi-line strings blanked.
+    """
 
     regex: "re.Pattern[str]"
-    language: str | None = None
+    language: str | Tuple[str, ...] | None = None
     max_hits: int = 50
+    code_only: bool = False
+
+    def applies(self, language: str | None) -> bool:
+        if self.language is None:
+            return True
+        return language in ((self.language,) if isinstance(self.language, str) else self.language)
 
 
 @dataclass(frozen=True)
@@ -54,11 +75,34 @@ class PatternHit:
 
 
 @dataclass
+class FileCounts:
+    """What an analysis got to see: ``not_read`` could not be opened or have left the index."""
+
+    seen: int = 0
+    read: int = 0
+    not_read: int = 0
+    failed_to_index: int = 0
+    left_out_large: int = 0
+
+    def to_dict(self) -> Dict[str, int]:
+        return asdict(self)
+
+
+@dataclass
 class PatternScan:
     """Hits per pattern key, and the keys whose ``max_hits`` was passed, so their counts are floors."""
 
     hits: Dict[str, List[PatternHit]] = field(default_factory=dict)
     capped: Set[str] = field(default_factory=set)
+    files: FileCounts = field(default_factory=FileCounts)
+
+
+def too_large(path: str) -> bool:
+    """True for a file above ``MAX_FILE_BYTES``; a file that cannot be stat'ed is left to the read to report."""
+    try:
+        return os.path.getsize(path) > MAX_FILE_BYTES
+    except OSError:
+        return False
 
 
 def index_failed(result: Mapping[str, Any]) -> bool:
@@ -78,8 +122,9 @@ async def indexed_entries(agent: Any, source_id: str | None) -> AsyncIterator[Di
     scope = agent._scope(source_id)
     client = await _async_client(agent)
     keys = await scan_keys(client, f"{scope}file:*")
-    for start in range(0, len(keys), REDIS_SCAN_COUNT):
-        for raw in await client.mget(keys[start : start + REDIS_SCAN_COUNT]):
+    batch = min(_MGET_BATCH, REDIS_SCAN_COUNT)
+    for start in range(0, len(keys), batch):
+        for raw in await client.mget(keys[start : start + batch]):
             if raw is None:  # expired between the walk and the read
                 continue
             try:
@@ -108,30 +153,130 @@ async def read_entry(agent: Any, entry: Mapping[str, Any]) -> Tuple[str, str] | 
         return None
 
 
+def _without_long_strings(content: str) -> str:
+    """Python source with the lines inside multi-line strings blanked; line numbers stay as they were."""
+    lines = content.split("\n")
+    opened: List[int] = []  # start rows of open f-strings
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(content).readline):
+            if token.type == getattr(tokenize, "FSTRING_START", None):
+                opened.append(token.start[0])
+                continue
+            if token.type == getattr(tokenize, "FSTRING_END", None) and opened:
+                first = opened.pop()
+            elif token.type == tokenize.STRING:
+                first = token.start[0]
+            else:
+                continue
+            last, column = token.end
+            if last > first:
+                lines[first : last - 1] = [""] * (last - 1 - first)
+                lines[last - 1] = lines[last - 1][column:]
+    except (tokenize.TokenError, SyntaxError, ValueError) as exc:
+        logger.debug("Matching a file that does not tokenize as it is: %s", type(exc).__name__)
+        return content
+    return "\n".join(lines)
+
+
 def _match_file(path: str, content: str, patterns: Mapping[str, ScanPattern], result: PatternScan) -> None:
     """Add one file's matches to ``result``. Matching is over the whole text, so a pattern may span lines."""
-    lines, index = content.split("\n"), LineIndex(content)
+    lines, snippets = content.split("\n"), {}
+    texts = {False: (content, LineIndex(content))}
+    if any(p.code_only for p in patterns.values()):
+        code = _without_long_strings(content)
+        texts[True] = (code, LineIndex(code))
     for key, pattern in patterns.items():
         if key in result.capped:
             continue
         hits = result.hits[key]
-        for match in pattern.regex.finditer(content):
+        text, index = texts[pattern.code_only]
+        for match in pattern.regex.finditer(text):
             if len(hits) >= pattern.max_hits:
                 result.capped.add(key)
                 break
             line = index.line_of(match.start("at") if "at" in pattern.regex.groupindex else match.start())
+            if line not in snippets:
+                snippets[line] = lines[line - 1].strip()[:SNIPPET_CHARS]
             captured = match.group(1) if pattern.regex.groups else match.group(0)
-            hits.append(PatternHit(path, line, lines[line - 1].strip(), captured))
+            hits.append(PatternHit(path, line, snippets[line], captured[:_CAPTURE_CHARS]))
 
 
-async def scan_patterns(agent: Any, source_id: str, patterns: Mapping[str, ScanPattern]) -> PatternScan:
-    """Match every pattern over ONE source's indexed files, reading each file once."""
-    result = PatternScan(hits={key: [] for key in patterns})
+def _path_under(entry: Mapping[str, Any], root: str | None) -> str | None:
+    """The file an entry names, if it lies under ``root`` (any file without one); else None."""
+    if not entry.get("file_path"):
+        return None
+    path = os.path.normpath(os.path.join(entry.get("root_path") or "", entry["file_path"]))
+    if root is None or path.startswith(root.rstrip(os.sep) + os.sep):
+        return path
+    return None
+
+
+async def _index_marker(agent: Any, source_id: str, root: str) -> Mapping[str, Any]:
+    """What the last index run of ``root`` recorded; empty when there is no record."""
+    raw = await asyncio.to_thread(agent.redis_client.get, agent._get_index_key(root, source_id))
+    try:
+        data = json.loads(raw) if raw is not None else {}
+    except (TypeError, ValueError) as exc:
+        logger.error("Unreadable code index record: %s", exc)
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+async def _check_counts(agent: Any, source_id: str, root: str | None, counts: FileCounts) -> None:
+    """Complete ``counts`` from the index run's record, and refuse an index that yielded nothing."""
+    marker = await _index_marker(agent, source_id, root) if root else {}
+    indexed = int(marker.get("indexed_files") or 0)
+    counts.failed_to_index = int(marker.get("failed_files") or 0)
+    if indexed and not counts.seen:
+        raise CodeIndexError("The code index of this folder is no longer there")
+    if counts.not_read and not counts.read:
+        raise CodeIndexError("No indexed file could be read")
+    counts.not_read += max(indexed - counts.seen, 0)
+
+
+async def indexed_files(
+    agent: Any,
+    source_id: str,
+    counts: FileCounts,
+    root: str | None = None,
+    wanted: Callable[[str | None], bool] | None = None,
+) -> AsyncIterator[Tuple[str, str, str | None]]:
+    """``(path, content, language)`` of each indexed file under ``root``, each once, counted into ``counts``."""
+    root = os.path.realpath(root) if root else None
+    seen: Set[str] = set()
     async for entry in indexed_entries(agent, source_id):
-        wanted = {k: p for k, p in patterns.items() if p.language in (None, entry.get("language"))}
-        read = await read_entry(agent, entry) if wanted else None
-        if read is not None:
-            await asyncio.to_thread(_match_file, read[0], read[1], wanted, result)
+        path = _path_under(entry, root)
+        if path is None or path in seen:
+            continue
+        seen.add(path)
+        counts.seen += 1
+        language = entry.get("language")
+        if wanted is not None and not wanted(language):
+            continue
+        if too_large(path):
+            counts.left_out_large += 1
+            continue
+        read = await read_entry(agent, entry)
+        if read is None:
+            counts.not_read += 1
+            continue
+        counts.read += 1
+        yield read[0], read[1], language
+    await _check_counts(agent, source_id, root, counts)
+
+
+async def scan_patterns(
+    agent: Any, source_id: str, patterns: Mapping[str, ScanPattern], *, root: str | None = None
+) -> PatternScan:
+    """Match every pattern over ONE source's indexed files under ``root``, reading each file once."""
+    result = PatternScan(hits={key: [] for key in patterns})
+
+    def _wanted(language: str | None) -> bool:
+        return any(p.applies(language) for p in patterns.values())
+
+    async for path, content, language in indexed_files(agent, source_id, result.files, root, _wanted):
+        chosen = {k: p for k, p in patterns.items() if p.applies(language)}
+        await asyncio.to_thread(_match_file, path, content, chosen, result)
     return result
 
 
@@ -140,13 +285,11 @@ def _count_lines(content: str, names: Set[str], counts: Counter) -> None:
         counts.update(names.intersection(_WORD.findall(line)))
 
 
-async def count_names(agent: Any, source_id: str, names: Set[str]) -> Counter:
+async def count_names(agent: Any, source_id: str, names: Set[str], *, root: str | None = None) -> Counter:
     """How many indexed lines hold each name as a whole word: ONE pass over the index for all names."""
     counts: Counter = Counter()
     if not names:
         return counts
-    async for entry in indexed_entries(agent, source_id):
-        read = await read_entry(agent, entry)
-        if read is not None:
-            await asyncio.to_thread(_count_lines, read[1], names, counts)
+    async for _path, content, _language in indexed_files(agent, source_id, FileCounts(), root):
+        await asyncio.to_thread(_count_lines, content, names, counts)
     return counts
