@@ -28,6 +28,7 @@ from .index_fence import IndexLeaseLost, ensure_lease, fenced_delete, fenced_set
 from .progress_tracker import FILE_HASH_REDIS_PREFIX
 from .storage import get_code_collection_async, get_redis_connection
 from .write_budget import REMOVING_OPERATION, chunk_within_watchdog, reporting_read
+from .write_tally import tallied_write
 
 logger = get_logger(__name__)
 
@@ -731,9 +732,10 @@ async def _store_single_batch(
     sliced = _slice_batch(batch_ids, batch_documents, batch_metadatas, batch_embeddings, start_idx, batch_size)
     slice_ids, slice_docs, slice_metas, slice_embeddings, _ = sliced
     # upsert, so the preserved codebase_stats entry (#540) is refreshed instead of skipped by add()
-    await _upsert_with_stale_retry(
+    write = _upsert_with_stale_retry(
         code_collection, slice_ids, slice_docs, slice_metas, slice_embeddings, task_id, batch_num
     )
+    await tallied_write(len(slice_ids), write)  # #24432
     progress = (update_progress, update_stats, tasks_lock, indexing_tasks)
     await _record_batch_progress(task_id, batch_num, total_batches, len(slice_ids), total_items, *progress)
     return len(slice_ids)
@@ -876,9 +878,8 @@ async def _process_batches_sequential(
     items_stored = 0
     for i in range(0, total_items, batch_size):
         batch_num = i // batch_size + 1
-        items_stored += await _store_single_batch(
-            *common, i, batch_size, batch_num, *tail, batch_embeddings=batch_embeddings
-        )
+        one = _store_single_batch(*common, i, batch_size, batch_num, *tail, batch_embeddings=batch_embeddings)
+        items_stored += _count_stored_batches(await asyncio.gather(one, return_exceptions=True), task_id)
     return items_stored
 
 

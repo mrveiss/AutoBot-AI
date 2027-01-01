@@ -98,6 +98,7 @@ from .stats_aggregation import (  # noqa: F401
 from .storage import get_redis_connection
 from .subprocess_runner import _run_indexing_subprocess as _sr_run_indexing_subprocess
 from .types import FileAnalysisResult
+from .write_tally import RowsNotStored, require_every_row_stored, start_write_tally
 
 logger = get_logger(__name__)
 
@@ -462,8 +463,9 @@ async def _end_failed(task_id: str, source_id: str | None, error: Exception) -> 
     logger.error("[Task %s] Indexing failed: %s", task_id, error, exc_info=True)
     _mark_task_failed_bound(task_id, error)
     await _save_task_to_redis_bound(task_id)
-    # The reason is served to readers, so it names the failure class only; the text is logged above.
-    await record_run_finished(source_id, task_id, STATUS_FAILED, f"indexing failed ({type(error).__name__})")
+    # Served to readers, so it names the failure class only, or how many rows were lost; the text is logged above.
+    reason = str(error) if isinstance(error, RowsNotStored) else f"indexing failed ({type(error).__name__})"
+    await record_run_finished(source_id, task_id, STATUS_FAILED, reason)
 
 
 async def _register_task(task_id: str, source_id: str | None) -> None:
@@ -494,6 +496,7 @@ async def _finish_run(
     await _verify_chromadb_storage(task_id, analysis_results, source_id)
     await _run_cross_file_rules(task_id, root_path, source_id, update_progress)
     await ensure_lease()
+    require_every_row_stored()  # #24432: a run that lost rows ends failed, and nothing switches to it
     await switch_to_run_generation(source_id)  # #24434: only a completed run becomes what is read
     _mark_task_completed_bound(task_id, analysis_results, hardcodes_stored, "chromadb")
     update_phase("finalize", "completed")
@@ -518,6 +521,7 @@ async def do_indexing_with_progress(task_id: str, root_path: str, source_id: str
         update_stats = partial(_update_task_stats_bound, task_id)
         update_progress = _create_progress_updater(task_id, update_phase, update_batch_info)
         bind_run(source_id, root_path, task_id)
+        start_write_tally()
 
         phases = (update_progress, update_phase, update_batch_info, update_stats)
         analysis_results, hardcodes_stored = await _ip_run_indexing_phases(

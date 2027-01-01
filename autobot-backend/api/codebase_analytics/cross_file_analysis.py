@@ -31,6 +31,7 @@ from autobot_shared.logging_manager import get_logger
 from .chromadb_storage import make_problem_dict
 from .fork_findings import ForkPassOutcome, run_fork_pass
 from .index_fence import IndexLeaseLost
+from .write_tally import offered_rows, record_write
 
 logger = get_logger(__name__)
 
@@ -74,6 +75,7 @@ async def _persist_to_chromadb(
     """
     if not problems:
         return 0
+    before = offered_rows()
     try:
         from api.codebase_analytics.problem_storage import (
             _store_problems_batch_to_chromadb,
@@ -82,6 +84,7 @@ async def _persist_to_chromadb(
 
         collection = await get_code_collection_async(source_id)
         if collection is None:
+            record_write(len(problems), len(problems))  # #24432
             logger.warning("[#6747] Cross-file findings ready but ChromaDB unavailable; skipping persistence")
             return 0
 
@@ -99,6 +102,8 @@ async def _persist_to_chromadb(
     except IndexLeaseLost:
         raise
     except Exception as exc:
+        lost = len(problems) - (offered_rows() - before)  # #24432: what the writer never reached
+        record_write(lost, lost)
         logger.warning("[#6747] Failed to persist cross-file findings: %s", exc)
         return 0
 

@@ -25,6 +25,7 @@ from .chromadb_storage import (
 )
 from .index_fence import IndexLeaseLost, fenced_write
 from .storage import get_code_collection_async
+from .write_tally import record_write
 
 logger = get_logger(__name__)
 
@@ -180,7 +181,9 @@ async def _store_problems_batch_to_chromadb(
         chunk = problems[offset : offset + CHROMADB_BATCH_SIZE]
         ids, documents, metadatas = _prepare_problem_chunk(chunk, start_idx + offset, source_id)
         vectors = await _problem_vectors(documents)
-        if await _upsert_problem_chunk(collection, ids, documents, metadatas, vectors):
+        written = await _upsert_problem_chunk(collection, ids, documents, metadatas, vectors)
+        record_write(len(chunk), 0 if written else len(chunk))  # #24432
+        if written:
             stored += len(chunk)
         done = offset + len(chunk)
         if progress_callback:
