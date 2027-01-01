@@ -20,7 +20,7 @@ import pytest
 import knowledge.facts as facts_module
 from autobot_shared.fake_credentials import openai_api_key
 from testkit.fake_async_session import FakeAsyncSession
-from testkit.fake_claim_store import claim_store  # noqa: F401 -- autouse
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 from tests.helpers._fake_kb import FactsFakeKB
 
 _SECRET = openai_api_key()

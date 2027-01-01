@@ -18,7 +18,7 @@ from api.knowledge_grounding import router as grounding_router
 from api.knowledge_ownership import router as ownership_router
 from api.system_cache_coordinator import router as coordinator_router
 from auth_middleware import check_admin_permission, get_current_user
-from testkit.fake_claim_store import claim_store  # noqa: F401 -- autouse
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 
 _SYSTEM = "/api/system"
 _KB = "/api/knowledge_base"

@@ -27,7 +27,7 @@ from knowledge.fact_stream import is_retention_exempt
 from knowledge.schemas import BulkCategoryUpdateResponse, ImportKnowledgeResponse
 from knowledge.write_scope import RESERVED_CATEGORY, add_document_as, caller_write_scope, internal_write_scope
 from llm_shared.run_credentials import llm_principal_scope
-from testkit.fake_claim_store import claim_store  # noqa: F401 -- autouse
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 from tests.helpers._fake_kb import FactsFakeKB
 from tools.tool_registry import ToolRegistry
 

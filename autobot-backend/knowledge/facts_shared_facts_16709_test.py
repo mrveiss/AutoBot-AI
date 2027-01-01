@@ -19,7 +19,7 @@ import pytest
 
 from knowledge.facts import FactsMixin
 from knowledge.ownership import KnowledgeOwnership
-from testkit.fake_claim_store import claim_store  # noqa: F401 -- autouse
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 
 
 class _FakeRedis:

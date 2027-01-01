@@ -25,7 +25,7 @@ from api.knowledge_maintenance import _handle_update_fact_result
 from api.schemas_knowledge import VerificationRequest
 from knowledge.categories import CategoriesMixin
 from knowledge.fact_delete import FACT_NOT_FOUND
-from testkit.fake_claim_store import claim_store  # noqa: F401 -- autouse
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 
 #: Contains "not found" but is not the fact constant: a substring rule would turn it into a 404.
 _LOOKALIKE = "Upstream index not found, retry later"

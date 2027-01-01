@@ -25,7 +25,7 @@ from autobot_shared.content_digest import content_digest
 from autobot_shared.coordination import work_claims
 from autobot_shared.ssot_config import config
 from knowledge import fact_claim as fact_claim_module
-from knowledge.fact_claim import BUSY, UNAVAILABLE, FactClaimUnavailable, change_stored_metadata, refusal
+from knowledge.fact_claim import BUSY, UNAVAILABLE, FactClaimUnavailable, change_stored_metadata, fact_refusal
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_sharing import FactSharingMixin
 from knowledge.ingest_sanitize import merge_update_metadata
@@ -33,7 +33,7 @@ from knowledge.ownership import KnowledgeOwnership
 from knowledge.ownership_index import index_ownership, reindex_ownership
 from knowledge.tags import TagsMixin
 from knowledge.versioning import VersioningMixin
-from testkit.fake_claim_store import claim_store  # noqa: F401 -- autouse
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 from tests.helpers._storing_kb import StoringFakeKB
 
 _OWNER = {"user_id": "owner", "role": "user"}
@@ -222,7 +222,7 @@ async def test_a_tag_change_is_refused_while_another_writer_holds_the_entry():
 @pytest.mark.asyncio
 async def test_a_claim_store_that_fails_at_the_write_answers_unavailable():
     kb = await _filed(shared_with=["ann"])
-    kb.update_fact = AsyncMock(return_value=refusal(FactClaimUnavailable()))
+    kb.update_fact = AsyncMock(return_value=fact_refusal(FactClaimUnavailable()))
 
     with pytest.raises(HTTPException) as refused:
         await _share(kb, user_ids=["carol"])

@@ -26,7 +26,7 @@ from autobot_shared.content_digest import content_digest
 from autobot_shared.coordination import work_claims
 from knowledge.fact_claim import BUSY, UNAVAILABLE
 from knowledge.tags import TagsMixin
-from testkit.fake_claim_store import claim_store  # noqa: F401 -- autouse
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 
 
 class _KB(TagsMixin):

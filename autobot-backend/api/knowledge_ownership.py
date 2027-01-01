@@ -16,7 +16,7 @@ from typing import Dict
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from api.knowledge_error_mapping import raise_if_refused
+from api.knowledge_error_mapping import raise_if_fact_refused
 from api.schemas_knowledge import (
     KnowledgeMyFactsResponse,
     KnowledgeSharedWithMeResponse,
@@ -168,7 +168,7 @@ async def update_fact_visibility(
 
         # update_fact also moves the fact between the ownership indexes (#16663)
         result = await kb.update_fact(fact_id=fact_id, metadata=changed)
-        raise_if_refused(result)  # 503, not 500, when the claim store fails here
+        raise_if_fact_refused(result)  # 503, not 500, when the claim store fails here
         if result.get("status") != "success":
             # ``search_stale`` marks update_fact's own fixed text; any other message stays hidden
             detail = result["message"] if result.get("search_stale") else "Failed to update visibility"

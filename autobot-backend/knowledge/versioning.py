@@ -22,7 +22,7 @@ from autobot_shared.fact_key_families import FACT_VERSION_META_PREFIX, FACT_VERS
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.secret_redaction import redact_content
 from autobot_shared.time_utils import utc_timestamp
-from knowledge.fact_claim import FactNotWritten, fact_claim, refusal
+from knowledge.fact_claim import FactNotWritten, fact_claim, fact_refusal
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.ownership_index import OWNER_KEYS, OWNERSHIP_KEYS
 from knowledge.quarantine import STATE_MARK_FIELDS
@@ -265,7 +265,7 @@ class VersioningMixin:
             }
 
         except FactNotWritten as refused:
-            return {**refusal(refused), "fact_id": fact_id}
+            return {**fact_refusal(refused), "fact_id": fact_id}
         except Exception as e:
             logger.error("Failed to revert %s to version %d: %s", fact_id, version, e)
             return {"status": "error", "message": "Versioning operation failed"}

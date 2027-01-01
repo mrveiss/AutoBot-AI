@@ -23,7 +23,7 @@ from knowledge.fact_claim import BUSY
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.search import SearchMixin
 from knowledge.tags import TagsMixin
-from testkit.fake_claim_store import claim_store  # noqa: F401 -- autouse
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 
 _FACT = str(uuid.UUID(int=1))
 _MISSING = str(uuid.UUID(int=2))

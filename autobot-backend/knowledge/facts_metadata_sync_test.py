@@ -25,7 +25,7 @@ import pytest
 
 from knowledge.facts import FactsMixin
 from knowledge.vector_metadata_sync import SEARCH_FILTER_KEYS, stale_access
-from testkit.fake_claim_store import claim_store  # noqa: F401 -- autouse
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 
 
 @pytest.fixture(autouse=True)

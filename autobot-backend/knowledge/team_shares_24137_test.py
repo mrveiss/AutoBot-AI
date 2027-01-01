@@ -40,7 +40,7 @@ from knowledge.search_filters import (
 )
 from services.orphan_repair_types import KnowledgeFactRepairer
 from services.rag_visibility import cache_scope, resolve_reader
-from testkit.fake_claim_store import claim_store  # noqa: F401 -- autouse
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 
 _ORG = "11111111-1111-1111-1111-111111111111"
 _TEAM = "77777777-7777-7777-7777-777777777777"

@@ -4,7 +4,7 @@
 # Author: mrveiss
 """A claim store for tests: fakeredis, which runs the ``work_claims`` Lua for real.
 
-Importing ``claim_store`` into a test module applies it to every test there.
+Importing ``fact_claim_store`` into a test module applies it to every test there.
 """
 
 import fakeredis
@@ -15,7 +15,7 @@ from autobot_shared.coordination import work_claims
 
 
 @pytest.fixture(autouse=True)
-def claim_store(monkeypatch):
+def fact_claim_store(monkeypatch):
     server = fakeredis.FakeServer()
 
     async def _client(database: str = "main"):

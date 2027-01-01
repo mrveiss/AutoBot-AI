@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     import redis
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
-from knowledge.fact_claim import FactNotWritten, change_stored_metadata, fact_claim, refusal
+from knowledge.fact_claim import FactNotWritten, change_stored_metadata, fact_claim, fact_refusal
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import facts_page_by_id
 from knowledge.search_components.helpers import matches_category
@@ -93,7 +93,7 @@ class TagsMixin(TagStyleMixin):
             return {"status": "success", "tags": after, "tags_added": added}
 
         except FactNotWritten as refused:
-            return {**refusal(refused), "fact_id": fact_id}
+            return {**fact_refusal(refused), "fact_id": fact_id}
         except Exception as e:
             logger.error("Failed to add tags to fact %s: %s", fact_id, e)
             return {"status": "error", "message": "Tag operation failed"}
@@ -116,7 +116,7 @@ class TagsMixin(TagStyleMixin):
             return {"status": "success", "tags": after, "tags_removed": removed}
 
         except FactNotWritten as refused:
-            return {**refusal(refused), "fact_id": fact_id}
+            return {**fact_refusal(refused), "fact_id": fact_id}
         except Exception as e:
             logger.error("Failed to remove tags from fact %s: %s", fact_id, e)
             return {"status": "error", "message": "Tag operation failed"}
@@ -309,7 +309,7 @@ class TagsMixin(TagStyleMixin):
     ) -> Dict[str, Any]:
         """The answer of a tag change over many facts: a refusal when all it could do was refused."""
         if refused and not changed:
-            return {**refusal(refused), "success": False, "not_changed_count": len(refused_ids)}
+            return {**fact_refusal(refused), "success": False, "not_changed_count": len(refused_ids)}
         outcome = {"success": True, "affected_count": changed, "message": message}
         if refused:
             outcome["status"] = self._determine_bulk_status(changed, len(refused_ids))

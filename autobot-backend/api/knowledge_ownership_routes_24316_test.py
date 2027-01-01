@@ -21,7 +21,7 @@ from api.schemas_knowledge import KnowledgeMyFactsResponse, KnowledgeSharedWithM
 from autobot_shared.ssot_config import config
 from knowledge.ownership import KnowledgeOwnership
 from services.orphan_repair_types import REPAIRERS
-from testkit.fake_claim_store import claim_store  # noqa: F401 -- autouse
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 
 _FACTS = {
     "f1": {"owner_id": "u1"},

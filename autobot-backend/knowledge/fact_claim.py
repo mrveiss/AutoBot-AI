@@ -72,7 +72,7 @@ class FactClaimUnavailable(FactNotWritten):
     flag, reason = "unavailable", UNAVAILABLE
 
 
-def refusal(refused: FactNotWritten) -> Dict:
+def fact_refusal(refused: FactNotWritten) -> Dict:
     """The error answer a knowledge-base method gives for *refused*."""
     return {"status": "error", "message": refused.reason, refused.flag: True}
 
@@ -173,6 +173,6 @@ def under_fact_claim(update_fact: Callable[..., Awaitable[Dict]]) -> Callable[..
             async with fact_claim(fact_id):
                 return await update_fact(self, fact_id, content, metadata, touch=touch)
         except FactNotWritten as refused:
-            return {**refusal(refused), "fact_id": fact_id}
+            return {**fact_refusal(refused), "fact_id": fact_id}
 
     return claimed

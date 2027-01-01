@@ -31,7 +31,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from starlette.requests import Request
 
 from api.knowledge_error_mapping import raise_fact_error as _raise_fact_error
-from api.knowledge_error_mapping import raise_if_refused
+from api.knowledge_error_mapping import raise_if_fact_refused
 from api.knowledge_error_mapping import raise_named_resource_error as _raise_kb_error
 from api.schemas_knowledge import (
     _LOWERCASE_TAG_RE,
@@ -114,7 +114,7 @@ async def add_tags_to_fact(
 
     # Call add_tags method
     result = await kb.add_tags_to_fact(fact_id=fact_id, tags=request.tags)
-    raise_if_refused(result)
+    raise_if_fact_refused(result)
 
     if result.get("status") == "success":
         return {
@@ -168,7 +168,7 @@ async def remove_tags_from_fact(
 
     # Call remove_tags method
     result = await kb.remove_tags_from_fact(fact_id=fact_id, tags=request.tags)
-    raise_if_refused(result)
+    raise_if_fact_refused(result)
 
     if result.get("status") == "success":
         return {
@@ -440,7 +440,7 @@ async def rename_tag(
     logger.info("Renaming tag '%s' to '%s'", tag_name, request.new_tag)
 
     result = await kb.rename_tag(old_tag=tag_name, new_tag=request.new_tag)
-    raise_if_refused(result)
+    raise_if_fact_refused(result)
 
     if not result.get("success"):
         _raise_kb_error(result.get("message", "Unknown error"), 400)
@@ -491,7 +491,7 @@ async def delete_tag_globally(
     logger.info("Deleting tag '%s' globally", tag_name)
 
     result = await kb.delete_tag_globally(tag=tag_name)
-    raise_if_refused(result)
+    raise_if_fact_refused(result)
 
     if not result.get("success"):
         _raise_kb_error(result.get("message", "Unknown error"))
@@ -542,7 +542,7 @@ async def merge_tags(
         source_tags=request.source_tags,
         target_tag=request.target_tag,
     )
-    raise_if_refused(result)
+    raise_if_fact_refused(result)
 
     if not result.get("success"):
         raise HTTPException(status_code=400, detail=result.get("message", "Unknown error"))

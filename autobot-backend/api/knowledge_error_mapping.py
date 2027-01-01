@@ -30,7 +30,7 @@ def raise_fact_error(error_message: str, default_code: int = 500) -> None:
     raise HTTPException(status_code=default_code, detail=error_message)
 
 
-def raise_if_refused(result: dict) -> None:
+def raise_if_fact_refused(result: dict) -> None:
     """A write refused for the entry's claim: 409 when busy, 503 when claims are down. Nothing was written."""
     for flag, status in (("busy", 409), ("unavailable", 503)):
         if result.get(flag):

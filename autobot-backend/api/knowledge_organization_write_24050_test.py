@@ -21,7 +21,7 @@ from knowledge.bulk import BulkOperationsMixin
 from knowledge.organization_write import organization_checked_writes, require_writable_organization
 from knowledge.write_scope import KbWriteDenied, caller_write_scope
 from module_connections import connections
-from testkit.fake_claim_store import claim_store  # noqa: F401 -- autouse
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 from tests.helpers._storing_kb import StoringFakeKB
 
 OWN, BELOW, OTHER = (str(uuid.UUID(int=n)) for n in range(1, 4))
