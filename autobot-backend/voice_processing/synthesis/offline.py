@@ -9,7 +9,7 @@ Only an administrator's choice selects it. It has one voice and no voice cloning
 """
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable
 from typing import Any
 
 from autobot_shared.logging_manager import get_logger
@@ -26,10 +26,10 @@ OFFLINE_SPEECH_LANGUAGES = ("en",)
 _VOICE = {"id": "default", "name": "espeak-ng", "builtin": True}
 
 
-def _ask_engine(call, *args: Any) -> Any:
-    """*call* of the engine; any failure of it is "cannot speak now". BLOCKING."""
+async def _ask_engine(call: Awaitable[Any]) -> Any:
+    """What *call* of the engine answers; any failure of it is "cannot speak now"."""
     try:
-        return call(*args)
+        return await call
     except Exception as exc:  # pyttsx3 and its drivers raise what they like
         logger.warning("The offline speech engine failed: %s: %s", type(exc).__name__, exc)
         raise TTSWorkerUnavailable("The offline speech engine failed") from exc
@@ -52,7 +52,7 @@ class OfflineSpeechSynthesis(SynthesisProvider):
 
     async def synthesize(self, text: str, voice_id: str = "", language: str = "", rate: float | None = None) -> bytes:
         speed = DEFAULT_RATE if rate is None else rate
-        audio = await asyncio.to_thread(_ask_engine, get_offline_speech_engine().synthesize_wav, text, speed)
+        audio = await _ask_engine(get_offline_speech_engine().synthesize_wav(text, speed))
         if not audio:
             raise TTSWorkerUnavailable("The offline speech engine made no audio")
         return audio
@@ -60,9 +60,9 @@ class OfflineSpeechSynthesis(SynthesisProvider):
     async def stream_or_synthesize(self, text: str, voice_id: str = "", language: str = "") -> AsyncIterator[bytes]:
         yield await self.synthesize(text)
 
-    def speak(self, text: str, rate: float = DEFAULT_RATE, volume: float = DEFAULT_VOLUME) -> None:
-        """Say *text* on this host's audio device. BLOCKING."""
-        _ask_engine(get_offline_speech_engine().speak, text, rate, volume)
+    async def speak(self, text: str, rate: float = DEFAULT_RATE, volume: float = DEFAULT_VOLUME) -> None:
+        """Say *text* on this host's audio device."""
+        await _ask_engine(get_offline_speech_engine().speak(text, rate, volume))
 
     async def list_voices(self) -> list[dict]:
         return [dict(_VOICE)]

@@ -6,9 +6,13 @@
 an update does not silence an install that speaks; elsewhere the line is written empty."""
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import jinja2
 import pytest
+import yaml
+
+from services.provision_inventory import PROVISION_TARGET, build_provision_inventory
 
 _TEMPLATE = Path(__file__).resolve().parents[1] / "ansible" / "roles" / "backend" / "templates" / "backend.env.j2"
 _NAME = "AUTOBOT_SPEECH_OUTPUT_PROVIDER="
@@ -46,3 +50,34 @@ def test_a_deployed_speech_worker_is_the_speech_output(facts):
 @pytest.mark.parametrize("facts", [{}, _fleet(node_roles=["backend"])], ids=["no inventory", "no worker"])
 def test_without_a_speech_worker_the_line_is_written_empty(facts):
     assert _rendered(**facts) == ""
+
+
+def _node(name: str, roles: list, detected: list | None = None) -> SimpleNamespace:
+    return SimpleNamespace(
+        node_id=name,
+        hostname=name,
+        ip_address=f"{name}.example.test",
+        ssh_user="svc",
+        ssh_port=22,
+        roles=roles,
+        detected_roles=detected or [],
+    )
+
+
+@pytest.mark.parametrize(
+    ("fleet", "value"),
+    [
+        ([_node("app", ["backend", "tts-worker"])], "local"),
+        ([_node("app", ["backend"], ["autobot-tts-worker"])], "local"),
+        ([_node("app", ["backend"]), _node("voice", ["tts-worker"])], "local"),
+        ([_node("app", ["backend"])], ""),
+    ],
+    ids=["assigned on the node", "running on the node", "on another node", "nowhere"],
+)
+def test_provisioning_only_the_backend_still_sees_the_speech_worker(fleet, value):
+    text = build_provision_inventory("app", fleet[0], ["backend"], fleet, lambda _ip: False)
+    hosts = yaml.safe_load(text)["all"]["hosts"]
+    target = hosts[PROVISION_TARGET]
+
+    assert target["node_roles"] == ["backend"]  # what is provisioned is not widened
+    assert _rendered(**target, groups={"all": list(hosts)}, hostvars=hosts) == value

@@ -169,7 +169,7 @@ class VoiceInterface:
                 return None
             rate = self.voice_config.get("pyttsx3_rate", 150)
             volume = self.voice_config.get("pyttsx3_volume", 1.0)
-            await asyncio.to_thread(tts.speak, text, rate, volume)
+            await tts.speak(text, rate, volume)
         except TTSWorkerUnavailable as exc:
             logger.warning("Speech synthesis failed: %s", exc)
             return self._error("Speech output is not available.")

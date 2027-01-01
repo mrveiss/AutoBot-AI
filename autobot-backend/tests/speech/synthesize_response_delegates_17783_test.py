@@ -178,7 +178,7 @@ def test_the_client_types_a_5xx_as_unavailable_and_a_4xx_as_a_plain_refusal() ->
 @pytest.mark.asyncio
 async def test_the_chosen_offline_engine_applies_the_rate_and_its_own_volume(monkeypatch, offline) -> None:
     monkeypatch.setenv("AUTOBOT_SPEECH_OUTPUT_PROVIDER", "offline")
-    offline.return_value.synthesize_wav.return_value = _tone([10000, -10000])
+    offline.return_value.synthesize_wav = AsyncMock(return_value=_tone([10000, -10000]))
     system = _system()
     audio = await system.synthesize_response("hi", {"rate": 120})
     offline.return_value.synthesize_wav.assert_called_once_with("hi", 120)

@@ -82,8 +82,9 @@ English:
 | Speech worker (`local`) | this installation's speech worker; voices and voice cloning |
 | Offline engine (`offline`) | `espeak-ng` through `pyttsx3` on the backend host; one plain voice, no cloning |
 
-The offline engine needs the `pyttsx3` package, which AutoBot does not install, and the `espeak-ng` system library.
-Without them the page says so and nothing is spoken. It is never chosen automatically. With it, creating, cloning and
+The offline engine needs the `pyttsx3` package, an optional media requirement, and the `espeak-ng` system library.
+Without them the page says so and nothing is spoken. It speaks one text at a time
+per backend process. It is never chosen automatically. With it, creating, cloning and
 deleting a voice are refused with `voice.provider_cannot`.
 
 - **Where a speech worker was deployed, it is already the speech output**: the deployment writes
@@ -92,6 +93,8 @@ deleting a voice are refused with `voice.provider_cannot`.
   With Docker Compose, which deploys no speech worker, that is a worker you named there yourself.
 - **Elsewhere nothing is chosen until an administrator chooses**: speech is refused with
   `voice.speech_not_configured`, and the page says so.
+- A worker run by hand on the default address, with nothing set, counts as not chosen: choose it on the page, or set
+  `AUTOBOT_SPEECH_OUTPUT_PROVIDER=local` and restart the backend.
 - A choice saved on the page always wins over the environment.
 - A provider that cannot speak gives an error. No other provider or engine answers for it.
 - A voice turn in a language the chosen provider does not list is refused, and its text stays on screen. Typed chat

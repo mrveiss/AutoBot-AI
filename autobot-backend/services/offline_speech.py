@@ -6,14 +6,17 @@
 
 pyttsx3 caches one engine per driver and ``runAndWait`` is not thread-safe, so two independent owners shared
 state they did not know about. Every caller now goes through this module, which applies its settings per call
-under one lock. All methods BLOCK: call them through ``asyncio.to_thread``.
+under one lock: one call at a time in this process, whichever event loop asks. A caller waits for its turn on its
+event loop, holding no thread, and gives its place up when it is cancelled. The lock is per process.
 """
 
-import contextlib
+import asyncio
 import os
 import tempfile
 import threading
-from typing import Any, Iterator
+import time
+from collections.abc import Callable
+from typing import Any
 
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
@@ -23,6 +26,8 @@ logger = get_logger(__name__)
 
 DEFAULT_RATE = 150
 DEFAULT_VOLUME = 1.0
+#: How often a waiting caller looks whether the engine is free.
+_POLL_SECONDS = 0.05
 
 
 class OfflineSpeechUnavailable(RuntimeError):
@@ -57,13 +62,28 @@ class OfflineSpeechEngine:
                     self._failed = True
             return self._engine
 
-    @contextlib.contextmanager
-    def _exclusive(self) -> Iterator[None]:
-        """The speaking lock, or :class:`OfflineSpeechUnavailable` when another call holds it too long."""
-        if not self._lock.acquire(timeout=float(env("AUTOBOT_OFFLINE_SPEECH_WAIT_SECONDS"))):
-            raise OfflineSpeechUnavailable("The offline speech engine is busy and did not free up in time")
+    async def _when_free(self, call: Callable[..., Any], *args: Any, limit: float | None = None) -> Any:
+        """*call* in a worker thread once no other call holds the engine.
+
+        The thread that makes the call frees the engine, so a caller that is cancelled, or that stops waiting after
+        *limit* seconds, never frees an engine that is still working.
+        """
+        deadline = time.monotonic() + float(env("AUTOBOT_OFFLINE_SPEECH_WAIT_SECONDS"))
+        while not self._lock.acquire(blocking=False):
+            if time.monotonic() >= deadline:
+                raise OfflineSpeechUnavailable("The offline speech engine is busy and did not free up in time")
+            await asyncio.sleep(_POLL_SECONDS)
+        running = asyncio.get_running_loop().run_in_executor(None, self._then_free, call, args)
+        running.add_done_callback(lambda done: done.cancelled() or done.exception())  # also where nobody waits
         try:
-            yield
+            return await asyncio.wait_for(asyncio.shield(running), limit)
+        except asyncio.TimeoutError:
+            raise OfflineSpeechUnavailable("The offline speech engine did not finish in time") from None
+
+    def _then_free(self, call: Callable[..., Any], args: tuple) -> Any:
+        """*call*, then the engine is free again; the caller took the speaking lock."""
+        try:
+            return call(*args)
         finally:
             self._lock.release()
 
@@ -78,16 +98,22 @@ class OfflineSpeechEngine:
         engine.setProperty("volume", volume)
         return engine
 
-    def speak(self, text: str, rate: float = DEFAULT_RATE, volume: float = DEFAULT_VOLUME) -> None:
-        """Say *text* on this host's audio device."""
-        with self._exclusive():
-            engine = self._configured(rate, volume)
-            engine.say(text)
-            engine.runAndWait()
+    async def speak(self, text: str, rate: float = DEFAULT_RATE, volume: float = DEFAULT_VOLUME) -> None:
+        """Say *text* on this host's audio device; it takes as long as the text does."""
+        await self._when_free(self._say, text, rate, volume)
 
-    def synthesize_wav(self, text: str, rate: float = DEFAULT_RATE, volume: float = DEFAULT_VOLUME) -> bytes:
-        """*text* as WAV bytes."""
-        with self._exclusive(), tempfile.TemporaryDirectory() as work_dir:
+    async def synthesize_wav(self, text: str, rate: float = DEFAULT_RATE, volume: float = DEFAULT_VOLUME) -> bytes:
+        """*text* as WAV bytes; an engine that hangs is given up on."""
+        limit = float(env("AUTOBOT_OFFLINE_SPEECH_WAIT_SECONDS"))
+        return await self._when_free(self._render, text, rate, volume, limit=limit)
+
+    def _say(self, text: str, rate: float, volume: float) -> None:
+        engine = self._configured(rate, volume)
+        engine.say(text)
+        engine.runAndWait()
+
+    def _render(self, text: str, rate: float, volume: float) -> bytes:
+        with tempfile.TemporaryDirectory() as work_dir:
             engine = self._configured(rate, volume)
             path = os.path.join(work_dir, "speech.wav")
             engine.save_to_file(text, path)

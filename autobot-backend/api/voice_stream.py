@@ -346,20 +346,27 @@ async def _fits_limit(msg: dict, ws: WebSocket) -> bool:
     return True
 
 
+async def _refuse_unresolved(exc: BaseException, msg: dict, ws: WebSocket) -> None:
+    """Tell the client why no provider can be asked for this sentence, and end it."""
+    ref = _sentence_ref(msg)
+    if isinstance(exc, speech_output.SpeechOutputNotConfigured):
+        refusal = {"type": "error", "code": speech_output.SPEECH_NOT_CONFIGURED_CODE, **ref}
+        await _send_json(ws, {**refusal, "message": speech_output.SPEECH_NOT_CONFIGURED_MESSAGE})
+    else:
+        logger.warning("The speech provider could not be resolved: %s", type(exc).__name__)
+        await _send_synthesis_failed(ws, msg.get("text", "").strip(), False, asyncio.Event(), ref)
+    await _send_json(ws, {"type": "tts_end", **ref})  # the page waits until the sentence ends
+
+
 async def _speech_configured(msg: dict, ws: WebSocket) -> bool:
-    """False, with the client told and the sentence ended, while no speech provider is chosen (#23066)."""
+    """False, with the client told and the sentence ended, while no provider can be asked (#23066)."""
     if not msg.get("text", "").strip():
         return True
     try:
         await asyncio.to_thread(speech_output.resolve_tts_provider)
-    except speech_output.SpeechOutputNotConfigured:
-        ref = _sentence_ref(msg)
-        refusal = {"type": "error", "code": speech_output.SPEECH_NOT_CONFIGURED_CODE, **ref}
-        await _send_json(ws, {**refusal, "message": speech_output.SPEECH_NOT_CONFIGURED_MESSAGE})
-        await _send_json(ws, {"type": "tts_end", **ref})  # the page waits until the sentence ends
+    except SPEECH_SERVICE_DOWN as exc:  # none chosen, which is one of these, or the chosen one is not there
+        await _refuse_unresolved(exc, msg, ws)
         return False
-    except SPEECH_SERVICE_DOWN as exc:  # chosen and not answering: the synthesis reports that
-        logger.debug("The speech provider could not be resolved: %s", type(exc).__name__)
     return True
 
 
@@ -372,6 +379,9 @@ async def _speaks_language(msg: dict, ws: WebSocket) -> bool:
         refusal = {"type": "error", "code": speech_output.LANGUAGE_NOT_SPOKEN_CODE, "message": str(exc)}
         await _send_json(ws, {**refusal, **ref})
         await _send_json(ws, {"type": "tts_end", **ref})
+        return False
+    except SPEECH_SERVICE_DOWN as exc:  # the choice was cleared since the first check
+        await _refuse_unresolved(exc, msg, ws)
         return False
     return True
 

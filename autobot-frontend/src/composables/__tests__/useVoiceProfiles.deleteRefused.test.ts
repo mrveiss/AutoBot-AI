@@ -7,9 +7,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { HttpError } from '@autobot/ui'
 
-const { del, loadOutcome } = vi.hoisted(() => ({ del: vi.fn(), loadOutcome: vi.fn(async () => 'ok') }))
+const { del, post, loadOutcome } = vi.hoisted(() => ({
+  del: vi.fn(),
+  post: vi.fn(),
+  loadOutcome: vi.fn(async () => 'ok'),
+}))
 
-vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ delete: del }) }))
+vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ delete: del, post }) }))
 vi.mock('@/composables/api/useFetchEndpoint', () => ({
   useFetchEndpoint: () => ({ loadOutcome, load: vi.fn(async () => undefined) }),
 }))
@@ -58,6 +62,22 @@ describe('deleteVoice refused while a synthesis holds the voice', () => {
     await p.deleteVoice('custom-1')
     expect(p.errorKey.value).toBeNull()
     expect(p.error.value).toContain('HTTP 500')
+  })
+
+  it.each([
+    ['voice.speech_not_configured', 503, 'voice.speechNotConfigured'],
+    ['voice.provider_cannot', 422, 'voice.errors.providerCannot'],
+  ])('words the refusal %s of creating and deleting a voice (#23066)', async (code, status, key) => {
+    const { p } = await profiles()
+    const refusal = new HttpError(status, 'Refused', { detail: { code } })
+    del.mockRejectedValueOnce(refusal)
+    post.mockRejectedValueOnce(refusal)
+
+    expect(await p.deleteVoice('custom-1')).toBe(false)
+    expect([p.errorKey.value, p.error.value]).toEqual([key, null])
+
+    expect(await p.createVoice('Ada', new Blob(['x']), 'a.wav', { self: true })).toBe(false)
+    expect([p.errorKey.value, p.error.value]).toEqual([key, null])
   })
 
   it('every locale carries the in-use message', () => {

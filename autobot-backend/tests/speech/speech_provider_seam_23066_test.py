@@ -8,6 +8,7 @@ asks for the speech client. The speech service is stood in for."""
 import ast
 import asyncio
 import io
+import threading
 import wave
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -18,7 +19,7 @@ from fastapi import HTTPException
 from api import speech_setup, voice_synthesis
 from autobot_shared import ssot_config
 from services import speech_output
-from services.offline_speech import OfflineSpeechUnavailable
+from services.offline_speech import OfflineSpeechEngine, OfflineSpeechUnavailable
 from services.tts_client import TTSWorkerUnavailable
 from testkit.speech_routes import answers, post, speech
 from voice_interface import VoiceInterface
@@ -119,7 +120,8 @@ def offline_chosen(choice_file):
     """An administrator chose the offline engine; the engine itself is stood in for."""
     selection.set_speech_output_choice("offline")
     with patch(_ENGINE) as engine:
-        engine.return_value.synthesize_wav.return_value = _wav()
+        engine.return_value.synthesize_wav = AsyncMock(return_value=_wav())
+        engine.return_value.speak = AsyncMock()
         yield engine.return_value
 
 
@@ -166,7 +168,8 @@ async def test_server_playback_with_the_offline_engine_uses_the_configured_rate(
     settings = "voice_interface:\n  pyttsx3_rate: 120\n  pyttsx3_volume: 0.5\n"
     await asyncio.to_thread(config.write_text, settings, encoding="utf-8")
 
-    result = await VoiceInterface(str(config)).speak_text("hello")
+    interface = await asyncio.to_thread(VoiceInterface, str(config))
+    result = await interface.speak_text("hello")
 
     assert result["status"] == "success"
     offline_chosen.speak.assert_called_once_with("hello", 120, 0.5)
@@ -226,3 +229,69 @@ def test_a_failing_chosen_provider_is_replaced_by_none(fixture_wav, stream):
 
     assert response.status_code == 503, response.text
     assert response.json()["detail"]["code"] == "voice.speech_unavailable"
+
+
+@pytest.mark.parametrize("kind", ["speak", "speak_sentence"])
+def test_a_chosen_provider_that_is_not_there_ends_the_sentence(fixture_wav, kind):
+    gone = TTSWorkerUnavailable("not registered")
+    with speech(fixture_wav) as (client, _, _), patch.object(speech_output, "resolve_tts_provider", side_effect=gone):
+        with client.websocket_connect("/api/voice/stream") as socket:
+            seen = answers(socket, kind, "hello")
+
+    assert [message["type"] for message in seen] == ["error", "tts_end"]
+    assert seen[0]["code"] == "voice.speech_unavailable"
+
+
+def test_a_choice_cleared_between_the_two_checks_ends_the_sentence(fixture_wav):
+    cleared = speech_output.SpeechOutputNotConfigured("cleared")
+    with speech(fixture_wav) as (client, tts, _):
+        with patch.object(speech_output, "resolve_tts_provider", side_effect=[tts, cleared]):
+            with client.websocket_connect("/api/voice/stream") as socket:
+                socket.send_json({"type": "speak", "text": "hi", "sentence_id": "s1", "turn_language": "en"})
+                seen = [socket.receive_json()]
+                while seen[-1]["type"] != "tts_end":
+                    seen.append(socket.receive_json())
+
+    assert [m.get("code") for m in seen if m["type"] == "error"] == ["voice.speech_not_configured"]
+
+
+async def _until(condition) -> None:
+    for _ in range(200):
+        if condition():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("did not happen in time")
+
+
+@pytest.mark.asyncio
+async def test_a_waiter_for_the_offline_engine_takes_no_thread_and_gives_its_place_up():
+    engine, release, calls = OfflineSpeechEngine(), threading.Event(), []
+
+    def _hold(text, rate, volume):
+        calls.append(text)
+        release.wait(5)
+
+    with patch.object(engine, "_say", _hold):
+        first = asyncio.create_task(engine.speak("first"))
+        await _until(lambda: calls)
+        second = asyncio.create_task(engine.speak("second"))
+        await asyncio.sleep(0.1)
+        second.cancel()
+        third = asyncio.create_task(engine.speak("third"))
+        release.set()
+        await asyncio.wait_for(asyncio.gather(first, third), 5)
+
+    assert calls == ["first", "third"]
+
+
+@pytest.mark.asyncio
+async def test_a_hung_synthesis_is_given_up_on_and_keeps_the_engine(monkeypatch):
+    monkeypatch.setenv("AUTOBOT_OFFLINE_SPEECH_WAIT_SECONDS", "0.2")
+    engine, release = OfflineSpeechEngine(), threading.Event()
+
+    with patch.object(engine, "_render", lambda *_: release.wait(5) and b""):
+        with pytest.raises(OfflineSpeechUnavailable, match="finish"):
+            await engine.synthesize_wav("hi")
+        with pytest.raises(OfflineSpeechUnavailable, match="busy"):
+            await engine.synthesize_wav("hi")
+    release.set()
