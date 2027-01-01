@@ -17,7 +17,7 @@ from autobot_shared.async_compat import finish_through_cancel
 from autobot_shared.logging_manager import get_logger
 from knowledge.chunk_identity import DOC_ID_LENGTH, doc_chunk_id
 from knowledge.retrieval_invalidation import invalidates_retrieval_caches
-from services.knowledge.sync_queue_in_work import raise_if_claim_lost
+from services.knowledge.sync_queue_in_work import raise_if_claim_lost, writing_under_claim
 
 logger = get_logger(__name__)
 
@@ -40,6 +40,12 @@ def existing_ids(collection: Any, rel_path: str) -> Set[str]:
     return _ids_for(collection, rel_path)
 
 
+def _delete_rows(collection: Any, ids: List[str]) -> None:
+    """In a thread, and some time after the last look at the claim: refused once another worker may have the file."""
+    with writing_under_claim():
+        collection.delete(ids=ids)
+
+
 async def drop_stale_chunks(
     collection: Any, rel_path: str, old_ids: Set[str], run_token: str, failed_bases: Iterable[str]
 ) -> int:
@@ -48,7 +54,7 @@ async def drop_stale_chunks(
     spared = set(failed_bases)
     stale: List[str] = [i for i in old_ids - written if i[:BASE_ID_LENGTH] not in spared]
     if stale:
-        await asyncio.to_thread(collection.delete, ids=stale)
+        await asyncio.to_thread(_delete_rows, collection, stale)
         logger.info("Dropped %d stale chunk(s) of %s", len(stale), rel_path)
     return len(stale)
 

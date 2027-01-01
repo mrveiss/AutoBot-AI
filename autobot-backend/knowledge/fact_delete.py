@@ -62,6 +62,13 @@ async def delete_fact_vector(vector_store: Any, fact_id: str) -> None:
     await asyncio.to_thread(vector_store.delete, fact_id)
 
 
+def _as_the_row_holds_it(fact: Dict[str, Any], row: Dict[str, Any]) -> Dict[str, Any]:
+    """*fact*, as read from its hash, with the metadata of its *row*; what only the hash counts, such as use, stays."""
+    held = row.get("metadata") or {}
+    metadata = {**(fact.get("metadata") or {}), **held}
+    return {**fact, "metadata": metadata, "timestamp": held.get("timestamp") or fact.get("timestamp")}
+
+
 class _ProjectionCleanupFailed(Exception):
     """The durable row is already gone; a later projection or mapping step raised (``__cause__`` holds why)."""
 
@@ -158,6 +165,27 @@ class FactDeleteMixin:
         await self._drop_projections(fact_id, content, metadata, category_id)
         return True
 
+    async def _serve_if_stored_again(self, fact_id: str) -> None:
+        """After a checked delete cleaned up: what a write stored under the id meanwhile is projected again (#24249).
+
+        The clean-up takes keys away by the id, the text or the category, and a write that came in between used the
+        same ones. That write committed its row before it projected anything. So either this look, after the last
+        key is gone, finds the row and sets every key again, or the row comes later and all of its keys with it.
+        The reconciler looks whether the vector is there, and embeds the text when it is not. Never raises.
+        """
+        try:
+            from background_vectorization import PENDING_SET_KEY  # local, as in facts.py: it imports the KB stack
+            from knowledge import fact_store  # lazy, as in fact_projection.py
+
+            async def _project(content: str, metadata: Dict[str, Any]) -> None:
+                await self._project_fact_to_redis(fact_id, content, metadata)
+                await asyncio.to_thread(self.redis_client.sadd, PENDING_SET_KEY, fact_id)
+
+            if await fact_store.while_stored(fact_id, _project):
+                logger.info("Fact %s was stored again during its delete; its projections are written again", fact_id)
+        except Exception as exc:
+            logger.error("Fact %s: could not look for a newer row after its delete: %s", fact_id, type(exc).__name__)
+
     async def _drop_projections(
         self, fact_id: str, content: str, metadata: Dict[str, Any], category_id: str | None
     ) -> None:
@@ -253,6 +281,8 @@ class FactDeleteMixin:
             logger.error("Fact %s: %s: %s", fact_id, _ROW_FAILED_AFTER_VECTOR, e)
             return {"status": "error", "message": _ROW_FAILED_AFTER_VECTOR}
         finally:
+            if handled is not None:
+                await self._serve_if_stored_again(fact_id)
             invalidate_fact_rows(self)
 
     async def _prune_chosen_facts(
@@ -263,9 +293,14 @@ class FactDeleteMixin:
         One that is held back by now (in quarantine, or waiting for a person to approve its removal) is kept, as the
         scan would leave it out. Returns how many were deleted, and how many were kept because they changed.
         A fact without its Redis hash is left alone and counted as neither: its usage counters are unknown.
-        The delete names the row as it was checked, so a fact replaced meanwhile is kept as well (#24249).
+        The delete names the row as it was checked, so a fact replaced meanwhile is kept as well (#24249). A write
+        stores its row before its hash, so the fact is judged as each of the two holds it: the row that goes is
+        then always one that was judged.
         """
         from knowledge import fact_store  # lazy, as in fact_projection.py
+
+        def _qualifies(fact: Dict[str, Any]) -> bool:
+            return not_quarantined(fact) and not_superseded(fact) and still_qualifies(fact)
 
         pruned = kept = 0
         for fact_id in fact_ids:
@@ -274,10 +309,13 @@ class FactDeleteMixin:
                 current = await asyncio.to_thread(self.get_fact, fact_id)
                 if current is None:
                     logger.info("Clean-up: fact %s has no hash any more; left as it is", fact_id)
-                elif not (not_quarantined(current) and not_superseded(current) and still_qualifies(current)):
+                elif not _qualifies(current):
                     kept += 1
-                elif checked is not None and current.get("content") != checked["content"]:
-                    kept += 1  # the row is newer than the hash that was judged
+                elif checked is not None and (
+                    current.get("content") != checked["content"]
+                    or not _qualifies(_as_the_row_holds_it(current, checked))
+                ):
+                    kept += 1  # the row is newer than the hash
                 else:
                     result = await self.delete_fact_if_unchanged(fact_id, checked, _skip_bm25_refresh=True)
                     pruned += result.get("status") == "success"

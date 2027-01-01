@@ -43,7 +43,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.slack_api import SLACK_API_BASE
 from autobot_shared.time_utils import now_utc
 from knowledge.connectors.base import VENDOR_API_EGRESS, AbstractConnector, RetryableError
-from knowledge.connectors.listing import listing_cut_short
+from knowledge.connectors.listing import list_by_cursor, read_by_cursor
 from knowledge.connectors.models import (
     ChangeInfo,
     ConnectorConfig,
@@ -220,54 +220,41 @@ class SlackConnector(AbstractConnector):
         inclusive: bool = False,
         limit: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
-        """Fetch messages from ``conversations.history``, handling pagination."""
-        messages: List[Dict[str, Any]] = []
-        cursor: Optional[str] = None
-        page_limit = limit or self._page_size
+        """Fetch messages from ``conversations.history``, handling pagination; with *limit*, one page only."""
+        asked: Dict[str, Any] = {"channel": channel_id, "oldest": oldest, "limit": limit or self._page_size}
+        if latest is not None:
+            asked["latest"] = latest
+        if inclusive:
+            asked["inclusive"] = "true"
 
-        while True:
-            payload: Dict[str, Any] = {
-                "channel": channel_id,
-                "oldest": oldest,
-                "limit": page_limit,
-            }
-            if latest is not None:
-                payload["latest"] = latest
-            if inclusive:
-                payload["inclusive"] = "true"
-            if cursor:
-                payload["cursor"] = cursor
-
-            result = await self.fetch_with_retry(lambda p=payload: self._slack_post("/conversations.history", p))
-            body = result.get("body", {})
-            if result.get("status_code") != 200 or not body.get("ok"):
-                self.logger.error("Slack conversations.history failed for %s: %s", channel_id, body.get("error"))
-                listing_cut_short(self.logger, "Slack channel %s (HTTP %s)" % (channel_id, result.get("status_code")))
-                break
-
-            messages.extend(body.get("messages", []))
-            if limit is not None:
-                break
-            cursor = body.get("response_metadata", {}).get("next_cursor", "")
-            if not cursor:
-                break
-
-        return messages
+        return await list_by_cursor(
+            self.logger,
+            "Slack channel %s" % channel_id,
+            lambda cursor: self._slack_page("/conversations.history", asked, cursor),
+            "messages",
+            _next_cursor if limit is None else lambda _body, _cursor: None,
+        )
 
     async def _replies(self, channel_id: str, thread_ts: str) -> List[Dict[str, Any]]:
         """Fetch every page of thread replies (excluding the parent) via ``conversations.replies``."""
-        replies: List[Dict[str, Any]] = []
-        payload: Dict[str, Any] = {"channel": channel_id, "ts": thread_ts, "limit": self._page_size}
-        while True:
-            result = await self.fetch_with_retry(lambda p=dict(payload): self._slack_post("/conversations.replies", p))
-            body = result.get("body", {})
-            if result.get("status_code") != 200 or not body.get("ok"):
-                # Without them the message would count as read and its replies as absent (#24189).
-                raise RuntimeError("Slack conversations.replies failed for %s/%s" % (channel_id, thread_ts))
-            replies.extend(m for m in body.get("messages", []) if m.get("ts") != thread_ts)
-            payload["cursor"] = body.get("response_metadata", {}).get("next_cursor", "")
-            if not payload["cursor"]:
-                return replies
+        asked = {"channel": channel_id, "ts": thread_ts, "limit": self._page_size}
+        messages, fault = await read_by_cursor(
+            lambda cursor: self._slack_page("/conversations.replies", asked, cursor), "messages", _next_cursor
+        )
+        if fault:  # Without them the message would count as read and its replies as absent (#24189).
+            raise RuntimeError("Slack conversations.replies failed for %s/%s: %s" % (channel_id, thread_ts, fault))
+        return [m for m in messages if m.get("ts") != thread_ts]
+
+    async def _slack_page(self, endpoint: str, asked: Dict[str, Any], cursor: Any) -> Dict[str, Any]:
+        """One page of messages. Slack refuses with HTTP 200 and ``ok: false``, which is an answer without any."""
+        payload = {**asked, **({"cursor": cursor} if cursor else {})}
+        result = await self.fetch_with_retry(lambda: self._slack_post(endpoint, payload))
+        body = result.get("body")
+        if isinstance(body, dict) and body.get("ok"):
+            return result
+        error = body.get("error") if isinstance(body, dict) else None
+        self.logger.error("Slack %s failed for %s: %s", endpoint, asked["channel"], error)
+        return {"status_code": result.get("status_code"), "body": {}}
 
     async def _slack_post(self, endpoint: str, json_data: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Make an authenticated POST request to the Slack Web API."""
@@ -315,6 +302,12 @@ def _parse_source_id(source_id: str) -> tuple:
     if len(parts) != 6 or parts[2] != "channel" or parts[4] != "ts":
         return None, None
     return parts[3], parts[5]
+
+
+def _next_cursor(body: Any, _cursor: Any) -> Optional[str]:
+    """The next page Slack names; None after the last one, empty when it says only that there is more."""
+    cursor = (body.get("response_metadata") or {}).get("next_cursor") or ""
+    return cursor or ("" if body.get("has_more") else None)
 
 
 def _message_to_source_info(connector_id: str, channel_id: str, message: Dict[str, Any]) -> SourceInfo:

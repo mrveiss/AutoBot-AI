@@ -17,6 +17,7 @@ from knowledge.connectors.jira import JiraConnector
 from knowledge.connectors.listing import listing_cut_short
 from knowledge.connectors.models import ChangeInfo, ConnectorConfig
 from knowledge.connectors.onedrive import OneDriveConnector
+from knowledge.connectors.sync_lease import ConnectorSyncLeaseLost
 
 _NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -110,3 +111,34 @@ async def test_after_a_failed_source_the_ones_without_a_version_are_read_again(r
     await connector.sync()
 
     assert sorted(read) == ["bare", "broken"]
+
+
+@pytest.mark.parametrize("fails", ["the-listing", "a-part-of-it"])
+async def test_a_run_that_did_not_list_a_source_leaves_no_mark_to_skip_it_by(redis, fails) -> None:
+    connector = JiraConnector(_config())
+    bare = ChangeInfo(source_id="bare", change_type="modified", timestamp=_NOW, version="")
+    await redis.hset(connector._checkpoint_key(), mapping={"bare": "", "versioned": "v1"})  # of a run cut off
+
+    async def _without_it(since=None):
+        if fails == "the-listing":
+            raise RuntimeError("source down")
+        listing_cut_short(connector.logger, "project P")
+        return []
+
+    connector.detect_changes = _without_it
+    connector._read_and_store = AsyncMock(return_value=True)
+    assert (await connector.sync()).status in ("partial", "failed")
+    assert await redis.hkeys(connector._checkpoint_key()) == [b"versioned"]
+
+    connector.detect_changes = AsyncMock(return_value=[bare])  # it changed since, and nothing tells so
+    assert (await connector.sync()).status == "success"
+    connector._read_and_store.assert_awaited_once()
+
+
+async def test_a_run_that_lost_its_lease_keeps_the_marks_for_the_run_that_resumes_it(redis) -> None:
+    connector = JiraConnector(_config())
+    await redis.hset(connector._checkpoint_key(), "bare", "")
+    connector.detect_changes = AsyncMock(side_effect=ConnectorSyncLeaseLost())
+
+    assert (await connector.sync()).status == "failed"
+    assert await redis.hkeys(connector._checkpoint_key()) == [b"bare"]

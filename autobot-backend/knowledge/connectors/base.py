@@ -342,8 +342,6 @@ class AbstractConnector(SyncMarks, ABC):
                 changes = await self.detect_changes(since=since)
             result.errors.extend(gaps)
             result.sources_total = len(changes)
-            # Nothing tells whether a source without a version changed, so only a run that was cut off resumes it.
-            versionless = [c.source_id for c in changes if not c.version]
             if gaps:  # may last for good, and then no run is a success that would clear the checkpoint
                 await self._renew_checkpoint()
             self.logger.info(
@@ -357,7 +355,7 @@ class AbstractConnector(SyncMarks, ABC):
             pending = [c for c in changes if not was_read(c, already_processed)]
             await self._process_pending(pending, result, job_id, started_at)
             if result.errors:
-                await self._forget_checkpoint(versionless)
+                await self._forget_versionless()
 
             result.status = "success" if not result.errors else "partial"
             if result.status == "success":
@@ -366,6 +364,8 @@ class AbstractConnector(SyncMarks, ABC):
             self.logger.error("Sync failed for connector %s: %s", self.config.connector_id, exc)
             result.errors.append(str(exc))
             result.status = "failed"
+            if not isinstance(exc, ConnectorSyncLeaseLost):  # that one was cut off, and is resumed
+                await self._forget_versionless()
         finally:
             result.completed_at = datetime_now()
             await self._write_progress(job_id, started_at, result, result.status)

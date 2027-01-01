@@ -47,7 +47,7 @@ from services.knowledge.doc_markdown_chunks import (
     _parse_frontmatter,
 )
 from services.knowledge.doc_taxonomy import category_of
-from services.knowledge.sync_queue_in_work import raise_if_writes_stopped
+from services.knowledge.sync_queue_in_work import writing_under_claim
 from services.knowledge.synthesis_schema_loader import SynthesisSchema, load_synthesis_schema
 
 logger = get_logger(__name__)
@@ -607,13 +607,13 @@ class DocIndexerService:
     def _embed_and_upsert(self, content: str, chunk_id: str, metadata: Dict[str, Any]) -> None:
         """Embed *content* and upsert into ChromaDB. Raises on failure."""
         embedding = self._embed_model.get_text_embedding(content)
-        raise_if_writes_stopped()  # this runs in a thread, which the cancel of a lost claim does not end (#24247)
-        self._collection.upsert(
-            ids=[chunk_id],
-            embeddings=[embedding],
-            documents=[content],
-            metadatas=[stamp_chunk_id(metadata, chunk_id)],  # #18142: the Chroma id is also the stored chunk_id
-        )
+        with writing_under_claim():  # this runs in a thread, which the cancel of a lost claim does not end (#24247)
+            self._collection.upsert(
+                ids=[chunk_id],
+                embeddings=[embedding],
+                documents=[content],
+                metadatas=[stamp_chunk_id(metadata, chunk_id)],  # #18142: the Chroma id is also the stored chunk_id
+            )
         self._embed_progress.tick()
 
     def _split_and_embed(

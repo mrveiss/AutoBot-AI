@@ -44,7 +44,8 @@ from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc, parse_utc_iso
 from knowledge.connectors.base import AbstractConnector, RetryableError, instance_host_egress
-from knowledge.connectors.forge import forge_record, gitea_has, gitlab_has, read_every_page
+from knowledge.connectors.forge import forge_record, gitea_has, gitlab_has, gitlab_project, raw_text, read_every_page
+from knowledge.connectors.listing import record_of
 from knowledge.connectors.models import (
     ChangeInfo,
     ConnectorConfig,
@@ -228,21 +229,18 @@ class GitLabConnector(_ClassifiedByUpdateTime):
         """Each project to read, with its own record."""
         if not self._project_ids:
             return {str(p["id"]): p for p in await self._paginate("/projects?membership=true")}  # every page (#24245)
-        return {
-            pid: await forge_record(self, self._gl_get, "/projects/%s" % quote(pid, safe="%"))
-            for pid in self._project_ids
-        }
+        return {pid: await forge_record(self, self._gl_get, gitlab_project(pid)) for pid in self._project_ids}
 
     async def _discover_issues(self, project_id: str) -> List[SourceInfo]:
-        items = await self._paginate("/projects/%s/issues?scope=all" % project_id)
+        items = await self._paginate("%s/issues?scope=all" % gitlab_project(project_id))
         return [self._issue_source_info(project_id, item, "issue") for item in items]
 
     async def _discover_mrs(self, project_id: str) -> List[SourceInfo]:
-        items = await self._paginate("/projects/%s/merge_requests?scope=all" % project_id)
+        items = await self._paginate("%s/merge_requests?scope=all" % gitlab_project(project_id))
         return [self._issue_source_info(project_id, item, "mr") for item in items]
 
     async def _discover_files(self, project_id: str) -> List[SourceInfo]:
-        items = await self._paginate("/projects/%s/repository/tree?recursive=true" % project_id)
+        items = await self._paginate("%s/repository/tree?recursive=true" % gitlab_project(project_id))
         sources = []
         for item in items:
             if item.get("type") != "blob":
@@ -290,7 +288,7 @@ class GitLabConnector(_ClassifiedByUpdateTime):
         params = "scope=all&per_page=%d" % self._per_page
         if since:
             params += "&updated_after=%s" % quote(since.isoformat(), safe="")
-        items = await self._paginate("/projects/%s/issues?%s" % (project_id, params))
+        items = await self._paginate("%s/issues?%s" % (gitlab_project(project_id), params))
         changes = []
         for item in items:
             iid = str(item.get("iid", ""))
@@ -302,7 +300,7 @@ class GitLabConnector(_ClassifiedByUpdateTime):
         params = "scope=all&per_page=%d" % self._per_page
         if since:
             params += "&updated_after=%s" % quote(since.isoformat(), safe="")
-        items = await self._paginate("/projects/%s/merge_requests?%s" % (project_id, params))
+        items = await self._paginate("%s/merge_requests?%s" % (gitlab_project(project_id), params))
         changes = []
         for item in items:
             iid = str(item.get("iid", ""))
@@ -311,7 +309,7 @@ class GitLabConnector(_ClassifiedByUpdateTime):
         return [c for c in changes if c is not None]
 
     async def _changed_files(self, project_id: str, since: Optional[datetime]) -> List[ChangeInfo]:
-        items = await self._paginate("/projects/%s/repository/tree?recursive=true" % project_id)
+        items = await self._paginate("%s/repository/tree?recursive=true" % gitlab_project(project_id))
         changes = []
         for item in items:
             if item.get("type") != "blob":
@@ -338,11 +336,11 @@ class GitLabConnector(_ClassifiedByUpdateTime):
     # ------------------------------------------------------------------
 
     async def _fetch_issue(self, project_id: str, iid: str, source_id: str) -> Optional[ContentResult]:
-        result = await self._gl_get("/projects/%s/issues/%s" % (project_id, iid))
-        if result.get("status_code") != 200:
+        result = await self._gl_get("%s/issues/%s" % (gitlab_project(project_id), iid))
+        item = record_of(result, "title")
+        if item is None:
             self.logger.error("GitLab fetch issue %s/%s: HTTP %s", project_id, iid, result.get("status_code"))
             return None
-        item = result["body"]
         text = _issue_to_text(item)
         updated_at = item.get("updated_at", "")
         if updated_at:
@@ -363,11 +361,11 @@ class GitLabConnector(_ClassifiedByUpdateTime):
         )
 
     async def _fetch_mr(self, project_id: str, iid: str, source_id: str) -> Optional[ContentResult]:
-        result = await self._gl_get("/projects/%s/merge_requests/%s" % (project_id, iid))
-        if result.get("status_code") != 200:
+        result = await self._gl_get("%s/merge_requests/%s" % (gitlab_project(project_id), iid))
+        item = record_of(result, "title")
+        if item is None:
             self.logger.error("GitLab fetch MR %s/%s: HTTP %s", project_id, iid, result.get("status_code"))
             return None
-        item = result["body"]
         text = _issue_to_text(item, is_pr=True)
         updated_at = item.get("updated_at", "")
         if updated_at:
@@ -389,11 +387,11 @@ class GitLabConnector(_ClassifiedByUpdateTime):
 
     async def _fetch_file(self, project_id: str, file_path: str, source_id: str) -> Optional[ContentResult]:
         encoded = quote(file_path, safe="")
-        result = await self._gl_get("/projects/%s/repository/files/%s/raw?ref=HEAD" % (project_id, encoded))
+        result = await self._gl_get("%s/repository/files/%s/raw?ref=HEAD" % (gitlab_project(project_id), encoded))
         if result.get("status_code") != 200:
             self.logger.error("GitLab fetch file %s: HTTP %s", file_path, result.get("status_code"))
             return None
-        raw = result.get("body_text", "")
+        raw = raw_text(result)
         text = _file_to_text(file_path, raw)
         await self._store_ts(source_id, now_utc().isoformat())
         return ContentResult(
@@ -669,10 +667,10 @@ class GiteaConnector(_ClassifiedByUpdateTime):
 
     async def _fetch_issue(self, owner: str, repo: str, number: str, source_id: str) -> Optional[ContentResult]:
         result = await self._gitea_get("/repos/%s/%s/issues/%s" % (owner, repo, number))
-        if result.get("status_code") != 200:
+        item = record_of(result, "title")
+        if item is None:
             self.logger.error("Gitea fetch issue %s/%s#%s: HTTP %s", owner, repo, number, result.get("status_code"))
             return None
-        item = result["body"]
         text = _issue_to_text(item)
         updated_at = item.get("updated_at", "")
         if updated_at:
@@ -695,10 +693,10 @@ class GiteaConnector(_ClassifiedByUpdateTime):
 
     async def _fetch_pr(self, owner: str, repo: str, number: str, source_id: str) -> Optional[ContentResult]:
         result = await self._gitea_get("/repos/%s/%s/pulls/%s" % (owner, repo, number))
-        if result.get("status_code") != 200:
+        item = record_of(result, "title")
+        if item is None:
             self.logger.error("Gitea fetch PR %s/%s#%s: HTTP %s", owner, repo, number, result.get("status_code"))
             return None
-        item = result["body"]
         text = _issue_to_text(item, is_pr=True)
         updated_at = item.get("updated_at", "")
         if updated_at:
@@ -724,7 +722,7 @@ class GiteaConnector(_ClassifiedByUpdateTime):
         if result.get("status_code") != 200:
             self.logger.error("Gitea fetch file %s: HTTP %s", file_path, result.get("status_code"))
             return None
-        raw = result.get("body_text", "")
+        raw = raw_text(result)
         text = _file_to_text(file_path, raw)
         await self._store_ts(source_id, now_utc().isoformat())
         return ContentResult(

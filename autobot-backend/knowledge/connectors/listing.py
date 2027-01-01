@@ -8,6 +8,10 @@ A connector goes on with what it did read, and says so with :func:`listing_cut_s
 collects that around ``detect_changes`` as errors of the run. The run then ends ``partial``, so ``last_sync_at``
 and the checkpoint stay, and the next run asks for the same span again. Outside a run, such as for a list on a
 setup screen, the line in the log is all there is.
+
+What counts as a whole answer is decided here for every connector: HTTP 200 alone does not (:func:`page_fault`,
+:func:`record_of`), and neither does a listing that says there is more and does not say where, or names a page
+it gave before (:func:`read_by_cursor`).
 """
 
 from __future__ import annotations
@@ -15,7 +19,12 @@ from __future__ import annotations
 import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any, Iterator, List, Mapping
+from typing import Any, Awaitable, Callable, Dict, Iterator, List, Mapping, Tuple
+
+#: Asks for one page: the cursor of that page (None for the first) -> the answer.
+_Ask = Callable[[Any], Awaitable[Mapping[str, Any]]]
+#: (body, cursor of this page) -> cursor of the next page; None: this was the last; "": more, but not where.
+_Following = Callable[[Mapping[str, Any], Any], Any]
 
 _GAPS: ContextVar[List[str] | None] = ContextVar("connector_listing_gaps", default=None)
 
@@ -40,12 +49,78 @@ def listing_cut_short(logger: logging.Logger, what: str) -> None:
         gaps.append(message)
 
 
-def page_was_read(logger: logging.Logger, result: Mapping[str, Any], what: str) -> bool:
-    """Whether a request for one page of *what* gave a page; when not, the listing is noted as cut short.
+def page_fault(result: Mapping[str, Any], holds: str = "") -> str:
+    """Why an answer is not a page that can be used; empty when it is one.
 
-    An answer that is not JSON (``body_text``) is no page either.
+    An answer that is not JSON (``body_text``) is no page. With *holds*, the body must be an object that has a
+    list under that name: an empty list says that there is nothing, an object without one says nothing.
     """
-    if result.get("status_code") == 200 and "body_text" not in result:
-        return True
-    listing_cut_short(logger, "%s (HTTP %s)" % (what, result.get("status_code")))
-    return False
+    status = "HTTP %s" % result.get("status_code")
+    if result.get("status_code") != 200:
+        return status
+    if "body_text" in result:
+        return "%s, not JSON" % status
+    body = result.get("body")
+    if holds and not (isinstance(body, dict) and isinstance(body.get(holds), list)):
+        return "%s without a list of %s" % (status, holds)
+    return ""
+
+
+def page_was_read(logger: logging.Logger, result: Mapping[str, Any], what: str) -> bool:
+    """Whether a request for one page of *what* gave a page; when not, the listing is noted as cut short."""
+    fault = page_fault(result)
+    if fault:
+        listing_cut_short(logger, "%s (%s)" % (what, fault))
+    return not fault
+
+
+def record_of(result: Mapping[str, Any], *fields: str) -> Dict[str, Any] | None:
+    """The record an answer holds; None unless it is HTTP 200 and each of *fields* is there.
+
+    A name such as ``version.when`` is a field of a field. A field that is null is not there, one that is
+    empty is: a page without text is a page.
+    """
+    body = result.get("body")
+    if result.get("status_code") != 200 or not isinstance(body, dict):
+        return None
+    for field in fields:
+        value: Any = body
+        for name in field.split("."):
+            value = value.get(name) if isinstance(value, dict) else None
+        if value is None:
+            return None
+    return body
+
+
+async def read_by_cursor(ask: _Ask, holds: str, following: _Following) -> Tuple[List[Any], str]:
+    """Every item under *holds*, page after page, and why they are not all; that is empty when they are.
+
+    What was read before the fault is returned with it, and the caller decides: a listing goes on with it and
+    notes the gap, a text that would replace a stored one is not taken.
+    """
+    items: List[Any] = []
+    cursor, seen, before = None, set(), None
+    while True:
+        result = await ask(cursor)
+        if fault := page_fault(result, holds):
+            return items, fault
+        body = result["body"]
+        if body[holds] and body[holds] == before:
+            return items, "a page repeats the one before it"
+        items.extend(body[holds])
+        cursor, before = following(body, cursor), body[holds]
+        if cursor is None:
+            return items, ""
+        if cursor == "":
+            return items, "there is more, and no next page is named"
+        if cursor in seen:
+            return items, "a next page is named again"
+        seen.add(cursor)
+
+
+async def list_by_cursor(logger: logging.Logger, what: str, ask: _Ask, holds: str, following: _Following) -> List[Any]:
+    """:func:`read_by_cursor` for a listing: a fault is noted as a gap, and what was read is returned."""
+    items, fault = await read_by_cursor(ask, holds, following)
+    if fault:
+        listing_cut_short(logger, "%s (%s)" % (what, fault))
+    return items

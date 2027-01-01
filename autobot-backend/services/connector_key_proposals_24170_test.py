@@ -16,6 +16,7 @@ from sqlalchemy.dialects import postgresql
 
 import knowledge_base
 from knowledge.fact_delete import FactDeleteMixin
+from knowledge.facts import FactsMixin
 from models.approval import Approval
 from models.knowledge_fact import KnowledgeFact
 from services import approval_execution, connector_key_proposals
@@ -304,6 +305,7 @@ class _DeletingKB(FactDeleteMixin):
     """The real delete over a fake Redis: the projections of every fact, no vector store."""
 
     vector_store = None
+    _project_fact_to_redis = FactsMixin._project_fact_to_redis
 
     def __init__(self, facts: dict[str, dict]) -> None:
         self.redis_client = fakeredis.FakeRedis()

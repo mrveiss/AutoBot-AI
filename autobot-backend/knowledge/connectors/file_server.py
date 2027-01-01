@@ -23,6 +23,7 @@ from autobot_shared.key_material import is_key_material
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_file_names import is_secret_file_name
 from knowledge.connectors.base import AbstractConnector
+from knowledge.connectors.listing import listing_cut_short
 from knowledge.connectors.models import (
     ChangeInfo,
     ConnectorConfig,
@@ -229,7 +230,7 @@ class FileServerConnector(AbstractConnector):
         sources: List[SourceInfo] = []
 
         if not self._base_path.exists() or not self._base_path.is_dir():
-            logger.warning("base_path not available: %s", self._base_path)
+            listing_cut_short(logger, "the folder %s is not available" % self._base_path)
             return sources
 
         for file_path in self._base_path.rglob("*"):
@@ -250,8 +251,10 @@ class FileServerConnector(AbstractConnector):
 
             try:
                 stat = file_path.stat()
+            except FileNotFoundError:  # removed since the folder was read
+                continue
             except OSError as exc:
-                logger.warning("Cannot stat %s: %s", file_path, exc)
+                listing_cut_short(logger, "the file %s cannot be looked up (%s)" % (rel, type(exc).__name__))
                 continue
 
             if stat.st_size > self._max_size_bytes:

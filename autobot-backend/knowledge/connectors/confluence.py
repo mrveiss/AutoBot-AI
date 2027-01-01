@@ -39,7 +39,7 @@ from knowledge.connectors.atlassian_base import (
     build_atlassian_source_id,
     parse_atlassian_source_id,
 )
-from knowledge.connectors.listing import page_was_read
+from knowledge.connectors.listing import list_by_cursor, listing_cut_short, record_of
 from knowledge.connectors.models import (
     ChangeInfo,
     ConnectorConfig,
@@ -123,18 +123,18 @@ class ConfluenceConnector(AtlassianConnector):
             return None
 
         result = await self._get("/rest/api/content/%s?expand=body.storage,space,version" % page_id)
-        if result.get("status_code") != 200:
+        page = record_of(result, "body.storage.value", "version.when")
+        if page is None:  # a part would replace the page's whole text (#24245)
             self.logger.error("Failed to fetch Confluence page %s: HTTP %s", page_id, result.get("status_code"))
             return None
 
-        page = result.get("body", {})
         title = page.get("title", "")
-        html = page.get("body", {}).get("storage", {}).get("value", "")
+        html = page["body"]["storage"]["value"]
         text = _html_to_text(html)
         if title:
             text = "%s\n\n%s" % (title, text)
 
-        version_when = page.get("version", {}).get("when", "")
+        version_when = page["version"]["when"]
         if version_when:
             await self._store_ts(page_id, version_when)
 
@@ -169,25 +169,24 @@ class ConfluenceConnector(AtlassianConnector):
     # ------------------------------------------------------------------
 
     async def _list_pages(self, space_key: str) -> List[Dict[str, Any]]:
-        """Fetch all pages in a space (handles pagination via ``start``)."""
-        pages: List[Dict[str, Any]] = []
-        start = 0
-        while True:
-            path = "/rest/api/content?spaceKey=%s&type=page&limit=%d&start=%d&expand=version" % (
-                space_key,
-                self._page_size,
-                start,
-            )
-            result = await self.fetch_with_retry(lambda p=path: self._get(p))
-            if not page_was_read(self.logger, result, "Confluence pages of space %s" % space_key):
-                break
-            body = result.get("body", {})
-            batch = body.get("results", [])
-            pages.extend(batch)
-            if len(batch) < self._page_size:
-                break
-            start += self._page_size
-        return pages
+        """Every page in a space, batch after batch by ``start``.
+
+        The server may allow fewer pages in a batch than were asked for, and says so with ``limit``. So the
+        end is a batch that is not full by the server's own count and has no link to a next one (#24245).
+        """
+        what = "Confluence pages of space %s" % space_key
+
+        async def _ask(start: Any) -> Dict[str, Any]:
+            path = "/rest/api/content?spaceKey=%s&type=page&limit=%d&start=%d&expand=version"
+            return await self.fetch_with_retry(lambda: self._get(path % (space_key, self._page_size, start or 0)))
+
+        def _next_start(body: Any, start: Any) -> Any:
+            batch = len(body["results"])
+            if batch < int(body.get("limit") or self._page_size) and not (body.get("_links") or {}).get("next"):
+                return None
+            return (start or 0) + batch if batch else ""
+
+        return await list_by_cursor(self.logger, what, _ask, "results", _next_start)
 
     async def _classify_change(self, page_id: str, listed: str, since: Optional[datetime]) -> Optional[ChangeInfo]:
         """Return ChangeInfo when the page is new or has a newer version than stored; *listed* is the list's."""
@@ -201,9 +200,12 @@ class ConfluenceConnector(AtlassianConnector):
             )
 
         result = await self._get("/rest/api/content/%s?expand=version" % page_id)
-        if not page_was_read(self.logger, result, "the version of Confluence page %s" % page_id):
+        page = record_of(result, "version.when")
+        if page is None:
+            what = "the version of Confluence page %s (HTTP %s)" % (page_id, result.get("status_code"))
+            listing_cut_short(self.logger, what)
             return None
-        version_when = result.get("body", {}).get("version", {}).get("when", "")
+        version_when = page["version"]["when"]
 
         stored = await self._load_ts(page_id)
         if stored is None or version_when > stored:

@@ -48,10 +48,16 @@ belongs to that category.  The lookup is case-insensitive.
 |---|---|---|
 | Every listed source was stored (also with warnings, or with sources left out on purpose) | `success` | moves |
 | A source could not be read or stored, or its work was cancelled | `partial` | stays |
-| A listing was not read to its end (a refused or failed page, folder or query) | `partial` | stays |
+| A listing was not read to its end (a refused or failed page, folder or query, or an answer that is not whole) | `partial` | stays |
 | The run itself could not go on | `failed` | stays |
 
 - What was listed before a failed page is still taken in. The next run asks for the same span again.
+- HTTP 200 alone is no whole answer. A page must hold its list, and a listing that says there is more must name
+  a next page it did not name before; else it was not read to its end. The one rule is in `listing.py`
+  (`page_fault`, `read_by_cursor`), for every connector that reads page by page.
+- A record (an issue, a page, a file's details) that comes without the fields it must have, or a text of which
+  a part cannot be read (Notion blocks, Slack replies, Jira comments), is not stored: the source counts as
+  failed, and the text that is stored stays.
 - `errors` names what was not read or not stored. `warnings` names sources that were stored although
   their metadata did not match the connector's declared schema; such a source gets its checkpoint, and
   a run with warnings only is a `success` (#24294).
@@ -60,10 +66,13 @@ belongs to that category.  The lookup is case-insensitive.
   or give the right back. Meanwhile what did not change is not read again: a source's mark gets another
   30 days each time it is looked up.
 - A source without a version is read again after any run that ended with an error, since nothing tells
-  whether it changed. Only a run that was cut off resumes it from the checkpoint.
+  whether it changed, also when that run did not list it. Only a run that was cut off is resumed for it.
 - GitLab, Gitea and Forgejo are not asked for issues or merge requests that a project has switched off,
   or for the files of an empty repository, as far as the project's own record says so. A GitLab
-  repository that is switched off is not asked for files or merge requests.
+  repository that is switched off is not asked for files or merge requests. When the record itself cannot
+  be read, everything is asked for, and the run is `partial`: nothing says what the project has.
+- A folder that the file server connector cannot find, and a process of an external connector that ends with
+  an error code, make the run `partial` too.
 - Jira Cloud is listed through `/rest/api/3/search/jql`, which refuses a query without a search
   restriction. Without project keys a full run therefore asks for `updated >= "1970-01-01"`. A `jql`
   override must carry a restriction of its own.

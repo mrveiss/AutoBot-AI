@@ -188,14 +188,14 @@ def _notion(connector_id: str = "c1") -> NotionConnector:
 def _gitlab() -> GitLabConnector:
     made = GitLabConnector(_config(project_ids=["7"], sync_merge_requests=False))
     made._paginate = AsyncMock(return_value=[{"iid": 1, "updated_at": "v1"}])
-    made._gl_get = AsyncMock(return_value={"status_code": 200, "body": {}})  # the project's record
+    made._gl_get = AsyncMock(return_value={"status_code": 200, "body": {"id": 7}})  # the project's record
     return made
 
 
 def _gitea() -> GiteaConnector:
     made = GiteaConnector(_config(gitea_url="https://git.example.com", repos=["o/r"], sync_merge_requests=False))
     made._paginate = AsyncMock(return_value=[{"number": 1, "updated_at": "v1"}])
-    made._gitea_get = AsyncMock(return_value={"status_code": 200, "body": {}})  # the repository's record
+    made._gitea_get = AsyncMock(return_value={"status_code": 200, "body": {"id": 7}})  # the repository's record
     return made
 
 

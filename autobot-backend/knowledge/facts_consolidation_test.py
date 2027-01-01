@@ -207,6 +207,30 @@ async def test_the_clean_up_deletes_only_the_row_it_checked(monkeypatch, row_tex
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "in_the_row",
+    [
+        {"collection": config.research_quarantine_collection},
+        mark_superseded(STORE_REDIS),
+        {"pinned": True},
+        {"quality_score": 1.0},
+        {"timestamp": RECENT},
+    ],
+    ids=["quarantined", "superseded", "pinned", "better", "stored-just-now"],
+)
+async def test_a_row_replaced_with_the_same_text_is_judged_before_its_hash_follows(monkeypatch, in_the_row):
+    """#24249: a write stores its row first, so the old hash says nothing about the row that would be deleted."""
+    monkeypatch.setattr(facts_mod, "_FACTS_PRUNE_EPOCH", EPOCH)
+    fact = _fact("dead")
+    row = {"content": fact["content"], "metadata": {**fact["metadata"], **in_the_row}, "content_hash": "h"}
+    monkeypatch.setattr("knowledge.fact_store.load_fact", AsyncMock(return_value=row))
+    kb = _KB([fact])
+    summary = await kb.consolidate_facts(dry_run=False, now=NOW)
+    kb.delete_fact_if_unchanged.assert_not_awaited()
+    assert (summary["candidates"], summary["pruned"], summary["kept_changed"]) == (1, 0, 1)
+
+
+@pytest.mark.asyncio
 async def test_circuit_breaker_refuses_mass_prune(monkeypatch):
     monkeypatch.setattr(facts_mod, "_FACTS_PRUNE_EPOCH", EPOCH)
     monkeypatch.setattr(facts_mod, "_FACTS_PRUNE_MAX_PER_RUN", 2)

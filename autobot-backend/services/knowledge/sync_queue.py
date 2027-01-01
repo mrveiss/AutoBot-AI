@@ -393,8 +393,14 @@ class DocumentSyncQueue:
         except asyncio.CancelledError:
             await self._give_back(entry)
             raise
-        except in_work.ClaimLost:  # the entry is the other worker's: nothing is recorded, no attempt counted
+        except in_work.ClaimLost as lost:  # the entry is the other worker's: nothing is recorded, no attempt counted
             logger.warning("sync entry %s: the claim on it was lost, its work was stopped", entry.id)
+            if lost.overran:
+                await self._index_again(entry)
+            return entry
+        except in_work.WorkStopped:
+            logger.warning("sync entry %s: its claim was not confirmed in time, it goes back to the queue", entry.id)
+            await self._give_back(entry)
             return entry
         except DocumentGone as gone:
             logger.warning("sync entry %s dropped, file gone: %s (%s)", entry.id, entry.document_path, gone)
@@ -406,6 +412,19 @@ class DocumentSyncQueue:
         await self.mark_done(entry.id, claim=entry.claim)
         entry.status = SyncStatus.DONE
         return entry
+
+    async def _index_again(self, entry: SyncQueueEntry) -> None:
+        """Queue the document once more: a late write of the lost work may lie on top of the other worker's (#24247).
+
+        The chunk store cannot refuse a write by the age of its claim, so it is put right by the next run. The other
+        worker's entry stays as it is: while it is in work, :meth:`enqueue_sync` only notes that one more is due.
+        """
+        try:
+            await self.enqueue_sync(entry.document_path, entry.reason)
+        except Exception as exc:  # noqa: BLE001 - worker must survive any failure
+            logger.error(
+                "sync entry %s: a late write was not followed by a new run: %s", entry.id, describe_failure(exc)
+            )
 
     async def _give_back(self, entry: SyncQueueEntry) -> None:
         """A worker that is stopped returns its entry at once; no attempt is counted, the document did nothing."""

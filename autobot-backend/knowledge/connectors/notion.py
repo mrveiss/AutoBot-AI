@@ -30,7 +30,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.notion_utils import extract_title as _extract_title
 from autobot_shared.time_utils import now_utc, parse_utc_iso
 from knowledge.connectors.base import VENDOR_API_EGRESS, AbstractConnector, RetryableError
-from knowledge.connectors.listing import page_was_read
+from knowledge.connectors.listing import list_by_cursor, read_by_cursor, record_of
 from knowledge.connectors.models import (
     ChangeInfo,
     ConnectorConfig,
@@ -98,7 +98,8 @@ class NotionConnector(AbstractConnector):
     async def fetch_content(self, source_id: str) -> ContentResult | None:
         """Fetch block text for the Notion page identified by *source_id* (page ID)."""
         page_result = await self._notion_request("GET", "/pages/%s" % source_id)
-        if page_result.get("status_code") != 200:
+        page_body = record_of(page_result, "last_edited_time")
+        if page_body is None:
             self.logger.error(
                 "Failed to fetch Notion page %s: HTTP %s",
                 source_id,
@@ -106,7 +107,6 @@ class NotionConnector(AbstractConnector):
             )
             return None
 
-        page_body = page_result.get("body", {})
         blocks = await self._read_blocks(source_id)
         if blocks is None:  # the title, or a part, would replace the page's whole text (#24189, #24245)
             return None
@@ -121,7 +121,7 @@ class NotionConnector(AbstractConnector):
             content_hash = content_digest(text)
             await self._store_hash(source_id, content_hash)
 
-        if last_edited := page_body.get("last_edited_time", ""):
+        if last_edited := page_body["last_edited_time"]:
             await self._store_ts(source_id, last_edited)
 
         return ContentResult(
@@ -161,45 +161,26 @@ class NotionConnector(AbstractConnector):
 
     async def _query_all_pages(self, database_id: str) -> List[Dict[str, Any]]:
         """Fetch all page rows from a Notion database (handles pagination)."""
-        pages: List[Dict[str, Any]] = []
-        endpoint = "/databases/%s/query" % database_id
-        payload: Dict[str, Any] = {"page_size": self._page_size}
-        cursor: str | None = None
 
-        while True:
-            if cursor:
-                payload["start_cursor"] = cursor
-            result = await self._notion_request("POST", endpoint, json_data=payload)
-            if not page_was_read(self.logger, result, "Notion database %s" % database_id):
-                break
+        async def _ask(cursor: Any) -> Dict[str, Any]:
+            payload = {"page_size": self._page_size, **({"start_cursor": cursor} if cursor else {})}
+            return await self._notion_request("POST", "/databases/%s/query" % database_id, json_data=payload)
 
-            body = result.get("body", {})
-            pages.extend(body.get("results", []))
-            if not body.get("has_more"):
-                break
-            cursor = body.get("next_cursor")
-
-        return pages
+        return await list_by_cursor(self.logger, "Notion database %s" % database_id, _ask, "results", _next_cursor)
 
     async def _read_blocks(self, page_id: str) -> List[Dict[str, Any]] | None:
         """Every block directly under the page; None when one page of them could not be read."""
-        blocks: List[Dict[str, Any]] = []
-        endpoint = "/blocks/%s/children?page_size=100" % page_id
-        cursor = ""
-        while True:
+
+        async def _ask(cursor: Any) -> Dict[str, Any]:
             suffix = "&start_cursor=%s" % cursor if cursor else ""
-            result = await self.fetch_with_retry(lambda url=endpoint + suffix: self._blocks_answer(url))
-            if result.get("status_code") != 200:
-                self.logger.error("Failed to read Notion page %s: HTTP %s", page_id, result.get("status_code"))
-                return None
-            body = result.get("body", {})
-            blocks.extend(body.get("results", []))
-            if not body.get("has_more"):
-                return blocks
-            cursor = body.get("next_cursor") or ""
-            if not cursor:
-                self.logger.error("Notion page %s has more blocks and names no next page", page_id)
-                return None
+            url = "/blocks/%s/children?page_size=100%s" % (page_id, suffix)
+            return await self.fetch_with_retry(lambda: self._blocks_answer(url))
+
+        blocks, fault = await read_by_cursor(_ask, "results", _next_cursor)
+        if fault:
+            self.logger.error("Failed to read every block of Notion page %s: %s", page_id, fault)
+            return None
+        return blocks
 
     async def _blocks_answer(self, endpoint: str) -> Dict[str, Any]:
         """One answer for a page's blocks; a rate limit or a server error is raised, to be tried again."""
@@ -284,6 +265,12 @@ class NotionConnector(AbstractConnector):
 # ------------------------------------------------------------------
 # Module-level helpers (no state)
 # ------------------------------------------------------------------
+
+
+def _next_cursor(body: Any, _cursor: Any) -> str | None:
+    """The next page a Notion list names; None after the last one, empty when it says only that there is one."""
+    cursor = body.get("next_cursor") or ""
+    return cursor if body.get("has_more", bool(cursor)) else None
 
 
 def _page_to_source_info(page: Dict[str, Any], database_id: str) -> SourceInfo:

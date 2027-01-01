@@ -16,9 +16,11 @@ for at all, and only where the project's own record says so. The fields are thos
 
 from __future__ import annotations
 
+import json
 from typing import Any, Awaitable, Callable, Dict, List, Mapping
+from urllib.parse import quote
 
-from knowledge.connectors.listing import listing_cut_short, page_was_read
+from knowledge.connectors.listing import listing_cut_short, page_was_read, record_of
 
 _Get = Callable[[str], Awaitable[Dict[str, Any]]]
 
@@ -39,11 +41,29 @@ def gitea_has(repository: Mapping[str, Any], feature: str) -> bool:
     return repository.get(f"has_{feature}") is not False
 
 
+def gitlab_project(project_id: str) -> str:
+    """The API path of a project. One that is named ``group/repo`` is one encoded part of it, not two."""
+    return "/projects/%s" % quote(project_id, safe="%")
+
+
 async def forge_record(connector: Any, get: _Get, path: str) -> Dict[str, Any]:
-    """The record at *path*; empty when it cannot be read, so that nothing is skipped on its account."""
+    """The project's own record at *path*.
+
+    Without it nothing says what the project has, so the run has a gap: it is no success, however its listings
+    end. The record is then empty, which skips nothing, and what can be listed is still taken in.
+    """
     result = await connector.fetch_with_retry(lambda: get(path))
-    body = result.get("body")
-    return body if result.get("status_code") == 200 and isinstance(body, dict) else {}
+    record = record_of(result, "id")
+    if record is None:
+        listing_cut_short(connector.logger, "the record of %s (HTTP %s)" % (path, result.get("status_code")))
+    return record or {}
+
+
+def raw_text(result: Mapping[str, Any]) -> str:
+    """The text of a raw file. One that was sent as JSON was parsed on the way, and is written out again."""
+    if "body_text" in result:
+        return result["body_text"]
+    return json.dumps(result.get("body"), ensure_ascii=False, indent=2)
 
 
 async def read_every_page(connector: Any, get: _Get, path: str, page_query: str, name: str) -> List[Any]:
@@ -61,7 +81,12 @@ async def read_every_page(connector: Any, get: _Get, path: str, page_query: str,
         what = "%s %s page %d" % (name, path, page)
         if not page_was_read(connector.logger, result, what):
             return items
-        batch = result.get("body", [])
+        batch = result.get("body")
+        if isinstance(batch, dict) and isinstance(batch.get("tree", 0), (list, type(None))):
+            batch = {**batch, "tree": batch["tree"] or []}  # null: a tree without entries
+        elif not isinstance(batch, list):
+            listing_cut_short(connector.logger, "%s (HTTP 200 without a list)" % what)
+            return items
         if not batch:
             return items
         if batch == before:

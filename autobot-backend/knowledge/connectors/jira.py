@@ -42,7 +42,7 @@ from knowledge.connectors.atlassian_base import (
     build_atlassian_source_id,
     parse_atlassian_source_id,
 )
-from knowledge.connectors.listing import listing_cut_short, page_was_read
+from knowledge.connectors.listing import list_by_cursor, read_by_cursor, record_of
 from knowledge.connectors.models import (
     ChangeInfo,
     ConnectorConfig,
@@ -63,6 +63,8 @@ logger = get_logger(__name__)
 # A query without project keys or a span therefore gets a restriction that every issue meets.
 _SEARCH_PATH = "/rest/api/3/search/jql"
 _EVERY_ISSUE = 'updated >= "1970-01-01"'
+
+_COMMENTS_PER_PAGE = 100
 
 
 @ConnectorRegistry.register("jira")
@@ -136,16 +138,18 @@ class JiraConnector(AtlassianConnector):
             return None
 
         result = await self._get("/rest/api/3/issue/%s" % issue_key)
-        if result.get("status_code") != 200:
+        issue = record_of(result, "fields.updated")
+        if issue is None:  # a part would replace the issue's whole text (#24245)
             self.logger.error("Failed to fetch Jira issue %s: HTTP %s", issue_key, result.get("status_code"))
             return None
 
-        issue = result.get("body", {})
-        fields = issue.get("fields", {})
-        comments = fields.get("comment", {}).get("comments", [])
+        fields = issue["fields"]
+        comments = await self._comments(issue_key, fields.get("comment") or {})
+        if comments is None:
+            return None
         text = _issue_to_text(issue_key, fields, comments)
 
-        updated = fields.get("updated", "")
+        updated = fields["updated"]
         if updated:
             await self._store_ts(issue_key, updated)
 
@@ -222,12 +226,34 @@ class JiraConnector(AtlassianConnector):
             )
         return None
 
+    async def _comments(self, issue_key: str, answered: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
+        """Every comment; None when they cannot all be read. *answered* came with the issue and may hold a part."""
+        listed = answered.get("comments") or []
+        if len(listed) >= int(answered.get("total") or 0):
+            return listed
+
+        async def _ask(start: Any) -> Dict[str, Any]:
+            path = "/rest/api/3/issue/%s/comment?startAt=%d&maxResults=%d"
+            return await self._get(path % (issue_key, start or 0, _COMMENTS_PER_PAGE))
+
+        def _next_start(body: Any, start: Any) -> Any:
+            read = (start or 0) + len(body["comments"])
+            total = body.get("total")
+            if total is not None and read >= int(total):
+                return None
+            return read if body["comments"] else ""
+
+        comments, fault = await read_by_cursor(_ask, "comments", _next_start)
+        if fault:
+            self.logger.error("Failed to read every comment of Jira issue %s: %s", issue_key, fault)
+            return None
+        return comments
+
     async def _search(self, jql: str) -> List[Dict[str, Any]]:
         """Run a JQL search, page after page by ``nextPageToken``."""
-        issues: List[Dict[str, Any]] = []
         scope = "projects %s" % ", ".join(self._project_keys) if self._project_keys else "every project"
-        token, seen = None, set()
-        while True:
+
+        async def _ask(token: Any) -> Dict[str, Any]:
             payload = {
                 "jql": jql,
                 "maxResults": self._page_size,
@@ -235,20 +261,15 @@ class JiraConnector(AtlassianConnector):
             }
             if token:
                 payload["nextPageToken"] = token
-            result = await self.fetch_with_retry(lambda p=payload: self._post(_SEARCH_PATH, p))
-            if not page_was_read(self.logger, result, "Jira search of %s" % scope):
-                break
-            body = result.get("body", {})
-            issues.extend(body.get("issues", []))
-            following = body.get("nextPageToken")
-            if body.get("isLast") or not following:
-                break
-            if following in seen:
-                listing_cut_short(self.logger, "Jira search of %s gave a page token again" % scope)
-                break
-            seen.add(following)
-            token = following
-        return issues
+            return await self.fetch_with_retry(lambda: self._post(_SEARCH_PATH, payload))
+
+        def _next_token(body: Any, _token: Any) -> Any:
+            if body.get("isLast"):
+                return None
+            # Without a token the search is over, unless the answer says in so many words that it is not.
+            return body.get("nextPageToken") or ("" if body.get("isLast") is False else None)
+
+        return await list_by_cursor(self.logger, "Jira search of %s" % scope, _ask, "issues", _next_token)
 
     async def _post(self, path: str, json_data: Dict[str, Any]) -> Dict[str, Any]:
         return await self._request("POST", path, json_data=json_data)

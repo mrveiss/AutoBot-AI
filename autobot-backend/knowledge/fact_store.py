@@ -182,6 +182,21 @@ async def delete_fact_as_checked(
     return "removed"
 
 
+async def while_stored(fact_id: str, then: Callable[[str, Dict[str, Any]], Awaitable[None]]) -> bool:
+    """Await *then* with the text and metadata of the row, under its lock; ``False`` when there is no row (#24249).
+
+    A write commits its row before it projects it. So no write can replace the row, and project the newer text,
+    until *then* is done with this one.
+    """
+    factory = get_async_session_factory()
+    async with factory() as session:
+        row = await session.get(KnowledgeFact, fact_id, with_for_update=True)
+        if row is None:
+            return False
+        await then(row.content, dict(row.metadata_json or {}))
+    return True
+
+
 async def _note_for_embedding_switch(fact_id: str) -> None:
     """Every durable write, so a running embedding-model switch replays it before cutover (#19379)."""
     from knowledge.embedding_switch import note_write

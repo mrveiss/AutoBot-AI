@@ -108,7 +108,7 @@ async def test_what_was_listed_before_the_page_that_failed_is_taken_in(monkeypat
     _answering(
         connector,
         "_gl_get",
-        {"status_code": 200, "body": {}},  # the project's record
+        {"status_code": 200, "body": {"id": 7}},  # the project's record
         {"status_code": 200, "body": [issue]},
         _REFUSED,
         {"status_code": 200, "body": issue},
@@ -121,7 +121,8 @@ async def test_what_was_listed_before_the_page_that_failed_is_taken_in(monkeypat
 
 
 async def test_a_run_with_a_complete_listing_stays_a_success() -> None:
-    connector = _answering(JiraConnector(_config(project_keys=["P"])), "_post", {"status_code": 200, "body": {}})
+    nothing_new = {"status_code": 200, "body": {"issues": []}}
+    connector = _answering(JiraConnector(_config(project_keys=["P"])), "_post", nothing_new)
 
     assert (await connector.sync()).status == "success"
 
@@ -148,7 +149,7 @@ async def test_a_notion_page_with_more_blocks_than_one_answer_is_read_to_the_end
     _answering(
         connector,
         "_notion_request",
-        {"status_code": 200, "body": {}},
+        {"status_code": 200, "body": {"last_edited_time": "v1"}},
         {"status_code": 200, "body": first},
         {"status_code": second_status, "body": {"results": [_block("second")]}},
     )
@@ -178,7 +179,7 @@ async def test_a_slack_thread_with_more_replies_than_one_page_is_read_to_the_end
 
 async def test_an_incremental_jira_query_without_project_keys_is_valid(monkeypatch) -> None:
     monkeypatch.setattr("knowledge.connectors.jira.now_utc", lambda: datetime(2026, 1, 1, 1, 30, tzinfo=timezone.utc))
-    connector = _answering(JiraConnector(_config()), "_post", {"status_code": 200, "body": {}})
+    connector = _answering(JiraConnector(_config()), "_post", {"status_code": 200, "body": {"issues": []}})
 
     await connector.detect_changes(SINCE)
 
@@ -186,8 +187,8 @@ async def test_an_incremental_jira_query_without_project_keys_is_valid(monkeypat
     assert connector._build_jql() == 'updated >= "1970-01-01" order by updated desc'  # a restriction (#24333)
 
 
-_OFF = {"issues_access_level": "disabled", "merge_requests_enabled": False, "empty_repo": True}
-_GITEA_OFF = {"has_issues": False, "has_pull_requests": False, "empty": True}
+_OFF = {"id": 7, "issues_access_level": "disabled", "merge_requests_enabled": False, "empty_repo": True}
+_GITEA_OFF = {"id": 7, "has_issues": False, "has_pull_requests": False, "empty": True}
 
 
 @pytest.mark.parametrize(
@@ -232,7 +233,7 @@ async def test_a_page_shorter_than_asked_for_is_not_taken_for_the_end() -> None:
 
 async def test_a_truncated_tree_page_with_nothing_in_it_is_a_gap() -> None:
     connector = GiteaConnector(_config(repos=["o/r"], sync_issues=False, sync_merge_requests=False, sync_files=True))
-    record = {"status_code": 200, "body": {}}
+    record = {"status_code": 200, "body": {"id": 7}}
     _answering(connector, "_gitea_get", record, {"status_code": 200, "body": {"tree": [], "truncated": True}})
 
     await _assert_not_a_success(connector)
@@ -267,7 +268,9 @@ async def test_jira_page_tokens_that_go_round_end_the_listing_as_a_gap() -> None
 )
 async def test_only_a_repository_that_is_switched_off_is_not_asked_for(record, listed) -> None:
     connector = GitLabConnector(_config(project_ids=["7"], sync_issues=False, sync_files=True))
-    _answering(connector, "_gl_get", {"status_code": 200, "body": record}, *[{"status_code": 200, "body": []}] * 2)
+    _answering(
+        connector, "_gl_get", {"status_code": 200, "body": {"id": 7, **record}}, *[{"status_code": 200, "body": []}] * 2
+    )
 
     assert (await connector.sync()).status == "success"
     assert connector._gl_get.await_count == (3 if listed else 1)

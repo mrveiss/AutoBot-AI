@@ -14,6 +14,7 @@ from unittest.mock import MagicMock
 import pytest
 from fakeredis.aioredis import FakeRedis
 
+from autobot_shared.eventually import eventually
 from services.knowledge import doc_index_orphans
 from services.knowledge import sync_queue_in_work as in_work
 from services.knowledge.doc_indexer import DocIndexerService
@@ -122,15 +123,13 @@ async def test_a_thread_that_splits_a_chunk_writes_no_further_piece_once_the_cla
     def _embed(content: str) -> list:
         if len(content) > 4:
             raise ValueError("input too long")
+        if written:  # the second piece
+            first_written.set()
+            given_up.wait(5)
         return [0.0]
 
-    def _upsert(ids: list, **_) -> None:
-        written.extend(ids)
-        first_written.set()
-        given_up.wait(5)
-
     indexer._embed_model = MagicMock(get_text_embedding=_embed)
-    indexer._collection = MagicMock(upsert=_upsert)
+    indexer._collection = MagicMock(upsert=lambda ids, **_: written.extend(ids))
 
     def _split() -> None:
         try:
@@ -145,7 +144,7 @@ async def test_a_thread_that_splits_a_chunk_writes_no_further_piece_once_the_cla
     entry = await queue.claim_next_pending()
     redis = await queue._redis()
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(in_work, "LEASE_S", 0.03)
+        patch.setattr(in_work, "LEASE_S", 0.3)
         running = asyncio.create_task(in_work.run_while_held(redis, entry, _index))
         assert await asyncio.to_thread(first_written.wait, 5)
         await redis.hset(sync_entry_key(entry.id), "claim", "another-worker")
@@ -155,3 +154,130 @@ async def test_a_thread_that_splits_a_chunk_writes_no_further_piece_once_the_cla
     assert await asyncio.to_thread(ended.wait, 5)
 
     assert written == ["c1_L0"]
+
+
+class _CutOff:
+    """A worker that Redis does not answer for a while; meanwhile its time passes and another one takes the entry."""
+
+    def __init__(self, queue: DocumentSyncQueue, monkeypatch) -> None:
+        self.queue, self.no_answer, self.resume = queue, threading.Event(), threading.Event()
+        extend = in_work.extend
+
+        async def _extend(redis, entry) -> bool:
+            if self.no_answer.is_set():
+                raise ConnectionError("no answer")
+            return await extend(redis, entry)
+
+        monkeypatch.setattr(in_work, "LEASE_S", 0.3)
+        monkeypatch.setattr(in_work, "extend", _extend)
+
+    def stand_still(self) -> None:
+        """In the worker's thread: from here to :attr:`resume` nothing moves the entry's time on."""
+        self.no_answer.set()
+        self.resume.wait(5)
+
+    async def taken_by_another(self) -> SyncQueueEntry:
+        async with asyncio.timeout(5):
+            await asyncio.to_thread(self.no_answer.wait, 5)
+            while await self.queue.return_abandoned() == 0:
+                await asyncio.sleep(0.01)
+        return await self.queue.claim_next_pending()
+
+
+def _one_chunk_indexer(embed, upsert) -> DocIndexerService:
+    indexer = DocIndexerService.__new__(DocIndexerService)
+    indexer._embed_progress = MagicMock()
+    indexer._embed_model = MagicMock(get_text_embedding=embed)
+    indexer._collection = MagicMock(upsert=upsert)
+    return indexer
+
+
+async def _left_alone(queue, second: SyncQueueEntry) -> bool:
+    (held,) = await queue.list_entries(SyncStatus.PROCESSING)
+    return (held.claim, held.attempts) == (second.claim, second.attempts)
+
+
+async def test_an_embedding_that_outlives_the_time_of_its_entry_is_not_written(queue, monkeypatch) -> None:
+    """No request tells the first worker that it lost the entry; its own clock does."""
+    cut, upsert = _CutOff(queue, monkeypatch), MagicMock()
+    indexer = _one_chunk_indexer(lambda _: cut.stand_still() or [0.0], upsert)
+    await queue.enqueue_sync("a.md", SyncReason.CONTENT_CHANGED)
+
+    first = asyncio.create_task(
+        queue.process_one(lambda _: asyncio.to_thread(indexer._embed_and_upsert, "text", "c1", {}))
+    )
+    second = await cut.taken_by_another()
+    cut.resume.set()
+    await asyncio.wait_for(first, timeout=5)
+
+    upsert.assert_not_called()
+    assert await _left_alone(queue, second)
+
+
+async def test_rows_are_not_dropped_once_another_worker_may_have_written_them(queue, monkeypatch) -> None:
+    """The look at what the run wrote takes long; by its end an old ID may be a row of the other worker's."""
+    cut, collection = _CutOff(queue, monkeypatch), MagicMock()
+
+    def _ids_for(_collection, _path, run_token=None) -> set:
+        if run_token is None:
+            return {"old"}
+        cut.stand_still()
+        return set()
+
+    monkeypatch.setattr(doc_index_orphans, "_ids_for", _ids_for)
+    reindex = doc_index_orphans.reindex_file.__wrapped__  # without the cache invalidation around it
+    await queue.enqueue_sync("a.md", SyncReason.CONTENT_CHANGED)
+
+    first = asyncio.create_task(
+        queue.process_one(lambda _: reindex(collection, lambda *_: True, [{"section": "s"}], "a.md", [], 3))
+    )
+    second = await cut.taken_by_another()
+    cut.resume.set()
+    await asyncio.wait_for(first, timeout=5)
+
+    collection.delete.assert_not_called()
+    assert await _left_alone(queue, second)
+
+
+@pytest.mark.parametrize("answers_again", [True, False], ids=["loss-confirmed", "redis-silent"])
+async def test_a_write_that_ends_after_its_time_has_the_document_indexed_once_more(
+    queue, monkeypatch, answers_again
+) -> None:
+    """The store takes the late write, over what the other worker wrote and finished."""
+    cut = _CutOff(queue, monkeypatch)
+    indexer = _one_chunk_indexer(lambda _: [0.0], lambda **_: cut.stand_still())
+    await queue.enqueue_sync("a.md", SyncReason.CONTENT_CHANGED)
+
+    first = asyncio.create_task(
+        queue.process_one(lambda _: asyncio.to_thread(indexer._embed_and_upsert, "text", "c1", {}))
+    )
+    second = await cut.taken_by_another()
+    await queue.mark_done(second.id, claim=second.claim)
+    if answers_again:
+        cut.no_answer.clear()
+    cut.resume.set()
+    await asyncio.wait_for(first, timeout=5)
+
+    (again,) = await queue.list_entries(SyncStatus.PENDING)
+    assert again.document_path == "a.md" and again.id != second.id
+
+
+async def test_work_whose_claim_could_not_be_confirmed_goes_back_to_the_queue(queue, monkeypatch) -> None:
+    """Nobody took the entry: no attempt is counted, and the worker goes on with the next one."""
+    cut, upsert = _CutOff(queue, monkeypatch), MagicMock()
+    indexer = _one_chunk_indexer(lambda _: cut.stand_still() or [0.0], upsert)
+    await queue.enqueue_sync("a.md", SyncReason.CONTENT_CHANGED)
+
+    first = asyncio.create_task(
+        queue.process_one(lambda _: asyncio.to_thread(indexer._embed_and_upsert, "text", "c1", {}))
+    )
+    assert await asyncio.to_thread(cut.no_answer.wait, 5)
+    (entry,) = await queue.list_entries(SyncStatus.PROCESSING)
+    until = time.time() + in_work.LEASE_S  # no request that went through before gave it longer
+    await eventually(lambda: time.time() > until)
+    cut.resume.set()
+    await asyncio.wait_for(first, timeout=5)
+
+    upsert.assert_not_called()
+    (waiting,) = await queue.list_entries(SyncStatus.PENDING)
+    assert (waiting.id, waiting.attempts) == (entry.id, entry.attempts)

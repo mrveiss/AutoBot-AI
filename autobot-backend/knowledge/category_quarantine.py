@@ -18,7 +18,7 @@ that change either side of it:
 * ``FactsMixin.update_fact`` -- the one writer that changes an existing fact's ``collection`` marker
   (the promotion gate, a re-quarantine), through :func:`sync_fact_quarantine`, which decides from the
   stored metadata and re-reads after its write (#21990); ``FactsMixin.delete_fact`` -- membership lost,
-  through :func:`remove_from_category` (#21984);
+  through :func:`unindex_deleted_fact` (#21984);
 * :func:`rebuild_category_quarantine_index` -- repairs every set from the facts' own metadata.
 
 Atomicity. A membership change and its index entry go in one Lua script, gated on the fact hash: the
@@ -87,6 +87,18 @@ if redis.call('HGET', KEYS[1], 'content') ~= ARGV[1] or (redis.call('HGET', KEYS
 end
 local category = redis.call('HGET', KEYS[1], 'category_id')
 return {redis.call('DEL', KEYS[1]), category}
+"""
+#: Take a deleted fact out of the set and the quarantine index, unless a hash under its id holds that ``category_id``
+#: again: then the entry belongs to the fact stored since (#24249). ``ARGV = category_id, fact_id``, the gate of
+#: ``_MEMBERSHIP_LUA`` turned round. ``fact_count`` (``KEYS[4]``, never below zero) moves only with the set.
+_LEAVE_LUA = """
+if redis.call('HGET', KEYS[1], 'category_id') == ARGV[1] then return 0 end
+redis.call('SREM', KEYS[3], ARGV[2])
+if redis.call('SREM', KEYS[2], ARGV[2]) == 1 then
+  local c = tonumber(redis.call('HGET', KEYS[4], 'fact_count'))
+  if c and c > 0 then redis.call('HSET', KEYS[4], 'fact_count', c - 1) end
+end
+return 1
 """
 #: Floor-at-zero ``HINCRBY -1`` on one hash field, atomic (#21984).
 _FLOOR_DECR_LUA = """
@@ -179,6 +191,20 @@ async def remove_from_category(redis: Any, fact_id: str, category_id: str) -> No
         await pipe.execute()
 
 
+async def leave_category_of_deleted(redis: Any, fact_id: str, category_id: str) -> None:
+    """Leave the set, the index and the count in one script, refused while a fact under the id is in the category."""
+    await redis.eval(
+        _LEAVE_LUA,
+        4,
+        f"fact:{fact_id}",
+        FACTS_KEY.format(category_id),
+        QUARANTINED_KEY.format(category_id),
+        f"category:{category_id}",
+        category_id,
+        fact_id,
+    )
+
+
 async def _stored_held(redis: Any, fact_id: str) -> bool:
     """Whether the fact's *stored* metadata marks it quarantined."""
     return _is_held(await redis.hget(f"fact:{fact_id}", "metadata"))
@@ -235,8 +261,7 @@ async def unindex_deleted_fact(redis: Any, fact_id: str, category_id: Any) -> No
     if not category_id:
         return
     try:
-        await remove_from_category(redis, fact_id, category_id)
-        await decrement_category_count(redis, category_id)
+        await leave_category_of_deleted(redis, fact_id, category_id)
     except Exception as exc:
         logger.warning(
             "Deleted fact %s left a stale entry in category %s: %s", fact_id, category_id, type(exc).__name__

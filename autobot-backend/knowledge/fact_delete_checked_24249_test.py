@@ -13,6 +13,8 @@ import pytest
 
 import knowledge.fact_delete as delete_mod
 from autobot_shared.content_digest import fact_dedup_key
+from autobot_shared.fact_key_families import FACT_ORIGIN_SESSION_PREFIX
+from background_vectorization import PENDING_SET_KEY
 from knowledge.fact_delete import FactDeleteMixin
 from knowledge.fact_projection import FactProjectionMixin
 from knowledge.facts import FactsMixin
@@ -27,6 +29,8 @@ class _KB(FactDeleteMixin):
 
     _read_fact_for_write = FactProjectionMixin._read_fact_for_write
     _decode_fact_data = FactsMixin._decode_fact_data
+    _project_fact_to_redis = FactsMixin._project_fact_to_redis
+    _track_session_fact_relationship = FactsMixin._track_session_fact_relationship
 
     def __init__(self) -> None:
         self.vectors, self.redis_client = ["f1"], fakeredis.FakeRedis()
@@ -133,6 +137,50 @@ async def test_a_row_that_arrives_between_the_two_looks_keeps_its_hash(stored, m
 
     assert (await kb.delete_fact_if_unchanged("f1", _CHECKED))["status"] == "success"
     assert kb.redis_client.hget("fact:f1", "content") == b"clean"
+
+
+async def _written_again(kb, stored, content: str = "old", **metadata) -> None:
+    """A whole write under the id: the row first, then each projection, and the category that is given to it."""
+    row = KnowledgeFact(id="f1", content=content, metadata_json={"source_session_id": "s1", **metadata})
+    stored.rows[(KnowledgeFact, "f1")] = row
+    await kb._project_fact_to_redis("f1", content, row.metadata_json)
+    kb.redis_client.sadd(PENDING_SET_KEY, "f1")
+
+
+_TAKEN_AWAY = [
+    "content_hash:%s" % fact_dedup_key("old"),
+    "%sf1" % FACT_ORIGIN_SESSION_PREFIX,
+    "unique_key:man_page:k",
+]
+
+
+@pytest.mark.parametrize("before_the_drop", [True, False], ids=["before", "after"])
+async def test_a_fact_stored_again_during_the_clean_up_ends_with_all_its_projections(stored, before_the_drop) -> None:
+    """#24249: the write comes once the old hash is taken, before or after its mappings are dropped."""
+    kb = _KB()
+    kb.redis_client.hset("fact:f1", "metadata", '{"unique_key": "k"}')
+    drop = kb._cleanup_fact_mappings
+
+    async def _overtaken(*args) -> None:
+        if before_the_drop:
+            await _written_again(kb, stored, unique_key="k")
+        await drop(*args)
+        if not before_the_drop:
+            await _written_again(kb, stored, unique_key="k")
+
+    kb._cleanup_fact_mappings = _overtaken
+
+    assert (await kb.delete_fact_if_unchanged("f1", _CHECKED))["status"] == "success"
+    assert [kb.redis_client.exists(key) for key in _TAKEN_AWAY] == [1, 1, 1]
+    assert kb.redis_client.sismember(PENDING_SET_KEY, "f1"), "the vector may have gone with the old one"
+    assert kb.redis_client.hget("fact:f1", "content") == b"old"
+
+
+async def test_a_failed_look_for_a_newer_row_does_not_undo_the_delete(stored, monkeypatch) -> None:
+    kb = _KB()
+    monkeypatch.setattr("knowledge.fact_store.while_stored", AsyncMock(side_effect=ConnectionError("down")))
+
+    assert (await kb.delete_fact_if_unchanged("f1", _CHECKED))["status"] == "success"
 
 
 async def test_a_delete_that_nothing_overtook_cleans_the_projections(stored) -> None:

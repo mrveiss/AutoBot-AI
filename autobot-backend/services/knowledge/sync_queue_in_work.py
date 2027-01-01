@@ -19,14 +19,15 @@ nobody asks for an entry by name, and nobody is refused one.
 from __future__ import annotations
 
 import asyncio
-import functools
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable, List
+from typing import Any, Awaitable, Callable, Iterator, List
 
+from autobot_shared.async_compat import finish_through_cancel
 from autobot_shared.env_registry_knowledge import DOC_SYNC_LEASE_BOUNDS_S, DOC_SYNC_LEASE_DEFAULT_S
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
@@ -52,20 +53,83 @@ _UNFINISHED = (SyncStatus.PENDING.value, SyncStatus.PROCESSING.value)
 
 #: Seconds an entry stays with its worker without a sign of life. Moved on three times within that span.
 LEASE_S = env_int_clamped("AUTOBOT_DOC_SYNC_LEASE_S", DOC_SYNC_LEASE_DEFAULT_S, *DOC_SYNC_LEASE_BOUNDS_S)
-
-
-#: Set for the work under a claim: asks whether the claim is still in force, moving the entry's time on.
-_STILL_HELD: ContextVar[Callable[[], Awaitable[bool]] | None] = ContextVar("doc_sync_still_held", default=None)
-#: Set for the same work, and copied into its threads: set once the work is to write nothing more.
-_STOPPED: ContextVar[threading.Event | None] = ContextVar("doc_sync_writes_stopped", default=None)
+#: Seconds to wait for a write under way when the work is given up; the store may have no time limit of its own.
+_WRITE_END_WAIT_S = 30.0
 
 
 class ClaimLost(Exception):
-    """Another worker has or had the entry; the work under this claim was stopped."""
+    """Another worker has or had the entry; the work under this claim was stopped.
+
+    With *overran*, a write of this work was still under way when the entry's time ended, so it may have landed on
+    top of what the other worker wrote: the document has to be indexed once more.
+    """
+
+    overran = False
+
+
+class WorkStopped(Exception):
+    """The work was stopped because its claim could not be confirmed in time, and nobody has taken the entry."""
 
 
 def lease_end() -> float:
     return time.time() + LEASE_S
+
+
+class _HeldEntry:
+    """What the work under a claim knows of it without asking Redis. Its threads read it before each write.
+
+    An entry is taken over only once its time has passed (:func:`take_over`), and *until* is never later than the
+    time that is stored. So a write that begins and ends before *until* cannot meet one of another worker.
+    """
+
+    def __init__(self, redis: Any, entry: SyncQueueEntry) -> None:
+        self._redis, self._entry = redis, entry
+        self.until = datetime.fromisoformat(entry.updated_at).timestamp() + LEASE_S  # as `_hold` stored it, or less
+        self.stopped = self.overran = False
+        self._write, self._asking = threading.Lock(), asyncio.Lock()
+
+    async def confirm(self) -> bool:
+        """Whether the claim is still in force; if so, the entry's time is moved on."""
+        async with self._asking:  # one request at a time, so that the last time stored is the last one noted
+            until = lease_end()  # before the request, so never later than what it stores
+            held = await extend(self._redis, self._entry)
+            if held:
+                self.until = until
+            return held
+
+    async def may_be_lost(self) -> bool:
+        """Whether another worker has the entry. When Redis does not say, only a write past its time speaks for it."""
+        try:
+            return not await self.confirm()
+        except Exception as exc:  # noqa: BLE001 - the end of its time returns the entry
+            logger.warning("sync entry %s: its claim was not confirmed: %s", self._entry.id, describe_failure(exc))
+            return self.overran
+
+    @contextmanager
+    def writing(self) -> Iterator[None]:
+        with self._write:
+            if self.stopped or time.time() >= self.until:
+                raise asyncio.CancelledError("the claim on the sync entry is lost")
+            try:
+                yield
+            finally:
+                self.overran |= time.time() >= self.until
+
+    async def stop_writes(self) -> None:
+        """No write begins after this, and the one under way has ended, or has had its time to."""
+        self.stopped = True
+        if self._write.locked():
+            await finish_through_cancel(asyncio.to_thread(self._await_write), name="doc sync write under way")
+
+    def _await_write(self) -> None:
+        if self._write.acquire(timeout=_WRITE_END_WAIT_S):
+            self._write.release()
+        else:
+            self.overran = True
+
+
+#: The hold of the work that runs under a claim; copied into its threads.
+_HELD: ContextVar[_HeldEntry | None] = ContextVar("doc_sync_hold", default=None)
 
 
 def _hold(pipe: Any, entry: SyncQueueEntry) -> None:
@@ -128,14 +192,14 @@ async def extend(redis: Any, entry: SyncQueueEntry) -> bool:
     return await redis.transaction(_step, sync_entry_key(entry.id), value_from_callable=True)
 
 
-async def _keep(redis: Any, entry: SyncQueueEntry) -> None:
+async def _keep(hold: _HeldEntry, entry_id: str) -> None:
     held = True
     while held:
         await asyncio.sleep(LEASE_S / 3)
         try:
-            held = await extend(redis, entry)
+            held = await hold.confirm()
         except Exception as exc:  # noqa: BLE001 - the next round tries again
-            logger.warning("sync entry %s: its time in work was not extended: %s", entry.id, describe_failure(exc))
+            logger.warning("sync entry %s: its time in work was not extended: %s", entry_id, describe_failure(exc))
         honour_pending_cancellation()
 
 
@@ -145,45 +209,53 @@ async def raise_if_claim_lost() -> None:
     It asks Redis each time, so a worker that stood still learns of it before it writes. The cancel passes the
     ``except Exception`` arms of the indexer. Outside such work it does nothing.
     """
-    still_held = _STILL_HELD.get()
-    if still_held is not None and not await still_held():
+    hold = _HELD.get()
+    if hold is not None and not await hold.confirm():
         raise asyncio.CancelledError("the claim on the sync entry is lost")
 
 
-def raise_if_writes_stopped() -> None:
-    """:func:`raise_if_claim_lost` for a thread, before each write of its own; cancelling the work does not end it.
+@contextmanager
+def writing_under_claim() -> Iterator[None]:
+    """Around each write that a thread of such work makes; cancelling the work does not end its threads.
 
-    It asks nothing of Redis: the work's owner says so once it has given the work up.
+    The write is refused once the work was given up, or once the entry's time has passed: another worker may have
+    the entry from then on, whether or not this one has heard of it. It asks nothing of Redis. Outside such work it
+    does nothing.
     """
-    stopped = _STOPPED.get()
-    if stopped is not None and stopped.is_set():
-        raise asyncio.CancelledError("the claim on the sync entry is lost")
+    hold = _HELD.get()
+    if hold is None:
+        yield
+        return
+    with hold.writing():
+        yield
 
 
 async def run_while_held(redis: Any, entry: SyncQueueEntry, work: Callable[[], Awaitable[None]]) -> None:
     """Run *work* under the entry's claim, moving its time on meanwhile.
 
-    Raises :class:`ClaimLost`, with *work* cancelled and ended, once the entry is no longer held under the claim
-    (#24247).
+    Raises :class:`ClaimLost`, with *work* cancelled and its writes ended, once the entry is no longer held under
+    the claim (#24247), and :class:`WorkStopped` when it is held, and *work* stopped because it could not know that.
     """
-    stopped = threading.Event()
-    held_token, stop_token = _STILL_HELD.set(functools.partial(extend, redis, entry)), _STOPPED.set(stopped)
+    hold, lost = _HeldEntry(redis, entry), ClaimLost(entry.id)
+    token = _HELD.set(hold)
     try:
         working = asyncio.ensure_future(work())  # the task keeps a copy of the context
     finally:
-        _STILL_HELD.reset(held_token)
-        _STOPPED.reset(stop_token)
-    keeping = asyncio.create_task(_keep(redis, entry))
+        _HELD.reset(token)
+    keeping = asyncio.create_task(_keep(hold, entry.id))
     try:
         await asyncio.wait({working, keeping}, return_when=asyncio.FIRST_COMPLETED)
-        if not working.done() or (working.cancelled() and not await extend(redis, entry)):
-            raise ClaimLost(entry.id)
+        if not working.done() or ((working.cancelled() or hold.overran) and await hold.may_be_lost()):
+            raise lost
+        if working.cancelled():
+            raise WorkStopped(entry.id)
         working.result()
     finally:
-        stopped.set()  # a thread of the work may still run
         working.cancel()
         keeping.cancel()
+        await hold.stop_writes()  # a thread of the work may still run
         await asyncio.gather(working, keeping, return_exceptions=True)
+        lost.overran = hold.overran
 
 
 async def to_judge(redis: Any, every_entry: bool = False) -> List[str]:

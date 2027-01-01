@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Dict, Iterator, List, Mapping
+from typing import Dict, Iterator, Mapping
 
 from autobot_shared.redis_utils import decode_redis_value
 from knowledge.connectors.models import ChangeInfo, ConnectorConfig
@@ -101,8 +101,14 @@ class SyncMarks:
         except Exception as exc:
             self.logger.warning("checkpoint refresh failed: %s", exc)
 
-    async def _forget_checkpoint(self, source_ids: List[str]) -> None:
-        """Take *source_ids* out of the checkpoint."""
+    async def _forget_versionless(self) -> None:
+        """After a run that ended with an error, take every source without a version out of the checkpoint (#24245).
+
+        Nothing tells whether such a source changed, so its mark is good only for the run that resumes one that
+        was cut off. It goes whether or not this run listed the source: with a listing that failed, or a gap in
+        it, a source that is not in the list was not looked at, and a later run would skip it on the old mark.
+        """
+        source_ids = [name for name, version in (await self._read_checkpoint()).items() if not version]
         if not source_ids:
             return
         try:
