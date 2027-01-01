@@ -25,6 +25,6 @@ class PlaybookAuditResultMiddleware(BaseHTTPMiddleware):
         finally:
             log_id = getattr(request.state, "playbook_audit_id", None)
             if log_id:
-                from services.playbook_access import record_result  # noqa: PLC0415 -- only such a request needs it
+                from services.playbook_access import record_playbook_result  # noqa: PLC0415 -- rarely needed
 
-                await record_result(log_id, answered)
+                await record_playbook_result(log_id, answered)

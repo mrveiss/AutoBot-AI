@@ -370,24 +370,46 @@
         or (slm_manager_inventory_host | default('')) in ansible_limit.split(',')
         or not ('localhost' in ansible_limit.split(',') and (ansible_limit.split(',') | length) == 2)
 
-    - name: "[PRE-FLIGHT] Notify SLM of new commit"
-      uri:
-        url: "https://localhost/api/code-source/notify"
-        method: POST
-        body_format: json
-        body:
-          node_id: "{{ slm_manager_node_id }}"
-          commit: "{{ deploy_commit_full.stdout }}"
-          branch: "{{ deploy_ref }}"
-          message: "{{ deploy_commit_subject.stdout }}"
-          is_code_source: true
-          changed_roles: []
-        validate_certs: false
-        status_code: [200, 404]
-      ignore_errors: true
+    # #21873: sent to the SLM's own address with the playbooks' token. A notification that does not arrive is
+    # reported and does not stop the run: the fix for its cause may be in the very update being applied.
+    - name: "[PRE-FLIGHT] Tell the SLM about the new commit (#21873)"
       when:
         - not deploy_is_rollback | bool
         - "'all' in ansible_run_tags | default(['all'])"  # #20782: a partial run is not a fleet-wide release
+      block:
+        - name: "[PRE-FLIGHT] Authenticate to the SLM for the notification (#20248)"
+          ansible.builtin.import_tasks: ../_shared/tasks/slm_api_auth.yml
+          vars:
+            slm_api_auth_url: "https://{{ slm_host }}/slm"
+
+        - name: "[PRE-FLIGHT] Notify SLM of new commit"
+          uri:
+            url: "https://{{ slm_host }}/slm/api/code-source/notify"
+            method: POST
+            headers:
+              Authorization: "Bearer {{ slm_api_token }}"
+            body_format: json
+            body:
+              node_id: "{{ slm_manager_node_id }}"
+              commit: "{{ deploy_commit_full.stdout }}"
+              branch: "{{ deploy_ref }}"
+              message: "{{ deploy_commit_subject.stdout }}"
+              is_code_source: true
+              changed_roles: []
+            validate_certs: false
+            status_code: [200]
+          register: slm_commit_notify
+          ignore_errors: true
+          no_log: true  # #19764: the request carries the token
+          when: slm_api_token | length > 0
+
+        - name: "[PRE-FLIGHT] Report a commit notification that did not arrive (#21873)"
+          debug:
+            msg: >-
+              WARNING: the SLM was not told about commit {{ deploy_commit_full.stdout }}:
+              {{ 'no token (status ' ~ slm_api_auth_status ~ ')' if slm_api_token | length == 0 else
+              'it answered ' ~ (slm_commit_notify.status | default('nothing')) }}. The update continues.
+          when: slm_api_token | length == 0 or (slm_commit_notify.status | default(0)) != 200
 
 # =============================================================================
 # PLAY 1: Update SLM Server First

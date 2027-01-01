@@ -37,6 +37,7 @@ PLAYBOOK_ROUTES: tuple[tuple[str, str], ...] = (
     ("POST", "/api/nodes/{node_id}/rdp-credentials"),
     ("POST", "/api/code-sync/nodes/{node_id}/mark-synced"),
     ("GET", "/api/code-source/node-code-versions"),
+    ("POST", "/api/code-source/notify"),
     ("POST", "/api/security/certificates/report"),
 )
 
@@ -78,7 +79,7 @@ async def _audit(request: Any, claims: dict, action: str, description: str) -> s
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, AUDIT_UNAVAILABLE_DETAIL) from exc
 
 
-async def record_result(log_id: str, response_status: int) -> None:
+async def record_playbook_result(log_id: str, response_status: int) -> None:
     """Add the response's status to the row of an accepted token; the row stays as it was if this fails."""
     from models.database import SlmNodeAuditLog  # noqa: PLC0415
     from services.database import db_service  # noqa: PLC0415

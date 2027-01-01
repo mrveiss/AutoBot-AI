@@ -484,7 +484,7 @@ async def notify_new_commit(
     """
     Receive notification of new commit from code-source.
 
-    Called by git post-commit hook. No authentication - uses node_id.
+    The router admits a signed-in operator or the playbooks' token; node_id must name an active code source.
     """
     # Verify this is from an active code-source
     source_result = await db.execute(
