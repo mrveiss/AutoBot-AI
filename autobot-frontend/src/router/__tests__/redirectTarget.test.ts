@@ -14,7 +14,7 @@ const page = { render: () => null }
 const router = createRouter({
   history: createMemoryHistory(),
   routes: [
-    ...['/login', '/chat', '/settings/:tab?', '/llc/companies/:companyId/backlog', '/shared/:token'],
+    ...['/', '/login', '/chat', '/settings/:tab?', '/llc/companies/:companyId/backlog', '/shared/:token'],
     '/preferences/oauth/callback',
     '/:pathMatch(.*)*',
   ].map((path) => ({ path, component: page })),

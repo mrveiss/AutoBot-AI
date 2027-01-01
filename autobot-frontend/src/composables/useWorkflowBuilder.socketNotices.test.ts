@@ -304,6 +304,14 @@ describe('useWorkflowBuilder progress index base (#21171)', () => {
     expect(getUrls()).toBe(''); // patched, not read again
   });
 
+  it('reads the workflow again when an approval waits on a step the entry does not hold', async () => {
+    const b = await setup(entry(1, 'pending'));
+    http.get.mockClear();
+    b.applyWorkflowProgress({ ...pending, workflow_step: 's9', event_type: 'approval_pending' });
+    await flush();
+    expect(getUrls()).toContain('workflow_status/wf-p');
+  });
+
   it.each(['approved', 'rejected', 'revision_requested', 'withdrawn', 'expired'])(
     'reads the workflow again when its approval is %s',
     async (status) => {
