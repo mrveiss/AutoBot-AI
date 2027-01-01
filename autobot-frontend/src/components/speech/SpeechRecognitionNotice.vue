@@ -24,6 +24,7 @@ const isAdmin = computed(() => useUserStore().isAdmin)
 interface SetupStatus {
   configured: boolean
   external: boolean
+  server?: boolean
   local_model_missing?: boolean
 }
 const status = ref<SetupStatus | null>(null)
@@ -34,6 +35,7 @@ const shown = computed(() => !!status.value && (props.showState || wanting.value
 const messageKey = computed(() => {
   if (!status.value?.configured) return 'speechRecognition.notConfigured'
   if (status.value.local_model_missing) return 'speechRecognition.localModelMissing'
+  if (status.value.server) return 'speechRecognition.server'
   return status.value.external ? 'speechRecognition.external' : 'speechRecognition.local'
 })
 

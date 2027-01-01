@@ -40,7 +40,7 @@ nothing. A new install is not configured, and then recognition is answered with 
 A stored key is not a choice.
 
 An administrator chooses on the SLM, under **Settings, Admin, Speech** (`PUT
-/api/voice/speech-setup/choice`, accepted only from that page of a signed-in administrator): Deepgram, AssemblyAI, Google Cloud, Tilde (Latvian), this server, or nothing. The
+/api/voice/speech-setup/choice`, accepted only from that page of a signed-in administrator): Deepgram, AssemblyAI, Google Cloud, Tilde (Latvian), an OpenAI-compatible speech server, this server, or nothing. The
 choice holds for every way speech is recognised: the transcriber and recordings handed to it, `POST
 /api/voice/transcribe`, knowledge-base audio, multimodal voice input and the server microphone. Nothing switches between
 a provider and this server by itself:
@@ -67,6 +67,25 @@ the log; afterwards that key is not read. This happens once per installation: if
 recognition reads as not configured until it is chosen again. `TRANSCRIBER_ASR_PROVIDER` is only the default until a choice is
 saved; it also accepts `generic` (the engine that can use Google's free web recognition). A provider key stored or
 changed later takes effect without a restart.
+
+### An OpenAI-compatible speech server
+
+For a server that answers `POST <address>/v1/audio/transcriptions`. On the same SLM page an administrator gives its
+address and model id (`PUT /api/voice/speech-setup/server`), and then chooses it; saving the address does not choose
+it. The two values are saved in `config/speech_server.json` of the backend, for the whole installation, and no address
+is built in. A server that wants a key has it stored on the secrets page as `OPENAI_COMPATIBLE_STT_API_KEY`.
+
+- The server may be on the same host, on the same network or remote. Every request goes through the shared outbound
+  client under the egress policy. While one such request is sent, and for it alone, an address that resolves only to
+  loopback or private addresses counts as internal; link-local and cloud metadata addresses never do; any other
+  address must pass the public-only check, and `AUTOBOT_DISABLE_EXTERNAL_APIS` refuses it.
+- Plain `http` is for this host and private networks; any other address needs `https`. Redirects are not followed.
+- The address is shown only to who may change it. A stored key is sent to whatever address is saved.
+- The server is asked for `verbose_json`, whose segments keep their times. Where it refuses that (400 or 422) it is
+  asked once more for `json`, which gives one segment for the whole file. An answer is read up to
+  `AUTOBOT_STT_SERVER_ANSWER_MAX_BYTES`.
+- One request takes at most `AUTOBOT_AUDIO_DECODE_MAX_SECONDS` of audio (a longer file is sent in pieces) and
+  `AUTOBOT_AUDIO_UPLOAD_MAX_BYTES` of data.
 
 Realtime voice (speech to speech) is separate: it has its own provider setting and does not follow this selection
 (#23703).

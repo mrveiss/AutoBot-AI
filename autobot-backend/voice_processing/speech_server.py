@@ -1,0 +1,139 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""The OpenAI-compatible speech server an administrator names on the SLM: its address and model id (#23314).
+
+Installation-wide, like the recognition choice (#24187), and kept in a file of its own beside the choice file, which
+the backend and the Celery worker both read and only this module writes. No address is built in, and no key is kept
+here: a server that wants one has it in the secrets vault.
+
+A server on this host or on a private network is not a public address, so the egress policy refuses it unless its
+origin is internal. :func:`trusted_for_this_request` makes the one configured origin internal around one speech
+request, for the task that sends it and no other, and only while every address it resolves to is loopback or
+private. Nothing stays listed afterwards. A public address is never listed, so the public-only check and the
+external-APIs switch apply to it as to any other. Plain ``http`` is for this host and private networks only.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from contextlib import contextmanager
+from contextvars import ContextVar
+from pathlib import Path
+from typing import Iterator, NamedTuple, Optional
+from urllib.parse import urlsplit
+
+from autobot_shared.egress_allowlist import register_internal_origin_source, strict_origin
+from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
+from autobot_shared.logging_manager import get_logger
+from autobot_shared.url_safety import browser_target_allowed, resolve_url_addresses_async
+
+logger = get_logger(__name__)
+
+#: The provider's id in the recognition choice.
+SPEECH_SERVER_ID = "openai_compatible"
+_FILE = "speech_server.json"
+MAX_ADDRESS_LENGTH = 2048
+MAX_MODEL_ID_LENGTH = 200
+
+
+class SpeechServer(NamedTuple):
+    base_url: str
+    model_id: str
+
+
+def _path() -> Path:
+    from config import config_manager
+
+    return Path(config_manager.config_dir) / _FILE
+
+
+def clean_server(base_url: str, model_id: str) -> Optional[SpeechServer]:
+    """The server as it is saved; None when both are blank. ``ValueError`` for anything else that is not one.
+
+    The address is ``http(s)://host[:port][/path]`` with no user name, query or fragment. A trailing ``/v1`` is
+    dropped: the provider adds it.
+    """
+    address, model = base_url.strip().rstrip("/").removesuffix("/v1"), model_id.strip()
+    if not address and not model:
+        return None
+    if not model or len(model) > MAX_MODEL_ID_LENGTH or len(address) > MAX_ADDRESS_LENGTH:
+        raise ValueError("A speech server needs an address and a model id")
+    plain = "?" not in address and "#" not in address and strict_origin(address) is not None
+    if not plain or urlsplit(address).scheme.lower() not in ("http", "https"):
+        raise ValueError("The speech server's address is not a plain http or https address")
+    return SpeechServer(address, model)
+
+
+def read_server() -> Optional[SpeechServer]:
+    """The saved server, None when there is none or the file cannot be read. BLOCKING file read."""
+    try:
+        with open(_path(), encoding="utf-8") as handle:
+            saved = json.load(handle)
+        return clean_server(saved["base_url"], saved["model_id"])
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        logger.error("The saved speech server could not be read: %s", type(exc).__name__)
+        return None
+
+
+def save_server(server: Optional[SpeechServer]) -> None:
+    """Replace the saved server in one step, for every process at once; None clears it. BLOCKING."""
+    path = _path()
+    value = {"base_url": server.base_url, "model_id": server.model_id} if server else {"base_url": "", "model_id": ""}
+    with exclusive_file_lock(path):
+        write_atomically(path, json.dumps(value) + "\n")
+
+
+#: ``(origin, task)`` of the speech request being sent; None outside one.
+_TRUSTED: ContextVar[Optional[tuple[str, Optional[asyncio.Task]]]] = ContextVar("speech_server_origin", default=None)
+
+
+def _trusted_origins() -> tuple[str, ...]:
+    """The internal-origin source, read on every check and never cached: memory only, as its contract requires.
+
+    A task or thread started during the request inherits the context, so the owning task is compared too.
+    """
+    trusted = _TRUSTED.get()
+    if trusted is None:
+        return ()
+    try:
+        task = asyncio.current_task()
+    except RuntimeError:  # a synchronous check on a thread with no loop
+        return ()
+    return (trusted[0],) if task is trusted[1] else ()
+
+
+async def is_private(base_url: str) -> bool:
+    """True when every address of *base_url* is loopback or private; not for link-local or cloud metadata."""
+    addresses = await resolve_url_addresses_async(base_url)
+    return bool(addresses) and all(browser_target_allowed(ip, internal=True) for ip in addresses)
+
+
+async def needs_https(base_url: str) -> bool:
+    """True when *base_url* is ``http`` and is known to reach beyond this host and private networks."""
+    if urlsplit(base_url).scheme.lower() != "http":
+        return False
+    if not await resolve_url_addresses_async(base_url):
+        return False  # not known yet: refused at use
+    return not await is_private(base_url)
+
+
+@contextmanager
+def trusted_for_this_request(base_url: str, private: bool) -> Iterator[None]:
+    """Within the block, this task's egress checks take a *private* server's origin as internal."""
+    origin = strict_origin(base_url) if private else None
+    if origin is None:
+        yield
+        return
+    token = _TRUSTED.set((origin, asyncio.current_task()))
+    try:
+        yield
+    finally:
+        _TRUSTED.reset(token)
+
+
+register_internal_origin_source(_trusted_origins)

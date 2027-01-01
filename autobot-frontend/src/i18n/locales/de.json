@@ -1,4 +1,7 @@
 {
+  "speechRecognition": {
+    "server": "Sprache wird vom Sprachserver erkannt, den ein Administrator eingerichtet hat: Das Audio wird an ihn gesendet."
+  },
   "common": {
     "submit": "Einreichen",
     "cancel": "Stornieren",

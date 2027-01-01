@@ -8,13 +8,15 @@ from __future__ import annotations
 
 from typing import Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
+
+from voice_processing.speech_server import MAX_ADDRESS_LENGTH, MAX_MODEL_ID_LENGTH
 
 
 class SpeechProviderState(BaseModel):
     id: str
     name: str
-    #: Its key is stored; the key itself never leaves the vault.
+    #: Its key is stored; the key itself never leaves the vault. The speech server: its address and model are saved.
     configured: bool
     languages: list[str]
 
@@ -28,6 +30,15 @@ class SpeechOutputProviderState(BaseModel):
     installed: bool = True
 
 
+class SpeechServerSettings(BaseModel):
+    """The OpenAI-compatible speech server (#23314); both blank: none. Both are always named."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    base_url: str = Field(max_length=MAX_ADDRESS_LENGTH)
+    model_id: str = Field(max_length=MAX_MODEL_ID_LENGTH)
+
+
 class SpeechSetup(BaseModel):
     #: None: not configured. "local": on AutoBot's own servers. Else the external provider's id.
     choice: Optional[str]
@@ -39,8 +50,10 @@ class SpeechSetup(BaseModel):
 
 class SpeechSetupStatus(BaseModel):
     configured: bool
-    #: True while audio is sent to a company outside AutoBot.
+    #: True while audio is sent to a provider: a company outside AutoBot, or the speech server when ``server``.
     external: bool
+    #: True while the speech server an administrator named is chosen; where it runs is not said (#23314).
+    server: bool = False
     #: True while recognition here is chosen but its model is not downloaded (#24022).
     local_model_missing: bool = False
 

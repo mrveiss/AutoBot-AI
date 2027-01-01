@@ -157,6 +157,8 @@ config/speech_recognition.json.lock
 config/speech_recognition.saved
 config/speech_output.json
 config/speech_output.json.lock
+config/speech_server.json
+config/speech_server.json.lock
 .env
 .env.pre-sync-env
 docker/.env.secrets

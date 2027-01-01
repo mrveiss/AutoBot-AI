@@ -126,3 +126,18 @@ def test_the_model_routes_declare_the_body_they_pass_on(path):
     route = next(r for r in voice_proxy.router.routes if r.path.endswith(path))
 
     assert "model_id" in route.openapi_extra["requestBody"]["content"]["application/json"]["schema"]["properties"]
+
+
+@pytest.mark.asyncio
+async def test_the_server_address_is_asked_for_only_by_who_may_change_it(world):
+    found, forwarded = world
+
+    await voice_proxy.speech_setup_server_read(_Request(), _SESSION)
+    token = forwarded.await_args.kwargs["extra_headers"][slm_action.SLM_ACTION_HEADER]
+    assert decode_jwt(token, secret=_SECRET)["act"] == slm_action.SPEECH_SERVER_READ
+
+    found.return_value = _account(is_platform_admin=False)
+    with pytest.raises(HTTPException) as refused:
+        await voice_proxy.speech_setup_server_read(_Request(), _SESSION)
+    assert refused.value.status_code == 403
+    assert forwarded.await_count == 1

@@ -23,9 +23,11 @@ const listModels = vi.fn()
 const downloadModel = vi.fn()
 const stopDownload = vi.fn()
 const removeModel = vi.fn()
+const saveServer = vi.fn()
+const getServer = vi.fn()
 
 vi.mock('@/composables/useSpeechSetupApi', () => ({
-  useSpeechSetupApi: () => ({ getSetup, saveChoice, saveOutputChoice, listModels, downloadModel, stopDownload, removeModel }),
+  useSpeechSetupApi: () => ({ getSetup, saveChoice, saveOutputChoice, getServer, saveServer, listModels, downloadModel, stopDownload, removeModel }),
 }))
 
 const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages: { en } })
@@ -57,6 +59,8 @@ describe('SpeechRecognitionSettings', () => {
     downloadModel.mockReset().mockResolvedValue(undefined)
     stopDownload.mockReset()
     removeModel.mockReset().mockResolvedValue(undefined)
+    getServer.mockReset().mockResolvedValue({ base_url: '', model_id: '' })
+    saveServer.mockReset()
     vi.unstubAllGlobals()
   })
 
@@ -75,6 +79,53 @@ describe('SpeechRecognitionSettings', () => {
     expect(text).toContain('audio stays on AutoBot')
     expect(text).toContain('Audio is sent to Acme Speech')
     expect(text).toContain('No key is stored')
+  })
+
+  it('names the speech server by its address and saves it without choosing it', async () => {
+    const server = { base_url: 'http://speech.example:8000', model_id: 'm' }
+    const providers = [{ id: 'openai_compatible', name: 'Speech server', configured: true, languages: [] }]
+    getSetup.mockResolvedValue({ choice: 'local', providers })
+    getServer.mockResolvedValue(server)
+    saveServer.mockResolvedValue({ choice: 'local', providers })
+    const wrapper = await mountView()
+
+    expect(wrapper.text()).toContain('Audio is sent to the speech server at http://speech.example:8000.')
+    await wrapper.find('[data-test="server-model"]').setValue('n')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(saveServer).toHaveBeenCalledWith({ base_url: server.base_url, model_id: 'n' })
+    expect(saveChoice).not.toHaveBeenCalled()
+  })
+
+  it('shows no address and no form to an account that may not change it', async () => {
+    getSetup.mockResolvedValue({
+      choice: 'local',
+      providers: [{ id: 'openai_compatible', name: 'Speech server', configured: true, languages: [] }],
+    })
+    getServer.mockRejectedValue(new HttpError(403, 'Forbidden', { detail: 'no' }))
+
+    const wrapper = await mountView()
+
+    expect(wrapper.text()).toContain(en.settings.admin.speechRecognitionSettings.serverHiddenHint)
+    expect(wrapper.find('[data-test="server-address"]').exists()).toBe(false)
+  })
+
+  it('says in words why a server is not saved', async () => {
+    const wrapper = await mountView()
+    const words = en.settings.admin.speechRecognitionSettings.server
+
+    await wrapper.find('[data-test="server-address"]').setValue('http://speech.example')
+    await wrapper.find('form').trigger('submit')
+    expect(wrapper.text()).toContain(words.bothNeeded)
+    expect(saveServer).not.toHaveBeenCalled()
+
+    saveServer.mockRejectedValue(new HttpError(422, 'Unprocessable', { detail: 'speech_server_needs_https' }))
+    await wrapper.find('[data-test="server-model"]').setValue('m')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain(words.needsHttps)
+    expect(wrapper.text()).not.toContain('speech_server_needs_https')
   })
 
   it('stores the picked choice only on Save, and not configured as null', async () => {

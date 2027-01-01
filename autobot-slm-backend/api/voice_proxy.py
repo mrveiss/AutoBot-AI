@@ -96,6 +96,39 @@ async def speech_output_choice_change(
     )
 
 
+_SERVER_BODY = {
+    "requestBody": {
+        "required": True,
+        "content": {
+            "application/json": {
+                "schema": {
+                    "type": "object",
+                    "properties": {"base_url": {"type": "string"}, "model_id": {"type": "string"}},
+                    "required": ["base_url", "model_id"],
+                }
+            }
+        },
+    }
+}
+
+
+@router.get("/speech-setup/server")
+async def speech_setup_server_read(
+    request: Request, current_user: Annotated[dict, Depends(get_current_user)]
+) -> Response:
+    """The speech server's address, for who may change it; anybody else is refused (#23314)."""
+    permission = await permission_headers(request, current_user, slm_action.SPEECH_SERVER_READ)
+    return await forward_to_main_backend(request, "voice/speech-setup/server", "Voice", extra_headers=permission)
+
+
+@router.put("/speech-setup/server", openapi_extra=_SERVER_BODY)
+async def speech_setup_server(request: Request, current_user: Annotated[dict, Depends(get_current_user)]) -> Response:
+    """Save the speech server's address and model id (admin)."""
+    return await _send_change(
+        request, current_user, slm_action.SPEECH_SERVER, "voice/speech-setup/server", "Speech server changed"
+    )
+
+
 _MODEL_BODY = {
     "requestBody": {
         "required": True,

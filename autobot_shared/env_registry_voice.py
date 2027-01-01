@@ -394,3 +394,14 @@ register_env_var(
         range=(0.0, 1.0),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_STT_SERVER_ANSWER_MAX_BYTES",
+        type=int,
+        default=4 * 2**20,
+        description="Largest transcription answer, in bytes, read from the OpenAI-compatible speech server (#23314).",
+        component="voice",
+        range=(1, 2**30),
+    )
+)

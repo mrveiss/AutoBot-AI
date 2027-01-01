@@ -102,7 +102,12 @@ REALTIME_VOICE_KEY_NAMES: frozenset[str] = frozenset({"GEMINI_API_KEY", "ELEVENL
 #: deployments set, which the env-keys import would otherwise copy into the vault verbatim. Env is only a migration
 #: source via that import.
 SPEECH_PROVIDER_KEY_NAMES: frozenset[str] = frozenset(
-    {"DEEPGRAM_API_KEY", "ASSEMBLYAI_API_KEY", "GOOGLE_SPEECH_SERVICE_ACCOUNT_JSON"}
+    {
+        "DEEPGRAM_API_KEY",
+        "ASSEMBLYAI_API_KEY",
+        "GOOGLE_SPEECH_SERVICE_ACCOUNT_JSON",
+        "OPENAI_COMPATIBLE_STT_API_KEY",  # #23314, optional
+    }
 )
 #: Vertex AI service-account JSON (#23464): the JSON text itself, resolved on use; env is only an import source.
 VERTEX_SA_KEY_NAMES: frozenset[str] = frozenset({"VERTEX_AI_SERVICE_ACCOUNT_JSON"})  # pragma: allowlist secret
