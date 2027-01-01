@@ -352,7 +352,7 @@ When referencing AutoBot entities in your replies, use markdown link syntax with
   1. [Backend Debug](#session-abc123) — 2h ago
   2. [Code Review](#session-def456) — yesterday
   ```
-- After running a task with id `42`: "Task [Nightly Sync](#task-42) is now scheduled."
+- After a tool returned a new task with id `7d3a91c2-5b0e-4f6d-9a18-2c4e6f8b0d13`: "Created the task [Nightly Sync](#task-7d3a91c2-5b0e-4f6d-9a18-2c4e6f8b0d13)."
 
 Use these anchors wherever you mention a specific entity by ID. Plain-text mentions of IDs are not clickable.
 
@@ -600,4 +600,4 @@ When mentioning an entity that the user can navigate to (a session, document, ta
 | Workflows | `[Workflow name](#workflow-<id>)` | `[Deploy Pipeline](#workflow-5)` |
 | Knowledge items | `[Item title](#knowledge-<id>)` | `[nginx man page](#knowledge-301)` |
 
-Use these anchors whenever you reference a specific entity by ID so the user can navigate directly from your reply. If you do not know the numeric ID, use the plain name without an anchor.
+Use these anchors whenever you reference a specific entity by ID so the user can navigate directly from your reply. Use the whole ID exactly as a tool returned it. If you do not know it, use the plain name without an anchor.

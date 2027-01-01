@@ -111,6 +111,21 @@ describe('AutomationCompanyRedirectView (#13939)', () => {
     })
   })
 
+  // #14007: a task is a work item; the builder has nowhere to show one.
+  it('sends a task anchor to the backlog of the company', async () => {
+    await mountView({ params: {}, fullPath: '/automation?task=wi-1', query: { task: 'wi-1' } })
+
+    expect(replace).toHaveBeenCalledWith({ path: '/llc/companies/c1/backlog', query: { task: 'wi-1' }, hash: '' })
+  })
+
+  it('keeps a task anchor through the company selector', async () => {
+    resolveCompanyId.mockResolvedValue('')
+    await mountView({ params: {}, fullPath: '/automation?task=wi-1', query: { task: 'wi-1' } })
+
+    const { query } = replace.mock.calls[0][0] as { query: { redirect: string } }
+    expect(safeRedirectTarget(query.redirect)).toBe('/automation?task=wi-1')
+  })
+
   // #13996 (H1): the two ends of the first-run path, joined by the real
   // validator — the selector used to drop this destination on the floor.
   it('emits a selector redirect the selector actually honours', async () => {

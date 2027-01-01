@@ -28,7 +28,10 @@ const loadError = ref<string | null>(null)
 
 vi.mock('vue-router', () => ({
   useRoute: () => route,
-  useRouter: () => ({ push: (p: string) => { route.params.section = p.split('/').pop()! }, replace: vi.fn() }),
+  useRouter: () => ({
+    push: (p: string) => { route.params.section = p.split('/').pop()! },
+    replace: async (to: { query?: Record<string, string> }) => { if (to?.query) route.query = to.query },
+  }),
 }))
 
 vi.mock('@/composables/useWorkflowBuilder', async () => {
@@ -65,6 +68,7 @@ describe('WorkflowBuilderView runner start (#21043)', () => {
     currentWorkflow.value = null
     executingWorkflow.value = false
     loading.value = false
+    route.query = {}
     loadError.value = null
     createWorkflowFromTemplate.mockResolvedValue('wf-new')
     getWorkflowStatus.mockImplementation(async () => { currentWorkflow.value = SAVED; return SAVED })
@@ -172,6 +176,46 @@ describe('WorkflowBuilderView runner start (#21043)', () => {
     if (outcome === 'confirmed') expect(toasts('success')[0]).toContain('Old flow')
     const accepted = w.findComponent({ name: 'WorkflowRunner' }).props('acceptedStarts') as Set<string>
     expect(accepted.has('wf-new')).toBe(outcome !== 'failed')
+  })
+
+  it('says a re-run was created but not started while another start is in flight', async () => {
+    route.params.section = 'history'
+    executingWorkflow.value = true
+    getWorkflowStatus.mockResolvedValue({ ...SAVED, workflow_id: 'wf-old', name: 'Old flow' })
+    const w = runner()
+    w.findComponent({ name: 'WorkflowHistory' }).vm.$emit('re-run', 'wf-old')
+    await flushPromises()
+    expect(startWorkflow).not.toHaveBeenCalled()
+    expect(toasts('warning')).toEqual([en.workflow.builder.rerunNotStarted.replace('{name}', 'Old flow')])
+  })
+
+  // #14007: a chat workflow anchor arrives as `?workflow=<id>`.
+  it('opens a linked workflow that is not in the active list, once, and then a second link', async () => {
+    route.params.section = 'overview'
+    route.query = { workflow: 'wf-done' }
+    getWorkflowStatus.mockImplementation(async (id: string) => {
+      currentWorkflow.value = { ...SAVED, workflow_id: id }
+      return currentWorkflow.value
+    })
+    runner()
+    await flushPromises()
+    expect(route.params.section).toBe('runner')
+    expect(currentWorkflow.value?.workflow_id).toBe('wf-done')
+    expect(route.query).toEqual({})
+    expect(getWorkflowStatus).toHaveBeenCalledTimes(1)
+
+    route.query = { workflow: 'wf-other' }
+    await flushPromises()
+    expect(currentWorkflow.value?.workflow_id).toBe('wf-other')
+  })
+
+  it('says a linked workflow could not be opened when it is gone or not the viewer\'s', async () => {
+    route.params.section = 'overview'
+    route.query = { workflow: 'wf-404' }
+    getWorkflowStatus.mockResolvedValue(null)
+    runner()
+    await flushPromises()
+    expect(toasts('error')).toEqual([en.workflow.builder.selectFailed])
   })
 
   // #21142: outside the runner tab the cards sit above the loading / error / content switch.

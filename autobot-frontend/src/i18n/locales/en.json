@@ -5350,6 +5350,7 @@
       "startFailed": "Could not start the workflow",
       "selectFailed": "Could not open the workflow",
       "refreshFailed": "The workflow's status could not be refreshed",
+      "rerunNotStarted": "\"{name}\" was created but not started, because another run is being started. Start it from the runner.",
       "restoreListsStale": "The version was restored but the workflow lists could not be reloaded. Refresh the page to see the restored definition.",
       "restoreRefreshFailed": "The version was restored but the workflow's status could not be refreshed. Select the workflow again to reload it.",
       "startUnconfirmed": "The workflow was started but its status could not be confirmed. Refresh to check.",

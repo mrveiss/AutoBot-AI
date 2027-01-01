@@ -139,6 +139,21 @@ describe('useApprovalGatesStore overlapping reads (#20988)', () => {
     expect(store.loadFailed).toBe(false)
   })
 
+  it('a read out when a decision is refused as changed cannot put the old row back', async () => {
+    const old = held()
+    const current = { ...ROW, content_version: 'v2' }
+    get.mockResolvedValueOnce([ROW]).mockReturnValueOnce(old.promise).mockResolvedValueOnce([current])
+    post.mockRejectedValueOnce(new HttpError(409, 'changed', { detail: { message: 'm', content_version: 'v2', approval: current } }))
+    const store = useApprovalGatesStore()
+    await store.load()
+    const waiting = store.load()
+    expect(await store.decide('a1', 'approve', 'v1')).toBe('changed')
+    old.resolve([ROW])
+    await waiting
+    expect(store.pending).toEqual([current])
+    expect(store.loadFailed).toBe(false)
+  })
+
   it('a read in flight at stop() does not refill the list', async () => {
     const late = held()
     get.mockReturnValueOnce(late.promise)

@@ -44,6 +44,7 @@ export const useApprovalGatesStore = defineStore('approvalGates', () => {
   // Only the newest read writes; `stop` revokes the one in flight, so a late answer cannot refill a signed-out list.
   let loadSeq = 0
   let latest: Promise<void> = Promise.resolve()
+  let reading = 0
 
   /** Resolves when the newest read has settled, so a superseded caller still sees a current list. */
   function load(): Promise<void> {
@@ -52,6 +53,7 @@ export const useApprovalGatesStore = defineStore('approvalGates', () => {
   }
 
   async function read(mine: number): Promise<void> {
+    reading++
     try {
       const rows = await useApiClient().get<PendingApproval[]>(PENDING_ENDPOINT)
       if (mine !== loadSeq) return latest
@@ -61,6 +63,8 @@ export const useApprovalGatesStore = defineStore('approvalGates', () => {
       if (mine !== loadSeq) return latest
       loadFailed.value = true
       logger.error('Failed to load pending approvals', err)
+    } finally {
+      reading--
     }
   }
 
@@ -84,7 +88,12 @@ export const useApprovalGatesStore = defineStore('approvalGates', () => {
   /** Put a changed row in place, or read the list again; nothing is ever decided again from here. */
   async function onRefusal(id: string, err: unknown): Promise<DecisionOutcome> {
     const failure = readDecisionFailure<PendingApproval>(err)
-    if (failure.outcome === 'changed') pending.value = pending.value.map((row) => (row.id === id ? failure.current : row))
+    if (failure.outcome === 'changed') {
+      pending.value = pending.value.map((row) => (row.id === id ? failure.current : row))
+      // A read still out was asked before this refusal and may carry the old row: a newer one supersedes it,
+      // and settles `loadFailed` and any caller waiting on the older one.
+      if (reading > 0) void load()
+    }
     if (failure.outcome === 'settled') await load()
     return failure.outcome
   }
