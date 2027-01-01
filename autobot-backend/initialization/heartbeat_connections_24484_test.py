@@ -40,6 +40,7 @@ def boot(monkeypatch):
     monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: made.factory)
     monkeypatch.setattr(LLCHeartbeatScheduler, "start", made.company_os_start)
     monkeypatch.setattr(HeartbeatScheduler, "start", made.legacy_start)
+    monkeypatch.setattr(get_heartbeat_scheduler(), "_after_poll", None)
     return made
 
 
@@ -51,6 +52,12 @@ async def test_a_normal_start_connects_the_agent_controls(boot):
     assert isinstance(controls, DelegatedHeartbeat)
     assert controls._runner is get_heartbeat_scheduler()
     assert controls._session_factory is boot.factory
+
+
+@pytest.mark.asyncio
+async def test_a_normal_start_lets_the_poll_start_the_pending_wakeups(boot):
+    await boot.start()
+    assert get_heartbeat_scheduler()._after_poll == heartbeat._get_scheduler().start_pending
 
 
 @pytest.mark.asyncio

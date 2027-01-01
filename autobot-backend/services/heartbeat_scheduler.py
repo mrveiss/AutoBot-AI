@@ -491,22 +491,27 @@ async def _get_or_create_state(session: AsyncSession, agent_id: str, *, for_upda
     return state
 
 
-async def _consume_top_wakeup(session: AsyncSession, agent_id: str) -> AgentWakeupRequest | None:
-    """
-    Fetch and mark-consumed the highest-priority pending wakeup request (#1407).
-
-    Returns the request or None if queue is empty.
-    """
+async def _next_wakeup(session: AsyncSession, agent_id: str) -> AgentWakeupRequest | None:
+    """The pending wakeup request whose turn it is, or None: the highest priority, then the oldest."""
     result = await session.execute(
         select(AgentWakeupRequest)
         .where(
             AgentWakeupRequest.agent_id == agent_id,
             AgentWakeupRequest.consumed_at.is_(None),
         )
-        .order_by(AgentWakeupRequest.priority.desc())
+        .order_by(AgentWakeupRequest.priority.desc(), AgentWakeupRequest.created_at)
         .limit(1)
     )
-    req = result.scalar_one_or_none()
+    return result.scalar_one_or_none()
+
+
+async def _consume_top_wakeup(session: AsyncSession, agent_id: str) -> AgentWakeupRequest | None:
+    """
+    Fetch and mark-consumed the next pending wakeup request (#1407).
+
+    Returns the request or None if queue is empty.
+    """
+    req = await _next_wakeup(session, agent_id)
     if req is not None:
         req.consumed_at = now_utc()
         await session.flush()

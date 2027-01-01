@@ -33,12 +33,17 @@ def connect_budget_rules() -> None:
 
 
 def connect_agent_controls(runner: "AgentRunner") -> None:
-    """Connect the routes under ``/api/heartbeat`` to *runner*, the scheduler that runs the agents."""
+    """Connect the routes under ``/api/heartbeat`` to *runner*, the scheduler that runs the agents.
+
+    Its poll also starts the runs for wakeup requests that are still pending.
+    """
     try:
         from api.heartbeat import configure_scheduler
         from services.delegated_heartbeat import DelegatedHeartbeat
         from user_management.database import get_async_session_factory
 
-        configure_scheduler(DelegatedHeartbeat(get_async_session_factory(), runner))
+        controls = DelegatedHeartbeat(get_async_session_factory(), runner)
+        runner.after_each_poll(controls.start_pending)
+        configure_scheduler(controls)
     except Exception as exc:
         logger.error("Heartbeat: the agent controls answer 503, the connection failed: %s", describe_failure(exc))

@@ -94,7 +94,7 @@ from llc.models.work_item import (  # noqa: E402
 )
 from llc.models.work_product import LLCWorkProduct  # noqa: E402
 from models.agent_org import AgentOrgNode  # noqa: E402
-from models.heartbeat import AgentRuntimeState  # noqa: E402
+from models.heartbeat import AgentRuntimeState, AgentWakeupRequest  # noqa: E402
 from user_management.models.base import Base  # noqa: E402
 
 # Organization IS the company in the LLC layer (org_id == company_id).
@@ -133,6 +133,7 @@ _LOOP_MODELS = [
     LLCWorkItemLabel,
     AgentOrgNode,
     AgentRuntimeState,  # #24484: the dispatch gate reads it before every run
+    AgentWakeupRequest,  # #24484: the claim of a run marks the request it was started for
     LLCContact,  # #13969/#15907: a company delete purges its contacts beside the heartbeat stop
     User,
 ]

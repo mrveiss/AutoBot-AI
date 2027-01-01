@@ -15,7 +15,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.time_utils import now_utc
 from models.agent_org import AgentOrgNode
+from models.heartbeat import AgentWakeupRequest
 
 from ..models.enums import LLCRunStatus
 from ..models.heartbeat_run import LLCHeartbeatRun
@@ -184,16 +186,36 @@ async def mark_running(factory: Any, run_id: UUID) -> Optional[int]:
         return None
 
 
+def _consume_wakeup(run_id: UUID, agent_id: str) -> Any:
+    """UPDATE that marks the wakeup request *run_id* was started for, if any, as consumed (#24484).
+
+    In the transaction of the claim: the request of a run that never holds RUNNING stays pending. The column has no
+    time zone and the driver refuses a value that has one, so the UTC time is written without it.
+    """
+    return (
+        update(AgentWakeupRequest)
+        .where(
+            AgentWakeupRequest.agent_id == agent_id,
+            AgentWakeupRequest.consumed_by_run_id == run_id,
+            AgentWakeupRequest.consumed_at.is_(None),
+        )
+        .values(consumed_at=now_utc().replace(tzinfo=None))
+        .execution_options(synchronize_session=False)
+    )
+
+
 async def _claim_or_supersede(session: AsyncSession, run_id: UUID) -> int:
     """The run's `retry_count` once it holds RUNNING; :class:`RunSuperseded` if it lost."""
     result = await session.execute(
         select(LLCHeartbeatRun.retry_count, LLCHeartbeatRun.agent_id).where(LLCHeartbeatRun.id == run_id)
     )
     row = result.first()
-    reason = await _refusal_reason(session, run_id, row.agent_id if row else "")
+    agent_id = row.agent_id if row else ""
+    reason = await _refusal_reason(session, run_id, agent_id)
     if reason is not None:
         await _mark_superseded(session, run_id, reason)
         raise RunSuperseded(reason)
+    await session.execute(_consume_wakeup(run_id, agent_id))
     return (row.retry_count if row else 0) or 0
 
 

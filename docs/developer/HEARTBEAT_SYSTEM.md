@@ -69,9 +69,22 @@ connection that fails is logged as an error; it does not start the other schedul
 default budget policy is created only when Company OS cannot start.
 
 `DelegatedHeartbeat` owns no loop. Enabling or disabling an agent changes only its state.
-`POST /{agent_id}/trigger` and `POST /{agent_id}/wakeup` start a Company OS run of an
-`active` agent. A run takes the first pending wakeup request with it, and of its context
-only `task_id`. A wakeup for an agent that may not run stays pending until the next run.
+`POST /{agent_id}/trigger` starts a Company OS run of an `active` agent, or answers `409`
+with the reason, for example that the agent is already running.
+
+`POST /{agent_id}/wakeup` stores a request and tries to start a run for it at once. When
+that is not possible the request stays pending, and the poll of the Company OS scheduler
+(every 5 seconds) offers it again: after the current run has ended, and after the agent is
+switched on or resumed.
+
+- One request per run: the highest priority first, then the oldest. An explicit trigger
+  takes the next request with it. Cron and event runs of Company OS take none.
+- Only `task_id` of the request's context reaches the run.
+- A request counts as consumed when its run is claimed (`llc/scheduler/run_status.py`), in
+  the same transaction. If the run loses the claim to another run, or never starts, the
+  request stays pending.
+- A budget pause deletes the requests that are pending at that moment
+  (`services/budget_policy.py::pause_agent`). Requests made during the pause stay.
 
 The Company OS dispatch gate (`llc/scheduler/dispatch_gate.py`) reads the state kept here:
 
@@ -110,7 +123,7 @@ Two limits on a normal start:
 1. `_heartbeat_loop` sleeps for `interval_seconds`, then calls `_run_once`.
 2. `_run_once` calls `_start_run`, `_invoke_agent`, and `_finalize_run` in sequence.
 3. `_start_run` creates a `HeartbeatRun` row with `status=RUNNING`, consumes the
-   highest-priority pending `AgentWakeupRequest` (if any, its trigger overrides
+   next pending `AgentWakeupRequest`, by priority, then age (if any, its trigger overrides
    INTERVAL), appends a `run_started` event, and publishes
    `heartbeat_run_started` over the live-event channel.
 4. `_invoke_agent` wraps `_execute_agent` with `asyncio.wait_for(timeout)`.
