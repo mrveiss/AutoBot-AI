@@ -11,9 +11,13 @@ The message holds the file name only; the path is in the log.
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.redaction import safe_log_text
 from config.config_masks import MaskedValueError
 from config.config_removal import ConfigRemovalRefused
 from config.loader import ConfigFileUnloadableError
+
+logger = get_logger(__name__)
 
 
 def register_config_file_handlers(app: FastAPI) -> None:
@@ -21,6 +25,7 @@ def register_config_file_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(ConfigFileUnloadableError)
     async def _config_file_unloadable(request: Request, exc: ConfigFileUnloadableError) -> JSONResponse:
+        logger.error("config file not written on %s %s: %s", request.method, request.url.path, safe_log_text(exc))
         return JSONResponse(status_code=500, content={"detail": str(exc)})
 
     @app.exception_handler(MaskedValueError)
