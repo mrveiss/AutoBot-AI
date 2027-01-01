@@ -50,8 +50,8 @@ def _new(**fields) -> SimpleNamespace:
     return SimpleNamespace(name="desk", **fields)
 
 
-async def test_each_kind_stores_the_columns_it_stored_before():
-    rdp = _new(password=None, port=3389, auth_method="pam", extra_data={"a": 1})
+async def test_each_kind_stores_its_columns():
+    rdp = _new(password=None, port=3389, auth_method="pam", extra_data={})
     vnc = _new(password="pw", port=None, display_number=None, vnc_port=None, vnc_type="desktop")
     vnc.websockify_enabled, vnc.extra_data = True, None
     with _stand_ins() as (row, _):
@@ -63,6 +63,7 @@ async def test_each_kind_stores_the_columns_it_stored_before():
     assert stored_rdp == common | {
         "credential_type": "rdp",
         "encrypted_password": None,
+        "encrypted_data": None,
         "port": 3389,
         "vnc_type": "pam",
         "websockify_enabled": False,
@@ -97,3 +98,49 @@ async def test_a_missing_credential_is_neither_updated_nor_deleted(service):
 
     db.commit.assert_not_awaited()
     invalidate.assert_not_called()
+
+
+_EXTRA = {"gateway_key": "plain-value"}
+
+
+def _write(**fields) -> SimpleNamespace:
+    """A create or update body of either kind: every column field, unset unless given."""
+    unset = dict.fromkeys(
+        ("name", "password", "port", "auth_method", "is_active", "display_number", "vnc_port", "websockify_enabled"),
+    )
+    return SimpleNamespace(**unset | {"vnc_type": "desktop", "extra_data": None} | fields)
+
+
+@pytest.mark.parametrize("service", ["rdp_credential_service", "vnc_credential_service"])
+async def test_extra_data_is_stored_encrypted_on_create_and_update(service):
+    credential = MagicMock()
+    with _stand_ins() as (row, _):
+        created = _write(password="pw", extra_data=_EXTRA)  # pragma: allowlist secret
+        await getattr(real, service).create_credential(_db(object()), "n1", created)
+        await getattr(real, service).update_credential(_db(credential), "c1", _write(extra_data=_EXTRA))
+
+    assert row.call_args.kwargs["encrypted_data"] == f"sealed:{_EXTRA}"
+    assert credential.encrypted_data == f"sealed:{_EXTRA}"
+
+
+@pytest.mark.parametrize("service", ["rdp_credential_service", "vnc_credential_service"])
+async def test_an_update_without_extra_data_keeps_the_stored_value(service):
+    credential = SimpleNamespace(encrypted_data="sealed:before")
+    with _stand_ins():
+        await getattr(real, service).update_credential(_db(credential), "c1", _write(name="new name"))
+
+    assert credential.encrypted_data == "sealed:before"
+
+
+@pytest.mark.parametrize(
+    ("service", "schema"),
+    [("rdp_credential_service", "RDPCredentialResponse"), ("vnc_credential_service", "VNCCredentialResponse")],
+)
+def test_no_response_carries_the_stored_extra_data(service, schema):
+    # models.schemas is stubbed here, so what the service hands the schema is what is checked.
+    credential = MagicMock(encrypted_data="sealed:blob")
+    with patch.object(real, schema) as response:
+        getattr(real, service).to_response(credential)
+
+    assert not {"extra_data", "encrypted_data"} & set(response.call_args.kwargs)
+    assert "sealed:blob" not in response.call_args.kwargs.values()

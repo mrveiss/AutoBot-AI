@@ -15,19 +15,11 @@ from typing import Any, Dict, List
 from uuid import UUID
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.ssot_config import config
-from knowledge.pipeline.base import BaseCognifier, CognifyError, PipelineContext
-from knowledge.pipeline.cognifiers.llm_utils import (
-    batched_chunk_extract,
-    parse_llm_json_response,
-)
+from knowledge.pipeline.base import CognifyError, PipelineContext
+from knowledge.pipeline.cognifiers.chunk_extractor import ChunkExtractor
 from knowledge.pipeline.models.chunk import ProcessedChunk
 from knowledge.pipeline.models.entity import Entity, EntityType
 from knowledge.pipeline.registry import TaskRegistry
-from llm_shared.admission import AdmissionPriority
-from llm_shared.response_failure import response_failed
-from llm_shared.types import LLMType
-from services.llm_service import get_llm_service
 
 logger = get_logger(__name__)
 
@@ -92,8 +84,11 @@ Chunks:
 
 
 @TaskRegistry.register_cognifier("extract_entities")
-class EntityExtractor(BaseCognifier):
+class EntityExtractor(ChunkExtractor):
     """Extract named entities from text chunks using LLM or NLP (spaCy)."""
+
+    label = "Entity"
+    batch_prompt = ENTITY_EXTRACTION_BATCH_PROMPT
 
     def __init__(
         self,
@@ -109,10 +104,7 @@ class EntityExtractor(BaseCognifier):
             mode: Extraction mode — "llm", "nlp", or "auto"
             nlp_threshold: Chunk count above which auto selects NLP (Issue #2025)
         """
-        self.batch_size = batch_size
-        self.mode = mode
-        self.nlp_threshold = nlp_threshold
-        self.llm = get_llm_service()
+        super().__init__(batch_size, mode, nlp_threshold)
         self._nlp_model: Any | None = None
 
     def _get_nlp(self) -> Any:
@@ -127,20 +119,6 @@ class EntityExtractor(BaseCognifier):
 
             self._nlp_model = spacy.load("en_core_web_sm")
         return self._nlp_model
-
-    def _select_mode(self, chunks: List[ProcessedChunk]) -> str:
-        """
-        Select extraction mode based on chunk count and configured mode (Issue #2025).
-
-        Args:
-            chunks: Input chunks
-
-        Returns:
-            "nlp" or "llm"
-        """
-        if self.mode != "auto":
-            return self.mode
-        return "nlp" if len(chunks) > self.nlp_threshold else "llm"
 
     def _nlp_extract(self, chunks: List[ProcessedChunk], document_id: UUID | None) -> List[Entity]:
         """
@@ -275,11 +253,7 @@ class EntityExtractor(BaseCognifier):
         systematically broken prompt or LLM config rather than isolated transients
         (#10645 — total-extraction failure must not be a silent empty graph).
         """
-        all_entities: List[Entity] = []
-        for i in range(0, len(chunks), self.batch_size):
-            batch = chunks[i : i + self.batch_size]
-            batch_entities = await self._process_batch(batch, context)
-            all_entities.extend(batch_entities)
+        all_entities: List[Entity] = await self._in_batches(chunks, context)
         merged = self._merge_entities(all_entities)
         if chunks and not merged:
             raise CognifyError(
@@ -295,14 +269,10 @@ class EntityExtractor(BaseCognifier):
         fallback) so K chunks cost one round-trip instead of K. The helper runs
         the legacy per-chunk loop itself when the config flag is disabled (#11090).
         """
-        return await batched_chunk_extract(
+        return await self._batched_extract(
             chunks,
-            llm=self.llm,
-            batch_prompt_template=ENTITY_EXTRACTION_BATCH_PROMPT,
-            llm_type=LLMType.EXTRACTION,
-            max_chunk_chars=config.cognifier_batch_max_chunk_chars,
-            convert=lambda raw, chunk: self._convert_to_entities(raw, chunk, context.document_id),
-            extract_one=lambda chunk: self._extract_from_chunk(chunk, context),
+            lambda raw, chunk: self._convert_to_entities(raw, chunk, context.document_id),
+            lambda chunk: self._extract_from_chunk(chunk, context),
         )
 
     async def _extract_from_chunk(self, chunk: ProcessedChunk, context: PipelineContext) -> List[Entity]:
@@ -313,21 +283,7 @@ class EntityExtractor(BaseCognifier):
         KeyError) and parse errors (malformed JSON → JSONDecodeError) are
         re-raised so they surface as bugs rather than silent empties (#10645).
         """
-        prompt = ENTITY_EXTRACTION_PROMPT.format(text=chunk.content)
-        try:
-            response = await self.llm.chat(
-                [{"role": "user", "content": prompt}],
-                llm_type=LLMType.EXTRACTION,
-                structured_output=True,
-                priority=AdmissionPriority.BACKGROUND,
-            )
-        except Exception as e:
-            logger.error("Entity extraction LLM call failed (transient): %s", e)
-            return []
-        if response_failed(response, what="Entity extraction"):
-            return []
-        parsed = parse_llm_json_response(response.content, strict=True)
-        raw_entities = parsed if isinstance(parsed, list) else []
+        raw_entities = await self._raw_items(ENTITY_EXTRACTION_PROMPT.format(text=chunk.content), chunk)
         return self._convert_to_entities(raw_entities, chunk, context.document_id)
 
     def _convert_to_entities(
@@ -357,19 +313,6 @@ class EntityExtractor(BaseCognifier):
             except Exception as e:
                 logger.warning("Failed to create entity: %s", e)
         return entities
-
-    def _parse_llm_response(self, content: str) -> list:
-        """
-        Parse LLM JSON response for entity extraction. Delegates to shared util.
-
-        Args:
-            content: Raw LLM response text
-
-        Returns:
-            Parsed list of entity dicts, or empty list on failure
-        """
-        parsed = parse_llm_json_response(content)
-        return parsed if isinstance(parsed, list) else []
 
     def _normalize_name(self, name: str) -> str:
         """Normalize entity name for deduplication."""

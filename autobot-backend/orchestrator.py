@@ -627,7 +627,7 @@ class Orchestrator(_DeprecatedRequestMixin):
                 detail=self.classification_detail,
             )
         try:
-            result = await self.classification_agent.classify_user_request(user_request)
+            result = await self.classification_agent.classify_request(user_request)
             return ComplexityVerdict(complexity=result.complexity, state=ClassificationState.CLASSIFIED)
         except Exception as e:
             # A classifier that builds but raises on every request is the most

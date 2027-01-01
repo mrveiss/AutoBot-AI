@@ -262,14 +262,9 @@
 1|other|autobot-backend/knowledge/connectors/onedrive.py|https://graph.microsoft.com/v1.0
 1|other|autobot-backend/knowledge/index.py|offset=0
 1|other|autobot-backend/knowledge/metadata.py|50
-1|other|autobot-backend/knowledge/pipeline/cognifiers/causal_relationship_extractor.py|"user"
 2|other|autobot-backend/knowledge/pipeline/cognifiers/context_generator.py|"user"
-1|other|autobot-backend/knowledge/pipeline/cognifiers/entity_extractor.py|"user"
-1|other|autobot-backend/knowledge/pipeline/cognifiers/event_extractor.py|"user"
-1|other|autobot-backend/knowledge/pipeline/cognifiers/fact_extractor.py|"user"
 1|other|autobot-backend/knowledge/pipeline/cognifiers/llm_utils.py|"user"
 1|other|autobot-backend/knowledge/pipeline/cognifiers/recursive_summarizer.py|"user"
-1|other|autobot-backend/knowledge/pipeline/cognifiers/relationship_extractor.py|"user"
 1|other|autobot-backend/knowledge/pipeline/cognifiers/summarizer.py|"user"
 1|other|autobot-backend/knowledge/search.py|10
 3|other|autobot-backend/knowledge/search_components/agentic_search.py|5

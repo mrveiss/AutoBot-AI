@@ -19,6 +19,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_types import TaskComplexity
 from constants.threshold_constants import LLMDefaults
 from llm_shared.response_failure import response_failed
+from orchestration.orchestrator_stubs import classification_payload
 from services.llm_default_route import OLLAMA_ONLY
 from task_execution_tracker import Priority, TaskType, get_task_tracker
 
@@ -88,7 +89,7 @@ class _DeprecatedRequestMixin:
             target_llm_model = self._select_model_for_task(classification_result)
 
             if mode == OrchestrationMode.SIMPLE:
-                result = await self._process_simple_request(user_message, task_id, target_llm_model, context)
+                result = await self._process_simple_request(user_message, task_id, target_llm_model)
             else:
                 result = await self.run_workflow(user_request=user_message, context=context or {})
 
@@ -102,7 +103,7 @@ class _DeprecatedRequestMixin:
                 "success": True,
                 "result": result,
                 "processing_time": processing_time,
-                "classification": classification_result.to_dict() if classification_result else None,
+                "classification": classification_payload(classification_result) if classification_result else None,
                 "model_used": target_llm_model,
                 "mode": mode.value,
             }
@@ -124,7 +125,7 @@ class _DeprecatedRequestMixin:
         if not self.classification_agent:
             return None
         try:
-            result = await self.classification_agent.classify_user_request(user_message)
+            result = await self.classification_agent.classify_request(user_message)
             logger.info("Task classified: %s complexity", result.complexity.value)
             return result
         except Exception as e:
@@ -140,15 +141,12 @@ class _DeprecatedRequestMixin:
             return model
         return self.config.orchestrator_llm_model
 
-    async def _process_simple_request(
-        self, user_message: str, task_id: str, model: str, context: Dict | None
-    ) -> Dict[str, Any]:
+    async def _process_simple_request(self, user_message: str, task_id: str, model: str) -> Dict[str, Any]:
         response = await self.llm_service.chat(
             [{"role": "user", "content": user_message}],
             model_name=model,
             provider_name=OLLAMA_ONLY,  # our configured Ollama models (#23730)
             max_tokens=LLMDefaults.ENRICHED_MAX_TOKENS,
-            context=context,
         )
         if response_failed(response, what="Orchestrator simple request"):
             raise RuntimeError("LLM call returned an error response")

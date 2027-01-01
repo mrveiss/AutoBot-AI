@@ -238,7 +238,7 @@ Respond with valid JSON:
         start_time = time.time()
 
         # Get keyword-based classification as fallback
-        keyword_result = self.keyword_classifier.classify_request(user_message)
+        keyword_result = await asyncio.to_thread(self.keyword_classifier.classify_request, user_message)
 
         try:
             # Try Gemma classification (via dedup cache — Issue #8164)

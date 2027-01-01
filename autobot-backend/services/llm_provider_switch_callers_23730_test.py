@@ -222,7 +222,7 @@ def test_the_orchestrator_simple_request_names_ollama():
     chat = _chat_double()
     owner = SimpleNamespace(llm_service=SimpleNamespace(chat=chat))
 
-    asyncio.run(_DeprecatedRequestMixin._process_simple_request(owner, "q", "t", "m", None))
+    asyncio.run(_DeprecatedRequestMixin._process_simple_request(owner, "q", "t", "m"))
 
     assert chat.await_args.kwargs["provider_name"] is llm_default_route.OLLAMA_ONLY
 

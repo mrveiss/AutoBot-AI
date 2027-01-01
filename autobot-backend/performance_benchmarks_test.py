@@ -362,7 +362,7 @@ class TestOrchestratorPerformance:
         # different path depending on the environment. Bind a double so the
         # measured path is the same everywhere and never reaches a provider.
         self.orchestrator.classification_agent = MagicMock(
-            classify_user_request=AsyncMock(return_value=MagicMock(complexity=TaskComplexity.COMPLEX))
+            classify_request=AsyncMock(return_value=MagicMock(complexity=TaskComplexity.COMPLEX))
         )
 
     async def test_orchestrator_task_planning_performance(self):

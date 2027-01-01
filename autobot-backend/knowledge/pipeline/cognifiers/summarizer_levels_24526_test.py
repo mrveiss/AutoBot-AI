@@ -51,8 +51,18 @@ async def test_the_three_levels_are_linked(cls):
     assert context.summaries[3].parent_summary_id == context.summaries[-1].id
 
 
-async def test_an_empty_answer_stores_no_summary():
+def _answering(content):
     summarizer = _bare(HierarchicalSummarizer)
-    summarizer._generate_parsed = AsyncMock(return_value={"summary": "", "key_topics": [], "key_entities": []})
+    reply = SimpleNamespace(content=content, error=None)
+    summarizer.llm = SimpleNamespace(chat=AsyncMock(return_value=reply))
+    return summarizer
 
-    assert await summarizer._summarize_text("some text", [uuid4()], uuid4(), "chunk", 50, {}) is None
+
+async def test_an_empty_answer_stores_no_summary():
+    assert await _answering("")._summarize_text("some text", [uuid4()], uuid4(), "chunk", 50, {}) is None
+
+
+async def test_an_unparsable_answer_is_stored_as_the_summary_text():
+    stored = await _answering("plain words")._summarize_text("some text", [uuid4()], uuid4(), "chunk", 50, {})
+
+    assert stored.content == "plain words"

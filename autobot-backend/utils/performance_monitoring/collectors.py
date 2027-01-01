@@ -38,7 +38,7 @@ from utils.performance_monitoring.metrics import (
     SystemPerformanceMetrics,
 )
 from utils.performance_monitoring.npu_worker_stats import npu_metric_fields
-from utils.performance_monitoring.types import AUTOBOT_PROCESS_KEYWORDS
+from utils.performance_monitoring.types import AUTOBOT_PROCESS_KEYWORDS, CRITICAL_SERVICE_STATUSES
 
 logger = get_logger(__name__)
 
@@ -268,7 +268,7 @@ class ServiceCollector:
 
     def _calculate_health_score(self, status: str, response_time_ms: float) -> float:
         """Calculate service health score."""
-        if status == "critical":
+        if status in CRITICAL_SERVICE_STATUSES:  # down, by either monitor's word for it
             return 0.0
         if status == "degraded":
             return 60.0

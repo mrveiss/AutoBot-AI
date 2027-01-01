@@ -15,21 +15,15 @@ from typing import Any, Dict, List, get_args
 from uuid import UUID
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.ssot_config import config
-from knowledge.pipeline.base import BaseCognifier, PipelineContext
+from knowledge.pipeline.base import PipelineContext
+from knowledge.pipeline.cognifiers.chunk_extractor import ChunkExtractor
 from knowledge.pipeline.cognifiers.llm_utils import (
-    batched_chunk_extract,
     literal_prompt_list,
-    parse_llm_json_response,
     render_prompt_sentinels,
 )
 from knowledge.pipeline.models.chunk import ProcessedChunk
 from knowledge.pipeline.models.fact import FactType, PipelineAtomicFact
 from knowledge.pipeline.registry import TaskRegistry
-from llm_shared.admission import AdmissionPriority
-from llm_shared.response_failure import response_failed
-from llm_shared.types import LLMType
-from services.llm_service import get_llm_service
 
 logger = get_logger(__name__)
 
@@ -131,8 +125,11 @@ VALID_FACT_TYPES = frozenset(_FACT_TYPES)
 
 
 @TaskRegistry.register_cognifier("extract_facts")
-class FactExtractor(BaseCognifier):
+class FactExtractor(ChunkExtractor):
     """Extract atomic facts from text chunks using LLM or NLP patterns."""
+
+    label = "Fact"
+    batch_prompt = FACT_EXTRACTION_BATCH_PROMPT
 
     def __init__(
         self,
@@ -150,25 +147,8 @@ class FactExtractor(BaseCognifier):
             nlp_threshold: Chunk count above which auto selects NLP
             use_patterns: Whether to use regex patterns for NLP mode
         """
-        self.batch_size = batch_size
-        self.mode = mode
-        self.nlp_threshold = nlp_threshold
+        super().__init__(batch_size, mode, nlp_threshold)
         self.use_patterns = use_patterns
-        self.llm = get_llm_service()
-
-    def _select_mode(self, chunks: List[ProcessedChunk]) -> str:
-        """
-        Select extraction mode based on chunk count (Issue #3395).
-
-        Args:
-            chunks: Input chunks
-
-        Returns:
-            "nlp" or "llm"
-        """
-        if self.mode != "auto":
-            return self.mode
-        return "nlp" if len(chunks) > self.nlp_threshold else "llm"
 
     def _nlp_extract(self, chunks: List[ProcessedChunk], document_id: UUID | None) -> List[PipelineAtomicFact]:
         """
@@ -244,21 +224,12 @@ class FactExtractor(BaseCognifier):
         if selected == "nlp":
             all_facts = self._nlp_extract(chunks, context.document_id)
         else:
-            all_facts = await self._llm_process(chunks, context)
+            all_facts = await self._in_batches(chunks, context)
 
         dedup_facts = self._deduplicate_facts(all_facts)
         context.facts = dedup_facts
         logger.info("Extracted %d atomic facts", len(dedup_facts))
         return context
-
-    async def _llm_process(self, chunks: List[ProcessedChunk], context: PipelineContext) -> List[PipelineAtomicFact]:
-        """Run LLM-based fact extraction over all chunks in batches."""
-        all_facts: List[PipelineAtomicFact] = []
-        for i in range(0, len(chunks), self.batch_size):
-            batch = chunks[i : i + self.batch_size]
-            batch_facts = await self._process_batch(batch, context)
-            all_facts.extend(batch_facts)
-        return all_facts
 
     async def _process_batch(self, chunks: List[ProcessedChunk], context: PipelineContext) -> List[PipelineAtomicFact]:
         """Extract facts for a batch in ONE LLM call when batching is on (#10647/#11017).
@@ -271,14 +242,10 @@ class FactExtractor(BaseCognifier):
         fix. ``batched_chunk_extract`` honors the flag itself, running the legacy
         per-chunk loop when it is disabled (#11090).
         """
-        return await batched_chunk_extract(
+        return await self._batched_extract(
             chunks,
-            llm=self.llm,
-            batch_prompt_template=FACT_EXTRACTION_BATCH_PROMPT,
-            llm_type=LLMType.EXTRACTION,
-            max_chunk_chars=config.cognifier_batch_max_chunk_chars,
-            convert=lambda raw, chunk: self._convert_to_facts(raw, chunk, context.document_id),
-            extract_one=lambda chunk: self._extract_from_chunk(chunk, context),
+            lambda raw, chunk: self._convert_to_facts(raw, chunk, context.document_id),
+            lambda chunk: self._extract_from_chunk(chunk, context),
         )
 
     async def _extract_from_chunk(self, chunk: ProcessedChunk, context: PipelineContext) -> List[PipelineAtomicFact]:
@@ -288,20 +255,7 @@ class FactExtractor(BaseCognifier):
         Format and parse errors are re-raised (#10645).
         """
         prompt = FACT_EXTRACTION_PROMPT.format(text=chunk.content[:MAX_CHUNK_CHARS])
-        try:
-            response = await self.llm.chat(
-                [{"role": "user", "content": prompt}],
-                llm_type=LLMType.EXTRACTION,
-                structured_output=True,
-                priority=AdmissionPriority.BACKGROUND,
-            )
-        except Exception as e:
-            logger.error("Fact extraction LLM call failed (transient) for chunk %s: %s", chunk.id, e)
-            return []
-        if response_failed(response, what="Fact extraction"):
-            return []
-        parsed = parse_llm_json_response(response.content, strict=True)
-        raw_facts = parsed if isinstance(parsed, list) else []
+        raw_facts = await self._raw_items(prompt, chunk)
         return self._convert_to_facts(raw_facts, chunk, context.document_id)
 
     def _convert_to_facts(

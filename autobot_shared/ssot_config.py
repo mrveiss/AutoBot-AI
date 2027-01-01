@@ -700,9 +700,6 @@ class RedisConfig(RedactedSettings):
         extra="ignore",
     )
 
-    # Enable/disable Redis
-    enabled: bool = Field(default=True, alias="AUTOBOT_REDIS_ENABLED")
-
     # Database numbers are NOT here (#19232): redis-databases.yaml plus the
     # AUTOBOT_REDIS_DB_<NAME> overrides form the one table, read through
     # autobot_shared.redis_management.database_names.database_number.

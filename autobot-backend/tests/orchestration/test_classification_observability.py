@@ -69,9 +69,7 @@ def test_unavailable_classifier_reports_unavailable_not_a_verdict():
 
 def test_a_real_complex_verdict_is_distinguishable_from_the_fallback():
     """Same complexity, different provenance — the two must not compare equal."""
-    agent = SimpleNamespace(
-        classify_user_request=lambda _r: _completed(SimpleNamespace(complexity=TaskComplexity.COMPLEX))
-    )
+    agent = SimpleNamespace(classify_request=lambda _r: _completed(SimpleNamespace(complexity=TaskComplexity.COMPLEX)))
     judged = _verdict(_StubOrchestrator(agent, ClassificationAvailability.AVAILABLE))
     defaulted = _verdict(_StubOrchestrator(None, ClassificationAvailability.UNAVAILABLE_IMPORT, "not importable"))
 
@@ -85,7 +83,7 @@ def test_classifier_raising_is_its_own_state():
     def _boom(_request):
         raise RuntimeError("model timeout")
 
-    orch = _StubOrchestrator(SimpleNamespace(classify_user_request=_boom), ClassificationAvailability.AVAILABLE)
+    orch = _StubOrchestrator(SimpleNamespace(classify_request=_boom), ClassificationAvailability.AVAILABLE)
 
     verdict = _verdict(orch)
 
@@ -99,9 +97,7 @@ def test_classifier_raising_is_its_own_state():
 
 def test_a_simple_request_is_still_classified_simple():
     """The guard must not turn every request into a fallback."""
-    agent = SimpleNamespace(
-        classify_user_request=lambda _r: _completed(SimpleNamespace(complexity=TaskComplexity.SIMPLE))
-    )
+    agent = SimpleNamespace(classify_request=lambda _r: _completed(SimpleNamespace(complexity=TaskComplexity.SIMPLE)))
 
     verdict = _verdict(_StubOrchestrator(agent, ClassificationAvailability.AVAILABLE))
 
@@ -255,7 +251,7 @@ def test_a_classifier_that_builds_then_always_raises_is_visible():
     def _boom(_request):
         raise RuntimeError("model timeout")
 
-    orch = _StubOrchestrator(SimpleNamespace(classify_user_request=_boom), ClassificationAvailability.AVAILABLE)
+    orch = _StubOrchestrator(SimpleNamespace(classify_request=_boom), ClassificationAvailability.AVAILABLE)
 
     _verdict(orch)
 
@@ -273,7 +269,7 @@ def test_last_state_tracks_the_most_recent_request():
             raise RuntimeError("transient")
         return _completed(SimpleNamespace(complexity=TaskComplexity.SIMPLE))
 
-    orch = _StubOrchestrator(SimpleNamespace(classify_user_request=_flaky), ClassificationAvailability.AVAILABLE)
+    orch = _StubOrchestrator(SimpleNamespace(classify_request=_flaky), ClassificationAvailability.AVAILABLE)
 
     _verdict(orch)
     assert orch.last_classification_state is ClassificationState.FAILED

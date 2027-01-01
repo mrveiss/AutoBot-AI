@@ -13,7 +13,7 @@ judges/__init__.py now imports from here instead of defining its own copy.
 import json
 import logging
 import re
-from typing import Any, Dict
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +67,7 @@ def repair_json_syntax(text: str) -> str:
     return _BARE_KEY_RE.sub(r'\1"\2"\3', repaired)
 
 
-def extract_json_object(raw_text: str) -> Dict[str, Any]:
+def extract_json_object(raw_text: str) -> Any:
     """Parse a JSON object from an LLM response, tolerating markdown code fences (#10672).
 
     structured_output=True makes supporting providers emit valid JSON; providers
@@ -80,13 +80,13 @@ def extract_json_object(raw_text: str) -> Dict[str, Any]:
     4. Common syntax repair — trailing commas, bare keys, then a last-resort
        single→double quote swap for python-repr style objects (#11688).
 
-    Raises json.JSONDecodeError on genuinely unparseable text.
+    A prompt that asks for a JSON array gets a list back through the same tiers (#17274).
 
     Args:
         raw_text: Raw LLM response content, possibly wrapped in markdown fences.
 
     Returns:
-        Parsed JSON as a Python dict.
+        Parsed JSON: a dict for an object, a list for an array.
 
     Raises:
         json.JSONDecodeError: If the text cannot be parsed as JSON.

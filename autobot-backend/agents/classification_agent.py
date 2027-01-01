@@ -297,7 +297,7 @@ workflow complexity."""
         Falls back to keyword-based classification if LLM fails.
         """
         # Get keyword-based classification first as fallback
-        keyword_result = self.keyword_classifier.classify_request(user_message)
+        keyword_result = await asyncio.to_thread(self.keyword_classifier.classify_request, user_message)
 
         try:
             # Try to get LLM analysis

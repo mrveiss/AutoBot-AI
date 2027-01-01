@@ -47,7 +47,7 @@ def test_config_stub_redis_config_has_no_attribute_error(no_manager):
     """
     result = config_pkg._ConfigStub().get_redis_config()
 
-    assert isinstance(result["enabled"], bool)
+    assert "enabled" not in result  # Redis is required (#23734)
     assert isinstance(result["db"], int)
     assert "host" in result
     assert "port" in result

@@ -15,21 +15,15 @@ extraction with condition detection and evidence tracking.
 from typing import Any, Dict, List, get_args
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.ssot_config import config
-from knowledge.pipeline.base import BaseCognifier, PipelineContext
+from knowledge.pipeline.base import PipelineContext
+from knowledge.pipeline.cognifiers.chunk_extractor import ChunkExtractor
 from knowledge.pipeline.cognifiers.llm_utils import (
-    batched_chunk_extract,
     literal_prompt_list,
-    parse_llm_json_response,
     render_prompt_sentinels,
 )
 from knowledge.pipeline.models.causal_edge import CausalEdge, EffectType
 from knowledge.pipeline.models.chunk import ProcessedChunk
 from knowledge.pipeline.registry import TaskRegistry
-from llm_shared.admission import AdmissionPriority
-from llm_shared.response_failure import response_failed
-from llm_shared.types import LLMType
-from services.llm_service import get_llm_service
 
 logger = get_logger(__name__)
 
@@ -145,7 +139,7 @@ REJECT_PATTERNS = {
 
 
 @TaskRegistry.register_cognifier("extract_causal_relationships")
-class CausalRelationshipExtractor(BaseCognifier):
+class CausalRelationshipExtractor(ChunkExtractor):
     """
     Extract causal relationships from text chunks using LLM guidance.
 
@@ -154,6 +148,9 @@ class CausalRelationshipExtractor(BaseCognifier):
 
     Issue #3395: Causal knowledge extraction for RAG graph structure.
     """
+
+    label = "Causal"
+    batch_prompt = CAUSAL_EXTRACTION_BATCH_PROMPT
 
     def __init__(
         self,
@@ -171,25 +168,8 @@ class CausalRelationshipExtractor(BaseCognifier):
             nlp_threshold: Chunk count above which auto selects NLP
             min_confidence: Minimum confidence threshold for results (0.0-1.0)
         """
-        self.batch_size = batch_size
-        self.mode = mode
-        self.nlp_threshold = nlp_threshold
+        super().__init__(batch_size, mode, nlp_threshold)
         self.min_confidence = min_confidence
-        self.llm = get_llm_service()
-
-    def _select_mode(self, chunks: List[ProcessedChunk]) -> str:
-        """
-        Select extraction mode based on chunk count.
-
-        Args:
-            chunks: Input chunks
-
-        Returns:
-            "nlp" or "llm"
-        """
-        if self.mode != "auto":
-            return self.mode
-        return "nlp" if len(chunks) > self.nlp_threshold else "llm"
 
     async def process(self, context: PipelineContext) -> PipelineContext:
         """
@@ -212,7 +192,7 @@ class CausalRelationshipExtractor(BaseCognifier):
         if selected == "nlp":
             causal_edges = self._nlp_extract(chunks, context.document_id)
         else:
-            causal_edges = await self._llm_process(chunks, context)
+            causal_edges = await self._in_batches(chunks, context)
 
         # Store in context (extend existing list if any)
         if not hasattr(context, "causal_edges"):
@@ -307,24 +287,6 @@ class CausalRelationshipExtractor(BaseCognifier):
 
         return edges
 
-    async def _llm_process(self, chunks: List[ProcessedChunk], context: PipelineContext) -> List[CausalEdge]:
-        """
-        Run LLM-based extraction over chunks in batches.
-
-        Args:
-            chunks: Chunks to process
-            context: Pipeline context
-
-        Returns:
-            List of extracted causal edges
-        """
-        all_edges: List[CausalEdge] = []
-        for i in range(0, len(chunks), self.batch_size):
-            batch = chunks[i : i + self.batch_size]
-            batch_edges = await self._process_batch(batch, context)
-            all_edges.extend(batch_edges)
-        return all_edges
-
     async def _process_batch(self, chunks: List[ProcessedChunk], context: PipelineContext) -> List[CausalEdge]:
         """Extract causal edges for a batch in ONE LLM call when batching is on (#10598).
 
@@ -332,14 +294,10 @@ class CausalRelationshipExtractor(BaseCognifier):
         fallback) so K chunks cost one round-trip instead of K. The helper runs
         the legacy per-chunk loop itself when the config flag is disabled (#11090).
         """
-        return await batched_chunk_extract(
+        return await self._batched_extract(
             chunks,
-            llm=self.llm,
-            batch_prompt_template=CAUSAL_EXTRACTION_BATCH_PROMPT,
-            llm_type=LLMType.EXTRACTION,
-            max_chunk_chars=config.cognifier_batch_max_chunk_chars,
-            convert=lambda raw, chunk: self._convert_to_causal_edges(raw, chunk, context.document_id),
-            extract_one=lambda chunk: self._extract_from_chunk(chunk, context),
+            lambda raw, chunk: self._convert_to_causal_edges(raw, chunk, context.document_id),
+            lambda chunk: self._extract_from_chunk(chunk, context),
         )
 
     async def _extract_from_chunk(self, chunk: ProcessedChunk, context: PipelineContext) -> List[CausalEdge]:
@@ -353,24 +311,7 @@ class CausalRelationshipExtractor(BaseCognifier):
         Returns:
             List of causal edges from chunk
         """
-        prompt = CAUSAL_EXTRACTION_PROMPT.format(text=chunk.content)
-        try:
-            response = await self.llm.chat(
-                [{"role": "user", "content": prompt}],
-                llm_type=LLMType.EXTRACTION,
-                structured_output=True,
-                priority=AdmissionPriority.BACKGROUND,
-            )
-            if response_failed(response, what="Causal extraction"):
-                return []
-            # #10645: parse strictly so malformed JSON surfaces as an error
-            # rather than being silently coerced; a bad response for one chunk
-            # must not crash the whole document pipeline, so log + skip it.
-            parsed = parse_llm_json_response(response.content, strict=True)
-        except Exception as e:
-            logger.error("Causal extraction failed for chunk (skipping): %s", e)
-            return []
-        raw_edges = parsed if isinstance(parsed, list) else []
+        raw_edges = await self._raw_items(CAUSAL_EXTRACTION_PROMPT.format(text=chunk.content), chunk)
         return self._convert_to_causal_edges(raw_edges, chunk, context.document_id)
 
     def _convert_to_causal_edges(

@@ -13,21 +13,15 @@ from itertools import combinations
 from typing import Any, Dict, List, Set, Tuple
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.ssot_config import config
-from knowledge.pipeline.base import BaseCognifier, PipelineContext
+from knowledge.pipeline.base import PipelineContext
+from knowledge.pipeline.cognifiers.chunk_extractor import ChunkExtractor
 from knowledge.pipeline.cognifiers.llm_utils import (
-    batched_chunk_extract,
     build_entity_map,
-    parse_llm_json_response,
 )
 from knowledge.pipeline.models.chunk import ProcessedChunk
 from knowledge.pipeline.models.entity import Entity
 from knowledge.pipeline.models.relationship import Relationship, RelationType
 from knowledge.pipeline.registry import TaskRegistry
-from llm_shared.admission import AdmissionPriority
-from llm_shared.response_failure import response_failed
-from llm_shared.types import LLMType
-from services.llm_service import get_llm_service
 
 logger = get_logger(__name__)
 
@@ -95,8 +89,11 @@ NLP_KEYWORD_PATTERNS: Dict[str, str] = {
 
 
 @TaskRegistry.register_cognifier("extract_relationships")
-class RelationshipExtractor(BaseCognifier):
+class RelationshipExtractor(ChunkExtractor):
     """Extract relationships between entities using LLM or NLP mode."""
+
+    label = "Relationship"
+    batch_prompt = RELATIONSHIP_EXTRACTION_BATCH_PROMPT
 
     def __init__(
         self,
@@ -112,25 +109,7 @@ class RelationshipExtractor(BaseCognifier):
             mode: Extraction mode — "llm", "nlp", or "auto"
             nlp_threshold: Chunk count above which auto selects NLP (#2052)
         """
-        self.batch_size = batch_size
-        self.mode = mode
-        self.nlp_threshold = nlp_threshold
-        self.llm = get_llm_service()
-
-    def _select_mode(self, chunks: List[ProcessedChunk]) -> str:
-        """
-        Choose extraction mode based on chunk count (#2052).
-
-        Uses the same unit (chunk count) as EntityExtractor so both
-        extractors select the same mode for the same input.
-
-        Args:
-            chunks: Chunks to be processed
-
-        Returns:
-            "nlp" when chunk count exceeds nlp_threshold, else "llm"
-        """
-        return "nlp" if len(chunks) > self.nlp_threshold else "llm"
+        super().__init__(batch_size, mode, nlp_threshold)
 
     async def process(self, context: PipelineContext) -> PipelineContext:
         """
@@ -149,19 +128,14 @@ class RelationshipExtractor(BaseCognifier):
             logger.warning("No entities for relationship extraction")
             return context
 
-        active_mode = self.mode if self.mode != "auto" else self._select_mode(chunks)
+        active_mode = self._select_mode(chunks)
         logger.info("Relationship extraction mode: %s", active_mode)
 
         if active_mode == "nlp":
             context.relationships = self._nlp_extract(chunks, entities)
         else:
             entity_map = build_entity_map(entities)
-            all_relationships: List[Relationship] = []
-            for i in range(0, len(chunks), self.batch_size):
-                batch = chunks[i : i + self.batch_size]
-                batch_rels = await self._process_batch(batch, entities, entity_map)
-                all_relationships.extend(batch_rels)
-            context.relationships = all_relationships
+            context.relationships = await self._in_batches(chunks, entities, entity_map)
 
         logger.info("Extracted %s relationships", len(context.relationships))
         return context
@@ -267,16 +241,12 @@ class RelationshipExtractor(BaseCognifier):
         entity-conditioning of the per-chunk path is preserved. The helper runs
         the legacy per-chunk loop itself when the config flag is disabled (#11090).
         """
-        return await batched_chunk_extract(
+        return await self._batched_extract(
             chunks,
-            llm=self.llm,
-            batch_prompt_template=RELATIONSHIP_EXTRACTION_BATCH_PROMPT,
-            llm_type=LLMType.EXTRACTION,
-            max_chunk_chars=config.cognifier_batch_max_chunk_chars,
-            convert=lambda raw, chunk: self._convert_to_relationships(
+            lambda raw, chunk: self._convert_to_relationships(
                 raw, chunk, self._chunk_scoped_entity_map(entities, chunk)
             ),
-            extract_one=lambda chunk: self._extract_from_chunk(chunk, entities, entity_map),
+            lambda chunk: self._extract_from_chunk(chunk, entities, entity_map),
             aux_of=lambda chunk: "Entities:\n" + self._format_entity_list(entities, chunk),
         )
 
@@ -302,34 +272,8 @@ class RelationshipExtractor(BaseCognifier):
         """
         entity_list = self._format_entity_list(entities, chunk)
         prompt = RELATIONSHIP_EXTRACTION_PROMPT.format(entities=entity_list, text=chunk.content)
-        try:
-            response = await self.llm.chat(
-                [{"role": "user", "content": prompt}],
-                llm_type=LLMType.EXTRACTION,
-                structured_output=True,
-                priority=AdmissionPriority.BACKGROUND,
-            )
-        except Exception as e:
-            logger.error("Relationship extraction LLM call failed (transient): %s", e)
-            return []
-        if response_failed(response, what="Relationship extraction"):
-            return []
-        parsed = parse_llm_json_response(response.content, strict=True)
-        raw_rels = parsed if isinstance(parsed, list) else []
+        raw_rels = await self._raw_items(prompt, chunk)
         return self._convert_to_relationships(raw_rels, chunk, entity_map)
-
-    def _parse_llm_response(self, content: str) -> list:
-        """
-        Parse LLM JSON response for relationship extraction. Delegates to shared util.
-
-        Args:
-            content: Raw LLM response text
-
-        Returns:
-            Parsed list of relationship dicts, or empty list on failure
-        """
-        parsed = parse_llm_json_response(content)
-        return parsed if isinstance(parsed, list) else []
 
     def _format_entity_list(self, entities: List[Entity], chunk: ProcessedChunk) -> str:
         """Format entity list for prompt (chunk-relevant only)."""

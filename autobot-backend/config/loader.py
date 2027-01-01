@@ -57,7 +57,6 @@ ENV_VAR_MAPPINGS = {
     "AUTOBOT_REDIS_PORT": ["memory", "redis", "port"],
     "AUTOBOT_REDIS_DB_MAIN": ["memory", "redis", "db"],
     "AUTOBOT_REDIS_PASSWORD": ["memory", "redis", "password"],
-    "AUTOBOT_REDIS_ENABLED": ["memory", "redis", "enabled"],
     # Knowledge base vector store (#23767); knowledge/chroma_settings.py refuses a value that hides existing vectors
     "AUTOBOT_CHROMADB_PATH": ["memory", "chromadb", "path"],
     "AUTOBOT_CHROMADB_COLLECTION": ["memory", "chromadb", "collection_name"],

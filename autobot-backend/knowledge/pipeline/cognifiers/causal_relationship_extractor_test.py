@@ -15,6 +15,7 @@ Covers:
 - Mode selection (auto, nlp, llm)
 """
 
+import json
 import sys
 from types import ModuleType
 from unittest.mock import AsyncMock, MagicMock
@@ -235,7 +236,7 @@ class TestLLMExtractionWithMocks:
 
     @pytest.mark.asyncio
     async def test_llm_handles_malformed_json(self) -> None:
-        """Malformed LLM JSON response is handled gracefully."""
+        """An unparsable reply raises, as in the other extractors (#10645)."""
         extractor = CausalRelationshipExtractor(mode="llm")
 
         mock_response = MagicMock()
@@ -246,10 +247,8 @@ class TestLLMExtractionWithMocks:
         chunk = _make_chunk("Some text")
         ctx = _make_context()
 
-        edges = await extractor._extract_from_chunk(chunk, ctx)
-
-        # Should return empty list, not crash
-        assert edges == []
+        with pytest.raises(json.JSONDecodeError):
+            await extractor._extract_from_chunk(chunk, ctx)
 
     @pytest.mark.asyncio
     async def test_llm_extracts_multiple_edges_from_response(self) -> None:

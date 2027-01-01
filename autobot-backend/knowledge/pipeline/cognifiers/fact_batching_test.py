@@ -134,9 +134,9 @@ async def test_single_chunk_skips_batching():
 @pytest.mark.asyncio
 async def test_flag_off_uses_legacy_per_chunk(monkeypatch):
     """cognifier_multichunk_batching=False → one LLM call PER chunk (no batching)."""
-    import knowledge.pipeline.cognifiers.fact_extractor as fx
+    from autobot_shared.ssot_config import config
 
-    monkeypatch.setattr(fx.config, "cognifier_multichunk_batching", False)
+    monkeypatch.setattr(config, "cognifier_multichunk_batching", False)
     c0, c1 = _chunk("c0"), _chunk("c1")
     ext = _extractor()
     ext.llm = types.SimpleNamespace(
@@ -156,9 +156,9 @@ async def test_flag_off_uses_legacy_per_chunk(monkeypatch):
 async def test_partial_batch_recovers_missing_chunk(monkeypatch):
     """A batch response missing an index recovers that chunk via per-chunk fallback
     instead of silently dropping it — inherited from the shared helper (#11012/#11017)."""
-    import knowledge.pipeline.cognifiers.fact_extractor as fx
+    from autobot_shared.ssot_config import config
 
-    monkeypatch.setattr(fx.config, "cognifier_multichunk_batching", True)
+    monkeypatch.setattr(config, "cognifier_multichunk_batching", True)
     c0, c1 = _chunk("c0"), _chunk("c1")
     ext = _extractor()
     # Batch reply omits index "1"; the per-chunk fallback for c1 returns a fact.

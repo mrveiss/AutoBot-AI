@@ -12,11 +12,13 @@ orchestrator.
 from dataclasses import dataclass
 
 try:
+    from agents.classification_agent import classification_payload
     from agents.gemma_classification_agent import GemmaClassificationAgent
 
     CLASSIFICATION_AVAILABLE = True
 except ImportError:
     CLASSIFICATION_AVAILABLE = False
+    classification_payload = None  # type: ignore[assignment]  # needed only with a built classifier
 
     class GemmaClassificationAgent:  # type: ignore[no-redef]
         """Placeholder when the classification agent can't be imported.
@@ -70,6 +72,7 @@ __all__ = [
     "AGENT_MANAGER_AVAILABLE",
     "GemmaClassificationAgent",
     "CLASSIFICATION_AVAILABLE",
+    "classification_payload",
     "WorkflowStep",
     "WORKFLOW_TYPES_AVAILABLE",
 ]

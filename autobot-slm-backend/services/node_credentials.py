@@ -78,6 +78,8 @@ class NodeCredentialService:
             credential_type=self.kind,
             name=data.name,
             is_active=True,
+            # Extra settings may hold secrets: stored encrypted for every kind (#24546).
+            encrypted_data=encrypt_data(data.extra_data) if data.extra_data else None,
             **self._new_columns(data),
         )
 
@@ -120,6 +122,8 @@ class NodeCredentialService:
             return None
 
         self._apply_update(credential, data)
+        if data.extra_data is not None:
+            credential.encrypted_data = encrypt_data(data.extra_data)
         credential.updated_at = datetime.now(timezone.utc)
         await db.commit()
         await db.refresh(credential)
@@ -237,7 +241,6 @@ class VNCCredentialService(NodeCredentialService):
         display_number = data.display_number or settings.vnc_default_display
         return {
             "encrypted_password": encrypt_data(data.password),
-            "encrypted_data": encrypt_data(data.extra_data) if data.extra_data else None,
             "port": data.port or settings.vnc_default_port,
             "vnc_type": data.vnc_type,
             "display_number": display_number,
@@ -261,8 +264,6 @@ class VNCCredentialService(NodeCredentialService):
             credential.websockify_enabled = data.websockify_enabled
         if data.is_active is not None:
             credential.is_active = data.is_active
-        if data.extra_data is not None:
-            credential.encrypted_data = encrypt_data(data.extra_data)
 
     async def get_connection_info(
         self, db: AsyncSession, credential_id: str, generate_token: bool = True

@@ -19,7 +19,6 @@ from uuid import UUID
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import AgentThresholds
 from knowledge.pipeline.base import PipelineContext
-from knowledge.pipeline.cognifiers.llm_utils import parse_llm_json_response
 from knowledge.pipeline.cognifiers.summarizer import SUMMARY_PROMPT, HierarchicalSummarizer
 from knowledge.pipeline.models.entity import Entity
 from knowledge.pipeline.models.summary import Summary, SummaryLevel
@@ -221,7 +220,4 @@ class RecursiveSummarizer(HierarchicalSummarizer):
             if is_admission_timeout(response):
                 failed[_ADMISSION_TIMEOUT_FLAG] = True
             return failed
-        raw = parse_llm_json_response(response.content, fallback_dict=True)
-        if isinstance(raw, dict):
-            return raw
-        return {"summary": "", "key_topics": [], "key_entities": []}
+        return self._parse_llm_response(response.content)

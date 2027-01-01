@@ -64,3 +64,8 @@ def test_the_summary_counts_the_healthy_services():
     metrics = {"services": [{"status": "healthy"}, {"status": "offline"}]}
 
     assert summarize_metrics(metrics) == "Services: 1/2 healthy"
+
+
+@pytest.mark.parametrize(("status", "score"), [("healthy", 100.0), ("offline", 0.0), ("critical", 0.0)])
+def test_a_service_that_is_down_scores_nothing(status, score):
+    assert ServiceCollector()._calculate_health_score(status, 10.0) == score

@@ -231,10 +231,8 @@ class TestAutoSelectsNlpForLargeInput:
         extractor = RelationshipExtractor(mode="nlp", nlp_threshold=500)
         chunk = _chunk("Tiny.")
 
-        # _select_mode would return "llm" for a single chunk (1 < 500), but the
-        # explicit mode is what process() honours regardless of _select_mode.
-        assert extractor.mode == "nlp"
-        assert extractor._select_mode([chunk]) == "llm"
+        # One chunk is far below the threshold, so only the explicit mode can give "nlp".
+        assert extractor._select_mode([chunk]) == "nlp"
 
 
 # ---------------------------------------------------------------------------
@@ -316,9 +314,9 @@ async def test_batched_relationship_extraction_one_call(monkeypatch):
     import types
     from unittest.mock import AsyncMock
 
-    import knowledge.pipeline.cognifiers.relationship_extractor as rex
+    from autobot_shared.ssot_config import config
 
-    monkeypatch.setattr(rex.config, "cognifier_multichunk_batching", True)
+    monkeypatch.setattr(config, "cognifier_multichunk_batching", True)
     c0, c1 = _chunk("A uses B"), _chunk("C uses D")
     ents = [_entity("A"), _entity("B"), _entity("C"), _entity("D")]
     emap = {e.name.lower(): e for e in ents}
@@ -343,9 +341,9 @@ async def test_flag_off_uses_per_chunk(monkeypatch):
     import types
     from unittest.mock import AsyncMock
 
-    import knowledge.pipeline.cognifiers.relationship_extractor as rex
+    from autobot_shared.ssot_config import config
 
-    monkeypatch.setattr(rex.config, "cognifier_multichunk_batching", False)
+    monkeypatch.setattr(config, "cognifier_multichunk_batching", False)
     c0, c1 = _chunk("A uses B"), _chunk("C uses D")
     ents = [_entity("A"), _entity("B")]
     emap = {e.name.lower(): e for e in ents}
