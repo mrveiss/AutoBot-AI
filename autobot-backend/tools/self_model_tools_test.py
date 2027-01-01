@@ -328,3 +328,10 @@ async def test_an_admin_sees_an_admin_sdk_tool_and_a_user_does_not(monkeypatch, 
     assert "tool sdk_admin_probe" in _names(await ToolRegistry().query_self_model({"kind": "tool"}, "a-1"))
     role["is"] = "user"
     assert "tool sdk_admin_probe" not in _names(await ToolRegistry().query_self_model({"kind": "tool"}, "u-1"))
+
+
+@pytest.mark.parametrize(("attrs", "said"), [({"in_chat": False}, True), ({"in_chat": True}, False), ({}, False)])
+def test_a_tool_that_cannot_run_in_chat_is_named_as_such(attrs, said):
+    """#22304: ``query_self_model`` tells the model which tools chat cannot run."""
+    entity = {"kind": "tool", "name": "t", "status": "declared", "last_seen": None, "attrs": attrs}
+    assert ("cannot be run in chat" in self_model_tools.format_entity(entity)) is said

@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 
 from autobot_shared.auth.permissions import Permission, Role
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.tool_spec import CATEGORY_WEB_RESEARCH, LOCATION_BACKEND, LOCATION_WORKER, declares_tool
+from autobot_shared.tool_spec import CATEGORY_WEB_RESEARCH, LOCATION_BACKEND, LOCATION_WORKER_TASK, declares_tool
 
 logger = get_logger(__name__)
 
@@ -121,7 +121,7 @@ class ToolRegistry(
 
     # System Integration Tools
 
-    @declares_tool("system", LOCATION_WORKER, Permission.SHELL_EXECUTE, prompt_rank=0)
+    @declares_tool("system", LOCATION_WORKER_TASK, Permission.SHELL_EXECUTE, prompt_rank=0, in_chat=False)
     async def execute_system_command(self, command: str) -> Dict[str, Any]:
         """Execute a system command."""
         task = self._create_base_task("system_execute_command")
@@ -162,7 +162,7 @@ class ToolRegistry(
             "status": "success" if window.get("found") else "not_found",
         }
 
-    @declares_tool("system", LOCATION_WORKER, None, requires=("systemctl",), prompt_rank=3)
+    @declares_tool("system", LOCATION_WORKER_TASK, None, requires=("systemctl",), prompt_rank=3, in_chat=False)
     async def manage_service(self, service_name: str, action: str) -> Dict[str, Any]:
         """Manage a system service."""
         task = self._create_base_task("system_manage_service")
@@ -180,7 +180,7 @@ class ToolRegistry(
             "status": result.get("status", "success"),
         }
 
-    @declares_tool("system", LOCATION_WORKER, None, prompt_rank=4)
+    @declares_tool("system", LOCATION_WORKER_TASK, None, prompt_rank=4, in_chat=False)
     async def get_process_info(self, process_name: str | None = None, pid: str | None = None) -> Dict[str, Any]:
         """Get process information."""
         task = self._create_base_task("system_get_process_info")
@@ -197,7 +197,7 @@ class ToolRegistry(
             "status": result.get("status", "success"),
         }
 
-    @declares_tool("system", LOCATION_WORKER, None, prompt_rank=5)
+    @declares_tool("system", LOCATION_WORKER_TASK, None, prompt_rank=5, in_chat=False)
     async def terminate_process(self, pid: str) -> Dict[str, Any]:
         """Terminate a process by PID."""
         task = self._create_base_task("system_terminate_process")
@@ -211,7 +211,7 @@ class ToolRegistry(
             "status": result.get("status", "success"),
         }
 
-    @declares_tool("web", LOCATION_WORKER, None, prompt_rank=6)
+    @declares_tool("web", LOCATION_WORKER_TASK, None, prompt_rank=6, in_chat=False)
     async def web_fetch(self, url: str) -> Dict[str, Any]:
         """Fetch content from a web URL."""
         task = self._create_base_task("web_fetch")
@@ -227,7 +227,7 @@ class ToolRegistry(
 
     # Issue #7509: Web research tools — direct internal dispatch via web_fetch package.
 
-    @declares_tool("web", LOCATION_BACKEND, None, prompt_rank=25)
+    @declares_tool("web", LOCATION_BACKEND, None, prompt_rank=25, in_chat=False)
     async def content_reach(self, source: str, query: str = "", url: str = "", limit: int = 5) -> Dict[str, Any]:
         """Fetch external content via a Content Reach source chain (#10932)."""
         from content_reach.base import BackendError, ContentRequest
@@ -391,7 +391,7 @@ class ToolRegistry(
 
     # GUI Automation Tools
 
-    @declares_tool("gui", LOCATION_WORKER, None, prompt_rank=13)
+    @declares_tool("gui", LOCATION_WORKER_TASK, None, prompt_rank=13, in_chat=False)
     async def type_text(self, text: str) -> Dict[str, Any]:
         """Type text into the active window."""
         task = self._create_base_task("gui_type_text")
@@ -405,7 +405,7 @@ class ToolRegistry(
             "status": result.get("status", "success"),
         }
 
-    @declares_tool("gui", LOCATION_WORKER, None, prompt_rank=14)
+    @declares_tool("gui", LOCATION_WORKER_TASK, None, prompt_rank=14, in_chat=False)
     async def click_element(self, image_path: str) -> Dict[str, Any]:
         """Click on a GUI element by image."""
         task = self._create_base_task("gui_click_element")
@@ -422,7 +422,7 @@ class ToolRegistry(
             "status": result.get("status", "success"),
         }
 
-    @declares_tool("gui", LOCATION_WORKER, None, requires=("xdotool",), prompt_rank=15)
+    @declares_tool("gui", LOCATION_WORKER_TASK, None, requires=("xdotool",), prompt_rank=15, in_chat=False)
     async def bring_window_to_front(self, window_title: str) -> Dict[str, Any]:
         """Bring a window to the front."""
         task = self._create_base_task("gui_bring_window_to_front")
@@ -441,7 +441,7 @@ class ToolRegistry(
             "status": result.get("status", "success"),
         }
 
-    @declares_tool("gui", LOCATION_WORKER, None, requires=("tesseract",), prompt_rank=16)
+    @declares_tool("gui", LOCATION_WORKER_TASK, None, requires=("tesseract",), prompt_rank=16, in_chat=False)
     async def read_text_from_region(self, x: int, y: int, width: int, height: int) -> Dict[str, Any]:
         """OCR-read text from a screen region (Issue #12070)."""
         task = self._create_base_task("gui_read_text_from_region")
@@ -458,7 +458,7 @@ class ToolRegistry(
             "status": result.get("status", "success"),
         }
 
-    @declares_tool("gui", LOCATION_WORKER, None, prompt_rank=17)
+    @declares_tool("gui", LOCATION_WORKER_TASK, None, prompt_rank=17, in_chat=False)
     async def move_mouse(self, x: int, y: int, duration: float = 0.0) -> Dict[str, Any]:
         """Move the mouse cursor to the specified coordinates (Issue #12070)."""
         task = self._create_base_task("gui_move_mouse")
@@ -479,7 +479,7 @@ class ToolRegistry(
 
     # User Interaction Tools
 
-    @declares_tool("conversation", LOCATION_WORKER, None, prompt_rank=18)
+    @declares_tool("conversation", LOCATION_WORKER_TASK, None, prompt_rank=18, in_chat=False)
     async def ask_user_for_manual(self, program_name: str, question_text: str) -> Dict[str, Any]:
         """Ask user for manual information."""
         task = self._create_base_task("ask_user_for_manual")
@@ -497,7 +497,7 @@ class ToolRegistry(
             "status": result.get("status", "success"),
         }
 
-    @declares_tool("conversation", LOCATION_WORKER, None, prompt_rank=19)
+    @declares_tool("conversation", LOCATION_WORKER_TASK, None, prompt_rank=19, in_chat=False)
     async def respond_conversationally(self, response_text: str) -> Dict[str, Any]:
         """Respond conversationally to the user."""
         task = self._create_base_task("respond_conversationally")
@@ -512,7 +512,7 @@ class ToolRegistry(
             "response_text": response_text,
         }
 
-    @declares_tool("code", LOCATION_BACKEND, None, name="code_interpreter", prompt_rank=20)
+    @declares_tool("code", LOCATION_BACKEND, None, name="code_interpreter", prompt_rank=20, in_chat=False)
     async def execute_code_tool(self, code: str, timeout_seconds: int = 30) -> Dict[str, Any]:
         """Execute Python code in a sandboxed subprocess and return stdout/stderr."""
         result = await asyncio.to_thread(execute_code, code, timeout_seconds=timeout_seconds)

@@ -10,7 +10,7 @@ registered TaskHandlers (task_handlers/gui_handlers.py) but ToolRegistry
 never created tasks of those types, making the handlers unreachable from
 the agent side. Verifies task-creation wiring now exists for both, and
 that they are registered consistently with the 3 pre-existing GUI tools
-(get_available_tools + dispatch table).
+(catalogue + dispatch table).
 """
 
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -18,26 +18,20 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 # ---------------------------------------------------------------------------
-# get_available_tools — catalogue registration
+# Catalogue registration
 # ---------------------------------------------------------------------------
 
 
-def test_get_available_tools_includes_all_five_gui_tools() -> None:
-    """All 5 GUI tools appear in get_available_tools (Issue #12070)."""
-    with (
-        patch("tools.tool_registry.ToolRegistry.__init__", return_value=None),
-        patch("chat_workflow.tool_handler.BROWSER_TOOL_NAMES", frozenset()),
-    ):
-        from tools.tool_registry import ToolRegistry
+def test_gui_tools_are_catalogued_and_not_listed_in_prompts() -> None:
+    """All 5 GUI tools are catalogued (Issue #12070); none runs in chat, so agent prompts list none (#22304)."""
+    with patch("chat_workflow.tool_handler.BROWSER_TOOL_NAMES", frozenset()):
+        from tools.tool_records import REGISTRY_TOOLS, prompt_tool_names
 
-        registry = ToolRegistry.__new__(ToolRegistry)
-        tools = registry.get_available_tools()
+        offered = set(prompt_tool_names())
 
-    assert "type_text" in tools
-    assert "click_element" in tools
-    assert "bring_window_to_front" in tools
-    assert "read_text_from_region" in tools
-    assert "move_mouse" in tools
+    gui = {name for name, (category, _, _) in REGISTRY_TOOLS.items() if category == "gui"}
+    assert {"type_text", "click_element", "bring_window_to_front", "read_text_from_region", "move_mouse"} == gui
+    assert not gui & offered
 
 
 # ---------------------------------------------------------------------------

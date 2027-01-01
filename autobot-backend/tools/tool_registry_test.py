@@ -206,12 +206,23 @@ async def test_list_system_services_returns_the_services_or_the_error_message(mo
 
 def test_available_tools_derive_from_the_catalogue():
     """#22276: ``get_available_tools`` is the catalogue's prompt list, not a literal."""
-    from tools.tool_records import REGISTRY_TOOLS, prompt_tool_names
+    from tools.tool_records import REGISTRY_TOOLS, _all_specs, prompt_tool_names
     from tools.tool_registry import ToolRegistry
 
     names = ToolRegistry().get_available_tools()
     assert names == prompt_tool_names()
-    assert set(REGISTRY_TOOLS) <= set(names)
+    specs = _all_specs()
+    assert {n for n in REGISTRY_TOOLS if specs[n].in_chat} <= set(names)
+    assert not {n for n in REGISTRY_TOOLS if not specs[n].in_chat} & set(names)  # #22304
+
+
+def test_every_tool_record_says_whether_it_can_run_in_chat():
+    from tools.tool_records import tool_records
+
+    records = {r["name"]: r for r in tool_records()}
+    assert all(isinstance(r["fields"]["in_chat"], bool) for r in records.values())
+    assert records["web_search"]["fields"]["in_chat"] and records["execute_command"]["fields"]["in_chat"]
+    assert records["web_fetch"]["fields"]["in_chat"] is False
 
 
 def test_every_listed_tool_declares_a_unique_prompt_rank():
@@ -312,12 +323,12 @@ def test_the_chat_shell_tool_is_a_record_with_its_permission_and_the_host_it_is_
 
 
 def test_a_tool_served_from_a_placed_service_carries_its_host_and_a_worker_task_the_backends():
-    from tools.tool_records import LOCATION_WORKER, tool_records
+    from tools.tool_records import LOCATION_WORKER_TASK, tool_records
 
     by_name = {r["name"]: r for r in tool_records()}
     assert by_name["web_search"]["node_id"]
     # Worker tasks run in the backend process (ToolRegistry -> WorkerNode.execute_task, in-process), so its host.
-    assert by_name["type_text"]["serving_service"] == LOCATION_WORKER
+    assert by_name["type_text"]["serving_service"] == LOCATION_WORKER_TASK
     assert by_name["type_text"]["node_id"] == by_name["web_search"]["node_id"]
 
 
@@ -368,11 +379,11 @@ async def test_handler_gate_takes_the_permission_from_the_catalogue(monkeypatch,
 
 def test_worker_dispatched_tools_are_recorded_at_the_worker_not_the_backend():
     """#22280: web_fetch, ask_user_for_manual and respond_conversationally go through _execute_worker_task."""
-    from tools.tool_records import LOCATION_WORKER, tool_records
+    from tools.tool_records import LOCATION_WORKER_TASK, tool_records
 
     by_name = {r["name"]: r for r in tool_records()}
     for name in ("web_fetch", "ask_user_for_manual", "respond_conversationally"):
-        assert by_name[name]["serving_service"] == LOCATION_WORKER, name
+        assert by_name[name]["serving_service"] == LOCATION_WORKER_TASK, name
 
 
 def test_requires_is_declared_only_for_known_tools_and_sent_in_every_record():

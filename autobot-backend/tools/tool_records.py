@@ -19,6 +19,9 @@ Tool names came from five places: ``ToolRegistry``'s hardcoded list, ``ToolSDKRe
 * the YAML tool docs (``resources/knowledge/tools``) document command-line binaries for the
   knowledge base, not tools the model may call; they are content, not a second name list.
 
+A tool that cannot be run in chat declares ``in_chat=False`` (#22304): ``prompt_tool_names`` leaves it out of
+the agent prompts' tool list, and every record carries the field. Chat's own prompt does not read that list.
+
 ``tool_records()`` is the accessor the self-model ingests: plain dicts
 (kind, stable name, serving service, declared fields). Adding a tool name elsewhere as a
 literal list fails ``test_no_second_tool_list`` in ``tool_registry_test.py``.
@@ -37,7 +40,7 @@ from autobot_shared.tool_spec import (  # noqa: F401 - re-exported: callers impo
     CATEGORY_WEB_RESEARCH,
     LOCATION_BACKEND,
     LOCATION_BROWSER,
-    LOCATION_WORKER,
+    LOCATION_WORKER_TASK,
     SELF_MODEL_QUERY_TOOL_NAME,
     ToolSpec,
     tool_specs_declared_on,
@@ -49,7 +52,7 @@ ToolEntry = Tuple[str, str, Optional[Permission]]  # (category, execution locati
 
 #: Names derived from the handlers' declarations on first access (module ``__getattr__``): the handlers import
 #: this package's leaf, so the catalogue cannot be built while they are still importing.
-_DERIVED = ("REGISTRY_TOOLS", "TOOL_REQUIRES", "_UNLISTED_TOOLS", "SPILL_READ_TOOL", "CHAT_SHELL_TOOL")
+_DERIVED = ("REGISTRY_TOOLS", "TOOL_REQUIRES", "_UNLISTED_TOOLS", "_NOT_IN_CHAT", "SPILL_READ_TOOL", "CHAT_SHELL_TOOL")
 _cache: Dict[str, Any] = {}
 
 #: SDK ``ToolPermission`` level -> the canonical ``Permission`` a role must hold to see the tool.
@@ -83,6 +86,7 @@ def _build() -> None:
     # The derivation follows the class MRO (mixin tools first); each tool's ``prompt_rank`` sets the prompt order.
     listed.sort(key=lambda n: (specs[n].prompt_rank is None, specs[n].prompt_rank or 0))  # stable: unranked last
     _cache["REGISTRY_TOOLS"] = {n: _entry(specs[n]) for n in listed}
+    _cache["_NOT_IN_CHAT"] = frozenset(n for n, s in specs.items() if not s.in_chat)
     _cache["TOOL_REQUIRES"] = {n: s.requires for n, s in specs.items() if s.requires}
     _cache["SPILL_READ_TOOL"] = (gated[0].name, _entry(gated[0]))
     _cache["CHAT_SHELL_TOOL"] = ("execute_command", _entry(specs["execute_command"]))
@@ -141,11 +145,17 @@ def _spill_tools() -> Dict[str, ToolEntry]:
 
 
 def prompt_tool_names() -> List[str]:
-    """Names offered to the model: registry tools, then the browser tools, sorted (#2609)."""
+    """The tool list of the agent prompts: registry tools, then the browser tools, sorted (#2609).
+
+    Read by ``services.llm_optimized_prompt`` (``LLMService.chat_optimized``, which the modality agents call).
+    Chat's prompt is ``chat.system_prompt_simple`` and does not read this. Only tools that can be run in chat are
+    listed: one declared ``in_chat=False`` stays in the catalogue and is left out (#22304).
+    """
     # Lazy: chat_workflow -> tool_handler -> tools -> tool_registry -> chat_workflow (#4557).
     from chat_workflow.tool_handler import BROWSER_TOOL_NAMES  # noqa: PLC0415
 
-    return [*_view("REGISTRY_TOOLS"), *_spill_tools(), *sorted(BROWSER_TOOL_NAMES)]
+    registry = [n for n in _view("REGISTRY_TOOLS") if n not in _view("_NOT_IN_CHAT")]
+    return [*registry, *_spill_tools(), *sorted(BROWSER_TOOL_NAMES)]
 
 
 def _value(permission: Optional[Permission]) -> Optional[str]:
@@ -163,7 +173,7 @@ def _browser_permission(name: str) -> Optional[str]:
 #: and the task handlers drive ``worker.system_integration`` / ``gui_controller`` in that same process; the
 #: ``SystemReadToolsMixin`` fallback is ``SystemIntegration`` in the backend as well. So worker tasks run on the
 #: backend's host (#22298).
-_EXECUTING_SERVICE: Dict[str, str] = {LOCATION_WORKER: LOCATION_BACKEND}
+_EXECUTING_SERVICE: Dict[str, str] = {LOCATION_WORKER_TASK: LOCATION_BACKEND}
 
 
 def location_host(location: str) -> Optional[str]:
@@ -172,14 +182,14 @@ def location_host(location: str) -> Optional[str]:
     return next((d.host for d in SERVICE_DEFINITIONS.values() if d.name == executing), None)
 
 
-def _record(name: str, location: str, **fields: Any) -> Dict[str, Any]:
+def _record(name: str, location: str, *, in_chat: bool, **fields: Any) -> Dict[str, Any]:
     """One tool as a plain record; ``node_id`` is its serving service's SSOT host (None when not placed)."""
     return {
         "kind": TOOL_RECORD_KIND,
         "name": name,
         "serving_service": location,
         "node_id": location_host(location),
-        "fields": {"requires": list(_view("TOOL_REQUIRES").get(name, ())), **fields},
+        "fields": {"requires": list(_view("TOOL_REQUIRES").get(name, ())), "in_chat": in_chat, **fields},
     }
 
 
@@ -197,6 +207,7 @@ def _sdk_records() -> List[Dict[str, Any]]:
         _record(
             m.name,
             LOCATION_BACKEND,
+            in_chat=False,  # chat does not read the SDK registry
             source="tool_sdk",
             category="sdk",
             description=m.description,
@@ -212,7 +223,14 @@ def _sdk_records() -> List[Dict[str, Any]]:
 def tool_records() -> List[Dict[str, Any]]:
     """Every tool as a plain record (kind, stable name, serving service, declared fields)."""
     registry = [
-        _record(n, loc, source="tool_registry", category=cat, required_permission=_value(perm))
+        _record(
+            n,
+            loc,
+            in_chat=n not in _view("_NOT_IN_CHAT"),
+            source="tool_registry",
+            category=cat,
+            required_permission=_value(perm),
+        )
         for n, (cat, loc, perm) in {
             **_view("REGISTRY_TOOLS"),
             **_spill_tools(),
@@ -220,7 +238,14 @@ def tool_records() -> List[Dict[str, Any]]:
         }.items()
     ]
     browser = [
-        _record(n, LOCATION_BROWSER, source="browser", category="browser", required_permission=_browser_permission(n))
+        _record(
+            n,
+            LOCATION_BROWSER,
+            in_chat=True,
+            source="browser",
+            category="browser",
+            required_permission=_browser_permission(n),
+        )
         for n in BROWSER_TOOLS
     ]
     return [*registry, *browser, *_sdk_records()]

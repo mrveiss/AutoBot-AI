@@ -30,7 +30,6 @@ _STILL_ALLOWED = frozenset(
         "map_site",
         "extract_structured_data",
         "extract_content",
-        "content_reach",
         "navigate",
         "click",
         "fill",
@@ -46,7 +45,6 @@ _STILL_ALLOWED = frozenset(
         "select_index",
         "hover_index",
         "browser_state",
-        "code_interpreter",
         # LLC work-object tools: allowed by the profile, but each refuses without a verified company
         # (`tool_dispatch_guards.llc_scope_error`), and an eval session carries none.
         "create_task",
@@ -107,6 +105,6 @@ def test_every_mutating_member_of_the_still_allowed_set_is_gated_by_an_approval_
 
     gated = [tool for tools in APPROVAL_CATEGORY_TOOLS.values() for tool in tools]
     mutating = sorted(t for t in _STILL_ALLOWED if t in tools_with(ToolEffect.MUTATING))
-    assert {"navigate", "click", "fill", "select", "evaluate", "code_interpreter"} <= set(mutating), mutating
+    assert {"navigate", "click", "fill", "select", "evaluate"} <= set(mutating), mutating
     ungated = [t for t in mutating if match_tool_name(t, gated, word_boundary=True) is None]
     assert ungated == [], f"allowed by the profile and gated by no approval category: {ungated}"

@@ -74,7 +74,7 @@ class KnowledgeReadToolsMixin:
                 "status": "error",
             }
 
-    @declares_tool("knowledge", LOCATION_BACKEND, Permission.KNOWLEDGE_READ, prompt_rank=11)
+    @declares_tool("knowledge", LOCATION_BACKEND, Permission.KNOWLEDGE_READ, prompt_rank=11, in_chat=False)
     async def get_fact(
         self, fact_id: int | None = None, query: str | None = None, user_id: str | None = None
     ) -> Dict[str, Any]:
