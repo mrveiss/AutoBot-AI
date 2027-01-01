@@ -107,6 +107,24 @@ async def test_a_verified_claim_is_cached_per_access_epoch_and_not_without_one()
     assert len(keys) == 2 and keys[0] != keys[1]
 
 
+@pytest.mark.asyncio
+async def test_a_new_access_epoch_drops_what_an_earlier_one_cached():
+    verifier = ClaimVerifier(MagicMock())
+    claim = Claim("A claim", ClaimType.FACTUAL, KBStatus.IN_KB, 0.9)
+    redis = AsyncMock(get=AsyncMock(return_value=None))
+
+    with (
+        patch("services.claim_verifier.trusted_acl_epoch", AsyncMock(side_effect=["e1", None, "e1", "e2"])),
+        patch("services.claim_verifier.get_async_redis_client", AsyncMock(return_value=redis)),
+    ):
+        for _ in range(3):  # an unreadable epoch drops nothing
+            await verifier.verify(claim, "alice")
+        assert (redis.setex.await_count, verifier.get_stats()["cache_entries"]) == (1, 1)
+        await verifier.verify(claim, "alice")
+
+    assert (redis.setex.await_count, verifier.get_stats()["cache_entries"]) == (2, 1)
+
+
 class _Versioned(VersioningMixin):
     """A revert over one recorded version; ``update_fact`` is watched."""
 

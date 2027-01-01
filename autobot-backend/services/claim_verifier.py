@@ -198,6 +198,7 @@ class ClaimVerifier:
         self._llm_service = llm_service
         self._cache: Dict[str, Tuple[VerifiedClaim, float]] = {}
         self._cache_lock = asyncio.Lock()
+        self._cache_epoch: str | None = None
         logger.info("ClaimVerifier initialized")
 
     async def _llm(self) -> Any:
@@ -618,6 +619,8 @@ class ClaimVerifier:
         """
         # Cached only under a trusted access epoch, which a knowledge write replaces (#19144).
         epoch = await trusted_acl_epoch()
+        if epoch and epoch != self._cache_epoch:  # entries of an earlier epoch are never read again
+            self._cache, self._cache_epoch = {}, epoch
         cache_key = self._build_cache_key(claim, user_id, epoch) if epoch else None
         cached = await self._get_from_cache(cache_key) if cache_key else None
         if cached:
@@ -626,7 +629,6 @@ class ClaimVerifier:
         start_time = time.time()
 
         try:
-            # Handle IN_KB status: immediate verification
             if claim.kb_status == KBStatus.IN_KB:
                 logger.info("Claim already in KB, marking as VERIFIED")
                 verified = VerifiedClaim(
@@ -639,7 +641,6 @@ class ClaimVerifier:
                 await self._set_to_cache(cache_key, verified)
                 return verified
 
-            # Handle CONTRADICTS status: escalate to ConflictResolver
             if claim.kb_status == KBStatus.CONTRADICTS:
                 logger.warning("Claim contradicts KB, marking for human review")
                 verified = VerifiedClaim(
