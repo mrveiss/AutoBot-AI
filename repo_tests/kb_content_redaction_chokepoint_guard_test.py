@@ -106,7 +106,6 @@ _KNOWN_TO_REDACT = frozenset(
     {
         "_store_and_vectorize_fact",  # store_fact's only caller of this; store_fact redacts first
         "update_fact",  # calls sanitize_fact_content itself, before any sink call
-        "_apply_version_to_fact",  # calls redact_content itself, right before the hset
         "_durable_update_or_adopt",  # pass-through: update_fact() is its only caller, already redacted
         "carry_update_to_vectors",  # pass-through: update_fact() is its only caller, already redacted (#16654)
         "_project_fact_to_redis",  # pass-through: both its callers (below) already covered

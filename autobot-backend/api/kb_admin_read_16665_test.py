@@ -126,9 +126,9 @@ async def test_the_claim_verifier_cache_does_not_share_a_partition_between_admin
     principal = kb_principal({"user_id": "root"})
 
     keys = {
-        verifier._build_cache_key(claim, KbReader(principal, True)),
-        verifier._build_cache_key(claim, KbReader(principal, False)),
-        verifier._build_cache_key(claim, "root"),
+        verifier._build_cache_key(claim, KbReader(principal, True), "e1"),
+        verifier._build_cache_key(claim, KbReader(principal, False), "e1"),
+        verifier._build_cache_key(claim, "root", "e1"),
     }
     assert len(keys) == 2  # admin partition differs; a scoped reader and a bare id share one on purpose
 

@@ -22,10 +22,10 @@ field entirely (no key at all) -- verified against the installed ChromaDB
 (#12622) and against ``knowledge.backends.memory_adapter.InMemoryCollection``
 (#12623), so pre-existing facts stay visible.
 
-Research-internal readers (the corroboration/promotion gate itself --
-``services/claim_verifier.py``, ``services/research/orchestrator.py``,
-``services/research/planner.py``) must NOT use this filter: they exist to
-read the quarantine collection.
+``services/research/orchestrator.py``'s corroboration step is the one internal read that asks for the
+quarantine collection. ``KB.search`` applies the exclusion to it as to any caller, so it receives
+nothing and corroboration promotes nothing. ``services/research/planner.py`` and
+``services/claim_verifier.py`` read established knowledge and keep the exclusion.
 
 The same filter carries the store-side half of the serving predicate
 (#18820): ``knowledge.serving.SERVING_TRUST_WHERE`` is AND-ed in, so every

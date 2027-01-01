@@ -3,12 +3,12 @@
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
 """Reverting a fact to a previous version redacts that version's content
-before writing it back into the live Redis projection (#13708 sweep).
+before writing it back into the live fact (#13708 sweep).
 
 A version recorded before this fix -- or by any path that predates
 sanitize_fact_content -- can carry a raw credential in its own history.
-_apply_version_to_fact is the one place a revert pushes that content back
-into the fact actually served, so it is where this has to be caught.
+_apply_version_to_fact is the one place a revert hands that content back
+to the fact actually served, so it is where this has to be caught.
 """
 
 import json
@@ -27,18 +27,18 @@ class _VersioningFakeKB(VersioningMixin):
         self.redis_client = MagicMock()
         self.redis_client.exists.return_value = True
         self.redis_client.hget.return_value = None  # _get_next_version_number: no prior version
+        self.update_fact = AsyncMock(return_value={"status": "success"})
 
 
 @pytest.mark.asyncio
 async def test_apply_version_to_fact_redacts_before_the_hset():
     kb = _VersioningFakeKB()
 
-    ok = await kb._apply_version_to_fact("fact-1", {"content": f"your API key is {_SECRET}", "metadata": {}})
+    await kb._apply_version_to_fact("fact-1", {"content": f"your API key is {_SECRET}", "metadata": {}})
 
-    assert ok is True
-    mapping = kb.redis_client.hset.call_args.kwargs["mapping"]
-    assert _SECRET not in mapping["content"]
-    assert "your API key is" in mapping["content"]
+    written = kb.update_fact.await_args.kwargs["content"]
+    assert _SECRET not in written
+    assert "your API key is" in written
 
 
 @pytest.mark.asyncio
@@ -48,8 +48,7 @@ async def test_apply_version_to_fact_a_safe_body_is_unchanged():
 
     await kb._apply_version_to_fact("fact-2", {"content": "Redis listens on port 6379.", "metadata": {}})
 
-    mapping = kb.redis_client.hset.call_args.kwargs["mapping"]
-    assert mapping["content"] == "Redis listens on port 6379."
+    assert kb.update_fact.await_args.kwargs["content"] == "Redis listens on port 6379."
 
 
 @pytest.mark.asyncio
@@ -75,12 +74,7 @@ async def test_revert_to_version_redacts_the_new_version_it_records_too():
 
     assert result["status"] == "success"
 
-    # create_version's own meta_operation also calls hset (current_version/total_versions,
-    # no "content" key) -- find the fact-projection hset specifically, not just the last call.
-    content_hset_calls = [c for c in kb.redis_client.hset.call_args_list if "content" in c.kwargs.get("mapping", {})]
-    assert len(content_hset_calls) == 1
-    hset_mapping = content_hset_calls[0].kwargs["mapping"]
-    assert _SECRET not in hset_mapping["content"], "live projection carries the raw secret"
+    assert _SECRET not in kb.update_fact.await_args.kwargs["content"], "the live fact gets the raw secret"
 
     assert len(lpush_calls) == 1
     new_version_payload = json.loads(lpush_calls[0])

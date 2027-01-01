@@ -361,7 +361,7 @@ class NPUSemanticSearch(ReaderScopedSearchMixin):
         embedding, device = await self._generate_optimized_embedding(query, HYBRID_FAISS_INDEX)
         require_query_dim(HYBRID_FAISS_INDEX, embedding)
         hits, hybrid_metrics = await self.hybrid_search.search(
-            query_embedding=embedding, top_k=top_k, metadata_filter=filters, include_documents=True
+            query_embedding=embedding, top_k=top_k, metadata_filter=with_quarantine(filters), include_documents=True
         )
         return servable_unquarantined(self._convert_hybrid_results(hits, hybrid_metrics, device)), device
 
