@@ -61,7 +61,7 @@ async def test_allowed_body_and_check_access_arguments():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("stored", "shown"), [({}, "user"), ({"access_level": "general"}, "general")])
+@pytest.mark.parametrize(("stored", "shown"), [({}, None), ({"access_level": "general"}, "general")])
 async def test_the_answer_names_the_access_level_that_the_read_check_uses(stored, shown):
     """#18906: the share dialog offers no names for an entry that its level opens to everyone."""
     assert (await _call(_kb({**META, **stored})))["access_level"] == shown
@@ -72,7 +72,7 @@ async def test_the_answer_lists_the_names_of_a_comma_joined_entry():
     """#16662: such an entry is readable by those it names, so its owner can open the share dialog too."""
     body = await _call(_kb({**META, "visibility": "shared", "shared_with": "bob,cid", "group_ids": "t1"}))
     answer = mod.KnowledgeAccessInfoResponse.model_validate(body)
-    assert (answer.shared_with, answer.group_ids, answer.access_level) == (["bob", "cid"], ["t1"], "user")
+    assert (answer.shared_with, answer.group_ids, answer.access_level) == (["bob", "cid"], ["t1"], None)
 
 
 @pytest.mark.asyncio

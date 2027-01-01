@@ -1371,6 +1371,38 @@
     }
   },
   "knowledge": {
+    "collaboration": {
+      "errors": {
+        "accessInfo": "Neizdevās nolasīt piekļuves informāciju",
+        "share": "Neizdevās kopīgot zināšanas",
+        "unshare": "Neizdevās atcelt kopīgošanu"
+      }
+    },
+    "share": {
+      "title": "Kopīgot \"{name}\"",
+      "shareWith": "Kopīgot ar",
+      "searchPlaceholder": "Meklēt lietotājus...",
+      "searching": "Meklē...",
+      "searchError": "Meklēšana neizdevās",
+      "searchUnavailable": "Meklēšana nav pieejama",
+      "noResults": "Nekas netika atrasts",
+      "moreResults": "Rādītas tikai pirmās {count} atbilstības. Ierakstiet vairāk no vārda.",
+      "resultCount": "Atrasti: {count}",
+      "yourTeams": "Jūsu komandas",
+      "currentAccess": "Pašreizējā piekļuve",
+      "noAccess": "Nevienam citam vēl nav piekļuves",
+      "organisationReads": "Šo ierakstu var lasīt visi organizācijā.",
+      "everyoneReads": "Šo ierakstu var lasīt ikviens lietotājs, kas ir pierakstījies.",
+      "user": "Lietotājs",
+      "team": "Komanda",
+      "removeAccess": "Noņemt piekļuvi: {name}",
+      "noOrganisation": "Lai kopīgotu ar cilvēkiem, jums jābūt kādā organizācijā.",
+      "teamNotFound": "Ar šo komandu nevar kopīgot. Kopīgot var tikai ar savas organizācijas komandām.",
+      "notAllowed": "Jums nav atļauts mainīt, kas var lasīt šo ierakstu.",
+      "entryNotFound": "Šis ieraksts netika atrasts. Iespējams, tas ir noņemts.",
+      "busy": "Šajā ierakstā pašlaik tiek veiktas citas izmaiņas. Mēģiniet vēlreiz.",
+      "unavailable": "Kopīgošana pašlaik nav pieejama. Mēģiniet vēlāk."
+    },
     "mcpResources": {
       "noContent": "Satura nav",
       "readFailed": "Neizdevās ielādēt resursa saturu."
@@ -2827,21 +2859,6 @@
   "knowledge.search.accessPublic": "Publiski",
   "knowledge.search.accessSystem": "Sistēma",
   "knowledge.search.accessUser": "Lietotājs",
-  "knowledge.share.closeAriaLabel": "Aizvērt dialogu",
-  "knowledge.share.shareWith": "Kopīglīdzās ar",
-  "knowledge.share.searchPlaceholder": "Meklēt lietotājus vai komandas...",
-  "knowledge.share.user": "Lietotājs",
-  "knowledge.share.team": "Komanda",
-  "knowledge.share.currentAccess": "Pašreizējā Piekļuve",
-  "knowledge.share.noAccess": "Vēl nav kopīgs ar nevienu",
-  "knowledge.share.read": "Lasīt",
-  "knowledge.share.write": "Rakstīt",
-  "knowledge.share.admin": "Administrators",
-  "knowledge.share.removeAccess": "Noņemt piekļuvi",
-  "knowledge.share.cancel": "Atcelt",
-  "knowledge.share.saving": "Saglabā...",
-  "knowledge.share.saveChanges": "Saglabāt Izmaiņas",
-  "knowledge.share.unsavedConfirm": "Jums ir nesaglābātas izmaiņas. Vai tiešām vēlaties aizvērt?",
   "knowledge.stats.vectorDbTitle": "Vektoru Datubāzes Statistika",
   "knowledge.stats.refreshVectorStats": "Atjaunināt vektoru statistiku",
   "knowledge.stats.refresh": "Atjaunināt",

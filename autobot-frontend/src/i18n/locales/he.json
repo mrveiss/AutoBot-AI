@@ -320,6 +320,38 @@
     }
   },
   "knowledge": {
+    "collaboration": {
+      "errors": {
+        "accessInfo": "לא ניתן לקרוא את פרטי הגישה",
+        "share": "שיתוף הידע נכשל",
+        "unshare": "ביטול השיתוף נכשל"
+      }
+    },
+    "share": {
+      "title": "שיתוף \"{name}\"",
+      "shareWith": "שיתוף עם",
+      "searchPlaceholder": "חיפוש משתמשים...",
+      "searching": "מחפש...",
+      "searchError": "החיפוש נכשל",
+      "searchUnavailable": "החיפוש אינו זמין",
+      "noResults": "לא נמצאו תוצאות",
+      "moreResults": "מוצגות רק {count} ההתאמות הראשונות. הקלידו חלק גדול יותר מהשם.",
+      "resultCount": "נמצאו {count}",
+      "yourTeams": "הצוותים שלך",
+      "currentAccess": "גישה נוכחית",
+      "noAccess": "לאף אחד אחר אין עדיין גישה",
+      "organisationReads": "כל מי שבארגון יכול לקרוא את הערך הזה.",
+      "everyoneReads": "כל משתמש מחובר יכול לקרוא את הערך הזה.",
+      "user": "משתמש",
+      "team": "צוות",
+      "removeAccess": "הסרת הגישה של {name}",
+      "noOrganisation": "כדי לשתף עם אנשים יש להשתייך לארגון.",
+      "teamNotFound": "אי אפשר לשתף עם הצוות הזה. אפשר לשתף רק עם צוותים של הארגון שלך.",
+      "notAllowed": "אין לך הרשאה לשנות מי יכול לקרוא את הערך הזה.",
+      "entryNotFound": "הערך לא נמצא. ייתכן שהוסר.",
+      "busy": "שינוי אחר בערך הזה מתבצע כעת. נסו שוב.",
+      "unavailable": "השיתוף אינו זמין כרגע. נסו שוב מאוחר יותר."
+    },
     "mcpResources": {
       "noContent": "אין תוכן זמין",
       "readFailed": "לא ניתן היה לטעון את תוכן המשאב."

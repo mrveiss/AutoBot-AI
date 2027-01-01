@@ -770,6 +770,38 @@
     }
   },
   "knowledge": {
+    "collaboration": {
+      "errors": {
+        "accessInfo": "تعذّرت قراءة صلاحيات الوصول",
+        "share": "فشلت مشاركة المعرفة",
+        "unshare": "فشلت إزالة المشاركة"
+      }
+    },
+    "share": {
+      "title": "مشاركة \"{name}\"",
+      "shareWith": "مشاركة مع",
+      "searchPlaceholder": "البحث عن مستخدمين...",
+      "searching": "جارٍ البحث...",
+      "searchError": "فشل البحث",
+      "searchUnavailable": "البحث غير متاح",
+      "noResults": "لم يتم العثور على نتائج",
+      "moreResults": "تُعرض أول {count} نتيجة فقط. اكتب جزءًا أكبر من الاسم.",
+      "resultCount": "عدد النتائج: {count}",
+      "yourTeams": "فرقك",
+      "currentAccess": "الوصول الحالي",
+      "noAccess": "لا يملك أي شخص آخر حق الوصول بعد",
+      "organisationReads": "يمكن لجميع أعضاء المؤسسة قراءة هذا المدخل.",
+      "everyoneReads": "يمكن لكل مستخدم مسجّل الدخول قراءة هذا المدخل.",
+      "user": "مستخدم",
+      "team": "فريق",
+      "removeAccess": "إزالة وصول {name}",
+      "noOrganisation": "يجب أن تنتمي إلى مؤسسة لتتمكن من المشاركة مع الأشخاص.",
+      "teamNotFound": "لا يمكن المشاركة مع هذا الفريق. يمكنك المشاركة مع فرق مؤسستك فقط.",
+      "notAllowed": "غير مسموح لك بتغيير من يمكنه قراءة هذا المدخل.",
+      "entryNotFound": "لم يتم العثور على هذا المدخل. ربما تم حذفه.",
+      "busy": "يجري الآن تغيير آخر على هذا المدخل. حاول مرة أخرى.",
+      "unavailable": "المشاركة غير متاحة حاليًا. حاول مرة أخرى لاحقًا."
+    },
     "mcpResources": {
       "noContent": "لا يوجد محتوى",
       "readFailed": "تعذّر تحميل محتوى المورد."
@@ -1306,8 +1338,6 @@
   "knowledge.search.close": "إغلاق",
   "knowledge.search.noResults": "لا توجد نتائج",
   "knowledge.search.accessSystem": "النظام",
-  "knowledge.share.cancel": "إلغاء",
-  "knowledge.share.saving": "جارٍ الحفظ...",
   "knowledge.stats.refresh": "تحديث",
   "knowledge.stats.categories": "الفئات",
   "knowledge.systemDocs.copy": "نسخ",

@@ -36,7 +36,7 @@ from autobot_shared.models.pagination import PaginationParams, apply_pagination
 from autobot_shared.redis_utils import decode_redis_value
 from knowledge.acl_epoch import bump_acl_epoch
 from knowledge.organization_write import require_own_teams, require_writable_organization
-from knowledge.ownership import AccessLevel, VisibilityLevel, decode_id_list
+from knowledge.ownership import VisibilityLevel
 from knowledge.search_filters import (
     authorize_fact_write,
     can_read_fact,
@@ -46,7 +46,7 @@ from knowledge.search_filters import (
     request_user_context,
     require_fact_owner,
 )
-from knowledge.utils import compared_team_id
+from knowledge.utils import compared_team_id, decode_id_list
 from knowledge_factory import get_or_create_knowledge_base
 
 logger = get_logger(__name__)
@@ -167,7 +167,7 @@ def _build_access_response(fact_id: str, metadata: Dict, user_id: str) -> Dict:
         "fact_id": fact_id,
         "owner_id": metadata.get("owner_id"),
         "visibility": metadata.get("visibility", VisibilityLevel.PRIVATE),
-        "access_level": metadata.get("access_level", AccessLevel.USER),  # "general" and "autobot" open it to all
+        "access_level": metadata.get("access_level"),  # "general" and "autobot" open the entry to everyone
         "organization_id": metadata.get("organization_id"),
         "group_ids": decode_id_list(metadata.get("group_ids")),  # stored as a list or comma-joined (#16662)
         "shared_with": decode_id_list(metadata.get("shared_with")),

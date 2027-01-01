@@ -1367,6 +1367,38 @@
     }
   },
   "knowledge": {
+    "collaboration": {
+      "errors": {
+        "accessInfo": "Nie udało się odczytać informacji o dostępie",
+        "share": "Nie udało się udostępnić wiedzy",
+        "unshare": "Nie udało się cofnąć udostępnienia"
+      }
+    },
+    "share": {
+      "title": "Udostępnij \"{name}\"",
+      "shareWith": "Udostępnij",
+      "searchPlaceholder": "Szukaj użytkowników...",
+      "searching": "Wyszukiwanie...",
+      "searchError": "Wyszukiwanie nie powiodło się",
+      "searchUnavailable": "Wyszukiwanie niedostępne",
+      "noResults": "Brak wyników",
+      "moreResults": "Pokazano tylko pierwsze {count} dopasowań. Wpisz więcej liter nazwy.",
+      "resultCount": "Znaleziono: {count}",
+      "yourTeams": "Twoje zespoły",
+      "currentAccess": "Obecny dostęp",
+      "noAccess": "Nikt inny nie ma jeszcze dostępu",
+      "organisationReads": "Każdy w organizacji może czytać ten wpis.",
+      "everyoneReads": "Każdy zalogowany użytkownik może czytać ten wpis.",
+      "user": "Użytkownik",
+      "team": "Zespół",
+      "removeAccess": "Usuń dostęp: {name}",
+      "noOrganisation": "Aby udostępniać innym osobom, musisz należeć do organizacji.",
+      "teamNotFound": "Nie można udostępnić temu zespołowi. Możesz udostępniać tylko zespołom swojej organizacji.",
+      "notAllowed": "Nie masz uprawnień do zmiany tego, kto może czytać ten wpis.",
+      "entryNotFound": "Nie znaleziono tego wpisu. Mógł zostać usunięty.",
+      "busy": "Trwa inna zmiana tego wpisu. Spróbuj ponownie.",
+      "unavailable": "Udostępnianie jest teraz niedostępne. Spróbuj później."
+    },
     "mcpResources": {
       "noContent": "Brak treści",
       "readFailed": "Nie udało się wczytać zawartości zasobu."
@@ -2842,20 +2874,6 @@
   "knowledge.search.accessPlatform": "Platforma",
   "knowledge.search.accessPublic": "Publiczny",
   "knowledge.search.accessUser": "Użytkownik",
-  "knowledge.share.closeAriaLabel": "Zamknij okno dialogowe",
-  "knowledge.share.shareWith": "Udostępnij z",
-  "knowledge.share.searchPlaceholder": "Szukaj użytkowników lub zespołów...",
-  "knowledge.share.user": "Użytkownik",
-  "knowledge.share.team": "Zespół",
-  "knowledge.share.currentAccess": "Aktualny Dostęp",
-  "knowledge.share.noAccess": "Jeszcze nie udostępniono nikomu",
-  "knowledge.share.read": "Odczyt",
-  "knowledge.share.write": "Zapis",
-  "knowledge.share.removeAccess": "Usuń dostęp",
-  "knowledge.share.cancel": "Anuluj",
-  "knowledge.share.saving": "Zapisywanie...",
-  "knowledge.share.saveChanges": "Zapisz Zmiany",
-  "knowledge.share.unsavedConfirm": "Masz niezapisane zmiany. Czy na pewno chcesz zamknąć?",
   "knowledge.stats.vectorDbTitle": "Statystyki Wektorowej Bazy Danych",
   "knowledge.stats.refreshVectorStats": "Odśwież statystyki wektorowe",
   "knowledge.stats.refresh": "Odśwież",

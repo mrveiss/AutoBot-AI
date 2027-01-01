@@ -246,14 +246,33 @@ describe('KnowledgeShareAction', () => {
     expect(wrapper.text()).toContain(en.knowledge.share.noAccess)
   })
 
-  it('tells the person when a change is refused', async () => {
-    api.delete.mockRejectedValue(new Error('Access denied'))
+  it.each([
+    [403, en.knowledge.share.notAllowed],
+    [404, en.knowledge.share.entryNotFound],
+    [409, en.knowledge.share.busy],
+    [503, en.knowledge.share.unavailable],
+    [500, en.knowledge.collaboration.errors.unshare],
+  ])('says in its own words why a change was refused with %i', async (status, text) => {
+    api.delete.mockRejectedValue(new HttpError(status, 'server words', { detail: 'server words' }))
     const wrapper = await openDialog()
 
     await wrapper.get('[data-testid="share-remove"]').trigger('click')
     await flushPromises()
 
-    expect(wrapper.text()).toContain('Access denied')
+    expect(wrapper.text()).toContain(text)
+    expect(wrapper.text()).not.toContain('server words')
+  })
+
+  it('reads the list again after a refusal, since the change may be saved', async () => {
+    api.delete.mockRejectedValue(new HttpError(500))
+    const wrapper = await openDialog()
+    api.get.mockResolvedValue(accessInfo({ shared_with: [], visibility: 'private' }))
+
+    await wrapper.get('[data-testid="share-remove"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="share-remove"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain(en.knowledge.collaboration.errors.unshare)
   })
 
   it('shows no list when the access cannot be read again after a change', async () => {
@@ -262,8 +281,18 @@ describe('KnowledgeShareAction', () => {
     await wrapper.get('[data-testid="share-remove"]').trigger('click')
     await flushPromises()
 
-    expect(wrapper.text()).toContain('Unavailable')
+    expect(wrapper.text()).toContain(en.knowledge.collaboration.errors.accessInfo)
     expect(wrapper.find('[data-testid="share-remove"]').exists()).toBe(false)
+  })
+
+  it('does not show the search service message, which is not translated', async () => {
+    api.call.mockResolvedValue({ available: false, users: [], message: 'server words' })
+    const wrapper = await openDialog()
+    await wrapper.get('input').setValue('ad')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain(en.knowledge.share.searchUnavailable)
+    expect(wrapper.text()).not.toContain('server words')
   })
 
   it('offers nothing to a reader who is neither owner nor administrator', async () => {

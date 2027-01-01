@@ -7,6 +7,7 @@
  */
 
 import { ref, computed } from 'vue'
+import { isHttpError } from '@autobot/ui'
 import { ApiClient } from '@/utils/ApiClient'
 import { extractErrorMessage } from '@/utils/errorExtract'
 import { useLoadingState } from '@/composables/useLoadingState'
@@ -64,6 +65,20 @@ export interface ScopedSearchOptions {
 export interface ScopedSearchResult {
   results: unknown[]
   total: number
+}
+
+/** The refusals of the sharing routes a person can act on. */
+const SHARE_REFUSALS: Record<number, string> = {
+  403: 'knowledge.share.notAllowed',
+  404: 'knowledge.share.entryNotFound',
+  409: 'knowledge.share.busy',
+  503: 'knowledge.share.unavailable',
+}
+
+/** What a person reads when sharing is refused (#18906): always translated, never the server's own text. */
+function refusalText(err: unknown, fallbackKey: string): string {
+  const key = isHttpError(err) ? SHARE_REFUSALS[err.status] : undefined
+  return i18n.global.t(key ?? fallbackKey)
 }
 
 export function useKnowledgeCollaboration() {
@@ -165,7 +180,7 @@ export function useKnowledgeCollaboration() {
 
         return response
       } catch (err: unknown) {
-        error.value = extractErrorMessage(err, i18n.global.t('knowledge.collaboration.errors.share'))
+        error.value = refusalText(err, 'knowledge.collaboration.errors.share')
         throw err
       }
     })
@@ -185,7 +200,7 @@ export function useKnowledgeCollaboration() {
 
         return response
       } catch (err: unknown) {
-        error.value = extractErrorMessage(err, i18n.global.t('knowledge.collaboration.errors.unshare'))
+        error.value = refusalText(err, 'knowledge.collaboration.errors.unshare')
         throw err
       }
     })
@@ -221,7 +236,7 @@ export function useKnowledgeCollaboration() {
 
         return response
       } catch (err: unknown) {
-        error.value = extractErrorMessage(err, i18n.global.t('knowledge.collaboration.errors.accessInfo'))
+        error.value = refusalText(err, 'knowledge.collaboration.errors.accessInfo')
         throw err
       }
     })

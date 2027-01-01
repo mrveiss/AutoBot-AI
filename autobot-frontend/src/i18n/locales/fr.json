@@ -1669,6 +1669,38 @@
     }
   },
   "knowledge": {
+    "collaboration": {
+      "errors": {
+        "accessInfo": "Impossible de lire les informations d’accès",
+        "share": "Échec du partage des connaissances",
+        "unshare": "Échec du retrait du partage"
+      }
+    },
+    "share": {
+      "title": "Partager « {name} »",
+      "shareWith": "Partager avec",
+      "searchPlaceholder": "Rechercher des utilisateurs...",
+      "searching": "Recherche en cours...",
+      "searchError": "La recherche a échoué",
+      "searchUnavailable": "Recherche indisponible",
+      "noResults": "Aucun résultat",
+      "moreResults": "Seules les {count} premières correspondances sont affichées. Saisissez une plus grande partie du nom.",
+      "resultCount": "{count} trouvés",
+      "yourTeams": "Vos équipes",
+      "currentAccess": "Accès actuel",
+      "noAccess": "Personne d’autre n’a encore accès",
+      "organisationReads": "Toute l’organisation peut lire cette entrée.",
+      "everyoneReads": "Tout utilisateur connecté peut lire cette entrée.",
+      "user": "Utilisateur",
+      "team": "Équipe",
+      "removeAccess": "Retirer l’accès de {name}",
+      "noOrganisation": "Vous devez appartenir à une organisation pour partager avec des personnes.",
+      "teamNotFound": "Impossible de partager avec cette équipe. Vous ne pouvez partager qu’avec les équipes de votre organisation.",
+      "notAllowed": "Vous n’êtes pas autorisé à modifier qui peut lire cette entrée.",
+      "entryNotFound": "Cette entrée est introuvable. Elle a peut-être été supprimée.",
+      "busy": "Une autre modification de cette entrée est en cours. Réessayez.",
+      "unavailable": "Le partage est indisponible pour le moment. Réessayez plus tard."
+    },
     "mcpResources": {
       "noContent": "Aucun contenu disponible",
       "readFailed": "Impossible de charger le contenu de la ressource."
@@ -3197,20 +3229,6 @@
   "knowledge.search.accessPlatform": "Plateforme",
   "knowledge.search.accessSystem": "Système",
   "knowledge.search.accessUser": "Utilisateur",
-  "knowledge.share.closeAriaLabel": "Fermer la boîte de dialogue",
-  "knowledge.share.shareWith": "Partager avec",
-  "knowledge.share.searchPlaceholder": "Rechercher des utilisateurs ou des équipes...",
-  "knowledge.share.user": "Utilisateur",
-  "knowledge.share.team": "Équipe",
-  "knowledge.share.currentAccess": "Accès Actuel",
-  "knowledge.share.noAccess": "Pas encore partagé avec quelqu'un",
-  "knowledge.share.read": "Lecture",
-  "knowledge.share.write": "Écriture",
-  "knowledge.share.removeAccess": "Supprimer l'accès",
-  "knowledge.share.cancel": "Annuler",
-  "knowledge.share.saving": "Enregistrement...",
-  "knowledge.share.saveChanges": "Enregistrer les Modifications",
-  "knowledge.share.unsavedConfirm": "Vous avez des modifications non enregistrées. Êtes-vous sûr de vouloir fermer ?",
   "knowledge.stats.vectorDbTitle": "Statistiques de la Base de Données Vectorielle",
   "knowledge.stats.refreshVectorStats": "Actualiser les statistiques vectorielles",
   "knowledge.stats.refresh": "Actualiser",

@@ -122,9 +122,7 @@ const searchError = ref<string | null>(null)
 const searched = ref(false)
 const capped = ref(false)
 const myTeams = ref<Named[]>([])
-const teamRefused = ref(false)
-
-const failure = computed(() => (teamRefused.value ? t('knowledge.share.teamNotFound') : error.value))
+const failure = ref<string | null>(null)
 
 // The server's rule (#24137): `shared` reads both lists, `group` the teams only, any other
 // visibility neither. A stored name outside that, or on an entry everyone reads, decides nothing.
@@ -140,7 +138,7 @@ const peopleInForce = computed(() => inForce('shared_with', ['shared']))
 const teamsInForce = computed(() => inForce('group_ids', ['shared', 'group']))
 
 const shares = computed<Share[]>(() => {
-  const named = (type: Share['type']) => (id: string) => ({ id, type, name: names.value[id] || id })
+  const named = (type: Share['type']) => (id: string) => ({ id, type, name: Object.hasOwn(names.value, id) ? names.value[id] : id })
   return [
     ...peopleInForce.value.map(named('user')),
     ...teamsInForce.value.map(named('group')),
@@ -199,33 +197,34 @@ async function loadNames(): Promise<void> {
   } else logger.warn('Teams could not be read: %o', teams.reason)
 }
 
-/** Run one change or read; the composable holds the message of a failure and the dialog shows it. */
-async function attempt(action: () => Promise<unknown>): Promise<void> {
-  teamRefused.value = false
+/**
+ * Make one change, if any, then read the access again. The list is read after a refusal too: the
+ * server may have saved the change, or somebody else may have changed the entry. The composable
+ * holds the translated message of a failure.
+ */
+async function attempt(change?: () => Promise<unknown>): Promise<void> {
+  failure.value = null
+  let refusal: string | null = null
   try {
-    await action()
-    try {
-      access.value = await getAccessInfo(props.factId)
-    } catch (err) {
-      access.value = null // the list shown before may no longer be the access there is
-      throw err
-    }
+    await change?.()
   } catch (err) {
     logger.warn('Sharing request failed: %o', err)
+    // A team outside the caller's organisation, or a caller without one, is refused as not found.
+    const noTeam = isHttpError(err) && err.status === 404 && err.detail === 'Team not found'
+    refusal = noTeam ? t('knowledge.share.teamNotFound') : error.value
   }
+  try {
+    access.value = await getAccessInfo(props.factId)
+  } catch (err) {
+    logger.warn('Access information could not be read: %o', err)
+    access.value = null // the list shown before may no longer be the access there is
+    refusal ??= error.value
+  }
+  failure.value = refusal
 }
 
 const add = (userId: string) => attempt(() => shareKnowledge(props.factId, { user_ids: [userId] }))
-// A team outside the caller's organisation, or a caller without one, is refused as not found.
-const addTeam = (teamId: string) =>
-  attempt(async () => {
-    try {
-      await shareKnowledge(props.factId, { group_ids: [teamId] })
-    } catch (err) {
-      teamRefused.value = isHttpError(err) && err.status === 404 && err.detail === 'Team not found'
-      throw err
-    }
-  })
+const addTeam = (teamId: string) => attempt(() => shareKnowledge(props.factId, { group_ids: [teamId] }))
 const remove = (share: Share) => attempt(() => unshareKnowledge(props.factId, share.id, share.type))
 
 async function search(query: string): Promise<void> {
@@ -239,7 +238,8 @@ async function search(query: string): Promise<void> {
   try {
     const response = await searchUsers(query)
     if (query !== searchQuery.value) return
-    if (!response.available) searchError.value = response.message || t('knowledge.share.searchUnavailable')
+    // The server's own message is not translated, so it is not shown.
+    if (!response.available) searchError.value = t('knowledge.share.searchUnavailable')
     else {
       found.value = response.users
       searched.value = true
@@ -259,7 +259,7 @@ async function search(query: string): Promise<void> {
 watch(
   () => props.factId,
   () => {
-    void attempt(async () => {})
+    void attempt()
     void loadNames()
   },
   { immediate: true },

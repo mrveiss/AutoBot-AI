@@ -2166,6 +2166,37 @@
     }
   },
   "knowledge": {
+    "collaboration": {
+      "errors": {
+        "accessInfo": "Zugriffsinformationen konnten nicht gelesen werden",
+        "share": "Wissen konnte nicht geteilt werden",
+        "unshare": "Freigabe konnte nicht entfernt werden"
+      }
+    },
+    "share": {
+      "title": "\"{name}\" teilen",
+      "shareWith": "Teilen mit",
+      "searchPlaceholder": "Benutzer suchen...",
+      "searching": "Suche läuft...",
+      "searchError": "Suche fehlgeschlagen",
+      "searchUnavailable": "Suche nicht verfügbar",
+      "noResults": "Keine Ergebnisse gefunden",
+      "moreResults": "Nur die ersten {count} Treffer werden angezeigt. Geben Sie mehr vom Namen ein.",
+      "resultCount": "{count} gefunden",
+      "yourTeams": "Ihre Teams",
+      "currentAccess": "Aktueller Zugriff",
+      "noAccess": "Noch hat niemand sonst Zugriff",
+      "organisationReads": "Alle in der Organisation können diesen Eintrag lesen.",
+      "everyoneReads": "Alle angemeldeten Benutzer können diesen Eintrag lesen.",
+      "user": "Benutzer",
+      "removeAccess": "Zugriff für {name} entfernen",
+      "noOrganisation": "Um mit Personen zu teilen, müssen Sie einer Organisation angehören.",
+      "teamNotFound": "Mit diesem Team kann nicht geteilt werden. Sie können nur mit Teams Ihrer eigenen Organisation teilen.",
+      "notAllowed": "Sie dürfen nicht ändern, wer diesen Eintrag lesen kann.",
+      "entryNotFound": "Dieser Eintrag wurde nicht gefunden. Möglicherweise wurde er entfernt.",
+      "busy": "Dieser Eintrag wird gerade an anderer Stelle geändert. Versuchen Sie es erneut.",
+      "unavailable": "Teilen ist derzeit nicht möglich. Versuchen Sie es später erneut."
+    },
     "mcpResources": {
       "noContent": "Kein Inhalt vorhanden",
       "readFailed": "Der Inhalt der Ressource konnte nicht geladen werden."
@@ -3710,19 +3741,6 @@
   "knowledge.search.accessPlatform": "Plattform",
   "knowledge.search.accessPublic": "Öffentlich",
   "knowledge.search.accessUser": "Benutzer",
-  "knowledge.share.closeAriaLabel": "Dialog schließen",
-  "knowledge.share.shareWith": "Teilen mit",
-  "knowledge.share.searchPlaceholder": "Benutzer oder Teams suchen...",
-  "knowledge.share.user": "Benutzer",
-  "knowledge.share.currentAccess": "Aktueller Zugriff",
-  "knowledge.share.noAccess": "Noch nicht mit jemandem geteilt",
-  "knowledge.share.read": "Lesen",
-  "knowledge.share.write": "Schreiben",
-  "knowledge.share.removeAccess": "Zugriff entfernen",
-  "knowledge.share.cancel": "Abbrechen",
-  "knowledge.share.saving": "Wird gespeichert...",
-  "knowledge.share.saveChanges": "Änderungen speichern",
-  "knowledge.share.unsavedConfirm": "Es gibt ungespeicherte Änderungen. Möchten Sie wirklich schließen?",
   "knowledge.stats.vectorDbTitle": "Vektordatenbank-Statistiken",
   "knowledge.stats.refreshVectorStats": "Vektorstatistiken aktualisieren",
   "knowledge.stats.refresh": "Aktualisieren",

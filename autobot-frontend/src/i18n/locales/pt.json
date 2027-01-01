@@ -1370,6 +1370,38 @@
     }
   },
   "knowledge": {
+    "collaboration": {
+      "errors": {
+        "accessInfo": "Não foi possível ler as informações de acesso",
+        "share": "Falha ao compartilhar o conhecimento",
+        "unshare": "Falha ao remover o compartilhamento"
+      }
+    },
+    "share": {
+      "title": "Compartilhar \"{name}\"",
+      "shareWith": "Compartilhar com",
+      "searchPlaceholder": "Pesquisar usuários...",
+      "searching": "Pesquisando...",
+      "searchError": "A pesquisa falhou",
+      "searchUnavailable": "Pesquisa indisponível",
+      "noResults": "Nenhum resultado encontrado",
+      "moreResults": "Apenas as primeiras {count} correspondências são mostradas. Digite mais do nome.",
+      "resultCount": "{count} encontrados",
+      "yourTeams": "Suas equipes",
+      "currentAccess": "Acesso atual",
+      "noAccess": "Ninguém mais tem acesso ainda",
+      "organisationReads": "Todos na organização podem ler esta entrada.",
+      "everyoneReads": "Todo usuário conectado pode ler esta entrada.",
+      "user": "Usuário",
+      "team": "Equipe",
+      "removeAccess": "Remover o acesso de {name}",
+      "noOrganisation": "Você precisa pertencer a uma organização para compartilhar com pessoas.",
+      "teamNotFound": "Não é possível compartilhar com esta equipe. Você só pode compartilhar com equipes da sua própria organização.",
+      "notAllowed": "Você não tem permissão para alterar quem pode ler esta entrada.",
+      "entryNotFound": "Esta entrada não foi encontrada. Ela pode ter sido removida.",
+      "busy": "Outra alteração nesta entrada está em andamento. Tente novamente.",
+      "unavailable": "O compartilhamento está indisponível no momento. Tente novamente mais tarde."
+    },
     "mcpResources": {
       "noContent": "Sem conteúdo disponível",
       "readFailed": "Não foi possível carregar o conteúdo do recurso."
@@ -2848,20 +2880,6 @@
   "knowledge.search.accessPublic": "Público",
   "knowledge.search.accessSystem": "Sistema",
   "knowledge.search.accessUser": "Usuário",
-  "knowledge.share.closeAriaLabel": "Fechar diálogo",
-  "knowledge.share.shareWith": "Compartilhar com",
-  "knowledge.share.searchPlaceholder": "Pesquisar usuários ou equipes...",
-  "knowledge.share.user": "Usuário",
-  "knowledge.share.team": "Equipe",
-  "knowledge.share.currentAccess": "Acesso Atual",
-  "knowledge.share.noAccess": "Ainda não compartilhado com ninguém",
-  "knowledge.share.read": "Leitura",
-  "knowledge.share.write": "Escrita",
-  "knowledge.share.removeAccess": "Remover acesso",
-  "knowledge.share.cancel": "Cancelar",
-  "knowledge.share.saving": "Salvando...",
-  "knowledge.share.saveChanges": "Salvar Alterações",
-  "knowledge.share.unsavedConfirm": "Você tem alterações não salvas. Tem certeza que deseja fechar?",
   "knowledge.stats.vectorDbTitle": "Estatísticas do Banco de Dados Vetorial",
   "knowledge.stats.refreshVectorStats": "Atualizar estatísticas vetoriais",
   "knowledge.stats.refresh": "Atualizar",
