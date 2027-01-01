@@ -27,6 +27,7 @@ from llc.scheduler import run_status, session_checkpointer
 from llc.scheduler.run_status import RunSuperseded, mark_running
 from llc.services.run_liveness import stall_timeout_seconds
 from llc.tests import test_heartbeat_controls_24484 as _controls
+from models.heartbeat import STOPPED_STATUSES
 from services.delegated_heartbeat import DelegatedHeartbeat
 from testkit.fake_async_session import FakeAsyncSession
 
@@ -189,6 +190,44 @@ async def test_the_poll_waits_longer_after_each_failed_claim(
     await _ended(factory, dispatched[1][1], seconds_ago=5)
     await controls.start_pending()
     assert len(dispatched) == 3
+
+
+@pytest.mark.parametrize(("retry_in", "runs"), [(60, 1), (-1, 2)], ids=["waiting", "over"])
+async def test_the_poll_waits_as_long_as_the_provider_asked(
+    factory, dispatched, controls, retry_in, runs  # noqa: ANN001
+) -> None:
+    node = await _agent(factory, ACTIVE)
+    await controls.wakeup(node.agent_id)
+    ((_, refused, _),) = dispatched
+    assert await mark_running(factory, refused) == 0
+    await _change(
+        factory,
+        refused,
+        status=LLCRunStatus.RATE_LIMITED.value,
+        retry_after=now_utc() + timedelta(seconds=retry_in),
+    )
+
+    await controls.wakeup(node.agent_id)
+
+    assert len(dispatched) == runs
+
+
+@pytest.mark.parametrize("stop", sorted(STOPPED_STATUSES))
+async def test_a_stop_between_the_making_and_the_claim_of_a_run_counts(
+    factory, dispatched, controls, stop  # noqa: ANN001
+) -> None:
+    node = await _agent(factory, ACTIVE)
+    await controls.wakeup(node.agent_id)
+    ((_, run_id, _),) = dispatched
+    await _controls._set_heartbeat(factory, node.agent_id, stop)
+
+    with pytest.raises(RunSuperseded):
+        await mark_running(factory, run_id)
+
+    (run,) = await _runs(factory, node.agent_id)
+    (request,) = await _requests(factory, node.agent_id)
+    assert (run.status, run.error) == (LLCRunStatus.SKIPPED.value, run_status.STOPPED_REASON)
+    assert request.consumed_at is None
 
 
 async def test_an_explicit_trigger_does_not_wait_after_a_failed_claim(

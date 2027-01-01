@@ -16,6 +16,8 @@ Revisions 007, 043b and 046 made the times of these tables without a time zone, 
 ``now_utc()`` the code writes to such a column. Each is converted only while it has no time zone, so a table built
 from the models is left alone. Its instant is kept: the code wrote UTC; ``created_at`` and ``updated_at`` were set by
 the database's own ``now()``, which a column without a time zone stores in the time zone of the session.
+
+The downgrade takes the time zone from every one of these columns, also from one that had it before this revision.
 """
 
 from typing import Sequence, Union

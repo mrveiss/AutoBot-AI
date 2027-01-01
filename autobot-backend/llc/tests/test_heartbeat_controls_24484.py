@@ -32,7 +32,7 @@ from models.heartbeat import AgentRuntimeState, AgentWakeupRequest, HeartbeatSta
 from services import budget_policy
 from services.budget_policy import PERIOD_MONTH, SCOPE_AGENT, BudgetPolicy, PolicyEvalResult
 from services.delegated_heartbeat import BUSY, NOT_RUNNABLE, DelegatedHeartbeat
-from services.heartbeat_scheduler import NOT_ACTIVE, HeartbeatScheduler
+from services.heartbeat_scheduler import AGENT_TERMINATED, NOT_ACTIVE, HeartbeatScheduler
 from testkit.fake_async_session import FakeAsyncSession, FakeResult
 from tests.helpers._audit_double import AuditDouble
 
@@ -222,6 +222,22 @@ async def test_a_wakeup_of_an_agent_that_may_not_run_stays_pending(
     (request,) = await _requests(factory, node.agent_id)
     assert request.consumed_at is None
     assert dispatched == []
+
+
+@pytest.mark.parametrize("status", [None, OFF, ACTIVE, PAUSED, ERROR, TERMINATED])
+async def test_only_a_wakeup_that_would_never_be_run_is_refused(factory, controls, status) -> None:  # noqa: ANN001
+    node = await _agent(factory, status)
+    expected = AGENT_TERMINATED if status == TERMINATED else None
+    assert await controls.wakeup_refusal(node.agent_id) == expected
+    assert await controls.wakeup_refusal("nobody") == NOT_RUNNABLE
+
+
+async def test_the_route_answers_409_for_a_wakeup_that_would_never_be_run(factory, controls) -> None:  # noqa: ANN001
+    node = await _agent(factory, TERMINATED)
+    with pytest.raises(HTTPException) as refused:
+        await heartbeat.request_wakeup(node.agent_id, heartbeat.WakeupRequestCreate(), scheduler=controls, _scope=SCOPE)
+    assert (refused.value.status_code, refused.value.detail) == (409, AGENT_TERMINATED)
+    assert await _requests(factory, node.agent_id) == []
 
 
 async def test_a_wakeup_is_kept_when_the_run_cannot_be_made(factory) -> None:  # noqa: ANN001

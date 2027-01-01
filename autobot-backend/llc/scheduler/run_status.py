@@ -19,7 +19,7 @@ from autobot_shared.backoff import exponential_backoff_delay
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc
 from models.agent_org import AgentOrgNode
-from models.heartbeat import AgentWakeupRequest
+from models.heartbeat import STOPPED_STATUSES, AgentRuntimeState, AgentWakeupRequest
 
 from ..models.enums import LLCRunStatus
 from ..models.heartbeat_run import LLCHeartbeatRun
@@ -35,6 +35,9 @@ ACTIVE_RUN_STATUSES = (LLCRunStatus.QUEUED.value, LLCRunStatus.RUNNING.value)
 #: Written to a run that lost the claim to another RUNNING run of the same agent.
 SUPERSEDED_REASON = "superseded: the agent already has a RUNNING run (#19582)"
 
+#: Written to a run whose agent was stopped after the run was made (#24484).
+STOPPED_REASON = "the agent's heartbeat was stopped before the run started"
+
 #: Why and by whom a superseded run's checkouts are released: the system, returning the items to the queue.
 _SUPERSEDED_RELEASE = ReleaseWhy(reason=LLCRunStatus.SKIPPED.value, source="run_superseded")
 
@@ -49,7 +52,7 @@ _CLAIM_FAILURES_COUNTED = 10
 
 
 class RunSuperseded(Exception):
-    """The run was not started: another run of the same agent is RUNNING (#19582)."""
+    """The run was not started: another run of the same agent is RUNNING (#19582), or the agent was stopped (#24484)."""
 
 
 async def latest_run_in(
@@ -86,31 +89,46 @@ async def active_run(session: AsyncSession, agent_id: str) -> Optional[LLCHeartb
 
 
 async def claims_back_off(session: AsyncSession, agent_id: str) -> bool:
-    """Whether the agent's newest runs failed before they were claimed, and the wait after the last is not over.
+    """Whether the agent has to wait: its provider refused the newest run, or the newest ones failed unclaimed.
 
-    Such a run has no ``started_at``: the claim that writes it was rolled back. The wait doubles with each one in a
-    row, and any other run ends the row. Read from the stored runs, so every worker sees the same wait.
+    A rate-limited run names the end of its wait (``retry_after``). A run that failed before its claim has no
+    ``started_at``: the claim that writes it was rolled back. That wait doubles with each one in a row, and any other
+    run ends the row. Read from the stored runs, so every worker sees the same wait.
     """
-    newest = await session.execute(
+    result = await session.execute(
         select(LLCHeartbeatRun.id, LLCHeartbeatRun.status, LLCHeartbeatRun.started_at)
         .where(LLCHeartbeatRun.agent_id == agent_id)
         .order_by(LLCHeartbeatRun.created_at.desc())
         .limit(_CLAIM_FAILURES_COUNTED)
     )
-    unclaimed = list(takewhile(lambda r: r.status == LLCRunStatus.FAILED.value and r.started_at is None, newest.all()))
+    newest = result.all()
+    if newest and newest[0].status == LLCRunStatus.RATE_LIMITED.value:
+        return await _is_run(session, newest[0].id, LLCHeartbeatRun.retry_after > now_utc())
+    unclaimed = list(takewhile(lambda r: r.status == LLCRunStatus.FAILED.value and r.started_at is None, newest))
     if not unclaimed:
         return False
     wait = exponential_backoff_delay(len(unclaimed), cap=CLAIM_BACKOFF_CAP_SECONDS)
-    last = select(LLCHeartbeatRun.id).where(
-        LLCHeartbeatRun.id == unclaimed[0].id, LLCHeartbeatRun.finished_at > now_utc() - timedelta(seconds=wait)
+    return await _is_run(session, unclaimed[0].id, LLCHeartbeatRun.finished_at > now_utc() - timedelta(seconds=wait))
+
+
+async def _is_run(session: AsyncSession, run_id: UUID, condition: Any) -> bool:
+    """Whether *condition* holds for the stored run."""
+    found = await session.execute(select(LLCHeartbeatRun.id).where(LLCHeartbeatRun.id == run_id, condition))
+    return found.first() is not None
+
+
+def _agent_is_stopped() -> Any:
+    """SQL: the heartbeat of the run's agent is paused, in error or terminated (#24484)."""
+    return exists().where(
+        AgentRuntimeState.agent_id == LLCHeartbeatRun.agent_id, AgentRuntimeState.status.in_(STOPPED_STATUSES)
     )
-    return (await session.execute(last)).first() is not None
 
 
 def _claim_running(run_id: UUID) -> Any:
     """UPDATE that marks *run_id* RUNNING only while it is QUEUED and no OTHER live run of its agent is RUNNING.
 
-    QUEUED, because a run that was cancelled or recovered before its task got here must not start.
+    QUEUED, because a run that was cancelled or recovered before its task got here must not start. Nor does one whose
+    agent was stopped since the run was made: a stop committed before this claim counts (#24484).
 
     This is the per-agent claim (#19582): a tick and an event can each create a run,
     but only one of them can hold RUNNING, so the two never run the agent at once.
@@ -126,6 +144,7 @@ def _claim_running(run_id: UUID) -> Any:
     return (
         update(LLCHeartbeatRun)
         .where(LLCHeartbeatRun.id == run_id, LLCHeartbeatRun.status == LLCRunStatus.QUEUED.value, ~busy)
+        .where(~_agent_is_stopped())
         .values(status=LLCRunStatus.RUNNING.value, started_at=datetime.now(tz=timezone.utc))
         .execution_options(synchronize_session=False)
     )
@@ -158,7 +177,9 @@ async def _refusal_reason(session: AsyncSession, run_id: UUID, agent_id: str) ->
             logger.warning("Run %s not claimed: run row missing, so there is no agent to lock", run_id)
         return NO_ORG_NODE_REASON
     claimed = await session.execute(_claim_running(run_id))
-    return None if claimed.rowcount != 0 else SUPERSEDED_REASON
+    if claimed.rowcount != 0:
+        return None
+    return STOPPED_REASON if await _is_run(session, run_id, _agent_is_stopped()) else SUPERSEDED_REASON
 
 
 async def claim_running(session: AsyncSession, run_id: UUID, agent_id: str) -> bool:
@@ -172,7 +193,7 @@ async def claim_running(session: AsyncSession, run_id: UUID, agent_id: str) -> b
 
 
 async def _mark_superseded(session: AsyncSession, run_id: UUID, reason: str) -> None:
-    """Close out a run that lost the claim as SKIPPED, with *reason* on the row.
+    """Close out a run that did not get the claim as SKIPPED, with *reason* on the row.
 
     A claim may already have stamped this run on work items (``live_run_id`` falls back to a QUEUED run), and a
     SKIPPED run is never swept, so its checkouts are released here through the one shared release, in the same

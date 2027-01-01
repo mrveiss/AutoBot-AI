@@ -259,7 +259,10 @@ async def request_wakeup(
     scheduler: HeartbeatScheduler = Depends(_get_scheduler),
     _scope: AgentScope = Depends(manage_scope),
 ) -> Dict[str, str]:
-    """Queue an event-driven wakeup request for an agent (#1407)."""
+    """Queue an event-driven wakeup request for an agent; 409 with the reason when it would never be run
+    (#1407, #24484)."""
+    if (refusal := await scheduler.wakeup_refusal(agent_id)) is not None:
+        raise HTTPException(status_code=409, detail=refusal)
     req_id = await scheduler.wakeup(
         agent_id=agent_id,
         context=body.context,
