@@ -10,7 +10,17 @@ time and nothing else. ``{concept: reason}``, the concept spelled as the guard p
 """
 
 TRUE_CACHES: dict[str, str] = {
+    "process autobot-backend/api/voice_access.py:_builtin_ids": (
+        "the built-in voice ids each speech service reported, with a time limit; the next check asks the service again"
+    ),
     "process autobot-backend/hardware_acceleration.py:HardwareAccelerationManager.detection_failed": (
         "the detector kinds that failed at the last detection; detection at the next start writes it again"
+    ),
+    "process autobot-backend/tools/tool_records.py:_cache": (
+        "views derived from the tool declarations in the code; the first access after a start builds them again"
+    ),
+    "redis ?autobot-backend/tools/description_compressor.py": (
+        "compressed tool descriptions under a hash of the tool spec, with a TTL; a miss compresses it again. "
+        "The entry covers every unreadable key of this module, so a new one here has to be a cache too"
     ),
 }

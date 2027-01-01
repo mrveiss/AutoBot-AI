@@ -14,6 +14,7 @@ Features:
 - Actionable recommendations
 """
 
+import asyncio
 from datetime import datetime, timezone
 from typing import Any, Dict, List
 
@@ -325,7 +326,7 @@ async def _gather_debt_inputs(source_id: str) -> Dict[str, Any]:
     """The anti-pattern and problem inputs for ONE source's debt calculation (#22198)."""
     from api.codebase_analytics import get_code_collection, get_redis_connection
 
-    code_collection = get_code_collection()
+    code_collection = await asyncio.to_thread(get_code_collection, source_id)
     redis_client = await get_redis_connection()
     scan_root = await resolve_scan_root(source_id)
     return {
