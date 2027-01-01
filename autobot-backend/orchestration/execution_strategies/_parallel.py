@@ -103,7 +103,7 @@ class ParallelStrategy(BaseExecutionStrategy):
                     len(pending_tasks),
                 )
                 for task in pending_tasks:
-                    results[task.task_id] = task.to_failed_result("Dependency deadlock")
+                    results[task.task_id] = task.to_not_run_result("Dependency deadlock")
                 break
 
     async def _execute_batch_with_reflection(self, tasks: list, ctx: Dict[str, Any]) -> Dict[str, Any]:

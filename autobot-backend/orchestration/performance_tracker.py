@@ -49,7 +49,7 @@ class PerformanceTracker:
         """Bulk-update performance from a completed WorkflowPlan result set."""
         for task in plan.tasks:
             result = results.get(task.task_id, {})
-            if result:
+            if result and not result.get("not_run"):  # the agent never got the task
                 self.update(
                     task.agent_type,
                     result.get("status") == "completed",
