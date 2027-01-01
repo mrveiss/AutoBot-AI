@@ -4,10 +4,15 @@
 # Author: mrveiss
 """The batch job routes keep their synchronous Redis calls off the event loop (#24525)."""
 
-import pytest
+import json
 
+import pytest
+from fastapi import HTTPException
+
+import api.batch_job_records as _records
 import api.batch_jobs as _bj
-from api.batch_jobs_schedules_test import _FakeRedis  # noqa: F401  (sets up the stubs first)
+from api.batch_jobs_schedules_test import _FakeRedis, _seed_schedule  # noqa: F401  (sets up the stubs first)
+from api.schemas_workflows import BatchScheduleUpdate
 from testkit.thread_recorder import ThreadRecorder
 
 _ADMIN = {"user_id": "root", "role": "admin"}
@@ -60,3 +65,49 @@ async def test_a_list_reads_all_records_with_one_command(redis):
     assert len(await _bj.list_batch_templates(current_user=_ADMIN)) == 2
     assert redis.names().count("mget") == 1
     assert "get" not in redis.names()
+
+
+def _schedule_written_by_another(monkeypatch, write):
+    """A stored schedule that *write* changes once, right after the update has read it under WATCH."""
+    stored = _FakeRedis()
+    _seed_schedule(stored, schedule_id="s1")
+    monkeypatch.setattr(_bj, "get_redis_client", lambda database: stored)
+    real_replace = _records.replace_schedule
+
+    def _replace(client, schedule_id, change):
+        pending = [write]
+
+        def _change_after_the_other_writer(schedule):
+            if pending:
+                pending.pop()(stored, _bj._get_schedule_key(schedule_id))
+            change(schedule)
+
+        return real_replace(client, schedule_id, _change_after_the_other_writer)
+
+    monkeypatch.setattr(_records, "replace_schedule", _replace)
+    return stored
+
+
+@pytest.mark.asyncio
+async def test_a_schedule_deleted_during_an_update_stays_deleted(monkeypatch):
+    stored = _schedule_written_by_another(monkeypatch, lambda store, key: store.delete(key))
+
+    with pytest.raises(HTTPException) as refused:
+        await _bj.update_batch_schedule("s1", BatchScheduleUpdate(enabled=False), current_user=_ADMIN)
+
+    assert refused.value.status_code == 404
+    assert stored.get(_bj._get_schedule_key("s1")) is None
+
+
+@pytest.mark.asyncio
+async def test_a_change_made_during_an_update_is_kept(monkeypatch):
+    def _other_writer(store, key):
+        record = json.loads(store.get(key))
+        store.set(key, json.dumps({**record, "job_id": "job-2"}))
+
+    stored = _schedule_written_by_another(monkeypatch, _other_writer)
+
+    await _bj.update_batch_schedule("s1", BatchScheduleUpdate(enabled=False), current_user=_ADMIN)
+
+    saved = json.loads(stored.get(_bj._get_schedule_key("s1")))
+    assert saved["job_id"] == "job-2" and saved["enabled"] is False

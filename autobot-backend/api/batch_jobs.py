@@ -15,6 +15,7 @@ Issue #1287: Consolidated from batch.py — legacy batch optimization endpoints
 import asyncio
 import uuid
 from datetime import datetime, timezone
+from functools import partial
 from typing import Dict, List, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -556,6 +557,20 @@ async def create_batch_schedule(
     return schedule
 
 
+def _apply_schedule_updates(schedule: BatchSchedule, updates: dict) -> None:
+    """Set the sent fields; recompute next_run on a new cron or a re-enable (#12439)."""
+    for field, value in updates.items():
+        setattr(schedule, field, value)
+
+    # Otherwise the next_run left from before the edit, or from while disabled, would fire.
+    if "cron_expression" in updates or updates.get("enabled") is True:
+        croniter, CroniterError = _require_croniter()
+        try:
+            schedule.next_run = croniter(schedule.cron_expression, datetime.now(tz=timezone.utc)).get_next(datetime)
+        except (CroniterError, ValueError):
+            raise HTTPException(status_code=400, detail=f"Invalid cron_expression: {schedule.cron_expression}")
+
+
 @router.patch("/schedules/{schedule_id}", response_model=BatchSchedule)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -576,25 +591,9 @@ async def update_batch_schedule(
 
     Issue #744: Requires authenticated user.
     """
-    schedule = await _in_thread(records.load_owned_schedule, schedule_id, current_user)
     updates = update.model_dump(exclude_unset=True)
-
-    # Issue #12439: recompute next_run when the cron expression changes or the
-    # schedule is (re-)enabled, so it fires on its next cron tick rather than
-    # the stale next_run left over from before the edit/while disabled.
-    recompute_next_run = "cron_expression" in updates or updates.get("enabled") is True
-
-    for field, value in updates.items():
-        setattr(schedule, field, value)
-
-    if recompute_next_run:
-        croniter, CroniterError = _require_croniter()
-        try:
-            schedule.next_run = croniter(schedule.cron_expression, datetime.now(tz=timezone.utc)).get_next(datetime)
-        except (CroniterError, ValueError) as exc:
-            raise HTTPException(status_code=400, detail=f"Invalid cron_expression: {exc}")
-
-    await _in_thread(records.save_schedule, schedule_id, schedule.model_dump_json())
+    change = partial(_apply_schedule_updates, updates=updates)
+    schedule = await _in_thread(records.update_schedule, schedule_id, current_user, change)
 
     logger.info("Updated batch schedule %s: %s", schedule_id, updates)
     return schedule

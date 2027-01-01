@@ -24,6 +24,7 @@ import json
 import time
 import traceback
 import uuid
+import weakref
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List
@@ -171,7 +172,7 @@ class RedisTaskQueue:
         """
         self.queue_name = queue_name
         self._injected_redis = redis_client
-        self.redis = redis_client  # refreshed by _connect(): a client belongs to its event loop (#24525)
+        self._clients: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # one client per event loop (#24525)
         self.max_workers = max_workers
         self.enable_scheduler = enable_scheduler
 
@@ -336,9 +337,17 @@ class RedisTaskQueue:
         self.logger.info("Enqueued task %s: %s", task_id, function_name)
         return task_id
 
+    @property
+    def redis(self):
+        """The injected client, or the one connected on the running loop."""
+        return self._injected_redis or self._clients.get(asyncio.get_running_loop())
+
     async def _connect(self) -> None:
-        """Set ``self.redis`` to the injected client, or the shared one for the running loop."""
-        self.redis = self._injected_redis or await get_async_redis_client(database="main")
+        """Keep the running loop's shared client; no answer (breaker open) keeps the one held."""
+        if self._injected_redis is None:
+            client = await get_async_redis_client(database="main")
+            if client is not None:
+                self._clients[asyncio.get_running_loop()] = client
 
     async def _store_task(self, task: QueuedTask) -> None:
         """Store task data in Redis."""
@@ -488,6 +497,7 @@ class RedisTaskQueue:
 
     async def _get_next_task(self) -> str | None:
         """Get next task from pending queue."""
+        await self._connect()  # a worker started while Redis was away connects here
         if not self.redis:
             return None
 
@@ -509,11 +519,7 @@ class RedisTaskQueue:
             return None  # Return None to allow worker to continue
 
     async def _record_task_success(self, result: QueuedTaskResult, task_result: Any, start_time: float) -> None:
-        """
-        Record successful task execution.
-
-        (Issue #398: extracted helper)
-        """
+        """Record successful task execution (Issue #398)."""
         result.status = TaskStatus.COMPLETED
         result.result = task_result
         result.completed_at = datetime.now(tz=timezone.utc)
@@ -536,11 +542,7 @@ class RedisTaskQueue:
         start_time: float,
         error_traceback: str | None = None,
     ) -> None:
-        """
-        Record task failure.
-
-        (Issue #398: extracted helper)
-        """
+        """Record task failure (Issue #398)."""
         result.status = TaskStatus.FAILED
         result.error = error
         if error_traceback:
@@ -557,8 +559,6 @@ class RedisTaskQueue:
 
         Returns:
             True if the task has expired, False otherwise
-
-        Issue #620.
         """
         return task.expires_at is not None and datetime.now(tz=timezone.utc) > task.expires_at
 

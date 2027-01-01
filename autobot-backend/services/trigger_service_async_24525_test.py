@@ -41,17 +41,16 @@ class TestRedisCallsAreAwaited:
         assert stored.fire_count == 2
 
     @pytest.mark.asyncio
-    async def test_a_published_message_fires_through_the_async_pubsub(self, monkeypatch) -> None:
-        async def _listen():
-            yield {"type": "subscribe", "data": 1}
-            yield {"type": "message", "data": '{"n": 1}'}
-
-        pubsub = MagicMock(subscribe=AsyncMock(), listen=_listen)
+    async def test_idle_timeouts_are_not_errors_and_a_message_fires(self, monkeypatch) -> None:
+        message = {"type": "message", "data": '{"n": 1}'}
+        pubsub = MagicMock(get_message=AsyncMock(side_effect=[None, message, None, message]))
         tdef = TriggerDefinition("t1", TriggerType.REDIS_PUBSUB, "wf", {"channel": "c"}, [], True, "2026-01-01")
         svc = TriggerService()
-        monkeypatch.setattr(svc, "_load_trigger", AsyncMock(return_value=tdef))
+        monkeypatch.setattr(svc, "_load_trigger", AsyncMock(side_effect=[tdef, None]))
         fire = AsyncMock()
         monkeypatch.setattr(svc, "fire_trigger", fire)
 
-        assert await svc._fire_for_messages(tdef, pubsub, {"channel": "c"}) is True
+        await svc._fire_for_messages(tdef, pubsub, {"channel": "c"})
+
         fire.assert_awaited_once_with("t1", {"n": 1, "channel": "c"})
+        assert all(call.kwargs["timeout"] > 0 for call in pubsub.get_message.await_args_list)

@@ -2,17 +2,42 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The skill files of a cloned repository are walked and read in one thread call (#24525)."""
+"""The skill files of a cloned repository are walked and read off the event loop (#24525)."""
+
+import threading
+from unittest.mock import AsyncMock
+
+import pytest
 
 from skills import external_importer
 
 
-def test_the_skill_tree_reader_returns_each_skill_with_its_code(tmp_path):
-    (tmp_path / "a").mkdir()
-    (tmp_path / "a" / "SKILL.md").write_text("doc", encoding="utf-8")
-    (tmp_path / "a" / "skill.py").write_text("code", encoding="utf-8")
-    (tmp_path / "SKILL.md").write_text("top", encoding="utf-8")
+@pytest.fixture()
+def skill_md(tmp_path):
+    path = tmp_path / "SKILL.md"
+    path.write_text("no manifest", encoding="utf-8")
+    return path
 
-    found = sorted(external_importer._read_skill_tree(str(tmp_path)))
 
-    assert [(text, code) for _, text, code in found] == [("top", None), ("doc", "code")]
+@pytest.mark.asyncio
+async def test_an_import_walks_and_reads_the_skill_tree_off_the_loop(tmp_path, skill_md, monkeypatch):
+    seen: list[tuple[str, int]] = []
+
+    def _walk(_root):
+        seen.append(("walk", threading.get_ident()))
+        return [str(skill_md)]
+
+    def _read_py(_path):
+        seen.append(("read", threading.get_ident()))
+
+    monkeypatch.setattr(external_importer, "_validate_git_url", AsyncMock())
+    monkeypatch.setattr(external_importer, "_git_available", AsyncMock(return_value=True))
+    monkeypatch.setattr(external_importer, "_ensure_cache_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(external_importer, "_run_git", AsyncMock())
+    monkeypatch.setattr(external_importer, "_walk_skill_mds", _walk)
+    monkeypatch.setattr(external_importer, "_read_adjacent_py", _read_py)
+
+    await external_importer.ExternalSkillImporter().import_git_repo("https://host.invalid/repo")
+
+    assert [step for step, _ in seen] == ["walk", "read"]
+    assert threading.get_ident() not in [thread for _, thread in seen]

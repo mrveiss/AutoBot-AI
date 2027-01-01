@@ -15,6 +15,7 @@ import threading
 from typing import Tuple
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT
 from autobot_shared.time_utils import now_utc
 
@@ -52,7 +53,7 @@ class _RemoteCommand:
             if self._closed:  # given up on while the channel was opening
                 channel.close()
                 raise RuntimeError("SSH command abandoned before it was sent")
-        channel.exec_command(cmd)  # nosec B601 -- callers quote the code with shlex.quote
+        channel.exec_command(cmd)  # nosec B601  # callers quote the code with shlex.quote
         stdout = channel.makefile("rb").read().decode(encoding="utf-8", errors="replace")
         stderr = channel.makefile_stderr("rb").read().decode(encoding="utf-8", errors="replace")
         return stdout, stderr, channel.recv_exit_status()
@@ -63,6 +64,17 @@ class _RemoteCommand:
             self._closed = True
             if self._channel is not None:
                 self._channel.close()
+
+
+def _close_abandoned(connecting: asyncio.Future) -> None:
+    """Close a connection nobody is waiting for any more."""
+    if connecting.cancelled():
+        return
+    error = connecting.exception()
+    if error is not None:
+        logger.warning("Abandoned SSH connect failed: %s", describe_failure(error))
+        return
+    connecting.result().close()
 
 
 class SSHBackend(ExecutionBackend):
@@ -213,7 +225,13 @@ class SSHBackend(ExecutionBackend):
         """
         async with self._connect_lock:  # connecting yields now: one connection, not one per waiter
             if self._client is None:
-                self._client = await asyncio.to_thread(self._connect)
+                connecting = asyncio.ensure_future(asyncio.to_thread(self._connect))
+                try:
+                    self._client = await asyncio.shield(connecting)
+                except asyncio.CancelledError:
+                    # The thread cannot be stopped: close what it opens once it is done.
+                    connecting.add_done_callback(_close_abandoned)
+                    raise
         return self._client
 
     def _connect(self) -> SSHClient:

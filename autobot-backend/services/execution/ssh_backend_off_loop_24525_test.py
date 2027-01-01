@@ -120,3 +120,29 @@ async def test_cancelling_closes_the_channel(monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         await running
     assert channel.closed.is_set()
+
+
+@pytest.mark.asyncio
+async def test_a_connection_finished_after_the_caller_gave_up_is_closed(monkeypatch):
+    started, release = threading.Event(), threading.Event()
+    backend, client = _backend(monkeypatch, _Channel(threading.Event()), [])
+
+    def _slow_connect(*_args, **_kwargs):
+        started.set()
+        release.wait(5)
+
+    client.connect.side_effect = _slow_connect
+    waiting = asyncio.create_task(backend._get_ssh_client())
+    await asyncio.to_thread(started.wait, 5)
+    waiting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiting
+    client.close.assert_not_called()
+
+    release.set()
+    for _ in range(500):
+        if client.close.called:
+            break
+        await asyncio.sleep(0.01)
+
+    client.close.assert_called_once_with()

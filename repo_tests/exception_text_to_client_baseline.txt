@@ -46,7 +46,6 @@ autobot-backend/api/agent_org.py::upsert_agent_org::HTTPException::f198836b
 autobot-backend/api/agent_org.py::upsert_agent_org::HTTPException::f198836b#2
 autobot-backend/api/analytics_bug_prediction_scope.py::validate_include_pattern::HTTPException::f198836b
 autobot-backend/api/batch_jobs.py::create_batch_schedule::HTTPException::9826d692
-autobot-backend/api/batch_jobs.py::update_batch_schedule::HTTPException::9826d692
 autobot-backend/api/chat_embed.py::embed_message::JSONResponse::d393e469
 autobot-backend/api/chat_knowledge.py::compile_chat_to_knowledge::HTTPException::760f6653
 autobot-backend/api/config_revisions.py::rollback_to_revision::HTTPException::f198836b

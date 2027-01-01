@@ -567,8 +567,8 @@ class TriggerService:
                 async with redis.pubsub() as pubsub:
                     await pubsub.subscribe(channel)
                     logger.debug("Trigger %s: subscribed to '%s'", tdef.id, channel)
-                    if not await self._fire_for_messages(tdef, pubsub, defaults):
-                        return
+                    await self._fire_for_messages(tdef, pubsub, defaults)
+                    return
 
             except asyncio.CancelledError:
                 logger.info("Channel loop cancelled: trigger=%s", tdef.id)
@@ -577,16 +577,18 @@ class TriggerService:
                 logger.exception("Channel loop error for trigger %s (will reconnect in 30s)", tdef.id)
                 await asyncio.sleep(TimingConstants.ERROR_RECOVERY_LONG_DELAY)
 
-    async def _fire_for_messages(self, tdef: TriggerDefinition, pubsub: Any, defaults: Dict[str, Any]) -> bool:
-        """Fire for every published message; False once the trigger is disabled or gone."""
-        async for message in pubsub.listen():
-            if message["type"] != "message":
+    async def _fire_for_messages(self, tdef: TriggerDefinition, pubsub: Any, defaults: Dict[str, Any]) -> None:
+        """Fire for every published message; returns once the trigger is disabled or gone."""
+        while True:
+            # Its own timeout: on an idle channel listen() raises or blocks, by redis-py version.
+            message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=TimingConstants.STANDARD_DELAY)
+            if message is None or message["type"] != "message":
                 continue
 
             current = await self._load_trigger(tdef.id)
             if current is None or not current.enabled:
                 logger.info("Trigger %s disabled — stopping loop", tdef.id)
-                return False
+                return
 
             try:
                 raw_data = message["data"]
@@ -597,7 +599,6 @@ class TriggerService:
             for name, value in defaults.items():
                 payload.setdefault(name, value)
             await self.fire_trigger(tdef.id, payload)
-        return True
 
     async def _file_watch_loop(self, tdef: TriggerDefinition) -> None:
         """Poll a Redis key for file-change notifications."""

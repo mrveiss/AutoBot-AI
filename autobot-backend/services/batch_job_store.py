@@ -106,10 +106,34 @@ def deserialize_schedule(data: str | bytes) -> BatchSchedule:
     return BatchSchedule(**json.loads(data))
 
 
+def replace_schedule(redis_client, schedule_id: str, change) -> BatchSchedule | None:
+    """Apply *change* to the STORED schedule in one WATCH/MULTI; None when it no longer exists (#24525).
+
+    A write or delete by someone else between the read and the write starts over on the fresh record.
+    """
+    key = get_schedule_key(schedule_id)
+    for _ in range(_CAS_ATTEMPTS):
+        try:
+            with redis_client.pipeline() as pipe:
+                pipe.watch(key)
+                raw = pipe.get(key)
+                if not raw:
+                    return None
+                schedule = deserialize_schedule(raw)
+                change(schedule)
+                pipe.multi()
+                pipe.set(key, serialize_schedule(schedule), xx=True)
+                pipe.execute()
+            return schedule
+        except WatchError:
+            continue
+    raise RuntimeError(f"batch schedule {schedule_id}: lost {_CAS_ATTEMPTS} compare-and-set races")
+
+
 ACTIVE_STATUSES = (BatchJobStatus.pending, BatchJobStatus.running)
 NOT_CANCELLED_STATUSES = tuple(s for s in BatchJobStatus if s != BatchJobStatus.cancelled)
 
-# Attempts before a status transition gives up on a record that keeps changing under it.
+# Attempts before a compare-and-set gives up on a record that keeps changing under it.
 _CAS_ATTEMPTS = env_int_clamped("AUTOBOT_BATCH_JOB_CAS_ATTEMPTS", 5, 1, 50)
 
 

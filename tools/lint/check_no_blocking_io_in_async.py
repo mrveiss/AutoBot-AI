@@ -68,6 +68,8 @@ client's reply, which fails at run time instead of blocking quietly.
 
 ## Allowlist
 
+``KNOWN_SYNC_REDIS`` records the sync Redis calls older than that rule, per file.
+
 A line containing ``# noqa: ASYNC_BLOCKING_IO`` (case-insensitive) on the
 violating call's line is exempt. Use sparingly with a justification comment —
 e.g. when the call truly runs in a thread already (rare).
@@ -208,6 +210,24 @@ _GUIDANCE = {
 _LOOP_ONLY_KINDS: frozenset[str] = frozenset({"subprocess.*", "sqlite3.connect", "time.sleep", "os.system", SYNC_REDIS})
 
 
+#: Sync Redis calls that were there when the rule arrived, as counts per file. Shrink only:
+#: the check's test compares each count exactly. PR #24359 holds these files (#24525).
+KNOWN_SYNC_REDIS: dict[str, int] = {
+    "autobot-backend/api/knowledge_connectors.py": 1,
+    "autobot-backend/knowledge/connectors/notion.py": 1,
+    "autobot-backend/knowledge/connectors/onedrive.py": 2,
+    "autobot-backend/knowledge/connectors/sync_marks.py": 2,
+}
+
+
+def without_known(violations: List[_Violation], rel_posix: str) -> List[_Violation]:
+    """Drop a file's recorded sync Redis calls; one more than recorded reports them all."""
+    found = sum(v.kind == SYNC_REDIS for v in violations)
+    if found > KNOWN_SYNC_REDIS.get(rel_posix, 0):
+        return violations
+    return [v for v in violations if v.kind != SYNC_REDIS]
+
+
 def _is_test_path(rel_posix: str) -> bool:
     """Return True for the repo's three test-path spellings.
 
@@ -298,14 +318,31 @@ def _bindings(nodes, is_source) -> set[str]:
     return names
 
 
+def _offloaded_lambdas(call: ast.Call) -> set[int]:
+    """The ids of the lambdas *call* hands to another thread; their bodies do not run on the loop."""
+    name = (_dotted(call.func) or "").split(".")[-1]
+    if name == "submit":
+        receiver = (_dotted(call.func.value) or "").lower() if isinstance(call.func, ast.Attribute) else ""
+        if "executor" not in receiver and "pool" not in receiver:
+            return set()
+    elif name not in ("to_thread", "run_in_executor"):
+        return set()
+    handed = [*call.args, *(keyword.value for keyword in call.keywords)]
+    return {id(value) for value in handed if isinstance(value, ast.Lambda)}
+
+
 def _own_nodes(function: ast.AsyncFunctionDef):
-    """The nodes of *function* without its nested functions, classes and lambdas."""
+    """The nodes *function* runs itself: no nested function or class, no lambda handed to a thread."""
     stack: list[ast.AST] = list(function.body)
+    offloaded: set[int] = set()
     while stack:
         node = stack.pop()
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
-            yield node
-            stack.extend(ast.iter_child_nodes(node))
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) or id(node) in offloaded:
+            continue
+        if isinstance(node, ast.Call):
+            offloaded |= _offloaded_lambdas(node)
+        yield node
+        stack.extend(ast.iter_child_nodes(node))
 
 
 def _function_redis_calls(function: ast.AsyncFunctionDef, outer: set[str]):
@@ -361,6 +398,7 @@ class _AsyncBlockingIOVisitor(ast.NodeVisitor):
         # Tracks whether the current node is nested inside an `async def`.
         # We don't ban inside sync `def` (those run synchronously by design).
         self._async_depth = 0
+        self._offloaded: set[int] = set()
 
     def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
         self._async_depth += 1
@@ -380,12 +418,15 @@ class _AsyncBlockingIOVisitor(ast.NodeVisitor):
             self._async_depth = saved
 
     def visit_Lambda(self, node: ast.Lambda) -> None:
-        # A lambda's body runs when it is called, usually in a thread (`to_thread(lambda: ...)`).
-        saved, self._async_depth = self._async_depth, 0
+        # Only a lambda handed to a thread is known to run off the loop.
+        saved = self._async_depth
+        if id(node) in self._offloaded:
+            self._async_depth = 0
         self.generic_visit(node)
         self._async_depth = saved
 
     def visit_Call(self, node: ast.Call) -> None:
+        self._offloaded |= _offloaded_lambdas(node)
         if self._async_depth > 0:
             self._maybe_record(node)
         self.generic_visit(node)
@@ -486,8 +527,9 @@ def main(argv: List[str]) -> int:
     all_violations: List[_Violation] = []
     skipped_in_tests = 0
     for path in files:
-        enforced, skipped = in_scope(check_file(path), path.relative_to(repo_root).as_posix())
-        all_violations.extend(enforced)
+        rel_posix = path.relative_to(repo_root).as_posix()
+        enforced, skipped = in_scope(check_file(path), rel_posix)
+        all_violations.extend(without_known(enforced, rel_posix))
         skipped_in_tests += skipped
 
     if full_repo and skipped_in_tests:

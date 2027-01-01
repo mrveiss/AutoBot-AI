@@ -24,6 +24,7 @@ from services.batch_job_store import (
     get_job_records,
     get_logs_key,
     get_schedule_key,
+    replace_schedule,
     serialize_job,
 )
 
@@ -142,9 +143,13 @@ def load_owned_schedule(redis_client, schedule_id: str, user: dict) -> BatchSche
     return BatchSchedule(**json.loads(decode_redis_value(data)))
 
 
-def save_schedule(redis_client, schedule_id: str, payload: str) -> None:
-    """Write a changed schedule back."""
-    redis_client.set(get_schedule_key(schedule_id), payload)
+def update_schedule(redis_client, schedule_id: str, user: dict, change) -> BatchSchedule:
+    """Apply *change* to a schedule the caller may access; 404 when it is gone, also mid-update."""
+    load_owned_schedule(redis_client, schedule_id, user)
+    schedule = replace_schedule(redis_client, schedule_id, change)
+    if schedule is None:
+        raise HTTPException(status_code=404, detail=f"Schedule {schedule_id} not found")
+    return schedule
 
 
 def _delete_record(redis_client, kind: str, key: str, record_id: str, label: str, user: dict) -> None:

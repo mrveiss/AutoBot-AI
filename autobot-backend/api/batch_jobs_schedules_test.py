@@ -247,8 +247,11 @@ class _FakeRedis:
     def get(self, key):
         return self._store.get(key)
 
-    def set(self, key, value):
+    def set(self, key, value, xx=False):
+        if xx and key not in self._store:
+            return None
         self._store[key] = value.encode("utf-8") if isinstance(value, str) else value
+        return True
 
     def exists(self, key):
         return key in self._store
@@ -291,7 +294,7 @@ class _FakeRedis:
         return sum(1 for f in fields if self._hashes.get(key, {}).pop(f, None) is not None)
 
     def pipeline(self, transaction=True):
-        return FakePipeline(self, transaction=transaction)
+        return FakePipeline(self, transaction=transaction, detect_watch_conflicts=True)
 
 
 import api.batch_jobs as _bj  # noqa: E402  (intentionally after sys.modules setup)

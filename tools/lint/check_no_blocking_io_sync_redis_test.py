@@ -11,7 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from tools.lint.check_no_blocking_io_in_async import check_file
+from tools.lint.check_no_blocking_io_in_async import KNOWN_SYNC_REDIS, check_file, without_known
+
+_REPO = Path(__file__).resolve().parents[2]
 
 
 def _write(tmp_path: Path, source: str) -> Path:
@@ -80,6 +82,46 @@ class TestSyncRedisInAsync:
         """
         assert _redis_lines(tmp_path, src) == []
 
+    def test_a_lambda_that_stays_on_the_loop_is_flagged(self, tmp_path: Path) -> None:
+        src = """
+        client = get_redis_client()
+
+        async def route(ids):
+            sorted(ids, key=lambda i: client.get(i))
+            run_later(lambda: client.get("a"))
+            queue.submit(lambda: client.get("a"))
+            sorted(ids, key=lambda p: p.read_text())
+        """
+        assert _redis_lines(tmp_path, src) == [4, 5, 6]
+        assert [v.line for v in check_file(tmp_path / "sample.py") if v.kind != "sync Redis"] == [7]
+
+    def test_a_lambda_handed_to_a_thread_is_not_flagged(self, tmp_path: Path) -> None:
+        src = """
+        client = get_redis_client()
+
+        async def route(loop, executor, p):
+            await asyncio.to_thread(lambda: client.get("a"))
+            await loop.run_in_executor(None, lambda: client.get("a"))
+            executor.submit(lambda: client.get("a"))
+            self._pool.submit(lambda: p.read_text())
+        """
+        assert check_file(_write(tmp_path, src)) == []
+
+    @pytest.mark.parametrize("recorded", sorted(KNOWN_SYNC_REDIS))
+    def test_the_recorded_calls_are_exactly_the_ones_left(self, recorded: str) -> None:
+        found = check_file(_REPO / recorded)
+        assert sum(v.kind == "sync Redis" for v in found) == KNOWN_SYNC_REDIS[recorded]
+        assert [v for v in without_known(found, recorded) if v.kind == "sync Redis"] == []
+
+    def test_one_call_more_than_recorded_reports_them_all(self, tmp_path: Path) -> None:
+        src = """
+        async def route():
+            get_redis_client().get("a")
+            get_redis_client().get("b")
+        """
+        found = check_file(_write(tmp_path, src))
+        assert len(without_known(found, "autobot-backend/api/knowledge_connectors.py")) == 2
+
     @pytest.mark.parametrize(
         "converted",
         [
@@ -100,5 +142,4 @@ class TestSyncRedisInAsync:
         ],
     )
     def test_a_converted_file_sends_no_command_on_the_loop(self, converted: str) -> None:
-        path = Path(__file__).resolve().parents[2] / converted
-        assert [v.line for v in check_file(path) if v.kind == "sync Redis"] == []
+        assert [v.line for v in check_file(_REPO / converted) if v.kind == "sync Redis"] == []

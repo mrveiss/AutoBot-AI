@@ -4,6 +4,7 @@
 # Author: mrveiss
 """The Redis task queue connects the async client; it awaited a synchronous one before (#24525)."""
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -52,3 +53,33 @@ async def test_queue_stats_count_all_queues_in_one_pipeline():
 
     assert stats["total_tasks"] == 8
     assert len(pipe.executed) == 1 and len(pipe.executed[0]) == 5
+
+
+@pytest.mark.asyncio
+async def test_no_client_from_the_getter_keeps_the_one_in_use():
+    redis = _redis()
+    queue = RedisTaskQueue()
+    with patch("utils.task_queue.get_async_redis_client", side_effect=[redis, None]):
+        await queue.enqueue("job")
+        await queue.get_task_status("t1")
+
+        assert queue.redis is redis
+
+
+def test_each_event_loop_keeps_its_own_client():
+    first, second = _redis(), _redis()
+    queue = RedisTaskQueue()
+
+    async def _use() -> object:
+        await queue._connect()
+        return queue.redis
+
+    loop_a, loop_b = asyncio.new_event_loop(), asyncio.new_event_loop()
+    try:
+        with patch("utils.task_queue.get_async_redis_client", side_effect=[first, second, None]):
+            assert loop_a.run_until_complete(_use()) is first
+            assert loop_b.run_until_complete(_use()) is second
+            assert loop_a.run_until_complete(_use()) is first
+    finally:
+        loop_a.close()
+        loop_b.close()
