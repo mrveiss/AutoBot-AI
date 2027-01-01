@@ -88,6 +88,12 @@ onMounted(loadNodes)
 // every other SLM API call (stores/auth.ts).
 const authToken = computed(() => useAuthStore().token)
 
+// #15230: the SLM backend serves no `/terminal/ws/ssh/` WebSocket yet, so no session can open from
+// this page: the handshake is refused and `onError` shows the component's error in the alert below.
+// The path stays as the recorded gap (`_KNOWN_UNSERVED` in
+// repo_tests/slm_frontend_calls_reach_served_routes_test.py) until #15230 decides what serves it.
+const sshSocketBasePath = `${getSlmApiBase()}/terminal/ws/ssh/`
+
 function onConnected() {
   isConnected.value = true
   connectionError.value = null
@@ -177,7 +183,7 @@ function onError(message: string) {
         <SshTerminal
           v-if="selectedHostId"
           :host-id="selectedHostId"
-          :ws-base-path="`${getSlmApiBase()}/terminal/ws/ssh/`"
+          :ws-base-path="sshSocketBasePath"
           :auth-token="authToken"
           class="h-full"
           @connected="onConnected"

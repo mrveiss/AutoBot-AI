@@ -144,6 +144,20 @@ describe('TerminalTool host selector', () => {
   })
 })
 
+describe('a session that does not open', () => {
+  it('is told to the user, not only logged (#15230)', async () => {
+    error.value = null
+    nodes.value = [{ node_id: 'node-eight', hostname: 'node-eight', ip_address: '10.77.4.21' }]
+    const wrapper = await mountTool()
+    expect(wrapper.text()).not.toContain('Connection error')
+
+    wrapper.findComponent({ name: 'SshTerminal' }).vm.$emit('error', 'Connection error')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Connection error')
+    expect(wrapper.text()).toContain(en.tools.admin.terminalTool.disconnected)
+  })
+})
+
 describe('the static host array is gone, not merely unused', () => {
   it('ssot-config exports no host list for this page to fall back to', async () => {
     const ssot = await import('@/config/ssot-config')

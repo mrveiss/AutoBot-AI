@@ -33,7 +33,9 @@ Two things are resolvable and nothing else is:
 * a template literal whose leading interpolations include `getSlmApiBase()`,
   `getBackendUrl()`, or a local `const` bound to one of them; and
 * a method call on a receiver whose base URL is known in the same file — the
-  `slmApiClient` singleton (SLM), or an `axios.create({ baseURL: ... })` instance.
+  `slmApiClient` singleton under its named or its default import (SLM), a client from
+  `makeAxiosCompatClient()` (SLM) or `createAutobotBackendClient()` (main), or an
+  `axios.create({ baseURL: ... })` instance.
 
 Anything else — a path assembled by string addition, an interpolation that is only part
 of a segment (`/cache/clear${params}`, where `params` is a query string), a client whose
@@ -79,8 +81,9 @@ _SERVICES = {
 }
 
 # Lower when a sweep genuinely covers less; never lower it to make a red run pass.
-# Measured on main at the time of writing: 126 resolved, 8 unresolved-and-skipped.
-_RESOLVED_FLOOR = 115
+# Counted 2027-01-01 by a separate text script: 333 resolved (195 slm, 138 main), 29 unresolved-and-skipped.
+# Before the default import, the compatibility client and `rawRequest` were recognised it was 148 (13 slm, 135 main).
+_RESOLVED_FLOOR = 300
 
 # (repo-relative file, service, normalised path) — exact, shrink-only.
 _KNOWN_UNSERVED = frozenset(
@@ -91,7 +94,7 @@ _KNOWN_UNSERVED = frozenset(
     | {("autobot-slm-frontend/src/views/tools/admin/TerminalTool.vue", "slm", "/api/terminal/ws/ssh")}
 )
 
-_VERBS = "get|post|put|patch|delete"
+_VERBS = "get|post|put|patch|delete|rawRequest"
 _WHOLE_SEGMENT = re.compile(r"^\$\{[^{}]*\}$")
 
 
@@ -163,7 +166,8 @@ def _normalise(literal: str) -> tuple[str, bool] | None:
         else:
             out.append(segment)
     path = "/" + "/".join(out)
-    if not path.startswith("/api"):
+    # Whole segment: `/api-keys` is a route of its own, not a path that already has the prefix (#15236).
+    if out[:1] != ["api"]:
         path = "/api" + path
     return path, raw.endswith("/") and raw != "/"
 
@@ -181,6 +185,11 @@ def _receivers(text: str) -> dict[str, str]:
     found: dict[str, str] = {}
     if re.search(r"import\s*\{[^}]*\bslmApiClient\b[^}]*\}\s*from\s*'[^']*ApiClient'", text):
         found["slmApiClient"] = "slm"
+    # #15236: the same singleton under its default import, and the axios-shaped wrapper that delegates to it.
+    default_import = r"import\s+(\w+)\s*(?:,\s*\{[^}]*\}\s*)?from\s*'[^']*/ApiClient'"
+    compat_client = r"(?:const|let)\s+(\w+)[^=\n]*=\s*makeAxiosCompatClient\("
+    for match in (*re.finditer(default_import, text), *re.finditer(compat_client, text)):
+        found[match.group(1)] = "slm"
     axios_create = r"(?:const|let)\s+(\w+)[^=\n]*=\s*axios\.create\(\{[^}]*baseURL:\s*(getSlmApiBase|getBackendUrl)\(\)"
     for match in re.finditer(axios_create, text, re.S):
         found[match.group(1)] = "slm" if match.group(2) == "getSlmApiBase" else "main"
@@ -310,6 +319,32 @@ def test_a_client_from_the_shared_factory_is_resolved_as_the_main_backend() -> N
     knew only an inline `axios.create` lost every call made through it."""
     text = "const client = createAutobotBackendClient() // shared\nconst other = makeSomething()"
     assert _receivers(text) == {"client": "main"}
+
+
+def test_the_default_import_and_the_compatibility_client_are_resolved_as_the_slm() -> None:
+    """#15236: most SLM composables use one of these two; the sweep saw none of their calls."""
+    assert _receivers("import slmApiClient from '@/utils/ApiClient'") == {"slmApiClient": "slm"}
+    assert _receivers("import api, { withQuery } from '@/utils/ApiClient'") == {"api": "slm"}
+    assert _receivers("const client = makeAxiosCompatClient({ arrays: true })") == {"client": "slm"}
+    # Controls: a type import is no client, and another module's default export is not this one.
+    assert _receivers("import type { RequestOptions } from '@/utils/ApiClient'") == {}
+    assert _receivers("import axios from 'axios'") == {}
+
+
+def test_a_raw_request_is_a_call_site() -> None:
+    """`rawRequest` takes the same path as the verb helpers, so it can miss a route the same way."""
+    pattern = _call_pattern({"slmApiClient": "slm"})
+    assert pattern is not None
+    match = pattern.search("await slmApiClient.rawRequest('/code-sync/rollback', { method: 'POST' })")
+    assert match is not None and match.group(3) == "/code-sync/rollback"
+
+
+def test_only_a_whole_api_segment_counts_as_the_prefix() -> None:
+    """`/api-keys` starts with the same letters as the prefix and still has to get it."""
+    assert _normalise("/api-keys/${id}") == ("/api/api-keys/{param}", False)
+    assert _normalise("/api/nodes") == ("/api/nodes", False)
+    assert _normalise("/api") == ("/api", False)
+    assert _normalise("/nodes/") == ("/api/nodes", True)
 
 
 def test_a_call_with_nested_type_arguments_is_matched() -> None:

@@ -80,6 +80,25 @@ async def get_llm_config(
         raise HTTPException(status_code=500, detail="Error getting LLM config")
 
 
+#: Where the refused writes below are made now (#15236). The first is a route of the SLM server, not of this one.
+SLM_LLM_SETTINGS_ROUTE = "/api/settings/admin/llm"
+EMBEDDING_SWITCH_ROUTE = "/api/embeddings/switch"
+_SLM_LLM_DETAIL = (
+    "LLM settings are changed on the SLM server: open Settings, LLM Configuration there, "
+    f"or send PUT {SLM_LLM_SETTINGS_ROUTE} to that server."
+)
+_EMBEDDING_DETAIL = (
+    f"The embedding model is changed through POST {EMBEDDING_SWITCH_ROUTE} on this server, "
+    "which rebuilds the knowledge-base index."
+)
+
+
+def _moved_write(route: str, detail: str, redirect: str) -> JSONResponse:
+    """The 410 of a write this server no longer takes (#2400); *redirect* names the route that does."""
+    logger.warning("Refused POST /api/llm/%s: the setting is changed through %s (#2400)", route, redirect)
+    return JSONResponse(status_code=410, content={"detail": detail, "redirect": redirect})
+
+
 @router.post("/config", response_model=DataResponse[LLMDeprecatedData])
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -96,20 +115,7 @@ async def update_llm_config(
     POST /api/llm/config is no longer accepted on the main backend to prevent
     config drift between the SLM authority and fleet nodes.
     """
-    logger.warning(
-        "Rejected POST /api/llm/config — write endpoint deprecated (#2400). "
-        "Caller should use SLM settings interface."
-    )
-    return JSONResponse(
-        status_code=410,
-        content={
-            "detail": (
-                "LLM configuration is managed by the SLM server. "
-                "Use the SLM settings interface at /api/slm/config to modify LLM settings."
-            ),
-            "redirect": "/api/slm/config",
-        },
-    )
+    return _moved_write("config", _SLM_LLM_DETAIL, SLM_LLM_SETTINGS_ROUTE)
 
 
 @router.post("/test_connection", response_model=LLMConnectionTestResponse)
@@ -239,20 +245,7 @@ async def update_llm_provider(
     POST /api/llm/provider is no longer accepted on the main backend to prevent
     config drift between the SLM authority and fleet nodes.
     """
-    logger.warning(
-        "Rejected POST /api/llm/provider — write endpoint deprecated (#2400). "
-        "Caller should use SLM settings interface."
-    )
-    return JSONResponse(
-        status_code=410,
-        content={
-            "detail": (
-                "LLM configuration is managed by the SLM server. "
-                "Use the SLM settings interface at /api/slm/config to modify LLM settings."
-            ),
-            "redirect": "/api/slm/config",
-        },
-    )
+    return _moved_write("provider", _SLM_LLM_DETAIL, SLM_LLM_SETTINGS_ROUTE)
 
 
 @router.get("/embedding/models")
@@ -276,26 +269,11 @@ async def update_embedding_model(
     embedding_data: dict,
     admin_check: bool = Depends(check_admin_permission),
 ):
-    """Embedding model configuration writes are managed by the SLM server.
+    """The embedding model is changed through the switch, which rebuilds the knowledge-base index (#19379).
 
-    Issue #2400: Deprecated — use SLM settings to modify embedding model config.
-    POST /api/llm/embedding is no longer accepted on the main backend to prevent
-    config drift between the SLM authority and fleet nodes.
+    POST /api/llm/embedding is no longer accepted (#2400); the SLM server has no embedding setting.
     """
-    logger.warning(
-        "Rejected POST /api/llm/embedding — write endpoint deprecated (#2400). "
-        "Caller should use SLM settings interface."
-    )
-    return JSONResponse(
-        status_code=410,
-        content={
-            "detail": (
-                "LLM configuration is managed by the SLM server. "
-                "Use the SLM settings interface at /api/slm/config to modify LLM settings."
-            ),
-            "redirect": "/api/slm/config",
-        },
-    )
+    return _moved_write("embedding", _EMBEDDING_DETAIL, EMBEDDING_SWITCH_ROUTE)
 
 
 def _endpoint_address(endpoint: str) -> str:

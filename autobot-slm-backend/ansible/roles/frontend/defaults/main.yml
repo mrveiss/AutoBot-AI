@@ -80,6 +80,9 @@ frontend_slm_refused_routes:
   - ["=", "live/"]
   - ["=", "recovery"]
   - ["=", "recovery/"]
+  # Nothing on the SLM serves metrics/prometheus (#15236): its scrape routes are performance/metrics/prometheus
+  # and, outside /api, /metrics. Kept as a precaution: it is the main backend's name for its scrape
+  # route, so an SLM route added under the same name is refused here from the start.
   - ["^~", "metrics/prometheus"]
   - ["^~", "performance/metrics/prometheus"]
 

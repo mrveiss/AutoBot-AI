@@ -667,8 +667,8 @@ async def prometheus_registry_metrics() -> Response:
     on the same host/network) and must not be blocked by JWT middleware.
 
     Collision avoidance: all existing metrics-adjacent routes live under the
-    ``/api`` prefix (``/api/metrics`` SystemMetrics, ``/api/metrics/prometheus``
-    DB-derived text, ``/api/metrics/fleet``, ``/api/metrics/node/{id}``, etc.).
+    ``/api`` prefix (``/api/metrics`` SystemMetrics, ``/api/performance/metrics/prometheus``
+    DB-derived text, ``/api/performance/metrics/node/{node_id}``, etc.).
     This top-level ``/metrics`` path is reserved for the standard Prometheus
     scrape target and does not overlap with any mounted router.
 
