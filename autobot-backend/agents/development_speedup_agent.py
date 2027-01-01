@@ -37,6 +37,7 @@ from agents.development_speedup_patterns import (
 from agents.npu_code_search_agent import get_npu_code_search
 from agents.npu_code_search_scan import (
     CodeIndexError,
+    FileCounts,
     PatternScan,
     ScanPattern,
     index_failed,
@@ -340,8 +341,8 @@ class DevelopmentSpeedupAgent:
         """Identify refactoring opportunities to improve code quality"""
         self.logger.info("Finding refactoring opportunities...")
 
-        long_functions, files_left_out = await self._find_long_functions(root_path)
-        conditions, conditions_capped = await self._find_complex_conditions(root_path)
+        long_functions, files_left_out, long_files = await self._find_long_functions(root_path)
+        conditions, conditions_capped, condition_files = await self._find_complex_conditions(root_path)
         opportunities = long_functions + conditions
 
         return {
@@ -349,6 +350,7 @@ class DevelopmentSpeedupAgent:
             "total_opportunities": len(opportunities),
             "high_priority": len([o for o in opportunities if o.complexity_score > 8]),
             "capped": files_left_out or conditions_capped,
+            "files": condition_files.widest(long_files).to_dict(),
         }
 
     async def analyze_code_quality_consistency(self, root_path: str) -> Dict[str, Any]:
@@ -432,15 +434,15 @@ class DevelopmentSpeedupAgent:
 
         return opportunities
 
-    async def _find_long_functions(self, root_path: str) -> Tuple[List[RefactoringOpportunity], bool]:
-        """Long functions in the first 20 Python files, and whether any file was left out."""
-        opportunities = []
+    async def _find_long_functions(self, root_path: str) -> Tuple[List[RefactoringOpportunity], bool, FileCounts]:
+        """Long functions in the first 20 Python files, whether any file was left out, and what was read."""
+        opportunities, counts = [], FileCounts()
         python_files = await self._get_files_by_extension(root_path, [".py"])
-        left_out = len(python_files) > 20
 
         for file_path in python_files[:20]:  # Limit to prevent timeout
+            counts.seen += 1
             if too_large(file_path):
-                left_out = True
+                counts.left_out_large += 1
                 continue
             try:
                 async with aiofiles.open(file_path, "r", encoding="utf-8", errors="ignore") as f:
@@ -448,15 +450,16 @@ class DevelopmentSpeedupAgent:
 
                 found = await asyncio.to_thread(self._analyze_file_for_long_functions, content, file_path)
                 opportunities.extend(found)
+                counts.read += 1
+            except FileNotFoundError:
+                counts.removed += 1
+            except Exception as e:
+                self.logger.error("Failed to analyze %s: %s", file_path, e)
+                counts.not_read += 1
 
-            except OSError as e:
-                self.logger.debug("Failed to read file %s: %s", file_path, e)
-            except Exception:
-                self.logger.debug("Suppressed exception in try block", exc_info=True)
+        return opportunities, len(python_files) > 20 or bool(counts.left_out_large), counts
 
-        return opportunities, left_out
-
-    async def _find_complex_conditions(self, root_path: str) -> Tuple[List[RefactoringOpportunity], bool]:
+    async def _find_complex_conditions(self, root_path: str) -> Tuple[List[RefactoringOpportunity], bool, FileCounts]:
         """Find complex conditional statements that could be simplified"""
         scan = await self._scan_root(root_path, COMPLEX_CONDITION_PATTERNS)
         opportunities = [
@@ -471,7 +474,7 @@ class DevelopmentSpeedupAgent:
             for hits in scan.hits.values()
             for hit in hits
         ]
-        return opportunities, bool(scan.capped)
+        return opportunities, bool(scan.capped), scan.files
 
     def _naming_issues(self, hits: List[Any]) -> List[CodeQualityIssue]:
         """Naming convention violations."""

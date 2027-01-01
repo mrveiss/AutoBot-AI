@@ -10,6 +10,7 @@ duplicate are joined into one finding, and both the findings and their places ar
 
 import ast
 import asyncio
+import bisect
 import hashlib
 import re
 from collections import defaultdict
@@ -32,10 +33,10 @@ Place = Tuple[str, int]  # (file path, first line)
 
 @dataclass
 class _Finding:
-    preview: str
     places: List[Place]
     size_lines: int
     signature: str
+    preview: str = ""  # read only for a finding that is shown
 
     @property
     def saved_lines(self) -> int:
@@ -54,12 +55,36 @@ class _Finding:
         }
 
 
+def _union(ranges: List[Tuple[int, int]]) -> List[Tuple[int, int]]:
+    """Half-open line ranges with overlapping and touching ones joined."""
+    joined: List[Tuple[int, int]] = []
+    for start, end in sorted(ranges):
+        if joined and start <= joined[-1][1]:
+            joined[-1] = (joined[-1][0], max(joined[-1][1], end))
+        else:
+            joined.append((start, end))
+    return joined
+
+
+def _covered(places: List[Place], size: int) -> Dict[str, List[Tuple[int, int]]]:
+    by_path: Dict[str, list] = defaultdict(list)
+    for path, line in places:
+        by_path[path].append((line, line + size))
+    return {path: _union(ranges) for path, ranges in by_path.items()}
+
+
 def _normalize(code: str) -> str:
     """Code without comments and with whitespace collapsed."""
     return re.sub(r"\s+", " ", re.sub(r"#.*$", "", code, flags=re.MULTILINE)).strip()
 
 
-def _merge_windows(blocks: Dict[str, List[Place]], previews: Dict[str, str], size: int) -> List[_Finding]:
+def _closest(places: List[Place]) -> float:
+    """The smallest distance between two places in one file: a longer finding would overlap itself."""
+    gaps = [later[1] - earlier[1] for earlier, later in zip(places, places[1:]) if earlier[0] == later[0]]
+    return min(gaps, default=float("inf"))
+
+
+def _merge_windows(blocks: Dict[bytes, List[Place]], size: int) -> List[_Finding]:
     """One finding per run of overlapping windows found in the same places."""
     by_shape: Dict[tuple, list] = defaultdict(list)
     for digest, places in blocks.items():
@@ -69,17 +94,81 @@ def _merge_windows(blocks: Dict[str, List[Place]], previews: Dict[str, str], siz
             by_shape[(path, shape)].append((line, digest, places))
 
     findings = []
+
+    def _add(start: int, last: int, digest: bytes, places: List[Place]) -> None:
+        findings.append(_Finding(places, int(min(last + size - start, _closest(places))), digest.hex()))
+
     for windows in by_shape.values():
         windows.sort()
         start, digest, places = windows[0]
         last = start
         for line, next_digest, next_places in windows[1:]:
             if line > last + size:
-                findings.append(_Finding(previews[digest], places, last + size - start, digest))
+                _add(start, last, digest, places)
                 start, digest, places = line, next_digest, next_places
             last = line
-        findings.append(_Finding(previews[digest], places, last + size - start, digest))
+        _add(start, last, digest, places)
     return findings
+
+
+def _drop_contained(findings: List[_Finding]) -> List[_Finding]:
+    """Without the findings whose every place already lies inside one other, larger finding."""
+    measured = [(finding, _covered(finding.places, finding.size_lines)) for finding in findings]
+    measured.sort(key=lambda m: sum(end - start for ranges in m[1].values() for start, end in ranges), reverse=True)
+    kept: List[Tuple[_Finding, Dict[str, list]]] = []
+    starts: Dict[str, List[Tuple[int, int]]] = defaultdict(list)  # path -> (range start, index into kept)
+    longest = 0
+    for finding, cover in measured:
+        path, line = finding.places[0]
+        low = bisect.bisect_left(starts[path], (line - longest, 0))
+        near = {index for _, index in starts[path][low : bisect.bisect_right(starts[path], (line, len(kept)))]}
+        if any(_inside(finding, kept[index][1]) for index in near):
+            continue
+        for other, ranges in cover.items():
+            for start, end in ranges:
+                bisect.insort(starts[other], (start, len(kept)))
+                longest = max(longest, end - start)
+        kept.append((finding, cover))
+    return [finding for finding, _ in kept]
+
+
+def _inside(finding: _Finding, cover: Dict[str, List[Tuple[int, int]]]) -> bool:
+    return all(
+        any(start <= line and line + finding.size_lines <= end for start, end in cover.get(path, ()))
+        for path, line in finding.places
+    )
+
+
+def _redundant_lines(findings: List[_Finding]) -> int:
+    """Lines that repeat an earlier place of some finding, each counted once."""
+    copies: Dict[str, list] = defaultdict(list)
+    for finding in findings:
+        for path, line in finding.places[1:]:
+            copies[path].append((line, line + finding.size_lines))
+    return sum(end - start for ranges in copies.values() for start, end in _union(ranges))
+
+
+def _read(path: str) -> str:
+    with open(path, "r", encoding="utf-8", errors="ignore") as handle:
+        return handle.read()
+
+
+def _load_previews(findings: List[_Finding]) -> None:
+    """Fill each finding's preview from its first place, reading each such file once."""
+    current, content = None, ""
+    for finding in sorted(findings, key=lambda f: f.places[0][0]):
+        path, line = finding.places[0]
+        if path != current:
+            current = path
+            try:
+                content = _read(path)
+            except OSError as exc:
+                logger.error("Error reading %s for a preview: %s", path, exc)
+                content = ""
+        function = finding.signature.startswith("func_")
+        lines = content.split("\n") if function else content.splitlines()  # as each was numbered
+        text = "\n".join(lines[line - 1 : line - 1 + finding.size_lines])
+        finding.preview = (text.strip() if function else text)[: _PREVIEW_CHARS + 1]
 
 
 class _Collector:
@@ -87,30 +176,25 @@ class _Collector:
 
     def __init__(self, block_lines: int):
         self.block_lines = block_lines
-        self.blocks: Dict[str, List[Place]] = defaultdict(list)
-        self.previews: Dict[str, str] = {}
-        self.functions: Dict[str, List[Place]] = defaultdict(list)
-        self.sources: Dict[str, str] = {}
+        self.blocks: Dict[bytes, List[Place]] = defaultdict(list)
+        self.functions: Dict[bytes, List[Place]] = defaultdict(list)
+        self.function_lines: Dict[bytes, int] = {}
 
     def add_file(self, path: str) -> None:
-        with open(path, "r", encoding="utf-8", errors="ignore") as handle:
-            content = handle.read()
+        content = _read(path)
         self._add_blocks(content, path)
         self._add_functions(content, path)
 
     def _add_blocks(self, content: str, path: str) -> None:
         lines, size = content.splitlines(), self.block_lines
         for i in range(len(lines) - size + 1):
-            block = "\n".join(lines[i : i + size])
-            normalized = _normalize(block)
+            normalized = _normalize("\n".join(lines[i : i + size]))
             if len(normalized) <= _MIN_BLOCK_CHARS:  # trivial
                 continue
-            digest = hashlib.sha256(normalized.encode()).hexdigest()
-            places = self.blocks[digest]
+            places = self.blocks[hashlib.sha256(normalized.encode()).digest()]
             if places and places[-1][0] == path and i + 1 < places[-1][1] + size:
                 continue  # overlaps the place just recorded in this file
             places.append((path, i + 1))
-            self.previews.setdefault(digest, block[: _PREVIEW_CHARS + 1])
 
     def _add_functions(self, content: str, path: str) -> None:
         try:
@@ -123,26 +207,28 @@ class _Collector:
             if not isinstance(node, ast.FunctionDef):
                 continue
             source = "\n".join(lines[node.lineno - 1 : node.end_lineno])
-            digest = hashlib.sha256(_normalize(source).encode()).hexdigest()
+            digest = hashlib.sha256(_normalize(source).encode()).digest()
             self.functions[digest].append((path, node.lineno))
-            self.sources.setdefault(digest, source.strip())
+            self.function_lines.setdefault(digest, node.end_lineno - node.lineno + 1)
 
     def report(self, files: FileCounts) -> Dict[str, Any]:
-        blocks = _merge_windows(self.blocks, self.previews, self.block_lines)
+        blocks = _drop_contained(_merge_windows(self.blocks, self.block_lines))
         functions = [
-            _Finding(self.sources[digest], places, len(self.sources[digest].splitlines()), f"func_{digest}")
+            _Finding(places, self.function_lines[digest], f"func_{digest.hex()}")
             for digest, places in self.functions.items()
             if len(places) > 1
         ]
         found = blocks + functions
         for findings in (blocks, functions):
             findings.sort(key=lambda f: f.saved_lines, reverse=True)
+        shown = blocks[:MAX_FINDINGS], functions[:MAX_FINDINGS]
+        _load_previews(shown[0] + shown[1])
         return {
             "total_duplicates": len(found),
-            "code_block_duplicates": [f.to_dict() for f in blocks[:MAX_FINDINGS]],
-            "function_duplicates": [f.to_dict() for f in functions[:MAX_FINDINGS]],
+            "code_block_duplicates": [f.to_dict() for f in shown[0]],
+            "function_duplicates": [f.to_dict() for f in shown[1]],
             "potential_savings": {
-                "lines_of_code": sum(f.saved_lines for f in found),
+                "lines_of_code": _redundant_lines(found),
                 "estimated_files_affected": len({path for f in found for path, _ in f.places}),
             },
             "capped": max(len(blocks), len(functions)) > MAX_FINDINGS or any(len(f.places) > MAX_PLACES for f in found),
@@ -160,6 +246,8 @@ async def scan_duplicates(paths: List[str], block_lines: int) -> Dict[str, Any]:
         try:
             await asyncio.to_thread(collector.add_file, path)
             files.read += 1
+        except FileNotFoundError:  # deleted since the folder was listed
+            files.removed += 1
         except Exception as exc:
             logger.error("Error analyzing %s: %s", path, exc)
             files.not_read += 1

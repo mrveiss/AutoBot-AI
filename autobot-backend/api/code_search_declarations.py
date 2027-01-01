@@ -32,7 +32,8 @@ DECLARATION_PATTERNS = {
     "classes": [
         (
             _PY + _JS + _CLASSY,
-            r"^[ \t]*(?:export[ \t]+(?:default[ \t]+)?)?(?:abstract[ \t]+)?"
+            r"^[ \t]*(?:export[ \t]+(?:default[ \t]+)?)?"
+            r"(?:(?:public|private|protected|internal|static|final|sealed|abstract|open|data)[ \t]+){0,4}"
             r"class[ \t]+(?!extends\b|implements\b)(\w+)",
         ),
         (_JS + _CLASSY, r"^[ \t]*(?:export[ \t]+)?(?:default[ \t]+)?interface[ \t]+(\w+)"),

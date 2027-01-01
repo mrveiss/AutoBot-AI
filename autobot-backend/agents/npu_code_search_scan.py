@@ -19,6 +19,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field
 from typing import Any, AsyncIterator, Callable, Dict, List, Mapping, Set, Tuple
 
+from agents.npu_code_search_store import CodeIndexError, current_record, file_key_pattern, from_store
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_scan import REDIS_SCAN_COUNT, scan_keys
@@ -40,10 +41,8 @@ _CAPTURE_CHARS = 2000
 _MGET_BATCH = 100
 
 _WORD = re.compile(r"\w+")
-
-
-class CodeIndexError(RuntimeError):
-    """The index could not be built or read: a failure, never an empty result. Its text holds no path."""
+_STRING_STARTS = {getattr(tokenize, name, None) for name in ("FSTRING_START", "TSTRING_START")} - {None}
+_STRING_ENDS = {getattr(tokenize, name, None) for name in ("FSTRING_END", "TSTRING_END")} - {None}
 
 
 @dataclass(frozen=True)
@@ -76,16 +75,25 @@ class PatternHit:
 
 @dataclass
 class FileCounts:
-    """What an analysis got to see: ``not_read`` could not be opened or have left the index."""
+    """What an analysis got to see.
+
+    ``not_read`` could not be opened or have left the index; ``removed`` were deleted since they were listed.
+    """
 
     seen: int = 0
     read: int = 0
     not_read: int = 0
+    removed: int = 0
     failed_to_index: int = 0
     left_out_large: int = 0
 
     def to_dict(self) -> Dict[str, int]:
         return asdict(self)
+
+    def widest(self, other: "FileCounts") -> "FileCounts":
+        """The larger of each count, for one answer made from two passes over the same folder."""
+        theirs = asdict(other)
+        return FileCounts(**{name: max(value, theirs[name]) for name, value in asdict(self).items()})
 
 
 @dataclass
@@ -111,7 +119,7 @@ def index_failed(result: Mapping[str, Any]) -> bool:
 
 
 async def _async_client(agent: Any) -> Any:
-    await agent._ensure_redis()
+    await from_store(agent._ensure_redis())
     if agent.redis_async_client is None:
         raise CodeIndexError("The code index store is not available")
     return agent.redis_async_client
@@ -121,10 +129,10 @@ async def indexed_entries(agent: Any, source_id: str | None) -> AsyncIterator[Di
     """Every file entry of ONE source's index: SCAN for the keys, MGET in batches (#18999)."""
     scope = agent._scope(source_id)
     client = await _async_client(agent)
-    keys = await scan_keys(client, f"{scope}file:*")
+    keys = await from_store(scan_keys(client, file_key_pattern(scope)))
     batch = min(_MGET_BATCH, REDIS_SCAN_COUNT)
     for start in range(0, len(keys), batch):
-        for raw in await client.mget(keys[start : start + batch]):
+        for raw in await from_store(client.mget(keys[start : start + batch])):
             if raw is None:  # expired between the walk and the read
                 continue
             try:
@@ -155,14 +163,15 @@ async def read_entry(agent: Any, entry: Mapping[str, Any]) -> Tuple[str, str] | 
 
 def _without_long_strings(content: str) -> str:
     """Python source with the lines inside multi-line strings blanked; line numbers stay as they were."""
-    lines = content.split("\n")
-    opened: List[int] = []  # start rows of open f-strings
+    blank: Set[int] = set()  # rows wholly inside a string
+    tails: Dict[int, int] = {}  # the row a string ends on, and the column it ends at
+    opened: List[int] = []  # start rows of open f-strings and t-strings
     try:
         for token in tokenize.generate_tokens(io.StringIO(content).readline):
-            if token.type == getattr(tokenize, "FSTRING_START", None):
+            if token.type in _STRING_STARTS:
                 opened.append(token.start[0])
                 continue
-            if token.type == getattr(tokenize, "FSTRING_END", None) and opened:
+            if token.type in _STRING_ENDS and opened:
                 first = opened.pop()
             elif token.type == tokenize.STRING:
                 first = token.start[0]
@@ -170,11 +179,16 @@ def _without_long_strings(content: str) -> str:
                 continue
             last, column = token.end
             if last > first:
-                lines[first : last - 1] = [""] * (last - 1 - first)
-                lines[last - 1] = lines[last - 1][column:]
+                blank.update(range(first + 1, last))
+                tails[last] = max(column, tails.get(last, 0))
     except (tokenize.TokenError, SyntaxError, ValueError) as exc:
         logger.debug("Matching a file that does not tokenize as it is: %s", type(exc).__name__)
         return content
+    lines = content.split("\n")
+    for row, column in tails.items():  # cut once, from the line as written
+        lines[row - 1] = lines[row - 1][column:]
+    for row in blank:
+        lines[row - 1] = ""
     return "\n".join(lines)
 
 
@@ -211,20 +225,28 @@ def _path_under(entry: Mapping[str, Any], root: str | None) -> str | None:
     return None
 
 
-async def _index_marker(agent: Any, source_id: str, root: str) -> Mapping[str, Any]:
-    """What the last index run of ``root`` recorded; empty when there is no record."""
-    raw = await asyncio.to_thread(agent.redis_client.get, agent._get_index_key(root, source_id))
+def _gone(path: str) -> bool:
+    """True for a file that is no longer there; any other trouble is left to the read to report."""
     try:
-        data = json.loads(raw) if raw is not None else {}
-    except (TypeError, ValueError) as exc:
-        logger.error("Unreadable code index record: %s", exc)
+        os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
+    return False
+
+
+async def _index_marker(agent: Any, source_id: str, root: str | None) -> Mapping[str, Any]:
+    """What the last index run of ``root`` recorded; empty without a root or a record."""
+    if not root:
         return {}
-    return data if isinstance(data, dict) else {}
+    key = agent._get_index_key(root, source_id)
+    return await from_store(asyncio.to_thread(current_record, agent.redis_client, key))
 
 
 async def _check_counts(agent: Any, source_id: str, root: str | None, counts: FileCounts) -> None:
     """Complete ``counts`` from the index run's record, and refuse an index that yielded nothing."""
-    marker = await _index_marker(agent, source_id, root) if root else {}
+    marker = await _index_marker(agent, source_id, root)
     indexed = int(marker.get("indexed_files") or 0)
     counts.failed_to_index = int(marker.get("failed_files") or 0)
     if indexed and not counts.seen:
@@ -234,15 +256,10 @@ async def _check_counts(agent: Any, source_id: str, root: str | None, counts: Fi
     counts.not_read += max(indexed - counts.seen, 0)
 
 
-async def indexed_files(
-    agent: Any,
-    source_id: str,
-    counts: FileCounts,
-    root: str | None = None,
-    wanted: Callable[[str | None], bool] | None = None,
+async def _files_under(
+    agent: Any, source_id: str, root: str | None, counts: FileCounts, wanted: Callable[[str | None], bool] | None
 ) -> AsyncIterator[Tuple[str, str, str | None]]:
-    """``(path, content, language)`` of each indexed file under ``root``, each once, counted into ``counts``."""
-    root = os.path.realpath(root) if root else None
+    """One pass over the entries under ``root``, each path once."""
     seen: Set[str] = set()
     async for entry in indexed_entries(agent, source_id):
         path = _path_under(entry, root)
@@ -250,6 +267,9 @@ async def indexed_files(
             continue
         seen.add(path)
         counts.seen += 1
+        if _gone(path):
+            counts.removed += 1
+            continue
         language = entry.get("language")
         if wanted is not None and not wanted(language):
             continue
@@ -262,6 +282,26 @@ async def indexed_files(
             continue
         counts.read += 1
         yield read[0], read[1], language
+
+
+async def indexed_files(
+    agent: Any,
+    source_id: str,
+    counts: FileCounts,
+    root: str | None = None,
+    wanted: Callable[[str | None], bool] | None = None,
+) -> AsyncIterator[Tuple[str, str, str | None]]:
+    """``(path, content, language)`` of each indexed file under ``root``, counted into ``counts``.
+
+    A folder recorded as indexed whose entries are all gone is indexed again, once.
+    """
+    root = os.path.realpath(root) if root else None
+    for attempt in (1, 2):
+        async for found in _files_under(agent, source_id, root, counts, wanted):
+            yield found
+        if attempt == 2 or counts.seen or not (await _index_marker(agent, source_id, root)).get("indexed_files"):
+            break
+        await agent.index_codebase(root, True, source_id=source_id)
     await _check_counts(agent, source_id, root, counts)
 
 

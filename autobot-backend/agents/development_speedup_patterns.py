@@ -4,8 +4,8 @@
 # Author: mrveiss
 """The built-in patterns of the development speed-up analyses (#24409).
 
-Each is matched over a whole file with ``^``/``$`` per line, and each repetition is bounded. They are
-heuristics: a match inside a one-line string literal counts.
+Each is matched over a whole file with ``^``/``$`` per line, and a repetition that can cross lines is
+bounded. They are heuristics: a match inside a one-line string literal counts.
 """
 
 import re
@@ -33,7 +33,7 @@ TODO_PATTERN_NAME = "TODO/FIXME Comments"
 ANTI_PATTERNS = (
     NamedPattern(
         "Exception Handling Anti-pattern",  # an except whose body starts with pass
-        _pattern(r"^[ \t]*except\b[^\n:]{0,200}:(?:[ \t]*(?:#[^\n]*)?\n)*[ \t]*pass\b"),
+        _pattern(r"^[ \t]*except\b[^\n:]{0,200}:(?:[ \t]*(?:#[^\n]*)?\n){0,200}[ \t]*pass\b"),
         "Consider logging exceptions or handling them specifically",
     ),
     NamedPattern(
@@ -64,7 +64,7 @@ ANTI_PATTERNS = (
     ),
     NamedPattern(
         "Star Imports",
-        _pattern(r"^[ \t]*from[ \t]+[\w.]+[ \t]+import[ \t]+\*"),
+        _pattern(r"^[ \t]*from[ \t]+[\w.]+[ \t]+import[ \t]+\*", code_only=True),
         "Use explicit imports instead of star imports",
     ),
 )
@@ -72,7 +72,7 @@ ANTI_PATTERNS = (
 DEAD_CODE_PATTERNS = (
     NamedPattern(
         "Code after return",  # the next statement at the same indentation as the return
-        _pattern(r"^([ \t]+)return\b[^\n]*\n(?:[ \t]*(?:#[^\n]*)?\n)*\1(?P<at>\w)", code_only=True),
+        _pattern(r"^([ \t]+)return\b[^\n]*\n(?:[ \t]*(?:#[^\n]*)?\n){0,200}\1(?P<at>\w)", code_only=True),
     ),
     NamedPattern(
         "Unreachable except clause",  # after `except Exception`, unless it catches more than Exception
@@ -104,8 +104,8 @@ CAMEL_CASE_FUNCTION = _pattern(
 MISSING_DOCSTRING = _pattern(
     r"^[ \t]*(?:async[ \t]+)?def[ \t]+\w+[ \t]*\((?:[^()]|\((?:[^()]|\([^()]{0,200}\)){0,500}\)){0,2000}\)"
     r"[ \t]*(?:->[^\n]{0,200}?)?:[ \t]*(?:#[^\n]*)?\n"
-    r"(?!(?:[ \t]*(?:#[^\n]*)?\n)*[ \t]*[rRuUbB]{0,2}[\"'])",
+    r"(?!(?:[ \t]*(?:#[^\n]*)?\n){0,200}[ \t]*[rRuUbB]{0,2}[\"'])",
     code_only=True,
 )
 
-IMPORT_LINE = _pattern(r"^[ \t]*(?:from|import)[ \t][^\n]*", max_hits=1000)
+IMPORT_LINE = _pattern(r"^[ \t]*(?:from|import)[ \t][^\n]*", max_hits=1000, code_only=True)

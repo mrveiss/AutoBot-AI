@@ -34,6 +34,7 @@ from api import code_search as mod
 from api.code_search_declarations import build_declarations_summary
 from api.schemas_code import CodeAnalyticsRequest, CodeSearchRequest
 from autobot_shared.security import path_validator
+from constants.ttl_constants import TTL_24_HOURS
 
 _NAMED = {p.name: p.scan for p in (*ANTI_PATTERNS, *DEAD_CODE_PATTERNS)}
 _NAMED.update({"and": COMPLEX_CONDITION_PATTERNS["and"], "or": COMPLEX_CONDITION_PATTERNS["or"]})
@@ -232,18 +233,138 @@ def _put(root, name: str, source: str) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("lost", ["files", "entries"])
-async def test_an_index_that_yields_nothing_is_a_failure(tmp_path, indexer, lost):
+async def test_an_index_whose_files_cannot_be_read_is_a_failure(tmp_path, indexer):
     root = _write(tmp_path, _SHOP)
     await indexer.index_codebase(root, source_id="src-a")
-    if lost == "files":
-        (tmp_path / "shop.py").unlink()
-    else:
-        for key in [k for k in indexer.redis_client.data if ":file:" in k]:
-            del indexer.redis_client.data[key]
+    (tmp_path / "shop.py").unlink()
+    (tmp_path / "shop.py").mkdir()  # still there, and not readable
 
     with pytest.raises(CodeIndexError):
         await scan_patterns(indexer, "src-a", _ALL, root=root)
+
+
+def _lose_entries(agent) -> None:
+    for key in [k for k in agent.redis_client.data if ":file:" in k]:
+        del agent.redis_client.data[key]
+
+
+@pytest.mark.asyncio
+async def test_lost_entries_are_indexed_again_once(tmp_path, indexer):
+    root = _write(tmp_path, "# TODO one\n")
+    await indexer.index_codebase(root, source_id="src-a")
+    _lose_entries(indexer)
+
+    assert len((await scan_patterns(indexer, "src-a", _ALL, root=root)).hits["todo"]) == 1
+
+    _lose_entries(indexer)
+    indexer.index_codebase = AsyncMock()  # and this time nothing comes back
+    with pytest.raises(CodeIndexError):
+        await scan_patterns(indexer, "src-a", _ALL, root=root)
+    indexer.index_codebase.assert_awaited_once_with(root, True, source_id="src-a")
+
+
+@pytest.mark.asyncio
+async def test_a_record_of_the_older_form_is_indexed_again(tmp_path, indexer):
+    root = _write(tmp_path, _SHOP)
+    key = indexer._get_index_key(root, "src-a")
+    indexer.redis_client.setex(key, TTL_24_HOURS, json.dumps({"root_path": root, "indexed_files": 1}))
+
+    assert (await indexer.index_codebase(root, source_id="src-a"))["status"] == "success"
+
+
+@pytest.mark.asyncio
+async def test_two_folders_of_one_source_do_not_overwrite_each_other(tmp_path, indexer):
+    for name in ("x", "y"):
+        _put(tmp_path, f"{name}/mod.py", f"# TODO {name}\n")
+        await indexer.index_codebase(str((tmp_path / name).resolve()), source_id="src-a")
+
+    found = await scan_patterns(indexer, "src-a", _ALL, root=str((tmp_path / "x").resolve()))
+
+    assert [hit.content for hit in found.hits["todo"]] == ["# TODO x"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("deleted", [["one.py"], ["one.py", "two.py"]])
+async def test_a_deleted_file_is_counted_and_is_no_failure(tmp_path, indexer, deleted):
+    for name in ("one.py", "two.py"):
+        _put(tmp_path, name, "x = 1\n")
+    root = str(tmp_path.resolve())
+    await indexer.index_codebase(root, source_id="src-a")
+    for name in deleted:
+        (tmp_path / name).unlink()
+
+    files = (await scan_patterns(indexer, "src-a", _ALL, root=root)).files
+
+    assert (files.removed, files.read, files.not_read) == (len(deleted), 2 - len(deleted), 0)
+
+
+@pytest.mark.asyncio
+async def test_a_file_that_became_blank_loses_its_entry(tmp_path, indexer):
+    root = _write(tmp_path, _SHOP)
+    await indexer.index_codebase(root, source_id="src-a")
+    _write(tmp_path, "\n")
+    await indexer.index_codebase(root, True, source_id="src-a")
+
+    assert not [k for k in indexer.redis_client.data if ":file:" in k]
+
+
+@pytest.mark.asyncio
+async def test_a_cache_that_cannot_be_read_is_skipped(tmp_path, indexer):
+    root = _write(tmp_path, _SHOP)
+    await indexer.index_codebase(root, source_id="src-a")
+    indexer.redis_client.get = MagicMock(side_effect=ConnectionError("down"))
+
+    assert await indexer.search_code("class Invoice", "exact", source_id="src-a")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("search_type", "broken"), [("exact", "scan"), ("exact", "mget"), ("element", "lrange")])
+async def test_a_store_failure_during_a_search_is_not_nothing_found(tmp_path, indexer, search_type, broken):
+    await indexer.index_codebase(_write(tmp_path, _SHOP), source_id="src-a")
+    down = ConnectionError("down")
+    indexer.redis_client.get = MagicMock(side_effect=down)
+    if broken == "scan":
+        indexer.redis_async_client.scan_iter = MagicMock(side_effect=down)
+    elif broken == "mget":
+        indexer.redis_async_client.mget = AsyncMock(side_effect=down)
+    else:
+        indexer.redis_client.lrange = MagicMock(side_effect=down)
+
+    with pytest.raises(CodeIndexError):
+        await indexer.search_code("Invoice", search_type, source_id="src-a")
+
+
+@pytest.mark.asyncio
+async def test_refactoring_says_which_files_it_saw(tmp_path, indexer):
+    root = _write(tmp_path, _SHOP)
+
+    assert (await _speedup(indexer).find_refactoring_opportunities(root))["files"]["read"] == 1
+
+
+def _numbered(count: int) -> str:
+    return "".join(f"value_number_{i} = compute_something_long({i})\n" for i in range(count))
+
+
+@pytest.mark.asyncio
+async def test_a_repeated_run_is_one_finding_that_does_not_overlap_itself(tmp_path, indexer):
+    found = await _speedup(indexer).find_duplicate_code(_write(tmp_path, _numbered(6) * 3))
+
+    (only,) = found["code_block_duplicates"]
+    assert (only["size_lines"], [line for _, line in only["locations"]]) == (6, [1, 7, 13])
+    assert found["potential_savings"]["lines_of_code"] == 12
+
+
+@pytest.mark.asyncio
+async def test_no_line_is_counted_twice_in_the_savings(tmp_path, indexer):
+    whole = _numbered(30)
+    _put(tmp_path, "a.py", whole)
+    _put(tmp_path, "b.py", whole)
+    _put(tmp_path, "c.py", "".join(whole.splitlines(keepends=True)[9:21]))
+
+    found = await _speedup(indexer).find_duplicate_code(str(tmp_path.resolve()))
+
+    assert found["potential_savings"]["lines_of_code"] == 30 + 12
+    assert sorted(d["size_lines"] for d in found["code_block_duplicates"]) == [12, 13, 13]
 
 
 @pytest.mark.asyncio
@@ -340,6 +461,8 @@ async def test_one_long_duplicate_is_one_finding(tmp_path, indexer):
     [
         ("Code after return", 'def f():\n    return """\n    text\n    """\n'),
         ("Code after return", 'def f():\n    """Say:\n        return x\n        y\n    """\n'),
+        ("Star Imports", 'x = """\nfrom os import *\n"""\n'),
+        ("Code after return", 'def f():\n    return f"""{g("""\n    a\n    """)}"""\n'),
         ("camel", "def setUp(self):\n    pass\ndef visit_Name(self, node):\ndef do_GET(self):\n"),
     ],
 )
