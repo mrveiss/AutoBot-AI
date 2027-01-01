@@ -16,10 +16,12 @@ Covers:
 - Exempt paths bypass all checks
 - Non-JSON body methods (GET) are not body-scanned
 - Nested injection in body dict → 400
-- A secret's value is not pattern-checked on the declared routes only (#24485)
+- A secret's value and a hashed password are not pattern-checked on the declared routes only (#24485)
 """
 
 from __future__ import annotations
+
+import re
 
 import pytest
 from fastapi import FastAPI, Request
@@ -471,14 +473,23 @@ def test_a_path_variant_gets_the_whole_check(method: str, path: str) -> None:
     assert _unscanned_fields(method, path) == {}
 
 
-def test_every_declared_route_is_one_the_secrets_routers_serve() -> None:
-    from api import envelope_secrets, secrets
+def test_every_declared_route_is_one_a_router_serves() -> None:
+    from api import auth, chat_shared_links, envelope_secrets, secrets
+    from api.user_management import password_change, users
 
+    routers = (
+        ("/api/secrets", secrets),
+        ("/api/v2/secrets", envelope_secrets),
+        ("/api/auth", auth),
+        ("/api/user-management", users),
+        ("/api/user-management", password_change),
+        ("/api", chat_shared_links),
+    )
     served = [
-        (method, prefix + route.path.replace("{secret_id}", "abc-123"))
-        for prefix, module in (("/api/secrets", secrets), ("/api/v2/secrets", envelope_secrets))
+        (method, prefix + re.sub(r"\{[^}]+\}", "abc-123", route.path))
+        for prefix, module in routers
         for route in module.router.routes
-        for method in route.methods
+        for method in getattr(route, "methods", None) or ()
     ]
     for entry in _UNSCANNED_FIELDS:
         assert any(method == entry.method and entry.path.fullmatch(path) for method, path in served)
@@ -489,3 +500,49 @@ def test_a_declaration_can_leave_out_one_pattern_only() -> None:
     assert _scan_body_strings({"description": "see ../x"}, free_text) is None
     assert _scan_body_strings({"description": "see ../x; rm y"}, free_text) == "command_injection"
     assert _scan_body_strings({"title": "see ../x"}, free_text) == "path_traversal"
+
+
+_PASSWORD_ROUTES = (
+    ("/api/auth/login", "password"),
+    ("/api/auth/signup", "password"),
+    ("/api/auth/change-password", "current_password"),
+    ("/api/auth/change-password", "new_password"),
+    ("/api/user-management/users", "password"),
+    ("/api/user-management/users/abc-123/change-password", "current_password"),
+    ("/api/user-management/users/abc-123/change-password", "new_password"),
+    ("/api/chat/sessions/abc-123/share-link", "password"),
+    ("/api/chat/shared/abc-123/access", "password"),
+)
+_REFUSED_ELSEWHERE = ("Abcdef1--", "pw;rm x", "pw../x")
+
+
+@pytest.mark.parametrize(("path", "field"), _PASSWORD_ROUTES)
+@pytest.mark.parametrize("text", _REFUSED_ELSEWHERE)
+def test_a_declared_password_arrives_unchanged(path: str, field: str, text: str) -> None:
+    body = {"username": "alice", field: text}
+    response = _echo_client("POST", path).post(path, json=body)
+    assert response.status_code == 200 and response.json() == body
+
+
+@pytest.mark.parametrize(("path", "field"), _PASSWORD_ROUTES)
+@pytest.mark.parametrize("neighbour", ("username", "email", "display_name"))
+@pytest.mark.parametrize("text", _REFUSED_ELSEWHERE)
+def test_a_field_beside_a_password_is_still_checked(path: str, field: str, neighbour: str, text: str) -> None:
+    client = _echo_client("POST", path)
+    assert client.post(path, json={field: text, neighbour: text}).status_code == 400
+    assert client.post(path, json={"user": {field: text}}).status_code == 400
+
+
+@pytest.mark.parametrize("path", ("/api/elevation/authorize", "/api/auth/validate", "/api/auth/login/x"))
+def test_a_password_on_an_undeclared_route_is_still_checked(path: str) -> None:
+    response = _echo_client("POST", path).post(path, json={"password": _REFUSED_ELSEWHERE[1]})
+    assert response.status_code == 400 and _REFUSED_ELSEWHERE[1] not in response.text
+
+
+@pytest.mark.parametrize(("path", "field"), _PASSWORD_ROUTES)
+def test_a_refused_password_request_logs_no_value(path: str, field: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    logged: list[str] = []
+    monkeypatch.setattr(validation_middleware.logger, "warning", lambda text, *args: logged.append(text % args))
+    response = _echo_client("POST", path).post(path, json={field: "marker-value;rm x", "username": "../x"})
+    assert response.status_code == 400 and "marker-value" not in response.text
+    assert len(logged) == 1 and "marker-value" not in logged[0]

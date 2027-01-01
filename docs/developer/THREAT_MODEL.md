@@ -20,10 +20,12 @@ known base · `resolve_within_sandbox` (:345) the file-management sandbox ·
 **Request check:** [`validation_middleware.py`](../../autobot-backend/middleware/validation_middleware.py)
 matches query values and JSON body strings against SQL, command and traversal patterns and caps the body size. It is a
 first filter, not the path validator. A body field is left out only by an entry in `_UNSCANNED_FIELDS` (method, whole path,
-key path from the top of the body, patterns skipped); the declared entries are the `value` of a secret on the `/api/secrets`
-and `/api/v2/secrets` create and update routes, which is stored encrypted (#24485). Everything else in the same body is
-checked. Code that reads a stored secret validates it for its own use; this check is not that guard. A new entry is a
-finding unless the route only stores the field's text: never runs it, uses it as a path or puts it in a command.
+key path from the top of the body, patterns skipped). Declared (#24485): the `value` of a secret on the `/api/secrets`
+and `/api/v2/secrets` create and update routes, stored encrypted; and the password fields of sign-in, sign-up, password
+change and reset, admin user creation and protected share links, which are only hashed or verified. Everything else in the
+same body is checked. Code that reads a stored secret validates it for its own use; this check is not that guard. A new
+entry is a finding unless the route only stores, hashes or verifies the field's text: never runs it, uses it as a path or
+puts it in a command.
 
 **Invariants**
 - `validate_path` is never called without an explicit `allowed_roots`. The default `_DEFAULT_ALLOWED_ROOTS` (:34) is `("/opt/autobot",)` — no `/tmp` (#15238): world-writable and shared, so a default including it let an unprivileged local process plant a file for any fallback-taking handler to read back. Prefer `PROJECT_ALLOWED_ROOTS` (:41) — `str(project_root())` — over the default for a request-supplied path scoped to this project.

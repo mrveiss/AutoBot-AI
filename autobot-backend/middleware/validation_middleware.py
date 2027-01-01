@@ -11,7 +11,8 @@ handlers.  Two complementary checks are applied:
 1. **Injection pattern detection** — query-string values and JSON body string
    fields are scanned for SQL injection, command injection, and path-traversal
    patterns.  Any match causes an immediate 400 response.  The one exception is a body field declared in
-   ``_UNSCANNED_FIELDS`` (the value of a secret, #24485): the patterns declared for it are not applied.
+   ``_UNSCANNED_FIELDS`` (the value of a secret, and passwords that are only hashed or verified, #24485):
+   the patterns declared for it are not applied.
 
 2. **Size guard** — request bodies larger than ``MAX_BODY_BYTES`` (default 1 MB), except uploads to a
    route with its own limit,
@@ -142,7 +143,7 @@ class UnscannedField:
     skipped: frozenset[str]
 
 
-_SECRET_ID: Final[str] = r"[A-Za-z0-9_-]+"
+_PATH_ID: Final[str] = r"[A-Za-z0-9_-]+"
 
 
 def _secret_value(method: str, path: str) -> UnscannedField:
@@ -150,11 +151,25 @@ def _secret_value(method: str, path: str) -> UnscannedField:
     return UnscannedField(method, re.compile(path), ("value",), _ALL_PATTERNS)
 
 
+def _password(path: str, field: str) -> UnscannedField:
+    """A password its POST route only hashes or verifies, so no pattern applies to it (#24485)."""
+    return UnscannedField("POST", re.compile(path), (field,), _ALL_PATTERNS)
+
+
 _UNSCANNED_FIELDS: Final[tuple[UnscannedField, ...]] = (
     _secret_value("POST", r"/api/secrets/"),
-    _secret_value("PUT", rf"/api/secrets/{_SECRET_ID}"),
+    _secret_value("PUT", rf"/api/secrets/{_PATH_ID}"),
     _secret_value("POST", r"/api/v2/secrets(?:/system)?"),
-    _secret_value("PUT", rf"/api/v2/secrets/(?:system/)?{_SECRET_ID}"),
+    _secret_value("PUT", rf"/api/v2/secrets/(?:system/)?{_PATH_ID}"),
+    _password(r"/api/auth/login", "password"),
+    _password(r"/api/auth/signup", "password"),
+    _password(r"/api/auth/change-password", "current_password"),
+    _password(r"/api/auth/change-password", "new_password"),
+    _password(r"/api/user-management/users", "password"),
+    _password(rf"/api/user-management/users/{_PATH_ID}/change-password", "current_password"),
+    _password(rf"/api/user-management/users/{_PATH_ID}/change-password", "new_password"),
+    _password(rf"/api/chat/sessions/{_PATH_ID}/share-link", "password"),
+    _password(rf"/api/chat/shared/{_PATH_ID}/access", "password"),
 )
 
 
