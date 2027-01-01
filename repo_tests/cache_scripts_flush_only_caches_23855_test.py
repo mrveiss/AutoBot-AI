@@ -153,6 +153,23 @@ def test_an_unknown_number_flushes_nothing(tmp_path: Path) -> None:
 
 
 @needs_bash
+def test_an_unread_number_with_an_override_flushes_nothing(tmp_path: Path) -> None:
+    """#24268: a number the shell cannot read refuses every override."""
+    table = tmp_path / "redis-databases.yaml"
+    table.write_text(
+        "redis_databases:\n  main:\n    db: 00\n  cache:\n    db: 5\n  analytics:\n    db: 11\n", encoding="utf-8"
+    )
+    done, calls = _clear(
+        tmp_path,
+        "OK",
+        prelude=f'_AUTOBOT_REDIS_DATABASES_YAML="{table}";',
+        AUTOBOT_REDIS_DB_CACHE="0",
+        AUTOBOT_REDIS_PASSWORD="",
+    )
+    assert calls == [] and done.returncode == 1, done.stdout + done.stderr
+
+
+@needs_bash
 def test_a_refused_flush_is_not_reported_as_cleared(tmp_path: Path) -> None:
     done, _ = _clear(tmp_path, "NOAUTH Authentication required.")
     assert done.returncode == 1 and "✅" not in done.stdout

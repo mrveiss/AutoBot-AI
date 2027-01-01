@@ -41,8 +41,8 @@ from typing import TYPE_CHECKING, List
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_config import config
-from autobot_shared.ssot_config import get_config as get_ssot_config
 from autobot_shared.ssot_hosted_models import NOUS_HERMES2_MIXTRAL_DPO, hosted_default_model
+from config.manager import default_ollama_url, get_config_manager
 from llm_shared.providers.anthropic import AnthropicProvider
 from llm_shared.providers.bedrock import BedrockProvider
 from llm_shared.providers.bedrock_credentials import bedrock_credentials_found
@@ -67,11 +67,9 @@ def _register_local(registry: "ProviderRegistry", fallback: List[str]) -> None:
     """Ollama, which needs no credential and so always registers."""
     # Ollama (local) — always registered, highest priority
     try:
-        ssot = get_ssot_config()
-        ollama_url = ssot.ollama_url if ssot else config.ollama_endpoint
         from llm_shared.providers.ollama_provider import OllamaProvider
 
-        ollama_provider = OllamaProvider(settings={"base_url": ollama_url})
+        ollama_provider = OllamaProvider(settings={"base_url": default_ollama_url(get_config_manager)})
         registry.register(ollama_provider)
         fallback.append(ollama_provider.provider_name)
     except Exception as exc:

@@ -384,15 +384,16 @@ Success Rate: {results.get('successful', 0) / max(results.get('total_requests', 
             response = requests.get(f"{self.api_url}/device-info", timeout=5)
             if response.status_code == 200:
                 info = response.json()
-                model_manager = info.get("model_manager", {})
+                model_manager = info.get("model_manager") or {}
 
                 # Use full device name if available, fallback to selected_device
                 device = (
                     model_manager.get("selected_device_full_name")
                     or model_manager.get("device_name")
-                    or info.get("selected_device", "Unknown")
+                    or info.get("selected_device")
+                    or "Unknown"
                 )
-                device_type = info.get("selected_device", "Unknown")
+                device_type = info.get("selected_device") or "Unknown"
 
                 # Build available devices with full names if present
                 # device_full_names is inside model_manager

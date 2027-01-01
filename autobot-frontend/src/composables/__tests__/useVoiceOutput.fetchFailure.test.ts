@@ -8,7 +8,7 @@
 // useFetchEndpoint -> useApiResource chain and mock only the HTTP layer
 // (fetchWithAuth), so a 5xx or an abort travels the path production uses.
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
 import { ref } from 'vue'
 
 const mockShowToast = vi.fn()
@@ -49,7 +49,7 @@ vi.mock('@/utils/debugUtils', () => ({
   }),
 }))
 
-import i18n from '@/i18n'
+import i18n, { loadLocaleMessages } from '@/i18n'
 import { useVoiceOutput } from '../useVoiceOutput'
 import { useVoiceProfiles } from '../useVoiceProfiles'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
@@ -58,6 +58,11 @@ const mockFetch = fetchWithAuth as unknown as ReturnType<typeof vi.fn>
 
 // The "no voices" toast is rate-limited on Date.now(); jump past the cooldown.
 let _clock = 50_000_000
+
+// The assertions read the English text, and no locale is loaded until asked for.
+beforeAll(async () => {
+  await loadLocaleMessages('en')
+})
 
 describe('useVoiceOutput — voice-list fetch outcome (#11802)', () => {
   beforeEach(() => {
