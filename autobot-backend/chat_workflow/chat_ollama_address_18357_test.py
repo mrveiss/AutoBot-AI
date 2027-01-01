@@ -76,7 +76,7 @@ def test_credentials_in_an_endpoint_add_no_trusted_origin(monkeypatch):
     [
         pytest.param(None, _SSOT, _SSOT, id="config"),
         pytest.param("http://slm.example.test:11434", _SSOT, "http://slm.example.test:11434", id="slm-first"),
-        # a GPU endpoint without a scheme is dialled by neither: both fall back to the configured default
+        # an address without a scheme from the router is dialled by neither: both fall back to the default
         pytest.param(None, "gpu.example.test:11500", _SSOT, id="no-scheme"),
         pytest.param(None, RuntimeError("config down"), _SSOT, id="config-raises"),
     ],
