@@ -24,7 +24,10 @@
  *   which way its text runs.
  */
 
+import { createLogger } from '@autobot/ui'
 import { createI18n } from 'vue-i18n'
+
+const logger = createLogger('i18n')
 
 /** Every locale on disk — derived, never a hand-kept list (#1675). */
 const localeModules = import.meta.glob<Record<string, unknown>>('../locales/*.json', { eager: true })
@@ -83,6 +86,13 @@ export function getLocaleDir(locale: string): 'rtl' | 'ltr' {
   return messages[locale]?._meta?.dir === 'rtl' ? 'rtl' : 'ltr'
 }
 
+/** vue-i18n calls this once for each locale in the fallback chain that lacks *key*; only `en` matters. */
+function warnWhenEnglishLacksTheKey(locale: string, key: string): void {
+  if (locale === 'en') {
+    logger.warn(`no message for '${key}' in en.json`)
+  }
+}
+
 // The generics are explicit, and that is the fix for a real CI failure rather
 // than decoration. `createI18n`'s schema overload defaults its `Locales`
 // parameter to the literal `'en-US'`; passing `messages` typed as a wide
@@ -97,6 +107,12 @@ const i18n = createI18n<[LocaleBundle], string>({
   legacy: true,
   locale: resolveInitialLocale(),
   fallbackLocale: 'en',
+  // A generated locale omits every string the generator cannot lift (#17486), so falling back to
+  // English is the designed path, not a fault: warning on it would log once per such key. A key
+  // English lacks too is a fault and still warns. `npm run check:i18n` finds only the keys written
+  // out in the source, so a key built at run time is caught here or nowhere.
+  missing: warnWhenEnglishLacksTheKey,
+  silentFallbackWarn: true,
   messages,
 })
 

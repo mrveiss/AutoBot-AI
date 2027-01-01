@@ -65,6 +65,8 @@ def _wav(path: Path) -> str:
 class _Model:
     """Stands in for pocket_tts's ``TTSModel``; its prompt encoding fails as a truncated checkpoint would."""
 
+    has_voice_cloning = True
+
     def __init__(self):
         self.prompted = []
 

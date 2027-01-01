@@ -33,7 +33,7 @@
     "prebuild-storybook": "npm run gen:locales",
     "build-storybook": "VITE_API_URL=/slm storybook build --disable-telemetry",
     "precheck:locales": "npm run gen:locales",
-    "check:locales": "python3 ../autobot-frontend/scripts/check-locale-completeness.py --locales src/locales"
+    "check:locales": "python3 ../autobot-frontend/scripts/check-locale-completeness.py --locales src/locales --allow-missing"
   },
   "dependencies": {
     "@autobot/terminal": "file:../autobot-plugins/terminal",
@@ -50,7 +50,7 @@
     "vue-router": "^5.5.0"
   },
   "overrides": {
-    "js-yaml": "4.3.2",
+    "js-yaml": "4.3.3",
     "brace-expansion@5": ">=5.0.12",
     "undici": ">=8.12.2",
     "domutils": ">=4.1.0",

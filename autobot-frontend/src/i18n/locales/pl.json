@@ -2854,7 +2854,7 @@
   "knowledge.share.removeAccess": "Usuń dostęp",
   "knowledge.share.cancel": "Anuluj",
   "knowledge.share.saving": "Zapisywanie...",
-  "knowledge.share.saveChanges": "Zapisz Zmiany",
+  "knowledge.share.saveChanges": "Zapisz zmiany",
   "knowledge.share.unsavedConfirm": "Masz niezapisane zmiany. Czy na pewno chcesz zamknąć?",
   "knowledge.stats.vectorDbTitle": "Statystyki Wektorowej Bazy Danych",
   "knowledge.stats.refreshVectorStats": "Odśwież statystyki wektorowe",
@@ -2876,11 +2876,11 @@
   "knowledge.stats.indexAvailable": "Indeks Dostępny",
   "knowledge.stats.ragAvailable": "RAG Dostępny",
   "knowledge.stats.redisDb": "Baza Danych Redis",
-  "knowledge.stats.indexName": "Nazwa Indeksu",
+  "knowledge.stats.indexName": "Nazwa indeksu",
   "knowledge.stats.vectorFramework": "Framework Wektorowy",
   "knowledge.stats.embeddingModel": "Model Embeddingu",
   "knowledge.stats.textSplitter": "Podział Tekstu",
-  "knowledge.stats.lastUpdated": "Ostatnia Aktualizacja",
+  "knowledge.stats.lastUpdated": "Ostatnia aktualizacja",
   "knowledge.stats.indexedDocuments": "Zindeksowane Dokumenty",
   "knowledge.stats.documentLifecycle": "Cykl Życia Dokumentu",
   "knowledge.stats.realTimeTracking": "Monitorowanie w czasie rzeczywistym",
@@ -2947,7 +2947,7 @@
   "knowledge.systemKnowledge.populating": "Wypełnianie...",
   "knowledge.systemKnowledge.populateCommands": "Wypełnij Polecenia",
   "knowledge.systemKnowledge.indexAutoBotDocs": "Indeksuj Dokumenty AutoBot",
-  "knowledge.systemKnowledge.refreshStats": "Odśwież Statystyki",
+  "knowledge.systemKnowledge.refreshStats": "Odśwież statystyki",
   "knowledge.systemKnowledge.success": "Sukces",
   "knowledge.systemKnowledge.error": "Błąd",
   "knowledge.systemKnowledge.aboutTitle": "O Wiedzy Systemu",
@@ -3093,7 +3093,7 @@
       "tabsLabel": "Sekcje sekretów"
     },
     "customDashboard": {
-      "save": "Save"
+      "save": "Zapisz zmiany"
     },
     "plugins": {
       "install": {
@@ -3783,7 +3783,7 @@
     "title": "Czlonkowie",
     "subtitle": "Zarzadzaj osobami nalezacymi do tej firmy i ich rolami.",
     "addMember": "Dodaj czlonka",
-    "remove": "Usun",
+    "remove": "Usuń",
     "cancel": "Anuluj",
     "loading": "Ladowanie czlonkow…",
     "empty": "Brak czlonkow. Dodaj pierwszego czlonka do tej firmy.",
@@ -3804,7 +3804,7 @@
     "removeError": "Nie udalo sie usunac czlonka.",
     "usersLoadError": "Nie udalo sie zaladowac uzytkownikow.",
     "role": {
-      "owner": "Wlasciciel",
+      "owner": "Właściciel",
       "admin": "Administrator",
       "member": "Czlonek",
       "guest": "Gosc",
@@ -4037,7 +4037,7 @@
     "enums": {
       "workItemStatus": {
         "ready": "Gotowe",
-        "in_progress": "W Toku",
+        "in_progress": "W toku",
         "in_review": "W Recenzji",
         "done": "Ukończone",
         "blocked": "Zablokowane",
@@ -4387,7 +4387,7 @@
   },
   "errorMonitoring": {
     "empty": {
-      "noData": "No data available"
+      "noData": "Brak danych"
     }
   },
   "llcBrowser": {

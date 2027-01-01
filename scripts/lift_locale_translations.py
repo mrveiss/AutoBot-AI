@@ -9,9 +9,15 @@
 not a code change, and inventing 30,000 strings is not a translation -- so this
 does the part that can be justified: for every key whose English source appears
 **verbatim** in `autobot-frontend`'s locales, it takes that app's existing
-translation; everything else keeps the English source, which is exactly what the
-main app's own locales do for an untranslated key and what
-`scripts/list_untranslated.py` reports as the backlog.
+translation.
+
+WHAT CANNOT BE LIFTED IS LEFT OUT, NOT COPIED (#17486). The locale then has no
+such key, and vue-i18n's ``fallbackLocale: 'en'`` renders the English string at
+run time -- the same words a copy would have shown, which is what the main app
+does (#22746). The difference is that a copy reads as a translated key to every
+tool, and an absent one can be counted:
+``--refusals`` does, per locale and reason. A translation lost against the base commit
+fails ``repo_tests/slm_lost_translations_17486_test.py``.
 
 THE LIFTING RULE, and its two refusals, because a wrong translation is worse
 than a visible English one:
@@ -25,7 +31,7 @@ than a visible English one:
    string.
 3. Where several main-app keys share the English source and DISAGREE on the
    translation, the majority wins only at ``MAJORITY_THRESHOLD`` or above;
-   otherwise the key keeps its English. A 22-to-2 split ("Abbrechen" over
+   otherwise the key is left out. A 22-to-2 split ("Abbrechen" over
    "Stornieren" for "Cancel") is a typo or a niche sense being outvoted, which
    is the case worth taking. A 3-to-2 split is genuine ambiguity, which is not.
 
@@ -53,15 +59,15 @@ assert they are still what this rule produces.
 
 IT IS NOT A RULE FOR `autobot-frontend` ITSELF (#17689). That app is the source
 the rule reads, so holding its own locales to the rule asks each file to agree
-with itself, and it answers wrongly. The output is the full English tree, so it
-would write back 3,700 to 7,300 English copies per locale, which #22746 forbids,
-and it would turn 96 to 484 existing translations per locale into English: the
+with itself, and it answers wrongly. It would drop existing translations: the
 text has several translations there and none reaches the majority, or it is
 shorter than `MIN_SOURCE_LENGTH`, or its placeholders differ from the English
-ones. The main app's own gates are `repo_tests/locale_english_copies_test.py`
-(no English copies), `repo_tests/i18n_untranslated_ratchet_test.py` (a key that
-has a translation keeps it) and `locale-parity.test.ts` (no key that `en.json`
-lacks).
+ones (109 to 463 keys per locale when measured for #17486). It would also write
+a translation into every key that has none and shares its English with one that
+has. The main app's own gates are
+`repo_tests/locale_english_copies_test.py` (no English copies),
+`repo_tests/i18n_untranslated_ratchet_test.py` (a key that has a translation
+keeps it) and `locale-parity.test.ts` (no key that `en.json` lacks).
 
 Usage:
     scripts/lift_locale_translations.py --app autobot-slm-frontend/src/locales
@@ -131,7 +137,7 @@ def _placeholders(text: str) -> tuple[str, ...]:
 
 
 def _lift(source: str, candidates: list[str]) -> str | None:
-    """The translation to use for *source*, or None to keep the English."""
+    """The translation to use for *source*, or None to leave the key to the English fallback."""
     usable = [c for c in candidates if c and c != source and _placeholders(c) == _placeholders(source)]
     if not usable:
         return None
@@ -158,7 +164,7 @@ def _source_keys(path: str, value: str, by_text: dict[str, list[str]], source_en
 
 
 def refusal_reason(source: str, candidates: list[str]) -> str | None:
-    """Why *source* keeps its English, or None when it lifts (#20199).
+    """Why *source* is not lifted, or None when it is (#20199).
 
     `short` and `no-source` are decided before candidates exist; this covers the
     two refusals that need them: `no-translation` (no usable candidate) and
@@ -173,7 +179,7 @@ def refusal_reason(source: str, candidates: list[str]) -> str | None:
 def collect_refusals(
     app_en_flat: dict, by_text: dict[str, list[str]], source_locale: dict, source_en: dict | None = None
 ) -> dict[str, list[str]]:
-    """App keys that keep English, grouped by reason, for one locale (#20199)."""
+    """App keys left to the English fallback, grouped by reason, for one locale (#20199)."""
     out: dict[str, list[str]] = {"short": [], "no-source": [], "no-translation": [], "tie": []}
     for key, value in app_en_flat.items():
         if not isinstance(value, str):
@@ -191,39 +197,44 @@ def collect_refusals(
     return out
 
 
+def english_index(source_en: dict[str, Any]) -> dict[str, list[str]]:
+    """The main app's keys grouped by their English text: what a lift is looked up in."""
+    by_text: dict[str, list[str]] = {}
+    for key, value in source_en.items():
+        if isinstance(value, str):
+            by_text.setdefault(value, []).append(key)
+    return by_text
+
+
 def build_locale(
     app_en: dict,
     source_en_by_text: dict[str, list[str]],
     source_locale: dict[str, Any],
     source_en: dict[str, Any] | None = None,
 ) -> dict:
-    """The app's English tree with every liftable value replaced."""
+    """The lifted part of the app's English tree: a key that cannot be lifted is absent (#17486)."""
+
+    def lifted(path: str, value: str) -> str | None:
+        keys = _source_keys(path, value, source_en_by_text, source_en or {})
+        return _lift(value, [source_locale.get(k) for k in keys if isinstance(source_locale.get(k), str)])
 
     def walk(node: dict, prefix: str = "") -> dict:
         out: dict[str, Any] = {}
         for key, value in node.items():
             path = f"{prefix}.{key}" if prefix else key
             if isinstance(value, dict):
-                out[key] = walk(value, path)
-                continue
-            out[key] = value
-            if not isinstance(value, str):
-                continue
-            keys_with_text = _source_keys(path, value, source_en_by_text, source_en or {})
-            if not keys_with_text:
-                continue
-            lifted = _lift(
-                value, [source_locale.get(k) for k in keys_with_text if isinstance(source_locale.get(k), str)]
-            )
-            if lifted is not None:
-                out[key] = lifted
+                subtree = walk(value, path)
+                if subtree:
+                    out[key] = subtree
+            elif isinstance(value, str) and (translation := lifted(path, value)) is not None:
+                out[key] = translation
         return out
 
     return walk(app_en)
 
 
 def _print_refusals(app_en_flat: dict, by_text: dict[str, list[str]], source_dir: Path, source_en: dict) -> None:
-    """One line per locale: how many keys stay English, by refusal reason."""
+    """One line per locale: how many keys fall back to English, by refusal reason."""
     for locale in TARGET_LOCALES:
         source_locale = flatten(json.loads((source_dir / f"{locale}.json").read_text(encoding="utf-8")))
         groups = collect_refusals(app_en_flat, by_text, source_locale, source_en)
@@ -249,10 +260,7 @@ def main(argv: list[str] | None = None) -> int:
     app_en_flat = flatten(app_en_tree)
     source_en = flatten(json.loads((source_dir / "en.json").read_text(encoding="utf-8")))
 
-    by_text: dict[str, list[str]] = {}
-    for key, value in source_en.items():
-        if isinstance(value, str):
-            by_text.setdefault(value, []).append(key)
+    by_text = english_index(source_en)
 
     if args.refusals:
         _print_refusals(app_en_flat, by_text, source_dir, source_en)
@@ -270,13 +278,8 @@ def main(argv: list[str] | None = None) -> int:
                 drifted.append(locale)
             continue
         target.write_text(rendered, encoding="utf-8")
-        # `flatten(app_en_tree)` hoisted out of the comprehension (review finding
-        # on #17395): inside it, the whole 3,193-key tree was re-flattened once
-        # per key per locale -- roughly 31,950 traversals and over 100 million
-        # entry visits for one run. `--check` never reached this line, so the
-        # cost only appeared when writing.
-        lifted = sum(1 for k, v in flatten(built).items() if v != app_en_flat.get(k))
-        print(f"{locale}: {lifted} lifted translations")  # noqa: print -- stdout IS this CLI's interface
+        count = len(flatten(built)) - len(flatten({"_meta": built["_meta"]}))
+        print(f"{locale}: {count} lifted translations")  # noqa: print -- stdout IS this CLI's interface
 
     if drifted:
         print(  # noqa: print -- stdout IS this CLI's interface

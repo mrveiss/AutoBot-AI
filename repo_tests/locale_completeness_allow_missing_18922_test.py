@@ -5,13 +5,15 @@
 """The locale-completeness gate follows the English-only ruling (#18922).
 
 ``--allow-missing`` (the main app): a key only in en.json falls back to English and passes.
-Stale orphans and object/string shape drift fail in both modes. Strict mode (the SLM's
-generated locales, #14781) still fails on a missing key.
+Stale orphans and object/string shape drift fail in both modes. Strict mode still fails on a
+missing key. The SLM's generated locales omit what cannot be lifted (#17486), so they run with
+``--allow-missing`` too.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -67,6 +69,20 @@ def test_the_main_app_runs_the_gate_with_allow_missing():
     assert "--allow-missing" in scripts["check:locales"]
 
 
-def test_the_slm_keeps_strict_parity():
+def test_the_slm_runs_the_gate_with_allow_missing():
     scripts = json.loads((repo_root() / "autobot-slm-frontend" / "package.json").read_text(encoding="utf-8"))["scripts"]
-    assert "--allow-missing" not in scripts["check:locales"]
+    assert "--allow-missing" in scripts["check:locales"]
+
+
+def test_every_script_the_gate_names_exists(tmp_path):
+    """A reader is sent to a tool that is there (#18860)."""
+    english_only = {"a": "a*", "group": {"b": "b*"}}
+    runs = [
+        _run(tmp_path, english_only, "--allow-missing"),
+        _run(tmp_path, english_only),
+        _run(tmp_path, {**english_only, "gone": "old text"}, "--allow-missing"),
+    ]
+    named = set(re.findall(r"[\w./-]+\.py\b", "".join(run.stdout + run.stderr for run in runs)))
+    assert "scripts/list_untranslated.py" in named
+    missing = sorted(name for name in named if not (repo_root() / name).is_file())
+    assert not missing, f"the gate names scripts that do not exist: {missing}"

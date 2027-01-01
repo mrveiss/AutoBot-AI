@@ -899,7 +899,7 @@
   },
   "views": {
     "customDashboard": {
-      "save": "Save"
+      "save": "ذخیره تغییرات"
     },
     "plugins": {
       "install": {

@@ -2793,7 +2793,7 @@
   "knowledge.search.retry": "Mēģināt vēlreiz",
   "knowledge.search.filterByAccessLevel": "Filtrēt pēc Piekļuves Līmeņa",
   "knowledge.search.clearAccessLevelFilter": "Notīrt piekļuves līmeņa filtru",
-  "knowledge.search.clear": "Notīrt",
+  "knowledge.search.clear": "Notīrīt",
   "knowledge.search.searchPlaceholder": "Meklēt zināšanu bāzē...",
   "knowledge.search.ragPlaceholder": "Uzdodiet jautājumu par savām zināšanām...",
   "knowledge.search.searching": "Meklē...",
@@ -2840,7 +2840,7 @@
   "knowledge.share.removeAccess": "Noņemt piekļuvi",
   "knowledge.share.cancel": "Atcelt",
   "knowledge.share.saving": "Saglabā...",
-  "knowledge.share.saveChanges": "Saglabāt Izmaiņas",
+  "knowledge.share.saveChanges": "Saglabāt izmaiņas",
   "knowledge.share.unsavedConfirm": "Jums ir nesaglābātas izmaiņas. Vai tiešām vēlaties aizvērt?",
   "knowledge.stats.vectorDbTitle": "Vektoru Datubāzes Statistika",
   "knowledge.stats.refreshVectorStats": "Atjaunināt vektoru statistiku",
@@ -2863,11 +2863,11 @@
   "knowledge.stats.indexAvailable": "Indekss Pieejams",
   "knowledge.stats.ragAvailable": "RAG Pieejams",
   "knowledge.stats.redisDb": "Redis Datubāze",
-  "knowledge.stats.indexName": "Indeksa Nosaukums",
+  "knowledge.stats.indexName": "Indeksa nosaukums",
   "knowledge.stats.vectorFramework": "Vektoru Ietvars",
   "knowledge.stats.embeddingModel": "Embedding Modelis",
   "knowledge.stats.textSplitter": "Teksta Dalītājs",
-  "knowledge.stats.lastUpdated": "Pēdējā Atjaunināšana",
+  "knowledge.stats.lastUpdated": "Pēdējā atjaunināšana",
   "knowledge.stats.indexedDocuments": "Indeksētie Dokumenti",
   "knowledge.stats.documentLifecycle": "Dokumenta Dzīves Cikls",
   "knowledge.stats.realTimeTracking": "Reāllāika izsekošana",
@@ -3082,7 +3082,7 @@
       "tabsLabel": "Noslēpumu sadaļas"
     },
     "customDashboard": {
-      "save": "Save"
+      "save": "Saglabāt izmaiņas"
     },
     "plugins": {
       "install": {
@@ -3777,7 +3777,7 @@
     "title": "Dalibnieki",
     "subtitle": "Parvaldiet sis kompanijas dalibniekus un vinu lomas.",
     "addMember": "Pievienot dalibnieku",
-    "remove": "Nonemt",
+    "remove": "Noņemt",
     "cancel": "Atcelt",
     "loading": "Ielade dalibniekus…",
     "empty": "Vel nav dalibnieku. Pievienojiet pirmo dalibnieku sai kompanijai.",
@@ -3798,7 +3798,7 @@
     "removeError": "Neizdevas nonemt dalibnieku.",
     "usersLoadError": "Neizdevas ieladet lietotajus.",
     "role": {
-      "owner": "Ipasnieks",
+      "owner": "Īpašnieks",
       "admin": "Administrators",
       "member": "Dalibnieks",
       "guest": "Viesis",
@@ -4387,7 +4387,7 @@
   },
   "errorMonitoring": {
     "empty": {
-      "noData": "No data available"
+      "noData": "Nav datu"
     }
   },
   "llcBrowser": {
