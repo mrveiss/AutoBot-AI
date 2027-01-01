@@ -114,7 +114,7 @@ _HOSTED_JOBS = {
     (
         "_gate-frontend-test.yml",
         "rendered-contrast",
-    ): "installs a browser's system libraries with sudo, which the pool's runner user does not have (#21745)",
+    ): "installs a browser's system libraries with sudo; the pool's runner user has no general sudo (#21745)",
     (
         "scheduled-nightly-suite.yml",
         "report",

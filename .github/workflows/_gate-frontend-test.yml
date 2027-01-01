@@ -289,7 +289,7 @@ jobs:
   # Build Test: it runs whenever ci.yml calls this file (the frontend filter covers autobot-frontend/** and
   # libs/autobot-ui/**), reports for itself, and a failure fails `run-frontend-test`.
   # Hosted on purpose: the browser needs system libraries, which `playwright install --with-deps` installs with
-  # sudo; the pool's runner user has none, and Docker is no requirement of its hosts (RUNNER_PROVISIONING.md).
+  # sudo; the pool's runner user has no general sudo, and Docker is no requirement of its hosts (RUNNER_PROVISIONING.md).
   rendered-contrast:
     name: Rendered contrast check
     needs: [unit-tests]
