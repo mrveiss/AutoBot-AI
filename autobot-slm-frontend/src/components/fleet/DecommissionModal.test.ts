@@ -11,6 +11,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { BaseModal } from '@autobot/ui'
+import i18n from '@/i18n'
 
 const { decommissionPreflight, decommissionNode } = vi.hoisted(() => ({
   decommissionPreflight: vi.fn(),
@@ -28,7 +29,7 @@ const node = { node_id: 'node-1', hostname: 'worker-1', ip_address: 'worker-1.te
 function mountModal() {
   return mount(DecommissionModal, {
     props: { node },
-    global: { mocks: { $t: (k: string) => k }, stubs: { teleport: true } },
+    global: { plugins: [i18n], mocks: { $t: (k: string) => k }, stubs: { teleport: true } },
   })
 }
 

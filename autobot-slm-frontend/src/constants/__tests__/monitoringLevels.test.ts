@@ -150,7 +150,7 @@ describe('temperature, the same on the NPU list and the NPU panel', () => {
     await wrapper.findAll('button').find((button) => button.text().startsWith('w'))!.trigger('click')
     expect(classesOf(shown).join(' ')).toContain(colour)
     wrapper.unmount()
-    show(NPUDetailsPanel, { node: node(0), npuStatus: null })
+    show(NPUDetailsPanel, { node: node(0), npuStatus: null, open: true })
     await flushPromises()
     expect(classesOf(shown).join(' ')).toContain(colour)
   })

@@ -37,6 +37,10 @@ let asked: URL[]
 let wrapper: VueWrapper | undefined
 
 const EMPTY_LISTS: Record<string, object> = {
+  '/errors/statistics': {
+    total_errors: 0, errors_24h: 0, errors_7d: 0, errors_30d: 0, resolved_count: 0, unresolved_count: 0,
+    error_rate_per_hour: 0, trend: 'stable',
+  },
   '/errors/recent': { errors: [], total: 0 },
   '/errors/categories': { categories: [] },
   '/errors/components': { components: [] },

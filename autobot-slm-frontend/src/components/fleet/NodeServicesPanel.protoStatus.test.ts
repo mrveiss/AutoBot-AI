@@ -21,6 +21,7 @@ vi.mock('@autobot/ui', () => ({
   PollingPausedAlert: { template: '<div />' },
   formatBytes: (n: number) => String(n),
   formatRelativeTime: () => 'now',
+  getEnvPositiveInt: (_env: unknown, _key: string, fallback: number) => fallback,
   createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }))
 vi.mock('@/components/fleet/ServiceLogsModal.vue', () => ({ default: { template: '<div />' } }))
