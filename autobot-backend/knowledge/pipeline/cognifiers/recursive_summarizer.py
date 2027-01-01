@@ -21,7 +21,7 @@ from autobot_shared.ssot_constants import AgentThresholds
 from knowledge.pipeline.base import BaseCognifier, PipelineContext
 from knowledge.pipeline.cognifiers.llm_utils import (
     build_entity_map,
-    parse_llm_json_response,
+    parse_or_fallback,
 )
 from knowledge.pipeline.cognifiers.summarizer import SUMMARY_PROMPT, resolve_entity_ids
 from knowledge.pipeline.models.chunk import ProcessedChunk
@@ -328,10 +328,9 @@ class RecursiveSummarizer(BaseCognifier):
             if is_admission_timeout(response):
                 failed[_ADMISSION_TIMEOUT_FLAG] = True
             return failed
-        raw = parse_llm_json_response(response.content, fallback_dict=True)
-        if isinstance(raw, dict):
-            return raw
-        return {"summary": "", "key_topics": [], "key_entities": []}
+        fallback = {"summary": response.content, "key_topics": [], "key_entities": []}
+        raw = parse_or_fallback(response.content, fallback)
+        return raw if isinstance(raw, dict) else fallback  # a list is no better than unparsable text
 
     def _build_summary(
         self,

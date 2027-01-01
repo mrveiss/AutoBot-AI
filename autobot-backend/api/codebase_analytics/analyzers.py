@@ -8,7 +8,6 @@ Code analysis functions for codebase analytics
 
 import ast
 import asyncio
-import json
 import re
 import threading
 from pathlib import Path
@@ -21,6 +20,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.missing_dep import optional_import
 from autobot_shared.status_enums import Severity
 from constants.network_constants import NetworkConstants
+from llm_shared.json_utils import extract_json_object
 from llm_shared.types import LLMType
 from services.llm_service import get_llm_service
 from type_defs.common import Metadata
@@ -1289,13 +1289,8 @@ def _analyze_content_lines(content: str, file_path: str) -> Tuple[List[Dict], Li
 
 def _parse_llm_json_response(result_text: str) -> Dict | None:
     """Parse JSON from LLM response text (Issue #398: extracted)."""
-    if result_text.startswith("{") and result_text.endswith("}"):
-        return json.loads(result_text)
-    # Try to find JSON object in response
-    json_match = _JSON_OBJECT_RE.search(result_text)
-    if json_match:
-        return json.loads(json_match.group())
-    return None
+    json_match = _JSON_OBJECT_RE.search(result_text)  # the object may stand in prose
+    return extract_json_object(json_match.group()) if json_match else None
 
 
 async def detect_hardcodes_and_debt_with_llm(

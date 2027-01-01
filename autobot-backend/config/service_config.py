@@ -243,7 +243,6 @@ class ServiceConfigMixin:
         from autobot_shared.ssot_config import config as ssot
 
         return {
-            "enabled": ssot.redis.enabled,
             "host": ssot.vm.redis,
             "port": ssot.port.redis,
             "password": ssot.redis.password,

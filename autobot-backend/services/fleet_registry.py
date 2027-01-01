@@ -212,6 +212,14 @@ async def _fetch_registry_nodes() -> list[dict]:
     return collected
 
 
+async def registry_nodes() -> list[dict]:
+    """Every node record of the SLM registry, read now.
+
+    Raises when the registry cannot be read: a caller must not mistake that for an empty fleet.
+    """
+    return await _fetch_registry_nodes()
+
+
 class _SnapshotCache:
     """One in-flight fetch at a time, and a TTL so navigate is not a fan-out."""
 

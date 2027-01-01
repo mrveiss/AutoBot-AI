@@ -33,7 +33,6 @@ def _base_config(**overrides: Any) -> Dict[str, Any]:
         },
         "memory": {
             "redis": {
-                "enabled": True,
                 "host": "127.0.0.1",
                 "port": 6379,
             }
@@ -97,8 +96,7 @@ class TestFalsyValidValues:
         """The is-None-vs-falsy invariant this class exists for, on a key that
         IS still required.
 
-        memory.redis.host is conditionally required when memory.redis.enabled,
-        and validation.py gates it on `if value is None`. So None/absent must
+        memory.redis.host is required, and validation.py gates it on `if value is None`. So None/absent must
         error, while a falsy-but-present value ('0', tested above) must not —
         which is exactly the distinction #9232 left untested once server_host
         stopped being required.
@@ -108,66 +106,28 @@ class TestFalsyValidValues:
             lambda c: c["memory"]["redis"].pop("host"),
         ):
             cfg = _base_config()
-            cfg["memory"]["redis"]["enabled"] = True
             mutate(cfg)
             result = validate_startup_config(cfg)
             assert len([e for e in result.errors if "redis.host" in e]) == 1
 
 
 # ---------------------------------------------------------------------------
-# 2.  Redis host gated on memory.redis.enabled
+# 2.  Redis is a required service (#23734)
 # ---------------------------------------------------------------------------
 
 
-class TestRedisHostConditionalRequirement:
-    """memory.redis.host must only be required when memory.redis.enabled is True."""
+class TestRedisHostRequirement:
+    """memory.redis.host is required whatever an old settings file says."""
 
-    def test_redis_enabled_true_and_host_present_is_valid(self):
-        cfg = _base_config()
-        result = validate_startup_config(cfg)
-        redis_errors = [e for e in result.errors if "redis.host" in e]
-        assert redis_errors == []
+    def test_host_present_is_valid(self):
+        result = validate_startup_config(_base_config())
+        assert [e for e in result.errors if "redis.host" in e] == []
 
-    def test_redis_enabled_true_and_host_missing_is_invalid(self):
-        cfg = _base_config(**{"memory.redis.enabled": True})
-        cfg["memory"]["redis"]["host"] = None
-        result = validate_startup_config(cfg)
-        redis_errors = [e for e in result.errors if "redis.host" in e]
-        assert len(redis_errors) == 1
-
-    def test_redis_disabled_and_host_missing_is_valid(self):
-        """When Redis is disabled, missing host must NOT raise an error."""
+    def test_a_retired_enabled_false_does_not_excuse_a_missing_host(self):
         cfg = _base_config(**{"memory.redis.enabled": False})
         del cfg["memory"]["redis"]["host"]
         result = validate_startup_config(cfg)
-        redis_errors = [e for e in result.errors if "redis.host" in e]
-        assert redis_errors == [], "Redis disabled — host must not be required. Errors: " + str(redis_errors)
-
-    def test_redis_disabled_and_host_none_is_valid(self):
-        """None host with Redis disabled must also pass."""
-        cfg = _base_config(**{"memory.redis.enabled": False})
-        cfg["memory"]["redis"]["host"] = None
-        result = validate_startup_config(cfg)
-        redis_errors = [e for e in result.errors if "redis.host" in e]
-        assert redis_errors == []
-
-    def test_redis_enabled_flag_absent_defaults_to_required(self):
-        """When the enabled flag is absent, treat Redis as enabled (backward compat)."""
-        cfg = _base_config()
-        del cfg["memory"]["redis"]["enabled"]
-        # host is still present — should pass
-        result = validate_startup_config(cfg)
-        redis_errors = [e for e in result.errors if "redis.host" in e]
-        assert redis_errors == []
-
-    def test_redis_enabled_flag_absent_and_host_missing_is_invalid(self):
-        """Missing enabled flag + missing host must fail (backward-compat guard)."""
-        cfg = _base_config()
-        del cfg["memory"]["redis"]["enabled"]
-        del cfg["memory"]["redis"]["host"]
-        result = validate_startup_config(cfg)
-        redis_errors = [e for e in result.errors if "redis.host" in e]
-        assert len(redis_errors) == 1
+        assert len([e for e in result.errors if "redis.host" in e]) == 1
 
 
 # ---------------------------------------------------------------------------
