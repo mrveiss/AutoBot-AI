@@ -6,15 +6,19 @@
 
 from __future__ import annotations
 
+import ast
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 
 from api import wake_word_proxy
 from autobot_shared.auth import slm_action
 from services import speech_action_permission as permission
+from services.auth import get_current_user
 
 _SECRET = "a-test-signing-secret-of-enough-length"  # pragma: allowlist secret
 _BODY = b'{"wake_word": "computer"}'
@@ -98,4 +102,45 @@ async def test_a_read_goes_to_its_route(world, endpoint, api_path):
 
     await endpoint(_Request(), _SESSION)
 
+    assert forwarded.await_args.args[1] == api_path
+
+
+_HTTP_CALLS = [
+    ("GET", "words", "wake_word/words"),
+    ("POST", "words", "wake_word/words"),
+    ("DELETE", "words/hey%20autobot", "wake_word/words/hey%20autobot"),
+    ("GET", "config", "wake_word/config"),
+    ("PUT", "config", "wake_word/config"),
+    ("POST", "enable", "wake_word/enable"),
+    ("POST", "disable", "wake_word/disable"),
+]
+
+
+def _mount_in_main() -> dict[str, str]:
+    """The keywords of ``main.py``'s ``app.include_router(wake_word_proxy_router, ...)``, as source."""
+    source = (Path(__file__).resolve().parents[2] / "main.py").read_text(encoding="utf-8")
+    assert "from api.wake_word_proxy import router as wake_word_proxy_router" in source
+    mounts = [
+        {keyword.arg: ast.unparse(keyword.value) for keyword in node.keywords}
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Call)
+        and ast.unparse(node.func) == "app.include_router"
+        and [ast.unparse(arg) for arg in node.args] == ["wake_word_proxy_router"]
+    ]
+    assert len(mounts) == 1, "main.py does not mount the wake word router exactly once"
+    return mounts[0]
+
+
+@pytest.mark.parametrize("method,path,api_path", _HTTP_CALLS)
+def test_each_path_reaches_its_backend_route_on_an_app_mounted_as_main_does(world, method, path, api_path):
+    _found, forwarded = world
+    mount = _mount_in_main()
+    assert mount["dependencies"] == "_SM"
+    app = FastAPI()
+    app.include_router(wake_word_proxy.router, prefix=ast.literal_eval(mount["prefix"]))
+    app.dependency_overrides[get_current_user] = lambda: _SESSION
+
+    reply = TestClient(app).request(method, f"/api/wake_word/{path}", content=_BODY)
+
+    assert reply.status_code == 200
     assert forwarded.await_args.args[1] == api_path

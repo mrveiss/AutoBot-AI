@@ -29,10 +29,14 @@ const changed = computed(
       Number(cooldown.value) !== saved.value.cooldown_seconds),
 )
 
-/** A 403 carries the server's own sentence (#24187); every other refusal is told by its status. */
+/**
+ * A 403 carries the server's own sentence (#24187), and so does a 503 on a change: it says what is missing.
+ * Every other refusal is told by its status.
+ */
 function failure(e: unknown, refused: string, fallback: string): string {
   if (!isHttpError(e)) return text(fallback)
-  if (e.status === 403 && e.detail) return String(e.detail)
+  const isChange = fallback !== 'failedToLoad'
+  if (e.detail && (e.status === 403 || (e.status === 503 && isChange))) return e.detail
   if (e.status === 400 || e.status === 422) return text(refused)
   if (e.status === 404) return text('notFound')
   if (e.status === 503) return text('unavailable')

@@ -108,7 +108,6 @@ describe('WakeWordSection', () => {
   it.each([
     [400, 'At least one wake word must remain.'],
     [404, 'Reload the page'],
-    [503, 'could not be read or saved'],
     [500, 'Could not save the change.'],
   ])('tells a refused removal with status %i in words', async (status, sentence) => {
     removeWord.mockRejectedValue(new HttpError(status, 'Error', { detail: 'raw server text' }))
@@ -131,6 +130,28 @@ describe('WakeWordSection', () => {
 
     expect(wrapper.text()).toContain('Ask an SLM administrator.')
     expect(wrapper.findComponent(BaseSwitch).props('modelValue')).toBe(true)
+  })
+
+  it("shows the server's own sentence when a change cannot be made for now", async () => {
+    const detail = 'The SLM has no signing secret to share with AutoBot'
+    removeWord.mockRejectedValue(new HttpError(503, 'Unavailable', { detail }))
+    const wrapper = await mountSection()
+
+    await wrapper.find('[data-test="wake-word-remove"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain(detail)
+    expect(words(wrapper)).toEqual(['hey autobot'])
+  })
+
+  it('keeps its own sentence for a 503 that carries none', async () => {
+    removeWord.mockRejectedValue(new HttpError(503, 'Unavailable'))
+    const wrapper = await mountSection()
+
+    await wrapper.find('[data-test="wake-word-remove"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('could not be read or saved')
   })
 
   it('says how long a word may be when one is refused', async () => {
