@@ -11,7 +11,8 @@ Judged against the base commit, with no committed numbers: a new English string,
 reworded string all pass. A base that cannot be read fails.
 
 One loss is allowed: the main app no longer has the English text at all (it reworded or removed it), so
-there is nothing left to lift from.
+there is nothing left to lift from. Never for a key in the generator's ``KEY_MAPPINGS``: some of its
+main-app source keys exist only for the console and look unused there, so deleting one must fail.
 """
 
 from __future__ import annotations
@@ -34,8 +35,8 @@ _SLM_EN = "autobot-slm-frontend/src/locales/en.json"
 _MAIN_LOCALES = "autobot-frontend/src/i18n/locales"
 _CODES = ("ar", "de", "es", "fa", "fr", "he", "lv", "pl", "pt", "ur")
 
-#: ``(the SLM's English, {locale: what the generator built}, the main app's English texts)``.
-_Built = tuple[dict, dict, set]
+#: ``(the SLM's English, {locale: what the generator built}, the main app's English texts, the mapped SLM keys)``.
+_Built = tuple[dict, dict, set, set]
 
 
 def _at_tree(rel: str) -> str:
@@ -49,7 +50,11 @@ def _at_base(rel: str) -> str:
 
 
 def _generate(work: Path, read: Callable[[str], str]) -> _Built:
-    """Run one commit's generator, through its command line, on that commit's inputs laid out under *work*."""
+    """Run one commit's generator, through its command line, on that commit's inputs laid out under *work*.
+
+    The script and its inputs are that commit's; the ``autobot_shared.locale_tree`` it imports is this
+    tree's, for both sides.
+    """
     locales = [f"{_MAIN_LOCALES}/{code}.json" for code in ("en", *_CODES)]
     for rel, source in [(_SCRIPT, _SCRIPT), ("app/en.json", _SLM_EN), *((path, path) for path in locales)]:
         (work / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -67,7 +72,8 @@ def _generate(work: Path, read: Callable[[str], str]) -> _Built:
         return flatten(json.loads((work / rel).read_text(encoding="utf-8")))
 
     english = {key: value for key, value in load("app/en.json").items() if not key.startswith("_meta.")}
-    return english, {code: load(f"app/{code}.json") for code in _CODES}, set(load(locales[0]).values())
+    built = {code: load(f"app/{code}.json") for code in _CODES}
+    return english, built, set(load(locales[0]).values()), set(module.KEY_MAPPINGS)
 
 
 def _untranslated(english: dict, locale: dict) -> list[str]:
@@ -76,10 +82,11 @@ def _untranslated(english: dict, locale: dict) -> list[str]:
 
 
 def _lost(base: _Built, head: _Built, code: str) -> list[str]:
-    base_english, base_locales, _ = base
-    english, locales, main_texts = head
+    base_english, base_locales, _, base_mapped = base
+    english, locales, main_texts, head_mapped = head
+    mapped = base_mapped | head_mapped  # a mapping deleted along with its source key still counts
     lost = lost_translations(base_english, base_locales[code], english, locales[code], _untranslated)
-    return [key for key in lost if english[key] in main_texts]
+    return [key for key in lost if key in mapped or english[key] in main_texts]
 
 
 @pytest.fixture(scope="module")
@@ -104,8 +111,8 @@ def test_an_slm_translation_is_never_lost(built: tuple[_Built, _Built], code: st
     )
 
 
-def _side(english: dict, locale: dict, main_texts: set) -> _Built:
-    return english, {"lv": locale}, main_texts
+def _side(english: dict, locale: dict, main_texts: set, mapped: tuple[str, ...] = ()) -> _Built:
+    return english, {"lv": locale}, main_texts, set(mapped)
 
 
 def test_a_loss_is_found_and_ordinary_changes_are_not() -> None:
@@ -119,6 +126,12 @@ def test_a_loss_is_found_and_ordinary_changes_are_not() -> None:
     assert _lost(base, _side({"a": "Open the file"}, {}, main), "lv") == [], "a reworded string owes nothing"
     assert _lost(base, _side({"a": old}, {}, {"Open the file"}), "lv") == [], "the main app dropped the text"
     assert _lost(base, _side({"b": old}, {}, main), "lv") == ["b"], "a renamed key keeps what it owes"
+
+    mapped_base = _side({"a": old}, {"a": translated}, main, ("a",))
+    gone = _side({"a": old}, {}, {"Open the file"}, ("a",))
+    assert _lost(mapped_base, gone, "lv") == ["a"], "a deleted mapping source is a loss"
+    assert _lost(mapped_base, _side({"a": old}, {}, set()), "lv") == ["a"], "so is deleting the mapping with it"
+    assert _lost(mapped_base, _side({"a": "Open the file"}, {}, set(), ("a",)), "lv") == [], "reworded: owes nothing"
 
 
 def test_a_base_that_cannot_be_read_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
