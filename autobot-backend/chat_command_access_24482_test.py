@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -182,18 +183,26 @@ async def test_the_intelligent_agent_socket_asks_it_nothing(monkeypatch, goal, a
 def _caller(monkeypatch, owner):
     """The real ownership check, enforced, for the user ``alice`` and a chat owned by *owner* (None: a new one)."""
     case = {"redis": owner, "shared": False, "ctx_org": None, "user": "alice", "role": "user", "org": None}
-    _drive(monkeypatch, {**case, "auth": True, "file": owner, "mode": "enforced"})
+    return _drive(monkeypatch, {**case, "auth": True, "file": owner, "mode": "enforced"})
 
 
 def _chat_message(session_id: str = "session-0001") -> ChatMessage:
     return ChatMessage(content="hello", role="user", session_id=session_id)
 
 
-@pytest.mark.parametrize("owner", ["alice", None], ids=["own", "new"])
-async def test_ones_own_and_a_new_chat_are_taken(monkeypatch, owner):
-    _caller(monkeypatch, owner)
+async def _admit(request=None) -> str:
+    """One message from a body route, as far as the turn: checked, passed on, its owner written."""
+    return await chat_admission.admitted_content(
+        _chat_message(), request or MagicMock(method="POST"), lambda content, _chat: content
+    )
 
-    await chat_admission.require_own_chat(_chat_message(), MagicMock(method="POST"))
+
+@pytest.mark.parametrize("owner", ["alice", None], ids=["own", "new"])
+async def test_ones_own_and_a_new_chat_are_taken(monkeypatch, tmp_path, owner):
+    _caller(monkeypatch, owner)
+    monkeypatch.setattr(chat_admission, "get_chat_history_manager", lambda _request: _Chats(tmp_path))
+
+    assert await _admit() == "hello"
 
 
 def _routes(request):
@@ -295,16 +304,17 @@ class _Chats:
         return self.read(session_id).get("metadata", {}).get("owner")
 
 
-def _enforced_for(monkeypatch, user: str, chats: _Chats) -> None:
+def _enforced_for(monkeypatch, user: str, chats: _Chats):
     """The enforced check for *user*, over *chats*, with no owner in the cache."""
     case = {"redis": None, "shared": False, "ctx_org": None, "user": user, "role": "user", "org": None}
-    _drive(monkeypatch, {**case, "auth": True, "file": None, "mode": "enforced"})
+    redis = _drive(monkeypatch, {**case, "auth": True, "file": None, "mode": "enforced"})
     monkeypatch.setattr("utils.chat_utils.get_chat_history_manager", lambda _request: chats)
     monkeypatch.setattr(chat_admission, "get_chat_history_manager", lambda _request: chats)
     monkeypatch.setattr(
         "chat_history.session_file.session_file_exists",
         AsyncMock(side_effect=lambda _manager, session_id: chats.file(session_id).exists()),
     )
+    return redis
 
 
 async def test_the_owner_of_a_new_chat_outlives_the_cache_entry(monkeypatch, tmp_path):
@@ -314,12 +324,13 @@ async def test_the_owner_of_a_new_chat_outlives_the_cache_entry(monkeypatch, tmp
     monkeypatch.setattr(chat_api, "get_chat_history_manager", lambda _request: chats)
     monkeypatch.setattr(chat_api, "get_llm_service", MagicMock)
     monkeypatch.setattr(chat_api, "get_memory_interface", lambda _request: None)
+    monkeypatch.setattr(chat_api, "scan_chat_message", lambda content, _chat: content)
     alice = {"username": "alice", "user_id": "alice", "role": "user"}
 
     _enforced_for(monkeypatch, "alice", chats)
     await chat_api.send_message(alice, _chat_message(), MagicMock(method="POST"), {}, None)
     # the cache never answers with an owner here, as after its entry has expired
-    await chat_admission.require_own_chat(_chat_message(), MagicMock(method="POST"))
+    await _admit()
     _enforced_for(monkeypatch, "bob", chats)
     with pytest.raises(HTTPException) as raised:
         await chat_admission.require_own_chat(_chat_message(), MagicMock(method="POST"))
@@ -339,9 +350,38 @@ async def test_an_ownerless_chat_that_has_a_file_is_not_stamped(monkeypatch, tmp
     assert await chats.get_session_owner("session-0001") is None
 
 
-async def test_a_body_route_with_an_empty_chat_id_is_a_client_error():
+async def test_a_claim_made_by_another_route_still_gets_its_owner_written(monkeypatch, tmp_path):
+    chats = _Chats(tmp_path)
+    redis = _enforced_for(monkeypatch, "alice", chats)
+    claim = await chat_admission.validate_session_ownership(session_id="session-0001", request=MagicMock(method="POST"))
+    redis.owner = "alice"  # what that claim left in the cache
+
+    await _admit()
+    redis.owner = None  # the entry has expired
+    await _admit()
+
+    assert claim["reason"] == "legacy_migration"
+    assert await chats.get_session_owner("session-0001") == "alice"
+
+
+@pytest.mark.parametrize("content", ["/help", "refused by the scan", "hello"], ids=["command", "scan", "provider"])
+async def test_a_refused_message_leaves_no_chat(monkeypatch, tmp_path, content):
+    chats = _Chats(tmp_path)
+    _enforced_for(monkeypatch, "alice", chats)
+    message = ChatMessage(content=content, role="user", session_id="session-0001")
+    refusal = MagicMock(side_effect=HTTPException(status_code=422))
+    scan = refusal if content == "refused by the scan" else (lambda text, _chat: text)
+
+    with contextlib.suppress(HTTPException):
+        await chat_admission.admitted_content(message, MagicMock(method="POST"), scan, refusal)
+
+    assert not chats.file("session-0001").exists()
+
+
+@pytest.mark.parametrize("session_id", ["", "a" * 250], ids=["empty", "too-long-for-a-file-name"])
+async def test_a_body_route_with_an_unusable_chat_id_is_a_client_error(session_id):
     with pytest.raises(HTTPException) as raised:
-        await chat_admission.require_own_chat(_chat_message(session_id=""), MagicMock())
+        await chat_admission.require_own_chat(_chat_message(session_id=session_id), MagicMock())
 
     assert raised.value.status_code == 422
 

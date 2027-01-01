@@ -24,7 +24,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from api.chat_admission import admitted_content, durable_owner_metadata, keep_owner, require_own_chat
+from api.chat_admission import admitted_content, durable_owner_metadata, keep_owner
 from api.chat_citations import retrieve_citations
 from api.chat_memory_cleanup import memory_cleanup_of
 from api.chat_response_metadata import ai_stack_reply_metadata, reply_metadata_of, thinking_metadata_of
@@ -952,7 +952,7 @@ async def send_message(
         raise ValidationError("Message content cannot be empty", client_message="Message content cannot be empty")
 
     # Get dependencies from request state
-    await require_own_chat(message, request)  # #24482
+    message.content = await admitted_content(message, request, scan_chat_message, _validate_and_pin_provider)
     chat_history_manager = get_chat_history_manager(request)
     llm_service = get_llm_service()
     memory_interface = get_memory_interface(request)
@@ -1037,7 +1037,8 @@ async def stream_message(
 
     # Get dependencies from request state
     chat_history_manager = get_chat_history_manager(request)
-    llm_service, message.content = get_llm_service(), await admitted_content(message, request, scan_chat_message)
+    llm_service = get_llm_service()
+    message.content = await admitted_content(message, request, scan_chat_message, _validate_and_pin_provider)
 
     author_id = current_user.get("user_id") if current_user else None
     return await stream_chat_response(message, chat_history_manager, llm_service, request_id, author_id)
@@ -1431,7 +1432,6 @@ async def send_chat_message_by_id(
     """
     request_id = generate_request_id()
     log_request_context(request, "send_chat_message_by_id", request_id)
-    await keep_owner(chat_id, request, ownership)  # #24482: a new chat's owner outlives the cache
 
     message = scanned_chat_message(_validate_chat_message(request_data), chat_id, scan_chat_message)  # #16529/#16530
 
@@ -1466,6 +1466,8 @@ async def send_chat_message_by_id(
     if model_override:
         context["model"] = model_override
 
+    auth_scope = await attach_scope(current_user, chat_id, request, context)  # #18430/#20195: verified
+    await keep_owner(chat_id, request, ownership)  # #24482: after every refusal, before the turn stores
     return _create_streaming_response(
         _stream_chat_workflow_messages(
             chat_workflow_manager,
@@ -1477,7 +1479,7 @@ async def send_chat_message_by_id(
             # request_data — `context` above is the caller's own bag and is
             # explicitly not trusted for this.
             auth_role=(current_user or {}).get("role"),
-            auth_scope=await attach_scope(current_user, chat_id, request, context),  # #18430/#20195: verified
+            auth_scope=auth_scope,
             stream_format=parse_stream_format(request_data),  # #23257: "delta" opts in; default is cumulative
         )
     )
@@ -1737,11 +1739,12 @@ async def send_direct_chat_response(
     # for future turns in a chat they do not own. `Depends(validate_chat_ownership)` cannot be reused here: it
     # resolves `chat_id` as a path parameter and this endpoint takes it from the body, so it would validate a
     # different value than the one used. The explicit call is the pattern the session endpoints above use.
-    await keep_owner(chat_id, request, await validate_chat_ownership(chat_id, request))
+    ownership = await validate_chat_ownership(chat_id, request)
     message = scanned_chat_message(message, chat_id, scan_chat_message)  # #16529/#16530
 
     chat_workflow_manager = await get_chat_workflow_manager(request)
     _validate_workflow_manager(chat_workflow_manager)
+    await keep_owner(chat_id, request, ownership)  # #24482
 
     return _create_streaming_response(
         _stream_direct_response(

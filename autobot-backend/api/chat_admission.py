@@ -11,9 +11,13 @@ from typing import Any, Callable
 from fastapi import HTTPException, Request
 
 from chat_command_gate import is_known_command
+from chat_history.file_io import SESSION_FILE_LOCK_SUFFIX
 from chat_history.session_file import chat_is_stored
 from security.session_ownership import build_owner_metadata, validate_session_ownership
-from utils.chat_utils import get_chat_history_manager
+from utils.chat_utils import get_chat_history_manager, validate_chat_session_id
+
+#: The longest file name, in bytes, the filesystems AutoBot keeps chats on take.
+_FILE_NAME_MAX = 255
 
 
 async def durable_owner_metadata(chat_history_manager, session_id: str, ownership: "dict | None") -> dict | None:
@@ -40,33 +44,54 @@ async def durable_owner_metadata(chat_history_manager, session_id: str, ownershi
     return build_owner_metadata(ownership.get("user_data")) or None
 
 
-async def keep_owner(session_id: str, request: Request, ownership: "dict | None") -> None:
-    """Write the owner of a chat the check has just claimed into its file, as ``/chats/{id}/save`` does.
+def _require_storable(session_id: str) -> None:
+    """422 for a chat id no chat file can be named by: empty, not an id, or too long with its lock file's suffix."""
+    longest = f"{session_id}_chat.json{SESSION_FILE_LOCK_SUFFIX}"
+    if not validate_chat_session_id(session_id) or len(longest.encode("utf-8")) > _FILE_NAME_MAX:
+        raise HTTPException(status_code=422, detail="Invalid session ID format")
 
-    The claim itself is a cache entry that expires. A chat that already has a file is left as it is: an ownerless one
-    is not given to whoever asks first.
+
+async def keep_owner(session_id: str, request: Request, ownership: "dict | None") -> None:
+    """Write the caller into a chat that is about to get its file, so that ownership does not end with the cache.
+
+    For a claim the check has just made (``legacy_migration``), and for a caller the cache alone names as owner
+    (``owner_match``): another route, or a request that stored nothing, made that claim. A chat that already has a
+    file is left as it is: an ownerless one is not given to whoever asks first.
     """
     metadata = await durable_owner_metadata(None, session_id, ownership)
+    if not metadata and isinstance(ownership, dict) and ownership.get("reason") == "owner_match":
+        metadata = build_owner_metadata(ownership.get("user_data"))
     if not metadata:
         return
+    _require_storable(session_id)
     manager = get_chat_history_manager(request)
-    if not await chat_is_stored(manager, session_id):
+    if manager and not await chat_is_stored(manager, session_id):
         await manager.save_session(session_id, metadata=metadata, append=True)
 
 
-async def require_own_chat(message: Any, request: Request) -> None:
-    """The ownership check of ``/chats/{id}/message``, for the chat the body names; 422 when it names none."""
-    if not message.session_id:
-        raise HTTPException(status_code=422, detail="Invalid session ID format")
-    ownership = await validate_session_ownership(session_id=message.session_id, request=request)
-    await keep_owner(message.session_id, request, ownership)
+async def require_own_chat(message: Any, request: Request) -> dict:
+    """The ownership check of ``/chats/{id}/message``, for the chat the body names; 422 when it can name none."""
+    _require_storable(message.session_id)
+    return await validate_session_ownership(session_id=message.session_id, request=request)
 
 
-async def admitted_content(message: Any, request: Request, scan: Callable[[str, str], str]) -> str:
+async def admitted_content(
+    message: Any,
+    request: Request,
+    scan: Callable[[str, str], str],
+    check_provider: Callable[[str | None, str], None] | None = None,
+) -> str:
     """The message's content for a caller who may write to its chat, through *scan*.
 
-    A command AutoBot has is returned as typed: the shared turn refuses it, so it reaches no model, and the scan
-    would answer for it first.
+    The owner is written last, when nothing is left that refuses the message, and before the turn stores it. A command
+    AutoBot has is returned as typed and writes nothing: the shared turn refuses it, so it reaches no model, and the
+    scan would answer for it first. So does an empty message, which the route refuses.
     """
-    await require_own_chat(message, request)
-    return message.content if is_known_command(message.content) else scan(message.content, message.session_id)
+    ownership = await require_own_chat(message, request)
+    if is_known_command(message.content) or not message.content.strip():
+        return message.content
+    content = scan(message.content, message.session_id)
+    if check_provider:
+        check_provider(message.provider, message.session_id)
+    await keep_owner(message.session_id, request, ownership)
+    return content

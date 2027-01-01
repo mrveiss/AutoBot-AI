@@ -33,7 +33,7 @@ Commands run on the chat's workflow routes only; the rules are in `autobot-backe
 - A command is read at the beginning of a message, unseen characters before it included; the server and the browser share the table of cases `chat_command_cases_24482.json`.
 - The browser offers no retry for a `/secrets` message, because the stored text is not what was typed.
 
-The chat's assessment commands (`/scan`, `/security`) follow the same rules as their page. The chat routes that take the chat's id in the request body apply the same check as `/chats/{id}/message`, which follows the configured enforcement mode; a chat that check claims as new gets its owner written to its file. The intelligent agent and orchestration goal routes ask the same permission as `/agent/goal`.
+The chat's assessment commands (`/scan`, `/security`) follow the same rules as their page. The chat routes that take the chat's id in the request body apply the same check as `/chats/{id}/message`, which follows the configured enforcement mode; a chat that has no file yet gets its owner written to its file with its first message, after every refusal. The intelligent agent and orchestration goal routes ask the same permission as `/agent/goal`.
 
 ## Overview
 
