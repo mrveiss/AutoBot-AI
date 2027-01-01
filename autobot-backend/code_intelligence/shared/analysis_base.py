@@ -8,9 +8,9 @@ Shared skeleton for the Python regex+AST code analyzers (Issue #12660).
 ``code_intelligence.security.SecurityAnalyzer`` and
 ``code_intelligence.performance_analysis.PerformanceAnalyzer`` independently
 reimplemented the same ``__init__``/``analyze_file``/``analyze_directory``/
-``analyze_directory_async``/``_regex_analysis``/``_should_exclude``/
+``analyze_directory_async``/``_should_exclude``/
 ``cache_analysis_results``/``get_cached_analysis`` skeleton, differing only in
-the AST visitor class, the list of regex ``_check_*`` methods run, and the
+the AST visitor class, the suppression codes of their findings, and the
 semantic-analysis collection/cache names.
 
 This module hosts that skeleton exactly once. Concrete analyzers subclass
@@ -23,7 +23,7 @@ from __future__ import annotations
 import ast
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, List
+from typing import Any, Dict, FrozenSet, Iterable, List
 
 from autobot_shared.logging_manager import get_logger
 from code_intelligence.python_files import (
@@ -32,6 +32,7 @@ from code_intelligence.python_files import (
     matches_exclusion,
     read_source_text,
 )
+from code_intelligence.shared.suppression import ScanResults, drop_suppressed
 from code_intelligence.similarity_thresholds import SIMILARITY_MEDIUM  # noqa: F401 -- re-exported (#18094)
 
 # Issue #554: Import analytics infrastructure for semantic analysis. Guarded
@@ -71,7 +72,7 @@ DEFAULT_EXCLUDE_PATTERNS: List[str] = [
 
 
 class BaseCodeAnalyzer(SemanticAnalysisMixin):
-    """Shared scan/cache skeleton for regex+AST Python code analyzers.
+    """Shared scan/cache skeleton for AST-based Python code analyzers.
 
     Subclasses MUST override:
         - ``AST_VISITOR_CLASS``: the ``ast.NodeVisitor`` subclass instantiated
@@ -80,8 +81,7 @@ class BaseCodeAnalyzer(SemanticAnalysisMixin):
           ``_init_infrastructure`` when semantic analysis is enabled.
         - ``CACHE_PREFIX``: Redis cache-key prefix used by
           :meth:`cache_analysis_results` / :meth:`get_cached_analysis`.
-        - :meth:`_get_checkers`: ordered list of bound ``_check_*`` methods
-          run by :meth:`_regex_analysis`.
+        - :meth:`_suppression_codes`: the codes a finding can be suppressed by.
         - :meth:`_find_semantic_duplicates`: domain-specific semantic
           duplicate-finder (each domain uses different ``metadata_keys``).
 
@@ -118,9 +118,9 @@ class BaseCodeAnalyzer(SemanticAnalysisMixin):
                 redis_database="analytics",
             )
 
-    def analyze_file(self, file_path: str) -> List[Any]:
+    def analyze_file(self, file_path: str) -> ScanResults:
         """Analyze a single file for this analyzer's domain-specific findings."""
-        findings: List[Any] = []
+        findings = ScanResults()
         path = Path(file_path)
 
         if not path.exists() or not path.suffix == ".py":
@@ -145,29 +145,25 @@ class BaseCodeAnalyzer(SemanticAnalysisMixin):
             else:
                 logger.warning("Syntax error in %s, skipping AST analysis", file_path)
 
-            if content:
-                findings.extend(self._regex_analysis(str(path), content, lines))
+            findings = drop_suppressed(findings, content or "", self._suppression_codes, self._suppression_lines)
 
         except Exception as e:
             logger.error("Error analyzing %s: %s", file_path, e)
 
         return findings
 
-    def _get_checkers(self) -> List[Callable[[str, str, List[str]], List[Any]]]:
-        """Hook: ordered bound ``_check_*`` methods run by :meth:`_regex_analysis`."""
+    def _suppression_codes(self, finding: Any) -> FrozenSet[str]:
+        """Hook: codes (see :mod:`.suppression`) that suppress *finding*."""
         raise NotImplementedError
 
-    def _regex_analysis(self, file_path: str, content: str, lines: List[str]) -> List[Any]:
-        """Run this analyzer's regex-based checkers and collect findings."""
-        findings: List[Any] = []
-        for checker in self._get_checkers():
-            findings.extend(checker(file_path, content, lines))
-        return findings
+    def _suppression_lines(self, finding: Any) -> Iterable[int]:
+        """Lines whose comment may suppress *finding*: its first and last."""
+        return (finding.line_start, finding.line_end)
 
     def analyze_directory(self, directory: str | None = None) -> List[Any]:
         """Analyze all Python files in a directory."""
         target = Path(directory) if directory else self.project_root
-        self.results = []
+        self.results = ScanResults()
         self.total_files_scanned = 0
 
         for py_file in discover_files(target, ("*.py",)):
@@ -175,8 +171,7 @@ class BaseCodeAnalyzer(SemanticAnalysisMixin):
                 continue
 
             self.total_files_scanned += 1
-            findings = self.analyze_file(str(py_file))
-            self.results.extend(findings)
+            self.results.absorb(self.analyze_file(str(py_file)))
 
         return self.results
 

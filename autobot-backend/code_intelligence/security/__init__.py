@@ -11,6 +11,7 @@ Package Structure:
 - constants.py: Enums, OWASP mappings, pattern constants
 - finding.py: SecurityFinding dataclass
 - patterns.py: Regex patterns for detection
+- secret_rules.py, sql_rules.py, call_rules.py: rules over a whole module
 - ast_visitor.py: SecurityASTVisitor class
 - analyzer.py: Main SecurityAnalyzer class
 - utils.py: Convenience functions
@@ -30,7 +31,6 @@ from .finding import SecurityFinding
 from .patterns import (
     COMMAND_INJECTION_PATTERNS,
     SECRET_PATTERNS,
-    SQL_INJECTION_PATTERNS,
 )
 from .utils import analyze_security, analyze_security_async, get_vulnerability_types
 
@@ -45,7 +45,6 @@ __all__ = [
     "PLACEHOLDER_PATTERNS",
     # Patterns
     "SECRET_PATTERNS",
-    "SQL_INJECTION_PATTERNS",
     "COMMAND_INJECTION_PATTERNS",
     # Classes
     "SecurityFinding",

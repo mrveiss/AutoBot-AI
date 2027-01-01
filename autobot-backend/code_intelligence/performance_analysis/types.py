@@ -34,7 +34,6 @@ class PerformanceIssueType(Enum):
     NESTED_LOOP_COMPLEXITY = "nested_loop_complexity"
     INEFFICIENT_LOOP = "inefficient_loop"
     LOOP_INVARIANT_COMPUTATION = "loop_invariant_computation"
-    QUADRATIC_COMPLEXITY = "quadratic_complexity"
 
     # Async/sync issues
     SYNC_IN_ASYNC = "sync_in_async"
@@ -60,7 +59,6 @@ class PerformanceIssueType(Enum):
     REPEATED_LIST_APPEND = "repeated_list_append"
 
     # I/O patterns
-    REPEATED_FILE_OPEN = "repeated_file_open"
     MISSING_CONTEXT_MANAGER = "missing_context_manager"
     INEFFICIENT_FILE_READ = "inefficient_file_read"
 

@@ -67,16 +67,6 @@ SECRET_PATTERNS = [
     ),
 ]
 
-# SQL injection patterns
-SQL_INJECTION_PATTERNS = [
-    (r'execute\s*\(\s*["\'].*%s.*["\']', "String formatting in SQL query"),
-    (r'execute\s*\(\s*f["\']', "f-string in SQL query"),
-    (r'execute\s*\(\s*["\'].*\+.*["\']', "String concatenation in SQL query"),
-    (r'cursor\.execute\s*\(\s*["\'].*\.format\s*\(', "format() in SQL query"),
-    (r'raw\s*\(\s*f["\']', "f-string in raw SQL"),
-    (r"rawquery.*%", "String interpolation in raw query"),
-]
-
 # Command injection patterns
 COMMAND_INJECTION_PATTERNS = [
     (r"os\.system\s*\(\s*f[\"']", "f-string in os.system()"),

@@ -644,7 +644,7 @@ _real_load_and_bind("code_intelligence.code_generation.types", _cg / "types.py")
 if "code_intelligence.shared" not in sys.modules:
     sys.modules["code_intelligence.shared"] = _make_pkg_stub("code_intelligence.shared")
 # ast_names too (#18132): redis_optimizer and two ast_visitor modules import it at module level
-for _leaf in ("scoring", "ast_names"):
+for _leaf in ("scoring", "ast_names", "scope_walk", "suppression"):
     _real_load_and_bind(f"code_intelligence.shared.{_leaf}", backend_root / f"code_intelligence/shared/{_leaf}.py")
 
 # code_intelligence.fingerprinting.* real-load (#13509) — services/knowledge/code_indexer.py

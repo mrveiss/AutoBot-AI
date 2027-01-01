@@ -22,7 +22,7 @@ WHAT IT DOES NOT MATCH, and why each is a recorded exception rather than a priva
 * ``pending_claim.drop_pending_slot``: deliberately unconditional on session close (an owner decision recorded on #19631).
 * ``session_state.PERSIST_IF_VERSION_LUA``: a version compare-and-set on a JSON record.
 * Counters and floors (``session_lease._GENERATION_LUA``, ``password_epoch``): a ``GET`` feeding an ``INCR``.
-* ``code_intelligence/redis_optimizer.py``: a generated example string, not a script the process runs.
+* ``code_intelligence/redis_analysis/examples.py``: a generated example string, not a script the process runs.
 * ``session_state.RELEASE_CLAIM_AND_MARK_LUA``: DOES match, once (its ``KEYS[1]`` compare-and-delete; the second,
   over ``KEYS[2]``, is outside the pattern). It is the one recorded exception below: a multi-key release the
   single-key helper cannot express.

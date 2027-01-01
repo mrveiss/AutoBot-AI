@@ -87,7 +87,6 @@ _LEGACY_BUCKET_BY_ISSUE_TYPE: Dict[_ModernIssueType, str] = {
     _ModernIssueType.NESTED_LOOP_COMPLEXITY: "inefficient_loops",
     _ModernIssueType.INEFFICIENT_LOOP: "inefficient_loops",
     _ModernIssueType.LOOP_INVARIANT_COMPUTATION: "inefficient_loops",
-    _ModernIssueType.QUADRATIC_COMPLEXITY: "inefficient_loops",
     # Async/sync issues -> blocking_calls
     _ModernIssueType.SYNC_IN_ASYNC: "blocking_calls",
     _ModernIssueType.BLOCKING_IO_IN_ASYNC: "blocking_calls",
@@ -109,7 +108,6 @@ _LEGACY_BUCKET_BY_ISSUE_TYPE: Dict[_ModernIssueType, str] = {
     _ModernIssueType.REPEATED_LIST_APPEND: "resource_waste",
     # I/O patterns -> memory_leaks (unclosed handles = the old "memory_leaks"
     # regex category)
-    _ModernIssueType.REPEATED_FILE_OPEN: "memory_leaks",
     _ModernIssueType.MISSING_CONTEXT_MANAGER: "memory_leaks",
     _ModernIssueType.INEFFICIENT_FILE_READ: "memory_leaks",
     # Network patterns -> resource_waste (old analyzer had no network bucket)

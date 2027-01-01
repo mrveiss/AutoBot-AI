@@ -82,7 +82,7 @@ from code_intelligence.performance_analyzer import (
     PerformanceAnalyzer,
     get_performance_issue_types,
 )
-from code_intelligence.redis_optimizer import OptimizationSeverity, RedisOptimizer
+from code_intelligence.redis_optimizer import OptimizationSeverity, RedisOptimizer, keep_suppressed_count
 from code_intelligence.security import (
     SecurityAnalyzer,
     get_vulnerability_types,
@@ -544,7 +544,7 @@ def _filter_redis_results_by_severity(
         return results
 
     try:
-        return Severity.at_or_above(results, min_severity)
+        return keep_suppressed_count(results, Severity.at_or_above(results, min_severity))
     except ValueError:
         logger.warning("Invalid severity filter: %s", min_severity)
         return results

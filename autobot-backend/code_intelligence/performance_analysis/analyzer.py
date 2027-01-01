@@ -10,8 +10,7 @@ Issue #554: Added Vector/Redis/LLM infrastructure for semantic analysis.
 Contains the main PerformanceAnalyzer class and convenience functions.
 """
 
-import re
-from typing import Any, Callable, Dict, List
+from typing import Any, Dict, FrozenSet, Iterable, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import Severity
@@ -20,12 +19,23 @@ from code_intelligence.shared.analysis_base import (  # noqa: F401 -- HAS_* re-e
     SIMILARITY_MEDIUM,
     BaseCodeAnalyzer,
 )
-from utils.line_index import LineIndex  # #12884
 
 from .ast_visitor import PerformanceASTVisitor
-from .types import PerformanceIssue, PerformanceIssueType, PerformanceSeverity
+from .types import PerformanceIssue, PerformanceIssueType
 
 logger = get_logger(__name__)
+
+_SUPPRESSION_CODES = {
+    PerformanceIssueType.BLOCKING_IO_IN_ASYNC: frozenset({"ASYNC210", "ASYNC220", "ASYNC221", "ASYNC230"}),
+    PerformanceIssueType.SYNC_IN_ASYNC: frozenset({"ASYNC251"}),
+}
+_BLOCK_WIDE_TYPES = frozenset(
+    {
+        PerformanceIssueType.NESTED_LOOP_COMPLEXITY,
+        PerformanceIssueType.REPEATED_COMPUTATION,
+        PerformanceIssueType.SEQUENTIAL_AWAITS,
+    }
+)
 
 
 class PerformanceAnalyzer(BaseCodeAnalyzer):
@@ -35,185 +45,26 @@ class PerformanceAnalyzer(BaseCodeAnalyzer):
     Issue #554: Now includes optional semantic analysis via ChromaDB/Redis/LLM
     infrastructure for detecting semantically similar performance issues.
     Issue #12660: The scan/cache skeleton (``__init__``, ``analyze_file``,
-    ``analyze_directory``, ``analyze_directory_async``, ``_regex_analysis``,
+    ``analyze_directory``, ``analyze_directory_async``,
     ``_should_exclude``, ``cache_analysis_results``, ``get_cached_analysis``)
     now lives in ``BaseCodeAnalyzer``; this class only provides the AST
-    visitor, the performance-specific ``_check_*`` regex checkers, and the
-    performance-shaped summary/report methods.
+    visitor, the suppression codes, and the performance-shaped summary/report
+    methods.
     """
 
     AST_VISITOR_CLASS = PerformanceASTVisitor
     SEMANTIC_COLLECTION_NAME = "performance_analysis_vectors"
     CACHE_PREFIX = "performance_analysis"
 
-    def _check_list_lookup_pattern(self, file_path: str, content: str, lines: List[str]) -> List[PerformanceIssue]:
-        """
-        Check for list used as lookup (should be set).
+    def _suppression_codes(self, finding: PerformanceIssue) -> FrozenSet[str]:
+        """Ruff's codes for the same rule; a bare ``# noqa`` covers the rest."""
+        return _SUPPRESSION_CODES.get(finding.issue_type, frozenset())
 
-        Issue #620.
-        """
-        findings: List[PerformanceIssue] = []
-        list_lookup_pattern = r"if\s+\w+\s+in\s+\[.*\]:"
-
-        # #12884: build the offset->line map once; the per-match
-        # `content[:start].count()` was O(n*m) and held the GIL.
-        _line_index = LineIndex(content)
-        for match in re.finditer(list_lookup_pattern, content):
-            line_num = _line_index.line_of(match.start())
-            code = lines[line_num - 1] if line_num <= len(lines) else ""
-
-            findings.append(
-                PerformanceIssue(
-                    issue_type=PerformanceIssueType.LIST_FOR_LOOKUP,
-                    severity=PerformanceSeverity.LOW,
-                    file_path=file_path,
-                    line_start=line_num,
-                    line_end=line_num,
-                    description="List literal used for membership check",
-                    recommendation="Use set literal for O(1) lookup: if x in {...}",
-                    estimated_complexity="O(n) → O(1)",
-                    estimated_impact="Faster membership checks",
-                    current_code=code.strip(),
-                    confidence=0.9,
-                )
-            )
-        return findings
-
-    def _check_repeated_file_opens(self, file_path: str, content: str, lines: List[str]) -> List[PerformanceIssue]:
-        """
-        Check for repeated file opens in same file.
-
-        Issue #620.
-        """
-        findings: List[PerformanceIssue] = []
-        file_open_pattern = r"open\s*\([^)]+\)"
-        open_calls = list(re.finditer(file_open_pattern, content))
-
-        if len(open_calls) >= 3:
-            findings.append(
-                PerformanceIssue(
-                    issue_type=PerformanceIssueType.REPEATED_FILE_OPEN,
-                    severity=PerformanceSeverity.MEDIUM,
-                    file_path=file_path,
-                    line_start=1,
-                    line_end=len(lines),
-                    description=f"{len(open_calls)} file open() calls in same file",
-                    recommendation="Consider caching file contents or using single open",
-                    estimated_complexity="Multiple I/O operations",
-                    estimated_impact="I/O overhead",
-                    confidence=0.6,
-                    metrics={"open_count": len(open_calls)},
-                )
-            )
-        return findings
-
-    # Issue #12362: Resource-acquisition calls that leak when not used as a
-    # context manager or explicitly released. Mirrors the "memory_leaks"
-    # category from the legacy code_analysis.src.performance_analyzer, which
-    # had no equivalent in this canonical package (MEMORY_LEAK_RISK was
-    # defined in types.py but never emitted).
-    _UNCLOSED_RESOURCE_PATTERNS = (
-        (r"open\s*\([^)]*\)(?!\s*(?:\.close\(\)|as\s+\w+))", "open()", "f.close() or a 'with' block"),
-        (
-            r"subprocess\.Popen\s*\([^)]*\)(?!\s*(?:\.wait\(\)|\.communicate\(\)|as\s+\w+))",
-            "subprocess.Popen()",
-            "proc.wait()/.communicate() or a 'with' block",
-        ),
-        (
-            r"(?:sqlite3|psycopg2|pymysql)\.connect\s*\([^)]*\)(?!\s*(?:\.close\(\)|as\s+\w+))",
-            "database connect()",
-            "conn.close() or a 'with' block",
-        ),
-    )
-
-    def _check_unclosed_resources(self, file_path: str, content: str, lines: List[str]) -> List[PerformanceIssue]:
-        """
-        Check for resource-acquiring calls not scoped by a context manager.
-
-        Issue #12362: Fills the MEMORY_LEAK_RISK detection gap left when the
-        legacy analyzer's regex-based "memory_leaks" category was not carried
-        over during the #381 god-class refactor.
-        """
-        findings: List[PerformanceIssue] = []
-
-        for pattern, call_desc, fix in self._UNCLOSED_RESOURCE_PATTERNS:
-            # #12884: build the offset->line map once; the per-match
-            # `content[:start].count()` was O(n*m) and held the GIL.
-            _line_index = LineIndex(content)
-            for match in re.finditer(pattern, content):
-                # Skip matches already inside a 'with' statement on the same line.
-                line_num = _line_index.line_of(match.start())
-                code = lines[line_num - 1] if line_num <= len(lines) else ""
-                if re.match(r"\s*with\b", code):
-                    continue
-
-                findings.append(
-                    PerformanceIssue(
-                        issue_type=PerformanceIssueType.MEMORY_LEAK_RISK,
-                        severity=PerformanceSeverity.MEDIUM,
-                        file_path=file_path,
-                        line_start=line_num,
-                        line_end=line_num,
-                        description=f"{call_desc} not scoped by a context manager or explicitly released",
-                        recommendation=f"Use {fix} to guarantee release on all code paths",
-                        estimated_complexity="Unbounded resource growth",
-                        estimated_impact="File descriptor / connection exhaustion under load",
-                        current_code=code.strip(),
-                        confidence=0.55,
-                        potential_false_positive=True,
-                        false_positive_reason=(
-                            "Static regex cannot confirm the handle is released later in the same scope"
-                        ),
-                    )
-                )
-
-        return findings
-
-    def _check_string_concat_in_loop(self, file_path: str, content: str, lines: List[str]) -> List[PerformanceIssue]:
-        """
-        Check for += with strings in loop-like context.
-
-        Issue #620.
-        """
-        findings: List[PerformanceIssue] = []
-        string_append_pattern = r"\w+\s*\+=\s*['\"]"
-
-        # #12884: build the offset->line map once; the per-match
-        # `content[:start].count()` was O(n*m) and held the GIL.
-        _line_index = LineIndex(content)
-        for match in re.finditer(string_append_pattern, content):
-            line_num = _line_index.line_of(match.start())
-            # Check if in a loop context (simple heuristic)
-            context_start = max(0, line_num - 5)
-            context = "\n".join(lines[context_start:line_num])
-
-            if "for " in context or "while " in context:
-                code = lines[line_num - 1] if line_num <= len(lines) else ""
-                findings.append(
-                    PerformanceIssue(
-                        issue_type=PerformanceIssueType.EXCESSIVE_STRING_CONCAT,
-                        severity=PerformanceSeverity.MEDIUM,
-                        file_path=file_path,
-                        line_start=line_num,
-                        line_end=line_num,
-                        description="String += in loop creates new objects",
-                        recommendation="Use list.append() and ''.join()",
-                        estimated_complexity="O(n²) string operations",
-                        estimated_impact="Quadratic memory allocation",
-                        current_code=code.strip(),
-                        confidence=0.75,
-                    )
-                )
-        return findings
-
-    def _get_checkers(self) -> List[Callable[[str, str, List[str]], List[PerformanceIssue]]]:
-        """Ordered regex checkers run by ``BaseCodeAnalyzer._regex_analysis``."""
-        return [
-            self._check_list_lookup_pattern,
-            self._check_repeated_file_opens,
-            self._check_string_concat_in_loop,
-            self._check_unclosed_resources,
-        ]
+    def _suppression_lines(self, finding: PerformanceIssue) -> Iterable[int]:
+        """A finding about a whole loop or function is suppressed at its first line only."""
+        if finding.issue_type in _BLOCK_WIDE_TYPES:
+            return (finding.line_start,)
+        return super()._suppression_lines(finding)
 
     def get_summary(self) -> Dict[str, Any]:
         """
@@ -262,6 +113,7 @@ class PerformanceAnalyzer(BaseCodeAnalyzer):
             "files_analyzed": files_analyzed,
             "files_with_issues": len(set(f.file_path for f in self.results)),
             "top_issues": self._get_top_issues(),
+            "suppressed_findings": getattr(self.results, "suppressed_findings", 0),
         }
 
     def _get_top_issues(self) -> List[Dict[str, Any]]:
@@ -402,7 +254,6 @@ def get_performance_issue_types() -> List[Dict[str, str]]:
         PerformanceIssueType.REPEATED_COMPUTATION: "Same computation repeated",
         PerformanceIssueType.LIST_FOR_LOOKUP: "List used for membership check",
         PerformanceIssueType.UNBATCHED_API_CALLS: "API calls not batched",
-        PerformanceIssueType.QUADRATIC_COMPLEXITY: "O(n²) or higher complexity",
     }
 
     return [

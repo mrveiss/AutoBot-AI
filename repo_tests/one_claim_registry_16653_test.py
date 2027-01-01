@@ -39,7 +39,7 @@ see is the thing that makes a guard misleading:
   lease. If one ever does, this paragraph is where to widen the matcher --
   changing it is cheaper than a wrong exemption.
 - A Lua `redis.call('SET', …)` with no NX/EX/PX token. The only one in the tree
-  is `code_intelligence/redis_optimizer.py`'s *generated example* string, which
+  is `code_intelligence/redis_analysis/examples.py`'s *generated example* string, which
   is documentation the tool emits, not a primitive it runs.
 
 The exemption list is FROZEN and shrink-only. Each entry names the issue that
