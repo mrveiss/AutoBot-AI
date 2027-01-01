@@ -96,4 +96,16 @@ describe('useFileBrowser request ordering (#22349)', () => {
     await expect(browser.renameFileOrFolder('/a', 'b')).rejects.toThrow()
     await expect(browser.createDirectory('/', 'd')).rejects.toThrow()
   })
+
+  it.each([
+    [{}, ''],
+    [{ recursive: false, force: false }, ''],
+    [{ recursive: true }, '&recursive=true'],
+    [{ force: true }, '&force=true'],
+    [{ recursive: true, force: true }, '&recursive=true&force=true'],
+  ])('delete with %o sends only the flags that are true (#24526)', async (flags, query) => {
+    api.delete.mockResolvedValueOnce({})
+    await expect(useFileBrowser().deleteFileOrFolder('/a b', flags)).resolves.toBeNull()
+    expect(api.delete).toHaveBeenCalledWith(`/api/files/delete?path=%2Fa%20b${query}`)
+  })
 })

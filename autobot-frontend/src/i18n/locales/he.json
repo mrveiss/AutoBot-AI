@@ -1080,7 +1080,11 @@
   },
   "fileBrowser": {
     "browser": {
-      "uploadFailedHint": "נא לבדוק את מגבלות גודל הקובץ ואת דרישות הפורמט"
+      "uploadFailedHint": "נא לבדוק את מגבלות גודל הקובץ ואת דרישות הפורמט",
+      "deleteNotEmptyConfirm": "התיקייה '{name}' אינה ריקה (מספר הפריטים: {count}). למחוק אותה עם כל תוכנה?",
+      "deleteUncommittedConfirm": "ב-'{name}' יש שינויים שלא נשמרו ב-git (מספר: {count}). הם יאבדו. למחוק בכל זאת?",
+      "deleteUnknownWorkConfirm": "לא ניתן היה לבדוק אם ב-'{name}' יש שינויים שלא נשמרו ב-git. למחוק בכל זאת?",
+      "errorRootProtected": "לא ניתן למחוק את תיקיית השורש או לשנות את שמה."
     }
   },
   "secrets": {

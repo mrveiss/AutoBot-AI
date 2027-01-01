@@ -3585,7 +3585,11 @@
   },
   "fileBrowser": {
     "browser": {
-      "uploadFailedHint": "Lūdzu, pārbaudiet failu izmēra ierobežojumus un formāta prasības"
+      "uploadFailedHint": "Lūdzu, pārbaudiet failu izmēra ierobežojumus un formāta prasības",
+      "deleteNotEmptyConfirm": "'{name}' nav tukša (ierakstu skaits: {count}). Vai dzēst to ar visu saturu?",
+      "deleteUncommittedConfirm": "'{name}' ir izmaiņas, kas nav iekļautas git (skaits: {count}). Tās tiks zaudētas. Vai tomēr dzēst?",
+      "deleteUnknownWorkConfirm": "Neizdevās pārbaudīt, vai '{name}' ir izmaiņas, kas nav iekļautas git. Vai tomēr dzēst?",
+      "errorRootProtected": "Saknes mapi nevar dzēst vai pārdēvēt."
     }
   },
   "audit": {

@@ -4,6 +4,8 @@
 // reports errors through the same toast keys and logs chat activity only inside a chat.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref } from 'vue'
+import { HttpError } from '@autobot/ui'
+import { deleteRefusal } from '../file-browser/deleteRequest'
 
 const browser = {
   files: ref<Record<string, unknown>[]>([]),
@@ -14,7 +16,7 @@ const browser = {
   uploadFiles: vi.fn(),
   fetchPreview: vi.fn().mockResolvedValue(true),
   cancelPreview: vi.fn(),
-  deleteFileOrFolder: vi.fn().mockResolvedValue(undefined),
+  deleteFileOrFolder: vi.fn().mockResolvedValue(null),
   renameFileOrFolder: vi.fn().mockResolvedValue(undefined),
   createDirectory: vi.fn().mockResolvedValue(undefined),
 }
@@ -95,7 +97,7 @@ describe('useFileBrowserActions (#22349)', () => {
     expect(browser.deleteFileOrFolder).not.toHaveBeenCalled()
     confirm.mockResolvedValueOnce(true)
     await a.deleteFile(file())
-    expect(browser.deleteFileOrFolder).toHaveBeenCalledWith('/a.txt')
+    expect(browser.deleteFileOrFolder).toHaveBeenCalledWith('/a.txt', {})
   })
 
   it('a failed delete reports the same toast key', async () => {
@@ -103,6 +105,63 @@ describe('useFileBrowserActions (#22349)', () => {
     confirm.mockResolvedValueOnce(true)
     await useFileBrowserActions({ chatContext: false }).deleteFile(file())
     expect(showToast).toHaveBeenCalledWith('fileBrowser.browser.errorDeletingFile', 'error')
+  })
+
+  const refusal = (code: string, count: number | null = 3) =>
+    deleteRefusal(new HttpError(409, 'for API clients', { detail: { code, message: 'pass recursive=true', count } }))
+  const folder = () => file({ name: 'docs', path: '/docs', is_dir: true })
+  const sentFlags = () => browser.deleteFileOrFolder.mock.calls.map(([, flags]) => flags)
+  const deleteFolder = () => useFileBrowserActions({ chatContext: true }).deleteFile(folder())
+
+  it.each(['uncommitted_work', 'uncommitted_work_unknown'])(
+    'asks about a filled folder, then about %s, and adds one flag per yes (#24526)',
+    async (code) => {
+      browser.deleteFileOrFolder
+        .mockResolvedValueOnce(refusal('folder_not_empty'))
+        .mockResolvedValueOnce(refusal(code, null))
+        .mockResolvedValueOnce(null)
+      confirm.mockResolvedValue(true)
+      await deleteFolder()
+      expect(sentFlags()).toEqual([{}, { recursive: true }, { recursive: true, force: true }])
+      expect(confirm).toHaveBeenCalledTimes(3)
+      expect(logFileActivity).toHaveBeenCalledTimes(1)
+      expect(showToast).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each([1, 2])('a no at question %i after the first sends nothing more and is silent', async (answered) => {
+    browser.deleteFileOrFolder
+      .mockResolvedValueOnce(refusal('folder_not_empty'))
+      .mockResolvedValueOnce(refusal('uncommitted_work'))
+    for (let i = 0; i < answered; i++) confirm.mockResolvedValueOnce(true)
+    confirm.mockResolvedValueOnce(false)
+    await deleteFolder()
+    expect(browser.deleteFileOrFolder).toHaveBeenCalledTimes(answered)
+    expect(showToast).not.toHaveBeenCalled()
+    expect(logFileActivity).not.toHaveBeenCalled()
+  })
+
+  it('the same question a second time is an error, not a loop', async () => {
+    browser.deleteFileOrFolder.mockResolvedValue(refusal('folder_not_empty'))
+    confirm.mockResolvedValue(true)
+    await deleteFolder()
+    expect(browser.deleteFileOrFolder).toHaveBeenCalledTimes(2)
+    expect(showToast).toHaveBeenCalledWith('fileBrowser.browser.errorDeletingFile', 'error')
+    expect(logFileActivity).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [409, 'something_else', 'fileBrowser.browser.errorDeletingFile'],
+    [500, 'folder_not_empty', 'fileBrowser.browser.errorDeletingFile'],
+    [400, 'root_protected', 'fileBrowser.browser.errorRootProtected'],
+  ])('a %i %s asks nothing more', async (status, code, key) => {
+    const error = new HttpError(status, 'refused', { detail: { code } })
+    expect(deleteRefusal(error)).toBeNull()
+    browser.deleteFileOrFolder.mockRejectedValueOnce(error)
+    confirm.mockResolvedValue(true)
+    await deleteFolder()
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(showToast).toHaveBeenCalledWith(key, 'error')
   })
 
   it('rename and create folder take the name from the prompt and pass the same arguments', async () => {

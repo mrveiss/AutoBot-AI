@@ -1716,7 +1716,11 @@
   "fileBrowser": {
     "browser": {
       "refresh": "تحديث",
-      "uploadFailedHint": "يرجى التحقق من حدود حجم الملف ومتطلبات التنسيق"
+      "uploadFailedHint": "يرجى التحقق من حدود حجم الملف ومتطلبات التنسيق",
+      "deleteNotEmptyConfirm": "«{name}» ليس فارغًا (عدد العناصر: {count}). هل تريد حذفه مع كل ما فيه؟",
+      "deleteUncommittedConfirm": "توجد في «{name}» تغييرات غير مودعة في git (العدد: {count}). ستضيع. هل تريد الحذف رغم ذلك؟",
+      "deleteUnknownWorkConfirm": "تعذّر التحقق مما إذا كانت في «{name}» تغييرات غير مودعة في git. هل تريد الحذف رغم ذلك؟",
+      "errorRootProtected": "لا يمكن حذف المجلد الجذر أو إعادة تسميته."
     },
     "fileList": {
       "name": "الاسم",

@@ -1081,7 +1081,11 @@
   },
   "fileBrowser": {
     "browser": {
-      "uploadFailedHint": "لطفاً محدودیت‌های اندازه فایل و الزامات قالب را بررسی کنید"
+      "uploadFailedHint": "لطفاً محدودیت‌های اندازه فایل و الزامات قالب را بررسی کنید",
+      "deleteNotEmptyConfirm": "«{name}» خالی نیست (تعداد موارد: {count}). با همه محتوایش حذف شود؟",
+      "deleteUncommittedConfirm": "«{name}» تغییراتی دارد که در git ثبت نشده‌اند (تعداد: {count}). از بین می‌روند. با این حال حذف شود؟",
+      "deleteUnknownWorkConfirm": "بررسی نشد که آیا «{name}» تغییرات ثبت‌نشده در git دارد یا نه. با این حال حذف شود؟",
+      "errorRootProtected": "پوشه ریشه را نمی‌توان حذف یا تغییر نام داد."
     }
   },
   "secrets": {

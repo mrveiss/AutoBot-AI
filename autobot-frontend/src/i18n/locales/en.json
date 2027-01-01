@@ -8446,6 +8446,10 @@
       "refreshAriaLabel": "Refresh files",
       "toggleViewAriaLabel": "Toggle view mode",
       "uploadFailedHint": "Please check file size limits and format requirements",
+      "deleteNotEmptyConfirm": "'{name}' is not empty ({count} entry). Delete it with everything in it? | '{name}' is not empty ({count} entries). Delete it with everything in it?",
+      "deleteUncommittedConfirm": "'{name}' has {count} change that is not committed to git. It will be lost. Delete it anyway? | '{name}' has {count} changes that are not committed to git. They will be lost. Delete it anyway?",
+      "deleteUnknownWorkConfirm": "It could not be checked whether '{name}' has changes that are not committed to git. Delete it anyway?",
+      "errorRootProtected": "The root folder cannot be deleted or renamed.",
       "uploadAlreadyExists": "A file with this name already exists"
     },
     "header": {

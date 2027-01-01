@@ -3591,7 +3591,11 @@
   },
   "fileBrowser": {
     "browser": {
-      "uploadFailedHint": "Sprawdź limity rozmiaru pliku i wymagania dotyczące formatu"
+      "uploadFailedHint": "Sprawdź limity rozmiaru pliku i wymagania dotyczące formatu",
+      "deleteNotEmptyConfirm": "Folder „{name}” nie jest pusty (liczba pozycji: {count}). Usunąć go z całą zawartością?",
+      "deleteUncommittedConfirm": "„{name}” zawiera zmiany niezatwierdzone w git (liczba: {count}). Zostaną utracone. Mimo to usunąć?",
+      "deleteUnknownWorkConfirm": "Nie udało się sprawdzić, czy „{name}” zawiera zmiany niezatwierdzone w git. Mimo to usunąć?",
+      "errorRootProtected": "Nie można usunąć ani zmienić nazwy folderu głównego."
     }
   },
   "audit": {

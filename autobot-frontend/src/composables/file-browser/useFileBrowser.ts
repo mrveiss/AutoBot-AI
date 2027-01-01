@@ -11,11 +11,12 @@
  */
 
 import { ref, type Ref } from 'vue'
-import { HttpError, useToast } from '@autobot/ui'
+import { HttpError, httpErrorFrom, useToast } from '@autobot/ui'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import apiClient from '@/utils/ApiClient'
 import { getApiBase } from '@/config/ssot-config'
 import { useAsyncHandler } from '@/composables/useErrorHandler'
+import { deleteQuery, deleteRefusal, type DeleteFlags, type DeleteRefusal } from '@/composables/file-browser/deleteRequest'
 import { extractResponseErrorDetail } from '@/utils/errorExtract'
 import i18n from '@/i18n'
 import { createLogger } from '@/utils/debugUtils'
@@ -204,8 +205,16 @@ export function useFileBrowser() {
 
   // ---- DELETE /files/delete ----
   const { execute: deleteFileOrFolder, loading: isDeletingFile } = useAsyncHandler(
-    async (path: string) => {
-      await apiClient.delete<unknown>(`${getApiBase()}/files/delete?path=${encodeURIComponent(path)}`)
+    // Resolves to null when deleted, or to the server's question: that is not an error, so it is not logged as one.
+    async (path: string, flags: DeleteFlags = {}): Promise<DeleteRefusal | null> => {
+      try {
+        await apiClient.delete<unknown>(`${getApiBase()}/files/${deleteQuery(path, flags)}`)
+        return null
+      } catch (error) {
+        const refusal = deleteRefusal(error)
+        if (refusal) return refusal
+        throw error
+      }
     },
     {
       logErrors: true,
@@ -224,7 +233,7 @@ export function useFileBrowser() {
         method: 'POST',
         body: formData,
       })
-      if (!response.ok) throw new HttpError(response.status, response.statusText)
+      if (!response.ok) throw await httpErrorFrom(response) // keeps `detail.code`, e.g. root_protected
     },
     {
       logErrors: true,

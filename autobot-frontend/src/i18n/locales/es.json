@@ -4392,7 +4392,11 @@
   },
   "fileBrowser": {
     "browser": {
-      "uploadFailedHint": "Compruebe los límites de tamaño de archivo y los requisitos de formato"
+      "uploadFailedHint": "Compruebe los límites de tamaño de archivo y los requisitos de formato",
+      "deleteNotEmptyConfirm": "«{name}» no está vacío ({count} entrada). ¿Eliminarlo con todo su contenido? | «{name}» no está vacío ({count} entradas). ¿Eliminarlo con todo su contenido?",
+      "deleteUncommittedConfirm": "«{name}» tiene {count} cambio sin confirmar en git. Se perderá. ¿Eliminarlo de todos modos? | «{name}» tiene {count} cambios sin confirmar en git. Se perderán. ¿Eliminarlo de todos modos?",
+      "deleteUnknownWorkConfirm": "No se pudo comprobar si «{name}» tiene cambios sin confirmar en git. ¿Eliminarlo de todos modos?",
+      "errorRootProtected": "La carpeta raíz no se puede eliminar ni renombrar."
     }
   },
   "audit": {

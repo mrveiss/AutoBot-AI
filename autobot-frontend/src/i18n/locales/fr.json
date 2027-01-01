@@ -3933,7 +3933,11 @@
   },
   "fileBrowser": {
     "browser": {
-      "uploadFailedHint": "Veuillez vérifier les limites de taille de fichier et les exigences de format"
+      "uploadFailedHint": "Veuillez vérifier les limites de taille de fichier et les exigences de format",
+      "deleteNotEmptyConfirm": "« {name} » n'est pas vide ({count} élément). Le supprimer avec tout son contenu ? | « {name} » n'est pas vide ({count} éléments). Le supprimer avec tout son contenu ?",
+      "deleteUncommittedConfirm": "« {name} » contient {count} modification non validée dans git. Elle sera perdue. Supprimer quand même ? | « {name} » contient {count} modifications non validées dans git. Elles seront perdues. Supprimer quand même ?",
+      "deleteUnknownWorkConfirm": "Impossible de vérifier si « {name} » contient des modifications non validées dans git. Supprimer quand même ?",
+      "errorRootProtected": "Le dossier racine ne peut être ni supprimé ni renommé."
     }
   },
   "audit": {

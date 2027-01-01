@@ -9,6 +9,7 @@ import { createLogger } from '@/utils/debugUtils'
 import { extractApiErrorMessage } from '@/utils/errorExtract'
 import { getApiBase } from '@/config/ssot-config'
 import { useLoadingState } from '@/composables/useLoadingState'
+import { deleteQuery, type DeleteFlags } from '@/composables/file-browser/deleteRequest'
 import i18n from '@/i18n'
 
 const logger = createLogger('useFileSandbox')
@@ -124,11 +125,11 @@ export function useFileSandbox() {
     })
   }
 
-  const deleteItem = async (path: string): Promise<boolean> => {
+  const deleteItem = async (path: string, flags: DeleteFlags = {}): Promise<boolean> => {
     error.value = null
     return wrap(async () => {
       try {
-        await api.delete<void>(`${API}/delete?path=${encodeURIComponent(path)}`)
+        await api.delete<void>(`${API}/${deleteQuery(path, flags)}`)
         await getTree()
         return true
       } catch (err: unknown) {
