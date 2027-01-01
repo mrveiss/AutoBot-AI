@@ -4853,7 +4853,13 @@
       "noPendingHint": "Wenn ein Agent vor einer geschützten Aktion Ihre Zustimmung braucht, erscheint die Anfrage hier.",
       "seeActivity": "Letzte Aktivitäten ansehen",
       "noMatch": "Keine Genehmigungen entsprechen diesen Filtern",
-      "loadFailed": "Die Genehmigungen konnten nicht geladen werden"
+      "loadFailed": "Die Genehmigungen konnten nicht geladen werden",
+      "pendingRemovals": {
+        "waiting": "{count} gelöschte Datei ({size}) wartet vor dem Entfernen auf Genehmigung. | {count} gelöschte Dateien ({size}) warten vor dem Entfernen auf Genehmigung.",
+        "hint": "Nichts wird entfernt, bevor jemand zustimmt. Vorschläge zum Entfernen werden zeitgesteuert erstellt und auf dieser Seite zur Entscheidung aufgeführt.",
+        "stuckIncluded": "Hängengebliebene Dateien sind hier mitgezählt. Sie werden erst wieder vorgeschlagen, wenn Sie es veranlassen.",
+        "none": "Keine gelöschten Dateien warten auf Genehmigung."
+      }
     },
     "boards": {
       "count": "{count} Board | {count} Boards",

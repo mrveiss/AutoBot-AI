@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
-import { HttpError } from '@autobot/ui'
+import { formatBytes, HttpError } from '@autobot/ui'
 import en from '@/i18n/locales/en.json'
 
 const get = vi.fn()
@@ -21,6 +21,8 @@ import Panel from '../StuckFileCleanupPanel.vue'
 
 const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages: { en } })
 const STATUS = {
+  pending_cleanup_files: 3,
+  pending_cleanup_bytes: 2048,
   stuck_cleanup_files: 1,
   stuck_cleanup_bytes: 5,
   stuck_cleanup: [{ file_id: 'f1', file_size: 5, failed_attempts: 3, last_reason: 'outside' }],
@@ -91,6 +93,45 @@ describe('StuckFileCleanupPanel (#20234)', () => {
     await flushPromises()
     expect(wrapper.find('[data-testid="load-error"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="stuck-files"]').exists()).toBe(true)
+  })
+})
+
+describe('StuckFileCleanupPanel pending removals (#20487)', () => {
+  const NOTHING_STUCK = { ...STATUS, stuck_cleanup_files: 0, stuck_cleanup_bytes: 0, stuck_cleanup: [] }
+  const text = en.llc.approvals.pendingRemovals
+  const serve = (status: object) =>
+    get.mockImplementation((url: string) => Promise.resolve(url.includes('/approval-gates/pending') ? [] : status))
+  const summary = (wrapper: Awaited<ReturnType<typeof mountPanel>>) => wrapper.find('[data-testid="pending-removals"]')
+
+  it('says how many files and bytes wait, and that nothing is removed without approval', async () => {
+    const wrapper = await mountPanel()
+    expect(summary(wrapper).text()).toContain(`3 deleted files (${formatBytes(2048)}) are waiting for approval`)
+    expect(summary(wrapper).text()).toContain(text.hint)
+    expect(summary(wrapper).text()).toContain(text.stuckIncluded)
+  })
+
+  it('shows the waiting files when none is stuck', async () => {
+    serve({ ...NOTHING_STUCK, pending_cleanup_files: 1 })
+    const wrapper = await mountPanel()
+    expect(summary(wrapper).text()).toContain(`1 deleted file (${formatBytes(2048)}) is waiting for approval`)
+    expect(summary(wrapper).text()).not.toContain(text.stuckIncluded)
+    expect(wrapper.find('[data-testid="stuck-files"]').exists()).toBe(false)
+  })
+
+  it('says that nothing is waiting', async () => {
+    serve({ ...NOTHING_STUCK, pending_cleanup_files: 0, pending_cleanup_bytes: 0 })
+    const wrapper = await mountPanel()
+    expect(summary(wrapper).text()).toBe(text.none)
+  })
+
+  it('drops the figures and says so when a later load fails', async () => {
+    const wrapper = await mountPanel()
+    expect(summary(wrapper).exists()).toBe(true)
+    get.mockRejectedValue(new HttpError(500, 'boom'))
+    await wrapper.find('[data-testid="stuck-files"] button').trigger('click')
+    await flushPromises()
+    expect(summary(wrapper).exists()).toBe(false)
+    expect(wrapper.get('[data-testid="load-error"]').text()).toContain(en.llc.approvals.stuckCleanup.loadError)
   })
 })
 

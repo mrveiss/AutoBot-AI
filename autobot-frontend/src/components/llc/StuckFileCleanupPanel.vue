@@ -9,6 +9,24 @@
       </template>
     </BaseAlert>
     <BaseAlert v-if="reloadNeeded" variant="warning" class="mb-3" :message="$t('approvals.version.reload')" data-testid="approval-reload" />
+    <section v-if="status" class="p-3 mb-3 border rounded-md" data-testid="pending-removals">
+      <template v-if="status.pending_cleanup_files > 0">
+        <p class="font-semibold">
+          {{
+            $t(
+              'llc.approvals.pendingRemovals.waiting',
+              { count: status.pending_cleanup_files, size: formatBytes(status.pending_cleanup_bytes) },
+              status.pending_cleanup_files,
+            )
+          }}
+        </p>
+        <p class="text-sm text-secondary">{{ $t('llc.approvals.pendingRemovals.hint') }}</p>
+        <p v-if="status.stuck_cleanup_files > 0" class="text-sm text-secondary">
+          {{ $t('llc.approvals.pendingRemovals.stuckIncluded') }}
+        </p>
+      </template>
+      <p v-else class="text-sm text-secondary">{{ $t('llc.approvals.pendingRemovals.none') }}</p>
+    </section>
     <section v-if="pending.length > 0" class="p-3 mb-3 border rounded-md" data-testid="removal-proposals">
       <p class="font-semibold">{{ $t('llc.approvals.removals.title', { count: pending.length }) }}</p>
       <p class="text-sm text-secondary mb-2">{{ $t('llc.approvals.removals.hint') }}</p>
@@ -53,7 +71,8 @@
 
 <script setup lang="ts">
 /**
- * Admin-only. Deleted conversation files wait for a person: the pending destructive-action proposals
+ * Admin-only. Says how many deleted files, and how many bytes, still wait for approval (#20487).
+ * Deleted conversation files wait for a person: the pending destructive-action proposals
  * (non-company approvals, `GET /api/approval-gates/pending`) are approved or rejected here through the
  * existing approval-gate routes, and a file stuck after repeated refusals can be proposed again (#20234).
  * A decision names the version of the proposal that was read (#23882).
@@ -71,7 +90,13 @@ import { useNotificationBus } from '@/composables/useNotificationBus'
 import { createLogger } from '@/utils/debugUtils'
 
 interface StuckFile { file_id: string; file_size: number; failed_attempts: number; last_reason: string }
-interface CleanupStatus { stuck_cleanup_files: number; stuck_cleanup_bytes: number; stuck_cleanup: StuckFile[] }
+interface CleanupStatus {
+  pending_cleanup_files: number
+  pending_cleanup_bytes: number
+  stuck_cleanup_files: number
+  stuck_cleanup_bytes: number
+  stuck_cleanup: StuckFile[]
+}
 
 const logger = createLogger('StuckFileCleanupPanel')
 const api = useApiClient()
@@ -107,6 +132,7 @@ async function load() {
       return
     }
     logger.error('Cleanup status failed to load', err)
+    status.value = null // figures from an earlier load are not shown as current ones
     loadFailed.value = true
     return
   }

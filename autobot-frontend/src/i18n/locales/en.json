@@ -9563,7 +9563,13 @@
       "noPendingHint": "When an agent needs your OK before a gated action, the request shows up here.",
       "seeActivity": "See recent activity",
       "noMatch": "No approvals match these filters",
-      "loadFailed": "Could not load the approvals"
+      "loadFailed": "Could not load the approvals",
+      "pendingRemovals": {
+        "waiting": "{count} deleted file ({size}) is waiting for approval before removal. | {count} deleted files ({size}) are waiting for approval before removal.",
+        "hint": "Nothing is removed until someone approves it. Removal proposals are raised on a schedule and listed on this page for a decision.",
+        "stuckIncluded": "Stuck files are counted here too. They are not proposed again until you ask for it.",
+        "none": "No deleted files are waiting for approval."
+      }
     },
     "boards": {
       "title": "Boards",

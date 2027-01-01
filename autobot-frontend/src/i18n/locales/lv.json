@@ -4369,7 +4369,13 @@
       "noPendingHint": "Kad aģentam pirms ierobežotas darbības būs vajadzīga jūsu piekrišana, pieprasījums parādīsies šeit.",
       "seeActivity": "Skatīt nesenās darbības",
       "noMatch": "Neviens apstiprinājums neatbilst šiem filtriem",
-      "loadFailed": "Neizdevās ielādēt apstiprinājumus"
+      "loadFailed": "Neizdevās ielādēt apstiprinājumus",
+      "pendingRemovals": {
+        "waiting": "{count} dzēsts fails ({size}) pirms noņemšanas gaida apstiprinājumu. | Dzēsti faili, kas pirms noņemšanas gaida apstiprinājumu: {count} ({size}).",
+        "hint": "Nekas netiek noņemts, kamēr kāds to nav apstiprinājis. Noņemšanas priekšlikumi tiek veidoti pēc grafika un ir redzami šajā lapā lēmuma pieņemšanai.",
+        "stuckIncluded": "Arī iestrēgušie faili ir ieskaitīti. Tie netiek ierosināti atkārtoti, kamēr jūs to nepieprasāt.",
+        "none": "Neviens dzēsts fails negaida apstiprinājumu."
+      }
     },
     "goals": {
       "empty": "Vēl nav neviena mērķa",

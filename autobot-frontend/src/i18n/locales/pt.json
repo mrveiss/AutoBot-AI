@@ -4019,7 +4019,13 @@
       "noPendingHint": "Quando um agente precisar do seu aval antes de uma ação restrita, a solicitação aparecerá aqui.",
       "seeActivity": "Ver atividade recente",
       "noMatch": "Nenhuma aprovação corresponde a estes filtros",
-      "loadFailed": "Não foi possível carregar as aprovações"
+      "loadFailed": "Não foi possível carregar as aprovações",
+      "pendingRemovals": {
+        "waiting": "{count} arquivo excluído ({size}) aguarda aprovação antes de ser removido. | {count} arquivos excluídos ({size}) aguardam aprovação antes de serem removidos.",
+        "hint": "Nada é removido até que alguém aprove. As propostas de remoção são criadas de forma agendada e listadas nesta página para decisão.",
+        "stuckIncluded": "Os arquivos travados também são contados aqui. Eles só são propostos novamente quando você pedir.",
+        "none": "Nenhum arquivo excluído aguarda aprovação."
+      }
     },
     "boards": {
       "title": "Quadros",

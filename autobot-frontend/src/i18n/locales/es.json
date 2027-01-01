@@ -4812,7 +4812,13 @@
       "noPendingHint": "Cuando un agente necesite tu visto bueno antes de una acción restringida, la solicitud aparecerá aquí.",
       "seeActivity": "Ver actividad reciente",
       "noMatch": "Ninguna aprobación coincide con estos filtros",
-      "loadFailed": "No se pudieron cargar las aprobaciones"
+      "loadFailed": "No se pudieron cargar las aprobaciones",
+      "pendingRemovals": {
+        "waiting": "{count} archivo eliminado ({size}) espera aprobación antes de borrarse. | {count} archivos eliminados ({size}) esperan aprobación antes de borrarse.",
+        "hint": "No se borra nada hasta que alguien lo apruebe. Las propuestas de borrado se crean de forma programada y aparecen en esta página para decidir.",
+        "stuckIncluded": "Los archivos atascados también se cuentan aquí. No se vuelven a proponer hasta que usted lo pida.",
+        "none": "Ningún archivo eliminado espera aprobación."
+      }
     },
     "boards": {
       "title": "Tableros",

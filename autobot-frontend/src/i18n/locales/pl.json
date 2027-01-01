@@ -4368,7 +4368,13 @@
       "noPendingHint": "Gdy agent będzie potrzebować Twojej zgody przed chronionym działaniem, prośba pojawi się tutaj.",
       "seeActivity": "Zobacz ostatnią aktywność",
       "noMatch": "Żadne zatwierdzenia nie pasują do tych filtrów",
-      "loadFailed": "Nie udało się wczytać zatwierdzeń"
+      "loadFailed": "Nie udało się wczytać zatwierdzeń",
+      "pendingRemovals": {
+        "waiting": "{count} usunięty plik ({size}) czeka na zatwierdzenie przed usunięciem z dysku. | Usunięte pliki czekające na zatwierdzenie przed usunięciem z dysku: {count} ({size}).",
+        "hint": "Nic nie zostanie usunięte, dopóki ktoś tego nie zatwierdzi. Propozycje usunięcia powstają według harmonogramu i są widoczne na tej stronie do decyzji.",
+        "stuckIncluded": "Zablokowane pliki też są tu liczone. Nie są ponownie proponowane, dopóki o to nie poprosisz.",
+        "none": "Żadne usunięte pliki nie czekają na zatwierdzenie."
+      }
     },
     "goals": {
       "empty": "Nie ma jeszcze celów",

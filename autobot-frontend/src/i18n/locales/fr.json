@@ -4340,7 +4340,13 @@
       "noPendingHint": "Lorsqu'un agent a besoin de votre accord avant une action protégée, la demande apparaît ici.",
       "seeActivity": "Voir l'activité récente",
       "noMatch": "Aucune approbation ne correspond à ces filtres",
-      "loadFailed": "Impossible de charger les approbations"
+      "loadFailed": "Impossible de charger les approbations",
+      "pendingRemovals": {
+        "waiting": "{count} fichier supprimé ({size}) attend une approbation avant d’être effacé. | {count} fichiers supprimés ({size}) attendent une approbation avant d’être effacés.",
+        "hint": "Rien n’est effacé tant que personne ne l’a approuvé. Les propositions d’effacement sont créées à intervalles programmés et listées sur cette page pour décision.",
+        "stuckIncluded": "Les fichiers bloqués sont aussi comptés ici. Ils ne sont pas reproposés tant que vous ne le demandez pas.",
+        "none": "Aucun fichier supprimé n’attend d’approbation."
+      }
     },
     "boards": {
       "title": "Tableaux",
