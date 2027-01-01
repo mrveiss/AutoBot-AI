@@ -20,7 +20,7 @@ KEY = "AKIA" + "A" * 16
 def stored(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     texts: list[str] = []
 
-    async def _ingest(folder_id, config, file_path, content):
+    async def _ingest(folder_id, config, file_path, content, pages=None):
         texts.append(content)
         return {"status": "success"}
 
@@ -32,6 +32,15 @@ def _file(path: Path, text: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     return path
+
+
+def _linked_out(tmp_path: Path) -> Path:
+    """A watched folder holding a link to a file outside it."""
+    outside = _file(tmp_path / "outside.txt", "not for the knowledge base")
+    watched = tmp_path / "watched"
+    watched.mkdir()
+    (watched / "link.txt").symlink_to(outside)
+    return watched
 
 
 def _service(folder: Path) -> KBFolderWatcherService:
@@ -55,16 +64,13 @@ async def test_a_new_file_is_stored_with_its_credential_masked(tmp_path: Path, s
 
 @pytest.mark.asyncio
 async def test_a_link_out_of_the_watched_folder_is_refused(tmp_path: Path, stored: list[str]) -> None:
-    outside = _file(tmp_path / "outside.txt", "not for the knowledge base")
-    watched = tmp_path / "watched"
-    watched.mkdir()
-    (watched / "link.txt").symlink_to(outside)
+    watched = _linked_out(tmp_path)
     service = _service(watched)
 
     await service._process_single_change("f1", watched / "link.txt", "created")
 
     assert stored == []
-    assert service._stats["f1"]["last_error"].startswith("ContainmentError")
+    assert "ContainmentError" in service._stats["f1"]["last_error"]
 
 
 @pytest.mark.asyncio
@@ -97,3 +103,4 @@ async def test_an_environment_file_is_never_stored(tmp_path: Path, stored: list[
     await service._process_single_change("f1", tmp_path / ".env.local.txt", "created")
 
     assert stored == []
+    assert "protected place" in service._stats["f1"]["last_error"]

@@ -13,7 +13,7 @@ import asyncio
 import json
 import uuid
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List
+from typing import TYPE_CHECKING, Any, Dict, List, Tuple
 
 from autobot_shared.logging_manager import get_logger
 from knowledge.ingestion_visibility import is_unowned
@@ -144,6 +144,22 @@ class DocumentsMixin:
             # the same next id for two events at once
             new_id = str(uuid.uuid5(uuid.NAMESPACE_URL, new_id))
         return new_id
+
+    async def watched_file_facts(self, folder_id: str, file_path: str) -> Tuple[List[str], int]:
+        """The facts that go when a watched file goes, and how many stay because a person's by now (#24407)."""
+        from knowledge import fact_store  # lazy: pulls SQLAlchemy in
+
+        documents: Dict[str, List[str]] = {}
+        for fact_id, about in await fact_store.facts_of_watched_file(folder_id, file_path):
+            documents.setdefault(about.get("document_id") or fact_id, []).append(fact_id)
+        gone: List[str] = []
+        kept = 0
+        for document, fact_ids in documents.items():
+            if await self._is_the_files(document):
+                gone.extend(fact_ids)
+            else:
+                kept += len(fact_ids)
+        return gone, kept
 
     async def _is_the_files(self, document: str) -> bool:
         """Whether a file's text may replace *document*: nothing stored under its ids is a person's.

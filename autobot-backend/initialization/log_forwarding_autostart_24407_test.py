@@ -13,10 +13,15 @@ import api.log_forwarding as log_forwarding
 from initialization import lifespan
 
 
-def _forwarder(monkeypatch: pytest.MonkeyPatch, *, auto_start: bool, enabled: list[bool]) -> threading.Event:
+def _forwarder(
+    monkeypatch: pytest.MonkeyPatch, *, auto_start: bool, enabled: list[bool], url: str = "tcp://collector:514"
+) -> threading.Event:
     """Stand a forwarder in for the real one; the event is set when it is started."""
     started = threading.Event()
-    destinations = {str(i): SimpleNamespace(config=SimpleNamespace(enabled=on)) for i, on in enumerate(enabled)}
+    destinations = {
+        str(i): SimpleNamespace(config=SimpleNamespace(enabled=on, url=url, file_path=""))
+        for i, on in enumerate(enabled)
+    }
     fake = SimpleNamespace(auto_start=auto_start, destinations=destinations, start=started.set)
 
     async def _get() -> SimpleNamespace:
@@ -42,6 +47,15 @@ async def test_a_configured_destination_is_started_off_the_event_loop(monkeypatc
 )
 async def test_nothing_is_forwarded_that_nobody_set_up(monkeypatch, auto_start: bool, enabled: list) -> None:
     started = _forwarder(monkeypatch, auto_start=auto_start, enabled=enabled)
+
+    await lifespan._init_log_forwarding()
+
+    assert not started.is_set()
+
+
+@pytest.mark.asyncio
+async def test_an_enabled_destination_with_no_address_starts_nothing(monkeypatch) -> None:
+    started = _forwarder(monkeypatch, auto_start=True, enabled=[True], url="")
 
     await lifespan._init_log_forwarding()
 

@@ -49,6 +49,20 @@ may already exist in the store.
 Record for each: the nonce, the leg, and the returned identifier if the surface
 gives one.
 
+### What the watch folder does with a file (#24407)
+
+A file is read once nothing has happened to it for a few seconds, and what is on
+disk then decides, not the last event.
+
+| the file | what happens to its document |
+|---|---|
+| new or changed | stored, or replaced, with text extracted, sanitised and credential-masked as an upload would |
+| deleted or renamed away | removed, all chunks |
+| read and holding no text | removed |
+| refused: too large, not parseable, a scan with no text layer, in a protected place, rejected write | any earlier version is kept, and the folder's `last_error` names the file and the reason |
+
+A document a person has taken over is neither overwritten nor removed.
+
 ## Retrieval A — chat
 
 Ask chat a question whose answer requires the nonce document. Chat reaches the KB

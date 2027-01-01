@@ -22,7 +22,7 @@ import asyncio
 import os
 import uuid
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict
+from typing import TYPE_CHECKING, Any, Dict, Tuple
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import redact_content
@@ -42,12 +42,6 @@ logger = get_logger(__name__)
 # Base already holds under a returned id, which is a landed ingest and not an error:
 # re-reading a watched file must not be reported as a failure.
 STORED_STATUSES = ("success", "duplicate")
-
-
-#: How many documents one watched path may resolve to. A path should map to one
-#: document; a higher cap exists so a duplicate ingest is cleaned up rather than
-#: half-removed, and so the count is reportable when it is not 1.
-MAX_REMOVAL_MATCHES = 25
 
 
 def build_watch_metadata(folder_id: str, config: "WatchFolderConfig", file_path: Path) -> Dict[str, Any]:
@@ -83,26 +77,29 @@ def _read_below(root: str, file_path: Path) -> bytes:
         return handle.read()
 
 
-async def read_watched_text(root: str, file_path: Path) -> str:
-    """The text of one watched file as an upload would store it: extracted, sanitised, credentials masked.
+async def read_watched_text(root: str, file_path: Path) -> Tuple[str, Dict[str, Any]]:
+    """The text of one watched file as an upload would store it (extracted, sanitised, credentials masked),
+    and its page metadata.
 
-    Empty when the file holds nothing usable.
+    The text is empty when the file holds none. A scan, which has pages but no text layer, is refused instead.
     """
     from knowledge.query_sanitizer import sanitize_document
     from knowledge.upload_pages import clean_upload_text
-    from knowledge.upload_rejections import extract_within_deadline
+    from knowledge.upload_rejections import UploadRejectionCode, extract_within_deadline, no_text_rejection
 
     raw = await asyncio.to_thread(_read_below, root, file_path)
     content, extracted = await extract_within_deadline(extract_file_content, file_path.name, raw)
     if not has_usable_content(content, extracted):
-        return ""
-    cleaned, _pages = await asyncio.to_thread(
+        rejection = no_text_rejection(extracted)
+        if rejection.detail_code == UploadRejectionCode.NO_TEXT_LAYER:
+            raise rejection  # not empty: keep what was stored from the version that could be read
+        return "", {}
+    return await asyncio.to_thread(
         clean_upload_text,
         content,
         extracted,
         lambda text: redact_content(sanitize_document(text, source="watch_folder").sanitized_text),
     )
-    return cleaned
 
 
 def watched_document_id(folder_id: str, file_path: Path) -> str:
@@ -242,6 +239,7 @@ async def ingest_watched_file(
     config: "WatchFolderConfig",
     file_path: Path,
     content: str,
+    pages: "Dict[str, Any] | None" = None,
 ) -> Dict[str, Any]:
     """Land one watched file's text in the Knowledge Base, returning its result dict."""
     from knowledge import get_knowledge_base
@@ -260,7 +258,7 @@ async def ingest_watched_file(
         }
 
     kb = await get_knowledge_base()
-    metadata = build_watch_metadata(folder_id, config, file_path)
+    metadata = {**build_watch_metadata(folder_id, config, file_path), **(pages or {})}
     # The store is keyed by id; the name is kept beside it so a human reading a stored
     # document still sees what the folder was configured with (#17533).
     metadata["collection_name"] = metadata["collection"]
@@ -302,56 +300,31 @@ async def _delete_one(kb: Any, fact_id: str) -> "str | None":
     return f"delete_fact returned {status}: {message}"
 
 
-async def remove_watched_file(file_path: Path) -> Dict[str, Any]:
-    """Remove Knowledge Base documents previously ingested from *file_path* (#17546).
+async def remove_watched_file(folder_id: str, file_path: Path) -> Dict[str, Any]:
+    """Remove what the watch folder stored from *file_path* (#17546, #24407).
 
-    A watched file that is deleted or renamed leaves its document behind; nothing
-    read the watcher's `change_type` to notice. Documents are addressed by the
-    ``file_path`` metadata key that :func:`build_watch_metadata` already records,
-    rather than by a doc_id derived from the path -- a derived id would only address
-    documents ingested after this change, so the delete would silently do nothing for
-    exactly the backlog the feature exists for.
+    All of it, however many chunks, and only it: a document a person has taken over stays.
 
-    Returns a result dict whose ``status`` distinguishes THREE outcomes that an empty
-    list cannot:
+    The result's ``status``:
 
-    ``removed``     the documents were found and deleted (``removed`` counts them)
-    ``not_found``   the search ran and matched nothing
-    ``error``       the search or a delete failed, so nothing is known
-
-    That split matters because ``search_by_metadata`` returns ``fact_ids: []`` on
-    both a clean miss and an internal failure, separating them only by ``status`` --
-    a caller reading the list alone would report "nothing to remove" for a failed
-    lookup.
-
-    KNOWN CEILING: ``search_by_metadata`` scans only the first 500 fact keys
-    (``knowledge/metadata.py``), so on a large Knowledge Base a document can exist
-    and not be found. That is why ``not_found`` is a reportable outcome here rather
-    than a quiet success -- the caller records it, so an unremovable document is
-    visible instead of being indistinguishable from a file that was never ingested.
+    ``removed``     the documents were deleted (``removed`` counts the facts)
+    ``not_found``   nothing is stored from this file
+    ``kept``        what is stored from it belongs to a person by now
+    ``error``       the lookup or a delete failed
     """
     from knowledge import get_knowledge_base
 
-    kb = await get_knowledge_base()
-    # Unfiltered by design, classified NOT_USER_FACING in the #16654 allowlist
-    # (_WATCH_RECONCILE): this runs from a filesystem observer with no user in context, and
-    # scoping a reconciliation delete to one user's view would skip the rows that user cannot
-    # see -- leaving documents for deleted files that nothing could then remove.
-    found = await kb.search_by_metadata("file_path", str(file_path), limit=MAX_REMOVAL_MATCHES)
-    if found.get("status") != "success":
-        return {
-            "status": "error",
-            "message": f"metadata search failed: {found.get('message', 'no message')}",
-            "removed": 0,
-        }
+    try:
+        kb = await get_knowledge_base()
+        fact_ids, kept = await kb.watched_file_facts(folder_id, str(file_path))
+    except Exception as exc:  # noqa: BLE001 - reported to the caller, which records it
+        logger.error("watched-file removal: lookup failed for %s: %s", file_path.name, exc, exc_info=True)
+        return {"status": "error", "message": f"lookup failed: {type(exc).__name__}: {exc}", "removed": 0}
 
-    fact_ids = found.get("fact_ids") or []
+    if kept:
+        logger.info("%d fact(s) stored from %s are a person's by now and stay", kept, file_path.name)
     if not fact_ids:
-        return {
-            "status": "not_found",
-            "message": ("no knowledge-base document records this file_path (searched the first 500 fact keys)"),
-            "removed": 0,
-        }
+        return {"status": "kept" if kept else "not_found", "removed": 0}
 
     removed = 0
     failures = []

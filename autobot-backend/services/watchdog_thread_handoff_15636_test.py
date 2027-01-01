@@ -126,9 +126,10 @@ class TestKBFolderWatcher:
         assert await _drain(lambda: bool(service._pending_changes)), (
             "the file change never reached the queue — the coroutine was not scheduled from " "the observer thread"
         )
-        assert service._pending_changes["f1"] == [(Path("/kb/report.md"), "created")]
+        queued = {path: change for path, (change, _seen) in service._pending_changes["f1"].items()}
+        assert queued == {Path("/kb/report.md"): "created"}
 
-    async def test_a_failed_dispatch_does_not_stamp_the_debounce_record(self) -> None:
+    async def test_a_failed_dispatch_queues_nothing(self) -> None:
         service = KBFolderWatcherService()
         service._loop = None
         config = WatchFolderConfig(folder_id="f1", path="/kb", collection="docs")
@@ -136,9 +137,6 @@ class TestKBFolderWatcher:
 
         _raise_on_observer_thread(handler.on_created, _Event("/kb/report.md"))
 
-        assert (
-            handler._last_event_time == {}
-        ), "the debounce timestamp was recorded for an event that was never scheduled"
         assert service._pending_changes == {}
 
 

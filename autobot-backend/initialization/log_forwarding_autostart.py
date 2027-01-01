@@ -5,7 +5,7 @@
 """Start log forwarding with the backend, only where an administrator set it up (#553, #24407).
 
 Logs leave this host, so all of it has to be true: the forwarder is installed, an administrator switched
-auto-start on, and at least one destination they configured is enabled.
+auto-start on, and at least one enabled destination says where to send (an address, or a file).
 """
 
 from __future__ import annotations
@@ -28,8 +28,9 @@ async def start_configured_forwarder() -> bool:
     if not forwarder.auto_start:
         logger.info("Log forwarding: auto-start is off")
         return False
-    if not any(destination.config.enabled for destination in forwarder.destinations.values()):
-        logger.info("Log forwarding: auto-start is on but no destination is enabled")
+    configured = (destination.config for destination in forwarder.destinations.values())
+    if not any(config.enabled and (config.url or config.file_path) for config in configured):
+        logger.info("Log forwarding: auto-start is on but no enabled destination has an address")
         return False
     # ``start`` stays in its own loop until ``stop``: on the event loop it would never return.
     threading.Thread(target=forwarder.start, name="log-forwarding", daemon=True).start()
