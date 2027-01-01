@@ -338,6 +338,7 @@ async def test_the_new_chat_exemption_goes_by_route_and_method_not_by_url(monkey
         await require_chat_ids_access(request)
 
         assert asked.await_args.kwargs["must_exist"] is must_exist, (name, method)
+        assert request.state.chat_access == {"chat_id": "c"}  # the decision names its chat (#24251)
 
 
 def test_an_unscoped_search_checks_only_the_caller_s_own_and_shared_chats(world, monkeypatch):

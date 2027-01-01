@@ -92,7 +92,8 @@ async def require_chat_ids_access(request: Request) -> None:
         raise HTTPException(status_code=400, detail="chat_id is required")
     must_exist = not _is_route(request, _NEW_CHAT_ROUTE)
     for chat_id in sorted(value for value in ids if value.strip()):
-        request.state.chat_access = await require_chat_access(chat_id, request, must_exist=must_exist)
+        decision = await require_chat_access(chat_id, request, must_exist=must_exist)
+        request.state.chat_access = {**decision, "chat_id": chat_id}  # a request may name more than one chat
 
 
 async def _stored_chat_ids(request: Request) -> List[str]:

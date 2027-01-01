@@ -58,8 +58,11 @@ def _theirs() -> dict:
     return {"owner_id": "bob", "visibility": "private"}
 
 
-def _request(kb):
-    return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(knowledge_base=kb)))
+def _request(kb, reason: str = "owner_match", chat_id: str = SESSION):
+    """A request the router's chat check let through for *reason*."""
+    access = {"authorized": True, "reason": reason, "chat_id": chat_id}
+    app = SimpleNamespace(state=SimpleNamespace(knowledge_base=kb))
+    return SimpleNamespace(app=app, state=SimpleNamespace(chat_access=access))
 
 
 @pytest.mark.asyncio
@@ -100,3 +103,71 @@ async def test_preserve_takes_the_listed_ids_and_answers_an_unreadable_one_as_mi
     assert result["errors"] == ["Fact f2 not found"]
     kb.update_fact.assert_awaited_once()
     assert kb.update_fact.await_args.kwargs["fact_id"] == "f1"
+
+
+BOB = {"username": "bob", "user_id": "bob", "role": "user"}
+ADMIN = {"username": "root", "user_id": "root", "role": "admin"}
+
+
+def _ownerless(**extra) -> dict:
+    return {"source_session_id": SESSION, "source_type": "chat", **extra}
+
+
+async def _unmark(metadata: dict, user: dict, **request) -> tuple:
+    kb = _KB({"f1": metadata})
+    body = MarkFactsPreservedRequest(fact_ids=["f1"], preserve=False)
+    result = await preserve_session_facts(SESSION, _request(kb, **request), body, user)
+    assert result["updated_count"] == kb.update_fact.await_count
+    assert result["updated_count"] + result["failed_count"] == 1
+    return result["updated_count"], result["errors"]
+
+
+REFUSED = ["Fact f1 cannot be changed by this account"]
+MISSING = ["Fact f1 not found"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "metadata, user, request_, expected",
+    [
+        (_mine(source_session_id=SESSION), ALICE, {}, (1, None)),
+        (_mine(visibility="system"), ADMIN, {"reason": "admin"}, (1, None)),
+        (_mine(visibility="system"), BOB, {"reason": "shared_access"}, (0, REFUSED)),
+        (_mine(visibility="system"), BOB, {"reason": "owner_match"}, (0, REFUSED)),
+        (_mine(), BOB, {"reason": "shared_access"}, (0, MISSING)),
+        (_ownerless(), ALICE, {}, (1, None)),
+        (_ownerless(), ADMIN, {"reason": "admin"}, (1, None)),
+        (_ownerless(visibility="system"), BOB, {"reason": "shared_access"}, (0, REFUSED)),
+        (_ownerless(), BOB, {"reason": "shared_access"}, (0, MISSING)),
+        (_ownerless(visibility="system", source_session_id="session-2"), ALICE, {}, (0, REFUSED)),
+        (_ownerless(visibility="system"), BOB, {"chat_id": "session-2"}, (0, REFUSED)),
+    ],
+    ids=[
+        "the-entry-owner",
+        "an-administrator",
+        "a-person-the-chat-is-shared-with",
+        "the-chat-owner-and-another-person-s-entry",
+        "an-entry-that-cannot-be-read-answers-as-missing",
+        "the-chat-owner-and-an-ownerless-entry-of-the-chat",
+        "an-administrator-and-an-ownerless-entry",
+        "a-shared-person-and-an-ownerless-entry",
+        "a-shared-person-and-an-unreadable-ownerless-entry",
+        "an-ownerless-entry-of-another-chat",
+        "a-check-that-was-about-another-chat",
+    ],
+)
+async def test_a_mark_follows_the_permission_of_the_entry(metadata, user, request_, expected):
+    """#24251: ``can_write_fact`` decides, and the chat's owner may also mark the chat's ownerless entries."""
+    assert await _unmark(metadata, user, **request_) == expected
+
+
+@pytest.mark.asyncio
+async def test_what_a_chat_stores_can_be_marked_by_the_chat_s_owner():
+    """The metadata is built by the manager that files the facts, so the rule fits what is really stored."""
+    from api.chat_knowledge_manager import ChatKnowledgeManager
+
+    for filed_for in ("alice", None):  # the recorded owner, and a context that has none
+        context = SimpleNamespace(user_id=filed_for)
+        metadata = ChatKnowledgeManager._build_chat_kb_metadata(None, {"title": "t"}, SESSION, context)
+        assert metadata.get("owner_id") == filed_for
+        assert await _unmark(metadata, ALICE) == (1, None)

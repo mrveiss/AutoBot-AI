@@ -20,18 +20,17 @@ from api.user_management.dependencies import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from constants.threshold_constants import CategoryDefaults
-from knowledge.search_filters import filter_for_caller
+from knowledge.search_filters import can_write_fact, filter_for_caller
 
 logger = get_logger(__name__)
 
 router = APIRouter(tags=["chat_knowledge"])
 
 
-async def _readable_facts(knowledge_base, fact_ids: Iterable[str], current_user) -> List[Dict]:
-    """Those of *fact_ids* that exist and the caller may read, loaded by the batch reader."""
+async def _load_facts(knowledge_base, fact_ids: Iterable[str]) -> List[Dict]:
+    """Those of *fact_ids* that exist, loaded by the batch reader."""
     loaded = await knowledge_base._get_facts_by_ids(sorted(set(fact_ids)))
-    rows = [{**fact, "id": fact["fact_id"], "metadata": fact.get("metadata") or {}} for fact in loaded]
-    return await filter_for_caller(rows, knowledge_base, current_user)
+    return [{**fact, "id": fact["fact_id"], "metadata": fact.get("metadata") or {}} for fact in loaded]
 
 
 def _fact_item(fact: Dict) -> Dict:
@@ -75,7 +74,7 @@ async def get_session_facts(session_id: str, request: Request, current_user=Depe
 
     try:
         fact_ids = await knowledge_base.get_facts_by_session(session_id, raise_on_error=True)
-        readable = await _readable_facts(knowledge_base, fact_ids, current_user)
+        readable = await filter_for_caller(await _load_facts(knowledge_base, fact_ids), knowledge_base, current_user)
         formatted_facts = [_fact_item(fact) for fact in readable]
 
         return {
@@ -151,6 +150,8 @@ def _count_preserve_results(results: list, session_id: str) -> tuple[int, int, l
                 errors.append(f"Fact {fact_id} not found")
             elif error_msg == "wrong_session":
                 errors.append(f"Fact {fact_id} does not belong to session {session_id}")
+            elif error_msg == "not_allowed":
+                errors.append(f"Fact {fact_id} cannot be changed by this account")
             else:
                 errors.append(f"Error with fact {fact_id}: {error_msg}")
             failed_count += 1
@@ -158,23 +159,42 @@ def _count_preserve_results(results: list, session_id: str) -> tuple[int, int, l
     return updated_count, failed_count, errors
 
 
-async def _preserve_readable(knowledge_base, session_id: str, body, current_user) -> list:
-    """Mark the requested facts; one the caller may not read answers as a missing one."""
-    readable = {fact["id"] for fact in await _readable_facts(knowledge_base, body.fact_ids, current_user)}
+def _may_mark(metadata: Dict, session_id: str, current_user, chat_access: Dict) -> bool:
+    """A mark follows the same permission as the entry (``can_write_fact``).
+
+    An entry with no recorded owner that this chat created may also be marked by the chat's owner, not by a person
+    the chat is only shared with.
+    """
+    if can_write_fact(metadata, current_user):
+        return True
+    if metadata.get("owner_id") or metadata.get("user_id") or metadata.get("source_session_id") != session_id:
+        return False
+    return chat_access.get("chat_id") == session_id and chat_access.get("reason") == "owner_match"
+
+
+async def _mark_refusals(knowledge_base, session_id: str, body, current_user, chat_access: Dict) -> Dict[str, str]:
+    """Why each requested fact is not marked; one the caller may neither read nor mark answers as a missing one."""
+    loaded = await _load_facts(knowledge_base, body.fact_ids)
+    known = {fact["id"] for fact in await filter_for_caller(loaded, knowledge_base, current_user)}
+    allowed = {f["id"] for f in loaded if _may_mark(f["metadata"], session_id, current_user, chat_access)}
+    return {fid: "not_allowed" if fid in known else "not_found" for fid in body.fact_ids if fid not in allowed}
+
+
+async def _mark_facts(knowledge_base, session_id: str, body, current_user, chat_access: Dict) -> list:
+    """Mark the requested facts the caller may mark, and answer each of the others with its reason."""
+    refusals = await _mark_refusals(knowledge_base, session_id, body, current_user, chat_access)
     preserve_time = datetime.now(tz=timezone.utc).isoformat()
     semaphore = asyncio.Semaphore(20)
     marked = await asyncio.gather(
         *[
             _preserve_single_fact(knowledge_base, fid, session_id, body.preserve, preserve_time, semaphore)
             for fid in body.fact_ids
-            if fid in readable
+            if fid not in refusals
         ],
         return_exceptions=True,
     )
-    missing = [
-        {"status": "error", "fact_id": fid, "error": "not_found"} for fid in body.fact_ids if fid not in readable
-    ]
-    return [*marked, *missing]
+    refused = [{"status": "error", "fact_id": fid, "error": reason} for fid, reason in refusals.items()]
+    return [*marked, *refused]
 
 
 @router.post("/chat/sessions/{session_id}/facts/preserve", response_model=PreserveSessionFactsResponse)
@@ -190,7 +210,7 @@ async def preserve_session_facts(
     Mark specific facts as preserved/important before session deletion.
 
     Issue #547: This allows users to select which facts to keep
-    when deleting a conversation.
+    when deleting a conversation. Marks follow the same permission as the entry (#24251).
 
     Uses parallel processing with semaphore for optimal performance.
 
@@ -209,7 +229,8 @@ async def preserve_session_facts(
         raise HTTPException(status_code=503, detail="Knowledge base not available")
 
     try:
-        results = await _preserve_readable(knowledge_base, session_id, body, current_user)
+        chat_access = getattr(request.state, "chat_access", {})
+        results = await _mark_facts(knowledge_base, session_id, body, current_user, chat_access)
         updated_count, failed_count, errors = _count_preserve_results(results, session_id)
 
         return {

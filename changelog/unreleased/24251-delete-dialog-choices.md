@@ -3,4 +3,4 @@ type: fix
 scope: frontend
 issue: 24251
 ---
-The delete-chat dialog no longer offers "extract text", which had no effect. Only the facts ticked at the last confirm are kept, and the chat is not deleted while an unticked one is still marked as kept.
+The delete-chat dialog no longer offers "extract text", which had no effect. Only the facts ticked at the last confirm are kept, and the chat is not deleted while an unticked one is still marked as kept. Marks follow the same permission as the entry; when a mark is refused, the chat is not deleted.

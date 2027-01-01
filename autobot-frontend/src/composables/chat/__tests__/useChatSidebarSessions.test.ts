@@ -236,7 +236,34 @@ describe('delete with the knowledge-fact preview', () => {
     await api.deleteSession('b')
     await api.handleDeleteConfirm('delete', undefined, [])
     expect(h.controller.deleteChatSession).not.toHaveBeenCalled()
+    expect(h.showToast).toHaveBeenLastCalledWith(en.chat.sidebar.deleteFailed, 'error')
     expect(api.deleteFailures.value).toBe(1)
+  })
+
+  it('does not delete when the mark of a ticked fact is refused, and deletes once it is unticked (#24251)', async () => {
+    const api = setup()
+    await api.deleteSession('b')
+    const refused = { updated_count: 1, failed_count: 1, errors: ['Fact f2 cannot be changed by this account'] }
+    h.controller.preserveSessionFacts.mockResolvedValueOnce(refused)
+    await api.handleDeleteConfirm('delete', undefined, ['f1', 'f2'])
+    expect(h.controller.deleteChatSession).not.toHaveBeenCalled()
+    expect(h.showToast).toHaveBeenLastCalledWith(en.chat.sidebar.deleteFailed, 'error')
+    expect(api.showDeleteDialog.value).toBe(true)
+
+    h.controller.preserveSessionFacts.mockClear()
+    await api.handleDeleteConfirm('delete', undefined, ['f1'])
+    expect(h.controller.preserveSessionFacts.mock.calls).toEqual([['b', ['f1'], true]]) // f2 carries no mark
+    expect(h.controller.deleteChatSession).toHaveBeenCalled()
+  })
+
+  it('asks for no mark on a ticked fact that is kept already (#24251)', async () => {
+    h.controller.getSessionFacts.mockResolvedValueOnce({ facts: [{ id: 'old', preserve: true }] })
+    const api = setup()
+    await api.deleteSession('b')
+    await api.handleDeleteConfirm('delete', undefined, ['old'])
+    expect(h.controller.preserveSessionFacts).not.toHaveBeenCalled()
+    expect(h.controller.deleteChatSession).toHaveBeenCalled()
+    expect(h.showToast).toHaveBeenCalledWith('Deleted 1 chat (facts preserved in knowledge base)', 'success')
   })
 
   it('marks more facts than one request takes in several requests', async () => {

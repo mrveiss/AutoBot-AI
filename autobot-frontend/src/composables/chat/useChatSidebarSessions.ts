@@ -30,6 +30,8 @@ const batches = <T>(items: T[]): T[][] =>
     items.slice(i * PRESERVE_BATCH, (i + 1) * PRESERVE_BATCH),
   )
 
+const isKept = (fact: SessionFact): boolean => fact.important || fact.preserve
+
 export function useChatSidebarSessions() {
   const { t } = useI18n()
   const store = useChatStore()
@@ -151,6 +153,8 @@ export function useChatSidebarSessions() {
   const kbFactsLoading = ref(false)
   /** True when the file or knowledge preview failed to load: a failure, not an empty result. */
   const deletePreviewFailed = ref(false)
+  /** Facts this dialog asked to mark as kept: a partly failed request may have marked some of them. */
+  const askedToKeep = new Set<string>()
   /** Counts failed deletes, so the dialog ends its busy state and keeps what was chosen (#24161). */
   const deleteFailures = ref(0)
 
@@ -166,6 +170,7 @@ export function useChatSidebarSessions() {
     kbFactsLoading.value = true
     deletePreviewFailed.value = false
     deleteKBFacts.value = null
+    askedToKeep.clear()
     const [files, facts] = await Promise.allSettled([
       // #20195: the list response is adapted to the dialog's stats shape
       ApiClient.call('get', '/api/conversation-files/conversation/{session_id}/list', {
@@ -197,23 +202,42 @@ export function useChatSidebarSessions() {
   }
 
   /**
-   * Issue #547: keep the facts the user ticked; a failure here never blocks the deletion.
-   * Returns how many facts the backend confirmed as preserved.
+   * Issue #547: keep the facts the user ticked; one that was kept before needs no request.
+   * #24251: marks follow the permission of the entry, so an entry can be refused. This then throws and the
+   * chat is not deleted. A request that got no answer does not stop the deletion.
+   * Returns how many facts are kept.
    */
   async function preserveFacts(sessionId: string, factIds: string[]): Promise<number> {
-    // Noted before the answer: a partly failed request may still have marked some of them.
-    for (const fact of deleteKBFacts.value ?? []) if (factIds.includes(fact.id)) fact.preserve = true
-    let confirmed = 0
-    for (const batch of batches(factIds)) {
-      try {
-        const result = await controller.preserveSessionFacts(sessionId, batch, true)
-        if (result.errors) logger.warn('Some facts could not be preserved:', result.errors)
-        confirmed += result.updated_count ?? 0
-      } catch (error) {
-        logger.error('Failed to preserve facts, but continuing with deletion:', error)
+    const kept = new Set((deleteKBFacts.value ?? []).filter(isKept).map((f) => f.id))
+    const toMark = factIds.filter((id) => !kept.has(id))
+    for (const id of toMark) askedToKeep.add(id)
+    let confirmed = factIds.length - toMark.length
+    for (const batch of batches(toMark)) {
+      const result = await requestMarks(sessionId, batch)
+      if ((result?.failed_count ?? 0) > 0) {
+        await forgetUnmarked(sessionId)
+        throw new Error('Some ticked facts could not be marked as kept')
       }
+      confirmed += result?.updated_count ?? 0
     }
     return confirmed
+  }
+
+  /** After a partly failed request: a fact that carries no mark needs no release when it is unticked. */
+  async function forgetUnmarked(sessionId: string): Promise<void> {
+    const stored = await controller.getSessionFacts(sessionId)
+    for (const fact of stored?.facts ?? []) if (!isKept(fact)) askedToKeep.delete(fact.id)
+  }
+
+  async function requestMarks(sessionId: string, factIds: string[]) {
+    try {
+      const result = await controller.preserveSessionFacts(sessionId, factIds, true)
+      if (result.errors) logger.warn('Some facts could not be preserved:', result.errors)
+      return result
+    } catch (error) {
+      logger.error('Failed to preserve facts, but continuing with deletion:', error)
+      return null
+    }
   }
 
   /**
@@ -222,7 +246,7 @@ export function useChatSidebarSessions() {
    */
   async function releaseUntickedFacts(sessionId: string, ticked: string[]): Promise<void> {
     const marked = (deleteKBFacts.value ?? []).filter(
-      (f) => !ticked.includes(f.id) && (f.important || f.preserve),
+      (f) => !ticked.includes(f.id) && (isKept(f) || askedToKeep.has(f.id)),
     )
     for (const batch of batches(marked)) {
       const ids = batch.map((f) => f.id)
@@ -230,6 +254,7 @@ export function useChatSidebarSessions() {
       if ((result.updated_count ?? 0) < ids.length)
         throw new Error('Some unticked facts are still marked as kept')
       for (const fact of batch) Object.assign(fact, { important: false, preserve: false })
+      for (const id of ids) askedToKeep.delete(id)
     }
   }
 
