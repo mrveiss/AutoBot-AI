@@ -21,6 +21,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from autobot_shared.testkit.module_loader import load_module_stubbed
+from tools.lint._parse_cache import parse
 
 # ---------------------------------------------------------------------------
 # Path bootstrap
@@ -125,16 +126,40 @@ _MAIN_STUBS = {
 }
 
 
-def _imports_at_load(node: ast.AST) -> set[str]:
-    """Modules imported when *node*'s file is executed: every import that is not inside a function."""
+def _source_of(name: str) -> Path | None:
+    """The first-party file *name* loads from (a directory for a namespace package), or None if there is none."""
+    root = _SLM_ROOT.parent if name.split(".")[0] == "autobot_shared" else _SLM_ROOT
+    path = root.joinpath(*name.split("."))
+    candidates = (path.with_suffix(".py"), path / "__init__.py", path)
+    return next((found for found in candidates if found.exists()), None)
+
+
+def _is_first_party(name: str) -> bool:
+    top = name.split(".")[0]
+    return top == "autobot_shared" or (_SLM_ROOT / f"{top}.py").is_file() or (_SLM_ROOT / top / "__init__.py").is_file()
+
+
+def _runs_at_load(node: ast.AST) -> bool:
+    """False for a function body and for a ``TYPE_CHECKING`` or ``__main__`` block."""
+    if isinstance(node, ast.If):
+        test = ast.dump(node.test)
+        return "TYPE_CHECKING" not in test and "__main__" not in test
+    return not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+
+
+def _imports_at_load(node: ast.AST, package: tuple[str, ...] = ()) -> set[str]:
+    """Modules imported when *node*'s file is executed; *package* resolves its relative imports."""
     found: set[str] = set()
     for child in ast.iter_child_nodes(node):
         if isinstance(child, ast.Import):
             found.update(alias.name for alias in child.names)
-        elif isinstance(child, ast.ImportFrom) and child.module and not child.level:
-            found.add(child.module)
-        elif not isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            found |= _imports_at_load(child)
+        elif isinstance(child, ast.ImportFrom):
+            base = list(package[: len(package) - child.level + 1]) if child.level else []
+            module = ".".join(base + ([child.module] if child.module else []))
+            found.add(module)
+            found.update(f"{module}.{a.name}" for a in child.names if _source_of(f"{module}.{a.name}"))
+        elif _runs_at_load(child):
+            found |= _imports_at_load(child, package)
     return found
 
 
@@ -152,34 +177,54 @@ def _unstubbed(imports: set[str], stubs: dict) -> list[str]:
     )
 
 
-#: Stubs main.py does not import itself, each with the real module that imports it while main.py loads.
-_INDIRECT_STUBS = {"api.code_sync": "services.local_admin_socket"}
+def _imports_of(module: str, source: Path) -> set[str]:
+    parts = tuple(module.split("."))
+    package = parts if source.name == "__init__.py" else parts[:-1]
+    return _imports_at_load(parse(source.read_text(encoding="utf-8")), package)
 
 
-def _main_load_imports(relative: str) -> set[str]:
-    return _imports_at_load(ast.parse((_SLM_ROOT / relative).read_text(encoding="utf-8")))
+def _main_load_imports() -> dict[str, str]:
+    """``{import: first module seen to make it}`` for main.py and every unstubbed first-party module under it.
+
+    It also follows modules the SLM conftest replaces, so it can ask for more than one run loads, not for less.
+    """
+    importers: dict[str, str] = {}
+    queue, walked = [("main", _SLM_ROOT / "main.py")], set()
+    while queue:
+        module, source = queue.pop()
+        for name in sorted(_imports_of(module, source)):
+            importers.setdefault(name, module)
+            parts = name.split(".")
+            for each in (".".join(parts[:end]) for end in range(1, len(parts) + 1)):
+                if each in walked or each in _MAIN_STUBS or _unstubbed({each}, _MAIN_STUBS):
+                    continue
+                walked.add(each)
+                path = _source_of(each) if _is_first_party(each) else None
+                if path is not None and path.is_file():
+                    queue.append((each, path))
+    return importers
 
 
 def test_the_stub_list_covers_the_imports_of_main():
-    """#19013: a new import in main.py under a stubbed package is named here, not as ``'api' is not a package``."""
-    imports = _main_load_imports("main.py")
-    assert "api.code_source" in imports, "the reader no longer sees main.py's imports"
-    missing = _unstubbed(imports, _MAIN_STUBS)
-    assert not missing, f"main.py imports {missing}: add each to _MAIN_STUBS in {Path(__file__).name}"
+    """#19013: a new import under a stubbed package is named here, however deep, not as ``'api' is not a package``."""
+    importers = _main_load_imports()
+    assert "models.pending_backend_copy_delete" in importers, "the reader no longer follows main.py's imports"
+    first_party = {name for name in importers if _is_first_party(name)}
+    missing = {name: importers[name] for name in _unstubbed(first_party, _MAIN_STUBS)}
+    assert not missing, f"{{import: importer}} {missing}: add each to _MAIN_STUBS in {Path(__file__).name}"
+    gone = {n: importers[n] for n in first_party - set(_MAIN_STUBS) - set(missing) if _source_of(n) is None}
+    assert not gone, f"{{import: importer}} {gone}: no such first-party module"
 
 
 def test_the_stub_list_holds_nothing_main_does_not_need():
-    """#19013: every stub is an import of main.py, or a named import of a real module that main.py loads."""
-    imports = _main_load_imports("main.py")
-    assert set(_MAIN_STUBS) - imports == set(_INDIRECT_STUBS), "a stale stub, or a name missing from _INDIRECT_STUBS"
-    for stub, importer in _INDIRECT_STUBS.items():
-        assert importer in imports, f"main.py no longer imports {importer}"
-        assert stub in _main_load_imports(f"{importer.replace('.', '/')}.py"), f"{importer} no longer imports {stub}"
+    """#19013: every stub is imported by main.py or by a module that loading main.py runs."""
+    stale = set(_MAIN_STUBS) - set(_main_load_imports())
+    assert not stale, f"stale stubs: {sorted(stale)}"
 
 
 def test_only_an_import_under_a_stubbed_package_needs_a_stub():
     source = "import api.new_one\nfrom services.fresh import x\ndef f():\n    import api.lazy\n"
-    assert _unstubbed(_imports_at_load(ast.parse(source)), {"api": MagicMock()}) == ["api.new_one"]
+    assert _unstubbed(_imports_at_load(parse(source)), {"api": MagicMock()}) == ["api.new_one"]
 
 
 @pytest.fixture(autouse=True)
