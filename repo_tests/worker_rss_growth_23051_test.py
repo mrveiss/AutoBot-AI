@@ -21,9 +21,9 @@ sys.path.insert(0, str(_ROOT / "scripts" / "ci"))
 import rss_growth_report as report  # noqa: E402
 
 
-def _tracker(*readings: tuple[int, int] | None) -> GrowthTracker:
+def _tracker(*readings: tuple[int, int] | None, worker: str = "gw0", directory: Path | None = None) -> GrowthTracker:
     queue = list(readings)
-    return GrowthTracker("gw0", meter=lambda: queue.pop(0))
+    return GrowthTracker(worker, meter=lambda: queue.pop(0), directory=directory)
 
 
 def test_a_module_record_is_the_growth_between_its_first_test_and_its_last() -> None:
@@ -54,35 +54,39 @@ def test_module_of_takes_everything_before_the_first_separator() -> None:
     assert module_of("pkg/a_test.py::Cls::test_x[1::2]") == "pkg/a_test.py"
 
 
-def test_the_dump_is_what_the_report_reads_and_ranks_the_biggest_grower_first(tmp_path: Path) -> None:
-    low, high = _tracker((0, 0), (100, 100)), _tracker((0, 0), (9000, 9500))
+def test_the_written_records_are_what_the_report_reads_biggest_grower_first(tmp_path: Path) -> None:
+    low = _tracker((0, 0), (100, 100), directory=tmp_path)
+    high = _tracker((0, 0), (9000, 9500), worker="gw1", directory=tmp_path)
     low.test_started("small_test.py::t")
     low.finish()
-    high.worker = "gw1"
     high.test_started("big_test.py::t")
     high.finish()
-    low.dump(tmp_path)
-    high.dump(tmp_path)
     text = report.render(report.load(tmp_path), top=1, label="shard 3")
     assert "| 1 | big_test.py | gw1 |" in text and "small_test.py" not in text
     assert "highest worker peak" in text and "shard 3" in text
 
 
+def test_a_closed_module_is_on_disk_before_the_session_ends(tmp_path: Path) -> None:
+    tracker = _tracker((0, 0), (100, 100), (100, 100), directory=tmp_path)
+    tracker.test_started("a_test.py::t")
+    tracker.test_started("b_test.py::t")
+    assert [r["module"] for r in report.load(tmp_path)] == ["a_test.py"], "a worker killed here keeps this line"
+
+
 def test_the_report_names_unmeasured_records_instead_of_ranking_them(tmp_path: Path) -> None:
-    (tmp_path / "rss-gw0.json").write_text(
+    (tmp_path / "rss-gw0.jsonl").write_text(
         json.dumps(
-            [
-                {
-                    "module": "m.py",
-                    "worker": "gw0",
-                    "start_kb": None,
-                    "end_kb": None,
-                    "peak_kb": None,
-                    "tests": 1,
-                    "delta_kb": None,
-                }
-            ]
-        ),
+            {
+                "module": "m.py",
+                "worker": "gw0",
+                "start_kb": None,
+                "end_kb": None,
+                "peak_kb": None,
+                "tests": 1,
+                "delta_kb": None,
+            }
+        )
+        + "\n",
         encoding="utf-8",
     )
     text = report.render(report.load(tmp_path), top=20, label="x")

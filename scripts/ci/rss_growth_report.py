@@ -5,7 +5,7 @@
 # Author: mrveiss
 """Rank the test modules that grew a pytest worker the most (#23051).
 
-Reads the ``rss-<worker>.json`` files ``repo_tests/worker_rss_growth.py`` wrote and prints, for one shard, the top N
+Reads the ``rss-<worker>.jsonl`` files ``repo_tests/worker_rss_growth.py`` wrote and prints, for one shard, the top N
 growers and the highest worker peak. Records whose meter could not be read are counted and named, never folded into
 the ranking as zero growth. Stdlib only: it runs on the bare runner after the suite.
 
@@ -24,12 +24,12 @@ TOP_DEFAULT = 20
 
 def load(directory: Path) -> list[dict]:
     """Every record of every worker file; none found or an unreadable file raises, never reads as an empty set."""
-    files = sorted(directory.rglob("rss-*.json"))  # one folder per pytest session (backend, slm)
+    files = sorted(directory.rglob("rss-*.jsonl"))  # one folder per pytest session (backend, slm)
     if not files:
-        raise FileNotFoundError(f"no rss-*.json under {directory}: the plugin recorded nothing")
+        raise FileNotFoundError(f"no rss-*.jsonl under {directory}: the plugin recorded nothing")
     rows: list[dict] = []
     for path in files:
-        rows.extend(json.loads(path.read_text(encoding="utf-8")))
+        rows.extend(json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line)
     return rows
 
 

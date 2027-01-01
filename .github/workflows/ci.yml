@@ -1433,6 +1433,7 @@ jobs:
     # workers and shards fit the host; this is the measurement the fix needs (the top growers, then PYTEST_WORKER_MB).
     # Runs after a failed or crashed shard too: a worker killed for memory is exactly the one worth reading.
     - name: Report worker memory growth (#23051)
+      continue-on-error: true  # a measurement never decides the shard
       timeout-minutes: 5
       if: ${{ !cancelled() }}
       run: |
@@ -1440,6 +1441,7 @@ jobs:
           --label "python-suite shard ${{ matrix.shard }}/${{ strategy.job-total }}" >> "$GITHUB_STEP_SUMMARY"
 
     - name: Upload the worker memory growth records (#23051)
+      continue-on-error: true  # a measurement never decides the shard
       timeout-minutes: 5
       if: ${{ !cancelled() }}
       uses: actions/upload-artifact@v7.0.2

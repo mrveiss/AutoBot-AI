@@ -7,8 +7,9 @@
 On the self-hosted host each xdist worker grows to about 2 GB over a shard, and that growth, not the test count,
 decides how many workers fit. What was missing is the measurement: which test files grow a worker the most. Loaded
 with ``-p repo_tests.worker_rss_growth`` and armed by ``PYTEST_RSS_DIR``; unset, it does nothing, so a local run is
-unaffected. Each worker writes ``<dir>/rss-<worker>.json`` when its session ends: one record per module it ran, with
-the worker's resident set before the module's first test and after its last, the delta and the worker's peak so far.
+unaffected. Each worker appends to ``<dir>/rss-<worker>.jsonl`` one line per module as the module closes, with the
+worker's resident set before the module's first test and after its last, the delta and the worker's peak so far. A
+killed worker keeps the lines of the modules it finished; the one it was in is not recorded.
 ``scripts/ci/rss_growth_report.py`` ranks them. The loadscope scheduler gives a worker whole modules, one after the
 other, so a module's delta is that worker's growth across the module.
 
@@ -66,9 +67,15 @@ def module_of(nodeid: str) -> str:
 class GrowthTracker:
     """Closes a module's record when the next test belongs to another module, and at the end of the session."""
 
-    def __init__(self, worker: str, meter: Callable[[], Optional[tuple[int, int]]] = read_rss_kb) -> None:
+    def __init__(
+        self,
+        worker: str,
+        meter: Callable[[], Optional[tuple[int, int]]] = read_rss_kb,
+        directory: Optional[Path] = None,
+    ) -> None:
         self.worker = worker
         self.meter = meter
+        self.directory = directory
         self.records: list[ModuleGrowth] = []
         self._open: Optional[ModuleGrowth] = None
 
@@ -91,14 +98,14 @@ class GrowthTracker:
         current, peak = self._reading()
         self._open.end_kb, self._open.peak_kb = current, peak
         self.records.append(self._open)
+        if self.directory is not None:
+            self._append(self._open)
         self._open = None
 
-    def dump(self, directory: Path) -> Path:
-        directory.mkdir(parents=True, exist_ok=True)
-        path = directory / f"rss-{self.worker}.json"
-        rows = [{**asdict(r), "delta_kb": r.delta_kb} for r in self.records]
-        path.write_text(json.dumps(rows), encoding="utf-8")
-        return path
+    def _append(self, record: ModuleGrowth) -> None:
+        self.directory.mkdir(parents=True, exist_ok=True)
+        with open(self.directory / f"rss-{self.worker}.jsonl", "a", encoding="utf-8") as handle:
+            handle.write(json.dumps({**asdict(record), "delta_kb": record.delta_kb}) + "\n")
 
 
 _tracker: Optional[GrowthTracker] = None
@@ -111,7 +118,7 @@ def pytest_configure(config) -> None:
     if not directory or (worker is None and getattr(config.option, "numprocesses", None)):
         _tracker = None  # unset, or the xdist controller, which runs no test itself
         return
-    _tracker = GrowthTracker(worker or "main")
+    _tracker = GrowthTracker(worker or "main", directory=Path(directory))
 
 
 def pytest_runtest_logstart(nodeid, location) -> None:
@@ -122,4 +129,3 @@ def pytest_runtest_logstart(nodeid, location) -> None:
 def pytest_sessionfinish(session, exitstatus) -> None:
     if _tracker is not None:
         _tracker.finish()
-        _tracker.dump(Path(os.environ[DIR_ENV]))
