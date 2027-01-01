@@ -147,7 +147,12 @@ async def import_json_secrets(
             report.failed.append(f"{secret_id}: decrypt failed ({type(exc).__name__})")
             unreadable.append(UnreadableRow(secret_id, vault, row.get("name")))
             continue
-        secret, grant = _build_secret_grant({**row, "id": secret_id}, plaintext, root_key)
+        try:
+            secret, grant = _build_secret_grant({**row, "id": secret_id}, plaintext, root_key)
+        except (ValueError, TypeError) as exc:  # an expiry date that is not a date
+            report.failed.append(f"{secret_id}: unreadable row ({type(exc).__name__})")
+            unreadable.append(UnreadableRow(secret_id, vault, row.get("name")))
+            continue
         pending.append(PendingSecret(secret_id, secret, grant, plaintext))
 
     await persist_by_name(session, pending, root_key=root_key, report=report, unreadable=unreadable)

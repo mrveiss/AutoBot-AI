@@ -153,6 +153,24 @@ async def test_bad_ciphertext_reported_not_batch_abort(session, tmp_path):
     assert ok_id not in "".join(report.failed)
 
 
+async def test_an_unreadable_expiry_fails_its_row_and_blocks_its_name(session, tmp_path):
+    ok_id, twin_id, bad_id = (str(uuid.uuid4()) for _ in range(3))
+    path = _write_store(
+        tmp_path,
+        {
+            ok_id: _row(ok_id, "ok", "v"),
+            twin_id: _row(twin_id, "shared", "v"),
+            bad_id: _row(bad_id, "shared", "v", expires_at="next spring"),
+        },
+    )
+
+    report = await import_json_secrets(session, secrets_path=path, fernet=_FERNET, root_key=_ROOT)
+    await session.commit()
+    assert report.imported == 1 and report.failed == [f"{bad_id}: unreadable row (ValueError)"]
+    (clash,) = report.clashes
+    assert clash.source_ids == (twin_id,) and clash.unreadable_ids == (bad_id,)
+
+
 async def test_import_never_logs_secret_value(session, tmp_path, caplog):
     """No plaintext secret value appears in logs or the failure report during import."""
     sid = str(uuid.uuid4())

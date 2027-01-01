@@ -9,7 +9,7 @@ order never choose between different copies. So an importer hands every readable
 
 * one content (the same value, type and expiry) and a free name: one row is created, and the other legacy ids
   are reported as held by it;
-* one content and one existing row that already holds that value: nothing is written, the ids are reported as held;
+* one content and one existing active row with the same content: nothing is written, the ids are reported as held;
 * anything else, including a legacy row under that name which could not be read: nothing is written for that
   name, and every id is reported for a person to decide.
 
