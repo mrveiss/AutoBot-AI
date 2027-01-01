@@ -1255,7 +1255,7 @@ def _fetch_problems_from_chromadb(
     """
     # Before the `try` below, which logs and swallows: a missing source is a caller bug.
     where_filter = {"$and": [{"type": "problem"}, {"source_id": require_source_id(source_id, "report problems query")}]}
-    code_collection = get_code_collection()
+    code_collection = get_code_collection(source_id)
     problems = []
 
     if not code_collection:

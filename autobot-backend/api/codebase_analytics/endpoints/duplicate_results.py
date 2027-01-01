@@ -81,7 +81,7 @@ def _get_chromadb_fallback(error_msg: str, source_id: str) -> dict | None:
         Fallback result dict or None if unavailable
     """
     source_id = require_source_id(source_id, "duplicate fallback query")
-    code_collection = get_code_collection()
+    code_collection = get_code_collection(source_id)
     if not code_collection:
         return None
 

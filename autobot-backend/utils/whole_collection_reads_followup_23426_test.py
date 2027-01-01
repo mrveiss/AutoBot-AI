@@ -54,7 +54,7 @@ def _metas(n):
 
 def _count(col, monkeypatch):
     monkeypatch.setattr(analytics_code, "METADATA_PAGE_SIZE", PAGE)
-    monkeypatch.setattr("api.codebase_analytics.storage.get_code_collection", lambda: col)
+    monkeypatch.setattr("api.codebase_analytics.storage.get_code_collection", lambda *_: col)
     return analytics_code._security_issue_count("src")
 
 
