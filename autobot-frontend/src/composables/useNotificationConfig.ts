@@ -21,6 +21,7 @@ import { createLogger } from '@/utils/debugUtils';
 import { useLoadingState } from '@/composables/useLoadingState';
 import apiClient from '@/utils/ApiClient';
 import type { NotificationChannel, NotificationEvent } from '@/types/_generated/workflow';
+import { ownValue } from '@autobot/ui';
 
 const logger = createLogger('NotificationConfig');
 
@@ -168,13 +169,9 @@ export function useNotificationConfig() {
   }
 
   function toggleChannel(event: string, channel: string): void {
-    const list = (config.value.channels[event] ??= []);
-    const idx = list.indexOf(channel);
-    if (idx >= 0) {
-      list.splice(idx, 1);
-    } else {
-      list.push(channel);
-    }
+    const { channels } = config.value;
+    const list = ownValue(channels, event, []);
+    channels[event] = list.includes(channel) ? list.filter((c) => c !== channel) : [...list, channel];
   }
 
   return {

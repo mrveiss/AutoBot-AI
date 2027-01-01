@@ -40,6 +40,16 @@ _DEFAULT_ALLOWED_ROOTS: tuple[str, ...] = (FLEET_INSTALL_ROOT,)
 #: line-frozen call site can add it via its *existing* import line (#15238).
 PROJECT_ALLOWED_ROOTS: tuple[str, ...] = (str(project_root()),)
 
+#: The directory, under the project root's ``data``, that holds AutoBot's own checkouts of registered code
+#: sources, one per source id. ``SKIP_DIRS`` carries the same name, so a scan of a parent leaves them out.
+CODE_SOURCES_DIR_NAME = "code-sources"
+
+
+def code_sources_base() -> Path:
+    """Where AutoBot keeps its own checkout of each registered code source."""
+    return project_root() / "data" / CODE_SOURCES_DIR_NAME
+
+
 # Characters rejected outright in sandbox-relative user paths (Issue #326).
 # Single source of truth for the sandbox resolver shared by files.py and
 # sandbox_files.py (#11844).
@@ -156,6 +166,46 @@ def validate_path(
         return resolved
 
     raise ValueError("Path is outside allowed directories")
+
+
+def enters_code_sources(path: str | Path, root: str | Path) -> bool:
+    """True when *path* lies in the managed checkouts although *root* does not (#12358).
+
+    Each checkout under :func:`code_sources_base` belongs to one code source, which has its own owner. A
+    root above them (the project root) therefore does not authorise a path inside one of them; a root that
+    is itself a checkout does.
+    """
+    base = os.path.realpath(code_sources_base())
+    return Path(os.path.realpath(path)).is_relative_to(base) and not Path(os.path.realpath(root)).is_relative_to(base)
+
+
+def stays_in_root(path: str | Path, root: str | Path) -> bool:
+    """True when the real *path* is inside the real *root* and in no managed checkout that *root* is not (#12358).
+
+    For a path a walk or a glob produced: a ``..`` in the pattern or a link in the tree can lead out of the
+    root although the path still starts with it.
+    """
+    inside = Path(os.path.realpath(path)).is_relative_to(os.path.realpath(root))
+    return inside and not enters_code_sources(path, root)
+
+
+def validate_source_path(user_path: str, root: str | Path) -> Path:
+    """:func:`validate_path` under one source's *root*, without the checkouts of other sources (#12358)."""
+    resolved = validate_path(user_path, allowed_roots=[str(root)])
+    if enters_code_sources(resolved, root):
+        raise ValueError("Path is outside allowed directories")
+    return resolved
+
+
+def validate_project_path(user_path: str, *, must_exist: bool = False) -> Path:
+    """:func:`validate_path` under the project root, without the managed source checkouts (#12358).
+
+    A request that names a path has no source to authorise, so it may not name a source's checkout.
+    """
+    resolved = validate_path(user_path, PROJECT_ALLOWED_ROOTS, must_exist=must_exist)
+    if enters_code_sources(resolved, project_root()):
+        raise ValueError("Path is outside allowed directories")
+    return resolved
 
 
 def validate_relative_path(

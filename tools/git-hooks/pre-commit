@@ -96,13 +96,56 @@ fi
 
 # NUL-delimited so a staged path containing a space or newline still round-
 # trips correctly into the array below.
+# A listing that fails refuses the commit: it must not read as "nothing staged".
+STAGED_LIST=$(mktemp) && git diff --cached --name-only --diff-filter=ACMR -z >"$STAGED_LIST" || {
+    printf "${RED}[pre-commit]${NC} cannot list the staged files; commit refused.\n" >&2
+    exit 1
+}
 STAGED_FILES=()
 while IFS= read -r -d '' f; do
     STAGED_FILES+=("$f")
-done < <(git diff --cached --name-only --diff-filter=ACMR -z)
+done <"$STAGED_LIST"
+rm -f "$STAGED_LIST"
 
+# While a merge is being finished, keep only the files that differ from every
+# parent: a file taken unchanged from one side is not new work (#24335).
+# On any failure STAGED_FILES stays as it was: check more, never fewer.
+narrow_to_merge_work() {
+    local heads list parent f kept next
+    heads=$(git rev-parse --git-path MERGE_HEAD) || return 0
+    [ -f "$heads" ] || return 0
+    local -A differs 2>/dev/null || return 0
+    list=$(mktemp) || return 0
+    kept=("${STAGED_FILES[@]}")
+    # One line per parent; an octopus merge has several.
+    while read -r parent || [ -n "$parent" ]; do
+        # T too: a type change against this parent is still a difference.
+        git diff --cached --name-only --diff-filter=ACMRT -z "$parent" -- >"$list" || { rm -f "$list"; return 0; }
+        differs=()
+        while IFS= read -r -d '' f; do differs["$f"]=1; done <"$list"
+        next=()
+        for f in ${kept[@]+"${kept[@]}"}; do
+            [ -n "${differs["$f"]+x}" ] && next+=("$f")
+        done
+        kept=(${next[@]+"${next[@]}"})
+    done <"$heads"
+    rm -f "$list"
+    STAGED_FILES=(${kept[@]+"${kept[@]}"})
+}
+
+if [ "${#STAGED_FILES[@]}" -gt 0 ]; then
+    narrow_to_merge_work
+fi
+
+# No file to pass but something to commit (deletions, or a merge that adds no
+# new work): the always_run hooks still have to run. An empty --files would mean
+# "every staged file", so name a path that cannot exist; pre-commit drops it.
 if [ "${#STAGED_FILES[@]}" -eq 0 ]; then
-    exit 0
+    merge_head=$(git rev-parse --git-path MERGE_HEAD) || merge_head=""
+    if [ -n "$merge_head" ] && [ ! -f "$merge_head" ] && git diff --cached --quiet; then
+        exit 0
+    fi
+    STAGED_FILES=(/dev/null/no-file)
 fi
 
 pre-commit run --hook-stage pre-commit --files "${STAGED_FILES[@]}"

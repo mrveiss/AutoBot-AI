@@ -3,7 +3,7 @@
 // Author: mrveiss
 
 <script setup lang="ts">
-import { BaseAlert, BaseDrawer } from '@autobot/ui'
+import { BaseAlert, BaseDrawer, ownValue } from '@autobot/ui'
 /**
  * NPUDetailsPanel - Slide-out panel for NPU node details
  *
@@ -77,7 +77,7 @@ const deviceTypeLabel = computed(() => {
     'nvidia-gpu': 'NVIDIA Graphics Processing Unit',
     'amd-gpu': 'AMD Graphics Processing Unit',
   }
-  return labels[props.npuStatus.capabilities.deviceType] ?? props.npuStatus.capabilities.deviceType
+  return ownValue(labels, props.npuStatus.capabilities.deviceType, props.npuStatus.capabilities.deviceType)
 })
 
 const lastHealthCheck = computed(() => {

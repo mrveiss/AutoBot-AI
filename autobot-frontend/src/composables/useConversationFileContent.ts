@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /** Reading a conversation's files: the text for the editor, and the bytes as a download (#21226). */
 
-import { saveBlob } from '@autobot/ui'
+import { requireOk, saveBlob } from '@autobot/ui'
 import { createLogger } from '@/utils/debugUtils'
 import { failureText, hasTarget, tr, type ConversationFileContext } from './conversationFileContext'
 
@@ -29,7 +29,7 @@ export function useConversationFileContent(ctx: ConversationFileContext) {
       const response = await ctx.api.callRaw('get', '/api/conversation-files/conversation/{session_id}/download/{file_id}', {
         path: { session_id: session, file_id: fileId },
       })
-      const blob = await response.blob()
+      const blob = await (await requireOk(response)).blob()
       // Use provided filename or get from file list
       const name = filename || ctx.files.value.find((f) => f.file_id === fileId)?.filename || `file_${fileId}`
       saveBlob(blob, name)

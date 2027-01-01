@@ -8,6 +8,8 @@
  * the cards show.
  */
 
+import { ownValue } from '@autobot/ui'
+
 export const SMELL_SEVERITIES = ['critical', 'high', 'medium', 'low'] as const
 export type SmellSeverity = (typeof SMELL_SEVERITIES)[number]
 
@@ -36,13 +38,14 @@ const severityOf = (smell: CountableSmell): SmellSeverity => {
 }
 
 export function summarizeSmells(smells: readonly CountableSmell[]): SmellSummary {
-  const summary: SmellSummary = { total: smells.length, bySeverity: emptySeverityCounts(), byType: {} }
+  const summary: SmellSummary = { total: smells.length, bySeverity: emptySeverityCounts(), byType: Object.create(null) }
   for (const smell of smells) {
     const sev = severityOf(smell)
     const type = smell.smell_type || 'unknown'
     summary.bySeverity[sev]++
-    summary.byType[type] ??= emptySeverityCounts()
-    summary.byType[type][sev]++
+    const counts = ownValue(summary.byType, type, emptySeverityCounts())
+    counts[sev]++
+    summary.byType[type] = counts
   }
   return summary
 }

@@ -14,6 +14,7 @@ import importlib.util
 from pathlib import Path
 
 import pytest
+import yaml
 
 _MODULE = Path(__file__).with_name("check_gating_precommit_hooks.py")
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -172,3 +173,22 @@ def test_the_workflow_runs_one_hook_id_per_precommit_invocation():
         "the gating step interpolates the whole id list into one `pre-commit run`; "
         "that is a usage error for any list longer than one"
     )
+
+
+def test_every_gating_hook_is_runnable_in_the_stage_the_workflow_asks_for(gate):
+    """#24335: a gating hook without the manual stage would print no result line, and fail the job."""
+    config = yaml.safe_load(_REAL_CONFIG.read_text(encoding="utf-8"))
+    stages = {hook["id"]: hook.get("stages", []) for repo in config["repos"] for hook in repo["hooks"]}
+    workflow = (_REPO_ROOT / ".github" / "workflows" / "_gate-precommit.yml").read_text(encoding="utf-8")
+
+    assert "--hook-stage manual >> precommit-gating.txt" in workflow
+    assert [hook_id for hook_id in gate.GATING_HOOK_IDS if "manual" not in stages[hook_id]] == []
+
+
+def test_the_path_filter_check_left_the_commit_stage_but_not_ci():
+    """#24335: its CI step has no condition, so it runs on every run of the job."""
+    workflow = yaml.safe_load((_REPO_ROOT / ".github" / "workflows" / "_gate-precommit.yml").read_text("utf-8"))
+    steps = workflow["jobs"]["precommit-config"]["steps"]
+    runs = [s for s in steps if "check_workflow_path_filters.py" in s.get("run", "")]
+
+    assert len(runs) == 1 and "if" not in runs[0]

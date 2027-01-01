@@ -9,6 +9,8 @@
  * The one place a UI literal is the correct answer, so it lives once, here.
  */
 
+import { ownValue } from './ownValue'
+
 /** Endonyms for the locales both apps ship. */
 export const LOCALE_ENDONYMS: Readonly<Record<string, string>> = {
   ar: 'العربية',
@@ -31,5 +33,5 @@ export interface LocaleOption {
 
 /** Options for the given locale codes, each labelled by its endonym (the code if unknown). */
 export function localeOptions(codes: readonly string[]): LocaleOption[] {
-  return codes.map((code) => ({ code, label: LOCALE_ENDONYMS[code] ?? code }))
+  return codes.map((code) => ({ code, label: ownValue(LOCALE_ENDONYMS, code, code) }))
 }

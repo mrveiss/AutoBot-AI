@@ -364,6 +364,20 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_CONVERSATION_FILE_GONE_CHAT_MIN_AGE_SECONDS",
+        type=int,
+        default=86400,
+        range=(0, None),
+        description=(
+            "Seconds a file must be stored before it can count as left behind by a deleted chat, so that a chat "
+            "that is not written yet is not taken for a deleted one (conversation_file_gone_chat.py, #24033)."
+        ),
+        component="conversation_files",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_CONVERSATION_FILE_CLEANUP_COOLDOWN_SECONDS",
         type=int,
         default=86400,
@@ -510,6 +524,28 @@ register_env_var(
         ),
         component="knowledge",
         range=(1, 10000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KB_TENANT_GROUPS_FAILURE_SECONDS",
+        type=int,
+        default=5,
+        description="Seconds a failed team-membership lookup is remembered before the team service is asked again.",
+        component="knowledge",
+        range=(0, 300),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KB_TENANT_GROUPS_TIMEOUT_SECONDS",
+        type=float,
+        default=2.0,
+        description="Seconds one team-membership lookup may take before it counts as failed.",
+        component="knowledge",
+        range=(0.1, 30.0),
     )
 )
 

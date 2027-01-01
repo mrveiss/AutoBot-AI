@@ -12,6 +12,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useProbeBackedHealth } from '@/composables/useProbeBackedHealth'
 import { PROBE_NAMES } from '@/types/probe-names'
+import { ownValue } from '@autobot/ui'
 
 const { t } = useI18n()
 
@@ -82,7 +83,7 @@ function statusBadgeClass(status: string): string {
     degraded: 'yellow',
     down: 'red',
   }
-  const variant: BadgeVariant = variants[status] ?? 'gray'
+  const variant: BadgeVariant = ownValue(variants, status, 'gray')
   const map: Record<BadgeVariant, string> = {
     green: 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300',
     yellow: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300',
@@ -99,11 +100,11 @@ function statusLabel(status: string): string {
     down: t('admin.systemHealth.down'),
     unavailable: t('admin.systemHealth.unavailable'),
   }
-  return map[status] ?? status
+  return ownValue(map, status, status)
 }
 
 function isLive(source: string, backend: string): boolean {
-  return (health.value?.live[source] ?? []).includes(backend)
+  return ownValue(health.value?.live, source, []).includes(backend)
 }
 
 // ---------------------------------------------------------------------------

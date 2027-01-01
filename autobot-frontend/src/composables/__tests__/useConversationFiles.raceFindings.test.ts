@@ -42,7 +42,7 @@ describe('preview races (#21337)', () => {
     vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window)
     window.URL.createObjectURL = vi.fn(() => 'blob:x')
     window.URL.revokeObjectURL = vi.fn()
-    rawRequest.mockResolvedValue({ blob: async () => new Blob(['x']) })
+    rawRequest.mockResolvedValue({ ok: true, blob: async () => new Blob(['x']) })
   })
 
   it('a cancelled bytes preview closes its tab instead of navigating it', async () => {
@@ -51,7 +51,7 @@ describe('preview races (#21337)', () => {
     rawRequest.mockImplementation(() => new Promise((r) => { release = r }))
     const pending = f.previewFile('a')
     f.closePreview()
-    release({ blob: async () => new Blob(['x']) })
+    release({ ok: true, blob: async () => new Blob(['x']) })
     await pending
     expect(tab.location.href).toBe('')
     expect(tab.close).toHaveBeenCalled()
