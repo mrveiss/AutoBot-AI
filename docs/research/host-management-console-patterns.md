@@ -374,7 +374,7 @@ below is between two descendants of overlapping ideas, not between AutoBot and s
 - **Hidden cost / direction reversed:** the reference builds the HTTP API *on top of* the CLI, which
   inherits string-typed parameters, an exit-code-only error model and no per-scope authz — all
   things the SLM already does better with FastAPI + Pydantic + RBAC. **Condition: invert it.**
-  Generate the CLI *from* the existing OpenAPI schema (`scripts/dump_openapi.py` already exists) and
+  Generate the CLI *from* the existing OpenAPI schema (`scripts/audit_api_wiring.py --dump-slm-openapi` dumps it) and
   route it over the Unix-socket listener that `services/local_admin_socket.py` established, so the
   CLI inherits the typed models and the audit log instead of bypassing them.
 - **Effort:** moderate.

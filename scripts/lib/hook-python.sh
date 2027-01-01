@@ -26,13 +26,14 @@
 #     With none, prints a message naming the required version to stderr and
 #     returns 1 -- it never hands back an older interpreter to fail later.
 #     --root defaults to the checkout this file lives in.
-# - resolve_pinned_python --constraints FILE --pins "NAME..." --requirements "FILE..." [--root DIR]
+# - resolve_pinned_python --constraints FILE --pins "NAME..." --requirements "FILE..." [--root DIR] [--no-install]
 #     resolve_repo_python, then require every NAME to be installed at its exact FILE pin (#22937). A
 #     matching interpreter is used as-is. Otherwise a private venv holding the requirements under those
 #     constraints is built once in ${XDG_CACHE_HOME:-$HOME/.cache}/autobot/hook-venvs/<key>, atomically
 #     (temp dir + mv -T), and reused until the key changes. The key hashes the schema pin lines, the whole
 #     -r/-c include closure of the requirement files (so a nested file or a constraints change rebuilds),
 #     the base interpreter's major.minor and the machine type. Stale entries are pruned after a build.
+#     With --no-install (CI, #22926) a mismatch fails instead: nothing is built or downloaded.
 
 if [ -n "${_AUTOBOT_HOOK_PYTHON_LOADED:-}" ]; then
     return 0
@@ -228,13 +229,14 @@ _hook_venv_build() {
 }
 
 resolve_pinned_python() {
-    local root="$_AUTOBOT_PYTHON_LIB_DIR/../.." constraints="" pins="" REQS="" py venv key
+    local root="$_AUTOBOT_PYTHON_LIB_DIR/../.." constraints="" pins="" REQS="" py venv key no_install=""
     while [ $# -gt 0 ]; do
         case "$1" in
             (--root) root="$2"; shift 2 ;;
             (--constraints) constraints="$2"; shift 2 ;;
             (--pins) pins="$2"; shift 2 ;;
             (--requirements) REQS="$2"; shift 2 ;;
+            (--no-install) no_install=1; shift ;;
             (*) echo "resolve_pinned_python: unknown argument '$1'" >&2; return 2 ;;
         esac
     done
@@ -242,6 +244,10 @@ resolve_pinned_python() {
     py="$(resolve_repo_python --root "$root")" || return 1
     # shellcheck disable=SC2086  # PINS is a space-separated name list
     if (cd "$root" && _hook_python_pins_match "$py" "$constraints" $pins); then printf '%s' "$py"; return 0; fi
+    if [ -n "$no_install" ]; then
+        echo "hook-python: $py does not carry the pins of $pins in $constraints; --no-install builds nothing" >&2
+        return 1
+    fi
     # shellcheck disable=SC2086
     key="$(cd "$root" && _hook_venv_key "$py" "$constraints" $pins)" || return 1
     venv="$(_hook_cache_home)/autobot/hook-venvs/$key"

@@ -8,20 +8,18 @@
 # cleaned dead aliases, and #10829's route renames never reached it — all
 # because a stale api.ts still type-checks.
 #
-# This job regenerates api.ts from the authoritative backend schema
-# (app.openapi(), same recipe as the API wiring audit) using the pinned
-# openapi-typescript, then `git diff --exit-code`. If it drifts, the diff is
-# non-empty and this gate goes red — run `npm run gen:types` against a running
-# backend and commit the result.
+# This job regenerates api.ts with scripts/regen-generated-api-types.sh, the one recipe
+# (#22926; schema dumped offline from the app, pinned openapi-typescript), then
+# `git diff --exit-code`. If it drifts, the diff is non-empty and this gate goes
+# red — run that script and commit the result; no running backend is needed.
 #
-# #12662: a second job (verify-generated-types-slm) applies the identical
-# recipe to autobot-slm-frontend/src/types/generated/api.ts, generated from
-# autobot-slm-backend's OpenAPI schema via scripts/dump_openapi.py (no live
-# server needed — it imports `main.app` directly). Before this job existed,
-# the SLM generated file had zero CI freshness guard and had already drifted
-# 283 diff lines from the live backend schema (schema renames + new fields)
-# despite zero consumers importing it — see #12662 for the cross-language
-# NodeStatus drift this closes.
+# #12662: a second job (verify-generated-types-slm) runs the same script for
+# autobot-slm-frontend/src/types/generated/api.ts, generated from
+# autobot-slm-backend's OpenAPI schema (it imports `main.app` directly). Before
+# this job existed, the SLM generated file had zero CI freshness guard and had
+# already drifted 283 diff lines from the live backend schema (schema renames +
+# new fields) despite zero consumers importing it — see #12662 for the
+# cross-language NodeStatus drift this closes.
 #
 # #14885: both filters also watch autobot_shared/**/*.py, and the per-product
 # split between them is preserved. Neither used to, while BOTH generated files
@@ -33,9 +31,9 @@
 #     re-export shim over it (#12647), and both committed api.ts files carry
 #     those component schemas. Editing one field there changes both.
 #   * autobot_shared/openapi_schema.normalize_pattern_anchors is applied to the
-#     spec by scripts/audit_api_wiring.py (used by BOTH dump modes in this
-#     workflow) and by autobot-slm-backend/scripts/dump_openapi.py. It rewrites
-#     the published schema, so a change to it changes both outputs.
+#     spec by scripts/audit_api_wiring.py (used by BOTH dumps the recipe
+#     runs). It rewrites the published schema, so a change to it changes both
+#     outputs.
 #
 # So a change confined to autobot_shared/ could alter either generated api.ts
 # while this workflow computed "nothing to verify" and self-skipped — and
@@ -154,33 +152,6 @@ jobs:
           fi
           echo "workflow.ts is fresh."
 
-      - name: Dump authoritative OpenAPI schema
-        run: |
-          set -o pipefail
-          export PYTHONPATH="$PWD:$PWD/autobot-backend:${PYTHONPATH:-}"
-          mkdir -p data logs static config
-          # The schema the contract is generated from, without the audit-only x-websocket-paths extension,
-          # so it matches exactly what the live server serves to `npm run gen:types` (and what the offline
-          # `npm run gen:types:openapi` writes locally) (#12363).
-          if ! python scripts/audit_api_wiring.py --dump-openapi openapi.json --no-websocket-paths; then
-            echo "::error::Backend OpenAPI dump failed — cannot verify generated types."
-            echo "Two causes exit here (#23076): the backend does not import cleanly in CI (see startup-import-smoke),"
-            echo "or publishable_spec refused a spec pattern; the stderr lines above name which defect it was."
-            exit 1
-          fi
-
-      # #13572: reject absolute-path schema defaults here, where the contract has
-      # just been built, rather than paying for a second app.openapi().
-      #
-      # This runs BEFORE the diff below on purpose. An absolute-path default makes
-      # the contract host-dependent, so it surfaces as a spurious generated-types
-      # diff on whichever runner regenerated it — an unactionable failure that has
-      # already happened twice (#13357). Failing here names the offending field.
-      - name: Check no schema default is an absolute filesystem path (#13572)
-        run: |
-          export PYTHONPATH="$PWD:$PWD/autobot-backend:${PYTHONPATH:-}"
-          python scripts/check_openapi_absolute_defaults.py --contract openapi.json
-
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
@@ -197,16 +168,30 @@ jobs:
           CYPRESS_INSTALL_BINARY: '0'
         run: npm ci
 
+      # #22926: the one recipe (dump, then openapi-typescript), on the venv and node_modules prepared above.
+      # openapi.json is kept for the absolute-default check below.
       - name: Regenerate api.ts from authoritative schema
-        working-directory: autobot-frontend
-        run: npx --no-install openapi-typescript ../openapi.json -o src/types/generated/api.ts --additional-properties
+        run: scripts/regen-generated-api-types.sh --no-install --schema-out openapi.json main
+
+      # #13572: reject absolute-path schema defaults here, on the contract just built, rather than paying
+      # for a second app.openapi().
+      #
+      # This runs BEFORE the diff below on purpose. An absolute-path default makes
+      # the contract host-dependent, so it surfaces as a spurious generated-types
+      # diff on whichever runner regenerated it — an unactionable failure that has
+      # already happened twice (#13357). Failing here names the offending field.
+      - name: Check no schema default is an absolute filesystem path (#13572)
+        run: |
+          export PYTHONPATH="$PWD:$PWD/autobot-backend:${PYTHONPATH:-}"
+          python scripts/check_openapi_absolute_defaults.py --contract openapi.json
 
       - name: Fail if generated types drifted
         run: |
           if ! git diff --exit-code autobot-frontend/src/types/generated/api.ts; then
             echo "::error::autobot-frontend/src/types/generated/api.ts is stale."
             echo "The backend OpenAPI schema changed but the committed generated types were not updated."
-            echo "Fix: run 'npm run gen:types' against a running backend and commit src/types/generated/api.ts."
+            echo "Fix: run 'scripts/regen-generated-api-types.sh main' from the repository root and commit the result."
+            echo "No running backend, Redis or other service is needed."
             exit 1
           fi
           echo "autobot-frontend generated types (api.ts and workflow.ts) are fresh."
@@ -237,7 +222,7 @@ jobs:
       - name: Fail if api.ts carries conflict markers (#22821)
         run: |
           if grep -nE '^(<<<<<<< |=======$|>>>>>>> )' autobot-slm-frontend/src/types/generated/api.ts; then
-            echo "::error::stale generated api.ts - it carries merge conflict markers. Regenerate with 'npm run gen:types:openapi && npm run gen:types' in autobot-slm-frontend and commit the result; never hand-merge it."
+            echo "::error::stale generated api.ts - it carries merge conflict markers. Regenerate with 'npm run gen:types' in autobot-slm-frontend and commit the result; never hand-merge it."
             exit 1
           fi
 
@@ -259,20 +244,6 @@ jobs:
           python -m pip install --upgrade pip setuptools wheel
           python -m pip install -r autobot-slm-backend/requirements.txt --prefer-binary
 
-      - name: Dump authoritative SLM OpenAPI schema
-        run: |
-          set -o pipefail
-          mkdir -p data logs static config autobot-slm-backend/data
-          export PYTHONPATH="$PWD:$PWD/autobot-slm-backend:${PYTHONPATH:-}"
-          # The dumper writes the file `npm run gen:types:openapi` produces locally, so the two cannot disagree.
-          if ! python scripts/audit_api_wiring.py \
-            --dump-slm-openapi autobot-slm-frontend/openapi.json --no-websocket-paths; then
-            echo "::error::SLM backend OpenAPI dump failed — cannot verify generated types."
-            echo "Two causes exit here (#23076): the SLM backend does not import cleanly in CI (see startup-import-smoke),"
-            echo "or publishable_spec refused a spec pattern; the stderr lines above name which defect it was."
-            exit 1
-          fi
-
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
@@ -285,15 +256,15 @@ jobs:
         run: npm ci
 
       - name: Regenerate api.ts from authoritative schema
-        working-directory: autobot-slm-frontend
-        run: npx --no-install openapi-typescript openapi.json -o src/types/generated/api.ts --additional-properties
+        run: scripts/regen-generated-api-types.sh --no-install slm
 
       - name: Fail if generated types drifted
         run: |
           if ! git diff --exit-code autobot-slm-frontend/src/types/generated/api.ts; then
             echo "::error::autobot-slm-frontend generated types are stale."
             echo "The SLM backend OpenAPI schema changed but the committed generated types were not updated."
-            echo "Fix: run 'npm run gen:types:openapi && npm run gen:types' in autobot-slm-frontend and commit the result."
+            echo "Fix: run 'scripts/regen-generated-api-types.sh slm' from the repository root and commit the result."
+            echo "No running backend, Redis or other service is needed."
             exit 1
           fi
           echo "SLM generated types are fresh."

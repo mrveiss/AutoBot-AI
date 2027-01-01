@@ -8,7 +8,7 @@ written by Ansible as 0600 autobot:autobot, and python-dotenv *raises*
 PermissionError on an env_file that exists but cannot be read (it only skips
 *missing* ones silently). Since ``settings = Settings()`` runs at import time,
 that made any unprivileged import of config.py a hard crash, so
-``scripts/dump_openapi.py`` and ``audit_api_wiring.py --dump-slm-openapi`` were
+``audit_api_wiring.py --dump-slm-openapi`` was
 unrunnable except under sudo.
 
 CI never caught it because the file does not exist on GitHub runners, so dotenv

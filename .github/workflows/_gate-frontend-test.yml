@@ -105,11 +105,11 @@ jobs:
         working-directory: autobot-frontend
         run: |
           # Fails if someone edits src/types/generated/api.ts by hand.
-          # Full drift detection (regenerate against live backend, diff)
-          # runs separately where a backend is available — see
+          # Full drift detection (regenerate offline, diff) is the
+          # verify-generated-types gate — see
           # docs/developer/frontend-type-generation.md.
           test -f src/types/generated/api.ts || (
-            echo "Missing src/types/generated/api.ts — run 'npm run gen:types' against a running backend and commit the result."
+            echo "Missing src/types/generated/api.ts — run 'scripts/regen-generated-api-types.sh main' (no running backend needed) and commit the result."
             exit 1
           )
           npm run verify:types

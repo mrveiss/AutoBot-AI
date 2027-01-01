@@ -20,8 +20,8 @@ The failure is invisible to unit tests, which run from a repo-root cwd where
 by absolute path with an interpreter whose `sys.path` does not already contain the
 repo root -- which is exactly how ansible invokes it.
 
-`dump_openapi.py` already carried the correct shape and its reasoning; this guard
-pins it as a rule rather than leaving the next author to rediscover it. Backend
+`sync_deletion_planner.py` now carries the correct shape; this guard pins it as a
+rule rather than leaving the next author to rediscover it. Backend
 root precedes the repo root so the backend package wins over a repo-root shim of
 the same name.
 """
@@ -79,7 +79,7 @@ def _syspath_insertions(tree: ast.AST) -> list[ast.AST]:
     the token -- a guard satisfiable without the thing it guards being true.
 
     One hop of indirection is followed, because the canonical shape in this repo
-    (`dump_openapi.py`, and the fix this guard pins) inserts a loop variable:
+    (`sync_deletion_planner.py`) inserts a loop variable:
 
         for _path in (str(_REPO_ROOT), str(_BACKEND_ROOT)):
             sys.path.insert(0, _path)

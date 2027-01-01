@@ -98,6 +98,17 @@ def test_a_mismatch_builds_the_pinned_venv_once_and_reuses_it(env: dict[str, str
     assert [p.name for p in cache.iterdir()] == [Path(first.stdout).parent.parent.name], "no temp dirs left"
 
 
+def test_no_install_refuses_a_mismatch_and_builds_nothing(env: dict[str, str]) -> None:
+    """CI passes --no-install (#22926): a prepared interpreter off its pins fails, no second venv."""
+    cmd = (
+        f'. "{_RESOLVER}"; resolve_pinned_python --root "$ROOT" --constraints constraints.txt '
+        f'--pins "{_PINS}" --requirements reqs.txt --no-install'
+    )
+    done = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, env=env, check=False)  # nosec B603 B607
+    assert done.returncode == 1 and done.stdout == "" and "--no-install" in done.stderr, done.stderr
+    assert not _installs(env) and not Path(env["XDG_CACHE_HOME"]).exists()
+
+
 def test_a_changed_pin_builds_a_new_venv(env: dict[str, str]) -> None:
     first = _resolve(env)
     constraints = Path(env["ROOT"]) / "constraints.txt"

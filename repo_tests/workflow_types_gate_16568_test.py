@@ -99,18 +99,18 @@ def test_the_required_gate_regenerates_then_diffs_workflow_ts():
     regen = next(i for i, s in enumerate(steps) if _GEN_SCRIPT_REL in s.get("run", ""))
     diff = next(i for i, s in enumerate(steps) if f"git diff --exit-code {_WORKFLOW_TS}" in s.get("run", ""))
     assert regen < diff, "the diff must run after the regeneration it judges"
-    dump = next(i for i, s in enumerate(steps) if "--dump-openapi" in s.get("run", ""))
+    dump = next(i for i, s in enumerate(steps) if "regen-generated-api-types.sh" in s.get("run", ""))
     assert diff < dump, "workflow.ts must be judged before the whole-backend OpenAPI dump can mask it"
 
 
 def test_each_openapi_dump_failure_names_both_causes():
     """A dump exits 1 on an import failure AND on a refused spec pattern (publishable_spec); name both (#23076)."""
-    text = _VERIFY.read_text(encoding="utf-8")
+    text = (_ROOT / "scripts/regen-generated-api-types.sh").read_text(encoding="utf-8")
     messages = re.findall(r'echo "::error::[^"]*OpenAPI dump failed[^"]*"\n(?:\s*echo "[^"]*"\n)+', text)
-    assert len(messages) == 2, "backend and SLM dump steps each carry one failure message"
-    for message in messages:
-        assert "does not import cleanly" in message
-        assert "publishable_spec refused a spec pattern" in message
+    assert len(messages) == 1, "the recipe carries the one failure message (#22926)"
+    assert "does not import cleanly" in messages[0]
+    assert "publishable_spec refused a spec pattern" in messages[0]
+    assert "dump_failed Backend" in text and 'dump_failed "SLM backend"' in text
 
 
 def test_no_new_required_context_was_added():

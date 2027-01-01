@@ -23,7 +23,7 @@
  * produced from the SLM backend's own Pydantic models and CI-guarded by
  * `verify-generated-types-slm`. Do not hand-declare these — a backend schema
  * change must surface here as a type error, not as a silent runtime mismatch.
- * Re-run `npm run gen:types:openapi && npm run gen:types` after a backend change.
+ * Re-run `npm run gen:types` after a backend change.
  */
 
 import slmApiClient from '@/utils/ApiClient'

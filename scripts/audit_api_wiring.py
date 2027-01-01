@@ -50,6 +50,7 @@ import json
 import os
 import re
 import sys
+import traceback
 import urllib.request
 from collections import defaultdict
 from pathlib import Path
@@ -191,15 +192,13 @@ def dump_slm_openapi(out_path: str, include_websocket_paths: bool = True) -> int
     try:
         from main import app  # type: ignore
 
-        # Must match autobot-slm-backend/scripts/dump_openapi.py exactly: CI
-        # regenerates through THIS path and diffs against the file the other
-        # path produced, so any divergence is reported as stale generated types.
         spec = publishable_spec(app.openapi())  # codegen dump only (#22742, #22745)
         # Same runtime+static WebSocket union as dump_openapi() (GH#9864, #12381).
         if include_websocket_paths:
             ws = _runtime_websocket_paths(app) | static_websocket_paths(SLM_BACKEND)
             spec["x-websocket-paths"] = sorted(ws)
     except Exception as e:  # noqa: BLE001
+        traceback.print_exc()  # the type and place, not only the message
         print(f"[dump-slm-openapi] FAILED to build app: {e}", file=sys.stderr)
         return 1
     out.write_text(json.dumps(spec, indent=2, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")
