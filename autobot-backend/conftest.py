@@ -41,7 +41,7 @@ from testkit.module_stubs import make_pkg_stub as _make_pkg_stub
 from testkit.module_stubs import real_load_and_bind as _real_load_and_bind
 from testkit.provider_key_vault_state import empty_reachable_provider_key_vault  # noqa: F401 -- autouse
 from testkit.redis_management_stub import install_redis_management_stubs
-from testkit.redis_standin import ScopedRedisClient, import_real_redis_client
+from testkit.redis_standin import ScopedRedisClient, import_real_redis_client, wants_live_redis
 from testkit.requirements_report import pytest_report_header  # noqa: F401 -- pytest hook
 from testkit.singleton_state import fake_session_lease, reset_feature_flags_singleton  # noqa: F401 -- autouse
 from testkit.torch_stub import configure_absent_torch_stub, install_absent_torch_stubs
@@ -699,6 +699,7 @@ _real_load_and_bind(
 # code_intelligence submodule stubs — code_intelligence itself is stubbed above
 # (its __init__ has Python-3.10-incompatible annotations), so submodule imports
 # from api/*.py need their own stubs with the right symbol names.
+# Stays stubbed (#13181): its relative import would run code_intelligence/__init__ here, over the stubs.
 _ci_anti_stub = _make_pkg_stub("code_intelligence.anti_pattern_detector")
 _ci_anti_stub.AntiPatternDetector = MagicMock()  # type: ignore[attr-defined]
 _ci_anti_stub.AntiPatternSeverity = MagicMock()  # type: ignore[attr-defined]
@@ -723,7 +724,8 @@ sys.modules["code_intelligence.anti_pattern_detector"] = _ci_anti_stub
 # so import-time behaviour for api/*.py is never worse than the old hand-written stub.
 # #21004: merge_conflict_resolver imports the canonical code_intelligence.python_files, so that
 # leaf is real-loaded first (the real package __init__ stays unexecuted).
-for _leaf in ("python_files", "merge_conflict_resolver"):
+# #13181: redis_optimizer and precommit_analyzer too, as api/ route modules bind their names at import.
+for _leaf in ("python_files", "merge_conflict_resolver", "redis_optimizer", "precommit_analyzer"):
     _real_load_and_bind(f"code_intelligence.{_leaf}", backend_root / "code_intelligence" / f"{_leaf}.py")
 
 # NOTE (#13111): every entry below that also owns a colocated ``<name>_test.py`` is
@@ -748,7 +750,6 @@ for _leaf in ("python_files", "merge_conflict_resolver"):
 # keeps the stub list to modules that actually need one.
 for _ci_sub in [
     "code_intelligence.performance_analyzer",
-    "code_intelligence.redis_optimizer",
     "code_intelligence.security",  # real package loaded by code_intelligence/conftest.py (#9856)
     "code_intelligence.security_analyzer",
     "code_intelligence.code_evolution_miner",
@@ -757,7 +758,6 @@ for _ci_sub in [
     "code_intelligence.log_pattern_miner",
     "code_intelligence.multi_language_scanner",
     "code_intelligence.pattern_analysis",
-    "code_intelligence.precommit_analyzer",
     "code_intelligence.shell_analyzer",
     "code_intelligence.typescript_analyzer",
     "code_intelligence.vue_analyzer",
@@ -1205,7 +1205,7 @@ def pytest_runtest_protocol(item, nextitem):  # noqa: ANN001, ANN201
     autobot_shared.redis_client import get_redis_client`` on every call — so the
     name is resolved when the test runs, not when its module was imported.
     """
-    if not _is_backend_item(item):
+    if not _is_backend_item(item) or wants_live_redis(item):
         yield
         return
     holder = f"run:{item.nodeid}"

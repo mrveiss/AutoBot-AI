@@ -22,7 +22,6 @@ Architecture:
     └─ topic_cache:<uuid> → JSON list of serialised chunks
 """
 
-import asyncio
 import json
 import time
 import uuid
@@ -34,6 +33,7 @@ import numpy as np
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.singleton_factory import async_lazy_singleton
 from services.semantic_query_cache import delete_chroma_entry
 from utils.async_initializable import AsyncInitializable
 
@@ -392,16 +392,16 @@ class TopicRetrievalCache(AsyncInitializable):
 # Global singleton
 # ---------------------------------------------------------------------------
 
-_instance: TopicRetrievalCache | None = None
-_instance_lock = asyncio.Lock()
+
+async def _build_topic_retrieval_cache() -> TopicRetrievalCache:
+    """The cache once its setup was tried, kept even without its collection (a choice, #24257).
+
+    Without Chroma it is degraded by design: every lookup is a miss, the management routes still
+    answer, and no query repeats a connect that just failed.
+    """
+    cache = TopicRetrievalCache()
+    await cache.initialize()
+    return cache
 
 
-async def get_topic_retrieval_cache() -> TopicRetrievalCache:
-    """Get or create the global TopicRetrievalCache singleton."""
-    global _instance
-    if _instance is None:
-        async with _instance_lock:
-            if _instance is None:
-                _instance = TopicRetrievalCache()
-                await _instance.initialize()
-    return _instance
+get_topic_retrieval_cache = async_lazy_singleton(_build_topic_retrieval_cache)

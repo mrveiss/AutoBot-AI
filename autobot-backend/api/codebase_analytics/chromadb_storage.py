@@ -299,8 +299,8 @@ async def _recreate_chromadb_collection(task_id: str, source_id: str | None = No
     db_path = str(chromadb_data_dir())
     try:
         client = await get_async_default_client(db_path=db_path, allow_reset=False, anonymized_telemetry=False)
-        metadata = {"description": CODE_COLLECTION_DESCRIPTION}
-        collection = await client.get_or_create_collection(name=name, metadata=metadata)
+        collection_metadata = {"description": CODE_COLLECTION_DESCRIPTION}
+        collection = await client.get_or_create_collection(name=name, metadata=collection_metadata)
         set_run_generation(source_id, name)
         return collection
     except Exception as e:
