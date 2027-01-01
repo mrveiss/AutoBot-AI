@@ -388,6 +388,27 @@ async def test_a_second_restore_to_the_same_node_is_refused_and_one_to_another_n
     await again
 
 
+@pytest.mark.parametrize(("service_type", "refused"), [("redis", True), ("postgres", False)])
+async def test_a_restore_is_refused_while_a_redis_backup_of_the_node_runs(service_type, refused):
+    end, tasks = asyncio.Event(), []
+
+    def _start(coro, name):
+        tasks.append(asyncio.create_task(coro, name=name))
+        return tasks[-1]
+
+    row = _FakeBackup("overlap", status="pending", node="node-overlap", svc=service_type)
+    await backup_jobs.commit_and_start(_fake_db([row]), row, end.wait, _start)
+
+    started = backup_jobs.start_restore("earlier", "node-overlap", end.wait, _start, "job-overlap")
+
+    assert started is not refused
+    end.set()
+    await asyncio.gather(*tasks)
+    again, task = _restoring("earlier", "node-overlap")
+    again.set()
+    await task
+
+
 async def test_the_shutdown_waits_until_a_running_restore_has_cleaned_up():
     """uvicorn ends the process without cancelling tasks: Redis stays off unless the shutdown does it."""
     started, ended = asyncio.Event(), []

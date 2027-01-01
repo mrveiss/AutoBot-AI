@@ -186,7 +186,7 @@ async def restore_backup(
     job_id = str(uuid.uuid4())[:16]
     job = functools.partial(_run_restore, job_id, backup_id, backup.node_id)
     if not backup_jobs.start_restore(backup_id, backup.node_id, job, fire_and_forget, job_id):
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A restore is already running on this node")
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A Redis backup or restore is already running")
 
     logger.info("Restore started: %s from backup %s", job_id, backup_id)
     return BackupRestoreResponse(

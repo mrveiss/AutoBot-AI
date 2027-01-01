@@ -21,6 +21,9 @@ restore that worked. Nothing here or elsewhere in the SLM removes it: the operat
 Others can start Redis while it is meant to be off: a person, a playbook, the SLM's own restart
 of failed services, or systemd, for a unit that wants Redis. They can't be kept away, so after
 each exchange of the data file the unit is asked whether it is still off.
+
+The answer to the operator is put together in one place, :class:`_Outcome`, from what was asked
+on the node. What nobody could ask is said to be unknown.
 """
 
 from __future__ import annotations
@@ -31,7 +34,7 @@ import functools
 import re
 import shlex
 import uuid
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Tuple
@@ -43,6 +46,14 @@ from services.backup_checksum import backup_file_checksum
 from services.backup_file import BACKUP_NOT_ON_SERVER, BACKUP_UNREADABLE, file_on_server
 from services.backup_ssh import COMMAND_TIMED_OUT, run_command, scp_upload_command, ssh_base_command, systemctl_redis
 from services.redis_cli_auth import config_get_values, redis_cli_auth
+from services.redis_restore_files import (
+    RestoreFiles,
+    files_in_listing,
+    put_back_command,
+    stage_command,
+    swap_command,
+    what_is_left,
+)
 from services.redis_save import save_redis_data
 from services.role_units import REDIS_UNIT
 from services.service_restart import ServiceActionRefused, agreed_action
@@ -60,6 +71,11 @@ _LOADING_POLL_S = 3  # seconds between two questions while Redis loads its data
 _RECOVERY_TRIES = 3  # a lost connection or a cancel uses one up
 _RECOVERY_PAUSE_S = 5  # seconds before the next try
 _UPLOAD_PARENT = "/tmp"  # the upload gets a fresh directory of its own (0700) below it
+
+#: What is known about Redis's unit. A start or a stop that is under way counts as running.
+_RUNNING, _STOPPED, _UNKNOWN = "running", "stopped", "unknown"
+_UNIT_STATES = {"active": _RUNNING, "inactive": _STOPPED, "failed": _STOPPED}
+_UNIT_STATES |= dict.fromkeys(("activating", "reloading", "refreshing", "deactivating"), _RUNNING)
 
 _SHA256_LINE = re.compile(r"^\\?([0-9a-f]{64}) ", re.MULTILINE)
 
@@ -88,49 +104,6 @@ class _SshTarget:
     ) -> Tuple[bool, str]:
         """Run the shell line *command* on the node; (success, output)."""
         return await run_command([*self.base(), command], timeout=timeout, stdin=stdin)
-
-
-@dataclass(frozen=True)
-class _RestoreFiles:
-    """The names one restore uses on the node, all in Redis's own directory so that a move is a rename."""
-
-    data_file: str
-    token: str
-    saved_at: str = ""  # when Redis was asked for the save before the stop
-
-    @property
-    def staged(self) -> str:
-        """The complete copy of the backup, until it takes the data file's place."""
-        return f"{self.data_file}.restore-{self.token}"
-
-    @property
-    def previous(self) -> str:
-        """The data Redis had before."""
-        return f"{self.data_file}.before-restore-{self.token}"
-
-    @property
-    def as_of(self) -> str:
-        """How recent the previous data is."""
-        return f"all of it up to {self.saved_at}; later changes only if Redis saved them when it stopped"
-
-    @property
-    def unused(self) -> str:
-        """The staged copy on the way back, out of reach of a swap that is still to come."""
-        return f"{self.data_file}.unused-restore-{self.token}"
-
-    @property
-    def returning(self) -> str:
-        """A second name of the previous data, until it takes the data file's place."""
-        return f"{self.data_file}.returning-{self.token}"
-
-    @property
-    def rejected(self) -> str:
-        """What lay in the data file's place when the restore was undone: the restored data."""
-        return f"{self.data_file}.failed-restore-{self.token}"
-
-    @property
-    def upload_dir(self) -> str:
-        return f"{_UPLOAD_PARENT}/slm-restore-{self.token}"
 
 
 async def restore_redis_backup(backup: "Backup", node: "Node", storage_dir: Path) -> Tuple[bool, str]:
@@ -181,38 +154,50 @@ async def _ask_redis(ssh: _SshTarget, *commands: str) -> Tuple[bool, str]:
     return await ssh.run(auth.remote(*commands), timeout=_REDIS_CLI_TIMEOUT_S, stdin=auth.stdin)
 
 
-async def _files_of_running_redis(ssh: _SshTarget) -> _RestoreFiles:
-    """Ask Redis where it keeps its data; refuses when it does not say, or would not keep what a dump holds."""
+async def _where_redis_keeps_data(ssh: _SshTarget, *more: str) -> Tuple[str, str, list[str]]:
+    """(data file, "yes" or "no" for the append-only file, the lines of the answer, with that to *more* commands).
+
+    What Redis did not say is empty.
+    """
     names = ("dir", "dbfilename", "appendonly")
-    ok, output = await _ask_redis(ssh, *(f"CONFIG GET {name}" for name in names), "INFO replication")
+    ok, output = await _ask_redis(ssh, *(f"CONFIG GET {name}" for name in names), *more)
     values = config_get_values(output, *names) if ok else {}
     directory, file_name = values.get("dir", ""), values.get("dbfilename", "")
-    if not PurePosixPath(directory).is_absolute() or not file_name or "/" in file_name:
+    said = PurePosixPath(directory).is_absolute() and file_name and "/" not in file_name
+    data_file = str(PurePosixPath(directory) / file_name) if said else ""
+    return data_file, values.get("appendonly", ""), [line.strip() for line in output.splitlines()]
+
+
+async def _files_of_running_redis(ssh: _SshTarget) -> RestoreFiles:
+    """Ask Redis where it keeps its data; refuses when it does not say, or would not keep what a dump holds."""
+    data_file, appendonly, lines = await _where_redis_keeps_data(ssh, "INFO replication")
+    if not data_file:
         raise _RestoreRefused("Redis on the node did not say where it keeps its data")
-    if values.get("appendonly") != "no":
+    if appendonly != "no":
         raise _RestoreRefused(
             "Redis on the node keeps an append-only file. At a start it loads that file and not the restored one, "
             "so the restore would change nothing"
         )
-    if "role:master" not in (line.strip() for line in output.splitlines()):
+    if "role:master" not in lines:
         raise _RestoreRefused(
             "Redis on the node is a replica, or did not say that it is none. A replica takes the data of its master "
             "again after a start, so the restore would change nothing: restore on the master"
         )
     token = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:12]}"
-    return _RestoreFiles(data_file=str(PurePosixPath(directory) / file_name), token=token)
+    return RestoreFiles(data_file=data_file, token=token)
 
 
-async def _stage(ssh: _SshTarget, files: _RestoreFiles, backup_path: str, checksum: str) -> None:
+async def _stage(ssh: _SshTarget, files: RestoreFiles, backup_path: str, checksum: str) -> None:
     """Copy the backup beside Redis's data under its own name and compare it there; leaves nothing behind if not."""
-    upload = f"{files.upload_dir}/upload.rdb"
+    upload_dir = f"{_UPLOAD_PARENT}/slm-restore-{files.token}"
+    upload = f"{upload_dir}/upload.rdb"
     try:
-        ok, output = await ssh.run(f"mkdir -m 700 -- {shlex.quote(files.upload_dir)}")
+        ok, output = await ssh.run(f"mkdir -m 700 -- {shlex.quote(upload_dir)}")
         if ok:
             copy = scp_upload_command(ssh.host, ssh.user, ssh.port, backup_path, upload)
             ok, output = await run_command(copy, timeout=RESTORE_STEP_TIMEOUT_S)
         if ok:
-            ok, output = await ssh.run(_stage_command(files, upload), timeout=RESTORE_STEP_TIMEOUT_S)
+            ok, output = await ssh.run(stage_command(files, upload), timeout=RESTORE_STEP_TIMEOUT_S)
         if not ok:
             raise _RestoreRefused(f"The backup could not be copied to the node: {output.strip()}")
         ok, output = await ssh.run(f"sudo sha256sum -- {shlex.quote(files.staged)}", timeout=RESTORE_STEP_TIMEOUT_S)
@@ -223,10 +208,10 @@ async def _stage(ssh: _SshTarget, files: _RestoreFiles, backup_path: str, checks
         await _remove_own_copy(ssh, files.staged)
         raise
     finally:
-        await _remove_own_copy(ssh, upload, directory=files.upload_dir)
+        await _remove_own_copy(ssh, upload, directory=upload_dir)
 
 
-async def _ready_to_stop(ssh: _SshTarget, files: _RestoreFiles, agreed: contextlib.ExitStack) -> _RestoreFiles:
+async def _ready_to_stop(ssh: _SshTarget, files: RestoreFiles, agreed: contextlib.ExitStack) -> RestoreFiles:
     """Have Redis save, and enter into *agreed* that it may be stopped and started; *files* with the save's time.
 
     The save comes after the staging: one that worked also shows that the disk has room for both. The stop and every
@@ -247,17 +232,6 @@ async def _ready_to_stop(ssh: _SshTarget, files: _RestoreFiles, agreed: contextl
     return replace(files, saved_at=saved_at)
 
 
-def _stage_command(files: _RestoreFiles, upload: str) -> str:
-    """Move the upload into Redis's directory: owner as that directory, mode as the present data file."""
-    staged, data_file = shlex.quote(files.staged), shlex.quote(files.data_file)
-    directory = shlex.quote(str(PurePosixPath(files.data_file).parent))
-    return (
-        f"sudo cp -- {shlex.quote(upload)} {staged} && sudo chown --reference={directory} -- {staged} && "
-        f"if sudo test -e {data_file}; then sudo chmod --reference={data_file} -- {staged}; "
-        f"else sudo chmod 640 -- {staged}; fi"
-    )
-
-
 async def _remove_own_copy(ssh: _SshTarget, *paths: str, directory: str | None = None) -> None:
     """Best-effort removal of copies this restore made; the stored backup they came from is untouched."""
     command = f"sudo rm -f -- {' '.join(shlex.quote(path) for path in paths)}"
@@ -274,30 +248,79 @@ async def _remove_own_copy(ssh: _SshTarget, *paths: str, directory: str | None =
 # --- from the stop on --------------------------------------------------------
 
 
-async def _switch_over(ssh: _SshTarget, files: _RestoreFiles) -> Tuple[bool, str]:
+@dataclass(frozen=True)
+class _Outcome:
+    """What is known once a restore has ended, and the one place that puts it into words."""
+
+    files: RestoreFiles
+    left: list[str] | None  # the files of this restore on the node; None: it did not list them
+    state: str  # _RUNNING, _STOPPED or _UNKNOWN
+    detail: str  # Redis's status, or what went wrong last
+    restored: bool = False
+    in_place: bool = False  # the data file is the previous one
+    confirmed: bool = False  # Redis answers, and said that it keeps its data in the data file
+    elsewhere: str = ""  # Redis answers, and said that it keeps its data somewhere else
+
+    def text(self) -> str:
+        if self.restored:
+            said = f"Restore completed. Redis status: {self.detail}"
+        else:
+            said = self._after_the_way_back()
+        return f"{said}{what_is_left(self.files, self.left)}"
+
+    def _after_the_way_back(self) -> str:
+        files = self.files
+        if self.confirmed:
+            return f"Redis runs on the data it had before ({files.as_of})"
+        if self.elsewhere:
+            return (
+                f"Redis runs, but not on the data it had before: {self.elsewhere}. That data is in "
+                f"{files.data_file} ({files.as_of})"
+            )
+        if self.in_place:
+            redis = {
+                _RUNNING: "Redis is running, but did not confirm that it serves the data it had before",
+                _STOPPED: "Redis is stopped",
+                _UNKNOWN: "Redis may be stopped: the node did not say whether it runs",
+            }[self.state]
+            return f"{redis} ({self.detail}). That data is in its place in {files.data_file} ({files.as_of})"
+        redis = {
+            _RUNNING: "Redis is running and may be serving the restored data",
+            _STOPPED: "Redis is stopped",
+            _UNKNOWN: "The node did not say whether Redis runs: if it does, it may be serving the restored data",
+        }[self.state]
+        return (
+            f"The data Redis had before could not be put back ({self.detail}). {redis}. That data is in "
+            f"{files.previous} or, if that file does not exist, still in {files.data_file} ({files.as_of})"
+        )
+
+
+async def _switch_over(ssh: _SshTarget, files: RestoreFiles) -> Tuple[bool, str]:
     """Stop Redis, give it the staged file, start it; on any failure run it on its previous data again."""
     moved = False
     try:
         await _stop_redis_for_restore(ssh)
         moved = True  # before the command: one that is cut off here may still be carried out on the node
-        kept = await _put_in_place(ssh, files)
-        if not await _redis_is_off(ssh):  # it may have loaded its old data before the swap
-            raise _StepFailed("Something else started Redis during the restore")
+        ok, output = await ssh.run(swap_command(files))
+        if not ok:
+            raise _StepFailed(f"Failed to move backup file: {output.strip()}")
+        await _require_redis_off(ssh)  # one that someone started may have loaded its old data before the swap
         ok, status = await _start_and_verify_redis(ssh)
         if not ok:
             raise _StepFailed(status)
+        if elsewhere := await _data_elsewhere(ssh, files):
+            raise _StepFailed(f"Redis did not load the restored file: {elsewhere}")
     except BaseException as exc:
         if not isinstance(exc, (_StepFailed, asyncio.CancelledError)):
             logger.exception("Restore failed after Redis was asked to stop")
-        outcome = await _run_on_previous_data(ssh, files, moved)
+        outcome = (await _run_on_previous_data(ssh, files, moved)).text()
         reason = str(exc) if isinstance(exc, _StepFailed) else "The restore was interrupted"
         logger.error("Restore failed: %s. %s", reason, outcome)
         if not isinstance(exc, Exception):
             raise
         return False, f"{reason}. {outcome}"
     logger.info("Restore completed on %s", ssh.host)
-    remains = f". The data Redis had before is kept on the node as {files.previous} ({files.as_of})" if kept else ""
-    return True, f"Restore completed. Redis status: {status.strip()}{remains}"
+    return True, _Outcome(files, [files.previous], _RUNNING, status.strip(), restored=True).text()
 
 
 async def _stop_redis_for_restore(ssh: _SshTarget) -> None:
@@ -308,26 +331,25 @@ async def _stop_redis_for_restore(ssh: _SshTarget) -> None:
         raise _StepFailed(f"cannot restore: stop {REDIS_UNIT} on {ssh.host}: {out.strip()}")
 
 
-async def _redis_is_off(ssh: _SshTarget) -> bool:
-    """Whether the unit is down; an answer that did not come, and a start that is under way, count as no."""
-    _, output = await ssh.run(f"systemctl is-active -- {shlex.quote(REDIS_UNIT)}")
-    return output.split()[-1:] in (["inactive"], ["failed"])  # it exits with an error for both
+async def _unit_state(ssh: _SshTarget) -> str:
+    """``_RUNNING``, ``_STOPPED``, or ``_UNKNOWN`` when the node gave no answer that says it."""
+    _, output = await ssh.run(f"systemctl is-active -- {shlex.quote(REDIS_UNIT)}")  # an error exit for "inactive"
+    return _UNIT_STATES.get(output.split()[-1] if output.split() else "", _UNKNOWN)
 
 
-async def _put_in_place(ssh: _SshTarget, files: _RestoreFiles) -> bool:
-    """Give the staged file the data file's name; True when Redis had a data file, which is then kept.
+async def _require_redis_off(ssh: _SshTarget) -> None:
+    """Raise unless the node says that Redis is off."""
+    state = await _unit_state(ssh)
+    if state == _RUNNING:
+        raise _StepFailed("Something else started Redis during the restore")
+    if state != _STOPPED:
+        raise _StepFailed("The node did not say whether Redis stayed off during the restore")
 
-    The previous file gets its second name first and the rename replaces it in one step, so there is no moment
-    without a data file.
-    """
-    data_file, previous = shlex.quote(files.data_file), shlex.quote(files.previous)
-    ok, output = await ssh.run(  # "sudo true" first: a sudo that fails would answer the question with "no"
-        f"sudo true && if sudo test -e {data_file}; then sudo ln -T -- {data_file} {previous} && echo kept; fi && "
-        f"sudo mv -f -T -- {shlex.quote(files.staged)} {data_file}"
-    )
-    if not ok:
-        raise _StepFailed(f"Failed to move backup file: {output.strip()}")
-    return "kept" in output.split()
+
+async def _redis_answers(ssh: _SshTarget) -> Tuple[bool, str]:
+    """(whether Redis serves its data; what it said). While it loads, Redis answers LOADING instead of PONG."""
+    ok, output = await _ask_redis(ssh, "PING", "DBSIZE")
+    return ok and "PONG" in output, output
 
 
 async def _start_and_verify_redis(ssh: _SshTarget) -> Tuple[bool, str]:
@@ -340,38 +362,50 @@ async def _start_and_verify_redis(ssh: _SshTarget) -> Tuple[bool, str]:
     clock = asyncio.get_running_loop().time
     deadline = clock() + RESTORE_STEP_TIMEOUT_S
     while True:
-        success, output = await _ask_redis(ssh, "PING", "DBSIZE")
-        if success and "PONG" in output:  # while it loads, Redis answers LOADING instead
+        answers, output = await _redis_answers(ssh)
+        if answers:
             return True, output
         if clock() >= deadline:
             return False, f"Redis not healthy after the start: {output}"
         await asyncio.sleep(_LOADING_POLL_S)
 
 
-async def _run_on_previous_data(ssh: _SshTarget, files: _RestoreFiles, moved: bool) -> str:
-    """Start Redis on the data it had before; says what came of it.
+async def _data_elsewhere(ssh: _SshTarget, files: RestoreFiles) -> str:
+    """Where a started Redis has its data from, if not from the data file; empty when it is from there.
+
+    Settings that were changed while Redis ran and not written to its configuration are gone after a start.
+    """
+    data_file, appendonly, _ = await _where_redis_keeps_data(ssh)
+    if not data_file or not appendonly:
+        raise _StepFailed("Redis did not say after its start where it keeps its data")
+    if appendonly != "no":
+        return "since its start it keeps an append-only file, and loads that one"
+    return "" if data_file == files.data_file else f"since its start it keeps its data in {data_file}"
+
+
+async def _run_on_previous_data(ssh: _SshTarget, files: RestoreFiles, moved: bool) -> _Outcome:
+    """Start Redis on the data it had before.
 
     Called while an error or a cancel is on its way out, so neither ends it early: a try that is cut off is made
     again, and every command may run twice.
     """
-    way_back = _WayBack(ssh, files, put_back=not moved)
-    done, outcome, pause = False, "", 0
+    way_back = _WayBack(ssh, files, in_place=not moved)
+    pause = 0
     for _ in range(_RECOVERY_TRIES):
         try:
             await asyncio.sleep(pause)
             pause = _RECOVERY_PAUSE_S
-            done, outcome = await way_back.attempt()
-            if done:
-                break
+            await way_back.attempt()
+            break
         except asyncio.CancelledError:  # the caller re-raises the cancel it has, or is about to end anyway
             pause = 0  # the server may be stopping: no time to lose
-            outcome = outcome or "Starting Redis again was interrupted: check it on the node"
+            way_back.trouble = way_back.trouble or "starting Redis again was interrupted"
+        except _StepFailed as failed:
+            way_back.trouble = str(failed).strip()
         except Exception:
             logger.exception("Could not bring Redis back after a failed restore")
-            outcome = "Starting Redis again failed: check it on the node"
-    if done:  # only now: while they lie there they tell another try how far the swap and the way back got
-        await _remove_own_copy(ssh, files.staged, files.unused, files.returning, files.previous)
-    return outcome
+            way_back.trouble = "starting Redis again failed; the SLM's log says why"
+    return await way_back.outcome()
 
 
 @dataclass
@@ -379,54 +413,43 @@ class _WayBack:
     """Redis on its previous data again. What one try reached, the next does not undo."""
 
     ssh: _SshTarget
-    files: _RestoreFiles
-    put_back: bool  # the data file is the previous one: from here on Redis is started and asked, not stopped
-    aside: str = ""
+    files: RestoreFiles
+    in_place: bool  # the data file is the previous one: from here on Redis is started and asked, not stopped
+    confirmed: bool = False
+    elsewhere: str = ""
+    trouble: str = ""
+    tries: int = field(default=0, init=False)
 
-    async def attempt(self) -> Tuple[bool, str]:
-        """One try; (whether Redis runs on that data, what to say)."""
-        if not self.put_back and not await self._put_back():
-            return False, (
-                "The data Redis had before could not be put back, so Redis was not started on it: check the node. "
-                f"That data is in {self.files.previous} or, if that file does not exist, still in "
-                f"{self.files.data_file} ({self.files.as_of})"
-            )
+    async def attempt(self) -> None:
+        """One try; returns once Redis answers and has said where its data is from, else raises."""
+        self.tries += 1
+        if not self.in_place:
+            await self._put_back()
         ok, status = await _start_and_verify_redis(self.ssh)
-        if not ok:
-            return False, f"Redis was started again on the data it had before, but does not answer: {status.strip()}"
-        return True, f"Redis runs again on the data it had before ({self.files.as_of}){self.aside}"
+        if not ok and not (await _redis_answers(self.ssh))[0]:  # it may run although the start was refused
+            raise _StepFailed(status)
+        self.elsewhere = await _data_elsewhere(self.ssh, self.files)
+        self.confirmed = not self.elsewhere
 
-    async def _put_back(self) -> bool:
+    async def _put_back(self) -> None:
         """Stop Redis, which may run on the restored file by now, and undo the swap."""
-        ok, _ = await systemctl_redis(self.ssh.base(), "stop", timeout=RESTORE_STEP_TIMEOUT_S)
+        ok, output = await systemctl_redis(self.ssh.base(), "stop", timeout=RESTORE_STEP_TIMEOUT_S)
         if not ok:
-            return False
-        ok, output = await self.ssh.run(_put_back_command(self.files))
-        if not ok or not await _redis_is_off(self.ssh):
-            return False
-        self.put_back = True
-        if "set-aside" in output.split():
-            self.aside = f". The file that had taken its place is kept on the node as {self.files.rejected}"
-        return True
+            raise _StepFailed(f"Redis did not stop: {output}")
+        ok, output = await self.ssh.run(put_back_command(self.files, self.tries))
+        if not ok:
+            raise _StepFailed(f"the files could not be exchanged: {output}")
+        await _require_redis_off(self.ssh)
+        self.in_place = True
 
-
-def _put_back_command(files: _RestoreFiles) -> str:
-    """Undo the swap as far as it came: set the restored file aside and give the previous one its name back.
-
-    The staged copy is renamed first. A swap that was given up here may still be carried out on the node: it then
-    finds nothing to move. If it was faster, this rename fails, and the next try finds the restored file in place.
-    The previous file keeps its second name until Redis runs, because a Redis that someone started on the restored
-    data writes that over the data file when it is stopped; the next try then puts the previous one back again.
-    """
-    data_file, previous = shlex.quote(files.data_file), shlex.quote(files.previous)
-    staged, unused = shlex.quote(files.staged), shlex.quote(files.unused)
-    rejected, returning = shlex.quote(files.rejected), shlex.quote(files.returning)
-    return (  # "sudo true" first: a sudo that fails would answer every question below with "no"
-        f"sudo true && if sudo test -e {staged}; then sudo mv -f -T -- {staged} {unused}; fi && "
-        f"if ! sudo test -e {unused} && ! sudo test -e {rejected} && sudo test -e {data_file}; "
-        f"then sudo mv -n -T -- {data_file} {rejected}; fi && "
-        f"if sudo test -e {rejected} && sudo test -e {previous} && ! sudo test {data_file} -ef {previous}; "
-        f"then sudo rm -f -- {returning} && sudo ln -T -- {previous} {returning} && "
-        f"sudo mv -f -T -- {returning} {data_file}; fi && "
-        f"if sudo test -e {rejected}; then echo set-aside; fi"
-    )
+    async def outcome(self) -> _Outcome:
+        """Ask the node for what is not known yet. The files that served the way back go once Redis runs."""
+        files, state = self.files, _RUNNING
+        if self.confirmed:
+            await _remove_own_copy(self.ssh, files.staged, files.unused, files.previous)
+        elif not self.elsewhere:
+            state = await _unit_state(self.ssh)
+        ok, listing = await self.ssh.run(f"sudo ls -- {shlex.quote(files.directory)}")
+        left = files_in_listing(files, listing) if ok else None
+        known = {"in_place": self.in_place, "confirmed": self.confirmed, "elsewhere": self.elsewhere}
+        return _Outcome(files, left, state, self.trouble, **known)

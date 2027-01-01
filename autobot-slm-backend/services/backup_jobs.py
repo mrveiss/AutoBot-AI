@@ -10,7 +10,8 @@ set below answers exactly that question: after a restart it is empty, and so is
 the set of tasks. The SLM runs as one uvicorn process (no ``--workers``).
 
 A restore is held in the same set, by the backup it reads and by the node it writes to: the one keeps the file
-from being removed, the other keeps a second restore away.
+from being removed, the other keeps a second restore away. A Redis backup holds its node as well. The two must not
+overlap: the backup would save the restored data, which may be taken out again, and pass for one of the node's own.
 """
 
 from __future__ import annotations
@@ -19,6 +20,8 @@ import asyncio
 from collections.abc import Callable, Coroutine
 from typing import TYPE_CHECKING
 
+from status_enums import BackupServiceType
+
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,8 +29,9 @@ if TYPE_CHECKING:
 
 #: How the task of a restore is named; its job id follows.
 _RESTORE_TASK = "restore:"
-#: Backup ids, and the two holds of each restore (:func:`_restore_holds`).
-_held: set[str] = set()
+_BACKUP_ON = "backup-on"
+#: Backup ids, the two holds of each restore (:func:`_restore_holds`), and (``_BACKUP_ON``, node, backup id).
+_held: set[str | tuple[str, str, str]] = set()
 
 
 def _restore_holds(backup_id: str, node_id: str) -> tuple[str, str]:
@@ -49,8 +53,20 @@ def restore_running(backup_id: str) -> bool:
     return f"restore-of:{backup_id}" in _held
 
 
+def node_has_restore(node_id: str) -> bool:
+    """Whether a restore to *node_id* is under way, or about to start. Asked by a job that holds the node itself."""
+    return f"restore-on:{node_id}" in _held
+
+
+def _node_has_backup(node_id: str) -> bool:
+    return any(hold[:2] == (_BACKUP_ON, node_id) for hold in _held)
+
+
 def _start_held(
-    holds: tuple[str, ...], job: Callable[[], Coroutine], start: Callable[..., asyncio.Future], name: str
+    holds: tuple[str | tuple[str, str, str], ...],
+    job: Callable[[], Coroutine],
+    start: Callable[..., asyncio.Future],
+    name: str,
 ) -> None:
     """Hand *job* to *start* and give *holds* up when its task has ended.
 
@@ -63,12 +79,12 @@ def _start_held(
 def start_restore(
     backup_id: str, node_id: str, job: Callable[[], Coroutine], start: Callable[..., asyncio.Future], job_id: str
 ) -> bool:
-    """Hand a restore to *start*; False, and nothing started, while the node has one already.
+    """Hand a restore to *start*; False, and nothing started, while the node has one, or a Redis backup, already.
 
     Not a coroutine on purpose: nothing else runs between the question and the hold.
     """
     holds = _restore_holds(backup_id, node_id)
-    if not _held.isdisjoint(holds):
+    if not _held.isdisjoint(holds) or _node_has_backup(node_id):
         return False
     _held.update(holds)
     try:
@@ -91,14 +107,20 @@ def running_restores() -> list[tuple[asyncio.Task, str]]:
 async def commit_and_start(
     db: "AsyncSession", backup: "Backup", job: Callable[[], Coroutine], start: Callable[..., asyncio.Future]
 ) -> None:
-    """Commit the pending *backup* and hand its job to *start*, holding the id from before the commit."""
+    """Commit the pending *backup* and hand its job to *start*, holding the id from before the commit.
+
+    One of Redis holds its node too. It is accepted during a restore there; its job then fails it at once, and the
+    reason is in its entry.
+    """
     backup_id = backup.backup_id
-    _held.add(backup_id)
+    on_node = [(_BACKUP_ON, backup.node_id, backup_id)] if backup.service_type == BackupServiceType.REDIS.value else []
+    holds = (backup_id, *on_node)
+    _held.update(holds)
     try:
         db.add(backup)
         await db.commit()
         await db.refresh(backup)
-        _start_held((backup_id,), job, start, f"backup:{backup_id}")
+        _start_held(holds, job, start, f"backup:{backup_id}")
     except BaseException:
-        _held.discard(backup_id)
+        _held.difference_update(holds)
         raise
