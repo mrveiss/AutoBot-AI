@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Dict, Iterator, List, Set, Tuple
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.status_enums import Severity
 
 logger = get_logger(__name__)
 
@@ -97,9 +98,9 @@ def _looping_components(graph: Dict[str, Set[str]]) -> List[Set[str]]:
 
 
 def _loop_entry(path: List[str]) -> Dict:
-    severity = "high" if len(path) <= 2 else "medium" if len(path) <= 4 else "low"
+    severity = Severity.HIGH if len(path) <= 2 else Severity.MEDIUM if len(path) <= 4 else Severity.LOW
     closed = path + path[:1]
-    return {"cycle": closed, "modules": closed, "length": len(path), "severity": severity}
+    return {"cycle": closed, "modules": closed, "length": len(path), "severity": severity.value}
 
 
 def find_import_loops(
