@@ -84,6 +84,7 @@ export default defineConfigWithVueTs(
     // #9693: Storybook build output is an untracked artifact (gitignored);
     // ignore it here too so local `npm run lint` matches CI.
     '**/storybook-static/**',
+    '**/storybook-static-kit/**',
     // #9693: generated code is not hand-maintained; eslint --fix strips the
     // generator's /* eslint-disable */ banner, breaking the
     // frontend-codegen-drift sync check (#7122).

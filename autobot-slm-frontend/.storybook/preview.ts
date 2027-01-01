@@ -11,6 +11,9 @@ import { createRouter, createMemoryHistory } from 'vue-router'
 import '../src/assets/styles/main.css'
 import '@autobot/ui/tokens'
 import '@autobot/ui/adapter'
+// The app's own i18n instance: components that call `$t`/`useI18n` cannot render without it.
+import i18n from '../src/i18n'
+import { sharedParameters } from '../../libs/autobot-ui/storybook/preview.mjs'
 
 document.documentElement.dataset.app = 'slm'
 
@@ -22,26 +25,18 @@ const router = createRouter({ history: createMemoryHistory(), routes: [] })
 setup((app) => {
   app.use(pinia)
   app.use(router)
+  app.use(i18n)
 })
 
 const preview: Preview = {
-  decorators: [
-    (story) => ({
-      components: { story },
-      setup() {
-        return {}
-      },
-      template: '<story />',
-    }),
-  ],
-  parameters: {
-    controls: {
-      matchers: {
-        color: /(background|color)$/i,
-        date: /Date$/i,
-      },
+  // English, whatever the browser's locale, as in the main app's Storybook.
+  loaders: [
+    async () => {
+      ;(i18n.global as unknown as { locale: string }).locale = 'en'
+      return {}
     },
-  },
+  ],
+  parameters: sharedParameters,
 }
 
 export default preview

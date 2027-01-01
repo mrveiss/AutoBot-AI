@@ -119,6 +119,7 @@ pids
 
 # === STORYBOOK BUILD OUTPUTS ===
 storybook-static/
+storybook-static-kit/
 
 # === TEMPORARY FOLDERS ===
 tmp/

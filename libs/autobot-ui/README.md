@@ -175,6 +175,19 @@ Groups: brand/interactive color, neutrals/chrome, status colors, focus, radius,
 elevation, typography, spacing, motion. The values there are **neutral fallbacks** so
 the kit renders unthemed in isolation (Storybook/tests) — apps override them.
 
+## Storybook
+
+```bash
+cd ../../autobot-frontend
+npm run storybook:kit         # kit stories only, port 6008
+npm run build-storybook:kit   # what CI runs
+```
+
+The configuration is `autobot-frontend/.storybook-kit`: Storybook is installed there, not here. The toolbar
+switches the token values (main app or SLM console) and the text direction. The SLM's stylesheet imports
+`tailwindcss`, so `autobot-slm-frontend` must be installed too. Every exported component has a `*.stories.ts`
+beside it. What the three Storybooks share is in [`storybook/`](./storybook); it must import nothing.
+
 ## Build
 
 ```bash

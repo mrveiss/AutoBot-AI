@@ -139,6 +139,24 @@ jobs:
           npm run build:embed
           node scripts/embed-size-budget.mjs
 
+      # #14783: Storybook is built as a check, in this job so that a failure turns the required context red.
+      # The app's own first; then the shared kit's (.storybook-kit), which also loads the SLM's stylesheet
+      # and so needs the SLM's installation for its `tailwindcss` import.
+      - name: Build the main app's Storybook (#14783)
+        timeout-minutes: 30
+        working-directory: autobot-frontend
+        run: npm run build-storybook -- --quiet
+
+      - name: Install the SLM dependencies the kit Storybook reads (#14783)
+        timeout-minutes: 30
+        working-directory: autobot-slm-frontend
+        run: npm ci
+
+      - name: Build the shared kit's Storybook (#14783)
+        timeout-minutes: 30
+        working-directory: autobot-frontend
+        run: npm run build-storybook:kit -- --quiet
+
       - name: Check i18n keys
         timeout-minutes: 30
         working-directory: autobot-frontend
@@ -221,6 +239,7 @@ jobs:
         run: |
           rm -rf autobot-frontend/node_modules || true
           rm -rf libs/autobot-ui/node_modules || true
+          rm -rf autobot-slm-frontend/node_modules || true
 
       - name: Release the memory lease (#22975)
         if: ${{ always() && runner.environment == 'self-hosted' }}

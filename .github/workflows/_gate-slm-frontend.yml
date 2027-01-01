@@ -187,6 +187,10 @@ jobs:
         # build:slm sets VITE_API_URL=/slm (the co-located base the vite config requires).
         run: npm run build:slm
 
+      - name: Build Storybook (#14783)
+        if: inputs.slm_frontend == 'true'
+        run: npm run build-storybook -- --quiet
+
       # #15667: this app's 55 vitest files — an entire suite, including the
       # #15640 regression guards — were invoked by no workflow at all. Every
       # `vitest` / `test:unit` reference in the other workflows belongs to

@@ -9,6 +9,7 @@ import i18n, { setLocale } from '../src/i18n';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { routes } from '../src/router';
 import { createPinia } from 'pinia';
+import { sharedParameters } from '../../libs/autobot-ui/storybook/preview.mjs';
 
 // The app's own route records on a memory history (#18694). Components that call
 // useRoute()/useRouter() or render <RouterLink :to="{ name }"> crashed without a router,
@@ -34,15 +35,7 @@ const preview: Preview = {
       return {};
     },
   ],
-  parameters: {
-    actions: { argTypesRegex: '^on[A-Z].*' },
-    controls: {
-      matchers: {
-        color: /(background|color)$/i,
-        date: /Date$/i,
-      },
-    },
-  },
+  parameters: sharedParameters,
 };
 
 export default preview;
