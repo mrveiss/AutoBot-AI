@@ -32,8 +32,9 @@ class TestEnergyGate:
 
 
 class TestDiscardIsDiagnosable:
-    def test_discarded_ingestion_is_logged_with_the_text(self, caplog):
+    def test_discarded_ingestion_is_logged_without_the_text(self, caplog):
         with caplog.at_level("INFO"):
             _reject_hallucinated_transcript("Thanks for watching!", "en", _SILENT)
 
-        assert "Thanks for watching!" in caplog.text
+        assert "Discarded hallucinated audio transcript" in caplog.text
+        assert "Thanks for watching!" not in caplog.text

@@ -337,3 +337,16 @@ async def test_the_time_allowed_per_piece_follows_the_length_used(tmp_path, monk
     monkeypatch.setattr(chunked_transcription, "transcribe_in_pieces", heard)
     await chunked_transcription.transcribe_long_recording(path, language="en")
     assert asked == [pipeline.inference_budget_seconds(0.5)]
+
+
+@pytest.mark.asyncio
+async def test_text_dropped_from_a_long_recording_is_not_logged(tmp_path, caplog):
+    path, _energy = await asyncio.to_thread(_recording, tmp_path / "talk.wav", [0.5] * 10)
+    model = MagicMock(return_value={"text": "Subtitles by the Amara.org community", "chunks": []})
+    caplog.set_level("INFO")
+
+    with patch.object(chunked_transcription, "_load_model", AsyncMock(return_value=model)):
+        transcript, _seconds = await chunked_transcription.transcribe_long_recording(path, language="en")
+
+    assert transcript.text == "" and "discarded transcript" in caplog.text
+    assert "Amara" not in caplog.text

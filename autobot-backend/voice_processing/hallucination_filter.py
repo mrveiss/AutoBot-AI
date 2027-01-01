@@ -264,8 +264,7 @@ def is_silence_hallucination(
 ) -> bool:
     """Return True when *transcript* must be discarded instead of becoming a turn.
 
-    Logs at INFO whenever it returns True — no transcript is ever dropped without a
-    diagnosable trace. The trace holds the discarded text unless *log_text* is False.
+    Every True is logged at INFO, so no transcript is dropped without a diagnosable trace.
 
     Args:
         transcript: Text returned by the STT backend.
@@ -281,10 +280,6 @@ def is_silence_hallucination(
     if reason is None:
         return False
 
-    logger.info(
-        "STT silence filter discarded transcript %s (language=%s): %s",
-        repr(transcript) if log_text else "(text not logged)",
-        language or "unknown",
-        reason,
-    )
+    shown = repr(transcript) if log_text else "(text not logged)"
+    logger.info("STT silence filter discarded transcript %s (language=%s): %s", shown, language or "unknown", reason)
     return True

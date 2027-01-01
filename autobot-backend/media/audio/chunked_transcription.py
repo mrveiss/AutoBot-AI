@@ -268,7 +268,9 @@ async def transcribe_long_recording(
         language=language,
         model_language=model_language,
         piece_timeout=pipeline.inference_budget_seconds(piece_seconds()),
-        keep=lambda text, rms: "" if is_silence_hallucination(text, language or None, rms=rms) else text,
+        keep=lambda text, rms: (
+            "" if is_silence_hallucination(text, language or None, rms=rms, log_text=False) else text
+        ),
     )
     if transcript is None:
         raise SpeechModelNotLoadedError("Voice processing unavailable: the Whisper pipeline could not be loaded.")
