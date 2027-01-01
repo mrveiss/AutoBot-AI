@@ -16,7 +16,7 @@ import { useFleetStore } from '@/stores/fleet'
 import type { SLMNode } from '@/types/slm'
 import { BaseAlert, BaseModal } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
-import { errorText } from '@/utils/errorText'
+import { failureText } from '@/stores/fleetContext'
 
 const { t } = useI18n()
 const props = defineProps<{
@@ -67,7 +67,7 @@ async function assignRole(): Promise<void> {
     emit('assigned')
     close()
   } catch (e) {
-    error.value = errorText(e, t('fleet.assignNPURoleModal.failedToAssignNpuRole'))
+    error.value = failureText(e, t('fleet.assignNPURoleModal.failedToAssignNpuRole'))
   } finally {
     loading.value = false
   }

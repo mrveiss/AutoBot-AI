@@ -33,6 +33,8 @@ export function useFleetIncompleteNotice(): void {
       // A poll clears the error before each read: the same failure again is news only after a good read.
       if (!failure || failure === failureAnnounced) return
       failureAnnounced = failure
+      // A change went before this read: the warning below tells the same failure, once.
+      if (fleetStore.nodesErrorAfterChange) return
       showToast(t('fleetOverview.loadFailed', { message: failure }), 'error')
     },
     { immediate: true },

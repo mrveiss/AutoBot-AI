@@ -28,7 +28,7 @@ import { useSlmApi } from '@/composables/useSlmApi'
 import { useDashboardPoller } from '@/composables/useDashboardPoller'
 import { getConfig } from '@/config/ssot-config'
 import i18n from '@/i18n'
-import { createLogger } from '@autobot/ui'
+import { createLogger, isHttpError } from '@autobot/ui'
 import { readSlmToken } from '@/utils/authStorage'
 import { failureText } from './fleetContext'
 
@@ -43,9 +43,16 @@ export interface ProvisionLogEntry {
 
 const POLL_INTERVAL_MS = 3000
 const HEARTBEAT_STALE_MS = 30000  // Clear stuck "Still running..." after 30s without WS update
-const PHASE_LINE = /Provision Phase\s+(\S+):/
+const CATCH_UP_COOLDOWN_MS = 5000
+// Anchored: the server's own phase message, not a `TASK [...]` line of the raw output.
+const PHASE_LINE = /^Provision Phase\s+(\S+):/
 
-type ProvisionRead = Awaited<ReturnType<ReturnType<typeof useSlmApi>['getProvisionStatus']>>
+type LineType = ProvisionLogEntry['type'] | 'heartbeat'
+/** `run` names the run (when it started); `types` says what each line is, as its live frame did. */
+type ProvisionRead = Awaited<ReturnType<ReturnType<typeof useSlmApi>['getProvisionStatus']>> & {
+  run?: number | null
+  types?: LineType[]
+}
 
 export const useProvisionStore = defineStore('provision', () => {
   const api = useSlmApi()
@@ -87,6 +94,9 @@ export const useProvisionStore = defineStore('provision', () => {
   let linesSeen = 0
   /** The highest line a socket frame has named; above `linesSeen`, lines were missed. */
   let linesNamed = 0
+  let runId: number | null = null // the server's identity of the run that is shown
+  let launching = false // a new run is being asked for: a read may still answer with the previous one
+  let catchUpAfter = 0 // no catch-up before this time, after one failed
   let runNumber = 0 // bumped by reset: a read of an earlier run is dropped
   let revision = 0 // bumped by every change to the run's data: an older snapshot is dropped
   let pollGeneration = 0 // bumped when polling starts or stops
@@ -160,7 +170,7 @@ export const useProvisionStore = defineStore('provision', () => {
   }
 
   /** Append one log line; `heartbeat` only updates the current task. */
-  function addLine(type: ProvisionLogEntry['type'] | 'heartbeat', message: string): void {
+  function addLine(type: LineType, message: string): void {
     if (type === 'heartbeat') {
       currentTask.value = message
       return
@@ -181,10 +191,32 @@ export const useProvisionStore = defineStore('provision', () => {
   /** Append the lines of a read that are not held yet; `total_lines` says where they end. */
   function addReadLines(result: ProvisionRead): void {
     const first = result.total_lines - result.lines.length
-    for (const line of result.lines.slice(Math.max(0, linesSeen - first))) {
-      addLine(PHASE_LINE.test(line) ? 'phase' : 'info', line)
+    for (let i = Math.max(0, linesSeen - first); i < result.lines.length; i++) {
+      const type = result.types?.[i] ?? 'info'
+      // A heartbeat says what is running now: only the newest line of a live run still does.
+      if (type === 'heartbeat' && (result.status !== 'running' || i < result.lines.length - 1)) continue
+      addLine(type, result.lines[i])
     }
     linesSeen = Math.max(linesSeen, result.total_lines)
+  }
+
+  /** Drop what is held of a run: its log and how far it got. */
+  function clearRunData(): void {
+    logs.value = []
+    linesSeen = linesNamed = 0
+    currentTask.value = currentPhase.value = ''
+    completedPhases.value = new Set()
+    error.value = null
+    finishedAt.value = null
+  }
+
+  const isOlderRun = (run?: number | null): boolean => typeof run === 'number' && runId !== null && run < runId
+
+  /** Hold the run the server names; a newer one than the one shown replaces it. */
+  function followRun(run?: number | null): void {
+    if (typeof run !== 'number') return
+    if (runId !== null && run > runId) clearRunData()
+    runId = run
   }
 
   /**
@@ -193,7 +225,7 @@ export const useProvisionStore = defineStore('provision', () => {
    */
   async function catchUp(): Promise<void> {
     const run = runNumber
-    if (catchingUp === run) return
+    if (catchingUp === run || Date.now() < catchUpAfter) return
     catchingUp = run
     try {
       let before: number
@@ -205,7 +237,8 @@ export const useProvisionStore = defineStore('provision', () => {
       } while (linesSeen < linesNamed && linesSeen > before)
     } catch (err) {
       if (run !== runNumber) return
-      // The next frame or poll asks again from the same offset.
+      // A later frame or poll asks again from the same offset, not at once.
+      catchUpAfter = Date.now() + CATCH_UP_COOLDOWN_MS
       readError.value = failureText(err, i18n.global.t('setupWizardView.provisionReadFailed'))
       logger.warn('Failed to read missed provision lines', err)
     } finally {
@@ -214,7 +247,7 @@ export const useProvisionStore = defineStore('provision', () => {
   }
 
   function handleLogFrame(msg: { log_type?: string; message: string; line?: number }): void {
-    const type = (msg.log_type || 'info') as ProvisionLogEntry['type'] | 'heartbeat'
+    const type = (msg.log_type || 'info') as LineType
     // `line` is the server's offset of this line; a frame without one is not part of the server's log.
     if (typeof msg.line === 'number') {
       if (msg.line <= linesSeen) return // a read already brought it
@@ -259,6 +292,8 @@ export const useProvisionStore = defineStore('provision', () => {
     lastWsMessageAt = Date.now()
     try {
       const msg = JSON.parse(event.data)
+      if (msg.type !== 'ping' && isOlderRun(msg.run)) return
+      followRun(msg.run)
       if (msg.type === 'log') {
         revision++
         seenOnServer = true
@@ -284,6 +319,8 @@ export const useProvisionStore = defineStore('provision', () => {
 
   /** Apply one read of the run that is still the current one, from the poller or a catch-up. */
   function applyPolled(result: ProvisionRead): void {
+    if (launching || isOlderRun(result.run)) return
+    followRun(result.run)
     revision++
     if (result.status === 'idle') {
       // A run the server had reported and no longer does (it restarted) is lost, not running. One it
@@ -377,8 +414,8 @@ export const useProvisionStore = defineStore('provision', () => {
   function applyRestored(result: ProvisionRead): void {
     revision++
     seenOnServer = true
-    logs.value = []
-    linesSeen = 0
+    clearRunData()
+    runId = result.run ?? null
     addReadLines(result)
     if (result.elapsed_seconds !== undefined) {
       elapsedSeconds.value = Math.round(result.elapsed_seconds)
@@ -391,6 +428,64 @@ export const useProvisionStore = defineStore('provision', () => {
     } else if (result.status === 'completed' || result.status === 'failed') {
       finish(result.status, result.error)
       disconnectWs() // a finished run needs no socket, watcher or poller
+    }
+  }
+
+  /** Somebody else's run is under way: nothing failed, so it is shown and the user is told. */
+  async function showRunningRun(): Promise<void> {
+    const current = runNumber
+    await restoreFromBackend().catch((err) => logger.warn('Provision state not read:', err))
+    if (current !== runNumber) return
+    logs.value.push({ type: 'warning', message: i18n.global.t('setupWizardView.provisionAlreadyRunning') })
+  }
+
+  /** After a request whose answer was lost: follow the run if the server did start one. */
+  async function followIfRunning(): Promise<boolean> {
+    const current = runNumber
+    try {
+      const result = await api.getProvisionStatus(0)
+      // A reset, or socket frames that already ended the run, leave nothing to decide.
+      if (current !== runNumber || status.value !== 'running') return true
+      if (result.status !== 'running') return false
+      applyRestored(result)
+      return true
+    } catch (err) {
+      logger.warn('Could not ask whether the run started:', err)
+      return false
+    }
+  }
+
+  /** The request that starts a run failed: end the run as failed unless a run is under way. */
+  async function settleFailedLaunch(err: unknown): Promise<void> {
+    const current = runNumber
+    if (isHttpError(err) && err.status === 409) return showRunningRun()
+    // No answer, or a gateway's, says nothing about whether the server started the run.
+    const unanswered = !isHttpError(err) || err.status === 502 || err.status === 504
+    if (unanswered && (await followIfRunning())) return
+    if (current !== runNumber || status.value !== 'running') return
+    finish('failed', failureText(err, i18n.global.t('setupWizardView.provisioningFailed')))
+    disconnectWs()
+  }
+
+  /**
+   * Await the request that starts a run, after `start()`. Until it answers with the run's identity,
+   * reads are not applied: they can still describe the previous run. Socket frames are. A failed
+   * request is settled here and not thrown: `status` and `error` say how it stands.
+   */
+  async function launch(request: Promise<{ run?: number } | undefined>): Promise<void> {
+    const current = runNumber
+    launching = true
+    try {
+      const answer = await request
+      if (current !== runNumber) return
+      followRun(answer?.run)
+      revision++
+    } catch (err) {
+      if (current !== runNumber) return
+      launching = false // the reads that settle it must be applied
+      await settleFailedLaunch(err)
+    } finally {
+      if (current === runNumber) launching = false
     }
   }
 
@@ -411,7 +506,7 @@ export const useProvisionStore = defineStore('provision', () => {
       }
       throw err
     }
-    if (before !== revision || !result.status) return
+    if (before !== revision || !result.status || launching || isOlderRun(result.run)) return
     // 'idle': no run on this server, or it was reset or lost in a restart.
     if (result.status === 'idle') reset()
     else applyRestored(result)
@@ -423,18 +518,14 @@ export const useProvisionStore = defineStore('provision', () => {
    */
   function reset(): void {
     disconnectWs()
+    clearRunData()
     status.value = 'idle'
     stage.value = ''
     elapsedSeconds.value = 0
-    currentTask.value = ''
-    currentPhase.value = ''
-    completedPhases.value = new Set()
-    logs.value = []
-    error.value = null
     startedAt.value = null
-    finishedAt.value = null
-    linesSeen = 0
-    linesNamed = 0
+    runId = null
+    launching = false
+    catchUpAfter = 0
     handoverDue = seenOnServer = false
     lastWsMessageAt = 0
     readError.value = null
@@ -467,6 +558,7 @@ export const useProvisionStore = defineStore('provision', () => {
     elapsedFormatted,
     // Actions
     start,
+    launch,
     restoreFromBackend,
     reset,
     connectWs,

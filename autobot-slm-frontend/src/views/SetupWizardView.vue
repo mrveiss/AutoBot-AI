@@ -1054,13 +1054,8 @@ async function provisionFleet() {
   provisionStore.start()
   provisionStore.logs.push({ type: 'info', message: 'Starting fleet provisioning...' })
 
-  try {
-    await provisionWizardFleet(nodes.value.map(n => n.node_id))
-  } catch (err: unknown) {
-    const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail || 'Unknown error'
-    provisionStore.logs.push({ type: 'error', message: `ERROR: ${detail}` })
-    provisionStore.disconnectWs()
-  }
+  // A failed request is settled by the store: the failure panel says why and offers Retry.
+  await provisionStore.launch(provisionWizardFleet(nodes.value.map(n => n.node_id)))
 }
 
 // #7096: NO disconnectProvisionWs() on unmount — store keeps the WebSocket

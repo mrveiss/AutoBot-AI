@@ -332,6 +332,8 @@ class ConnectionManager:
         # Broadcast to node-specific channel
         await self.broadcast(f"node:{node_id}", event_message)
 
+    provision_run: float | None = None  # when the current run started
+
     async def send_provision_log(self, log_type: str, message: str, line: int | None = None) -> None:
         """Send a provisioning log line to watchers (#2754).
 
@@ -342,15 +344,14 @@ class ConnectionManager:
         frame = {"type": "log", "log_type": log_type, "message": message}
         if line is not None:
             frame["line"] = line
-        await self.broadcast("provision", frame)
+        await self._broadcast_provision(frame)
 
     async def send_provision_status(
         self, status: str, stage: str = "", elapsed: float = 0, error: str | None = None
     ) -> None:
         """Send a provisioning status update to watchers (#2754)."""
 
-        await self.broadcast(
-            "provision",
+        await self._broadcast_provision(
             {
                 "type": "status",
                 "status": status,
@@ -358,8 +359,14 @@ class ConnectionManager:
                 "elapsed_seconds": round(elapsed, 1),
                 "error": error,
                 "timestamp": time.time(),
-            },
+            }
         )
+
+    async def _broadcast_provision(self, frame: dict) -> None:
+        """Send a provisioning frame, naming the run it belongs to (#21849)."""
+        if self.provision_run is not None:
+            frame["run"] = self.provision_run
+        await self.broadcast("provision", frame)
 
 
 # Global connection manager instance

@@ -50,6 +50,8 @@ export const useFleetStore = defineStore('fleet', () => {
   const incomplete = ref<NodeListIncomplete | null>(null)
   /** Why the last node-list read failed outright; null after a read that succeeded, empty or not. */
   const nodesError = ref<string | null>(null)
+  /** The failed list read followed a change: `refreshError` tells that failure. */
+  const nodesErrorAfterChange = ref(false)
   /** Set when a change succeeded but the read after it failed (#21849). */
   const refreshError = ref<string | null>(null)
 
@@ -156,7 +158,7 @@ export const useFleetStore = defineStore('fleet', () => {
   /**
    * Fetch all nodes from API. Only the newest call writes; an overlapped one resolves quietly.
    */
-  async function fetchNodes(): Promise<void> {
+  async function fetchNodes(afterChange = false): Promise<void> {
     const current = ctx.reads.claim('nodes')
     isLoading.value = true
     error.value = nodesError.value = refreshError.value = null
@@ -179,6 +181,7 @@ export const useFleetStore = defineStore('fleet', () => {
       }
       // A rejection that is not an Error says nothing a reader can use: the translated fallback stands.
       reportError(ctx, err instanceof Error ? err : null, 'fleetOverview.loadFailedUnknown')
+      nodesErrorAfterChange.value = afterChange // set first: the shell reads it with the failure
       nodesError.value = error.value
       throw err
     } finally {
@@ -188,7 +191,7 @@ export const useFleetStore = defineStore('fleet', () => {
 
   /** Read the node list again after a change that succeeded. */
   function reloadNodes(): Promise<void> {
-    return refreshAfter(ctx, fetchNodes)
+    return refreshAfter(ctx, () => fetchNodes(true))
   }
 
   async function readNode(nodeId: string): Promise<SLMNode> {
@@ -396,6 +399,7 @@ export const useFleetStore = defineStore('fleet', () => {
     lastRefresh,
     incomplete,
     nodesError,
+    nodesErrorAfterChange,
     selectedNode,
     availableRoles,
     ...details.state,

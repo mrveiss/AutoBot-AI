@@ -227,12 +227,30 @@ def is_stale(state: dict) -> bool:
     return shows_no_sign_of_life(state.get("last_progress_at") or state.get("started_at"), PROVISION_STALE_SECONDS)
 
 
+def progress_line_type(stage: str, message: str) -> str:
+    """What a playbook progress message is; the one place that says so (#21849)."""
+    if stage in ("heartbeat", "phase"):
+        return stage
+    if stage.endswith("_complete") or stage == "complete":
+        return "success"
+    if "error" in message.lower() or "failed" in message.lower():
+        return "error"
+    return "task"
+
+
+def append_line(state: dict, line: str, line_type: str = "info") -> str:
+    """Add a line to the run's log with its type, which a reader of the log gets with it."""
+    state["output_lines"].append(line)
+    state.setdefault("line_types", []).append(line_type)
+    return line_type
+
+
 def handle_provision_result(state: dict, result: dict) -> None:
     """Record a finished provisioning run's outcome into *state* and the log (#1455)."""
     raw_output = result.get("output", "")
     if raw_output:
         for line in raw_output.splitlines():
-            state["output_lines"].append(line)
+            append_line(state, line)  # raw output: "info", whatever its words
             write_provision_log(line)
 
     if result.get("success"):

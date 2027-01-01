@@ -4044,7 +4044,8 @@
     "elapsedSeconds": "{seconds}s",
     "elapsedMinutes": "{minutes}m {seconds}s",
     "elapsedHours": "{hours}h {minutes}m {seconds}s",
-    "provisionReadFailed": "Could not read the state of the provisioning run"
+    "provisionReadFailed": "Could not read the state of the provisioning run",
+    "provisionAlreadyRunning": "A provisioning run was already under way. It is shown here; yours was not started."
   },
   "skills": {
     "approvalsTab": {

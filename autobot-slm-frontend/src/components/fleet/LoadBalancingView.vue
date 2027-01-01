@@ -20,6 +20,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useFleetStore } from '@/stores/fleet'
 import { useFigureText } from '@/composables/useFigureText'
+import { failureText } from '@/stores/fleetContext'
 import NPUUsageBar from './NPUUsageBar.vue'
 import { throwIfFailed, useDashboardPoller } from '@/composables/useDashboardPoller'
 import type {
@@ -168,7 +169,7 @@ async function refreshData(): Promise<void> {
       if (r.status === 'rejected') logger.warn(`Worker config load failed for ${nodeMetrics[i].node_id}`, r.reason)
     })
   } catch (e) {
-    const msg = e instanceof Error ? e.message : t('fleet.loadBalancingView.failedToLoadData')
+    const msg = failureText(e, t('fleet.loadBalancingView.failedToLoadData'))
     error.value = msg
     logger.error('refreshData failed:', msg)
   } finally {
@@ -192,7 +193,7 @@ async function saveStrategy(): Promise<void> {
     showToast(t('fleet.loadBalancingView.strategyUpdated'), 'success')
     logger.info('Strategy updated to', selectedStrategy.value)
   } catch (e) {
-    const msg = e instanceof Error ? e.message : t('fleet.loadBalancingView.failedToSaveStrategy')
+    const msg = failureText(e, t('fleet.loadBalancingView.failedToSaveStrategy'))
     error.value = msg
     logger.error('saveStrategy failed:', msg)
   } finally {
@@ -212,7 +213,7 @@ async function rebalanceNow(): Promise<void> {
     showToast(t('fleet.loadBalancingView.metricsRefreshed'), 'success')
     logger.info('Manual rebalance triggered')
   } catch (e) {
-    const msg = e instanceof Error ? e.message : t('fleet.loadBalancingView.rebalanceFailed')
+    const msg = failureText(e, t('fleet.loadBalancingView.rebalanceFailed'))
     error.value = msg
     logger.error('rebalanceNow failed:', msg)
   } finally {

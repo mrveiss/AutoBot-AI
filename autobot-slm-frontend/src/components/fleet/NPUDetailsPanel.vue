@@ -18,7 +18,7 @@ import { useI18n } from 'vue-i18n'
 import { useFleetStore } from '@/stores/fleet'
 import type { SLMNode, NPUNodeStatus, NPUWorkerMetrics, NPUWorkerConfig } from '@/types/slm'
 import { formatFleetDateTime } from '@/composables/useTimezone'
-import { errorText } from '@/utils/errorText'
+import { failureText } from '@/stores/fleetContext'
 import { useFigureText } from '@/composables/useFigureText'
 import NPUUsageBar from './NPUUsageBar.vue'
 
@@ -132,7 +132,7 @@ async function saveConfig(): Promise<void> {
       setTimeout(() => { success.value = null }, 3000)
     }
   } catch (e) {
-    error.value = e instanceof Error ? e.message : translate('fleet.nPUDetailsPanel.failedToSaveConfiguration')
+    error.value = failureText(e, translate('fleet.nPUDetailsPanel.failedToSaveConfiguration'))
   } finally {
     saving.value = false
   }
@@ -147,7 +147,7 @@ async function removeNpuRole(): Promise<void> {
     emit('close')
     emit('refresh')
   } catch (e) {
-    error.value = e instanceof Error ? e.message : translate('fleet.nPUDetailsPanel.failedToRemoveNpuRole')
+    error.value = failureText(e, translate('fleet.nPUDetailsPanel.failedToRemoveNpuRole'))
   } finally {
     loading.value = false
   }
@@ -161,7 +161,7 @@ async function refreshStatus(): Promise<void> {
     await Promise.all([fleetStore.triggerNpuDetection(props.node.node_id), loadLiveMetrics(loadToken)])
     await fleetStore.fetchNpuStatus(props.node.node_id)
   } catch (e) {
-    error.value = e instanceof Error ? e.message : translate('fleet.nPUDetailsPanel.failedToRefreshNpuStatus')
+    error.value = failureText(e, translate('fleet.nPUDetailsPanel.failedToRefreshNpuStatus'))
   } finally {
     loading.value = false
   }
@@ -184,7 +184,7 @@ watch(
     const token = ++loadToken
     resetNodeState()
     Promise.all([loadLiveMetrics(token), loadWorkerConfig(token)]).catch((e: unknown) => {
-      if (isCurrent(token)) error.value = errorText(e)
+      if (isCurrent(token)) error.value = failureText(e, translate('common.errors.unknown'))
     })
   },
   { immediate: true },

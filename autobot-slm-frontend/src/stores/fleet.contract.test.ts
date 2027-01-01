@@ -182,3 +182,14 @@ describe('what is held follows the node list (b95f032629)', () => {
     expect(store.fleetSummary).toMatchObject({ unhealthy_nodes: 1, offline_nodes: 1 })
   })
 })
+
+describe('a list read after a change (#21849)', () => {
+  it('is marked as such, so the shell tells it once', async () => {
+    const store = useFleetStore()
+    api.getNodes.mockRejectedValue(new Error('down'))
+    await store.reloadNodes()
+    expect([store.nodesError, store.nodesErrorAfterChange]).toEqual(['down', true])
+    await expect(store.fetchNodes()).rejects.toThrow('down')
+    expect(store.nodesErrorAfterChange).toBe(false)
+  })
+})

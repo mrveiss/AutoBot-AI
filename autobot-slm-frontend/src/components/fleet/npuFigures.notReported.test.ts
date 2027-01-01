@@ -11,6 +11,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
+import { HttpError } from '@autobot/ui'
 import type { NPUFleetMetrics, NPUNodeStatus, NPUWorkerMetrics, SLMNode } from '@/types/slm'
 import en from '@/locales/en.json'
 
@@ -121,6 +122,18 @@ describe('NPU figures nobody reported (#24126)', () => {
     expect(wrapper.text()).toContain('Avg utilization: 50.0%')
     expect(wrapper.findAll('[role="progressbar"]').map((bar) => bar.attributes('aria-valuenow'))).toEqual(['50'])
     expect(wrapper.text()).toContain(NOT_REPORTED)
+    wrapper.unmount()
+  })
+
+  it('polls the monitor metrics after a failed node list read, and shows the server reason (#21849)', async () => {
+    store.fetchNodes.mockRejectedValueOnce(new HttpError(503, undefined, { detail: 'database is busy' }))
+    store.fetchNpuFleetMetrics.mockClear()
+    const wrapper = mount(NPUWorkerMonitor, { global })
+    await flushPromises()
+
+    expect(store.fetchNpuFleetMetrics).toHaveBeenCalled()
+    expect(wrapper.text()).toContain('database is busy')
+    expect(wrapper.text()).toContain('Avg utilization: 50.0%')
     wrapper.unmount()
   })
 

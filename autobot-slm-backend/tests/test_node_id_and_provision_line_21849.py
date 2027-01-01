@@ -2,18 +2,24 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""A chosen node id cannot leave its folder, and a provisioning log frame says which line it is (#21849)."""
+"""A node id cannot leave its folder; provisioning frames say their line, run and type (#21849)."""
 
 from __future__ import annotations
 
+import ast
+import hashlib
 import importlib
+import logging
+import re
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
 
 from api.websocket import ConnectionManager
+from services import provision_progress as progress
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "api"))
 _real_orm = importlib.import_module("_real_orm_import")
@@ -57,3 +63,30 @@ async def test_a_log_frame_carries_its_line_and_a_message_outside_the_log_none(m
 
     assert [frame.get("line") for frame in sent] == [3, None]
     assert "line" not in sent[1]
+    assert "run" not in sent[1]
+
+    manager.provision_run = 12.5
+    await manager.send_provision_status("running")
+    assert sent[2]["run"] == 12.5
+
+
+@pytest.mark.parametrize("ansible_name", ["..", ".", "a/b", "../../etc"])
+def test_a_derived_node_id_is_a_hash_whatever_the_inventory_name_holds(ansible_name):
+    """``api.nodes`` is too heavy to import here, so the one function is taken from its source."""
+    source = (SLM_ROOT / "api" / "nodes.py").read_text(encoding="utf-8")
+    function = next(node for node in ast.parse(source).body if getattr(node, "name", None) == "_generate_node_id")
+    namespace = {"hashlib": hashlib, "NodeCreate": object, "logger": logging.getLogger(__name__)}
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "nodes.py", "exec"), namespace)
+
+    derived = namespace["_generate_node_id"](SimpleNamespace(node_id=None, ansible_name=ansible_name))
+
+    assert re.fullmatch(r"[0-9a-f]{8}", derived)
+
+
+def test_a_replayed_line_has_the_type_its_live_frame_had():
+    state = {"output_lines": []}
+    for stage, message in [("heartbeat", "Still running... [failed hosts]"), ("phase", "Provision Phase 1: x")]:
+        progress.append_line(state, message, progress.progress_line_type(stage, message))
+    progress.append_line(state, "TASK [Provision Phase 0: Shared Dependencies]")
+
+    assert state["line_types"] == ["heartbeat", "phase", "info"]

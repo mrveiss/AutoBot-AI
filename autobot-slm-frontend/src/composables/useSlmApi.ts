@@ -1181,8 +1181,8 @@ export function useSlmApi() {
 
   async function provisionWizardFleet(
     nodeIds?: string[]
-  ): Promise<{ status: string; message: string; output: string }> {
-    const response = await client.post<{ status: string; message: string; output: string }>(
+  ): Promise<{ status: string; message: string; output: string; run?: number }> {
+    const response = await client.post<{ status: string; message: string; output: string; run?: number }>(
       '/setup/provision-fleet',
       { node_ids: nodeIds || null }
     )

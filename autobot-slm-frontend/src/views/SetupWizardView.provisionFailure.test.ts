@@ -66,6 +66,7 @@ vi.mock('@/stores/provision', () => ({
     isComplete: computed(() => provisionState.status.value === 'completed'),
     isFailed: computed(() => provisionState.status.value === 'failed'),
     start: vi.fn(),
+    launch: vi.fn(),
     restoreFromBackend: vi.fn().mockResolvedValue(undefined),
     connectWs: vi.fn(),
     disconnectWs: vi.fn(),

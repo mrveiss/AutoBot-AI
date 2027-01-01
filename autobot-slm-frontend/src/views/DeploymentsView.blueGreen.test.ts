@@ -89,12 +89,21 @@ vi.mock('@/composables/useSlmWebSocket', () => ({
   }),
 }))
 
+const fetchRoles = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
+const showToast = vi.hoisted(() => vi.fn())
+
+vi.mock('@autobot/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@autobot/ui')>()),
+  useToast: () => ({ showToast }),
+}))
+
 vi.mock('@/stores/fleet', () => ({
   useFleetStore: () => ({
     nodeList: computed(() => []),
     roles: ref([]),
+    error: 'database is busy',
     fetchNodes: vi.fn().mockResolvedValue(undefined),
-    fetchRoles: vi.fn().mockResolvedValue(undefined),
+    fetchRoles,
     getNode: vi.fn().mockReturnValue(undefined),
   }),
 }))
@@ -157,5 +166,15 @@ describe('DeploymentsView blue-green stats (#13138)', () => {
   it('does not count a terminal status as active', async () => {
     const wrapper = await mountWith('completed')
     expect(activeTileCount(wrapper)).toBe('0')
+  })
+})
+
+describe('DeploymentsView role list (#21849)', () => {
+  it('tells the user when the roles could not be read', async () => {
+    setActivePinia(createPinia())
+    showToast.mockClear()
+    fetchRoles.mockRejectedValueOnce(new Error('down'))
+    await mountWith('completed')
+    expect(showToast).toHaveBeenCalledWith('database is busy', 'error')
   })
 })

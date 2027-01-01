@@ -14,8 +14,9 @@ import { BaseAlert } from '@autobot/ui'
  */
 
 import { ref, computed, onMounted, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useFleetStore } from '@/stores/fleet'
-import { errorText } from '@/utils/errorText'
+import { failureText } from '@/stores/fleetContext'
 import { meanOfReported } from '@/composables/fleetMetricsModel'
 import { useFigureText } from '@/composables/useFigureText'
 import NPUNodeCard from './NPUNodeCard.vue'
@@ -27,6 +28,7 @@ import LoadBalancingView from './LoadBalancingView.vue'
 import NPUWorkersSettings from '@/views/settings/admin/NPUWorkersSettings.vue'
 import type { SLMNode } from '@/types/slm'
 
+const { t } = useI18n()
 const fleetStore = useFleetStore()
 
 // Sub-tab navigation (Issue #590)
@@ -48,6 +50,7 @@ const selectedNpuNode = ref<SLMNode | null>(null)
 // The panel stays mounted once shown, so closing animates it out and returns focus (#14780).
 const detailsOpen = ref(false)
 const showAssignModal = ref(false)
+let errorFromLists = false // the banner is about the node lists: a later good read of them clears it
 
 // Computed
 const npuNodes = computed(() => fleetStore.npuNodes)
@@ -79,12 +82,15 @@ async function refreshAll(): Promise<void> {
   loading.value = true
   error.value = null
 
+  let listsRead = false
   try {
     await fleetStore.fetchNodes()
     await fleetStore.fetchNpuNodes()
+    listsRead = true
     await fleetStore.fetchNpuLoadBalancing()
   } catch (e) {
-    error.value = errorText(e)
+    errorFromLists = !listsRead
+    error.value = failureText(e, t('common.errors.unknown'))
   } finally {
     loading.value = false
   }
@@ -111,7 +117,12 @@ onMounted(() => {
 
 // Watch for node list changes
 watch(() => fleetStore.nodeList, () => {
-  fleetStore.fetchNpuNodes().catch((e) => { error.value = errorText(e) })
+  fleetStore.fetchNpuNodes().then(() => {
+    if (errorFromLists) error.value = null
+  }).catch((e) => {
+    errorFromLists = true
+    error.value = failureText(e, t('common.errors.unknown'))
+  })
 }, { deep: true })
 </script>
 

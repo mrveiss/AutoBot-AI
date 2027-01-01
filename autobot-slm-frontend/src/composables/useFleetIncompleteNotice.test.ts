@@ -15,6 +15,7 @@ type Shortfall = { read: number; total: number | null; reason: string }
 const store = reactive({
   incomplete: null as Shortfall | null,
   nodesError: null as string | null,
+  nodesErrorAfterChange: false,
   refreshError: null as string | null,
   lastRefresh: null as Date | null,
 })
@@ -39,6 +40,7 @@ describe('useFleetIncompleteNotice (#21584)', () => {
     showToast.mockReset()
     store.incomplete = null
     store.nodesError = store.refreshError = null
+    store.nodesErrorAfterChange = false
     scope = effectScope()
   })
 
@@ -100,6 +102,15 @@ describe('useFleetIncompleteNotice (#21584)', () => {
     store.nodesError = 'down'
     await nextTick()
     expect(showToast).toHaveBeenCalledTimes(2)
+  })
+
+  it('tells a list read that failed after a change once, as the warning (#21849)', async () => {
+    mountNotice()
+    store.nodesErrorAfterChange = true
+    store.nodesError = 'down'
+    store.refreshError = 'done, not read again'
+    await nextTick()
+    expect(showToast.mock.calls).toEqual([['done, not read again', 'warning']])
   })
 
   it('warns when a change succeeded and the read after it failed (#21849)', async () => {

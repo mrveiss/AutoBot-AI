@@ -121,3 +121,13 @@ async def test_provision_fleet_still_409s_a_genuinely_running_run() -> None:
     assert exc_info.value.status_code == 409
     # The genuinely-running state must be left untouched by the failed attempt.
     assert sw._provision_state["status"] == "running"
+
+
+@pytest.mark.asyncio
+async def test_the_closing_line_is_sent_before_the_status_that_closes_the_socket() -> None:
+    """#21849: a watcher closes its socket on the final status, so the line must come first."""
+    _reset_state(status="completed", started_at=time.time())
+    manager = AsyncMock()
+    with patch.object(sw, "ws_manager", manager):
+        await sw._report_provision_outcome({"success": True})
+    assert [call[0] for call in manager.method_calls] == ["send_provision_log", "send_provision_status"]

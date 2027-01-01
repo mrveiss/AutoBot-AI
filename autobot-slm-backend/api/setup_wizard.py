@@ -35,9 +35,12 @@ from services.database import db_service
 from services.inventory_builder import _DECLARED_ONLY_GROUPS, _declared_roles, groups_for_role_tokens
 from services.llm_placement import llm_infra_vars
 from services.playbook_executor import get_playbook_executor
-from services.provision_progress import PROVISION_STALE_SECONDS, handle_provision_result
+from services.provision_progress import PROVISION_STALE_SECONDS
+from services.provision_progress import append_line as _append_line
+from services.provision_progress import handle_provision_result
 from services.provision_progress import is_stale as _provision_is_stale
 from services.provision_progress import mark_progress as _mark_provision_progress
+from services.provision_progress import progress_line_type as _progress_line_type
 from services.provision_progress import write_provision_log as _write_provision_log
 from services.role_registry import ROLE_ANSIBLE_GROUPS
 from services.ssh_utils import ssh_destination_args, ssh_options
@@ -975,16 +978,9 @@ async def _provision_log_callback(progress: dict) -> None:
     stage = progress.get("stage", "")
     if not msg:
         return
-    _provision_state["output_lines"].append(msg)
+    log_type = _append_line(_provision_state, msg, _progress_line_type(stage, msg))
     _write_provision_log(msg)
     _mark_provision_progress(_provision_state)  # #14856
-    log_type = "task"
-    if stage in ("heartbeat", "phase"):
-        log_type = stage
-    elif stage.endswith("_complete") or stage == "complete":
-        log_type = "success"
-    elif "error" in msg.lower() or "failed" in msg.lower():
-        log_type = "error"
     await ws_manager.send_provision_log(log_type, msg, line=len(_provision_state["output_lines"]))
     elapsed = time.time() - (_provision_state.get("started_at") or time.time())
     await ws_manager.send_provision_status("running", stage, elapsed)
@@ -994,8 +990,8 @@ async def _report_provision_outcome(result: dict) -> None:
     """Send the final completed/failed status and log line for a finished playbook run."""
     elapsed = time.time() - (_provision_state.get("started_at") or time.time())
     if result.get("success"):
-        await ws_manager.send_provision_status("completed", "complete", elapsed)
         await ws_manager.send_provision_log("success", "Fleet provisioning completed successfully")
+        await ws_manager.send_provision_status("completed", "complete", elapsed)
     else:
         human_error = _provision_state.get("error", "Provisioning failed")
         await ws_manager.send_provision_status("failed", "", elapsed, error=human_error)
@@ -1223,6 +1219,7 @@ async def provision_fleet(
             "output_lines": [],
             "error": None,
         }
+        ws_manager.provision_run = _provision_state["started_at"]  # the run's identity (#21849)
 
     logger.info("Starting fleet provisioning (nodes: %s)", request.node_ids or "all")
 
@@ -1231,6 +1228,7 @@ async def provision_fleet(
     return {
         "status": "started",
         "message": "Provisioning started in background",
+        "run": ws_manager.provision_run,
     }
 
 
@@ -1250,6 +1248,8 @@ async def get_provision_status(
     result = {
         "status": _provision_state["status"],
         "lines": new_lines,
+        "types": _provision_state.get("line_types", [])[since_line:],
+        "run": _provision_state["started_at"],
         "total_lines": len(lines),
         "error": _provision_state.get("error"),
     }

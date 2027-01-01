@@ -21,6 +21,7 @@ import type { SLMNode, NPUWorkerMetrics } from '@/types/slm'
 import { useFleetStore } from '@/stores/fleet'
 import { meanOfReported } from '@/composables/fleetMetricsModel'
 import { useFigureText } from '@/composables/useFigureText'
+import { failureText } from '@/stores/fleetContext'
 import NPUUsageBar from './NPUUsageBar.vue'
 
 const logger = createLogger('NPUWorkerMonitor')
@@ -36,6 +37,8 @@ const fleetStore = useFleetStore()
 const metricsMap = ref<Map<string, NPUWorkerMetrics>>(new Map())
 const loading = ref(false)
 const error = ref<string | null>(null)
+/** The node list's failure, kept apart from the poller's: one does not clear the other. */
+const listError = ref<string | null>(null)
 
 // -- Computed helpers --
 
@@ -132,19 +135,22 @@ async function fetchMetrics(): Promise<void> {
   }
 }
 
-/** Reload the node lists, then (re)start the metrics poller: its first tick is the metrics fetch. */
+/**
+ * Reload the node lists, then (re)start the metrics poller: its first tick is the metrics fetch. It
+ * starts after a failed list read too, which says nothing about the metrics.
+ */
 async function refresh(): Promise<void> {
   loading.value = true
-  error.value = null
+  listError.value = null
   try {
     await fleetStore.fetchNodes()
     await fleetStore.fetchNpuNodes()
-    metricsPoller.start('')
   } catch (e) {
     logger.error('Refresh failed', e)
-    error.value = e instanceof Error ? e.message : t('fleet.nPUWorkerMonitor.refreshFailed')
+    listError.value = failureText(e, t('fleet.nPUWorkerMonitor.refreshFailed'))
   } finally {
     loading.value = false
+    metricsPoller.start('')
   }
 }
 
@@ -154,7 +160,7 @@ const metricsPoller = useDashboardPoller(fetchMetrics, REFRESH_INTERVAL_MS)
 // Each failed tick shows, as the old interval did; after the limit the paused alert takes over.
 // start() (Retry, Refresh) resets the poller error, which clears the shown one too.
 watch(metricsPoller.error, (e) => {
-  error.value = e ? e.message : null
+  error.value = e ? failureText(e, t('fleet.nPUWorkerMonitor.refreshFailed')) : null
 })
 
 onMounted(() => refresh())
@@ -199,10 +205,10 @@ onMounted(() => refresh())
     </div>
 
     <!-- Error Banner -->
-    <BaseAlert v-if="error" variant="error" class="mb-6" :message="error" />
+    <BaseAlert v-if="listError || error" variant="error" class="mb-6" :message="listError ?? error ?? ''" />
 
     <!-- Empty State -->
-    <div v-if="npuNodes.length === 0 && !loading && !error" class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-12 text-center">
+    <div v-if="npuNodes.length === 0 && !loading && !error && !listError" class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-12 text-center">
       <svg class="mx-auto w-12 h-12 text-autobot-text-tertiary mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z" />
       </svg>

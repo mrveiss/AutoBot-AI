@@ -237,7 +237,7 @@ onMounted(async () => {
     fetchDeployments(),
     fetchBgDeployments(),
     fleetStore.fetchNodes().catch(() => {}), // the shell tells the failure
-    fleetStore.fetchRoles().catch((err) => logger.warn('Could not load the roles:', err)),
+    fleetStore.fetchRoles().catch(() => showToast(fleetStore.error ?? t('fleet.errors.roles'), 'error')),
     fetchRoleOwners(),
   ])
 
