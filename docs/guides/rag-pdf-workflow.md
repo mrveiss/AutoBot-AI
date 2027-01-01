@@ -241,7 +241,7 @@ background vectorization into ChromaDB.
 
 ### Supported File Types
 
-AutoBot accepts these file extensions (enforced by `_validate_file_upload()`):
+AutoBot accepts these file extensions (enforced by `validate_file_upload()`):
 
 | Extension | Extraction Method |
 |-----------|------------------|
@@ -416,7 +416,7 @@ if __name__ == "__main__":
 
 When a PDF is uploaded through `POST /api/knowledge_base/upload`:
 
-1. **Validation** -- `_validate_file_upload()` checks file size (max 10 MB), extension
+1. **Validation** -- `validate_file_upload()` checks file size (max 10 MB), extension
    (`.pdf` allowed), and filename for path traversal.
 2. **Text extraction** -- `_extract_pdf_content()` uses `pypdf.PdfReader` to extract text
    from every page, joined with newlines.

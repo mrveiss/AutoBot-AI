@@ -21,6 +21,7 @@ decision, denied on timeout. There is no path through here that approves.
 from __future__ import annotations
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.secret_redaction import redact_content, redact_text
 from services.remote_approval_routing import RemoteApprovalRouting, deliver_approval
 
 logger = get_logger(__name__)
@@ -39,7 +40,7 @@ async def gateway_sender(*, platform: str, channel_id: str, body: str) -> bool:
     deliver the operator's approval question to whoever is on the new one.
     """
     from services.gateway.gateway import get_gateway
-    from services.gateway.types import ChannelMessage, MessageType
+    from services.gateway.types import ChannelMessage, GatewayMessageType
 
     try:
         gateway = await get_gateway()
@@ -58,7 +59,7 @@ async def gateway_sender(*, platform: str, channel_id: str, body: str) -> bool:
             ChannelMessage(
                 session_id=channel_id,
                 channel=session.channel,
-                message_type=MessageType.AGENT_TEXT,
+                message_type=GatewayMessageType.AGENT_TEXT,
                 content=body,
                 metadata={"kind": "approval_request"},
             )
@@ -86,7 +87,7 @@ async def mirror_approval_request(
         return await deliver_approval(
             session_id=session_id,
             approval_id=approval_id,
-            body=body,
+            body=redact_content(redact_text(body)),  # the body quotes a command (#24407)
             send=gateway_sender,
             routing=routing,
         )

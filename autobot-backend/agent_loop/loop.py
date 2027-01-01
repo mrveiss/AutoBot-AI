@@ -26,6 +26,7 @@ import uuid
 from typing import Any
 
 from agent_loop.belief_state import BeliefStateUpdater
+from agent_loop.parallel_dispatch import run_read_only_batch
 from agent_loop.pre_action_verifier import PreActionVerifier, VerifierResult, VerifierVerdict
 from agent_loop.slack_hook import context_session_id, get_slack_hook, resolve_slack_approvers
 from agent_loop.think_tool import ThinkTool
@@ -893,7 +894,7 @@ class AgentLoop:
         """
         Phase 3: Execute selected tools.
 
-        Uses parallel executor if available and configured.
+        Reads run side by side when configured; everything else one at a time.
         """
         if not tools:
             return {}
@@ -952,16 +953,12 @@ class AgentLoop:
         await self._think_before_tools(tools)
 
         if self.tool_executor and self.config.enable_parallel_tools:
-            # Use parallel executor
-            from tools.parallel import create_tool_calls
+            task_id = self._current_context.task_id if self._current_context else None
+            side_by_side = await run_read_only_batch(self.tool_executor, tools, task_id)
+            if side_by_side is not None:
+                return side_by_side
 
-            tool_calls = create_tool_calls(tools)
-            return await self.tool_executor.execute_batch(
-                tool_calls,
-                task_id=(self._current_context.task_id if self._current_context else None),
-            )
-
-        # Sequential execution (fallback)
+        # One at a time
         results = {}
         for tool in tools:
             tool_name = tool.get("tool_name", "unknown")

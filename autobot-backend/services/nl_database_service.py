@@ -34,6 +34,7 @@ from autobot_shared.ssot_config import config
 from autobot_shared.time_utils import utc_timestamp
 from llm_shared.response_failure import response_failed
 from llm_shared.types import LLMType
+from services.mysql_driver import load_mysql_driver
 
 logger = get_logger(__name__)
 
@@ -213,7 +214,7 @@ async def _run_external_query(db_url: str, sql: str) -> List[Dict[str, Any]]:
 
     if db_url.startswith("mysql"):
         # Parse mysql URL (mysql://user:pass@host:port/db)
-        import aiomysql
+        aiomysql = load_mysql_driver()
 
         conn = await aiomysql.connect(**_mysql_connect_args(db_url))
         try:
@@ -674,8 +675,7 @@ class NLDatabaseService:
         Returns:
             DDL string for all user tables
         """
-
-        import aiomysql
+        aiomysql = load_mysql_driver()
 
         conn = await aiomysql.connect(**_mysql_connect_args(db_url))
         try:

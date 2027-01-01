@@ -31,7 +31,7 @@ from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.time_utils import utc_timestamp
 from services.kb_folder_events import KBFolderChangeHandler
-from services.kb_watch_ingest import ingest_stored, ingest_watched_file
+from services.kb_watch_ingest import ingest_stored, ingest_watched_file, read_watched_text
 
 logger = get_logger(__name__)
 
@@ -425,18 +425,7 @@ class KBFolderWatcherService:
                 logger.warning("File no longer exists: %s", file_path)
                 return
 
-            # Import the KB upload logic
-            from api.knowledge import _extract_text_content, _validate_file_upload
-
-            # Read file. Off the event loop: this handler runs inside the watcher's
-            # loop, and a watched folder may sit on a slow or remote filesystem (#7444).
-            file_content = await asyncio.to_thread(file_path.read_bytes)
-
-            # Validate
-            _validate_file_upload(file_path.name, len(file_content))
-
-            # Extract text
-            content = _extract_text_content(file_content, file_path.name)
+            content = await read_watched_text(config.path, file_path)
 
             if not content:
                 logger.warning("No content extracted from file: %s", file_path)

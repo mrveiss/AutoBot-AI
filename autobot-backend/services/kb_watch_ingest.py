@@ -18,14 +18,20 @@ line distinguished the fixed code from the broken code and ingestion still never
 landed a single file (#17022).
 """
 
+import asyncio
+import os
 import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.secret_redaction import redact_content
+from autobot_shared.security.safe_open import ContainmentError, open_under_root
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.source_copies import WATCH_SOURCE
+from knowledge.upload_content import extract_file_content, has_usable_content, validate_file_upload
 from knowledge.write_scope import internal_write_scope
+from security.protected_paths import is_protected_path
 
 if TYPE_CHECKING:  # WatchFolderConfig lives in the watcher, which imports this module.
     from services.kb_folder_watcher import WatchFolderConfig
@@ -61,6 +67,42 @@ def build_watch_metadata(folder_id: str, config: "WatchFolderConfig", file_path:
         "file_path": str(file_path),
         "collection": config.collection,
     }
+
+
+def _read_below(root: str, file_path: Path) -> bytes:
+    """The file's bytes, opened below the watched folder: a link that leads out of it is refused (#24407).
+
+    A file in a protected place (the data directory, ``.env*``, ``.git``) is refused wherever the watched
+    folder is: in it, above it or below it. The size and the name pass the upload gate before anything is read.
+    """
+    fd, parts = open_under_root(root, file_path.relative_to(root).parts)
+    with os.fdopen(fd, "rb") as handle:
+        if is_protected_path(Path(os.path.realpath(root), *parts)):
+            raise ContainmentError("the file is in a protected place")
+        validate_file_upload(file_path.name, os.fstat(handle.fileno()).st_size)
+        return handle.read()
+
+
+async def read_watched_text(root: str, file_path: Path) -> str:
+    """The text of one watched file as an upload would store it: extracted, sanitised, credentials masked.
+
+    Empty when the file holds nothing usable.
+    """
+    from knowledge.query_sanitizer import sanitize_document
+    from knowledge.upload_pages import clean_upload_text
+    from knowledge.upload_rejections import extract_within_deadline
+
+    raw = await asyncio.to_thread(_read_below, root, file_path)
+    content, extracted = await extract_within_deadline(extract_file_content, file_path.name, raw)
+    if not has_usable_content(content, extracted):
+        return ""
+    cleaned, _pages = await asyncio.to_thread(
+        clean_upload_text,
+        content,
+        extracted,
+        lambda text: redact_content(sanitize_document(text, source="watch_folder").sanitized_text),
+    )
+    return cleaned
 
 
 def watched_document_id(folder_id: str, file_path: Path) -> str:

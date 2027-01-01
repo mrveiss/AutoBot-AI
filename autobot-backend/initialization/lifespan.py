@@ -880,29 +880,11 @@ async def _init_log_forwarding():
     """
     logger.info("✅ [ 86%] Log Forwarding: Checking auto-start configuration...")
     try:
-        from api.log_forwarding import get_forwarder
+        from initialization.log_forwarding_autostart import start_configured_forwarder
 
-        forwarder = await get_forwarder()
-
-        if forwarder.auto_start and forwarder.destinations:
-            logger.info("✅ [ 86%] Log Forwarding: Auto-start enabled, starting service...")
-            success = forwarder.start()
-            if success:
-                logger.info(
-                    "✅ [ 86%%] Log Forwarding: Started with %d destination(s)",
-                    len(forwarder.destinations),
-                )
-            else:
-                logger.warning("⚠️ [ 86%] Log Forwarding: Failed to start (non-critical)")
-        elif forwarder.auto_start:
-            logger.info("✅ [ 86%] Log Forwarding: Auto-start enabled but no destinations configured")
-        else:
-            logger.info("✅ [ 86%] Log Forwarding: Auto-start disabled, skipping")
-
-    except ImportError as import_error:
-        logger.debug("Log forwarding not available: %s", import_error)
+        await start_configured_forwarder()
     except Exception as log_fwd_error:
-        logger.warning("Log forwarding initialization failed: %s", log_fwd_error)
+        logger.error("Log forwarding initialization failed: %s", log_fwd_error, exc_info=True)
 
 
 async def _init_llc_outbound_sync(app: FastAPI) -> None:

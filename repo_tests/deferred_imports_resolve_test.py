@@ -35,15 +35,8 @@ _EXTERNAL_CHECKED = ("api", "services")
 #: Live defects this guard found and did not fix (#24407), as (file, module or module.name). None is an accepted
 #: exception: each one fails every time it runs. Remove the entry with the fix.
 _KNOWN_BROKEN = {
-    ("agent_loop/loop.py", "tools.parallel.create_tool_calls"),
-    ("initialization/lifespan.py", "api.log_forwarding.get_forwarder"),
-    ("security/content_firewall.py", "events.bus._bus_publish_event"),
-    ("services/command_extraction_service.py", "services.knowledge_base"),
-    ("services/kb_folder_watcher.py", "api.knowledge._extract_text_content"),
-    ("services/nl_database_service.py", "aiomysql"),  # declared in no requirements file
+    ("services/command_extraction_service.py", "services.knowledge_base"),  # command search: owner's decision
     ("services/offline_speech.py", "pyttsx3"),  # declared in no requirements file
-    ("services/remote_approval_sender.py", "services.gateway.types.MessageType"),
-    ("utils/system_validator.py", "utils.model_optimizer.TaskComplexity"),
 }
 
 
