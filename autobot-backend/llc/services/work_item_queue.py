@@ -56,22 +56,28 @@ PRIORITY_RANK = case(
 def backlog_order() -> List[Any]:
     """The backlog's ordering, as `order_by` arguments.
 
-    Explicit `backlog_position` first, then priority rank, then age. This is what
+    Explicit `backlog_position` first, then priority rank, then age, then id (so
+    the order is total, #24518). This is what
     makes a `bulk_reorder` write immediately observable to both the list view and
     the next agent to ask for work.
 
     **The `nulls_last` is currently dead, and the comment it replaces was wrong.**
     That comment said NULLS LAST lets items never reordered keep their natural
     priority/age ordering. `backlog_position` is `nullable=False` with
-    `server_default="0"` and `bulk_reorder` assigns `0..n-1`, so no row is ever
-    NULL: un-reordered items sit at 0 and therefore sort AHEAD of anything
+    `server_default="0"` and `bulk_reorder` numbers the company `0..N-1`, so no row
+    is ever NULL: items added since the last reorder sit at 0 and therefore sort AHEAD of anything
     reordered to position >= 1. `nulls_last` is retained because it costs nothing
     and becomes correct the moment the column takes a sentinel, but it is not
     doing the work the old wording claimed. Tracked as #15963 -- the fix is a
     sentinel plus a data migration, and existing `0` rows are ambiguous between
     "untouched" and "reordered to first", which no migration can separate.
     """
-    return [nulls_last(LLCWorkItem.backlog_position.asc()), PRIORITY_RANK, LLCWorkItem.created_at.asc()]
+    return [
+        nulls_last(LLCWorkItem.backlog_position.asc()),
+        PRIORITY_RANK,
+        LLCWorkItem.created_at.asc(),
+        LLCWorkItem.id.asc(),
+    ]
 
 
 def claimable_by(agent_uuid: uuid.UUID) -> ColumnElement[bool]:

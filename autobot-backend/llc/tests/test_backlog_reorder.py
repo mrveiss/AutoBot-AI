@@ -20,108 +20,18 @@ from testkit.canonical_gate import unauthenticated_canonical_gate
 _QUIET_LOG = MagicMock(record=AsyncMock())  # these tests drive a mocked session or a table-less database (#20101)
 
 # ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-
-def _make_session(owned_ids=None, rowcount=1):
-    """Return a mocked AsyncSession for BacklogService tests."""
-    session = AsyncMock()
-    session.flush = AsyncMock()
-
-    # execute() returns an object whose .all() returns owned_id rows
-    owned_rows = [(oid,) for oid in (owned_ids or [])]
-    exec_result = MagicMock()
-    exec_result.all.return_value = owned_rows
-    exec_result.rowcount = rowcount
-    session.execute = AsyncMock(return_value=exec_result)
-    return session
-
-
-# ---------------------------------------------------------------------------
-# Service-level unit tests
+# Service-level unit tests (behaviour against a real database is in
+# test_backlog_reorder_partial_24518.py)
 # ---------------------------------------------------------------------------
 
 
 class TestBulkReorderService:
-    @pytest.fixture
-    def svc(self):
-        return BacklogService(activity_log=_QUIET_LOG)
-
-    async def test_empty_list_returns_zero(self, svc):
-        session = _make_session()
+    async def test_empty_list_returns_zero(self):
+        session = AsyncMock()
+        svc = BacklogService(activity_log=_QUIET_LOG)
         result = await svc.bulk_reorder(session, company_id=str(uuid.uuid4()), ordered_ids=[])
         assert result == {"updated": 0, "unknown_count": 0}
         session.execute.assert_not_called()
-
-    async def test_all_owned_returns_updated_count(self, svc):
-        ids = [uuid.uuid4(), uuid.uuid4(), uuid.uuid4()]
-        str_ids = [str(i) for i in ids]
-        session = _make_session(owned_ids=ids)
-        result = await svc.bulk_reorder(session, company_id=str(uuid.uuid4()), ordered_ids=str_ids)
-        assert result["updated"] == 3
-        assert result["unknown_count"] == 0
-
-    async def test_cross_tenant_ids_excluded(self, svc):
-        owned_id = uuid.uuid4()
-        other_id = uuid.uuid4()
-        # Only the first id is "owned" by this company
-        session = _make_session(owned_ids=[owned_id])
-        result = await svc.bulk_reorder(
-            session,
-            company_id=str(uuid.uuid4()),
-            ordered_ids=[str(owned_id), str(other_id)],
-        )
-        assert result["updated"] == 1
-        assert result["unknown_count"] == 1
-
-    async def test_positions_assigned_in_order(self, svc):
-        ids = [uuid.uuid4(), uuid.uuid4()]
-        session = _make_session(owned_ids=ids)
-        await svc.bulk_reorder(session, company_id=str(uuid.uuid4()), ordered_ids=[str(i) for i in ids])
-        # The ownership SELECT + 2 UPDATE calls = 3 execute() calls total
-        assert session.execute.call_count == 3
-
-    async def test_flush_called_when_items_updated(self, svc):
-        item_id = uuid.uuid4()
-        session = _make_session(owned_ids=[item_id])
-        await svc.bulk_reorder(session, company_id=str(uuid.uuid4()), ordered_ids=[str(item_id)])
-        session.flush.assert_called_once()
-
-    async def test_row_deleted_after_ownership_check_is_not_counted(self, svc):
-        """An UPDATE that matches no row (deleted since the SELECT) is neither counted nor flushed."""
-        item_id = uuid.uuid4()
-        session = _make_session(owned_ids=[item_id], rowcount=0)
-        result = await svc.bulk_reorder(session, company_id=str(uuid.uuid4()), ordered_ids=[str(item_id)])
-        assert result["updated"] == 0
-        session.flush.assert_not_called()
-
-    async def test_no_flush_when_zero_updates(self, svc):
-        """If all ids are cross-tenant, flush must not be called."""
-        session = _make_session(owned_ids=[])  # nothing owned
-        await svc.bulk_reorder(
-            session,
-            company_id=str(uuid.uuid4()),
-            ordered_ids=[str(uuid.uuid4())],
-        )
-        session.flush.assert_not_called()
-
-    async def test_duplicate_ids_deduped_preserving_first(self, svc):
-        """Duplicate ids in ordered_ids are deduplicated; only unique ids reach ownership check."""
-        item_a = uuid.uuid4()
-        item_b = uuid.uuid4()
-        # item_a supplied twice — after dedup: [a, b]; both owned.
-        session = _make_session(owned_ids=[item_a, item_b])
-        result = await svc.bulk_reorder(
-            session,
-            company_id=str(uuid.uuid4()),
-            ordered_ids=[str(item_a), str(item_b), str(item_a)],
-        )
-        # 2 unique owned ids → 2 updated; 0 unknown.
-        assert result["updated"] == 2
-        assert result["unknown_count"] == 0
-        # Ownership SELECT + 2 UPDATE calls = 3 execute() calls (not 4).
-        assert session.execute.call_count == 3
 
 
 # ---------------------------------------------------------------------------
