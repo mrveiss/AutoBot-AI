@@ -116,6 +116,12 @@
     "logsLoadFailed": "Failed to load logs: {error}"
   },
   "chat": {
+    "turn": {
+      "busy": "This message was not worked on: an earlier action in this chat is still running or waits for your approval. Your message is saved; send it again when that has finished.",
+      "busyResume": "Your decision was not applied: an earlier action in this chat is still running. Decide again when it has finished.",
+      "notApplied": "Your decision was not applied: the reply was stopped before it started. You can decide again.",
+      "stillRunning": "An action that had begun is still running. Its result is added to the chat when it ends."
+    },
     "conversationFiles": {
       "createFailed": "Failed to create file",
       "saveFailed": "Save failed",
@@ -446,6 +452,7 @@
       "thinkingOnLabel": "thinking On",
       "moreActions": "More actions",
       "stopFailed": "Couldn't stop the reply",
+      "stopFinishing": "An action that had already started is still finishing.",
       "fileTooLarge": "File \"{name}\" is too large (max {max})",
       "recordingKept": "You will find the recording in the transcriber.",
       "dictationCancelled": "Dictation cancelled. The recording was not transcribed.",

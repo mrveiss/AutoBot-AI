@@ -3,10 +3,34 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 
+export interface SentMessage {
+  answered: (accepted: boolean) => void
+  replaced: () => Promise<boolean>
+}
+
 /** Chats with a response stream in flight (#21357): a count per chat, so typing state follows the chat. */
 export class ActiveStreams {
   private counts = new Map<string, number>()
   private unnamed = 0
+  private messages = new Map<string, Promise<boolean>[]>()
+
+  /**
+   * `begin` for a new message. The server replaces the sender's earlier turn by itself, once it accepts the next
+   * message (#16805). The caller reports through `answered` whether the server accepted this one (the first report
+   * counts); `replaced` waits for every later message of the chat and is true when one of them was accepted.
+   */
+  beginMessage(sessionId: string): SentMessage {
+    this.begin(sessionId)
+    const sent = this.messages.get(sessionId) ?? []
+    this.messages.set(sessionId, sent)
+    let answered!: (accepted: boolean) => void
+    const place = sent.push(new Promise<boolean>((resolve) => (answered = resolve)))
+    const replaced = async (): Promise<boolean> => {
+      for (let later = place; later < sent.length; later++) if (await sent[later]) return true
+      return false
+    }
+    return { answered, replaced }
+  }
 
   begin(sessionId: string | undefined): void {
     if (sessionId) this.counts.set(sessionId, (this.counts.get(sessionId) ?? 0) + 1)

@@ -45,8 +45,12 @@ export function useChatMessageActions() {
     }
   }
 
-  /** Resend the stored message text through the controller. */
+  const retrying = new Set<string>()
+
+  /** Resend the stored message text through the controller; one resend of a message at a time (#16805). */
   async function retryMessage(messageId: string) {
+    if (retrying.has(messageId)) return
+    retrying.add(messageId)
     try {
       const message = store.currentMessages.find((m) => m.id === messageId)
       if (!message || !message.content) {
@@ -58,6 +62,8 @@ export function useChatMessageActions() {
       if (error instanceof CompanyRefusalHandled) return // the chat was closed and the person told (#23167)
       logger.error('Failed to retry message:', error)
       throw error
+    } finally {
+      retrying.delete(messageId)
     }
   }
 

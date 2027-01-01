@@ -7,8 +7,8 @@
  * options, the Overseer route and its fall-back, the file-turn exception (#20195), and restoring the draft
  * when a send throws.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { defineComponent, h, provide, ref, type Ref } from 'vue'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { defineComponent, h, nextTick, provide, reactive, ref, type Ref } from 'vue'
 import { mount } from '@vue/test-utils'
 
 const m = vi.hoisted(() => ({
@@ -60,7 +60,7 @@ interface Harness {
 
 function setup(overseer: boolean, submit: (q: string) => Promise<boolean> = async () => true): Harness {
   const text = ref('hello ')
-  const byChat: Record<string, File[]> = {} // the open chat's list, as the uploads composable keeps it per chat
+  const byChat = reactive<Record<string, File[]>>({}) // the open chat's list, as the uploads composable keeps it per chat
   const key = (): string => m.store.currentSessionId ?? ''
   const files = {
     get value(): File[] { return (byChat[key()] ??= []) },
@@ -251,5 +251,82 @@ describe('sendMessage, Overseer route (#690)', () => {
     expect(await h1.api.sendMessage()).toBe(false) // a failed send is told apart from a sent one
     expect(cancelDraftAdoption).toHaveBeenCalledTimes(1)
     expect(h1.text.value).toBe('hello') // the draft comes back
+  })
+})
+
+describe('sending while a reply streams (#16805)', () => {
+  const original = Object.getOwnPropertyDescriptor(m.store, 'currentSession')!
+  afterEach(() => {
+    Object.defineProperty(m.store, 'currentSession', original)
+    delete (m.store as { isTyping?: boolean }).isTyping
+  })
+
+  it('stays blocked until the server answered the first message, then lets the next one go', async () => {
+    const chat = reactive({ current: undefined as { id: string; messages: { sender: string; status: string }[] } | undefined })
+    Object.defineProperty(m.store, 'currentSession', { configurable: true, get: () => chat.current })
+    const ends: (() => void)[] = []
+    m.sendMessage.mockImplementation(() => new Promise<string>((resolve) => ends.push(() => resolve('id'))))
+    const h1 = setup(false)
+
+    const first = h1.api.sendMessage() // a new chat: none yet
+    h1.text.value = 'and another thing'
+    expect(h1.api.canSend.value).toBe(false)
+    chat.current = { id: 'sess-1', messages: [{ sender: 'user', status: 'sending' }] }
+    await nextTick()
+    expect(h1.api.canSend.value).toBe(false)
+    chat.current.messages[0].status = 'sent' // the server answered; its reply still streams
+    await nextTick()
+    expect(h1.api.canSend.value).toBe(true)
+
+    const second = h1.api.sendMessage()
+    expect(m.sendMessage).toHaveBeenCalledTimes(2)
+    ends.forEach((end) => end())
+    await Promise.all([first, second])
+  })
+
+  function openChats(overseer: boolean) {
+    const chat = reactive({ current: { id: 'a', messages: [] as { sender: string; status: string }[] }, typing: false })
+    Object.defineProperty(m.store, 'currentSession', { configurable: true, get: () => chat.current })
+    Object.defineProperty(m.store, 'isTyping', { configurable: true, get: () => chat.typing })
+    m.sendMessage.mockImplementation(async () => {
+      chat.current.messages.push({ sender: 'user', status: 'sent' })
+      chat.typing = true
+      await new Promise(() => {}) // the reply keeps streaming
+    })
+    const h1 = setup(overseer)
+    return { chat, h1 }
+  }
+
+  it('is open in another, empty chat while a reply streams in the first', async () => {
+    const { chat, h1 } = openChats(false)
+    void h1.api.sendMessage()
+    chat.current = { id: 'b', messages: [] }
+    chat.typing = false
+    h1.text.value = 'for the other chat'
+    await nextTick()
+    expect(h1.api.canSend.value).toBe(true)
+  })
+
+  it('stays closed for an Overseer query while a reply runs in this chat', async () => {
+    const { h1 } = openChats(true)
+    h1.files.value = [new File(['a'], 'a.txt')] // a file turn takes the canonical route (#20195)
+    void h1.api.sendMessage()
+    h1.text.value = 'next'
+    await nextTick()
+    expect(h1.api.canSend.value).toBe(false)
+    h1.files.value = [new File(['b'], 'b.txt')] // with a file it replaces the turn, so it may go
+    await nextTick()
+    expect(h1.api.canSend.value).toBe(true)
+  })
+
+  it('a failed send does not overwrite a newer draft', async () => {
+    let fail!: (e: Error) => void
+    m.sendMessage.mockReturnValue(new Promise((_, reject) => { fail = reject }))
+    const h1 = setup(false)
+    const sending = h1.api.sendMessage()
+    h1.text.value = 'the next one'
+    fail(new Error('offline'))
+    await sending
+    expect(h1.text.value).toBe('the next one')
   })
 })

@@ -14,7 +14,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
 import en from '@/i18n/locales/en.json'
 
-const { post } = vi.hoisted(() => ({ post: vi.fn() }))
+const { post, showToast } = vi.hoisted(() => ({ post: vi.fn(), showToast: vi.fn() }))
+vi.mock('@/composables/useToast', () => ({ useToast: () => ({ showToast }) }))
 vi.mock('@/utils/ApiClient', () => ({ default: { post } }))
 
 import ChatInputStatusBar from '../ChatInputStatusBar.vue'
@@ -29,6 +30,7 @@ function mountBar() {
 
 beforeEach(() => {
   setActivePinia(createPinia())
+  showToast.mockReset()
   post.mockReset().mockResolvedValue({ success: true, data: { status: 'cancelled' } })
 })
 
@@ -69,5 +71,25 @@ describe('Stop generating (#17829)', () => {
     await wrapper.get('[data-testid="stop-generating"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-testid="stop-failed"]').text()).toBe(en.chat.input.stopFailed)
+  })
+
+  it('says when an action that had begun is still finishing (#16805)', async () => {
+    post.mockResolvedValue({ success: true, data: { status: 'cancelled', finishing: true } })
+    const store = useChatStore()
+    store.createNewSession('t', 'session-finishing')
+    store.setTyping(true)
+    await mountBar().get('[data-testid="stop-generating"]').trigger('click')
+    await flushPromises()
+    expect(showToast).toHaveBeenCalledExactlyOnceWith(expect.any(String), 'info')
+  })
+
+  it('says nothing more when the turn ended at once', async () => {
+    post.mockResolvedValue({ success: true, data: { status: 'cancelled', finishing: false } })
+    const store = useChatStore()
+    store.createNewSession('t', 'session-done')
+    store.setTyping(true)
+    await mountBar().get('[data-testid="stop-generating"]').trigger('click')
+    await flushPromises()
+    expect(showToast).not.toHaveBeenCalled()
   })
 })

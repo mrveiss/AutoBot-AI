@@ -171,6 +171,18 @@ describe('an unreadable refusal body (#21939)', () => {
   })
 })
 
+describe('a decision stopped before it was applied (#16805)', () => {
+  it('offers the decision again', async () => {
+    const { store, id } = seedCard({ session_id: 'chat-1', calls: [{ tool: 'crm' }], approval_status: 'pending' })
+    fakeStore.setPendingApproval.mockClear()
+    fetchWithAuth.mockReset().mockResolvedValue({ ok: true })
+    handleStreamingResponse.mockReset().mockResolvedValue(true) // the stream carried `error`, then `cancelled`
+    await expect(useApprovalRouting(vi.fn())('term-1', true)).rejects.toBeInstanceOf(ResumeStreamError)
+    expect(store.currentMessages.find((m) => m.id === id)?.metadata?.approval_status).toBe('pending')
+    expect(store.setPendingApproval.mock.calls).toEqual([[false, 'chat-1'], [true, 'chat-1']])
+  })
+})
+
 describe('stall question answers (#21022)', () => {
   const card = () => ({ id: 'q-card', metadata: { session_id: 'chat-1', question_id: 'q1' } })
   const answered = () => fakeStore.currentMessages[0].metadata.answered

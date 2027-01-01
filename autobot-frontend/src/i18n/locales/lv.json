@@ -87,6 +87,12 @@
     "logsLoadFailed": "Neizdevās ielādēt žurnālus: {error}"
   },
   "chat": {
+    "turn": {
+      "busy": "Šī ziņa netika apstrādāta: agrāka darbība šajā tērzēšanā vēl notiek vai gaida jūsu apstiprinājumu. Jūsu ziņa ir saglabāta; nosūtiet to vēlreiz, kad tas būs pabeigts.",
+      "busyResume": "Jūsu lēmums netika piemērots: agrāka darbība šajā tērzēšanā vēl notiek. Izlemiet vēlreiz, kad tā būs pabeigta.",
+      "notApplied": "Jūsu lēmums netika piemērots: atbilde tika apturēta, pirms tā sākās. Varat izlemt vēlreiz.",
+      "stillRunning": "Iesākta darbība vēl notiek. Tās rezultāts tiks pievienots tērzēšanai, kad tā beigsies."
+    },
     "sendMessage": "Nosūtīt ziņu...",
     "newChat": "Jauna tērzēšana",
     "clearChat": "Notīrīt tērzēšanu",
@@ -260,7 +266,8 @@
       "imagePromptLabel": "image Prompt",
       "fileTooLarge": "Fails “{name}” ir pārāk liels (maks. {max})",
       "voiceUnsupported": "Balss ievadei nepieciešama Chrome, Edge vai Safari 15+. Transkripcija šajā pārlūkprogrammā nav pieejama.",
-      "micDenied": "Piekļuve mikrofonam tika liegta. Lūdzu, atļaujiet piekļuvi mikrofonam pārlūkprogrammas iestatījumos."
+      "micDenied": "Piekļuve mikrofonam tika liegta. Lūdzu, atļaujiet piekļuvi mikrofonam pārlūkprogrammas iestatījumos.",
+      "stopFinishing": "Jau sākta darbība vēl tiek pabeigta."
     },
     "translate": {
       "title": "Tulkot tekstu",

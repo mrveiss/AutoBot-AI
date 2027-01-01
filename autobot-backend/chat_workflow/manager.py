@@ -91,6 +91,7 @@ from .thought_markers import detect_content_type, find_last_tag_positions, find_
 from .tool_handler import ToolHandlerMixin
 from .turn_control import TURN_ENDS, LlmCallTimeout, capped_llm_post, failed_turn, stream_graph_turn, stream_legacy_turn
 from .turn_identity import start_pre_compact_hook, start_stop_hook
+from .user_message_store import persist_user_message
 from .vision_capability import image_fits_budget, model_name_suggests_vision, resolve_model_supports_vision
 
 logger = get_logger(__name__)
@@ -3120,40 +3121,7 @@ before summarizing.
                 raise
         return None
 
-    async def _persist_user_message(self, session_id: str, message: str) -> None:
-        """Persist user message immediately to prevent data loss on restart.
-
-        Bug fix: de-duplicate retries. When a previous turn failed, the user
-        often re-sends the same text. If the last persisted message is an
-        identical, still-unanswered user message, skip writing a duplicate so
-        the session does not accumulate repeated user turns with no reply.
-        """
-        from chat_history import ChatHistoryManager
-
-        try:
-            chat_mgr = ChatHistoryManager()
-
-            # Read the tail for de-dup in its OWN guard: a read failure
-            # (permission/corruption) must never block persisting the write.
-            try:
-                existing = await chat_mgr.load_session(session_id)
-            except Exception:  # noqa: BLE001
-                existing = []
-            if existing:
-                last = existing[-1]
-                if last.get("sender") == "user" and (last.get("text") or "").strip() == (message or "").strip():
-                    logger.debug("Skipping duplicate user message (retry) for session=%s", session_id)
-                    return
-
-            await chat_mgr.add_message(
-                sender="user",
-                text=message,
-                message_type="default",
-                session_id=session_id,
-            )
-            logger.debug("✅ Persisted user message immediately: session=%s", session_id)
-        except Exception as persist_error:
-            logger.error("Failed to persist user message immediately: %s", persist_error)
+    _persist_user_message = persist_user_message  # user_message_store (#16805)
 
     async def _handle_exit_intent(self, session_id: str, workflow_messages: List[WorkflowMessage]):
         """Handle user exit intent. Yields exit message and persists."""

@@ -168,8 +168,7 @@ export async function describeFailedResponse(response: Response): Promise<string
   return detail ? `${statusLine} — ${detail}` : statusLine
 }
 
-/** A streamed `error` event's chat text: its own translation when it names one (#16845), else the raw error. */
-export function streamErrorText(data: {
+interface StreamedText {
   content?: string
   message?: string
   metadata?: {
@@ -177,12 +176,27 @@ export function streamErrorText(data: {
     i18n_params?: Record<string, unknown>
     i18n_param_keys?: Record<string, string> // params whose values are themselves i18n keys
   }
-}): string {
+}
+
+/** The text for the key a streamed event names (#16845); null when it names none, or one this page does not have. */
+function namedText(data: StreamedText): string | null {
   const key = data.metadata?.i18n_key
-  if (!key) return `Error: ${data.content || data.message || 'Unknown error'}`
+  if (!key) return null
   const params: Record<string, unknown> = { ...data.metadata?.i18n_params }
   for (const [name, paramKey] of Object.entries(data.metadata?.i18n_param_keys ?? {})) {
     params[name] = i18n.global.t(paramKey)
   }
-  return i18n.global.t(key, params) as string
+  const text = i18n.global.t(key, params) as string
+  return text === key ? null : text
+}
+
+/** A streamed `error` event's chat text: its own translation when it names one, else the server's text. */
+export function streamErrorText(data: StreamedText): string {
+  return namedText(data) ?? `Error: ${data.content || data.message || 'Unknown error'}`
+}
+
+/** A streamed frame with its text translated where it names a key; else the frame as the server sent it (#16805). */
+export function translatedFrame<T extends StreamedText>(data: T): T {
+  const text = namedText(data)
+  return text === null ? data : { ...data, content: text }
 }

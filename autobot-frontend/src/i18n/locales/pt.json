@@ -86,6 +86,12 @@
     "logsLoadFailed": "Falha ao carregar os registos: {error}"
   },
   "chat": {
+    "turn": {
+      "busy": "Esta mensagem não foi tratada: uma ação anterior nesta conversa ainda está em curso ou aguarda a sua aprovação. A sua mensagem está guardada; envie-a novamente quando isso terminar.",
+      "busyResume": "A sua decisão não foi aplicada: uma ação anterior nesta conversa ainda está em curso. Decida novamente quando terminar.",
+      "notApplied": "A sua decisão não foi aplicada: a resposta foi parada antes de começar. Pode decidir novamente.",
+      "stillRunning": "Uma ação que tinha começado ainda está em curso. O resultado é adicionado à conversa quando terminar."
+    },
     "sendMessage": "Envie uma mensagem...",
     "newChat": "Novo bate-papo",
     "clearChat": "Limpar bate-papo",
@@ -258,7 +264,8 @@
       "imagePromptLabel": "image Prompt",
       "fileTooLarge": "O arquivo \"{name}\" é grande demais (máx. {max})",
       "voiceUnsupported": "A entrada de voz requer Chrome, Edge ou Safari 15+. A transcrição não está disponível neste navegador.",
-      "micDenied": "O acesso ao microfone foi negado. Permita o acesso ao microfone nas configurações do navegador."
+      "micDenied": "O acesso ao microfone foi negado. Permita o acesso ao microfone nas configurações do navegador.",
+      "stopFinishing": "Uma ação que já tinha começado ainda está a ser concluída."
     },
     "translate": {
       "title": "Traduzir texto",

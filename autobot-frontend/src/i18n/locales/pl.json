@@ -86,6 +86,12 @@
     "logsLoadFailed": "Nie udało się wczytać dzienników: {error}"
   },
   "chat": {
+    "turn": {
+      "busy": "Ta wiadomość nie została obsłużona: wcześniejsze działanie w tym czacie nadal trwa lub czeka na Twoją zgodę. Wiadomość jest zapisana; wyślij ją ponownie, gdy to się zakończy.",
+      "busyResume": "Twoja decyzja nie została zastosowana: wcześniejsze działanie w tym czacie nadal trwa. Zdecyduj ponownie, gdy się zakończy.",
+      "notApplied": "Twoja decyzja nie została zastosowana: odpowiedź zatrzymano, zanim się rozpoczęła. Możesz zdecydować ponownie.",
+      "stillRunning": "Rozpoczęte działanie nadal trwa. Jego wynik zostanie dodany do czatu po zakończeniu."
+    },
     "sendMessage": "Wyślij wiadomość...",
     "newChat": "Nowy czat",
     "clearChat": "Wyczyść czat",
@@ -257,7 +263,8 @@
       "imagePromptLabel": "image Prompt",
       "fileTooLarge": "Plik „{name}” jest zbyt duży (maks. {max})",
       "voiceUnsupported": "Wprowadzanie głosowe wymaga przeglądarki Chrome, Edge lub Safari 15+. Transkrypcja nie jest dostępna w tej przeglądarce.",
-      "micDenied": "Odmówiono dostępu do mikrofonu. Zezwól na dostęp do mikrofonu w ustawieniach przeglądarki."
+      "micDenied": "Odmówiono dostępu do mikrofonu. Zezwól na dostęp do mikrofonu w ustawieniach przeglądarki.",
+      "stopFinishing": "Rozpoczęte już działanie jest jeszcze kończone."
     },
     "translate": {
       "title": "Przetłumacz tekst",

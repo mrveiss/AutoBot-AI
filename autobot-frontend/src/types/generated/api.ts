@@ -78951,6 +78951,11 @@ export interface components {
             status: "cancelled" | "no_active_turn" | "unconfirmed";
             /** Cancelled Turns */
             cancelled_turns: number;
+            /**
+             * Finishing
+             * @default false
+             */
+            finishing: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -146756,7 +146761,9 @@ export interface operations {
     };
     cancel_chat_turn_api_chat_sessions__session_id__turn_cancel_post: {
         parameters: {
-            query?: never;
+            query?: {
+                scope?: "chat" | "own";
+            };
             header?: never;
             path: {
                 session_id: string;

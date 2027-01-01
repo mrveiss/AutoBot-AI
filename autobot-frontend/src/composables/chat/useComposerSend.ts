@@ -46,7 +46,18 @@ export function useComposerSend(deps: ComposerSendDeps) {
   const overseerEnabled = inject<Ref<boolean>>('overseerEnabled', ref(false))
   const submitOverseerQuery = inject<(query: string) => Promise<boolean>>('submitOverseerQuery', async () => false)
 
-  const isSending = ref(false)
+  const inFlight = ref(0)
+  const overseerChat = ref<string>() // the chat whose Overseer query is being submitted
+  // #16805: a new message may replace a running reply, but only once the server has answered the one before it in
+  // this chat: until then there may be no turn to replace. Closed too while a chat is being created.
+  const isSending = computed(() => {
+    if (inFlight.value === 0) return false
+    const chat = store.currentSession
+    if (!chat || overseerChat.value === chat.id) return true
+    // an Overseer query replaces no turn, so it waits for the running reply
+    if (store.isTyping && !usesCanonicalRoute(overseerEnabled.value, deps.serverFileIds(deps.attachedFiles.value))) return true
+    return chat.messages?.filter((m) => m.sender === 'user').at(-1)?.status === 'sending'
+  })
   const canSend = computed(
     () => deps.messageText.value.trim().length > 0 && !isSending.value && !deps.isVoiceRecording.value && !deps.hasPendingUploads.value,
   )
@@ -74,7 +85,12 @@ export function useComposerSend(deps: ComposerSendDeps) {
     // #23167: a restored id the list lacks (a company chat on /chat) gets a new chat, as the controller send does
     const shownIn = store.currentSession?.id ?? (await controller.createNewSession())
     const shownId = store.addMessage({ content: message, sender: 'user', status: 'sent', type: 'message' }, shownIn)
-    if (await submitOverseerQuery(message)) return
+    overseerChat.value = shownIn
+    try {
+      if (await submitOverseerQuery(message)) return
+    } finally {
+      overseerChat.value = undefined
+    }
     logger.warn('[ChatInput] Overseer submission failed, falling back to normal flow')
     // the controller adds the user turn itself: drop ours so the fall-back yields exactly one
     if (shownId) store.deleteMessage(shownId, shownIn)
@@ -91,7 +107,7 @@ export function useComposerSend(deps: ComposerSendDeps) {
     deps.messageText.value = '' // cleared immediately for better UX
     deps.attachedFiles.value = []
     deps.resetTextareaHeight()
-    isSending.value = true
+    inFlight.value++
     const attachmentIds = deps.serverFileIds(files) // #20195: the server ids, never browser File objects
     if (!store.currentSession) expectDraftAdoption() // this send creates the chat the draft choice belongs to
     try {
@@ -99,11 +115,11 @@ export function useComposerSend(deps: ComposerSendDeps) {
       return true
     } catch (error) {
       logger.error('Failed to send message:', error)
-      deps.messageText.value = message
+      if (!deps.messageText.value) deps.messageText.value = message // never over a newer draft (#16805)
       deps.restoreFiles(filesChat, files) // ahead of a file that finished uploading meanwhile
       return false
     } finally {
-      isSending.value = false
+      inFlight.value--
       if (!store.currentSession) cancelDraftAdoption() // no chat was created, failed or not
     }
   }

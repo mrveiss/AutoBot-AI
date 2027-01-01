@@ -36,6 +36,7 @@ from chat_workflow.llm_handler import (
     _emit_before_tool_execute,
     _emit_tool_error,
 )
+from chat_workflow.turn_marks import finish_write
 from chat_workflow.typed_values import (
     PLACEHOLDER_REFUSAL,
     mask_typed,
@@ -99,6 +100,56 @@ async def validate_browser_params(tool_name: str, params: dict[str, Any]) -> str
     return None
 
 
+def _blocked_notice(tool_name: str, notice: str) -> WorkflowMessage:
+    """A disallowed URL or unsafe script is an expected policy block, not a system failure (#10914).
+
+    It is shown as a normal assistant notice (tool_result), so no red "Error:" banner appears.
+    """
+    return WorkflowMessage(type="tool_result", content=notice, metadata={"tool": tool_name, "blocked": True})
+
+
+async def _hook_cancellation(
+    tool_name: str, params: dict[str, Any], session_id: str, role: str
+) -> WorkflowMessage | None:
+    """The refusal to show when the BEFORE_TOOL_EXECUTE hook stops this call, else None (#4261, #14469)."""
+    tool_permission = required_permission(tool_name, bridge_name="browser_mcp")
+    should_execute = await _emit_before_tool_execute(
+        tool_name,
+        params,
+        session_id,
+        tool_permission=tool_permission.value if tool_permission else None,
+        user_role=role,
+    )
+    if should_execute:
+        return None
+    logger.info("[Issue #4261] Browser tool execution cancelled by hook: %s", tool_name)
+    metadata = {"tool": tool_name, "cancelled_by_hook": True}
+    if tool_permission is not None:
+        metadata["reason"] = "permission_denied"
+    return WorkflowMessage(type="error", content=f"Browser tool execution cancelled: {tool_name}", metadata=metadata)
+
+
+async def _record_browser_failure(
+    tool_name: str,
+    params: dict[str, Any],
+    error: Exception,
+    typed: Any,
+    session_id: str,
+    execution_results: list[dict[str, Any]],
+) -> WorkflowMessage:
+    """Fire the TOOL_ERROR hook, record the failed call and return its message (#4261)."""
+    await _emit_tool_error(tool_name, shown_error(error, typed.secrets), session_id, {})
+    logger.error("[Issue #1368] Browser tool '%s' failed: %s", tool_name, scrub(str(error), typed.secrets))
+    report = build_browser_error_report(tool_name, params, error)
+    text = format_browser_error_text(report)
+    execution_results.append({"tool": tool_name, "status": "error", "error": text, "error_detail": report})
+    return WorkflowMessage(
+        type="error",
+        content=text,
+        metadata={"tool": tool_name, "error": True, "error_class": report["error_class"]},
+    )
+
+
 async def handle_browser_tool(
     tool_call: dict[str, Any],
     execution_results: list[dict[str, Any]],
@@ -137,49 +188,22 @@ async def handle_browser_tool(
         if validation_error:
             # Keep status="error" so the agent loop still knows the tool didn't run.
             execution_results.append({"tool": tool_name, "status": "error", "error": validation_error})
-            # #10914: a disallowed URL / unsafe script is an expected policy block,
-            # not a system failure — surface it to the user as a normal assistant
-            # notice (tool_result) so the UI doesn't render a scary red "Error:" banner.
-            yield WorkflowMessage(
-                type="tool_result",
-                content=validation_error,
-                metadata={"tool": tool_name, "blocked": True},
-            )
+            yield _blocked_notice(tool_name, validation_error)
             return
 
-        # Issue #4261/#14469: Wire BEFORE_TOOL_EXECUTE hook for browser tools,
-        # declaring the permission this specific action requires.
-        tool_permission = required_permission(tool_name, bridge_name="browser_mcp")
-        should_execute = await _emit_before_tool_execute(
-            tool_name,
-            params,
-            session_id,
-            tool_permission=tool_permission.value if tool_permission else None,
-            user_role=role,
-        )
-        if not should_execute:
-            logger.info(
-                "[Issue #4261] Browser tool execution cancelled by hook: %s",
-                tool_name,
-            )
-            cancellation_metadata = {"tool": tool_name, "cancelled_by_hook": True}
-            if tool_permission is not None:
-                cancellation_metadata["reason"] = "permission_denied"
-            yield WorkflowMessage(
-                type="error",
-                content=f"Browser tool execution cancelled: {tool_name}",
-                metadata=cancellation_metadata,
-            )
+        cancelled = await _hook_cancellation(tool_name, params, session_id, role)
+        if cancelled is not None:
+            yield cancelled
             return
 
         from api.browser_mcp import DEFAULT_BROWSER_SESSION_ID, send_to_browser_vm
 
         # #11539: route this call to the BrowserContext dedicated to this
         # conversation so cookies/login state never bleed into another one.
-        result = await send_to_browser_vm(
-            tool_name,
-            params,
-            session_id=session_id or DEFAULT_BROWSER_SESSION_ID,
+        # #16805: a click or a submitted form that has begun is not cut off halfway
+        result = await finish_write(
+            send_to_browser_vm(tool_name, params, session_id=session_id or DEFAULT_BROWSER_SESSION_ID),
+            f"browser {tool_name}",
         )
 
         # Issue #4261: Wire AFTER_TOOL_EXECUTE hook for browser tools
@@ -189,17 +213,7 @@ async def handle_browser_tool(
         yield record_browser_success(tool_name, params, result, execution_results)
 
     except Exception as e:
-        # Issue #4261: Wire TOOL_ERROR hook for browser tools
-        await _emit_tool_error(tool_name, shown_error(e, typed.secrets), session_id, {})
-        logger.error("[Issue #1368] Browser tool '%s' failed: %s", tool_name, scrub(str(e), typed.secrets))
-        report = build_browser_error_report(tool_name, params, e)
-        text = format_browser_error_text(report)
-        execution_results.append({"tool": tool_name, "status": "error", "error": text, "error_detail": report})
-        yield WorkflowMessage(
-            type="error",
-            content=text,
-            metadata={"tool": tool_name, "error": True, "error_class": report["error_class"]},
-        )
+        yield await _record_browser_failure(tool_name, params, e, typed, session_id, execution_results)
 
 
 def record_browser_success(

@@ -84,6 +84,12 @@
     "logsLoadFailed": "Protokolle konnten nicht geladen werden: {error}"
   },
   "chat": {
+    "turn": {
+      "busy": "Diese Nachricht wurde nicht bearbeitet: Eine frühere Aktion in diesem Chat läuft noch oder wartet auf Ihre Freigabe. Ihre Nachricht ist gespeichert; senden Sie sie erneut, wenn das abgeschlossen ist.",
+      "busyResume": "Ihre Entscheidung wurde nicht angewendet: Eine frühere Aktion in diesem Chat läuft noch. Entscheiden Sie erneut, wenn sie abgeschlossen ist.",
+      "notApplied": "Ihre Entscheidung wurde nicht angewendet: Die Antwort wurde gestoppt, bevor sie begonnen hat. Sie können erneut entscheiden.",
+      "stillRunning": "Eine begonnene Aktion läuft noch. Ihr Ergebnis wird dem Chat hinzugefügt, wenn sie endet."
+    },
     "sendMessage": "Senden Sie eine Nachricht...",
     "newChat": "Neuer Chat",
     "clearChat": "Klarer Chat",
@@ -253,7 +259,8 @@
       "imagePromptLabel": "image Prompt",
       "fileTooLarge": "Datei „{name}“ ist zu groß (max. {max})",
       "voiceUnsupported": "Spracheingabe erfordert Chrome, Edge oder Safari 15+. Die Transkription ist in diesem Browser nicht verfügbar.",
-      "micDenied": "Der Mikrofonzugriff wurde verweigert. Bitte erlauben Sie den Mikrofonzugriff in den Browsereinstellungen."
+      "micDenied": "Der Mikrofonzugriff wurde verweigert. Bitte erlauben Sie den Mikrofonzugriff in den Browsereinstellungen.",
+      "stopFinishing": "Eine bereits begonnene Aktion wird noch abgeschlossen."
     },
     "translate": {
       "title": "Text übersetzen",

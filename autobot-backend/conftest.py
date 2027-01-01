@@ -45,6 +45,7 @@ from testkit.redis_standin import ScopedRedisClient, import_real_redis_client
 from testkit.requirements_report import pytest_report_header  # noqa: F401 -- pytest hook
 from testkit.singleton_state import fake_session_lease, reset_feature_flags_singleton  # noqa: F401 -- autouse
 from testkit.torch_stub import configure_absent_torch_stub, install_absent_torch_stubs
+from testkit.turn_claims import fake_turn_claims  # noqa: F401 -- autouse (#16805)
 from testkit.workspace_registries import empty_workspace_registries  # noqa: F401 -- autouse (#23221)
 
 # Stub chromadb before it is imported. chromadb hangs at import time on
