@@ -65,7 +65,6 @@ process autobot-backend/api/vnc_manager.py:_macros
 process autobot-backend/api/vnc_manager.py:_recording_session
 process autobot-backend/api/vnc_manager.py:_session_states
 process autobot-backend/api/voice_bundle_helpers.py:_tool_count_cache
-process autobot-backend/api/websockets.py:_canvas_streaming_tasks
 process autobot-backend/api/websockets.py:_npu_worker_ws_clients
 process autobot-backend/api/workflow.py:pending_approvals
 process autobot-backend/cache/coordinator.py:CacheCoordinator._caches
@@ -99,10 +98,7 @@ process autobot-backend/dependency_container.py:AsyncServiceContainer._shutdown_
 process autobot-backend/desktop_streaming_manager.py:DesktopStreamingManager.session_clients
 process autobot-backend/desktop_streaming_manager.py:DesktopStreamingManager.websocket_clients
 process autobot-backend/enterprise_feature_manager.py:EnterpriseFeatureManager.features
-process autobot-backend/event_manager.py:EventManager._close_hooks
 process autobot-backend/event_manager.py:EventManager._listeners
-process autobot-backend/event_manager.py:EventManager._senders
-process autobot-backend/event_manager.py:EventManager._websocket_broadcast_callbacks
 process autobot-backend/events/channel_commands.py:ChannelCommandRegistry._handlers
 process autobot-backend/events/channel_stream.py:ChannelEventStream._memory_counters
 process autobot-backend/hardware_acceleration.py:HardwareAccelerationManager.available_devices
