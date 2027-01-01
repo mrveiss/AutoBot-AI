@@ -207,6 +207,46 @@ describe('delete with the knowledge-fact preview', () => {
     expect(h.showToast).toHaveBeenLastCalledWith(en.chat.sidebar.deleteFailed, 'error')
   })
 
+  it('keeps exactly the facts ticked at the last confirm after a refused delete (#24251)', async () => {
+    h.controller.getSessionFacts.mockResolvedValueOnce({
+      facts: [{ id: 'f1' }, { id: 'f2' }, { id: 'old', important: true }],
+    })
+    const api = setup()
+    await api.deleteSession('b')
+    h.controller.deleteChatSession.mockRejectedValueOnce(new Error('refused'))
+    h.controller.preserveSessionFacts.mockResolvedValue({ updated_count: 2 })
+    await api.handleDeleteConfirm('delete', undefined, ['f1', 'f2'])
+    expect(h.controller.preserveSessionFacts.mock.calls).toEqual([
+      ['b', ['old'], false],
+      ['b', ['f1', 'f2'], true],
+    ])
+    h.controller.preserveSessionFacts.mockClear()
+    h.controller.preserveSessionFacts.mockResolvedValue({ updated_count: 1 })
+    await api.handleDeleteConfirm('delete', undefined, ['f1'])
+    expect(h.controller.preserveSessionFacts.mock.calls).toEqual([
+      ['b', ['f2'], false],
+      ['b', ['f1'], true],
+    ])
+  })
+
+  it('does not delete while an unticked fact stays marked (#24251)', async () => {
+    h.controller.getSessionFacts.mockResolvedValueOnce({ facts: [{ id: 'old', preserve: true }] })
+    h.controller.preserveSessionFacts.mockResolvedValueOnce({ updated_count: 0 })
+    const api = setup()
+    await api.deleteSession('b')
+    await api.handleDeleteConfirm('delete', undefined, [])
+    expect(h.controller.deleteChatSession).not.toHaveBeenCalled()
+    expect(api.deleteFailures.value).toBe(1)
+  })
+
+  it('marks more facts than one request takes in several requests', async () => {
+    const ids = Array.from({ length: 150 }, (_, i) => `f${i}`)
+    const api = setup()
+    await api.deleteSession('b')
+    await api.handleDeleteConfirm('delete', undefined, ids)
+    expect(h.controller.preserveSessionFacts.mock.calls.map((c) => c[1].length)).toEqual([100, 50])
+  })
+
   it('names the kept files once, tells the dialog, and keeps it open (#24161)', async () => {
     const api = setup()
     await api.deleteSession('b')

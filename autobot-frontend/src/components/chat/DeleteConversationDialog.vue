@@ -187,15 +187,6 @@
                   placeholder="e.g., research, documentation"
                 />
               </div>
-
-              <label class="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  v-model="extractText"
-                  class="rounded border-autobot-border text-autobot-primary focus:ring-autobot-primary"
-                />
-                <span class="text-xs text-autobot-text-secondary">{{ $t('chat.deleteDialog.extractText') }}</span>
-              </label>
             </div>
 
             <!-- Transfer Options (shown when shared transfer selected) -->
@@ -291,7 +282,7 @@ const props = defineProps<{
 }>()
 
 type FileTransferOptions =
-  | { tags: string[]; extract_text: boolean }
+  | { tags: string[] }
   | { target_path: string }
   | undefined
 
@@ -304,7 +295,6 @@ const emit = defineEmits<{
 // Local state
 const fileAction = ref<'delete' | 'transfer_kb' | 'transfer_shared'>('delete')
 const kbCategories = ref('')
-const extractText = ref(true)
 const sharedPath = ref('')
 const isDeleting = ref(false)
 
@@ -366,8 +356,7 @@ const getFileActionSummary = (): string => {
 const buildFileOptions = (): FileTransferOptions => {
   if (fileAction.value === 'transfer_kb') {
     return {
-      tags: kbCategories.value.split(',').map(c => c.trim()).filter(c => c),
-      extract_text: extractText.value
+      tags: kbCategories.value.split(',').map(c => c.trim()).filter(c => c)
     }
   } else if (fileAction.value === 'transfer_shared') {
     return {
@@ -390,7 +379,6 @@ const resetChoices = () => {
   isDeleting.value = false
   fileAction.value = 'delete'
   kbCategories.value = ''
-  extractText.value = true
   sharedPath.value = ''
   factSelection.clear()
 }

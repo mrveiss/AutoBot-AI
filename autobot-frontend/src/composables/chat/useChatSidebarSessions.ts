@@ -23,6 +23,13 @@ const logger = createLogger('ChatSidebar')
 
 type FileAction = 'delete' | 'transfer_kb' | 'transfer_shared'
 
+/** The most facts the preserve route takes in one request. */
+const PRESERVE_BATCH = 100
+const batches = <T>(items: T[]): T[][] =>
+  Array.from({ length: Math.ceil(items.length / PRESERVE_BATCH) }, (_, i) =>
+    items.slice(i * PRESERVE_BATCH, (i + 1) * PRESERVE_BATCH),
+  )
+
 export function useChatSidebarSessions() {
   const { t } = useI18n()
   const store = useChatStore()
@@ -191,19 +198,38 @@ export function useChatSidebarSessions() {
 
   /**
    * Issue #547: keep the facts the user ticked; a failure here never blocks the deletion.
-   * Returns how many facts the backend confirmed as preserved (0 on failure).
+   * Returns how many facts the backend confirmed as preserved.
    */
   async function preserveFacts(sessionId: string, factIds: string[]): Promise<number> {
-    if (factIds.length === 0) return 0
-    try {
-      const result = await controller.preserveSessionFacts(sessionId, factIds, true)
-      if (result.updated_count > 0)
-        logger.debug(`Preserved ${result.updated_count} facts before deletion`)
-      if (result.errors) logger.warn('Some facts could not be preserved:', result.errors)
-      return result.updated_count ?? 0
-    } catch (error) {
-      logger.error('Failed to preserve facts, but continuing with deletion:', error)
-      return 0
+    // Noted before the answer: a partly failed request may still have marked some of them.
+    for (const fact of deleteKBFacts.value ?? []) if (factIds.includes(fact.id)) fact.preserve = true
+    let confirmed = 0
+    for (const batch of batches(factIds)) {
+      try {
+        const result = await controller.preserveSessionFacts(sessionId, batch, true)
+        if (result.errors) logger.warn('Some facts could not be preserved:', result.errors)
+        confirmed += result.updated_count ?? 0
+      } catch (error) {
+        logger.error('Failed to preserve facts, but continuing with deletion:', error)
+      }
+    }
+    return confirmed
+  }
+
+  /**
+   * #24251: only the facts ticked now are kept. One marked before (already, or by a refused confirm)
+   * and no longer ticked is unmarked first; if that fails, this throws and the chat is not deleted.
+   */
+  async function releaseUntickedFacts(sessionId: string, ticked: string[]): Promise<void> {
+    const marked = (deleteKBFacts.value ?? []).filter(
+      (f) => !ticked.includes(f.id) && (f.important || f.preserve),
+    )
+    for (const batch of batches(marked)) {
+      const ids = batch.map((f) => f.id)
+      const result = await controller.preserveSessionFacts(sessionId, ids, false)
+      if ((result.updated_count ?? 0) < ids.length)
+        throw new Error('Some unticked facts are still marked as kept')
+      for (const fact of batch) Object.assign(fact, { important: false, preserve: false })
     }
   }
 
@@ -226,6 +252,7 @@ export function useChatSidebarSessions() {
     const sessionId = deleteTargetSessionId.value
     if (!sessionId) return
     try {
+      await releaseUntickedFacts(sessionId, selectedFactIds)
       const preserved = await preserveFacts(sessionId, selectedFactIds)
       await controller.deleteChatSession(sessionId, fileAction as FileAction, fileOptions)
       // The toast reports what the backend confirmed, not what was ticked.

@@ -82,7 +82,15 @@ describe('DeleteConversationDialog transfer choices (#24161)', () => {
     field.value = 'billing, 2026 ,'
     field.dispatchEvent(new Event('input'))
     confirmButton().click()
-    expect(w.emitted('confirm')![0][1]).toMatchObject({ tags: ['billing', '2026'] })
+    expect(w.emitted('confirm')![0][1]).toEqual({ tags: ['billing', '2026'] })
+    w.unmount()
+  })
+
+  it('offers no text-extraction choice, which the server does not read (#24251)', async () => {
+    const w = render({ fileStats })
+    radio('transfer_kb')!.click()
+    await flushPromises()
+    expect(document.querySelectorAll('input[type="checkbox"]')).toHaveLength(0)
     w.unmount()
   })
 
