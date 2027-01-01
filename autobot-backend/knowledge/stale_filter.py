@@ -34,6 +34,7 @@ from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from knowledge.chunk_identity import DOC_SEARCH_SOURCE, DOC_SOURCE
 from knowledge.serving import is_servable
+from knowledge.source_file import is_file_entry
 
 logger = get_logger(__name__)
 
@@ -60,11 +61,12 @@ def _field(item: Any, name: str) -> Any:
 
 
 def indexed_path(item: Any) -> str:
-    """The doc-index file *item* was chunked from; ``""`` when the doc indexer did not write it."""
+    """The doc-index file *item* was chunked from; ``""`` when it is not a file the indexer wrote."""
     metadata = _field(item, "metadata") or {}
     if metadata.get("source") not in DOC_INDEX_SOURCES:
         return ""
-    return str(metadata.get("file_path") or _field(item, "source_path") or "")
+    path = str(metadata.get("file_path") or _field(item, "source_path") or "")
+    return path if is_file_entry(path) else ""  # a web page is never in the hash cache (#24433)
 
 
 def _read_hash_cache(path: Path) -> dict:
