@@ -121,3 +121,17 @@ def test_a_skip_outside_the_guard_roots_is_not_judged(tmp_path) -> None:
 def test_a_clean_run_with_no_skip_is_success_not_success_with_skips(tmp_path, count) -> None:
     result = _verdict(tmp_path, _parsed(_OBSERVED)[:count])
     assert result["status"] == ("success_with_skips" if count else "success")
+
+
+def test_a_skip_outside_the_guard_roots_is_reported_as_not_run(tmp_path) -> None:
+    # #15917: reported, never judged.
+    file = "autobot-backend/code_analysis/src/analyzer_test.py"
+    missing = "code_analyzer.py's dependency chain unavailable: No module named 'sklearn'"
+    result = _verdict(tmp_path, [(file, missing), ("autobot-backend/tests/live_test.py", "needs a live redis")])
+    summary = support.EVIDENCE.render_suite_evidence_summary(result)
+
+    assert result["status"] == "success"
+    assert result["skipped_outside_roots"] == 2
+    assert [s["reason"] for s in result["missing_module_skips"]] == [missing]
+    assert "2 test(s) were skipped" in summary and "1 of them on a module" in summary
+    assert "analyzer_test" in summary and "live_test" not in summary

@@ -15,6 +15,9 @@ now enforced by the suite itself:
 * a skip under the guard roots that is not on ``suite_skip_allowlist.SKIP_ALLOWLIST`` (an unlisted file, or a
   listed file skipping for a new reason) turns the run red.
 
+Skips outside the guard roots are reported, not judged (#15917): the summary counts them and names those whose
+reason says a module could not be imported, so a test that did not run is not read as one that passed.
+
 Why the floor is computed over the UNION of the shards, in the ``python-suite`` aggregate job: each shard runs
 only its own slice of the roots (stable sharding balanced over the durations), so a per-shard floor of 90% of
 all recorded tests would fail every shard, and a per-shard share would need the sharder's assignment. The
@@ -147,6 +150,11 @@ def is_allowed_skip(nodeid: str, reason: str, allowlist: tuple[AllowedSkip, ...]
     return skip_class(nodeid, reason, allowlist) != UNREVIEWED
 
 
+def missing_module_skip(reason: str) -> bool:
+    """Whether pytest's or the test's skip *reason* says an import failed; a reworded reason is not seen."""
+    return reason.startswith("could not import") or "No module named" in reason
+
+
 def _classified(raw: list[dict[str, str]]) -> list[dict[str, Any]]:
     """Each raw skip under the guard roots with its class and whether it is on the allowlist."""
     rows = []
@@ -171,6 +179,7 @@ def _absorb(meta: dict[str, Any], junit_file: Path, total: dict[str, Any]) -> li
     total["executed"] += sum(1 for f in parsed["ran_each"] if under_roots(f))
     total["failed"] += parsed["failed"]
     total["skipped"] += skipped
+    total["outside"] += [s for s in parsed["skipped"] if not under_roots(junit.file_of(s["nodeid"]))]
     total["produced"] |= ran | {junit.file_of(s["nodeid"]) for s in skipped if s["allowed"]}
     return []
 
@@ -178,7 +187,7 @@ def _absorb(meta: dict[str, Any], junit_file: Path, total: dict[str, Any]) -> li
 def read_shards(directory: Path) -> tuple[list[dict[str, Any]], dict[str, Any], list[str]]:
     """Every shard's meta, the sum of its junit file, and what could not be read."""
     metas, problems = [], []
-    total: dict[str, Any] = {"executed": 0, "failed": [], "skipped": [], "produced": set()}
+    total: dict[str, Any] = {"executed": 0, "failed": [], "skipped": [], "outside": [], "produced": set()}
     for meta_path in sorted(directory.rglob(SHARD_META)):
         try:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
@@ -261,6 +270,8 @@ def evaluate_suite_evidence(directory: Path, expected_splits: int) -> dict[str, 
         "skip_classes": skip_class_counts(total["skipped"]),
         "shards": len(metas),
         "skipped_tests": total["skipped"],
+        "skipped_outside_roots": len(total["outside"]),
+        "missing_module_skips": [s for s in total["outside"] if missing_module_skip(s["reason"])],
         "problems": problems,
     }
 
@@ -278,7 +289,22 @@ def render_suite_evidence_summary(result: dict[str, Any]) -> str:
     for skip in result["skipped_tests"]:
         standing = "NOT ON THE ALLOWLIST" if not skip["allowed"] else f"allowlisted, {skip['skip_class']}"
         lines.append(f"- {standing}: `{skip['nodeid']}`: {skip['reason'] or '(no reason)'}")
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines + _outside_lines(result)) + "\n"
+
+
+#: The summary names at most this many; the count is always the whole number.
+MAX_MISSING_MODULE_LINES = 100
+
+
+def _outside_lines(result: dict[str, Any]) -> list[str]:
+    """The skips outside the guard roots: how many did not run, and which of them lacked a module."""
+    missing = result["missing_module_skips"]
+    head = (
+        f"Outside the guard roots {result['skipped_outside_roots']} test(s) were skipped (did not run, not judged), "
+        f"{len(missing)} of them on a module that could not be imported."
+    )
+    named = [f"- not run: `{s['nodeid']}`: {s['reason']}" for s in missing[:MAX_MISSING_MODULE_LINES]]
+    return ["", head, *named]
 
 
 def _escape_command(text: str) -> str:

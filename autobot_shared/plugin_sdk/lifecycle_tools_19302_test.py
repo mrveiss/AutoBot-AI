@@ -5,34 +5,33 @@
 """The host removes and gates a plugin's tools: only ENABLED plugins expose them (#19302)."""
 
 import sys
-import textwrap
 
 import pytest
 
-from autobot_shared.plugin_sdk.base import PluginManifest, PluginRegistry
+from autobot_shared.plugin_sdk.base import BasePlugin, PluginManifest, PluginRegistry
 from autobot_shared.plugin_sdk.lifecycle import RestartRequired
 from autobot_shared.plugin_sdk.loader import PluginLoader
+from autobot_shared.tool_sdk.base import BaseTool, ToolMetadata, ToolPermission, ToolResult
 from autobot_shared.tool_sdk.registry import ToolNotFoundError, get_tool_registry
 
-_MODULE = """
-    from autobot_shared.plugin_sdk import BasePlugin
-    from autobot_shared.tool_sdk.base import BaseTool, ToolMetadata, ToolPermission, ToolResult
-    from autobot_shared.tool_sdk.registry import get_tool_registry
+_NAME = "fx_tool_plugin_19302"
+_TOOL = f"{_NAME}_tool"
 
-    class FxTool(BaseTool):
-        metadata = ToolMetadata(name="{tool}", description="fx", permission=ToolPermission.PUBLIC)
-        input_schema = {{"type": "object", "properties": {{}}, "required": []}}
 
-        async def execute(self, validated_input):
-            return ToolResult(success=True, data="ran")
+class FxTool(BaseTool):
+    metadata = ToolMetadata(name=_TOOL, description="fx", permission=ToolPermission.PUBLIC)
+    input_schema = {"type": "object", "properties": {}, "required": []}
 
-    class FixturePlugin(BasePlugin):
-        async def initialize(self):
-            get_tool_registry().register(FxTool)
+    async def execute(self, validated_input):
+        return ToolResult(success=True, data="ran")
 
-        async def shutdown(self):
-            pass  # deliberately does not unregister
-"""
+
+class FixturePlugin(BasePlugin):
+    async def initialize(self):
+        get_tool_registry().register(FxTool)
+
+    async def shutdown(self):
+        pass  # deliberately does not unregister
 
 
 @pytest.fixture(autouse=True)
@@ -47,17 +46,13 @@ def _restore_sys_modules():
 
 
 @pytest.fixture
-def loaded(tmp_path, monkeypatch):
-    name = f"fx_tool_plugin_{id(tmp_path)}"
-    tool = f"{name}_tool"
-    (tmp_path / f"{name}.py").write_text(textwrap.dedent(_MODULE).format(tool=tool), encoding="utf-8")
-    monkeypatch.syspath_prepend(str(tmp_path))
+def loaded():
     manifest = PluginManifest(
-        name=name, version="1.0.0", display_name="Fx", description="fx", author="mrveiss", entry_point=name
+        name=_NAME, version="1.0.0", display_name="Fx", description="fx", author="mrveiss", entry_point=__name__
     )
-    yield PluginLoader([]), manifest, tool
-    get_tool_registry().unregister_plugin(name)
-    PluginRegistry().unregister(name)
+    yield PluginLoader([]), manifest, _TOOL
+    get_tool_registry().unregister_plugin(_NAME)
+    PluginRegistry().unregister(_NAME)
 
 
 def _listed(tool: str) -> bool:

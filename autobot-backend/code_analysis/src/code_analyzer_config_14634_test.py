@@ -14,6 +14,12 @@ own ``self.config = config`` (#6733, already removed there) -- the fix here
 follows that precedent: the assignment is dead (no call site reads
 ``self.config`` anywhere in this module or the rest of the repo), so it is
 removed rather than importing an unused symbol.
+
+This test runs in CI, so a local skip does not mean the guarantee has lapsed (#15917). The job
+``python-suite shard`` in ``.github/workflows/ci.yml`` collects ``autobot-backend`` with a virtualenv that
+``.github/actions/setup-python-suite`` builds from ``requirements-ci.txt``, which takes ``scikit-learn`` from
+``requirements-ci/ai-ml.txt``. A run of the whole suite always includes this file; a scoped stack run only
+when it is selected. The ``python-suite`` job summary names it if it ever skips there for a missing module.
 """
 
 import importlib.util
