@@ -147,7 +147,7 @@ async def voice_speak_api(
             "voice_speak",
             user_role,
             "denied",
-            {"text_preview": text[:50], "reason": "permission_denied"},
+            {"text_length": len(text), "reason": "permission_denied"},
         )
         return JSONResponse(
             status_code=403,
@@ -179,7 +179,7 @@ async def voice_speak_api(
         "voice_speak",
         user_role,
         "accepted" if stream else "success",
-        {"via": "tts_worker", "server_playback": playback, "text_preview": text[:50]},
+        {"via": "tts_worker", "server_playback": playback, "text_length": len(text)},
     )
     return response
 
@@ -210,10 +210,10 @@ async def voice_synthesize_api(
     the caller hears audio after the first ~250ms instead of after the whole
     utterance (#13215).
     """
-    security_layer = request.app.state.security_layer
-    user_role = role_value(current_user.get("role"))
+    security_layer, user_role = request.app.state.security_layer, role_value(current_user.get("role"))
     if not security_layer.check_permission(user_role, "allow_voice_speak"):
-        security_layer.audit_log("voice_synthesize", user_role, "denied", {"reason": "permission_denied"})
+        why = {"reason": "permission_denied", "text_length": len(text)}
+        security_layer.audit_log("voice_synthesize", user_role, "denied", why)
         return JSONResponse(
             status_code=403,
             content={"message": "Permission denied to synthesize voice."},
@@ -229,7 +229,7 @@ async def voice_synthesize_api(
     # be retracted once StreamingResponse has started.
     response = await _synthesized_audio_response(request, text, voice_id, language, stream)
     outcome = "accepted" if stream else "success"
-    security_layer.audit_log("voice_synthesize", user_role, outcome, {"text_preview": text[:50]})
+    security_layer.audit_log("voice_synthesize", user_role, outcome, {"text_length": len(text)})
     return response
 
 

@@ -102,8 +102,24 @@ def _call(client: TestClient, wav: bytes, method: str, path: str, kwargs: dict):
 
 
 #: (signed-in role, answer); None is a request without a login.
-RIGHT_HOLDERS = [("user", 200), ("editor", 200), ("admin", 200), ("readonly", 403), (None, 401)]
-ADMINS_ONLY = [("user", 403), ("editor", 403), ("readonly", 403), (None, 401), ("admin", 200)]
+RIGHT_HOLDERS = [
+    ("user", 200),
+    ("editor", 200),
+    ("operator", 200),
+    ("developer", 200),
+    ("admin", 200),
+    ("readonly", 403),
+    (None, 401),
+]
+ADMINS_ONLY = [
+    ("user", 403),
+    ("editor", 403),
+    ("operator", 403),
+    ("developer", 403),
+    ("readonly", 403),
+    (None, 401),
+    ("admin", 200),
+]
 
 
 @pytest.mark.parametrize("role, status", RIGHT_HOLDERS)
