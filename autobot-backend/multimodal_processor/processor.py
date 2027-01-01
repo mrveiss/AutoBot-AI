@@ -213,18 +213,14 @@ class MultiModalProcessor:
     def _build_combined_result(
         self, input_data: MultiModalInput, combined_result: Dict, processing_time: float
     ) -> MultimodalResult:
-        """
-        Build successful processing result for combined input.
-
-        Issue #620.
-        """
+        """Build successful processing result for combined input (#620)."""
         return MultimodalResult(
             result_id=f"combined_{input_data.input_id}",
             input_id=input_data.input_id,
             modality_type=input_data.modality_type,
             intent=input_data.intent,
             success=True,
-            confidence=combined_result.get("confidence", 0.5),
+            confidence=combined_result["confidence"],
             result_data=combined_result,
             processing_time=processing_time,
         )
@@ -232,11 +228,7 @@ class MultiModalProcessor:
     def _build_error_result(
         self, input_data: MultiModalInput, processing_time: float, error: Exception
     ) -> MultimodalResult:
-        """
-        Build error processing result for combined input.
-
-        Issue #620.
-        """
+        """Build error processing result for combined input (#620)."""
         return MultimodalResult(
             result_id=f"combined_{input_data.input_id}",
             input_id=input_data.input_id,
@@ -251,18 +243,17 @@ class MultiModalProcessor:
 
     async def _process_combined(self, input_data: MultiModalInput) -> MultimodalResult:
         """Process combined multi-modal input."""
+        tasks = self._create_modality_tasks(input_data)
+        return self.fuse_results(input_data, await asyncio.gather(*tasks, return_exceptions=True))
+
+    def fuse_results(self, input_data: MultiModalInput, results: List[MultimodalResult]) -> MultimodalResult:
+        """Fuse results already computed, so no model runs a second time (#24529)."""
         start_time = time.time()
-
         try:
-            tasks = self._create_modality_tasks(input_data)
-            results = await asyncio.gather(*tasks, return_exceptions=True)
             combined_result = self._combine_results(results)
-            processing_time = time.time() - start_time
-            return self._build_combined_result(input_data, combined_result, processing_time)
-
+            return self._build_combined_result(input_data, combined_result, time.time() - start_time)
         except Exception as e:
-            processing_time = time.time() - start_time
-            return self._build_error_result(input_data, processing_time, e)
+            return self._build_error_result(input_data, time.time() - start_time, e)
 
     def _initialize_fusion_components(self):
         """Initialize cross-modal attention fusion components."""
@@ -291,6 +282,7 @@ class MultiModalProcessor:
 
             # Set to evaluation mode
             self.fusion_network.eval()
+            self.attention_layer.eval()  # dropout off: the same input gives the same result
 
             self.logger.info("Cross-modal fusion components initialized on %s", self.device)
         except Exception as e:
@@ -394,7 +386,7 @@ class MultiModalProcessor:
         """Extract modality contributions from attention weights. Issue #620."""
         if attention_weights is not None:
             attn_scores = attention_weights.mean(dim=1).squeeze().cpu().numpy()
-            return dict(zip(modalities, attn_scores[: len(modalities)]))
+            return {m: float(score) for m, score in zip(modalities, attn_scores)}  # plain floats: JSON (#24529)
         return {m: 1.0 / len(modalities) for m in modalities}
 
     def _build_fusion_result(
@@ -411,6 +403,7 @@ class MultiModalProcessor:
         return {
             "fusion_type": "attention_based",
             "fused_embedding": fused_embedding.cpu().numpy().tolist(),
+            "confidence": fusion_confidence,
             "fusion_confidence": fusion_confidence,
             "modality_contributions": modality_contributions,
             "modalities_fused": modalities,
