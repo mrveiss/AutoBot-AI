@@ -208,7 +208,7 @@
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/ui/Icon.vue'
 import { ref, computed } from 'vue';
-import type { ViolationStatistics } from '@/utils/FeatureFlagsApiClient';
+import type { ViolationStatistics } from '@/types/featureFlags';
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue';
 import { createDateFormatter } from '@/utils/formatHelpers'
 

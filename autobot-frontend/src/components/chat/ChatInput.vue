@@ -125,7 +125,7 @@
 import { computed, inject, onMounted, onUnmounted, ref, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useChatStore } from '@/stores/useChatStore'
-import type { MultiModalResponse } from '@/utils/VisionMultimodalApiClient'
+import type { MultiModalResponse } from '@/types/visionMultimodal'
 import { useThinkingMode } from '@/composables/useThinkingMode'
 import { useChatModelSelection } from '@/composables/chat/useChatModelSelection'
 import { useChatKnowledge } from '@/composables/chat/useChatKnowledge'

@@ -354,7 +354,7 @@ async def get_vision_health(
 ):
     """Vision service health check (#10429).
 
-    The frontend (VisionMultimodalApiClient / SLM AdminMonitoring) polls
+    The frontend (useVisionApi / SLM AdminMonitoring) polls
     GET /api/vision/health expecting a VisionHealthResponse; it previously 404'd
     because only /vision/status existed.
     """

@@ -158,7 +158,7 @@ import type { IconName } from '@/components/ui/Icon.vue'
 import Icon from '@/components/ui/Icon.vue'
 import { ref, computed, reactive } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { EnforcementMode } from '@/utils/FeatureFlagsApiClient';
+import type { EnforcementMode } from '@/types/featureFlags';
 import { BaseModal, BaseButton } from '@autobot/ui'
 
 const { t } = useI18n();

@@ -54,14 +54,14 @@ The issue reported **1694** endpoints / **241** with `response_model=` (14%). Af
 | `api/analytics_quality.py` | 8 | 8 | 8 | 8 | `composables/analytics/useDashboardLoaders.ts` |
 | `api/advanced_control.py` | 17 | 15 | 10 | 8 | `utils/AdvancedControlApiClient.ts` |
 | `api/secrets.py` | 11 | 11 | 8 | 8 | `utils/SecretsApiClient.js` |
-| `api/multimodal.py` | 12 | 8 | 12 | 8 | `utils/VisionMultimodalApiClient.ts` |
+| `api/multimodal.py` | 12 | 8 | 12 | 8 | `composables/useVisionApi.ts` |
 | `api/chat_knowledge.py` | 12 | 12 | 8 | 8 | `services/api.ts` |
 | `api/playwright.py` | 15 | 15 | 7 | 7 | `components/chat/VisualBrowserPanel.vue` |
 | `api/workflow.py` | 7 | 7 | 7 | 7 | `services/api.ts` |
 | `api/files.py` | 12 | 10 | 9 | 7 | `components/file-browser/FileBrowser.vue` |
 | `api/chat_sessions.py` | 13 | 13 | 7 | 7 | `models/repositories/ChatRepository.ts` |
 | `api/analytics_code_review.py` | 11 | 11 | 7 | 7 | `components/analytics/CodeReviewDashboard.vue` |
-| `api/feature_flags.py` | 8 | 8 | 7 | 7 | `utils/FeatureFlagsApiClient.ts` |
+| `api/feature_flags.py` | 8 | 8 | 7 | 7 | `composables/useFeatureFlagsApi.ts` |
 | `api/analytics_precommit.py` | 13 | 13 | 7 | 7 | `components/analytics/PrecommitHookDashboard.vue` |
 | `api/analytics_llm_patterns.py` | 9 | 9 | 6 | 6 | `components/analytics/LLMPatternDashboard.vue` |
 | `api/terminal.py` | 21 | 21 | 6 | 6 | `utils/ApiClient.ts` |
@@ -72,7 +72,7 @@ The issue reported **1694** endpoints / **241** with `response_model=` (14%). Af
 | `api/analytics_maintenance.py` | 12 | 12 | 5 | 5 | `views/BusinessIntelligenceView.vue` |
 | `api/memory.py` | 16 | 16 | 5 | 5 | `components/knowledge/KnowledgeGraph.vue` |
 | `api/knowledge_population.py` | 10 | 10 | 5 | 5 | `components/knowledge/KnowledgeAdvanced.vue` |
-| `api/vision.py` | 9 | 7 | 7 | 5 | `utils/VisionMultimodalApiClient.ts` |
+| `api/vision.py` | 9 | 7 | 7 | 5 | `composables/useVisionApi.ts` |
 | `api/analytics_debt.py` | 6 | 6 | 5 | 5 | `components/analytics/TechnicalDebtDashboard.vue` |
 | `api/voice.py` | 8 | 8 | 5 | 5 | `composables/useVoiceOutput.ts` |
 | `api/long_running_operations.py` | 10 | 6 | 4 | 4 | `composables/useOperationsApi.ts` |

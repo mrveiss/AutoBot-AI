@@ -67,7 +67,7 @@
 import type { IconName } from '@/components/ui/Icon.vue'
 import Icon from '@/components/ui/Icon.vue'
 import { useI18n } from 'vue-i18n';
-import type { EnforcementMode } from '@/utils/FeatureFlagsApiClient';
+import type { EnforcementMode } from '@/types/featureFlags';
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue';
 import { createDateFormatter } from '@/utils/formatHelpers'
 import { BaseBadge, BaseTimeline, createRecencyFormatter } from '@autobot/ui'
