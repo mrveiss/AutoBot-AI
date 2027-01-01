@@ -20,7 +20,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from autobot_shared.llm_provider_names import ProviderRefused, shown_name, shown_refusal
+from autobot_shared.llm_provider_names import (
+    ProviderRefusal,
+    ProviderRefused,
+    raised_refusal,
+    shown_name,
+    shown_refusal,
+)
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_hosted_models import HOSTED_PROVIDER_DEFAULT_MODELS, hosted_default_model
 from llm_shared.fallback_chain import get_fallback_chain_manager
@@ -340,7 +346,7 @@ def llm_failure_text(exc: BaseException) -> str:
     """What a failed model call of a turn tells the user: a refusal's own reason, else the generic line."""
     if isinstance(exc, ProviderTurnRefused):
         return str(exc)
-    return shown_refusal(exc) or "LLM error: Request failed"
+    return raised_refusal(exc) or "LLM error: Request failed"
 
 
 def user_error_text(error: str) -> str:
@@ -354,7 +360,7 @@ def user_error_text(error: str) -> str:
 
 def stream_failure(reason: str) -> RuntimeError:
     """What a stream raises for *reason*: typed when it is a provider refusal, so the person can be shown it."""
-    return ProviderRefused(reason) if shown_refusal(reason) else RuntimeError(reason)
+    return ProviderRefused(reason) if isinstance(reason, ProviderRefusal) else RuntimeError(reason)
 
 
 class PinnedProviderChat:

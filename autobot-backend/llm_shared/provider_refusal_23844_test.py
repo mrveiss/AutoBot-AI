@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import copy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -13,7 +14,7 @@ import pytest
 
 from agents.failsafe_models import failsafe_call
 from api.chat_compare import _parse_provider_model, _resolve_provider, _split_unknown
-from autobot_shared.llm_provider_names import ProviderRefused, shown_refusal
+from autobot_shared.llm_provider_names import ProviderRefused, raised_refusal, shown_refusal
 from autobot_shared.plugin_attribution import registering_for_plugin
 from autobot_shared.plugin_sdk.base import PluginRegistry, PluginStatus
 from autobot_shared.plugin_sdk.lifecycle import reverse_registrations
@@ -57,7 +58,7 @@ async def test_a_named_provider_that_is_not_registered_is_refused_with_its_setti
     assert "openai is not registered" in caplog.text
     assert "No provider registered for this request" not in caplog.text
     reason = await switch_refusal(registry, "openai")
-    assert "openai is not registered (OPENAI_API_KEY registers it)" in reason
+    assert "openai is not registered (OPENAI_API_KEY registers it; " in reason and "restart" in reason
 
 
 @pytest.mark.asyncio
@@ -219,10 +220,28 @@ def test_only_a_refusal_of_ours_reaches_the_person() -> None:
 
     assert user_error_text(refusal) == refusal
     assert isinstance(raised, ProviderRefused)
-    assert shown_refusal(raised) == llm_failure_text(raised) == refusal
+    assert raised_refusal(raised) == llm_failure_text(raised) == refusal
     look_alike = "No language model provider is available: planted internal detail"
-    assert shown_refusal(look_alike) is None and shown_refusal(stream_failure(look_alike)) is None
+    assert shown_refusal(look_alike) is None and raised_refusal(stream_failure(look_alike)) is None
     assert "planted" not in user_error_text(look_alike)
+
+
+def test_a_raised_refusal_repeats_only_names_this_process_knows() -> None:
+    registry = _registry()
+    known = raised_refusal(stream_failure(registry.refusal_for("openai")))
+    assert known == registry.refusal_for("openai")
+    assert copy.deepcopy(registry.refusal_for("openai")) == known
+
+    unknown = raised_refusal(stream_failure(registry.refusal_for("planted-name")))
+
+    assert "planted-name" not in unknown
+    assert "the named provider is not a registered provider" in unknown and "one of: " in unknown
+
+
+def test_ollama_that_is_not_registered_names_no_setting() -> None:
+    reason = _registry("mine").refusal_for("ollama")
+
+    assert "ollama is not registered: it needs no key" in reason
 
 
 @pytest.mark.parametrize("name", ["local", "azure", "custom", "transformers"])

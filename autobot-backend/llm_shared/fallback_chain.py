@@ -173,9 +173,12 @@ class FallbackChainManager:
     rate limits or quota caps.
     """
 
+    #: Set by :meth:`skip_unregistered`. None: nothing is known about what is registered, so no hop is skipped for
+    #: that here; the provider order still applies, and the registry refuses a hop it cannot give.
+    _reachable: Optional[Callable[[str], bool]] = None
+
     def __init__(self) -> None:
         self._chains: Dict[str, FallbackChain] = {}
-        self._reachable: Optional[Callable[[str], bool]] = None
         self._load_default_chains()
         self._load_env_chains()
 
