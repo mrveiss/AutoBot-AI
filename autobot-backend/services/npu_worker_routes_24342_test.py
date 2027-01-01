@@ -7,6 +7,7 @@
 The real client runs against the Windows worker's routes and against the container worker's server.
 """
 
+import asyncio
 import inspect
 import re
 from unittest.mock import AsyncMock
@@ -19,6 +20,7 @@ from services import npu_worker_pairing
 from testkit.npu_worker_http import (
     LetterManager,
     WorkerHttp,
+    add_model_file,
     container_worker,
     windows_worker,
     windows_worker_modules,
@@ -110,10 +112,15 @@ async def test_an_unsigned_load_is_refused(monkeypatch, _in_the_windows_worker):
 
 async def test_the_container_worker_takes_every_request(monkeypatch, tmp_path):
     server, _ = container_worker(monkeypatch, tmp_path)
+    await asyncio.to_thread(add_model_file, tmp_path, _MODEL)
     client, http = _client(server.app)
 
     answers = await _every_call(client)
 
     _check_paths(http)
-    assert {status for _, _, status in http.calls} == {200}
+    assert {path for _, path, status in http.calls if status != 200} == {"/inference"}  # it makes no text (#24449)
+    assert [answers[name] for name in ("text", "knowledge")] == [
+        worker_requests.not_taken("text_analysis"),
+        worker_requests.not_taken("knowledge_processing"),
+    ]
     assert answers["batch"] == worker_requests.not_taken("embedding_batch")  # it says it makes no vectors

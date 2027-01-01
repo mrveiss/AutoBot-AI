@@ -6,7 +6,7 @@
 
 ## Overview
 
-Intel NPU inference worker using OpenVINO. Provides hardware-accelerated AI inference for the main backend. The SLM backend calls `http://172.16.168.22:8081/health` to detect NPU capabilities and worker status.
+Intel NPU inference worker using OpenVINO. It loads an OpenVINO model file from its model folder and takes no tasks yet: it makes no vectors and turns no model output into text, so `/inference` answers with an error (#24449). Provides hardware-accelerated AI inference for the main backend. The SLM backend calls `http://172.16.168.22:8081/health` to detect NPU capabilities and worker status.
 
 ---
 

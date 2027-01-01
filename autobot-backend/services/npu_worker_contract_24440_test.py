@@ -18,6 +18,7 @@ from services.npu_client import NPUClient
 from testkit.npu_worker_http import (
     LetterManager,
     WorkerHttp,
+    add_model_file,
     container_worker,
     windows_worker,
     windows_worker_modules,
@@ -88,7 +89,8 @@ async def test_a_load_signed_with_another_key_is_refused(monkeypatch, _in_the_wi
 async def test_the_container_worker_hands_the_settings_to_the_code_that_loads(monkeypatch, tmp_path):
     server, _ = container_worker(monkeypatch, tmp_path)
     client, _ = _client(server.app)
-    settings = {"model_path": str(tmp_path / "own" / "model.xml"), "precision": "FP16"}
+    await asyncio.to_thread(add_model_file, tmp_path, "own")
+    settings = {"model_path": str(tmp_path / "own.xml"), "precision": "FP16"}
 
     answer = await client.load_model(_MODEL, model_settings=settings)
 
@@ -152,7 +154,7 @@ async def test_a_batch_of_texts_is_not_sent_to_the_container_worker(monkeypatch,
 
     assert answer == worker_requests.not_taken("embedding_batch")
     assert _posted(http) == []
-    assert (await client.check_health())["task_types"] == [worker_requests.GENERATE]
+    assert (await client.check_health())["task_types"] == []
 
 
 def _listed() -> None:

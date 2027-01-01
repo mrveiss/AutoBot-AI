@@ -96,6 +96,7 @@ def windows_worker(manager=None):
     worker._register_health_routes()
     worker._register_inference_routes()
     worker._register_model_routes()
+    worker._register_log_level_routes()
     return worker
 
 
@@ -125,11 +126,26 @@ def _load_from_container(monkeypatch, name: str, filename: str):
     return module
 
 
+class _Core:
+    """OpenVINO's runtime on a machine without a device; it "compiles" any model file that is there."""
+
+    available_devices: list[str] = []
+
+    def compile_model(self, _path: str, _device: str) -> object:
+        return object()
+
+
+def add_model_file(cache_dir, model_id: str) -> None:
+    """The file the container worker looks for before it loads *model_id*."""
+    (cache_dir / f"{model_id}.xml").write_text("<xml/>", encoding="utf-8")
+
+
 def container_worker(monkeypatch, cache_dir):
     """The container worker's server with its model manager, without a device: ``(server, manager module)``."""
     monkeypatch.setitem(sys.modules, "structlog", MagicMock())  # the image's logger; the server configures it
     manager = _load_from_container(monkeypatch, "npu_model_manager", "npu_model_manager.py")
-    monkeypatch.setattr(manager, "OPENVINO_AVAILABLE", False)  # stand-in models
+    monkeypatch.setattr(manager, "OPENVINO_AVAILABLE", True)
+    monkeypatch.setattr(manager, "Core", _Core, raising=False)
     server = _load_from_container(monkeypatch, "npu_inference_server_24342", "npu_inference_server.py")
     monkeypatch.setattr(server, "model_manager", manager.NPUModelManager(model_cache_dir=str(cache_dir)))
     return server, manager

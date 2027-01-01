@@ -14,7 +14,7 @@ This module ships inside the standalone Windows package: PyInstaller's
 here may import ``autobot_shared`` — it is not on the worker's disk.
 """
 
-from typing import Any, Dict
+from typing import Any, Dict, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -54,6 +54,12 @@ class WorkerModelLoadRequest(BaseModel):
     model_id: str
     # Sent as ``model_config``, a name pydantic keeps for itself
     settings: WorkerModelSettings = Field(default_factory=WorkerModelSettings, alias="model_config")
+
+
+class WorkerLogLevel(BaseModel):
+    """Body of ``PUT /config/logging``: one of the level names ``logging`` has (#24450)."""
+
+    level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
 
 class PairRequest(BaseModel):

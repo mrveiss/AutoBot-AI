@@ -39,7 +39,7 @@ from autobot_shared.npu.worker_requests import EMBED, remember_task_types, takin
 from autobot_shared.ollama_urls import ollama_api_url
 from autobot_shared.ssot_config import config, get_config
 from autobot_shared.ssot_constants import PATH_OLLAMA_EMBEDDINGS
-from services.npu_worker_routing import npu_worker_urls, worker_attempts
+from services.npu_worker_routing import attempt_timeout, npu_worker_urls, worker_attempts
 from services.retry_rounds import retry_rounds
 
 logger = get_logger(__name__)
@@ -287,7 +287,7 @@ class NPUClient:
                 url,
                 json=texts,
                 params={"model_name": npu_worker_model_name(model_name), "use_cache": str(use_cache).lower()},
-                timeout=aiohttp.ClientTimeout(total=timeout),
+                timeout=attempt_timeout(timeout),
                 allow_redirects=False,
             ) as response:
                 if response.status == 200:

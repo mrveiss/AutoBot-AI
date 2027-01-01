@@ -1,0 +1,82 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""The backend's log-level routes run against both workers' real apps (#24450)."""
+
+import logging
+from contextlib import contextmanager
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import httpx
+import pytest
+from fastapi import HTTPException
+
+from api import npu_workers
+from services import npu_worker_logging, npu_worker_pairing
+from testkit.npu_worker_http import container_worker, windows_worker, windows_worker_modules
+
+_URL = "http://worker:1"
+_KEY = "ab" * 32
+
+
+@contextmanager
+def _reached(app):
+    """The backend's routes reach *app* as the worker registered under *_URL*."""
+    registered = SimpleNamespace(config=SimpleNamespace(url=_URL))
+    manager = SimpleNamespace(get_worker=AsyncMock(return_value=registered))
+
+    def _client() -> httpx.AsyncClient:
+        return httpx.AsyncClient(transport=httpx.ASGITransport(app=app))
+
+    with (
+        patch.object(npu_workers, "get_worker_manager", AsyncMock(return_value=manager)),
+        patch.object(npu_worker_logging, "_client", _client),
+    ):
+        yield
+
+
+@pytest.fixture(autouse=True)
+def _root_level():
+    """The tests set the root logger's level; put it back."""
+    before = logging.getLogger().level
+    logging.getLogger().setLevel(logging.INFO)
+    yield
+    logging.getLogger().setLevel(before)
+
+
+def _keys(monkeypatch, backend_key: str) -> None:
+    caller_auth = windows_worker_modules()["worker_caller_auth"]
+    monkeypatch.setattr(caller_auth, "load_service_credentials", lambda _config: ("npu-worker", _KEY))
+    monkeypatch.setattr(npu_worker_pairing, "_npu_worker_key", AsyncMock(return_value=backend_key))
+
+
+async def test_the_windows_worker_answers_and_takes_a_signed_change(monkeypatch):
+    _keys(monkeypatch, _KEY)
+    with _reached(windows_worker().app):
+        assert await npu_workers.get_worker_log_level(admin_check=True, worker_id="w1") == {"level": "INFO"}
+        changed = await npu_workers.set_worker_log_level(admin_check=True, worker_id="w1", level="debug")
+        assert changed == {"level": "DEBUG"}
+        assert await npu_workers.get_worker_log_level(admin_check=True, worker_id="w1") == {"level": "DEBUG"}
+
+
+async def test_the_windows_worker_refuses_a_change_it_cannot_verify(monkeypatch):
+    _keys(monkeypatch, "cd" * 32)
+    with _reached(windows_worker().app), pytest.raises(HTTPException) as refused:
+        await npu_workers.set_worker_log_level(admin_check=True, worker_id="w1", level="DEBUG")
+
+    assert refused.value.status_code == 400
+    assert logging.getLogger().level == logging.INFO
+
+
+async def test_the_container_worker_answers_and_refuses_a_change(monkeypatch, tmp_path):
+    server, _ = container_worker(monkeypatch, tmp_path)
+    monkeypatch.setattr(npu_worker_pairing, "_npu_worker_key", AsyncMock(return_value=_KEY))
+    with _reached(server.app):
+        assert await npu_workers.get_worker_log_level(admin_check=True, worker_id="w1") == {"level": "INFO"}
+        with pytest.raises(HTTPException) as refused:
+            await npu_workers.set_worker_log_level(admin_check=True, worker_id="w1", level="DEBUG")
+
+    assert refused.value.status_code == 400
+    assert logging.getLogger().level == logging.INFO

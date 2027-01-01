@@ -133,11 +133,13 @@ async def test_a_configured_url_with_a_trailing_slash_is_not_listed_twice():
         assert await npu_worker_routing.npu_worker_urls(CONFIGURED + "/") == [CONFIGURED]
 
 
+# #24454: an attempt with a worker behind it gets two thirds of what is left, not all of it, or a hung worker
+# starves the next one. It was [("a", 10.0), ("b", 3.0)].
 def test_workers_share_one_deadline():
     clock = iter([100.0, 100.0, 107.0, 111.0])
     with patch.object(npu_worker_routing, "time", SimpleNamespace(monotonic=lambda: next(clock))):
         attempts = list(npu_worker_routing.worker_attempts(["a", "b", "c"], 10))
-    assert attempts == [("a", 10.0), ("b", 3.0)]
+    assert attempts == [("a", pytest.approx(20 / 3)), ("b", pytest.approx(2.0))]
 
 
 @pytest.mark.asyncio

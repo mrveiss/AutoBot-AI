@@ -43,20 +43,21 @@ async def _npu_worker_key() -> str | None:
     return decode_redis_value(await ServiceAuthManager(redis).get_service_key(NPU_WORKER_SERVICE_ID))
 
 
-async def pairing_headers(path: str, body: bytes, instance: str) -> Dict[str, str]:
-    """Headers for ``POST {path}`` on a worker, signed over *body*.
+async def pairing_headers(path: str, body: bytes, instance: str, method: str = "POST") -> Dict[str, str]:
+    """Headers for ``{method} {path}`` on a worker, signed over *body*.
 
     Args:
         path: Route path on the worker, without a query string.
         body: Exact bytes that will be sent.
-        instance: The worker's ``pairing_instance``; empty for an older worker, which gets no signature.
+        instance: The worker's ``pairing_instance``; empty for a worker that checks nobody, which gets no signature.
+        method: HTTP method the request is sent with.
 
     Raises:
         HTTPException: 400 when the worker needs a signature and there is no key to sign with.
     """
     headers = {"Content-Type": "application/json"}
     if not instance:
-        logger.warning("Pairing an older NPU worker without a signature: it does not check its caller")
+        logger.warning("Sending an unsigned request to an NPU worker that gives no pairing_instance: it checks nobody")
         return headers
     key = await _npu_worker_key()
     if not key:
@@ -67,7 +68,7 @@ async def pairing_headers(path: str, body: bytes, instance: str) -> Dict[str, st
             "try again.",
         )
     timestamp, nonce = int(time.time()), secrets.token_hex(16)
-    signature = request_signature(NPU_WORKER_SERVICE_ID, "POST", instance, path, "", timestamp, nonce, body, key)
+    signature = request_signature(NPU_WORKER_SERVICE_ID, method, instance, path, "", timestamp, nonce, body, key)
     headers.update(
         {
             "X-Service-ID": NPU_WORKER_SERVICE_ID,

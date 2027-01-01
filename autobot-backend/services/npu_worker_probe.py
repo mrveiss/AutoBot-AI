@@ -54,6 +54,8 @@ async def model_to_probe(client: Any) -> tuple[str | None, str | None]:
         health = {}
     if health.get("status") != "healthy":
         return None, "the worker could not be asked for its health"
+    if health.get("task_types") == []:
+        return None, "the worker takes no tasks"
     models = reported_loaded_models(health)
     if not models:
         return None, "the worker reports no loaded model"

@@ -19,6 +19,7 @@ from typing import Any, Dict, Iterator, List, Tuple
 import aiohttp
 
 from autobot_shared.egress_allowlist import register_internal_origin_provider
+from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
@@ -81,7 +82,7 @@ async def _post_inference(url: str, request_data: Dict[str, Any], timeout_second
     async with await http_client.post(
         f"{url}/inference",
         json=request_data,
-        timeout=aiohttp.ClientTimeout(total=timeout_seconds),
+        timeout=attempt_timeout(timeout_seconds),
         guard_egress=EGRESS_POLICY,
     ) as response:
         if response.status != 200:
@@ -92,15 +93,31 @@ async def _post_inference(url: str, request_data: Dict[str, Any], timeout_second
     return result_data.get("result", {})
 
 
+#: Of the time left, what an attempt gets while another worker waits behind it; the last gets all that is left.
+_ATTEMPT_SHARE = env_float_clamped("AUTOBOT_NPU_ATTEMPT_SHARE", 2 / 3, min_v=0.5, max_v=0.9)
+#: How long a connection to a worker may take, so that a host that is gone does not cost a whole attempt.
+_CONNECT_LIMIT_S = env_float_clamped("AUTOBOT_NPU_CONNECT_TIMEOUT_SECONDS", 5.0, min_v=0.5)
+
+
 def worker_attempts(urls: List[str], total_seconds: float) -> Iterator[Tuple[str, float]]:
-    """Each worker with the time left, so a hung worker cannot multiply the caller's timeout."""
+    """Each worker with its time, all within *total_seconds* (#24454).
+
+    A worker that hangs must leave time for the next, and a worker that is slow but working must not be cut off early:
+    large embedding batches run one text after another. So an attempt with a worker behind it gets most of what is
+    left, not an equal part, and the last one, a single worker too, gets all of it.
+    """
     deadline = time.monotonic() + total_seconds
-    for url in urls:
+    for position, url in enumerate(urls, start=1):
         left = deadline - time.monotonic()
         if left <= 0:
             logger.warning("NPU request ran out of time before trying %s", url)
             return
-        yield url, left
+        yield url, left if position == len(urls) else left * _ATTEMPT_SHARE
+
+
+def attempt_timeout(seconds: float) -> aiohttp.ClientTimeout:
+    """The limits of one attempt: *seconds* in all, and a short one for the connection."""
+    return aiohttp.ClientTimeout(total=seconds, sock_connect=min(seconds, _CONNECT_LIMIT_S))
 
 
 async def post_inference_with_failover(

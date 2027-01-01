@@ -288,7 +288,8 @@ class AIHardwareAccelerator:
             ) as response:
                 if response.status == 200:
                     health_data = remember_task_types(url, await response.json())
-                    npu_available = health_data.get("npu_available", False)
+                    # A worker that takes no task is no device to route to (#24449)
+                    npu_available = health_data.get("npu_available", False) and health_data.get("task_types") != []
 
                     # Log availability transitions only — this poll runs on a timer, so logging every cycle floods
                     # the log when the NPU worker is up but reports no NPU hardware (the normal case on hosts
@@ -304,7 +305,7 @@ class AIHardwareAccelerator:
                             logger.info("NPU Worker available and ready")
                         await self._update_npu_metrics(health_data)
                     elif first_check or changed:
-                        logger.warning("NPU Worker connected but NPU hardware unavailable")
+                        logger.warning("NPU Worker connected, but with no NPU to give tasks to")
                     else:
                         logger.debug("NPU Worker connected but NPU hardware unavailable (unchanged)")
                 else:

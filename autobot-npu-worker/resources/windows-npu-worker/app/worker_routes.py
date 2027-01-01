@@ -21,7 +21,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Dict, List
 
-from api_schemas import NPUTaskRequest, NPUTaskResponse, WorkerModelLoadRequest
+from api_schemas import NPUTaskRequest, NPUTaskResponse, WorkerLogLevel, WorkerModelLoadRequest
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from inference_threads import STOPPING, WorkerStopping
@@ -59,6 +59,20 @@ class WorkerRoutesMixin:
         self._register_device_routes()
         self._register_inference_routes()
         self._register_model_routes()
+        self._register_log_level_routes()
+
+    def _register_log_level_routes(self):
+        """``GET`` and ``PUT /config/logging``: the level this worker logs at, until it restarts (#24450)."""
+
+        @self.app.get("/config/logging")
+        async def read_level():
+            return {"level": logging.getLevelName(logging.getLogger().getEffectiveLevel())}
+
+        @self.app.put("/config/logging", dependencies=MAIN_HOST_ONLY)
+        async def change_level(request: WorkerLogLevel):
+            logging.getLogger().setLevel(request.level)
+            logger.warning("The main host set the log level to %s", request.level)
+            return {"level": request.level}
 
     def _register_lifecycle_events(self):
         """Register FastAPI startup and shutdown event handlers."""
