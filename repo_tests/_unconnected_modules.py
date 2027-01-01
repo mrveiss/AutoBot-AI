@@ -24,7 +24,10 @@ WHAT A CALLER IS
   its path (``autobot-backend/a/b.py``, ``a/b.py``);
 * a package's own ``connection_points.json`` (#23842) that names a member of the module (``"point": "a.b:attr"``),
   when the module lies inside that package and production Python names the point. A declaration of a point nobody
-  asks for, or of another package's module, connects nothing: the loader refuses the second as well.
+  asks for, or of another package's module, connects nothing: the loader refuses the second as well;
+* an Ansible ``files/`` folder whose parts are copied to a node side by side: a task file beside it (``tasks/``)
+  names both the module and a script of the same folder that imports it by its bare name (#24151). The script
+  needs a ``__main__`` guard, so two modules that nothing runs do not connect each other.
 
 WHAT IS NOT CANDIDATE
 ---------------------
@@ -82,6 +85,7 @@ _FROM_RE = re.compile(r"from[ \t]+(\.*)([\w.]*)[ \t]+import[ \t]+(.*)", re.DOTAL
 _DOTTED_STR_RE = re.compile(r"""["']([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)["']""")
 _QUOTED_RE = re.compile(r""""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""")
 _TOKEN_RE = re.compile(r"[\w./\-]+")
+_DEPLOYED_FILE_RE = re.compile(r"(.+)/files/(\w+)\.py")
 
 
 def candidate_import_name(rel: str) -> str:
@@ -242,6 +246,22 @@ def _provided(tree: Tree, wanted: dict[str, str]) -> set[str]:
     return out
 
 
+def _deployed_beside_importer(tree: Tree, wanted: dict[str, str]) -> set[str]:
+    """Candidate names in a ``files/`` folder that a task file sends along with a script that imports them."""
+    out = set()
+    for name, rel in wanted.items():
+        if not (found := _DEPLOYED_FILE_RE.fullmatch(rel)):
+            continue
+        base, stem = found.groups()
+        scripts = [p for p in tree.select(".py", under=(f"{base}/files",)) if source_has_main_guard(tree.text(p))]
+        for task in tree.select(".yml", under=(f"{base}/tasks",)):
+            sent = set(_TOKEN_RE.findall(tree.text(task)))
+            beside = (p for p in scripts if p.rsplit("/", 1)[1] in sent)
+            if f"{stem}.py" in sent and any(stem in import_refs(p, tree.text(p)) for p in beside):
+                out.add(name)
+    return out
+
+
 def unconnected(tree: Tree, cands: list[str] | None = None) -> list[str]:
     """Candidates no live production file reaches, sorted.
 
@@ -251,7 +271,8 @@ def unconnected(tree: Tree, cands: list[str] | None = None) -> list[str]:
     """
     cands = candidates(tree) if cands is None else cands
     wanted = {candidate_import_name(rel): rel for rel in cands}
-    importers, launched = _importers(tree, wanted), _launched(tree, wanted) | _provided(tree, wanted)
+    importers = _importers(tree, wanted)
+    launched = _launched(tree, wanted) | _provided(tree, wanted) | _deployed_beside_importer(tree, wanted)
     dead = {name for name in wanted if name not in launched and not importers[name]}
     while True:
         dead_rels = {wanted[name] for name in dead}

@@ -71,7 +71,7 @@ def _refuse_protected(root: Path, protected: list[str]) -> None:
             raise StoreError(f"{root} holds the folder {folder}, with more than the transcriber's data; not copied")
 
 
-def plan(places: dict) -> list[dict]:
+def plan_store_parts(places: dict) -> list[dict]:
     """Every place a backup has to read: each store and upload folder that exists, and a database outside them."""
     found = [("store", Path(s["path"])) for s in places["stores"]]
     if places["uploads"]:
@@ -285,7 +285,7 @@ def backup(
     accept_loss: bool = False,
 ) -> str:
     """Write ``dest/transcriber``; either all of it is there or none of it."""
-    parts, gaps = plan(places), _not_there(places)
+    parts, gaps = plan_store_parts(places), _not_there(places)
     if not any(_listing(part)[1] for part in parts):
         return _skipped(dest, gaps, accept_loss)
     common.require_space(dest, sum(map(_size, parts)), min_free_gb, buffer_percent)
@@ -336,7 +336,9 @@ def _verify_part(folder: Path, part: dict, scratch: Path, space: tuple[float, fl
     return counted
 
 
-def verify(backup_path: Path, min_free_gb: float, buffer_percent: float, allow_missing: bool = False) -> str:
+def verify_store_backup(
+    backup_path: Path, min_free_gb: float, buffer_percent: float, allow_missing: bool = False
+) -> str:
     """Open each database from a root-only folder beside the backup, which is removed afterwards."""
     manifest = read_manifest(backup_path)
     counted: list[str] = []
@@ -376,7 +378,7 @@ def _run(args: argparse.Namespace) -> str:
     space = (args.min_free_gb, args.buffer_percent)
     folder = args.backup.resolve()  # the person's path may go through a link; inside it none is followed
     if args.command == "verify":
-        return verify(folder, *space, allow_missing=args.allow_missing)
+        return verify_store_backup(folder, *space, allow_missing=args.allow_missing)
     places = json.loads(base64.b64decode(args.places))
     # A host without the backend has nothing to read, and may not have its account.
     known = places["stores"] or places["uploads"] or places["database"]

@@ -17,7 +17,7 @@ import sys
 from urllib.parse import quote
 
 
-def snapshot(source: str, target: str) -> None:
+def snapshot_database(source: str, target: str) -> None:
     os.umask(0o077)
     uri = f"file:{quote(source)}?mode=ro"
     with contextlib.closing(sqlite3.connect(uri, uri=True)) as live:  # sqlite-defaults: the store in use, only read
@@ -28,7 +28,7 @@ def snapshot(source: str, target: str) -> None:
 
 if __name__ == "__main__":
     try:
-        snapshot(*sys.argv[1:3])
+        snapshot_database(*sys.argv[1:3])
     except (sqlite3.Error, OSError) as exc:
         sys.stdout.write(f"{exc}\n")
         sys.exit(1)

@@ -29,7 +29,7 @@ def test_a_link_not_fetched_is_counted_apart(tmp_path: Path) -> None:
         _link(db, store, "queued.link")
         dest, message = back_up(tmp_path, places(store))
     assert "WARNING" not in message and "1 handed-over link(s) not fetched yet" in message
-    assert "Missing recordings: 0. Links not fetched: 1" in tool("archive").verify(dest, 0, 0)
+    assert "Missing recordings: 0. Links not fetched: 1" in tool("archive").verify_store_backup(dest, 0, 0)
 
 
 def test_a_fetched_file_that_is_gone_is_a_missing_recording(tmp_path: Path) -> None:

@@ -35,16 +35,16 @@ def test_a_folder_goes_only_when_two_newer_complete_ones_exist(tmp_path: Path) -
     spec = [("web-1", True), ("web-2", False), ("web-3", True), ("web-4", False), ("web-5", True), ("web-6", False)]
     node_backups = _folders(tmp_path, *spec)
     tool_ = _retention()
-    tool_.prune(node_backups, "web", 30, 2)
+    tool_.prune_node_backups(node_backups, "web", 30, 2)
     assert _left(node_backups) == ["web-3", "web-4", "web-5", "web-6"]
 
 
 def test_the_last_complete_ones_and_another_node_are_never_removed(tmp_path: Path) -> None:
     node_backups = _folders(tmp_path, ("web-1", True), ("web-2", False), ("web-2-1", True), ("web-2-2", True))
-    _retention().prune(node_backups, "web", 30, 2)
+    _retention().prune_node_backups(node_backups, "web", 30, 2)
     assert _left(node_backups) == ["web-1", "web-2", "web-2-1", "web-2-2"]
     with pytest.raises(ValueError):
-        _retention().prune(node_backups, "web", 30, 0)
+        _retention().prune_node_backups(node_backups, "web", 30, 0)
 
 
 def test_short_space_says_how_to_recover(tmp_path: Path) -> None:
@@ -239,10 +239,10 @@ def test_the_run_says_what_keeps_old_backups_from_being_pruned(tmp_path: Path) -
     node_backups = _folders(tmp_path, ("web-1", True), ("web-2", False))
     (node_backups / "web-2" / "BACKUP.INCOMPLETE").write_text("redis save\n", encoding="utf-8")
     os.utime(node_backups / "web-2", (_OLD, _OLD))
-    message = _retention().prune(node_backups, "web", 30, 2)
+    message = _retention().prune_node_backups(node_backups, "web", 30, 2)
     assert "NOT PRUNED: 2 backup(s)" in message and "web-2 failed in: redis save" in message
     (node_backups / "web-2" / "BACKUP.COMPLETE").write_text("x", encoding="utf-8")
-    assert "NOT PRUNED" not in _retention().prune(node_backups, "web", 30, 2)
+    assert "NOT PRUNED" not in _retention().prune_node_backups(node_backups, "web", 30, 2)
 
 
 def test_the_summary_does_not_tick_a_failed_part() -> None:

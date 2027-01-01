@@ -36,7 +36,7 @@ def siblings(backup_dir: Path, node: str) -> list[tuple[int, Path]]:
     return sorted(found, reverse=True)
 
 
-def prune(backup_dir: Path, node: str, days: int, keep: int) -> str:
+def prune_node_backups(backup_dir: Path, node: str, days: int, keep: int) -> str:
     """Remove a folder past *days* only when at least *keep* newer complete backups exist."""
     if keep < 1:
         raise ValueError("at least one complete backup has to be kept")
@@ -126,7 +126,7 @@ def main(argv: list[str]) -> int:
     args = _arguments(argv)
     try:
         if args.command == "prune":
-            message = prune(args.backup_dir, args.node, args.days, args.keep)
+            message = prune_node_backups(args.backup_dir, args.node, args.days, args.keep)
         else:
             margins = (args.min_free_gb, args.buffer_percent, args.estimate_percent)
             message = check_space(args.backup_dir, args.sources, *margins)

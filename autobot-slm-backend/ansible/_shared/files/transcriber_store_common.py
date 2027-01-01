@@ -144,7 +144,7 @@ def require_space(folder: Path, needed: int, min_free_gb: float, buffer_percent:
         )
 
 
-def digest_of(handle) -> str:
+def sha256_of_handle(handle) -> str:
     digest = hashlib.sha256()
     while block := handle.read(CHUNK):
         digest.update(block)
@@ -153,7 +153,7 @@ def digest_of(handle) -> str:
 
 def sha256(path: Path) -> str:
     with path.open("rb") as handle:
-        return digest_of(handle)
+        return sha256_of_handle(handle)
 
 
 def copy_file(source: Path, target: Path, owner: tuple[int, int] | None = None, mode: int = 0o600) -> dict:
@@ -169,7 +169,7 @@ def copy_file(source: Path, target: Path, owner: tuple[int, int] | None = None, 
                 size += len(block)
                 writer.write(block)
             writer.seek(0)
-            if digest_of(writer) != digest.hexdigest():
+            if sha256_of_handle(writer) != digest.hexdigest():
                 raise StoreError(f"the copy of {source} does not match what was read")
             if owner:
                 os.fchown(writer.fileno(), *owner)

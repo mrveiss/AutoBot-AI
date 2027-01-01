@@ -78,7 +78,9 @@ def _existing_parent(path: Path) -> Path:
 
 def check_restore(places: dict, backup_path: Path, min_free_gb: float, buffer_percent: float) -> tuple:
     """Everything that can refuse a fresh restore, before anything is written or stopped."""
-    archive.verify(backup_path, min_free_gb, buffer_percent, allow_missing=True)  # the missing ones are reported
+    archive.verify_store_backup(
+        backup_path, min_free_gb, buffer_percent, allow_missing=True
+    )  # the missing ones are reported
     targets, kept = _refuse_restore(archive.read_manifest(backup_path), places)
     needed: dict[int, tuple[Path, int]] = {}
     for unit, destination in targets:
@@ -233,7 +235,7 @@ def _check_staged(part: dict) -> None:
     for name, digest in part["files"].items():
         path = staging if part["kind"] in ("database", "file") else staging / common.safe_name(name)
         with os.fdopen(common.open_file(path, os.O_RDONLY), "rb") as handle:
-            if common.digest_of(handle) != digest:
+            if common.sha256_of_handle(handle) != digest:
                 raise StoreError(f"the staged copy {staging} has changed since it was made; nothing is moved")
 
 

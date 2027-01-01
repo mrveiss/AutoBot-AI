@@ -149,15 +149,15 @@ def test_verification_shows_rows_and_sees_a_changed_file(tmp_path: Path) -> None
     store, helper = tmp_path / "data" / "transcriber", tool("archive")
     with contextlib.closing(make_store(store, "a.wav")):
         dest, _ = back_up(tmp_path, places(store))
-    message = helper.verify(dest, 0, 0)
+    message = helper.verify_store_backup(dest, 0, 0)
     assert message.startswith("VERIFIED: 1 database(s)") and "recordings=1" in message
     assert "Missing recordings: 0" in message
     assert [path.name for path in dest.parent.iterdir()] == [dest.name]  # the copies are gone again
     with pytest.raises(helper.StoreError, match="not enough space"):
-        helper.verify(dest, 10**9, 20)
+        helper.verify_store_backup(dest, 10**9, 20)
     (dest / "transcriber" / "store-0" / "uploads" / "a.wav").write_bytes(b"changed")
     with pytest.raises(helper.StoreError, match="missing or has changed"):
-        helper.verify(dest, 0, 0)
+        helper.verify_store_backup(dest, 0, 0)
 
 
 def test_verification_fails_on_a_missing_recording_unless_allowed(tmp_path: Path) -> None:
@@ -166,8 +166,8 @@ def test_verification_fails_on_a_missing_recording_unless_allowed(tmp_path: Path
         (store / "uploads" / "b.wav").unlink()
         dest, _ = back_up(tmp_path, places(store))
     with pytest.raises(helper.StoreError, match="allow_missing_recordings"):
-        helper.verify(dest, 0, 0)
-    assert "Missing recordings: 1" in helper.verify(dest, 0, 0, allow_missing=True)
+        helper.verify_store_backup(dest, 0, 0)
+    assert "Missing recordings: 1" in helper.verify_store_backup(dest, 0, 0, allow_missing=True)
 
 
 def _locate(tmp_path: Path, code: Path, data: Path) -> dict:
