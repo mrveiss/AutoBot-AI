@@ -550,7 +550,7 @@ class TestSendDirectChatResponseWiring:
         from api.chat import send_direct_chat_response
 
         with (
-            patch("api.chat.validate_chat_ownership", new_callable=AsyncMock),
+            patch("api.chat.validate_chat_ownership", new=AsyncMock(return_value={})),
             patch("api.chat.get_chat_workflow_manager", new_callable=AsyncMock) as mock_get_workflow,
         ):
             with pytest.raises(HTTPException) as exc_info:
@@ -569,7 +569,7 @@ class TestSendDirectChatResponseWiring:
         from api.chat import send_direct_chat_response
 
         with (
-            patch("api.chat.validate_chat_ownership", new_callable=AsyncMock),
+            patch("api.chat.validate_chat_ownership", new=AsyncMock(return_value={})),
             patch("api.chat.get_chat_workflow_manager", new_callable=AsyncMock) as mock_get_workflow,
         ):
             await send_direct_chat_response(  # must not raise

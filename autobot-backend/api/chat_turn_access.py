@@ -2,29 +2,60 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""A chat id that arrives in a turn's request body is checked before the turn uses it (#14010).
+"""A turn's chat id is checked before it is used, and a chat the turn starts keeps its owner (#14010).
 
 The routes that name the chat in their path check it with a dependency. The turn routes that take it in the body
-call this first, with the same validator, before the message is scanned, stored or answered.
+call ``check_turn_session`` first, with the same validator, before the message is scanned, stored or answered.
+Every route whose turn can start a chat records the new chat's owner here, before the turn stores anything.
 """
 
-from fastapi import Request
+import asyncio
 
-from chat_history.session_file import chat_is_stored
+from fastapi import HTTPException, Request
+
+from chat_history.legacy_transcripts import legacy_transcript_file
+from chat_history.session_file import chat_is_stored, session_file_exists
+from chat_history.session_lease import session_lease
 from security.session_ownership import build_owner_metadata
-from utils.chat_utils import get_chat_history_manager, validate_chat_session_id
+from utils.chat_utils import validate_chat_session_id
 
 #: The validator's answers under which a chat that is not stored yet is the caller's new chat. A share, an
 #: organisation admin or a violation let through by ``log_only`` does not make the caller its owner.
 _CREATOR_REASONS = frozenset({"legacy_migration", "owner_match", "enforcement_disabled", "auth_disabled"})
 
 
-async def _record_creator(manager, session_id: str, ownership: dict) -> None:
-    """Write the durable owner of a new chat, as ``POST /chat/sessions`` does; a stored chat is left as it is."""
-    if ownership.get("reason") not in _CREATOR_REASONS or await chat_is_stored(manager, session_id):
+async def _refuse_unless_recorded_for(manager, session_id: str, username: str) -> None:
+    """The refusal for a chat that someone else stored while this turn was being admitted."""
+    if await manager.get_session_owner(session_id) != username:
+        raise HTTPException(status_code=403, detail="You do not have permission to access this conversation")
+
+
+async def record_new_chat_owner(session_id: str, request: Request, ownership: dict) -> None:
+    """Write the durable owner of a chat this turn starts, as ``POST /chat/sessions`` does.
+
+    A stored chat is left as it is and takes no lease. So is an id that only a legacy transcript holds.
+    """
+    from api import chat as chat_api  # tests patch the manager there
+
+    reason = ownership.get("reason")
+    if reason not in _CREATOR_REASONS:
         return
-    if owner := build_owner_metadata(ownership.get("user_data")):
-        await manager.save_session(session_id, messages=[], append=True, metadata=owner)
+    owner = build_owner_metadata(ownership.get("user_data"))
+    if not owner:
+        return
+    manager = chat_api.get_chat_history_manager(request)
+    if await chat_is_stored(manager, session_id):
+        # ``legacy_migration`` says there was no chat file: one that is there now was written since.
+        if reason == "legacy_migration" and await session_file_exists(manager, session_id):
+            await _refuse_unless_recorded_for(manager, session_id, owner["owner"])
+        return
+    if await asyncio.to_thread(legacy_transcript_file, session_id) is not None:
+        return
+    async with session_lease(session_id, "record_chat_owner"):  # serialised with create and delete on this id
+        if await chat_is_stored(manager, session_id):
+            await _refuse_unless_recorded_for(manager, session_id, owner["owner"])
+        else:
+            await manager.save_session(session_id, messages=[], append=True, metadata=owner)
 
 
 async def check_turn_session(session_id: str | None, request: Request) -> None:
@@ -37,4 +68,4 @@ async def check_turn_session(session_id: str | None, request: Request) -> None:
     if not session_id or not validate_chat_session_id(session_id):
         return
     ownership = await chat_api.validate_chat_ownership(session_id, request)
-    await _record_creator(get_chat_history_manager(request), session_id, ownership)
+    await record_new_chat_owner(session_id, request, ownership)

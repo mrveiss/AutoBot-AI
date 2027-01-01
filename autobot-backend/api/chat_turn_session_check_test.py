@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -87,7 +88,7 @@ class _Chats:
 
 
 @pytest.fixture
-def access(monkeypatch) -> SimpleNamespace:
+def access(monkeypatch, tmp_path) -> SimpleNamespace:
     """The real validator's surroundings: the signed-in user, the enforcement mode, the shares, the login switch."""
     redis, shared = _Redis(), set()
     flags = SimpleNamespace(
@@ -104,7 +105,22 @@ def access(monkeypatch) -> SimpleNamespace:
         "security.session_ownership.SessionOwnershipValidator.is_shared_with_user",
         AsyncMock(side_effect=lambda _session_id, user_id: user_id in shared),
     )
-    return SimpleNamespace(redis=redis, shared=shared, flags=flags, middleware=middleware)
+    legacy = tmp_path / "legacy"
+    legacy.mkdir()
+    monkeypatch.setattr("chat_history.legacy_transcripts.legacy_conversation_transcripts_dir", lambda: legacy)
+    return SimpleNamespace(redis=redis, shared=shared, flags=flags, middleware=middleware, legacy=legacy)
+
+
+class _Workflow:
+    """Stands in for ``ChatWorkflowManager``: records that a turn reached it and yields nothing."""
+
+    def __init__(self) -> None:
+        self.asked = MagicMock()
+
+    async def process_message_stream(self, **kwargs):
+        self.asked(**kwargs)
+        for item in ():
+            yield item
 
 
 def _model() -> MagicMock:
@@ -148,7 +164,9 @@ def turn(monkeypatch) -> SimpleNamespace:
 
 @pytest.fixture
 def chats(tmp_path) -> _Chats:
-    return _Chats(tmp_path)
+    directory = tmp_path / "chats"  # its own folder: other fixtures write under tmp_path too
+    directory.mkdir()
+    return _Chats(directory)
 
 
 @pytest.fixture
@@ -163,6 +181,7 @@ def client(chats, access, turn) -> TestClient:
         },
     )
     application.state.chat_history_manager = chats
+    application.state.chat_workflow_manager = _Workflow()
     return behaviour_client(application)
 
 
@@ -304,3 +323,77 @@ def test_a_badly_formed_id_keeps_the_routes_own_answer_and_stores_nothing(
     check.assert_not_awaited()
     _assert_nothing_used_the_id(turn)
     assert list(chats.directory.iterdir()) == []
+
+
+_MESSAGE_URL = f"/api/chats/{_SID}/message"
+
+
+def _send_by_id(client):
+    return client.post(_MESSAGE_URL, json={"message": "hello"})
+
+
+def _direct(client):
+    return client.post("/api/chat/direct", json={"message": "yes", "chat_id": _SID})
+
+
+@pytest.mark.parametrize("send", [_send_by_id, _direct])
+def test_a_chat_started_by_a_workflow_route_keeps_its_owner(client, chats, access, send) -> None:
+    assert send(client).status_code == 200
+    assert chats.owner() == "alice"
+
+    access.redis.values.clear()  # the cached owner lapses
+
+    assert send(client).status_code == 200
+    assert client.app.state.chat_workflow_manager.asked.call_count == 2
+
+
+@pytest.mark.parametrize("send", [_send_by_id, _direct, lambda client: _post(client, "/api/chat")])
+def test_a_stored_chat_takes_no_lease(client, chats, monkeypatch, send) -> None:
+    lease = MagicMock()
+    monkeypatch.setattr("api.chat_turn_access.session_lease", lease)
+    _seed(chats, "alice")
+
+    assert send(client).status_code == 200
+
+    lease.assert_not_called()
+
+
+def _assert_refused_and_left_to_its_owner(client, chats, turn, response) -> None:
+    assert response.status_code == 403
+    assert chats.owner() == "bob"
+    _assert_nothing_used_the_id(turn)
+    client.app.state.chat_workflow_manager.asked.assert_not_called()
+
+
+@pytest.mark.parametrize("send", [_send_by_id, _direct, lambda client: _post(client, "/api/chat")])
+def test_a_chat_another_user_stores_before_the_lease_is_held_is_refused(client, chats, turn, monkeypatch, send) -> None:
+    @asynccontextmanager
+    async def _lease_after_another_writer(session_id, operation):
+        _seed(chats, "bob")
+        yield
+
+    monkeypatch.setattr("api.chat_turn_access.session_lease", _lease_after_another_writer)
+
+    _assert_refused_and_left_to_its_owner(client, chats, turn, send(client))
+
+
+def test_a_chat_another_user_stores_right_after_the_check_is_refused(client, chats, turn, monkeypatch) -> None:
+    check = chat.validate_chat_ownership
+
+    async def _check_then_another_writer(chat_id, request):
+        verdict = await check(chat_id, request)
+        _seed(chats, "bob")
+        return verdict
+
+    monkeypatch.setattr(chat, "validate_chat_ownership", _check_then_another_writer)
+
+    _assert_refused_and_left_to_its_owner(client, chats, turn, _post(client, "/api/chat"))
+
+
+@pytest.mark.parametrize("send", [_send_by_id, lambda client: _post(client, "/api/chat")])
+def test_an_id_held_by_a_legacy_transcript_gets_no_new_owner(client, chats, access, send) -> None:
+    (access.legacy / f"{_SID}.json").write_text("{}", encoding="utf-8")
+
+    assert send(client).status_code == 200
+
+    assert chats.owner() is None
