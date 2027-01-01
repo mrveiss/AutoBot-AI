@@ -63,7 +63,7 @@ _pending_host_selections_lock = asyncio.Lock()
 ERR_HOST_NOT_AVAILABLE = "This host is not available to you. Pick one of the hosts in Secrets."
 ERR_HOST_WITHOUT_USERNAME = "This host has no user name. Add one to the host in Secrets, then pick it again."
 ERR_HOST_WITHOUT_ADDRESS = "This host has no address. Add one to the host in Secrets, then pick it again."
-ERR_HOST_WITHOUT_SSH = "This host does not offer SSH. Add the ssh capability to it in Secrets, or pick another host."
+ERR_HOST_WITHOUT_SSH = "This host does not offer SSH. Pick another host, or add it again in Secrets."
 ERR_HOSTS_UNREADABLE = "The stored hosts could not be read. Try again."
 
 
