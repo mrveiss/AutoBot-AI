@@ -366,13 +366,13 @@ async def _benchmark_autoresearch_hypothesis(
         )
     except Exception as exc:
         latency_ms = round((_time.monotonic() - start) * 1000, 1)
-        logger.warning("_benchmark_autoresearch_hypothesis: agent failed: %s", exc)
+        logger.warning("_benchmark_autoresearch_hypothesis: agent failed (%s)", type(exc).__name__)
         return _build_hypothesis_result(
             prompt,
             "",
             {},
             latency_ms,
-            str(exc),
+            "Hypothesis generation failed",
         )
 
 

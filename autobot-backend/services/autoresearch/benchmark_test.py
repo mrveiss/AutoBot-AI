@@ -468,4 +468,5 @@ class TestHypothesisBenchmark:
         data = await self._run(side_effect=RuntimeError("agent unavailable"))
 
         assert (data["output"], data["rationale"], data["hyperparams"]) == ("the prompt", "", {})
-        assert data["error"]
+        assert data["error"] == "Hypothesis generation failed"
+        assert "agent unavailable" not in json.dumps(data)

@@ -8,6 +8,7 @@ The routes are real; Redis and the knowledge base are stand-ins. The successful 
 are in ``knowledge_api_integration_test.py``.
 """
 
+import asyncio
 import json
 from fnmatch import fnmatchcase
 from types import SimpleNamespace
@@ -95,6 +96,32 @@ def test_a_repeated_status_request_is_answered_from_the_cache(client):
     assert (first["cached"], again["cached"]) == (False, True)
     assert again["summary"] == first["summary"]
     assert mod.vectorized_ids.await_count == 1
+
+
+def test_a_status_request_for_too_many_facts_is_a_bad_request(client):
+    response = client.post("/vectorization_status", json={"fact_ids": [f"f{n}" for n in range(1001)]})
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Too many fact IDs. Maximum 1000 per request."
+    mod.vectorized_ids.assert_not_awaited()
+
+
+@pytest.mark.parametrize("fact_ids", [5, "t1", None, {"t1": 1}, ["t1", 2]])
+def test_fact_ids_that_are_not_a_list_of_strings_are_a_bad_request(client, fact_ids):
+    response = client.post("/vectorization_status", json={"fact_ids": fact_ids})
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "fact_ids must be a list of strings."
+    mod.vectorized_ids.assert_not_awaited()
+
+
+def test_a_failed_reindex_reports_no_exception_text(client, monkeypatch):
+    monkeypatch.setattr(mod, "_reindex_state", dict(mod._reindex_state))
+    monkeypatch.setattr(mod, "_run_reindex", AsyncMock(side_effect=RuntimeError("internal detail")))
+
+    asyncio.run(mod._reindex_with_context_task("docs", 1))
+
+    assert client.get("/reindex_with_context/status").json()["error"] == "Reindexing failed"
 
 
 def test_an_unknown_fact_starts_no_job(client, kb):

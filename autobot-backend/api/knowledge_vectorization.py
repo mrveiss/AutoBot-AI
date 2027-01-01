@@ -188,15 +188,12 @@ def _validate_vectorization_request(fact_ids: List[str]) -> dict:
 
     Issue #281: Extracted helper for input validation.
 
-    Args:
-        fact_ids: List of fact IDs to check
-
-    Returns:
-        Empty dict if valid, or early return response if no facts provided
-
-    Raises:
-        ValueError: If too many fact IDs provided
+    Returns an empty dict if valid, or the early response if no facts are provided.
+    Raises HTTPException 400 for anything but a list of at most 1000 strings.
     """
+    if not isinstance(fact_ids, list) or not all(isinstance(fact_id, str) for fact_id in fact_ids):
+        raise HTTPException(status_code=400, detail="fact_ids must be a list of strings.")
+
     if not fact_ids:
         return {
             "statuses": {},
@@ -212,7 +209,7 @@ def _validate_vectorization_request(fact_ids: List[str]) -> dict:
         }
 
     if len(fact_ids) > 1000:
-        raise ValueError(f"Too many fact IDs ({len(fact_ids)}). Maximum 1000 per request.")
+        raise HTTPException(status_code=400, detail="Too many fact IDs. Maximum 1000 per request.")
 
     return {}
 
@@ -1556,8 +1553,8 @@ async def _reindex_with_context_task(
     _reindex_state["error"] = None
     try:
         await _run_reindex(collection_name, batch_size)
-    except Exception as exc:
-        _reindex_state["error"] = str(exc)
+    except Exception:
+        _reindex_state["error"] = "Reindexing failed"
         logger.exception("Reindex task failed")
     finally:
         _reindex_state["is_running"] = False
