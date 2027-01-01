@@ -244,6 +244,27 @@ describe('a run that ends before the socket opens (#21849)', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect([store.status, messages(store)]).toEqual(['completed', ['one', 'two']])
   })
+
+  it('is read again when the socket opens while the first read is still under way', async () => {
+    let answerFirst = (_: object): void => {}
+    api.getProvisionStatus.mockImplementationOnce(() => new Promise((resolve) => (answerFirst = resolve)))
+    const store = await launched()
+    serverLog(['one', 'two'], 'completed')
+    FakeSocket.instances[0].open()
+    await vi.advanceTimersByTimeAsync(0)
+    answerFirst({ status: 'running', lines: ['one'], total_lines: 1, error: null })
+    await vi.advanceTimersByTimeAsync(0)
+    expect([store.status, messages(store)]).toEqual(['completed', ['one', 'two']])
+  })
+
+  it('is read again when the socket opens just after the first read failed', async () => {
+    api.getProvisionStatus.mockRejectedValueOnce(new Error('down'))
+    const store = await launched()
+    serverLog(['one'], 'completed')
+    FakeSocket.instances[0].open()
+    await vi.advanceTimersByTimeAsync(0)
+    expect([store.status, messages(store)]).toEqual(['completed', ['one']])
+  })
 })
 
 describe('a run that could not be asked for (#21849)', () => {

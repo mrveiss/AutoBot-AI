@@ -136,7 +136,7 @@ export const useProvisionStore = defineStore('provision', () => {
       lastWsMessageAt = Date.now()
       stopPolling()
       startStaleTaskWatcher()
-      if (handoverDue) void catchUp()
+      if (handoverDue) readNow() // a read under way may have asked before the run ended
       handoverDue = false
     }
     socket.onmessage = handleWsMessage
