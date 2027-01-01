@@ -23,6 +23,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.workflow import ExecutionStrategy
 from exceptions import WorkflowValidationError
 
+from ..plan_dependencies import UNREADABLE_DEPENDENCIES
 from ..types import WorkflowPlan
 
 logger = get_logger(__name__)
@@ -66,12 +67,18 @@ def apply_requested_strategy(plan: WorkflowPlan, topological_sort: Callable) -> 
     cannot inherit a strategy that only suited the plan before it.
     """
     requested = plan.metadata.get("requested_strategy")
+    unreadable = bool(plan.metadata.get(UNREADABLE_DEPENDENCIES))
     if not requested:
+        if unreadable:  # what waits for what is unknown: one at a time (#17979)
+            plan.strategy = ExecutionStrategy.SEQUENTIAL
         return
     asked = ExecutionStrategy(requested)
     planned = ExecutionStrategy(plan.metadata.setdefault("planned_strategy", plan.strategy.value))
     reason = None if asked == planned else _refusal(plan, asked, topological_sort)
     plan.strategy = planned if reason else asked
+    if unreadable:
+        reason = None if asked == ExecutionStrategy.SEQUENTIAL else "dependencies_not_understood"
+        plan.strategy = ExecutionStrategy.SEQUENTIAL
     plan.metadata["strategy_request"] = {"asked": asked.value, "used": plan.strategy.value, "reason": reason}
     if reason:
         logger.info("Plan %s keeps strategy %s, not %s: %s", plan.plan_id, planned.value, asked.value, reason)

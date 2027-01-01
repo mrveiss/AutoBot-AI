@@ -248,7 +248,9 @@ class TestSessionTakeover:
         ]
         # #13809: the chat path plans with create_workflow_plan, not the fixed skeleton.
         self.workflow_manager.orchestrator = AsyncMock()
-        self.workflow_manager.orchestrator.create_workflow_plan.return_value = SimpleNamespace(tasks=planned)
+        self.workflow_manager.orchestrator.create_workflow_plan.return_value = SimpleNamespace(
+            tasks=planned, metadata={}
+        )
 
         workflow_id = await self.workflow_manager.create_workflow_from_chat_request(
             "Update my system and install security patches", self.test_session_id

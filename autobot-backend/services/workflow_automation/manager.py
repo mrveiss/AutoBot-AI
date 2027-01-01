@@ -12,6 +12,7 @@ import uuid
 from typing import Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from orchestration.plan_dependencies import UNREADABLE_DEPENDENCIES, in_listed_dependency_order
 from orchestration.success_criteria import SuccessCriteriaEvaluator
 from orchestrator import Orchestrator
 from orchestrator import get_orchestrator_sync as get_orchestrator
@@ -105,6 +106,8 @@ class WorkflowAutomationManager:
         try:
             context = {"shell_commands": True, "user_id": owner_id or ""}
             plan = await self.orchestrator.create_workflow_plan(user_request, context)
+            if unreadable := plan.metadata.get(UNREADABLE_DEPENDENCIES):
+                logger.warning("Chat plan dependencies not understood, steps run as listed: %s", unreadable)
             workflow_steps = self._steps_from_plan(plan.tasks, user_request)
             if not workflow_steps:
                 # #13809: a plan with no command to run is the hollow workflow this
@@ -135,27 +138,18 @@ class WorkflowAutomationManager:
         is an agent action this terminal executor cannot run; it is named in the
         log and dropped rather than replaced by a placeholder echo.
         """
-        runnable = [t for t in tasks if _planned_command(t) is not None]
+        # The executor runs steps as listed and skips one whose prerequisite has not run (#17979)
+        runnable = [t for t in in_listed_dependency_order(tasks) if _planned_command(t) is not None]
         step_ids = {task.task_id: f"step_{i + 1}" for i, task in enumerate(runnable)}
         dropped = [t.action for t in tasks if t.task_id not in step_ids]
         if dropped:
             logger.warning("Chat plan tasks without a usable command were dropped: %s", dropped)
 
-        # #13809 review: the planner copies the model's `dependencies` through
-        # unchanged, and the model has no task id to reference -- the schema
-        # asks for `["task_ids"]` but gives it no id field to assign, so the
-        # ids it invents can never match the server-generated ones. Every such
-        # reference was filtered out silently, leaving steps that look
-        # independent. The filter stays (an unresolvable id cannot be ordered
-        # against) but it no longer happens quietly. Root cause is in the
-        # shared planning prompt, which other callers use: #17979.
+        # The planner's dependencies name generated ids (#17979), so what does not
+        # resolve here is a dependency on a task dropped above for want of a command.
         unresolved = sorted({d for task in runnable for d in (task.dependencies or []) if d not in step_ids})
         if unresolved:
-            logger.warning(
-                "Chat plan dependencies did not resolve to a step and were dropped: %s. "
-                "The steps below are ordered as listed, not as the planner intended (#17979).",
-                unresolved,
-            )
+            logger.warning("Chat plan dependencies on tasks that are not steps were dropped: %s", unresolved)
         return [
             WorkflowStep(
                 step_id=step_ids[task.task_id],
