@@ -425,7 +425,8 @@ class StrategyPlanner:
     def group_pipeline_stages(
         self, tasks: List[AgentTask], dependencies: Dict[str, List[str]]
     ) -> List[List[AgentTask]]:
-        """Group tasks into pipeline stages"""
+        """Group tasks into pipeline stages; each follows every task it depends on, in either record."""
+        needs = self._merged_dependencies({t.task_id: t for t in tasks}, dependencies)
         stages = []
         processed = set()
 
@@ -435,13 +436,13 @@ class StrategyPlanner:
             for task in tasks:
                 if task.task_id not in processed:
                     # Check if all dependencies are in previous stages
-                    deps_satisfied = all(dep in processed for dep in task.dependencies)
+                    deps_satisfied = all(dep in processed for dep in needs[task.task_id])
                     if deps_satisfied:
                         stage_tasks.append(task)
 
             if not stage_tasks:
-                # Circular dependency or error - add remaining tasks as final stage
-                stage_tasks = [t for t in tasks if t.task_id not in processed]
+                left = ", ".join(t.task_id for t in tasks if t.task_id not in processed)
+                raise WorkflowValidationError(f"Tasks {left} wait for dependencies that never complete")  # #24531
 
             stages.append(stage_tasks)
             processed.update(t.task_id for t in stage_tasks)

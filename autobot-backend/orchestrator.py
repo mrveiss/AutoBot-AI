@@ -86,6 +86,7 @@ from orchestration.orchestrator_stubs import (
     WorkflowStep,
 )
 from orchestration.performance_tracker import PerformanceTracker
+from orchestration.plan_selection import BestPlanSelection
 from orchestration.primitives.retry import (  # noqa: F401 — re-exported
     retry_with_backoff,
 )
@@ -126,7 +127,7 @@ class OrchestrationMode(Enum):
     SEQUENTIAL = "sequential"
 
 
-class Orchestrator(_DeprecatedRequestMixin, StrategyRequestJudge):
+class Orchestrator(_DeprecatedRequestMixin, StrategyRequestJudge, BestPlanSelection):
     """
     Orchestrator for AutoBot — single conductor.
 
@@ -828,71 +829,6 @@ class Orchestrator(_DeprecatedRequestMixin, StrategyRequestJudge):
         response = await get_robust_llm_response(prompt, context)
         plan_data = self._parse_planning_response(response, goal)
         return await self._strategy_planner.build_workflow_plan(goal, plan_data)
-
-    async def _score_plan(self, plan: WorkflowPlan, goal: str) -> float:
-        """Score a candidate plan with TaskOutcomeJudge (#10583)."""
-        try:
-            from judges.task_outcome_judge import TaskOutcomeJudge
-
-            judge = TaskOutcomeJudge()
-            # GH#11071: scope planning-outcome persistence to the plan's tenant; the
-            # score is returned regardless, but the write stays tenant-isolated.
-            tenant_id = str((getattr(plan, "metadata", None) or {}).get("tenant_id") or "")
-            result = await judge.evaluate_task_outcome(
-                task_type="planning",
-                goal=goal,
-                output=str(plan.tasks),
-                strategy_used=str(plan.execution_strategy),
-                tenant_id=tenant_id,
-            )
-            return result.overall_score
-        except Exception as exc:
-            logger.debug("Plan scoring failed (non-fatal): %s", exc)
-            return 0.0
-
-    async def _select_best_plan(
-        self,
-        goal: str,
-        context: Dict[str, Any] | None,
-        planning_ctx: Dict[str, Any],
-        n: int,
-    ) -> WorkflowPlan:
-        """Sample N candidate plans, score each, return the top-ranked (#10583).
-
-        Rejected candidates and their scores are recorded in the trajectory
-        context for explainability.  Scoring uses TaskOutcomeJudge directly —
-        no parallel scorer is introduced.
-        """
-        candidates: List[WorkflowPlan] = []
-        for i in range(n):
-            try:
-                plan = await self._generate_single_plan(goal, context, planning_ctx)
-                candidates.append(plan)
-            except Exception as exc:
-                logger.warning("Candidate plan %d/%d generation failed: %s", i + 1, n, exc)
-
-        if not candidates:
-            return self._strategy_planner.create_simple_workflow_plan(goal)
-
-        scored: List[tuple[float, WorkflowPlan]] = []
-        for plan in candidates:
-            score = await self._score_plan(plan, goal)
-            scored.append((score, plan))
-        scored.sort(key=lambda t: t[0], reverse=True)
-
-        best_score, best = scored[0]
-        rejected = [{"plan_id": p.plan_id, "score": s} for s, p in scored[1:]]
-        logger.info(
-            "best-of-%d plan selection: best_plan=%s score=%.3f rejected=%s",
-            n,
-            best.plan_id,
-            best_score,
-            rejected,
-        )
-        # Record rejected candidates on context for trajectory explainability.
-        if context is not None:
-            context.setdefault("plan_selection", {}).update({"best_score": best_score, "rejected_candidates": rejected})
-        return best
 
     async def create_workflow_plan(self, goal: str, context: Dict[str, Any] | None = None) -> WorkflowPlan:
         """Create an intelligent workflow plan for a goal via LLM planning.

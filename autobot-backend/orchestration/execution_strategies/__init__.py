@@ -79,7 +79,7 @@ class ExecutionStrategyHandler:
         ``plan.metadata["requested_strategy"]`` replaces the planner's strategy
         where the plan's dependencies allow it (#24522).
         """
-        apply_requested_strategy(plan, self._deps.topological_sort_tasks)
+        apply_requested_strategy(plan)
         limit = plan.metadata.get("max_parallel_tasks")
         if limit and limit < self.max_parallel_tasks:
             return await self._for_one_run(limit)._run_strategy(plan)

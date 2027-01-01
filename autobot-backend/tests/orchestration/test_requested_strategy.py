@@ -111,54 +111,34 @@ async def test_with_dependencies_no_task_starts_before_what_it_needs_ended(asked
 
     results = await _handler(log).execute_by_strategy(plan)
 
-    refused = asked == ExecutionStrategy.COLLABORATIVE
-    used = planned if refused else asked
-    reason = "collaborative_ignores_dependencies" if refused else None
-    assert plan.metadata["strategy_request"] == _report(asked, used, reason)
+    assert plan.metadata["strategy_request"] == _report(asked, asked)
     assert log.events.index(("end", "early")) < log.events.index(("start", "late"))
     assert len(results) == 2
 
 
-@pytest.mark.parametrize(
-    "asked, tasks, graph, reason",
-    [
-        (ExecutionStrategy.PIPELINE, [_task("a", needs=["gone"])], None, "dependencies_unresolvable"),
-        (
-            ExecutionStrategy.PARALLEL,
-            [_task("a", needs=["b"]), _task("b", needs=["a"])],
-            None,
-            "dependencies_unresolvable",
-        ),
-        (ExecutionStrategy.PARALLEL, [_task("a"), _task("b")], {"b": ["a"]}, "dependencies_not_declared_on_tasks"),
-        (
-            ExecutionStrategy.PIPELINE,
-            [_task("a", optional=True), _task("b", needs=["a"])],
-            None,
-            "pipeline_runs_dependents_of_a_failed_task",
-        ),
-    ],
-    ids=["unknown-dependency", "cycle", "graph-only-dependency", "optional-prerequisite"],
-)
-def test_a_plan_that_would_run_out_of_order_keeps_the_planners_choice(asked, tasks, graph, reason):
-    plan = _plan(tasks, ExecutionStrategy.SEQUENTIAL, asked, graph)
+@pytest.mark.parametrize("asked", [ExecutionStrategy.PARALLEL, ExecutionStrategy.ADAPTIVE])
+def test_a_plan_that_would_run_out_of_order_keeps_the_planners_choice(asked):
+    plan = _plan([_task("a"), _task("b")], ExecutionStrategy.SEQUENTIAL, asked, {"b": ["a"]})
 
-    apply_requested_strategy(plan, _PLANNER.topological_sort_tasks)
+    apply_requested_strategy(plan)
 
     assert plan.strategy == ExecutionStrategy.SEQUENTIAL
-    assert plan.metadata["strategy_request"] == _report(asked, ExecutionStrategy.SEQUENTIAL, reason)
+    assert plan.metadata["strategy_request"] == _report(
+        asked, ExecutionStrategy.SEQUENTIAL, "dependencies_not_declared_on_tasks"
+    )
 
 
 async def test_a_replan_with_dependencies_is_judged_again():
-    first = _plan([_task("a"), _task("b")], ExecutionStrategy.SEQUENTIAL, ExecutionStrategy.COLLABORATIVE)
+    first = _plan([_task("a"), _task("b")], ExecutionStrategy.SEQUENTIAL, ExecutionStrategy.PARALLEL)
     handler = _handler(_Log())
     await handler.execute_by_strategy(first)
-    replan = _plan([_task("a"), _task("b", needs=["a"])], first.strategy)
+    replan = _plan([_task("a"), _task("b")], first.strategy, graph={"b": ["a"]})
     replan.metadata = dict(first.metadata)
 
     await handler.execute_by_strategy(replan)
 
     assert replan.strategy == ExecutionStrategy.SEQUENTIAL
-    assert replan.metadata["strategy_request"]["reason"] == "collaborative_ignores_dependencies"
+    assert replan.metadata["strategy_request"]["reason"] == "dependencies_not_declared_on_tasks"
 
 
 async def test_a_fallback_plan_is_asked_for_the_same_strategy():
@@ -173,19 +153,17 @@ async def test_a_fallback_plan_is_asked_for_the_same_strategy():
 
 
 @pytest.mark.parametrize(
-    "asked, planned, used",
+    "planned, used",
     [
-        (ExecutionStrategy.COLLABORATIVE, ExecutionStrategy.COLLABORATIVE, ExecutionStrategy.SEQUENTIAL),
-        (ExecutionStrategy.PIPELINE, ExecutionStrategy.COLLABORATIVE, ExecutionStrategy.SEQUENTIAL),
-        (ExecutionStrategy.COLLABORATIVE, ExecutionStrategy.PARALLEL, ExecutionStrategy.PARALLEL),
+        (ExecutionStrategy.ADAPTIVE, ExecutionStrategy.SEQUENTIAL),
+        (ExecutionStrategy.PIPELINE, ExecutionStrategy.PIPELINE),
     ],
-    ids=["asked-is-the-unsafe-planned", "both-unsafe", "planned-is-safe"],
+    ids=["planned-is-unsafe-too", "planned-is-safe"],
 )
-def test_a_refusal_never_falls_back_to_a_strategy_that_is_unsafe_itself(asked, planned, used):
-    optional = asked == ExecutionStrategy.PIPELINE
-    plan = _plan([_task("a", optional=optional), _task("b", needs=["a"])], planned, asked)
+def test_a_refusal_never_falls_back_to_a_strategy_that_is_unsafe_itself(planned, used):
+    plan = _plan([_task("a"), _task("b")], planned, ExecutionStrategy.PARALLEL, {"b": ["a"]})
 
-    apply_requested_strategy(plan, _PLANNER.topological_sort_tasks)
+    apply_requested_strategy(plan)
 
     assert plan.strategy == used
     assert plan.metadata["strategy_request"]["reason"] is not None
@@ -196,7 +174,7 @@ def test_dependencies_that_were_not_understood_run_one_at_a_time(asked):
     plan = _plan([_task("a"), _task("b")], ExecutionStrategy.PARALLEL, asked)
     plan.metadata["unreadable_dependencies"] = ["task 2: 'x'"]
 
-    apply_requested_strategy(plan, _PLANNER.topological_sort_tasks)
+    apply_requested_strategy(plan)
 
     reason = None if asked == ExecutionStrategy.SEQUENTIAL else "dependencies_not_understood"
     assert plan.strategy == ExecutionStrategy.SEQUENTIAL

@@ -117,6 +117,15 @@ class TestTaskOutcomeJudge:
         mock_redis.delete.assert_awaited_once_with(REDIS_OUTCOMES_KEY.format(tenant_id="org1", task_type="other"))
 
     @pytest.mark.asyncio
+    async def test_a_failed_judgment_is_not_stored_as_a_score(self, judge, mock_redis):
+        judge._redis_client = mock_redis
+        result = await judge._create_error_judgment("goal", "model down")
+
+        await judge._persist_outcome("code_generation", "goal", "output", "strategy", result, tenant_id="org1")
+
+        mock_redis.lpush.assert_not_awaited()
+
+    @pytest.mark.asyncio
     async def test_persist_outcome_trims_list(self, judge, mock_redis):
         judge._redis_client = mock_redis
         from judges import JudgmentConfidence, JudgmentResult

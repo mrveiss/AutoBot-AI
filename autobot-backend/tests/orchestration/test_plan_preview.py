@@ -46,7 +46,7 @@ async def _conductor(monkeypatch):
     [
         (None, "sequential", None),
         ("parallel", "parallel", None),
-        ("collaborative", "sequential", "collaborative_ignores_dependencies"),
+        ("collaborative", "collaborative", None),
     ],
 )
 async def test_the_preview_answers_with_what_a_run_would_do(monkeypatch, asked, used, reason):
