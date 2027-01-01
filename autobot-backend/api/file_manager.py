@@ -287,7 +287,7 @@ async def delete_item(
         entries = await run_in_file_executor(entry_count, target)
         details.update(type="directory", dirname=target.name, entries=entries)
         await require_deletable(root.path, target, path, entries, **flags)
-        # rmdir takes only an empty folder, so one that was filled in the meantime stays.
-        await run_in_file_executor(shutil.rmtree if recursive else Path.rmdir, target)
+        # A folder counted as empty was not checked further: rmdir keeps one that was filled in the meantime.
+        await run_in_file_executor(shutil.rmtree if entries else Path.rmdir, target)
         contents = " and all contents" if entries else ""
         return {"message": f"Directory '{target.name}'{contents} deleted successfully"}

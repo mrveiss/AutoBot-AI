@@ -131,6 +131,25 @@ def test_work_in_a_repository_below_the_folder_counts(tmp_path):
     assert _refused(tmp_path, folder)["code"] == guard.UNCOMMITTED_WORK
 
 
+@pytest.mark.parametrize("staged", [False, True], ids=["moved", "staged"])
+def test_a_repository_recorded_inside_another_counts_when_its_head_moved(tmp_path, staged):
+    """A submodule entry: the inner repository is clean, only the outer one still records the old commit."""
+    repo = _repo(tmp_path / "repo")
+    inner = _repo(repo / "lib")
+    git(repo, "add", "lib")
+    git(repo, "commit", "-qm", "record lib")
+    _ask(tmp_path, repo)
+    (inner / "tracked.txt").write_text("newer\n", encoding="utf-8")
+    git(inner, "commit", "-qam", "newer")
+    if staged:
+        git(repo, "add", "lib")
+
+    detail = _refused(tmp_path, repo)
+
+    assert (detail["code"], detail["count"]) == (guard.UNCOMMITTED_WORK, 1)
+    _ask(tmp_path, repo, force=True)
+
+
 def test_the_repositorys_own_settings_do_not_change_the_answer(tmp_path):
     repo = _repo(tmp_path / "repo")
     git(repo, "config", "status.showUntrackedFiles", "no")

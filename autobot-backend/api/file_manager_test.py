@@ -10,6 +10,7 @@ no real path or credential is touched.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -245,6 +246,21 @@ def test_a_delete_that_fails_is_recorded_once_as_failed(manager, monkeypatch) ->
     assert_error_envelope(response, 500, "server_error", operation, prefix=manager.address.error_prefix)
     _action, _user, outcome, details = manager.audit.only()
     assert (outcome, details["reason"]) == ("failed", "OSError")
+
+
+def test_a_folder_filled_after_it_was_counted_as_empty_stays(manager, monkeypatch) -> None:
+    checked = file_manager.require_deletable
+
+    async def _then_filled(root, folder, *args, **flags):
+        await checked(root, folder, *args, **flags)
+        await asyncio.to_thread((folder / "late.txt").write_text, "x", encoding="utf-8")
+
+    monkeypatch.setattr(file_manager, "require_deletable", _then_filled)
+
+    response = manager.delete("empty", recursive=True)
+
+    assert response.status_code == 500
+    assert _names(manager.root / "empty") == ["late.txt"]
 
 
 # --------------------------------------------------------------------- rename

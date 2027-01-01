@@ -100,7 +100,8 @@ async def _uncommitted_changes(work_tree: Path, folder: Path) -> int | None:
         if not await run_in_file_executor(_fill_probe_dir, probe, Path(lines[0]), Path(lines[1]), lines[2]):
             return None
         options = ("--no-optional-locks", "--literal-pathspecs", f"--git-dir={probe}", f"--work-tree={work_tree}")
-        report = ("status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=all", "--", str(folder))
+        # "dirty" still shows a moved or staged submodule; its own files are read as a work tree of their own.
+        report = ("status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=dirty", "--", str(folder))
         status = await _git(*options, *report)
     return None if status is None else sum(1 for line in status.splitlines() if line.strip())
 
