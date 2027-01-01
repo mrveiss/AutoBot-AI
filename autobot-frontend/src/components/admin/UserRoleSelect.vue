@@ -20,7 +20,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseSelectMenu, httpErrorText, type SelectMenuOption } from '@autobot/ui'
+import { BaseSelectMenu, httpErrorText, type SelectMenuOption, ownValue } from '@autobot/ui'
 import { ASSIGNABLE_ROLES, DEFAULT_ROLE, isAssignableRole } from '@/constants/roles'
 import type { Role } from '@/types/_generated/workflow'
 import apiClient from '@/utils/ApiClient'
@@ -50,7 +50,7 @@ const roleLabels = computed<Record<Role, string>>(() => ({
 }))
 
 function roleLabel(role: string): string {
-  return (roleLabels.value as Record<string, string>)[role] ?? role
+  return ownValue(roleLabels.value, role, role)
 }
 
 /** The assignable roles; #14937: a role the UI does not assign still shows as itself, disabled, not blank. */

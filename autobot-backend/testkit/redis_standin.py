@@ -31,6 +31,8 @@ from collections.abc import Callable
 from typing import Any
 from unittest.mock import MagicMock
 
+from autobot_shared.env_utils import env_flag
+from autobot_shared.live_service_probe import LIVE_TESTS_ENV
 from testkit.module_stub_loaders import mark_catch_all
 
 REDIS_CLIENT_KEY = "autobot_shared.redis_client"  # pragma: allowlist secret  -- a module name, not a credential
@@ -52,6 +54,16 @@ def import_real_redis_client() -> types.ModuleType | None:
     except Exception:  # bare env without the redis package — stand-in only
         return None
     return vars(mod).get("__stub_delegate__", mod)
+
+
+def wants_live_redis(item: Any) -> bool:
+    """True when *item* runs without the stand-in (#14932).
+
+    Only a test marked ``integration`` or ``distributed``, which the PR unit gate deselects, and only in a run
+    that opted into live services (#19479): on a machine with an install, the configured Redis is the user's.
+    """
+    marked = any(item.get_closest_marker(name) for name in ("integration", "distributed"))
+    return marked and env_flag(LIVE_TESTS_ENV)
 
 
 class _SocketFreeManager:

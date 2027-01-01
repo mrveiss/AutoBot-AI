@@ -119,3 +119,43 @@ register_env_var(
         component="security",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_AUDIT_SECURITY_RETENTION_DAYS",
+        type=int,
+        default=90,
+        description="Days security audit records are kept.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_AUDIT_COMPLIANCE_RETENTION_DAYS",
+        type=int,
+        default=90,
+        description="Days compliance audit records are kept.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_AUDIT_KNOWLEDGE_RETENTION_DAYS",
+        type=int,
+        default=365,
+        description="Days knowledge audit records are kept.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_AUDIT_GOVERNANCE_RETENTION_DAYS",
+        type=int,
+        default=365,
+        description="Days governance audit records are kept.",
+        component="backend",
+    )
+)
