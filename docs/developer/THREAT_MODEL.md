@@ -152,8 +152,8 @@ base64 is not read. `ingest_markdown` (the knowledge store) does not inspect. `P
 - **WebSocket `Origin` (CSWSH, #23205):** `ws_security.validate_ws_origin` admits an allowlisted `Origin` or, where auth
   follows, one same-origin with its `Host`; the credential is never a cookie, so DNS rebinding gains nothing (docstring; gaps #23207).
 - **Egress:** any new outbound HTTP goes through the guarded fetch —
-  [`autobot_shared/security/ssrf_guard.py`](../../autobot_shared/security/ssrf_guard.py) `fetch_safe_url` (:359) /
-  `pinned_request_with_redirects` (:333). A bare `aiohttp`/`requests` call on a user-influenced URL is SSRF (core rule 8).
+  [`autobot_shared/security/ssrf_guard.py`](../../autobot_shared/security/ssrf_guard.py) `fetch_safe_url` (:360) /
+  `pinned_request_with_redirects` (:334). A bare `aiohttp`/`requests` call on a user-influenced URL is SSRF (core rule 8).
 - **Browser egress:** every browser launch goes through [`egress_proxy.py`](../../autobot_shared/browser/egress_proxy.py), which
   judges each connection at the address it dials; no proxy, no page. A public context reaches public addresses only, an internal
   one loopback and private addresses only; link-local and cloud metadata addresses are refused in both.
