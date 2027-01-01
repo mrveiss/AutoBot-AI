@@ -29,8 +29,10 @@ And a URL rebuilt from the parts: an f-string holding ``://`` that formats ``vm.
 and path that ``config.ollama_url`` keeps. ``_REBUILDS`` names the sites that may, with the reason.
 
 Also refused (#18357): a new read of ``ServiceURLs.OLLAMA_LOCAL``, a fixed loopback address whatever is configured.
-This check alone also covers the infrastructure scripts, their test-named ones too.
+This check also covers the infrastructure scripts, their test-named ones too.
 NOT detected: the name inside a string, or a shell script.
+
+An environment read of the address in any infrastructure Python file is refused too (#23916).
 
 Scope: backend, SLM backend and shared; every ``tests`` directory and test module is skipped on purpose.
 """
@@ -275,6 +277,16 @@ def test_only_the_ssot_homes_derive_the_ollama_host_from_the_environment():
         if names:
             found[rel] = names
     assert found == _HOMES, "read the Ollama address from config.ollama_url; only its home derives it"
+
+
+def test_no_infrastructure_python_derives_the_ollama_address():
+    """#23916: the sweep above covers the backends and shared code only."""
+    root = repo_root()
+    files = [rel for rel in tracked_paths(root, "autobot-infrastructure") if rel.endswith(".py")]
+    assert len(files) >= 50, "the scan did not reach the infrastructure tree"
+    trees = {rel: parse_cache.parse((root / rel).read_text(encoding="utf-8", errors="replace")) for rel in files}
+    found = {rel: names for rel, tree in trees.items() if (names := host_derivations(tree))}
+    assert found == {}, "ask autobot_ollama_url or autobot_shared; only its home derives the address"
 
 
 _PART_KEYS = frozenset({"vm.ollama", "port.ollama"})

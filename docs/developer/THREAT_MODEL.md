@@ -157,8 +157,8 @@ base64 is not read. `ingest_markdown` (the knowledge store) does not inspect. `P
   sign-in states, not a role changed since the sign-in was issued. Until the next check, audio is still taken and
   recognised; on a failed check what waits is dropped, and a recognition already running ends unread.
 - **Egress:** any new outbound HTTP goes through the guarded fetch —
-  [`autobot_shared/security/ssrf_guard.py`](../../autobot_shared/security/ssrf_guard.py) `fetch_safe_url` (:359) /
-  `pinned_request_with_redirects` (:333). A bare `aiohttp`/`requests` call on a user-influenced URL is SSRF (core rule 8).
+  [`autobot_shared/security/ssrf_guard.py`](../../autobot_shared/security/ssrf_guard.py) `fetch_safe_url` (:360) /
+  `pinned_request_with_redirects` (:334). A bare `aiohttp`/`requests` call on a user-influenced URL is SSRF (core rule 8).
 - **Browser egress:** every browser launch goes through [`egress_proxy.py`](../../autobot_shared/browser/egress_proxy.py), which
   judges each connection at the address it dials; no proxy, no page. A public context reaches public addresses only, an internal
   one loopback and private addresses only; link-local and cloud metadata addresses are refused in both.

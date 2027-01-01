@@ -99,7 +99,7 @@ try {
                 foreach ($model in $stats.loaded_models.PSObject.Properties) {
                     Write-Host "  $($model.Name):"
                     Write-Host "    Estimated Size: $($model.Value.estimated_size_mb)MB"
-                    Write-Host "    Device: $($model.Value.optimized_for_npu)"
+                    Write-Host "    Device: $(if ($model.Value.device) { $model.Value.device } else { 'unknown' })"
                     Write-Host "    Last Used: $($model.Value.last_used)"
                 }
             }
@@ -119,8 +119,8 @@ try {
             Write-Host ""
             Write-Info "Benchmark Results:"
 
-            if ($benchmark.benchmarks.embedding_generation) {
-                $embGen = $benchmark.benchmarks.embedding_generation
+            if ($benchmark.benchmark_results.benchmarks.embedding_generation) {
+                $embGen = $benchmark.benchmark_results.benchmarks.embedding_generation
                 Write-Host "  Embedding Generation:"
                 Write-Host "    Texts Processed: $($embGen.texts_processed)"
                 Write-Host "    Total Time: $([math]::Round($embGen.total_time_ms, 2))ms"
@@ -128,8 +128,8 @@ try {
                 Write-Host "    Device: $($embGen.device_used)"
             }
 
-            if ($benchmark.benchmarks.semantic_search) {
-                $semSearch = $benchmark.benchmarks.semantic_search
+            if ($benchmark.benchmark_results.benchmarks.semantic_search) {
+                $semSearch = $benchmark.benchmark_results.benchmarks.semantic_search
                 Write-Host "  Semantic Search:"
                 Write-Host "    Documents Searched: $($semSearch.documents_searched)"
                 Write-Host "    Results Returned: $($semSearch.results_returned)"
