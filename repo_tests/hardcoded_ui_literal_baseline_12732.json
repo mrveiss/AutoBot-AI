@@ -749,9 +749,6 @@
  "autobot-slm-frontend/src/components/agents/ProcessMonitorTab.vue": [
   "b7a9fea0"
  ],
- "autobot-slm-frontend/src/components/fleet/DecommissionModal.vue": [
-  "126cfd30"
- ],
  "autobot-slm-frontend/src/components/fleet/FleetSummary.vue": [
   "18226a85",
   "339ae693",
@@ -785,7 +782,6 @@
   "0f221ce9",
   "66ddc047",
   "a7a4ec78",
-  "ebf2ee40",
   "f66d9184"
  ],
  "autobot-slm-frontend/src/components/orchestration/RestartConfirmDialog.vue": [
@@ -830,9 +826,6 @@
  ],
  "autobot-slm-frontend/src/views/monitoring/AlertsMonitor.vue": [
   "ee2d5e5c"
- ],
- "autobot-slm-frontend/src/views/monitoring/ErrorMonitor.vue": [
-  "0c2ba639"
  ],
  "autobot-slm-frontend/src/views/performance/AlertRulesView.vue": [
   "0af5a7b9",

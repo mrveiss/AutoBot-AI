@@ -13,6 +13,7 @@
 
 export { autobotApiErrorMessage } from '@/composables/autobotApiError'
 import { getBackendUrl } from '@/config/ssot-config'
+import { usageLevel } from '@/constants/monitoring'
 import { SlmApiClient } from '@/utils/ApiClient'
 import type { SlmUserResponse } from '@/composables/useSlmUserApi'
 import type { components } from '@/types/generated/api'
@@ -1100,8 +1101,7 @@ export function useAutobotApi() {
       trend?: 'up' | 'down' | 'stable'
     }>
   }> {
-    // #10379: no backend /metrics/summary exists; derive CPU/Memory/Disk metric
-    // cards from the detailed system-health endpoint (same data, correct path).
+    // #10379: no backend /metrics/summary exists; the CPU/Memory/Disk cards come from the detailed system health.
     const response = await client.get<DetailedHealthBody>('/system/health/detailed')
     const components: Record<string, string> = response?.components || {}
     const pct = (s?: string): number => {
@@ -1111,7 +1111,7 @@ export function useAutobotApi() {
     const card = (name: string, v: number) => ({
       name,
       value: `${v}%`,
-      status: (v > 90 ? 'critical' : v > 75 ? 'warning' : 'good') as 'good' | 'warning' | 'critical',
+      status: ({ ok: 'good', warn: 'warning', critical: 'critical' } as const)[usageLevel(v)],
     })
     return {
       metrics: [
