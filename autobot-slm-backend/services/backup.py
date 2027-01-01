@@ -16,6 +16,7 @@ import functools
 import logging
 import os
 import re
+import shlex
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, Tuple
@@ -28,15 +29,37 @@ from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from config import settings
 from models.database import Backup, BackupServiceType, BackupStatus, Node
 from services.backup_checksum import backup_file_checksum
-from services.backup_file import check_stored_backup, fail_backup, path_in_storage, record_copied_backup
+from services.backup_file import (
+    check_stored_backup,
+    fail_backup,
+    path_in_storage,
+    record_copied_backup,
+    shown_output,
+)
 from services.backup_jobs import may_still_start, restore_running
 from services.backup_ssh import run_command, scp_download_command, ssh_base_command
 from services.redis_cli_auth import RedisCliAuth, config_get_values, redis_cli_auth
 from services.redis_restore import restore_redis_backup
+from services.redis_save import save_redis_data
 
 logger = logging.getLogger(__name__)
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+_NODE_STAGING_DIR = "/tmp"  # where a dump lies on the node until it is copied
+
+
+def _pg_dump_command(remote_path: str) -> str:
+    """The shell line that dumps the cluster to *remote_path* on the node, and fails when the dump does (#24395).
+
+    Without ``pipefail`` a pipe ends the way ``gzip`` does. Not every login shell knows it, so bash is named.
+    The dump is readable by its owner only, who is the SSH user that fetches it: that user's shell creates it.
+    """
+    script = (
+        'set -o pipefail; umask 077; sudo su - postgres -c "pg_dumpall --clean --if-exists" '
+        f"| gzip > {remote_path}.partial && mv {remote_path}.partial {remote_path}"
+    )
+    return f"bash -c {shlex.quote(script)}"
+
 
 # Last-resort value if settings.backup_dir turns out to be unusable
 # (#14217). Kept textually identical to config.py's Settings.backup_dir
@@ -129,21 +152,15 @@ class BackupService:
             return False, "Backup not found"
 
         try:
-            # Step 1: Discover Redis configuration (data dir, auth)
             auth, rdb_path = await self._discover_redis_config(host, ssh_user, ssh_port)
+            if rdb_path is None:
+                return await self._fail_backup(db, backup, "Redis did not say where it keeps its data")
 
-            # Step 2: Trigger BGSAVE
             logger.info("Starting Redis BGSAVE on %s", host)
-            bgsave_cmd = self._build_ssh_command(host, ssh_user, ssh_port, auth.remote("BGSAVE"))
-            success, output = await self._run_command(bgsave_cmd, timeout=30, stdin=auth.stdin)
-            if not success:
-                return await self._fail_backup(db, backup, f"BGSAVE failed: {output}")
+            ask = functools.partial(self._ask_redis, (host, ssh_user, ssh_port), auth)
+            if reason := await save_redis_data(ask):
+                return await self._fail_backup(db, backup, reason)
 
-            # Step 3: Wait for BGSAVE to complete
-            logger.info("Waiting for BGSAVE to complete...")
-            await self._wait_for_bgsave(host, ssh_user, ssh_port, auth)
-
-            # Step 4: Copy the dump to SLM storage, compare it and update the record
             return await self._store_backup(db, backup, (host, ssh_user, ssh_port), rdb_path)
 
         except asyncio.TimeoutError:
@@ -179,23 +196,17 @@ class BackupService:
         if not backup:
             return False, "Backup not found"
 
-        remote_path = f"/tmp/slm-pg-{backup_id}.sql.gz"
+        remote_path = f"{_NODE_STAGING_DIR}/slm-pg-{backup_id}.sql.gz"
 
         try:
             # Dump to a .partial first and rename, so an interrupted run never
             # leaves a half-written dump that the copy step could pick up —
             # same guarantee the scheduled script gives.
             logger.info("Starting pg_dumpall on %s", host)
-            dump_cmd = self._build_ssh_command(
-                host,
-                ssh_user,
-                ssh_port,
-                f'sudo su - postgres -c "pg_dumpall --clean --if-exists" | gzip > {remote_path}.partial '
-                f"&& mv {remote_path}.partial {remote_path}",
-            )
+            dump_cmd = self._build_ssh_command(host, ssh_user, ssh_port, _pg_dump_command(remote_path))
             success, output = await self._run_command(dump_cmd, timeout=1800)
             if not success:
-                return await self._fail_backup(db, backup, f"pg_dumpall failed: {output}")
+                return await self._fail_backup(db, backup, f"pg_dumpall failed: {shown_output(output)}")
 
             return await self._store_backup(db, backup, (host, ssh_user, ssh_port), remote_path, suffix=".sql.gz")
 
@@ -252,36 +263,11 @@ class BackupService:
 
             return await check_stored_backup(backup, BACKUP_STORAGE_DIR)
 
-    async def _wait_for_bgsave(
-        self,
-        host: str,
-        ssh_user: str,
-        ssh_port: int,
-        auth: RedisCliAuth,
-        max_wait: int = 120,
-    ) -> bool:
-        """Wait for BGSAVE to complete by monitoring LASTSAVE."""
-        start_time = datetime.now(timezone.utc)
-        initial_lastsave = None
-
-        while (datetime.now(timezone.utc) - start_time).seconds < max_wait:
-            cmd = self._build_ssh_command(host, ssh_user, ssh_port, auth.remote("LASTSAVE"))
-            success, output = await self._run_command(cmd, timeout=10, stdin=auth.stdin)
-
-            if success:
-                try:
-                    lastsave = int(output.strip())
-                    if initial_lastsave is None:
-                        initial_lastsave = lastsave
-                    elif lastsave > initial_lastsave:
-                        logger.info("BGSAVE completed (LASTSAVE: %d)", lastsave)
-                        return True
-                except (ValueError, TypeError):
-                    pass
-
-            await asyncio.sleep(2)
-
-        return False
+    async def _ask_redis(self, ssh: Tuple[str, str, int], auth: RedisCliAuth, *commands: str) -> Tuple[bool, str]:
+        """Run Redis *commands* on the node (*ssh*: host, user, port); (success, output)."""
+        return await self._run_command(
+            self._build_ssh_command(*ssh, auth.remote(*commands)), timeout=30, stdin=auth.stdin
+        )
 
     async def _fail_backup(self, db: AsyncSession, backup: Backup, error: str) -> Tuple[bool, str]:
         """Mark backup as failed and return error."""
@@ -299,14 +285,15 @@ class BackupService:
         """Calculate SHA256 checksum of a file."""
         return await backup_file_checksum(path)
 
-    async def _discover_redis_config(self, host: str, ssh_user: str, ssh_port: int) -> Tuple[RedisCliAuth, str]:
+    async def _discover_redis_config(self, host: str, ssh_user: str, ssh_port: int) -> Tuple[RedisCliAuth, str | None]:
         """Resolve Redis authentication and discover the RDB file path.
 
         Helper for execute_redis_backup (Issue #665). The credential comes from its
         canonical source via redis_cli_auth(), not from grepping the node's
         redis.conf, which roles/redis never renders (#16625 names the path).
 
-        Returns (auth, rdb_path).
+        Returns (auth, rdb_path). The path is None when Redis did not give it: a guessed one may hold an old
+        dump, which would be taken for the new backup (#24395).
         """
         auth = redis_cli_auth()
 
@@ -317,7 +304,9 @@ class BackupService:
         success, config_output = await self._run_command(config_cmd, timeout=15, stdin=auth.stdin)
 
         values = config_get_values(config_output, "dir", "dbfilename") if success else {}
-        rdb_path = f"{values.get('dir', '/var/lib/redis')}/{values.get('dbfilename', 'dump.rdb')}"
+        if not (values.get("dir") and values.get("dbfilename")):
+            return auth, None
+        rdb_path = f"{values['dir']}/{values['dbfilename']}"
         logger.info("Redis RDB path discovered: %s", rdb_path)
         return auth, rdb_path
 

@@ -556,20 +556,6 @@ from autobot_shared import env_registry_slm_rollback  # noqa: E402,F401  # #2021
 
 register_env_var(
     EnvVarSpec(
-        name="AUTOBOT_SLM_REDIS_RESTORE_STEP_TIMEOUT_S",
-        type=int,
-        default=300,
-        description=(
-            "Seconds each long step of restoring a Redis backup may take: the copy to the node, its checksum, and "
-            "Redis loading the data. Too short for the data size, a good restore is undone (#24367)."
-        ),
-        component="slm",
-        range=(10, 7200),
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
         name="SLM_STALE_COMPONENTS_SCAN_TIMEOUT_SECONDS",
         type=int,
         default=300,

@@ -322,7 +322,7 @@ The SLM's **Backups** page (`autobot-slm-frontend/src/views/BackupsView.vue`) an
 
 | `service_type` | What is captured | Restore from the SLM |
 |---|---|---|
-| `redis` | `BGSAVE`, then the node's `dump.rdb` copied to SLM backup storage | **Yes**: **Restore** in the GUI, or `POST /api/stateful/backups/{id}/restore` |
+| `redis` | a new `BGSAVE`, then the node's `dump.rdb` copied to SLM backup storage | **Yes**: **Restore** in the GUI, or `POST /api/stateful/backups/{id}/restore` |
 | `postgres` | a `pg_dumpall` of the cluster | No: operator restore |
 | `secrets` | an SQLite online snapshot of the backend's `secrets.db` | No: operator restore, [below](#secrets-store-backup-and-restore-18281) |
 
@@ -336,6 +336,10 @@ The SLM's **Backups** page (`autobot-slm-frontend/src/views/BackupsView.vue`) an
   of this backup is not on the server" and offers no restore. Retention neither counts nor removes an entry whose
   recorded path lies outside the storage directory. Such entries are not changed: delete them on the page. A damaged
   copy recorded then can't be recognised, because its own sha256 was stored.
+- The dump itself has to succeed as well (#24395). A `pg_dumpall` that fails at any point makes the backup failed, with
+  what it said. A Redis backup is taken only from a save that began after the backup did: a save that is already
+  running is waited for, then Redis is asked for another. `AUTOBOT_SLM_REDIS_SAVE_TIMEOUT_S` (default 300) is the time
+  for each of the two. Raise it for a large dataset: a backup whose save takes longer is failed.
 - Retention (`services/backup.py` `apply_retention`): after each successful `redis` or `postgres`
   backup, older completed backups of that node and type beyond `SLM_BACKUP_RETENTION_COUNT`
   (default 10) or older than `SLM_BACKUP_RETENTION_DAYS` (default 30) are pruned. Secrets backups are
@@ -376,6 +380,7 @@ on the node:
   data. Raise it for a large dataset: a restore that loads longer is undone.
 
 **Restoring a `postgres` backup (operator).** The artifact is a gzipped `pg_dumpall --clean --if-exists`.
+It is readable by its owner only, the service user of the SLM, so copy it from the SLM host with `sudo`.
 On the PostgreSQL node, with the backend and SLM services stopped:
 ```bash
 gunzip -c <backup>.sql.gz | sudo -u postgres psql -X postgres 2>&1 | tee /tmp/autobot-restore.log
@@ -402,6 +407,7 @@ The postgresql role installs `autobot-pg-backup.timer`
 - Nightly at `postgresql_backup_on_calendar` (default `*-*-* 02:30:00`, with up to 15 minutes of
   random delay), it writes `postgresql-all-<timestamp>.sql.gz` (`pg_dumpall`) to
   `postgresql_backup_dir` (default `/var/backups/autobot/postgresql`) on the PostgreSQL node.
+- A dump that fails or stops half way leaves no file, and the service ends with an error.
 - It deletes its own dumps older than `postgresql_backup_retention_days` (default 14).
 - These dumps are local files. They aren't rows on the SLM's Backups page, and the SLM doesn't restore them.
   Restore one with the `psql` command above.

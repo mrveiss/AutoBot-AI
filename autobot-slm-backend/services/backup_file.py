@@ -37,8 +37,13 @@ BACKUP_NOT_ON_SERVER = "The file of this backup is not on the server"
 BACKUP_UNREADABLE = "The file of this backup is missing or cannot be read"
 
 _ERROR_MAX_CHARS = 500
-#: ``user@host`` in the output of scp: the entry names its node already, and the page shows the reason.
+#: ``user@host`` in the output of ssh and scp: the entry names its node already, and the page shows the reason.
 _LOGIN = re.compile(r"[^\s@]+@[^\s:]+")
+
+
+def shown_output(output: str) -> str:
+    """What a command on a node said, as the page and the log may show it."""
+    return safe_log_text(_LOGIN.sub("the node", output.strip())) or "no reason was given"
 
 
 # --- recording the outcome ---------------------------------------------------
@@ -93,8 +98,7 @@ async def _judge_copy(
     """
     arrived, path, output = copied
     if not arrived:
-        why = safe_log_text(_LOGIN.sub("the node", output.strip())) or "no reason was given"
-        return f"The copy to the server failed: {why}", None
+        return f"The copy to the server failed: {shown_output(output)}", None
     checksum = await backup_file_checksum(path)
     if checksum is None:
         return "The copy on the server cannot be read", None

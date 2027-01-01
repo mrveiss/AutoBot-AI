@@ -83,6 +83,7 @@ def storage(tmp_path, monkeypatch) -> Path:
 def node(storage, monkeypatch) -> _Node:
     fake = _Node()
     monkeypatch.setattr(backup_service, "run_command", fake.run)
+    monkeypatch.setattr(backup_service, "save_redis_data", AsyncMock(return_value=None))
     return fake
 
 
@@ -90,7 +91,6 @@ def _service():
     service = backup_service.BackupService.__new__(backup_service.BackupService)
     auth = SimpleNamespace(remote=lambda command: command, stdin=None)
     service._discover_redis_config = AsyncMock(return_value=(auth, "/data/dump.rdb"))
-    service._wait_for_bgsave = AsyncMock(return_value=True)
     return service
 
 
