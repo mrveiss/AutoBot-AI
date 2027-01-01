@@ -27,7 +27,7 @@ logger = get_logger(__name__)
 NOT_RUNNABLE = "Agent cannot be run: the scheduler that runs agents does not know it"
 BUSY = "Agent is already running, so it cannot be run now"
 NOTHING_PENDING = "no wakeup request is pending"
-BACKING_OFF = "its last runs failed before they started"
+BACKING_OFF = "its last runs failed before they started, or its provider asked it to wait"
 
 
 class AgentRunner(Protocol):
@@ -37,7 +37,7 @@ class AgentRunner(Protocol):
         """Whether the agent has a run that waits or is in progress."""
 
     async def backs_off(self, session: AsyncSession, agent_id: str) -> bool:
-        """Whether the agent's runs keep failing before they start, and the wait after the last one is not over."""
+        """Whether the agent has to wait, after runs that failed before they started or a rate limit."""
 
     async def trigger_manual(self, session: AsyncSession, agent_id: str) -> Tuple[Any, Dict[str, Any]]:
         """Add one run to *session*; the run and the agent's settings. ``ValueError`` when the agent may not run."""
@@ -94,6 +94,14 @@ class DelegatedHeartbeat(HeartbeatScheduler):
         for agent_id in agent_ids:
             await self._start_next_pending(agent_id)
 
+    async def wakeup_refusal(self, agent_id: str) -> str | None:
+        """Also an agent the runner does not know: its request would never be asked for."""
+        async with self._session_factory() as session:
+            node = await session.execute(select(AgentOrgNode.id).where(AgentOrgNode.agent_id == agent_id).limit(1))
+            if node.first() is None:
+                return NOT_RUNNABLE
+        return await super().wakeup_refusal(agent_id)
+
     async def wakeup(
         self,
         agent_id: str,
@@ -120,11 +128,12 @@ class DelegatedHeartbeat(HeartbeatScheduler):
         """Start one run, or return why not.
 
         *only_pending* is the start that nobody waits for: it needs a request, does not wait for a locked state row
-        (the poll that calls it is the only one), and backs off while the agent's runs fail before they start.
+        (the poll that calls it is the only one), and waits after runs that failed before they started and after a rate
+        limit.
 
         The state row stays locked until the run is committed: a pause either comes first and is seen, or waits for
         it, and a second call sees the first one's run. The request only names its run here. The claim that makes the
-        run RUNNING marks it consumed (``llc.scheduler.run_status``), so a run that never starts leaves it pending.
+        run RUNNING is the runner's, and marks it consumed, so a run that never starts leaves it pending.
         """
         async with self._session_factory() as session:
             state = await _find_state(session, agent_id, for_update=True, skip_locked=only_pending)

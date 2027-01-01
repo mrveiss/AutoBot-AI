@@ -46,6 +46,7 @@ _MIN_INTERVAL_SECONDS = 10
 _DEFAULT_MAX_DURATION_SECONDS = 600
 #: What the caller of a manual run is told (#21992).
 NOT_ACTIVE = "Agent is not active, so it cannot be run now"
+AGENT_TERMINATED = "Agent is terminated, so it is not run again"
 
 
 class HeartbeatScheduler:
@@ -108,6 +109,12 @@ class HeartbeatScheduler:
             except asyncio.CancelledError:
                 pass
         logger.info("Heartbeat disabled for agent %s", agent_id)
+
+    async def wakeup_refusal(self, agent_id: str) -> str | None:
+        """Why a wakeup request of the agent would never be run, or ``None``; one of a paused agent waits (#24484)."""
+        async with self._session_factory() as session:
+            state = await _find_state(session, agent_id)
+        return AGENT_TERMINATED if state is not None and state.status == HeartbeatStatus.TERMINATED.value else None
 
     async def wakeup(
         self,
