@@ -118,7 +118,9 @@ def main() -> int:
         print(
             f"\nFAIL: {failures} locale key problem(s).", file=sys.stderr
         )  # noqa: print -- a checker's report IS its stdout
-        hint = "remove keys en.json does not have" if allow_missing else "add the missing keys, or remove stale ones"
+        hint = "remove keys en.json does not have"
+        if not allow_missing:
+            hint += ", and add the missing ones (scripts/list_untranslated.py lists the main app's)"
         print(f"Fix: {hint}.", file=sys.stderr)  # noqa: print -- a checker's report IS its stdout
         return 1
     if not quiet:
