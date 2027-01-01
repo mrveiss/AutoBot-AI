@@ -36,7 +36,7 @@ endpoint.
 
 **Canonical enforcement:** [`autobot-backend/security/session_ownership.py`](../../autobot-backend/security/session_ownership.py)
 — `build_owner_metadata` (:49) the one owner stamper · `validate_session_ownership` (:724) the one read-side gate · `validate_ownership` (:582).
-Two postures, one validator (#14016): the contract is the docstring of [`security/session_posture.py`](../../autobot-backend/security/session_posture.py). A failed durable owner lookup denies under both and claims nothing: "unknown" is never "unowned" (#14033).
+Two postures, one validator (#14016): the contract is the docstring of [`security/session_posture.py`](../../autobot-backend/security/session_posture.py). A failed durable owner lookup denies under both and claims nothing: "unknown" is never "unowned" (#14033). Checkpoint recovery takes `validate_session_recovery` from that module: a platform admin for any session, `org_admin` only for one recorded in their organisation (#1482).
 
 **Invariants**
 - Redis keys are `chat:session:{session_id}` — **not** namespaced by user. Key construction is never an ownership check; the metadata comparison is.

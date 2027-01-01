@@ -23,6 +23,9 @@ there only sends the check on to the durable lookup.
 ``SessionPosture`` -- anything else is a ``TypeError``, never a silent ``FLAG_AWARE``. A new private
 ownership validator beside this one is a finding.
 
+``validate_session_recovery``, the gate of the checkpoint recovery route, is no posture: it asks for an
+administrative role over the session, not for its owner.
+
 Its own module because ``session_ownership.py`` is at its recorded size ceiling (#14236).
 """
 
@@ -35,6 +38,7 @@ from fastapi import HTTPException, Request
 
 from auth_middleware import resolve_human_user
 from autobot_shared.auth.permissions import is_admin_role
+from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.logging_manager import get_logger
 from security.session_company import OtherCompanyRefusal, enforce_session_company
 from utils.catalog_http_exceptions import raise_internal_error
@@ -189,3 +193,22 @@ async def validate_strict_hidden(session_id: str, request: Request, *, must_exis
     if must_exist and decision.get("reason") == "legacy_unowned":
         raise session_not_found()
     return decision
+
+
+async def validate_session_recovery(session_id: str, request: Request) -> Dict:
+    """Who may clear a session's checkpoints (#1482): a platform admin any session, an ``org_admin`` their own.
+
+    "Their own" is a session whose recorded organisation is the caller's; one with no organisation on record,
+    or an unreadable record, is refused. The organisation rule is ``_is_org_admin_access``. Reads no
+    enforcement flag. Every refusal is the canonical 403, whether or not the session exists.
+    """
+    from autobot_shared.redis_client import get_redis_client  # noqa: PLC0415
+    from security.session_ownership import SessionOwnershipValidator  # noqa: PLC0415 - it imports this module
+
+    user_data = await authenticated_user(session_id, request)
+    if not is_admin_role(user_data.get("role") or ""):
+        validator = SessionOwnershipValidator(await get_redis_client(async_client=True, database="main"))
+        if not await validator._is_org_admin_access(user_data, session_id):
+            logger.warning("Checkpoint recovery refused for session %s...", session_id[:8])
+            raise fixed_refusal(403)
+    return user_data

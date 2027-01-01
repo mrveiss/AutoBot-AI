@@ -10,14 +10,13 @@ sites also admit) must clear the role gate; ``operator`` and ``user`` must not.
 A reverted literal ``"admin"`` comparison fails the superadmin case.
 """
 
-import sys
-import types
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
 
 from api import chat_sessions, knowledge_audit, knowledge_organization
+from security import session_posture
 
 _ADMITTED = ["admin", "superadmin", "org_admin"]
 _REFUSED = ["operator", "user"]
@@ -75,10 +74,10 @@ async def _chat_list_org(role):
 
 
 async def _chat_clear_checkpoints(role):
-    graph = types.ModuleType("chat_workflow.graph")
-    graph.delete_thread_checkpoints = AsyncMock()
-    with patch.dict(sys.modules, {"chat_workflow.graph": graph}):
-        return await _outcome(chat_sessions.clear_session_checkpoints("s1", _user(role)))
+    redis = MagicMock(hgetall=AsyncMock(return_value={"org_id": "org-1"}))
+    with patch.object(session_posture, "authenticated_user", new=AsyncMock(return_value=_user(role))):
+        with patch("autobot_shared.redis_client.get_redis_client", new=AsyncMock(return_value=redis)):
+            return await _outcome(session_posture.validate_session_recovery("s1", MagicMock()))
 
 
 _SITES = [
