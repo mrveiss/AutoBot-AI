@@ -288,6 +288,19 @@ describe('useVoiceConversation: speaking over a reply', () => {
     expect(m.duck).not.toHaveBeenCalledWith(true)
   })
 
+  it('a tap while the browser\'s recogniser is asking about a sound starts a fresh one', async () => {
+    m.browser = true
+    const { voice } = await speakingReply()
+    m.voice(true)
+    const asking = FakeRecognition.made.at(-1)!
+
+    voice.toggleListening()
+
+    expect(asking.abort).toHaveBeenCalled()
+    expect(voice.state.value).toBe('listening')
+    expect(m.cancel).toHaveBeenCalledWith('c1')
+  })
+
   it('asks the browser\'s recogniser what a sound was, and goes on when it heard no words', async () => {
     m.browser = true
     const { voice } = await speakingReply()

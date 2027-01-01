@@ -218,7 +218,7 @@ const _hold = createTurnHold({
 function _wordsToSend(text: string): string {
   const whole = mode.value === 'walkie-talkie' ? text : _hold.take(text, prefLanguage.value || '')
   // Words all the same: they interrupt a reply, and nothing is sent yet that would replace its turn.
-  if (!whole && _replies.overheard) _replies.interrupt(null)
+  if (!whole && (_replies.overheard || _replies.following)) _replies.interrupt(null)
   return whole
 }
 
@@ -488,7 +488,7 @@ function _dispatchTranscript(text: string): void {
   const controller = useChatController()
 
   // Words over a reply confirm the interruption (#16805); the send below replaces the turn of the open chat.
-  if (_replies.overheard) _replies.interrupt(useChatStore().currentSessionId)
+  if (_replies.overheard || _replies.following) _replies.interrupt(useChatStore().currentSessionId)
   transcriptReady()
   state.value = 'processing'
   _sendWs({ type: 'transcript', text, final: true })
@@ -812,6 +812,7 @@ export function useVoiceConversation() {
     _stoppedByHand = false
     if (state.value === 'speaking') { // a tap interrupts at once (#16805)
       _replies.interrupt(null)
+      if (_recognition) _stopRecognition() // one started to hear what a sound was: a new one starts below
       state.value = 'idle'
     }
     if (state.value !== 'idle') return
