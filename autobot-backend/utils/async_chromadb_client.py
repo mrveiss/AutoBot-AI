@@ -20,7 +20,7 @@ from autobot_shared.logging_manager import get_logger
     )
 
     # Get async client
-    client = await get_async_chromadb_client(db_path="data/chromadb")
+    client = await get_async_chromadb_client()
 
     # Get async collection wrapper
     collection = await client.get_or_create_collection("my_collection")
@@ -559,9 +559,9 @@ async def get_async_chromadb_client(
 
         # Fallback: local store. #18789: reuse the sync client's single local open
         # (repairs once per path + one PersistentClient per path), off the event loop.
-        from utils.chromadb_client import get_chromadb_client
+        from utils.chromadb_client import chromadb_endpoint, get_chromadb_client
 
-        chroma_path = Path(db_path or "data/chromadb")
+        chroma_path = Path(chromadb_endpoint(db_path))  # the local folder, resolved where the sync client's is
         sync_client = await asyncio.to_thread(get_chromadb_client, str(chroma_path), allow_reset, anonymized_telemetry)
         async_client = _async_client_cache.setdefault(cache_key, AsyncChromaClient(sync_client))
         logger.info("Async ChromaDB persistent client at: %s", chroma_path)
