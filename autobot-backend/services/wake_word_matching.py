@@ -8,7 +8,7 @@ Issue #54 - Advanced Wake Word Detection Optimization; punctuation and the share
 """
 
 import unicodedata
-from typing import List, Optional
+from typing import Iterator, List, Optional
 
 MIN_WAKE_WORD_LENGTH = 2
 MAX_WAKE_WORD_LENGTH = 50
@@ -92,12 +92,14 @@ def checked_wake_words(raw_words: List[str]) -> List[str]:
 
 #: What is dropped between the wake word and the message; quotes and brackets belong to the message.
 _LEADING_SEPARATORS = (
-    " \t\r\n,.:;!?-\u2013\u2014\u2026\u3001\u3002\uff0c\uff01\uff1f\uff1a\uff1b\u060c\u061f\u061b\u06d4"
+    " \t\r\n,.:;!?-\u2013\u2014\u2026\u3001\u3002\uff0c\uff01\uff1f\uff1a\uff1b\u060c\u061f\u061b\u06d4\u17d4\u104b"
 )
 #: Marks that end a sentence only with a space after them ("3.5" is not two sentences).
 _SPACED_SENTENCE_ENDS = ".!?"
 #: Marks of other scripts, and the joined ones, that end a sentence wherever they stand.
-_SENTENCE_ENDS = "\u3002\uff01\uff1f\uff61\u061f\u06d4\u0964\u0965\u0589\u1362\u2026\u203c\u2047\u2048\u2049"
+_SENTENCE_ENDS = (
+    "\u3002\uff01\uff1f\uff61\u061f\u06d4\u0964\u0965\u0589\u1362\u17d4\u104b\u2026\u203c\u2047\u2048\u2049"
+)
 #: Sounds of hesitation a sentence may open with before the wake word. Words that mean something are not here.
 _HESITATIONS = frozenset({"um", "umm", "uh", "uhm", "er", "erm", "hmm", "hm", "mm", "ah", "eh"})
 #: Scripts written without spaces between words (by their Unicode names).
@@ -143,6 +145,20 @@ def _past_hesitations(spoken: str, start: int) -> int:
     return start
 
 
+def _starts(text: str, spoken: str, sources: List[int]) -> Iterator[tuple[int, bool]]:
+    """Where a wake word may stand, in order, each with whether that is still in the first sentence.
+
+    A sentence start an earlier walk over hesitations has passed is not walked again.
+    """
+    reached = -1
+    for number, sentence in enumerate(_sentence_starts(text, spoken, sources)):
+        if sentence <= reached:
+            continue
+        reached = _past_hesitations(spoken, sentence)
+        for start in dict.fromkeys((sentence, reached)):
+            yield start, number == 0
+
+
 def _forms(wake_words: List[str]) -> List[str]:
     """Every wake word and mishearing of one, the longest first."""
     words = [word for word in map(normalize_text, wake_words) if word]
@@ -154,18 +170,19 @@ def command_after(text: str, wake_words: List[str]) -> Optional[str]:
     """What *text* says to AutoBot: the words after a wake word that begins it or one of its sentences (#20976).
 
     '' when the wake word stands alone; None when no sentence begins with one, so nobody was addressed. The first
-    such sentence counts, and in it the longest wake word.
+    such sentence counts, and in it the longest wake word. A mishearing of one counts in the first sentence only:
+    later, "Mr. Otto Bot" is a name, not an address.
     """
     spoken, sources = _normalized_with_sources(text)
     spoken = spoken.rstrip()
     forms = _forms(wake_words)
-    for sentence in _sentence_starts(text, spoken, sources):
-        for start in dict.fromkeys((sentence, _past_hesitations(spoken, sentence))):
-            for form in forms:
-                end = start + len(form)
-                if spoken.startswith(form, start) and _word_ends(text, spoken, sources, end):
-                    rest = "" if end >= len(spoken) else text[sources[end] :]
-                    return rest.lstrip(_LEADING_SEPARATORS).rstrip()
+    configured = sorted(filter(None, map(normalize_text, wake_words)), key=len, reverse=True)
+    for start, first in _starts(text, spoken, sources):
+        for form in forms if first else configured:
+            end = start + len(form)
+            if spoken.startswith(form, start) and _word_ends(text, spoken, sources, end):
+                rest = "" if end >= len(spoken) else text[sources[end] :]
+                return rest.lstrip(_LEADING_SEPARATORS).rstrip()
     return None
 
 

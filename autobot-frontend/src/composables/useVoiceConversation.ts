@@ -175,7 +175,7 @@ const _hold = createTurnHold({
 
 /** The words to send now; '' while they wait for the rest. Ending a walkie-talkie turn is the person's own act. */
 function _wordsToSend(text: string): string {
-  const whole = mode.value === 'walkie-talkie' ? text : _hold.take(text, spokenIn(prefLanguage.value || ''))
+  const whole = mode.value === 'walkie-talkie' ? text : _hold.take(text, spokenIn(prefLanguage.value || ''), _wake.applies())
   // Words all the same: they interrupt a reply, and nothing is sent yet that would replace its turn.
   if (!whole && (_replies.overheard || _replies.following)) _replies.interrupt(_openChat())
   return whole

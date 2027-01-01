@@ -43513,6 +43513,11 @@ export interface components {
              * @default
              */
             previous_language: string;
+            /**
+             * Keep If Long
+             * @default true
+             */
+            keep_if_long: boolean;
         } & {
             [key: string]: unknown;
         };

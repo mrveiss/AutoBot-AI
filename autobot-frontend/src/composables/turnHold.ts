@@ -76,15 +76,18 @@ export function createTurnHold(hooks: TurnHoldHooks, holdMs: number = TURN_HOLD_
   }
 
   return {
-    /** The words to send now, or '' while the turn waits for the rest. */
-    take(text: string, language: string): string {
+    /**
+     * The words to send now, or '' while the turn waits for the rest. With *alone* (#20976) only an unfinished or
+     * cut message waits: a finished one is not held for other speech, which has to be addressed for itself.
+     */
+    take(text: string, language: string, alone = false): string {
       expire()
       const kept = pending.value
       const whole = kept ? `${kept} ${text}` : text
       const unfinished = endsUnfinished(whole, language)
       const cut = cutShort
       cutShort = false
-      const more = cut || ((talking || expected || deferred.length > 0) && hasEndWords(language))
+      const more = cut || (!alone && (talking || expected || deferred.length > 0) && hasEndWords(language))
       transcribing = false
       clear()
       if (!unfinished && !more) return whole

@@ -70,6 +70,19 @@ describe('over the clip path', () => {
     expect(voice.transcriptionNotices.value).toEqual([])
   })
 
+  it('says what went wrong with a clip that still needed the wake word, which is not to be saved', async () => {
+    const voice = await clips()
+    const refused = { tone: 'error', messageKey: 'transcriber.queued.tooLongUnkept', recordingId: null }
+    m.upload.mockResolvedValueOnce({ text: '', notice: refused })
+
+    m.speechStart!()
+    m.speechEnd!(new Float32Array(16))
+    await settle()
+
+    expect(voice.transcriptionNotices.value).toEqual([refused])
+    expect(m.upload.mock.calls[0][3]).toEqual(expect.objectContaining({ unkept: true }))
+  })
+
   it('shows the link for a long clip that needed no wake word', async () => {
     const voice = await clips()
     await clip('hey autobot.')

@@ -5161,6 +5161,7 @@
       "background": "To nagranie jest długie, więc jest transkrybowane w tle.",
       "queueUnavailable": "Nagranie zostało zapisane, ale kolejka zadań jest niedostępna. Uruchom je ponownie później z jego strony.",
       "noSpace": "Na serwerze brakuje wolnego miejsca na dysku dla tego nagrania.",
+      "tooLongUnkept": "Nagranie było zbyt długie, aby sprawdzić w nim słowo aktywujące, więc nie zostało zachowane.",
       "timedOut": "Przetwarzanie tego nagrania przestało postępować. Spróbuj ponownie.",
       "unreadable": "Nie można przetworzyć tego nagrania. Sprawdź, czy to prawidłowy plik audio.",
       "failed": "Transkrypcja jest teraz niedostępna. Spróbuj ponownie.",

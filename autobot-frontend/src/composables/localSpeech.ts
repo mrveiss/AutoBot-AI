@@ -132,18 +132,20 @@ export interface SpokenText {
 /**
  * The words in *audio*. The interface language goes along as a hint only: nobody said it is the one spoken.
  * With *voiceTurn* the server also decides the turn's language, from the audio or the chat's *previous* one.
+ * *unkept* (#20976): the server saves nothing of it, and refuses one long enough to be saved.
  */
 export async function transcribeSpeech(
   audio: Blob,
   interfaceLanguage: string,
   signal?: AbortSignal,
-  voiceTurn?: { previous: string },
+  voiceTurn?: { previous: string; unkept?: boolean },
 ): Promise<SpokenText> {
   const form = new FormData()
   form.append('audio', audio, recordingName('speech', audio.type))
   if (interfaceLanguage) form.append('language_hint', interfaceLanguage)
   if (voiceTurn) form.append('voice_turn', 'true')
   if (voiceTurn?.previous) form.append('previous_language', voiceTurn.previous)
+  if (voiceTurn?.unkept) form.append('keep_if_long', 'false')
   const response = await apiClient.callRaw('post', '/api/voice/transcribe', {
     body: form,
     signal,

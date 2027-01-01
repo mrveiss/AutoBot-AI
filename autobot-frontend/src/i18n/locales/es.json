@@ -6325,6 +6325,7 @@
       "background": "Esta grabación es larga, así que se está transcribiendo en segundo plano.",
       "queueUnavailable": "La grabación se guardó, pero la cola en segundo plano no está disponible. Vuelva a ejecutarla más tarde desde su página.",
       "noSpace": "El servidor no tiene suficiente espacio libre en disco para esta grabación.",
+      "tooLongUnkept": "La grabación era demasiado larga para buscar en ella la palabra de activación, así que no se ha guardado.",
       "timedOut": "El procesamiento de esta grabación dejó de avanzar. Inténtelo de nuevo.",
       "unreadable": "No se puede procesar esta grabación. Compruebe que sea un archivo de audio válido.",
       "failed": "La transcripción no está disponible en este momento. Inténtelo de nuevo.",

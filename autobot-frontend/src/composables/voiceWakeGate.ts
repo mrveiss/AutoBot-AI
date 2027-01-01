@@ -11,7 +11,8 @@
 //   open      one message needs no wake word: after the wake word alone, after a reply, or after a tap that
 //             interrupted one. It is the first that BEGAN in that time, however long it lasts.
 //
-// Words the turn hold keeps are the first part of an admitted message: what follows needs no wake word.
+// Words the turn hold keeps are the first part of an admitted message, unfinished or cut: what follows needs no wake
+// word, and a wake word it begins with is still cut off.
 
 import { computed, ref, shallowRef, watch, type Ref } from 'vue'
 import { getEnvPositiveInt } from '@autobot/ui'
@@ -126,8 +127,17 @@ export function createWakeGate(hooks: WakeGateHooks) {
     else if (hooks.errorMessage.value === message) hooks.errorMessage.value = ''
   }
 
+  /** The rest of an admitted message: taken as it is, less a wake word it begins with. */
+  async function rest(text: string, asked: number): Promise<string | null> {
+    const answer = await ask(text)
+    if (asked !== epoch) return null
+    if (!answer?.addressed) return text
+    const before = text.slice(0, text.length - answer.command.length).trim()
+    return /[.!?…。！？]\s+\S/.test(before) ? text : answer.command // a phrase further in is part of the message
+  }
+
   async function decide(text: string, startedAt: number, asked: number): Promise<string | null> {
-    if (hooks.holding()) return text // the rest of a message that was admitted
+    if (hooks.holding()) return rest(text, asked)
     if (words.value?.length === 0) await refresh() // it may have been set up since
     if (asked !== epoch || words.value?.length === 0) return null
     const answer = await ask(text)

@@ -41,6 +41,9 @@ HANDOVER_PROJECT = "Long uploads"
 _FIRST_RUN = 0
 _LANGUAGE = re.compile(r"[a-z]{2,3}")
 _NOT_SENT = "The recording was saved but not sent for processing; run it again."
+#: A long upload that was not to be kept (#20976): refused before anything is written.
+TOO_LONG_CODE = "voice.clip_too_long"
+_TOO_LONG = "This recording is too long to be recognised without being saved."
 _QUEUE_UNAVAILABLE = (
     "The recording was saved, but the task queue is unavailable. Run it again from the transcriber page once it "
     "is back."
@@ -164,6 +167,18 @@ def _require_content(data: bytes, filename: str) -> None:
         require_bytes_match(data, filename)
     except ContainerMismatchError as exc:
         raise HTTPException(status_code=415, detail=refusal_message(exc.claimed, exc.content)) from exc
+
+
+async def refuse_if_long(request: Request, data: bytes) -> None:
+    """413 for an upload :func:`queue_if_long` would keep; for a caller whose audio must not be saved (#20976)."""
+    if getattr(request.app.state, "transcriber_db", None) is None:
+        return
+    try:
+        long = await is_long_upload(data)
+    except MediaLimitError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.user_message) from exc
+    if long:
+        raise HTTPException(status_code=413, detail={"code": TOO_LONG_CODE, "message": _TOO_LONG})
 
 
 async def queue_if_long(

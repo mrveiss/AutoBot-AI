@@ -107,6 +107,15 @@ async def test_a_clip_and_an_installation_without_the_store_are_answered_directl
     assert await db.list_projects("u1") == []
 
 
+@pytest.mark.asyncio
+async def test_a_long_upload_that_must_not_be_kept_is_refused_and_nothing_is_saved(store, long, tmp_path):
+    db, request = store
+    with pytest.raises(HTTPException) as refused:
+        await queued_if_long(request, _USER, _WAV, "a.wav", keep=False)
+    assert (refused.value.status_code, refused.value.detail["code"]) == (413, handover.TOO_LONG_CODE)
+    assert await db.list_projects("u1") == [] and not list(tmp_path.glob("*.wav"))
+
+
 @pytest.mark.parametrize(
     ("head", "name", "suffix"),
     [

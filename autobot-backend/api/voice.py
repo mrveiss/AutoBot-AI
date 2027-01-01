@@ -349,6 +349,7 @@ async def voice_transcribe_api(
     language_hint: str = Form(""),  # the page's language: never the spoken one (providers/unnamed_language.py)
     voice_turn: bool = Form(False),  # a turn of a voice conversation: its one language is decided here (#20113)
     previous_language: str = Form(""),  # of the chat's last voice turn
+    keep_if_long: bool = Form(True),  # off: a clip that still needs the wake word (#20976)
     current_user: dict = Depends(get_current_user),
 ):
     """Transcribe audio to text by the chosen engine (#1030, #24187); *language* is the spoken one, empty = none."""
@@ -373,7 +374,8 @@ async def voice_transcribe_api(
             content={"text": "", "error": "Empty audio file."},
         )
 
-    if queued := await queued_if_long(request, current_user, audio_bytes, audio.filename, language):
+    keep = keep_if_long is not False
+    if queued := await queued_if_long(request, current_user, audio_bytes, audio.filename, language, keep):
         return queued
     previous = previous_language if voice_turn is True else None
     try:

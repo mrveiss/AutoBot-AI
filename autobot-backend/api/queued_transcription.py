@@ -25,11 +25,14 @@ def _answer(recording_id: int | None) -> JSONResponse | None:
 
 
 async def queued_if_long(
-    request: Request, user: dict, data: bytes, filename: str | None, language: str | None = None
+    request: Request, user: dict, data: bytes, filename: str | None, language: str | None = None, keep: bool = True
 ) -> JSONResponse | None:
-    """For a route made for clips: hand a long upload over."""
-    from transcriber.handover import queue_if_long
+    """For a route made for clips: hand a long upload over. With *keep* off it is refused, and nothing is saved."""
+    from transcriber.handover import queue_if_long, refuse_if_long
 
+    if not keep:
+        await refuse_if_long(request, data)
+        return None
     return _answer(await queue_if_long(request, user, data, filename or "", language=language))
 
 

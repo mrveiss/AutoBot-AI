@@ -93,9 +93,14 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
   ): Promise<{ text: string; language?: TurnLanguage | null }> {
     controller?.abort()
     controller = new AbortController()
-    const { text, notice, language } = await transcribeSpeech(audio, shortLanguage(), controller.signal, { previous: previousLanguage() })
-    // #20976: a clip that still needed the wake word has no text to check here: no notice and no link of it is shown.
-    if (notice && !said.open && !hooks.wake?.admitted(said.at)) return { text: '' }
+    // #20976: speech that still needs the wake word is not to be saved by the server.
+    const unkept = !said.open && !hold.holding && !!hooks.wake?.applies() && !hooks.wake.admitted(said.at)
+    const turnOf = { previous: previousLanguage(), unkept: unkept || undefined }
+    const answer = await transcribeSpeech(audio, shortLanguage(), controller.signal, turnOf)
+    const { text, language } = answer
+    // Of such speech only what went wrong is said, without a link.
+    let notice = answer.notice
+    if (unkept && notice) notice = notice.tone === 'error' ? { ...notice, recordingId: null } : null
     // A turn that was given up leaves only the link to a recording the server kept.
     if (asked !== turn && !notice?.recordingId) return { text: '' }
     // A transcript that came back clears an earlier refusal, not the link to a queued recording.
@@ -144,13 +149,15 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
     else if (overReply && hooks.spoken.isEcho(text)) {
       nothingHeard()
       if (state.value === 'listening') hooks.startCooldown() // the reply is over: its tail may follow
-    } else if (!hooks.wake?.applies() || hold.holding) {
+    } else if (!hooks.wake?.applies()) {
       accept(text, language, heardAt, cut)
     } else {
       // #20976: only what the wake word lets through goes on; what it does not is used nowhere.
       const asked = life
+      if (hold.holding) hold.expecting(true) // held words wait while their rest is looked at
       return hooks.wake.admit(text, startedAt).then((words) => {
         if (asked !== life) return
+        hold.expecting(stream.awaiting || !!hooks.wake?.pending())
         if (words) accept(words, language, heardAt, cut)
         else nothingHeard()
         // A clip kept while this was checked is next, whichever way the checked words came in.

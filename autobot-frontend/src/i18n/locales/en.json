@@ -11844,6 +11844,7 @@
       "background": "This recording is long, so it is being transcribed in the background.",
       "queueUnavailable": "The recording was saved, but the background queue is unavailable. Run it again from its page later.",
       "noSpace": "The server does not have enough free disk space for this recording.",
+      "tooLongUnkept": "This recording was too long to check for the wake word, so it was not kept.",
       "timedOut": "Processing this recording stopped making progress. Please try again.",
       "unreadable": "This recording cannot be processed. Check that it is a valid audio file.",
       "failed": "Transcription is not available right now. Please try again.",

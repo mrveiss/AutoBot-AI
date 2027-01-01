@@ -45,6 +45,10 @@ export function refusalNotice(status: number, body: unknown): TranscriptionNotic
     const recordingId = typeof detail.recording_id === 'number' ? detail.recording_id : null
     return { tone: 'error', messageKey: 'transcriber.queued.queueUnavailable', recordingId }
   }
+  // #20976: a clip that was not to be saved, and is longer than one that can be recognised unsaved.
+  if (detail?.code === 'voice.clip_too_long') {
+    return { tone: 'error', messageKey: 'transcriber.queued.tooLongUnkept', recordingId: null }
+  }
   return { tone: 'error', messageKey: ownValue(REFUSALS, status, 'transcriber.queued.failed'), recordingId: null }
 }
 

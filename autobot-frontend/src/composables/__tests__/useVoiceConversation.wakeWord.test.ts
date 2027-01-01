@@ -168,7 +168,7 @@ describe('waiting for the wake word', () => {
     await say(2, 'close the door')
 
     expect(sentTexts()).toEqual(['turn on the lights and close the door'])
-    expect(checks()).toHaveLength(1)
+    expect(checks()).toHaveLength(2) // the rest is looked at only for a wake word it begins with
   })
 })
 
@@ -214,15 +214,36 @@ describe('what counts as being addressed', () => {
 })
 
 describe('speech that comes while a check is running', () => {
-  it('joins the second half of a sentence to the first', async () => {
+  it('sends a finished sentence at once, and drops what is said after it without the wake word', async () => {
     await listening()
     const answer = holdCheck('turn on the lights')
     await say(1, 'hey autobot turn on the lights')
-    await say(2, 'in the kitchen')
+    await say(2, 'somebody else talking')
+
+    await answer()
+    await vi.advanceTimersByTimeAsync(TURN_HOLD_MS)
+
+    expect(sentTexts()).toEqual(['turn on the lights'])
+  })
+
+  it('joins what follows to a sentence that ends unfinished', async () => {
+    await listening()
+    const answer = holdCheck('turn on the lights and')
+    await say(1, 'hey autobot turn on the lights and')
+    await say(2, 'close the door')
 
     await answer()
 
-    expect(sentTexts()).toEqual(['turn on the lights in the kitchen'])
+    expect(sentTexts()).toEqual(['turn on the lights and close the door'])
+  })
+
+  it('cuts the wake word off a second part that begins with it', async () => {
+    await listening()
+
+    await say(1, 'hey autobot turn on the lights and')
+    await say(2, 'Hey AutoBot, close the door')
+
+    expect(sentTexts()).toEqual(['turn on the lights and close the door'])
   })
 
   it('joins the rest of an utterance the server cut', async () => {
@@ -237,7 +258,7 @@ describe('speech that comes while a check is running', () => {
     await answer()
 
     expect(sentTexts()).toEqual(['this is a very long message'])
-    expect(checks()).toHaveLength(1)
+    expect(checks()).toHaveLength(2) // the rest is looked at only for a wake word it begins with
   })
 
   it('admits only the first utterance of the time after a reply', async () => {
