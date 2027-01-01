@@ -213,4 +213,46 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         "index entry expires after AUTOBOT_EVENT_STREAM_DATA_TTL_SECONDS (7 days by default) and the streams are "
         "trimmed (#23255, #23256). Nothing durable reads these back; the in-memory manager is the test double.",
     ),
+    "approval_action_registry": Concept(
+        name="approval_action_registry",
+        system_of_record=Store.PROCESS,
+        projections=(),
+        write_sites=("autobot-backend/services/approval_execution.py",),
+        rebuilt_by="The base and each loaded package register their actions again in the next process. The hold a "
+        "package has on a name is not rebuilt for a package that is not loaded there.",
+        note="Handlers, proposers, decision reviews, who may create or decide, and which package holds a name "
+        "(#23844). The approvals themselves are Postgres rows. Lost with the process, per worker: an approval of an "
+        "unloaded package's action is still not approvable, but the name is no longer held against another "
+        "package and a declined one records no failure.",
+    ),
+    "llm_observer_registry": Concept(
+        name="llm_observer_registry",
+        system_of_record=Store.PROCESS,
+        projections=(),
+        write_sites=("autobot-backend/llm_shared/observability/registry.py",),
+        rebuilt_by="The base and each loaded package register their observers again in the next process.",
+        note="The registered LLM observers and which package registered each (#23844). The owner is keyed by the "
+        "observer object's id, so it means nothing outside this process. Per worker; no user data.",
+    ),
+    "egress_origin_registrations": Concept(
+        name="egress_origin_registrations",
+        system_of_record=Store.PROCESS,
+        projections=(),
+        write_sites=("autobot_shared/egress_allowlist.py",),
+        rebuilt_by="The base and each loaded package register their origin providers and sources again in the next "
+        "process.",
+        note="Which providers and sources feed the internal-origin allow-list and which package added each (#23844). "
+        "They are callables, so they live and die with the process; the origins they answer are read from their own "
+        "stores. Per worker.",
+    ),
+    "plugin_unload_state": Concept(
+        name="plugin_unload_state",
+        system_of_record=Store.PROCESS,
+        projections=(),
+        write_sites=("autobot_shared/plugin_attribution.py", "autobot_shared/plugin_sdk/lifecycle.py"),
+        rebuilt_by="A package records its reversals again when it loads. A recorded cleanup failure is not rebuilt: "
+        "after a restart the load report no longer names it and only the log line remains.",
+        note="What to undo when a package is unloaded, and what it could not clean up (#23844, #18023). The "
+        "reversals undo registrations held in this process only. Per worker.",
+    ),
 }

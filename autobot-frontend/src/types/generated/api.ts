@@ -47536,6 +47536,11 @@ export interface components {
             models: string[];
             /** Context */
             context?: string | null;
+            /**
+             * Provider Qualified
+             * @default false
+             */
+            provider_qualified: boolean;
         } & {
             [key: string]: unknown;
         };

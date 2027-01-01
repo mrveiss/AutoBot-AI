@@ -213,10 +213,10 @@ async def test_chat_compare_records_each_models_spend_against_the_caller(tracker
 
     provider = _StreamingProvider()
     with patch("llm_shared.get_provider_registry", return_value=_Registry(provider)):
-        stream = chat_compare._stream_single_model("fake/model-a", [{"role": "user", "content": "hi"}], "alice")
+        stream = chat_compare._stream_single_model("ollama/model-a", [{"role": "user", "content": "hi"}], "alice")
         events = await _drain(stream)
 
-    assert events[-1] == chat_compare._sse({"model": "fake/model-a", "done": True})
+    assert events[-1] == chat_compare._sse({"model": "ollama/model-a", "done": True})
     kwargs = _recorded(tracker)
     assert (kwargs["user_id"], kwargs["model"], kwargs["endpoint"]) == ("alice", "model-a", "/api/chat/compare")
 
