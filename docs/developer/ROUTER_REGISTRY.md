@@ -67,6 +67,10 @@ One special-case router (`api.openai_compat`) is mounted at `/v1` directly in
 `core_routers.py` takes precedence. If a module is imported in `core_routers.py`,
 it must not appear in any other registry file.
 
+**Each router has one mount.** A router that another router includes with `include_router` is not
+also listed in a registry (#24382: `api.analytics` includes the code, agents, behavior, cost and
+export analytics routers). `repo_tests/router_mounted_once_24382_test.py` fails on a second mount.
+
 Known previous duplicates fixed by #4203:
 - `api.knowledge_search_aggregator`, `api.knowledge_ai_stack`, `api.knowledge_debug`,
   `api.knowledge_boards`, `api.knowledge_vectorization` — were in both `core_routers.py`

@@ -296,3 +296,9 @@ def test_the_real_nested_mount_of_a_registry_router_is_seen_20910() -> None:
     """knowledge_debug.py is mounted by the registry AND `include_router`ed under /debug by knowledge.py."""
     prefixes = _state(repo_root())[1].registry_prefixes("autobot-backend")["autobot-backend/api/knowledge_debug.py"]
     assert {"/knowledge_base", "/knowledge_base/debug"} <= set(prefixes), prefixes
+
+
+def test_an_analytics_sub_router_is_judged_where_the_screens_call_it_24382() -> None:
+    """``api.analytics`` includes api/analytics_cost.py and the registry no longer mounts it a second time."""
+    prefixes = _state(repo_root())[1].registry_prefixes("autobot-backend")["autobot-backend/api/analytics_cost.py"]
+    assert set(prefixes) == {"/analytics"}, prefixes
