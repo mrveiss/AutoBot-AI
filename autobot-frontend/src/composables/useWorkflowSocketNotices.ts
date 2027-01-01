@@ -10,6 +10,7 @@
  * answers it -- it points at the step, and the persistent StepApprovalCard
  * (rendered from the step's server status) is where the answer is given.
  */
+import { ownValue } from '@autobot/ui';
 import { useNotificationBus } from '@/composables/useNotificationBus';
 import i18n from '@/i18n';
 import type { Ref } from 'vue';
@@ -24,10 +25,22 @@ export type WorkflowNoticeType = (typeof WORKFLOW_NOTICE_TYPES)[number];
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
 
+/** The backend's degradation codes (`judges/__init__.py`, `DEGRADATION_*`), each with its sentence (#24512). */
+export const JUDGE_DEGRADATION_KEYS = {
+  judge_unavailable: 'workflow.builder.judgeUnavailable',
+  evaluation_error: 'workflow.builder.judgeEvaluationError',
+} as const;
+
 export function useWorkflowSocketNotices() {
   const { showToast } = useNotificationBus();
   const t = (key: string, params?: Record<string, string>): string =>
     i18n.global.t(key, params ?? {}) as string;
+
+  /** A judge's reason is a sentence of its own or a degradation code; a code is never shown as it is. */
+  function judgeRefusal(reason: string): string {
+    if (/\s/.test(reason.trim())) return t('workflow.builder.stepRejectedByJudge', { reason });
+    return t(ownValue(JUDGE_DEGRADATION_KEYS, reason, 'workflow.builder.judgeRefusedUnknown'));
+  }
 
   /** Show the notice for one socket message; returns its workflow id. */
   function showWorkflowNotice(data: Record<string, unknown>): string {
@@ -36,7 +49,7 @@ export function useWorkflowSocketNotices() {
       const label = text(step.description) || text(data.step_id);
       showToast(t('workflow.builder.stepAwaitingApproval', { step: label }), 'warning');
     } else if (data.type === 'step_rejected_by_judge') {
-      showToast(t('workflow.builder.stepRejectedByJudge', { reason: text(data.reason) }), 'error');
+      showToast(judgeRefusal(text(data.reason)), 'error');
     } else {
       showToast(t('workflow.builder.controlRefused'), 'error');
     }

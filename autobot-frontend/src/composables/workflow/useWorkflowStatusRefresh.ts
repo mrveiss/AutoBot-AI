@@ -71,5 +71,16 @@ export function useWorkflowStatusRefresh<W extends Listed>(deps: StatusRefreshDe
     currentWorkflow.value = response.data.workflow;
   }
 
-  return { readStatus, refreshAfterAnswer, restoreWaitingWorkflow };
+  /** After the notice socket was down (#24512): the displayed workflow again, else the first waiting one. */
+  async function rereadAfterGap(): Promise<void> {
+    const shown = currentWorkflow.value?.workflow_id;
+    if (shown) {
+      await refreshAfterAnswer(shown);
+      return;
+    }
+    restoreAttempted = false;
+    await restoreWaitingWorkflow();
+  }
+
+  return { readStatus, refreshAfterAnswer, restoreWaitingWorkflow, rereadAfterGap };
 }

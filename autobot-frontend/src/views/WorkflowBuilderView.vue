@@ -299,7 +299,7 @@
       </header>
 
       <!-- Steps waiting for approval: every tab; the runner tab shows them inline (#17677) -->
-      <StepApprovalList :steps="activeSection === 'runner' ? [] : stepsAwaitingApproval"
+      <StepApprovalList :steps="activeSection === 'runner' ? [] : stepsAwaitingApproval" :notices-down="noticesDown"
         :workflow-id="currentWorkflow?.workflow_id ?? ''" :approve="handleApproveStep" :skip="handleSkipStep" />
 
       <!-- Loading State -->
@@ -805,7 +805,7 @@ const {
   approveStep, skipStep, approvePlan, rejectPlan,
   addNode, removeNode, updateNodePosition, connectNodes, disconnectNodes, clearCanvas, exportCanvasToSteps,
   getWorkflowStatus,
-  connectWebSocket,
+  connectWebSocket, noticesDown,
   disconnectWebSocket,
 } = useWorkflowBuilder();
 const { selectWorkflow, handleViewWorkflow, handleStartWorkflow, handleRefresh, handleRestored, acceptedStarts } = useRunnerSelection({

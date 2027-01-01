@@ -22,6 +22,9 @@ const logger = createLogger('useWorkflowListLoaders')
 
 type WorkflowList<W> = ApiResponse<{ workflows: W[] }>
 
+/** Reads of the active list one load may make while live events keep overtaking the reply. */
+const MAX_OVERTAKEN_READS = 3
+
 export interface WorkflowListLoadersOptions<W extends { workflow_id: string }> {
   activeWorkflows: Ref<W[]>
   completedWorkflows: Ref<W[]>
@@ -38,11 +41,30 @@ export function useWorkflowListLoaders<W extends { workflow_id: string }>(o: Wor
   const active = useLatestRequest()
   const completed = useLatestRequest()
 
+  let liveEvents = 0
+
+  /** A live event patched the screen: a read already in flight is older than it (#24512). */
+  function noteLiveEvent(): void {
+    liveEvents++
+  }
+
+  /** The reply is read again, not published, when a live event arrived while it was on its way. */
+  async function fetchSettledActive(token: number): Promise<WorkflowList<W>> {
+    let reads = 0
+    let seen: number
+    let response: WorkflowList<W>
+    do {
+      seen = liveEvents
+      response = await o.fetchActive()
+    } while (seen !== liveEvents && active.isCurrent(token) && ++reads < MAX_OVERTAKEN_READS)
+    return response
+  }
+
   /** False on an HTTP error; a throwing `fetchActive` propagates (see the header). */
   async function loadActive(): Promise<boolean> {
     const token = active.begin()
     const ok = await o.wrap(async () => {
-      const response = await o.fetchActive()
+      const response = await fetchSettledActive(token)
       if (!active.isCurrent(token)) return true // superseded: a newer read owns the list
       if (response.success && response.data) {
         o.forgetRemoved(o.activeWorkflows.value, response.data.workflows)
@@ -75,5 +97,5 @@ export function useWorkflowListLoaders<W extends { workflow_id: string }>(o: Wor
     completed.invalidate()
   }
 
-  return { loadActive, loadCompleted, invalidate }
+  return { loadActive, loadCompleted, invalidate, noteLiveEvent }
 }

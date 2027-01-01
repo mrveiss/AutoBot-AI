@@ -39,6 +39,12 @@ export interface UseWebSocketOptions {
   autoReconnect?: boolean
 
   /**
+   * Asked when a retry is due to be scheduled and again before it opens a socket; false ends the
+   * retries (#24512). For a refusal code of one endpoint, or a sign-in that has since gone.
+   */
+  shouldReconnect?: (event: CloseEvent) => boolean
+
+  /**
    * Maximum reconnection attempts (0 = infinite)
    * @default 5
    */
@@ -133,6 +139,7 @@ const DEFAULT_OPTIONS: Required<Omit<UseWebSocketOptions, 'protocols'>> = {
   autoConnect: true,
   companyScoped: false,
   autoReconnect: true,
+  shouldReconnect: () => true,
   maxReconnectAttempts: 5,
   reconnectDelay: 1000,
   maxReconnectDelay: 10000, // Issue #821: Cap at 10s for better UX (was 30s)
@@ -255,6 +262,7 @@ export function useWebSocket(
       !disposed &&
       event.code !== 1000 && // Normal closure
       event.code !== 1008 && // Policy violation: the server refused this client, and a retry cannot change that
+      opts.shouldReconnect(event) &&
       (opts.maxReconnectAttempts === 0 || reconnectAttempts.value < opts.maxReconnectAttempts)
     ) {
       // Exponential backoff: delay * 2^attempts
@@ -266,6 +274,7 @@ export function useWebSocket(
       logger.info(`Reconnecting in ${delay}ms (attempt ${reconnectAttempts.value + 1})`)
 
       reconnectTimer = setTimeout(() => {
+        if (!opts.shouldReconnect(event)) return // e.g. signed out while the delay ran
         reconnectAttempts.value++
         connect()
       }, delay)

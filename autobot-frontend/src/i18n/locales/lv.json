@@ -2355,7 +2355,11 @@
       "rerunNotFound": "Neizdevās atrast darbplūsmu atkārtotai palaišanai",
       "rerunning": "Atkārtoti palaiž “{name}”",
       "rerunFailed": "Neizdevās atkārtoti palaist darbplūsmu",
-      "notificationsSaved": "Paziņojumu iestatījumi saglabāti"
+      "notificationsSaved": "Paziņojumu iestatījumi saglabāti",
+      "noticesNotArriving": "Darbplūsmas paziņojumi nepienāk, tāpēc solis, kas jūs gaida, var netikt parādīts. Ja šis ziņojums nepazūd, pārlādējiet lapu.",
+      "judgeUnavailable": "Solis noraidīts pirms izpildes: vērtējumu neizdevās nolasīt, jo vērtētājs nebija pieejams.",
+      "judgeEvaluationError": "Solis noraidīts pirms izpildes: vērtējumu neizdevās nolasīt, jo drošības pārbaude neizdevās.",
+      "judgeRefusedUnknown": "Solis noraidīts pirms izpildes: drošības pārbaude nesniedza nolasāmu vērtējumu."
     },
     "notifications": {
       "invalidEmail": "Nederīga e-pasta adrese: {emails}",

@@ -3174,7 +3174,11 @@
       "rerunNotFound": "No se encontró el flujo de trabajo para volver a ejecutarlo",
       "rerunning": "Volviendo a ejecutar «{name}»",
       "rerunFailed": "No se pudo volver a ejecutar el flujo de trabajo",
-      "notificationsSaved": "Configuración de notificaciones guardada"
+      "notificationsSaved": "Configuración de notificaciones guardada",
+      "noticesNotArriving": "No están llegando los avisos del flujo de trabajo, así que puede que no se muestre un paso que le está esperando. Recargue la página si este mensaje permanece.",
+      "judgeUnavailable": "Paso rechazado antes de ejecutarse: no se pudo leer ningún dictamen porque el evaluador no estaba disponible.",
+      "judgeEvaluationError": "Paso rechazado antes de ejecutarse: no se pudo leer ningún dictamen porque falló la comprobación de seguridad.",
+      "judgeRefusedUnknown": "Paso rechazado antes de ejecutarse: la comprobación de seguridad no dio un dictamen legible."
     },
     "notifications": {
       "invalidEmail": "Dirección de correo electrónico no válida: {emails}",

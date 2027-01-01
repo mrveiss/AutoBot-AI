@@ -14,27 +14,23 @@
  */
 
 import { ref, computed } from 'vue';
-import { getBackendWsUrl, getApiBase } from '@/config/ssot-config';
+import { getApiBase } from '@/config/ssot-config';
 import { createLogger } from '@/utils/debugUtils';
 import httpClient from '@/utils/ApiClient';
 import { isHttpError, ownValue } from '@autobot/ui';
 import type { ApiResponse } from '@/types/api';
 import { useWorkflowTemplates } from '@/composables/useWorkflowTemplates';
 import type { WorkflowTemplateDetail } from '@/types/workflowTemplates';
-import { useWebSocket } from '@/composables/useWebSocket';
+import { useWorkflowNoticeSocket } from '@/composables/workflow/useWorkflowNoticeSocket';
 import { useStepAnswerState, stepSendResult } from '@/composables/useStepAnswerState';
 import { useWorkflowStatusRefresh } from '@/composables/workflow/useWorkflowStatusRefresh';
 import { useWorkflowListLoaders } from '@/composables/workflow/useWorkflowListLoaders';
 import { useLatestRequest } from '@/composables/useLatestRequest';
 import { refreshIfDisplayed, useWorkflowSocketNotices } from '@/composables/useWorkflowSocketNotices';
-import { buildAuthenticatedWsSubprotocols } from '@/utils/buildAuthenticatedWsUrl';
 import { useLoadingState } from '@/composables/useLoadingState';
 import { getWorkflowStepDisplay } from '@/utils/workflowStepProgress';
 
 const logger = createLogger('useWorkflowBuilder');
-
-// BUG3: user-facing message shown when the workflow WebSocket can't connect.
-const WORKFLOW_WS_ERROR = 'Unable to connect to workflow service';
 
 // ==================================================================================
 // TYPE DEFINITIONS
@@ -611,41 +607,8 @@ export function useWorkflowBuilder() {
   const workflowNodes = ref<WorkflowNode[]>([]);
   const selectedNodeId = ref<string | null>(null);
 
-  // WebSocket connection — managed via useWebSocket composable
-  const wsUrl = ref('');
-  const {
-    isConnected: wsConnected,
-    connect: wsConnect,
-    disconnect: wsDisconnect,
-  } = useWebSocket(wsUrl, {
-    autoConnect: false,
-    // #17009: the endpoint authenticates; the token travels as the bearer subprotocol (#16457)
-    protocols: () => buildAuthenticatedWsSubprotocols() ?? undefined,
-    autoReconnect: false,
-    parseJSON: false,
-    onMessage: (data: unknown) => {
-      if (typeof data !== 'string') return;
-      try {
-        handleWebSocketMessage(JSON.parse(data));
-      } catch (e) {
-        logger.error('Failed to parse WebSocket message:', e);
-      }
-    },
-    onOpen: () => {
-      logger.info('WebSocket connected');
-      // Clear any prior connection error once we reconnect.
-      errors.value = errors.value.filter((e) => e !== WORKFLOW_WS_ERROR);
-    },
-    onClose: () => logger.info('WebSocket disconnected'),
-    // BUG3: don't log the raw `Event`. Surface a single user-facing message
-    // instead of silently failing, and keep the technical detail at debug.
-    onError: () => {
-      logger.debug('Workflow WebSocket connection error');
-      if (!errors.value.includes(WORKFLOW_WS_ERROR)) {
-        errors.value = [...errors.value, WORKFLOW_WS_ERROR];
-      }
-    },
-  });
+  // The session socket for notices. A drop shows `noticesDown`, never `errors`: those replace the whole view.
+  const noticeSocket = useWorkflowNoticeSocket({ onFrame: (frame) => handleWebSocketMessage(frame), reread: rereadWorkflows });
 
   // ==================================================================================
   // COMPUTED
@@ -872,6 +835,13 @@ export function useWorkflowBuilder() {
   const createRequests = useLatestRequest();
   const invalidateCompanyScope = (): void => { lists.invalidate(); createRequests.invalidate(); };
 
+  /** After a drop (#24512): both lists once, then the displayed or the waiting workflow. */
+  async function rereadWorkflows(): Promise<boolean> {
+    const [active, completed] = await Promise.all([loadActiveWorkflows(), loadCompletedWorkflows()]);
+    await statusRefresh.rereadAfterGap();
+    return active && completed;
+  }
+
   /** Get workflow status */
   const getWorkflowStatus = (workflowId: string): Promise<ActiveWorkflow | null> => statusRefresh.readStatus(workflowId);
 
@@ -1067,13 +1037,6 @@ export function useWorkflowBuilder() {
   // METHODS - WEBSOCKET
   // ==================================================================================
 
-  /** Connect to workflow WebSocket */
-  function connectWebSocket(sessionId: string): void {
-    wsDisconnect();
-    wsUrl.value = `${getBackendWsUrl()}/api/workflow-automation/workflow_ws/${sessionId}`;
-    wsConnect();
-  }
-
   /**
    * Apply a workflow progress event to the active list in place (#17643).
    *
@@ -1091,6 +1054,7 @@ export function useWorkflowBuilder() {
   function applyWorkflowProgress(payload: Record<string, unknown>): void {
     const workflowId = payload.workflow_id;
     if (typeof workflowId !== 'string') return;
+    lists.noteLiveEvent(); // a list read now in flight is older than this event
     const workflow = activeWorkflows.value.find(
       (wf) => wf.workflow_id === workflowId,
     );
@@ -1162,11 +1126,6 @@ export function useWorkflowBuilder() {
     }
   }
 
-  /** Disconnect WebSocket */
-  function disconnectWebSocket(): void {
-    wsDisconnect();
-  }
-
   // ==================================================================================
   // LIFECYCLE
   // ==================================================================================
@@ -1198,7 +1157,8 @@ export function useWorkflowBuilder() {
     exampleWorkflows,
     workflowNodes,
     selectedNodeId,
-    wsConnected,
+    wsConnected: noticeSocket.isConnected,
+    noticesDown: noticeSocket.noticesDown,
     templates,
     builtInTemplates,
 
@@ -1252,8 +1212,8 @@ export function useWorkflowBuilder() {
     exportCanvasToSteps,
 
     // WebSocket methods
-    connectWebSocket,
-    disconnectWebSocket,
+    connectWebSocket: noticeSocket.connect,
+    disconnectWebSocket: noticeSocket.disconnect,
   };
 }
 

@@ -2377,7 +2377,11 @@
       "rerunNotFound": "Nie znaleziono przepływu pracy do ponownego uruchomienia",
       "rerunning": "Ponowne uruchamianie „{name}”",
       "rerunFailed": "Nie udało się ponownie uruchomić przepływu pracy",
-      "notificationsSaved": "Zapisano ustawienia powiadomień"
+      "notificationsSaved": "Zapisano ustawienia powiadomień",
+      "noticesNotArriving": "Powiadomienia przepływu pracy nie docierają, więc krok czekający na Ciebie może się nie pokazać. Jeśli ten komunikat nie zniknie, odśwież stronę.",
+      "judgeUnavailable": "Krok odrzucono przed wykonaniem: nie udało się odczytać oceny, ponieważ sędzia był niedostępny.",
+      "judgeEvaluationError": "Krok odrzucono przed wykonaniem: nie udało się odczytać oceny, ponieważ kontrola bezpieczeństwa nie powiodła się.",
+      "judgeRefusedUnknown": "Krok odrzucono przed wykonaniem: kontrola bezpieczeństwa nie dała czytelnej oceny."
     },
     "notifications": {
       "invalidEmail": "Nieprawidłowy adres e-mail: {emails}",

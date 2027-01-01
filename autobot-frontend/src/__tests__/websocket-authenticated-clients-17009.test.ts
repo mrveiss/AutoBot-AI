@@ -27,7 +27,7 @@ const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CLIENTS: Record<string, string> = {
   'components/knowledge/KnowledgeResearchPanel.vue': '/api/ws/knowledge/research',
   'composables/useOverseerAgent.ts': '/overseer/ws/',
-  'composables/useWorkflowBuilder.ts': '/api/workflow-automation/workflow_ws/',
+  'composables/workflow/useWorkflowNoticeSocket.ts': '/api/workflow-automation/workflow_ws/',
   'components/analytics/CodeQualityDashboard.vue': '/api/quality/ws',
 }
 

@@ -3240,7 +3240,11 @@
       "rerunNotFound": "Workflow für die erneute Ausführung nicht gefunden",
       "rerunning": "„{name}“ wird erneut ausgeführt",
       "rerunFailed": "Workflow konnte nicht erneut ausgeführt werden",
-      "notificationsSaved": "Benachrichtigungseinstellungen gespeichert"
+      "notificationsSaved": "Benachrichtigungseinstellungen gespeichert",
+      "noticesNotArriving": "Workflow-Benachrichtigungen kommen nicht an, daher wird ein auf Sie wartender Schritt eventuell nicht angezeigt. Laden Sie die Seite neu, wenn diese Meldung bleibt.",
+      "judgeUnavailable": "Schritt vor der Ausführung abgelehnt: Es konnte keine Bewertung gelesen werden, weil der Prüfer nicht verfügbar war.",
+      "judgeEvaluationError": "Schritt vor der Ausführung abgelehnt: Es konnte keine Bewertung gelesen werden, weil die Sicherheitsprüfung fehlgeschlagen ist.",
+      "judgeRefusedUnknown": "Schritt vor der Ausführung abgelehnt: Die Sicherheitsprüfung hat keine lesbare Bewertung geliefert."
     },
     "notifications": {
       "invalidEmail": "Ungültige E-Mail-Adresse: {emails}",

@@ -2377,7 +2377,11 @@
       "rerunNotFound": "Não foi possível encontrar o fluxo de trabalho para executar novamente",
       "rerunning": "Executando novamente \"{name}\"",
       "rerunFailed": "Falha ao executar o fluxo de trabalho novamente",
-      "notificationsSaved": "Configurações de notificação salvas"
+      "notificationsSaved": "Configurações de notificação salvas",
+      "noticesNotArriving": "Os avisos do fluxo de trabalho não estão a chegar, por isso um passo à sua espera pode não aparecer. Recarregue a página se esta mensagem persistir.",
+      "judgeUnavailable": "Passo recusado antes de ser executado: não foi possível ler nenhum parecer, porque o avaliador estava indisponível.",
+      "judgeEvaluationError": "Passo recusado antes de ser executado: não foi possível ler nenhum parecer, porque a verificação de segurança falhou.",
+      "judgeRefusedUnknown": "Passo recusado antes de ser executado: a verificação de segurança não deu um parecer legível."
     },
     "notifications": {
       "invalidEmail": "Endereço de e-mail inválido: {emails}",

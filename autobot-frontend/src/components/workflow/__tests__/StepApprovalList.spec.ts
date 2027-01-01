@@ -5,10 +5,12 @@
 //
 // StepApprovalList (#21033): the cards sit in a bounded scroll region in every parent state.
 
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
 import StepApprovalList from '../StepApprovalList.vue'
+import { createI18n } from 'vue-i18n'
+import en from '@/i18n/locales/en.json'
 
 const Card = defineComponent({ props: ['step'], setup: (p) => () => h('div', { 'data-testid': 'card' }, p.step.step_id) })
 const STEPS = [{ step_id: 's1' }, { step_id: 's2' }] as never[]
@@ -35,5 +37,15 @@ describe('StepApprovalList', () => {
   it('renders nothing for an empty steps list', () => {
     const w = mount(StepApprovalList, { props: { steps: [], workflowId: 'w', approve: async () => true, skip: async () => true } as never })
     expect(w.find('[data-testid="step-approval-list"]').exists()).toBe(false)
+  })
+
+  it.each([[true, true], [false, false]])('says notices are not arriving only while they are not (%s)', async (down, shown) => {
+    vi.useFakeTimers()
+    const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
+    const props = { steps: [], workflowId: 'w', approve: async () => true, skip: async () => true, noticesDown: down }
+    const w = mount(StepApprovalList, { props: props as never, global: { plugins: [i18n] } })
+    await vi.runAllTimersAsync() // BaseAlert shows its text once its live region exists
+    expect(w.text().includes(en.workflow.builder.noticesNotArriving)).toBe(shown)
+    vi.useRealTimers()
   })
 })

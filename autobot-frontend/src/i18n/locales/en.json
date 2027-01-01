@@ -5375,7 +5375,11 @@
       "companySwitching": "The company is still switching. Try again once the page has finished loading.",
       "rerunning": "Re-running \"{name}\"",
       "rerunFailed": "Failed to re-run workflow",
-      "notificationsSaved": "Notification settings saved"
+      "notificationsSaved": "Notification settings saved",
+      "noticesNotArriving": "Workflow notices are not arriving, so a step waiting for you may not show. Reload the page if this message stays.",
+      "judgeUnavailable": "Step refused before it ran: no judgment could be read, because the judge was unavailable.",
+      "judgeEvaluationError": "Step refused before it ran: no judgment could be read, because the safety check failed.",
+      "judgeRefusedUnknown": "Step refused before it ran: the safety check gave no readable judgment."
     },
     "editStep": {
       "title": "Edit Step {step}",
