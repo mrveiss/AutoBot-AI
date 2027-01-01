@@ -20,7 +20,7 @@ from chat_workflow import graph as graph_module
 from chat_workflow import thread_slot, turn_cancel_bus, turn_control, turn_marks, unfinished_turn
 from chat_workflow.approval_messages import runs_command
 from testkit import turn_stand_ins
-from testkit.turn_stand_ins import Graph, Manager, end, hang, send
+from testkit.turn_stand_ins import Manager, StandInGraph, end, hang, send
 
 chat, turn_redis = turn_stand_ins.chat, turn_stand_ins.turn_redis  # fixtures
 pytestmark = pytest.mark.usefixtures("turn_redis")
@@ -39,7 +39,7 @@ async def _held_elsewhere() -> thread_slot.Slot:
 @pytest.mark.asyncio
 async def test_a_turn_stopped_before_it_started_claims_no_steps(chat, message):
     other = await _held_elsewhere()
-    graph = Graph()
+    graph = StandInGraph()
     graph.values = dict(_PAUSED)
     request = send(Manager(chat), graph, message)
     await eventually(lambda: turn_control.has_active_turn("s"))
@@ -62,7 +62,7 @@ async def test_a_turn_stopped_before_it_started_claims_no_steps(chat, message):
 async def test_a_resume_that_finds_the_thread_busy_leaves_the_approval_open(chat, monkeypatch):
     monkeypatch.setattr(thread_slot, "SLOT_WAIT_SECONDS", 0.1)
     other = await _held_elsewhere()
-    graph = Graph()
+    graph = StandInGraph()
     graph.values = dict(_PAUSED)
     request = send(Manager(chat), graph, Command(resume={"approved": True}))
     await asyncio.wait_for(request.task, 5)
@@ -82,7 +82,7 @@ async def test_a_new_message_does_not_replace_a_resume_that_has_not_started(chat
     async def note(_graph, graph_input):
         order.append("message" if isinstance(graph_input, dict) else "resume")
 
-    resume_graph, next_graph = Graph(note), Graph(note)
+    resume_graph, next_graph = StandInGraph(note), StandInGraph(note)
     resume = send(Manager(chat), resume_graph, Command(resume={"approved": True}))
     await eventually(lambda: turn_control.has_active_turn("s"))
     message = send(Manager(chat), next_graph, "and?")
@@ -105,12 +105,12 @@ async def test_the_next_turn_waits_for_the_record_of_a_cancelled_turn_that_never
             await super()._persist_workflow_messages(*args, **kwargs)
 
     other = await _held_elsewhere()
-    first = send(_SlowRecord(chat), Graph(), "one")
+    first = send(_SlowRecord(chat), StandInGraph(), "one")
     await eventually(lambda: turn_control.has_active_turn("s"))
     await turn_control.cancel_turn("s", wait=False)
     await eventually(lambda: "one" in chat)
     await other.release()
-    next_graph = Graph()
+    next_graph = StandInGraph()
     second = send(Manager(chat), next_graph, "two")
     await asyncio.sleep(0.5)
 
@@ -124,7 +124,7 @@ async def test_the_next_turn_waits_for_the_record_of_a_cancelled_turn_that_never
 @pytest.mark.asyncio
 async def test_a_silent_stream_sends_keepalives(chat, monkeypatch):
     monkeypatch.setattr(turn_control, "KEEPALIVE_SECONDS", 0.05)
-    request = send(Manager(chat), Graph(hang), "hi")
+    request = send(Manager(chat), StandInGraph(hang), "hi")
 
     await eventually(lambda: len(request.out) >= 2)
 
@@ -145,7 +145,7 @@ async def test_stop_answers_while_a_write_is_still_finishing(chat, monkeypatch):
     async def run(*_):
         await turn_marks.finish_write(write(), "command sleep")
 
-    graph = Graph(run)
+    graph = StandInGraph(run)
     request = send(Manager(chat), graph, "go")
     await asyncio.wait_for(graph.started.wait(), 5)
     response = await asyncio.wait_for(
@@ -208,7 +208,7 @@ async def test_the_fallback_path_records_a_write_that_ends_after_the_limit(chat,
 async def test_only_what_ran_is_called_carried_out(result, line):
     done = asyncio.get_running_loop().create_future()
     done.set_result(result)
-    assert turn_marks.write_report(done, "x") == line
+    assert turn_marks.write_turn_report(done, "x") == line
 
 
 @pytest.mark.asyncio
@@ -225,7 +225,7 @@ async def test_a_later_message_is_seen_and_an_older_one_arriving_late_does_not_h
     await turn_marks.claim_turn("s", bob)
     assert await turn_marks.newer_message_accepted("s", older) is True
 
-    graph = Graph()
+    graph = StandInGraph()
     late = send(Manager(chat), graph, "too late")
     await asyncio.wait_for(late.task, 5)
     assert graph.runs == 0 and chat[0] == "too late"
@@ -260,7 +260,7 @@ async def test_a_turn_whose_thread_another_turn_holds_ends_and_keeps_its_hands_o
     chat, turn_redis, monkeypatch
 ):
     monkeypatch.setattr(thread_slot, "SLOT_TTL_SECONDS", 0.06)
-    request = send(Manager(chat), Graph(hang), "hi")
+    request = send(Manager(chat), StandInGraph(hang), "hi")
     await eventually(lambda: bool(turn_redis.claims))
     await asyncio.sleep(0.05)
 
@@ -360,7 +360,7 @@ async def test_a_command_held_for_approval_after_the_limit_is_withdrawn_and_said
     async def run(*_):
         await runs_command(execute)(handler, "s", "rm x")
 
-    request = send(Manager(chat), Graph(run), "remove x")
+    request = send(Manager(chat), StandInGraph(run), "remove x")
     await asyncio.wait_for(started.wait(), 5)
     await turn_control.cancel_turn("s", wait=False)
     await asyncio.wait_for(request.task, 5)

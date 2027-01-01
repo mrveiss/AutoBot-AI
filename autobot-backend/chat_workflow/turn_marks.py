@@ -55,7 +55,7 @@ T = TypeVar("T")
 
 
 @dataclass(frozen=True)
-class Claim:
+class TurnClaim:
     """One accepted request: when it arrived, who sent it, and whether it carries a new message."""
 
     order: int
@@ -63,7 +63,7 @@ class Claim:
     new_message: bool
 
 
-_CLAIM: ContextVar["Claim | None"] = ContextVar("chat_turn_claim", default=None)
+_CLAIM: ContextVar["TurnClaim | None"] = ContextVar("chat_turn_claim", default=None)
 #: The running turn (``turn_control._Turn``); tasks the turn starts inherit it.
 CURRENT_TURN: ContextVar[Any] = ContextVar("chat_current_turn", default=None)
 
@@ -88,7 +88,7 @@ async def claim_turn(session_id: str, current_user: dict | None, new_message: bo
     A new message replaces the earlier turns of this chat sent by the same user. With sign-in switched off
     everybody is the same user, so there it replaces any earlier turn of the chat.
     """
-    claim = Claim(now_order(), turn_user(current_user), new_message)
+    claim = TurnClaim(now_order(), turn_user(current_user), new_message)
     _CLAIM.set(claim)
     if not (new_message and claim.user):
         return
@@ -104,11 +104,11 @@ async def claim_turn(session_id: str, current_user: dict | None, new_message: bo
         logger.warning("Could not record the newest message of session %s: %s", session_id, exc)
 
 
-def claimed() -> "Claim | None":
+def claimed() -> "TurnClaim | None":
     return _CLAIM.get()
 
 
-async def newer_message_accepted(session_id: str, claim: Claim) -> bool:
+async def newer_message_accepted(session_id: str, claim: TurnClaim) -> bool:
     """True when a later message of this chat and user was accepted before this turn could start."""
     try:
         async with asyncio.timeout(REDIS_CALL_SECONDS):
@@ -164,7 +164,7 @@ def _refused(result: dict) -> bool:
     return result.get("status") in _REFUSED or unrouted
 
 
-def write_report(task: "asyncio.Future[Any]", what: str) -> "str | None":
+def write_turn_report(task: "asyncio.Future[Any]", what: str) -> "str | None":
     """One line about a finished write: carried out, or only attempted; None when nothing ran."""
     unknown = f"Attempted, did not report success: {what}"
     if task.cancelled() or task.exception() is not None:
@@ -185,7 +185,7 @@ def write_report(task: "asyncio.Future[Any]", what: str) -> "str | None":
 def _note_write(task: "asyncio.Future[Any]", what: "str | None") -> None:
     """Keep a finished write on the turn, so a turn that ends unfinished can still report it."""
     turn = CURRENT_TURN.get()
-    line = write_report(task, redact_text(what)) if what else None
+    line = write_turn_report(task, redact_text(what)) if what else None
     if turn is not None and line is not None:
         turn.writes.append(line)
 
