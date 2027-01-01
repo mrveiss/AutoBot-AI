@@ -9,6 +9,7 @@
 
 import { watch, type Ref } from 'vue'
 import { openMicStream } from '@/composables/micCapture'
+import { watchMicStream } from '@/composables/micWatch'
 import { _silenceMsToRedemptionMs } from '@/composables/voiceEndpointing'
 import { isMicRefusal, transcribeSpeech } from '@/composables/localSpeech'
 import { type TranscriptionNotice, linked, withNotice } from '@/composables/transcriber/queuedTranscription'
@@ -72,6 +73,7 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
   // Aborts an in-flight transcription when a new one starts.
   let controller: AbortController | null = null
   let turn = 0 // the utterance being transcribed; a teardown moves it on, so a late answer changes nothing
+  let closeMicrophone: () => void = () => undefined // the detector's own, and the watch on it
 
   /** The words in *audio*; a turn without any leaves a notice saying why (#23731). */
   async function transcribe(audio: Blob, asked: number): Promise<{ text: string; language?: TurnLanguage | null }> {
@@ -169,7 +171,33 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
     recognise(float32ToWav(audio, 16000))
   }
 
-  function detectorOptions() {
+  /** The detector's microphone gives nothing any more: the detector is stopped, and that is said. */
+  function micLost(): void {
+    stop()
+    inSpeech = false
+    hold.quiet()
+    errorMessage.value = hooks.say('micLost')
+    if (!replies.following && state.value !== 'speaking') state.value = 'idle'
+  }
+
+  /** The stream of the detector of *run*, watched. Held here too: a detector that fails to load leaves it open. */
+  async function openDetectorMicrophone(run: number): Promise<MediaStream> {
+    const stream = await openMicStream()
+    const release = (): void => stream.getTracks().forEach((track) => track.stop())
+    if (run !== detectorRun) {
+      release() // stopped while the browser was opening it
+      return stream
+    }
+    closeMicrophone()
+    const watched = watchMicStream(stream, micLost)
+    closeMicrophone = () => {
+      watched.stop()
+      release()
+    }
+    return stream
+  }
+
+  function detectorOptions(run: number) {
     return {
       // Issue #1150: provide explicit asset paths so MicVAD can fetch its
       // ONNX model (silero_vad_legacy.onnx), worklet bundle, and WASM runtime
@@ -177,8 +205,8 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
       // vadAssetsPlugin in vite.config.ts.
       baseAssetPath: '/',
       onnxWASMBasePath: '/',
-      getStream: openMicStream, // with the microphone processing the user chose (#23312)
-      resumeStream: openMicStream,
+      getStream: () => openDetectorMicrophone(run), // with the processing the user chose (#23312)
+      resumeStream: () => openDetectorMicrophone(run),
       positiveSpeechThreshold: 0.8,
       minSpeechMs: 150,
       // #12505: derive from the single silence-tolerance knob (was a
@@ -227,9 +255,7 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
       state.value = 'idle'
       return
     }
-    if (stream.available) return stream.start()
-    void stream.watchMicrophone()
-    return startDetector()
+    return stream.available ? stream.start() : startDetector()
   }
 
   /** Start Silero VAD, which finds each utterance in the page (#1030). */
@@ -240,7 +266,7 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
     state.value = 'listening'
     try {
       const { MicVAD } = await import('@ricky0123/vad-web')
-      const detector = await MicVAD.new(detectorOptions())
+      const detector = await MicVAD.new(detectorOptions(run))
       if (run !== detectorRun) {
         detector.destroy() // stopped while it loaded: it must not keep the microphone open
         return
@@ -253,6 +279,7 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
     } catch (e) {
       if (run !== detectorRun) return
       loading = fallingBack = false
+      closeMicrophone()
       logger.error('Silero VAD init failed:', e)
       detectorFailed(e instanceof Error ? e : new Error(String(e)), modeKey)
     }
@@ -274,7 +301,7 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
   }
 
   const stream = createStreamRecognition({
-    ...hooks, heard, nothingHeard, goOn, awaitNextSpeech, fallBack, stopDetector: stop, changed: settle,
+    ...hooks, heard, nothingHeard, goOn, awaitNextSpeech, fallBack, changed: settle,
   })
   watch(state, settle, { flush: 'sync' }) // whoever says "listening" while nothing is heard is corrected at once
 
@@ -282,6 +309,7 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
     detectorRun++
     loading = fallingBack = false
     stream.stop()
+    closeMicrophone()
     if (sileroVad) {
       try { sileroVad.destroy() } catch { /* ignore */ }
       sileroVad = null
@@ -308,6 +336,7 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
     reset(): void {
       stream.stop()
       stream.retryChannel()
+      closeMicrophone()
       inSpeech = false
       transcribing = false
       sileroVad = null

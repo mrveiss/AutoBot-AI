@@ -3,21 +3,19 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 //
-// What the live channel does when a slot is still held, and after it is given up (#22986).
+// What the live channel does while the slot of its dropped connection is still held (#22986).
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { ref } from 'vue'
 
 const m = vi.hoisted(() => ({
   open: vi.fn(),
-  close: vi.fn(),
-  lost: null as (() => void) | null,
   notice: vi.fn(),
 }))
 vi.mock('@/composables/bargeInMonitor', () => ({
   openBargeInMonitor: m.open,
-  closeBargeInMonitor: m.close,
-  listenPcm: (_sink: unknown, lost?: () => void) => { m.lost = lost ?? null },
+  closeBargeInMonitor: () => undefined,
+  listenPcm: () => undefined,
 }))
 vi.mock('@/utils/buildAuthenticatedWsUrl', () => ({ buildAuthenticatedWsSubprotocols: () => ['bearer', 't'] }))
 vi.mock('@/config/ssot-config', () => ({ getBackendWsUrl: () => 'ws://test' }))
@@ -30,14 +28,12 @@ import { createStreamRecognition, type StreamHooks } from '../voiceStreamRecogni
 import { FakeAudioSocket } from './voiceAudioSocketFake'
 
 const ws = () => FakeAudioSocket.last()
-const stopDetector = vi.fn()
 
-function channel(mode: 'hands-free' | 'full-duplex' = 'hands-free') {
-  const errorMessage = ref('')
+function channel() {
   const hooks = {
-    mode: ref(mode),
+    mode: ref('hands-free'),
     state: ref('idle'),
-    errorMessage,
+    errorMessage: ref(''),
     audioLevel: ref(0),
     silenceThreshold: ref(800),
     currentTranscript: ref(''),
@@ -47,16 +43,14 @@ function channel(mode: 'hands-free' | 'full-duplex' = 'hands-free') {
     onVoice: () => undefined,
     changed: () => undefined,
     fallBack: () => undefined,
-    stopDetector,
   }
-  return { stream: createStreamRecognition(hooks as unknown as StreamHooks), errorMessage }
+  return createStreamRecognition(hooks as unknown as StreamHooks)
 }
 
 describe('voiceStreamRecognition (#22986)', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     vi.clearAllMocks()
-    m.lost = null
     m.open.mockResolvedValue(undefined)
     FakeAudioSocket.made = []
     vi.stubGlobal('WebSocket', FakeAudioSocket)
@@ -68,7 +62,7 @@ describe('voiceStreamRecognition (#22986)', () => {
   })
 
   it('waits as long as the server may hold its dropped session, then gives the channel up', async () => {
-    const { stream } = channel()
+    const stream = channel()
     await stream.start()
     ws().open()
     ws().say({ type: 'ready' })
@@ -83,28 +77,5 @@ describe('voiceStreamRecognition (#22986)', () => {
     ws().end(4029, 'voice.too_many_sessions')
 
     expect(m.notice).toHaveBeenCalledTimes(1)
-  })
-
-  it.each(['hands-free', 'full-duplex'] as const)('still says a lost microphone after a %s fallback', async (mode) => {
-    const { stream, errorMessage } = channel(mode)
-    await stream.start()
-    ws().end(1008, 'voice.audio_too_fast')
-    await vi.advanceTimersByTimeAsync(0)
-    expect(m.close).not.toHaveBeenCalled()
-
-    m.lost!()
-
-    expect(stopDetector).toHaveBeenCalled()
-    expect(errorMessage.value).toBe('micLost')
-  })
-
-  it('closes the watched microphone when hands-free stops', async () => {
-    const { stream } = channel()
-
-    await stream.watchMicrophone()
-    stream.stop()
-
-    expect(m.close).toHaveBeenCalledTimes(1)
-    expect(m.lost).toBeNull()
   })
 })
