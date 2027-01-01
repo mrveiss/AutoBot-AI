@@ -17,8 +17,8 @@ import {
   VOICE_NOT_OFFERED_CODE,
   dropRefusedVoice,
   forgetSentences,
+  onSignInEnd,
   signInNow,
-  takeSentences,
   type Sentence,
 } from '@/composables/voiceSocketSentences'
 import { textRefused } from '@/composables/voiceTextLimit'
@@ -56,13 +56,10 @@ export function speechRefusal(): () => boolean {
   }
 }
 
-/**
- * The voice connection closed as not permitted. What waits is dropped when the present sign-in is the refused one;
- * otherwise what the present one sent on it is said again, and what waits stays.
- */
-export function closedAsRefused(refused: () => boolean, queue: Sentence[], sayAgain: (sentence: Sentence) => void): void {
-  if (refused()) queue.length = 0
-  else takeSentences().forEach(sayAgain)
+/** For a voice connection about to be made: *ended* closes it with its sign-in; the answer is for its refusal. */
+export function connectionRefusal(ended: () => void): () => boolean {
+  onSignInEnd(ended)
+  return speechRefusal()
 }
 
 /**
@@ -82,7 +79,9 @@ function _speechForm({ text, voiceId, language, turnLanguage }: Sentence): FormD
 
 /** The response whose audio is to be played; otherwise whether it failed with nothing said. */
 export async function requestSpeech(sentence: Sentence, signal: AbortSignal, post: SpeechPost): Promise<Response | boolean> {
+  if (speechRefused()) return false // said already
   const { voiceId, language } = sentence
+  const refused = speechRefusal()
   requestSent()
   const response = await post(_speechForm(sentence), signal).catch((error: unknown) => {
     if (!signal.aborted) notifySpeechUnavailable() // #24149: the backend cannot be reached
@@ -90,9 +89,16 @@ export async function requestSpeech(sentence: Sentence, signal: AbortSignal, pos
   })
   if (response.ok) return response
   logger.warn('TTS synthesize failed:', response.status)
-  if (response.status === 403 && voiceId && (await response.text().catch(() => '')).includes(VOICE_NOT_OFFERED_CODE)) {
-    dropRefusedVoice(voiceId)
-    return requestSpeech({ ...sentence, voiceId: '' }, signal, post) // once: no voice named, none refused
+  if (response.status === 403) {
+    const answer = await response.text().catch(() => null)
+    if (answer !== null && !answer.includes(VOICE_NOT_OFFERED_CODE)) {
+      refused() // the missing speak right, as when the voice connection is refused
+      return false
+    }
+    if (answer !== null && voiceId) {
+      dropRefusedVoice(voiceId)
+      return requestSpeech({ ...sentence, voiceId: '' }, signal, post) // once: no voice named, none refused
+    }
   }
   if (response.status === 422 && (await response.text().catch(() => '')).includes(LANGUAGE_NOT_SPOKEN_CODE)) {
     notifyLanguageNotSpoken(language) // #20113
