@@ -160,10 +160,10 @@ async def require_index(agent: Any, source_id: str | None) -> None:
     records = await from_store(scan_keys(client, f"{scope}meta:*"))
     if not records:
         raise CodeIndexStale(NOT_INDEXED)
-    for key in records:  # a current record without entries is a folder that holds nothing
-        if await from_store(asyncio.to_thread(current_record, agent.redis_client, key)):
-            return
-    raise CodeIndexStale(INDEX_TO_BE_REBUILT)
+    for key in records:
+        record = await from_store(asyncio.to_thread(current_record, agent.redis_client, key))
+        if not record or record.get("indexed_files"):  # of the older form, or its entries are gone
+            raise CodeIndexStale(INDEX_TO_BE_REBUILT)
 
 
 async def searchable_entries(agent: Any, source_id: str | None) -> AsyncIterator[Dict[str, Any]]:

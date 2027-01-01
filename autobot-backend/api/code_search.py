@@ -21,7 +21,6 @@ from agents.npu_code_search_agent import (
     search_codebase,
 )
 from agents.npu_code_search_scan import REGEX_NOT_OFFERED, index_failed
-from agents.npu_code_search_store import CodeIndexStale
 from api.code_search_declarations import analyze_all_declarations, build_declarations_summary
 from api.code_search_duplicates import build_duplicate_candidate, build_duplicates_response
 from api.code_search_examples import SEARCH_EXAMPLES_DATA
@@ -205,10 +204,8 @@ async def search_code(request: CodeSearchRequest, user=Depends(get_current_user)
             },
         )
 
-    except CodeIndexStale as e:
-        raise HTTPException(status_code=409, detail=str(e))  # its text holds no path
     except Exception as e:
-        reraise_http_or_refusal(e)  # 400 stays 400; a refused query space is a 503 with its reason (#18185)
+        reraise_http_or_refusal(e)  # 400 stays 400; an index to build first is a 409
         logger.error("Search endpoint error: %s", e)
         raise HTTPException(status_code=500, detail="Search failed")
 

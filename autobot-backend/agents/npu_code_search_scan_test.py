@@ -6,6 +6,7 @@
 
 import asyncio
 import json
+import os
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
@@ -531,6 +532,26 @@ async def test_a_reindex_replaces_the_elements_of_a_file(tmp_path, indexer):
     assert (await _element_lines(indexer, "old_name"), await _element_lines(indexer, "new_name")) == ([], [2])
     (tmp_path / "shop.py").unlink()
     assert await _element_lines(indexer, "new_name") == []
+
+
+@pytest.mark.asyncio
+async def test_a_search_says_when_the_entries_of_an_indexed_folder_are_gone(tmp_path, indexer):
+    await indexer.index_codebase(_write(tmp_path, _SHOP), source_id="src-a")
+    _lose_entries(indexer)
+
+    with pytest.raises(CodeIndexStale, match=INDEX_TO_BE_REBUILT):
+        await indexer.search_code("Invoice", "exact", source_id="src-a")
+
+
+@pytest.mark.asyncio
+async def test_other_languages_do_not_fill_an_element_search(tmp_path, indexer):
+    await asyncio.to_thread((tmp_path / "a.js").write_text, "function start() {}\n", encoding="utf-8")
+    await indexer.index_codebase(_write(tmp_path, "def start():\n    pass\n"), source_id="src-a")
+
+    any_language = await indexer._search_elements("start", None, 1, "src-a")
+    python_only = await indexer._search_elements("start", "python", 1, "src-a")
+
+    assert [os.path.basename(r.file_path) for r in any_language + python_only] == ["a.js", "shop.py"]
 
 
 @pytest.mark.asyncio

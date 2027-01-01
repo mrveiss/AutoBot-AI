@@ -788,11 +788,10 @@ class NPUCodeSearchAgent(StandardizedAgent):
         # Search across all element types - Issue #380: Use module-level tuple
         for element_type in _CODE_ELEMENT_TYPES:
             scope = self._scope(source_id)
-            for element in await element_entries(self.redis_client, scope, element_type, query, max_results):
+            found = await element_entries(self.redis_client, scope, element_type, query, language, max_results)
+            for element in found:
                 try:
-                    result = await self._element_result(element, element_type, query, language)
-                    if result is not None:
-                        results.append(result)
+                    results.append(await self._element_result(element, element_type, query))
                 except Exception as e:
                     self.logger.error("Error processing element result: %s", e)
 
@@ -800,13 +799,9 @@ class NPUCodeSearchAgent(StandardizedAgent):
             await require_index(self, source_id)
         return results[:max_results]
 
-    async def _element_result(
-        self, element: Dict[str, Any], element_type: str, query: str, language: str | None
-    ) -> NpuCodeSearchResult | None:
-        """Build the exact-match result for one indexed element; None if the language filter excludes it."""
+    async def _element_result(self, element: Dict[str, Any], element_type: str, query: str) -> NpuCodeSearchResult:
+        """Build the exact-match result for one indexed element."""
         file_path = os.path.join(element.get("root_path", ""), element["file_path"])
-        if language and not self._file_matches_language(file_path, language):
-            return None
         root_path = element.get("root_path") or ""
         content_lines = await self._get_file_context(file_path, element["line_number"], root_path=root_path)
         return NpuCodeSearchResult(
@@ -1107,12 +1102,6 @@ class NPUCodeSearchAgent(StandardizedAgent):
             self.logger.warning("NPU semantic search failed: %s, using word matching", e)
 
         return await self._fallback_word_matching(query, language, max_results, source_id)
-
-    def _file_matches_language(self, file_path: str, language: str) -> bool:
-        """Check if file matches the specified language"""
-        file_ext = os.path.splitext(file_path)[1]
-        detected_language = language_name_for_extension(file_ext)
-        return detected_language == language
 
     async def _read_indexed(self, file_path: str, root_path: str | None) -> tuple[str, str]:
         """Read the file an index entry names, if it still opens within *root_path* (#12358); else ``ValueError``."""

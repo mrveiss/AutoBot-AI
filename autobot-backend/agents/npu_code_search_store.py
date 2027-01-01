@@ -115,11 +115,15 @@ async def from_store(request: Awaitable[Any]) -> Any:
         raise CodeIndexError("The code index could not be read") from exc
 
 
-def _element_places(client: Any, scope: str, element_type: str, name: str, limit: int) -> List[Dict[str, Any]]:
+def _element_places(
+    client: Any, scope: str, element_type: str, name: str, language: str | None, limit: int
+) -> List[Dict[str, Any]]:
     places: List[Dict[str, Any]] = []
     for path in sorted(decode_redis_value(m) for m in client.smembers(element_key(scope, element_type, name))):
         entry = _parsed(client.get(file_key(scope, path)))
         if not entry or not os.path.exists(path):  # expired, or the file is gone
+            continue
+        if language and entry["language"] != language:  # before the limit, or others would fill it
             continue
         places.extend(
             {
@@ -136,6 +140,8 @@ def _element_places(client: Any, scope: str, element_type: str, name: str, limit
     return places[:limit]
 
 
-async def element_entries(client: Any, scope: str, element_type: str, name: str, limit: int) -> List[Dict[str, Any]]:
+async def element_entries(
+    client: Any, scope: str, element_type: str, name: str, language: str | None, limit: int
+) -> List[Dict[str, Any]]:
     """Where ``name`` is declared as ``element_type``, from the files' current entries."""
-    return await from_store(asyncio.to_thread(_element_places, client, scope, element_type, name, limit))
+    return await from_store(asyncio.to_thread(_element_places, client, scope, element_type, name, language, limit))
