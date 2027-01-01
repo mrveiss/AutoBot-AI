@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 
-from services.log_forwarding import store
+from services.log_forwarding import status, store
 from services.log_forwarding.destination_config import DestinationConfig, DestinationType
 from services.log_forwarding.service import LogForwarder
 
@@ -189,3 +189,49 @@ async def test_every_worker_answers_with_the_same_numbers_and_keeps_a_test_resul
     numbers, queued = await second.views()
 
     assert numbers["a"]["healthy"] and numbers["a"]["sent_count"] == 0 and queued == 0
+
+
+def _full_disk(*_args) -> None:
+    raise OSError("no space")
+
+
+async def test_an_unsaved_stop_takes_the_lock_once_its_holder_is_gone(tmp_path, monkeypatch) -> None:
+    first, second = await _forwarding_pair(tmp_path)
+    third = _worker(tmp_path)
+    await third.tick()
+    monkeypatch.setattr(store, "update_saved", _full_disk)
+
+    assert not await second.request_stop()
+    await first.close()
+    await second.tick()
+    await third.tick()
+
+    assert not second.running and not third.running
+    await second.close()
+
+
+async def test_an_unsaved_stop_gives_way_to_a_later_start_but_not_to_an_older_file(tmp_path, monkeypatch) -> None:
+    first, second = await _forwarding_pair(tmp_path)
+    with monkeypatch.context() as broken:
+        broken.setattr(store, "update_saved", _full_disk)
+        assert not await first.request_stop()
+    assert await second.request_start()
+    await first.tick()
+    assert (await _saved(tmp_path))["forwarding"] is True
+
+    with monkeypatch.context() as broken:
+        broken.setattr(store, "update_saved", _full_disk)
+        assert not await first.request_stop()
+    older = {**await _saved(tmp_path), "order": 0}
+    await asyncio.to_thread((tmp_path / "log_forwarding.json").write_text, json.dumps(older), encoding="utf-8")
+    await first.tick()
+
+    assert (await _saved(tmp_path))["forwarding"] is False
+
+
+async def test_a_status_file_that_cannot_be_written_does_not_fail_a_save(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(status, "forget_status", _full_disk)
+
+    await _worker(tmp_path).save_destination("a", lambda _existing: _destination("a"))
+
+    assert [raw["name"] for raw in (await _saved(tmp_path))["destinations"]] == ["a"]

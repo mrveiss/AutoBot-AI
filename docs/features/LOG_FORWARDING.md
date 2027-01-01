@@ -77,8 +77,9 @@ Removing or disabling the last destination that applies to this host, or emptyin
 off in the same save. A destination saved later sends nothing until Start. The answer to that change says so.
 
 **A Stop that cannot be saved** (full or unwritable data directory, unreadable settings file): the worker that took
-it sends nothing, keeps the forwarding lock so that no other takes over, and saves the Stop as soon as it can. If
-another worker was the one forwarding, it goes on until the Stop is saved, unless the file cannot be read, when no
+it sends nothing, holds the forwarding lock as soon as it is free so that no other takes over, and saves the Stop as
+soon as it can. This lasts only as long as that worker: if it ends before the save, the saved state still says on, so
+press Stop again once the file can be written. If another worker was the one forwarding, it goes on until the Stop is saved, unless the file cannot be read, when no
 worker forwards. The answer and the screen say that the Stop was not saved. While it is not saved the status can
 still say running.
 

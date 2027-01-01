@@ -142,7 +142,10 @@ class LogForwarder:
 
         if not await self._change(_edit):
             return None
-        await asyncio.to_thread(status.forget_status, self.config_path, name)
+        try:
+            await asyncio.to_thread(status.forget_status, self.config_path, name)
+        except Exception as exc:  # the settings are saved: an old status entry must not fail the answer
+            logger.warning("Log forwarding could not drop an old status entry: %s", describe_failure(exc))
         return switched_off
 
     async def save_destination(
@@ -310,12 +313,18 @@ class LogForwarder:
         finally:
             self._release()
 
+    async def _hold_lock(self) -> None:
+        """While a stop is unsaved: take the forwarding lock when it is free, so that no other process takes over."""
+        if self._forwarding_lock is None:
+            with contextlib.suppress(OSError):
+                self._forwarding_lock = await asyncio.to_thread(store.take_forwarding_lock, self.config_path)
+
     async def _retry_stop(self) -> bool:
         """Save a stop that could not be saved, unless a later Start or Stop was; False while it still cannot."""
         order = self._unsaved_stop
 
         def _stop(data: Dict[str, Any]) -> bool:
-            if _order_of(data) != order:
+            if _order_of(data) > order:
                 return False
             _set_forwarding(data, False)
             self._decided(data)
@@ -348,7 +357,8 @@ class LogForwarder:
         """Bring this process in line with the saved state: take over, stop, or change destinations."""
         async with self._lock:
             if self._unsaved_stop is not None and not await self._retry_stop():
-                return  # the lock is kept, so that no other process takes over what was stopped
+                await self._hold_lock()
+                return  # so that no other process takes over what was stopped
             try:
                 await self._decide_for_this_start()
             except (OSError, ValueError) as exc:
@@ -417,8 +427,9 @@ class LogForwarder:
     async def request_stop(self) -> bool:
         """An administrator's stop: here at once, elsewhere at the next tick. False when it could not be saved.
 
-        Unsaved, this process keeps the forwarding lock, so that none takes over, and tries the save again at
-        each tick. Another process that holds the lock goes on until the save succeeds.
+        Unsaved, this process holds the forwarding lock as soon as it is free, so that none takes over, and tries
+        the save again at each tick. Another process that holds the lock goes on until then. All of this lasts
+        only as long as this process: if it ends before the save, the saved state still says on.
         """
         async with self._lock:
             self._wanted = False
@@ -428,9 +439,7 @@ class LogForwarder:
             except (OSError, ValueError) as exc:
                 logger.error("Log forwarding stop could not be saved: %s", describe_failure(exc))
                 self._unsaved_stop = self._order
-                if self._forwarding_lock is None:
-                    with contextlib.suppress(OSError):
-                        self._forwarding_lock = await asyncio.to_thread(store.take_forwarding_lock, self.config_path)
+                await self._hold_lock()
                 return False
             self._unsaved_stop = None
             self._release()
