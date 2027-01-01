@@ -199,7 +199,7 @@ class WorkerStartupMixin:
                 core = Core()
                 available_devices = core.available_devices
                 logger.info(f"OpenVINO available devices: {available_devices}")
-                self.npu_present = "NPU" in available_devices
+                self.npu_present = "NPU" in available_devices if available_devices else None
 
                 if "NPU" in available_devices:
                     self.npu_available = True
@@ -318,26 +318,22 @@ class WorkerStartupMixin:
 
                     if success:
                         device_info = self._model_manager.get_device_info()
-                        selected_device = device_info.get("selected_device", "CPU")
-
-                        # Map DirectML to NPU/GPU for display
-                        display_device = selected_device
-                        if selected_device == "DirectML":
-                            display_device = "NPU/GPU (DirectML)"
+                        device = self.device_in_use(model_name)
 
                         self.loaded_models[model_name] = {
                             "loaded_at": datetime.now().isoformat(),
                             "load_time": time.time() - start_time,
-                            "device": display_device,
+                            "device": device,
                             "size_mb": self.estimate_model_size(model_name),
-                            "optimized_for_npu": device_info.get("is_npu", False) or device_info.get("is_gpu", False),
+                            "optimized_for_npu": device == "NPU",
                             "optimization_level": optimization_level,
                             "precision": self.npu_optimization.get("precision", DEFAULT_NPU_PRECISION),
                             "real_inference": True,
-                            "device_info": device_info,
                             "backend": device_info.get("backend", "ONNX Runtime"),
                         }
-                        logger.info(f"Model {model_name} loaded for {display_device} (real inference)")
+                        logger.info(
+                            "Model %s loaded for %s (real inference)", model_name, device or "an unknown device"
+                        )
                     else:
                         logger.warning("Failed to load %s with real inference", model_name)
                         await self._load_mock_model(model_name, optimization_level, start_time)
@@ -361,9 +357,9 @@ class WorkerStartupMixin:
             self.loaded_models[model_name] = {
                 "loaded_at": datetime.now().isoformat(),
                 "load_time": time.time() - start_time,
-                "device": "NPU",
+                "device": None,  # a mock runs on no device
                 "size_mb": self.estimate_model_size(model_name),
-                "optimized_for_npu": True,
+                "optimized_for_npu": False,
                 "optimization_level": optimization_level,
                 "precision": self.npu_optimization.get("precision", DEFAULT_NPU_PRECISION),
                 "real_inference": False,
@@ -376,7 +372,7 @@ class WorkerStartupMixin:
             self.loaded_models[model_name] = {
                 "loaded_at": datetime.now().isoformat(),
                 "load_time": time.time() - start_time,
-                "device": "CPU",
+                "device": None,
                 "size_mb": self.estimate_model_size(model_name),
                 "optimized_for_npu": False,
                 "real_inference": False,

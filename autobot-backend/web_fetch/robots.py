@@ -19,6 +19,7 @@ from urllib.parse import urlparse
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.robots_text import read_robots_text
 from autobot_shared.single_flight import SingleFlight
 from autobot_shared.ssot_config import config as _ssot_config
 
@@ -61,7 +62,7 @@ async def _fetch_robots_text(domain: str, timeout: float = _ssot_config.timeout.
             "GET", robots_url, timeout=aiohttp.ClientTimeout(total=timeout)
         ) as resp:
             if resp.status == 200:
-                return await resp.text(encoding="utf-8", errors="replace")
+                return await read_robots_text(resp)
         return ""
     except Exception as exc:
         logger.debug("robots.txt fetch failed for %s: %s", domain, exc)

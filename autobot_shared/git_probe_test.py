@@ -238,3 +238,25 @@ def test_an_interrupt_during_the_wait_stops_the_group_before_it_propagates(monke
     with pytest.raises(KeyboardInterrupt):
         run_git(["--version"])
     assert len(stopped) == 1, "the session was left running after the interrupt"
+
+
+def test_a_git_group_that_survives_the_kill_is_logged_and_the_timeout_still_arrives(monkeypatch, caplog):
+    """The survivor must not replace the ``TimeoutExpired`` the caller handles (#19898)."""
+    real_stop = git_probe.stop_process_group
+
+    def _survives(proc):
+        real_stop(proc)  # end the real child, then report it as the survivor
+        raise git_probe.ProcessGroupSurvivedError(proc.pid)
+
+    def _times_out(self, *_args, **_kwargs):
+        raise subprocess.TimeoutExpired(self.args, 1)
+
+    monkeypatch.setattr(git_probe, "stop_process_group", _survives)
+    monkeypatch.setattr(git_probe.subprocess.Popen, "communicate", _times_out)
+    monkeypatch.setattr(git_probe, "_captured_after_stop", lambda proc, bound: (None, None))
+    waits: list[float | None] = []
+    monkeypatch.setattr(git_probe.subprocess.Popen, "wait", lambda self, timeout=None: waits.append(timeout))
+    with caplog.at_level("ERROR"), pytest.raises(subprocess.TimeoutExpired):
+        run_git(["--version"], timeout=1)
+    assert any("may still write" in record.getMessage() for record in caplog.records)
+    assert waits == [], "a git that cannot be killed must not be waited for without limit"
