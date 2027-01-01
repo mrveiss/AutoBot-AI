@@ -66,10 +66,8 @@ for _chromadb_mod in [
     "chromadb.config",
     "chromadb.telemetry",
     "chromadb.telemetry.opentelemetry",
-    # #13920: production code catches chromadb.errors.NotFoundError to tell
-    # "this collection does not exist" from every other failure. Without this
-    # entry the stub has no such submodule and the import raises inside the
-    # method under test.
+    # #13920: production code catches chromadb.errors.NotFoundError to tell "this collection does not exist"
+    # from every other failure. Without this entry the import raises inside the method under test.
     "chromadb.errors",
 ]:
     if _chromadb_mod not in sys.modules:
