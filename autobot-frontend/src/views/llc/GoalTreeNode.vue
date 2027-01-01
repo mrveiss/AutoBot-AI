@@ -48,7 +48,7 @@ const levelBadgeClass = (level: string) => {
     <span class="text-xs px-1.5 py-0.5 rounded" :class="goalStatusBadgeClass(goal.status)" data-testid="goal-status">
       {{ goalStatusLabel(goal.status) }}
     </span>
-    <span v-if="goal.linked_items?.length" class="text-xs bg-indigo-50 text-indigo-600 px-1.5 py-0.5 rounded" data-testid="goal-item-count">
+    <span v-if="goal.linked_items?.length" class="text-xs bg-autobot-bg-tertiary text-autobot-text-secondary px-1.5 py-0.5 rounded" data-testid="goal-item-count">
       {{ t('llc.goals.itemCount', { count: goal.linked_items.length }) }}
     </span>
   </span>
