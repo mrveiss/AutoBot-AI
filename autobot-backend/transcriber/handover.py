@@ -5,8 +5,9 @@
 """A long upload or a link, stored as a transcriber recording for the background run (#23731).
 
 The request side; :mod:`transcriber.handover_run` is the worker's. A recording with a ``handover`` note was
-not made on the transcriber page: its audio goes to no external speech provider. The note is written with the
-row itself, and once the row exists its file is never deleted here.
+not made on the transcriber page. It is recognised like any other, by the chosen recogniser, which may be an
+external provider (#24187). The note is written with the row itself, and once the row exists its file is never
+deleted here.
 """
 
 import asyncio

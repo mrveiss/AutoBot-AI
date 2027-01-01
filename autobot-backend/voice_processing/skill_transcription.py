@@ -8,6 +8,8 @@ The file is one the file manager would let that person download. A clip goes thr
 ``media.audio.pipeline.transcribe_file``, so to the recogniser the administrator chose; a long recording
 becomes the transcriber's background recording (#23731). Nothing recognised is logged.
 
+Every file opened here is written to the audit trail.
+
 The audio and transcriber packages are imported inside the functions: they pull the decode and speech stacks.
 """
 
@@ -92,13 +94,28 @@ def _open_shared_file(file_path: str) -> tuple[BinaryIO, str]:
     return os.fdopen(descriptor, "rb"), found.name
 
 
-async def _read(file_path: str) -> tuple[bytes, str]:
+def _audit_read(caller: SkillCaller, file_path: str, name: str) -> None:
+    """Record who had which file read for transcription, as a download is recorded; never what was said."""
+    from dependencies import provide_security_layer
+
+    details = {
+        "path": file_path,
+        "filename": name,
+        "user_role": caller.user.get("role", "unknown"),
+        "ip": caller.request.client.host if caller.request.client else "unknown",
+    }
+    user = caller.user.get("username", "unknown")
+    provide_security_layer(caller.request).audit_log("file.transcribe", user, "success", details)
+
+
+async def _read(caller: SkillCaller, file_path: str) -> tuple[bytes, str]:
     """The file's bytes and name, under the type gate and byte cap of an audio upload."""
     from media.audio.upload_limits import read_capped_audio
 
     handle, name = await asyncio.to_thread(_open_shared_file, file_path)
     with handle:
         try:
+            _audit_read(caller, file_path, name)  # 503 without a security layer: nothing is read unrecorded
             data = await read_capped_audio(UploadFile(file=handle, filename=name))
         except HTTPException as exc:
             raise _Refused(_READ_REFUSALS.get(exc.status_code, "unavailable")) from None
@@ -165,7 +182,7 @@ async def _recognise(caller: SkillCaller, file_path: str, language: str) -> dict
     from media.audio.pipeline import TranscriptionEngineHung
 
     try:
-        data, name = await _read(file_path)
+        data, name = await _read(caller, file_path)
         return await _hand_over(caller, data, name, language) or await _transcribe_clip(data, name, language)
     except UndecodableAudioError:
         raise _Refused("not_audio") from None

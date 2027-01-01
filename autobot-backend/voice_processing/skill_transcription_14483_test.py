@@ -212,6 +212,20 @@ async def test_no_recognised_text_reaches_this_modules_log(root, allowed, local_
 
 
 @pytest.mark.asyncio
+async def test_an_opened_file_is_audited_with_the_user_and_path_and_no_words(root, allowed, local_model, background):
+    request = MagicMock()
+    with calling_as(request, _USER):
+        await skill_transcription.transcribe_for_caller("a.wav")
+        await skill_transcription.transcribe_for_caller("gone.wav")
+
+    audit = request.app.state.security_layer.audit_log
+    audit.assert_called_once()
+    assert audit.call_args.args[:3] == ("file.transcribe", "someone", "success")
+    assert audit.call_args.args[3]["path"] == "a.wav"
+    assert _HEARD not in str(audit.call_args)
+
+
+@pytest.mark.asyncio
 async def test_the_execute_route_says_who_is_calling():
     from api.schemas_code import SkillExecuteResponse
     from api.skills import execute_skill
