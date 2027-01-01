@@ -69,7 +69,7 @@ def _validate_env_path_security(path: str, project_root: str) -> JSONResponse | 
     from autobot_shared.security.redaction import sanitize_log_value
 
     try:
-        validate_source_path(path, project_root)
+        validate_source_path(path, project_root, opened_as_sent=True)
         return None
     except ValueError:
         # #13602: `path` is request-supplied and reaches a log store other
