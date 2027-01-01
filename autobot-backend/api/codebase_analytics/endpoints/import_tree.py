@@ -12,7 +12,6 @@ import json
 from pathlib import Path
 from typing import Dict, List, Tuple
 
-import aiofiles
 from fastapi import APIRouter, Depends
 
 from api.codebase_analytics.task_routes import add_clear_stuck_route
@@ -30,9 +29,11 @@ from tasks.analytics_tasks import run_import_tree_analysis
 from utils.celery_task_status import known_task_status_or_404, store_latest_task_id
 from utils.chromadb_client import get_all_paginated
 
+from ..import_graph import iter_import_statements, read_source_tree
 from ..run_status import with_run_state
 from ..storage import get_code_collection
 from .shared import (
+    COMMON_THIRD_PARTY,
     INTERNAL_MODULE_PREFIXES,
     STDLIB_MODULES,
     resolve_scan_root,
@@ -45,6 +46,10 @@ logger = get_logger(__name__)
 router = APIRouter()
 
 _REDIS_PREFIX = "import_task:"
+
+# Files of a live-walk tree that are sent back, most connected first: the page draws one node each.
+# Every file is read; the summary says how many there are (#24473).
+_LISTED_FILES = 500
 
 
 def _register_short_names(module_to_file: Dict[str, str], module_path: str, rel_path: str) -> None:
@@ -63,7 +68,7 @@ def _build_module_to_file_mapping_from_paths(rel_paths: List[str]) -> Dict[str, 
     """
     module_to_file: Dict[str, str] = {}
 
-    for rel_path in rel_paths[:500]:
+    for rel_path in rel_paths:
         try:
             module_path = rel_path.replace("/", ".").replace(".py", "")
             module_to_file[module_path] = rel_path
@@ -86,7 +91,7 @@ def _build_module_to_file_mapping(python_files: List[Path], project_root: Path) 
     string then delegates to the shared string-based mapper.
     """
     rel_paths: List[str] = []
-    for py_file in python_files[:500]:
+    for py_file in python_files:
         try:
             rel_paths.append(str(py_file.relative_to(project_root)))
         except Exception:
@@ -104,6 +109,9 @@ def _process_import_node(
     """
     base_module = module_name.split(".")[0]
     is_external = base_module in STDLIB_MODULES or base_module not in INTERNAL_MODULE_PREFIXES
+    # A bare ``import types`` or ``import redis`` is the library, not a file that ends in that name.
+    if module_name in STDLIB_MODULES or module_name in COMMON_THIRD_PARTY:
+        return {"module": module_name, "file": None, "is_external": True}, None
     target_file = module_to_file.get(module_name)
     if target_file is None and member_of_package and "." in module_name:
         target_file = module_to_file.get(module_name.rsplit(".", 1)[0])
@@ -213,7 +221,31 @@ async def _load_import_tree_from_index(
     return file_imports, file_imported_by
 
 
-async def _scan_import_tree_live(source_id: str) -> Tuple[Dict[str, List[Dict]], Dict[str, List[Dict]]]:
+def _scan_import_files(project_root: Path) -> Tuple[Dict[str, List[Dict]], Dict[str, List[Dict]], int]:
+    """Read every Python file under *project_root*. Blocking: call it in a thread.
+
+    Returns what each file imports, what imports it, and how many files were read (#24473).
+    """
+    python_files = source_python_files(project_root)
+    module_to_file = _build_module_to_file_mapping(python_files, project_root)
+    file_imports: Dict[str, List[Dict]] = {}
+    file_imported_by: Dict[str, List[Dict]] = {}
+    files_read = sum(
+        _analyze_file_imports(f, project_root, module_to_file, file_imports, file_imported_by) for f in python_files
+    )
+    return file_imports, file_imported_by, files_read
+
+
+def _import_tree_result(
+    file_imports: Dict[str, List[Dict]], file_imported_by: Dict[str, List[Dict]], files_read: int
+) -> Dict:
+    """The tree of a live walk: a summary over every file, and the most connected files listed."""
+    import_tree = _build_import_tree(file_imports, file_imported_by)
+    summary = {**_build_summary(import_tree), "files_read": files_read}
+    return {"import_tree": import_tree[:_LISTED_FILES], "summary": summary}
+
+
+async def _scan_import_tree_live(source_id: str) -> Tuple[Dict[str, List[Dict]], Dict[str, List[Dict]], int]:
     """Live filesystem walk (fallback path, #12364).
 
     Used only when the indexed store has no import data yet for this
@@ -223,15 +255,7 @@ async def _scan_import_tree_live(source_id: str) -> Tuple[Dict[str, List[Dict]],
     path, not dead code.
     """
     project_root = await resolve_scan_root(source_id)
-    python_files = await asyncio.to_thread(source_python_files, project_root)  # Issue #358 - avoid blocking
-
-    file_imports: Dict[str, List[Dict]] = {}
-    file_imported_by: Dict[str, List[Dict]] = {}
-    module_to_file = _build_module_to_file_mapping(python_files, project_root)
-    for py_file in python_files[:500]:
-        await _analyze_file_imports(py_file, project_root, module_to_file, file_imports, file_imported_by)
-
-    return file_imports, file_imported_by
+    return await asyncio.to_thread(_scan_import_files, project_root)  # Issue #358 - avoid blocking
 
 
 @router.get("/analytics/import-tree")
@@ -262,7 +286,8 @@ async def get_import_tree(
     """
     indexed = await _load_import_tree_from_index(source_id)
     if indexed is not None:
-        file_imports, file_imported_by = indexed
+        import_tree = _build_import_tree(*indexed)
+        result = {"import_tree": import_tree, "summary": _build_summary(import_tree)}
         storage_type = "chromadb"
     else:
         logger.info(
@@ -270,47 +295,35 @@ async def get_import_tree(
             source_id,
         )
         await trigger_auto_index_if_unindexed(source_id)
-        file_imports, file_imported_by = await _scan_import_tree_live(source_id)
+        result = _import_tree_result(*await _scan_import_tree_live(source_id))
         storage_type = "live_walk"
 
-    # Build result with bidirectional relationships
-    import_tree = _build_import_tree(file_imports, file_imported_by)
-
-    return {
-        "status": "success",
-        "source_id": source_id,
-        "import_tree": import_tree,
-        "summary": _build_summary(import_tree),
-        "storage_type": storage_type,
-    }
+    return {"status": "success", "source_id": source_id, **result, "storage_type": storage_type}
 
 
-async def _analyze_file_imports(
+def _analyze_file_imports(
     py_file: Path,
     project_root: Path,
     module_to_file: Dict[str, str],
     file_imports: Dict[str, List[Dict]],
     file_imported_by: Dict[str, List[Dict]],
-) -> None:
-    """Analyze imports for a single file (Issue #315)."""
+) -> bool:
+    """Analyze imports for a single file (Issue #315). Returns whether it was read and parsed."""
     try:
         rel_path = str(py_file.relative_to(project_root))
         file_imports[rel_path] = []
 
-        try:
-            async with aiofiles.open(py_file, "r", encoding="utf-8") as f:
-                content = await f.read()
-        except OSError as e:
-            logger.debug("Failed to read file for import analysis %s: %s", py_file, e)
-            return
+        tree = read_source_tree(py_file)
+        if tree is None:
+            return False
 
-        tree = ast.parse(content)
-
-        for node in ast.walk(tree):
+        for node, _at_load in iter_import_statements(tree):
             _extract_imports_from_ast(node, module_to_file, rel_path, file_imports, file_imported_by)
+        return True
 
     except Exception as e:
         logger.debug("Could not analyze %s: %s", py_file, e)
+        return False
 
 
 def _build_import_tree(
