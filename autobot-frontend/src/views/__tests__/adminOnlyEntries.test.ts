@@ -3,11 +3,11 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 
-// #24383: tabs, preference sections and the API key wizard that lead to calls only an administrator
-// may make are not offered to anybody else, and an administrator still sees them all.
+// #24383: tabs that lead to calls only an administrator may make are not offered to anybody else, and an
+// administrator still sees them all. The preference panels it covered left for the admin console (#17813).
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { shallowMount, mount } from '@vue/test-utils'
+import { mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { setActivePinia, createPinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -20,9 +20,6 @@ vi.mock('@/utils/debugUtils', () => ({
 
 import { useUserStore, type UserProfile } from '@/stores/useUserStore'
 import AnalyticsView from '../AnalyticsView.vue'
-import SettingsView from '../SettingsView.vue'
-import ApiKeySetupWizard from '@/components/settings/ApiKeySetupWizard.vue'
-import ConnectionSettingsPanel from '@/components/desktop/ConnectionSettingsPanel.vue'
 
 const ADMIN_TABS = ['codebase', 'bi', 'security', 'audit', 'errors', 'dev-tools'].map((tab) => `/analytics/${tab}`)
 const OPEN_TABS = ['usage', 'operations', 'benchmark', 'diagnostics'].map((tab) => `/analytics/${tab}`)
@@ -47,13 +44,6 @@ function analyticsTabs(): string[] {
   return wrapper.findAll('a[data-to]').map((link) => link.attributes('data-to') as string)
 }
 
-const preferences = () => shallowMount(SettingsView, { global: { plugins: [i18n, router] } })
-const tabTexts = (wrapper: ReturnType<typeof preferences>) => wrapper.findAll('.settings-tab').map((b) => b.text())
-
-async function open(wrapper: ReturnType<typeof preferences>, label: string): Promise<void> {
-  await wrapper.findAll('.settings-tab').find((b) => b.text().includes(label))!.trigger('click')
-}
-
 beforeEach(() => {
   localStorage.clear()
   setActivePinia(createPinia())
@@ -68,34 +58,5 @@ describe('the analytics tabs (#24383)', () => {
   it('offer an administrator every tab', () => {
     signIn('admin')
     expect(analyticsTabs().sort()).toEqual([...ADMIN_TABS, ...OPEN_TABS].sort())
-  })
-})
-
-describe('the preferences (#24383)', () => {
-  it('offer an ordinary user no API key wizard', async () => {
-    signIn('user')
-    const wrapper = preferences()
-    await open(wrapper, en.settings.apiKeys.stepKeys)
-    expect(wrapper.text()).not.toContain(en.settings.apiKeys.configureKeysDescription)
-    expect(wrapper.find('.open-wizard-btn').exists()).toBe(false)
-    expect(wrapper.findComponent(ApiKeySetupWizard).exists()).toBe(false)
-  })
-
-  it('keep the reachability test for an ordinary user, without the connection settings', async () => {
-    signIn('user')
-    const wrapper = preferences()
-    await open(wrapper, en.settings.connection.title)
-    expect(wrapper.find('[data-testid="test-backend-connection"]').exists()).toBe(true)
-    expect(wrapper.findComponent(ConnectionSettingsPanel).exists()).toBe(false)
-  })
-
-  it('offer an administrator all of them', async () => {
-    signIn('admin')
-    const wrapper = preferences()
-    await open(wrapper, en.settings.apiKeys.stepKeys)
-    expect(wrapper.find('.open-wizard-btn').exists()).toBe(true)
-    expect(wrapper.text()).toContain(en.settings.apiKeys.configureKeysDescription)
-    await open(wrapper, en.settings.connection.title)
-    expect(wrapper.findComponent(ConnectionSettingsPanel).exists()).toBe(true)
   })
 })

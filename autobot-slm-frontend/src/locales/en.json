@@ -3943,7 +3943,9 @@
       "sandbox": "Sandbox",
       "featureFlags": "Feature Flags",
       "schedulers": "Schedulers",
-      "telegram": "Telegram"
+      "telegram": "Telegram",
+      "desktopConnection": "Desktop Connection",
+      "providerKeys": "Provider Keys"
     },
     "settingConflict": {
       "message": "These settings were changed by someone else since you opened them. Reload to see the current values; your unsaved edits will be discarded.",
@@ -4244,6 +4246,51 @@
       "saving": "Saving…",
       "save": "Save & Verify",
       "loadFailed": "Could not load the Telegram configuration."
+    },
+    "desktopConnection": {
+      "title": "Connection Quality",
+      "loading": "Loading settings...",
+      "qualityPreset": "Quality Preset",
+      "presetLow": "Low",
+      "presetLowDesc": "High compression, lower quality",
+      "presetMedium": "Medium",
+      "presetMediumDesc": "Balanced quality and performance",
+      "presetHigh": "High",
+      "presetHighDesc": "Low compression, high quality",
+      "presetBest": "Best",
+      "presetBestDesc": "No compression, best quality",
+      "autoReconnect": "Auto-reconnect on disconnect",
+      "delay": "Delay:",
+      "maxAttempts": "Max attempts:",
+      "connectionStatus": "Connection Status",
+      "vncServer": "VNC Server",
+      "running": "Running",
+      "stopped": "Stopped",
+      "milliseconds": "{value} ms",
+      "latency": "Latency",
+      "loadFailed": "Could not load the connection settings.",
+      "saveFailed": "Could not store the connection settings.",
+      "metricsFailed": "Could not read the connection status."
+    },
+    "providerKeys": {
+      "title": "API Key Setup",
+      "description": "Review which API keys are configured. Add or rotate keys on the Secrets page.",
+      "required": "Required",
+      "optional": "Optional",
+      "acceptLicense": "Accept license / Get key",
+      "setKeyLink": "Set this key on the Secrets page",
+      "statusReady": "Ready",
+      "statusMissing": "Missing",
+      "statusSkipped": "Skipped (optional)",
+      "statusUnknown": "Unknown",
+      "statusLoading": "Checking...",
+      "loadFailed": "Could not read which keys are stored.",
+      "vaultUnread": "The system vault could not be read, so a key that is not in the other store is shown as Unknown.",
+      "roleTtsWorker": "TTS Worker",
+      "roleAiStack": "AI Stack",
+      "hfDescription": "HuggingFace token for gated model access",
+      "openaiDescription": "OpenAI API key for GPT models",
+      "anthropicDescription": "Anthropic API key for Claude models"
     }
   },
   "settingsView": {

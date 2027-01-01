@@ -4,34 +4,15 @@
 # Author: mrveiss
 """Credential-name sets the System vault resolves (#23408, split from ``provider_key_vault``).
 
-Pure data -- no imports beyond ``__future__``, so any module (guards, registries, the
-vault itself) can import it without a cycle. ``services.provider_key_vault``
+Pure data -- it imports only ``__future__`` and one other pure-data module, so any module (guards, registries,
+the vault itself) can import it without a cycle. ``services.provider_key_vault``
 re-exports every name here as its documented public API.
 """
 
 from __future__ import annotations
 
-#: LLM provider API-key env-var names eligible for System-vault capture +
-#: resolution. Each name has a real runtime reader in
-#: ``llm_shared.provider_registry._populate_default_providers`` -- the actual
-#: LLM-call routing path (not the adapter-listing-only AdapterRegistry).
-#: HF_TOKEN / HUGGINGFACE_API_TOKEN are the HuggingFace-hosted-model tokens
-#: read by that same registry (#15268) -- distinct from the SLM setup
-#: wizard's unrelated ``tts_hf_token`` (TTS-worker model download, migrated
-#: by Task 6a), which this module has never covered.
-LLM_PROVIDER_KEY_NAMES: frozenset[str] = frozenset(
-    {
-        "OPENAI_API_KEY",
-        "ANTHROPIC_API_KEY",
-        "GROQ_API_KEY",
-        "MISTRAL_API_KEY",
-        "OPENROUTER_API_KEY",
-        "NOUS_API_KEY",
-        "CUSTOM_OPENAI_API_KEY",
-        "HF_TOKEN",
-        "HUGGINGFACE_API_TOKEN",
-    }
-)
+#: The LLM names have their one home in ``autobot_shared``: the SLM backend reads them too (#17813).
+from autobot_shared.llm_provider_key_names import LLM_PROVIDER_KEY_NAMES
 
 #: Web-search provider credential names, the same treatment one module over
 #: (#15267): ``agent_loop.search.registry._populate_default_providers`` is

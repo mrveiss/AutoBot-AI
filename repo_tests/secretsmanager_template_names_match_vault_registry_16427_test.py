@@ -31,6 +31,7 @@ from tools.lint import _parse_cache as parse_cache
 
 _REPO_ROOT = repo_root()
 _VAULT_MODULE = _REPO_ROOT / "autobot-backend" / "services" / "provider_key_names.py"
+_LLM_NAMES_MODULE = _REPO_ROOT / "autobot_shared" / "llm_provider_key_names.py"  # #17813: shared with the SLM
 _SECRETS_MANAGER_VUE = _REPO_ROOT / "autobot-frontend" / "src" / "components" / "security" / "SecretsManager.vue"
 
 _REGISTRY_NAMES = (
@@ -51,9 +52,9 @@ _EXPECTED_VAULT_BACKED_NAMES = {
 
 
 def _live_vault_registry() -> frozenset[str]:
-    tree = parse_cache.parse(_VAULT_MODULE.read_text(encoding="utf-8"))
+    trees = [parse_cache.parse(path.read_text(encoding="utf-8")) for path in (_VAULT_MODULE, _LLM_NAMES_MODULE)]
     names: set[str] = set()
-    for node in ast.walk(tree):
+    for node in (node for tree in trees for node in ast.walk(tree)):
         # Each is `NAME: frozenset[str] = frozenset({...})` -- an AnnAssign,
         # not a bare Assign, because of the type annotation.
         if not isinstance(node, ast.AnnAssign) or not isinstance(node.target, ast.Name):

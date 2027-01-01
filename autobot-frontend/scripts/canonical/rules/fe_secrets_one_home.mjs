@@ -40,12 +40,12 @@ export const HOMES = [
 
 //: Files that read names only, each with what for. A call that writes is still a hit in them.
 export const READERS = {
-  "autobot-frontend/src/components/settings/ApiKeySetupWizard.vue": "shows which required keys are stored; links to /secrets",
   "autobot-frontend/src/components/ui/HostSelectionDialog.vue": "offers the stored hosts; links to /secrets",
   "autobot-frontend/src/composables/analytics/useSourceRegistry.ts": "offers the stored credentials for a code source",
   "autobot-frontend/src/views/llc/ProjectBrowserView.vue": "offers the stored credentials for a repository link",
   "autobot-slm-frontend/src/components/common/SecretsHomeLink.vue": "says whether a key is stored; links to the SLM's secrets page",
   "autobot-slm-frontend/src/composables/useWizardSecretStatus.ts": "says whether the setup wizard's key is stored",
+  "autobot-slm-frontend/src/composables/useProviderKeyStatus.ts": "says which provider keys the main backend holds",
 };
 
 //: Giving a secret to the members of a chat session: the dialog is in a home folder, these carry its call.

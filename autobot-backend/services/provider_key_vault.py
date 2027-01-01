@@ -6,8 +6,8 @@
 
 First-time-setup flow: an admin captures a provider key (OpenAI, Anthropic,
 HuggingFace, ...) through the API-key setup wizard
-(``autobot-frontend/src/components/settings/ApiKeySetupWizard.vue``), which
-posts to the legacy ``POST /api/secrets/`` endpoint (``api/secrets.py``) --
+(whose status screen is now the admin console's ``ProviderKeysSettings.vue``),
+which posted to the legacy ``POST /api/secrets/`` endpoint (``api/secrets.py``) --
 today's *only* write path for these values, since ``SecretUpdateRequest`` has
 no ``value`` field (rotation is delete+recreate). This module adds two halves
 that endpoint never had:

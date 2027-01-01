@@ -19,3 +19,17 @@ class DependentRolesResponse(BaseModel):
     """Secret key to dependent-role mapping used by the apply-secrets action."""
 
     mapping: dict[str, list[str]]
+
+
+class ProviderKeyState(BaseModel):
+    """Whether the main backend's System vault holds a provider key of this name."""
+
+    name: str
+    stored: bool
+
+
+class ProviderKeyStatusResponse(BaseModel):
+    """Every known provider key name; ``keys`` is empty when the vault cannot be read, which proves no absence."""
+
+    vault_readable: bool
+    keys: list[ProviderKeyState]

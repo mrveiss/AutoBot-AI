@@ -35,12 +35,9 @@ def test_no_setting_names_a_model() -> None:
         assert "tts_model_id" not in text and "TTS_MODEL_ID" not in text, path.name
 
 
-@pytest.mark.parametrize(
-    "links", ["autobot-frontend/src/constants/keySourceLinks.ts", "autobot-slm-frontend/src/constants/modelLinks.ts"]
-)
-def test_the_licence_link_opens_the_model_that_runs(links: str) -> None:
+def test_the_licence_link_opens_the_model_that_runs() -> None:
     """The setup wizard asked people to accept the licence of a model the worker never loads (#23921)."""
-    text = (repo_root() / links).read_text(encoding="utf-8")
+    text = (repo_root() / "autobot-slm-frontend/src/constants/modelLinks.ts").read_text(encoding="utf-8")
     linked = re.findall(r"https://huggingface\.co/([\w./-]+)", text)
     assert [page for page in linked if page != "settings/tokens"] == [_ENGINE_MODEL]
 

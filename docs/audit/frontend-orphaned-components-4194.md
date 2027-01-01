@@ -117,6 +117,7 @@ Component is imported at the top of KnowledgeBrowser.vue but never referenced in
 
 > Since #17813 the feature flag components named below live in the SLM (`views/settings/admin/`), under
 > `FeatureFlagsSettings.vue`; the table is the record of the audit.
+> `ConnectionSettingsPanel` is there too, as `DesktopConnectionSettings.vue`.
 
 The following 16 components are properly wired with active imports and template usage:
 

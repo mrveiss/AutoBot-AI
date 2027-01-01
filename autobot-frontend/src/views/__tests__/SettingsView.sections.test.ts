@@ -30,7 +30,6 @@ import PushNotificationSettingsPanel from '@/components/settings/PushNotificatio
 import DeviceManagementPanel from '@/components/profile/DeviceManagementPanel.vue'
 import TelemetrySettingsPanel from '@/components/settings/TelemetrySettingsPanel.vue'
 import MemoryPrivacyPanel from '@/components/settings/MemoryPrivacyPanel.vue'
-import ConnectionSettingsPanel from '@/components/desktop/ConnectionSettingsPanel.vue'
 
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
 const view = { render: () => null }
@@ -69,17 +68,21 @@ describe('the preferences after the split (#17813)', () => {
     for (const panel of panels) expect(wrapper.findComponent(panel).exists()).toBe(true)
   })
 
-  it.each([
-    ['user', false],
-    ['admin', true],
-  ] as const)('the Connection section gives the %s the reachability test (connection settings: %s)', async (role, panel) => {
+  it.each(['user', 'admin'] as const)('the Connection section gives the %s the reachability test', async (role) => {
     const wrapper = preferences(role)
     await wrapper.findAll('.settings-tab').find((button) => button.text() === S.connection.title)!.trigger('click')
     expect(wrapper.find('[data-testid="test-backend-connection"]').exists()).toBe(true)
-    expect(wrapper.findComponent(ConnectionSettingsPanel).exists()).toBe(panel)
   })
 
-  it('offers even an administrator no feature flag or Telegram tab: those are in the admin console', () => {
+  it.each(['user', 'admin'] as const)('the API Keys section gives the %s no key wizard', async (role) => {
+    const wrapper = preferences(role)
+    await wrapper.findAll('.settings-tab').find((button) => button.text() === S.apiKeys.stepKeys)!.trigger('click')
+    // the panel stays: it holds the person's own provider accounts
+    expect(wrapper.findComponent(ProviderAccountsSection).exists()).toBe(true)
+    expect(wrapper.find('.open-wizard-btn').exists()).toBe(false)
+  })
+
+  it('offers even an administrator only these tabs: the installation-wide ones are in the admin console', () => {
     const tabs = preferences('admin').findAll('.settings-tab').map((button) => button.text())
     // the sections above, plus Connection: a tab added or brought back shows here
     expect(tabs).toHaveLength(SECTIONS.length + 1)

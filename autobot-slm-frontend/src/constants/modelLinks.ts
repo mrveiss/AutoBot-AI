@@ -6,3 +6,6 @@
 export const VOICE_MODEL_LICENCE_LINK = 'https://huggingface.co/kyutai/pocket-tts'
 /** Where the access token for the model downloads is created. */
 export const MODEL_TOKENS_URL = 'https://huggingface.co/settings/tokens'
+/** Where each cloud provider's API key is created. */
+export const OPENAI_KEYS_URL = 'https://platform.openai.com/api-keys'
+export const ANTHROPIC_KEYS_URL = 'https://console.anthropic.com/'

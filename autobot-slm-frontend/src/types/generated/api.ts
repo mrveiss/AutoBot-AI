@@ -4405,6 +4405,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/secrets/provider-keys/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_provider_key_status_api_secrets_provider_keys_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/secrets/vault/rotation/abort": {
         parameters: {
             query?: never;
@@ -10068,6 +10084,24 @@ export interface components {
             id: string;
             /** Title */
             title: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** ProviderKeyState */
+        ProviderKeyState: {
+            /** Name */
+            name: string;
+            /** Stored */
+            stored: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /** ProviderKeyStatusResponse */
+        ProviderKeyStatusResponse: {
+            /** Keys */
+            keys: components["schemas"]["ProviderKeyState"][];
+            /** Vault Readable */
+            vault_readable: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -22765,6 +22799,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_provider_key_status_api_secrets_provider_keys_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderKeyStatusResponse"];
                 };
             };
         };

@@ -184,7 +184,6 @@ The split is deliberate and low-risk today. `ApiClient` is well-tested for mutat
 | `useManPages` | GET man page, inline result |
 | `useKnowledgeCategories` | GET categories, inline result |
 | `useVncControls` | 7 desktop-control commands — click, type, key, scroll, drag, screenshot, clipboard |
-| `useVncConnection` | Load/update connection settings; `loadMetrics` has no loading flag |
 | `usePlugins` | Load and discover plugins; lifecycle mutations call `listPlugins()` after |
 | `useKnowledgeCollaboration` | Hierarchical knowledge access control mutations |
 | `useKnowledgeGraph` | Graph data mutations |

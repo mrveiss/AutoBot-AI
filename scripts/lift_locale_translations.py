@@ -153,6 +153,10 @@ KEY_MAPPINGS: dict[str, str] = {
     "settings.schedulers.defaultLabel": "schedulers.defaultLabel",
     "settings.schedulers.on": "schedulers.on",
     "settings.schedulers.off": "schedulers.off",
+    # The desktop connection and provider key screens (#17813): `desktop.connectionSettings` and the remaining
+    # `settings.apiKeys` strings stay in the main app as lift sources.
+    "settings.desktopConnection.running": "desktop.connectionSettings.running",
+    "settings.desktopConnection.loading": "desktop.connectionSettings.loading",
 }
 
 #: How dominant one translation must be among disagreeing candidates.

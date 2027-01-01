@@ -79,7 +79,6 @@ const WAIVED_FILES = new Map([
   ["autobot-frontend/src/components/profile/DeviceManagementPanel.vue", { count: 3, pr: "#19907" }],
   ["autobot-frontend/src/components/security/SecretsManager.vue", { count: 3, pr: "#19907" }],
   ["autobot-frontend/src/components/security/ThreatIntelligenceDashboard.vue", { count: 1, pr: "#19907" }],
-  ["autobot-frontend/src/components/settings/ApiKeySetupWizard.vue", { count: 8, pr: "#19907" }],
   ["autobot-frontend/src/components/settings/MemoryPrivacyPanel.vue", { count: 3, pr: "#19907" }],
   ["autobot-frontend/src/components/settings/ProviderOAuthConnect.vue", { count: 10, pr: "#19907" }],
   ["autobot-frontend/src/components/vision/GUIAutomationControls.vue", { count: 1, pr: "#19907" }],

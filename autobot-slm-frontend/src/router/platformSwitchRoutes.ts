@@ -28,4 +28,16 @@ export const platformSwitchRoutes: RouteRecordRaw[] = [
     component: () => import('@/views/settings/admin/TelegramSettings.vue'),
     meta: { title: 'Telegram', parent: 'settings', admin: true },
   },
+  {
+    path: 'admin/desktop-connection', // the desktop stream's quality and reconnects
+    name: 'settings-admin-desktop-connection',
+    component: () => import('@/views/settings/admin/DesktopConnectionSettings.vue'),
+    meta: { title: 'Desktop Connection', parent: 'settings', admin: true },
+  },
+  {
+    path: 'admin/provider-keys', // which provider keys are stored; set on the Secrets page
+    name: 'settings-admin-provider-keys',
+    component: () => import('@/views/settings/admin/ProviderKeysSettings.vue'),
+    meta: { title: 'Provider Keys', parent: 'settings', admin: true },
+  },
 ]

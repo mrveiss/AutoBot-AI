@@ -60,6 +60,29 @@ describe('SchedulerSettings (#17813)', () => {
     expect(wrapper.findComponent(BaseSwitch).props('modelValue')).toBe(false)
   })
 
+  it('does not let a list asked for before a change replace it', async () => {
+    const list = (otherOn: boolean) => ({ schedulers: [job(), { ...job(), name: 'Other Job', enabled: otherOn }] })
+    const answers: Array<(reply: unknown) => void> = []
+    let failJob: (reason: unknown) => void = () => {}
+    let passOther: (reply: unknown) => void = () => {}
+    backendClient.get.mockResolvedValueOnce(list(false))
+    backendClient.get.mockImplementationOnce(() => new Promise((resolve) => answers.push(resolve)))
+    backendClient.get.mockResolvedValue(list(true))
+    backendClient.put.mockImplementationOnce(() => new Promise((_, reject) => (failJob = reject)))
+    backendClient.put.mockImplementationOnce(() => new Promise((resolve) => (passOther = resolve)))
+    await open()
+    const switches = () => wrapper.findAllComponents(BaseSwitch)
+    await switches()[0]!.trigger('click')
+    await switches()[1]!.trigger('click')
+    failJob(HttpError.withDetail(503, 'Error', 'could not persist'))
+    await flushPromises() // the reload after the failure is now waiting
+    passOther({ name: 'Other Job', enabled: true, override_active: true })
+    await flushPromises()
+    answers[0]!(list(false)) // the older list, from before the change
+    await flushPromises()
+    expect(switches()[1]!.props('modelValue')).toBe(true)
+  })
+
   it('keeps each switch locked until its own request ends', async () => {
     backendClient.get.mockImplementation(async () => ({ schedulers: [job(), { ...job(), name: 'Other Job' }] }))
     const answers: Array<(reply: unknown) => void> = []

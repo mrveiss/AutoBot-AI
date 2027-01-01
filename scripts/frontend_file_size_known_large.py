@@ -123,7 +123,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/views/MarketplaceView.vue": 680,
     "autobot-frontend/src/views/OnboardingWizard.vue": 836,
     "autobot-frontend/src/views/PluginsView.vue": 1058,
-    "autobot-frontend/src/views/SettingsView.vue": 689,  # #17813: 739 -> 689, three sections left for the SLM
+    "autobot-frontend/src/views/SettingsView.vue": 654,  # #17813: 739 -> 654
     "autobot-frontend/src/views/VisionAutomationView.vue": 848,
     "autobot-frontend/src/views/WorkflowBuilderView.vue": 2120,  # #21520: 2142 -> 2120; #21043; #17677; #13421
     "autobot-frontend/src/views/llc/CompanyCreationWizard.vue": 826,  # #22965: 909 -> 826

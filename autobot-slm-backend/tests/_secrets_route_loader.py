@@ -21,6 +21,8 @@ import types
 from unittest.mock import MagicMock
 
 import autobot_shared.http_refusal  # noqa: F401 -- real before the stubs, so the route answers with the real texts
+import autobot_shared.llm_provider_key_names  # noqa: F401 -- real before the stubs: the route reads the real names
+from autobot_shared.auth import permissions
 from autobot_shared.paths import project_root
 
 # The real enums (a dependency-free module models.database re-exports), so models/schemas.py builds
@@ -37,6 +39,7 @@ _STUB_MODULE_NAMES = (
     "models",
     "models.database",
     "models.schemas",
+    "models.schemas_secrets",
     "services",
     "services.auth",
     "services.database",
@@ -86,17 +89,21 @@ def _install_stubs() -> None:
 
 
 def _real_load_schemas() -> None:
-    """Real ``models/schemas.py`` so ``response_model=SecretResponse`` etc. are genuine pydantic models."""
-    spec = importlib.util.spec_from_file_location("models.schemas", _BACKEND_ROOT / "models" / "schemas.py")
-    schemas = importlib.util.module_from_spec(spec)
-    schemas.__package__ = "models"
-    sys.modules["models.schemas"] = schemas
-    spec.loader.exec_module(schemas)
-    sys.modules["models"].schemas = schemas
+    """Real ``models/schemas*.py`` so ``response_model=SecretResponse`` etc. are genuine pydantic models."""
+    for name in ("schemas", "schemas_secrets"):
+        spec = importlib.util.spec_from_file_location(f"models.{name}", _BACKEND_ROOT / "models" / f"{name}.py")
+        schemas = importlib.util.module_from_spec(spec)
+        schemas.__package__ = "models"
+        sys.modules[f"models.{name}"] = schemas
+        spec.loader.exec_module(schemas)
+        setattr(sys.modules["models"], name, schemas)
 
 
-def load_secrets_route(module_name: str):
-    """``api/secrets.py`` loaded under *module_name*; every stub it needed is removed again on return."""
+def load_secrets_route(module_name: str, require_permission=None):
+    """``api/secrets.py`` loaded under *module_name*; every stub it needed is removed again on return.
+
+    With *require_permission* (the real gate's factory) the routes are guarded by it and the real permissions.
+    """
     import fastapi  # noqa: F401
     import pydantic  # noqa: F401
     import typing_extensions  # noqa: F401 — must stay real; fastapi's own compat layer uses it
@@ -104,6 +111,9 @@ def load_secrets_route(module_name: str):
     saved = {name: sys.modules.get(name) for name in _STUB_MODULE_NAMES}
     try:
         _install_stubs()
+        if require_permission is not None:
+            sys.modules["services.auth"].require_permission = require_permission
+            sys.modules["autobot_shared.auth.permissions"] = permissions
         _real_load_schemas()
         spec = importlib.util.spec_from_file_location(module_name, _BACKEND_ROOT / "api" / "secrets.py")
         module = importlib.util.module_from_spec(spec)

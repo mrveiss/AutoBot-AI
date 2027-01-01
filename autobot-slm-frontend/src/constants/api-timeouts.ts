@@ -67,6 +67,13 @@ export const SYNC_RUN_ERROR_LIMIT = getEnvPositiveInt(import.meta.env, 'VITE_SLM
  */
 export const POLL_CONSECUTIVE_ERROR_LIMIT = getEnvPositiveInt(import.meta.env, 'VITE_SLM_POLL_ERROR_LIMIT', 5)
 
+/** How often the desktop connection screen reads the VNC server's state (#17813). */
+export const CONNECTION_METRICS_POLL_MS = getEnvPositiveInt(
+  import.meta.env,
+  'VITE_SLM_CONNECTION_METRICS_POLL_MS',
+  10_000
+)
+
 /**
  * `GET /skills/governance/approvals` when issued from `useSkillGovernance`'s
  * approval poll (#951), which runs on a **30-second** `setInterval`.

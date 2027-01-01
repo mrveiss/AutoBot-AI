@@ -15,6 +15,7 @@ import uuid
 from datetime import datetime
 from typing import Any, List, NamedTuple
 
+import aiohttp
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -23,6 +24,7 @@ from typing_extensions import Annotated
 
 from autobot_shared.auth.permissions import Permission
 from autobot_shared.http_refusal import refusal_text
+from autobot_shared.llm_provider_key_names import LLM_PROVIDER_KEY_NAMES
 from autobot_shared.security.redaction import safe_log_text
 from models.database import Node, SystemSecret
 from models.schemas import (
@@ -32,7 +34,7 @@ from models.schemas import (
     SecretResponse,
     SecretUpdate,
 )
-from models.schemas_secrets import DependentRolesResponse
+from models.schemas_secrets import DependentRolesResponse, ProviderKeyState, ProviderKeyStatusResponse
 from services import slm_vault
 from services.ansible_secrets import _DEPENDENT_ROLES_BY_KEY
 from services.api_key_pepper import HMAC_PEPPER_KEY, invalidate_pepper_cache
@@ -49,6 +51,7 @@ from services.system_secrets_vault import (
     record_backend_copy_tombstone,
     retrieve_secret,
 )
+from user_management.services import vault_client
 from user_management.services.vault_client import VaultClientError
 
 logger = logging.getLogger(__name__)
@@ -346,6 +349,23 @@ async def get_dependent_roles_mapping(
     show the "Apply to services" action for a given secret key.
     """
     return DependentRolesResponse(mapping=_DEPENDENT_ROLES_BY_KEY)
+
+
+@router.get("/provider-keys/status", response_model=ProviderKeyStatusResponse)
+async def get_provider_key_status(
+    _: Annotated[dict, Depends(require_permission(Permission.SECURITY_MANAGE))],
+) -> ProviderKeyStatusResponse:
+    """Which provider keys the main backend's System vault holds: names and yes/no, never a value (#17813).
+
+    A vault that cannot be listed is ``vault_readable=False`` with no keys, never a list of absent ones.
+    """
+    try:
+        held = {entry.get("name") for entry in await vault_client.vault_list()}
+    except (VaultClientError, aiohttp.ClientError, TimeoutError) as exc:
+        logger.warning("Provider key status: the System vault could not be listed (%s)", type(exc).__name__)
+        return ProviderKeyStatusResponse(vault_readable=False, keys=[])
+    keys = [ProviderKeyState(name=name, stored=name in held) for name in sorted(LLM_PROVIDER_KEY_NAMES)]
+    return ProviderKeyStatusResponse(vault_readable=True, keys=keys)
 
 
 @router.get("/{key}", response_model=SecretResponse)

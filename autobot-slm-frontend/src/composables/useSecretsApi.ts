@@ -40,9 +40,16 @@ export type ApplySecretsResult = components['schemas']['ApplySecretsResponse']
  */
 export type DependentRolesResponse = components['schemas']['DependentRolesResponse']
 
+/** `GET /secrets/provider-keys/status`: which provider keys the main backend's System vault holds (#17813). */
+export type ProviderKeyStatusResponse = components['schemas']['ProviderKeyStatusResponse']
+
 export function useSecretsApi() {
   async function listSecrets(): Promise<SecretResponse[]> {
     return slmApiClient.get<SecretResponse[]>('/secrets')
+  }
+
+  async function getProviderKeyStatus(): Promise<ProviderKeyStatusResponse> {
+    return slmApiClient.get<ProviderKeyStatusResponse>('/secrets/provider-keys/status')
   }
 
   async function createSecret(data: SecretCreate): Promise<SecretResponse> {
@@ -78,6 +85,7 @@ export function useSecretsApi() {
     updateSecret,
     deleteSecret,
     getDependentRolesMapping,
+    getProviderKeyStatus,
     applySecret,
   }
 }

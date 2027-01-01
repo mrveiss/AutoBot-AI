@@ -44,9 +44,10 @@ Each simpler signal was measured over the 121 screens (every view and every comp
 | every route of the screen requires an administrator | misses `SettingsView` | kept, as the `route` rule |
 | a component whose every call with a known route requires an administrator, anywhere | misses `AdminPermissionScopesView` and `AdminSandboxView` | also flags 40 components that are not listed surfaces and are shown by a screen that is not listed, upkeep panels among them; kept for the preferences, as the `panel` rule, and for a whole screen, as the `backend` rule |
 
-Together the rules flagged all six when measured. Inside `SettingsView` they flag panels of `apikeys` and `connection`,
-and the API key wizard, which stands outside the sections (the feature flag and Telegram sections have since moved). They flag nothing in `appearance`, `language`,
-`voice`, `webresearch`, `notifications`, `privacy`, `devices` and `presets`.
+Together the rules flagged all six when measured. Inside `SettingsView` they now flag one panel, the superadmin's
+shared-token revoke under `apikeys`; the feature flag and Telegram sections, the connection settings and the API key
+wizard have moved. They flag nothing in `appearance`, `language`, `voice`, `webresearch`, `connection`,
+`notifications`, `privacy`, `devices` and `presets`.
 
 ## The list of what exists today
 
@@ -82,11 +83,24 @@ them should answer ordinary users is a separate decision, made route by route.
 | business intelligence, conversation flow, log patterns, performance, pre-commit hooks | `/advanced/*`, `/analytics/cost`, `/analytics/agents`, `/analytics/behavior`, `/analytics/export`, `/conversation-flow`, `/log-patterns`, `/performance`, `/precommit` |
 | threat intelligence and its settings, audit logs, error monitoring | `/security/*`, `/admin/event-logs`, `/errors/*` |
 | browser automation, experiments | `/browser/*`, `/research-browser/*`, `/autoresearch/*` |
-| preferences: connection settings, API key wizard | `/vnc/connection/*`, `/secrets/` |
+| preferences: shared sign-in token revoke | `/llm-auth/{provider}/shared` |
 
-The Connection section itself stays for everybody: its backend reachability test needs no role. The two preference
-panels stay in the list above although they are hidden, because the guard does not read `v-if`; they leave when they
-move.
+The revoke panel stays in the list although it is shown to a superadmin only, because the guard does not read `v-if`.
+
+Settings > Provider Keys asks two places whether a key is stored: the SLM's `GET /secrets/provider-keys/status`,
+which lists the main backend's System vault with the SLM's service identity and answers name and yes/no for the names
+in `autobot_shared/llm_provider_key_names.py`, and the main backend's `GET /secrets/` for its file store.
+
+### What cannot move to the SLM yet (#17813)
+
+The system-wide provider accounts and the shared-token revoke stay in the main app's preferences. An SLM session does
+not carry what their routes ask for:
+
+- the revoke requires a superadmin (`api/provider_auth.py`), and an SLM session's role is `admin` or `user`
+  (`services/api_key_authority.py`, `role_for_user`);
+- a system-wide account belongs to the caller's organisation (`api/provider_auth_scope.py`, `subject_for`), and an SLM
+  session names none, so it would read and write the shared token instead of the organisation's;
+- a redirect sign-in must return to the main app's callback and be completed by the person who started it.
 
 ## Screens that have moved to the SLM
 
@@ -99,12 +113,14 @@ move.
 | preferences, Feature Flags section: enforcement mode, endpoint overrides, history, violation figures | Settings > Feature Flags | #17813 |
 | preferences, Feature Flags section: background scheduler switches | Settings > Schedulers | #17813 |
 | preferences, Telegram section | Settings > Telegram | #17813 |
+| preferences, Connection section: desktop connection settings | Settings > Desktop Connection | #17813 |
+| preferences, API Keys section: key setup wizard | Settings > Provider Keys | #17813 |
 
-A preference section had no address of its own, so the last three leave no redirect. An old address stays as a guarded route that sends an administrator to the SLM (`router/slmRedirectRoutes.ts`). The
+A preference section had no address of its own, so none of these leaves a redirect. An old address stays as a guarded route that sends an administrator to the SLM (`router/slmRedirectRoutes.ts`). The
 SLM's non-English locales are generated from the main app's by matching the English text
 (`scripts/lift_locale_translations.py`), so a moved screen's strings stay in the main app's locale files as the source
 for the SLM's (`admin.mcpServers`, `admin.pricing`, `sandboxFileTree`, `admin.systemHealth`, `featureFlags`, `schedulers`,
-`settings.telegramPanel`). Deleting them there loses the translations.
+`settings.telegramPanel`, `desktop.connectionSettings`, `settings.apiKeys`). Deleting them there loses the translations.
 
 ## What the guard does not see
 

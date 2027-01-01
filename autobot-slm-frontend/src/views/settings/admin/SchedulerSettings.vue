@@ -11,6 +11,7 @@ import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BaseAlert, BaseBadge, BaseButton, BaseSpinner, BaseSwitch, EmptyState, createLogger } from '@autobot/ui'
 import { autobotApiErrorMessage } from '@/composables/useAutobotApi'
+import { useLatestLoad } from '@/composables/useLatestLoad'
 import { useSchedulerTogglesApi, type SchedulerState, type SchedulerToggleResult } from '@/composables/useSchedulerTogglesApi'
 
 const NS = 'settings.schedulers'
@@ -19,24 +20,16 @@ const { t } = useI18n()
 const api = useSchedulerTogglesApi()
 
 const schedulers = ref<SchedulerState[]>([])
-const loading = ref(false)
+const { loading, error: loadError, load: readLatest } = useLatestLoad()
 const busy = ref(new Set<string>()) // every job with a request under way
-const loadError = ref('')
 const changeError = ref('')
 
-async function load(): Promise<void> {
-  loading.value = true
-  loadError.value = ''
-  try {
-    schedulers.value = await api.list()
-  } catch (err) {
+const load = () =>
+  readLatest(api.list, (list) => (schedulers.value = list), (err) => {
     schedulers.value = []
-    loadError.value = autobotApiErrorMessage(err, t(`${NS}.loadFailed`))
     logger.error('Failed to load schedulers', err)
-  } finally {
-    loading.value = false
-  }
-}
+    return autobotApiErrorMessage(err, t(`${NS}.loadFailed`))
+  })
 
 async function apply(job: SchedulerState, call: () => Promise<SchedulerToggleResult>, failed: string): Promise<void> {
   busy.value.add(job.name)
@@ -46,6 +39,8 @@ async function apply(job: SchedulerState, call: () => Promise<SchedulerToggleRes
     // by name: a reload after another job's failure may have replaced the list
     const current = schedulers.value.find((entry) => entry.name === job.name)
     if (current) Object.assign(current, { enabled: result.enabled, override_active: result.override_active })
+    // a list asked for before this change would put the old state back: ask again, which drops it
+    if (loading.value) await load()
   } catch (err) {
     logger.error('Failed to change a scheduler', err)
     changeError.value = autobotApiErrorMessage(err, t(failed, { name: job.name }))

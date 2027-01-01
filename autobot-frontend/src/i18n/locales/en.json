@@ -1072,27 +1072,17 @@
     "reset": "Reset to Defaults",
     "apiKeys": {
       "wizardTitle": "API Key Setup",
-      "selectRolesDescription": "Select the roles deployed on your nodes to see which API keys are needed.",
-      "configureKeysDescription": "These API keys are needed for the selected roles. Keys are entered only on the Secrets page; the license link covers any required model agreements.",
       "summaryDescription": "Review which API keys are configured. Add or rotate keys on the Secrets page.",
-      "noKeysRequired": "No API keys are required for the selected roles.",
       "required": "Required",
       "optional": "Optional",
       "acceptLicense": "Accept license / Get key",
-      "back": "Back",
-      "next": "Next",
-      "stepRoles": "Roles",
       "stepKeys": "API Keys",
-      "stepSummary": "Summary",
       "statusReady": "Ready",
       "statusMissing": "Missing",
       "statusSkipped": "Skipped (optional)",
       "statusUnknown": "Unknown",
       "statusLoading": "Checking...",
-      "loadingStatus": "Checking which keys are configured...",
-      "manageInSecrets": "Manage all secrets in Settings",
-      "setKeyLink": "Set this key on the Secrets page",
-      "done": "Done"
+      "setKeyLink": "Set this key on the Secrets page"
     },
     "presets": {
       "title": "Slash Presets",
@@ -1115,7 +1105,6 @@
     },
     "connection": {
       "title": "Connection",
-      "desc": "Configure backend connection settings",
       "backendCheck": {
         "title": "Backend reachability",
         "description": "Run a one-shot ping to verify that the AutoBot backend is reachable from this browser. No periodic polling — manual only.",

@@ -16,16 +16,15 @@ What the list cannot show is set out in ``docs/developer/SLM_MAIN_APP_BOUNDARY.m
 
 from __future__ import annotations
 
-_MIXED = "#17811: a platform-wide section of the mixed SettingsView"
+#: Stays until an SLM session can pass the route's gate: it requires a superadmin, and the SLM issues none.
+_SUPERADMIN_ONLY = "#17813: superadmin revoke; an SLM session is never superadmin, so it cannot move yet"
 _MOVE = "#17811: a platform-wide screen"
 _ADMIN_ROUTE = "its route requires an administrator"
 
 #: ``{surface: why it is here}``. A panel reads ``<screen>#<component>``.
 RECORDED = {
     # The six surfaces named in #17811. SettingsView is one of them, by its platform-wide panels.
-    "views/SettingsView.vue#components/desktop/ConnectionSettingsPanel.vue": _MIXED,
-    "views/SettingsView.vue#components/settings/ApiKeySetupWizard.vue": _MIXED,
-    "views/SettingsView.vue#components/settings/SharedTokenRevoke.vue": _MIXED,
+    "views/SettingsView.vue#components/settings/SharedTokenRevoke.vue": _SUPERADMIN_ONLY,
     "views/AdminPermissionScopesView.vue": _MOVE,
     "views/AdminUsersView.vue": _MOVE,
     # Found by the same rule, not named in #17811.

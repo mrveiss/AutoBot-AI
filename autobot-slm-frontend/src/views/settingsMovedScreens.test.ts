@@ -28,6 +28,8 @@ const MOVED = [
   [en.settings.nav.featureFlags, '/settings/admin/feature-flags'],
   [en.settings.nav.schedulers, '/settings/admin/schedulers'],
   [en.settings.nav.telegram, '/settings/admin/telegram'],
+  [en.settings.nav.desktopConnection, '/settings/admin/desktop-connection'],
+  [en.settings.nav.providerKeys, '/settings/admin/provider-keys'],
 ]
 
 describe('the screens moved from the main app', () => {

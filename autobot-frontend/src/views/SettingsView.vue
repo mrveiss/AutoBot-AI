@@ -159,14 +159,8 @@ Issue #753: User preference management interface
               <Icon name="key" />
               {{ $t('settings.apiKeys.stepKeys') }}
             </h2>
-            <p v-if="userStore.isAdmin" class="section-description">{{ $t('settings.apiKeys.configureKeysDescription') }}</p>
           </div>
           <div class="section-content">
-            <button v-if="userStore.isAdmin" class="open-wizard-btn" @click="showApiKeyWizard = true">
-              <Icon name="magic" />
-              {{ $t('settings.apiKeys.wizardTitle') }}
-            </button>
-
             <!-- #10551: Provider subscription / OAuth sign-in affordance -->
             <div class="provider-auth-section">
               <h3 class="provider-auth-heading">{{ $t('settings.providerAuth.heading') }}</h3>
@@ -184,7 +178,6 @@ Issue #753: User preference management interface
               <Icon name="plug" />
               {{ $t('settings.connection.title') }}
             </h2>
-            <p v-if="userStore.isAdmin" class="section-description">{{ $t('settings.connection.desc') }}</p>
           </div>
           <div class="section-content">
             <!-- Backend reachability check (#6964 wire-in for apiClient.validateConnection, resolves #6845) -->
@@ -237,7 +230,6 @@ Issue #753: User preference management interface
                 </p>
               </div>
             </div>
-            <ConnectionSettingsPanel v-if="userStore.isAdmin" />
           </div>
         </section>
 
@@ -302,7 +294,6 @@ Issue #753: User preference management interface
         </section>
       </div>
 
-    <ApiKeySetupWizard v-if="userStore.isAdmin" v-model="showApiKeyWizard" @saved="onApiKeysSaved" />
     </div>
   </div>
 </template>
@@ -315,9 +306,7 @@ import UiModeSettingsCard from '@/components/settings/UiModeSettingsCard.vue'
 import LanguageSettingsPanel from '@/components/settings/LanguageSettingsPanel.vue'
 import VoiceSettingsPanel from '@/components/settings/VoiceSettingsPanel.vue'
 import WebResearchStatus from '@/components/knowledge/WebResearchStatus.vue'
-import ApiKeySetupWizard from '@/components/settings/ApiKeySetupWizard.vue'
 import ProviderAccountsSection from '@/components/settings/ProviderAccountsSection.vue'
-import ConnectionSettingsPanel from '@/components/desktop/ConnectionSettingsPanel.vue'
 import PresetsSettingsPanel from '@/components/settings/PresetsSettingsPanel.vue'
 import PushNotificationSettingsPanel from '@/components/settings/PushNotificationSettingsPanel.vue'
 import DeviceManagementPanel from '@/components/profile/DeviceManagementPanel.vue'
@@ -348,8 +337,6 @@ const route = useRoute()
 onMounted(() => {
   if (route.query.tab === 'apikeys') activeTab.value = 'apikeys'
 })
-const showApiKeyWizard = ref(false)
-
 // Backend reachability check (#6964 wire-in for apiClient.validateConnection, resolves #6845)
 const isChecking = ref(false)
 const lastResult = ref<boolean | null>(null)
@@ -380,10 +367,6 @@ async function testBackendConnection(): Promise<void> {
     lastTestedAt.value = formatLocalTime(new Date())
     isChecking.value = false
   }
-}
-
-function onApiKeysSaved(): void {
-  logger.info('API keys saved successfully')
 }
 </script>
 
@@ -577,24 +560,6 @@ function onApiKeysSaved(): void {
     padding: var(--spacing-2) var(--spacing-3);
   }
 }
-.open-wizard-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-sm);
-  padding: var(--spacing-md) var(--spacing-lg);
-  background: var(--color-primary);
-  color: var(--text-on-primary);
-  border: none;
-  border-radius: var(--radius-md, 8px);
-  font-weight: 500;
-  cursor: pointer;
-  transition: opacity var(--duration-200);
-}
-
-.open-wizard-btn:hover {
-  opacity: 0.9;
-}
-
 /* ============================================
  * BACKEND REACHABILITY CHECK (#6964)
  * ============================================ */
