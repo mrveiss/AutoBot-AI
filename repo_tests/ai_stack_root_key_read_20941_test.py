@@ -16,6 +16,7 @@ import jinja2
 import yaml
 from repo_tests._paths import repo_root
 
+from testkit.ansible_tasks import walk_tasks
 from tools.lint._comment_syntax import code_lines
 
 ANSIBLE = repo_root() / "autobot-slm-backend" / "ansible"
@@ -37,15 +38,6 @@ def _tasks(path: Path) -> list[dict]:
     return loaded
 
 
-def _walk(tasks):
-    """Every task, descending into block/rescue/always."""
-    for task in tasks or []:
-        if isinstance(task, dict):
-            yield task
-            for key in ("block", "rescue", "always"):
-                yield from _walk(task.get(key))
-
-
 def _include_target(task: dict) -> str | None:
     module = task.get("ansible.builtin.include_tasks")
     return module.get("file") if isinstance(module, dict) else module
@@ -55,7 +47,7 @@ def _tagged_includes_without_apply(tasks) -> list[str]:
     """Tagged includes whose tags do not also ride `apply:` -- under --tags they gate only the include."""
     return [
         f"{t.get('name')} -> {_include_target(t)}"
-        for t in _walk(tasks)
+        for t in walk_tasks(tasks)
         if "ansible.builtin.include_tasks" in t and t.get("tags") and not set(t["tags"]) <= _apply_tags(t)
     ]
 
@@ -96,14 +88,18 @@ def test_every_tagged_include_feeding_an_env_render_applies_its_tags() -> None:
     seen = 0
     for path in _ENV_FEEDING:
         tasks = _tasks(path)
-        seen += sum("ansible.builtin.include_tasks" in t for t in _walk(tasks))
+        seen += sum("ansible.builtin.include_tasks" in t for t in walk_tasks(tasks))
         assert _tagged_includes_without_apply(tasks) == [], f"{path.name}: tags on the include only"
     assert seen >= 15, f"only {seen} includes inspected: the file list moved, re-point this guard"
 
 
 def test_the_redis_credential_read_applies_its_tags_in_both_roles() -> None:
     for path in (AI_ENV, BACKEND_TASKS / "main.yml", BACKEND_TASKS / "env_only.yml"):
-        hit = [t for t in _walk(_tasks(path)) if _include_target(t) and "read_redis_password.yml" in _include_target(t)]
+        hit = [
+            t
+            for t in walk_tasks(_tasks(path))
+            if _include_target(t) and "read_redis_password.yml" in _include_target(t)
+        ]
         assert hit and all(_apply_tags(t) >= set(t["tags"]) for t in hit), path.name
 
 
@@ -190,7 +186,7 @@ def test_the_refusal_sits_between_the_read_and_the_first_render() -> None:
 def _undiffed_templates(tasks) -> list[str]:
     return [
         str(t["name"])
-        for t in _walk(tasks)
+        for t in walk_tasks(tasks)
         if isinstance(t.get("ansible.builtin.template"), dict)
         if t["ansible.builtin.template"].get("src") in _ENV_TEMPLATES
         if t.get("diff") is not False
@@ -204,7 +200,7 @@ def test_every_env_render_in_both_roles_hides_its_diff() -> None:
         rendered += sum(
             isinstance(t.get("ansible.builtin.template"), dict)
             and t["ansible.builtin.template"].get("src") in _ENV_TEMPLATES
-            for t in _walk(tasks)
+            for t in walk_tasks(tasks)
         )
         assert _undiffed_templates(tasks) == [], f"{path.name}: an env render would print its secrets under --diff"
     assert rendered == 5, f"expected the 5 env renders (2 ai-stack, 3 backend), found {rendered}"

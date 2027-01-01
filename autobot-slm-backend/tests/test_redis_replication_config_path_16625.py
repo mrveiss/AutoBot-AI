@@ -15,6 +15,7 @@ from pathlib import Path
 import yaml
 
 from autobot_shared.testfile_names import is_test_filename
+from testkit.ansible_tasks import walk_tasks
 
 _SLM = Path(__file__).resolve().parents[1]
 _ROLES = _SLM / "ansible" / "roles"
@@ -26,13 +27,7 @@ def _yaml(rel: str):
 
 
 def _tasks(tasks: list[dict]) -> list[dict]:
-    """Every task, those inside blocks included."""
-    flat: list[dict] = []
-    for task in tasks:
-        flat.append(task)
-        for part in ("block", "rescue", "always"):
-            flat += _tasks(task.get(part, []))
-    return flat
+    return list(walk_tasks(tasks))
 
 
 def _module_args(tasks: list[dict], module: str) -> list[dict]:

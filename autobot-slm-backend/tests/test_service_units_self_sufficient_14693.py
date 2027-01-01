@@ -36,7 +36,14 @@ import pytest
 
 yaml = pytest.importorskip("yaml")
 
-from testkit.ansible_tasks import INCLUDE_KEYS, included_file, leaf_tasks, walk_tasks  # noqa: E402
+from testkit.ansible_tasks import (  # noqa: E402
+    INCLUDE_KEYS,
+    child_lists,
+    included_file,
+    leaf_tasks,
+    walk_tasks,
+    walk_with_ancestors,
+)
 
 _ANSIBLE = Path(__file__).resolve().parents[1] / "ansible"
 _SERVICE_UNITS = _ANSIBLE / "roles" / "slm_manager" / "tasks" / "service_units.yml"
@@ -217,20 +224,12 @@ def test_play_one_still_includes_the_shared_task_file() -> None:
     assert includes, "no play includes service_units.yml — the self-update path renders no unit again"
 
 
-def _silent_about_privilege(tasks: list, inherited: bool = False) -> list[str]:
-    """Names of the tasks that act on a node and neither set `become` nor sit in a block that does.
-
-    `become: false` is an answer. A task delegated to localhost runs in the code tree as the account that
-    started the run, which owns it.
-    """
+def _silent_about_privilege(tasks: list) -> list[str]:
     silent = []
-    for task in tasks:
-        declared = inherited or "become" in task
-        parts = [task[key] for key in ("block", "rescue", "always") if task.get(key)]
-        for part in parts:
-            silent += _silent_about_privilege(part, declared)
+    for task, above in walk_with_ancestors(tasks):
+        declared = any("become" in node for node in (*above, task))
         control = {str(key).rsplit(".", 1)[-1] for key in task} & _CONTROL
-        if not (parts or declared or control or task.get("delegate_to") == "localhost"):
+        if not (any(child_lists(task)) or declared or control or task.get("delegate_to") == "localhost"):
             silent.append(task.get("name", "<unnamed>"))
     return silent
 

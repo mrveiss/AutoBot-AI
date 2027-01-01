@@ -37,12 +37,13 @@ from repo_tests._reach import declare
 
 yaml = pytest.importorskip("yaml")
 
+from testkit.ansible_tasks import walk_tasks  # noqa: E402
+
 _ANSIBLE = repo_root() / "autobot-slm-backend" / "ansible"
 _HELPER = _ANSIBLE / "roles" / "_shared" / "tasks" / "add_apt_repository_idempotent.yml"
 _MODULES = ("ansible.builtin.apt_repository", "apt_repository")
 #: Keys whose value is itself a task list. A task moved into one of these is still a
 #: task, but a top-level-only scan reports a population of zero for it (#17897).
-_NESTING_KEYS = ("block", "rescue", "always")
 #: Floor on the whole parsed task list, not on the matches. Measured: the helper holds
 #: 9 top-level tasks and 13 once ``block``/``rescue`` are descended into, so this leaves
 #: 3 of headroom for ordinary edits. A floor rather than an exact count because seven
@@ -74,16 +75,7 @@ def _walk(tasks: object) -> list[dict]:
     found carries the retry budget" would have PASSED on the empty set, certifying
     a property of nothing. So traversal and the floor below are one fix, not two.
     """
-    found: list[dict] = []
-    if not isinstance(tasks, list):
-        return found
-    for task in tasks:
-        if not isinstance(task, dict):
-            continue
-        found.append(task)
-        for key in _NESTING_KEYS:
-            found.extend(_walk(task.get(key)))
-    return found
+    return list(walk_tasks(tasks))
 
 
 def _add_tasks() -> list[dict]:

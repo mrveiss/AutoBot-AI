@@ -18,6 +18,7 @@ from repo_tests._ansible_tasks import named
 from repo_tests._paths import repo_root
 
 from autobot_shared.paths import resolve_project_root
+from testkit.ansible_tasks import walk_tasks
 from tools.lint._parse_cache import parse
 
 ROOT = repo_root()
@@ -31,10 +32,7 @@ def _text(path: Path) -> str:
 
 
 def _tasks(node):
-    for task in node or []:
-        yield task
-        for key in ("block", "rescue", "always", "tasks"):
-            yield from _tasks(task.get(key))
+    return walk_tasks(node or [])
 
 
 def _manager_path() -> tuple[str, str]:

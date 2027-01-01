@@ -17,6 +17,8 @@ import yaml
 from repo_tests._paths import repo_root
 from repo_tests.gpu_torch_replaces_cpu_build_19805_test import _installed_after
 
+from testkit.ansible_tasks import walk_tasks
+
 _ANSIBLE = repo_root() / "autobot-slm-backend" / "ansible"
 _PACKAGES = _ANSIBLE / "roles" / "tts-worker" / "tasks" / "packages.yml"
 _UPDATE = _ANSIBLE / "playbooks" / "update-all-nodes.yml"
@@ -31,9 +33,7 @@ def _shared(name: str) -> list[dict]:
 
 
 def _all_tasks(tasks: list[dict]) -> list[dict]:
-    """*tasks*, and the tasks inside their ``block`` and ``rescue``."""
-    inner = [t for task in tasks for key in ("block", "rescue", "always") for t in task.get(key, [])]
-    return tasks + (_all_tasks(inner) if inner else [])
+    return list(walk_tasks(tasks))
 
 
 def _task(prefix: str) -> dict:

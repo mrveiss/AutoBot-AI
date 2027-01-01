@@ -30,6 +30,8 @@ from repo_tests._ansible_tasks import ansible_yaml_files, eval_when, load_tasks,
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from testkit.ansible_tasks import walk_tasks, walk_with_ancestors
+
 _TREE = "autobot-slm-backend/ansible"
 _ANSIBLE = repo_root() / _TREE
 _UPDATE = _ANSIBLE / "playbooks" / "update-all-nodes.yml"
@@ -116,16 +118,12 @@ def _applied(task: dict, module: str) -> set[str]:
 
 def _tagged_includes(tasks: Any, inherited: frozenset[str] = frozenset()) -> Iterator[tuple[str, set[str]]]:
     """(name, tags the included tasks do not get) for every tagged dynamic include, blocks included."""
-    for task in tasks or []:
-        if not isinstance(task, dict):
-            continue
+    for task, above in walk_with_ancestors(tasks or []):
         own = _tag_set(task.get("tags"))
+        around = inherited.union(*(_tag_set(node.get("tags")) for node in above))
         for module in _DYNAMIC:
             if module in task and own:
-                yield str(task.get("name")), own - inherited - _applied(task, module)
-        for key in _NESTED:
-            if isinstance(task.get(key), list):
-                yield from _tagged_includes(task[key], inherited | own)
+                yield str(task.get("name")), own - around - _applied(task, module)
 
 
 def _sites(text: str) -> list[tuple[str, set[str]]]:
@@ -163,10 +161,7 @@ def test_every_tagged_include_passes_its_tags_on() -> None:
 
 
 def _task_tags(tasks: Any) -> Iterator[set[str]]:
-    for task in tasks or []:
-        yield _tag_set(task.get("tags"))
-        for key in _NESTED:
-            yield from _task_tags(task.get(key))
+    return (_tag_set(task.get("tags")) for task in walk_tasks(tasks or []))
 
 
 @pytest.mark.parametrize(("site", "tags"), list(_TARGET_SELECTS.items()), ids=lambda value: str(value)[:60])

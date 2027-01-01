@@ -41,6 +41,8 @@ import yaml
 from repo_tests._ansible_tasks import load_tasks, named, without_comment_lines
 from repo_tests._paths import repo_root
 
+from testkit.ansible_tasks import walk_tasks
+
 ANSIBLE = repo_root() / "autobot-slm-backend" / "ansible"
 ROLES = ANSIBLE / "roles"
 HELPER = ROLES / "_shared" / "tasks" / "add_apt_repository_idempotent.yml"
@@ -69,16 +71,6 @@ EXEMPTIONS: dict[str, str] = {}
 MAX_EXEMPTIONS = 0
 
 
-def _flattened(tasks: list[dict]) -> list[dict]:
-    """*tasks* with the tasks inside each ``block``/``rescue``/``always`` included (#19661)."""
-    found: list[dict] = []
-    for task in tasks:
-        found.append(task)
-        for key in ("block", "rescue", "always"):
-            found += _flattened([t for t in task.get(key) or [] if isinstance(t, dict)])
-    return found
-
-
 def _call_sites() -> list[tuple[str, dict]]:
     """Every ``include_tasks`` of the helper, as ``(role-relative path, task)``."""
     found: list[tuple[str, dict]] = []
@@ -87,7 +79,7 @@ def _call_sites() -> list[tuple[str, dict]]:
             tasks = load_tasks(path)
         except (AssertionError, yaml.YAMLError):
             continue
-        for task in _flattened(tasks):
+        for task in walk_tasks(tasks):
             include = str(task.get("ansible.builtin.include_tasks", task.get("include_tasks", "")))
             if HELPER_STEM in include:
                 found.append((path.relative_to(ROLES).as_posix(), task))

@@ -17,6 +17,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from testkit.ansible_tasks import walk_tasks
+
 _ANSIBLE = Path(__file__).resolve().parents[1] / "ansible"
 _ROLE = _ANSIBLE / "roles" / "frontend"
 _SHARED_VARS = _ANSIBLE / "_shared" / "vars" / "backend_scheme_port.yml"
@@ -24,18 +26,6 @@ _LOADER = "load_backend_scheme_port.yml"
 _VARS_FILE = "backend_scheme_port.yml"
 _READ_TOKENS = ("nginx-frontend.conf.j2", "frontend_upstream_backend_port", "backend_scheme_port")
 _EXPRESSION_MARKER = "backend_nginx_port | default(backend_port"
-
-
-def _flatten(node):
-    """Tasks in file order, a block's children following the block itself."""
-    if isinstance(node, list):
-        for item in node:
-            yield from _flatten(item)
-    elif isinstance(node, dict):
-        yield node
-        for key in ("block", "rescue", "always", "tasks", "pre_tasks", "post_tasks"):
-            if node.get(key):
-                yield from _flatten(node[key])
 
 
 def _is_loader(task: dict) -> bool:
@@ -54,14 +44,14 @@ def loads_not_run_under_any_tag(tasks) -> list:
     config reads an undefined variable: the same failure by another route.
     """
     return [
-        t.get("name", "<unnamed>") for t in _flatten(tasks) if _is_loader(t) and "always" not in (t.get("tags") or [])
+        t.get("name", "<unnamed>") for t in walk_tasks(tasks) if _is_loader(t) and "always" not in (t.get("tags") or [])
     ]
 
 
 def readers_without_a_load(tasks) -> list:
     """Names of tasks that read the variable (or render its template) before any task has loaded it."""
     loaded, missing = False, []
-    for task in _flatten(tasks):
+    for task in walk_tasks(tasks):
         if _is_loader(task):
             loaded = True
         elif _is_reader(task) and not loaded:
@@ -114,7 +104,7 @@ def test_every_load_site_runs_under_any_tag_selection() -> None:
         if not _is_task_file(path) and path.relative_to(_ANSIBLE).parts[0] != "playbooks":
             continue
         tasks = _load(path)
-        sites += [(path.name, t.get("name")) for t in _flatten(tasks) if _is_loader(t)]
+        sites += [(path.name, t.get("name")) for t in walk_tasks(tasks) if _is_loader(t)]
         assert loads_not_run_under_any_tag(tasks) == [], f"{path.relative_to(_ANSIBLE)}: a load without tags: [always]"
     assert {"main.yml", "code_only.yml", _LOADER} <= {name for name, _ in sites}, f"control: sites seen {sites}"
 
@@ -136,7 +126,7 @@ def test_every_play_that_reads_the_variable_lists_the_shared_file() -> None:
 def _frontend_entries() -> set:
     entries = set()
     for path in _yaml_files():
-        for task in _flatten(_load(path)):
+        for task in walk_tasks(_load(path)):
             for key in ("ansible.builtin.include_role", "include_role", "ansible.builtin.import_role", "import_role"):
                 spec = task.get(key)
                 if isinstance(spec, dict) and spec.get("name") == "frontend":

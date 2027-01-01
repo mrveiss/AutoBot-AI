@@ -19,6 +19,7 @@ import yaml
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from testkit.ansible_tasks import walk_with_ancestors
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _ANS = "autobot-slm-backend/ansible"
@@ -40,7 +41,6 @@ _MESSAGE_MODULES = (
     "ansible.builtin.assert",
     "assert",
 )
-_CHILD_LISTS = ("block", "rescue", "always", "tasks", "pre_tasks", "post_tasks", "handlers")
 
 
 class _AnsibleLoader(yaml.SafeLoader):
@@ -61,17 +61,11 @@ def _no_log_on(task: dict) -> bool:
     return value is True or (isinstance(value, (str, int)) and str(value).strip().lower() in _TRUE)
 
 
-def _tasks(node, inherited=None):
+def _tasks(node):
     """Every task, carrying a block or play's ``no_log`` to the tasks under it, as Ansible does."""
-    if isinstance(node, list):
-        for item in node:
-            yield from _tasks(item, inherited)
-    elif isinstance(node, dict):
-        task = node if inherited is None or "no_log" in node else {**node, "no_log": inherited}
-        yield task
-        for key in _CHILD_LISTS:
-            if key in node:
-                yield from _tasks(node[key], task.get("no_log"))
+    for task, above in walk_with_ancestors(node, handlers=True):
+        inherited = next((n["no_log"] for n in (task, *reversed(above)) if n.get("no_log") is not None), None)
+        yield task if inherited is None or "no_log" in task else {**task, "no_log": inherited}
 
 
 def _http_args(task: dict) -> dict | None:

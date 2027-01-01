@@ -26,6 +26,8 @@ import pytest
 yaml = pytest.importorskip("yaml")
 jinja2 = pytest.importorskip("jinja2")
 
+from testkit.ansible_tasks import walk_tasks  # noqa: E402
+
 _ANSIBLE = Path(__file__).resolve().parents[1] / "ansible"
 _REPLICATION = _ANSIBLE / "roles" / "redis-replication" / "tasks" / "main.yml"
 #: A fixture value, not a credential.
@@ -41,13 +43,9 @@ def _render(text: str, **ctx) -> str:
 
 
 def _task(path: Path, name: str) -> dict:
-    stack = list(yaml.safe_load(path.read_text(encoding="utf-8")) or [])
-    while stack:
-        item = stack.pop()
-        if isinstance(item, dict):
-            if item.get("name") == name:
-                return item
-            stack.extend(item.get("block") or [])
+    for task in walk_tasks(yaml.safe_load(path.read_text(encoding="utf-8"))):
+        if task.get("name") == name:
+            return task
     raise AssertionError(f"{path.name}: no task named {name!r}")
 
 

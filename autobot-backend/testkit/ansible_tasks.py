@@ -13,7 +13,7 @@ the include helpers landed in ``test_service_units_self_sufficient_14693.py`` an
 Placed beside the other test doubles because ``testkit`` resolves to this package for both
 backends (the SLM backend's own ``testkit/`` has no ``__init__``, so it is only reachable by path).
 
-Other walker copies are still in the tree (#23024); migrate them here rather than adding new ones.
+``repo_tests/ansible_task_walker_one_home_23024_test.py`` fails on a new hand-written walker.
 """
 
 from __future__ import annotations
@@ -28,7 +28,8 @@ INCLUDE_KEYS = (
     "import_tasks",
 )
 BLOCK_KEYS = ("block", "rescue", "always")
-_CONTAINER_KEYS = ("tasks", "pre_tasks", "post_tasks", *BLOCK_KEYS)
+#: The task lists of a play, in the order Ansible runs them.
+SECTION_KEYS = ("pre_tasks", "tasks", "post_tasks")
 
 
 def included_file(task: dict) -> str | None:
@@ -49,22 +50,40 @@ def included_file(task: dict) -> str | None:
     return None
 
 
-def walk_tasks(container) -> Iterator[dict]:
-    """Yield every task mapping in a play, block or list, including nested ones.
+def child_lists(mapping: dict, *, handlers: bool = False, rescue: bool = True) -> Iterator:
+    """The task lists nested directly in a play or block, for a walk that keeps its own state.
 
-    Descends ``tasks``, ``pre_tasks``, ``post_tasks`` and ``block``/``rescue``/``always``; a
-    guard reading only ``tasks`` reports "not found" when an include is merely moved.
+    ``handlers`` also gives a play's handlers; ``rescue=False`` leaves out the tasks that run only
+    when a block failed, so that one of them cannot satisfy a guard that asks for a step.
     """
+    for key in (*SECTION_KEYS, *(("handlers",) if handlers else ()), *BLOCK_KEYS):
+        if (rescue or key != "rescue") and mapping.get(key):
+            yield mapping[key]
+
+
+def walk_with_ancestors(
+    container, *, handlers: bool = False, rescue: bool = True, above: tuple[dict, ...] = ()
+) -> Iterator[tuple[dict, tuple[dict, ...]]]:
+    """Yield ``(mapping, ancestors)``, outermost ancestor first, for what a task inherits."""
     if isinstance(container, list):
         for item in container:
-            yield from walk_tasks(item)
+            yield from walk_with_ancestors(item, handlers=handlers, rescue=rescue, above=above)
         return
     if not isinstance(container, dict):
         return
-    yield container
-    for key in _CONTAINER_KEYS:
-        if container.get(key):
-            yield from walk_tasks(container[key])
+    yield container, above
+    for child in child_lists(container, handlers=handlers, rescue=rescue):
+        yield from walk_with_ancestors(child, handlers=handlers, rescue=rescue, above=(*above, container))
+
+
+def walk_tasks(container, *, handlers: bool = False, rescue: bool = True) -> Iterator[dict]:
+    """Yield every task mapping in a play, block or list, including nested ones.
+
+    Descends ``pre_tasks``, ``tasks``, ``post_tasks`` and ``block``/``rescue``/``always``; a
+    guard reading only ``tasks`` reports "not found" when an include is merely moved.
+    """
+    for task, _above in walk_with_ancestors(container, handlers=handlers, rescue=rescue):
+        yield task
 
 
 def leaf_tasks(container, inherited: bool = False) -> Iterator[tuple[str, bool]]:

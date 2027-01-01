@@ -35,6 +35,8 @@ from repo_tests._paths import repo_root
 
 yaml = pytest.importorskip("yaml")
 
+from testkit.ansible_tasks import walk_tasks  # noqa: E402
+
 REPO_ROOT = repo_root()
 DOCKERFILE = REPO_ROOT / "docker/backend/Dockerfile"
 ANSIBLE_TASKS = REPO_ROOT / "autobot-slm-backend/ansible/roles/backend/tasks/main.yml"
@@ -47,19 +49,7 @@ def _tasks() -> list[dict[str, Any]]:
     """Every task in the backend role, including those nested in block/rescue/always."""
     assert ANSIBLE_TASKS.is_file(), f"{ANSIBLE_TASKS} missing — this guard would pass vacuously"
     loaded = yaml.safe_load(ANSIBLE_TASKS.read_text(encoding="utf-8"))
-    out: list[dict[str, Any]] = []
-
-    def walk(items: Any) -> None:
-        if not isinstance(items, list):
-            return
-        for item in items:
-            if not isinstance(item, dict):
-                continue
-            out.append(item)
-            for key in ("block", "rescue", "always"):
-                walk(item.get(key))
-
-    walk(loaded)
+    out = list(walk_tasks(loaded))
     assert out, "parsed no tasks — the guard would pass on an empty set"
     return out
 

@@ -37,6 +37,8 @@ from unittest.mock import MagicMock as _MagicMock
 import pytest
 import yaml as _yaml
 
+from testkit.ansible_tasks import walk_tasks
+
 _SERVICES_DIR = str(_Path(__file__).parent.parent.parent / "services")
 
 _TOUCHED_KEYS = (
@@ -311,8 +313,8 @@ def test_optional_roles_are_not_required():
 # drives seed_default_roles against a mock async session to prove it refreshes a
 # stale registry-owned field on an already-seeded row (the insert-only bug).
 # ---------------------------------------------------------------------------
-import asyncio as _asyncio
-from unittest.mock import AsyncMock as _AsyncMock
+import asyncio as _asyncio  # noqa: E402
+from unittest.mock import AsyncMock as _AsyncMock  # noqa: E402
 
 
 class _Result:
@@ -536,15 +538,6 @@ def _groups_activating_ansible_role() -> dict:
 def _role_tasks(role_name: str):
     """Every task in an ansible role, including those nested in block/rescue/always."""
 
-    def walk(tasks):
-        for task in tasks or []:
-            if not isinstance(task, dict):
-                continue
-            yield task
-            for key in ("block", "rescue", "always"):
-                if isinstance(task.get(key), list):
-                    yield from walk(task[key])
-
     for candidate in (role_name, role_name.replace("-", "_")):
         tasks_dir = _ANSIBLE_DIR / "roles" / candidate / "tasks"
         if not tasks_dir.is_dir():
@@ -555,7 +548,7 @@ def _role_tasks(role_name: str):
             except _yaml.YAMLError:
                 continue
             if isinstance(parsed, list):
-                yield from walk(parsed)
+                yield from walk_tasks(parsed)
 
 
 def _ansible_role_needs_python(role_name: str) -> bool:

@@ -18,6 +18,7 @@ import yaml
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from testkit.ansible_tasks import child_lists, walk_tasks
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _ANS = "autobot-slm-backend/ansible"
@@ -26,7 +27,6 @@ _INCLUDE = "read_deployed_embedding_model.yml"
 _VAR = "AUTOBOT_EMBEDDING_MODEL"
 _TEMPLATE_TASKS = ("template", "ansible.builtin.template")
 _INCLUDE_TASKS = ("include_tasks", "ansible.builtin.include_tasks", "import_tasks", "ansible.builtin.import_tasks")
-_CHILD_LISTS = ("block", "rescue", "always", "tasks", "pre_tasks", "post_tasks", "handlers")
 
 
 def _probe_script(files: list[str]) -> str:
@@ -132,7 +132,6 @@ def _includes_read(task: dict) -> bool:
 
 
 def _unprotected(tasks: list, templates: set[str], seen: bool = False) -> list[str]:
-    """Names of render tasks with no read include earlier in their own list or an enclosing one."""
     bad: list[str] = []
     for task in tasks:
         if not isinstance(task, dict):
@@ -140,9 +139,9 @@ def _unprotected(tasks: list, templates: set[str], seen: bool = False) -> list[s
         seen = seen or _includes_read(task)
         if _renders(task, templates) and not seen:
             bad.append(str(task.get("name", "<unnamed>")))
-        for key in _CHILD_LISTS:
-            if isinstance(task.get(key), list):
-                bad += _unprotected(task[key], templates, seen)
+        for nested in child_lists(task, handlers=True):
+            if isinstance(nested, list):
+                bad += _unprotected(nested, templates, seen)
     return bad
 
 
@@ -172,14 +171,7 @@ def _scan(root: Path) -> tuple[dict[str, list[str]], int]:
 
 
 def _count_renders(tasks: list, templates: set[str]) -> int:
-    total = 0
-    for task in tasks:
-        if isinstance(task, dict):
-            total += _renders(task, templates)
-            for key in _CHILD_LISTS:
-                if isinstance(task.get(key), list):
-                    total += _count_renders(task[key], templates)
-    return total
+    return sum(_renders(task, templates) for task in walk_tasks(tasks, handlers=True))
 
 
 def test_the_variable_is_carried_by_the_known_template_only() -> None:

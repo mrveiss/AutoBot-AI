@@ -8,17 +8,11 @@ import pytest
 import yaml
 from repo_tests._paths import repo_root
 
+from testkit.ansible_tasks import walk_tasks
+
 _TASKS = repo_root() / "autobot-slm-backend" / "ansible" / "roles" / "backend" / "tasks"
 #: Every task file in the role that renders the env file; env_only.yml is the one the updater runs.
 _RENDERERS = ("main.yml", "env_only.yml")
-
-
-def _walk(tasks: list) -> list[dict]:
-    found = []
-    for task in tasks:
-        found.append(task)
-        found += _walk(task.get("block") or [])
-    return found
 
 
 def _env_renders(tasks: list[dict]) -> list[dict]:
@@ -28,7 +22,7 @@ def _env_renders(tasks: list[dict]) -> list[dict]:
 
 @pytest.mark.parametrize("name", _RENDERERS)
 def test_the_env_render_keeps_no_backup(name: str) -> None:
-    renders = _env_renders(_walk(yaml.safe_load((_TASKS / name).read_text(encoding="utf-8"))))
+    renders = _env_renders(walk_tasks(yaml.safe_load((_TASKS / name).read_text(encoding="utf-8"))))
     assert renders, "no env render found; this test reads nothing"
     assert [r["dest"] for r in renders if r.get("backup")] == []
 
@@ -41,4 +35,4 @@ def test_the_list_of_renderers_is_complete() -> None:
 
 def test_contrast_a_backup_is_seen() -> None:
     task = {"ansible.builtin.template": {"src": "backend.env.j2", "dest": "/x/.env", "backup": True}}
-    assert _env_renders(_walk([{"block": [task]}]))[0]["backup"] is True
+    assert _env_renders(list(walk_tasks([{"block": [task]}])))[0]["backup"] is True

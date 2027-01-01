@@ -11,6 +11,8 @@ import re
 
 from repo_tests._paths import repo_root
 
+from testkit.ansible_tasks import walk_tasks
+
 ANSIBLE = repo_root() / "autobot-slm-backend" / "ansible"
 UPDATER = ANSIBLE / "playbooks" / "update-all-nodes.yml"
 ROLE_MAIN = ANSIBLE / "roles" / "slm_manager" / "tasks" / "main.yml"
@@ -64,14 +66,6 @@ def test_an_empty_key_from_the_slm_file_fails_the_backend_deploy() -> None:
     assert "register: _slm_root_key_stat" in _read(SHARED_READ), "the shared read must stat the file itself"
 
 
-def _flat_tasks(tasks):
-    """Every task in file order, descending into block/rescue/always."""
-    for task in tasks or []:
-        yield task
-        for key in ("block", "rescue", "always"):
-            yield from _flat_tasks(task.get(key))
-
-
 def _includes_root_key_read(task) -> bool:
     """A LIVE include of the read: not commented out (YAML drops comments) and not `when: false`."""
     target = task.get("ansible.builtin.include_tasks", task.get("include_tasks"))
@@ -94,7 +88,7 @@ def test_every_backend_env_render_reads_the_root_key_first() -> None:
     # not matched as text, so a commented-out include or one under `when: false` does not pass.
     yaml = __import__("yaml")
     for path in (BACKEND_MAIN, BACKEND_ENV_ONLY):
-        tasks = list(_flat_tasks(yaml.safe_load(_read(path))))
+        tasks = list(walk_tasks(yaml.safe_load(_read(path))))
         include = next((i for i, t in enumerate(tasks) if _includes_root_key_read(t)), -1)
         render = next((i for i, t in enumerate(tasks) if _renders_backend_env(t)), -1)
         assert render >= 0, f"{path.name} no longer renders backend.env.j2; this guard reads the wrong file"

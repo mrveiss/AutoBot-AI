@@ -19,6 +19,7 @@ import yaml
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from testkit.ansible_tasks import walk_tasks
 from tools.lint._comment_syntax import code_text
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
@@ -62,20 +63,9 @@ REACH = declare(
 )
 
 
-def _walk(node):
-    """Every task in execution order, descending into plays and block/rescue/always."""
-    if isinstance(node, list):
-        for item in node:
-            yield from _walk(item)
-    elif isinstance(node, dict):
-        yield node
-        for key in _PLAY_KEYS:
-            yield from _walk(node.get(key))
-
-
 def _load(path: Path):
     try:
-        return list(_walk(yaml.safe_load(path.read_text(encoding="utf-8"))))
+        return list(walk_tasks(yaml.safe_load(path.read_text(encoding="utf-8")), handlers=True))
     except yaml.YAMLError:
         return []  # a Jinja-templated file, not a task list
 

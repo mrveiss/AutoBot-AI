@@ -49,6 +49,8 @@ from pathlib import Path
 import yaml
 from repo_tests._paths import repo_root
 
+from testkit.ansible_tasks import walk_tasks
+
 _ANSIBLE = repo_root() / "autobot-slm-backend" / "ansible"
 _SCRIPT_NAME = "build-filtered-requirements.sh"
 _STAGING_TASKS = _ANSIBLE / "roles" / "_shared" / "tasks" / "stage_shared_manifests.yml"
@@ -295,7 +297,7 @@ def _pip_sites(roles_dir: Path = _ROLES) -> list[tuple[str, str, bool]]:
     for path in sorted(roles_dir.glob("*/tasks/*.yml")):
         doc = yaml.safe_load(path.read_text(encoding="utf-8"))
         staged = False
-        for task in _flat_tasks(doc):
+        for task in walk_tasks(doc):
             if any("stage_shared_manifests" in str(task.get(m, "")) for m in _INCLUDE_MODULES):
                 staged = True
             module = next((m for m in _PIP_MODULES if m in task), None)
@@ -303,17 +305,6 @@ def _pip_sites(roles_dir: Path = _ROLES) -> list[tuple[str, str, bool]]:
             if requirements:
                 sites.append((path.relative_to(roles_dir).as_posix(), str(requirements).strip(), staged))
     return sites
-
-
-def _flat_tasks(node) -> list[dict]:
-    """Tasks in file order, descending into block/rescue/always."""
-    out: list[dict] = []
-    for task in node if isinstance(node, list) else []:
-        if isinstance(task, dict):
-            out.append(task)
-            for key in ("block", "rescue", "always"):
-                out.extend(_flat_tasks(task.get(key)))
-    return out
 
 
 def resolve_path(value: str, variables: dict[str, str]) -> str | None:

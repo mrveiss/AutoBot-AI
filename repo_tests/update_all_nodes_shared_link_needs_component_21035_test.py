@@ -14,10 +14,11 @@ a registered ``stat`` of the same component dir, run earlier in the file.
 from __future__ import annotations
 
 import re
-from typing import Any
 
 import yaml
 from repo_tests._paths import repo_root
+
+from testkit.ansible_tasks import walk_tasks
 
 _ANSIBLE = repo_root() / "autobot-slm-backend" / "ansible"
 _PLAYBOOK = _ANSIBLE / "playbooks" / "update-all-nodes.yml"
@@ -25,16 +26,6 @@ _SHARED = _ANSIBLE / "roles" / "_shared" / "tasks" / "link_autobot_shared.yml"
 _IMPORT_SUFFIX = "roles/_shared/tasks/link_autobot_shared.yml"
 _COMPONENT_LINK = re.compile(r"/[\w.{}\s-]+/autobot_shared$")
 _COMPONENT_DIR = re.compile(r"/(?P<component>[\w.{}\s-]+)$")
-
-
-def _walk(tasks: Any):
-    """Yield every task dict in document order, descending into block/rescue/always."""
-    for task in tasks or []:
-        if not isinstance(task, dict):
-            continue
-        yield task
-        for key in ("block", "rescue", "always"):
-            yield from _walk(task.get(key))
 
 
 def _is_component_link(task: dict) -> bool:
@@ -51,7 +42,7 @@ def shared_file_violations(tasks: list[dict]) -> list[str]:
     """Component links not conditioned on a prior stat of the SAME component dir."""
     bad: list[str] = []
     stats: dict[str, str] = {}  # registered var -> component expression it stats
-    for task in _walk(tasks):
+    for task in walk_tasks(tasks):
         stat = task.get("ansible.builtin.stat")
         if stat and task.get("register"):
             match = _COMPONENT_DIR.search(str(stat.get("path", "")))
@@ -72,7 +63,7 @@ def shared_file_violations(tasks: list[dict]) -> list[str]:
 
 def playbook_violations(plays: list[dict]) -> list[str]:
     """Playbook tasks that link inline instead of going through the shared task file."""
-    return [str(t.get("name")) for p in plays for t in _walk(p.get("tasks")) if _is_component_link(t)]
+    return [str(t.get("name")) for p in plays for t in walk_tasks(p.get("tasks")) if _is_component_link(t)]
 
 
 def _playbook() -> list[dict]:
@@ -85,7 +76,7 @@ def _shared() -> list[dict]:
 
 def test_the_shared_link_needs_its_component_deployed() -> None:
     tasks = _shared()
-    assert sum(_is_component_link(t) for t in _walk(tasks)) == 1, "detector found no link in the shared file"
+    assert sum(_is_component_link(t) for t in walk_tasks(tasks)) == 1, "detector found no link in the shared file"
     assert shared_file_violations(tasks) == []
 
 
@@ -94,7 +85,7 @@ def test_every_playbook_link_goes_through_the_shared_task() -> None:
     importers = [
         t
         for p in plays
-        for t in _walk(p.get("tasks"))
+        for t in walk_tasks(p.get("tasks"))
         if str(t.get("ansible.builtin.import_tasks", "")).endswith(_IMPORT_SUFFIX)
     ]
     assert len(importers) >= 5, "enumeration found too few importing sites; detector is broken"
@@ -104,7 +95,7 @@ def test_every_playbook_link_goes_through_the_shared_task() -> None:
 
 def test_control_an_unconditioned_shared_link_is_caught() -> None:
     tasks = _shared()
-    link = next(t for t in _walk(tasks) if _is_component_link(t))
+    link = next(t for t in walk_tasks(tasks) if _is_component_link(t))
     assert shared_file_violations(tasks) == []
     link.pop("when")
     assert shared_file_violations(tasks) == [link["name"]]

@@ -11,6 +11,7 @@ import yaml
 from repo_tests._paths import repo_root
 from repo_tests.backend_role_tasks import provision_tasks
 
+from testkit.ansible_tasks import walk_tasks
 from tools.lint._comment_syntax import code_lines
 
 _PACKAGES = ("torch", "torchvision", "torchaudio", "torchcodec")
@@ -38,15 +39,8 @@ def _cuda_comes_last(names: list[str]) -> bool:
     return media < next(i for i, name in enumerate(names) if name.startswith("Backend | Install CUDA torch req"))
 
 
-def _tasks(tasks: list[dict]):
-    for task in tasks:
-        yield task
-        for key in ("block", "rescue", "always"):
-            yield from _tasks(task.get(key) or [])
-
-
 def _role_tasks(path: str = _TASKS) -> list[dict]:
-    return list(_tasks(yaml.safe_load((repo_root() / path).read_text(encoding="utf-8"))))
+    return list(walk_tasks(yaml.safe_load((repo_root() / path).read_text(encoding="utf-8"))))
 
 
 def test_the_gpu_file_names_all_four() -> None:

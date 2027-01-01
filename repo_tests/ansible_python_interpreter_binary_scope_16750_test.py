@@ -52,6 +52,8 @@ from repo_tests._paths import repo_root
 
 yaml = pytest.importorskip("yaml")
 
+from testkit.ansible_tasks import walk_tasks  # noqa: E402
+
 _REPO_ROOT = repo_root()
 _ANSIBLE = _REPO_ROOT / "autobot-slm-backend" / "ansible"
 
@@ -73,17 +75,7 @@ _INCLUDE_ROLE_KEYS = ("ansible.builtin.include_role", "include_role")
 
 def _walk_tasks(nodes) -> list[dict]:
     """Flatten a task list, descending into block/rescue/always bodies."""
-    flat: list[dict] = []
-    if not isinstance(nodes, list):
-        return flat
-    for node in nodes:
-        if not isinstance(node, dict):
-            continue
-        flat.append(node)
-        for key in ("block", "rescue", "always"):
-            if isinstance(node.get(key), list):
-                flat.extend(_walk_tasks(node[key]))
-    return flat
+    return list(walk_tasks(nodes)) if isinstance(nodes, list) else []
 
 
 def _load_yaml(path: Path):

@@ -21,6 +21,8 @@ from unittest.mock import MagicMock
 import pytest
 import yaml
 
+from testkit.ansible_tasks import walk_with_ancestors
+
 _ROOT = Path(__file__).resolve().parents[1]
 _ANSIBLE = _ROOT / "ansible"
 
@@ -119,22 +121,17 @@ def test_every_restart_handler_the_updater_can_notify_checks_the_variable() -> N
 
 def _updater_tasks() -> list:
     """(name, tags) for every task in update-all-nodes.yml, with block tags inherited."""
+    playbook = yaml.safe_load((_ANSIBLE / "playbooks" / "update-all-nodes.yml").read_text(encoding="utf-8"))
     out: list = []
-
-    def walk(node, inherited=()):
-        if isinstance(node, list):
-            for item in node:
-                walk(item, inherited)
-        elif isinstance(node, dict):
-            tags = node.get("tags") or []
-            tags = tuple(inherited) + tuple([tags] if isinstance(tags, str) else tags)
-            if "name" in node and "block" not in node and "hosts" not in node:
-                out.append((node["name"], tags))
-            for key in ("tasks", "block", "rescue", "always", "pre_tasks", "post_tasks"):
-                walk(node.get(key), tags)
-
-    walk(yaml.safe_load((_ANSIBLE / "playbooks" / "update-all-nodes.yml").read_text(encoding="utf-8")))
+    for task, above in walk_with_ancestors(playbook):
+        if "name" in task and "block" not in task and "hosts" not in task:
+            out.append((task["name"], tuple(tag for node in (*above, task) for tag in _tag_list(node))))
     return out
+
+
+def _tag_list(node: dict) -> list:
+    tags = node.get("tags") or []
+    return [tags] if isinstance(tags, str) else list(tags)
 
 
 def test_a_no_restart_sync_still_runs_the_deploy_tasks() -> None:

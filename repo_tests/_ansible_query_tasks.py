@@ -17,6 +17,7 @@ from typing import Any, Iterator
 import yaml
 
 from autobot_shared.regex_whitespace import NOT_WS, WS, WS_CHARS
+from testkit.ansible_tasks import BLOCK_KEYS, SECTION_KEYS, walk_tasks
 
 _EXEC_MODULES = ("command", "shell", "ansible.builtin.command", "ansible.builtin.shell")
 #: The query commands. Anchored at the start of the command: a mutating command that
@@ -118,18 +119,14 @@ def query_tasks(text: str) -> list[dict]:
     return [t for doc in docs for t in iter_tasks(doc) if is_status_query(t)]
 
 
-_TASK_LISTS = ("block", "rescue", "always", "tasks", "pre_tasks", "post_tasks", "handlers", "roles")
+_TASK_LISTS = (*SECTION_KEYS, *BLOCK_KEYS, "handlers", "roles")
 
 
 def _own_task_mappings(node: Any) -> Iterator[dict]:
     """Every task-like mapping, each without the task lists nested in it, which are visited on their own."""
-    if isinstance(node, list):
-        for item in node:
-            yield from _own_task_mappings(item)
-    elif isinstance(node, dict):
-        yield {k: v for k, v in node.items() if k not in _TASK_LISTS}
-        for key in _TASK_LISTS:
-            yield from _own_task_mappings(node.get(key))
+    for task in walk_tasks(node, handlers=True):
+        yield {k: v for k, v in task.items() if k not in _TASK_LISTS}
+        yield from (role for role in task.get("roles") or [] if isinstance(role, dict))
 
 
 def _strings(node: Any) -> Iterator[str]:

@@ -59,6 +59,7 @@ import yaml
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from testkit.ansible_tasks import walk_tasks
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._comment_syntax import strip_trailing_comment
 
@@ -222,16 +223,8 @@ def _code_lines_using_dpkg_list(root: pathlib.Path | None = None) -> List[Tuple[
 
 
 def _walk_tasks(node: object) -> Iterator[dict]:
-    """Every task mapping in a task file or a playbook, including inside blocks."""
-    if isinstance(node, list):
-        for item in node:
-            yield from _walk_tasks(item)
-    elif isinstance(node, dict):
-        if any(key in node for key in ("register", "command", "ansible.builtin.command", "shell")):
-            yield node
-        for key in ("tasks", "pre_tasks", "post_tasks", "handlers", "block", "rescue", "always"):
-            if key in node:
-                yield from _walk_tasks(node[key])
+    keys = ("register", "command", "ansible.builtin.command", "shell")
+    return (task for task in walk_tasks(node, handlers=True) if any(key in task for key in keys))
 
 
 @functools.lru_cache(maxsize=None)

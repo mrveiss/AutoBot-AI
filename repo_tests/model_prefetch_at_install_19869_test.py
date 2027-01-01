@@ -16,6 +16,7 @@ from autobot_shared import model_prefetch
 from autobot_shared.env_registry import REGISTRY
 from autobot_shared.pinned_model_registry import ModelIntegrityError, get_pinned_revision, pinned_weight_files
 from autobot_shared.ssot_hf_models import CODE_EMBEDDING_MODEL, PREFETCHED_HF_MODELS, SPEECH_TO_TEXT_MODEL
+from testkit.ansible_tasks import walk_tasks
 from tools.lint import _parse_cache as parse_cache
 
 _ROOT = repo_root()
@@ -147,18 +148,9 @@ def test_exit_status_is_one_when_any_model_failed(
 
 
 def test_the_role_fetches_after_the_venv_and_autobot_shared_are_in_place() -> None:
-    names = [str(t.get("name", "")) for t in _walk(_tasks(_ROLE / "tasks" / "main.yml"))]
+    names = [str(t.get("name", "")) for t in walk_tasks(_tasks(_ROLE / "tasks" / "main.yml"))]
     reinstall = names.index("Reinstall autobot_shared to pick up ssot_config fixes")
     assert names.index("Backend | Pre-fetch the pinned HuggingFace models (#19869, #19738)") > reinstall
-
-
-def _walk(tasks: list) -> list:
-    flat = []
-    for task in tasks:
-        flat.append(task)
-        for key in ("block", "rescue", "always"):
-            flat.extend(_walk(task.get(key) or []))
-    return flat
 
 
 def test_the_fetch_and_the_check_run_as_the_service_user_with_the_role_s_retries() -> None:

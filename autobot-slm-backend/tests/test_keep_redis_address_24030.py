@@ -15,6 +15,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from testkit.ansible_tasks import walk_tasks
+
 _ANSIBLE = Path(__file__).resolve().parents[1] / "ansible"
 _KEEP = _ANSIBLE / "_shared" / "tasks" / "keep_redis_address.yml"
 
@@ -33,13 +35,8 @@ _STATIC_ONLY = {"roles/backend_services/tasks/main.yml"}
 
 
 def _flat(tasks) -> list[dict]:
-    found: list[dict] = []
-    for task in tasks or []:
-        children = [
-            task[key] for key in ("block", "rescue", "always", "pre_tasks", "tasks", "post_tasks") if key in task
-        ]
-        found += [inner for child in children for inner in _flat(child)] if children else [task]
-    return found
+    """The tasks that run: a play and a block hold tasks and are not one themselves."""
+    return [task for task in walk_tasks(tasks) if not {"hosts", "tasks", "block"} & set(task)]
 
 
 def _conditions(task: dict) -> set[str]:

@@ -16,6 +16,8 @@ import yaml
 from repo_tests._ansible_restart_unit import restarts_unit
 from repo_tests._paths import repo_root
 
+from testkit.ansible_tasks import walk_tasks
+
 _ROOT = repo_root()
 _ANSIBLE = _ROOT / "autobot-slm-backend" / "ansible"
 _ROLE = _ANSIBLE / "roles" / "_shared" / "tasks" / "stage_shared_manifests.yml"
@@ -27,14 +29,7 @@ _AGENT_ROOT = "shared_parent"
 
 
 def _tasks(node) -> list[dict]:
-    out: list[dict] = []
-    if isinstance(node, list):
-        for item in node:
-            if isinstance(item, dict):
-                out.append(item)
-                for key in ("block", "rescue", "always", "tasks"):
-                    out.extend(_tasks(item.get(key)))
-    return out
+    return list(walk_tasks(node)) if isinstance(node, list) else []
 
 
 def _load(path: Path):

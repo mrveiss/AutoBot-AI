@@ -26,6 +26,8 @@ import pytest
 
 yaml = pytest.importorskip("yaml")
 
+from testkit.ansible_tasks import walk_tasks  # noqa: E402
+
 _REPO = Path(__file__).resolve().parents[2]
 _ANSIBLE = _REPO / "autobot-slm-backend" / "ansible"
 _ROLES = _ANSIBLE / "roles"
@@ -40,25 +42,6 @@ def _load(path: Path):
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
-def _walk_tasks(container):
-    """Yield tasks from a play or block, including nested ones.
-
-    `tasks` alone is not enough: enroll-node.yml nests the hook copy inside a
-    block, and a guard reading only the top level reports "not found" — which
-    looks exactly like the task having been removed.
-    """
-    if isinstance(container, list):
-        for item in container:
-            yield from _walk_tasks(item)
-        return
-    if not isinstance(container, dict):
-        return
-    yield container
-    for key in ("tasks", "pre_tasks", "post_tasks", "block", "rescue", "always"):
-        if container.get(key):
-            yield from _walk_tasks(container[key])
-
-
 def _systemd_units(path: Path) -> set[str]:
     """Unit basenames a task file writes under /etc/systemd/system.
 
@@ -66,7 +49,7 @@ def _systemd_units(path: Path) -> set[str]:
     files can be compared however each happens to be written.
     """
     units: set[str] = set()
-    for task in _walk_tasks(_load(path)):
+    for task in walk_tasks(_load(path)):
         for mod in ("ansible.builtin.template", "template", "ansible.builtin.copy", "copy"):
             spec = task.get(mod)
             dest = str(spec.get("dest", "")) if isinstance(spec, dict) else ""
@@ -132,7 +115,7 @@ def test_service_control_playbooks_fail_loudly_without_a_target() -> None:
 def test_enroll_node_hook_source_exists() -> None:
     """The copy pointed at a directory that has never existed."""
     src = None
-    for task in _walk_tasks(_load(_ENROLL)):
+    for task in walk_tasks(_load(_ENROLL)):
         if "post-commit hook" in str(task.get("name", "")).lower():
             src = str((task.get("copy") or task.get("ansible.builtin.copy") or {}).get("src", ""))
     assert src, "no post-commit hook copy task found — this guard would pass vacuously"
@@ -152,7 +135,7 @@ def test_the_enrolled_hook_is_the_agent_notifier() -> None:
     this guard would fail the moment that consolidation happens.
     """
     src = None
-    for task in _walk_tasks(_load(_ENROLL)):
+    for task in walk_tasks(_load(_ENROLL)):
         if "post-commit hook" in str(task.get("name", "")).lower():
             src = str((task.get("copy") or task.get("ansible.builtin.copy") or {}).get("src", ""))
     assert src, "no post-commit hook copy task found — this guard would pass vacuously"

@@ -48,6 +48,7 @@ import pytest
 import yaml
 from repo_tests._paths import repo_root
 
+from testkit.ansible_tasks import walk_tasks
 from tools.lint import _parse_cache as parse_cache
 
 _REPO_ROOT = repo_root()
@@ -97,19 +98,9 @@ def _flatten(entries: list[dict]) -> list[dict]:
     """A playbook is a list of PLAYS (hosts + tasks); a role's tasks/main.yml
     is a flat task list that may still wrap a run of tasks in `block:` (e.g.
     roles/backend/tasks/main.yml's restart-guard block, which is where the
-    sync task actually lives). Recurse into play.tasks for anything that
-    looks like a play (a "hosts" key) -- a play commonly ALSO has "name", so
-    that alone cannot tell a play from a task -- and into `block:` bodies."""
-    flat: list[dict] = []
-    for entry in entries:
-        if "hosts" in entry and "tasks" in entry:
-            flat.extend(_flatten(entry["tasks"]))
-        elif "block" in entry:
-            flat.append(entry)
-            flat.extend(_flatten(entry["block"]))
-        else:
-            flat.append(entry)
-    return flat
+    sync task actually lives). Plays are left out of the result. A `rescue:`
+    is not read: a deletion that runs only after a failure does not count."""
+    return [task for task in walk_tasks(entries, rescue=False) if "hosts" not in task]
 
 
 def _index_of(tasks: list[dict], predicate) -> int:

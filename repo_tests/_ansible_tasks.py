@@ -30,6 +30,7 @@ import pytest
 import yaml
 from repo_tests._paths import repo_root
 
+from testkit.ansible_tasks import walk_tasks
 from tools.lint._comment_syntax import code_text
 
 
@@ -109,8 +110,6 @@ _APT_MODULES = frozenset({"apt", "package", "ansible.builtin.apt", "ansible.buil
 _ITEM = re.compile(r"^\{\{\s*item(?:\.name)?\s*\}\}$")
 #: ``key=value``, where a value may hold a Jinja span or quotes with spaces in them.
 _FREE_FORM_ARG = re.compile(r"""(\w+)=((?:\{\{.*?\}\}|"[^"]*"|'[^']*'|\S)+)""")
-#: The keys under which a play or a block holds tasks; anything else (``vars``) is data.
-_TASK_LISTS = ("tasks", "pre_tasks", "post_tasks", "handlers", "block", "rescue", "always")
 _INCLUDES = tuple(
     f"{prefix}{verb}"
     for prefix in ("", "ansible.builtin.")
@@ -154,26 +153,20 @@ def _names(args: dict, task: dict) -> list[str]:
 
 def installs_package(node: object, package: str) -> bool:
     """True when a task anywhere in *node* installs *package*, pinned or not; removal is allowed."""
-    if isinstance(node, list):
-        return any(installs_package(item, package) for item in node)
-    if not isinstance(node, dict):
-        return False
-    for key in _APT_MODULES & node.keys():
-        args = _module_args(node[key])
-        if args.get("state") != "absent" and any(n.split("=")[0] == package for n in _names(args, node)):
-            return True
-    return any(installs_package(node.get(key), package) for key in _TASK_LISTS)
+    for task in walk_tasks(node, handlers=True):
+        for key in _APT_MODULES & task.keys():
+            args = _module_args(task[key])
+            if args.get("state") != "absent" and any(n.split("=")[0] == package for n in _names(args, task)):
+                return True
+    return False
 
 
 def includes_tasks_file(node: object, filename: str) -> bool:
     """True when a task anywhere in *node* includes *filename*; a mention in a ``debug`` message is not one."""
-    if isinstance(node, list):
-        return any(includes_tasks_file(item, filename) for item in node)
-    if not isinstance(node, dict):
-        return False
-    for key in _INCLUDES:
-        value = node.get(key)
-        args = value if isinstance(value, dict) else {"file": value}
-        if filename in str(args.get("tasks_from", args.get("file", ""))):
-            return True
-    return any(includes_tasks_file(node.get(key), filename) for key in _TASK_LISTS)
+    for task in walk_tasks(node, handlers=True):
+        for key in _INCLUDES:
+            value = task.get(key)
+            args = value if isinstance(value, dict) else {"file": value}
+            if filename in str(args.get("tasks_from", args.get("file", ""))):
+                return True
+    return False

@@ -18,6 +18,8 @@ import pytest
 import yaml
 from repo_tests._paths import repo_root
 
+from testkit.ansible_tasks import walk_tasks
+
 _ANSIBLE = repo_root() / "autobot-slm-backend/ansible"
 _ROLE = _ANSIBLE / "roles/tts-worker"
 _PLAYBOOK = shutil.which("ansible-playbook")
@@ -243,12 +245,9 @@ _SPEECH_STEPS = {
 def _speech_report() -> dict:
     """The update's report of what it did to the packages, without its tags."""
     tasks = yaml.safe_load((_ROLE / "tasks/packages_update.yml").read_text(encoding="utf-8"))
-    pending = list(tasks)
-    while pending:
-        task = pending.pop()
-        if task["name"] == "TTS Worker | Report what the update did to the speech packages":
+    for task in walk_tasks(tasks):
+        if task.get("name") == "TTS Worker | Report what the update did to the speech packages":
             return {"ansible.builtin.set_fact": task["ansible.builtin.set_fact"]}
-        pending += task.get("block", []) + task.get("rescue", [])
     raise AssertionError("no report task in packages_update.yml")
 
 

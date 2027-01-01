@@ -21,6 +21,8 @@ import yaml
 from repo_tests._ansible_tasks import eval_when, loop_items, play_vars, when_of
 from repo_tests._paths import repo_root
 
+from testkit.ansible_tasks import BLOCK_KEYS, SECTION_KEYS, walk_tasks
+
 _ANS = "autobot-slm-backend/ansible"
 _TASK = f"{_ANS}/_shared/tasks/assert_model_kinds.yml"
 _SCRIPT = f"{_ANS}/_shared/files/check_model_kinds.sh"
@@ -158,16 +160,13 @@ def test_the_install_fails_exactly_on_a_wrong_kind_verdict(
 
 
 def _includes_check(node) -> list[dict]:
-    if isinstance(node, list):
-        return [inc for item in node for inc in _includes_check(item)]
-    if not isinstance(node, dict):
-        return []
-    target = node.get("ansible.builtin.include_tasks", "")
+    return [task for task in walk_tasks(node) if _is_check(task)]
+
+
+def _is_check(task: dict) -> bool:
+    target = task.get("ansible.builtin.include_tasks", "")
     target = target.get("file", "") if isinstance(target, dict) else str(target)
-    found = [node] if target.endswith("_shared/tasks/assert_model_kinds.yml") else []
-    for key in ("tasks", "block", "rescue", "always", "pre_tasks", "post_tasks"):
-        found += _includes_check(node.get(key))
-    return found
+    return target.endswith("_shared/tasks/assert_model_kinds.yml")
 
 
 _LLM_EMBEDDING = (
@@ -194,30 +193,17 @@ def test_each_pull_site_binds_exactly_its_models(site: str) -> None:
     assert _bound(includes[0]) == _BINDINGS[site]
 
 
-def _walk(node):
-    """Tasks in file order, descending into plays and blocks."""
-    if isinstance(node, list):
-        for item in node:
-            yield from _walk(item)
-    elif isinstance(node, dict):
-        yield node
-        for key in ("pre_tasks", "tasks", "block", "rescue", "always", "post_tasks"):
-            yield from _walk(node.get(key))
-
-
 def _check_follows_a_pull(tasks: list) -> bool:
     """False when the check runs before the pull: a model not pulled yet would read as absent."""
     pulled = False
-    for task in _walk(tasks):
-        if _includes_check(
-            dict(task, block=None, tasks=None, pre_tasks=None, post_tasks=None, rescue=None, always=None)
-        ):
+    for task in walk_tasks(tasks):
+        if _is_check(task):
             return pulled
         pulled = pulled or "ollama pull" in str({k: task[k] for k in task if k not in _CHILDREN})
     return False
 
 
-_CHILDREN = ("pre_tasks", "tasks", "block", "rescue", "always", "post_tasks")
+_CHILDREN = (*SECTION_KEYS, *BLOCK_KEYS)
 
 
 @pytest.mark.parametrize("site", _SITES)

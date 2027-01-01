@@ -24,6 +24,8 @@ from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 from repo_tests._template_required_names import required_names
 
+from testkit.ansible_tasks import walk_tasks
+
 _ROOT = repo_root()
 _ANSIBLE = "autobot-slm-backend/ansible"
 _ENSURE = "ensure_app_log_dir.yml"
@@ -104,14 +106,7 @@ def _role_of(file: Path) -> Path | None:
 
 
 def _walk(tasks: object) -> list[dict]:
-    found: list[dict] = []
-    for task in tasks if isinstance(tasks, list) else []:
-        if not isinstance(task, dict):
-            continue
-        found.append(task)
-        for key in ("block", "rescue", "always", "tasks", "pre_tasks", "post_tasks"):
-            found += _walk(task.get(key))
-    return found
+    return list(walk_tasks(tasks)) if isinstance(tasks, list) else []
 
 
 def _docs(path: Path) -> list:

@@ -8,6 +8,8 @@ import yaml
 from repo_tests._paths import repo_root
 from repo_tests.backend_role_tasks import provision_tasks
 
+from testkit.ansible_tasks import walk_tasks
+
 _ANSIBLE = repo_root() / "autobot-slm-backend" / "ansible"
 _ROLE = _ANSIBLE / "roles" / "llm"
 _BACKEND = _ANSIBLE / "roles" / "backend"
@@ -53,13 +55,6 @@ def test_contrast_a_pull_without_retries_is_seen() -> None:
     assert not _retries({"ansible.builtin.command": {"cmd": "ollama pull x"}})
 
 
-def _walk(tasks: list | None):
-    for task in tasks or []:
-        yield task
-        for key in ("block", "rescue", "always"):
-            yield from _walk(task.get(key))
-
-
 def test_the_gpu_torch_install_retries_then_stops_its_host_with_the_reason() -> None:
     tasks = provision_tasks()
     install = next(t for t in tasks if t.get("register") == "_gpu_torch_install")
@@ -77,7 +72,7 @@ def test_the_gpu_torch_install_retries_then_stops_its_host_with_the_reason() -> 
 
 def _runs_whole_backend_role(play: dict) -> bool:
     roles = [r if isinstance(r, str) else r.get("role") or r.get("name") for r in play.get("roles") or []]
-    tasks = [t for section in ("pre_tasks", "tasks", "post_tasks") for t in _walk(play.get(section))]
+    tasks = [t for section in ("pre_tasks", "tasks", "post_tasks") for t in walk_tasks(play.get(section))]
     calls = [
         t.get(f"{ns}{verb}_role") for t in tasks for ns in ("ansible.builtin.", "") for verb in ("include", "import")
     ]

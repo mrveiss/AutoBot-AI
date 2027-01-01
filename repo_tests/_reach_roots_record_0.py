@@ -11,6 +11,15 @@ REACH_ROOTS = {
     "repo_tests/ansible_include_passes_its_tags_20782_test.py": ("autobot-slm-backend/ansible",),
     "repo_tests/ansible_secret_renders_diff_and_root_key_20941_test.py": ("autobot-slm-backend/ansible",),
     "repo_tests/ansible_status_queries_run_in_check_mode_19663_test.py": ("autobot-slm-backend/ansible",),
+    "repo_tests/ansible_task_walker_one_home_23024_test.py": (
+        "autobot-backend",
+        "autobot-infrastructure",
+        "autobot-slm-backend",
+        "autobot_shared",
+        "pipeline-scripts",
+        "repo_tests",
+        "tools",
+    ),
     "repo_tests/anti_pattern_type_emitted_18189_test.py": (
         "autobot-backend/code_analysis",
         "autobot-backend/code_intelligence",

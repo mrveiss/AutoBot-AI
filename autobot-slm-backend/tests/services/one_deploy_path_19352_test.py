@@ -25,6 +25,7 @@ from types import ModuleType, SimpleNamespace
 import pytest
 import yaml
 
+from testkit.ansible_tasks import walk_tasks
 from testkit.fake_async_session import FakeAsyncSession
 
 _SLM = Path(__file__).resolve().parents[2]
@@ -175,11 +176,8 @@ def test_retired_root_guard_fails_on_a_deliberate_copy():
 
 
 def _flat_tasks(tasks: list) -> list[dict]:
-    out = []
-    for task in tasks or []:
-        out.append(task)
-        out.extend(_flat_tasks(task.get("block")))
-    return out
+    """Every task that runs when nothing fails: a deploy in a ``rescue`` is not one to count on."""
+    return list(walk_tasks(tasks, rescue=False))
 
 
 def _is_shared_deploy(task: dict) -> bool:

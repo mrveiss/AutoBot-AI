@@ -17,6 +17,8 @@ import jinja2
 import yaml
 from repo_tests._paths import repo_root
 
+from testkit.ansible_tasks import walk_tasks
+
 _ROLE = repo_root() / "autobot-slm-backend" / "ansible" / "roles" / "dependency_patching"
 _CONSTRAINTS = repo_root() / "constraints" / "shared.txt"
 _SHARED_STAGE = _ROLE.parent / "_shared" / "tasks" / "stage_shared_manifests.yml"
@@ -27,14 +29,8 @@ def _tasks() -> list[dict]:
     return yaml.safe_load((_ROLE / "tasks" / "update-venv.yml").read_text(encoding="utf-8"))
 
 
-def _task(name_part: str, tasks: list[dict] | None = None) -> dict:
-    for task in tasks if tasks is not None else _tasks():
-        if name_part in task.get("name", ""):
-            return task
-        nested = _task(name_part, task["block"]) if "block" in task else None
-        if nested:
-            return nested
-    return {}
+def _task(name_part: str) -> dict:
+    return next((task for task in walk_tasks(_tasks()) if name_part in task.get("name", "")), {})
 
 
 def _constrained_installed(constraints_text: str, freeze: list[str]) -> list[str]:

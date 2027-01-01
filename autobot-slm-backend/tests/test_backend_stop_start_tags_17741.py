@@ -12,7 +12,7 @@ import pytest
 
 yaml = pytest.importorskip("yaml")
 
-from testkit.ansible_tasks import BLOCK_KEYS, walk_tasks  # noqa: E402
+from testkit.ansible_tasks import walk_tasks, walk_with_ancestors  # noqa: E402
 
 _TASKS = Path(__file__).resolve().parents[1] / "ansible/roles/backend/tasks/main.yml"
 _STOP = "Backend | Stop service before env update (MVA-1633)"
@@ -20,13 +20,10 @@ _START = "Backend | Start service after env update (MVA-1633)"
 _GUARD = "Backend | Always-restart guard so backend can't be left dead (#12139)"
 
 
-def _with_tags(tasks: list, inherited: frozenset = frozenset()):
+def _with_tags(tasks: list):
     """Every task with the tags it is selected by, those of the blocks around it included."""
-    for task in tasks:
-        tags = inherited | set(task.get("tags") or [])
-        yield task, tags
-        for part in BLOCK_KEYS:
-            yield from _with_tags(task.get(part) or [], tags)
+    for task, above in walk_with_ancestors(tasks):
+        yield task, {tag for node in (*above, task) for tag in node.get("tags") or []}
 
 
 def _tags(tasks: list, name: str, state: str) -> set[str]:

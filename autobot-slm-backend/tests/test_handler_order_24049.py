@@ -19,8 +19,9 @@ from typing import Any, Iterator
 import pytest
 import yaml
 
+from testkit.ansible_tasks import walk_tasks
+
 _ROLES = Path(__file__).resolve().parents[1] / "ansible" / "roles"
-_BLOCKS = ("block", "rescue", "always")
 _SERVICE = (
     "ansible.builtin.systemd",
     "systemd",
@@ -33,12 +34,7 @@ _INCLUDE = ("ansible.builtin.include_tasks", "include_tasks")
 
 def _tasks(text: str) -> Iterator[dict[str, Any]]:
     """Every task of a task or handler file, those inside blocks included."""
-    pending = list(yaml.safe_load(text) or [])
-    while pending:
-        task = pending.pop(0)
-        yield task
-        for key in _BLOCKS:
-            pending.extend(task.get(key) or [])
+    return walk_tasks(yaml.safe_load(text) or [])
 
 
 def _is_reload(handler: dict[str, Any]) -> bool:

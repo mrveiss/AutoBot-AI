@@ -12,11 +12,13 @@ import pytest
 import yaml
 
 from testkit.ansible_tasks import (
+    child_lists,
     included_file,
     leaf_tasks,
     role_tasks,
     templated_includes,
     walk_tasks,
+    walk_with_ancestors,
 )
 
 
@@ -59,6 +61,30 @@ def test_walk_tasks_descends_blocks_and_play_sections() -> None:
         "      always:\n        - name: a\n"
     )
     assert {"p", "b", "r", "a"} <= set(_names(list(walk_tasks(plays))))
+
+
+def test_walk_tasks_reads_handlers_only_when_asked() -> None:
+    play = {"tasks": [{"name": "t"}], "handlers": [{"name": "h"}]}
+    assert _names(list(walk_tasks(play))) == [None, "t"]
+    assert _names(list(walk_tasks(play, handlers=True))) == [None, "t", "h"]
+    assert list(child_lists(play)) == [play["tasks"]]
+
+
+def test_walk_tasks_can_leave_out_the_rescue() -> None:
+    block = {"name": "b", "block": [{"name": "in"}], "rescue": [{"name": "r"}], "always": [{"name": "a"}]}
+    assert _names(list(walk_tasks([block]))) == ["b", "in", "r", "a"]
+    assert _names(list(walk_tasks([block], rescue=False))) == ["b", "in", "a"]
+
+
+def test_a_task_comes_with_the_plays_and_blocks_around_it() -> None:
+    inner = {"name": "inner"}
+    block = {"name": "block", "block": [inner]}
+    play = {"name": "play", "tasks": [block]}
+    assert dict((t["name"], _names(list(above))) for t, above in walk_with_ancestors([play])) == {
+        "play": [],
+        "block": ["play"],
+        "inner": ["play", "block"],
+    }
 
 
 def test_leaf_tasks_inherit_become_from_blocks() -> None:

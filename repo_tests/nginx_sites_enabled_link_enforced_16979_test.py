@@ -60,6 +60,8 @@ import yaml
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from testkit.ansible_tasks import walk_tasks
+
 _REPO_ROOT = repo_root()
 _ANSIBLE_ROOT = _REPO_ROOT / "autobot-slm-backend" / "ansible"
 
@@ -90,24 +92,9 @@ def _flatten(entries: object) -> list[dict]:
     repo_tests/sync_deletions_ansible_wiring_16310_test.py's `_flatten` --
     both a role's tasks/main.yml (a flat list) and a playbook (a list of
     plays) need to resolve to one flat task list."""
-    flat: list[dict] = []
     if not isinstance(entries, list):
-        return flat
-    for entry in entries:
-        if not isinstance(entry, dict):
-            continue
-        if "hosts" in entry:
-            for key in ("pre_tasks", "tasks", "post_tasks"):
-                if key in entry:
-                    flat.extend(_flatten(entry[key]))
-        elif "block" in entry:
-            flat.append(entry)
-            flat.extend(_flatten(entry.get("block")))
-            flat.extend(_flatten(entry.get("rescue")))
-            flat.extend(_flatten(entry.get("always")))
-        else:
-            flat.append(entry)
-    return flat
+        return []
+    return [task for task in walk_tasks(entries) if "hosts" not in task]
 
 
 def _module_args(task: dict, keys: tuple[str, ...]) -> dict | None:

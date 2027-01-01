@@ -30,6 +30,8 @@ from repo_tests._paths import repo_root
 
 yaml = pytest.importorskip("yaml")
 
+from testkit.ansible_tasks import walk_tasks  # noqa: E402
+
 REPO_ROOT = repo_root()
 _SCOPED_TASK_FILES = (
     "autobot-slm-backend/ansible/roles/backend/tasks/main.yml",
@@ -64,20 +66,7 @@ _ALLOWED_GROUP_READABLE = {
 
 def _tasks(path: Path) -> list[dict[str, Any]]:
     loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
-    out: list[dict[str, Any]] = []
-
-    def walk(items: Any) -> None:
-        if not isinstance(items, list):
-            return
-        for item in items:
-            if not isinstance(item, dict):
-                continue
-            out.append(item)
-            for key in ("block", "rescue", "always", "tasks", "pre_tasks", "post_tasks", "handlers"):
-                walk(item.get(key))
-
-    walk(loaded)
-    return out
+    return list(walk_tasks(loaded, handlers=True))
 
 
 def _key_paths_and_mode(task: dict[str, Any]) -> list[tuple[str, object]]:

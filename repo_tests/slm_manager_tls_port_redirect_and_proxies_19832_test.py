@@ -23,6 +23,7 @@ import yaml
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from testkit.ansible_tasks import walk_tasks
 from tools.lint._comment_syntax import code_lines, code_text
 
 ANSIBLE = repo_root() / "autobot-slm-backend" / "ansible"
@@ -293,19 +294,8 @@ _ANSIBLE_YML_GLOB = "autobot-slm-backend/ansible/**/*.yml"
 _RESOLVE_INCLUDES = ("ansible.builtin.import_tasks", "ansible.builtin.include_tasks")
 
 
-_NESTED = ("block", "rescue", "always")
-
-
 def _flat(tasks: object) -> list[dict]:
-    """Tasks in execution order, descending into `block`, `rescue` and `always`."""
-    out: list[dict] = []
-    for task in tasks if isinstance(tasks, list) else []:
-        if not isinstance(task, dict):
-            continue
-        out.append(task)
-        for key in _NESTED:
-            out.extend(_flat(task.get(key)))
-    return out
+    return list(walk_tasks(tasks)) if isinstance(tasks, list) else []
 
 
 def _module_arg(task: dict, module: str) -> object:

@@ -16,6 +16,8 @@ import pytest
 
 yaml = pytest.importorskip("yaml")
 
+from testkit.ansible_tasks import walk_tasks  # noqa: E402
+
 _ANSIBLE = Path(__file__).resolve().parents[1] / "ansible"
 _PLAYBOOKS = _ANSIBLE / "playbooks"
 _ROLES = _ANSIBLE / "roles"
@@ -34,17 +36,9 @@ def _module(task: Task, *names: str) -> Any:
     return next((task[key] for name in names for key in (name, f"ansible.builtin.{name}") if key in task), None)
 
 
-def _flat(tasks: list[Task]) -> Iterator[Task]:
-    """Tasks with those inside ``block``, ``rescue`` and ``always``."""
-    for task in tasks:
-        yield task
-        for part in ("block", "rescue", "always"):
-            yield from _flat(task.get(part) or [])
-
-
 def _expand(tasks: list[Task], here: Path) -> Iterator[Task]:
     """Tasks with those of every role and task file they include."""
-    for task in _flat(tasks):
+    for task in walk_tasks(tasks):
         yield task
         role = _module(task, *_ROLE_INCLUDES)
         if role:
@@ -126,7 +120,7 @@ def _uninstalled(plays: list[dict[str, Any]]) -> set[str]:
         for places, task in _play_tasks(play):
             for unit in _installs(task):
                 installed.setdefault(unit, set()).update(places)
-        for task in _flat(_own_tasks(play)):
+        for task in walk_tasks(_own_tasks(play)):
             missing |= {unit for unit in _starts(task) if not _places(play, task) <= installed.get(unit, set())}
     return missing
 
@@ -136,7 +130,7 @@ def _full() -> list[dict[str, Any]]:
 
 
 def test_every_unit_the_full_deployment_starts_is_installed_by_it() -> None:
-    started = {unit for play in _full() for task in _flat(_own_tasks(play)) for unit in _starts(task)}
+    started = {unit for play in _full() for task in walk_tasks(_own_tasks(play)) for unit in _starts(task)}
     assert {"redis-stack-server", "autobot-backend", "autobot-npu-worker", "nginx"} <= started, "the scan is blind"
     assert _uninstalled(_full()) == set()
 
