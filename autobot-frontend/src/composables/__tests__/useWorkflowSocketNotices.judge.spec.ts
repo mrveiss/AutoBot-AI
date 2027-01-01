@@ -36,6 +36,10 @@ describe('judge refusal notices (#24512)', () => {
     expect(refusal(code)).toBe('workflow.builder.judgeRefusedUnknown|')
   })
 
+  it('a known code that an older server sends as the reason is worded too', () => {
+    expect(refusal(null, 'judge_unavailable')).toBe('workflow.builder.judgeUnavailable|')
+  })
+
   it('a refusal with no code and no reason gets the general sentence', () => {
     expect(refusal(null, '')).toBe('workflow.builder.judgeRefusedUnknown|')
   })

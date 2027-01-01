@@ -15,7 +15,9 @@ const toast = vi.hoisted(() => vi.fn())
 
 vi.mock('@/utils/ApiClient', () => ({ default: http }))
 vi.mock('@/composables/useNotificationBus', () => ({ useNotificationBus: () => ({ showToast: toast }) }))
-vi.mock('@/i18n', () => ({ default: { global: { t: (key: string) => key } } }))
+vi.mock('@/i18n', () => ({
+  default: { global: { t: (key: string, p?: { step?: string }) => (p?.step ? `${key}|${p.step}` : key) } },
+}))
 
 import { NOTICES_DOWN_AFTER_MS, STABLE_OPEN_MS, useWorkflowNoticeSocket } from '../workflow/useWorkflowNoticeSocket'
 import { useWorkflowBuilder } from '../useWorkflowBuilder'
@@ -330,18 +332,39 @@ const deferred = () => {
 }
 
 describe('the read after a gap (#24512)', () => {
-  it('takes a workflow the server no longer has off the screen and shows the waiting one', async () => {
-    const builder = await droppedBuilder(held('wf-gone'))
+  it('keeps the displayed workflow on a 404, which another backend process may answer, and warns', async () => {
+    const builder = await droppedBuilder(held('wf-elsewhere'))
     http.get.mockImplementation(async (url: string) => {
-      if (url.includes('wf-gone')) throw new HttpError(404, 'not found')
-      if (url.includes('workflow_status')) return { workflow: held('wf-2') }
+      if (url.includes('workflow_status')) throw new HttpError(404, 'not found')
       return { workflows: url.includes('completed') ? [] : [held('wf-2')] }
     })
 
     await reconnect()
 
-    expect(builder.currentWorkflow.value?.workflow_id).toBe('wf-2')
-    expect(toast).not.toHaveBeenCalledWith('workflow.views.failedToLoad', 'warning')
+    expect(builder.currentWorkflow.value?.workflow_id).toBe('wf-elsewhere')
+    expect(toast).toHaveBeenCalledWith('workflow.views.failedToLoad', 'warning')
+  })
+
+  it.each([
+    ['a list without it', []],
+    ['a status that answers 404', [held('wf-1')]],
+  ])('still restores the waiting workflow after %s', async (_name, firstList) => {
+    const builder = scope.run(() => useWorkflowBuilder())!
+    let list: unknown[] = firstList
+    let found = false
+    http.get.mockImplementation(async (url: string) => {
+      if (!url.includes('workflow_status')) return { workflows: list }
+      if (!found) throw new HttpError(404, 'not found')
+      return { workflow: held('wf-1') }
+    })
+    await builder.loadActiveWorkflows()
+    expect(builder.currentWorkflow.value).toBeNull()
+
+    list = [held('wf-1')]
+    found = true
+    await builder.loadActiveWorkflows()
+
+    expect(builder.currentWorkflow.value?.workflow_id).toBe('wf-1')
   })
 
   it.each([
@@ -359,17 +382,40 @@ describe('the read after a gap (#24512)', () => {
     expect(toast).toHaveBeenCalledWith('workflow.views.failedToLoad', 'warning')
   })
 
-  it('announces a wait in a workflow that is not displayed', async () => {
+  it('announces each wait elsewhere once, with its workflow, however often the socket drops', async () => {
     const builder = await droppedBuilder({ workflow_id: 'wf-1', steps: [] })
     http.get.mockImplementation(async (url: string) => {
       if (url.includes('workflow_status')) return { workflow: { workflow_id: 'wf-1', steps: [] } }
-      return { workflows: url.includes('completed') ? [] : [held('wf-2')] }
+      const waits = [{ ...held('wf-2'), name: 'Backup' }, { ...held('wf-3'), name: 'Update' }]
+      return { workflows: url.includes('completed') ? [] : waits }
+    })
+
+    await reconnect()
+    await advance(STABLE_OPEN_MS) // the socket held, so the next retry again comes after one second
+    drop()
+    await reconnect()
+
+    expect(urls('active_workflows')).toBe(2)
+    expect(builder.currentWorkflow.value?.workflow_id).toBe('wf-1')
+    expect(toast.mock.calls.map((c) => c[0])).toEqual([
+      'workflow.builder.stepAwaitingApproval|Backup: Restart',
+      'workflow.builder.stepAwaitingApproval|Update: Restart',
+    ])
+  })
+
+  it('announces at most three waits elsewhere after one reconnect', async () => {
+    await droppedBuilder({ workflow_id: 'wf-1', steps: [] })
+    const waits = ['wf-2', 'wf-3', 'wf-4', 'wf-5'].map((id) => ({ ...held(id), name: id }))
+    http.get.mockImplementation(async (url: string) => {
+      if (url.includes('workflow_status')) return { workflow: { workflow_id: 'wf-1', steps: [] } }
+      return { workflows: url.includes('completed') ? [] : waits }
     })
 
     await reconnect()
 
-    expect(builder.currentWorkflow.value?.workflow_id).toBe('wf-1')
-    expect(toast).toHaveBeenCalledWith('workflow.builder.stepAwaitingApproval', 'warning')
+    expect(toast.mock.calls.map((c) => c[0])).toEqual(
+      ['wf-2', 'wf-3', 'wf-4'].map((id) => `workflow.builder.stepAwaitingApproval|${id}: Restart`),
+    )
   })
 
   it('leaves the restore to the list that supersedes its own', async () => {

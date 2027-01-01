@@ -38,7 +38,8 @@ export function useWorkflowSocketNotices() {
 
   /** A refusal with a `reason_code` has its own sentence, and neither the code nor its reason is shown. */
   function judgeRefusal(code: string, reason: string): string {
-    if (code) return t(ownValue(JUDGE_DEGRADATION_KEYS, code, 'workflow.builder.judgeRefusedUnknown'));
+    const known = code || (ownValue(JUDGE_DEGRADATION_KEYS, reason, '') && reason); // an older server's `reason`
+    if (known) return t(ownValue(JUDGE_DEGRADATION_KEYS, known, 'workflow.builder.judgeRefusedUnknown'));
     if (!reason) return t('workflow.builder.judgeRefusedUnknown');
     return t('workflow.builder.stepRejectedByJudge', { reason });
   }

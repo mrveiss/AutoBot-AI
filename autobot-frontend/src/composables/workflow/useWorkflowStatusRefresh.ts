@@ -18,8 +18,12 @@
 import type { Ref } from 'vue';
 import { refreshIfDisplayed } from '@/composables/useWorkflowSocketNotices';
 
-type Status<W> = { success: boolean; httpStatus?: number; data?: { workflow: W } | null };
-interface Listed { workflow_id: string; steps?: Array<{ status: string; step_id?: string; description?: string }> }
+type Status<W> = { success: boolean; data?: { workflow: W } | null };
+type Step = { status: string; step_id?: string; description?: string };
+interface Listed { workflow_id: string; name?: string; steps?: Step[] }
+
+/** Toasts for waits elsewhere after one reconnect: an administrator's list holds every user's workflows. */
+const MAX_ANNOUNCED_AT_ONCE = 3;
 
 export interface StatusRefreshDeps<W extends Listed> {
   currentWorkflow: Ref<W | null>;
@@ -67,25 +71,32 @@ export function useWorkflowStatusRefresh<W extends Listed>(deps: StatusRefreshDe
     generation++;
   }
 
-  /** One-shot per mount: only the initial load restores, so a later reload never re-displays a cleared workflow.
-   * False when the status read failed (a superseded reply still carries its data). */
+  /**
+   * Shows a waiting workflow once per mount, so a later reload never re-displays a cleared one. Only a display uses
+   * that up: a list without a waiting workflow, or a status that cannot be read, may come from a backend process
+   * that does not hold it. False when the status read failed (a superseded reply still carries its data).
+   */
   async function restoreWaitingWorkflow(): Promise<boolean> {
     if (restoreAttempted) return true;
-    restoreAttempted = true;
-    if (currentWorkflow.value) return true;
     const waiting = activeWorkflows.value.find(waits);
-    if (!waiting) return true;
+    if (!currentWorkflow.value && !waiting) return true;
+    restoreAttempted = true;
+    if (currentWorkflow.value || !waiting) return true;
     const issued = generation;
     const response = await fetchStatus(waiting.workflow_id);
-    if (response.success && response.data && issued === generation && !currentWorkflow.value) {
-      currentWorkflow.value = response.data.workflow;
+    if (!response.data) {
+      restoreAttempted = false;
+      return false;
     }
-    return !!response.data;
+    const stillWanted = response.success && issued === generation && !currentWorkflow.value;
+    if (stillWanted) currentWorkflow.value = response.data.workflow;
+    return true;
   }
 
   /**
-   * The displayed workflow again; one the server no longer has (404) leaves the screen. Arms the restore, so the
-   * list read that follows shows a waiting workflow when nothing is displayed. False when the read failed.
+   * The displayed workflow again, and the restore armed for the list read that follows. False when the read failed.
+   * A 404 keeps the display: another backend process may hold the workflow, and one that is really gone cannot be
+   * told apart until #19806 gives the workflows a shared home.
    */
   async function rereadShown(): Promise<boolean> {
     restoreAttempted = false;
@@ -93,9 +104,26 @@ export function useWorkflowStatusRefresh<W extends Listed>(deps: StatusRefreshDe
     if (!shown) return true;
     let response: Status<W> | undefined;
     await refreshIfDisplayed(currentWorkflow, shown, async (id) => (response = await fetchStatus(id)));
-    if (response?.httpStatus !== 404) return !!response?.data;
-    if (currentWorkflow.value?.workflow_id === shown) currentWorkflow.value = null;
-    return true;
+    return !!response?.data;
+  }
+
+  /** Steps announced by `rereadAll` so far: each is said once per mount, however often the socket drops. */
+  const announced = new Set<string>();
+
+  /** The waits of workflows that are not displayed, each named with its workflow. */
+  function announceWaiting(announce: (notice: Record<string, unknown>) => void): void {
+    const displayed = currentWorkflow.value?.workflow_id;
+    let left = MAX_ANNOUNCED_AT_ONCE;
+    for (const wf of activeWorkflows.value.filter((w) => w.workflow_id !== displayed)) {
+      for (const step of wf.steps?.filter((s) => s.status === 'waiting_approval') ?? []) {
+        const key = `${wf.workflow_id}/${step.step_id}`;
+        if (announced.has(key)) continue;
+        if (left-- <= 0) return;
+        announced.add(key);
+        const description = [wf.name, step.description || step.step_id].filter(Boolean).join(': ');
+        announce({ type: 'step_confirmation_required', step_id: step.step_id, step_data: { description } });
+      }
+    }
   }
 
   /**
@@ -111,10 +139,7 @@ export function useWorkflowStatusRefresh<W extends Listed>(deps: StatusRefreshDe
     if (issued !== generation) return true; // the company switch reloads everything itself
     const loaded = await loadLists();
     if (issued !== generation) return true;
-    const displayed = currentWorkflow.value?.workflow_id;
-    const other = activeWorkflows.value.find((wf) => wf.workflow_id !== displayed && waits(wf));
-    const step = other?.steps?.find((s) => s.status === 'waiting_approval');
-    if (step) announce({ type: 'step_confirmation_required', step_id: step.step_id, step_data: step });
+    announceWaiting(announce);
     return shown && loaded.every(Boolean);
   }
 
