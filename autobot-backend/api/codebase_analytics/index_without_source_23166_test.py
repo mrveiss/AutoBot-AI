@@ -121,7 +121,11 @@ def test_the_collection_drop_detector_sees_calls_only() -> None:
 
 
 def test_no_code_in_the_indexing_package_drops_a_collection() -> None:
-    """The shared collection is never dropped from indexing code (#23166); a new `delete_collection` call fails here."""
+    """The shared collection is never dropped by an index run (#23166): one module may call `delete_collection`.
+
+    ``collection_retirement.py`` removes a source's own run collections, and the old shared one only after an
+    approval (#24434); ``code_generations_24434_test.py`` pins what it refuses.
+    """
     files = [p for p in _PACKAGE.rglob("*.py") if not is_test_filename(p.name, include_js=False)]
     assert len(files) >= 20, f"only {len(files)} modules found: the sweep did not look where it should"
     found = []
@@ -129,4 +133,4 @@ def test_no_code_in_the_indexing_package_drops_a_collection() -> None:
         with tokenize.open(path) as handle:
             if _calls_delete_collection(handle.read()):
                 found.append(path.name)
-    assert sorted(found) == [], f"indexing code must delete a source's documents, never the collection: {sorted(found)}"
+    assert found == ["collection_retirement.py"], f"only the retirement module may drop a collection: {sorted(found)}"
