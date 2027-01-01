@@ -8,13 +8,14 @@
  * Issue #902 - Developer Speedup Tools
  */
 
-import { ref, onMounted, getCurrentInstance } from 'vue'
+import { ref, shallowRef, onMounted, getCurrentInstance } from 'vue'
 import { httpErrorText, isHttpError } from '@autobot/ui'
 import i18n from '@/i18n'
 import ApiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { getApiBase } from '@/config/ssot-config'
 import { useLoadingState } from './useLoadingState'
+import { ANALYSIS_TIMEOUT_MS, isTimeout } from './useDevSpeedupAnalysis'
 
 const logger = createLogger('useDevSpeedup')
 
@@ -53,9 +54,32 @@ export interface DevSpeedupStatus {
     total_files_indexed?: number
     languages?: Record<string, number>
     cache_keys?: number
+    /** Only entries of an older form are stored: nothing is searchable until the index is built again. */
+    needs_rebuild?: boolean
     status?: string
     error?: string
   }
+}
+
+/** One build of a source's code-search index. `failed` counts files; `message` may be empty. */
+export type IndexBuildState =
+  | { status: 'idle' | 'running' | 'timeout' }
+  | { status: 'done'; indexed: number; skipped: number; failed: number }
+  | { status: 'failed'; message: string }
+
+interface IndexBuildAnswer {
+  indexed_files: number
+  skipped_files?: number
+  failed_files?: number
+}
+
+/** A server fault carries nothing worth showing; a refusal says why. */
+function buildFailure(err: unknown): IndexBuildState {
+  if (isTimeout(err)) return { status: 'timeout' }
+  if (isHttpError(err) && err.status < 500) {
+    return { status: 'failed', message: err.status === 403 ? describeError(err, '') : httpErrorText(err, '') }
+  }
+  return { status: 'failed', message: '' }
 }
 
 export interface UseDevSpeedupOptions {
@@ -128,6 +152,25 @@ export function useDevSpeedup(options: UseDevSpeedupOptions = {}) {
     })
   }
 
+  const indexBuild = shallowRef<IndexBuildState>({ status: 'idle' })
+
+  function resetBuild(): void {
+    indexBuild.value = { status: 'idle' }
+  }
+
+  /** (Re)build the code-search index of a whole source; it replaces derived data only. */
+  async function buildIndex(sourceId: string): Promise<void> {
+    indexBuild.value = { status: 'running' }
+    const body = { root_path: '', source_id: sourceId, force_reindex: true }
+    try {
+      const data = await ApiClient.post<IndexBuildAnswer>(`${getApiBase()}/code-search/index`, body, { timeout: ANALYSIS_TIMEOUT_MS })
+      indexBuild.value = { status: 'done', indexed: data.indexed_files, skipped: data.skipped_files ?? 0, failed: data.failed_files ?? 0 }
+    } catch (err) {
+      logger.error('Failed to build the index:', err)
+      indexBuild.value = buildFailure(err)
+    }
+  }
+
   // ===== Lifecycle =====
 
   if (getCurrentInstance()) {
@@ -147,12 +190,15 @@ export function useDevSpeedup(options: UseDevSpeedupOptions = {}) {
     indexStatus,
     indexStatusError,
     isStatusLoading,
+    indexBuild,
 
     // Methods
     fetchTemplates,
     fetchHistory,
     fetchStatus,
     resetStatus,
+    buildIndex,
+    resetBuild,
   }
 }
 

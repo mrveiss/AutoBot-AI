@@ -5,15 +5,19 @@
 /** One folder, one analysis, one button (#20973). */
 
 import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { BaseAlert, BaseButton, BaseInput, BaseSpinner } from '@autobot/ui'
 import DevSpeedupFindings from '@/components/dev-speedup/DevSpeedupFindings.vue'
 import {
   ANALYSIS_KINDS,
   ANALYSIS_TIMEOUT_MS,
+  atLeast,
+  emptyOutcome,
   useDevSpeedupAnalysis,
   type AnalysisKind,
 } from '@/composables/useDevSpeedupAnalysis'
 
+const { t } = useI18n()
 const { state, run, cancel, reset } = useDevSpeedupAnalysis()
 const folder = ref('')
 const kind = ref<AnalysisKind>('patterns')
@@ -24,6 +28,18 @@ const running = computed(() => state.value.status === 'running')
 const canRun = computed(() => !!folder.value.trim() && !running.value)
 const message = computed(() => ('message' in state.value ? state.value.message : ''))
 const report = computed(() => (state.value.status === 'done' ? state.value.report : null))
+
+/** The one line read out to a screen reader; the findings table is not a live region. */
+const announcement = computed(() => {
+  const { status } = state.value
+  if (status === 'idle') return ''
+  if (status === 'timeout') return t('views.devSpeedup.analysis.timedOut')
+  if (status !== 'done') return t(`views.devSpeedup.analysis.${status}`)
+  const done = report.value!
+  const empty = emptyOutcome(done)
+  if (empty) return t(`views.devSpeedup.analysis.${empty}`)
+  return t('views.devSpeedup.analysis.finished', { count: atLeast(done, done.total, done.capped) })
+})
 
 function start() {
   if (canRun.value) run(kind.value, folder.value.trim())
@@ -51,7 +67,8 @@ function start() {
         {{ $t('views.devSpeedup.analysis.waitNote', { minutes }) }}
       </p>
 
-      <div aria-live="polite" class="flex flex-col gap-3">
+      <p class="sr-only analysis-announcement" aria-live="polite">{{ announcement }}</p>
+      <div class="flex flex-col gap-3">
         <div v-if="running" class="flex items-center gap-3">
           <BaseSpinner />
           <span class="text-sm">{{ $t('views.devSpeedup.analysis.running') }}</span>

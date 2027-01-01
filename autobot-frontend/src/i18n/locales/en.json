@@ -7170,7 +7170,7 @@
       "adminRequired": "Developer tools require an administrator account",
       "analysis": {
         "title": "Analyze a folder",
-        "description": "Choose a folder inside the AutoBot installation and one analysis. Names and suggestions come from the server in English.",
+        "description": "Choose one analysis and a folder inside the AutoBot installation: type a full path, or a path that starts at the AutoBot project root. Dead code, code quality, imports and duplicate code read Python files only; code patterns reads the indexed code files, and most patterns describe Python. Names and suggestions come from the server in English.",
         "folder": "Folder",
         "kind": "Analysis",
         "run": "Run analysis",
@@ -7210,7 +7210,10 @@
         },
         "incompleteNote": "Some files were not looked at, so the counts are the lowest possible numbers.",
         "nothingFoundPartial": "Nothing was found in the files that were looked at. Some files were not looked at.",
-        "noPreview": "No preview is available."
+        "noPreview": "No preview is available.",
+        "nothingRead": "No file was read, so there is no result. Check that the folder holds files this analysis reads.",
+        "finished": "The analysis finished. Findings: {count}",
+        "mostUsedModules": "Most used modules (top 10)"
       },
       "status": {
         "title": "Search index status",
@@ -7228,7 +7231,15 @@
         "npuAvailable": "NPU acceleration is available.",
         "npuUnavailable": "NPU acceleration is not available.",
         "sourcesFailed": "The code sources could not be loaded.",
-        "noSources": "No code source is registered."
+        "noSources": "No code source is registered.",
+        "needsRebuild": "The index of this source is in an older form and has to be built again.",
+        "buildNote": "This is the code search index of the source. It is not the index of Codebase Analytics and not the one the folder analyses on this page use.",
+        "build": "Build the index",
+        "buildAgain": "Build it again",
+        "building": "Building the index...",
+        "built": "Index built. Files indexed: {indexed}, skipped: {skipped}, failed: {failed}.",
+        "buildFailed": "The index build failed.",
+        "buildTimedOut": "The build did not answer in time. The server may still be working; check the status later."
       }
     },
     "plugins": {

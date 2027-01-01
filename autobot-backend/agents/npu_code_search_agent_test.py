@@ -166,7 +166,7 @@ async def test_get_index_status_exposes_npu_fields():
 
     with patch(
         "agents.npu_code_search_agent.fetch_index_status",
-        new=AsyncMock(return_value=(5, {"python": 3}, 1)),
+        new=AsyncMock(return_value=(5, {"python": 3}, 1, False)),
     ):
         agent.redis_async_client = MagicMock()
         agent._npu_by_source["src-a"] = True
@@ -186,7 +186,7 @@ async def test_get_index_status_last_device_cpu_when_not_npu():
 
     with patch(
         "agents.npu_code_search_agent.fetch_index_status",
-        new=AsyncMock(return_value=(0, {}, 0)),
+        new=AsyncMock(return_value=(0, {}, 0, False)),
     ):
         agent.redis_async_client = MagicMock()
         status = await agent.get_index_status("src-a")

@@ -16,8 +16,10 @@ from autobot_shared.redis_utils import decode_redis_value
 
 async def fetch_index_status(
     redis_client: Any, scope: str, search_cache_prefix: str
-) -> Tuple[int, Dict[str, int], int]:
-    """Return (indexed file count, per-language file counts, cached search count) for ONE source's scope.
+) -> Tuple[int, Dict[str, int], int, bool]:
+    """Return (indexed file count, per-language file counts, cached search count, needs rebuild) for ONE scope.
+
+    "Needs rebuild": nothing is indexed in the current key form, but entries of the older form are there.
 
     ``redis_client`` is the async client; every key walk is a SCAN, never ``KEYS``.
     """
@@ -27,4 +29,6 @@ async def fetch_index_status(
         key = decode_redis_value(lang_key)
         language_stats[key.split(":")[-1]] = await redis_client.scard(lang_key)
     cache_count = await count_keys(redis_client, f"{search_cache_prefix}*")
-    return file_count, language_stats, cache_count
+    # file:* also matches current keys, but there are none when this is asked.
+    needs_rebuild = not file_count and bool(await count_keys(redis_client, f"{scope}file:*"))
+    return file_count, language_stats, cache_count, needs_rebuild

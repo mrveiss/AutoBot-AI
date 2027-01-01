@@ -9,7 +9,8 @@ import { ref } from 'vue'
 import i18n from '@/i18n'
 
 const get = vi.hoisted(() => vi.fn())
-vi.mock('@/utils/ApiClient', () => ({ default: { get } }))
+const post = vi.hoisted(() => vi.fn())
+vi.mock('@/utils/ApiClient', () => ({ default: { get, post } }))
 vi.mock('@/composables/analytics/useSourcesListEndpoint', () => ({
   useSourcesListEndpoint: () => ({
     sources: ref([{ id: 'src-1', name: 'My source' }]),
@@ -21,13 +22,13 @@ vi.mock('@/composables/analytics/useSourcesListEndpoint', () => ({
 
 import DevSpeedupView from '@/views/DevSpeedupView.vue'
 
-function answerWith(totalFiles: number) {
+function answerWith(totalFiles: number, needsRebuild = false) {
   get.mockImplementation(async (url: string) =>
     url.includes('/dev-speedup/status')
       ? {
           status: 'operational',
           capabilities: { npu_acceleration: false },
-          search_index: { total_files_indexed: totalFiles, languages: { python: totalFiles }, cache_keys: 0 },
+          search_index: { total_files_indexed: totalFiles, languages: { python: totalFiles }, cache_keys: 0, needs_rebuild: needsRebuild },
         }
       : { templates: [], actions: [] },
   )
@@ -49,6 +50,7 @@ async function mountAndCheck() {
 describe('DevSpeedupView search index status', () => {
   beforeEach(() => {
     get.mockReset()
+    post.mockReset()
   })
 
   it('checks only when asked and shows what is indexed', async () => {
@@ -65,5 +67,44 @@ describe('DevSpeedupView search index status', () => {
 
     expect(wrapper.text()).toContain('No files are indexed for this source.')
     expect(wrapper.text()).not.toContain('The status check failed')
+  })
+
+  it('says that an index in the older form has to be built again', async () => {
+    answerWith(0, true)
+    const wrapper = await mountAndCheck()
+
+    expect(wrapper.text()).toContain('has to be built again')
+    expect(wrapper.text()).not.toContain('No files are indexed for this source.')
+    expect(wrapper.find('.index-build').text()).toBe('Build it again')
+  })
+
+  it('builds the index of the chosen source, then reads the status again', async () => {
+    answerWith(0)
+    const wrapper = await mountAndCheck()
+    post.mockResolvedValue({ indexed_files: 3, skipped_files: 1, failed_files: 2 })
+    answerWith(3)
+    expect(wrapper.find('.index-build').text()).toBe('Build the index')
+
+    await wrapper.find('.index-build').trigger('click')
+    await flushPromises()
+
+    expect(post).toHaveBeenCalledWith(
+      expect.stringContaining('/code-search/index'),
+      { root_path: '', source_id: 'src-1', force_reindex: true },
+      expect.anything(),
+    )
+    expect(wrapper.text()).toContain('Files indexed: 3, skipped: 1, failed: 2.')
+    expect(wrapper.find('.status-line').text()).toBe('Files indexed: 3')
+  })
+
+  it('says that a build failed, without calling the server fault a reason', async () => {
+    answerWith(0)
+    const wrapper = await mountAndCheck()
+    post.mockRejectedValue(new Error('boom'))
+
+    await wrapper.find('.index-build').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.build-line').text()).toBe('The index build failed.')
   })
 })

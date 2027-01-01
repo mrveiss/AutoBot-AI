@@ -66,6 +66,20 @@ export interface AnalysisReport {
   rows: FindingRow[]
   /** Counts per pattern, or per imported module. */
   counts: NamedCount[]
+  /** Set when `counts` are the most used modules (the server sends the top 10), which needs saying. */
+  countsAreModules?: boolean
+}
+
+/** A count, said as a floor when the server stopped at a limit or did not look at every file. */
+export function atLeast(report: AnalysisReport, count: number, capped: boolean): string {
+  return capped || report.incomplete ? i18n.global.t('views.devSpeedup.analysis.atLeast', { count }) : String(count)
+}
+
+/** What to say, as a message key, when there is no finding to list; null when there are findings. */
+export function emptyOutcome(report: AnalysisReport): 'nothingRead' | 'nothingFoundPartial' | 'nothingFound' | null {
+  if (report.total) return null
+  if (!report.files.read) return 'nothingRead'
+  return report.incomplete ? 'nothingFoundPartial' : 'nothingFound'
 }
 
 export type AnalysisState =
@@ -155,6 +169,7 @@ function importReport(results: ImportResults): AnalysisReport {
     capped,
     rows: results.potential_unused_imports.map((u) => ({ locations: [place([u.file, u.line])], title: '', excerpt: u.import })),
     counts: results.most_used_modules.map(([name, count]) => ({ name, count, capped })),
+    countsAreModules: true,
   }
 }
 
@@ -189,8 +204,13 @@ const RUNNERS: Record<AnalysisKind, (folder: string, options: RequestOptions) =>
     duplicateReport((await ApiClient.get<Answer<DuplicateResults>>(`${getApiBase()}/dev-speedup/duplicates?path=${folder}`, options)).results),
 }
 
+/** No answer came in time, from the page's own limit or a proxy's. */
+export function isTimeout(err: unknown): boolean {
+  return err instanceof RequestTimeoutError || (isHttpError(err) && GATEWAY_TIMEOUTS.includes(err.status))
+}
+
 function failureState(err: unknown): AnalysisState {
-  if (err instanceof RequestTimeoutError || (isHttpError(err) && GATEWAY_TIMEOUTS.includes(err.status))) {
+  if (isTimeout(err)) {
     return { status: 'timeout' }
   }
   if (isHttpError(err) && err.status === 403) {

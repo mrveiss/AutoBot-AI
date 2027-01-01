@@ -905,7 +905,6 @@ route:autobot-backend/api/code_search.py:DELETE /cache	#20973
 route:autobot-backend/api/code_search.py:GET /examples	#20973
 route:autobot-backend/api/code_search.py:GET /search	#20973
 route:autobot-backend/api/code_search.py:GET /status	#20973
-route:autobot-backend/api/code_search.py:POST /index	#20973
 route:autobot-backend/api/code_search.py:POST /search	#20973
 route:autobot-backend/api/coordination.py:GET /claims	#20970
 route:autobot-backend/api/coordination_issue_claims.py:DELETE /{number}	#20970

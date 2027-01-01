@@ -14,9 +14,13 @@ aliases:
 
 Nothing runs when the page opens.
 
-1. Type a folder inside the AutoBot installation in **Folder**. The server refuses any other folder.
+1. Type a folder inside the AutoBot installation in **Folder**: a full path, or a path that starts at the AutoBot project root. The server refuses any other folder, and says when there is no such folder.
 2. Choose one **Analysis**: code patterns, dead code, quality, imports or duplicate code.
 3. Press **Run analysis**.
+
+Dead code, quality, imports and duplicate code read Python files only. Code patterns reads the indexed code files of the folder; most of its patterns describe Python. When no file was read, the page says that there is no result.
+
+With imports, the page also lists the 10 most used modules.
 
 The first run of any analysis except duplicate code builds an index of the folder and can take a long time. The index is then used for up to 24 hours, so newer files are missing until it expires. It cannot be rebuilt from this page.
 
@@ -47,6 +51,11 @@ The answer is one of:
 - **Checking the index...**: the request is running.
 - **The status check failed**: with the reason the server gave.
 - **No files are indexed for this source.**: the check worked and the index is empty. Index entries expire after 24 hours.
+- The index is in an older form and has to be built again.
 - The number of files indexed, the number of cached searches, and the files per language.
 
 Each answer also says whether NPU acceleration is available.
+
+**Build the index** (or **Build it again**) indexes the whole chosen source, then reads the status again. The page says how many files were indexed, skipped and failed, or that the build failed. It replaces the stored index of that source only.
+
+This is the index of the code search. It is not the index of Codebase Analytics and not the one the folder analyses use.

@@ -75,6 +75,22 @@ describe('DevSpeedupAnalysis', () => {
     expect(wrapper.text()).not.toContain('The analysis ran and found nothing.')
   })
 
+  it('says that nothing was read, which is not finding nothing', async () => {
+    const wrapper = await runDeadCode(deadCode(0, false, { read: 0 }))
+
+    expect(wrapper.text()).toContain('No file was read, so there is no result.')
+    expect(wrapper.text()).not.toContain('found nothing')
+  })
+
+  it('announces the total in one line and keeps the table out of the live region', async () => {
+    const wrapper = await runDeadCode(deadCode(2, false))
+
+    const live = wrapper.findAll('[aria-live]')
+    expect(live).toHaveLength(1)
+    expect(live[0].text()).toBe('The analysis finished. Findings: 2')
+    expect(live[0].find('table').exists()).toBe(false)
+  })
+
   it('words the counts as floors when a file could not be read', async () => {
     const wrapper = await runDeadCode(deadCode(1, false, { not_read: 1 }))
 

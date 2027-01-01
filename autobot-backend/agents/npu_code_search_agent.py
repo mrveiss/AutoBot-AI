@@ -397,6 +397,7 @@ class NPUCodeSearchAgent(StandardizedAgent):
             "status": "success",
             "indexed_files": indexed_files,
             "skipped_files": skipped_files,
+            "failed_files": len(errors),  # all of them; only the first ten are listed
             "errors": errors[:10],
             "execution_time": execution_time,
             "index_key": index_key,
@@ -1158,13 +1159,14 @@ class NPUCodeSearchAgent(StandardizedAgent):
         try:
             await self._ensure_redis()
             prefix = self._source_cache_prefix(source_id)
-            file_count, language_stats, cache_count = await fetch_index_status(self.redis_async_client, scope, prefix)
+            files, languages, cached, stale = await fetch_index_status(self.redis_async_client, scope, prefix)
 
             return {
-                "total_files_indexed": file_count,
-                "languages": language_stats,
+                "total_files_indexed": files,
+                "languages": languages,
+                "needs_rebuild": stale,
                 "npu_available": self.npu_available,
-                "cache_keys": cache_count,
+                "cache_keys": cached,
                 # Issue #3290: surface NPU utilisation so it can be monitored
                 "npu_acceleration_used": self._npu_by_source.get(source_id, False),
                 "last_search_device": ("npu" if self._npu_by_source.get(source_id) else "cpu"),

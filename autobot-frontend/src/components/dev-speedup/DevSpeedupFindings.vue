@@ -7,7 +7,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BaseBadge, BaseTable, type BaseTableColumn, type TableRow } from '@autobot/ui'
-import type { AnalysisReport, FindingRow } from '@/composables/useDevSpeedupAnalysis'
+import { atLeast, emptyOutcome, type AnalysisReport, type FindingRow } from '@/composables/useDevSpeedupAnalysis'
 
 const MAX_ROWS = 100
 const MAX_LOCATIONS = 10
@@ -22,10 +22,8 @@ const columns = computed<BaseTableColumn[]>(() => [
 const shown = computed(() => props.report.rows.slice(0, MAX_ROWS))
 const rows = computed(() => shown.value.map((row, id) => ({ ...row, id })))
 
-/** A count, said as a floor when the server stopped at a limit or did not look at every file. */
-function atLeast(count: number, capped: boolean): string {
-  return capped || props.report.incomplete ? t('views.devSpeedup.analysis.atLeast', { count }) : String(count)
-}
+const empty = computed(() => emptyOutcome(props.report))
+const total = computed(() => atLeast(props.report, props.report.total, props.report.capped))
 
 /** The file counts worth saying, by message key. */
 const fileNotes = computed(() => {
@@ -54,9 +52,12 @@ function heading(row: FindingRow): string {
 
 <template>
   <div class="flex flex-col gap-3">
+    <h4 v-if="report.countsAreModules && report.counts.length" class="text-sm font-semibold">
+      {{ $t('views.devSpeedup.analysis.mostUsedModules') }}
+    </h4>
     <div v-if="report.counts.length" class="flex flex-wrap gap-2">
       <BaseBadge v-for="entry in report.counts" :key="entry.name" variant="info">
-        {{ entry.name }}: {{ atLeast(entry.count, entry.capped) }}
+        {{ entry.name }}: {{ atLeast(report, entry.count, entry.capped) }}
       </BaseBadge>
     </div>
     <ul v-if="fileNotes.length" class="text-sm file-notes">
@@ -66,15 +67,13 @@ function heading(row: FindingRow): string {
     </ul>
     <p v-if="report.incomplete" class="text-sm text-muted">{{ $t('views.devSpeedup.analysis.incompleteNote') }}</p>
     <p v-if="report.capped" class="text-sm text-muted">{{ $t('views.devSpeedup.analysis.cappedNote') }}</p>
-    <p v-if="!report.total" class="text-sm">
-      {{ report.incomplete ? $t('views.devSpeedup.analysis.nothingFoundPartial') : $t('views.devSpeedup.analysis.nothingFound') }}
-    </p>
+    <p v-if="empty" class="text-sm">{{ $t(`views.devSpeedup.analysis.${empty}`) }}</p>
     <template v-else>
       <p class="text-sm findings-total">
-        {{ $t('views.devSpeedup.analysis.total', { count: atLeast(report.total, report.capped) }) }}
+        {{ $t('views.devSpeedup.analysis.total', { count: total }) }}
       </p>
       <p v-if="shown.length < report.total" class="text-sm text-muted">
-        {{ $t('views.devSpeedup.analysis.shown', { shown: shown.length, total: atLeast(report.total, report.capped) }) }}
+        {{ $t('views.devSpeedup.analysis.shown', { shown: shown.length, total }) }}
       </p>
       <BaseTable :columns="columns" :rows="rows" row-key="id" :aria-label="$t('views.devSpeedup.analysis.title')">
         <template #cell-locations="{ row }">

@@ -145,7 +145,6 @@ route:autobot-backend/api/code_search.py:DELETE /cache
 route:autobot-backend/api/code_search.py:GET /examples
 route:autobot-backend/api/code_search.py:GET /search
 route:autobot-backend/api/code_search.py:GET /status
-route:autobot-backend/api/code_search.py:POST /index
 route:autobot-backend/api/code_search.py:POST /search
 route:autobot-backend/api/coordination.py:GET /claims
 route:autobot-backend/api/coordination_issue_claims.py:DELETE /{number}
