@@ -11,6 +11,7 @@ import i18n from '@/i18n'
 import type { ApiResourceOutcome } from '@/composables/useApiResource'
 import { useVoiceProfiles } from '@/composables/useVoiceProfiles'
 import { SPEECH_NOT_INSTALLED_CODE } from '@/composables/voiceSpeechCodes'
+import { signInNow } from '@/composables/voiceSocketSentences'
 import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('voiceOutputNotices')
@@ -31,7 +32,8 @@ let _textTooLongAt = 0
 
 // #11802: shared in-flight voice-list fetch. useApiResource aborts the prior request on every new load(), so
 // concurrent voice checks must await ONE fetch instead of racing and cancelling each other.
-let _voicesFetchInFlight: Promise<ApiResourceOutcome> | null = null
+// #24385: one per sign-in, as its answer is about the person who asked.
+let _voicesFetchInFlight: { by: string; outcome: Promise<ApiResourceOutcome> } | null = null
 
 /** #9999: zero voices to synthesize with (e.g. no tts-worker in a small topology); without this, TTS is silent. */
 export function notifyNoVoices(): void {
@@ -111,17 +113,20 @@ function _recordListOutcome(outcome: ApiResourceOutcome): void {
   if (_voiceListFailures > 1) notifySpeechUnavailable()
 }
 
-/** The one voice-list fetch in flight, started here when there is none; its outcome is counted once (#24149). */
+/** The present sign-in's one voice-list fetch, started here if there is none; its outcome counts once (#24149). */
 function _sharedVoiceFetch(fetchVoices: () => Promise<ApiResourceOutcome>): Promise<ApiResourceOutcome> {
-  _voicesFetchInFlight ??= fetchVoices()
-    .then((outcome) => {
-      _recordListOutcome(outcome)
-      return outcome
+  const by = signInNow()
+  if (_voicesFetchInFlight?.by === by) return _voicesFetchInFlight.outcome
+  const outcome: Promise<ApiResourceOutcome> = fetchVoices()
+    .then((answer) => {
+      _recordListOutcome(answer)
+      return answer
     })
     .finally(() => {
-      _voicesFetchInFlight = null
+      if (_voicesFetchInFlight?.outcome === outcome) _voicesFetchInFlight = null
     })
-  return _voicesFetchInFlight
+  _voicesFetchInFlight = { by, outcome }
+  return outcome
 }
 
 /**
