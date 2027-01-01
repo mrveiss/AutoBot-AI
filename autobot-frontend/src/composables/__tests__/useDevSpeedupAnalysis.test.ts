@@ -1,0 +1,105 @@
+// Copyright 2025-2026 mrveiss
+// SPDX-License-Identifier: Apache-2.0
+// Author: mrveiss
+/** The folder analyses of the Dev Tools page (#20973): one route each, and how a run can end. */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { HttpError, RequestTimeoutError } from '@autobot/ui'
+
+const get = vi.hoisted(() => vi.fn())
+vi.mock('@/utils/ApiClient', () => ({ default: { get } }))
+
+import { useDevSpeedupAnalysis, type AnalysisKind, type AnalysisReport } from '@/composables/useDevSpeedupAnalysis'
+
+const block = { content_preview: 'x = 1', locations: [['a.py', 1], ['b.py', 9]], size_lines: 5 }
+
+/** One answer per route, and the report it becomes. */
+const ROUTES: [AnalysisKind, unknown, Partial<AnalysisReport>][] = [
+  [
+    'patterns',
+    { patterns: [{ pattern_type: 'Star Imports', occurrences: [['a.py', 3]], total_occurrences: 50, suggestion: 's', capped: true }], capped: true },
+    { total: 50, capped: true, rows: [{ locations: ['a.py:3'], title: 'Star Imports', note: 's' }] },
+  ],
+  [
+    'dead-code',
+    { potential_dead_code: [{ type: 'Dead if conditions', file: 'a.py', line: 2, content: 'if False:', suggestion: 's' }], total_issues: 1 },
+    { total: 1, rows: [{ locations: ['a.py:2'], title: 'Dead if conditions', note: 's', excerpt: 'if False:' }] },
+  ],
+  [
+    'quality',
+    { quality_issues: [{ issue_type: 'Naming Convention', file_path: 'a.py', line_number: 4, description: 'd', suggestion: 's' }], total_issues: 1 },
+    { total: 1, rows: [{ locations: ['a.py:4'], title: 'Naming Convention', note: 'd. s' }] },
+  ],
+  [
+    'imports',
+    { most_used_modules: [['os', 7]], potential_unused_imports: [{ file: 'a.py', line: 1, import: 'import os' }], total_potential_unused_imports: 30, capped: true },
+    { total: 30, capped: true, counts: [{ name: 'os', count: 7, capped: true }] },
+  ],
+  [
+    'duplicates',
+    { total_duplicates: 1, function_duplicates: [], code_block_duplicates: [block] },
+    { total: 1, rows: [{ locations: ['a.py:1', 'b.py:9'], title: '', excerpt: 'x = 1', blockLines: 5, places: 2 }] },
+  ],
+]
+
+describe('useDevSpeedupAnalysis', () => {
+  beforeEach(() => {
+    get.mockReset()
+  })
+
+  it.each(ROUTES)('requests /%s once for the folder and reports its answer', async (kind, results, report) => {
+    get.mockResolvedValue({ results })
+    const { state, run } = useDevSpeedupAnalysis()
+
+    await run(kind, 'my folder')
+
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(get.mock.calls[0][0]).toMatch(new RegExp(`/dev-speedup/${kind}\\?path=my%20folder$`))
+    expect(get.mock.calls[0][1]).toMatchObject({ maxRetries: 1 })
+    expect(state.value).toMatchObject({ status: 'done', report })
+  })
+
+  it.each([
+    [HttpError.withDetail(400, 'Bad Request', 'Invalid path'), { status: 'refused', message: 'Invalid path' }],
+    [HttpError.withDetail(500, 'Server Error', 'Pattern analysis failed'), { status: 'failed', message: 'Pattern analysis failed' }],
+    [new HttpError(504, 'Gateway Timeout'), { status: 'timeout' }],
+    [new RequestTimeoutError(1000), { status: 'timeout' }],
+  ])('tells a refusal, a failure and a time limit apart (%#)', async (error, expected) => {
+    get.mockRejectedValue(error)
+    const { state, run } = useDevSpeedupAnalysis()
+
+    await run('patterns', 'src')
+
+    expect(state.value).toEqual(expected)
+  })
+
+  it('does not let a late answer of an older run replace the newer one', async () => {
+    let answerOlder: (value: unknown) => void = () => {}
+    get.mockImplementationOnce(() => new Promise((resolve) => (answerOlder = resolve)))
+    get.mockResolvedValueOnce({ results: { potential_dead_code: [], total_issues: 0 } })
+    const { state, run } = useDevSpeedupAnalysis()
+
+    const older = run('patterns', 'src')
+    await run('dead-code', 'src')
+    answerOlder({ results: { patterns: [{ pattern_type: 'p', occurrences: [['a.py', 1]], total_occurrences: 1, suggestion: 's' }] } })
+    await older
+
+    expect(get.mock.calls[0][1].signal.aborted).toBe(true)
+    expect(state.value).toMatchObject({ status: 'done', report: { total: 0 } })
+  })
+
+  it('stops waiting on cancel and ignores what comes after', async () => {
+    let fail: (reason: unknown) => void = () => {}
+    get.mockImplementation(() => new Promise((_resolve, reject) => (fail = reject)))
+    const { state, run, cancel } = useDevSpeedupAnalysis()
+
+    const running = run('quality', 'src')
+    expect(state.value.status).toBe('running')
+    cancel()
+    fail(new DOMException('aborted', 'AbortError'))
+    await running
+
+    expect(get.mock.calls[0][1].signal.aborted).toBe(true)
+    expect(state.value.status).toBe('cancelled')
+  })
+})

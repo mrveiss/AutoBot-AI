@@ -161,12 +161,7 @@ route:autobot-backend/api/developer.py:GET /endpoints
 route:autobot-backend/api/developer.py:GET /system-info
 route:autobot-backend/api/developer.py:POST /config
 route:autobot-backend/api/development_speedup.py:GET /analyze
-route:autobot-backend/api/development_speedup.py:GET /dead-code
-route:autobot-backend/api/development_speedup.py:GET /duplicates
 route:autobot-backend/api/development_speedup.py:GET /examples
-route:autobot-backend/api/development_speedup.py:GET /imports
-route:autobot-backend/api/development_speedup.py:GET /patterns
-route:autobot-backend/api/development_speedup.py:GET /quality
 route:autobot-backend/api/development_speedup.py:GET /recommendations
 route:autobot-backend/api/development_speedup.py:GET /refactoring
 route:autobot-backend/api/development_speedup.py:POST /analyze

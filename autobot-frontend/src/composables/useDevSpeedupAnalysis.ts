@@ -1,0 +1,213 @@
+// Copyright 2025-2026 mrveiss
+// SPDX-License-Identifier: Apache-2.0
+// AutoBot - AI-Powered Automation Platform
+// Author: mrveiss
+
+/**
+ * The folder analyses of the Dev Tools page (#20973): one folder, one analysis, one run at a time.
+ * Every answer is reduced to one report shape, so the page shows them all the same way.
+ */
+
+import { getCurrentScope, onScopeDispose, ref, shallowRef } from 'vue'
+import { httpErrorText, isHttpError, RequestTimeoutError, useLatestRequest } from '@autobot/ui'
+import i18n from '@/i18n'
+import ApiClient from '@/utils/ApiClient'
+import appConfig from '@/config/AppConfig.js'
+import { getApiBase } from '@/config/ssot-config'
+import { createLogger } from '@/utils/debugUtils'
+
+const logger = createLogger('useDevSpeedupAnalysis')
+
+export const ANALYSIS_KINDS = ['patterns', 'dead-code', 'quality', 'imports', 'duplicates'] as const
+export type AnalysisKind = (typeof ANALYSIS_KINDS)[number]
+
+/** How long the page waits for one analysis, in ms. */
+export const ANALYSIS_TIMEOUT_MS: number = appConfig.getTimeout('knowledge')
+
+/** What a proxy answers when it gives up before the server has finished. */
+const GATEWAY_TIMEOUTS = [408, 504]
+
+export interface FindingRow {
+  /** `path:line`, the path as the server sends it. */
+  locations: string[]
+  /** The server's own name for the finding (English); empty for a duplicate block. */
+  title: string
+  note?: string
+  excerpt?: string
+  /** Set for a duplicate block: its length, and how many places hold it. */
+  blockLines?: number
+  places?: number
+}
+
+export interface NamedCount {
+  name: string
+  count: number
+  capped: boolean
+}
+
+export interface AnalysisReport {
+  /** All findings the server counted; it may send fewer rows than this. */
+  total: number
+  /** The server stopped at a limit, so every count here is a floor. */
+  capped: boolean
+  rows: FindingRow[]
+  /** Counts per pattern, or per imported module. */
+  counts: NamedCount[]
+}
+
+export type AnalysisState =
+  | { status: 'idle' | 'running' | 'cancelled' | 'timeout' }
+  | { status: 'refused' | 'failed'; message: string }
+  | { status: 'done'; report: AnalysisReport }
+
+interface PatternResults {
+  patterns: { pattern_type: string; occurrences: [string, number][]; total_occurrences: number; suggestion: string; capped?: boolean }[]
+  capped?: boolean
+}
+interface DeadCodeResults {
+  potential_dead_code: { type: string; file: string; line: number; content: string; suggestion: string }[]
+  total_issues: number
+  capped?: boolean
+}
+interface QualityResults {
+  quality_issues: { issue_type: string; file_path: string; line_number: number; description: string; suggestion: string }[]
+  total_issues: number
+  capped?: boolean
+}
+interface ImportResults {
+  most_used_modules: [string, number][]
+  potential_unused_imports: { file: string; line: number; import: string }[]
+  total_potential_unused_imports: number
+  capped?: boolean
+}
+interface DuplicateBlock {
+  content_preview: string
+  locations: [string, number][]
+  size_lines: number
+}
+interface DuplicateResults {
+  total_duplicates: number
+  code_block_duplicates: DuplicateBlock[]
+  function_duplicates: DuplicateBlock[]
+}
+
+const place = ([file, line]: [string, number]): string => `${file}:${line}`
+
+function patternReport(results: PatternResults): AnalysisReport {
+  const { patterns } = results
+  return {
+    total: patterns.reduce((sum, p) => sum + p.total_occurrences, 0),
+    capped: !!results.capped,
+    rows: patterns.flatMap((p) => p.occurrences.map((at) => ({ locations: [place(at)], title: p.pattern_type, note: p.suggestion }))),
+    counts: patterns.map((p) => ({ name: p.pattern_type, count: p.total_occurrences, capped: !!p.capped })),
+  }
+}
+
+function deadCodeReport(results: DeadCodeResults): AnalysisReport {
+  const rows = results.potential_dead_code.map((f) => ({
+    locations: [place([f.file, f.line])],
+    title: f.type,
+    note: f.suggestion,
+    excerpt: f.content,
+  }))
+  return { total: results.total_issues, capped: !!results.capped, rows, counts: [] }
+}
+
+function qualityReport(results: QualityResults): AnalysisReport {
+  const rows = results.quality_issues.map((q) => ({
+    locations: [place([q.file_path, q.line_number])],
+    title: q.issue_type,
+    note: `${q.description}. ${q.suggestion}`,
+  }))
+  return { total: results.total_issues, capped: !!results.capped, rows, counts: [] }
+}
+
+function importReport(results: ImportResults): AnalysisReport {
+  const capped = !!results.capped
+  return {
+    total: results.total_potential_unused_imports,
+    capped,
+    rows: results.potential_unused_imports.map((u) => ({ locations: [place([u.file, u.line])], title: '', excerpt: u.import })),
+    counts: results.most_used_modules.map(([name, count]) => ({ name, count, capped })),
+  }
+}
+
+function duplicateReport(results: DuplicateResults): AnalysisReport {
+  const rows = [...results.function_duplicates, ...results.code_block_duplicates].map((d) => ({
+    locations: d.locations.map(place),
+    title: '',
+    excerpt: d.content_preview,
+    blockLines: d.size_lines,
+    places: d.locations.length,
+  }))
+  return { total: results.total_duplicates, capped: false, rows, counts: [] }
+}
+
+interface Answer<T> {
+  results: T
+}
+type RequestOptions = { signal: AbortSignal; timeout: number; maxRetries: number }
+
+/** One entry per route; each address is written out where it is requested. */
+const RUNNERS: Record<AnalysisKind, (folder: string, options: RequestOptions) => Promise<AnalysisReport>> = {
+  patterns: async (folder, options) =>
+    patternReport((await ApiClient.get<Answer<PatternResults>>(`${getApiBase()}/dev-speedup/patterns?path=${folder}`, options)).results),
+  'dead-code': async (folder, options) =>
+    deadCodeReport((await ApiClient.get<Answer<DeadCodeResults>>(`${getApiBase()}/dev-speedup/dead-code?path=${folder}`, options)).results),
+  quality: async (folder, options) =>
+    qualityReport((await ApiClient.get<Answer<QualityResults>>(`${getApiBase()}/dev-speedup/quality?path=${folder}`, options)).results),
+  imports: async (folder, options) =>
+    importReport((await ApiClient.get<Answer<ImportResults>>(`${getApiBase()}/dev-speedup/imports?path=${folder}`, options)).results),
+  duplicates: async (folder, options) =>
+    duplicateReport((await ApiClient.get<Answer<DuplicateResults>>(`${getApiBase()}/dev-speedup/duplicates?path=${folder}`, options)).results),
+}
+
+function failureState(err: unknown): AnalysisState {
+  if (err instanceof RequestTimeoutError || (isHttpError(err) && GATEWAY_TIMEOUTS.includes(err.status))) {
+    return { status: 'timeout' }
+  }
+  if (isHttpError(err) && err.status === 403) {
+    return { status: 'refused', message: i18n.global.t('views.devSpeedup.adminRequired') }
+  }
+  const message = httpErrorText(err, i18n.global.t('views.devSpeedup.status.failedFallback'))
+  return { status: isHttpError(err) && err.status === 400 ? 'refused' : 'failed', message }
+}
+
+export function useDevSpeedupAnalysis() {
+  const state = shallowRef<AnalysisState>({ status: 'idle' })
+  const latest = useLatestRequest()
+  const controller = ref<AbortController | null>(null)
+
+  /** Drop the shown answer and any request in flight; a late answer is ignored. */
+  function reset(next: 'idle' | 'cancelled' = 'idle'): void {
+    latest.invalidate()
+    controller.value?.abort()
+    controller.value = null
+    state.value = { status: next }
+  }
+
+  /** Stop waiting. The server is not told and may go on working. */
+  const cancel = (): void => reset('cancelled')
+
+  async function run(kind: AnalysisKind, folder: string): Promise<void> {
+    reset()
+    const token = latest.begin()
+    const abort = new AbortController()
+    controller.value = abort
+    state.value = { status: 'running' }
+    // One attempt: a retry would start the same long analysis again beside the first.
+    const options = { signal: abort.signal, timeout: ANALYSIS_TIMEOUT_MS, maxRetries: 1 }
+    try {
+      const report = await RUNNERS[kind](encodeURIComponent(folder), options)
+      if (latest.isCurrent(token)) state.value = { status: 'done', report }
+    } catch (err) {
+      if (!latest.isCurrent(token)) return
+      logger.error('Analysis failed:', err)
+      state.value = failureState(err)
+    }
+  }
+
+  if (getCurrentScope()) onScopeDispose(() => reset())
+
+  return { state, run, cancel, reset }
+}

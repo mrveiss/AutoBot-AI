@@ -921,12 +921,7 @@ route:autobot-backend/api/developer.py:GET /endpoints	#20973
 route:autobot-backend/api/developer.py:GET /system-info	#20973
 route:autobot-backend/api/developer.py:POST /config	#20973
 route:autobot-backend/api/development_speedup.py:GET /analyze	#20973
-route:autobot-backend/api/development_speedup.py:GET /dead-code	#20973
-route:autobot-backend/api/development_speedup.py:GET /duplicates	#20973
 route:autobot-backend/api/development_speedup.py:GET /examples	#20973
-route:autobot-backend/api/development_speedup.py:GET /imports	#20973
-route:autobot-backend/api/development_speedup.py:GET /patterns	#20973
-route:autobot-backend/api/development_speedup.py:GET /quality	#20973
 route:autobot-backend/api/development_speedup.py:GET /recommendations	#20973
 route:autobot-backend/api/development_speedup.py:GET /refactoring	#20973
 route:autobot-backend/api/development_speedup.py:POST /analyze	#20973

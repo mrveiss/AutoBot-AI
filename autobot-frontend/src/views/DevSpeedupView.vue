@@ -5,12 +5,13 @@ import { BaseButton } from '@autobot/ui'
 // Author: mrveiss
 
 /**
- * DevSpeedupView - search index status, code templates and action history
+ * DevSpeedupView - folder analyses, search index status, code templates and action history
  * Issue #902 - Developer Speedup Tools
  * Issue #1359: i18n string extraction
  */
 
 import { ref, computed, watch, onMounted } from 'vue'
+import DevSpeedupAnalysis from '@/components/dev-speedup/DevSpeedupAnalysis.vue'
 import { useSourcesListEndpoint } from '@/composables/analytics/useSourcesListEndpoint'
 import { useDevSpeedup } from '@/composables/useDevSpeedup'
 import { createLogger } from '@/utils/debugUtils'
@@ -82,6 +83,8 @@ const templateCategories = computed(() => {
 
     <div class="tab-content">
       <div class="tab-panel">
+        <DevSpeedupAnalysis />
+
         <!-- Search index status of one code source -->
         <div class="card index-status">
           <div class="card-body">
