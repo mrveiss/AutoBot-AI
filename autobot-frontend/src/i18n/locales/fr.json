@@ -6028,5 +6028,12 @@
     "requester": {
       "named": "{id} (se présente comme : {name})"
     }
+  },
+  "autoResearch": {
+    "errors": {
+      "decisionClosed": "Cette demande a expiré ou a déjà été tranchée. La liste a été mise à jour.",
+      "decisionRefused": "Vous n’êtes pas autorisé à trancher cette demande.",
+      "decisionFailed": "Impossible d’enregistrer la décision."
+    }
   }
 }

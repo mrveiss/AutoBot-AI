@@ -6,6 +6,7 @@
 
 import uuid
 from datetime import timedelta
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -58,6 +59,9 @@ class TestRecordFields:
         assert _fields(source="agent_tool", risk_tier="low", owner_user="  alice ")["owner_user"] == "alice"
         with pytest.raises(ValueError, match="owner_user"):
             _fields(source="agent_tool", risk_tier="low", owner_user="   ")
+
+    def test_an_admin_only_source_may_have_no_owner(self):
+        assert _fields(source="autoresearch", risk_tier="medium")["owner_user"] is None
 
     def test_owner_user_without_a_source_is_refused(self):
         with pytest.raises(ValueError, match="require a source"):
@@ -130,6 +134,78 @@ class TestCreateApproval:
                 resume_ref="c1",
                 owner_user="alice",
             )
+
+
+class TestStoredMasked:
+    async def test_a_sourced_approval_stores_and_hashes_the_masked_form(self):
+        key, password = "sk-" + "a1B2" * 8, "x" * 12  # pragma: allowlist secret
+        context = {"api_key": key, "note": f"use {key}", "command": f"mysql --password={password}", "step_number": 2}
+
+        approval = await ApprovalGateService(_session()).create_approval(
+            title="t",
+            approval_type="workflow_gate",
+            description=f"run with password={password}",
+            context=context,
+            source="workflow_step",
+            risk_tier="high",
+            owner_user="alice",
+        )
+
+        stored = f"{approval.context} {approval.description}"
+        assert key not in stored and password not in stored
+        assert approval.context["step_number"] == 2
+        assert approval.payload_hash == payload_hash_of(approval.context)
+        assert approval.payload_hash != payload_hash_of(context)
+
+    async def test_the_description_is_masked_for_a_key_that_has_no_name_beside_it(self):
+        key = "sk-" + "a1B2" * 8
+
+        approval = await ApprovalGateService(_session()).create_approval(
+            title="t",
+            approval_type="workflow_gate",
+            description=f"use {key} for this run",
+            source="workflow_step",
+            risk_tier="high",
+            owner_user="alice",
+        )
+
+        assert key not in approval.description
+
+    async def test_an_unsourced_approval_keeps_its_context_for_its_handler(self):
+        context = {"session_id": "s1", "token": "x" * 12}
+
+        approval = await ApprovalGateService(_session()).create_approval(
+            title="t", approval_type="workflow_gate", context=context
+        )
+
+        assert approval.context == context
+
+
+@pytest.mark.parametrize("source,seen", [("autoresearch", False), ("workflow_plan", True)])
+async def test_an_owner_who_is_not_an_admin_opens_only_an_ordinary_source(monkeypatch, source, seen):
+    row = Approval(source=source, owner_user="alice", context={})
+
+    async def get(self, approval_id):
+        return row
+
+    monkeypatch.setattr(ApprovalGateService, "get", get)
+    svc = ApprovalGateService(_session())
+
+    assert (await svc.get_visible(uuid.uuid4(), viewer="alice", is_admin=False) is row) is seen
+    assert await svc.get_visible(uuid.uuid4(), viewer="root", is_admin=True) is row
+
+
+@pytest.mark.parametrize("source,only_id_and_status", [("autoresearch", True), ("workflow_step", False)])
+async def test_the_global_event_of_an_admin_only_row_says_only_that_it_moved(monkeypatch, source, only_id_and_status):
+    publish = AsyncMock()
+    monkeypatch.setattr("events.bus.publish_event", publish)
+    row = Approval(id=uuid.uuid4(), title="t", status="pending", source=source, requested_by_agent="autoresearch:s1")
+
+    await ApprovalGateService(_session())._notify("approval_pending", row)
+
+    channel, payload = publish.await_args.args[0], publish.await_args.kwargs["payload"]
+    assert channel == "global"
+    assert (payload == {"approval_id": str(row.id), "status": "pending"}) is only_id_and_status
 
 
 def test_the_model_declares_the_five_nullable_columns():

@@ -3327,5 +3327,12 @@
     "requester": {
       "named": "{id} (يسمّي نفسه: {name})"
     }
+  },
+  "autoResearch": {
+    "errors": {
+      "decisionClosed": "انتهت صلاحية هذا الطلب أو سبق البت فيه. تم تحديث القائمة.",
+      "decisionRefused": "غير مسموح لك بالبت في هذا الطلب.",
+      "decisionFailed": "تعذّر تسجيل القرار."
+    }
   }
 }

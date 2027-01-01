@@ -147,9 +147,10 @@ export const WithPendingApproval: Story = {
     ],
     pendingApprovals: [
       {
-        session_id: 'session-abc-123',
+        id: 'approval-001',
         experiment_id: 'exp-approve-001',
-        details: { baseline_val_bpb: 2.4812, result_val_bpb: 2.3124 },
+        risk_tier: 'medium',
+        metrics: { baseline_val_bpb: 2.4812, result_val_bpb: 2.3124, improvement_pct: 6.8 },
       },
     ],
   },

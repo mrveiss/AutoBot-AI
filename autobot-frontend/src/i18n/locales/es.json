@@ -6539,5 +6539,12 @@
     "requester": {
       "named": "{id} (se identifica como: {name})"
     }
+  },
+  "autoResearch": {
+    "errors": {
+      "decisionClosed": "Esta solicitud caducó o ya se decidió. La lista se ha actualizado.",
+      "decisionRefused": "No tienes permiso para decidir esta solicitud.",
+      "decisionFailed": "No se pudo registrar la decisión."
+    }
   }
 }

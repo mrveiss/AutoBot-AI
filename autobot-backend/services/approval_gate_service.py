@@ -39,7 +39,8 @@ from services.approval_lifecycle import (
     is_approval_expired,
     reopen_approval_for_review,
 )
-from services.approval_record_fields import record_fields
+from services.approval_record_fields import record_fields, stored_form
+from services.approval_source_policy import is_admin_only_source, open_to_non_admins_clause
 
 logger = get_logger(__name__)
 SYSTEM_OF_RECORD = system_of_record("approval")
@@ -83,6 +84,7 @@ class ApprovalGateService:
         if company_id is not None and expires_at is not None:
             # No sweep or decision path handles a scoped expiry, so the row would block its work for good.
             raise ValueError("a company-scoped approval cannot carry expires_at yet")
+        description, context = stored_form(source, description, context)  # #13421: hash what is stored
         approval = await add_pending_approval(
             self.session,
             **({"id": approval_id} if approval_id else {}),
@@ -343,7 +345,8 @@ class ApprovalGateService:
     def visibility(viewer: str | None, is_admin: bool) -> tuple:
         """WHERE clauses limiting a read to the approvals *viewer* may see (#18413).
 
-        One rule for every read route: an admin sees all; anyone else sees rows whose ``owner_user``
+        One rule for every read route: an admin sees all; anyone else, never an admin-only source (#13421), sees
+        rows whose ``owner_user``
         is their username plus legacy unsourced rows with no owner, unless only an admin may approve what the
         row asks for: such a row names stored data, and a refusal stands (#24170). Company-scoped rows never reach
         this service (their reviewers use the tenant-checked ``llc`` routes).
@@ -352,13 +355,16 @@ class ApprovalGateService:
             return ()
         asked = func.coalesce(Approval.context["action"].astext, "")
         legacy = and_(Approval.source.is_(None), Approval.owner_user.is_(None), asked.not_in(admin_only_actions()))
-        return (or_(Approval.owner_user == viewer, legacy) if viewer else legacy,)
+        mine = or_(Approval.owner_user == viewer, legacy) if viewer else legacy
+        return (and_(mine, open_to_non_admins_clause()),)
 
     async def get_visible(self, approval_id: uuid.UUID, *, viewer: str | None, is_admin: bool) -> Approval | None:
         """``get`` limited by ``visibility``: someone else's approval is None, same as a missing one."""
         approval = await self.get(approval_id)
         if approval is None or is_admin:
             return approval
+        if is_admin_only_source(approval.source):
+            return None
         owned = approval.owner_user == viewer if viewer else False
         legacy = approval.source is None and approval.owner_user is None
         for_admins = action_needs_elevated_approver((approval.context or {}).get("action"))
@@ -406,7 +412,7 @@ class ApprovalGateService:
         )
         expired = 0
         for approval_id in (await self.session.execute(stale)).scalars().all():
-            if await self._expire_if_pending(approval_id) is not None:
+            if await self.expire_if_pending(approval_id) is not None:
                 expired += 1
         return expired
 
@@ -469,7 +475,7 @@ class ApprovalGateService:
         await release_declined_action(approval, self.session)
         return True
 
-    async def _expire_if_pending(self, approval_id: uuid.UUID) -> Approval | None:
+    async def expire_if_pending(self, approval_id: uuid.UUID) -> Approval | None:
         """Claim pending -> EXPIRED, commit, notify and resume; None when someone else decided first."""
         if not await self._claim(approval_id, ApprovalStatus.EXPIRED, None):
             await self.session.rollback()
@@ -513,7 +519,7 @@ class ApprovalGateService:
         prior_status = current.status  # read now: a rollback below expires the instance
         if is_approval_expired(current):
             if prior_status == ApprovalStatus.PENDING.value:
-                await self._expire_if_pending(approval_id)
+                await self.expire_if_pending(approval_id)
             raise ValueError(f"Cannot transition: approval {approval_id} expired")
         if not await self._claim(approval_id, new_status, decided_by, unexpired_only=True):
             await self.session.rollback()
@@ -546,6 +552,10 @@ class ApprovalGateService:
         try:
             from events.bus import PersistStrategy, publish_event
 
+            if is_admin_only_source(approval.source):  # ``global`` reaches every client: only say a row moved
+                moved = {"approval_id": str(approval.id), "status": approval.status}
+                await publish_event("global", event_type=event_type, payload=moved, persist=PersistStrategy.BOTH)
+                return
             await publish_event(
                 "global" if approval.company_id is None else f"company:{approval.company_id}",
                 event_type=event_type,

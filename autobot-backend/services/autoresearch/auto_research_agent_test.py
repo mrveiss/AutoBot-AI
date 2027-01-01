@@ -274,7 +274,7 @@ class TestImprovementMetrics:
 
 
 class TestApprovalGate:
-    """ApprovalGate correctly decides when approval is needed and persists state."""
+    """ApprovalGate decides when approval is needed; its rows are covered by ``approval_gate_test.py``."""
 
     def _gate(self) -> ApprovalGate:
         return ApprovalGate(config=AutoResearchConfig())
@@ -296,63 +296,6 @@ class TestApprovalGate:
     def test_none_improvement_returns_false(self) -> None:
         gate = self._gate()
         assert gate.check_approval_needed(None, threshold=5.0) is False
-
-    # -- request_approval / get_approval_status --
-
-    @pytest.mark.asyncio
-    async def test_request_approval_stores_pending_status(self) -> None:
-        gate = self._gate()
-        redis_mock = AsyncMock()
-        gate._redis = redis_mock
-
-        status_key = await gate.request_approval(
-            session_id="sess-1",
-            experiment_id="exp-1",
-            details={"topic": "attention"},
-        )
-
-        assert "exp-1" in status_key
-        # Verify set was called with 'pending'
-        calls = [str(c) for c in redis_mock.set.call_args_list]
-        assert any("pending" in c for c in calls)
-
-    @pytest.mark.asyncio
-    async def test_get_approval_status_decodes_bytes(self) -> None:
-        gate = self._gate()
-        redis_mock = AsyncMock()
-        redis_mock.get = AsyncMock(return_value=b"approved")
-        gate._redis = redis_mock
-
-        status = await gate.get_approval_status("sess-1", "exp-1")
-        assert status == "approved"
-
-    @pytest.mark.asyncio
-    async def test_get_approval_status_unknown_on_missing_key(self) -> None:
-        gate = self._gate()
-        redis_mock = AsyncMock()
-        redis_mock.get = AsyncMock(return_value=None)
-        gate._redis = redis_mock
-
-        status = await gate.get_approval_status("sess-1", "exp-999")
-        assert status == "unknown"
-
-    # -- wait_for_approval --
-
-    @pytest.mark.asyncio
-    async def test_wait_for_approval_returns_immediately_on_approved(self) -> None:
-        gate = self._gate()
-        gate.get_approval_status = AsyncMock(return_value="approved")
-
-        result = await gate.wait_for_approval(session_id="s", experiment_id="e", poll_interval=0.01, timeout=5.0)
-        assert result == "approved"
-
-    @pytest.mark.asyncio
-    async def test_wait_for_approval_times_out(self) -> None:
-        gate = self._gate()
-        gate.get_approval_status = AsyncMock(return_value="pending")
-
-        result = await gate.wait_for_approval(session_id="s", experiment_id="e", poll_interval=0.01, timeout=0.05)
-        assert result == "timeout"
 
 
 # ---------------------------------------------------------------------------
@@ -492,7 +435,7 @@ class TestAutoResearchAgentLoop:
 
         approval_gate = MagicMock(spec=ApprovalGate)
         approval_gate.check_approval_needed = MagicMock(return_value=True)
-        approval_gate.request_approval = AsyncMock(return_value="autoresearch:approval:status:s:e")
+        approval_gate.request_approval = AsyncMock()
         approval_gate.wait_for_approval = AsyncMock(return_value="approved")
 
         import httpx

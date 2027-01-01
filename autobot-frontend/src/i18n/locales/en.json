@@ -12183,7 +12183,10 @@
     "errors": {
       "fetchExperiments": "Failed to fetch experiments",
       "fetchExperimentStats": "Failed to fetch experiment stats",
-      "fetchOptimizerStatus": "Failed to fetch optimizer status"
+      "fetchOptimizerStatus": "Failed to fetch optimizer status",
+      "decisionClosed": "This request expired or was already decided. The list has been updated.",
+      "decisionRefused": "You are not allowed to decide this request.",
+      "decisionFailed": "Could not record the decision."
     },
     "noHypothesis": "No hypothesis"
   }

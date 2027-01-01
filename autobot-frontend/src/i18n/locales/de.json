@@ -6530,5 +6530,12 @@
     "requester": {
       "named": "{id} (nennt sich: {name})"
     }
+  },
+  "autoResearch": {
+    "errors": {
+      "decisionClosed": "Diese Anfrage ist abgelaufen oder wurde bereits entschieden. Die Liste wurde aktualisiert.",
+      "decisionRefused": "Sie dürfen über diese Anfrage nicht entscheiden.",
+      "decisionFailed": "Die Entscheidung konnte nicht gespeichert werden."
+    }
   }
 }
