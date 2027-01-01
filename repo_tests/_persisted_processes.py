@@ -124,7 +124,6 @@ def _is_lock(value: ast.expr | None, local: dict) -> bool:
     if isinstance(value, ast.Name):
         value = local.get(value.id)
     parts = value.elts if isinstance(value, ast.Tuple) else [value]
-    parts = [local.get(p.id, p) if isinstance(p, ast.Name) else p for p in parts]
     locks = [p for p in parts if isinstance(p, ast.Call) and _last_name(p.func) in _LOCKS]
     return bool(locks) and all(p in locks or _is_lock_metadata(p) for p in parts)
 
@@ -135,8 +134,8 @@ def _is_lock_metadata(value: ast.expr) -> bool:
     return isinstance(value, ast.Constant)
 
 
-def _fills_of(qualname: str, nodes: list[ast.AST], around: dict | None = None) -> Iterator[_Fill]:
-    local = {**(around or {}), **{t.id: v for t, v in _assignments(iter(nodes)) if isinstance(t, ast.Name)}}
+def _fills_of(qualname: str, nodes: list[ast.AST]) -> Iterator[_Fill]:
+    local = {t.id: v for t, v in _assignments(iter(nodes)) if isinstance(t, ast.Name)}
     for dotted, value in _filled(nodes):
         yield dotted, qualname, _is_lock(value, local)
 
@@ -167,34 +166,30 @@ def _scope_nodes(module: _Module, scope: ast.AST) -> tuple[list[ast.AST], list[a
     return own, inner
 
 
-def _scope_fills(
-    module: _Module, scope: ast.AST, qualname: str, held: set[str], visible: set[str], around: dict
-) -> Iterator[_Fill]:
+def _scope_fills(module: _Module, scope: ast.AST, qualname: str, held: set[str], visible: set[str]) -> Iterator[_Fill]:
     """Fills of the module's *held* containers in *scope* and inside it, read scope by scope.
 
-    *visible* are the names that still mean the module's where *scope* is written, and *around* is
-    what the enclosing functions bound, which is where a lock may have been made.
+    *visible* are the names that still mean the module's where *scope* is written.
     """
     own, inner = _scope_nodes(module, scope)
     walrus = [n for c in inner if isinstance(c, _Comprehensions) for n in module.walk(c)]
     walrus = [n.target for n in walrus if isinstance(n, ast.NamedExpr)]  # binds here, not in the comprehension
     declared = {name for n in own if isinstance(n, ast.Global) for name in n.names}
     seen = (visible - _local_names([*own, *walrus])) | (declared & held)
-    yield from (fill for fill in _fills_of(qualname, own, around) if fill[0] in seen)
-    bound = {**around, **{t.id: v for t, v in _assignments(iter(own)) if isinstance(t, ast.Name)}}
+    yield from (fill for fill in _fills_of(qualname, own) if fill[0] in seen)
     if isinstance(scope, ast.ClassDef):  # a class body's names are not seen by what is written inside it
-        seen, bound = visible, around
+        seen = visible
     for child in inner:
         named = isinstance(child, (*_Functions, ast.ClassDef))
         inside = f"{qualname}.{child.name}" if named else qualname
-        yield from _scope_fills(module, child, inside, held, seen, bound)
+        yield from _scope_fills(module, child, inside, held, seen)
 
 
 def _module_fills(module: _Module) -> Iterator[_Fill]:
     body = _assignments(_in_suites(module.tree.body))
     held = {t.id for t, v in body if isinstance(t, ast.Name) and _is_container(v)}
     for qualname, function, _ in module.outermost if held else []:
-        yield from _scope_fills(module, function, qualname, held, held, {})
+        yield from _scope_fills(module, function, qualname, held, held)
 
 
 def _class_fills(module: _Module) -> Iterator[_Fill]:
