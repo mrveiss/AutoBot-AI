@@ -27,7 +27,7 @@ from slash_command_handler import Command, CommandType, SlashCommandResult
 
 logger = get_logger(__name__)
 
-_SECRETS_COMMAND = re.compile(r"^\s*/secrets?(?!\S)(?P<args>.*)$", re.IGNORECASE | re.DOTALL)
+_SECRETS_COMMAND = re.compile(r"^\s*/secrets?(?:@\w+)?(?!\S)(?P<args>.*)$", re.IGNORECASE | re.DOTALL)
 _SECRET_TYPES = ("ssh_key", "password", "api_key", "token", "certificate", "database_url", "other")
 _SUBCOMMANDS = ("list", "types", "add", "show", "delete", "transfer")
 _TARGETS = ("to-general", "to-chat")
@@ -193,6 +193,8 @@ class _AddSecret(_SecretsAction):
         name, secret_type, value = parts
         if secret_type not in _SECRET_TYPES:
             return _reply(f"❌ Invalid type.\n\nValid types: {', '.join(_SECRET_TYPES)}")
+        if value == REDACTED_PLACEHOLDER:  # a stored or shown line sent again carries no value (#24482)
+            return _reply("❌ That is the hidden form of a value, not the value. Type the command again.")
         from api import secrets as routes
 
         request = routes.SecretCreateRequest(

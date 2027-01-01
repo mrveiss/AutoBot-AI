@@ -19,7 +19,17 @@
 - The chat and the Secrets page share one implementation: the caller is the person signed in on the chat request, and the administrator check, rate limit, ownership, name rules, audit records and delete rule are the routes'. A turn without such a request is refused.
 - A command that looks a secret up by name also records the list, and asks for the Secrets page when several secrets share the name.
 - No reply shows a value; `show` points to the Secrets page.
-- On `POST /chats/{id}/message` and `POST /chat/direct`, a `/secrets` command is taken as typed, answered without a model, and stored and logged with the value masked. The browser keeps its own copy of the typed text.
+- On `POST /chats/{id}/message` and `POST /chat/direct`, a `/secrets` command is taken as typed, answered without a model, and stored and logged with the value masked.
+- The browser shows `/secrets **********` while it waits, then takes over the text the server stored (the reply's `user_message_text`). A saved copy of a chat (`POST /chats/{id}/save`) is masked the same way.
+
+### Slash commands on other ways in (#24482)
+
+Commands run on the chat's workflow routes only; the rules are in `autobot-backend/chat_command_gate.py`.
+
+- A command AutoBot has (`/secrets`, or a word `parse_command` knows) is answered with "Commands that start with `/` are not available here", and is not stored or sent to a model, on: the other chat routes (`/chat`, `/chat/message`, `/chat/stream`, `/chat/compare`, the AI Stack chat routes), the embed widget, Telegram and WhatsApp, the overseer, the event WebSocket and the resume route's free text. A line that only begins like one ("/tmp is full") is an ordinary message there.
+- The OpenAI and Anthropic compatible APIs refuse `/secrets` only, when it is the newest user turn; the client's other commands are its own. A `/secrets` line in an older turn is masked before the conversation reaches a model, so the client can go on. The AI Stack integration chat masks its `context` and `chat_history` the same way.
+- A saved copy of a chat and an imported conversation are stored with `/secrets` lines masked.
+- With the Overseer switched on, the chat sends a command AutoBot has the ordinary way, where it runs.
 
 ## Overview
 

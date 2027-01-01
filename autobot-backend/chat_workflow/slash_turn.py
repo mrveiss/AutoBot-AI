@@ -26,8 +26,13 @@ logger = get_logger(__name__)
 HTTP_REQUEST_SCOPE_KEY = "http_request"
 
 
-async def _reply(session_id: str, result: SlashCommandResult, workflow_messages: List[WorkflowMessage]):
-    """Yield the command's response and persist it."""
+async def _reply(
+    session_id: str, result: SlashCommandResult, workflow_messages: List[WorkflowMessage], kept_line: str | None = None
+):
+    """Yield the command's response and persist it.
+
+    *kept_line* is the text the history holds for the person's message, for the client to take over (#24482).
+    """
     from chat_history import ChatHistoryManager
 
     message = WorkflowMessage(
@@ -38,6 +43,7 @@ async def _reply(session_id: str, result: SlashCommandResult, workflow_messages:
             "command_type": result.command_type.value,
             "success": result.success,
             "file_paths": result.file_paths,
+            **({"user_message_text": kept_line} if kept_line else {}),
         },
     )
     workflow_messages.append(message)
@@ -69,5 +75,5 @@ async def secrets_turn(manager, session_id: str, message: str, auth_scope: dict 
         line = masked_chat_text(message, command.named_secret)
         write = fire_and_forget(manager._persist_user_message(session_id, line), name="secrets-command-history")
         await asyncio.shield(write)  # a cancelled turn leaves the write running
-    async for item in _reply(session_id, result, []):
+    async for item in _reply(session_id, result, [], line):
         yield item

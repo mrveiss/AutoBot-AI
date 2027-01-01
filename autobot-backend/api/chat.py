@@ -810,9 +810,11 @@ async def process_chat_message(
     request_id: str,
     author_id: str | None = None,
 ) -> ChatMessageData:
-    """Process a chat message and generate response (Issue #398: refactored,
-    Issue #3282: author_id for multi-user attribution, Issue #6502: typed return,
-    Issue #9043: context overflow protection)."""
+    """Generate one chat reply (#398, author #3282, typed return #6502, overflow protection #9043)."""
+    from chat_command_gate import command_reply
+
+    if refused := command_reply(ChatMessageData, message):  # #24482: not run here, so neither stored nor asked
+        return refused
     session_id = message.session_id
     turn = await _prepare_turn(message, chat_history_manager, author_id)
     model_name, chat_context = turn.model_name, turn.chat_context
@@ -1570,12 +1572,7 @@ async def merge_messages(existing: List[Dict], new: List[Dict]) -> List[Dict]:
 async def _merge_chat_messages(
     chat_history_manager, chat_id: str, new_messages: List[Dict], request_id: str
 ) -> tuple[List[Dict], frozenset]:
-    """Merge new messages with existing to preserve backend-added ones (Issue #398: extracted).
-
-    Returns the merged list and the keys of the stored messages it dropped (#20862).
-
-    Issue #1797: Granular exception mapping for session load failures.
-    """
+    """Merge new with stored messages (#398): the list and the keys it dropped (#20862); load errors mapped (#1797)."""
     try:
         existing_messages = await chat_history_manager.load_session(chat_id)
         merged_messages = await merge_messages(existing_messages, new_messages)
@@ -1667,9 +1664,10 @@ async def save_chat_by_id(
         )
 
     save_data = (request_data or {}).get("data", {})
-    merged_messages, discard = await _merge_chat_messages(
-        chat_history_manager, chat_id, save_data.get("messages", []), request_id
-    )
+    from chat_command_gate import masked_saved_messages
+
+    sent = await masked_saved_messages(chat_history_manager, chat_id, save_data.get("messages", []))  # #24482
+    merged_messages, discard = await _merge_chat_messages(chat_history_manager, chat_id, sent, request_id)
 
     result = await chat_history_manager.save_session(
         session_id=chat_id,
@@ -2064,12 +2062,11 @@ async def process_ai_stack_chat_message(
     preferences: ChatPreferences | None = None,
     author_id: str | None = None,
 ) -> ChatData:
-    """
-    Process a chat message with AI Stack capabilities.
+    """Answer one AI Stack chat message: local knowledge search, then the AI Stack's chat agents."""
+    from chat_command_gate import command_reply
 
-    This function combines local knowledge base search with AI Stack's
-    intelligent chat agents for superior conversational experience.
-    """
+    if refused := command_reply(ChatData, message):  # #24482
+        return refused
     try:
         if not validate_chat_session_id(message.session_id):
             raise HTTPException(status_code=422, detail="Invalid session ID format")
@@ -2177,7 +2174,9 @@ async def _generate_ai_stack_stream(
 
         chat_history_manager = get_chat_history_manager(request)
 
-        if message.use_ai_stack:
+        from chat_command_gate import is_known_command
+
+        if message.use_ai_stack or is_known_command(message.content):  # #24482: the shared turn words the refusal
             async for event in _stream_ai_stack_response(
                 message, session_id, chat_history_manager, request_id, preferences
             ):

@@ -952,7 +952,7 @@ class SlashCommandHandler:
             docs_base_path: Base path to documentation directory
         """
         self.docs_base_path = Path(docs_base_path)
-        self._command_pattern = re.compile(r"^/(\w+)(?:\s+(.*))?$", re.IGNORECASE)
+        self._command_pattern = re.compile(r"^/(\w+)(?:@\w+)?(?:\s+(.*))?$", re.IGNORECASE)
 
         # Documentation category mappings
         self.doc_categories = {

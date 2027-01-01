@@ -298,7 +298,7 @@ async def websocket_stream(websocket: WebSocket):
             if not goal:
                 await websocket.send_json({"type": "error", "content": "No goal provided"})
                 continue
-            logger.info("Processing WebSocket goal: %s", goal)
+            logger.info("Processing WebSocket goal")
             try:
                 # Stream chunks back to client
                 async for chunk in agent.process_natural_language_goal(goal, context=context):

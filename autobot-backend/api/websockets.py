@@ -22,6 +22,7 @@ from auth_middleware import authenticate_websocket
 from autobot_shared.client_disconnect import PEER_CLOSED_ERRORS, log_client_disconnect
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from chat_command_gate import commands_refused
 from chat_history.message_schema import NOTICE_MESSAGE_TYPES
 from events.bus import get_event_bus
 from events.client_sender import log_broadcast_send_failure
@@ -632,20 +633,15 @@ async def _websocket_message_receive_loop(websocket: WebSocket, current_user_id:
 
 
 async def _handle_websocket_message(websocket: WebSocket, message: str, current_user_id: str, user: dict) -> None:
-    """Handle incoming WebSocket message (Issue #336 - extracted helper).
-
-    Args:
-        websocket: The WebSocket connection
-        message: The raw message string
-        current_user_id: Authenticated user ID from the WebSocket session
-        user: The verified user dict from the WebSocket session
-    """
+    """Handle one incoming WebSocket message (#336); its text is never logged (#24482)."""
     try:
         data = json.loads(message)
         msg_type = data.get("type")
 
         if msg_type == "user_message":
-            logger.debug("Received user message via WebSocket: %s", data)
+            logger.debug("Received user message via WebSocket")
+            if refused := commands_refused(data.get("content"), data.get("message")):
+                await websocket.send_json({"type": "error", "payload": {"message": refused}})
         elif msg_type == "pong":
             logger.debug("Received pong from client")
         elif msg_type == "command_approval":
@@ -653,7 +649,7 @@ async def _handle_websocket_message(websocket: WebSocket, message: str, current_
         elif msg_type == "canvas_cancel":
             await _handle_canvas_cancel(data, current_user_id)
     except json.JSONDecodeError:
-        logger.warning("Received invalid JSON via WebSocket: %s", message)
+        logger.warning("Received invalid JSON via WebSocket (%d characters)", len(message))
 
 
 # Connected WebSocket clients for NPU workers

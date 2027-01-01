@@ -16,10 +16,9 @@ from fastapi import Request
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from autobot_shared.logging_manager import get_logger
+from chat_command_gate import is_chat_command
 from constants.ttl_constants import TTL_5_MINUTES
 from llm_self_awareness import get_llm_self_awareness
-from slash_command_handler import get_slash_command_handler
-from slash_secrets_command import secrets_command_args
 
 logger = get_logger(__name__)
 
@@ -44,11 +43,6 @@ def _find_message_field(request_data: Dict[str, Any]) -> str | None:
         if field in request_data and isinstance(request_data[field], str):
             return field
     return None
-
-
-def _is_chat_command(text: str) -> bool:
-    """A command is read from the start of the message, so nothing may be put in front of it (#24470)."""
-    return secrets_command_args(text) is not None or get_slash_command_handler().is_slash_command(text)
 
 
 def _update_request_headers(request: Request, modified_body: bytes) -> None:
@@ -119,7 +113,8 @@ class LLMAwarenessMiddleware(BaseHTTPMiddleware):
                 return
 
             field = _find_message_field(request_data)
-            if not field or _is_chat_command(request_data[field]):
+            # a command is read from the start of the message, so nothing may be put in front of it (#24470)
+            if not field or is_chat_command(request_data[field]):
                 return
 
             modified_body = await self._inject_awareness_into_field(request_data, field)

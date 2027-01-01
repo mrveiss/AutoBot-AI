@@ -43,6 +43,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.token_count import estimate_nonzero
+from chat_command_gate import guard_client_turns
 from llm_shared import get_provider_registry
 from llm_shared.model_fallback_coordinator import get_fallback_coordinator
 from llm_shared.models import LLMRequest
@@ -515,6 +516,7 @@ async def chat_completions(
 
 async def _complete_chat(body: ChatCompletionRequest, api_key_record: LLMApiKeyRecord | None) -> Any:
     """Route, call and format one chat completion, under the caller's LLM principal (#19241)."""
+    guard_client_turns(body.messages)  # #24482
     await enforce_chat_budget()  # 402 when the user's or tenant's budget is exhausted (#16845)
     # Resolve auto-* model aliases to concrete model names via tiered routing (#6592)
     resolved_model = await _resolve_requested_model(body)

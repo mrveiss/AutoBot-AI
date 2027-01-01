@@ -23,6 +23,7 @@ import { mapMessageType, streamMetadata } from './streamFormat'
 import { DeltaAssembler } from './deltaFrames'
 import { readSseLines } from '@/utils/sseReader'
 import { chatFilesKept } from '@/utils/chatFilesKept'
+import { shownText, takeKeptText } from '@/utils/chatCommand'
 import { closeOnCompanyRefusal, CompanyRefusalHandled } from './companyRefusal'
 
 const logger = createLogger('ChatController')
@@ -112,10 +113,8 @@ export class ChatController {
     let originSessionId: string | undefined // #21357: the chat this send started in
     let registered = false
     try {
-      // #6693: don't toggle the global appStore.isLoading flag here. App.vue
-      // wraps the entire <router-view> in a UnifiedLoadingView bound to it,
-      // so flipping it on a per-message send blanks the chat history for the
-      // duration of the request. chatStore.setTyping is the per-message UX.
+      // #6693: don't toggle the global appStore.isLoading flag here: App.vue's UnifiedLoadingView around
+      // <router-view> would blank the chat history during the request. chatStore.setTyping is the UX.
       this.chatStore.setTyping(true)
 
       // #11690: merge any active request-context (e.g. { company_id } for the
@@ -142,7 +141,7 @@ export class ChatController {
       registered = true
       if (this.isOpenChat(originSessionId)) this.chatStore.setTyping(true) // #24051: making its chat ended it
       const userMessageId = this.chatStore.addMessage({
-        content,
+        content: shownText(content), // #24482: a /secrets value is never kept as typed
         sender: 'user',
         status: 'sending'
       }, originSessionId)
@@ -409,6 +408,7 @@ export class ChatController {
         return fallbackMessageId
       }
       if (showStreamNotice(data.type, data.metadata)) return fallbackMessageId // #20195, #17820: a toast, no bubble
+      if (data.metadata?.user_message_text) takeKeptText(this.chatStore, data.metadata.user_message_text, sid) // #24482
       if (data.type === 'segment_complete') {
         logger.debug(`Segment complete: ${data.metadata?.completed_type}`)
         const backendId = data.metadata?.message_id

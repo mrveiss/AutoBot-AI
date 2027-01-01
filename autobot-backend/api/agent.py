@@ -684,7 +684,7 @@ async def receive_goal(
     if permission_error:
         return permission_error
 
-    logging.info(f"Received goal via API: {goal}")
+    logging.info("Received goal via API")
 
     # Publish events (Issue #620: uses helper; #17354: to the caller, not all of them)
     channel = owner_channel(current_user)
