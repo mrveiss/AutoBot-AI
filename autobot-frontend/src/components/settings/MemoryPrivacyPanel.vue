@@ -46,10 +46,11 @@ Issue #10554: Per-user memory transparency + edit/forget-everywhere + export
     </div>
 
     <!-- Memory list -->
-    <ul v-if="memories.length > 0" class="memory-list" :aria-label="t('settings.memoryPrivacy.listLabel')">
+    <ul v-if="memories.length > 0" ref="listRef" class="memory-list" :aria-label="t('settings.memoryPrivacy.listLabel')">
       <li
         v-for="item in memories"
         :key="keyOf(item)"
+        :data-key="keyOf(item)"
         class="memory-item"
         :class="{ 'is-deleting': deletingIds.has(item.memory_id) }"
       >
@@ -70,6 +71,18 @@ Issue #10554: Per-user memory transparency + edit/forget-everywhere + export
             size="compact"
             :message="t('settings.memoryPrivacy.amendFailed')"
           />
+          <BaseAlert
+            v-if="changedKeys.has(keyOf(item))"
+            variant="warning"
+            size="compact"
+            :message="t('settings.memoryPrivacy.amendConflict')"
+          >
+            <template #actions>
+              <BaseButton size="sm" variant="secondary" data-testid="memory-load-new" @click="loadNewText(item)">
+                {{ t('settings.memoryPrivacy.loadNew') }}
+              </BaseButton>
+            </template>
+          </BaseAlert>
           <div class="item-actions">
             <BaseButton size="sm" data-testid="memory-save"
               :disabled="savingKeys.has(keyOf(item)) || !drafts[keyOf(item)].trim()"
@@ -79,7 +92,7 @@ Issue #10554: Per-user memory transparency + edit/forget-everywhere + export
             </BaseButton>
             <BaseButton variant="ghost" size="sm" data-testid="memory-cancel"
               :disabled="savingKeys.has(keyOf(item))"
-              @click="closeEdit(item)"
+              @click="cancelEdit(item)"
             >
               {{ t('common.cancel') }}
             </BaseButton>
@@ -92,7 +105,7 @@ Issue #10554: Per-user memory transparency + edit/forget-everywhere + export
         </details>
         <div class="item-actions">
           <BaseButton variant="secondary" size="sm" data-testid="memory-edit"
-            v-if="typeof item.editable_content === 'string' && !(keyOf(item) in drafts)"
+            v-if="item.editable && !(keyOf(item) in drafts)"
             :disabled="deletingIds.has(item.memory_id)"
             @click="startEdit(item)"
             :aria-label="t('settings.memoryPrivacy.editAriaLabel', { store: item.store })"
@@ -122,7 +135,7 @@ Issue #10554: Per-user memory transparency + edit/forget-everywhere + export
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { formatISOString } from '@/utils/formatHelpers'
 import { useI18n } from 'vue-i18n'
 import { isHttpError, BaseAlert, BaseButton, BaseTextarea, saveTextFile } from '@autobot/ui'
@@ -148,7 +161,9 @@ interface MemoryItem {
   content: string
   provenance: Record<string, unknown>
   timestamp: string
-  /** The full text, sent only where the server can amend it (verbatim and working memory). */
+  /** Set by the server where it can amend the row: own verbatim and working memories. */
+  editable?: boolean
+  /** The full text, sent only when it is longer than the preview in `content`. */
   editable_content?: string | null
 }
 
@@ -168,6 +183,10 @@ const deletingIds = ref<Set<string>>(new Set())
 const drafts = ref<Record<string, string>>({})
 const savingKeys = ref<Set<string>>(new Set())
 const failedKeys = ref<Set<string>>(new Set())
+const changedKeys = ref<Set<string>>(new Set())
+// The text each edit started from: the server refuses to overwrite anything else.
+const bases: Record<string, string> = {}
+const listRef = ref<HTMLElement | null>(null)
 
 // ---------------------------------------------------------------------------
 // Computed
@@ -196,36 +215,68 @@ function toggled(set: Set<string>, key: string, on: boolean): Set<string> {
   return next
 }
 
+const textOf = (item: MemoryItem) => item.editable_content ?? item.content
+
+async function focusRow(key: string, selector: string) {
+  await nextTick()
+  const rows = Array.from(listRef.value?.querySelectorAll<HTMLElement>('li[data-key]') ?? [])
+  rows.find(row => row.dataset.key === key)?.querySelector<HTMLElement>(selector)?.focus()
+}
+
 function startEdit(item: MemoryItem) {
-  drafts.value[keyOf(item)] = item.editable_content ?? ''
+  const key = keyOf(item)
+  bases[key] = textOf(item)
+  drafts.value[key] = textOf(item)
+  void focusRow(key, 'textarea')
 }
 
 function closeEdit(item: MemoryItem) {
-  delete drafts.value[keyOf(item)]
-  failedKeys.value = toggled(failedKeys.value, keyOf(item), false)
+  const key = keyOf(item)
+  delete drafts.value[key]
+  delete bases[key]
+  failedKeys.value = toggled(failedKeys.value, key, false)
+  changedKeys.value = toggled(changedKeys.value, key, false)
+}
+
+function cancelEdit(item: MemoryItem) {
+  closeEdit(item)
+  void focusRow(keyOf(item), '[data-testid="memory-edit"]')
+}
+
+/** The row as it reads once `text` is stored. */
+function savedRow(row: MemoryItem, text: string): MemoryItem {
+  const long = text.length > PREVIEW_CHARS
+  return { ...row, content: text.slice(0, PREVIEW_CHARS), editable_content: long ? text : null }
 }
 
 async function saveEdit(item: MemoryItem) {
   const key = keyOf(item)
-  const body: AmendBody = { content: drafts.value[key] }
+  const body: AmendBody = { content: drafts.value[key], previous_content: bases[key] }
   savingKeys.value = toggled(savingKeys.value, key, true)
   failedKeys.value = toggled(failedKeys.value, key, false)
+  changedKeys.value = toggled(changedKeys.value, key, false)
   try {
     await apiClient.put(`/api/memory/privacy/${item.store}/${encodeURIComponent(item.memory_id)}`, body)
     // A reload may have replaced the row while the save was in flight.
-    memories.value = memories.value.map(m =>
-      keyOf(m) === key
-        ? { ...m, content: body.content.slice(0, PREVIEW_CHARS), editable_content: body.content }
-        : m,
-    )
-    closeEdit(item)
+    memories.value = memories.value.map(m => (keyOf(m) === key ? savedRow(m, body.content) : m))
+    cancelEdit(item)
     showToast(t('settings.memoryPrivacy.amended'), 'success')
   } catch (err) {
     logger.warn('MemoryPrivacyPanel: amend failed', err)
-    failedKeys.value = toggled(failedKeys.value, key, true)
+    const flags = isHttpError(err) && err.status === 409 ? changedKeys : failedKeys
+    flags.value = toggled(flags.value, key, true)
   } finally {
     savingKeys.value = toggled(savingKeys.value, key, false)
   }
+}
+
+/** Replaces the typed text with what is stored now, once the user asks for it. */
+async function loadNewText(item: MemoryItem) {
+  const key = keyOf(item)
+  const row = (await loadMemories())?.find(m => keyOf(m) === key)
+  if (!row?.editable) return
+  changedKeys.value = toggled(changedKeys.value, key, false)
+  startEdit(row)
 }
 
 /** Rows being edited stay, even when the reloaded list no longer has them. */
@@ -235,7 +286,8 @@ function withEditedRows(fetched: MemoryItem[]): MemoryItem[] {
   return [...kept, ...fetched]
 }
 
-async function loadMemories() {
+/** The rows the server sent, or null when the load failed. */
+async function loadMemories(): Promise<MemoryItem[] | null> {
   loading.value = true
   loaded.value = false
   try {
@@ -243,10 +295,12 @@ async function loadMemories() {
     memories.value = withEditedRows(data.memories || [])
     loaded.value = true
     logger.debug('MemoryPrivacyPanel: loaded %d items', memories.value.length)
+    return data.memories || []
   } catch (err) {
     logger.warn('MemoryPrivacyPanel: load failed', err)
     showToast(t('settings.memoryPrivacy.loadFailed'), 'error')
     loaded.value = true
+    return null
   } finally {
     loading.value = false
   }

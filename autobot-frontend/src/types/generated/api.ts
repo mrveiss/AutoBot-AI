@@ -40414,6 +40414,8 @@ export interface components {
         AmendRequest: {
             /** Content */
             content: string;
+            /** Previous Content */
+            previous_content?: string | null;
         } & {
             [key: string]: unknown;
         };

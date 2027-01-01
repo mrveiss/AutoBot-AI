@@ -1146,6 +1146,8 @@
       "editAriaLabel": "Edit this {store} memory",
       "amended": "Memory item saved.",
       "amendFailed": "The change was not saved. Your text is still here.",
+      "amendConflict": "This memory changed since you opened it. Your text is still here.",
+      "loadNew": "Load the new text (replaces yours)",
       "forgetEverywhereAriaLabel": "Cascade-delete memory {id} from all stores",
       "forgetConfirmTitle": "Forget memory",
       "forgetConfirmMessage": "Forget this {store} memory? This cannot be undone.",

@@ -101,3 +101,28 @@ async def test_each_transcript_opened_writes_its_own_audit_record(role):
     records = [call.kwargs for call in middleware.security_layer.audit_log.call_args_list]
     assert [record["action"] for record in records] == ["conversation_accessed"] * 2
     assert [record["details"]["session_id"][:16] for record in records] == [SESSION_ID[:16], other_session[:16]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("role", "session_org", "records"),
+    [("org_admin", "org-1", 1), ("admin", "org-1", 1), ("admin", "org-2", 0), ("user", "org-1", 0)],
+)
+async def test_an_organisation_review_is_logged_with_enforcement_off_and_access_is_unchanged(
+    role, session_org, records
+):
+    validator = _validator(session_org)
+    user = {"username": "reviewer", "user_id": "u-1", "role": role, "org_id": "org-1"}
+    validator._get_authenticated_user = AsyncMock(return_value=user)
+    validator._get_enforcement_mode_for_request = AsyncMock(
+        return_value=ResolvedEnforcementMode(EnforcementMode.DISABLED)
+    )
+    middleware = MagicMock()
+    middleware.enable_auth = True
+
+    with patch("security.session_ownership.get_auth_middleware", return_value=middleware):
+        result = await validator.validate_ownership(SESSION_ID, MagicMock())
+
+    assert result["authorized"] is True
+    assert result["reason"] == "enforcement_disabled"
+    assert middleware.security_layer.audit_log.call_count == records

@@ -26,7 +26,8 @@ disposition is tracked in #13719.
 
 Each memory item returned by ``list_user_memories`` carries a ``store`` and
 ``memory_id`` field that the delete path uses to route the forget call to the
-right store without requiring the caller to understand the internals."""
+right store without requiring the caller to understand the internals.
+"""
 
 import asyncio
 import json
@@ -37,7 +38,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import utc_timestamp
 from memory._redis_util import redis_scan as _redis_scan
-from memory.amendable import listed_text
+from memory.amendable import general_row, listed_text
 from memory.storage.general_storage import LEGACY_UNSCOPED_OWNER
 from memory.working_memory import is_working_memory_key
 from utils.chroma_paging import gather_pages
@@ -286,24 +287,6 @@ async def _list_rl_patterns(user_id: str) -> List[Dict[str, Any]]:
     return items
 
 
-def _general_item(entry: Any) -> Dict[str, Any]:
-    """Shape one general memory row as a transparency item."""
-    category = entry.category.value if hasattr(entry.category, "value") else str(entry.category)
-    return {
-        "memory_id": str(entry.id),
-        "store": "general",
-        "content": entry.content,
-        # Splat metadata FIRST: a metadata key named "category" or
-        # "reference_path" must not overwrite the real provenance.
-        "provenance": {
-            **(entry.metadata or {}),
-            "category": category,
-            "reference_path": entry.reference_path or "",
-        },
-        "timestamp": entry.timestamp.isoformat() if entry.timestamp else "",
-    }
-
-
 async def _list_general_memory(user_id: str) -> List[Dict[str, Any]]:
     """Return general memory entries owned by *user_id* (#13705).
 
@@ -329,7 +312,7 @@ async def _list_general_memory(user_id: str) -> List[Dict[str, Any]]:
         logger.warning("_list_general_memory failed: %s", exc)
         return []
 
-    return [_general_item(entry) for entry in entries]
+    return [general_row(entry) for entry in entries]
 
 
 # ---------------------------------------------------------------------------

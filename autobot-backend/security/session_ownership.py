@@ -31,6 +31,7 @@ from security.enforcement_mode import (
     resolve_enforcement_mode,
     resolve_enforcement_mode_for_request,
 )
+from security.org_review_audit import audit_unenforced_review
 from security.session_owner_claim import take_or_refresh
 from security.session_posture import (
     SessionPosture,
@@ -157,9 +158,9 @@ class SessionOwnershipValidator:
 
             # Issue #684: Store org/team indices
             if org_id:
-                await self._store_org_session_index(session_id, org_id)
+                await self._index_session(self._get_org_sessions_key(org_id), session_id)
             if team_id:
-                await self._store_team_session_index(session_id, team_id)
+                await self._index_session(self._get_team_sessions_key(team_id), session_id)
             if org_id or team_id:
                 await self._store_session_context(session_id, org_id, team_id)
 
@@ -170,17 +171,10 @@ class SessionOwnershipValidator:
             logger.error("Failed to set session owner: %s", e)
             return False
 
-    async def _store_org_session_index(self, session_id: str, org_id: str) -> None:
-        """Store session in organization's session set (#684)."""
-        org_key = self._get_org_sessions_key(org_id)
-        await self.redis.sadd(org_key, session_id)
-        await self.redis.expire(org_key, TTL_30_DAYS)  # 30 days
-
-    async def _store_team_session_index(self, session_id: str, team_id: str) -> None:
-        """Store session in team's session set (#684)."""
-        team_key = self._get_team_sessions_key(team_id)
-        await self.redis.sadd(team_key, session_id)
-        await self.redis.expire(team_key, TTL_30_DAYS)  # 30 days
+    async def _index_session(self, index_key: str, session_id: str) -> None:
+        """Store session in an organization's or a team's session set (#684)."""
+        await self.redis.sadd(index_key, session_id)
+        await self.redis.expire(index_key, TTL_30_DAYS)  # 30 days
 
     async def _store_session_context(self, session_id: str, org_id: str | None, team_id: str | None) -> None:
         """Store org/team context for a session (#684)."""
@@ -606,6 +600,8 @@ class SessionOwnershipValidator:
 
         fast_path_result = await self._resolve_fast_paths(session_id, user_data, enforcement.mode)
         if fast_path_result is not None:
+            if fast_path_result["reason"] == "enforcement_disabled":
+                await audit_unenforced_review(self, session_id, user_data, request)
             return fast_path_result
 
         return await self._resolve_ownership(session_id, username, user_data, request, enforcement)

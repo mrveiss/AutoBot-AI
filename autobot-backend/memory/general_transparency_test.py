@@ -229,9 +229,9 @@ class TestTransparencyEngineBehaviour:
 
 
 def _general_row(entry):
-    from memory.transparency import _general_item
+    from memory.amendable import general_row
 
-    return _general_item(entry)
+    return general_row(entry)
 
 
 def _stub_list(items):

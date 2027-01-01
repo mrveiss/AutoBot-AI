@@ -39,7 +39,7 @@ from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import require_principal_id, resolve_audit_actor_id, resolve_principal_id
-from memory.amendable import AMEND_MAX_CHARS
+from memory.amendable import AMEND_MAX_CHARS, preview_only
 from security.human_admin import refuse_service_principal
 from services.audit_logger import audit_log
 
@@ -61,6 +61,9 @@ class AmendRequest(BaseModel):
     """Body for PUT /memory/privacy/{store}/{memory_id}."""
 
     content: str = Field(..., min_length=1, max_length=AMEND_MAX_CHARS, description="Replacement content text")
+    previous_content: Optional[str] = Field(
+        None, max_length=AMEND_MAX_CHARS, description="The text the edit started from; 409 if it has changed since"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -130,6 +133,8 @@ async def list_memories(
 
     user_id = await _resolve_target_user(current_user, target_user_id, request)
     memories = await list_user_memories(user_id)
+    if user_id != resolve_principal_id(current_user):
+        memories = preview_only(memories)
 
     await audit_log(
         "memory.privacy.list",
@@ -275,9 +280,9 @@ async def amend_memory(
     user_id = await _resolve_target_user(current_user, target_user_id, request)
 
     if store == "verbatim":
-        updated = await _amend_verbatim(user_id, memory_id, body.content)
+        updated = await _amend_verbatim(user_id, memory_id, body.content, body.previous_content)
     elif store == "working_memory":
-        updated = await _amend_working_memory(user_id, memory_id, body.content)
+        updated = await _amend_working_memory(user_id, memory_id, body.content, body.previous_content)
     else:
         raise HTTPException(
             status_code=422,
@@ -317,6 +322,8 @@ async def export_memory(
 
     user_id = await _resolve_target_user(current_user, target_user_id, request)
     payload = await export_user_memory(user_id)
+    if user_id != resolve_principal_id(current_user):
+        payload["memories"] = preview_only(payload.get("memories", []))
 
     await audit_log(
         "memory.privacy.export",
@@ -338,7 +345,13 @@ async def export_memory(
 # ---------------------------------------------------------------------------
 
 
-async def _amend_verbatim(user_id: str, chunk_id: str, new_content: str) -> bool:
+def _refuse_if_changed(stored: Any, previous: Optional[str]) -> None:
+    """409 when the caller started from another text than the stored one. No *previous*: not checked."""
+    if previous is not None and stored != previous:
+        raise HTTPException(status_code=409, detail="This memory changed since it was read.")
+
+
+async def _amend_verbatim(user_id: str, chunk_id: str, new_content: str, previous: Optional[str] = None) -> bool:
     """Replace a verbatim chunk's text in place, keeping its metadata (#18167)."""
     from memory.verbatim_store import get_verbatim_store
 
@@ -353,12 +366,14 @@ async def _amend_verbatim(user_id: str, chunk_id: str, new_content: str) -> bool
             "_amend_verbatim: tenant mismatch chunk=%s owner=%s caller=%s", chunk_id, meta.get("user_id"), user_id
         )
         return False
-    await store.replace_text(chunk_id, new_content, meta)
+    old_text = (existing.get("documents") or [""])[0]
+    _refuse_if_changed(old_text, previous)
+    await store.replace_text(chunk_id, new_content, meta, old_text)
     logger.info("_amend_verbatim: amended chunk %s", chunk_id)
     return True
 
 
-async def _amend_working_memory(user_id: str, redis_key: str, new_content: str) -> bool:
+async def _amend_working_memory(user_id: str, redis_key: str, new_content: str, previous: Optional[str] = None) -> bool:
     """Replace a working-memory entry's content field in-place."""
     from autobot_shared.redis_client import get_async_redis_client
     from memory.working_memory import is_working_memory_key
@@ -376,6 +391,7 @@ async def _amend_working_memory(user_id: str, redis_key: str, new_content: str) 
     if not isinstance(value, dict) or value.get("user_id") != user_id:
         logger.warning("_amend_working_memory: tenant mismatch key=%s caller=%s", redis_key, user_id)
         return False
+    _refuse_if_changed(value.get("content"), previous)
     value["content"] = new_content
     ttl = await redis.ttl(redis_key)
     if ttl > 0:

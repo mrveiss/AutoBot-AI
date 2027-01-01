@@ -27,15 +27,17 @@ const EDITABLE = {
   memory_id: 'autobot:session:s1:memory:note',
   store: 'working_memory',
   content: full.slice(0, 300),
+  editable: true,
   editable_content: full,
   provenance: {},
   timestamp: '',
 }
 const FIXED = { memory_id: 'e1', store: 'graph', content: 'an entity', provenance: {}, timestamp: '' }
 
-async function mountPanel() {
-  vi.mocked(apiClient.get).mockResolvedValue({ memories: [EDITABLE, FIXED] })
+async function mountPanel(rows: object[] = [EDITABLE, FIXED]) {
+  vi.mocked(apiClient.get).mockResolvedValue({ memories: rows })
   const wrapper = mount(MemoryPrivacyPanel, {
+    attachTo: document.body,
     global: { plugins: [i18n], stubs: { Icon: { template: '<i />', props: ['name'] } } },
   })
   await flushPromises()
@@ -57,6 +59,52 @@ const save = async (wrapper: Awaited<ReturnType<typeof mountPanel>>) => {
 describe('MemoryPrivacyPanel edit (#18167)', () => {
   beforeEach(() => vi.clearAllMocks())
 
+  it('edits a short memory from the text it shows', async () => {
+    const short = { ...EDITABLE, content: 'short note', editable_content: undefined }
+    const wrapper = await mountPanel([short])
+    await wrapper.find('[data-testid="memory-edit"]').trigger('click')
+
+    expect(wrapper.find('textarea').element.value).toBe('short note')
+  })
+
+  it('moves focus to the text field, and back to Edit on cancel and on save', async () => {
+    vi.mocked(apiClient.put).mockResolvedValue({ amended: true })
+    const wrapper = await mountPanel()
+    const edit = async () => {
+      await wrapper.find('[data-testid="memory-edit"]').trigger('click')
+      await flushPromises()
+      expect(document.activeElement).toBe(wrapper.find('textarea').element)
+    }
+    const onEditButton = () =>
+      expect(document.activeElement).toBe(wrapper.find('[data-testid="memory-edit"]').element)
+
+    await edit()
+    await wrapper.find('[data-testid="memory-cancel"]').trigger('click')
+    await flushPromises()
+    onEditButton()
+    await edit()
+    await save(wrapper)
+    onEditButton()
+    wrapper.unmount()
+  })
+
+  it('says a memory changed, keeps the typed text, and loads the new text on request', async () => {
+    vi.mocked(apiClient.put).mockRejectedValue(new HttpError(409, 'changed'))
+    const wrapper = await typeEdit('my correction')
+    await save(wrapper)
+
+    expect(wrapper.text()).toContain(en.settings.memoryPrivacy.amendConflict)
+    expect(wrapper.find('textarea').element.value).toBe('my correction')
+
+    const newer = { ...EDITABLE, content: 'newer text', editable_content: undefined }
+    vi.mocked(apiClient.get).mockResolvedValue({ memories: [newer] })
+    await wrapper.find('[data-testid="memory-load-new"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('textarea').element.value).toBe('newer text')
+    expect(wrapper.text()).not.toContain(en.settings.memoryPrivacy.amendConflict)
+  })
+
   it('offers edit only where the server can amend, starting from the whole text', async () => {
     const wrapper = await mountPanel()
 
@@ -72,7 +120,7 @@ describe('MemoryPrivacyPanel edit (#18167)', () => {
 
     expect(apiClient.put).toHaveBeenCalledWith(
       `/api/memory/privacy/working_memory/${encodeURIComponent(EDITABLE.memory_id)}`,
-      { content: 'corrected' },
+      { content: 'corrected', previous_content: full },
     )
     expect(showToast).toHaveBeenCalledWith(en.settings.memoryPrivacy.amended, 'success')
     expect(wrapper.find('textarea').exists()).toBe(false)

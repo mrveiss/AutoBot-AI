@@ -459,17 +459,21 @@ class VerbatimStore:
         chunks.sort(key=lambda c: c["score"], reverse=True)
         return chunks
 
-    async def replace_text(self, chunk_id: str, text: str, metadata: Dict[str, Any]) -> None:
+    async def replace_text(self, chunk_id: str, text: str, metadata: Dict[str, Any], old_text: str) -> None:
         """Replace one chunk's text (#18167).
 
-        One ``update``, never delete then add: a write that fails leaves the old text in place. The old
-        words leave the symbolic index first, so a correction does not stay findable by them.
+        One ``update``, never delete then add: a write that fails leaves the old text in place, and the
+        index gets the old words back. They leave it first, so a correction does not stay findable by them.
         """
         collection = await self._get_collection()
         await self._deindex_symbolic([chunk_id])
-        await collection.update(ids=[chunk_id], documents=[text], metadatas=[metadata])
-        if _SYMBOLIC_INDEX_ENABLED:
-            await self._index_symbolic(chunk_id, text)
+        stored = old_text
+        try:
+            await collection.update(ids=[chunk_id], documents=[text], metadatas=[metadata])
+            stored = text
+        finally:
+            if _SYMBOLIC_INDEX_ENABLED:
+                await self._index_symbolic(chunk_id, stored)
 
     async def delete_chunk(self, chunk_id: str, *, index_first: bool = False) -> None:
         """Delete one chunk and its index terms (#23894).
