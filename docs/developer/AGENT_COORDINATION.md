@@ -16,7 +16,8 @@ agent-to-agent coordination semantics as an anti-goal
    single place a resource scope is claimed. A second claim primitive is never
    the answer to a coordination problem — `services/task_claim.py` already
    exists for task identity, and #15957 decides whether they merge. A third is
-   not open for discussion.
+   not open for discussion. A claim that must also fence another writer's data
+   is the registry's `claim_fencing` (#23236), placed in that writer's database.
 
    Enforced since #16653 by `repo_tests/one_claim_registry_16653_test.py`: a
    `SET … NX` with a TTL, a `SETNX`, or a Lua acquire script outside the frozen

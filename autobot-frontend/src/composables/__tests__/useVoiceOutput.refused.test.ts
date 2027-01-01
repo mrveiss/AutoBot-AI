@@ -8,9 +8,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref } from 'vue'
 
+// mockReset (vitest.config.ts) wipes mockResolvedValue() between tests; vi.fn(impl) keeps its implementation.
 vi.mock('@/composables/voiceOutputNotices', () => ({
   NOTICE_COOLDOWN: 30_000,
-  hasVoicesAvailable: vi.fn().mockResolvedValue(true),
+  hasVoicesAvailable: vi.fn(() => Promise.resolve(true)),
   notifyNoVoices: vi.fn(),
   notifySpeechUnavailable: vi.fn(),
   notifyTapToEnableAudio: vi.fn(),
@@ -20,7 +21,7 @@ vi.mock('@/composables/useVoiceProfiles', () => ({
 }))
 vi.mock('@/composables/usePreferences', () => ({ usePreferences: () => ({ language: ref('en') }) }))
 vi.mock('@/utils/fetchWithAuth', () => ({
-  fetchWithAuth: vi.fn().mockResolvedValue({ ok: false, status: 503 }),
+  fetchWithAuth: vi.fn(() => Promise.resolve({ ok: false, status: 503 })),
 }))
 vi.mock('@/utils/buildAuthenticatedWsUrl', () => ({
   buildAuthenticatedWsSubprotocols: () => ['bearer', 'test-token'],

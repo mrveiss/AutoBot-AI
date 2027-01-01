@@ -30,7 +30,7 @@ from typing import Any
 from unittest.mock import NonCallableMock
 
 from autobot_shared.env_utils import env_int_clamped
-from autobot_shared.process_group import stop_process_group
+from autobot_shared.process_group import ProcessGroupSurvivedError, stop_process_group
 from testkit.isolated_child import DATA_DIR_ENV, isolated_child_env, redirect_child_data_roots
 
 _TIMEOUT_SECONDS = env_int_clamped("AUTOBOT_STUB_TABLE_TIMEOUT", 600, min_v=10, max_v=3600)  # registered range
@@ -172,13 +172,19 @@ def _run_in_own_group(argv: list[str], cwd: Path, env: dict[str, str]) -> tuple[
     failure, a timeout or an interrupt. stderr goes to a file, so a surviving fork cannot hold the wait open."""
     log = cwd / "stderr.log"
     with log.open("wb") as sink:
-        with subprocess.Popen(  # nosec B603  # fixed argv from the caller, no user input
+        # No ``with``: its exit waits without limit, for a leader that survived the kill too.
+        proc = subprocess.Popen(  # nosec B603  # fixed argv from the caller, no user input
             argv, cwd=cwd, env=env, stdout=subprocess.DEVNULL, stderr=sink, start_new_session=True
-        ) as proc:
+        )
+        try:
+            proc.wait(timeout=_TIMEOUT_SECONDS)
+        except BaseException:
             try:
-                proc.wait(timeout=_TIMEOUT_SECONDS)
-            finally:
                 stop_process_group(proc)
+            except ProcessGroupSurvivedError as exc:
+                sys.stderr.write(f"{exc}\n")  # the timeout or interrupt on its way must arrive as itself
+            raise
+        stop_process_group(proc)
     return proc.returncode, log.read_text(encoding="utf-8", errors="replace")
 
 
