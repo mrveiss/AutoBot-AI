@@ -160,7 +160,8 @@ export const useProvisionStore = defineStore('provision', () => {
 
   function disconnectWs(): void {
     if (ws) {
-      ws.onclose = null  // Suppress fallback trigger
+      // Nothing a dropped socket still delivers counts, and its close starts no polling.
+      ws.onopen = ws.onmessage = ws.onclose = null
       ws.close()
       ws = null
     }
@@ -228,12 +229,16 @@ export const useProvisionStore = defineStore('provision', () => {
     return newer && offset > 0 ? api.getProvisionStatus(0) : result
   }
 
-  /** The run ended with lines still missing: nothing else will ask for them, so read once more now. */
-  function readRest(): void {
-    if (linesSeen >= linesNamed) return
+  /** Read on at once: neither a cool-down nor a read already under way stands in for this one. */
+  function readNow(): void {
     catchUpAfter = 0
     catchingUp = null
     void catchUp()
+  }
+
+  /** The run ended with lines still missing: nothing else will ask for them, so read once more now. */
+  function readRest(): void {
+    if (linesSeen < linesNamed) readNow()
   }
 
   /**
@@ -498,6 +503,12 @@ export const useProvisionStore = defineStore('provision', () => {
       if (current !== runNumber) return
       followRun(answer?.run)
       revision++
+      launching = false
+      // The run may have ended before the socket was open, and a late socket is sent no closing frame.
+      if (status.value === 'running') {
+        handoverDue = !wsConnected.value // a socket that opens after this read reads once more
+        readNow()
+      }
     } catch (err) {
       if (current !== runNumber) return
       launching = false // the reads that settle it must be applied

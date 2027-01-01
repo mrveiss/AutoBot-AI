@@ -31,6 +31,7 @@ import type {
   BulkActionResponse,
 } from '@/composables/useOrchestration'
 import type { components } from '@/types/generated/api'
+import type { FleetServiceActionResponse, FleetServicesResponse } from '@/types/slm'
 import type {
   RestartAllServicesRequest,
   RestartAllServicesResponse,
@@ -57,10 +58,6 @@ const client = makeAxiosCompatClient()
 export type FleetServiceNodeStatus = components['schemas']['FleetServiceNodeStatus']
 
 export type FleetServiceStatus = components['schemas']['FleetServiceStatus']
-export type FleetServicesResponse = components['schemas']['FleetServicesResponse']
-
-// POST /api/fleet/services/{name}/{start,stop,restart} (autobot-slm-backend/models/fleet_schemas.py)
-export type FleetServiceActionResponse = components['schemas']['FleetServiceActionResponse']
 
 /**
  * PATCH /api/orchestration/services/{name}/category

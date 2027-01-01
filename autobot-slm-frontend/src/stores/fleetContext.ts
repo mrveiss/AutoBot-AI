@@ -40,12 +40,22 @@ export function createReadGuard() {
     return () => latest.isCurrent(token)
   }
 
+  let resets = 0
+
   const drop = (nodeId: string): void => requests.get(nodeId)?.forEach((latest) => latest.invalidate())
-  const dropAll = (): void => requests.forEach((_, nodeId) => drop(nodeId))
+  const dropAll = (): void => {
+    resets += 1
+    requests.forEach((_, nodeId) => drop(nodeId))
+  }
+  /** Taken before a request; the returned test says whether no reset (a sign-out) came since. */
+  function sinceReset(): () => boolean {
+    const at = resets
+    return () => at === resets
+  }
   /** Every read about one node; the fleet-wide ones ('' as node) go on. */
   const dropNodes = (): void => requests.forEach((_, nodeId) => nodeId && drop(nodeId))
 
-  return { claim, drop, dropAll, dropNodes }
+  return { claim, drop, dropAll, dropNodes, sinceReset }
 }
 
 export interface FleetContext {
@@ -65,20 +75,30 @@ export function reportError(ctx: FleetContext, err: unknown, fallbackKey: string
 
 /** Run one request, recording its failure and passing it on. */
 export async function recorded<T>(ctx: FleetContext, fallbackKey: string, request: () => Promise<T>): Promise<T> {
+  const held = ctx.reads.sinceReset()
   try {
     return await request()
   } catch (err) {
-    reportError(ctx, err, fallbackKey)
+    if (held()) reportError(ctx, err, fallbackKey)
     throw err
   }
 }
 
-/** The reads that follow a change that succeeded: a failure here does not undo the change. */
-export async function refreshAfter(ctx: FleetContext, ...reads: Array<() => Promise<unknown>>): Promise<void> {
+/**
+ * The reads that follow a change that succeeded: a failure here does not undo the change. `held`
+ * was taken before the change (`reads.sinceReset`): after a reset nothing is read or recorded.
+ */
+export async function refreshAfter(
+  ctx: FleetContext,
+  held: () => boolean,
+  ...reads: Array<() => Promise<unknown>>
+): Promise<void> {
   for (const read of reads) {
+    if (!held()) return
     try {
       await read()
     } catch (err) {
+      if (!held()) return
       const reason = failureText(err, i18n.global.t('common.errors.unknown'))
       ctx.refreshError.value = i18n.global.t('fleet.errors.doneNotRefreshed', { reason })
     }

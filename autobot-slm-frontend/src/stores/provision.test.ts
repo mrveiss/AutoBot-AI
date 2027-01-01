@@ -219,6 +219,33 @@ describe('lines around a replaced or ended run (#21849)', () => {
   })
 })
 
+describe('a run that ends before the socket opens (#21849)', () => {
+  async function launched() {
+    const store = useProvisionStore()
+    store.start()
+    await store.launch(Promise.resolve({ run: 1 }))
+    await vi.advanceTimersByTimeAsync(0)
+    return store
+  }
+
+  it('is read once the launch is answered, also when the socket never opens', async () => {
+    serverLog(['one'], 'completed')
+    const store = await launched()
+    expect([store.status, messages(store)]).toEqual(['completed', ['one']])
+    expect(FakeSocket.instances[0].readyState).toBe(3)
+  })
+
+  it('is read again when the socket opens after the run ended', async () => {
+    serverLog(['one'])
+    const store = await launched()
+    expect(store.status).toBe('running')
+    serverLog(['one', 'two'], 'completed')
+    FakeSocket.instances[0].open()
+    await vi.advanceTimersByTimeAsync(0)
+    expect([store.status, messages(store)]).toEqual(['completed', ['one', 'two']])
+  })
+})
+
 describe('a run that could not be asked for (#21849)', () => {
   const running = { status: 'running', lines: ['one'], types: ['task'], total_lines: 1, error: null, run: 7 }
 

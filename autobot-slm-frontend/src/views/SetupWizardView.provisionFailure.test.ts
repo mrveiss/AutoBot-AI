@@ -76,7 +76,7 @@ vi.mock('@/stores/provision', () => ({
   }),
 }))
 
-const provisionWizardFleet = vi.fn().mockResolvedValue(undefined)
+const provisionWizardFleet = vi.fn(() => Promise.resolve())
 
 vi.mock('@/composables/useSlmApi', () => ({
   useSlmApi: () => ({

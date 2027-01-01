@@ -191,7 +191,7 @@ export const useFleetStore = defineStore('fleet', () => {
 
   /** Read the node list again after a change that succeeded. */
   function reloadNodes(): Promise<void> {
-    return refreshAfter(ctx, () => fetchNodes(true))
+    return refreshAfter(ctx, ctx.reads.sinceReset(), () => fetchNodes(true))
   }
 
   async function readNode(nodeId: string): Promise<SLMNode> {
@@ -286,28 +286,32 @@ export const useFleetStore = defineStore('fleet', () => {
 
   /** Register a new node */
   async function registerNode(data: NodeCreate): Promise<SLMNode> {
+    const held = ctx.reads.sinceReset()
     const node = await recorded(ctx, 'fleet.errors.register', () => api.registerNode(data))
-    storeNode(ctx, node)
+    if (held()) storeNode(ctx, node)
     return node
   }
 
   /** Delete a node via API and remove from local state */
   async function deleteNode(nodeId: string): Promise<void> {
+    const held = ctx.reads.sinceReset()
     await recorded(ctx, 'fleet.errors.delete', () => api.deleteNode(nodeId))
-    removeNodeLocal(nodeId)
+    if (held()) removeNodeLocal(nodeId)
   }
 
   /** Update node details via API */
   async function updateNode(nodeId: string, data: NodeUpdate): Promise<SLMNode> {
+    const held = ctx.reads.sinceReset()
     const node = await recorded(ctx, 'fleet.errors.update', () => api.updateNode(nodeId, data))
-    storeNode(ctx, node)
+    if (held()) storeNode(ctx, node)
     return node
   }
 
   /** Update node roles via API */
   async function updateNodeRoles(nodeId: string, roles: NodeRole[]): Promise<SLMNode> {
+    const held = ctx.reads.sinceReset()
     const node = await recorded(ctx, 'fleet.errors.updateRoles', () => api.updateNodeRoles(nodeId, roles))
-    storeNode(ctx, node)
+    if (held()) storeNode(ctx, node)
     return node
   }
 
@@ -320,6 +324,7 @@ export const useFleetStore = defineStore('fleet', () => {
    * Sets status to 'enrolling' optimistically
    */
   async function enrollNode(nodeId: string, sshPassword?: string): Promise<void> {
+    const held = ctx.reads.sinceReset()
     // Optimistic update
     updateNodeStatus(nodeId, 'enrolling')
     refreshError.value = null
@@ -327,16 +332,17 @@ export const useFleetStore = defineStore('fleet', () => {
     try {
       await api.enrollNode(nodeId, sshPassword)
     } catch (err) {
+      if (!held()) throw err
       // Revert on failure - fetch fresh state
       await readNode(nodeId).catch(() => {
         // If refresh also fails, set to unhealthy
         updateNodeStatus(nodeId, 'unhealthy')
       })
-      reportError(ctx, err, 'fleet.errors.enroll')
+      if (held()) reportError(ctx, err, 'fleet.errors.enroll')
       throw err
     }
     // The node is enrolled; a failed read of its status does not undo that.
-    await refreshAfter(ctx, () => readNode(nodeId))
+    await refreshAfter(ctx, held, () => readNode(nodeId))
   }
 
   /**

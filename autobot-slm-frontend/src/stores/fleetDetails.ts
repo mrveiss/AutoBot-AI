@@ -87,15 +87,17 @@ export function createFleetDetails(ctx: FleetContext, readNode: (nodeId: string)
     recorded(ctx, 'fleet.errors.certificate', () => readCertificate(nodeId))
 
   async function renewNodeCertificate(nodeId: string): Promise<void> {
+    const held = ctx.reads.sinceReset()
     ctx.refreshError.value = null
     await recorded(ctx, 'fleet.errors.renewCertificate', () => ctx.api.renewCertificate(nodeId))
-    await refreshAfter(ctx, () => readCertificate(nodeId))
+    await refreshAfter(ctx, held, () => readCertificate(nodeId))
   }
 
   async function deployNodeCertificate(nodeId: string): Promise<void> {
+    const held = ctx.reads.sinceReset()
     ctx.refreshError.value = null
     await recorded(ctx, 'fleet.errors.deployCertificate', () => ctx.api.deployCertificate(nodeId))
-    await refreshAfter(ctx, () => readCertificate(nodeId))
+    await refreshAfter(ctx, held, () => readCertificate(nodeId))
   }
 
   function getNodeEvents(nodeId: string, filters?: NodeEventFilters): Promise<NodeEvent[]> {
@@ -112,9 +114,10 @@ export function createFleetDetails(ctx: FleetContext, readNode: (nodeId: string)
     recorded(ctx, 'fleet.errors.checkUpdates', () => readUpdates(nodeId))
 
   async function applyNodeUpdates(nodeId: string, updateIds: string[]): Promise<{ applied: string[]; failed: string[] }> {
+    const held = ctx.reads.sinceReset()
     ctx.refreshError.value = null
     const result = await recorded(ctx, 'fleet.errors.applyUpdates', () => ctx.api.applyUpdates(nodeId, updateIds))
-    await refreshAfter(ctx, () => readUpdates(nodeId), () => readNode(nodeId))
+    await refreshAfter(ctx, held, () => readUpdates(nodeId), () => readNode(nodeId))
     return { applied: result.applied_updates, failed: result.failed_updates }
   }
 

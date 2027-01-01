@@ -91,10 +91,11 @@ export function createFleetNpu(ctx: FleetContext) {
   async function assignNpuRole(nodeId: string): Promise<SLMNode> {
     const node = ctx.nodes.value.get(nodeId)
     if (!node) throw nodeNotFoundError(nodeId)
+    const held = ctx.reads.sinceReset()
     ctx.refreshError.value = null
     const result = await roleChange('fleet.errors.assignNpu', () => ctx.api.assignNpuRole(nodeId))
     const updated = patchRoles(node, (roles) => [...roles.filter((r) => r !== 'npu-worker'), 'npu-worker'])
-    if (result.detection_triggered) await refreshAfter(ctx, () => readStatus(nodeId))
+    if (result.detection_triggered) await refreshAfter(ctx, held, () => readStatus(nodeId))
     return updated
   }
 

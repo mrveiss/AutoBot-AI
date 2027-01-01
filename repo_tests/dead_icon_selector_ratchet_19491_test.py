@@ -21,9 +21,11 @@ dead ``i`` rule beside a live one is not counted (121 ``i`` rules sit in such fi
 those apart needs each rule matched against the template's structure, which this textual
 detector does not do. It is a known under-count, not a clean result.
 
-**The pin.** 200 bare ``i`` rules were retargeted to ``.icon``, Icon's root class, and the last
-7, ``i.fa-<name>`` rules that picked one icon among several, to a class or a child selector
-(#19491). Nothing is pinned any more, so every new one fails.
+**The pin.** 200 bare ``i`` rules were retargeted to ``.icon``, Icon's root class. The last 7 were
+rules that picked one icon among several (``i.fa-<name>``, ``i.pulse``): each moved to a class or a
+child selector, except three ``.error-notification`` colour rules, which were deleted because the
+icon takes the same colour from its container (#19491). Nothing is pinned any more, so every new
+one fails.
 """
 
 from __future__ import annotations

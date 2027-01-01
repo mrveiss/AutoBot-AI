@@ -89,7 +89,8 @@ vi.mock('@/composables/useSlmWebSocket', () => ({
   }),
 }))
 
-const fetchRoles = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
+// `mockReset` empties a `mockResolvedValue`; an implementation given to `vi.fn` stays.
+const fetchRoles = vi.hoisted(() => vi.fn(() => Promise.resolve()))
 const showToast = vi.hoisted(() => vi.fn())
 
 vi.mock('@autobot/ui', async (importOriginal) => ({

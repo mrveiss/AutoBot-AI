@@ -18,6 +18,7 @@ import { useI18n } from 'vue-i18n'
 import UpdateNotification from '@/components/UpdateNotification.vue'
 import { useFleetStore } from '@/stores/fleet'
 import { useAuthStore } from '@/stores/auth'
+import { useProvisionStore } from '@/stores/provision'
 import { useSlmWebSocket } from '@/composables/useSlmWebSocket'
 import { useSlmDensity } from '@/composables/useSlmDensity'
 import { useSlmTheme } from '@/composables/useSlmTheme'
@@ -32,6 +33,7 @@ const { t } = useI18n()
 const route = useRoute()
 const fleetStore = useFleetStore()
 const authStore = useAuthStore()
+const provisionStore = useProvisionStore()
 const ws = useSlmWebSocket()
 const theme = useSlmTheme()
 const density = useSlmDensity()
@@ -47,6 +49,9 @@ watch(
     } else {
       ws.disconnect()
       lastSyncActions.value = [] // they name nodes: nothing of them outlives the session
+      // #21849: nor do the provisioning run (its socket, log and poller) and the fleet list.
+      provisionStore.reset()
+      fleetStore.$reset()
     }
   }
 )
@@ -57,6 +62,7 @@ async function initializeApp(): Promise<void> {
 
   // Load initial fleet data
   await fleetStore.fetchNodes().catch(() => {}) // the shell tells it; the live updates start anyway
+  if (!authStore.isAuthenticated) return // signed out while it was read
 
   // Connect WebSocket for real-time updates
   ws.connect()

@@ -14,12 +14,13 @@ import en from '@/i18n/locales/en.json'
 import ApprovalEnvelope from '@/components/approvals/ApprovalEnvelope.vue'
 import StepApprovalCard from '@/components/workflow/StepApprovalCard.vue'
 
-const approvePlan = vi.fn().mockResolvedValue(true)
-const rejectPlan = vi.fn().mockResolvedValue(true)
+// `mockReset` empties a `mockResolvedValue`; an implementation given to `vi.fn` stays.
+const approvePlan = vi.fn<(...args: unknown[]) => Promise<boolean>>(() => Promise.resolve(true))
+const rejectPlan = vi.fn<(...args: unknown[]) => Promise<boolean>>(() => Promise.resolve(true))
 const pendingApproval = ref<unknown>(null)
 const loading = ref(false)
 const loadError = ref<string | null>(null)
-const controlWorkflow = vi.fn().mockResolvedValue({ success: true })
+const controlWorkflow = vi.fn<(...args: unknown[]) => Promise<{ success: boolean }>>(() => Promise.resolve({ success: true }))
 const routeParams = { section: 'natural-language' }
 const currentWorkflow = ref<{ workflow_id: string; steps: Array<Record<string, unknown>> } | null>(null)
 const stepsAwaitingApproval = computed(
