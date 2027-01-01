@@ -58,6 +58,20 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_LIVE_RELAY_RETRY_SECONDS",
+        type=float,
+        default=2.0,
+        description=(
+            "Seconds the backend waits before it tries to listen again for the live events of its "
+            "other processes, after it lost Redis (#24508)."
+        ),
+        component="events",
+        range=(0.1, 300.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_WS_CLIENT_QUEUE_MAX",
         type=int,
         default=256,

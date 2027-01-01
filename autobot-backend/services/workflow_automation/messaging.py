@@ -6,6 +6,7 @@
 Workflow Messaging Module
 
 Hands the automation service's notices to the builder over its session socket (``workflow_ws``).
+A socket held by another backend process is reached over the live-event relay (#24508).
 
 A workflow's ``session_id`` comes from the request that created it, so it does not say who may read
 the notice. A socket gets one only when the person who claimed it may read that workflow, by the
@@ -22,11 +23,15 @@ from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.metrics.websocket import DROP_NS_WORKFLOW_NOTICES, DROP_REASON_CLIENT_SEND_FAILED
 from events.client_sender import CLIENT_SEND_TIMEOUT_S, WS_CLOSE_TRY_AGAIN_LATER, ClientSender
+from live_event_manager import get_live_event_manager
 from type_defs.common import Metadata
 
-from .workflow_ownership import may_watch_workflow
+from .ordered_tasks import OrderedBackgroundTasks
+from .workflow_ownership import may_watch_owned, may_watch_workflow
 
 logger = get_logger(__name__)
+
+_NOTICE = "workflow_notice"  # the relay's kind for a notice whose socket another process may hold
 
 
 def _workflow_id(message: Metadata) -> str | None:
@@ -59,6 +64,11 @@ class WorkflowMessenger:
         self.session_principals: Dict[str, dict] = {}  # the authenticated claimant, checked per notice
         self._senders: Dict[str, tuple[Any, ClientSender]] = {}
         self._manager = manager
+        self.relay: Any = None  # None: the live-event manager's
+        self._onward = OrderedBackgroundTasks()
+
+    def _relay(self) -> Any:
+        return self.relay or get_live_event_manager().relay
 
     def register_session(self, session_id: str, websocket: Any) -> None:
         """Register a WebSocket session"""
@@ -82,6 +92,7 @@ class WorkflowMessenger:
         self.session_owners[session_id] = owner
         if principal is not None:
             self.session_principals[session_id] = principal
+        self._relay().on(_NOTICE, self.deliver_relayed)  # this process now has a socket to hand notices to
         return True
 
     def release_session(self, session_id: str, websocket: Any) -> None:
@@ -107,33 +118,58 @@ class WorkflowMessenger:
     async def send_message(self, session_id: str, message: Metadata) -> bool:
         """Hand a notice to the socket of *session_id*, if its holder may read the workflow (#24505).
 
-        True means it is queued for a connected socket, not that it was read. It waits for no network
-        send and raises nothing, so a notice that cannot be sent neither stops nor slows a run.
+        True means it is queued for a connected socket of this process, not that it was read. A notice
+        not handed over here is passed to the other processes, which apply the same rule (#24508).
+        It waits for no network send and raises nothing, so a notice that cannot be sent neither
+        stops nor slows a run.
         """
         kind, workflow_id = message.get("type"), _workflow_id(message)
         try:
             handed_over = self._hand_over(session_id, workflow_id, message)
+            passed_on = not handed_over and self._pass_on(session_id, workflow_id, message)
         except Exception as exc:
             logger.warning("Workflow notice %s of %s failed: %s", kind, workflow_id, type(exc).__name__)
             return False
-        outcome = "handed over" if handed_over else "not sent"
+        outcome = "handed over" if handed_over else "passed to the other processes" if passed_on else "not sent"
         logger.info("Workflow notice %s of %s for session %s: %s", kind, workflow_id, session_id, outcome)
         return handed_over
 
     async def drain(self) -> None:
-        """Wait until every queued notice has been handed to its socket (bounded per socket)."""
+        """Wait until every queued notice has been handed on (bounded per socket)."""
+        await self._onward.drain()
         await asyncio.gather(*(sender.drain() for _, sender in list(self._senders.values())))
 
+    def deliver_relayed(self, notice: dict) -> None:
+        """Queue a notice another process passed on, if this session's socket may read its workflow."""
+        principal = self.session_principals.get(notice["session_id"])
+        if principal is not None and may_watch_owned(notice["owner_id"], principal):
+            self._queue_frame(notice["session_id"], notice["frame"])
+
+    def _pass_on(self, session_id: str, workflow_id: str | None, message: Metadata) -> bool:
+        """Send the notice of a workflow held here to the other processes, if this one is linked to them."""
+        relay = self._relay()
+        if self._manager is None or not workflow_id or not relay.listening:
+            return False
+        held = self._manager.active_workflows.get(workflow_id) or self._manager.completed_workflows.get(workflow_id)
+        if held is None:
+            return False
+        notice = {"session_id": session_id, "owner_id": held.owner_id, "frame": _frame(message)}
+        self._onward.submit(session_id, relay.send(_NOTICE, notice), "workflow-notice-relay")
+        return True
+
     def _hand_over(self, session_id: str, workflow_id: str | None, message: Metadata) -> bool:
-        socket = self.terminal_sessions.get(session_id)
         principal = self.session_principals.get(session_id)
-        if socket is None or principal is None or not workflow_id:
+        if principal is None or not workflow_id:
             return False
         if may_watch_workflow(self._manager, workflow_id, principal) is not True:
             return False
-        if getattr(socket, "client_state", None) == WebSocketState.DISCONNECTED:
+        return self._queue_frame(session_id, _frame(message))
+
+    def _queue_frame(self, session_id: str, frame: Metadata) -> bool:
+        socket = self.terminal_sessions.get(session_id)
+        if socket is None or getattr(socket, "client_state", None) == WebSocketState.DISCONNECTED:
             return False
-        if self._sender(session_id, socket).enqueue(_frame(message)):
+        if self._sender(session_id, socket).enqueue(frame):
             return True
         fire_and_forget(self._drop(session_id, socket), name="workflow-notice-drop-client")
         return False

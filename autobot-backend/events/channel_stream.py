@@ -58,6 +58,8 @@ class ReplayResult:
     events: List[Dict[str, Any]] = field(default_factory=list)
     resync_required: bool = False
     reason: str | None = None
+    #: Events up to this number are the caller's already; a late relayed copy is skipped (#24508).
+    floor: int = 0
 
 
 class ChannelEventStream:
@@ -100,6 +102,11 @@ class ChannelEventStream:
     @staticmethod
     def _stream_key(channel: str) -> str:
         return f"{CHANNEL_STREAM_KEY_PREFIX}{channel}"
+
+    @classmethod
+    def keys(cls, channel: str) -> tuple[str, str]:
+        """The sequence key and the replay stream key of ``channel``, for the relay's script (#24508)."""
+        return cls._seq_key(channel), cls._stream_key(channel)
 
     @staticmethod
     def _broken_key(channel: str) -> str:
@@ -240,7 +247,16 @@ class ChannelEventStream:
         if lowest_retained is not None and last_event_id > 0 and lowest_retained > last_event_id + 1:
             return ReplayResult(resync_required=True, reason="gap_exceeds_retention")
 
-        return ReplayResult(events=decoded)
+        return ReplayResult(events=decoded, floor=await self._held_up_to(redis_client, channel, last_event_id))
+
+    async def _held_up_to(self, redis_client: Any, channel: str, last_event_id: int) -> int:
+        """*last_event_id*, but never past the sequence: after a lost sequence, new numbers start low."""
+        try:
+            raw = await redis_client.get(self._seq_key(channel))
+            return min(last_event_id, int(decode_redis_value(raw) or 0))
+        except Exception as exc:
+            logger.debug("Reading the sequence of %s failed: %s", channel, type(exc).__name__)
+            return 0
 
     @staticmethod
     def _field(fields: Any, name: str) -> str | None:

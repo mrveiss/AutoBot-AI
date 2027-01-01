@@ -16,6 +16,8 @@ used by both the recording paths and the checking paths, rather than each site
 picking its own claim out of the user dict.
 """
 
+from types import SimpleNamespace
+
 from fastapi import HTTPException
 
 from autobot_shared.auth.permissions import is_admin_role
@@ -95,5 +97,10 @@ def may_watch_workflow(manager, workflow_id: str, socket_user: dict) -> bool | N
     workflow = manager.active_workflows.get(workflow_id) or manager.completed_workflows.get(workflow_id)
     if workflow is None:
         return None
+    return may_watch_owned(workflow.owner_id, socket_user)
+
+
+def may_watch_owned(owner_id: str | None, socket_user: dict) -> bool:
+    """:func:`may_watch_workflow`'s rule, for a process that knows a workflow's owner but not the workflow."""
     subject = socket_user.get("sub") or socket_user.get("username")
-    return is_owner_or_admin(workflow, {**socket_user, "sub": subject})
+    return is_owner_or_admin(SimpleNamespace(owner_id=owner_id), {**socket_user, "sub": subject})

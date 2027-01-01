@@ -1,0 +1,176 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""The owner of a workflow is recognised, and told, by a process that does not hold it (#24508).
+
+Two real managers stand for two processes that share one fakeredis: ``holder`` keeps the workflow in
+its memory, ``other`` serves the sockets and does not.
+"""
+
+from contextlib import asynccontextmanager
+from unittest.mock import AsyncMock, MagicMock
+
+import fakeredis
+import pytest
+from starlette.websockets import WebSocketState
+
+from api import live_events
+from autobot_shared.eventually import eventually
+from live_event_manager import LiveEventManager
+from testkit.redis_standin import hand_out
+
+from . import manager as manager_module
+from . import owner_record, routes
+from .manager import WorkflowAutomationManager
+from .models import ActiveWorkflow, WorkflowStep
+
+SESSION = "session_1"
+ALICE = {"username": "alice", "user_id": "u-alice", "role": "user"}
+BOB = {"username": "bob", "user_id": "u-bob", "role": "user"}
+ADMIN = {"username": "root", "user_id": "u-root", "role": "admin"}
+COMMAND = "systemctl restart nginx"
+NOTICE = {
+    "type": "step_confirmation_required",
+    "workflow_id": "wf-1",
+    "step_id": "s1",
+    "step_data": {"description": "Restart service", "command": COMMAND},
+}
+
+
+def _workflow(owner_id="u-alice"):
+    step = WorkflowStep(step_id="s1", command=COMMAND, description="Restart service")
+    return ActiveWorkflow(
+        workflow_id="wf-1", name="n", description="d", session_id=SESSION, steps=[step], owner_id=owner_id
+    )
+
+
+def _socket():
+    socket = MagicMock()
+    socket.client_state = WebSocketState.CONNECTED
+    socket.frames = []
+    socket.send_json = AsyncMock(side_effect=socket.frames.append)
+    return socket
+
+
+@pytest.fixture
+def redis(monkeypatch):
+    client = fakeredis.FakeAsyncRedis(decode_responses=True)
+    hand_out(monkeypatch, client, owner_record)
+    return client
+
+
+@pytest.fixture
+def other(redis):
+    """The process the socket is on: its automation service holds no workflow."""
+    routes.get_workflow_manager.set_for_test(WorkflowAutomationManager())
+    yield
+    routes.get_workflow_manager.reset()
+
+
+@pytest.fixture
+def grants_everything(monkeypatch):
+    """A permission store that grants everything: a recorded owner must not be overruled by it."""
+    service = MagicMock()
+    service.check_permission = AsyncMock(return_value=True)
+    monkeypatch.setattr(live_events, "WorkflowPermissionService", lambda _session: service)
+
+    @asynccontextmanager
+    async def session():
+        yield MagicMock()
+
+    monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: session)
+    return service
+
+
+async def _may_subscribe(user):
+    return await live_events._authorize_resource_channel("workflow:wf-1", user)
+
+
+async def test_the_owner_may_subscribe_on_another_process_and_nobody_else(other, redis, grants_everything):
+    await owner_record.record_workflow_owner("wf-1", "u-alice")
+
+    assert await _may_subscribe(ALICE) is True
+    assert await _may_subscribe(BOB) is False
+    assert await _may_subscribe(ADMIN) is True
+    grants_everything.check_permission.assert_not_awaited()
+    assert await redis.get("autobot:workflow:owner:wf-1") == "u-alice"
+    assert await redis.ttl("autobot:workflow:owner:wf-1") > 0
+
+
+async def test_a_workflow_without_an_owner_is_for_administrators(other, grants_everything):
+    await owner_record.record_workflow_owner("wf-1", None)
+
+    assert await _may_subscribe(ALICE) is False
+
+
+async def test_an_unreadable_record_means_no(other, redis, grants_everything, monkeypatch):
+    monkeypatch.setattr(redis, "get", AsyncMock(side_effect=ConnectionError("down")))
+
+    assert await _may_subscribe(ALICE) is False
+    grants_everything.check_permission.assert_not_awaited()
+
+
+async def test_an_id_without_a_record_is_still_decided_by_the_permission_rows(other, grants_everything):
+    assert await _may_subscribe(ALICE) is True
+    grants_everything.check_permission.assert_awaited_once_with("u-alice", "wf-1", "view")
+
+
+async def test_creating_a_workflow_records_its_owner(redis, monkeypatch):
+    monkeypatch.setattr(manager_module, "record_version", AsyncMock())
+    step = WorkflowStep(step_id="s1", command=COMMAND, description="Restart service")
+
+    workflow_id = await WorkflowAutomationManager().create_automated_workflow(
+        "n", "d", [step], SESSION, owner_id="u-alice"
+    )
+
+    assert await owner_record.recorded_workflow_owner(workflow_id) == "u-alice"
+
+
+@asynccontextmanager
+async def _linked_processes(redis):
+    """A holder of ``wf-1`` and another process, both listening."""
+
+    async def connect():
+        return redis
+
+    buses, managers = [LiveEventManager(), LiveEventManager()], [WorkflowAutomationManager() for _ in range(2)]
+    try:
+        for bus, manager in zip(buses, managers):
+            bus.relay.redis = connect
+            bus.relay.start()
+            manager.messenger.relay = bus.relay
+        await eventually(lambda: all(bus.relay.listening for bus in buses))
+        managers[0].active_workflows["wf-1"] = _workflow()
+        yield managers
+    finally:
+        for bus in buses:
+            await bus.shutdown()
+
+
+async def test_a_notice_reaches_the_owners_socket_on_another_process(redis):
+    async with _linked_processes(redis) as [holder, other_process]:
+        socket = _socket()
+        other_process.messenger.claim_session(SESSION, socket, "alice", ALICE)
+
+        assert await holder.messenger.send_message(SESSION, NOTICE) is False  # not on this process
+        await holder.messenger.drain()
+        await eventually(lambda: socket.frames)
+
+        assert socket.frames == [{**NOTICE, "step_data": {"description": "Restart service"}}]
+
+
+async def test_a_foreign_user_on_another_process_is_sent_nothing(redis):
+    async with _linked_processes(redis) as [holder, other_process]:
+        socket = _socket()
+        other_process.messenger.claim_session(SESSION, socket, "bob", BOB)
+        received = []
+        deliver = other_process.messenger.deliver_relayed
+        other_process.messenger.relay.on("workflow_notice", lambda n: (deliver(n), received.append(n)))
+
+        await holder.messenger.send_message(SESSION, NOTICE)
+        await holder.messenger.drain()
+        await eventually(lambda: received)
+        await other_process.messenger.drain()
+
+        assert socket.frames == []

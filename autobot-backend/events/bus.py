@@ -92,6 +92,14 @@ class EventBus:
         """Unsubscribe a WebSocket client from a channel."""
         await get_live_event_manager().unsubscribe(ws, channel)
 
+    def hold_ws(self, ws: WebSocket, channel: str) -> None:
+        """Hold back a channel's live events for a client that is about to replay it (#24508)."""
+        get_live_event_manager().hold(ws, channel)
+
+    def release_ws(self, ws: WebSocket, channel: str, floor: int, replayed: list) -> None:
+        """End :meth:`hold_ws`; *replayed* is what was sent, *floor* the number the client already had."""
+        get_live_event_manager().release(ws, channel, floor, replayed)
+
     async def remove_client(self, ws: WebSocket) -> None:
         """Remove a disconnected client from all LiveEventManager channels."""
         await get_live_event_manager().remove_client(ws)

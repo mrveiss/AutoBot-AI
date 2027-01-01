@@ -895,6 +895,16 @@ sent_count = await publish_live_event(
 and, for a step, `step_id` and `step_index` (from 0); never a command, output or error text. Who may
 subscribe is the status routes' rule: the workflow's owner or an administrator.
 
+**Several backend processes (#24508).** Subscribers are held by the process their socket is on. An
+event reaches all of them: Redis numbers it, records it for replay and publishes it on
+`autobot:events:channel:relay` in one step, so every process delivers a channel's events in number
+order. A workflow notice crosses the same way. The process that holds a workflow records its owner
+under `autobot:workflow:owner:{workflow_id}` (as long as the replay window lives), so the owner can
+subscribe on any process. Without Redis each process serves only its own clients. A process that loses
+Redis retries every `AUTOBOT_LIVE_RELAY_RETRY_SECONDS` (2) and then sends its clients `resync` with
+reason `relay_interrupted`; a notice sent meanwhile is lost. Workflow reads and controls still answer
+only on the process that holds the workflow (#19806).
+
 ### 5.2 Redis Pub/Sub (Cross-Service Alerting)
 
 Redis pub/sub enables alert distribution across services that are not directly
