@@ -76,7 +76,6 @@ describe('ApprovalsInbox approval versions (#23882)', () => {
     expect(wrapper.find('pre').exists()).toBe(false)
     expect(button(en.llc.approvals.approve).attributes('disabled')).toBeDefined()
     expect(button(en.llc.approvals.reject).attributes('disabled')).toBeUndefined()
-    expect(button(en.llc.approvals.requestChanges).attributes('disabled')).toBeUndefined()
     await wrapper.get('[data-testid="approval-details-toggle"]').trigger('click')
     expect(button(en.llc.approvals.approve).attributes('disabled')).toBeUndefined()
     wrapper.unmount()

@@ -41685,7 +41685,11 @@ export interface components {
         };
         /** ApprovalDecision */
         ApprovalDecision: {
-            decision: components["schemas"]["ApprovalStatus"];
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "approved" | "rejected";
             /** Decided By Agent Id */
             decided_by_agent_id?: string | null;
             /** Content Version */
@@ -147403,6 +147407,8 @@ export interface operations {
             query: {
                 company_id: string;
                 type?: components["schemas"]["ApprovalType"] | null;
+                decided?: boolean;
+                limit?: number;
             };
             header?: never;
             path?: never;

@@ -5395,6 +5395,15 @@
     },
     "requester": {
       "named": "{id} (przedstawia się jako: {name})"
+    },
+    "note": {
+      "label": "Notatka do decyzji",
+      "left": "Pozostało znaków: {count}",
+      "full": "Notatka jest pełna. Mieści najwyżej {count} znaków.",
+      "shown": "Notatka: {note}"
+    },
+    "history": {
+      "latest": "Wyświetlanych jest tylko {count} ostatnich decyzji."
     }
   }
 }

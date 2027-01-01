@@ -4857,15 +4857,12 @@
       "allStatuses": "Alle Status",
       "statusApproved": "Genehmigt",
       "statusRejected": "Abgelehnt",
-      "statusChangesRequested": "Änderungen angefordert",
       "searchPlaceholder": "Suchen...",
       "loading": "Wird geladen...",
       "noPending": "Keine Genehmigungen ausstehend",
       "requestedBy": "Angefordert von: {id}",
       "approve": "Genehmigen",
       "reject": "Ablehnen",
-      "requestChanges": "Änderungen anfordern",
-      "notePlaceholder": "Entscheidungsnotiz (erforderlich)...",
       "cancel": "Abbrechen",
       "confirm": "Bestätigen",
       "noHistory": "Kein Verlauf gefunden.",
@@ -6550,6 +6547,15 @@
     },
     "requester": {
       "named": "{id} (nennt sich: {name})"
+    },
+    "note": {
+      "label": "Notiz zur Entscheidung",
+      "left": "Verbleibende Zeichen: {count}",
+      "full": "Die Notiz ist voll. Sie fasst höchstens {count} Zeichen.",
+      "shown": "Notiz: {note}"
+    },
+    "history": {
+      "latest": "Es werden nur die letzten {count} Entscheidungen angezeigt."
     }
   }
 }

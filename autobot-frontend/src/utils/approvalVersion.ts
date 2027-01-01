@@ -28,6 +28,9 @@ export const DESTRUCTIVE_APPROVAL_TYPES: readonly string[] = ['destructive_actio
  * `llc/services/approval_hooks.py`. `repo_tests/approval_type_lists_parity_23882_test.py` holds the two equal. */
 export const TYPES_RUN_ON_APPROVAL: readonly string[] = ['hire', 'budget_override', 'sprint_close']
 
+/** The longest note a decision takes: the backend's APPROVAL_COMMENT_MAX_CHARS, held equal by the same test. */
+export const APPROVAL_NOTE_MAX_CHARS = 4000
+
 /** A request that runs something or destroys something is approved only after its details were opened. */
 export function needsDetails(type: string, content: Record<string, unknown> | null | undefined): boolean {
   return TYPES_RUN_ON_APPROVAL.includes(type) || DESTRUCTIVE_APPROVAL_TYPES.includes(type) || Boolean(content?.action)

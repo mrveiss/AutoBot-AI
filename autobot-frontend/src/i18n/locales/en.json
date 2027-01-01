@@ -7531,6 +7531,15 @@
     },
     "requester": {
       "named": "{id} (calls itself: {name})"
+    },
+    "note": {
+      "label": "Decision note",
+      "left": "Characters left: {count}",
+      "full": "The note is full. It holds {count} characters at most.",
+      "shown": "Note: {note}"
+    },
+    "history": {
+      "latest": "Only the latest {count} decisions are shown."
     }
   },
   "research": {
@@ -9563,15 +9572,12 @@
       "allStatuses": "All Statuses",
       "statusApproved": "Approved",
       "statusRejected": "Rejected",
-      "statusChangesRequested": "Changes Requested",
       "searchPlaceholder": "Search...",
       "loading": "Loading...",
       "noPending": "No approvals waiting",
       "requestedBy": "Requested by: {id}",
       "approve": "Approve",
       "reject": "Reject",
-      "requestChanges": "Request Changes",
-      "notePlaceholder": "Decision note (required)...",
       "cancel": "Cancel",
       "confirm": "Confirm",
       "noHistory": "No history found.",

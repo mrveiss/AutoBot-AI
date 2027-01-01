@@ -35,7 +35,7 @@
     <template v-else>
       <BaseAlert v-if="loadFailed" variant="error" :message="$t('llc.approvals.loadFailed')" data-testid="approvals-load-error">
         <template #actions>
-          <BaseButton variant="secondary" size="sm" :disabled="isLoading" @click="fetchApprovals">{{ $t('llc.board.retry') }}</BaseButton>
+          <BaseButton variant="secondary" size="sm" :disabled="isLoading" @click="refresh">{{ $t('llc.board.retry') }}</BaseButton>
         </template>
       </BaseAlert>
 
@@ -45,13 +45,12 @@
       <div class="inbox-filters">
         <select v-model="filters.type" class="filter-select">
           <option value="">{{ $t('llc.approvals.allTypes') }}</option>
-          <option v-for="t in APPROVAL_TYPES" :key="t" :value="t">{{ formatType(t) }}</option>
+          <option v-for="type in shownTypes" :key="type" :value="type">{{ formatType(type) }}</option>
         </select>
         <select v-if="activeTab === 'history'" v-model="filters.status" class="filter-select">
           <option value="">{{ $t('llc.approvals.allStatuses') }}</option>
           <option value="approved">{{ $t('llc.approvals.statusApproved') }}</option>
           <option value="rejected">{{ $t('llc.approvals.statusRejected') }}</option>
-          <option value="changes_requested">{{ $t('llc.approvals.statusChangesRequested') }}</option>
         </select>
         <input v-model="filters.search" class="filter-search" :placeholder="$t('llc.approvals.searchPlaceholder')" type="text" />
       </div>
@@ -101,21 +100,10 @@
             >
               {{ $t('llc.approvals.reject') }}
             </BaseButton>
-            <BaseButton variant="warning" size="sm"
-              :disabled="processing.has(item.id) || versions.changed(item)"
-              @click="openDecisionNote(item.id, 'changes_requested')"
-            >
-              {{ $t('llc.approvals.requestChanges') }}
-            </BaseButton>
           </div>
 
           <div v-if="noteTarget?.id === item.id" class="note-form">
-            <textarea
-              v-model="decisionNote"
-              class="note-textarea"
-              :placeholder="$t('llc.approvals.notePlaceholder')"
-              rows="3"
-            />
+            <ApprovalNoteField v-model="decisionNote" />
             <div class="note-actions">
               <BaseButton variant="secondary" @click="noteTarget = null">{{ $t('llc.approvals.cancel') }}</BaseButton>
               <BaseButton
@@ -132,8 +120,8 @@
       <!-- History Tab -->
       <div v-if="activeTab === 'history'" class="approval-list">
         <div v-if="isLoading" class="state-msg">{{ $t('llc.approvals.loading') }}</div>
-        <ListEmptyState v-else-if="historyItems.length === 0 && !loadFailed" icon="history" :title="$t('llc.approvals.noHistory')" data-testid="approvals-history-empty" />
-        <ListEmptyState v-else-if="historyItems.length > 0 && filteredHistory.length === 0" icon="search" :title="$t('llc.approvals.noMatch')" data-testid="approvals-history-no-match" />
+        <ListEmptyState v-else-if="decided.length === 0 && !loadFailed" icon="history" :title="$t('llc.approvals.noHistory')" data-testid="approvals-history-empty" />
+        <ListEmptyState v-else-if="decided.length > 0 && filteredHistory.length === 0" icon="search" :title="$t('llc.approvals.noMatch')" data-testid="approvals-history-no-match" />
         <div
           v-for="item in filteredHistory"
           :key="item.id"
@@ -145,8 +133,10 @@
             <span class="card-meta">{{ $t('llc.approvals.decidedBy', { id: item.decided_by_agent_id ?? '—' }) }}</span>
             <span class="card-meta">{{ formatDateTime(item.decided_at ?? item.updated_at) || '—' }}</span>
           </div>
+          <p v-for="note in notesOf(item)" :key="note.id" class="m-0 whitespace-pre-wrap break-words text-sm" data-testid="approval-note">{{ $t('approvals.note.shown', { note: note.body }) }}</p>
           <ApprovalDetails :open="details.isToggledOpen(item.id)" :content="item.payload" @toggle="details.toggle(item.id)" />
         </div>
+        <p v-if="decided.length >= HISTORY_LIMIT" class="card-meta" data-testid="approvals-history-latest">{{ $t('approvals.history.latest', { count: HISTORY_LIMIT }) }}</p>
       </div>
     </template>
   </div>
@@ -157,9 +147,10 @@ import { BaseAlert, BaseButton } from '@autobot/ui'
 import ListEmptyState from '@/components/llc/ListEmptyState.vue'
 import ApprovalChangedNotice from '@/components/approvals/ApprovalChangedNotice.vue'
 import ApprovalDetails from '@/components/approvals/ApprovalDetails.vue'
+import ApprovalNoteField from '@/components/approvals/ApprovalNoteField.vue'
 import StuckFileCleanupPanel from '@/components/llc/StuckFileCleanupPanel.vue'
 import WaitingForYou from '@/components/approvals/WaitingForYou.vue'
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch, type Ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useApiClient } from '@/plugins/api'
 import { focusCard, useApprovalDetails, useApprovalVersions, useReloadNotice } from '@/composables/useApprovalVersions'
@@ -180,26 +171,34 @@ const { showToast } = useNotificationBus()
 const props = defineProps<{ companyId?: string }>()
 const companyId = computed(() => (route.params.companyId as string) ?? props.companyId ?? '')
 
-const APPROVAL_TYPES = [
-  'budget_increase', 'agent_spawn', 'external_api', 'code_deploy',
-  'data_access', 'policy_change', 'contract_sign', 'hiring',
-]
+/** How many decided approvals the history asks for. */
+const HISTORY_LIMIT = 100
 
 // #11367: derive from the generated OpenAPI schema.
 type Approval = components['schemas']['ApprovalResponse']
+/** Only what the decide route takes can be offered (#23882). */
+type Decision = components['schemas']['ApprovalDecision']['decision']
+type Tab = 'pending' | 'history'
 
 const approvals = ref<Approval[]>([])
-const isLoading = ref(false)
-const activeTab = ref<'pending' | 'history'>('pending')
+const decided = ref<Approval[]>([])
+const activeTab = ref<Tab>('pending')
+const loading = ref<Record<Tab, boolean>>({ pending: false, history: false })
+const failed = ref<Record<Tab, boolean>>({ pending: false, history: false })
+const isLoading = computed(() => loading.value[activeTab.value])
+const loadFailed = computed(() => failed.value[activeTab.value])
 const processing = ref<Set<string>>(new Set())
-const loadFailed = ref(false)
 const filters = ref({ type: '', status: '', search: '' })
-const noteTarget = ref<{ id: string; decision: string } | null>(null)
+const noteTarget = ref<{ id: string; decision: Decision } | null>(null)
 const decisionNote = ref('')
 
 const pendingItems = computed(() => approvals.value.filter(a => a.status === 'pending'))
-const historyItems = computed(() => approvals.value.filter(a => a.status !== 'pending'))
 const pendingCount = computed(() => pendingItems.value.length)
+/** The types in the list on screen, and the one that is filtered by. */
+const shownTypes = computed(() => {
+  const rows = activeTab.value === 'pending' ? pendingItems.value : decided.value
+  return [...new Set([...rows.map(a => a.type), ...(filters.value.type ? [filters.value.type] : [])])].sort()
+})
 
 // #23882: a poll or a refused decision can replace a card; it then waits to be read again.
 const versions = useApprovalVersions(() => pendingItems.value)
@@ -219,7 +218,7 @@ const filteredPending = computed(() => {
 })
 
 const filteredHistory = computed(() => {
-  return historyItems.value.filter(a => {
+  return decided.value.filter(a => {
     if (filters.value.type && a.type !== filters.value.type) return false
     if (filters.value.status && a.status !== filters.value.status) return false
     if (filters.value.search) {
@@ -241,13 +240,16 @@ function requesterText(a: Approval): string {
   return typeof name === 'string' && name ? t('approvals.requester.named', { id, name }) : id
 }
 
-function openDecisionNote(id: string, decision: string) {
+/** What a person wrote with the decision; the system's own entries are left out. */
+const notesOf = (a: Approval) => (a.comments ?? []).filter((c) => c.author_type !== 'system')
+
+function openDecisionNote(id: string, decision: Decision) {
   noteTarget.value = { id, decision }
   decisionNote.value = ''
 }
 
 /** False when nothing was decided and the request may still be there; the typed note is then kept. */
-async function decide(id: string, decision: string, note?: string): Promise<boolean> {
+async function decide(id: string, decision: Decision, note?: string): Promise<boolean> {
   const next = new Set(processing.value)
   next.add(id)
   processing.value = next
@@ -301,29 +303,35 @@ async function submitWithNote(id: string) {
   if (!sent) noteTarget.value = target
 }
 
-async function fetchApprovals() {
+async function load(tab: Tab, rows: Ref<Approval[]>, query = ''): Promise<void> {
   if (!companyId.value) return
-  isLoading.value = true
+  loading.value[tab] = true
   try {
-    const data = await api.get<Approval[] | { items: Approval[] }>(
-      `/api/llc/approvals?company_id=${companyId.value}`
-    )
-    approvals.value = Array.isArray(data) ? data : (data as { items: Approval[] }).items ?? []
-    loadFailed.value = false
+    rows.value = await api.get<Approval[]>(`/api/llc/approvals?company_id=${companyId.value}${query}`)
+    failed.value[tab] = false
   } catch (err) {
     logger.error('Failed to fetch approvals', err)
-    loadFailed.value = true
+    failed.value[tab] = true
   } finally {
-    isLoading.value = false
+    loading.value[tab] = false
   }
 }
+
+const fetchApprovals = () => load('pending', approvals)
+const fetchHistory = () => load('history', decided, `&decided=true&limit=${HISTORY_LIMIT}`)
+
+async function refresh(): Promise<void> {
+  await Promise.all([fetchApprovals(), ...(activeTab.value === 'history' ? [fetchHistory()] : [])])
+}
+
+watch(activeTab, (tab) => { if (tab === 'history') void fetchHistory() })
 
 let pollInterval: ReturnType<typeof setInterval> | null = null
 
 onMounted(() => {
   if (!companyId.value) return
   fetchApprovals()
-  pollInterval = setInterval(fetchApprovals, 30_000)
+  pollInterval = setInterval(refresh, 30_000)
 })
 
 onUnmounted(() => {
@@ -492,16 +500,6 @@ onUnmounted(() => {
   gap: 0.5rem;
   border-top: 1px solid var(--border-default);
   padding-top: 0.75rem;
-}
-
-.note-textarea {
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--border-default);
-  border-radius: 0.375rem;
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  font-size: var(--text-sm);
-  resize: vertical;
 }
 
 .note-actions {

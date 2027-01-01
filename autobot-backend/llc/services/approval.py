@@ -7,7 +7,7 @@
 Provides:
 - ``ApprovalService.request_approval`` — create a pending approval record
 - ``ApprovalService.decide`` — approve or reject, applying the post-decision hook (``approval_hooks``)
-- ``ApprovalService.get_pending`` — list pending approvals for a company
+- ``ApprovalService.get_pending`` / ``get_decided`` — list the pending or the decided approvals of a company
 - ``ApprovalService.log_decision_to_kb`` — post-decision hook: indexes to decisions KB (GH#8243)
 - ``requires_approval`` — decorator that gates async methods behind a board approval
 
@@ -31,6 +31,7 @@ from services.approval_lifecycle import (
     ApprovalTransitionRefused,
     add_decision_comment,
     add_pending_approval,
+    approval_scope_clause,
     decide_locked_approval,
     lock_approval_for_decision,
     pending_approval_clauses,
@@ -295,6 +296,21 @@ class ApprovalService(LLCServiceBase):
 
         result = await session.execute(stmt)
         return list(result.scalars().all())
+
+    async def get_decided(
+        self, session: AsyncSession, company_id: uuid.UUID, gate_type: Optional[ApprovalType] = None, *, limit: int
+    ) -> List[Approval]:
+        """The *limit* latest approved or rejected approvals of a company, newest first, with their comments."""
+        stmt = (
+            select(Approval)
+            .where(approval_scope_clause(company_id), Approval.status.in_([status.value for status in _DECISION_EVENT]))
+            .order_by(Approval.decided_at.desc(), Approval.id)
+            .limit(limit)
+            .options(selectinload(Approval.comments))
+        )
+        if gate_type is not None:
+            stmt = stmt.where(Approval.approval_type == gate_type.value)
+        return list((await session.execute(stmt)).scalars().all())
 
     async def count_pending(self, session: AsyncSession, company_id: uuid.UUID) -> int:
         """Number of PENDING approvals in *company_id* (sidebar badge)."""

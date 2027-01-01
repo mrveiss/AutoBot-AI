@@ -30,7 +30,7 @@ from llc.services.approval import ApprovalHookError
 from llc.tests.approval_enforcement_support_test import _edges  # noqa: F401 -- autouse fixture
 from llc.tests.approval_enforcement_support_test import activity  # noqa: F401 -- fixture
 from llc.tests.approval_enforcement_support_test import session_factory  # noqa: F401 -- fixture
-from llc.tests.approval_enforcement_support_test import _BOARD, _board_app, _live_member, _post, _request, _rows
+from llc.tests.approval_enforcement_support_test import _BOARD, _ORG, _board_app, _live_member, _post, _request, _rows
 from models.approval import (
     DESTRUCTIVE_APPROVAL_TYPES,
     Approval,
@@ -315,9 +315,9 @@ async def test_a_refused_company_decision_stores_no_note(session_factory) -> Non
 
     outdated = await _post(app, url, {"decision": "rejected", "note": "x", "content_version": "0" * 64})
     assert outdated.status_code == 409, outdated.text
-    # A company approval has no revision round: neither spelling decides it.
-    assert (await _post(app, url, {"decision": "changes_requested", "note": "x"})).status_code == 422
-    assert (await _post(app, url, {"decision": "revision_requested", "note": "x"})).status_code == 409
+    # A company approval has no revision round: neither spelling decides it, and no other status does.
+    for other in ("changes_requested", "revision_requested", "pending", "withdrawn"):
+        assert (await _post(app, url, {"decision": other, "note": "x"})).status_code == 422
     assert await _people_comments(session_factory) == []
 
     assert (await _post(app, url, {"decision": "approved"})).status_code == 200
@@ -351,3 +351,44 @@ async def test_an_over_long_note_or_comment_is_refused(session_factory, factory)
     assert (company.status_code, platform.status_code) == (422, 422)
     assert await _people_comments(session_factory) == []
     await _untouched(factory, platform_id)
+
+
+# A decided approval is read back with its note: the history of the company page.
+
+
+async def _listed(app, company_id: object, query: str = "") -> httpx.Response:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        return await client.get(f"/api/llc/approvals?company_id={company_id}{query}")
+
+
+@pytest.mark.asyncio
+async def test_a_decided_company_approval_is_read_back_with_its_note(session_factory) -> None:
+    first = await _company_approval(session_factory, ApprovalType.STRATEGY)
+    second = await _request(session_factory, ApprovalType.STRATEGY, {"summary": "second"})
+    waiting = await _request(session_factory, ApprovalType.STRATEGY, {"summary": "waiting"})
+    app = _board_app(session_factory, user_id=_BOARD)
+    for approval_id, decision, note in ((first, "approved", "fine"), (second, "rejected", "too early")):
+        decided = await _post(app, _decide_url(approval_id), {"decision": decision, "note": note})
+        assert decided.status_code == 200, decided.text
+
+    history = (await _listed(app, _ORG, "&decided=true")).json()
+
+    assert [(row["id"], row["status"]) for row in history] == [(str(second), "rejected"), (str(first), "approved")]
+    notes = [[c["body"] for c in row["comments"] if c["author_type"] == "human"] for row in history]
+    assert notes == [["too early"], ["fine"]]
+    assert {row["decided_by_agent_id"] for row in history} == {str(_BOARD)}
+    assert [row["id"] for row in (await _listed(app, _ORG, "&decided=true&limit=1")).json()] == [str(second)]
+    assert [row["id"] for row in (await _listed(app, _ORG)).json()] == [str(waiting)]
+
+
+@pytest.mark.asyncio
+async def test_the_decided_approvals_of_another_company_are_not_listed(session_factory) -> None:
+    other = uuid.uuid4()
+    async with session_factory() as session:
+        row = Approval(title="t", approval_type="strategy", status="approved", company_id=other, context={})
+        session.add(row)
+        await session.commit()
+    app = _board_app(session_factory, user_id=_BOARD)
+
+    assert (await _listed(app, other, "&decided=true")).status_code == 404
+    assert (await _listed(app, _ORG, "&decided=true")).json() == []

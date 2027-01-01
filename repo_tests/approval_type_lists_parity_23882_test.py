@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The web app's list of approval types that run something is the backend's (#23882).
+"""The web app's list of approval types that run something, and its note limit, are the backend's (#23882).
 
 The pages hold Approve back until the details were opened for a type that runs something on
-approval. A type added on the backend and not there would be approved unread.
+approval. A type added on the backend and not there would be approved unread. The note field stops at the
+length the backend stores; the generated types do not carry that number.
 """
 
 import ast
@@ -58,3 +59,9 @@ def test_types_that_run_on_approval_match() -> None:
 def test_destructive_types_match() -> None:
     declared = _value_of(_tree("models/approval.py"), "DESTRUCTIVE_APPROVAL_TYPES")
     assert _page_list("DESTRUCTIVE_APPROVAL_TYPES") == _members(declared.elts)
+
+
+def test_the_note_limit_matches() -> None:
+    found = re.search(r"export const APPROVAL_NOTE_MAX_CHARS = (\d+)\n", _PAGES.read_text(encoding="utf-8"))
+    assert found, f"APPROVAL_NOTE_MAX_CHARS is no longer a number in {_PAGES.name}"
+    assert int(found.group(1)) == _value_of(_tree("api/schemas_approvals.py"), "APPROVAL_COMMENT_MAX_CHARS").value

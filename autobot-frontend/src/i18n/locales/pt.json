@@ -4023,15 +4023,12 @@
       "allStatuses": "Todos os status",
       "statusApproved": "Aprovado",
       "statusRejected": "Rejeitado",
-      "statusChangesRequested": "Alterações solicitadas",
       "searchPlaceholder": "Pesquisar...",
       "loading": "Carregando...",
       "noPending": "Nenhuma aprovação aguardando",
       "requestedBy": "Solicitado por: {id}",
       "approve": "Aprovar",
       "reject": "Rejeitar",
-      "requestChanges": "Solicitar alterações",
-      "notePlaceholder": "Nota de decisão (obrigatória)...",
       "cancel": "Cancelar",
       "confirm": "Confirmar",
       "noHistory": "Nenhum histórico encontrado.",
@@ -5760,6 +5757,15 @@
     },
     "requester": {
       "named": "{id} (identifica-se como: {name})"
+    },
+    "note": {
+      "label": "Nota da decisão",
+      "left": "Caracteres restantes: {count}",
+      "full": "A nota está cheia. Aceita no máximo {count} caracteres.",
+      "shown": "Nota: {note}"
+    },
+    "history": {
+      "latest": "São mostradas apenas as últimas {count} decisões."
     }
   }
 }

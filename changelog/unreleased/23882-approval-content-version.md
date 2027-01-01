@@ -8,3 +8,5 @@ An approval now carries `content_version`, and a decision can send it back. If t
 Decisions on requests that run an action, and on the destructive types (`destructive_action`, `project_disposal`), name the version that was read; without one the answer is 409 and asks to reload the page. This applies to approve and reject, for platform and company approvals, and to request revision for platform approvals. Other requests are still decided without one. A client that decides these has to read `content_version` and send it.
 
 The reason typed with a company decision is now stored as the decider's comment and returned in the decision's answer; a comment on any approval is at most 4000 characters.
+
+A company approval takes only `approved` or `rejected`; any other value is answered 422. `GET /api/llc/approvals` takes `decided=true` (and `limit`) and then lists the latest decided approvals of the company with their comments, newest first.

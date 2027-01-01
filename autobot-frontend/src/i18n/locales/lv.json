@@ -5417,6 +5417,15 @@
     },
     "requester": {
       "named": "{id} (dēvē sevi: {name})"
+    },
+    "note": {
+      "label": "Lēmuma piezīme",
+      "left": "Atlikušās rakstzīmes: {count}",
+      "full": "Piezīme ir pilna. Tajā ietilpst ne vairāk kā {count} rakstzīmes.",
+      "shown": "Piezīme: {note}"
+    },
+    "history": {
+      "latest": "Tiek rādīti tikai pēdējie {count} lēmumi."
     }
   }
 }

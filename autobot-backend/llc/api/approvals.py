@@ -6,13 +6,13 @@
 
 Routes:
   POST   /api/llc/approvals               — request approval
-  GET    /api/llc/approvals               — list pending (company_id required)
+  GET    /api/llc/approvals               — list pending, or with decided=true the decided (company_id required)
   POST   /api/llc/approvals/{id}/decide   — approve or reject
   GET    /api/llc/companies/{id}/approvals/pending-count — pending count
 """
 
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -26,6 +26,7 @@ from api.user_management.human_decider import classify_author_type, require_inte
 from autobot_shared.http_refusal import fixed_refusal, http_refusal
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.redaction import safe_log_text
+from autobot_shared.ssot_constants import QueryDefaults
 from llc.deps import SESSION_DEP, assert_company_access, load_authorized, service_dep
 from models.approval import Approval
 from services.ai_line_change_action import ACTION as LINE_CHANGE_ACTION
@@ -70,8 +71,12 @@ class ApprovalRequest(BaseModel):
 _BOARD_SENTINEL = uuid.UUID("00000000-0000-0000-0000-000000000001")
 
 
+#: What a company approval can be decided as; the web app types its buttons by it (#23882).
+CompanyDecision = Literal[ApprovalStatus.APPROVED, ApprovalStatus.REJECTED]
+
+
 class ApprovalDecision(BaseModel):
-    decision: ApprovalStatus
+    decision: CompanyDecision
     # Ignored since #17042: the decider is the verified caller, never the body.
     # Kept so older clients that still send it are logged rather than silently
     # accepted or rejected.
@@ -138,19 +143,24 @@ async def request_approval(
 async def list_pending(
     company_id: str = Query(..., description="Filter by company"),
     type: Optional[ApprovalType] = Query(None, description="Filter by gate type"),
+    decided: bool = Query(False, description="The decided ones with their notes, newest first, not those waiting"),
+    limit: int = Query(QueryDefaults.DEFAULT_PAGE_SIZE, ge=1, le=200, description="Most decided ones to return"),
     session: AsyncSession = SESSION_DEP,
     svc: ApprovalService = Depends(_service),
     _current_user: dict = Depends(get_current_user),
     ctx: TenantContext = Depends(require_org_context),
 ) -> List[ApprovalResponse]:
-    """List pending approvals for a company."""
+    """List the pending approvals of a company, or the latest decided ones."""
     try:
         cid = uuid.UUID(company_id)
     except ValueError:
         raise HTTPException(status_code=422, detail="Invalid company_id UUID")
 
     assert_company_access(ctx, cid)
-    approvals = await svc.get_pending(session, cid, gate_type=type)
+    if decided:
+        approvals = await svc.get_decided(session, cid, gate_type=type, limit=limit)
+    else:
+        approvals = await svc.get_pending(session, cid, gate_type=type)
     return [_to_response(a) for a in approvals]
 
 
