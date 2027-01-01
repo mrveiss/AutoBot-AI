@@ -157,7 +157,7 @@ describe('SprintBoardView items wiring (GH#13993)', () => {
     const wrapper = await mountView()
 
     expect(wrapper.findAll('.work-card')).toHaveLength(1)
-    expect(wrapper.find('.work-card .card-assignee').exists()).toBe(true) // #15431
+    expect(wrapper.find('.work-card .card-avatar').exists()).toBe(true) // #15431
     expect(wrapper.text()).toContain('First')
   })
 

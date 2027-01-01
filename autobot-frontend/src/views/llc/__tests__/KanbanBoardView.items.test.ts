@@ -394,7 +394,8 @@ describe('KanbanBoardView live reassignment (#24503)', () => {
     vi.useRealTimers()
     await flushPromises()
 
-    const vm = wrapper.vm as unknown as { agentItems(col: string): Array<{ assignee_name: string }> }
-    expect(vm.agentItems('col-ready').map(i => i.assignee_name)).toEqual(['Grace Agent'])
+    const lane = wrapper.findAll('.kanban-column')[0].get('[data-lane="agent"]')
+    expect(lane.text()).toContain('WI-1')
+    expect(lane.find('.card-avatar').exists()).toBe(true)
   })
 })

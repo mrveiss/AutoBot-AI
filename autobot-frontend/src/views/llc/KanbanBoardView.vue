@@ -53,97 +53,43 @@
         </div>
 
         <template v-if="swimlaneEnabled">
-          <!-- Human swimlane -->
-          <div class="swimlane">
+          <div v-for="lane in lanesOf(col.id)" :key="lane.key" class="swimlane" :data-lane="lane.key">
             <div class="swimlane-label">
               <svg class="lane-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                  d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" :d="lane.icon" />
               </svg>
-              {{ $t('llc.kanban.human') }}
+              {{ $t(lane.labelKey) }}
             </div>
             <div class="lane-cards">
-              <div
-                v-for="item in humanItems(col.id)"
+              <BoardWorkCard
+                v-for="item in lane.items"
                 :key="item.id"
-                class="work-card"
-                :draggable="!isMoving(item.id)"
-                :aria-busy="isMoving(item.id)"
+                :item="item"
+                :busy="isMoving(item.id)"
+                :columns="moveTargets(item)"
                 @dragstart="onDragStart(item)"
-                @click="openDetail(item)"
-              >
-                <KanbanCard :item="item" @open="openDetail(item)">
-                  <BoardCardMoveMenu
-                    :card="item"
-                    :columns="moveTargets(item)"
-                    :busy="isMoving(item.id)"
-                    @move="moveFromMenu(item.id, $event)"
-                    @toggle="onMenuToggle(item.id, $event)"
-                  />
-                </KanbanCard>
-                <span v-if="isMoving(item.id)" class="lane-empty" role="status">{{ $t('llc.kanban.moving') }}</span>
-              </div>
-              <div v-if="humanItems(col.id).length === 0" class="lane-empty">—</div>
-            </div>
-          </div>
-
-          <!-- Agent swimlane -->
-          <div class="swimlane">
-            <div class="swimlane-label">
-              <svg class="lane-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                  d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-              </svg>
-              {{ $t('llc.kanban.agent') }}
-            </div>
-            <div class="lane-cards">
-              <div
-                v-for="item in agentItems(col.id)"
-                :key="item.id"
-                class="work-card"
-                :draggable="!isMoving(item.id)"
-                :aria-busy="isMoving(item.id)"
-                @dragstart="onDragStart(item)"
-                @click="openDetail(item)"
-              >
-                <KanbanCard :item="item" @open="openDetail(item)">
-                  <BoardCardMoveMenu
-                    :card="item"
-                    :columns="moveTargets(item)"
-                    :busy="isMoving(item.id)"
-                    @move="moveFromMenu(item.id, $event)"
-                    @toggle="onMenuToggle(item.id, $event)"
-                  />
-                </KanbanCard>
-                <span v-if="isMoving(item.id)" class="lane-empty" role="status">{{ $t('llc.kanban.moving') }}</span>
-              </div>
-              <div v-if="agentItems(col.id).length === 0" class="lane-empty">—</div>
+                @open="openDetail(item)"
+                @move="moveFromMenu(item.id, $event)"
+                @toggle="onMenuToggle(item.id, $event)"
+              />
+              <div v-if="lane.items.length === 0" class="lane-empty">—</div>
             </div>
           </div>
         </template>
 
         <template v-else>
           <div class="column-cards">
-            <div
+            <BoardWorkCard
               v-for="item in itemsByColumn(col.id)"
               :key="item.id"
-              class="work-card"
-              :draggable="!isMoving(item.id)"
-              :aria-busy="isMoving(item.id)"
+              :item="item"
+              :busy="isMoving(item.id)"
+              :columns="moveTargets(item)"
               @dragstart="onDragStart(item)"
-              @click="openDetail(item)"
-            >
-              <KanbanCard :item="item" @open="openDetail(item)">
-                <BoardCardMoveMenu
-                  :card="item"
-                  :columns="moveTargets(item)"
-                  :busy="isMoving(item.id)"
-                  @move="moveFromMenu(item.id, $event)"
-                  @toggle="onMenuToggle(item.id, $event)"
-                />
-              </KanbanCard>
-              <span v-if="isMoving(item.id)" class="lane-empty" role="status">{{ $t('llc.kanban.moving') }}</span>
-            </div>
+              @open="openDetail(item)"
+              @move="moveFromMenu(item.id, $event)"
+              @toggle="onMenuToggle(item.id, $event)"
+            />
             <div v-if="itemsByColumn(col.id).length === 0" class="column-empty">
               {{ $t('llc.kanban.dropHere') }}
             </div>
@@ -173,8 +119,7 @@
 </template>
 
 <script setup lang="ts">
-import { BaseAvatar } from '@autobot/ui'
-import { ref, computed, onMounted, defineComponent, h } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
@@ -183,16 +128,12 @@ import HandoffModal from '@/components/llc/HandoffModal.vue'
 import type { BoardColumn } from '@/composables/llc/useReviewDrop'
 import { useBoardCardMove } from '@/composables/llc/useBoardCardMove'
 import { useBoardCardPanel } from '@/composables/llc/useBoardCardPanel'
-import BoardCardMoveMenu from '@/components/llc/BoardCardMoveMenu.vue'
-import WorkItemTitleLink from '@/components/llc/WorkItemTitleLink.vue'
-import WorkItemBadge from '@/components/llc/WorkItemBadge.vue'
+import BoardWorkCard from '@/components/llc/BoardWorkCard.vue'
 import { useBoardLiveCards } from '@/composables/llc/useBoardLiveCards'
-import { useI18n } from 'vue-i18n'
 
 const logger = createLogger('KanbanBoardView')
 const api = useApiClient()
 const route = useRoute()
-const { t } = useI18n()
 
 const companyId = computed(() => route.params.companyId as string)
 const boardId = computed(() => route.params.boardId as string)
@@ -217,12 +158,30 @@ function itemsByColumn(colId: string) {
   return items.value.filter(i => i.column_id === colId)
 }
 
-function humanItems(colId: string) {
-  return items.value.filter(i => i.column_id === colId && i.assignee_type === 'user')
-}
+// The lanes of a grouped column. Every card is in exactly one: whatever is neither a person's nor an
+// agent's is unassigned, and that lane shows only when it has a card (#24530).
+const LANES = [
+  {
+    key: 'user', labelKey: 'llc.kanban.human',
+    icon: 'M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z',
+  },
+  {
+    key: 'agent', labelKey: 'llc.kanban.agent',
+    icon: 'M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z',
+  },
+  {
+    key: 'unassigned', labelKey: 'llc.executorRollup.class.unassigned',
+    icon: 'M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z',
+  },
+]
 
-function agentItems(colId: string) {
-  return items.value.filter(i => i.column_id === colId && i.assignee_type === 'agent')
+const laneOf = (card: BoardCard) =>
+  card.assignee_type === 'user' || card.assignee_type === 'agent' ? card.assignee_type : 'unassigned'
+
+function lanesOf(colId: string) {
+  const cards = itemsByColumn(colId)
+  return LANES.map(lane => ({ ...lane, items: cards.filter(card => laneOf(card) === lane.key) }))
+    .filter(lane => lane.key !== 'unassigned' || lane.items.length > 0)
 }
 
 function isWipWarn(col: BoardColumn) {
@@ -272,38 +231,6 @@ async function fetchBoard() {
     isLoading.value = false
   }
 }
-
-// Inline card component to avoid extra file
-const KanbanCard = defineComponent({
-  props: { item: { type: Object as () => BoardCard, required: true } },
-  emits: ['open'],
-  setup(props, { emit, slots }) {
-    return () => h('div', { class: 'kanban-card-inner' }, [
-      h('div', { class: 'card-header-row' }, [
-        h('span', { class: 'card-id' }, props.item.identifier),
-        h(WorkItemBadge, { kind: 'type', value: props.item.type, size: 'xs' }),
-        props.item.linked_pr_urls?.length
-          ? h('span', { class: 'pr-badge', title: t('llc.kanban.prLinked', { count: props.item.linked_pr_urls.length }) }, '🔗')
-          : null,
-      ]),
-      h('p', { class: 'card-title' }, [
-        h(WorkItemTitleLink, {
-          item: props.item,
-          class: 'p-0! justify-start! text-start font-normal! text-autobot-text-primary!',
-          onOpen: () => emit('open'),
-        }),
-      ]),
-      h('div', { class: 'card-footer-row' }, [
-        h(WorkItemBadge, { kind: 'priority', value: props.item.priority, variant: 'dot', size: 'xs' }),
-        props.item.story_points ? h('span', { class: 'card-pts' }, String(props.item.story_points)) : null,
-        props.item.assignee_name
-          ? h(BaseAvatar, { class: 'card-avatar', name: props.item.assignee_name, size: 'xs', variant: 'primary' })
-          : null,
-      ]),
-      slots.default?.(),
-    ])
-  },
-})
 
 onMounted(async () => {
   await fetchBoard()
@@ -450,80 +377,6 @@ onMounted(async () => {
   color: var(--text-secondary);
   text-align: center;
   padding: 0.5rem;
-}
-
-.work-card {
-  cursor: grab;
-}
-
-.work-card[aria-busy='true'] {
-  opacity: 0.6;
-}
-
-.work-card:active {
-  cursor: grabbing;
-}
-
-.kanban-card-inner {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-default);
-  border-radius: 0.375rem;
-  padding: 0.5rem 0.625rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  transition: box-shadow 0.15s;
-}
-
-.kanban-card-inner:hover {
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
-}
-
-.card-header-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.card-id {
-  font-family: monospace;
-  font-size: 0.65rem;
-  color: var(--text-secondary);
-}
-
-.pr-badge {
-  font-size: 0.7rem;
-  cursor: help;
-  opacity: 0.8;
-  transition: opacity 0.15s;
-}
-
-.pr-badge:hover {
-  opacity: 1;
-}
-
-.card-title {
-  margin: 0;
-  font-size: 0.78rem;
-  line-height: 1.35;
-}
-
-.card-footer-row {
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
-}
-
-.card-pts {
-  font-size: 0.65rem;
-  font-weight: 600;
-  background: var(--bg-elevated);
-  padding: 0.1rem 0.35rem;
-  border-radius: 0.2rem;
-}
-
-.card-avatar {
-  margin-left: auto;
 }
 
 .column-empty {

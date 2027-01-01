@@ -68,40 +68,17 @@
             <span class="column-count">{{ itemsByColumn(col.id).length }}</span>
           </div>
           <div class="column-cards">
-            <div
+            <BoardWorkCard
               v-for="item in itemsByColumn(col.id)"
               :key="item.id"
-              class="work-card"
-              :draggable="!isMoving(item.id)"
-              :aria-busy="isMoving(item.id)"
+              :item="item"
+              :busy="isMoving(item.id)"
+              :columns="moveTargets(item)"
               @dragstart="onDragStart(item)"
-              @click="openDetail(item)"
-            >
-              <div class="card-header">
-                <span class="card-identifier">{{ item.identifier }}</span>
-                <WorkItemBadge kind="type" :value="item.type" size="sm" />
-              </div>
-              <p class="card-title">
-                <WorkItemTitleLink
-                  :item="item"
-                  class="p-0! justify-start! text-start font-normal! text-autobot-text-primary!"
-                  @open="openDetail(item)"
-                />
-              </p>
-              <div class="card-footer">
-                <WorkItemBadge kind="priority" :value="item.priority" variant="dot" />
-                <span v-if="item.story_points" class="card-points">{{ item.story_points }}</span>
-                <BaseAvatar v-if="item.assignee_name" class="card-assignee" :name="item.assignee_name" size="xs" variant="primary" />
-              </div>
-              <BoardCardMoveMenu
-                :card="item"
-                :columns="moveTargets(item)"
-                :busy="isMoving(item.id)"
-                @move="moveFromMenu(item.id, $event)"
-                @toggle="onMenuToggle(item.id, $event)"
-              />
-              <span v-if="isMoving(item.id)" class="text-xs text-autobot-text-secondary" role="status">{{ $t('llc.kanban.moving') }}</span>
-            </div>
+              @open="openDetail(item)"
+              @move="moveFromMenu(item.id, $event)"
+              @toggle="onMenuToggle(item.id, $event)"
+            />
             <div v-if="itemsByColumn(col.id).length === 0" class="column-empty">
               {{ $t('llc.sprint.dropHere') }}
             </div>
@@ -160,7 +137,6 @@
 </template>
 
 <script setup lang="ts">
-import { BaseAvatar } from '@autobot/ui'
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useApiClient } from '@/plugins/api'
@@ -170,10 +146,8 @@ import WorkItemDetail from './WorkItemDetail.vue'
 import type { BoardColumn } from '@/composables/llc/useReviewDrop'
 import { useBoardCardMove } from '@/composables/llc/useBoardCardMove'
 import { useBoardCardPanel } from '@/composables/llc/useBoardCardPanel'
-import BoardCardMoveMenu from '@/components/llc/BoardCardMoveMenu.vue'
-import WorkItemTitleLink from '@/components/llc/WorkItemTitleLink.vue'
+import BoardWorkCard from '@/components/llc/BoardWorkCard.vue'
 import HandoffModal from '@/components/llc/HandoffModal.vue'
-import WorkItemBadge from '@/components/llc/WorkItemBadge.vue'
 import { useBoardLiveCards } from '@/composables/llc/useBoardLiveCards'
 import { createDateFormatter } from '@/utils/formatHelpers'
 
@@ -489,64 +463,6 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
-}
-
-.work-card {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-default);
-  border-radius: 0.375rem;
-  padding: 0.625rem 0.75rem;
-  cursor: grab;
-  transition: box-shadow 0.15s;
-  display: flex;
-  flex-direction: column;
-  gap: 0.375rem;
-}
-
-.work-card:hover {
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-}
-
-.work-card:active {
-  cursor: grabbing;
-}
-
-.card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.card-identifier {
-  font-family: monospace;
-  font-size: 0.7rem;
-  color: var(--text-secondary);
-}
-
-.card-title {
-  margin: 0;
-  font-size: 0.8rem;
-  line-height: 1.4;
-  color: var(--text-primary);
-}
-
-.card-footer {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin-top: 0.125rem;
-}
-
-.card-points {
-  font-size: 0.7rem;
-  font-weight: 600;
-  background: var(--bg-elevated);
-  padding: 0.1rem 0.4rem;
-  border-radius: 0.25rem;
-}
-
-.card-assignee {
-  margin-left: auto;
 }
 
 .column-empty {
