@@ -18,7 +18,10 @@ server and refuses a count above the approved one. The knowledge base's own ``de
 The third action (#21886) deletes exactly the facts a human selected, in no collection in particular: most facts belong
 to none. Its selector is ``{operation, fact_ids}`` (the sorted ids, the only id list a proposal holds), there is no
 collection identity to re-check, and the knowledge base's ``delete_selected_facts`` deletes each selected fact that
-still exists from every collection it is in. The count bound still applies.
+still exists from every collection it is in. The count bound still applies. Its plan also holds ``marks`` (a digest
+of each fact's id and text; the executor refuses, deleting nothing, when one differs) and ``summary`` (counts and
+dates for the approver). No text or title is stored. ``DELETE /knowledge-maintenance/bulk`` files this action too
+(#24003).
 
 Identity and staleness. The plan records the collection's ``created_at`` and the executor refuses when it changed,
 so a collection deleted and re-created under the same id after the approval is not deleted. Between the approval and
@@ -43,8 +46,14 @@ from typing import TYPE_CHECKING
 
 from autobot_shared.logging_manager import get_logger
 from knowledge.collection_bulk import NOT_FOUND
-from models.approval import Approval, ApprovalComment, ApprovalType
-from services.approval_execution import ActionRefused, register_post_approval_action, verified_decider
+from knowledge.selected_delete import changed_since
+from models.approval import Approval, ApprovalType
+from services.approval_execution import (
+    ActionRefused,
+    add_system_comment,
+    register_post_approval_action,
+    verified_decider,
+)
 from services.audit.taxonomy import AuditAction
 from services.audit_logger import AuditResult, audit_log
 from services.kb_approved_delete import (
@@ -75,6 +84,17 @@ PROPOSED_BY = "services.kb_collection_delete_action"
 _WHAT = "the knowledge collection deletion"
 #: How many selected fact ids the approver's description names; the plan carries all of them.
 PREVIEW_FACT_IDS = 5
+#: How many categories it names before "and N more".
+PREVIEW_CATEGORIES = 3
+_PROPOSER_PREFIX = "kb-collection-delete:"
+
+
+class SelectedDeleteIncomplete(RuntimeError):
+    """An approved selected-facts delete that left some facts; ``failed_ids`` names them."""
+
+    def __init__(self, message: str, failed_ids: list[str]) -> None:
+        super().__init__(message)
+        self.failed_ids = failed_ids
 
 
 @dataclass(frozen=True)
@@ -186,25 +206,60 @@ async def plan_collection_delete(op: CollectionOp, kb, collection_id: str, delet
 
 
 async def plan_selected_facts_delete(kb, fact_ids: list[str]) -> dict:
-    """Read only: what the approver sees. ``facts`` counts the selected ids that exist now (the executor's bound)."""
-    count = await selected_facts_count(kb, fact_ids)
-    return {"selector": documents_selector(fact_ids), "facts": count, "created_at": None, "name": None}
+    """Read only: what the approver sees. ``facts`` counts the selected ids that exist now (the executor's bound).
+
+    ``marks`` pins each fact's text (the executor refuses a changed one); ``summary`` is for the approver.
+    """
+    preview = await selected_facts_preview(kb, fact_ids)
+    return {
+        "selector": documents_selector(fact_ids),
+        "facts": int(preview.get("facts_to_delete") or 0),
+        "marks": preview.get("marks") or {},
+        "summary": preview.get("summary") or {},
+        "created_at": None,
+        "name": None,
+    }
 
 
-async def selected_facts_count(kb, fact_ids: list[str]) -> int:
-    """How many of the selected facts exist now (read only)."""
+async def selected_facts_preview(kb, fact_ids: list[str]) -> dict:
+    """The knowledge base's read-only account of the selected facts that exist now."""
     preview = await kb.delete_selected_facts(fact_ids=fact_ids, confirm=False)
     if not preview.get("success"):
         raise RuntimeError(f"the knowledge base could not count the facts: {preview.get('message')}")
-    return int(preview.get("facts_to_delete") or 0)
+    return preview
 
 
-def _description(op: CollectionOp, plan: dict) -> str:
-    """What the approver reads: the operation, then the collection (or the number of selected facts)."""
+def _category_sentence(categories: dict) -> str | None:
+    """The biggest categories with their counts; None when no selected fact records one."""
+    if not any(categories):
+        return None
+    ranked = sorted(categories.items(), key=lambda item: (-item[1], item[0]))
+    named = [f"{name or 'no category'} {count}" for name, count in ranked[:PREVIEW_CATEGORIES]]
+    rest = len(ranked) - len(named)
+    return f"By category: {', '.join(named)}{f', and {rest} more categories' if rest else ''}."
+
+
+def _summary_sentences(plan: dict, requester: str) -> list[str]:
+    """What the approver can judge without content; a sentence whose field no fact records is left out."""
+    summary = plan.get("summary") or {}
+    if not summary:
+        return []
+    others = plan["facts"] - summary["owners"].get(requester, 0)
+    sentences = [_category_sentence(summary["categories"])]
+    sentences.append(f"{others} belong to someone other than the requester or have no recorded owner.")
+    if summary["oldest"]:
+        undated = f" ({summary['undated']} have no date)" if summary["undated"] else ""
+        sentences.append(f"Created between {summary['oldest']} and {summary['newest']}{undated}.")
+    return [sentence for sentence in sentences if sentence]
+
+
+def _description(op: CollectionOp, plan: dict, requested_by_agent: str) -> str:
+    """What the approver reads, in one paragraph: the operation, then the collection or the selected facts."""
     if op is DOCUMENTS_DELETE:
         ids = plan["selector"]["fact_ids"]
         shown = ", ".join(ids[:PREVIEW_FACT_IDS]) + (", ..." if len(ids) > PREVIEW_FACT_IDS else "")
-        return f"{op.description} Selected facts that exist now: {plan['facts']} (ids: {shown})."
+        head = f"{op.description} Selected facts that exist now: {plan['facts']} (ids: {shown})."
+        return " ".join([head, *_summary_sentences(plan, requested_by_agent.removeprefix(_PROPOSER_PREFIX))])
     return f"{op.description} Collection: {plan.get('name') or plan['selector']['collection_id']!r}."
 
 
@@ -220,6 +275,8 @@ async def propose(session: "AsyncSession", op: CollectionOp, requested_by: str, 
     lock = f"{op.action}:{selector.get('collection_id', '')}"
     await the_only_proposer(session, lock)
     if (pending := await _pending_proposal(session, op, selector)) is not None:
+        # Committed with the plan, so the two never disagree; "the requester" stays the one who first asked.
+        pending.description = _description(op, plan, pending.requested_by_agent)
         await refresh_pending_plan(
             session,
             pending,
@@ -234,8 +291,8 @@ async def propose(session: "AsyncSession", op: CollectionOp, requested_by: str, 
     return await ApprovalGateService(session).create_approval(
         title=op.title,
         approval_type=ApprovalType.DESTRUCTIVE_ACTION.value,
-        description=_description(op, plan),
-        requested_by_agent=f"kb-collection-delete:{requested_by}",
+        description=_description(op, plan, f"{_PROPOSER_PREFIX}{requested_by}"),
+        requested_by_agent=f"{_PROPOSER_PREFIX}{requested_by}",
         context=context,
     )
 
@@ -308,7 +365,8 @@ async def _run_selected_delete(kb, selector: dict, approved: dict) -> int:
     """The knowledge base's delete of the selected facts; returns how many were deleted."""
     result = await kb.delete_selected_facts(fact_ids=selector["fact_ids"], confirm=True, approved=approved)
     if not result.get("success"):
-        raise RuntimeError(f"the knowledge base refused the deletion: {result.get('message')}")
+        message = f"the knowledge base refused the deletion: {result.get('message')}"
+        raise SelectedDeleteIncomplete(message, result.get("errors") or [])
     return int(result.get("deleted_count") or 0)
 
 
@@ -330,9 +388,22 @@ async def _run_delete(op: CollectionOp, kb, selector: dict, approved: dict) -> i
     return int(result.get("facts_deleted" if op is DELETE else "deleted_count") or 0)
 
 
+async def _refuse_changed(approval: "Approval", audit: Audit, marks: dict) -> None:
+    """Delete nothing when a selected fact's text is not the one the proposal was filed with (#24003)."""
+    changed = changed_since(marks, ((approval.context or {}).get("plan") or {}).get("marks"))
+    if not changed:
+        return
+    await audit("failed", {"phase": "refused", "changed_ids": changed})
+    raise ActionRefused(
+        f"approval {approval.id}: {len(changed)} of the selected facts changed since they were proposed; "
+        "nothing was deleted. Re-propose."
+    )
+
+
 async def _guarded_selected(approval: "Approval", kb, selector: dict, audit: Audit) -> int:
-    """The selected facts that exist now, after the count check; refuses (deleting nothing) when none are left."""
-    found = await selected_facts_count(kb, selector["fact_ids"])
+    """The selected facts that exist now, after the count and text checks; refuses (deleting nothing) otherwise."""
+    preview = await selected_facts_preview(kb, selector["fact_ids"])
+    found = int(preview.get("facts_to_delete") or 0)
     if found == 0:
         raise ActionRefused(f"approval {approval.id}: none of the selected facts exist any more; nothing was deleted")
     await refuse_more_than_approved(
@@ -343,6 +414,7 @@ async def _guarded_selected(approval: "Approval", kb, selector: dict, audit: Aud
         unit="facts",
         refused_details=lambda approved, now: {"approved": approved, "found": now},
     )
+    await _refuse_changed(approval, audit, preview.get("marks") or {})
     return found
 
 
@@ -366,6 +438,20 @@ async def _guarded_state(op: CollectionOp, approval: "Approval", kb, selector: d
     return state[1]
 
 
+def _failure_details(exc: BaseException) -> dict:
+    """The failure entry's fields: the error's type, and the ids left behind when the delete named them."""
+    failed = getattr(exc, "failed_ids", None)
+    return {"error": type(exc).__name__, **({"failed_ids": failed} if failed else {})}
+
+
+def _approved_for(op: CollectionOp, approval: "Approval") -> dict:
+    """``_approved_scope``, plus the text marks for a selected-facts delete (none approved refuses them all)."""
+    if op is not DOCUMENTS_DELETE:
+        return _approved_scope(approval)
+    marks = ((approval.context or {}).get("plan") or {}).get("marks") or {}
+    return {**_approved_scope(approval), "marks": marks}
+
+
 async def execute(op: CollectionOp, approval: "Approval", session: "AsyncSession") -> None:
     """Delete the approved scope: intent entry first, then the delete, then the outcome."""
     require_approved(approval, op.action, "the deletion")
@@ -375,21 +461,24 @@ async def execute(op: CollectionOp, approval: "Approval", session: "AsyncSession
     selector = _check_scope(op, approval)
     kb, audit = await _kb(), _auditor(op, approval, self_approval, selector)
     facts = await _guarded_state(op, approval, kb, selector, audit)
-    deleted = await run_audited_delete(
-        approval,
-        op.audit,
-        what="the deletion",
-        intent={"facts": facts},
-        delete=lambda: _run_delete(op, kb, selector, _approved_scope(approval)),
-        failure=lambda exc: {"error": type(exc).__name__},
-        completion=lambda count: {"deleted": count},
-        details=lambda fields: decision_details(approval, self_approval, selector=selector, **fields),
-        collections=_leased_collections(op, kb, selector),
-    )
+    try:
+        deleted = await run_audited_delete(
+            approval,
+            op.audit,
+            what="the deletion",
+            intent={"facts": facts},
+            delete=lambda: _run_delete(op, kb, selector, _approved_for(op, approval)),
+            failure=_failure_details,
+            completion=lambda count: {"deleted": count},
+            details=lambda fields: decision_details(approval, self_approval, selector=selector, **fields),
+            collections=_leased_collections(op, kb, selector),
+        )
+    except SelectedDeleteIncomplete as exc:
+        if exc.failed_ids:
+            await add_system_comment(approval, session, f"Could not delete: {', '.join(exc.failed_ids)}")
+        raise
     suffix = " (self-approved by the only admin)." if self_approval else "."
-    body = f"Ran {op.operation}: {deleted} facts deleted{suffix}"
-    session.add(ApprovalComment(approval_id=approval.id, author="system", author_type="system", body=body))
-    await session.commit()
+    await add_system_comment(approval, session, f"Ran {op.operation}: {deleted} facts deleted{suffix}")
 
 
 async def execute_collection_delete_action(approval: "Approval", session: "AsyncSession") -> None:

@@ -222,7 +222,7 @@ class DeleteFactResponse(BaseModel):
 
 
 class BulkDeleteResponse(BaseModel):
-    """Shape of ``DELETE /bulk``."""
+    """Shape of ``DELETE /bulk``: a preview or a filed approval request, never a deletion (#24003)."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -230,6 +230,12 @@ class BulkDeleteResponse(BaseModel):
     deleted: int | None = None
     not_found: int | None = None
     errors: List[Any] | None = None
+    facts_selected: int | None = None
+    confirm_required: bool | None = None
+    approval_id: str | None = None
+    approval_status: str | None = None
+    action: str | None = None
+    message: str | None = None
 
 
 class BulkCategoryUpdateResponse(BaseModel):

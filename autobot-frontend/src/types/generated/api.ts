@@ -44451,6 +44451,18 @@ export interface components {
             not_found?: number | null;
             /** Errors */
             errors?: unknown[] | null;
+            /** Facts Selected */
+            facts_selected?: number | null;
+            /** Confirm Required */
+            confirm_required?: boolean | null;
+            /** Approval Id */
+            approval_id?: string | null;
+            /** Approval Status */
+            approval_status?: string | null;
+            /** Action */
+            action?: string | null;
+            /** Message */
+            message?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -90262,7 +90274,7 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: {
+        requestBody: {
             content: {
                 "application/json": components["schemas"]["BulkDeleteRequest"];
             };
@@ -139018,7 +139030,7 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: {
+        requestBody: {
             content: {
                 "application/json": components["schemas"]["BulkDeleteRequest"];
             };

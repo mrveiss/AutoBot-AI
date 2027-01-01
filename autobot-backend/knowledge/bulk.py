@@ -1106,7 +1106,7 @@ class BulkOperationsMixin:
             fact_ids: List of fact IDs to delete
 
         Returns:
-            Dict with status and counts
+            Dict with status, counts and ``errors``: the ids that were not deleted
         """
         try:
             # Process all deletions in parallel with bounded concurrency
@@ -1125,17 +1125,8 @@ class BulkOperationsMixin:
                 return_exceptions=True,
             )
 
-            # Count results
-            deleted = 0
-            errors = 0
-
-            for result in results:
-                if isinstance(result, Exception):
-                    errors += 1
-                elif result.get("status") == "success":
-                    deleted += 1
-                else:
-                    errors += 1
+            failed = self._failed_updates(fact_ids, results)
+            deleted = len(results) - len(failed)
 
             # Single BM25 refresh after all deletions (#2079)
             if deleted > 0:
@@ -1144,7 +1135,7 @@ class BulkOperationsMixin:
             return {
                 "status": "success",
                 "deleted": deleted,
-                "errors": errors,
+                "errors": failed,
                 "total": len(fact_ids),
             }
 
@@ -1154,7 +1145,7 @@ class BulkOperationsMixin:
 
     @staticmethod
     def _failed_updates(fact_ids: List[str], results: List[Any]) -> List[str]:
-        """The ids whose update did not succeed; the route's response model takes a list, not a count (#23998)."""
+        """The ids whose update or delete did not succeed; a list, not a count (#23998, #24003)."""
         return [i for i, r in zip(fact_ids, results) if isinstance(r, Exception) or r.get("status") != "success"]
 
     async def bulk_update_category(self, fact_ids: List[str], new_category: str) -> Dict[str, Any]:

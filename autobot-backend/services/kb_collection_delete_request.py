@@ -27,6 +27,7 @@ from services.kb_collection_delete_action import (
     plan_collection_delete,
     plan_selected_facts_delete,
     propose,
+    selected_facts_preview,
 )
 from services.kb_wipe_request import require_human_requester
 
@@ -123,6 +124,33 @@ async def request_selected_facts_delete(kb, current_user: dict, session: "AsyncS
         "action": DOCUMENTS_DELETE.action,
         "message": "Deletion proposed; nothing is deleted until a human approves it in the Approvals inbox",
     }
+
+
+async def request_bulk_delete(
+    kb, current_user: dict, session: "AsyncSession", fact_ids: list[str], confirm: bool
+) -> dict:
+    """``DELETE /bulk``: without *confirm* a preview, with it a proposal naming the ids that exist (#24003).
+
+    Deletes nothing. ``errors`` lists the asked ids that cannot be deleted because no such fact exists.
+    """
+    if confirm:
+        _human_admin_requester(current_user)  # refuse a caller who may not ask before any fact is read
+    ids = _selected_ids(fact_ids)
+    existing = (await selected_facts_preview(kb, ids)).get("marks") or {}
+    present = [i for i in ids if i in existing]
+    missing = [i for i in ids if i not in existing]
+    counts = {"deleted": 0, "not_found": len(missing), "errors": missing}
+    if not confirm:
+        message = f"Nothing was deleted or filed. Set confirm=true to ask approval to delete {len(present)} facts"
+        return {
+            **counts,
+            "status": "preview",
+            "facts_selected": len(present),
+            "confirm_required": True,
+            "message": message,
+        }
+    reply = await request_selected_facts_delete(kb, current_user, session, present or ids)  # none left: its 409
+    return {**reply, **counts}
 
 
 async def preview_collection_bulk_delete(kb, cid: str) -> dict:

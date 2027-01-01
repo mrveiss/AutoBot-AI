@@ -2826,7 +2826,7 @@ class BulkDeleteRequest(BaseModel):
     )
     confirm: bool = Field(
         default=False,
-        description="Must be True to actually delete",
+        description="Must be True to file the approval request; nothing is deleted without approval",
     )
 
     @field_validator("fact_ids", mode="before")

@@ -300,3 +300,21 @@ Add KB sync status to system health dashboard:
 ---
 
 **Next Steps**: Implement sync script and API endpoints to address the critical documentation update gap.
+
+## Deleting several facts at once
+
+`DELETE /api/knowledge-maintenance/bulk` deletes nothing itself. The body names up to 500 `fact_ids`.
+
+- Without `confirm: true` the answer is a preview (`status: preview`); nothing is deleted or filed.
+- With it, an approval request is filed (`status: pending_approval`, `approval_id`). Only an administrator signed
+  in as a person may ask; a service key or an agent run is refused. The facts are deleted after an administrator
+  approves the request in the Approvals inbox.
+- `errors` lists the ids that name no existing fact.
+- The request shows no text or title, because the approval record is kept after the delete. It shows how many
+  facts exist, the first five ids, the three biggest categories, how many belong to someone other than the
+  requester or have no recorded owner, and the oldest and newest creation date.
+- If a named fact's text changes before the approval, nothing is deleted and the request has to be made again.
+  A named fact that is already gone is skipped.
+- Ids that could not be deleted are listed in a comment on the approval and in the audit entry.
+
+`POST /api/knowledge_base/facts/delete-selected` files the same kind of request.

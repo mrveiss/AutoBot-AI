@@ -38,7 +38,8 @@ from api.schemas_knowledge import (
     ScanHostChangesRequest,
     UpdateFactRequest,
 )
-from auth_middleware import check_admin_permission, get_auth_middleware
+from api.user_management.dependencies import get_db_session
+from auth_middleware import check_admin_permission, get_auth_middleware, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
@@ -78,6 +79,7 @@ from knowledge.schemas import (
 from knowledge.search_filters import parse_fact_metadata
 from knowledge.write_scope import RESERVED_CATEGORY
 from knowledge_factory import get_or_create_knowledge_base
+from services.kb_collection_delete_request import request_bulk_delete
 from services.knowledge.contradiction_detector import ContradictionDetector, generate_job_id, load_report, store_report
 from services.knowledge.stats_service import fetch_kb_core_stats  # Issue #11554 canonical stats
 from services.knowledge.synthesis_provenance import SynthesisProvenanceLog
@@ -1513,45 +1515,22 @@ async def delete_fact(
     error_code_prefix="KNOWLEDGE_MAINTENANCE",
 )
 async def bulk_delete_facts(
-    admin_check: bool = Depends(check_admin_permission),
-    request: BulkDeleteRequest = None,
+    request: BulkDeleteRequest,
     req: Request = None,
+    admin_check: bool = Depends(check_admin_permission),
+    current_user: dict = Depends(get_current_user),
+    session=Depends(get_db_session),
 ):
     """
-    Delete multiple facts at once.
+    Ask to delete up to 500 facts at once. This route deletes nothing (#24003).
 
-    Issue #79: Bulk Operations - Bulk delete
-    Issue #744: Requires admin authentication.
-
-    Request body:
-    - fact_ids: List of fact IDs to delete (max 500)
-    - confirm: Must be True to actually delete (default: False)
-
-    Returns:
-    - success: Boolean status
-    - deleted: Number of facts deleted
-    - not_found: Number of facts not found
-    - errors: Any deletion errors
+    With ``confirm`` it files an approval request naming the facts; they are deleted only after an admin
+    approves it. Without ``confirm`` nothing is deleted or filed. ``errors`` lists the ids that do not exist.
     """
     kb = await get_or_create_knowledge_base(req.app, force_refresh=False)
     if kb is None:
-        raise HTTPException(
-            status_code=500,
-            detail="Knowledge base not initialized",
-        )
-
-    logger.info(
-        "Bulk delete request: %s facts, confirm=%s",
-        len(request.fact_ids),
-        request.confirm,
-    )
-
-    result = await kb.bulk_delete(
-        fact_ids=request.fact_ids,
-        confirm=request.confirm,
-    )
-
-    return result
+        raise HTTPException(status_code=500, detail="Knowledge base not initialized")
+    return await request_bulk_delete(kb, current_user, session, request.fact_ids, request.confirm)
 
 
 @router.post("/bulk/category", response_model=BulkCategoryUpdateResponse)

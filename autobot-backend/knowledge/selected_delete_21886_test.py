@@ -5,7 +5,8 @@
 """The REAL ``delete_selected_facts`` against a faithful Redis fake (#21886, #17038).
 
 The action tests stand a fake knowledge base in for it; this file runs the mixin itself, composed with the real
-``CollectionsMixin`` and ``FactProjectionMixin``. ``delete_fact`` is a faithful stand-in for the one write it
+``CollectionsMixin``, ``FactProjectionMixin`` and ``BulkOperationsMixin`` (its ``bulk_delete`` does the deleting).
+``delete_fact`` is a faithful stand-in for the one write it
 delegates to (it reads through ``_read_fact_for_write``, removes the projection and the durable row, and reports
 ``status``); it carries the production ``invalidates_retrieval_caches`` wrapper, so the retrieval-cache bump on this
 path is the real wrapper's.
@@ -17,6 +18,7 @@ import pytest
 
 from autobot_shared.redis_utils import decode_redis_value
 from knowledge import retrieval_invalidation
+from knowledge.bulk import BulkOperationsMixin
 from knowledge.collections import CollectionsMixin
 from knowledge.fact_projection import FactProjectionMixin
 from knowledge.retrieval_invalidation import WRITE_ENTRY_POINTS, invalidates_retrieval_caches
@@ -51,7 +53,7 @@ class FakeRedis:
         return dict(self.hashes.get(key, {}))
 
 
-class KnowledgeBase(SelectedFactsDeleteMixin, CollectionsMixin, FactProjectionMixin):
+class KnowledgeBase(SelectedFactsDeleteMixin, CollectionsMixin, FactProjectionMixin, BulkOperationsMixin):
     """The production class's name, with the mixins under test and a faithful ``delete_fact``."""
 
     def __init__(self, redis: FakeRedis, rows: dict) -> None:
