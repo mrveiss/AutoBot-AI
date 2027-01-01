@@ -48,6 +48,7 @@ def _state(agent_id: str, status: HeartbeatStatus = HeartbeatStatus.ACTIVE, paus
         paused_reason=None,
         paused_at=None,
         paused_by=paused_by,
+        pre_pause_status=None,
         control_id=None,  # the row's last control (#21376); every control reads it to restore only its own change
         error_detail=None,
         error_at=None,
@@ -125,8 +126,7 @@ def harness(session_factory, monkeypatch):  # noqa: ANN001
         disable_agent=AsyncMock(),
         enable_agent=AsyncMock(),
         wakeup=AsyncMock(),
-        _should_skip_heartbeat=AsyncMock(return_value=False),
-        _run_once=MagicMock(),
+        trigger_now=AsyncMock(return_value=None),
     )
     app = FastAPI()
     app.include_router(heartbeat.router, prefix="/api/heartbeat")
@@ -210,9 +210,8 @@ async def test_cross_company_route_is_404_with_no_state_or_scheduler_touch(
     harness.find_state.assert_not_awaited()
     assert harness.audits == []
     assert harness.states == {}
-    for call in ("disable_agent", "enable_agent", "wakeup", "_should_skip_heartbeat"):
+    for call in ("disable_agent", "enable_agent", "wakeup", "trigger_now"):
         getattr(harness.scheduler, call).assert_not_awaited()
-    harness.scheduler._run_once.assert_not_called()
 
 
 @pytest.mark.asyncio

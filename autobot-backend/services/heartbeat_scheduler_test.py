@@ -13,7 +13,8 @@ import pytest
 from llc.models.enums import LLCAgentStatus
 from llc.scheduler import dispatch_gate
 from models.heartbeat import WakeupTrigger
-from services.heartbeat_scheduler import HeartbeatScheduler
+from services import heartbeat_scheduler
+from services.heartbeat_scheduler import NOT_ACTIVE, HeartbeatScheduler
 from testkit.fake_async_session import FakeAsyncSession, FakeResult
 
 COMPANY = uuid.uuid4()
@@ -33,6 +34,7 @@ def _scheduler(session, *, node):
 def _quiet_gate(monkeypatch, *, over_budget=False):
     monkeypatch.setattr(dispatch_gate, "_pause_flag_reason", AsyncMock(return_value=None))
     monkeypatch.setattr(dispatch_gate, "_organization_off_reason", AsyncMock(return_value=None))
+    monkeypatch.setattr(dispatch_gate, "_heartbeat_stopped_reason", AsyncMock(return_value=None))
     budget = MagicMock(check_budget=AsyncMock(return_value=(0, over_budget, False)))
     monkeypatch.setattr(dispatch_gate, "get_budget_service", lambda: budget)
 
@@ -95,3 +97,47 @@ async def test_node_query_raising_raises_and_starts_no_run():
     with pytest.raises(RuntimeError, match="db down"):
         await scheduler._run_once("company-agent", WakeupTrigger.INTERVAL)
     scheduler._start_run.assert_not_awaited()
+
+
+@pytest.fixture
+def started(monkeypatch):
+    """The names of the background runs a manual trigger starts; none of them runs."""
+    names = []
+
+    def _record(coro, name):
+        coro.close()
+        names.append(name)
+
+    monkeypatch.setattr(heartbeat_scheduler, "fire_and_forget", _record)
+    return names
+
+
+@pytest.mark.asyncio
+async def test_a_manual_run_of_an_available_agent_is_started(monkeypatch, started):
+    _quiet_gate(monkeypatch)
+    scheduler = _scheduler(FakeAsyncSession(), node=(COMPANY, LLCAgentStatus.AVAILABLE.value))
+    assert await scheduler.trigger_now("slug-1") is None
+    assert started == ["hb-manual-slug-1"]
+
+
+@pytest.mark.asyncio
+async def test_a_manual_run_of_an_agent_outside_company_os_is_started(started):
+    assert await _scheduler(FakeAsyncSession(), node=None).trigger_now("legacy-only") is None
+    assert started == ["hb-manual-legacy-only"]
+
+
+@pytest.mark.asyncio
+async def test_a_manual_run_the_gate_refuses_gives_the_reason_and_starts_nothing(monkeypatch, started):
+    """#22511: the caller hears the refusal, not a success."""
+    _quiet_gate(monkeypatch)
+    scheduler = _scheduler(FakeAsyncSession(), node=(COMPANY, LLCAgentStatus.PAUSED.value))
+    assert await scheduler.trigger_now("slug-1") == "Cannot run: agent status is paused"
+    assert started == []
+
+
+@pytest.mark.asyncio
+async def test_a_manual_run_of_an_agent_that_is_not_active_starts_nothing(started):
+    scheduler = _scheduler(FakeAsyncSession(), node=None)
+    scheduler._should_skip_heartbeat = AsyncMock(return_value=True)
+    assert await scheduler.trigger_now("slug-1") == NOT_ACTIVE
+    assert started == []

@@ -33,6 +33,7 @@ from api.schemas_heartbeat import (
 )
 from models.approval import Approval, ApprovalComment, ApprovalStatus
 from models.heartbeat import AgentRuntimeState, HeartbeatStatus
+from services import budget_policy
 from services.approval_execution import is_server_only_action, set_verified_decider
 from services.approval_gate_service import ApprovalGateService
 from services.audit import audit as audit_store
@@ -45,6 +46,7 @@ SCOPE = AgentScope(company_id=None, platform_admin=True)
 AGENT = "agent-42"
 BUDGET = "budget_policy:policy-1"
 PAUSED, ACTIVE, ERROR = (s.value for s in (HeartbeatStatus.PAUSED, HeartbeatStatus.ACTIVE, HeartbeatStatus.ERROR))
+OFF = HeartbeatStatus.DISABLED.value
 MANAGER = {"id": str(uuid.uuid4()), "username": "alice", "role": "user"}
 ADMIN = {"id": str(uuid.uuid4()), "username": "boss", "role": "admin"}
 
@@ -102,6 +104,10 @@ class Harness:
     async def fail(self) -> None:
         body = AgentErrorRequest(error_detail="broken", error_code="E1")
         await heartbeat.set_agent_error(AGENT, body, self.session, self.scheduler, SCOPE)
+
+    def budget_pause(self) -> bool:
+        """What a budget's pause writes; its own session and audit are tested in ``budget_policy_pause_test``."""
+        return budget_policy._write_pause(self.session, self.state, AGENT, "over budget", BUDGET)
 
     async def budget_resume(self):
         return await budget_policies.resume_paused_agent(AGENT, True, ADMIN, self.session, self.scheduler)
@@ -401,7 +407,7 @@ async def test_an_error_does_not_bring_back_the_record_of_a_pause_that_is_over(h
     assert (state.status, state.paused_by, state.paused_reason, state.paused_at) == (ERROR, None, None, None)
     assert state.control_id not in (None, control_id)
     await harness.call("recover")
-    assert state.status == ACTIVE
+    assert state.status == status  # an agent that was off before the error is off again (#24484)
 
 
 @pytest.mark.asyncio
@@ -438,6 +444,48 @@ async def test_pausing_by_hand_an_agent_that_runs_stores_the_person(harness):
         MANAGER["id"],
         "my own pause",
     )
+
+
+# -- an agent that was switched off is off again (#24484) --------------------
+
+
+async def _approved(harness) -> None:
+    await harness.call("resume")
+    await harness.decide()
+
+
+_WAYS_OUT = {
+    "heartbeat route": lambda harness: harness.call("resume", ADMIN),
+    "budget route": lambda harness: harness.budget_resume(),
+    "approval": _approved,
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("way", sorted(_WAYS_OUT))
+@pytest.mark.parametrize("before", [OFF, ACTIVE])
+async def test_the_end_of_a_budget_pause_restores_the_switch(harness, before, way):
+    state = harness.agent(None, before)
+    assert harness.budget_pause()
+    assert state.status == PAUSED
+
+    await _WAYS_OUT[way](harness)
+
+    assert (state.status, state.paused_by, state.pre_pause_status) == (before, None, None)
+    assert harness.scheduler.enable_agent.await_count == (1 if before == ACTIVE else 0)
+
+
+@pytest.mark.asyncio
+async def test_later_stops_keep_what_the_first_one_stored(harness):
+    state = harness.agent(None, OFF)
+    await harness.call("pause")  # a person first, then an error, then the budget
+    await harness.fail()
+    assert harness.budget_pause()
+
+    await harness.call("resume", ADMIN)
+
+    assert state.status == OFF
+    harness.scheduler.enable_agent.assert_not_called()
 
 
 # -- a pause that is ended directly, and its request ------------------------

@@ -55,6 +55,43 @@ The frontend receives them over a single WebSocket connection managed by
 
 ---
 
+## Which Scheduler Runs the Agents
+
+`initialization/lifespan.py::_init_heartbeat_scheduler` starts one scheduler:
+
+| Start | Runs the agents | What the routes here use |
+|-------|-----------------|--------------------------|
+| normal | the Company OS scheduler (`llc/scheduler/heartbeat_scheduler.py`) | `services/delegated_heartbeat.py::DelegatedHeartbeat` |
+| Company OS cannot start | `HeartbeatScheduler` (next section) | the same `HeartbeatScheduler` |
+
+`initialization/heartbeat_connections.py` connects the routes and the budget rules. A
+connection that fails is logged as an error; it does not start the other scheduler. The
+default budget policy is created only when Company OS cannot start.
+
+`DelegatedHeartbeat` owns no loop. Enabling or disabling an agent changes only its state.
+`POST /{agent_id}/trigger` and `POST /{agent_id}/wakeup` start a Company OS run of an
+`active` agent. A run takes the first pending wakeup request with it, and of its context
+only `task_id`. A wakeup for an agent that may not run stays pending until the next run.
+
+The Company OS dispatch gate (`llc/scheduler/dispatch_gate.py`) reads the state kept here:
+
+| `agent_runtime_state.status` | Company OS starts runs |
+|------------------------------|------------------------|
+| no row, `active`, `disabled` | yes, if its own rules allow it |
+| `paused`, `error`, `terminated` | no; a run in progress finishes |
+
+Chat and workflows do not read this state.
+
+Two limits on a normal start:
+
+- The panel's "enabled" switch and interval start nothing by themselves: Company OS uses
+  its own switch and cron per agent. The switch decides only whether the routes here may
+  start a run.
+- Runs started here are Company OS runs. They are shown in the Company OS heartbeat
+  monitor, not in the panel's run list.
+
+---
+
 ## Backend: HeartbeatScheduler
 
 ### Lifecycle Methods
@@ -65,6 +102,7 @@ The frontend receives them over a single WebSocket connection managed by
 | `stop()` | Cancel every active task; called on application shutdown |
 | `enable_agent(agent_id, interval_seconds)` | Start (or restart) the loop for one agent; enforces `_MIN_INTERVAL_SECONDS = 10` |
 | `disable_agent(agent_id)` | Cancel and remove the loop for one agent |
+| `trigger_now(agent_id)` | Start one manual run, or return the reason why the agent may not run |
 | `wakeup(agent_id, context, priority, reason)` | Insert an `AgentWakeupRequest` row and, if the agent has no active loop, fire an ad-hoc run immediately |
 
 ### Run Execution Flow
@@ -147,7 +185,7 @@ All endpoints are mounted under `/api/heartbeat` and require a valid JWT
 | `GET` | `/{agent_id}/runs/{run_id}` | Single run with full event timeline |
 | `POST` | `/{agent_id}/wakeup` | Queue a wakeup request (202 Accepted) |
 | `GET` | `/{agent_id}/wakeup` | List pending wakeup requests |
-| `POST` | `/{agent_id}/trigger` | Trigger an immediate manual run (202 Accepted) |
+| `POST` | `/{agent_id}/trigger` | Trigger an immediate manual run (202 Accepted); `409` with the reason when the agent is not `active` or may not run |
 | `POST` | `/{agent_id}/pause` | Pause the agent; the verified caller is stored as `paused_by` |
 | `POST` | `/{agent_id}/resume` | Resume a paused agent, or ask for approval (202 Accepted, see below) |
 | `POST` | `/{agent_id}/error` | Put the agent in error; it keeps the record of a pause it was under |
@@ -157,6 +195,14 @@ All endpoints are mounted under `/api/heartbeat` and require a valid JWT
 The scheduler instance is injected via `configure_scheduler()` at application
 startup. Endpoints that require the scheduler return `503` if it has not been
 configured.
+
+### After a pause or an error
+
+A pause, an error and a termination store the status they replace, `active` or
+`disabled`, in `pre_pause_status`. A second stop keeps the first value. Every way out
+(both resume routes, an approved request, `recover`) restores it, so an agent that was
+switched off is off again. An agent that was stopped before this column existed has no
+stored value and becomes `active`.
 
 ### Automatic pauses
 
@@ -187,7 +233,8 @@ An automatic pause asks for approval before it ends:
   `POST /api/budget-policies/{agent_id}/resume` uses the same control as the
   resume route here.
 - `PUT /{agent_id}/config` answers `409`. `POST /{agent_id}/recover` brings an agent
-  in error back under its automatic pause, or to active for an administrator.
+  in error back under its automatic pause, or, for an administrator, to the status it had
+  before.
   Pausing the agent by hand does not change whose pause it is.
 - Changing or deleting a budget policy does not resume an agent.
 
@@ -271,6 +318,7 @@ connection management and channel multiplexing transparently.
 | Field | Default | Constraint | Notes |
 |-------|---------|-----------|-------|
 | `heartbeat_enabled` | `False` | — | Must be `True` for scheduler to spawn a loop |
+| `pre_pause_status` | `NULL` | `active`, `disabled` or `NULL` | The status to restore when a stop ends; `NULL` means `active` |
 | `heartbeat_interval_seconds` | `300` | >= 10 (enforced by scheduler and API) | Seconds between ticks |
 | `max_run_duration_seconds` | `600` | >= 10 | Hard timeout per run; passed to `asyncio.wait_for` |
 
@@ -295,8 +343,9 @@ The default timeout `_DEFAULT_MAX_DURATION_SECONDS = 600` is used when
    `Subscribed to live events for agent {agentId}`. If absent, the watcher
    did not fire — ensure `agentId` was set before the component mounted and
    that `useLiveEvents` is imported correctly.
-4. On the backend, check that `configure_scheduler(scheduler)` was called at
-   startup; if not, all scheduler-dependent endpoints return `503`.
+4. On the backend, look for `the agent controls answer 503` in the startup log; it is
+   written when `configure_scheduler(scheduler)` could not be called.
+5. On a normal start the run is listed in the Company OS heartbeat monitor, not here.
 
 ### Panel shows stale data after clicking "Load"
 

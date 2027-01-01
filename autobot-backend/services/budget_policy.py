@@ -24,7 +24,14 @@ from autobot_shared.redis_client import RedisDatabase, get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import now_utc
 from constants.ttl_constants import TTL_24_HOURS
-from models.heartbeat import BUDGET_PAUSER, AgentRuntimeState, AgentWakeupRequest, HeartbeatStatus, new_control_id
+from models.heartbeat import (
+    BUDGET_PAUSER,
+    AgentRuntimeState,
+    AgentWakeupRequest,
+    HeartbeatStatus,
+    new_control_id,
+    status_before_stop,
+)
 
 logger = get_logger(__name__)
 
@@ -384,8 +391,9 @@ def _write_pause(session: AsyncSession, state: AgentRuntimeState | None, agent_i
     if state is not None and state.status == HeartbeatStatus.PAUSED.value and state.paused_by == by:
         return False
     if state is None:
-        state = AgentRuntimeState(id=uuid.uuid4(), agent_id=agent_id)
+        state = AgentRuntimeState(id=uuid.uuid4(), agent_id=agent_id, status=HeartbeatStatus.DISABLED.value)
         session.add(state)
+    state.pre_pause_status = status_before_stop(state)
     state.status = HeartbeatStatus.PAUSED.value
     state.paused_reason = reason
     state.paused_at = now_utc()

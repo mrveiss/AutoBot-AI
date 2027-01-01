@@ -61,6 +61,7 @@ async def test_a_hard_stop_stores_an_automatic_pause_for_a_new_agent(store):
     assert (state.status, state.paused_by) == (HeartbeatStatus.PAUSED.value, "budget_policy:policy-1")
     assert state.control_id is not None and state.paused_at is not None
     assert holds_automatic_pause(state)
+    assert state.pre_pause_status == HeartbeatStatus.DISABLED.value  # a new agent's heartbeat is off (#24484)
 
 
 @pytest.mark.asyncio
