@@ -24,8 +24,7 @@
         _gpu_torch_pins: >-
           {{ dict(lookup('ansible.builtin.file', code_source_dir ~ '/constraints/shared.txt')
              | regex_findall('(?m)^(torch(?:vision|audio|codec)?)==([0-9][0-9.]*)')) }}
-        _gpu_torch_label: >-
-          {{ backend_torch_cuda_index_url | regex_findall('(cu[0-9]+)/*$') | map('regex_replace', '^', '+') | join }}
+        _gpu_torch_label: "{{ backend_torch_cuda_label }}"
 
     # pip takes some installs as done that are not: an installed version under an index that labels nothing, and a
     # build of the pinned version that does not import. Those four are reinstalled first, forced and without

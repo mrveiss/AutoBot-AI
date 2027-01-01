@@ -7,7 +7,7 @@
 // speak()/speakStreaming() must surface a user-visible toast instead of
 // failing silently.
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
 import { ref } from 'vue'
 
 const mockShowToast = vi.fn()
@@ -54,7 +54,7 @@ vi.mock('@/utils/debugUtils', () => ({
   }),
 }))
 
-import i18n from '@/i18n'
+import i18n, { loadLocaleMessages } from '@/i18n'
 import { useVoiceOutput } from '../useVoiceOutput'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 
@@ -62,6 +62,11 @@ import { fetchWithAuth } from '@/utils/fetchWithAuth'
 // keyed on Date.now(). Advance a monotonic clock well past that window before
 // each test so each test reliably surfaces (or asserts the absence of) a toast.
 let _clock = 10_000_000
+
+// The assertions read the English text, and no locale is loaded until asked for.
+beforeAll(async () => {
+  await loadLocaleMessages('en')
+})
 
 describe('useVoiceOutput — zero-voices UX (#9999)', () => {
   beforeEach(() => {

@@ -86,3 +86,15 @@ def test_the_shell_refuses_them_too(raw, expected) -> None:
     done = subprocess.run(argv, env=env, capture_output=True, text=True, check=True)  # nosec B603  # fixed argv
     assert done.stdout.strip() == expected
     assert ("AUTOBOT_BACKEND_PORT is not a port" in done.stderr) == (raw != expected)
+
+
+@pytest.mark.parametrize("name", ["AUTOBOT_BROWSER_GUARD_PUBLIC_PORT", "AUTOBOT_BROWSER_GUARD_INTERNAL_PORT"])
+@pytest.mark.parametrize(("raw", "expected"), [("0", "0"), ("65535", "65535"), ("65536", ""), ("-1", ""), ("abc", "")])
+def test_the_shell_checks_the_browser_guard_ports_from_zero(name, raw, expected) -> None:
+    root = project_root()
+    lib = root / "autobot-infrastructure/shared/scripts/lib/ssot-config.sh"
+    argv = [shutil.which("bash") or "bash", "-c", 'source "$1"; echo "${!2}"', "bash", str(lib), name]
+    env = {"PATH": "/usr/bin:/bin", "PROJECT_ROOT": str(root), name: raw}
+    done = subprocess.run(argv, env=env, capture_output=True, text=True, check=True)  # nosec B603  # fixed argv
+    assert done.stdout.strip() == expected
+    assert (f"{name} is not a port (0-65535)" in done.stderr) == (raw != expected)
