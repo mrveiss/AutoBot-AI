@@ -13,10 +13,11 @@ WHAT IS DELIBERATELY NOT COUNTED
 --------------------------------
 A private stand-in implementing a production interface that happens to declare
 a ``test_*`` method. ``AbstractConnector.test_connection`` is such an interface:
-``_MinimalConnector`` and ``_DummyConnector`` must implement it under that
-name, and renaming it is not available. They are not tests and pytest is right
-not to collect them. The exemption is pinned at its exact measured size below
-rather than left open, so a third one cannot arrive unnoticed.
+``_MinimalConnector``, ``_DummyConnector``, ``_Files`` (``sync_marks_test.py``)
+and ``_Titled`` (``connector_run_outcomes_24294_test.py``) must implement it
+under that name, and renaming it is not available. They are not tests and pytest
+is right not to collect them. The exemption is pinned at its exact measured size
+below rather than left open, so a fifth one cannot arrive unnoticed.
 
 THE RATCHET
 -----------
@@ -100,7 +101,7 @@ _MIN_TEST_FUNCTIONS = 25000
 # method. Pinned at the exact measured count: the exemption is a convention rule
 # ("a leading underscore means a helper"), and a convention rule with no ceiling
 # is a bypass waiting to be used.
-_INTERFACE_STUBS = 3
+_INTERFACE_STUBS = 4
 
 
 def test_the_population_is_present_and_large_enough_to_mean_anything() -> None:
@@ -189,12 +190,12 @@ def test_the_known_offender_budgets_only_ever_shrink() -> None:
 def test_the_interface_stub_exemption_has_not_grown() -> None:
     """The one exemption, pinned at its exact size.
 
-    ``_MinimalConnector`` and ``_DummyConnector`` implement
+    ``_MinimalConnector``, ``_DummyConnector``, ``_Files`` and ``_Titled`` implement
     ``AbstractConnector.test_connection``; the production interface dictates the
     name, so neither renaming the method nor collecting the class is available.
     Exempting them is right. Leaving the exemption open-ended is not — "starts
     with an underscore" is a convention, and a convention with no ceiling is a
-    bypass. A third stand-in must be looked at rather than absorbed.
+    bypass. A fifth stand-in must be looked at rather than absorbed.
     """
     stubs = _scan()[2]
     assert len(stubs) == _INTERFACE_STUBS, (
