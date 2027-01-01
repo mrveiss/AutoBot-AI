@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+
 from autobot_shared.eventually import eventually
 from services.log_forwarding.sources import FileTail, LogSources
 from services.log_forwarding.text_guard import CUT_MARKER, MAX_LINE_BYTES
@@ -109,3 +111,31 @@ async def test_a_line_that_cannot_be_handed_on_is_skipped_and_the_file_is_still_
     await sources.stop()
 
     assert sources.skipped == 1
+
+
+async def test_the_first_line_after_an_over_long_unfinished_one_is_read(tmp_path) -> None:
+    log = tmp_path / "backend.log"
+
+    def _scenario() -> list:
+        log.write_text("", encoding="utf-8")
+        tail = FileTail(log)
+        tail.open()
+        _append(log, "a " * MAX_LINE_BYTES)
+        seen = _read_all(tail)
+        log.rename(tmp_path / "backend.log.1")
+        log.write_text("first of the new\n", encoding="utf-8")
+        seen += _read_all(tail)
+        tail.close()
+        return seen
+
+    assert (await asyncio.to_thread(_scenario))[-1] == "first of the new"
+
+
+@pytest.mark.parametrize("before_marker", [MAX_LINE_BYTES - 5, 2 * MAX_LINE_BYTES - 5], ids=["cut", "chunk-border"])
+async def test_a_key_whose_marker_is_parted_is_still_hidden(tmp_path, before_marker: int) -> None:
+    body = "x" * 12
+    written = "a" * before_marker + f"{_BEGIN}\n{body}\n{_END}\nnext\n"
+
+    lines = await asyncio.to_thread(_after_start, tmp_path, "", written)
+
+    assert body not in " ".join(lines) and lines[-1] == "next"

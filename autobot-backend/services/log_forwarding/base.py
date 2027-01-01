@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import time
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional
 
@@ -34,6 +35,7 @@ class LogDestination(ABC):
         self.config = config
         self._healthy: Optional[bool] = None  # unknown until the first send or test
         self._last_error: Optional[str] = None
+        self._checked_at: Optional[float] = None
         self._sent_count = 0
         self._failed_count = 0
 
@@ -55,7 +57,7 @@ class LogDestination(ABC):
         self._sent_count += len(entries)
         if self._healthy is False:
             logger.info("Log destination %s takes lines again", self.config.name)
-        self._healthy, self._last_error = True, None
+        self._healthy, self._last_error, self._checked_at = True, None, time.time()
         return True
 
     async def health_check(self) -> bool:
@@ -65,7 +67,7 @@ class LogDestination(ABC):
         except Exception as exc:
             self._note_failure(exc)
             return False
-        self._healthy, self._last_error = True, None
+        self._healthy, self._last_error, self._checked_at = True, None, time.time()
         return True
 
     def record_failed(self, count: int) -> None:
@@ -83,7 +85,12 @@ class LogDestination(ABC):
         self._last_error = text
         if self._healthy is not False:  # once per outage: this line is forwarded too
             logger.warning("Log destination %s failed: %s", self.config.name, text)
-        self._healthy = False
+        self._healthy, self._checked_at = False, time.time()
+
+    @property
+    def health(self) -> Dict[str, Any]:
+        """What the last send or test showed, and when."""
+        return {"healthy": self.is_healthy, "last_error": self._last_error, "checked_at": self._checked_at}
 
     @property
     def is_healthy(self) -> bool:

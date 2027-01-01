@@ -11,15 +11,17 @@ service (or switched auto-start on).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import socket
+import time
 from pathlib import Path
-from typing import IO, Any, Callable, Dict, Optional
+from typing import IO, Any, Callable, Dict, Optional, Tuple
 
 from autobot_shared.deployment_profile import environment_name
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_constants import TimingConstants
-from services.log_forwarding import settings, store
+from services.log_forwarding import settings, status, store
 from services.log_forwarding.base import LogDestination
 from services.log_forwarding.changes import parsed_destination
 from services.log_forwarding.destination_config import DestinationConfig
@@ -29,6 +31,16 @@ from services.log_forwarding.sources import LogSources
 from services.log_forwarding.worker import DestinationWorker
 
 logger = get_logger(__name__)
+
+
+def _order_of(data: Dict[str, Any]) -> int:
+    """How many times Start or Stop was saved: says whether one came after another."""
+    order = data.get("order", 0)
+    return order if isinstance(order, int) else 0
+
+
+def _set_forwarding(data: Dict[str, Any], wanted: bool) -> None:
+    data["forwarding"], data["order"] = wanted, _order_of(data) + 1
 
 
 class LogForwarder:
@@ -51,6 +63,11 @@ class LogForwarder:
         self._sources = sources or LogSources(self.queue_log)
         self._workers: Dict[str, DestinationWorker] = {}
         self._read_at: Optional[tuple] = None
+        self._order = 0
+        self._unsaved_stop: Optional[int] = None  # the order at which a stop could not be saved
+        self._decide_failed = False
+        self._published: Optional[tuple] = None
+        self._published_at = 0.0
         self._forwarding_lock: Optional[IO] = None
         self._supervisor: Optional[asyncio.Task] = None
         self._closing = asyncio.Event()
@@ -59,6 +76,7 @@ class LogForwarder:
     def _apply(self, data: Dict[str, Any]) -> None:
         self.auto_start = bool(data.get("auto_start", False))
         self._wanted = bool(data.get("forwarding", False))
+        self._order = _order_of(data)
         destinations = {}
         for raw in data.get("destinations", []):
             if (config := parsed_destination(raw)) is None:
@@ -95,12 +113,47 @@ class LogForwarder:
             await self._sync_workers()
         return result
 
+    def _has_usable(self, data: Dict[str, Any]) -> bool:
+        """Whether a saved destination could take a line on this host, whose file this is."""
+        return any(
+            (config := parsed_destination(raw)) is not None
+            and config.enabled
+            and config.has_address
+            and config.applies_to_host(self.hostname)
+            for raw in data.get("destinations", [])
+        )
+
+    async def _edit_destinations(self, name: str, edit: Callable[[Dict[str, Any]], bool]) -> Optional[bool]:
+        """Save ``edit``; None when it changed nothing, else whether it switched forwarding off.
+
+        Taking the last usable destination away is a stop: saving one later must not send by itself.
+        """
+        switched_off = False
+
+        def _edit(data: Dict[str, Any]) -> bool:
+            nonlocal switched_off
+            before = self._has_usable(data)
+            if not edit(data):
+                return False
+            switched_off = bool(data.get("forwarding")) and before and not self._has_usable(data)
+            if switched_off:
+                _set_forwarding(data, False)
+            return True
+
+        if not await self._change(_edit):
+            return None
+        await asyncio.to_thread(status.forget_status, self.config_path, name)
+        return switched_off
+
     async def save_destination(
         self, name: str, build: Callable[[Optional[DestinationConfig]], DestinationConfig]
-    ) -> None:
-        """Store what ``build`` makes of the saved destination ``name`` (None when new); it may raise to refuse."""
+    ) -> bool:
+        """Store what ``build`` makes of the saved destination ``name`` (None when new); it may raise to refuse.
 
-        def _put(data: Dict[str, Any]) -> None:
+        True when this switched forwarding off.
+        """
+
+        def _put(data: Dict[str, Any]) -> bool:
             saved = data.setdefault("destinations", [])
             at = next((i for i, raw in enumerate(saved) if isinstance(raw, dict) and raw.get("name") == name), None)
             config = build(None if at is None else parsed_destination(saved[at])).to_dict()
@@ -108,22 +161,24 @@ class LogForwarder:
                 saved.append(config)
             else:
                 saved[at] = config
+            return True
 
-        await self._change(_put)
+        switched_off = await self._edit_destinations(name, _put)
         logger.info("Log destination saved: %s", name)
+        return bool(switched_off)
 
-    async def remove_destination(self, name: str) -> bool:
-        """Remove a log destination."""
+    async def remove_destination(self, name: str) -> Optional[bool]:
+        """Remove a log destination; None when there is none, else whether this switched forwarding off."""
 
         def _drop(data: Dict[str, Any]) -> bool:
             saved = data.get("destinations", [])
             data["destinations"] = [r for r in saved if not (isinstance(r, dict) and r.get("name") == name)]
             return len(data["destinations"]) != len(saved)
 
-        removed = await self._change(_drop)
-        if removed:
+        switched_off = await self._edit_destinations(name, _drop)
+        if switched_off is not None:
             logger.info("Log destination removed: %s", name)
-        return removed
+        return switched_off
 
     def _decided(self, data: Dict[str, Any]) -> None:
         """Note that for this start of the service the saved state says what is wanted."""
@@ -137,11 +192,51 @@ class LogForwarder:
 
         await self._change(_set)
 
-    async def test_destinations(self) -> Dict[str, bool]:
-        """Test connectivity to all destinations."""
-        destinations = dict(self.destinations)
+    async def test_destinations(self, only: Optional[str] = None) -> Dict[str, bool]:
+        """Test connectivity to all destinations, or to ``only``, and tell the other processes the results."""
+        destinations = {n: d for n, d in self.destinations.items() if only in (None, n)}
         checks = await asyncio.gather(*(dest.health_check() for dest in destinations.values()))
+        results = {name: dest.health for name, dest in destinations.items()}
+        try:
+            await asyncio.to_thread(status.write_tests, self.config_path, results)
+        except OSError as exc:
+            logger.warning("Log forwarding could not note a test result: %s", describe_failure(exc))
         return dict(zip(destinations, checks))
+
+    def _live(self) -> Dict[str, Any]:
+        return {
+            name: {**dest.health, "sent_count": dest.stats["sent_count"], "failed_count": dest.stats["failed_count"]}
+            for name, dest in self.destinations.items()
+        }
+
+    async def views(self) -> Tuple[Dict[str, Dict[str, Any]], int]:
+        """Each destination's numbers and the queue size: those of the forwarding process, whoever is asked.
+
+        With nobody forwarding there are no counters, and health is what a test last showed.
+        """
+        stored = await asyncio.to_thread(status.read_status, self.config_path)
+        if self.running:
+            live, queued = self._live(), self.queue_size
+        elif await self.is_forwarding():
+            live, queued = stored.get("live", {}), stored.get("queue_size", 0)
+        else:
+            live, queued = {}, 0
+        tests = stored.get("tests", {})
+        return {name: status.shown_numbers(live.get(name), tests.get(name)) for name in self.destinations}, queued
+
+    async def _publish(self) -> None:
+        """Write the numbers for the other processes, when they changed and not more often than every few seconds."""
+        if not self.running or time.monotonic() - self._published_at < TimingConstants.MEDIUM_DELAY:
+            return
+        snapshot = (self._live(), self.queue_size)
+        if snapshot == self._published:
+            return
+        try:
+            await asyncio.to_thread(status.write_live, self.config_path, *snapshot)
+        except OSError as exc:
+            logger.debug("Log forwarding could not write its status: %s", describe_failure(exc))
+            return
+        self._published, self._published_at = snapshot, time.monotonic()
 
     def _forwards_to(self, dest: LogDestination) -> bool:
         return dest.config.enabled and dest.config.has_address and dest.config.applies_to_host(self.hostname)
@@ -176,10 +271,12 @@ class LogForwarder:
             worker.offer(entry)
 
     async def _start_locked(self) -> None:
-        self._forwarding_lock = await asyncio.to_thread(store.take_forwarding_lock, self.config_path)
+        if self._forwarding_lock is None:
+            self._forwarding_lock = await asyncio.to_thread(store.take_forwarding_lock, self.config_path)
         if self._forwarding_lock is None:
             return  # another process forwards; the next tick asks again
         self.running = True
+        self._published, self._published_at = None, 0.0
         try:
             await self._sync_workers()
             await self._sources.start()
@@ -190,7 +287,8 @@ class LogForwarder:
         self.queue_log("Log Forwarding Service Started", source="LogForwarder", properties=properties)
         logger.info("Log forwarding active with %d destination(s)", len(self._workers))
 
-    async def _stop_locked(self) -> None:
+    async def _halt_locked(self) -> None:
+        """Send no more from this process; the forwarding lock stays as it is."""
         if not self.running:
             return
         try:
@@ -199,9 +297,37 @@ class LogForwarder:
             await self._sync_workers()
         finally:
             self.running = False
+        logger.info("Log forwarding stopped")
+
+    def _release(self) -> None:
+        if self._forwarding_lock is not None:
             self._forwarding_lock.close()
             self._forwarding_lock = None
-        logger.info("Log forwarding stopped")
+
+    async def _stop_locked(self) -> None:
+        try:
+            await self._halt_locked()
+        finally:
+            self._release()
+
+    async def _retry_stop(self) -> bool:
+        """Save a stop that could not be saved, unless a later Start or Stop was; False while it still cannot."""
+        order = self._unsaved_stop
+
+        def _stop(data: Dict[str, Any]) -> bool:
+            if _order_of(data) != order:
+                return False
+            _set_forwarding(data, False)
+            self._decided(data)
+            return True
+
+        try:
+            await asyncio.to_thread(store.update_saved, self.config_path, _stop)
+        except (OSError, ValueError):
+            return False
+        self._unsaved_stop = None
+        self._release()
+        return True
 
     async def _decide_for_this_start(self) -> None:
         """Once for each start of the service, not of a worker: forwarding is wanted when auto-start is on."""
@@ -209,7 +335,7 @@ class LogForwarder:
             return
 
         def _decide(data: Dict[str, Any]) -> bool:
-            if not data or data.get("decided_for") == self._service_start:
+            if data.get("decided_for") == self._service_start:
                 return False
             data["forwarding"] = bool(data.get("auto_start", False))
             self._decided(data)
@@ -221,17 +347,23 @@ class LogForwarder:
     async def tick(self) -> None:
         """Bring this process in line with the saved state: take over, stop, or change destinations."""
         async with self._lock:
+            if self._unsaved_stop is not None and not await self._retry_stop():
+                return  # the lock is kept, so that no other process takes over what was stopped
             try:
                 await self._decide_for_this_start()
             except (OSError, ValueError) as exc:
                 self._wanted, self._read_at = False, None
-                logger.debug("Log forwarding cannot decide auto-start yet: %s", describe_failure(exc))
+                if not self._decide_failed:
+                    logger.error("Log forwarding cannot save what this start wants: %s", describe_failure(exc))
+                self._decide_failed = True
             else:
+                self._decide_failed = False
                 await self._reload_if_changed()
             if self._wanted and any(self._forwards_to(dest) for dest in self.destinations.values()):
                 if not self.running:
                     await self._start_locked()
                 await self._sync_workers()
+                await self._publish()
             else:
                 await self._stop_locked()
 
@@ -266,15 +398,9 @@ class LogForwarder:
 
     def _set_wanted(self, wanted: bool) -> Callable[[Dict[str, Any]], bool]:
         def _set(data: Dict[str, Any]) -> bool:
-            if wanted and not any(
-                (config := parsed_destination(raw)) is not None
-                and config.enabled
-                and config.has_address
-                and config.applies_to_host(self.hostname)
-                for raw in data.get("destinations", [])
-            ):
+            if wanted and not self._has_usable(data):
                 return False
-            data["forwarding"] = wanted
+            _set_forwarding(data, wanted)
             self._decided(data)
             return True
 
@@ -284,19 +410,30 @@ class LogForwarder:
         """An administrator's start; False, with nothing changed, when no destination could take a line."""
         if not await self._change(self._set_wanted(True)):
             return False
+        self._unsaved_stop = None
         await self.tick()
         return True
 
     async def request_stop(self) -> bool:
-        """An administrator's stop: here at once, elsewhere at the next tick. False when it could not be saved."""
+        """An administrator's stop: here at once, elsewhere at the next tick. False when it could not be saved.
+
+        Unsaved, this process keeps the forwarding lock, so that none takes over, and tries the save again at
+        each tick. Another process that holds the lock goes on until the save succeeds.
+        """
         async with self._lock:
             self._wanted = False
-            await self._stop_locked()
+            await self._halt_locked()
             try:
                 await asyncio.to_thread(store.update_saved, self.config_path, self._set_wanted(False))
             except (OSError, ValueError) as exc:
                 logger.error("Log forwarding stop could not be saved: %s", describe_failure(exc))
+                self._unsaved_stop = self._order
+                if self._forwarding_lock is None:
+                    with contextlib.suppress(OSError):
+                        self._forwarding_lock = await asyncio.to_thread(store.take_forwarding_lock, self.config_path)
                 return False
+            self._unsaved_stop = None
+            self._release()
             await self._reload_if_changed()
         return True
 

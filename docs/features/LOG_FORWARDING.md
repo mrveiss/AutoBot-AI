@@ -66,16 +66,21 @@ once, within that time; lines given up then count as failed.
 
 ## Start, stop and auto-start
 
-Start and Stop are saved in the settings file and hold until changed. A restart of one backend worker process
-changes neither: after Stop, nothing is sent again until Start.
+Start and Stop are saved in the settings file and hold until changed, whether made on the screen or on the command
+line. A restart of one backend worker process changes neither: after Stop, nothing is sent again until Start.
 
 After a restart of the backend service, forwarding runs only when auto-start is on, whatever was started or stopped
-before. With auto-start off, press Start again.
+before. With auto-start off, press Start again. This also replaces a command-line Start or Stop made while the
+backend was down, or before its first worker had finished starting.
 
-Stop is taken at once by the worker that receives it, even when the settings file cannot be written or read (the
-answer then says the stop was not saved). While the file cannot be read, no worker forwards.
+Removing or disabling the last destination that applies to this host, or emptying its address, switches forwarding
+off in the same save. A destination saved later sends nothing until Start. The answer to that change says so.
 
-A started service with no usable destination left sends nothing, and resumes by itself when one is saved again.
+**A Stop that cannot be saved** (full or unwritable data directory, unreadable settings file): the worker that took
+it sends nothing, keeps the forwarding lock so that no other takes over, and saves the Stop as soon as it can. If
+another worker was the one forwarding, it goes on until the Stop is saved, unless the file cannot be read, when no
+worker forwards. The answer and the screen say that the Stop was not saved. While it is not saved the status can
+still say running.
 
 ## Several backend worker processes
 
@@ -83,8 +88,11 @@ The worker processes share one settings file, and only one of them forwards. A s
 any of them reaches the others within about a second, and if the forwarding worker dies another takes over. Lines
 written in between are not sent.
 
-The sent and failed counters, the queue size, and each destination's health and last error are those of the worker
-that answered. On a worker that does not forward the counters read zero, and health reflects only tests it ran.
+The forwarding worker writes its counters, queue size and each destination's health to `log_forwarding.status.json`
+beside the settings, when they change and at most every 5 seconds, so every worker answers with the same numbers.
+Counters start at zero when another worker takes over. The result of a test run by any worker is written there too;
+the newer of the test and the last send is shown. With nobody forwarding, no counters are shown, and health and
+last error are those of the last test.
 
 ## Settings file
 
@@ -110,8 +118,8 @@ python -m services.log_forwarding.cli --start
 
 Run it as the user the backend service runs as: the settings file and its lock files are that user's. It edits the
 same settings file as the screen. `--start` refuses when forwarding is already running; otherwise it marks
-forwarding as started, so a running backend may be the process that forwards, and it stops again when the command is
-interrupted. Certificates are verified unless `--no-ssl-verify` is given.
+forwarding as started. If a backend worker takes the forwarding first, the command says so and ends, and forwarding
+stays on; if the command forwards itself, interrupting it saves a Stop. Certificates are verified unless `--no-ssl-verify` is given.
 
 ## API Reference
 

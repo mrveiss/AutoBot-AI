@@ -55,6 +55,7 @@ router = APIRouter(tags=["log-forwarding"])
 # Singleton forwarder instance, one per worker process; they share the saved settings.
 _forwarder: LogForwarder | None = None
 _forwarder_lock = asyncio.Lock()
+_SWITCHED_OFF = ". Forwarding is switched off, as no destination is left to send to: press Start to send again"
 
 
 async def _get_forwarder() -> LogForwarder:
@@ -90,8 +91,8 @@ def _usable(build: Callable[[], DestinationConfig]) -> DestinationConfig:
     return made
 
 
-def _destination_to_response(dest: Any) -> Dict[str, Any]:
-    """One destination as served, the only way: its sanitized config plus health (#18734).
+def _destination_to_response(dest: Any, numbers: Dict[str, Any]) -> Dict[str, Any]:
+    """One destination as served, the only way: its sanitized config plus its numbers (#18734).
 
     The masked credentials go out as `api_key_masked` / `password_masked`: a response
     model must never name a stored credential, masked or not (#17865).
@@ -99,8 +100,12 @@ def _destination_to_response(dest: Any) -> Dict[str, Any]:
     data = dest.config.to_dict_sanitized()
     data["api_key_masked"] = data.pop("api_key", None)
     data["password_masked"] = data.pop("password", None)
-    health = {"healthy": dest.is_healthy, "last_error": dest._last_error}
-    return {**data, **health, "sent_count": dest._sent_count, "failed_count": dest._failed_count}
+    return {**data, **numbers}
+
+
+async def _served(forwarder: LogForwarder, name: str) -> Dict[str, Any]:
+    numbers, _ = await forwarder.views()
+    return _destination_to_response(forwarder.destinations[name], numbers[name])
 
 
 @router.get("/destinations", response_model=List[LogForwardingDestinationItem])
@@ -118,7 +123,8 @@ async def list_destinations(
     """
     try:
         forwarder = await _get_forwarder()
-        return [_destination_to_response(dest) for dest in forwarder.destinations.values()]
+        numbers, _ = await forwarder.views()
+        return [_destination_to_response(dest, numbers[name]) for name, dest in forwarder.destinations.items()]
     except Exception as e:
         logger.error("Error listing destinations: %s", e)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -143,8 +149,7 @@ async def get_destination(
         if name not in forwarder.destinations:
             raise HTTPException(status_code=404, detail=f"Destination not found: {name}")
 
-        dest = forwarder.destinations[name]
-        return _destination_to_response(dest)
+        return await _served(forwarder, name)
     except HTTPException:
         raise
     except Exception as e:
@@ -176,10 +181,9 @@ async def create_destination_endpoint(
 
         await forwarder.save_destination(data.name, _new)
 
-        dest = forwarder.destinations[data.name]
         return {
             "message": f"Destination created: {data.name}",
-            "destination": _destination_to_response(dest),
+            "destination": await _served(forwarder, data.name),
         }
     except HTTPException:
         raise
@@ -216,13 +220,9 @@ async def update_destination(
                 raise HTTPException(status_code=404, detail=f"Destination not found: {name}")
             return _usable(lambda: merged_destination(existing, update_dict))
 
-        await forwarder.save_destination(name, _merged)
+        note = _SWITCHED_OFF if await forwarder.save_destination(name, _merged) else ""
 
-        dest = forwarder.destinations[name]
-        return {
-            "message": f"Destination updated: {name}",
-            "destination": _destination_to_response(dest),
-        }
+        return {"message": f"Destination updated: {name}{note}", "destination": await _served(forwarder, name)}
     except HTTPException:
         raise
     except Exception as e:
@@ -247,10 +247,11 @@ async def delete_destination(
     try:
         forwarder = await _get_forwarder()
 
-        if not await forwarder.remove_destination(name):
+        switched_off = await forwarder.remove_destination(name)
+        if switched_off is None:
             raise HTTPException(status_code=404, detail=f"Destination not found: {name}")
 
-        return {"message": f"Destination deleted: {name}"}
+        return {"message": f"Destination deleted: {name}{_SWITCHED_OFF if switched_off else ''}"}
     except HTTPException:
         raise
     except Exception as e:
@@ -279,8 +280,7 @@ async def test_destination(
             raise HTTPException(status_code=404, detail=f"Destination not found: {name}")
 
         dest = forwarder.destinations[name]
-
-        healthy = await dest.health_check()
+        healthy = (await forwarder.test_destinations(only=name))[name]
 
         return {
             "name": name,
@@ -339,26 +339,23 @@ async def get_status(
     try:
         forwarder = await _get_forwarder()
 
-        destinations_status = []
-        total_sent = 0
-        total_failed = 0
-
-        for dest in forwarder.destinations.values():
-            stats = dest.stats
-            destinations_status.append({**stats, "enabled": dest.config.enabled, "scope": dest.config.scope.value})
-            total_sent += stats["sent_count"]
-            total_failed += stats["failed_count"]
+        numbers, queue_size = await forwarder.views()
+        destinations = forwarder.destinations
+        shown = [
+            {**dest.stats, **numbers[name], "enabled": dest.config.enabled, "scope": dest.config.scope.value}
+            for name, dest in destinations.items()
+        ]
 
         return {
             "running": await forwarder.is_forwarding(),
             "hostname": forwarder.hostname,
-            "queue_size": forwarder.queue_size,
-            "destinations": destinations_status,
-            "total_destinations": len(forwarder.destinations),
-            "enabled_destinations": sum(1 for d in forwarder.destinations.values() if d.config.enabled),
-            "healthy_destinations": sum(1 for d in forwarder.destinations.values() if d.is_healthy),
-            "total_sent": total_sent,
-            "total_failed": total_failed,
+            "queue_size": queue_size,
+            "destinations": shown,
+            "total_destinations": len(destinations),
+            "enabled_destinations": sum(1 for d in destinations.values() if d.config.enabled),
+            "healthy_destinations": sum(1 for item in shown if item["healthy"]),
+            "total_sent": sum(item["sent_count"] for item in shown),
+            "total_failed": sum(item["failed_count"] for item in shown),
         }
     except Exception as e:
         logger.error("Error getting status: %s", e)
@@ -381,12 +378,12 @@ async def start_forwarding(
     try:
         forwarder = await _get_forwarder()
 
-        if await forwarder.is_forwarding():
-            return {"message": "Log forwarding service is already running"}
+        was_running = await forwarder.is_forwarding()
+        # Saved even when running, so that it counts as later than a stop that could not be saved.
         if not await forwarder.request_start():
             return {"message": "Not started: no enabled destination has an address"}
         forwarder.supervise()
-        return {"message": "Log forwarding service started"}
+        return {"message": f"Log forwarding service {'is already running' if was_running else 'started'}"}
     except Exception as e:
         logger.error("Error starting log forwarding: %s", e)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -411,7 +408,10 @@ async def stop_forwarding(
         was_running = await forwarder.is_forwarding()
         # Stops whatever the status says: a stop never depends on a question answering.
         if not await forwarder.request_stop():
-            return {"message": "Stopped here, but the stop could not be saved: check the settings file"}
+            return {
+                "message": "The stop could not be saved. This worker sends nothing and retries; another may still "
+                "send until it is saved. Check the settings file and its directory."
+            }
         if not was_running:
             return {"message": "Log forwarding service is not running"}
 

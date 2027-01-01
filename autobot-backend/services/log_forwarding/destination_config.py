@@ -86,7 +86,10 @@ def shown_url(url: str) -> str:
     """
     full = url if "://" in url else f"//{url}"
     try:
-        urlsplit(full).port  # a "/" inside a password ends the host early, and this then raises
+        raw = urlsplit(full)
+        raw.port  # a "/" inside a password ends the host early, and this then usually raises
+        if "@" in raw.path + raw.query + raw.fragment:  # and when it does not, the rest of it is in here
+            return REDACTED_PLACEHOLDER
         parts = urlsplit(redact_url_userinfo(full, mask_username=True))
     except ValueError:
         return REDACTED_PLACEHOLDER

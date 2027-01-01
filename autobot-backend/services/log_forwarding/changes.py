@@ -10,11 +10,15 @@ from dataclasses import replace
 from typing import Any, Dict, Optional
 
 from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER
+from services.log_forwarding.catalogue import destination_type_catalogue
 from services.log_forwarding.destination_config import DestinationConfig, DestinationScope, SyslogProtocol, shown_url
 
-#: Fields an update may set to null; for any other, null leaves the stored value.
-_CLEARABLE = frozenset(
-    {"url", "api_key", "username", "password", "file_path", "ssl_ca_cert", "ssl_client_cert", "ssl_client_key"}
+#: Fields an update may set to null (the catalogue's, less the ones with a default); for any other, null
+#: leaves the stored value.
+_NOT_CLEARABLE = frozenset({"index", "syslog_protocol", "ssl_verify"})
+_CLEARABLE = (
+    frozenset(field for kind in destination_type_catalogue() for field in kind["requires"] + kind["optional"])
+    - _NOT_CLEARABLE
 )
 _SECRETS = ("api_key", "password")
 

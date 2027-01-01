@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 
+from services.log_forwarding import store
 from services.log_forwarding.destination_config import DestinationConfig, DestinationType
 from services.log_forwarding.service import LogForwarder
 
@@ -29,7 +30,7 @@ def _destination(name: str) -> DestinationConfig:
     return DestinationConfig(name=name, type=DestinationType.FILE, file_path=f"{name}.log", batch_timeout=0.1)
 
 
-def _worker(tmp_path, service_start: str = "start-1") -> LogForwarder:
+def _worker(tmp_path, service_start: str | None = "start-1") -> LogForwarder:
     path = str(tmp_path / "log_forwarding.json")
     return LogForwarder(config_path=path, sources=_NoSources(), service_start=service_start)
 
@@ -130,3 +131,61 @@ async def test_the_settings_file_is_private_and_keeps_what_it_cannot_read(tmp_pa
 
     assert (await _saved(tmp_path))["destinations"][0] == unknown
     assert (await asyncio.to_thread(path.stat)).st_mode & 0o777 == 0o600
+
+
+async def test_an_unsaved_stop_keeps_others_from_taking_over_and_is_saved_when_it_can_be(tmp_path, monkeypatch) -> None:
+    first, second = await _forwarding_pair(tmp_path)
+
+    def _full_disk(*_args) -> None:
+        raise OSError("no space")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(store, "update_saved", _full_disk)
+        assert not await first.request_stop()
+        await first.tick()
+        await second.tick()
+        assert not first.running and not second.running
+    await first.tick()
+
+    assert (await _saved(tmp_path))["forwarding"] is False
+    await second.tick()
+    assert not second.running
+
+
+async def test_taking_the_last_destination_away_stops_and_saving_one_later_sends_nothing(tmp_path) -> None:
+    first, second = await _forwarding_pair(tmp_path)
+
+    assert await second.remove_destination("a") is True
+    await first.tick()
+    await second.save_destination("b", lambda _existing: _destination("b"))
+    await first.tick()
+
+    assert not first.running and (await _saved(tmp_path))["forwarding"] is False
+
+
+async def test_a_start_from_the_command_line_holds_when_a_worker_restarts(tmp_path) -> None:
+    backend = _worker(tmp_path)
+    await backend.tick()
+    terminal = _worker(tmp_path, None)
+    await terminal.save_destination("a", lambda _existing: _destination("a"))
+    assert await terminal.request_start()
+    await terminal.close()
+
+    restarted = _worker(tmp_path)
+    await restarted.tick()
+
+    assert restarted.running
+    await restarted.close()
+
+
+async def test_every_worker_answers_with_the_same_numbers_and_keeps_a_test_result(tmp_path) -> None:
+    first, second = await _forwarding_pair(tmp_path)
+    await second.test_destinations(only="a")
+
+    numbers, _ = await first.views()
+    assert numbers["a"]["healthy"]
+
+    await first.request_stop()
+    numbers, queued = await second.views()
+
+    assert numbers["a"]["healthy"] and numbers["a"]["sent_count"] == 0 and queued == 0

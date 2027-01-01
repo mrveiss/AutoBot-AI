@@ -69,7 +69,7 @@ def read_saved(path: Path) -> Dict[str, Any]:
 
 
 @contextlib.contextmanager
-def _settings_lock(path: Path) -> Iterator[None]:
+def settings_lock(path: Path) -> Iterator[None]:
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path.with_suffix(".settings.lock"), "a", encoding="utf-8") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
@@ -78,7 +78,7 @@ def _settings_lock(path: Path) -> Iterator[None]:
 
 def update_saved(path: Path, change: Callable[[Dict[str, Any]], Any]) -> Any:
     """Read, ``change`` and write as one step. Nothing is written when ``change`` returns False or raises."""
-    with _settings_lock(path):
+    with settings_lock(path):
         data = read_saved(path)
         result = change(data)
         if result is not False:
@@ -98,13 +98,13 @@ def _try_lock(path: Path) -> Optional[IO]:
 
 def take_forwarding_lock(path: Path) -> Optional[IO]:
     """The open lock file when this process may forward; None when another does. Closing it gives it up."""
-    with _settings_lock(path):  # so that a status question never holds it at the same moment
+    with settings_lock(path):  # so that a status question never holds it at the same moment
         return _try_lock(path)
 
 
 def is_forwarding(path: Path) -> bool:
     """True when forwarding is wanted and some process holds the forwarding lock."""
-    with _settings_lock(path):
+    with settings_lock(path):
         if not read_saved(path).get("forwarding"):
             return False
         handle = _try_lock(path)

@@ -160,6 +160,7 @@ async def test_a_long_datagram_is_cut_and_a_newline_makes_no_second_record() -> 
         ("https://logs.example/x?sig=abc123&key=def456#ghi789", "abc123 def456 ghi789"),
         ("https://user:pa/ss789@logs.example", "ss789"),
         ("user:pw123456@collector.example:514", "pw123456 user"),
+        ("user:12/3@collector.example", "12/3 user"),
     ],
 )
 async def test_an_address_is_shown_without_any_part_that_can_be_a_token(url: str, hidden: str) -> None:

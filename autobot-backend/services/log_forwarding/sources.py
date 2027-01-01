@@ -14,6 +14,7 @@ import threading
 from pathlib import Path
 from typing import Any, BinaryIO, Callable, Dict, List, Optional, Tuple
 
+from autobot_shared.key_material import ends_inside_key
 from autobot_shared.log_dir import resolve_logs_dir
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.failure_description import describe_failure
@@ -21,10 +22,10 @@ from autobot_shared.ssot_constants import TimingConstants
 from services.log_forwarding.settings import SEND_TIMEOUT_S
 from services.log_forwarding.text_guard import (
     CUT_MARKER,
+    MARKER_OVERLAP,
     MAX_LINE_BYTES,
     PrivateKeyMask,
     cut_line,
-    ends_inside_key,
 )
 
 logger = get_logger(__name__)
@@ -51,12 +52,10 @@ def _level_in_text(line: str) -> str:
 
 def _guarded(line: bytes, mask: PrivateKeyMask) -> str:
     """One raw line as it may be looked at: cut if over-long, and without private key material."""
-    head, rest = cut_line(line)
-    text = mask.mask(head.decode("utf-8", errors="replace").strip())
-    if rest:
-        mask.mask(rest.decode("utf-8", errors="replace"))  # a key may begin or end in what is not sent
-        text += CUT_MARKER
-    return text
+    masked = mask.mask(line.decode("utf-8", errors="replace").strip())  # the whole line, then the cut
+    head, rest = cut_line(masked.encode("utf-8"))
+    text = head.decode("utf-8", errors="replace")
+    return text + CUT_MARKER if rest else text
 
 
 def parse_log_line(line: str) -> Tuple[str, str, Dict[str, Any]]:
@@ -117,16 +116,22 @@ class FileTail:
     def _split(self, data: bytes, final: bool) -> List[str]:
         if self._dropping:
             rest, newline, data = data.partition(b"\n")
-            self._mask.mask(rest.decode("utf-8", errors="replace"))
+            self._mask.skim(rest.decode("utf-8", errors="replace"))
+            self._dropping = not newline and not final  # the next file's first line is its own
             if not newline:
                 return []
-            self._dropping = False
+            self._mask.end_line()
         *lines, self._partial = (self._partial + data).split(b"\n")
+        cut_off = b""
         if final or len(self._partial) > MAX_LINE_BYTES:  # no newline in sight: send its start, drop the rest
             lines.append(self._partial)
+            cut_off = b"" if final else self._partial
             self._dropping = not final
             self._partial = b""
-        return [text for line in lines if (text := _guarded(line, self._mask))]
+        texts = [text for line in lines if (text := _guarded(line, self._mask))]
+        if cut_off:  # a marker may be parted by where the reading stopped
+            self._mask.skim(cut_off[-MARKER_OVERLAP:].decode("utf-8", errors="replace"))
+        return texts
 
     def read_lines(self) -> List[str]:
         """The complete lines written since the last call, a bounded amount at a time."""

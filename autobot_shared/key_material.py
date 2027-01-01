@@ -24,11 +24,14 @@ HEAD_BYTES = 32 * 1024
 
 _BREAK = rb"(?:[ \t\r\n]|\\+[rn])"
 _BASE64 = rb"(?:[A-Za-z0-9+/]|\\+/)"  # JSON may write the slash as ``\/``
+#: The two armour lines of a private key, shared by the file check below and by anything that reads a stream.
+_BEGIN_LINE = r"-----BEGIN (?:[A-Z0-9]+ ){0,3}PRIVATE KEY(?: BLOCK)?-----"
+_END_LINE = r"-----END (?:[A-Z0-9]+ ){0,3}PRIVATE KEY(?: BLOCK)?-----"
 #: PEM, OpenSSH and PGP armour, anywhere in the text: a chain or a comment can come first, and a JSON or YAML file
 #: can hold the key as a value. The line break may be written as ``\n``. What follows has to look like a key or its
 #: headers, so a program or a document that only names the armour is not a key.
 _ARMOUR = re.compile(
-    rb"-----BEGIN (?:[A-Z0-9]+ ){0,3}PRIVATE KEY(?: BLOCK)?-----"
+    _BEGIN_LINE.encode("ascii")
     + _BREAK
     + rb"*(?:"
     + _BASE64
@@ -62,6 +65,19 @@ _JWK_KIND = rb'"kty\\*"\s*:\s*\\*"(?:(?P<pair>RSA|EC|OKP|AKP)|(?P<shared>oct))\\
 _JWK = re.compile(rb"(?P<brace>[{}]+)|" + _JWK_KIND + rb'|"(?:(?P<d>d|priv)|(?P<k>k))\\*"\s*:\s*\\*"[A-Za-z0-9_-]{20}')
 #: Java's two keystores and KeePass.
 _KEYSTORES = (b"\xfe\xed\xfe\xed\x00\x00\x00", b"\xce\xce\xce\xce\x00\x00\x00", b"\x03\xd9\xa2\x9a")
+
+
+def armour_markers() -> tuple[re.Pattern[str], re.Pattern[str]]:
+    """The patterns of a private key's BEGIN and END lines, for text."""
+    return re.compile(_BEGIN_LINE), re.compile(_END_LINE)
+
+
+def ends_inside_key(text: str) -> bool:
+    """True when the last private key block begun in ``text`` was not ended."""
+    begin, end = armour_markers()
+    begins = [match.start() for match in begin.finditer(text)]
+    ends = [match.start() for match in end.finditer(text)]
+    return bool(begins) and (not ends or begins[-1] > ends[-1])
 
 
 def _holds_private_jwk(text: bytes) -> bool:

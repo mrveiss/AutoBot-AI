@@ -129,7 +129,8 @@ async def run_forwarder_cli(args: argparse.Namespace) -> int:
             if refusal := await asyncio.to_thread(destination_refusal, config):
                 _say(f"Not added: {refusal}")
                 return 1
-            await forwarder.save_destination(config.name, lambda _existing, new=config: new)
+            if await forwarder.save_destination(config.name, lambda _existing, new=config: new):
+                _say("Forwarding is switched off: no destination is left to send to.")
             _say(f"Added {config.type.value} destination: {config.name}")
         if args.list:
             _list(forwarder)
