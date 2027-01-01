@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import fakeredis
 import fakeredis.aioredis
@@ -63,8 +63,10 @@ async def test_the_reconciler_notes_completion_only_on_a_hash_that_is_there(stor
     assert (kb.redis_client.exists("fact:f1"), _status(kb)) == ((1, b"completed") if stored else (0, None))
 
 
-async def test_sharing_a_fact_deleted_meanwhile_writes_no_hash() -> None:
+async def test_sharing_a_fact_deleted_meanwhile_writes_no_hash(monkeypatch) -> None:
     kb = _KB(True)
+    kb.ensure_initialized = MagicMock()
+    monkeypatch.setattr("knowledge.fact_store.load_fact", AsyncMock(return_value=None))  # the delete took the row
 
     async def _share_as_it_is_deleted(fact_id: str, user_ids: list, fact_metadata: dict) -> dict:
         kb.redis_client.delete("fact:%s" % fact_id)

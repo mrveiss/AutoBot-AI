@@ -167,7 +167,7 @@ const DURATION_OPTIONS = { style: 'secondsCompact' } as const
             +{{ entry.added ?? 0 }} ~{{ entry.updated ?? 0 }} -{{ entry.deleted ?? 0 }}
           </span>
           <span class="row-sources" v-if="entry.sources_total">
-            {{ entry.sources_done ?? 0 }}/{{ entry.sources_total }} src
+            {{ t('knowledge.connectors.history.sources', { done: entry.sources_done ?? 0, total: entry.sources_total }) }}
           </span>
           <BaseButton
             v-if="hasDetails(entry)"

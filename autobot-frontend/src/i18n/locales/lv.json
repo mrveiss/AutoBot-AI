@@ -1794,10 +1794,11 @@
     },
     "projectionRepair": {
       "title": "Atjaunot faktu ierakstus",
-      "description": "No datubāzes vēlreiz ieraksta saglabāto faktu meklēšanas ierakstus, sarakstus un skaitītājus. Nekas netiek dzēsts. Trūkstošie vektori tiek izveidoti fonā.",
+      "description": "Pievieno no datubāzes saglabāto faktu trūkstošos meklēšanas ierakstus, sarakstus un vektorus un izlabo skaitītājus. Saglabātais teksts un metadati netiek mainīti, un nekas netiek dzēsts.",
       "start": "Atjaunot",
+      "alreadyRunning": "Atjaunošana jau notiek.",
       "requestFailed": "Atjaunošanu neizdevās veikt.",
-      "restored": "Atjaunotie fakti: {count}",
+      "restored": "Apstrādātie fakti: {count}",
       "failed": "Fakti, ko neizdevās atjaunot: {count}",
       "counters": {
         "consistent": "Skaitītāji jau bija pareizi.",

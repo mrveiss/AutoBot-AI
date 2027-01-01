@@ -2692,10 +2692,11 @@
     },
     "projectionRepair": {
       "title": "Fakteneinträge neu aufbauen",
-      "description": "Schreibt die Nachschlageeinträge, Listen und Zähler gespeicherter Fakten aus der Datenbank neu. Es wird nichts gelöscht. Fehlende Vektoren werden im Hintergrund erzeugt.",
+      "description": "Ergänzt aus der Datenbank fehlende Sucheinträge, Listen und Vektoren gespeicherter Fakten und korrigiert die Zähler. Gespeicherter Text und Metadaten werden nicht geändert, und nichts wird gelöscht.",
       "start": "Neu aufbauen",
+      "alreadyRunning": "Eine Wiederherstellung läuft bereits.",
       "requestFailed": "Der Neuaufbau konnte nicht ausgeführt werden.",
-      "restored": "Wiederhergestellte Fakten: {count}",
+      "restored": "Verarbeitete Fakten: {count}",
       "failed": "Nicht wiederherstellbare Fakten: {count}",
       "counters": {
         "consistent": "Die Zähler stimmten bereits.",

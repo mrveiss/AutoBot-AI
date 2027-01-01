@@ -44,6 +44,7 @@ from autobot_shared.fact_key_families import fact_keys_only
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
 from knowledge.fact_content_hash import drop_fact_mapping
+from knowledge.fact_entries import add_missing_projection
 from knowledge.fact_stream import FACT_KEY_PATTERN, FACT_SCAN_BATCH_SIZE
 from knowledge.ingestion_visibility import BACKFILL_OUTCOMES, is_unowned, provenance_label
 from knowledge.ownership import VisibilityLevel
@@ -482,7 +483,7 @@ class FactProjectionMixin:
         return await fact_store.persist_fact(fact_id, decoded["content"], metadata, only_if_new=True)
 
     async def rebuild_fact_projections(self, batch_size: int = 500) -> Dict[str, Any]:
-        """Rebuild the Redis projections from the durable rows (#15663 rule 2, ``store_authority.py``).
+        """Add the missing Redis entries of every stored fact (#15663 rule 2, ``store_authority.py``).
 
         Idempotent. Each row is projected under its lock, so a fact deleted meanwhile is not brought back, and is
         queued so that a missing vector is made (#24338). ``knowledge.fact_repair`` starts it for an administrator.
@@ -563,12 +564,15 @@ def _same_reach(existing: Dict[str, Any], new: Dict[str, Any]) -> bool:
 
 
 async def project_again_if_stored(kb: Any, fact_id: str) -> bool:
-    """Project the row of *fact_id* again, under its lock, and queue it to be embedded; ``False`` without a row."""
+    """Add what Redis lacks of the row of *fact_id*, under its lock, and queue it to be embedded; ``False`` without one.
+
+    A hash that is there keeps its text and metadata (:func:`~knowledge.fact_entries.add_missing_projection`).
+    """
     from background_vectorization import PENDING_SET_KEY
     from knowledge import fact_store
 
     async def _project_stored_row(content: str, metadata: Dict[str, Any]) -> None:
-        await kb._project_fact_to_redis(fact_id, content, metadata)
+        await add_missing_projection(kb, fact_id, content, metadata)
         await asyncio.to_thread(kb.redis_client.sadd, PENDING_SET_KEY, fact_id)
 
     return await fact_store.while_stored(fact_id, _project_stored_row)

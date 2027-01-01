@@ -109,6 +109,6 @@ class StoringFakeKB(FactsFakeKB):
             patch.object(fact_store, "load_fact", load),
             patch.object(fact_store, "facts_for_content_hash", by_hash),
             patch.object(fact_store, "fact_ids_for_unique_key", by_unique_key),
-            patch("knowledge.facts.index_ownership", AsyncMock()),
+            patch("knowledge.fact_entries.index_ownership", AsyncMock()),
         ):
             yield self

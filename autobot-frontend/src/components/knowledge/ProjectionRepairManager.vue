@@ -6,7 +6,7 @@
  */
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseAlert, BaseButton } from '@autobot/ui'
+import { BaseAlert, BaseButton, isHttpError } from '@autobot/ui'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import type { components } from '@/types/generated/api'
@@ -18,17 +18,20 @@ const { t } = useI18n()
 
 const running = ref(false)
 const failed = ref(false)
+const busy = ref(false)
 const report = ref<Report | null>(null)
 
 async function rebuild() {
   running.value = true
   failed.value = false
+  busy.value = false
   report.value = null
   try {
     report.value = await apiClient.call('post', '/api/knowledge-maintenance/rebuild-projections')
   } catch (err) {
     logger.error('Failed to rebuild fact entries', err)
-    failed.value = true
+    if (isHttpError(err) && err.status === 409) busy.value = true
+    else failed.value = true
   } finally {
     running.value = false
   }
@@ -42,6 +45,10 @@ async function rebuild() {
     <BaseButton variant="secondary" data-testid="projection-repair-start" :loading="running" @click="rebuild">
       {{ t('knowledge.projectionRepair.start') }}
     </BaseButton>
+
+    <BaseAlert v-if="busy" variant="warning" data-testid="projection-repair-busy">
+      {{ t('knowledge.projectionRepair.alreadyRunning') }}
+    </BaseAlert>
 
     <BaseAlert v-if="failed" variant="error" data-testid="projection-repair-error">
       {{ t('knowledge.projectionRepair.requestFailed') }}

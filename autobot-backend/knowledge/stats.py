@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Callable, Dict, List
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.redis_utils import FLOORED_ADD_LUA, decode_redis_value
 from autobot_shared.status_enums import Severity
 from autobot_shared.time_utils import parse_utc_iso
 from knowledge.fact_stream import FACT_KEY_PATTERN, is_fact_key
@@ -68,8 +68,8 @@ class StatsMixin:
         """Atomically decrement a stats counter field (prevents negative values)."""
         if self.redis_ready():
             try:
-                # Use hincrby with negative value for atomic decrement
-                await self.redis().hincrby(self._stats_key, field, -amount)
+                # One step with the floor: two deletes of one fact must not leave a count below zero (#24338)
+                await self.redis().eval(FLOORED_ADD_LUA, 1, self._stats_key, field, -amount)
                 logger.debug("Decremented %s by %d", field, amount)
             except Exception as e:
                 logger.warning("Failed to decrement stat %s: %s", field, e)
@@ -164,18 +164,12 @@ class StatsMixin:
         """The vectors ChromaDB holds. Raises when it cannot be asked: that is no count of zero (#24338)."""
         return self.vector_store._collection.count()
 
-    async def _correct_stats_drift(self, actual_facts: int, actual_vectors: int) -> None:
-        """Correct stats counters to actual values (Issue #398: extracted)."""
-        await self.redis().hset(
-            self._stats_key,
-            mapping={
-                "total_facts": actual_facts,
-                "total_vectors": actual_vectors,
-                "total_documents": actual_vectors,
-                "total_chunks": actual_vectors,
-                "last_corrected": datetime.now(tz=timezone.utc).isoformat(),
-            },
-        )
+    async def _correct_stats_drift(self, stored: dict, actual_facts: int, actual_vectors: int) -> None:
+        """Move each counter by its drift from *stored*, so what is counted after that read is not lost (#24338)."""
+        vectors = dict.fromkeys(("total_vectors", "total_documents", "total_chunks"), actual_vectors)
+        for field, actual in {"total_facts": actual_facts, **vectors}.items():
+            await self.redis().eval(FLOORED_ADD_LUA, 1, self._stats_key, field, actual - stored.get(field, 0))
+        await self.redis().hset(self._stats_key, "last_corrected", datetime.now(tz=timezone.utc).isoformat())
         logger.info("Stats counters corrected to actual values")
 
     def _build_consistency_result(
@@ -223,7 +217,7 @@ class StatsMixin:
                     result["vector_drift"],
                 )
                 if auto_correct:
-                    await self._correct_stats_drift(actual_facts, actual_vectors)
+                    await self._correct_stats_drift(counters, actual_facts, actual_vectors)
                     result["corrected"] = True
             else:
                 logger.info("Stats counters are consistent with actual data")

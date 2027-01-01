@@ -62,6 +62,12 @@ class _KB(FactsMixin):
         self.redis_client = redis_client
         self.ownership_manager = KnowledgeOwnership(redis_client)
 
+    async def update_fact(self, fact_id, content=None, metadata=None, *, touch=True):
+        """The merge into the hash; the row write that comes first is not what these tests are about (#24338)."""
+        stored = json.loads(self.redis_client.hget(f"fact:{fact_id}", "metadata"))
+        self.redis_client.hset(f"fact:{fact_id}", "metadata", json.dumps({**stored, **metadata}))
+        return {"status": "success"}
+
 
 def _seed_private_fact(redis: _FakeRedis, fact_id: str, owner_id: str) -> None:
     redis.hset(

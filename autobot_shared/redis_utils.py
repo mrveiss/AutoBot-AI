@@ -72,6 +72,16 @@ return 1
 """
 
 
+#: Add to a counter field of a hash, never below zero, in one step. ``ARGV = field[, amount]``, -1 without an
+#: amount. The answer is the value it had: nil without the field, which only a positive amount creates.
+FLOORED_ADD_LUA = """
+local c = tonumber(redis.call('HGET', KEYS[1], ARGV[1]))
+local by = tonumber(ARGV[2] or -1)
+if c or by > 0 then redis.call('HSET', KEYS[1], ARGV[1], math.max((c or 0) + by, 0)) end
+return c
+"""
+
+
 #: Delete a fence while it names a holder, whether bare or tagged ``<holder>#<generation>``: the release of a
 #: holder that does not know the generation (a person's work-item claim, a chat session's ownership claim).
 COMPARE_HOLDER_AND_DELETE_LUA = """

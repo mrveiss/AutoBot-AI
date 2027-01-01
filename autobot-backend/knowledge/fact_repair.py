@@ -4,8 +4,12 @@
 # Author: mrveiss
 """The administrative repair of what Redis holds about facts (#24338).
 
-The durable rows are the facts (``autobot_shared/store_authority.py``); this writes their Redis entries again and
-sets the fact counters to what is stored. It only adds and overwrites: no fact, row, key or vector is deleted.
+The durable rows are the facts (``autobot_shared/store_authority.py``); this adds the Redis entries that are missing
+and corrects the fact counters. No fact, row, key or vector is deleted, and the text and metadata of a fact that
+Redis holds are not replaced. A fact with a hash and no row is left as it is; the next start adopts it.
+
+The counters are moved by the difference between what they said and what was counted. A store or delete while the
+counting runs can still leave them off by it.
 """
 
 from __future__ import annotations
@@ -30,7 +34,7 @@ def _counters(checked: Dict[str, Any]) -> str:
 
 
 async def repair_fact_projections(kb: Any) -> Dict[str, Any]:
-    """Rebuild the entries of every fact from its row, then correct the counters; says what it could not restore."""
+    """Add the missing entries of every stored fact, then correct the counters; says what it could not restore."""
     rebuilt = await kb.rebuild_fact_projections()
     counters = _counters(await kb._verify_stats_consistency())  # after the rebuild: it counts the hashes
     not_rebuilt = [CATEGORY_MEMBERSHIP]

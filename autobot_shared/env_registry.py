@@ -169,8 +169,6 @@ register_env_var(
     )
 )
 
-# --- auth: env_registry_security.py ---
-
 # --- kb (knowledge base) ----------------------------------------------------
 
 register_env_var(

@@ -136,7 +136,9 @@ class FactDeleteMixin:
         from knowledge import fact_store  # lazy, as in fact_projection.py
 
         if (newer := await fact_store.load_fact(fact_id)) is not None:
-            return newer, 0, None
+            # The deleted fact's own hash, if the newer write has not replaced it yet: it is filled from the new row.
+            _, category_id = await take_fact_hash_as_read(self.redis_client, fact_id, read)
+            return newer, 0, category_id
         taken, category_id = await take_fact_hash_as_read(self.redis_client, fact_id, read)
         if taken < 0:
             rewritten = await read_fact_hash_stamp(self.redis_client, fact_id)
@@ -164,6 +166,8 @@ class FactDeleteMixin:
         content = decoded.get("content", "")
         try:
             newer, taken, category_id = await self._take_hash_without_row(fact_id, decoded)
+            if category_id:
+                categories.append(category_id)
             if newer is not None:
                 await self._cleanup_replaced_mappings(fact_id, content, metadata, newer)
                 if row_removed:
@@ -171,8 +175,6 @@ class FactDeleteMixin:
                 return True
         except Exception as exc:
             raise _ProjectionCleanupFailed(str(exc)) from exc
-        if category_id:
-            categories.append(category_id)
         if not (taken or row_removed):
             return False
         await self._drop_projections(fact_id, content, metadata, category_id, row_removed or not had_row)

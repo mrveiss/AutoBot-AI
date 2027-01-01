@@ -2188,10 +2188,11 @@
     },
     "projectionRepair": {
       "title": "Reconstruire les entrées des faits",
-      "description": "Réécrit à partir de la base de données les entrées de recherche, les listes et les compteurs des faits enregistrés. Rien n'est supprimé. Les vecteurs manquants sont créés en arrière-plan.",
+      "description": "Ajoute depuis la base de données les entrées de recherche, listes et vecteurs manquants des faits enregistrés et corrige les compteurs. Le texte et les métadonnées enregistrés ne sont pas modifiés et rien n'est supprimé.",
       "start": "Reconstruire",
+      "alreadyRunning": "Une reconstruction est déjà en cours.",
       "requestFailed": "La reconstruction n'a pas pu être exécutée.",
-      "restored": "Faits restaurés : {count}",
+      "restored": "Faits traités : {count}",
       "failed": "Faits qui n'ont pas pu être restaurés : {count}",
       "counters": {
         "consistent": "Les compteurs étaient déjà justes.",

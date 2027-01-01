@@ -59,6 +59,7 @@ from knowledge.connectors.models import (
     SyncResult,
 )
 from knowledge.connectors.registry import ConnectorRegistry
+from knowledge.connectors.secret_values import known_value_mask
 
 logger = get_logger(__name__)
 
@@ -71,11 +72,6 @@ _MSG_TRACE = "TRACE"
 # Subprocess timeouts (seconds)
 _CHECK_TIMEOUT = 30
 _DISCOVER_TIMEOUT = 60
-
-
-def _without_credentials(text: str) -> str:
-    """Text the connector process wrote, with credentials masked: it goes to a person or into the log."""
-    return redact_content(redact_text(text))
 
 
 def _write_json(payload: Any) -> str:
@@ -142,6 +138,11 @@ class ExternalConnectorAdapter(AbstractConnector):
         self._selected_streams: List[str] = cfg.get("selected_streams", [])
         self._field_map: Dict[str, Any] = cfg.get("field_map", {})
         self._state_key: str = cfg.get("state_key", "connector:%s:external_state" % config.connector_id)
+        self._mask_known = known_value_mask(cfg)
+
+    def _without_credentials(self, text: str) -> str:
+        """*text* with this connector's own values and anything shaped like a credential masked (#24336)."""
+        return redact_content(redact_text(self._mask_known(text)))
 
     # ------------------------------------------------------------------
     # AbstractConnector interface
@@ -164,7 +165,7 @@ class ExternalConnectorAdapter(AbstractConnector):
                     continue
             return False
         except Exception as exc:
-            self.logger.error("test_connection failed: %s", _without_credentials(str(exc)))
+            self.logger.error("test_connection failed: %s", self._without_credentials(str(exc)))
             return False
 
     async def discover_sources(self) -> List[SourceInfo]:
@@ -175,7 +176,7 @@ class ExternalConnectorAdapter(AbstractConnector):
                 return []
             return self._catalog_to_sources(catalog)
         except Exception as exc:
-            self.logger.error("discover_sources failed: %s", _without_credentials(str(exc)))
+            self.logger.error("discover_sources failed: %s", self._without_credentials(str(exc)))
             return []
 
     async def _run_to_end(self, command: str, timeout: int) -> Optional[bytes]:
@@ -204,7 +205,7 @@ class ExternalConnectorAdapter(AbstractConnector):
                 await kill_and_reap(proc, bounded=True)  # returns at once for a process that has ended
             for line in stderr.decode("utf-8", errors="replace").splitlines():
                 if line.strip():
-                    self.logger.warning("%s stderr: %s", command, _without_credentials(line))
+                    self.logger.warning("%s stderr: %s", command, self._without_credentials(line))
             if proc.returncode:
                 self.logger.error("%s command ended with exit code %s", command, proc.returncode)
                 return None
@@ -221,6 +222,7 @@ class ExternalConnectorAdapter(AbstractConnector):
                 continue
             if self._selected_streams and name not in self._selected_streams:
                 continue
+            name = self._without_credentials(name)  # it goes to the screen
             sources.append(
                 SourceInfo(
                     source_id="stream:%s" % name,
@@ -279,7 +281,7 @@ class ExternalConnectorAdapter(AbstractConnector):
             result.status = _read_status(result, exit_code)
 
         except Exception as exc:
-            self.logger.error("External adapter sync failed: %s", _without_credentials(str(exc)))
+            self.logger.error("External adapter sync failed: %s", self._without_credentials(str(exc)))
             result.errors.append("the sync of the external connector failed (%s)" % type(exc).__name__)
             result.status = "failed"
         finally:
@@ -342,7 +344,7 @@ class ExternalConnectorAdapter(AbstractConnector):
             try:
                 msg = json.loads(line_str)
             except json.JSONDecodeError:
-                self.logger.debug("Non-JSON stdout line: %s", _without_credentials(line_str)[:200])
+                self.logger.debug("Non-JSON stdout line: %s", self._without_credentials(line_str)[:200])
                 continue
 
             msg_type = msg.get("type", "")
@@ -358,6 +360,7 @@ class ExternalConnectorAdapter(AbstractConnector):
     async def _handle_record(self, msg: Dict[str, Any], result: SyncResult) -> None:
         """Convert a RECORD message to ContentResult and ingest into KB."""
         stream_name = msg.get("stream", "")
+        shown = self._without_credentials(str(stream_name))
         data = msg.get("record", {}).get("data", msg.get("data", {}))
         if not data:
             return
@@ -368,11 +371,13 @@ class ExternalConnectorAdapter(AbstractConnector):
             await self._ingest_content(content)
             result.added += 1
         except SourceLeftOut as left_out:
-            self.logger.warning("A record of stream %s is left out: %s", stream_name, left_out)
+            self.logger.warning(
+                "A record of stream %s is left out: %s", shown, self._without_credentials(str(left_out))
+            )
             result.sources_left_out += 1
         except Exception as exc:
-            self.logger.error("Record ingestion failed for stream %s: %s", stream_name, exc)
-            result.errors.append("stream=%s: not stored (%s)" % (stream_name, type(exc).__name__))
+            self.logger.error("Record ingestion failed for stream %s: %s", shown, self._without_credentials(str(exc)))
+            result.errors.append("stream=%s: not stored (%s)" % (shown, type(exc).__name__))
 
     async def _handle_state(self, msg: Dict[str, Any], result: SyncResult) -> None:
         """Persist STATE cursor to Redis for incremental resumption.
@@ -390,7 +395,7 @@ class ExternalConnectorAdapter(AbstractConnector):
     def _handle_log(self, msg: Dict[str, Any]) -> None:
         """Forward LOG message from subprocess to logger."""
         level = msg.get("log", {}).get("level", "INFO").upper()
-        text = _without_credentials(str(msg.get("log", {}).get("message", msg)))
+        text = self._without_credentials(str(msg.get("log", {}).get("message", msg)))
         if level in ("ERROR", "FATAL"):
             self.logger.error("connector log: %s", text)
         elif level == "WARN":
@@ -403,9 +408,9 @@ class ExternalConnectorAdapter(AbstractConnector):
         trace = msg.get("trace", {})
         error = trace.get("error") or {}
         if not error and trace.get("type", "ERROR") != "ERROR":
-            self.logger.debug("connector trace: %s", _without_credentials(str(msg)))
+            self.logger.debug("connector trace: %s", self._without_credentials(str(msg)))
             return
-        message = _without_credentials(str(error.get("message") or msg))
+        message = self._without_credentials(str(error.get("message") or msg))
         self.logger.error("connector trace: %s", message)
         result.errors.append("TRACE: %s" % message)
 
@@ -414,7 +419,7 @@ class ExternalConnectorAdapter(AbstractConnector):
         async for line in stderr:
             text = line.decode("utf-8", errors="replace").strip()
             if text:
-                self.logger.warning("connector stderr: %s", _without_credentials(text))
+                self.logger.warning("connector stderr: %s", self._without_credentials(text))
 
     # ------------------------------------------------------------------
     # Record conversion
@@ -490,7 +495,7 @@ class ExternalConnectorAdapter(AbstractConnector):
                 return None
             return json.loads(decode_redis_value(raw))
         except Exception as exc:
-            self.logger.warning("Failed to load external state: %s", exc)
+            self.logger.warning("Failed to load external state: %s", self._without_credentials(str(exc)))
             return None
 
     async def _save_state(self, state: Dict[str, Any]) -> None:
@@ -503,4 +508,4 @@ class ExternalConnectorAdapter(AbstractConnector):
                 return
             await redis.set(self._state_key, json.dumps(state, ensure_ascii=False))
         except Exception as exc:
-            self.logger.warning("Failed to save external state: %s", exc)
+            self.logger.warning("Failed to save external state: %s", self._without_credentials(str(exc)))

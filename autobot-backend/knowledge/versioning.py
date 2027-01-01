@@ -214,14 +214,12 @@ class VersioningMixin:
         # "content" again right after this returns, to record the revert itself
         # as a new version -- a local-only redaction left that second write raw.
         target_version["content"] = redact_content(target_version["content"])
-        await asyncio.to_thread(
-            self.redis_client.hset,
-            fact_key,
-            mapping={
-                "content": target_version["content"],
-                "metadata": json.dumps(target_version.get("metadata", {})),
-            },
+        # #24338: through update_fact, so the row holds the revert too, and search is embedded again.
+        result = await self.update_fact(
+            fact_id, content=target_version["content"], metadata=dict(target_version.get("metadata") or {})
         )
+        if result.get("status") != "success":
+            raise RuntimeError("the reverted version of fact %s was not saved" % fact_id)
         return True
 
     async def revert_to_version(self, fact_id: str, version: int, created_by: str = None) -> Dict[str, Any]:

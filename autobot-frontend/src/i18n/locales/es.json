@@ -2724,10 +2724,11 @@
     },
     "projectionRepair": {
       "title": "Reconstruir las entradas de hechos",
-      "description": "Vuelve a escribir desde la base de datos las entradas de búsqueda, las listas y los contadores de los hechos guardados. No se borra nada. Los vectores que faltan se crean en segundo plano.",
+      "description": "Añade desde la base de datos las entradas de búsqueda, listas y vectores que falten de los hechos guardados y corrige los contadores. El texto y los metadatos guardados no cambian y no se elimina nada.",
       "start": "Reconstruir",
+      "alreadyRunning": "Ya hay una reconstrucción en curso.",
       "requestFailed": "No se pudo ejecutar la reconstrucción.",
-      "restored": "Hechos restaurados: {count}",
+      "restored": "Hechos procesados: {count}",
       "failed": "Hechos que no se pudieron restaurar: {count}",
       "counters": {
         "consistent": "Los contadores ya eran correctos.",

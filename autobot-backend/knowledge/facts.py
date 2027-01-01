@@ -16,7 +16,6 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Dict, List
 
-from autobot_shared.content_digest import fact_dedup_key
 from autobot_shared.env_utils import env_float, env_int
 from autobot_shared.fact_key_families import FACT_ORIGIN_SESSION_PREFIX, reserved_fact_id_error
 from autobot_shared.logging_manager import get_logger
@@ -26,6 +25,7 @@ from knowledge.embedding_space_binding import current_space
 from knowledge.fact_aggregate import invalidates_fact_rows
 from knowledge.fact_content_hash import FactContentHashMixin
 from knowledge.fact_delete import FACT_NOT_FOUND, FactDeleteMixin, delete_fact_vector
+from knowledge.fact_entries import write_fact_entries
 from knowledge.fact_projection import FactProjectionMixin
 from knowledge.fact_redis_codec import (  # noqa: F401 -- names stay patchable here
     _apply_usage_fields,
@@ -41,7 +41,7 @@ from knowledge.ingest_sanitize import (
 )
 from knowledge.long_fact_embedding import embed_in_windows, window_metadata, with_window_metadata
 from knowledge.organization_write import own_organization
-from knowledge.ownership_index import index_ownership, ownership_changed, reindex_ownership
+from knowledge.ownership_index import ownership_changed, reindex_ownership
 from knowledge.quarantine import QuarantineAuditFailed, apply_quarantine, require_audit_actor, without_quarantine
 from knowledge.serving import SUPERSEDED_WHERE
 from knowledge.vector_metadata_sync import carry_update_to_vectors
@@ -484,7 +484,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             metadata: Fact metadata dict
             hash_content: raw, pre-redaction content the dedup content-hash keys
                 off instead (#13708 round 4) -- see _check_for_duplicates for why.
-                Defaults to `content` when not given (e.g. rebuild_fact_projections,
+                Defaults to `content` when not given (e.g. serve_what_is_stored,
                 re-deriving from what is already durably stored -- there is no
                 separate "raw original" to recover there).
         """
@@ -500,29 +500,8 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             },
         )
 
-        # Store content hash for deduplication
-        hash_source = hash_content if hash_content is not None else content
-        content_hash = fact_dedup_key(hash_source)
-        await asyncio.to_thread(self.redis_client.set, "content_hash:%s" % content_hash, fact_id)
-
-        # Store unique_key mapping if provided
-        if "unique_key" in metadata:
-            unique_key_name = "unique_key:man_page:%s" % metadata["unique_key"]
-            await asyncio.to_thread(self.redis_client.set, unique_key_name, fact_id)
-
-        # Issue #547: Track session-fact relationship for orphan cleanup
-        source_session_id = metadata.get("source_session_id")
-        if source_session_id:
-            await self._track_session_fact_relationship(source_session_id, fact_id)
-
-        # Issue #688: Track ownership indexes for user-based access control
-        owner_id = metadata.get("owner_id") or metadata.get("user_id")
-        if getattr(self, "ownership_manager", None):  # #16685: the base sets it to None
-            await index_ownership(self.ownership_manager, fact_id, metadata)  # #16663 org/group, #16693 SYSTEM
-        elif owner_id:
-            # Issue #689: Fallback simple tracking when ownership manager
-            # is not initialized
-            await asyncio.to_thread(self.redis_client.sadd, "user:facts:%s" % owner_id, fact_id)
+        hashed = hash_content if hash_content is not None else content
+        await write_fact_entries(self, fact_id, metadata, hashed)
 
     async def _record_failed_vectorization(self, fact_id: str, reason: str) -> None:
         """Record a vectorization failure as queryable, retriable state (Issue #12312).

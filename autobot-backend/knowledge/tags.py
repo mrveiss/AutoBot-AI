@@ -15,9 +15,11 @@ from typing import TYPE_CHECKING, Any, Dict, List
 
 if TYPE_CHECKING:
     import redis
+
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
 from knowledge.fact_delete import FACT_NOT_FOUND
+from knowledge.fact_entries import save_fact_change
 from knowledge.tag_style import TagStyleMixin
 
 logger = get_logger(__name__)
@@ -59,9 +61,8 @@ class TagsMixin(TagStyleMixin):
         return True, metadata
 
     async def _save_fact_metadata(self, fact_id: str, metadata: dict) -> None:
-        """Save fact metadata to Redis (Issue #398: extracted)."""
-        fact_key = f"fact:{fact_id}"
-        await asyncio.to_thread(self.redis_client.hset, fact_key, "metadata", json.dumps(metadata))
+        """Save a fact's tags, its row first (#398, #24338)."""
+        await save_fact_change(self, fact_id, {"tags": metadata.get("tags", [])})
 
     async def add_tags_to_fact(self, fact_id: str, tags: List[str]) -> Dict[str, Any]:
         """Add tags to a fact (Issue #398: refactored)."""
@@ -295,7 +296,7 @@ class TagsMixin(TagStyleMixin):
         tags.discard(old_tag)
         tags.add(new_tag)
         metadata["tags"] = list(tags)
-        await asyncio.to_thread(self.redis_client.hset, fact_key, "metadata", json.dumps(metadata))
+        await self._save_fact_metadata(fact_id, metadata)
         return True
 
     def _validate_rename_tags(self, old_tag: str, new_tag: str) -> tuple[str, str, Dict[str, Any] | None]:
@@ -381,8 +382,7 @@ class TagsMixin(TagStyleMixin):
 
     async def _remove_tag_from_fact_metadata(self, fact_id: str, tag: str) -> bool:
         """Remove a single tag from a fact's metadata (Issue #398: extracted)."""
-        fact_key = f"fact:{fact_id}"
-        metadata_json = await asyncio.to_thread(self.redis_client.hget, fact_key, "metadata")
+        metadata_json = await asyncio.to_thread(self.redis_client.hget, f"fact:{fact_id}", "metadata")
         if not metadata_json:
             return False
 
@@ -393,7 +393,7 @@ class TagsMixin(TagStyleMixin):
 
         tags.discard(tag)
         metadata["tags"] = list(tags)
-        await asyncio.to_thread(self.redis_client.hset, fact_key, "metadata", json.dumps(metadata))
+        await self._save_fact_metadata(fact_id, metadata)
         return True
 
     async def delete_tag_globally(self, tag: str) -> Dict[str, Any]:
@@ -459,7 +459,7 @@ class TagsMixin(TagStyleMixin):
                     tags.discard(source_tag)
                 tags.add(target_tag)
                 metadata["tags"] = list(tags)
-                await asyncio.to_thread(self.redis_client.hset, fact_key, "metadata", json.dumps(metadata))
+                await self._save_fact_metadata(fact_id, metadata)
                 updated_count += 1
         return updated_count
 

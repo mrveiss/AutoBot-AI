@@ -1902,10 +1902,11 @@
     },
     "projectionRepair": {
       "title": "Reconstruir as entradas de factos",
-      "description": "Volta a escrever a partir da base de dados as entradas de pesquisa, as listas e os contadores dos factos guardados. Nada é eliminado. Os vetores em falta são criados em segundo plano.",
+      "description": "Adiciona a partir da base de dados as entradas de pesquisa, listas e vetores em falta dos factos guardados e corrige os contadores. O texto e os metadados guardados não são alterados e nada é eliminado.",
       "start": "Reconstruir",
+      "alreadyRunning": "Já está em curso uma reconstrução.",
       "requestFailed": "Não foi possível executar a reconstrução.",
-      "restored": "Factos restaurados: {count}",
+      "restored": "Factos processados: {count}",
       "failed": "Factos que não foi possível restaurar: {count}",
       "counters": {
         "consistent": "Os contadores já estavam certos.",

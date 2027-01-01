@@ -1,0 +1,69 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""What Redis holds beside a fact's hash, and the one way a change to a stored fact is saved (#24338).
+
+The row is the fact (``autobot_shared/store_authority.py``). A change goes through ``update_fact``, row first; a
+change written to the hash alone is lost when the entries are rebuilt from the rows, and was never in the row.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import datetime, timezone
+from typing import Any, Dict
+
+from autobot_shared.content_digest import fact_dedup_key
+from autobot_shared.redis_utils import decode_redis_value
+from knowledge.ownership_index import index_ownership
+
+
+async def write_fact_entries(
+    kb: Any, fact_id: str, metadata: Dict[str, Any], hashed: str, *, only_missing: bool = False
+) -> None:
+    """The lookup entries and lists of a fact. With *only_missing* a lookup entry that leads elsewhere stays."""
+    kept = {"nx": True} if only_missing else {}
+    await asyncio.to_thread(kb.redis_client.set, "content_hash:%s" % fact_dedup_key(hashed), fact_id, **kept)
+    if "unique_key" in metadata:
+        unique_key_name = "unique_key:man_page:%s" % metadata["unique_key"]
+        await asyncio.to_thread(kb.redis_client.set, unique_key_name, fact_id, **kept)
+
+    # Issue #547: Track session-fact relationship for orphan cleanup
+    if source_session_id := metadata.get("source_session_id"):
+        await kb._track_session_fact_relationship(source_session_id, fact_id)
+
+    # Issue #688: Track ownership indexes for user-based access control
+    owner_id = metadata.get("owner_id") or metadata.get("user_id")
+    if getattr(kb, "ownership_manager", None):  # #16685: the base sets it to None
+        await index_ownership(kb.ownership_manager, fact_id, metadata)  # #16663 org/group, #16693 SYSTEM
+    elif owner_id:
+        # Issue #689: Fallback simple tracking when ownership manager is not initialized
+        await asyncio.to_thread(kb.redis_client.sadd, "user:facts:%s" % owner_id, fact_id)
+
+
+async def add_missing_projection(kb: Any, fact_id: str, content: str, metadata: Dict[str, Any]) -> None:
+    """Add what Redis lacks of the fact in this row; the text, metadata and time of its hash stay as they are.
+
+    Only a fact without them gets them from the row. The lookup entries and lists follow what the hash holds, since
+    that is what is served: a hash can differ from its row where a change reached only the hash.
+    """
+    key = "fact:%s" % fact_id
+    now = datetime.now(tz=timezone.utc).isoformat()
+    for field, value in (("content", content), ("metadata", json.dumps(metadata)), ("timestamp", now)):
+        await asyncio.to_thread(kb.redis_client.hsetnx, key, field, value)
+    held = await asyncio.to_thread(kb.redis_client.hmget, key, ["content", "metadata"])
+    stored_content, stored_metadata = (decode_redis_value(value) for value in held)
+    try:
+        metadata = json.loads(stored_metadata)
+    except (TypeError, ValueError):
+        pass  # unreadable: the row's metadata names the lists
+    await write_fact_entries(kb, fact_id, metadata, stored_content or content, only_missing=True)
+
+
+async def save_fact_change(kb: Any, fact_id: str, metadata: Dict[str, Any]) -> None:
+    """Merge *metadata* into the fact through ``update_fact``, leaving ``updated_at``; raises when not saved."""
+    result = await kb.update_fact(fact_id, metadata=metadata, touch=False)
+    if result.get("status") != "success":
+        raise ValueError("Fact %s not found or not saved" % fact_id)

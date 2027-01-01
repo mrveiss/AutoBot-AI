@@ -1902,10 +1902,11 @@
     },
     "projectionRepair": {
       "title": "Odbuduj wpisy faktów",
-      "description": "Ponownie zapisuje z bazy danych wpisy wyszukiwania, listy i liczniki zapisanych faktów. Nic nie jest usuwane. Brakujące wektory są tworzone w tle.",
+      "description": "Dodaje z bazy danych brakujące wpisy wyszukiwania, listy i wektory zapisanych faktów oraz poprawia liczniki. Zapisany tekst i metadane nie są zmieniane i nic nie jest usuwane.",
       "start": "Odbuduj",
+      "alreadyRunning": "Odbudowa już trwa.",
       "requestFailed": "Nie udało się przeprowadzić odbudowy.",
-      "restored": "Przywrócone fakty: {count}",
+      "restored": "Przetworzone fakty: {count}",
       "failed": "Fakty, których nie udało się przywrócić: {count}",
       "counters": {
         "consistent": "Liczniki były już poprawne.",

@@ -45,7 +45,7 @@ from typing import Any, Iterable
 
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_utils import HSET_IF_EXISTS_LUA, decode_redis_value
+from autobot_shared.redis_utils import FLOORED_ADD_LUA, HSET_IF_EXISTS_LUA, decode_redis_value
 from knowledge.category_keys import FACTS_KEY, QUARANTINED_KEY, REBUILT_MARKER
 from knowledge.fact_redis_codec import _decode_redis_hash
 from knowledge.quarantine import is_quarantined
@@ -95,12 +95,8 @@ _RESTORE_CATEGORY_LUA = """
 if redis.call('EXISTS', KEYS[1]) == 0 or redis.call('EXISTS', KEYS[2]) == 0 then return 0 end
 return redis.call('HSETNX', KEYS[1], 'category_id', ARGV[1])
 """
-#: Floor-at-zero ``HINCRBY -1`` on one hash field, atomic (#21984).
-_FLOOR_DECR_LUA = """
-local c = tonumber(redis.call('HGET', KEYS[1], ARGV[1]))
-if c and c > 0 then redis.call('HSET', KEYS[1], ARGV[1], c - 1) end
-return c
-"""
+#: Floor-at-zero ``HINCRBY -1`` on one hash field, atomic (#21984): the shared script, which the KB counters use too.
+_FLOOR_DECR_LUA = FLOORED_ADD_LUA
 
 
 def _is_held(raw: Any) -> bool:

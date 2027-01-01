@@ -100,7 +100,10 @@ belongs to that category.  The lookup is case-insensitive.
 - A process of an external connector that ends with an error code makes the run `partial` when it stored
   something and `failed` when it stored nothing; the run's errors name the exit code. Its connection check and
   its source listing fail on an error code too. A process that is stopped because it took too long is reported
-  as a timeout. What the process writes about errors is shown with credentials masked.
+  as a timeout. What the process writes about errors is shown with credentials masked: what is shaped like
+  one, and the connector's own stored values as they stand. Of `source_config` that is every value of 8
+  characters or more that has a letter and something else, such as an address or a token, and of a setting named
+  like a credential every value of 4 or more. A plain word, a number or a date under another name is not masked.
 - Jira Cloud is listed through `/rest/api/3/search/jql`, which refuses a query without a search
   restriction. Without project keys a full run therefore asks for `updated >= "1970-01-01"`. A `jql`
   override must carry a restriction of its own.
