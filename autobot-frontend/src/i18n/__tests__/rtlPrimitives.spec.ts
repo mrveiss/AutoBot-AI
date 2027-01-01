@@ -30,6 +30,7 @@ async function render(component: Component, options: Record<string, unknown>) {
   await flushPromises()
 }
 
+// not the kit's rekaTestEnv: it imports `vitest` from libs/, where CI has installed nothing when the app's tests run
 async function press(target: Element | null, key: string) {
   expect(target, `no element to press ${key} on`).not.toBeNull()
   target!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
@@ -69,10 +70,10 @@ describe('Tier-1 primitives in Arabic', () => {
     expect(t('common.save')).toMatch(/[\u0600-\u06FF]/)
   })
 
-  it('BaseTooltip', async () => {
+  it('BaseTooltip has no direction of its own: it inherits the document element\'s', async () => {
     await render(BaseTooltip, { props: { text: t('common.save') }, slots: { default: button } })
     expect(find('[role="tooltip"]')?.textContent?.trim()).toBe(t('common.save'))
-    expect(directionOf('[role="tooltip"]')).toBe('rtl')
+    expect(find('[role="tooltip"]')?.closest('[dir]')).toBe(document.documentElement)
   })
 
   it('BasePopover', async () => {
@@ -88,10 +89,15 @@ describe('Tier-1 primitives in Arabic', () => {
     expect(directionOf('[role="menu"]')).toBe('rtl')
   })
 
-  it('BaseAccordion', async () => {
-    await render(BaseAccordion, { props: { items: [{ value: 'a', label: t('common.name') }] } })
-    expect(find('button')?.textContent?.trim()).toBe(t('common.name'))
-    expect(directionOf('button')).toBe('rtl')
+  it('BaseAccordion: a horizontal one moves on to the next section with ArrowLeft', async () => {
+    const items = ['common.name', 'common.refresh'].map((key) => ({ value: key, label: t(key) }))
+    await render(BaseAccordion, { props: { items, orientation: 'horizontal' } })
+    const triggers = () => Array.from(document.querySelectorAll<HTMLElement>('button'))
+    expect(triggers()[0].textContent?.trim()).toBe(t('common.name'))
+
+    triggers()[0].focus()
+    await press(triggers()[0], 'ArrowLeft')
+    expect(document.activeElement).toBe(triggers()[1])
   })
 
   it('BaseSelectMenu', async () => {

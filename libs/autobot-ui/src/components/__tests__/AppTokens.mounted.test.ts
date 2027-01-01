@@ -106,7 +106,7 @@ const PRIMITIVES: Primitive[] = [
   },
 ]
 
-/** The `color`, `background`, border, shadow and size declarations that reach *element*, cascaded. */
+/** Every declaration of the component's stylesheet that reaches *element* at rest, cascaded. */
 function reaching(element: Element, source: string): Map<string, string> {
   const css = source.split('<style')[1].replace(/^[^>]*>/, '').split('</style>')[0]
   const won = new Map<string, { value: string; rank: number }>()
