@@ -491,3 +491,93 @@ register_env_var(
 
 from autobot_shared import env_registry_agent_tools  # noqa: E402,F401 -- registers #19729 vars; see its docstring
 from autobot_shared import env_registry_ledger  # noqa: E402,F401 -- registers #18391 vars; see its docstring
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_A2A_SECRET",
+        type=str,
+        default="",
+        description="Secret that signs A2A agent cards.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_A2A_CARD_TTL",
+        type=int,
+        default=3600,
+        description="Seconds a signed A2A card counts as fresh.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_A2A_CUSTOMER_ID_PATTERN",
+        type=str,
+        default="",
+        description="Extra regular expression for customer ids the A2A PII filter masks.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_GUARD_PROFILE",
+        type=str,
+        default="standard",
+        description="Agent loop guard profile.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_GUARD_REQUIRE_APPROVAL",
+        type=bool,
+        default=None,
+        description="Require approval for sensitive tools. Unset: the guard profile decides.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_GUARD_VERIFIER",
+        type=bool,
+        default=None,
+        description="Verify actions before they run. Unset: the guard profile decides.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_GUARD_STAGNATION_HALT",
+        type=bool,
+        default=None,
+        description="Halt a stagnating loop. Unset: the guard profile decides.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_GUARD_ABSTAIN",
+        type=bool,
+        default=None,
+        description="Abstain on low confidence. Unset: the guard profile decides.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_GUARD_MAX_IDENTICAL",
+        type=int,
+        default=None,
+        description="Identical tool calls allowed in a row. Unset: the guard profile decides.",
+        component="backend",
+    )
+)
