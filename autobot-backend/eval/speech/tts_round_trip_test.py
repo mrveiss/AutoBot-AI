@@ -8,7 +8,7 @@ import types
 
 import pytest
 
-from eval.speech.tts_round_trip import load_sentences, measure
+from eval.speech.tts_round_trip import load_sentences, measure_round_trip
 from media.audio.recorded_model import ModelChoice, note_used
 from testkit.tts_worker_template import load_tts_worker_template
 from voice_processing.providers import TranscriptionUnavailableError
@@ -58,7 +58,7 @@ _UP = {"model_loaded": True, "engine": "e", "engine_version": "1.0", "default_vo
 @pytest.mark.asyncio
 async def test_rates_are_per_voice_and_language_over_every_run():
     ear = _Ear()
-    report = await measure(_Worker(_UP), ear, _SENTENCES, [""], 3)
+    report = await measure_round_trip(_Worker(_UP), ear, _SENTENCES, [""], 3)
     english, latvian = report["results"]
     assert (english["voice"], english["language"], english["word_error_rate"]) == ("v", "en", 0.25)
     assert english["spread"] == {"lowest": 0.25, "highest": 0.25}
@@ -79,7 +79,7 @@ async def test_rates_are_per_voice_and_language_over_every_run():
     ],
 )
 async def test_another_recogniser_or_model_makes_the_run_incomplete(ear, why):
-    report = await measure(_Worker(_UP), ear, _SENTENCES, [""], 3)
+    report = await measure_round_trip(_Worker(_UP), ear, _SENTENCES, [""], 3)
     assert report["status"] == "incomplete"
     assert any(why in reason for reason in report["reasons"])
 
@@ -87,14 +87,14 @@ async def test_another_recogniser_or_model_makes_the_run_incomplete(ear, why):
 @pytest.mark.asyncio
 async def test_a_named_recogniser_is_the_expected_one():
     named = {"en": "local-ear", "lv": "local-ear"}
-    report = await measure(_Worker(_UP), _Ear(first="first-ear"), _SENTENCES, [""], 1, named)
+    report = await measure_round_trip(_Worker(_UP), _Ear(first="first-ear"), _SENTENCES, [""], 1, named)
     assert (report["status"], report["reasons"]) == ("complete", [])
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("health", [None, {"model_loaded": False}])
 async def test_a_worker_that_cannot_render_is_a_failure_with_no_rate(health):
-    report = await measure(_Worker(health), _Ear(), _SENTENCES, [""], 1)
+    report = await measure_round_trip(_Worker(health), _Ear(), _SENTENCES, [""], 1)
     assert report["status"] == "failed"
     assert "zero sentences" in report["reason"]
     assert "results" not in report
@@ -102,7 +102,7 @@ async def test_a_worker_that_cannot_render_is_a_failure_with_no_rate(health):
 
 @pytest.mark.asyncio
 async def test_no_local_recogniser_is_said_and_scores_nothing():
-    report = await measure(_Worker(_UP), _Ear(available=False), _SENTENCES, [""], 1)
+    report = await measure_round_trip(_Worker(_UP), _Ear(available=False), _SENTENCES, [""], 1)
     assert report["status"] == "failed"
     assert "no local recogniser" in report["reason"]
     assert [r["word_error_rate"] for r in report["results"]] == [None, None]
@@ -110,7 +110,7 @@ async def test_no_local_recogniser_is_said_and_scores_nothing():
 
 @pytest.mark.asyncio
 async def test_renders_that_fail_are_counted_with_their_reason():
-    report = await measure(_Worker(_UP, TimeoutError()), _Ear(), _SENTENCES, [""], 1)
+    report = await measure_round_trip(_Worker(_UP, TimeoutError()), _Ear(), _SENTENCES, [""], 1)
     assert report["skip_reasons"] == {"could not reach the worker": 2}
 
 

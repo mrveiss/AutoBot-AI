@@ -168,7 +168,7 @@ async def _measure_voices(client, registry, sentences: list[dict], voices: list[
     return results, skipped
 
 
-async def measure(client, registry, sentences: list[dict], voices: list[str], runs: int, named=None) -> dict:
+async def measure_round_trip(client, registry, sentences: list[dict], voices: list[str], runs: int, named=None) -> dict:
     """The report of the round trip; ``status`` is failed when the worker is not there or nothing is scored."""
     health = await client.health()
     if not health or not health.get("model_loaded"):
@@ -213,7 +213,7 @@ async def _run(args: argparse.Namespace) -> dict:
 
     initialize_providers()
     try:
-        return await measure(
+        return await measure_round_trip(
             get_tts_client(),
             get_speech_provider_registry(),
             load_sentences(),

@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from eval.speech.meeting_set import SetUnreadable, load_set
-from eval.speech.meetings import measure
+from eval.speech.meetings import measure_meetings
 from eval.speech.report import emit
 from media.audio import recorded_model
 from media.audio.diarization_service import SpeakerSegment
@@ -138,7 +138,7 @@ def test_no_folder_is_said(tmp_path):
 
 @pytest.mark.asyncio
 async def test_rates_are_reported_with_the_models_and_no_words(tmp_path):
-    report = await measure(_Transcriber(), *load_set(_set(tmp_path, {}, {"public": False})))
+    report = await measure_meetings(_Transcriber(), *load_set(_set(tmp_path, {}, {"public": False})))
     assert (report["status"], report["scored"], len(report["skipped"])) == ("incomplete", 1, 1)
     assert report["word_error_rate"] == 0.25
     assert report["speaker_error_rate"] == 0.0
@@ -163,7 +163,7 @@ async def test_rates_are_reported_with_the_models_and_no_words(tmp_path):
     ],
 )
 async def test_another_recogniser_or_model_makes_the_run_incomplete(tmp_path, transcriber, why):
-    report = await measure(transcriber, *load_set(_set(tmp_path, {})))
+    report = await measure_meetings(transcriber, *load_set(_set(tmp_path, {})))
     assert report["status"] == "incomplete"
     assert why in report["reasons"][0]
     assert emit(report, None) == 1
@@ -171,7 +171,7 @@ async def test_another_recogniser_or_model_makes_the_run_incomplete(tmp_path, tr
 
 @pytest.mark.asyncio
 async def test_a_named_recogniser_is_the_expected_one(tmp_path):
-    report = await measure(_Transcriber(engine="stand-in"), *load_set(_set(tmp_path, {})), {"lv": "stand-in"})
+    report = await measure_meetings(_Transcriber(engine="stand-in"), *load_set(_set(tmp_path, {})), {"lv": "stand-in"})
     assert (report["status"], report["reasons"]) == ("complete", [])
 
 
@@ -184,14 +184,14 @@ def test_a_report_that_cannot_be_saved_is_no_measurement(tmp_path, capsys):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("transcriber", [_Transcriber(status="failed"), _Transcriber(failed_turns=1)])
 async def test_a_recording_processed_in_part_gives_no_rate(tmp_path, transcriber):
-    report = await measure(transcriber, *load_set(_set(tmp_path, {})))
+    report = await measure_meetings(transcriber, *load_set(_set(tmp_path, {})))
     assert (report["status"], report["scored"], report["not_scored"]) == ("failed", 0, 1)
     assert "word_error_rate" not in report
 
 
 @pytest.mark.asyncio
 async def test_an_empty_set_is_a_failure(tmp_path):
-    report = await measure(_Transcriber(), *load_set(_set(tmp_path)))
+    report = await measure_meetings(_Transcriber(), *load_set(_set(tmp_path)))
     assert report["status"] == "failed"
     assert "word_error_rate" not in report
 
@@ -266,7 +266,7 @@ async def test_discarded_text_reaches_no_log(tmp_path, monkeypatch, caplog):
     caplog.set_level(logging.INFO, logger="voice_processing.hallucination_filter")
     local = _Provider("local-ear", ["one two", "[birch reeds]"])  # a bare tag: the filter discards and quotes it
     orchestrator = _pipeline(local, _Provider("elsewhere", ["one two"], external=True))
-    report = await measure(orchestrator, *load_set(_set(tmp_path, {"language": "lv"})))
+    report = await measure_meetings(orchestrator, *load_set(_set(tmp_path, {"language": "lv"})))
     assert report["recordings"][0]["noise_turns"] == 1
     assert "dropped as noise" in caplog.text  # the run's log is captured
     assert "birch reeds" not in caplog.text

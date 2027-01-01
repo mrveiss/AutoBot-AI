@@ -183,7 +183,7 @@ def _succeeded(orchestrator, tally: _Tally, skipped: list) -> dict:
     }
 
 
-async def measure(orchestrator, recordings: list[Recording], skipped: list, named: dict | None = None) -> dict:
+async def measure_meetings(orchestrator, recordings: list[Recording], skipped: list, named: dict | None = None) -> dict:
     """Score every recording; the first that cannot be processed whole fails the run."""
     total = len(recordings) + len(skipped)
     if not recordings:
@@ -214,7 +214,7 @@ async def _run(args: argparse.Namespace) -> dict:
     named = dict(args.recogniser)
     choice = general_model_only() if args.general_model else contextlib.nullcontext()
     with choice:
-        report = await measure(get_transcriber_orchestrator(), recordings, skipped, named)
+        report = await measure_meetings(get_transcriber_orchestrator(), recordings, skipped, named)
     return {**report, "settings": _settings(args.general_model, named)}
 
 
