@@ -12,6 +12,8 @@ feature envy, circular dependencies, and more.
 Issue: #221
 """
 
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 
@@ -33,6 +35,7 @@ from api.schemas_code import (
 from api.user_management.dependencies import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.path_http import PATH_REFUSED_DETAIL, PATH_REFUSED_STATUS, require_project_path
 from autobot_shared.singleton_factory import async_lazy_singleton
 
 # #16375: nine routes, seven of them POST, all reachable anonymously. These
@@ -84,6 +87,14 @@ async def _build_detector():
 _get_detector = async_lazy_singleton(_build_detector)
 
 
+def _project_request(request: AntiPatternAnalysisRequest) -> AntiPatternAnalysisRequest:
+    """Keep ``root_path`` in the project and out of source checkouts, and the glob patterns below it (#12358)."""
+    if any(Path(pattern).is_absolute() or ".." in Path(pattern).parts for pattern in request.patterns):
+        raise HTTPException(status_code=PATH_REFUSED_STATUS, detail=PATH_REFUSED_DETAIL)
+    request.root_path = require_project_path(request.root_path)
+    return request
+
+
 # ============ Health Score Helpers (Issue #315) ============
 
 
@@ -109,7 +120,7 @@ def _get_health_grade(score: float) -> tuple:
     operation="analyze_anti_patterns",
     error_code_prefix="ANTI_PATTERN",
 )
-async def analyze_anti_patterns(request: AntiPatternAnalysisRequest):
+async def analyze_anti_patterns(request: AntiPatternAnalysisRequest = Depends(_project_request)):
     """
     Analyze codebase for anti-patterns.
 
@@ -202,7 +213,7 @@ async def get_cached_analysis():
     operation="detect_god_classes",
     error_code_prefix="ANTI_PATTERN",
 )
-async def detect_god_classes(request: AntiPatternAnalysisRequest):
+async def detect_god_classes(request: AntiPatternAnalysisRequest = Depends(_project_request)):
     """
     Detect only God Class anti-patterns.
 
@@ -248,7 +259,7 @@ async def detect_god_classes(request: AntiPatternAnalysisRequest):
     operation="detect_circular_dependencies",
     error_code_prefix="ANTI_PATTERN",
 )
-async def detect_circular_dependencies(request: AntiPatternAnalysisRequest):
+async def detect_circular_dependencies(request: AntiPatternAnalysisRequest = Depends(_project_request)):
     """
     Detect circular dependencies in the codebase.
 
@@ -289,7 +300,7 @@ async def detect_circular_dependencies(request: AntiPatternAnalysisRequest):
     operation="detect_feature_envy",
     error_code_prefix="ANTI_PATTERN",
 )
-async def detect_feature_envy(request: AntiPatternAnalysisRequest):
+async def detect_feature_envy(request: AntiPatternAnalysisRequest = Depends(_project_request)):
     """
     Detect Feature Envy anti-pattern.
 
@@ -330,7 +341,7 @@ async def detect_feature_envy(request: AntiPatternAnalysisRequest):
     operation="detect_code_smells",
     error_code_prefix="ANTI_PATTERN",
 )
-async def detect_code_smells(request: AntiPatternAnalysisRequest):
+async def detect_code_smells(request: AntiPatternAnalysisRequest = Depends(_project_request)):
     """
     Detect general code smells.
 
@@ -381,7 +392,7 @@ async def detect_code_smells(request: AntiPatternAnalysisRequest):
     operation="detect_dead_code",
     error_code_prefix="ANTI_PATTERN",
 )
-async def detect_dead_code(request: AntiPatternAnalysisRequest):
+async def detect_dead_code(request: AntiPatternAnalysisRequest = Depends(_project_request)):
     """
     Detect potentially dead (unreferenced) code.
 
@@ -422,7 +433,7 @@ async def detect_dead_code(request: AntiPatternAnalysisRequest):
     operation="get_health_score",
     error_code_prefix="ANTI_PATTERN",
 )
-async def get_health_score(request: AntiPatternAnalysisRequest):
+async def get_health_score(request: AntiPatternAnalysisRequest = Depends(_project_request)):
     """
     Get codebase health score based on anti-pattern analysis.
 
