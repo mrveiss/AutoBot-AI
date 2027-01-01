@@ -61,6 +61,7 @@ class ONNXModelManager(OpenVINODeviceSelectionMixin, ModelConversionMixin):
         self._model_configs: Dict[str, Dict] = {}
         self._lock = asyncio.Lock()
         self._selected_device: str | None = None
+        self._session_devices: Dict[str, str | None] = {}  # per loaded model (#24280)
         self._available_providers: List[str] = []
         self._initialized = False
         self._openvino_device: str = "CPU"  # NPU, GPU, or CPU
@@ -149,12 +150,14 @@ class ONNXModelManager(OpenVINODeviceSelectionMixin, ModelConversionMixin):
             actual_providers = session.get_providers()
             logger.info(f"Session created with providers: {actual_providers}")
 
-            self._record_session_device(providers, actual_providers)
+            self._record_session_device(model_name, providers, actual_providers)
 
             self._sessions[model_name] = session
             self._model_configs[model_name] = SUPPORTED_MODELS.get(model_name, {})
 
-            logger.info(f"Model {model_name} loaded successfully on {self.selected_device or 'an unconfirmed device'}")
+            logger.info(
+                f"Model {model_name} loaded successfully on {self.device_of(model_name) or 'an unconfirmed device'}"
+            )
             return True
 
         except Exception as e:
@@ -217,6 +220,10 @@ class ONNXModelManager(OpenVINODeviceSelectionMixin, ModelConversionMixin):
         """What was selected last (NPU, GPU, DirectML, CUDA or CPU); None when unknown or only assumed."""
         return self._selected_device
 
+    def device_of(self, model_name: str) -> str | None:
+        """The device of this model's session; None without a session or when it was only assumed."""
+        return self._session_devices.get(model_name)
+
     def get_device_info(self) -> Dict[str, Any]:
         """Get information about the selected device and available providers"""
         try:
@@ -225,7 +232,7 @@ class ONNXModelManager(OpenVINODeviceSelectionMixin, ModelConversionMixin):
             # Every name of a device below is None, and every flag False, when the selection is not known
             selected = self.selected_device
             selected_full_name = self._device_full_names.get(selected, selected)
-            listed = self._openvino_device if selected else None
+            listed = None if self._devices_unlisted or not selected else self._openvino_device
 
             info = {
                 "selected_device": selected,

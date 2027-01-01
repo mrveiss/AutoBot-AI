@@ -40,13 +40,15 @@ class WorkerRoutesMixin:
     def device_in_use(self, model_name: str | None = None) -> str | None:
         """The one name of the device in use (#24280): what the model manager selected, else None.
 
-        None when nothing was selected or the selection was only assumed. A loaded model keeps the name it was
-        loaded with, because parallel mode puts workloads on different devices.
+        None when nothing was selected or the selection was only assumed. A model has the device of its own
+        session, because parallel mode puts workloads on different devices.
         """
         if self._model_manager is None:
             return None
-        model = self.loaded_models.get(model_name, {}) if model_name else {}
-        return model["device"] if "device" in model else self._model_manager.selected_device
+        if not model_name:
+            return self._model_manager.selected_device
+        model = self.loaded_models.get(model_name, {})
+        return model["device"] if "device" in model else self._model_manager.device_of(model_name)
 
     def setup_routes(self):
         """Register all API routes. Issue #2346: decomposed from monolithic method."""
@@ -163,7 +165,8 @@ class WorkerRoutesMixin:
                     info["model_manager_error"] = "Failed to retrieve model manager info"
             else:
                 info["model_manager"] = None
-            info["selected_device"] = self.device_in_use()
+            # From the same snapshot: a load in another thread may change the selection in between (#24280)
+            info["selected_device"] = (info.get("model_manager") or {}).get("selected_device")
 
             # Add loaded models with their device info
             info["loaded_models"] = {
@@ -255,13 +258,12 @@ class WorkerRoutesMixin:
         try:
             start_time = time.time()
             async with self.task_stats.task():
-                embeddings, mock = await self._generate_npu_embeddings_with_origin(
+                embeddings, mock, device = await self._generate_npu_embeddings_with_origin(
                     texts, model_name, use_cache, optimization_level
                 )
             processing_time = (time.time() - start_time) * 1000
 
             model_info = self.loaded_models.get(model_name, {})
-            device = self.device_in_use(model_name)
             real_inference = model_info.get("real_inference", False)
 
             return {
@@ -290,7 +292,7 @@ class WorkerRoutesMixin:
         try:
             start_time = time.time()
             async with self.task_stats.task():
-                results = await self.perform_semantic_search(
+                results, device = await self.perform_semantic_search(
                     query_text,
                     document_embeddings,
                     document_metadata,
@@ -305,7 +307,7 @@ class WorkerRoutesMixin:
                 "documents_searched": len(document_embeddings),
                 "results_returned": len(results),
                 "processing_time_ms": processing_time,
-                "device": self.device_in_use("nomic-embed-text"),
+                "device": device,
             }
         except Exception as e:
             logger.error(f"Semantic search failed: {e}")

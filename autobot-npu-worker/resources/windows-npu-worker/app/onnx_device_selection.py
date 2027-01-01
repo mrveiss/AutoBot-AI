@@ -125,8 +125,8 @@ class OpenVINODeviceSelectionMixin:
             self._openvino_device = "CPU"
             self._devices_unlisted = True
 
-    def _record_session_device(self, providers: list, actual_providers: List[str]) -> None:
-        """Set the selection from the provider the new session really uses.
+    def _record_session_device(self, model_name: str, providers: list, actual_providers: List[str]) -> None:
+        """Keep the device of the new session, from the provider it really uses, and make it the selection.
 
         Runs in the loading thread, so the selection is written once: a reader never sees a guess half recorded.
         """
@@ -139,6 +139,7 @@ class OpenVINODeviceSelectionMixin:
             device = "CUDA"
         else:
             device = "CPU"
+        self._session_devices[model_name] = device
         self._selected_device = device
 
     def _get_device_for_model_type(self, model_type: str = "default") -> str:

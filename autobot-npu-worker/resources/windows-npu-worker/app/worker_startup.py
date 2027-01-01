@@ -318,14 +318,14 @@ class WorkerStartupMixin:
 
                     if success:
                         device_info = self._model_manager.get_device_info()
-                        device = self.device_in_use()
+                        device = self.device_in_use(model_name)
 
                         self.loaded_models[model_name] = {
                             "loaded_at": datetime.now().isoformat(),
                             "load_time": time.time() - start_time,
                             "device": device,
                             "size_mb": self.estimate_model_size(model_name),
-                            "optimized_for_npu": device_info.get("is_npu", False) or device_info.get("is_gpu", False),
+                            "optimized_for_npu": device == "NPU",
                             "optimization_level": optimization_level,
                             "precision": self.npu_optimization.get("precision", DEFAULT_NPU_PRECISION),
                             "real_inference": True,

@@ -56,9 +56,11 @@ def test_health_and_stats_hold_only_what_was_counted(path):
 
 def test_the_loaded_models_keep_their_shared_name_and_no_sleep_is_a_load_time():
     client = TestClient(_worker().app)
+    client.post("/model/load", params={"model_name": "other-3b"})  # the script's own load, and its own estimate
 
-    assert reported_loaded_models(client.get("/health").json()) == ["m"]
-    assert client.get("/stats").json()["loaded_models"] == {"m": {"estimated_size_mb": 800, "last_used": "never"}}
+    assert reported_loaded_models(client.get("/health").json()) == ["m", "other-3b"]
+    loaded = client.get("/stats").json()["loaded_models"]
+    assert loaded["other-3b"] == {"estimated_size_mb": 2000, "last_used": "never"}
 
 
 @pytest.mark.parametrize("task_type", _TASKS)

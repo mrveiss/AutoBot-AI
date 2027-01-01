@@ -109,7 +109,7 @@ class WorkerMetricsMixin:
 
         # Search benchmark
         start_time = time.time()
-        search_results = await self.perform_semantic_search(
+        search_results, search_device = await self.perform_semantic_search(
             "test query", embeddings, [{"text": text} for text in test_texts], 3, 0.5
         )
         search_time = (time.time() - start_time) * 1000
@@ -118,7 +118,7 @@ class WorkerMetricsMixin:
             "documents_searched": len(embeddings),
             "results_returned": len(search_results),
             "total_time_ms": search_time,
-            "device_used": self.device_in_use("nomic-embed-text"),
+            "device_used": search_device,
         }
 
         return results

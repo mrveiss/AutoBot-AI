@@ -27,7 +27,8 @@ async def test_device_info_with_a_null_device_and_no_manager(monkeypatch):
     info = await client.get_device_info()
 
     assert info is not None
-    assert (info.selected_device, info.device_name, info.is_npu) == ("UNKNOWN", "", False)
+    assert (info.selected_device, info.device_name) == ("UNKNOWN", "")
+    assert (info.is_npu, info.is_gpu, info.is_cpu) == (False, False, False)
 
 
 async def test_an_embedding_answer_with_a_null_device(monkeypatch):

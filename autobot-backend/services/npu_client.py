@@ -238,7 +238,7 @@ class NPUClient:
                         available_devices=data.get("available_devices", []),
                         is_npu=manager.get("is_npu", False),
                         is_gpu=manager.get("is_gpu", False),
-                        is_cpu=manager.get("is_cpu", True),
+                        is_cpu=manager.get("is_cpu", False),
                         real_inference=data.get("real_inference_enabled", False),
                         device_name=manager.get("device_name") or "",
                     )

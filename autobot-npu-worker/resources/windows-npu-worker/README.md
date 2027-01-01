@@ -175,6 +175,8 @@ Utilization, temperature and power are not in the answer, because the worker can
 `device`, here and in every other answer, is the device the model manager selected (`NPU`, `GPU`, `GPU.1`, `DirectML`,
 `CUDA` or `CPU`). It is `null` when that is not known, for example when the `openvino` package is missing and the
 device could only be assumed. `npu_available` is true for a GPU too; `npu_present` says whether an NPU was listed.
+An answer about embeddings names the device that made the vectors, cached ones included, and `null` when they do not
+share one. `optimized_for_npu` is true only for a model whose session is on the NPU.
 
 ### Performance Benchmark
 ```powershell

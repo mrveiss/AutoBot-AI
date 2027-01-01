@@ -54,12 +54,21 @@ class _Worker(
         self._register_model_routes()
 
 
-def _runtime(monkeypatch, providers: list[str], devices: list[str] | None, parallel: dict | None = None) -> None:
-    """A machine with these ONNX Runtime providers; ``devices`` None is one without the ``openvino`` package."""
+def _runtime(
+    monkeypatch,
+    providers: list[str],
+    devices: list[str] | None,
+    parallel: dict | None = None,
+    fallback: list[str] | None = None,
+) -> None:
+    """A machine with these ONNX Runtime providers; ``devices`` None is one without the ``openvino`` package.
+
+    A session uses every provider it asked for, unless ``fallback`` names the ones it ended up with.
+    """
 
     def _session(_path, sess_options, providers):
         names = [entry if isinstance(entry, str) else entry[0] for entry in providers]
-        return SimpleNamespace(get_providers=lambda: names)
+        return SimpleNamespace(get_providers=lambda: fallback or names)
 
     ort = SimpleNamespace(
         get_available_providers=lambda: providers,
@@ -131,6 +140,7 @@ async def test_a_worker_on_a_gpu_never_says_npu(monkeypatch, tmp_path):
 
     assert worker.npu_available is True  # it counts a GPU, which is why the answers said "NPU"
     assert named == dict.fromkeys(named, "GPU")
+    assert _optimized(worker) is False  # optimized for a GPU is not optimized for an NPU
 
 
 async def test_a_directml_worker_names_directml_and_no_npu(monkeypatch, tmp_path):
@@ -173,6 +183,48 @@ async def test_parallel_mode_names_the_device_of_the_workload(monkeypatch, tmp_p
         _runtime(monkeypatch, [_OPENVINO], ["CPU", "GPU.1", "NPU"], parallel)
         assert worker._model_manager.get_device_info()["is_npu"] is False  # the default device is the NPU
         assert _optimized(worker) is False
+
+
+async def test_a_model_loaded_again_keeps_the_device_of_its_session(monkeypatch, tmp_path):
+    parallel = {"enabled": True, "embedding_device": "GPU.1", "chat_device": "NPU", "fallback_device": "CPU"}
+    with _WORKER.active():
+        _runtime(monkeypatch, [_OPENVINO], ["CPU", "GPU.1", "NPU"], parallel)
+        first = await _loaded_worker(tmp_path, [_OPENVINO])
+        await first.load_and_optimize_model("llama-chat")
+        second = _Worker(first._model_manager)  # has no record yet; the manager already has the session
+        await second.load_and_optimize_model(_MODEL)
+
+    assert first.loaded_models["llama-chat"]["device"] == "NPU"
+    assert second.loaded_models[_MODEL]["device"] == "GPU.1"
+    assert second.loaded_models[_MODEL]["optimized_for_npu"] is False
+
+
+async def test_a_load_during_device_info_does_not_split_the_answer(monkeypatch, tmp_path):
+    with _WORKER.active():
+        _runtime(monkeypatch, [_OPENVINO], ["CPU", "NPU"])
+        worker = await _loaded_worker(tmp_path, [_OPENVINO])
+        manager = worker._model_manager
+        snapshot = manager.get_device_info
+
+        def _then_another_load():
+            info = snapshot()
+            manager._selected_device = "GPU"  # what the loading thread writes
+            return info
+
+        manager.get_device_info = _then_another_load
+        detail = TestClient(worker.app).get("/device-info").json()
+
+    assert (detail["selected_device"], detail["model_manager"]["selected_device"]) == ("NPU", "NPU")
+
+
+async def test_a_session_that_fell_back_does_not_bring_the_assumed_device_back(monkeypatch, tmp_path):
+    with _WORKER.active():
+        _runtime(monkeypatch, [_OPENVINO], None, fallback=["CPUExecutionProvider"])
+        worker = await _loaded_worker(tmp_path, [_OPENVINO])
+        info = worker._model_manager.get_device_info()
+
+    assert (worker.device_in_use(_MODEL), info["selected_device"]) == ("CPU", "CPU")
+    assert (info["is_npu"], info["openvino_device"], info["device_name"]) == (False, None, "CPU")
 
 
 async def test_a_mock_model_runs_on_no_device(monkeypatch):
