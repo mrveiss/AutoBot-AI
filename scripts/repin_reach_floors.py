@@ -446,9 +446,9 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse(argv)
-    from repo_tests.machine_slot import acquire  # noqa: PLC0415 - _ROOT is on the path only from here
+    from repo_tests.machine_slot import wait_for_machine_slot  # noqa: PLC0415 - _ROOT is on the path only from here
 
-    acquire()
+    wait_for_machine_slot()
     declarations, failures = _declarations()
     if failures:
         _report_import_failures(failures)

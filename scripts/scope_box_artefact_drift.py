@@ -234,7 +234,7 @@ class Finding:
 
 
 @dataclass
-class Reach:
+class SweepReach:
     """What the sweep touched. Asserted on instead of the findings (see the floors)."""
 
     issues: int = 0
@@ -385,7 +385,7 @@ class ReachError(RuntimeError):
     """Raised when the sweep did not reach enough of the backlog for its answer to mean anything."""
 
 
-def findings_for_issue(number: int, body: Optional[str], index: TreeIndex, reach: Reach) -> List[Finding]:
+def findings_for_issue(number: int, body: Optional[str], index: TreeIndex, reach: SweepReach) -> List[Finding]:
     """Every disagreement between one issue's unchecked boxes and the tree."""
     findings: List[Finding] = []
     boxes = iter_boxes(body)
@@ -413,9 +413,9 @@ def _classify(number: int, box: Box, token: Token, index: TreeIndex) -> List[Fin
     return []
 
 
-def sweep(issues: Iterable[Dict[str, Any]], index: TreeIndex) -> Tuple[List[Finding], Reach]:
+def sweep_issue_payloads(issues: Iterable[Dict[str, Any]], index: TreeIndex) -> Tuple[List[Finding], SweepReach]:
     """Every finding across a stream of issue payloads, alongside the reach that produced it."""
-    reach = Reach()
+    reach = SweepReach()
     findings: List[Finding] = []
     for issue in issues:
         number = issue.get("number")
@@ -426,7 +426,7 @@ def sweep(issues: Iterable[Dict[str, Any]], index: TreeIndex) -> Tuple[List[Find
     return findings, reach
 
 
-def enforce_reach(reach: Reach) -> None:
+def enforce_reach(reach: SweepReach) -> None:
     """Raise unless the sweep touched enough of the backlog for a clean answer to assert anything.
 
     Bound to reach, never to findings: a run whose markdown parser broke reads
@@ -511,7 +511,7 @@ def _paginate_open_issues(api: GitHubApi) -> Iterator[Dict[str, Any]]:
     raise ReachError(f"issue list exceeded {MAX_PAGES} pages -- refusing a partial read")
 
 
-def report_lines(findings: Sequence[Finding], reach: Reach) -> List[str]:
+def report_lines(findings: Sequence[Finding], reach: SweepReach) -> List[str]:
     """The human report: reach first, so a small finding count is read against what produced it."""
     present = [f for f in findings if f.direction == DIRECTION_PRESENT]
     absent = [f for f in findings if f.direction == DIRECTION_ABSENT]
@@ -529,7 +529,7 @@ def report_lines(findings: Sequence[Finding], reach: Reach) -> List[str]:
     return lines
 
 
-def _as_payload(findings: Sequence[Finding], reach: Reach) -> Dict[str, Any]:
+def _as_payload(findings: Sequence[Finding], reach: SweepReach) -> Dict[str, Any]:
     return {
         "reach": {"issues": reach.issues, "boxes": reach.boxes, "unchecked": reach.unchecked, "tokens": reach.tokens},
         "findings": [
@@ -579,7 +579,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     api = GitHubApi(token=token, repository=args.repo)
     try:
         index = index_from_checkout(Path(args.repo_root))
-        findings, reach = sweep(_paginate_open_issues(api), index)
+        findings, reach = sweep_issue_payloads(_paginate_open_issues(api), index)
         enforce_reach(reach)
     except ReachError as exc:
         logger.error("refusing to report on a population this sweep did not reach: %s", exc)

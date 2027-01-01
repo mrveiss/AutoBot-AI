@@ -522,7 +522,7 @@ def _labeled(at: str) -> list[dict]:
 
 def test_the_sweep_clears_only_the_issue_holding_trusted_evidence() -> None:
     client, fake = _client(_sweep_data({101: [_owner()], 102: [_owner(body="looks done")]}))
-    assert ln.run_sweep(client) == [101]
+    assert ln.sweep_evidence_labels(client) == [101]
     assert fake.writes == [("DELETE", f"/repos/{REPO}/issues/101/labels/{ln.EVIDENCE_LABEL}", None)]
 
 
@@ -539,19 +539,19 @@ def test_the_sweep_clears_only_the_issue_holding_trusted_evidence() -> None:
 )
 def test_the_sweep_keeps_the_label_on_a_comment_that_does_not_qualify(comment: dict) -> None:
     client, fake = _client(_sweep_data({101: [comment]}, labelled=(101,)))
-    assert ln.run_sweep(client) == []
+    assert ln.sweep_evidence_labels(client) == []
     assert fake.writes == []
 
 
 def test_the_sweep_with_nothing_labelled_writes_nothing() -> None:
     client, fake = _client(_sweep_data({}, labelled=()))
-    assert ln.run_sweep(client) == []
+    assert ln.sweep_evidence_labels(client) == []
     assert fake.writes == []
 
 
 def test_the_sweep_never_touches_a_pull_request() -> None:
     client, fake = _client(_sweep_data({7: [_owner()]}, labelled=(), pr=7))
-    assert ln.run_sweep(client) == []
+    assert ln.sweep_evidence_labels(client) == []
     assert fake.writes == []
 
 
@@ -559,27 +559,27 @@ def test_a_sweep_cut_by_the_page_cap_fails_rather_than_passing(monkeypatch: pyte
     monkeypatch.setattr(ln, "list_issues", lambda client, params: ([], False))
     client, _ = _client(_sweep_data({}))
     with pytest.raises(ln.LandingNoteError):
-        ln.run_sweep(client)
+        ln.sweep_evidence_labels(client)
 
 
 def test_a_table_posted_before_the_label_does_not_clear_it() -> None:
     data = _sweep_data({101: [_owner(at="2026-11-28T08:00:00Z")]}, labelled=(101,))
     client, fake = _client(data)
-    assert ln.run_sweep(client) == []
+    assert ln.sweep_evidence_labels(client) == []
     assert fake.writes == []
 
 
 def test_a_table_posted_after_the_label_clears_it() -> None:
     data = _sweep_data({101: [_owner(at="2026-11-28T08:00:00Z"), _owner(at="2026-11-28T09:30:00Z")]}, labelled=(101,))
     client, _ = _client(data)
-    assert ln.run_sweep(client) == [101]
+    assert ln.sweep_evidence_labels(client) == [101]
 
 
 def test_an_unreadable_label_time_does_not_clear() -> None:
     data = _sweep_data({101: [_owner()]}, labelled=(101,))
     data["events"] = {}
     client, fake = _client(data)
-    assert ln.run_sweep(client) == []
+    assert ln.sweep_evidence_labels(client) == []
     assert fake.writes == []
 
 
@@ -590,4 +590,4 @@ def test_the_landing_note_time_stands_in_when_the_events_are_unreadable() -> Non
     )
     data["events"] = {}
     client, _ = _client(data)
-    assert ln.run_sweep(client) == [101]
+    assert ln.sweep_evidence_labels(client) == [101]

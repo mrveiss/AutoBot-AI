@@ -25,7 +25,7 @@ import re
 
 import pytest
 from repo_tests import _suite_evidence_support as support
-from repo_tests._suite_evidence_support import passing, shard
+from repo_tests._suite_evidence_support import passing, shard_artifact
 
 _M = "repo_tests/m_test.py"
 _LINE = re.compile(r"SKIPPED \[(?P<count>\d+)\] (?P<file>\S+?):(?P<line>\d+): (?P<reason>.+)")
@@ -75,7 +75,7 @@ def _row(file: str, index: int, reason: str) -> str:
 
 def _verdict(tmp_path, skips: list[tuple[str, str]]):
     rows = passing(_M, 5) + [_row(file, i, reason) for i, (file, reason) in enumerate(skips)]
-    return support.verdict(tmp_path, [shard(1, 1, rows)])
+    return support.evidence_verdict(tmp_path, [shard_artifact(1, 1, rows)])
 
 
 def test_exactly_the_skips_the_suite_has_today_are_success_with_skips(tmp_path) -> None:

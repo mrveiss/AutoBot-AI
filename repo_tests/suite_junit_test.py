@@ -32,7 +32,7 @@ import pytest
 import suite_evidence
 import suite_junit
 from repo_tests import _suite_evidence_support as support
-from repo_tests._suite_evidence_support import RUNNER_DIR, passing, shard
+from repo_tests._suite_evidence_support import RUNNER_DIR, passing, shard_artifact
 
 _M = "repo_tests/m_test.py"
 _CHROMA_A = "repo_tests/backup_embeddings_on_real_chroma_19647_test.py"
@@ -168,7 +168,7 @@ def test_a_module_that_does_not_import_is_an_error_on_the_file(tmp_path) -> None
 
 
 def _real_shard(*cases: str, **meta):
-    return shard(1, 1, [*passing(_M, 3), *cases], **meta)
+    return shard_artifact(1, 1, [*passing(_M, 3), *cases], **meta)
 
 
 def test_a_real_chromadb_module_that_cannot_import_the_library_is_red(tmp_path) -> None:
@@ -176,7 +176,7 @@ def test_a_real_chromadb_module_that_cannot_import_the_library_is_red(tmp_path) 
         _collection_skip(_CHROMA_A, _importorskip_text(_CHROMA_A)),
         _collection_skip(_CHROMA_B, _module_skip_text(_CHROMA_B, _STUB_REASON)),
     )
-    result = support.verdict(tmp_path, [_real_shard(*cases, required_files=[_M, _CHROMA_A, _CHROMA_B])])
+    result = support.evidence_verdict(tmp_path, [_real_shard(*cases, required_files=[_M, _CHROMA_A, _CHROMA_B])])
     assert result["status"] == "failure"
     assert result["skip_classes"] == {"covered-by-dedicated-step": 1, "equivalent-to-suite": 0, "unreviewed": 1}
     assert [s["allowed"] for s in result["skipped_tests"]] == [False, True]
@@ -184,13 +184,13 @@ def test_a_real_chromadb_module_that_cannot_import_the_library_is_red(tmp_path) 
 
 def test_a_module_skipped_for_an_unreviewed_reason_is_red(tmp_path) -> None:
     text = _module_skip_text(_CHROMA_A, "somebody added a new reason")
-    result = support.verdict(tmp_path, [_real_shard(_collection_skip(_CHROMA_A, text))])
+    result = support.evidence_verdict(tmp_path, [_real_shard(_collection_skip(_CHROMA_A, text))])
     assert result["status"] == "failure" and result["skip_classes"]["unreviewed"] == 1
 
 
 def test_a_module_that_fails_to_import_is_red(tmp_path) -> None:
     child = '<error message="collection failure">ImportError</error>'
-    result = support.verdict(tmp_path, [_real_shard(_collector(_M, child))])
+    result = support.evidence_verdict(tmp_path, [_real_shard(_collector(_M, child))])
     assert result["status"] == "failure"
     assert f"failed: {_M} (error): collection failure" in result["problems"]
 
@@ -199,7 +199,7 @@ def test_a_module_that_fails_to_import_is_red(tmp_path) -> None:
 
 
 def _result(tmp_path, *cases: str, **meta) -> dict:
-    return support.verdict(tmp_path, [_real_shard(*cases, **meta)])
+    return support.evidence_verdict(tmp_path, [_real_shard(*cases, **meta)])
 
 
 def _red(result: dict, problems: list[str]) -> dict:
@@ -250,7 +250,7 @@ def test_check_exits_non_zero_and_prints_errors_for_a_red_run(tmp_path, capsys) 
 
 
 def test_a_duplicate_shard_number_is_a_problem_naming_the_shard(tmp_path) -> None:
-    first, second = shard(1, 2, passing(_M, 3)), shard(1, 2, passing(_M, 3))
+    first, second = shard_artifact(1, 2, passing(_M, 3)), shard_artifact(1, 2, passing(_M, 3))
     second["meta"]["required_files"] = []
     folder = support.write_shards(tmp_path, [first])
     other = folder / "python-suite-evidence-1b"

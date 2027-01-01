@@ -55,7 +55,7 @@ match so a call wrapped across several lines -- every real call site in this rep
 is -- is captured whole rather than just its opening line. Same technique as
 ``credential_vault_resolution_guard_test.py``'s ``_vault_routed_line_numbers``,
 applied to ``from_pretrained(`` instead of ``resolve_provider_key(``. Source is
-prose-stripped first (:func:`repo_tests.credential_vault_prose_strip.strip_prose`)
+prose-stripped first (:func:`repo_tests.credential_vault_prose_strip.blank_prose`)
 so a docstring merely *mentioning* the API
 (``llm_shared/optimization/hf_quantizer.py:97``, ``AutoConfig.from_pretrained(...)
 .to_dict()`` in an ``Args:`` block) is never counted as a call site.
@@ -112,7 +112,7 @@ import re
 from pathlib import Path
 
 from repo_tests._paths import repo_root
-from repo_tests.credential_vault_prose_strip import UnparseableSourceError, strip_prose
+from repo_tests.credential_vault_prose_strip import UnparseableSourceError, blank_prose
 
 from tools.lint._scan_helpers import tracked_paths
 
@@ -217,7 +217,7 @@ def production_from_pretrained_calls() -> dict[str, list[tuple[int, str]]]:
         except OSError:
             continue
         try:
-            calls = find_from_pretrained_calls(strip_prose(text))
+            calls = find_from_pretrained_calls(blank_prose(text))
         except UnparseableSourceError as exc:
             raise UnparseableSourceError(f"{rel}: {exc}") from exc
         if calls:
@@ -289,7 +289,7 @@ def test_a_docstring_mention_is_not_counted_as_a_call_site() -> None:
         "            ``AutoConfig.from_pretrained(...).to_dict()``.\n"
         '    """\n'
     )
-    assert find_from_pretrained_calls(strip_prose(docstring_only)) == []
+    assert find_from_pretrained_calls(blank_prose(docstring_only)) == []
 
 
 def test_no_unreviewed_splat_kwargs_reach_from_pretrained() -> None:

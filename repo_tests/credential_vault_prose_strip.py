@@ -5,14 +5,14 @@
 """Blank comments and docstrings out of Python source before a text-based scan.
 
 Split out of ``credential_vault_resolution_guard_test.py`` (#15280) to keep that
-guard under its line budget -- :func:`strip_prose` is a general "make a
+guard under its line budget -- :func:`blank_prose` is a general "make a
 text-matching scanner blind to prose" pass, not something credential-specific.
 
 A real credential read cannot live inside a comment or a docstring: Python never
 evaluates either as anything but a no-op. Blanking them before the guard's regex
 runs can therefore only remove false positives, never hide a genuine read. The
 real shape #15267 shipped, ``getattr(config, "brave_search_api_key", "")``, is a
-string used as a call *argument*, not a floating statement -- :func:`strip_prose`
+string used as a call *argument*, not a floating statement -- :func:`blank_prose`
 leaves it untouched, so the guard's regex still catches it.
 
 Two prose shapes need a run of tokens, not a single one, to recognise (#15285):
@@ -158,7 +158,7 @@ def _consume_paren_literal(tokens: list, lines: list[str], index: int) -> int | 
     return close_index + 1
 
 
-def strip_prose(text: str) -> str:
+def blank_prose(text: str) -> str:
     """Blank every comment and *floating* string statement in *text*.
 
     "Floating" means a run of one or more adjacent STRING/f-string literals --

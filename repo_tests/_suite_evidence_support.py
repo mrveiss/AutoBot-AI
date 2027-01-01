@@ -46,7 +46,7 @@ def skipped(file: str, name: str, reason: str) -> str:
     return case(file, name, child=child)
 
 
-def shard(number: int, splits: int, rows: list[str], **meta: Any) -> dict[str, Any]:
+def shard_artifact(number: int, splits: int, rows: list[str], **meta: Any) -> dict[str, Any]:
     """One shard's artifact: its meta and a junit file made of *rows*."""
     base = {"shard": number, "splits": splits, "floor": 1, "required_files": []}
     junit = f'<testsuites><testsuite name="x">{"".join(rows)}</testsuite></testsuites>'
@@ -62,6 +62,6 @@ def write_shards(tmp_path: Path, shards: list[dict[str, Any]]) -> Path:
     return tmp_path
 
 
-def verdict(tmp_path: Path, shards: list[dict[str, Any]], splits: int = 0) -> dict[str, Any]:
+def evidence_verdict(tmp_path: Path, shards: list[dict[str, Any]], splits: int = 0) -> dict[str, Any]:
     """The evidence verdict for *shards* (``splits`` 0: the count the shards themselves report)."""
     return suite_evidence.evaluate_suite_evidence(write_shards(tmp_path, shards), splits)

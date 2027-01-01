@@ -44,7 +44,7 @@ from typing import Iterable, Iterator, NamedTuple
 from autobot_shared.ast_own_scope import scope_nodes
 from tools.lint import _parse_cache as parse_cache
 
-__all__ = ["Site", "outbound_sites", "scan_paths", "scan_sources"]
+__all__ = ["OutboundCall", "outbound_sites", "scan_paths", "scan_sources"]
 
 _VERBS = {"get", "post", "put", "delete", "patch", "head", "request", "stream", "ws_connect"}
 _MANAGER_ONLY = {"tracked_request", "get_json", "post_json"}
@@ -74,7 +74,7 @@ _URL_AT_1 = {"request", "tracked_request", "stream"}
 _NO_REDIRECT_CONNECTS = frozenset({"connect_no_redirect", "NoRedirectConnect"})
 
 
-class Site(NamedTuple):
+class OutboundCall(NamedTuple):
     """One outbound call: 1-based line, client kind, and whether it carries a policy."""
 
     lineno: int
@@ -343,7 +343,7 @@ def _calls(node: ast.AST, scope: ast.AST) -> Iterator[tuple[ast.Call, ast.AST]]:
         yield from _calls(child, inner)
 
 
-def outbound_sites(source: str) -> tuple[Site, ...]:
+def outbound_sites(source: str) -> tuple[OutboundCall, ...]:
     """Every outbound call in *source*. Raises ``SyntaxError`` rather than returning ``()``."""
     tree = parse_cache.parse(source)
     ctx = _build_ctx(tree, source)
@@ -357,12 +357,12 @@ def outbound_sites(source: str) -> tuple[Site, ...]:
             guarded = _manager_guarded(call, ctx)
         else:
             guarded = _redirects_refused(kind, call, req, ctx) and _raw_guarded(call, _url_arg(call, req), scope)
-        sites.append(Site(call.lineno, kind, guarded))
+        sites.append(OutboundCall(call.lineno, kind, guarded))
     return tuple(sorted(sites))
 
 
 @functools.lru_cache(maxsize=None)
-def _outbound_sites_cached(source: str) -> tuple[Site, ...]:
+def _outbound_sites_cached(source: str) -> tuple[OutboundCall, ...]:
     """``outbound_sites`` memoised on the file TEXT: several tests sweep the same tree, and keying
     on content (not path) means an edited file is re-parsed, never served stale. A SyntaxError is
     not cached, so an unparsable file is re-reported every sweep."""

@@ -133,7 +133,7 @@ def _member(scope: Scope, branch: str) -> str:
     return f"{scope.path}|{branch}"
 
 
-async def declare(
+async def declare_branch_interest(
     scope: str | Scope,
     *,
     branch: str,

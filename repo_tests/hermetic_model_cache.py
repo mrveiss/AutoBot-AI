@@ -48,7 +48,7 @@ ALLOWED_DOWNLOADS = {
 }
 
 
-def cache_root() -> str:
+def empty_model_cache_root() -> str:
     """The empty cache directory this session's tests see."""
     return _CACHE_ROOT
 

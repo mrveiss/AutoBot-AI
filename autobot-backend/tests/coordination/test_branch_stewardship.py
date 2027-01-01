@@ -19,7 +19,7 @@ from autobot_shared.coordination.branch_stewardship import (
     EmptyLiveSet,
     HandoffRefused,
     acquire_aware,
-    declare,
+    declare_branch_interest,
     interests,
     prune_closed_branches,
     release_stewardship,
@@ -61,7 +61,7 @@ async def redis(monkeypatch):
 @pytest.mark.asyncio
 async def test_an_interest_does_not_block_the_claim(redis):
     """Blocking on an open PR would serialise the fleet behind review."""
-    await declare("path:a/b.py", branch="issue-1", steward="agent-1", intent="refactor")
+    await declare_branch_interest("path:a/b.py", branch="issue-1", steward="agent-1", intent="refactor")
     outcome, found = await acquire_aware("path:a/b.py", agent_id="agent-2", task_id="t2", intent="rename")
     assert isinstance(outcome, WorkClaim), "an unlanded branch must not refuse a claim"
     assert [i.branch for i in found] == ["issue-1"]
@@ -71,7 +71,7 @@ async def test_an_interest_does_not_block_the_claim(redis):
 @pytest.mark.asyncio
 async def test_the_second_agent_learns_before_editing_not_at_merge(redis):
     """The whole point: the collision is visible at acquire time."""
-    await declare("path:a/b.py", branch="issue-1", steward="agent-1", intent="fix the parser")
+    await declare_branch_interest("path:a/b.py", branch="issue-1", steward="agent-1", intent="fix the parser")
     _, found = await acquire_aware("path:a/b.py", agent_id="agent-2", task_id="t2", intent="x")
     assert "issue-1" in str(found[0]) and "fix the parser" in str(found[0])
 
@@ -98,7 +98,7 @@ async def test_two_non_overlapping_edits_to_one_file_still_find_each_other(redis
     disclosure still names the other branch and what it is doing there.
     """
     scope = "path:autobot-backend/services/parser.py"
-    await declare(
+    await declare_branch_interest(
         scope,
         branch="issue-1",
         steward="agent-1",
@@ -128,8 +128,8 @@ async def test_awareness_is_mutual_once_both_branches_have_declared(redis):
     reported *prior* interests to a newcomer would pass every other test here.
     """
     scope = "path:autobot-backend/services/parser.py"
-    await declare(scope, branch="issue-1", steward="agent-1", intent="header parse")
-    await declare(scope, branch="issue-2", steward="agent-2", intent="footer checksum")
+    await declare_branch_interest(scope, branch="issue-1", steward="agent-1", intent="header parse")
+    await declare_branch_interest(scope, branch="issue-2", steward="agent-2", intent="footer checksum")
 
     assert sorted(i.branch for i in await interests(scope)) == ["issue-1", "issue-2"]
 
@@ -137,21 +137,21 @@ async def test_awareness_is_mutual_once_both_branches_have_declared(redis):
 @pytest.mark.asyncio
 async def test_an_interest_in_a_parent_path_covers_a_child_scope(redis):
     """A branch holding a directory is in flight for files under it."""
-    await declare("path:a", branch="issue-1", steward="agent-1", intent="tree-wide")
+    await declare_branch_interest("path:a", branch="issue-1", steward="agent-1", intent="tree-wide")
     found = await interests("path:a/b/c.py")
     assert [i.branch for i in found] == ["issue-1"]
 
 
 @pytest.mark.asyncio
 async def test_an_unrelated_scope_reports_nothing(redis):
-    await declare("path:a/b.py", branch="issue-1", steward="agent-1", intent="x")
+    await declare_branch_interest("path:a/b.py", branch="issue-1", steward="agent-1", intent="x")
     assert await interests("path:z/other.py") == []
 
 
 @pytest.mark.asyncio
 async def test_a_claim_conflict_still_reports_interests(redis):
     """A refused claim and an in-flight branch are different facts, both useful."""
-    await declare("path:a/b.py", branch="issue-1", steward="agent-1", intent="unlanded")
+    await declare_branch_interest("path:a/b.py", branch="issue-1", steward="agent-1", intent="unlanded")
     from autobot_shared.coordination.work_claims import try_acquire
 
     await try_acquire("path:a/b.py", agent_id="agent-3", task_id="t3", intent="holding")
@@ -169,7 +169,7 @@ async def test_a_claim_conflict_still_reports_interests(redis):
 
 @pytest.mark.asyncio
 async def test_stewardship_transfers_and_records_the_chain(redis):
-    await declare("path:a/b.py", branch="issue-1", steward="agent-1", intent="x")
+    await declare_branch_interest("path:a/b.py", branch="issue-1", steward="agent-1", intent="x")
     moved = await transfer("path:a/b.py", branch="issue-1", to_steward="agent-2", accepted=True)
     assert moved.steward == "agent-2"
     assert moved.handoffs == ("agent-1", "agent-2")
@@ -185,7 +185,7 @@ async def test_a_declined_handoff_changes_nothing(redis):
     batching *requirement*, and overrule the rule that independent or
     different-risk changes get separate PRs.
     """
-    await declare("path:a/b.py", branch="issue-1", steward="agent-1", intent="x")
+    await declare_branch_interest("path:a/b.py", branch="issue-1", steward="agent-1", intent="x")
     with pytest.raises(HandoffRefused):
         await transfer("path:a/b.py", branch="issue-1", to_steward="agent-2", accepted=False)
     assert (await interests("path:a/b.py"))[0].steward == "agent-1"
@@ -197,7 +197,7 @@ async def test_the_chain_is_bounded(redis, monkeypatch):
     from autobot_shared.coordination import branch_stewardship as bs
 
     monkeypatch.setattr(bs, "MAX_HANDOFFS", 2)
-    await declare("path:a/b.py", branch="issue-1", steward="s0", intent="x")
+    await declare_branch_interest("path:a/b.py", branch="issue-1", steward="s0", intent="x")
     await transfer("path:a/b.py", branch="issue-1", to_steward="s1", accepted=True)
     await transfer("path:a/b.py", branch="issue-1", to_steward="s2", accepted=True)
     with pytest.raises(HandoffRefused, match="land it before"):
@@ -218,7 +218,7 @@ async def test_transferring_an_unknown_branch_raises(redis):
 @pytest.mark.asyncio
 async def test_release_ends_the_interest_and_is_idempotent(redis):
     """A merge and a close can both fire; neither should raise on the other."""
-    await declare("path:a/b.py", branch="issue-1", steward="agent-1", intent="x")
+    await declare_branch_interest("path:a/b.py", branch="issue-1", steward="agent-1", intent="x")
     assert await release_stewardship("path:a/b.py", branch="issue-1") is True
     assert await interests("path:a/b.py") == []
     assert await release_stewardship("path:a/b.py", branch="issue-1") is False
@@ -226,8 +226,8 @@ async def test_release_ends_the_interest_and_is_idempotent(redis):
 
 @pytest.mark.asyncio
 async def test_prune_drops_interests_whose_branch_is_gone(redis):
-    await declare("path:a/b.py", branch="open-one", steward="s", intent="live")
-    await declare("path:c/d.py", branch="closed-one", steward="s", intent="landed")
+    await declare_branch_interest("path:a/b.py", branch="open-one", steward="s", intent="live")
+    await declare_branch_interest("path:c/d.py", branch="closed-one", steward="s", intent="landed")
     dropped = await prune_closed_branches({"open-one"})
     assert [i.branch for i in dropped] == ["closed-one"]
     assert [i.branch for i in await interests("path:a/b.py")] == ["open-one"]
@@ -244,7 +244,7 @@ async def test_prune_refuses_an_empty_live_set_unless_told_to_expect_it(redis):
     takes, and accepting it would delete every interest while logging "pruned N
     whose branch is no longer open": false in precisely the case that produced it.
     """
-    await declare("path:a/b.py", branch="open-one", steward="s", intent="live")
+    await declare_branch_interest("path:a/b.py", branch="open-one", steward="s", intent="live")
     with pytest.raises(EmptyLiveSet, match="allow_empty"):
         await prune_closed_branches(set())
     # Nothing was dropped by the refusal.
@@ -258,7 +258,7 @@ async def test_an_explicit_empty_live_set_still_drops_everything(redis):
     A floor would have been the other option and is worse here: it cannot tell a
     genuine zero from a failed fetch, which is the distinction that matters.
     """
-    await declare("path:a/b.py", branch="gone", steward="s", intent="landed")
+    await declare_branch_interest("path:a/b.py", branch="gone", steward="s", intent="landed")
     assert [i.branch for i in await prune_closed_branches(set(), allow_empty=True)] == ["gone"]
     assert await interests("path:a/b.py") == []
 
@@ -267,7 +267,7 @@ async def test_an_explicit_empty_live_set_still_drops_everything(redis):
 async def test_declare_refuses_an_empty_branch_or_steward(redis):
     for branch, steward in (("", "s"), ("b", ""), ("  ", "s")):
         with pytest.raises(ValueError, match="must be non-empty"):
-            await declare("path:a/b.py", branch=branch, steward=steward, intent="x")
+            await declare_branch_interest("path:a/b.py", branch=branch, steward=steward, intent="x")
 
 
 # ---------------------------------------------------------------------------

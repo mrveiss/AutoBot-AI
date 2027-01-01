@@ -160,7 +160,7 @@ class Manifest:
         self.path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
-def plan(api: GitHubApi, umbrellas: Sequence[int]) -> List[str]:
+def report_missing_edges(api: GitHubApi, umbrellas: Sequence[int]) -> List[str]:
     """Report the edges the checklists claim and the graph does not hold."""
     lines: List[str] = []
     for number in umbrellas:
@@ -291,7 +291,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     try:
         numbers = _umbrella_numbers(api, args.issue)
         if args.mode == "plan":
-            lines = plan(api, numbers)
+            lines = report_missing_edges(api, numbers)
         elif args.mode == "apply":
             lines = apply(api, numbers, manifest)
         else:

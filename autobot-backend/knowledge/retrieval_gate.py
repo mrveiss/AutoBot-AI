@@ -154,7 +154,7 @@ def _score_one(q: GoldQuery, out: RetrievalOutput, k: int) -> Dict[str, Optional
     }
 
 
-def evaluate(
+def score_toggle_set(
     retriever: Retriever,
     queries: Sequence[GoldQuery],
     toggles: Mapping[str, bool],
@@ -229,7 +229,8 @@ def run_ablation(
     chosen = select_split(queries, split)
     combos = list(combos) if combos is not None else ablation_combinations()
     runs = {
-        name: {"toggles": dict(t), "metrics": evaluate(retriever, chosen, t, k, has_conflict)} for name, t in combos
+        name: {"toggles": dict(t), "metrics": score_toggle_set(retriever, chosen, t, k, has_conflict)}
+        for name, t in combos
     }
     base = runs["default"]["metrics"]
     for run in runs.values():

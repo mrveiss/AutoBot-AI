@@ -33,8 +33,8 @@ from repo_tests._import_cycles import (
     ENVS,
     TREES,
     Graph,
-    build_graph,
-    describe,
+    build_import_graph,
+    describe_cycle,
     load_analyzer,
     sccs,
 )
@@ -80,7 +80,7 @@ def _measured_at(root: Path) -> dict[str, Graph]:
     population = _population(root)
     analyzer = load_analyzer(root)
     return {
-        env: build_graph(root, _tracked_python(root), _env_population(env, population), roots, analyzer)
+        env: build_import_graph(root, _tracked_python(root), _env_population(env, population), roots, analyzer)
         for env, roots in ENVS.items()
     }
 
@@ -117,7 +117,7 @@ def _findings(graphs: dict[str, Graph]) -> dict[frozenset[str], str]:
     found: dict[frozenset[str], str] = {}
     for graph in graphs.values():
         for component in sccs(graph.edges, graph.nodes):
-            found.setdefault(component, describe(graph, component))
+            found.setdefault(component, describe_cycle(graph, component))
     return found
 
 
@@ -155,7 +155,7 @@ def _plant(tmp_path: Path, files: dict[str, str]) -> Graph:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(body, encoding="utf-8")
     tracked = sorted(files)
-    return build_graph(tmp_path, tracked, tracked, ("",), load_analyzer(repo_root()))
+    return build_import_graph(tmp_path, tracked, tracked, ("",), load_analyzer(repo_root()))
 
 
 def _cycles(graph: Graph) -> list[frozenset[str]]:
@@ -164,7 +164,7 @@ def _cycles(graph: Graph) -> list[frozenset[str]]:
 
 def test_a_planted_two_module_cycle_fails_the_guard(tmp_path: Path) -> None:
     graph = _plant(tmp_path, {"a.py": "import b\n", "b.py": "import a\n"})
-    found = {c: describe(graph, c) for c in _cycles(graph)}
+    found = {c: describe_cycle(graph, c) for c in _cycles(graph)}
     new, _ = compare(found, {})
     assert len(new) == 1 and "a.py:1 -> b.py" in new[0]
 
@@ -216,7 +216,7 @@ def test_a_planted_facade_cycle_that_is_not_in_the_baseline_fails_the_guard(tmp_
             "pkg/limits.py": "X = 1\n",
         },
     )
-    found = {c: describe(graph, c) for c in _cycles(graph)}
+    found = {c: describe_cycle(graph, c) for c in _cycles(graph)}
     new, _ = compare(found, BASELINE)
     assert len(found) == 1 and len(new) == 1
 

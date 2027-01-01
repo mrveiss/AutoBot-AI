@@ -37,8 +37,8 @@ from scope_box_artefact_drift import (  # noqa: E402
     MIN_ISSUES_READ,
     MIN_TOKENS_EXTRACTED,
     PAGE_SIZE,
-    Reach,
     ReachError,
+    SweepReach,
     TreeIndex,
     _paginate_open_issues,
     enforce_reach,
@@ -48,7 +48,7 @@ from scope_box_artefact_drift import (  # noqa: E402
     iter_tokens,
     main,
     report_lines,
-    sweep,
+    sweep_issue_payloads,
     workflow_job_names,
 )
 
@@ -67,7 +67,7 @@ TREE = TreeIndex(
 
 
 def _one(number: int, body: str) -> List[Any]:
-    return findings_for_issue(number, body, TREE, Reach())
+    return findings_for_issue(number, body, TREE, SweepReach())
 
 
 # --------------------------------------------------------------------------
@@ -213,8 +213,8 @@ def test_a_path_fragment_outside_the_top_level_is_not_addressable():
 # --------------------------------------------------------------------------
 
 
-def _reach_at_the_floor() -> Reach:
-    return Reach(
+def _reach_at_the_floor() -> SweepReach:
+    return SweepReach(
         issues=MIN_ISSUES_READ,
         boxes=MIN_BOXES_PARSED,
         unchecked=MIN_BOXES_PARSED,
@@ -238,14 +238,16 @@ def test_any_single_counter_below_its_floor_fails_by_name(attribute):
 
 def test_a_broken_parser_fails_the_floor_rather_than_reporting_clean():
     """The whole point: zero findings from zero reach must not read like a clean backlog."""
-    findings, reach = sweep([{"number": 1, "body": "no boxes here"}], TREE)
+    findings, reach = sweep_issue_payloads([{"number": 1, "body": "no boxes here"}], TREE)
     assert findings == []
     with pytest.raises(ReachError):
         enforce_reach(reach)
 
 
 def test_the_report_states_its_reach_before_its_findings():
-    findings, reach = sweep([{"number": 14353, "body": "- [ ] Add `python-suite` to the contexts\n"}], TREE)
+    findings, reach = sweep_issue_payloads(
+        [{"number": 14353, "body": "- [ ] Add `python-suite` to the contexts\n"}], TREE
+    )
     lines = report_lines(findings, reach)
     assert lines[0].startswith("read 1 open issue(s): 1 scope box(es), 1 unchecked, 1 artefact token(s)")
     assert any("#14353" in line for line in lines)
@@ -253,7 +255,7 @@ def test_the_report_states_its_reach_before_its_findings():
 
 def test_an_issue_without_a_number_is_not_counted_as_read():
     """A payload the transport mangled must lower the reach, not pass as a clean issue."""
-    _, reach = sweep([{"body": "- [ ] Add `python-suite`\n"}], TREE)
+    _, reach = sweep_issue_payloads([{"body": "- [ ] Add `python-suite`\n"}], TREE)
     assert reach.issues == 0
 
 

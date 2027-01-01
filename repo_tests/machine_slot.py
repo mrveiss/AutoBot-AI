@@ -55,7 +55,7 @@ def _lower_priority() -> None:
         subprocess.run(["ionice", "-c", "3", "-p", str(os.getpid())], check=False, capture_output=True)
 
 
-def acquire() -> None:
+def wait_for_machine_slot() -> None:
     """Wait for a slot and keep it until this process ends; nothing when CI or a parent already holds one."""
     global _held
     if os.getenv("CI") or os.getenv(HELD_ENV) or _held is not None:
@@ -75,9 +75,9 @@ def acquire() -> None:
 def pytest_configure(config: Any) -> None:
     """A parallel run is big by definition; its workers inherit the held slot."""
     if config.getoption("numprocesses", None):
-        acquire()
+        wait_for_machine_slot()
 
 
 def pytest_collection_finish(session: Any) -> None:
     if len(session.items) >= BIG_RUN_TESTS:
-        acquire()
+        wait_for_machine_slot()

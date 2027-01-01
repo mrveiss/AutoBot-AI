@@ -96,7 +96,7 @@ def fake_retriever(query, toggles, k):
 
 def test_evaluate_overall_matches_hand_values():
     off = {**rg.DEFAULT_TOGGLES, "rerank": False}
-    m = rg.evaluate(fake_retriever, GOLD, off, k=3)
+    m = rg.score_toggle_set(fake_retriever, GOLD, off, k=3)
     assert m["overall"]["recall"] == pytest.approx(0.5)
     assert m["overall"]["mrr"] == pytest.approx(0.5)
     assert m["overall"]["ndcg"] == pytest.approx((NDCG1 + 1) / 3)
@@ -287,7 +287,7 @@ def test_overall_weights_each_metric_by_its_measured_count():
         rg.GoldQuery("g2", "two", "docs", {"a": 1.0}),
         rg.GoldQuery("g3", "three", "code", {"a": 1.0}),
     ]
-    m = rg.evaluate(retriever, qs, rg.DEFAULT_TOGGLES, k=3)
+    m = rg.score_toggle_set(retriever, qs, rg.DEFAULT_TOGGLES, k=3)
     assert m["docs"]["grounding"] == pytest.approx(1.0)
     assert m["code"]["grounding"] == pytest.approx(0.0)
     assert m["overall"]["grounding"] == pytest.approx(0.5)

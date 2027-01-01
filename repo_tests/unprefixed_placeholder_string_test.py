@@ -138,7 +138,7 @@ from repo_tests.unprefixed_placeholder_scan import (
     conditional_interpolations,
     emitted_bare_interpolations,
     stranded_interpolations,
-    sweep,
+    sweep_placeholders,
     unimported_module_interpolations,
 )
 
@@ -188,14 +188,14 @@ def _assert_reach(parsed: int, examined: int) -> None:
 
 def _category(name: str) -> Dict[str, int]:
     """One category's findings-per-file, with the shared reach floor asserted first."""
-    findings, parsed, examined = sweep()
+    findings, parsed, examined = sweep_placeholders()
     _assert_reach(parsed, examined)
     return findings[name]
 
 
 def test_the_sweep_reaches_the_population_it_claims():
     """Floor first, so a collapsed sweep fails by name instead of passing vacuously green."""
-    _, parsed, examined = sweep()
+    _, parsed, examined = sweep_placeholders()
     _assert_reach(parsed, examined)
 
 

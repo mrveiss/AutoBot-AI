@@ -33,7 +33,7 @@ _COMMENT = re.compile(r"^\s*#")
 _TOMBSTONE = re.compile(r"#\s*retired\s+#\d{4,}:")
 
 
-class Entry(NamedTuple):
+class FilterEntry(NamedTuple):
     key: str
     value: str
     line: int  # index into the text's lines, where the entry is written
@@ -46,10 +46,10 @@ def _value(match: re.Match[str]) -> str | None:
     return double if double is not None else plain
 
 
-def parse_entries(text: str) -> list[Entry]:
+def parse_entries(text: str) -> list[FilterEntry]:
     """Every ``- value`` under a top-level key, aliases expanded, in file order."""
     lines = text.split("\n")
-    out: list[Entry] = []
+    out: list[FilterEntry] = []
     anchored: dict[str, str] = {}
     key = None
     for i, raw in enumerate(lines):
@@ -63,9 +63,9 @@ def parse_entries(text: str) -> list[Entry]:
             continue
         if m.group(3) is not None:
             source = anchored[m.group(3)]
-            out.extend([Entry(key, e.value, e.line) for e in out if e.key == source])
+            out.extend([FilterEntry(key, e.value, e.line) for e in out if e.key == source])
         else:
-            out.append(Entry(key, _value(m), i))
+            out.append(FilterEntry(key, _value(m), i))
     return out
 
 
@@ -82,7 +82,7 @@ def yaml_entries(text: str) -> list[tuple[str, str]]:
     return doc_entries(yaml.safe_load(text))
 
 
-def agreed_entries(text: str) -> list[Entry]:
+def agreed_entries(text: str) -> list[FilterEntry]:
     """:func:`parse_entries`, asserted equal to what ``yaml.safe_load`` reads from the same text."""
     entries = parse_entries(text)
     assert [(e.key, e.value) for e in entries] == yaml_entries(text), "the line reader and yaml disagree"
@@ -90,7 +90,7 @@ def agreed_entries(text: str) -> list[Entry]:
 
 
 def is_cited(
-    text: str, entry: Entry, old: frozenset[tuple[str, str]] = frozenset(), grandfathered: bool = False
+    text: str, entry: FilterEntry, old: frozenset[tuple[str, str]] = frozenset(), grandfathered: bool = False
 ) -> bool:
     """True if the entry's own line, or the comment block directly above its run, cites ``#NNNN``.
 
@@ -122,11 +122,11 @@ def is_cited(
 
 
 def split_against_snapshot(
-    snapshot: list[tuple[str, str]], head: list[Entry]
-) -> tuple[list[tuple[str, str]], list[Entry]]:
+    snapshot: list[tuple[str, str]], head: list[FilterEntry]
+) -> tuple[list[tuple[str, str]], list[FilterEntry]]:
     """``(snapshot entries missing or out of order in head, head entries the snapshot lacks)``."""
     missing: list[tuple[str, str]] = []
-    new: list[Entry] = []
+    new: list[FilterEntry] = []
     for key in dict.fromkeys([k for k, _ in snapshot] + [e.key for e in head]):
         want = [v for k, v in snapshot if k == key]
         at = 0

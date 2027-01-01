@@ -467,7 +467,7 @@ def _evidence_after_label(client: LandingClient, number: int) -> bool:
     return any(is_trusted_evidence(c) and (c.get("created_at") or "") > applied for c in comments)
 
 
-def run_sweep(client: LandingClient) -> List[int]:
+def sweep_evidence_labels(client: LandingClient) -> List[int]:
     """Clear ``needs-ac-evidence`` from every labelled issue that already holds trusted AC evidence (#20825).
 
     Replaces the per-comment ``evidence`` run. Raises when the listing was cut by the page cap, so a
@@ -532,7 +532,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0
     try:
         if args.command == "sweep":
-            run_sweep(client)
+            sweep_evidence_labels(client)
             return 0
         if args.command == "pushed":
             for landing in landings_for_push(client, args.before, args.after, args.branch):

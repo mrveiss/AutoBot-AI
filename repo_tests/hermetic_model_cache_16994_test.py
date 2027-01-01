@@ -10,7 +10,7 @@ from repo_tests import hermetic_model_cache
 
 
 def test_every_cache_variable_points_inside_the_session_root():
-    root = Path(hermetic_model_cache.cache_root())
+    root = Path(hermetic_model_cache.empty_model_cache_root())
     for var in hermetic_model_cache.CACHE_ENV_VARS:
         assert Path(os.environ[var]).is_relative_to(root), var
 
@@ -18,7 +18,7 @@ def test_every_cache_variable_points_inside_the_session_root():
 def test_huggingface_hub_resolved_the_session_cache_at_import():
     from huggingface_hub import constants
 
-    assert Path(constants.HF_HUB_CACHE).is_relative_to(Path(hermetic_model_cache.cache_root()))
+    assert Path(constants.HF_HUB_CACHE).is_relative_to(Path(hermetic_model_cache.empty_model_cache_root()))
 
 
 def test_a_model_outside_the_allow_list_is_reported(tmp_path):

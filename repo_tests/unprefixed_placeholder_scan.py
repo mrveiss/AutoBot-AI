@@ -494,7 +494,7 @@ def placeholder_sweep_python_files() -> Tuple[str, ...]:
 
 
 @lru_cache(maxsize=1)
-def sweep() -> Tuple[Dict[str, Dict[str, int]], int, int]:
+def sweep_placeholders() -> Tuple[Dict[str, Dict[str, int]], int, int]:
     """``(per-category findings-per-file, files parsed, string constants examined)``.
 
     Both reach counters are returned alongside the findings so the floors can be

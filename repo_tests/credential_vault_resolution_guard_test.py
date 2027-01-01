@@ -28,7 +28,7 @@ Mechanism
    ``initialization/lifespan.py``). An empty result means the file never touches
    ssot_config at all.
 3. :func:`find_direct_reads` first blanks every comment and docstring
-   (:func:`~repo_tests.credential_vault_prose_strip.strip_prose`, #15280 -- a real
+   (:func:`~repo_tests.credential_vault_prose_strip.blank_prose`, #15280 -- a real
    read can never live in either) then greps every git-tracked, non-test
    production ``.py`` file for a *direct* read of
    one of those fields through any binding :func:`_ssot_config_bindings` found --
@@ -78,7 +78,7 @@ import re
 from pathlib import Path
 
 from repo_tests._paths import repo_root
-from repo_tests.credential_vault_prose_strip import UnparseableSourceError, strip_prose
+from repo_tests.credential_vault_prose_strip import UnparseableSourceError, blank_prose
 from repo_tests.credential_vault_resolution_allowlist import ALLOWLIST
 
 from tools.lint._scan_helpers import tracked_paths
@@ -208,7 +208,7 @@ def find_direct_reads(text: str, fields: dict[str, str]) -> list[tuple[str, int,
     """Every ``(field, line_no, line)`` in *text* reading *fields* directly.
 
     Scans with comments and docstrings blanked first
-    (:func:`~repo_tests.credential_vault_prose_strip.strip_prose`, #15280) -- a
+    (:func:`~repo_tests.credential_vault_prose_strip.blank_prose`, #15280) -- a
     real read can never live in either, so this only removes false positives, not
     a genuine one. Discovers *text*'s own ssot_config bindings (see
     :func:`_ssot_config_bindings`) rather than assuming a fixed set of names, so a
@@ -218,7 +218,7 @@ def find_direct_reads(text: str, fields: dict[str, str]) -> list[tuple[str, int,
     is vault-routed and excluded -- the call-site shape every seam consumer in the
     repo already uses. Reported line text is *text*'s own, not the blanked copy.
     """
-    scan_text = strip_prose(text)
+    scan_text = blank_prose(text)
     roots, factories = _ssot_config_bindings(scan_text)
     if not roots and not factories:
         return []

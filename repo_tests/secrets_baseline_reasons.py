@@ -72,7 +72,7 @@ FROZEN_LEGACY_KEYS_SHA256 = (
 )
 
 
-def content_hash(keys: frozenset[BaselineKey]) -> str:
+def legacy_keys_digest(keys: frozenset[BaselineKey]) -> str:
     """The same canonicalisation used to compute FROZEN_LEGACY_KEYS_SHA256."""
     canonical = json.dumps(sorted(keys), sort_keys=True).encode("utf-8")
     return hashlib.sha256(canonical).hexdigest()

@@ -412,7 +412,7 @@ def not_allowed(findings: list[Finding], allowed_ids: set[str]) -> list[Finding]
     return [finding for finding in findings if not _names(finding) & allowed_ids]
 
 
-def stale_allowances(findings: list[Finding], allowed_ids: set[str]) -> list[str]:
+def stale_allowed_ids(findings: list[Finding], allowed_ids: set[str]) -> list[str]:
     """Allowed identifiers the scanner no longer reports.
 
     A numeric allowance ("tolerate 4") is satisfied by any four findings, so four
@@ -574,7 +574,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _exit_code(args: argparse.Namespace, findings: list[Finding], allowed_ids: set[str], recorded: set[str]) -> int:
-    stale = stale_allowances(findings, allowed_ids - recorded)
+    stale = stale_allowed_ids(findings, allowed_ids - recorded)
     if stale:
         print(  # noqa: print
             f"::error::security scan gate: {args.title} — allowance(s) {stale} name findings the "

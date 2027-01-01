@@ -192,7 +192,9 @@ def package_bindings(repo: Path, resolver: Resolver) -> dict[str, set[str]]:
     return bindings
 
 
-def build_graph(repo: Path, tracked: Sequence[str], population: Sequence[str], roots: Sequence[str], analyzer) -> Graph:
+def build_import_graph(
+    repo: Path, tracked: Sequence[str], population: Sequence[str], roots: Sequence[str], analyzer
+) -> Graph:
     """The module-level graph of *population* resolved against *roots* (files read from *repo*)."""
     resolver = Resolver(tracked, roots)
     bindings = package_bindings(repo, resolver)
@@ -288,7 +290,7 @@ def shortest_cycle(edges: dict[str, set[str]], component: frozenset[str]) -> lis
     return best
 
 
-def describe(graph: Graph, component: frozenset[str]) -> str:
+def describe_cycle(graph: Graph, component: frozenset[str]) -> str:
     """One readable cycle through *component*, a ``file:line`` per edge."""
     cycle = shortest_cycle(graph.edges, component)
     steps = [f"{a}:{graph.lines.get((a, b), '?')} -> {b}" for a, b in zip(cycle, cycle[1:])]

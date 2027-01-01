@@ -17,8 +17,8 @@ from repo_tests.stable_shard import (
     DEFAULT_BUCKETS,
     bucket_of,
     build_bucket_table,
+    file_of_nodeid,
     load_module_weights,
-    module_of,
     shard_of,
 )
 
@@ -141,7 +141,7 @@ class TestWholeModulesStayTogether:
         table = build_bucket_table(weights, SPLITS, DEFAULT_BUCKETS)
         for module in weights:
             ids = [f"{module}::test_{i}" for i in range(5)]
-            shards = {shard_of(module_of(i), table, DEFAULT_BUCKETS) for i in ids}
+            shards = {shard_of(file_of_nodeid(i), table, DEFAULT_BUCKETS) for i in ids}
             assert len(shards) == 1, f"{module} was split across shards {shards}"
 
 
@@ -300,7 +300,7 @@ class TestNodeIdParsing:
         ],
     )
     def test_the_module_is_everything_before_the_first_separator(self, nodeid, expected):
-        assert module_of(nodeid) == expected
+        assert file_of_nodeid(nodeid) == expected
 
     def test_bucketing_depends_only_on_the_path(self):
         assert bucket_of("a/b_test.py", DEFAULT_BUCKETS) == bucket_of("a/b_test.py", DEFAULT_BUCKETS)

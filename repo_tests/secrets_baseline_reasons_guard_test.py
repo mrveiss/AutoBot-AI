@@ -37,7 +37,7 @@ from repo_tests.secrets_baseline_reasons import (
     LEGACY_REASON,
     SPECIFIC_REASONS,
     BaselineKey,
-    content_hash,
+    legacy_keys_digest,
     load_legacy_keys,
 )
 
@@ -102,7 +102,7 @@ def test_legacy_keys_match_the_frozen_snapshot_exactly() -> None:
     entries whose path is gone is the sanctioned edit and recomputes this digest in the same
     commit; adding one never is."""
     legacy_keys = load_legacy_keys()
-    actual_hash = content_hash(legacy_keys)
+    actual_hash = legacy_keys_digest(legacy_keys)
     assert actual_hash == FROZEN_LEGACY_KEYS_SHA256, (
         f"secrets_baseline_legacy_keys.json's content no longer matches the hash frozen at "
         f"#16299's introduction ({len(legacy_keys)} entries, hash {actual_hash}) -- this file "

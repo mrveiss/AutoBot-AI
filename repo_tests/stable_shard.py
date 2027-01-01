@@ -73,7 +73,7 @@ from typing import Dict, List
 DEFAULT_BUCKETS = 512
 
 
-def module_of(nodeid: str) -> str:
+def file_of_nodeid(nodeid: str) -> str:
     """The file part of a node id — everything before the first ``::``."""
     return nodeid.split("::", 1)[0]
 
@@ -102,7 +102,7 @@ def load_module_weights(durations_path: Path) -> Dict[str, int]:
         return {}
     weights: Dict[str, int] = {}
     for nodeid, seconds in raw.items():
-        module = module_of(nodeid)
+        module = file_of_nodeid(nodeid)
         if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
             millis = 0
         elif not math.isfinite(seconds) or seconds < 0:
@@ -191,7 +191,7 @@ def pytest_collection_modifyitems(config, items) -> None:
 
     selected, deselected = [], []
     for item in items:
-        target = shard_of(module_of(item.nodeid), table, DEFAULT_BUCKETS)
+        target = shard_of(file_of_nodeid(item.nodeid), table, DEFAULT_BUCKETS)
         (selected if target == group - 1 else deselected).append(item)
 
     if deselected:

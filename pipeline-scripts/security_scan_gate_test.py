@@ -49,7 +49,7 @@ Finding = _gate.Finding
 ReportError = _gate.ReportError
 at_or_above = _gate.at_or_above
 not_allowed = _gate.not_allowed
-stale_allowances = _gate.stale_allowances
+stale_allowed_ids = _gate.stale_allowed_ids
 counts_by_severity = _gate.counts_by_severity
 main = _gate.main
 read_report = _gate.read_report
@@ -302,7 +302,7 @@ class TestNamedAllowances:
         assert exit_code == 1, "an allowance matching nothing tolerates whatever appears next"
 
     def test_stale_allowances_are_named(self):
-        assert stale_allowances([Finding("low", "A", "x")], {"A", "GONE"}) == ["GONE"]
+        assert stale_allowed_ids([Finding("low", "A", "x")], {"A", "GONE"}) == ["GONE"]
 
     def test_a_rekeyed_advisory_stays_allowed_by_its_alias(self, tmp_path, monkeypatch):
         """#16222: three allowed chromadb CVEs came back as PYSEC ids, and base went red
@@ -318,7 +318,7 @@ class TestNamedAllowances:
     def test_an_allowance_matched_only_by_alias_is_not_stale(self):
         rekeyed = Finding("unknown", "PYSEC-NEW", "x", ("CVE-OLD",))
 
-        assert stale_allowances([rekeyed], {"CVE-OLD", "GONE"}) == ["GONE"]
+        assert stale_allowed_ids([rekeyed], {"CVE-OLD", "GONE"}) == ["GONE"]
 
     def test_an_alias_absorbs_nothing_it_is_not_allowed_for(self):
         """Matching by alias must not widen the allowance: an unallowed alias is still judged."""
