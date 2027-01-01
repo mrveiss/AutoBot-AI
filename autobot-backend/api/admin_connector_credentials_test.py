@@ -352,6 +352,8 @@ def test_the_vault_import_proposal_route_is_pending_and_copies_nothing(import_ru
     assert approval.status == "pending" and approval.approval_type == "destructive_action"
     assert approval.context == {"action": "connector_vault_import", "scope": "legacy_credential_store"}
     assert "deleted" in approval.description and import_runs == [], "proposing copies nothing (#17038)"
+    assert approval.title == "Copy unexpired connector credentials into the vault"
+    assert "connector credentials that have not expired" in approval.description, "what the import takes (#22647)"
 
 
 @pytest.mark.asyncio

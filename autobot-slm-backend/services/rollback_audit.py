@@ -16,12 +16,14 @@ finishes in a process that does not know it was a rollback, so that last entry i
 
 A change that commits in its caller's transaction (a vault write, #22656) is two entries: an ``attempted`` one
 before the commit, and through :func:`finish_with_transaction` a ``finished`` one linked to it by
-``details.attempt_id``. An ``attempted`` entry without a finished one is unconfirmed: nobody knows it landed.
+``details.attempt_id``. It says ``success``, ``failed`` (rolled back, no COMMIT sent) or ``error`` (a COMMIT was
+started and never confirmed, so the change may have landed). An ``attempted`` entry without one is unconfirmed.
 The word and the link are those of ``services/audit/outcome.py`` in the backend.
 """
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from typing import TYPE_CHECKING, Any
 
@@ -45,8 +47,8 @@ ATTEMPTED = "attempted"
 PHASE_REQUESTED = "requested"
 PHASE_FINISHED = "finished"
 
-#: ``Session.info`` keys: the attempts waiting for the open transaction to end, and whether it committed.
-_ATTEMPTS, _COMMITTED = "_audit_attempts", "_audit_committed"
+#: ``Session.info`` keys: the attempts waiting for the open transaction to end, and its outcome so far.
+_ATTEMPTS, _OUTCOME = "_audit_attempts", "_audit_outcome"
 
 
 class AuditRowUnavailable(Exception):
@@ -110,34 +112,54 @@ async def record_attempt(db: AsyncSession, *, phase: str, **step: Any) -> None:
 def finish_with_transaction(db: AsyncSession, step: dict[str, Any]) -> None:
     """Write *step*'s ``finished`` entry when *db*'s open transaction ends, whoever commits or rolls it back.
 
-    ``success`` after a commit, ``failed`` after anything else. It hangs on the session's own events, so a route,
-    a service and a session scope are all covered without a call of their own.
+    ``success`` after a commit, ``error`` when a COMMIT was started and not confirmed, else ``failed``. It hangs on
+    the session's own events, so a route, a service and a session scope are covered without a call of their own.
     """
     from sqlalchemy import event  # local: the callers' unit tests load this module without SQLAlchemy
 
     session = db.sync_session
     if _ATTEMPTS not in session.info:
         session.info[_ATTEMPTS] = []
+        event.listen(session, "before_commit", _note_commit_started)
         event.listen(session, "after_commit", _note_commit)
         event.listen(session, "after_transaction_end", _finish_attempts)
     session.info[_ATTEMPTS].append(step)
 
 
+def _note_commit_started(session: Session) -> None:
+    """From here the end is unknown until ``after_commit``: a lost connection does not say whether the COMMIT landed.
+
+    The event comes before the commit's own flush. Flushing first keeps a write the database refuses a known
+    failure: it raises here, before any COMMIT is sent.
+    """
+    if session.info[_ATTEMPTS] and not session.in_nested_transaction():
+        session.flush()
+        session.info[_OUTCOME] = ERROR
+
+
 def _note_commit(session: Session) -> None:
     if not session.in_nested_transaction():  # a released savepoint is not the commit
-        session.info[_COMMITTED] = True
+        session.info[_OUTCOME] = SUCCESS
 
 
 def _finish_attempts(session: Session, transaction: SessionTransaction) -> None:
-    """The outermost transaction ended: one finished entry per attempt made in it."""
+    """The outermost transaction ended: one finished entry per attempt made in it.
+
+    Cancelled meanwhile, it names every attempt it could not confirm in the log and lets the cancellation through.
+    """
     if transaction.parent is not None:  # a flush or a savepoint inside it
         return
     from sqlalchemy.util import await_only  # local: as in finish_with_transaction
 
-    outcome = SUCCESS if session.info.pop(_COMMITTED, False) else FAILED
+    outcome = session.info.pop(_OUTCOME, FAILED)
     steps, session.info[_ATTEMPTS] = session.info[_ATTEMPTS], []
-    for step in steps:
-        await_only(_record_finished(step, outcome))  # an AsyncSession runs its events where this may await
+    for position, step in enumerate(steps):
+        try:
+            await_only(_record_finished(step, outcome))  # an AsyncSession runs its events where this may await
+        except asyncio.CancelledError:
+            for left in steps[position:]:
+                _log_unconfirmed(left, outcome)
+            raise
 
 
 async def _record_finished(step: dict[str, Any], outcome: str) -> None:
@@ -145,12 +167,16 @@ async def _record_finished(step: dict[str, Any], outcome: str) -> None:
     try:
         await record_audit_step(**step, outcome=outcome, phase=PHASE_FINISHED)
     except AuditRowUnavailable:
-        logger.error(
-            "%s: attempt %s ended '%s' but has no finished entry; it reads as unconfirmed",
-            step["action"],
-            step["attempt_id"],
-            outcome,
-        )
+        _log_unconfirmed(step, outcome)
+
+
+def _log_unconfirmed(step: dict[str, Any], outcome: str) -> None:
+    logger.error(
+        "%s: attempt %s ended '%s' but its finished entry was not confirmed stored; it reads as unconfirmed",
+        step["action"],
+        step["attempt_id"],
+        outcome,
+    )
 
 
 async def record_rollback(*, actor: str | None, commit: str | None, outcome: str, phase: str, **details: Any) -> None:

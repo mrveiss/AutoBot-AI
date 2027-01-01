@@ -24,6 +24,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.slm_credential_actions import CLAIM_PATH_TEMPLATE, outcome_path
 from autobot_shared.slm_service_key import SigningKeyMissing
 from config import settings
+from services.main_backend_client import note_refused_key
 
 logger = get_logger(__name__)
 
@@ -50,7 +51,7 @@ async def post_to_queue(path: str, body: dict[str, Any]) -> httpx.Response:
     try:
         await assert_egress_policy(url)  # #17576: the backend's address comes from config, still checked
         async with node_proxy.node_client() as client:
-            return await client.post(url, json=body, headers=node_proxy.signed_internal_headers("POST", path))
+            response = await client.post(url, json=body, headers=node_proxy.signed_internal_headers("POST", path))
     except SigningKeyMissing as exc:  # gone since the check above; the request was not sent
         raise ApprovalRefused(503, "the backend's approval queue cannot be asked: the signing key is unset") from exc
     except EgressBlockedError as exc:
@@ -58,6 +59,8 @@ async def post_to_queue(path: str, body: dict[str, Any]) -> httpx.Response:
     except httpx.HTTPError as exc:
         reason = node_proxy.classify_transport_error(exc).reason
         raise ApprovalRefused(503, f"the backend's approval queue could not be reached ({reason})") from exc
+    note_refused_key(path, response, "Approval queue")
+    return response
 
 
 async def claim_at_queue(

@@ -292,7 +292,7 @@ def test_secret_resolution_without_an_owner_resolves_nothing(monkeypatch):
     monkeypatch.setattr(
         executor,
         "get_workflow_secret_service",
-        lambda: SimpleNamespace(resolve_secrets=lambda c, o: called.append(o) or (c, StepSecrets())),
+        lambda: SimpleNamespace(resolve_secrets=lambda c, o, _workflow: called.append(o) or (c, StepSecrets())),
     )
 
     command, injected = executor._resolve_command_secrets("echo ${secrets.TOKEN}", None)
@@ -310,7 +310,7 @@ def test_secret_resolution_with_an_owner_still_uses_it(monkeypatch):
         executor,
         "get_workflow_secret_service",
         lambda: SimpleNamespace(
-            resolve_secrets=lambda c, o: (seen.append(o), ("resolved", StepSecrets({"TOKEN": "v"})))[1]
+            resolve_secrets=lambda c, o, _workflow: (seen.append(o), ("resolved", StepSecrets({"TOKEN": "v"})))[1]
         ),
     )
 

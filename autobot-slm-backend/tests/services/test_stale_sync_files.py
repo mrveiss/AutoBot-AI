@@ -267,12 +267,12 @@ async def test_the_claim_goes_through_the_shared_client_at_this_kinds_own_path(e
     ]
 
 
-async def test_a_queue_that_cannot_be_reached_removes_nothing_and_finishes_the_audit(env) -> None:
+async def test_a_queue_that_cannot_be_reached_removes_nothing_and_ends_as_an_error_not_a_denial(env) -> None:
     env.fresh, env.queue_down = [_file("a.py")], True
     with pytest.raises(env.mod.StaleRefused) as refused:
         await env.mod.remove_approved(None, "n1", _APPROVAL)
     assert refused.value.status_code == 503 and env.removed == []
-    assert env.events[-1] == "audit:finished:denied"
+    assert env.events[-1] == "audit:finished:error"
 
 
 async def test_no_committed_intent_row_means_no_claim_and_no_removal(env) -> None:

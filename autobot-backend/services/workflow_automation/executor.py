@@ -84,7 +84,7 @@ logger = get_logger(__name__)
 # ---------------------------------------------------------------------------
 
 
-def _resolve_command_secrets(command: str, owner_id: str | None) -> tuple[str, StepSecrets]:
+def _resolve_command_secrets(command: str, owner_id: str | None, workflow_id: str = "") -> tuple[str, StepSecrets]:
     """
     Replace ${secrets.NAME} tokens in *command* with their plaintext values.
 
@@ -99,9 +99,9 @@ def _resolve_command_secrets(command: str, owner_id: str | None) -> tuple[str, S
         secret_value_redactor so exactly those values are masked. (#2321, #20868)
     """
     try:
-        return (
-            get_workflow_secret_service().resolve_secrets(command, owner_id) if owner_id else (command, StepSecrets())
-        )
+        if not owner_id:
+            return command, StepSecrets()
+        return get_workflow_secret_service().resolve_secrets(command, owner_id, workflow_id)
     except SECRET_STORE_ERRORS as exc:
         logger.error("Secret resolution failed for workflow command: %s", type(exc).__name__)
         return command, StepSecrets()
@@ -565,7 +565,7 @@ class WorkflowExecutor:
         # Issue #20868: keep the injected values in memory for this step so redaction
         # masks exactly those, whatever happens to the stored secret meanwhile.
         owner_id = workflow.owner_id  # #17014: never the session id -- see workflow_ownership
-        resolved_command, step_secrets = _resolve_command_secrets(current_step.command, owner_id)
+        resolved_command, step_secrets = _resolve_command_secrets(current_step.command, owner_id, workflow.workflow_id)
 
         # Issue #2632: Resolve ${steps.<id>.<path>} references for ALL step
         # types, not just vision.  Resolution is cheap and harmless for steps

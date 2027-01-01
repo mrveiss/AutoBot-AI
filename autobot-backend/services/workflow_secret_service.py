@@ -283,7 +283,7 @@ class WorkflowSecretService:
         """Return all unique secret names referenced in text. Issue #2153."""
         return list(dict.fromkeys(_SECRET_REF_RE.findall(text)))
 
-    def resolve_secrets(self, text: str, owner_id: str) -> tuple[str, StepSecrets]:
+    def resolve_secrets(self, text: str, owner_id: str, workflow_id: str = "") -> tuple[str, StepSecrets]:
         """
         Replace every ${secrets.NAME} token in *text* with its plaintext value.
 
@@ -297,6 +297,7 @@ class WorkflowSecretService:
         Args:
             text: Command string potentially containing ${secrets.NAME} tokens.
             owner_id: Principal id of the person the run belongs to.
+            workflow_id: The running workflow, for the log line about tokens left in place.
 
         Returns:
             Tuple of (resolved_text, step_secrets). ``step_secrets`` holds the values
@@ -308,13 +309,19 @@ class WorkflowSecretService:
         """
         injected: Dict[str, str] = {}
         resolved = text
-        for name in self._collect_referenced_names(text):
+        names = self._collect_referenced_names(text)
+        for name in names:
             value = self.get_secret_value(name, owner_id)
             if value is None:
-                logger.warning("resolve_secrets: a referenced secret was not found owner=%s -- token left", owner_id)
                 continue
             resolved = resolved.replace(f"${{secrets.{name}}}", value)
             injected[name] = value
+        if left := len(names) - len(injected):
+            logger.warning(
+                "Workflow %s: %d secret reference(s) left in place, the workflow's owner has no usable secret for it",
+                workflow_id or "unknown",
+                left,
+            )
         return resolved, StepSecrets(injected)
 
     def redact_secrets(self, text: str, secrets: StepSecrets) -> str:

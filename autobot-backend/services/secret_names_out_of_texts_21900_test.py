@@ -83,7 +83,7 @@ def test_an_unresolved_reference_is_logged_without_its_name(caplog):
         text, _injected = service.resolve_secrets(f"run ${{secrets.{_NAME}}}", "s-1")
 
     assert _NAME in text  # the token stays in the command, so the step fails visibly
-    assert "a referenced secret was not found" in caplog.text and _NAME not in caplog.text
+    assert "1 secret reference(s) left in place" in caplog.text and _NAME not in caplog.text
 
 
 def test_a_key_that_cannot_be_prepared_is_reported_by_its_position(caplog):

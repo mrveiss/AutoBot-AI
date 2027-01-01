@@ -291,3 +291,26 @@ async def test_a_refused_signature_is_not_reported_as_a_refused_internal_key(mon
     monkeypatch.setattr(backend, "_report_in_background", reported.append)
     await backend.call_main_backend("POST", _INTERNAL_PATH)
     assert reported == [f"/api/{_INTERNAL_PATH}"] * reports
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "status, body, reports", [(401, {"detail": "x"}, 1), (401, {"authenticated": False}, 0), (403, {}, 0)]
+)
+async def test_the_approval_queue_reports_a_refused_internal_key_too(monkeypatch, status, body, reports) -> None:
+    """#22653: the same finding, by the same function, and the caller still gets the backend's answer."""
+    from unittest.mock import AsyncMock
+
+    from services import slm_approval_client as queue
+
+    answer = SimpleNamespace(status_code=status, json=lambda: body)
+    client = _install(monkeypatch, answer)
+    client.post = AsyncMock(return_value=answer)
+    report = AsyncMock()
+    monkeypatch.setenv("SLM_SERVICE_KEY", "s" * 64)
+    monkeypatch.setattr(queue.node_proxy, "resolve_node_url", lambda _url: "https://backend.invalid")
+    monkeypatch.setattr(queue, "assert_egress_policy", AsyncMock())
+    monkeypatch.setattr(backend, "report_backend_refused_internal_key", report)
+    assert await queue.post_to_queue(f"/api/{_INTERNAL_PATH}", {}) is answer
+    await asyncio.gather(*backend._pending_reports)
+    assert [call.args for call in report.await_args_list] == [(f"/api/{_INTERNAL_PATH}",)] * reports

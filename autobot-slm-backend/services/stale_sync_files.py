@@ -56,12 +56,16 @@ NODE_NOT_FOUND = "Node not found"
 
 
 class StaleRefused(Exception):
-    """The operation may not proceed; ``status_code`` is what the route answers."""
+    """The operation may not proceed; ``status_code`` is what the route answers.
 
-    def __init__(self, status_code: int, reason: str):
+    ``answered`` is whether the backend's approval queue gave that refusal, rather than no answer at all.
+    """
+
+    def __init__(self, status_code: int, reason: str, answered: bool = False):
         super().__init__(reason)
         self.status_code = status_code
         self.reason = reason
+        self.answered = answered
 
 
 @dataclass
@@ -221,7 +225,7 @@ async def _claim(approval_id: str, node_id: str) -> Approved:
             STALE_SYNC_FILES_CLEANUP.name, approval_id, {"node_id": node_id}, CLAIM_PATH_TEMPLATE
         )
     except ApprovalRefused as exc:
-        raise StaleRefused(exc.status_code, exc.reason) from exc
+        raise StaleRefused(exc.status_code, exc.reason, answered=exc.answer is not None) from exc
     data = response.json()
     return Approved(str(data["old_target"]), list(data["files"]))
 
@@ -248,13 +252,15 @@ async def _claim_still_stale(
 ) -> tuple[Approved, list[StaleFile], list[dict[str, Any]]]:
     """Spend the approval, then split its files into those still stale and those no longer offered.
 
-    A refused claim leaves a denied completion row and removes nothing. A file whose old target is absent from
+    A refused claim leaves a ``denied`` completion row, a claim nobody answered an ``error`` one; neither removes
+    anything. A file whose old target is absent from
     the fresh listing is in neither list of the fresh set, so it lands in ``gone`` and is never removed.
     """
     try:
         approved = await _claim(approval_id, node_id)
     except StaleRefused as refusal:
-        await _finish(actor, node_id, approval_id, audit.DENIED, reason=refusal.reason)
+        outcome = audit.DENIED if refusal.answered else audit.ERROR  # unanswered: it may even have been spent
+        await _finish(actor, node_id, approval_id, outcome, reason=refusal.reason)
         raise
     keep, gone = _still_stale(approved, fresh)
     return approved, keep, gone

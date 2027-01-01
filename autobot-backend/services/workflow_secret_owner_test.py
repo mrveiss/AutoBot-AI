@@ -103,6 +103,15 @@ def test_a_run_resolves_only_its_owners_secret(secrets, monkeypatch, owner, comm
     assert resolved == command and bool(injected) is (owner != _CAROL)
 
 
+def test_a_reference_left_in_place_is_logged_with_the_count_and_the_workflow_only(secrets, monkeypatch, caplog) -> None:
+    monkeypatch.setattr(executor, "get_workflow_secret_service", lambda: secrets)
+    with caplog.at_level("WARNING"):
+        executor._resolve_command_secrets(f"use {_TOKEN} and ${{secrets.OTHER}}", _CAROL, "wf-7")
+    lines = [record.getMessage() for record in caplog.records if "left in place" in record.getMessage()]
+    assert len(lines) == 1 and "wf-7" in lines[0] and "2 secret reference(s)" in lines[0]
+    assert not [text for text in (_NAME, "OTHER", _ALICE, _BOB, _CAROL) if text in lines[0]]
+
+
 # --- through the routes ---------------------------------------------------------
 
 

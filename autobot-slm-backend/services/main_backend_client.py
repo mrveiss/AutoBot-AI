@@ -86,14 +86,21 @@ async def call_main_backend(
         failure = node_proxy.classify_transport_error(exc)
         logger.error("Cannot reach main backend at %s (%s)", base, failure.reason)
         raise MainBackendUnavailable(failure.status_code, failure.detail, failure.reason) from exc
-    if response.status_code == 401 and _signature_refused(path, response):
-        logger.error("%s: the backend refused the SLM's request signature, not its internal key (#20750)", service)
-    elif response.status_code == 401:
-        # #20750: the backend refused the SLM's internal key -- one finding the admin sees, the same
-        # whichever proxy met it. Recorded in the background: the answer goes back to the caller now,
-        # without waiting on the finding's database lock.
-        _report_in_background(path)
+    note_refused_key(path, response, service)
     return response
+
+
+def note_refused_key(path: str, response: httpx.Response, service: str) -> None:
+    """Report a 401 on the internal key: one finding the admin sees, whichever call to the backend met it (#20750).
+
+    Recorded in the background, so the answer goes back to the caller without waiting on the finding's database lock.
+    """
+    if response.status_code != 401:
+        return
+    if _signature_refused(path, response):
+        logger.error("%s: the backend refused the SLM's request signature, not its internal key (#20750)", service)
+    else:
+        _report_in_background(path)
 
 
 def _headers(method: str, path: str, content_type: Optional[str], service: str) -> dict[str, str]:
