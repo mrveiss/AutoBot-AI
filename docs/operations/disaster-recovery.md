@@ -424,18 +424,25 @@ when Redis keeps an append-only file:
   not run on `dump.rdb`, the previous data is in the `before-restore` file. With an append-only file, read the next point
   **before** you start it.
 - **An interrupted restore with an append-only file: put the folder back before any start.** If the SLM, the connection or
-  the node stopped during a restore, and the SLM's log has no "completed" line for it, look for
-  `appendonlydir.before-restore-<token>` with that restore's token (its start time). If it is there, the live folder may
-  be missing or may be the restored one, and a Redis that starts without the folder begins an empty one and ignores
-  `dump.rdb`. A node restart starts Redis by itself; stop it then. Folders of earlier, completed restores carry other
-  tokens: leave them.
+  the node stopped during a restore, and the SLM's log has no "Restore completed on" line for it, the live folder may be
+  missing or may be the restored one. A Redis that starts without the folder begins an empty one and ignores
+  `dump.rdb`, and a node restart starts Redis by itself. Look for the folder of that restore:
   ```bash
-  sudo systemctl stop redis-stack-server
-  ls -d <dir>/appendonlydir*
-  # only if <dir>/appendonlydir is there: move it aside, never delete it
-  sudo mv -T <dir>/appendonlydir <dir>/appendonlydir.set-aside
-  sudo mv -T <dir>/appendonlydir.before-restore-<token> <dir>/appendonlydir
-  sudo systemctl start redis-stack-server
+  sudo ls /var/lib/redis-stack
+  ```
+  Its name is `appendonlydir.before-restore-<token>`, where the token begins with the restore's start time. Folders of
+  earlier, completed restores carry other tokens: leave them. If it is there, set the two variables and paste the whole
+  block. Each step runs only when the one before it worked, so a mistyped name changes nothing, and nothing is deleted:
+  ```bash
+  dir=/var/lib/redis-stack
+  token=REPLACE_WITH_THE_TOKEN
+  sudo test -d "$dir/appendonlydir.before-restore-$token" &&
+    sudo systemctl stop redis-stack-server &&
+    { sudo test ! -e "$dir/appendonlydir" ||
+      sudo mv -T "$dir/appendonlydir" "$dir/appendonlydir.set-aside-$token"; } &&
+    sudo mv -T "$dir/appendonlydir.before-restore-$token" "$dir/appendonlydir" &&
+    sudo test -d "$dir/appendonlydir" &&
+    sudo systemctl start redis-stack-server
   ```
   These commands were not tried on an AutoBot node.
 - `AUTOBOT_SLM_REDIS_RESTORE_STEP_TIMEOUT_S` (default 300) is the time for the copy, again for Redis to stop, and again

@@ -187,13 +187,13 @@ class AppendOnlyNode(RedisNode):
             return (True, "active\n") if self.temporary else (False, "inactive\n")
         if self.put_back and "unused-restore" in command and "sudo mv -f -T" in command:
             return self.put_back == "lies", "refused"
-        if self.append_dir_is_mount and command.startswith("sudo mountpoint"):
+        if self.append_dir_is_mount and "mountpoint -q" in command:
             return True, "mount=0\n"
         if "MemAvailable" in command:
             return self._room(command)
         if self.aof_swap_fails and "sudo mv -f -T" in command and "sudo test -d" in command:
             self.aof_swap_fails = False
-            self._shell(command.rsplit(" && sudo mv -T -- ", 1)[0])
+            self._shell(command.replace(' && mv -T -- "$1" "$2"', ""))
             return False, "Connection closed"
         return await super().run(cmd, timeout, stdin)
 

@@ -120,6 +120,10 @@ async def _settings(ask: AskRedis) -> dict[str, str]:
         raise _CannotBuild("Redis did not say how it is set up") from None
 
 
+def _names_a_credential(name: str) -> bool:
+    return is_credential_field(name.replace(".", "_").replace("-", "_"))
+
+
 def _require_passable(plan: AppendOnlyPlan) -> None:
     """Refuse what a unit's command line would not hand on as it is."""
     module_words = [word for path, args in plan.modules for word in (path, *args)]
@@ -128,8 +132,9 @@ def _require_passable(plan: AppendOnlyPlan) -> None:
         raise _CannotBuild("A module's path, argument or setting holds a $, which systemd would replace")
     if any(word.startswith("--") for _, args in plan.modules for word in args):
         raise _CannotBuild("A module's argument begins with --, which redis-server would take for a setting of its own")
-    names = [name for name, _ in plan.settings] + [word for _, args in plan.modules for word in args]
-    if any(is_credential_field(name.replace(".", "_").replace("-", "_")) for name in names):
+    names = [name for name, _ in plan.settings]  # one without a value was left out: it holds no secret
+    names += [name for _, args in plan.modules for name, value in zip(args, args[1:]) if value]
+    if any(_names_a_credential(name) for name in names):
         raise _CannotBuild(
             "A module's setting or argument is named like a credential, and the temporary server's command line can be "
             "read by others on the node"
@@ -147,7 +152,8 @@ async def _require_movable(ssh, folder: str) -> None:
         raise _CannotBuild(f"{folder} is a symbolic link: the restore would move the link and not the data")
     if not ok or kind != "directory":
         raise _CannotBuild(f"The node did not say that {folder} is a folder")
-    _, output = await ssh.run(f'sudo mountpoint -q -- {quoted}; echo "mount=$?"')
+    ask = 'mountpoint -q -- "$1"; echo "mount=$?"'  # inside the root shell: a sudo that fails prints nothing
+    _, output = await ssh.run(f"sudo sh -c {shlex.quote(ask)} sh {quoted}")
     if "mount=0" in output.split():
         raise _CannotBuild(f"{folder} is a mount point, which can't be renamed")
     if not {"mount=1", "mount=32"} & set(output.split()):  # what mountpoint ends with for "no mount point"
@@ -190,7 +196,9 @@ async def _read_plan(ssh, ask: AskRedis, directory: str) -> AppendOnlyPlan:
     ok, listed = await ask("--json MODULE LIST")
     modules = _modules_in(listed if ok else "")
     settings = tuple(
-        (name, value) for name, value in values.items() if "." in name or (name == "ignore-warnings" and value)
+        (name, value)
+        for name, value in values.items()
+        if ("." in name and (value or not _names_a_credential(name))) or (name == "ignore-warnings" and value)
     )
     uid, gid, umask = await _service_identity(ssh, fields["process_id"])
     plan = AppendOnlyPlan(

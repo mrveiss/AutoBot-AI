@@ -288,6 +288,7 @@ class _Outcome:
     exchanged: bool = False  # the files were put back, whether or not Redis was off then
     confirmed: bool = False  # Redis answers, and said that it keeps its data in the data file
     elsewhere: str = ""  # Redis answers, and this is why it does not keep that data (_data_elsewhere)
+    folder_unsure: bool = False  # the start guard did not say that the append-only folder is there
 
     def text(self) -> str:
         if self.restored:
@@ -338,11 +339,12 @@ class _Outcome:
         files = self.files
         if not files.append_only or self.confirmed:
             return ""
-        if self.in_place or self.exchanged:
+        if (self.in_place or self.exchanged) and not self.folder_unsure:
             return f". Its append-only files were in their place in {files.append_only}"
+        unsure = ". The SLM could not confirm that the append-only folder is in its place" if self.folder_unsure else ""
         return (
-            f". Do not start Redis before its append-only files are back: if {files.append_only_previous} exists, move "
-            f"{files.append_only} aside if it is there, then rename {files.append_only_previous} to "
+            f"{unsure}. Do not start Redis before its append-only files are back: if {files.append_only_previous} "
+            f"exists, move {files.append_only} aside if it is there, then rename {files.append_only_previous} to "
             f"{files.append_only}. With that folder missing, Redis starts on a new, empty one"
         )
 
@@ -381,9 +383,9 @@ async def _switch_over(ssh: _SshTarget, files: RestoreFiles) -> Tuple[bool, str]
         if not isinstance(exc, Exception):
             raise
         return False, f"{reason}. {outcome}"
+    logger.info("Restore completed on %s", ssh.host)  # before the cleanup: the runbook takes its absence for unfinished
     if files.append_only:  # after the try: a cancel here no longer undoes a restore that was verified
         await _remove_own_copy(ssh, tree=files.workdir)
-    logger.info("Restore completed on %s", ssh.host)
     return True, _Outcome(files, files.kept, _RUNNING, status.strip(), restored=True).text()
 
 
@@ -495,6 +497,7 @@ class _WayBack:
     exchanged: bool = False  # the same, although Redis may have run at that moment
     confirmed: bool = False
     elsewhere: str = ""
+    folder_unsure: bool = False
     trouble: str = ""
     tries: int = field(default=0, init=False)
 
@@ -505,8 +508,10 @@ class _WayBack:
             await self._put_back()
         elif self.tries == 1:  # Redis did not confirm its stop; it is started whether or not this works
             await self.ssh.run(keep_command(self.files))
-        if self.files.append_only and not (await self.ssh.run(start_guard_command(self.files)))[0]:
-            raise _StepFailed("The append-only folder is not back in its place, so Redis was not started")
+        if self.files.append_only:
+            self.folder_unsure = not (await self.ssh.run(start_guard_command(self.files)))[0]
+        if self.folder_unsure:
+            raise _StepFailed("The append-only folder may not be in its place, so Redis was not started")
         ok, status = await _start_and_verify_redis(self.ssh)
         if not ok and not (await _redis_answers(self.ssh))[0]:  # it may run although the start was refused
             raise _StepFailed(status)
@@ -541,5 +546,6 @@ class _WayBack:
             "exchanged": self.exchanged,
             "confirmed": self.confirmed,
             "elsewhere": self.elsewhere,
+            "folder_unsure": self.folder_unsure,
         }
         return _Outcome(files, left, state, self.trouble, **known)

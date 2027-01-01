@@ -103,6 +103,11 @@ def stage_command(files: RestoreFiles, upload: str) -> str:
     )
 
 
+#: Made, live, previous. One root shell asks and moves, so that no wait for a ``sudo`` lies between the question
+#: whether the made folder is still there and the move of the live one. A ``sudo`` that fails moves nothing.
+_EXCHANGE_FOLDERS = 'test -d "$1" && mv -T -- "$2" "$3" && mv -T -- "$1" "$2"'
+
+
 def swap_command(files: RestoreFiles) -> str:
     """Give the staged file the data file's name and keep the present data file under a second one.
 
@@ -116,10 +121,10 @@ def swap_command(files: RestoreFiles) -> str:
     if not files.append_only:
         return line
     made, live = shlex.quote(files.made), shlex.quote(files.append_only)
+    names = shlex.join([files.made, files.append_only, files.append_only_previous])
     return (
         f"sudo test -d {made} && sudo test -d {live} && {line} && "
-        f"sudo test -d {made} && sudo mv -T -- {live} {shlex.quote(files.append_only_previous)} && "
-        f"sudo mv -T -- {made} {live}"
+        f"sudo sh -c {shlex.quote(_EXCHANGE_FOLDERS)} sh {names}"
     )
 
 

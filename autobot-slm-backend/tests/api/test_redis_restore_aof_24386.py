@@ -18,6 +18,7 @@ import shutil
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -352,8 +353,9 @@ async def test_redis_is_not_started_while_its_append_only_folder_is_missing(node
 
     assert not ok and "start" not in node.calls and node.memory is None
     assert node.files()["aof.before-restore"] == OLD and not node.aof.exists()
-    if put_back == "fails":
-        assert "Do not start Redis before its append-only files are back" in message
+    assert "Do not start Redis before its append-only files are back" in message
+    assert "were in their place" not in message
+    assert ("could not confirm that the append-only folder is in its place" in message) is (put_back == "lies")
 
 
 async def test_the_rest_of_a_late_swap_does_not_move_the_folder_away(node, stored):
@@ -368,8 +370,10 @@ async def test_the_rest_of_a_late_swap_does_not_move_the_folder_away(node, store
     assert not done and node.files() == BEFORE
 
 
-async def test_a_cancel_while_the_working_folder_is_removed_leaves_the_restore_in_place(node, stored):
+async def test_a_cancel_while_the_working_folder_is_removed_leaves_the_restore_in_place(node, stored, monkeypatch):
     node.hang_last_cleanup = True
+    log = MagicMock()
+    monkeypatch.setattr(redis_restore, "logger", log)
     task = asyncio.create_task(_restore(stored))
     await eventually(lambda: node.hanging, watch=task)
 
@@ -378,6 +382,7 @@ async def test_a_cancel_while_the_working_folder_is_removed_leaves_the_restore_i
 
     assert node.memory == SAVED and node.files()["aof"] == SAVED
     assert node.calls.count("stop") == 1, "nothing was undone"
+    assert any(call.args[0] == "Restore completed on %s" for call in log.info.call_args_list)
 
 
 # --- what Redis may hold, and what the SLM's user may do ---------------------
@@ -418,3 +423,38 @@ async def test_what_would_only_show_later_or_to_others_is_refused_before_the_sto
 
     assert not ok and text in message and "Redis was not stopped" in message
     assert node.calls == [] and not any("x" * 12 in command for command in node.commands)
+
+
+@pytest.mark.parametrize(
+    "setting",
+    [
+        {"module_settings": {"search.auth-password": ""}},
+        {"modules": '[{"name":"search","ver":1,"path":"/m.so","args":["PASSWORD",""]}]'},
+    ],
+)
+async def test_a_credential_setting_without_a_value_is_no_reason_to_refuse(node, stored, setting):
+    for name, value in setting.items():
+        setattr(node, name, value)
+
+    ok, message = await _restore(stored)
+
+    assert ok, message
+    assert not any("--search.auth-password" in command for command in node.commands)
+
+
+async def test_the_folders_are_asked_about_and_exchanged_by_one_root_shell(node, stored):
+    ok, message = await _restore(stored)
+
+    assert ok, message
+    line = next(c for c in node.commands if "sudo mv -f -T" in c)
+    words = shlex.split(line[line.index("sudo sh -c") :])
+    assert words[:3] == ["sudo", "sh", "-c"] and words[3].startswith('test -d "$1" && mv -T -- "$2" "$3"')
+
+
+async def test_a_sudo_that_fails_is_not_taken_for_no_mount_point(node, stored):
+    node.no_sudo = ("mountpoint -q", "call")
+
+    ok, message = await _restore(stored)
+
+    assert not ok and "did not say whether" in message and "is a mount point" in message
+    assert node.calls == []
