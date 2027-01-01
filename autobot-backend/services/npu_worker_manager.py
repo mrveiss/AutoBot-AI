@@ -22,7 +22,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.npu.integration import NPU_WORKERS_CONFIG
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
-from autobot_shared.singleton_factory import async_lazy_singleton
+from autobot_shared.singleton_factory import SHUTDOWN_SETUP_WAIT_SECONDS, async_lazy_singleton
 from autobot_shared.time_utils import now_utc, utc_timestamp
 from constants.path_constants import PATH
 from constants.threshold_constants import RetryConfig, TimingConstants
@@ -258,7 +258,10 @@ class NPUWorkerManager(AsyncInitializable):
                 await self._pulse_task
             except asyncio.CancelledError:
                 logger.debug("Pulse-probe task cancelled")
-        await self._probe_turns.release()
+        try:  # one lease after another, and a Redis that does not answer takes longer than a shutdown step has
+            await asyncio.wait_for(self._probe_turns.release(), timeout=SHUTDOWN_SETUP_WAIT_SECONDS)
+        except asyncio.TimeoutError:
+            logger.warning("Not every probe turn was given back in time; each one lapses by itself")
 
         # Close all worker clients
         for client in self._worker_clients.values():
