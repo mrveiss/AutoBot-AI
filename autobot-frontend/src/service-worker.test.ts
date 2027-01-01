@@ -16,14 +16,15 @@ const DAY = 24 * 60 * 60 * 1000
 const MINUTE = 60 * 1000
 
 type Key = string | { url: string }
-const keyOf = (key: Key) => (typeof key === 'string' ? key : key.url)
+// A real cache resolves a relative URL against the worker's origin.
+const keyOf = (key: Key) => new URL(typeof key === 'string' ? key : key.url, ORIGIN).href
 
 class FakeCache {
   entries = new Map<string, Response>()
   added: string[] = []
   addAll = async (urls: string[]) => {
     this.added.push(...urls)
-    for (const url of urls) this.entries.set(url, new Response(url))
+    for (const url of urls) this.entries.set(keyOf(url), new Response(url))
   }
   match = async (key: Key) => this.entries.get(keyOf(key))?.clone()
   put = async (key: Key, response: Response) => {
@@ -66,7 +67,7 @@ function startWorker() {
     location: { origin: ORIGIN },
     registration: { showNotification: vi.fn() },
   }
-  const context = { self, caches, fetch: network, Response, Headers, URL, Date, console: { log: () => {} } }
+  const context = { self, caches, fetch: network, Response, Headers, URL, Date, console: { log: () => {}, warn: () => {} } }
   runInNewContext(read('public/service-worker.js'), context)
 
   /** Dispatch one event and wait for what the worker handed to it. */
@@ -142,6 +143,41 @@ describe('Service Worker - install and activate', () => {
 
     expect(worker.cached(cacheName, '/young')).toBeDefined()
     expect(worker.cached(cacheName, '/old')).toBeUndefined()
+  })
+})
+
+describe('Service Worker - start files and offline', () => {
+  const START_FILES = ['/', '/index.html', '/manifest.json', '/favicon.ico', '/offline.html']
+
+  it('still holds every start file after install and activate (#24492)', async () => {
+    await worker.dispatch('install')
+    await worker.dispatch('activate')
+
+    for (const path of START_FILES) expect(worker.cached('autobot-static-v1', path), path).toBeDefined()
+  })
+
+  it('serves a page, the app shell and the icon without a network after install and activate', async () => {
+    await worker.dispatch('install')
+    await worker.dispatch('activate')
+    worker.network.mockImplementation(offline)
+
+    const page = await worker.request('/knowledge', { mode: 'navigate' })
+    expect(await page!.text()).toBe('/offline.html')
+    expect(await (await worker.request('/', { mode: 'navigate' }))!.text()).toBe('/')
+    // A static file with no time mark is fetched again first; offline the stored copy answers, every time.
+    expect(await (await worker.request('/favicon.ico'))!.text()).toBe('/favicon.ico')
+    expect(await (await worker.request('/favicon.ico'))!.text()).toBe('/favicon.ico')
+  })
+
+  it('answers 503 for a page when the precache never succeeded', async () => {
+    worker.network.mockImplementation(offline)
+    expect((await worker.request('/knowledge', { mode: 'navigate' }))!.status).toBe(503)
+  })
+
+  it('keeps an expired static file to serve while the network is away', async () => {
+    await worker.seed('autobot-static-v1', '/app.js', 'stale', DAY + MINUTE)
+    worker.network.mockImplementation(offline)
+    expect(await (await worker.request('/app.js'))!.text()).toBe('stale')
   })
 })
 

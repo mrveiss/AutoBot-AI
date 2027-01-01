@@ -16,8 +16,9 @@
 import Icon from '@/components/ui/Icon.vue'
 import { ref, computed, watch } from 'vue'
 import { useKnowledgeStore } from '@/stores/useKnowledgeStore'
-import { BaseModal, BaseButton } from '@autobot/ui'
+import { BaseAlert, BaseModal, BaseButton } from '@autobot/ui'
 import KnowledgeScopeSelector from '@/components/knowledge/KnowledgeScopeSelector.vue'
+import { useBulkScopeChoice } from '@/composables/knowledge/useBulkScopeChoice'
 import { createLogger } from '@/utils/debugUtils'
 import { useI18n } from 'vue-i18n'
 
@@ -64,8 +65,8 @@ const store = useKnowledgeStore()
 
 const selectedCategory = ref('')
 const tagsInput = ref('')
-const selectedScope = ref('private')
-const selectedGroupIds = ref<string[]>([])
+const scopeChoice = useBulkScopeChoice()
+const { selectedScope, selectedGroupIds, userGroups, groupsFailed } = scopeChoice
 const isProcessing = ref(false)
 
 // =============================================================================
@@ -127,9 +128,7 @@ const isValid = computed(() => {
   if (props.mode === 'category') {
     return selectedCategory.value.length > 0
   }
-  if (props.mode === 'scope') {
-    return selectedScope.value.length > 0
-  }
+  if (props.mode === 'scope') return scopeChoice.isComplete.value
   return tagsInput.value.trim().length > 0
 })
 
@@ -180,8 +179,7 @@ function closeModal(): void {
 function resetForm(): void {
   selectedCategory.value = ''
   tagsInput.value = ''
-  selectedScope.value = 'private'
-  selectedGroupIds.value = []
+  scopeChoice.reset()
   isProcessing.value = false
 }
 
@@ -194,7 +192,7 @@ function handleConfirm(): void {
     if (props.mode === 'category') {
       emit('confirm', { mode: 'category', value: selectedCategory.value })
     } else if (props.mode === 'scope') {
-      emit('confirm', { mode: 'scope', value: { scope: selectedScope.value, groupIds: selectedGroupIds.value } })
+      emit('confirm', { mode: 'scope', value: scopeChoice.choice() })
     } else {
       emit('confirm', { mode: props.mode, value: parsedTags.value })
     }
@@ -219,6 +217,7 @@ function selectTagToRemove(tag: string): void {
 watch(() => props.modelValue, (newValue) => {
   if (newValue) {
     resetForm()
+    if (props.mode === 'scope') void scopeChoice.loadUserGroups()
     // Pre-select current category if all entries share the same one
     if (props.mode === 'category' && currentCategories.value.length === 1) {
       selectedCategory.value = currentCategories.value[0]
@@ -369,10 +368,11 @@ watch(() => props.modelValue, (newValue) => {
           <Icon name="lock" />
           {{ $t('knowledge.modals.bulkEdit.visibilityScope') }}
         </label>
+        <BaseAlert v-if="groupsFailed" variant="error" :message="t('knowledge.collaboration.errors.accessibleScopes')" data-testid="bulk-scope-groups-failed" />
         <KnowledgeScopeSelector
           v-model="selectedScope"
+          :user-groups="userGroups"
           :selected-group-ids="selectedGroupIds"
-          @update:modelValue="selectedScope = $event"
           @update:selectedGroupIds="selectedGroupIds = $event"
         />
       </div>

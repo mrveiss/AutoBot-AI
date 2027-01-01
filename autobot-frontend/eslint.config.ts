@@ -200,9 +200,7 @@ export default defineConfigWithVueTs(
     name: 'app/raw-transport-owners',
     files: [
       'src/utils/fetchWithAuth.ts',
-      'public/service-worker.ts',
       'public/service-worker.js',
-      'public/sw-cache-bust.js',
     ],
     rules: {
       'no-restricted-syntax': ['error', ...BASE_RESTRICTED_SYNTAX, ...OWN_KEYS_ONLY],
@@ -230,7 +228,7 @@ export default defineConfigWithVueTs(
   {
     // Service workers run in a separate runtime context with no access to createLogger.
     name: 'app/console-allowed-in-service-worker',
-    files: ['public/service-worker.ts', 'public/service-worker.js', 'public/sw-cache-bust.js'],
+    files: ['public/service-worker.js'],
     rules: {
       'no-console': 'off',
     },

@@ -94,10 +94,19 @@ async function cleanupExpiredCache(cacheName, maxAge) {
 
   for (const request of keys) {
     const entry = await getCacheEntryWithTime(cache, request)
-    if (entry && !isCacheValid(entry.timestamp, maxAge)) {
+    // Only what this worker fetched carries a time mark. The start files stored by install do not, and do not
+    // expire: every new install fetches them again, and removing them here would leave nothing to serve offline.
+    if (entry && entry.timestamp && !isCacheValid(entry.timestamp, maxAge)) {
       cache.delete(request)
     }
   }
+}
+
+/**
+ * The stored offline page, or a plain 503 when the precache never succeeded
+ */
+async function offlinePage() {
+  return (await caches.match('/offline.html')) || new Response('Offline', { status: 503 })
 }
 
 /**
@@ -113,8 +122,9 @@ self.addEventListener('install', (event) => {
         '/manifest.json',
         '/favicon.ico',
         '/offline.html'
-      ]).catch(() => {
-        // Precache failures are non-critical
+      ]).catch((error) => {
+        // The worker still serves what it fetches later. A worker file cannot import the app's logger.
+        console.warn('[AutoBot SW] Precache failed:', error) // noqa: console
       })
     })
   )
@@ -168,7 +178,7 @@ self.addEventListener('fetch', (event) => {
   if (matchesPattern(url, NO_CACHE_PATTERNS)) {
     event.respondWith(fetch(request).catch(() => {
       if (request.mode === 'navigate') {
-        return caches.match('/offline.html')
+        return offlinePage()
       }
       return new Response('Offline', { status: 503 })
     }))
@@ -185,8 +195,7 @@ self.addEventListener('fetch', (event) => {
             if (isCacheValid(timestamp, STATIC_CACHE_EXPIRY)) {
               return response
             }
-            // Cache expired, remove it
-            cache.delete(request)
+            // Expired: fetch again, and keep this copy until the fetch has replaced it
           }
 
           // Fetch from network
@@ -266,7 +275,7 @@ self.addEventListener('fetch', (event) => {
 
         // Return offline response
         if (request.mode === 'navigate') {
-          return caches.match('/offline.html')
+          return offlinePage()
         }
 
         return new Response(
@@ -371,6 +380,3 @@ self.addEventListener('notificationclick', (event) => {
       })
   )
 })
-
-// Log service worker activation
-console.log('[AutoBot SW] Service Worker loaded with stale-while-revalidate strategy')

@@ -1,8 +1,8 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
 /**
- * The memoised filteredSecrets of the mounted SecretsManager (#24445): what each
- * filter returns, when a cached list is reused and when the cache is emptied.
+ * What the mounted SecretsManager lists: after a reload (#24491), under each
+ * filter and after the search debounce (#24445).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
@@ -72,7 +72,6 @@ type ManagerVm = {
   selectedScope: string
   showExpiredOnly: boolean
   searchQuery: string
-  filteredSecrets: Array<{ name: string }>
 }
 
 async function mountManager() {
@@ -94,7 +93,7 @@ async function mountManager() {
 
 const names = (wrapper: VueWrapper) => wrapper.findAll('.credential-card h4').map((h) => h.text())
 
-describe('SecretsManager filteredSecrets memoisation', () => {
+describe('SecretsManager listed credentials', () => {
   beforeEach(() => {
     getSecrets.mockResolvedValue({ secrets: SECRETS })
     getSecretsStats.mockResolvedValue({
@@ -109,24 +108,42 @@ describe('SecretsManager filteredSecrets memoisation', () => {
     vi.useRealTimers()
   })
 
-  it('returns the same list again for filter values it has seen', async () => {
+  const reload = async (wrapper: VueWrapper, secrets: unknown[]) => {
+    getSecrets.mockResolvedValue({ secrets })
+    await wrapper.find('.header-actions .btn-icon').trigger('click')
+    await flushPromises()
+  }
+
+  it('shows the new values after an edit and a reload, with the count unchanged (#24491)', async () => {
     const { wrapper, vm } = await mountManager()
     vm.selectedCategory = 'api_key'
     await flushPromises()
-    const first = vm.filteredSecrets
     expect(names(wrapper)).toEqual(['OpenAI Key'])
 
+    await reload(wrapper, [{ ...SECRETS[0], name: 'Renamed Key' }, SECRETS[1], SECRETS[2]])
+
+    expect(names(wrapper)).toEqual(['Renamed Key'])
+    vm.selectedCategory = 'all'
+    await flushPromises()
+    expect(names(wrapper)).toEqual(['Renamed Key', 'db-password', 'old-token'])
+  })
+
+  it('shows a credential added since the last load', async () => {
+    const { wrapper } = await mountManager()
+    await reload(wrapper, [
+      ...SECRETS,
+      { id: 's4', name: 'new-key', type: 'api_key', scope: 'general' },
+    ])
+    expect(names(wrapper)).toEqual(['OpenAI Key', 'db-password', 'old-token', 'new-key'])
+  })
+
+  it('filters by type, by scope and by expiry', async () => {
+    const { wrapper, vm } = await mountManager()
     vm.selectedCategory = 'password'
     await flushPromises()
     expect(names(wrapper)).toEqual(['db-password'])
 
-    vm.selectedCategory = 'api_key'
-    await flushPromises()
-    expect(vm.filteredSecrets).toBe(first)
-  })
-
-  it('filters by scope and by expiry, each with its own cached list', async () => {
-    const { wrapper, vm } = await mountManager()
+    vm.selectedCategory = 'all'
     vm.selectedScope = 'general'
     await flushPromises()
     expect(names(wrapper)).toEqual(['OpenAI Key', 'old-token'])
@@ -161,35 +178,5 @@ describe('SecretsManager filteredSecrets memoisation', () => {
     expect(names(wrapper)).toEqual(['db-password'])
     await search('prod')
     expect(names(wrapper)).toEqual(['OpenAI Key'])
-  })
-
-  it('does not reuse a list once the number of secrets has changed', async () => {
-    const { wrapper } = await mountManager()
-    expect(names(wrapper)).toHaveLength(3)
-
-    getSecrets.mockResolvedValue({
-      secrets: [...SECRETS, { id: 's4', name: 'new-key', type: 'api_key', scope: 'general' }],
-    })
-    await wrapper.find('.header-actions .btn-icon').trigger('click')
-    await flushPromises()
-
-    expect(names(wrapper)).toContain('new-key')
-    expect(names(wrapper)).toHaveLength(4)
-  })
-
-  it('empties the cache once it holds more than 50 lists', async () => {
-    const { vm } = await mountManager()
-    vm.selectedCategory = 'api_key'
-    const first = vm.filteredSecrets
-
-    for (let i = 0; i < 50; i++) {
-      vm.selectedScope = `scope-${i}`
-      // Reading the computed is what computes, and so caches, a list.
-      expect(vm.filteredSecrets).toHaveLength(0)
-    }
-    vm.selectedScope = ''
-
-    expect(vm.filteredSecrets).not.toBe(first)
-    expect(vm.filteredSecrets).toEqual(first)
   })
 })

@@ -47,6 +47,7 @@
             @clear-selection="list.clearSelection"
             @export="onBulkExport"
             @change-category="openBulkEdit('category')"
+            @change-scope="openBulkEdit('scope')"
             @add-tags="openBulkEdit('tags-add')"
             @remove-tags="openBulkEdit('tags-remove')"
             @delete="deleteSelected"
@@ -107,10 +108,13 @@ import type { TabItem } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import type { IconName } from '@/components/ui/Icon.vue'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
+import { useAppStore } from '@/stores/useAppStore'
 import { useKnowledgeStore } from '@/stores/useKnowledgeStore'
 import { useKnowledgeListStatus } from '@/stores/useKnowledgeListStatus'
 import type { KnowledgeDocument } from '@/stores/useKnowledgeStore'
 import { useKnowledgeController } from '@/models/controllers'
+import { useKnowledgeCollaboration } from '@/composables/useKnowledgeCollaboration'
+import type { PermissionsRequest } from '@/composables/useKnowledgeCollaboration'
 import { MANAGE_PAGE_SIZE, useKnowledgeManageList } from '@/composables/knowledge/useKnowledgeManageList'
 import { useKnowledgeEntryDialog } from '@/composables/knowledge/useKnowledgeEntryDialog'
 import { exportEntries } from '@/composables/knowledge/knowledgeEntryExport'
@@ -175,13 +179,28 @@ const selectedBulkEditEntries = computed<BulkEditEntry[]>(() =>
     })),
 )
 
+type ScopeChoice = { scope: PermissionsRequest['visibility']; groupIds: string[] }
 type BulkEditPayload = { mode: BulkEditMode; value: string | string[] | { scope: string; groupIds: string[] } }
+
+// Bulk visibility change (#24493): one permissions write per entry; the server refuses what is not the user's.
+const { updatePermissions } = useKnowledgeCollaboration()
+const appStore = useAppStore()
+async function changeScope(ids: string[], { scope, groupIds }: ScopeChoice) {
+  const results = await Promise.allSettled(
+    ids.map((id) => updatePermissions(id, { visibility: scope, group_ids: groupIds })),
+  )
+  if (results.some((result) => result.status === 'rejected')) {
+    appStore.setGlobalError(t('knowledge.collaboration.errors.updatePermissions'))
+  }
+}
+
 async function handleBulkEditConfirm(payload: BulkEditPayload) {
   try {
     const ids = [...selection.selected.value]
     if (payload.mode === 'category') await controller.bulkUpdateCategory(ids, payload.value as string)
     else if (payload.mode === 'tags-add') await controller.bulkAddTags(ids, payload.value as string[])
     else if (payload.mode === 'tags-remove') await controller.bulkRemoveTags(ids, payload.value as string[])
+    else if (payload.mode === 'scope') await changeScope(ids, payload.value as ScopeChoice)
     list.clearSelection()
   } catch (error) {
     logger.error('Bulk edit failed:', error)

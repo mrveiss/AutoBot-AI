@@ -46,6 +46,7 @@ const emit = defineEmits<{
   (e: 'clearSelection'): void
   (e: 'export', format: ExportFormat): void
   (e: 'changeCategory'): void
+  (e: 'changeScope'): void
   (e: 'addTags'): void
   (e: 'removeTags'): void
   (e: 'delete'): void
@@ -190,6 +191,16 @@ function handleClickOutside(event: MouseEvent): void {
         >
           <Icon name="folder" />
           {{ $t('knowledge.bulkActions.changeCategory') }}
+        </BaseButton>
+
+        <BaseButton
+          variant="outline"
+          size="sm"
+          @click="emit('changeScope')"
+          class="action-btn change-scope"
+        >
+          <Icon name="lock" />
+          {{ $t('knowledge.modals.bulkEdit.changeScope') }}
         </BaseButton>
 
         <!-- More Actions Dropdown -->

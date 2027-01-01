@@ -5,7 +5,6 @@
       "files": [
         "src/components/terminal/**",
         "src/components/chat/**",
-        "public/service-worker.ts",
         "src/service-worker.test.ts"
       ],
       "rules": {

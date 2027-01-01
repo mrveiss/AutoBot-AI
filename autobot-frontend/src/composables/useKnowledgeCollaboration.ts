@@ -7,7 +7,8 @@
  */
 
 import { ref, computed } from 'vue'
-import { ApiClient } from '@/utils/ApiClient'
+import defaultApiClient, { ApiClient } from '@/utils/ApiClient'
+import type { components } from '@/types/generated/api'
 import { extractErrorMessage } from '@/utils/errorExtract'
 import { useLoadingState } from '@/composables/useLoadingState'
 import { CATEGORY_DEFAULTS } from '@/config/ssot-config'
@@ -31,8 +32,9 @@ export interface ShareRequest {
   group_ids?: string[]
 }
 
-export interface PermissionsRequest {
-  visibility: string
+// A type, not an interface: the generated request body has an index signature.
+export type PermissionsRequest = {
+  visibility: components['schemas']['ScopeLevel']
   organization_id?: string
   group_ids?: string[]
 }
@@ -197,12 +199,11 @@ export function useKnowledgeCollaboration() {
     error.value = null
     return wrap(async () => {
       try {
-        const response = await apiClient.put<Record<string, unknown>>(
-          `/knowledge/collaboration/facts/${factId}/permissions`,
-          permissionsRequest
-        )
-
-        return response
+        // The typed contract path: without its `/api` prefix this call never reached the route (#24493).
+        return await defaultApiClient.call('put', '/api/knowledge/collaboration/facts/{fact_id}/permissions', {
+          path: { fact_id: factId },
+          body: permissionsRequest,
+        })
       } catch (err: unknown) {
         error.value = extractErrorMessage(err, i18n.global.t('knowledge.collaboration.errors.updatePermissions'))
         throw err
