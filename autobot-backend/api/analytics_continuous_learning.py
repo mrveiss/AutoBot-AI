@@ -537,6 +537,7 @@ class FileMonitor:
         self.state = MonitoringState.STOPPED
         self.started_at: datetime | None = None
         self.file_states: Dict[str, FileState] = {}
+        self.last_event_time: datetime | None = None  # a queued change, never a file's own age
         self.watched_paths: List[str] = []
         self.event_queue: asyncio.Queue = asyncio.Queue()
         self._stop_event = asyncio.Event()
@@ -696,21 +697,13 @@ class FileMonitor:
                 data={"change_type": change_type, "path": file_path},
             )
             await self.event_queue.put(event)
+            self.last_event_time = event.timestamp
 
     def get_status(self) -> LearningMonitoringStatus:
         """Get monitoring status."""
         uptime = 0
         if self.started_at and self.state == MonitoringState.RUNNING:
             uptime = int((datetime.now(tz=timezone.utc) - self.started_at).total_seconds())
-
-        last_event = None
-        # Get approximate last event time
-        if self.file_states:
-            last_modified = max(
-                (s.last_modified for s in self.file_states.values()),
-                default=None,
-            )
-            last_event = last_modified
 
         return LearningMonitoringStatus(
             state=self.state,
@@ -719,7 +712,7 @@ class FileMonitor:
             files_monitored=len(self.file_states),
             directories_watched=self.watched_paths,
             events_queue_size=self.event_queue.qsize(),
-            last_event_time=last_event,
+            last_event_time=self.last_event_time,
         )
 
 
