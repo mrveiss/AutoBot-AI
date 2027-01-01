@@ -26,7 +26,12 @@ export interface BoardCardMoveOptions {
   keepFocus: (id: string) => Promise<void>
 }
 
-/** Lets a closing menu finish: the redraw, then the task in which it hands focus back. */
+/**
+ * Waits one task. By then the board is redrawn and a closing menu's content, with its focus trap, is gone.
+ * The menu hands focus back LATER, from timers of its own (reka-ui 2.11.0). That is harmless: it aims at the
+ * button that opened it, which is either drawn anew (so the old one is detached) or the one focused here.
+ * Before the review dialog it is that same button; the dialog takes focus after its enter transition.
+ */
 async function menuClosed(): Promise<void> {
   await nextTick()
   await new Promise(resolve => setTimeout(resolve, 0))
@@ -150,8 +155,10 @@ export function useBoardCardMove(options: BoardCardMoveOptions) {
   }
   watch([menuCardId, placeOfMenuCard], async ([id, place], [before, oldPlace]) => {
     if (!id || id !== before || place === oldPlace) return
-    menuCardId.value = null
     await menuClosed()
+    // A change that redraws nothing leaves the menu open with focus in it: keep watching that card.
+    if (document.activeElement !== document.body) return
+    menuCardId.value = null
     await keepFocus(id)
   })
 

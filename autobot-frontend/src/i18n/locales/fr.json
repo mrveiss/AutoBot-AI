@@ -4380,7 +4380,8 @@
       "human": "Humain",
       "dropHere": "Déposez les éléments ici",
       "wipLimit": "Limite WIP : {limit}",
-      "prLinked": "{count} PR liée(s)"
+      "prLinked": "{count} PR liée(s)",
+      "moving": "Déplacement…"
     },
     "sprint": {
       "loadingSprint": "Chargement du sprint...",
@@ -4767,7 +4768,11 @@
       "loadingItem": "Chargement de l'élément…",
       "itemLoadFailed": "Impossible de charger cet élément",
       "moveCard": "Déplacer {title} vers une autre colonne",
-      "cardMoved": "{title} a été déplacé vers {column}."
+      "cardMoved": "{title} a été déplacé vers {column}.",
+      "moveFailed": "Impossible de déplacer cette tâche",
+      "moveRefusedStatus": "Cette tâche ne peut pas passer dans cette colonne depuis son statut actuel.",
+      "moveRefusedWipFull": "Cette colonne est pleine : elle a atteint sa limite de travail en cours.",
+      "moveRefusedForbidden": "Vous n’êtes pas autorisé à déplacer cette tâche."
     },
     "ledger": {
       "title": "Registre des agents",

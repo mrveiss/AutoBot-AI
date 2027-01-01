@@ -3848,6 +3848,16 @@
     }
   },
   "llc": {
+    "kanban": {
+      "title": "Kanban tāfele",
+      "groupByAssignee": "Grupēt pēc izpildītāja veida",
+      "human": "Cilvēks",
+      "agent": "Aģents",
+      "dropHere": "Nometiet vienumus šeit",
+      "moving": "Pārvieto…",
+      "wipLimit": "WIP ierobežojums: {limit}",
+      "prLinked": "Saistīti PR: {count}"
+    },
     "ceoChat": {
       "sessionTitle": "Izpilddirektora čats · {company}"
     },
@@ -4078,7 +4088,11 @@
       "loadingItem": "Ielādē darba vienumu…",
       "itemLoadFailed": "Neizdevās ielādēt šo darba vienumu",
       "moveCard": "Pārvietot {title} uz citu kolonnu",
-      "cardMoved": "{title} pārvietots uz {column}."
+      "cardMoved": "{title} pārvietots uz {column}.",
+      "moveFailed": "Neizdevās pārvietot šo uzdevumu",
+      "moveRefusedStatus": "Šo uzdevumu no pašreizējā statusa nevar pārvietot uz to kolonnu.",
+      "moveRefusedWipFull": "Šī kolonna ir pilna: sasniegts tās WIP ierobežojums.",
+      "moveRefusedForbidden": "Jums nav atļauts pārvietot šo uzdevumu."
     },
     "ledger": {
       "title": "Aģentu žurnāls",

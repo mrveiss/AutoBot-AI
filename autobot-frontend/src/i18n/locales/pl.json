@@ -3856,6 +3856,15 @@
     }
   },
   "llc": {
+    "kanban": {
+      "title": "Tablica Kanban",
+      "groupByAssignee": "Grupuj według typu wykonawcy",
+      "human": "Człowiek",
+      "dropHere": "Upuść elementy tutaj",
+      "moving": "Przenoszenie…",
+      "wipLimit": "Limit WIP: {limit}",
+      "prLinked": "Powiązane PR: {count}"
+    },
     "ceoChat": {
       "sessionTitle": "Czat z dyrektorem generalnym · {company}"
     },
@@ -4083,7 +4092,11 @@
       "loadingItem": "Wczytywanie elementu…",
       "itemLoadFailed": "Nie udało się wczytać tego elementu",
       "moveCard": "Przenieś {title} do innej kolumny",
-      "cardMoved": "Przeniesiono {title} do {column}."
+      "cardMoved": "Przeniesiono {title} do {column}.",
+      "moveFailed": "Nie udało się przenieść tego zadania",
+      "moveRefusedStatus": "Tego zadania nie można przenieść do tej kolumny z jego obecnego statusu.",
+      "moveRefusedWipFull": "Ta kolumna jest pełna: osiągnęła limit pracy w toku.",
+      "moveRefusedForbidden": "Nie masz uprawnień do przeniesienia tego zadania."
     },
     "ledger": {
       "title": "Rejestr agentów",

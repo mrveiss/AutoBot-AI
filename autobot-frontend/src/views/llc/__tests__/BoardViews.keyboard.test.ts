@@ -37,6 +37,7 @@ vi.mock('@/composables/useLiveEvents', () => ({
 import KanbanBoardView from '../KanbanBoardView.vue'
 import SprintBoardView from '../SprintBoardView.vue'
 import WorkItemDetail from '../WorkItemDetail.vue'
+import BoardCardMoveMenu from '@/components/llc/BoardCardMoveMenu.vue'
 
 const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages: { en } })
 const column = (id: string, name: string, status: string) => ({ id, name, status_filter: [status], wip_limit: null })
@@ -224,14 +225,50 @@ describe.each([
     expect(announced()).toBe('')
   })
 
+  /** The stubbed handoff dialog, once the review column was chosen. */
+  async function openReview(wrapper: Board) {
+    await moveTo(wrapper, 'In Review')
+    await vi.waitFor(() => expect(wrapper.findComponent({ name: 'HandoffModal' }).exists()).toBe(true))
+    return wrapper.findComponent({ name: 'HandoffModal' })
+  }
+
   it('asks for the reviewer, and sends no move, for the review column', async () => {
     const wrapper = await mountView()
 
-    await moveTo(wrapper, 'In Review')
+    await openReview(wrapper)
 
-    await vi.waitFor(() => expect(wrapper.findComponent({ name: 'HandoffModal' }).exists()).toBe(true))
     expect(post).not.toHaveBeenCalled()
     expect(columnOfCard(wrapper)).toBe(0)
+    expect(document.activeElement).toBe(el(wrapper, 'move:wi-1')) // what the dialog will return focus to
+  })
+
+  it('announces a completed handoff and keeps focus on the card in review', async () => {
+    const wrapper = await mountView()
+    const dialog = await openReview(wrapper)
+    get.mockImplementation(async (url: string) => {
+      if (url.endsWith('/items')) return { columns: [{ id: 'col-review', items: [{ ...CARD, column_id: 'col-review' }] }] }
+      return { columns: COLUMNS, sprint_id: null }
+    })
+
+    dialog.vm.$emit('done')
+
+    await vi.waitFor(() => expect(announced()).toBe('First moved to In Review.'))
+    expect(columnOfCard(wrapper)).toBe(2)
+    await vi.waitFor(() => expect(document.activeElement).toBe(el(wrapper, 'move:wi-1')))
+  })
+
+  it('moves and announces nothing when the handoff is cancelled', async () => {
+    const wrapper = await mountView()
+    const dialog = await openReview(wrapper)
+
+    dialog.vm.$emit('close')
+    await flushPromises()
+
+    expect(wrapper.findComponent({ name: 'HandoffModal' }).exists()).toBe(false)
+    expect(columnOfCard(wrapper)).toBe(0)
+    expect(document.activeElement).toBe(el(wrapper, 'move:wi-1'))
+    expect(post).not.toHaveBeenCalled()
+    expect(announced()).toBe('')
   })
 
   it('starts no second move while one is being saved', async () => {
@@ -241,9 +278,31 @@ describe.each([
     await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1))
 
     await openMenu(wrapper)
-
     expect(el(wrapper, 'move:wi-1').getAttribute('aria-disabled')).toBe('true')
     expect(menuItems().every(i => i.getAttribute('aria-disabled') === 'true')).toBe(true)
+    await pressEnter(menuItems()[0])
+    wrapper.findComponent(BoardCardMoveMenu).vm.$emit('move', 'col-ready') // past the disabled items
+    await wrapper.get('.work-card').trigger('dragstart')
+    await wrapper.findAll(columnSelector)[0].trigger('drop')
+    await new Promise(resolve => setTimeout(resolve, 0)) // the menu's move waits one task
+    await flushPromises()
+
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(columnOfCard(wrapper)).toBe(1)
+  })
+
+  it('keeps watching an open menu after a change that redraws nothing', async () => {
+    const wrapper = await mountView()
+    await openMenu(wrapper)
+    const vm = wrapper.vm as unknown as { items: Array<{ assignee_type: string }> }
+    vm.items[0].assignee_type = 'agent' // neither board is grouped here: the card stays as drawn
+    await new Promise(resolve => setTimeout(resolve, 0))
+    await flushPromises()
+    expect(menuItems().length).toBeGreaterThan(0)
+
+    live('col-progress')
+
+    await vi.waitFor(() => expect(document.activeElement).toBe(el(wrapper, 'move:wi-1')))
   })
 
   it('keeps focus on the card when a live update moves it under the open menu', async () => {

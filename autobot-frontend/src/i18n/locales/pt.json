@@ -4060,7 +4060,8 @@
       "agent": "Agente",
       "dropHere": "Solte os itens aqui",
       "wipLimit": "Limite WIP: {limit}",
-      "prLinked": "{count} PR(s) vinculados"
+      "prLinked": "{count} PR(s) vinculados",
+      "moving": "A mover…"
     },
     "sprint": {
       "loadingSprint": "Carregando sprint...",
@@ -4459,7 +4460,11 @@
       "loadingItem": "A carregar item de trabalho…",
       "itemLoadFailed": "Não foi possível carregar este item",
       "moveCard": "Mover {title} para outra coluna",
-      "cardMoved": "{title} foi movido para {column}."
+      "cardMoved": "{title} foi movido para {column}.",
+      "moveFailed": "Não foi possível mover esta tarefa",
+      "moveRefusedStatus": "Esta tarefa não pode passar para essa coluna a partir do estado atual.",
+      "moveRefusedWipFull": "Essa coluna está cheia: atingiu o limite de trabalho em curso.",
+      "moveRefusedForbidden": "Não tem permissão para mover esta tarefa."
     },
     "ledger": {
       "title": "Registo de agentes",

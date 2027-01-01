@@ -1171,6 +1171,16 @@
     }
   },
   "llc": {
+    "kanban": {
+      "title": "تخته کانبان",
+      "groupByAssignee": "گروه‌بندی بر اساس نوع مسئول",
+      "human": "انسان",
+      "agent": "عامل",
+      "dropHere": "موارد را اینجا رها کنید",
+      "moving": "در حال انتقال…",
+      "wipLimit": "سقف کار در جریان: {limit}",
+      "prLinked": "{count} درخواست ادغام پیوند شده"
+    },
     "ceoChat": {
       "sessionTitle": "گفتگوی مدیرعامل · {company}"
     },
@@ -1403,7 +1413,11 @@
       "loadingItem": "در حال بارگذاری آیتم کاری…",
       "itemLoadFailed": "بارگذاری این آیتم کاری ممکن نشد",
       "moveCard": "انتقال {title} به ستون دیگر",
-      "cardMoved": "{title} به {column} منتقل شد."
+      "cardMoved": "{title} به {column} منتقل شد.",
+      "moveFailed": "انتقال این کار ممکن نشد",
+      "moveRefusedStatus": "این کار از وضعیت فعلی‌اش نمی‌تواند به آن ستون منتقل شود.",
+      "moveRefusedWipFull": "آن ستون پر است: به سقف کار در جریان رسیده است.",
+      "moveRefusedForbidden": "اجازه انتقال این کار را ندارید."
     },
     "ledger": {
       "title": "دفتر عامل‌ها",

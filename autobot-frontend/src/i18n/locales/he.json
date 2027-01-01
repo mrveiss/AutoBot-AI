@@ -1170,6 +1170,16 @@
     }
   },
   "llc": {
+    "kanban": {
+      "title": "לוח קנבן",
+      "groupByAssignee": "קיבוץ לפי סוג האחראי",
+      "human": "אדם",
+      "agent": "סוכן",
+      "dropHere": "שחררו פריטים כאן",
+      "moving": "מעביר…",
+      "wipLimit": "מגבלת עבודה בתהליך: {limit}",
+      "prLinked": "{count} בקשות משיכה מקושרות"
+    },
     "ceoChat": {
       "sessionTitle": "צ׳אט המנכ״ל · {company}"
     },
@@ -1402,7 +1412,11 @@
       "loadingItem": "טוען פריט עבודה…",
       "itemLoadFailed": "לא ניתן לטעון את פריט העבודה הזה",
       "moveCard": "העברת {title} לעמודה אחרת",
-      "cardMoved": "{title} הועבר אל {column}."
+      "cardMoved": "{title} הועבר אל {column}.",
+      "moveFailed": "לא ניתן להעביר את המשימה הזו",
+      "moveRefusedStatus": "אי אפשר להעביר את המשימה הזו לעמודה ההיא מהסטטוס הנוכחי שלה.",
+      "moveRefusedWipFull": "העמודה מלאה: היא הגיעה למגבלת העבודה בתהליך.",
+      "moveRefusedForbidden": "אין לך הרשאה להעביר את המשימה הזו."
     },
     "ledger": {
       "title": "יומן הסוכנים",

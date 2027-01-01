@@ -1170,6 +1170,16 @@
     }
   },
   "llc": {
+    "kanban": {
+      "title": "کانبان بورڈ",
+      "groupByAssignee": "تفویض کنندہ کی قسم کے مطابق گروپ کریں",
+      "human": "انسان",
+      "agent": "ایجنٹ",
+      "dropHere": "آئٹمز یہاں چھوڑیں",
+      "moving": "منتقل کیا جا رہا ہے…",
+      "wipLimit": "جاری کام کی حد: {limit}",
+      "prLinked": "{count} منسلک PR"
+    },
     "ceoChat": {
       "sessionTitle": "سی ای او چیٹ · {company}"
     },
@@ -1402,7 +1412,11 @@
       "loadingItem": "ورک آئٹم لوڈ ہو رہا ہے…",
       "itemLoadFailed": "یہ ورک آئٹم لوڈ نہیں ہو سکا",
       "moveCard": "{title} کو دوسرے کالم میں منتقل کریں",
-      "cardMoved": "{title} کو {column} میں منتقل کر دیا گیا۔"
+      "cardMoved": "{title} کو {column} میں منتقل کر دیا گیا۔",
+      "moveFailed": "یہ کام منتقل نہیں ہو سکا",
+      "moveRefusedStatus": "یہ کام اپنی موجودہ حالت سے اس کالم میں منتقل نہیں ہو سکتا۔",
+      "moveRefusedWipFull": "وہ کالم بھر چکا ہے: جاری کام کی حد پوری ہو گئی ہے۔",
+      "moveRefusedForbidden": "آپ کو یہ کام منتقل کرنے کی اجازت نہیں ہے۔"
     },
     "ledger": {
       "title": "ایجنٹ لیجر",

@@ -4853,7 +4853,8 @@
       "agent": "Agente",
       "dropHere": "Suelte elementos aquí",
       "wipLimit": "Límite WIP: {limit}",
-      "prLinked": "{count} PR vinculados"
+      "prLinked": "{count} PR vinculados",
+      "moving": "Moviendo…"
     },
     "sprint": {
       "loadingSprint": "Cargando sprint...",
@@ -5252,7 +5253,11 @@
       "loadingItem": "Cargando elemento de trabajo…",
       "itemLoadFailed": "No se pudo cargar este elemento de trabajo",
       "moveCard": "Mover {title} a otra columna",
-      "cardMoved": "{title} se movió a {column}."
+      "cardMoved": "{title} se movió a {column}.",
+      "moveFailed": "No se pudo mover esta tarea",
+      "moveRefusedStatus": "Esta tarea no puede pasar a esa columna desde su estado actual.",
+      "moveRefusedWipFull": "Esa columna está llena: ha alcanzado su límite de trabajo en curso.",
+      "moveRefusedForbidden": "No tiene permiso para mover esta tarea."
     },
     "ledger": {
       "title": "Registro de agentes",

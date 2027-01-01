@@ -4892,7 +4892,8 @@
       "human": "Mensch",
       "dropHere": "Elemente hierher ziehen",
       "wipLimit": "WIP-Limit: {limit}",
-      "prLinked": "{count} PR(s) verknüpft"
+      "prLinked": "{count} PR(s) verknüpft",
+      "moving": "Wird verschoben…"
     },
     "sprint": {
       "loadingSprint": "Sprint wird geladen...",
@@ -5280,7 +5281,11 @@
       "loadingItem": "Arbeitselement wird geladen…",
       "itemLoadFailed": "Dieses Arbeitselement konnte nicht geladen werden",
       "moveCard": "{title} in eine andere Spalte verschieben",
-      "cardMoved": "{title} wurde nach {column} verschoben."
+      "cardMoved": "{title} wurde nach {column} verschoben.",
+      "moveFailed": "Diese Aufgabe konnte nicht verschoben werden",
+      "moveRefusedStatus": "Diese Aufgabe kann aus ihrem aktuellen Status nicht in diese Spalte verschoben werden.",
+      "moveRefusedWipFull": "Diese Spalte ist voll: Sie hat ihr WIP-Limit erreicht.",
+      "moveRefusedForbidden": "Sie dürfen diese Aufgabe nicht verschieben."
     },
     "ledger": {
       "title": "Agenten-Ledger",

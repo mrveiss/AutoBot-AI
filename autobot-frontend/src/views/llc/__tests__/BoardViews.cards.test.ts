@@ -6,6 +6,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mount, flushPromises, enableAutoUnmount } from '@vue/test-utils'
+import userEvent from '@testing-library/user-event'
 import { createI18n } from 'vue-i18n'
 import en from '@/i18n/locales/en.json'
 
@@ -50,14 +51,14 @@ beforeEach(() => {
   })
 })
 
-async function mountBoard(View: typeof KanbanBoardView) {
-  const wrapper = mount(View, { global: { plugins: [i18n], stubs: { WorkItemDetail: true } } })
+async function mountBoard(View: typeof KanbanBoardView, attachTo?: Element) {
+  const wrapper = mount(View, { attachTo, global: { plugins: [i18n], stubs: { WorkItemDetail: true } } })
   await flushPromises()
   return wrapper
 }
 
-async function mountGrouped() {
-  const wrapper = await mountBoard(KanbanBoardView)
+async function mountGrouped(attachTo?: Element) {
+  const wrapper = await mountBoard(KanbanBoardView, attachTo)
   await wrapper.get('.swimlane-toggle input').setValue(true)
   return wrapper
 }
@@ -97,8 +98,25 @@ describe('KanbanBoardView grouped by assignee type (#24530)', () => {
     await flushPromises()
 
     expect(post).toHaveBeenCalledWith('/api/llc/boards/b1/move', { work_item_id: 'n', column_id: 'col-progress' })
-    const offered = wrapper.findAll('[data-row-control="move:n"]')
-    expect(offered).toHaveLength(1)
+    expect(lanes(wrapper)).toEqual({ user: ['U'], agent: ['A'] })
+  })
+
+  it('moves a card from the unassigned lane through its menu', async () => {
+    const wrapper = await mountGrouped(document.body) // the menu takes focus only inside the document
+    const user = userEvent.setup()
+    wrapper.get<HTMLElement>('[data-lane="unassigned"] [data-row-control="move:n"]').element.focus()
+    await user.keyboard('{Enter}')
+    const items = () => [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    await vi.waitFor(() => expect(items()).toHaveLength(1))
+
+    items()[0].focus()
+    await user.keyboard('{Enter}')
+
+    await vi.waitFor(() => expect(post).toHaveBeenCalledWith(
+      '/api/llc/boards/b1/move', { work_item_id: 'n', column_id: 'col-progress' },
+    ))
+    const second = wrapper.findAll('.kanban-column')[1]
+    expect(second.get('[data-lane="unassigned"]').text()).toContain('Card n')
   })
 })
 

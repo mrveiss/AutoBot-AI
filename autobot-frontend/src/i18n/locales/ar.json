@@ -1936,6 +1936,16 @@
     }
   },
   "llc": {
+    "kanban": {
+      "title": "لوحة كانبان",
+      "groupByAssignee": "التجميع حسب نوع المكلَّف",
+      "human": "بشري",
+      "agent": "وكيل",
+      "dropHere": "أفلِت العناصر هنا",
+      "moving": "جارٍ النقل…",
+      "wipLimit": "حد العمل الجاري: {limit}",
+      "prLinked": "طلبات الدمج المرتبطة: {count}"
+    },
     "ceoChat": {
       "sessionTitle": "محادثة الرئيس التنفيذي · {company}"
     },
@@ -2168,7 +2178,11 @@
       "loadingItem": "جارٍ تحميل عنصر العمل…",
       "itemLoadFailed": "تعذّر تحميل عنصر العمل هذا",
       "moveCard": "نقل {title} إلى عمود آخر",
-      "cardMoved": "تم نقل {title} إلى {column}."
+      "cardMoved": "تم نقل {title} إلى {column}.",
+      "moveFailed": "تعذّر نقل هذه المهمة",
+      "moveRefusedStatus": "لا يمكن نقل هذه المهمة إلى ذلك العمود من حالتها الحالية.",
+      "moveRefusedWipFull": "ذلك العمود ممتلئ: لقد بلغ حد العمل الجاري.",
+      "moveRefusedForbidden": "ليس لديك إذن بنقل هذه المهمة."
     },
     "ledger": {
       "title": "سجل الوكلاء",
