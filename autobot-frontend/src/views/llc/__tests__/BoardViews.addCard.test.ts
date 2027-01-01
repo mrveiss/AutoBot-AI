@@ -125,6 +125,19 @@ describe.each([
     expect(moves()).toEqual([])
   })
 
+  it('stops saying so once Retry shows the card', async () => {
+    reread = 'fails'
+    const wrapper = await mountView()
+    await submit(wrapper, 'col-ready')
+    await vi.waitFor(() => expect(notice(wrapper).exists()).toBe(true))
+
+    reread = 'ok'
+    await wrapper.findAll('button').find(b => b.text() === en.llc.board.retry)!.trigger('click')
+
+    await vi.waitFor(() => expect(wrapper.find('[data-row-control="open:wi-9"]').exists()).toBe(true))
+    expect(notice(wrapper).exists()).toBe(false)
+  })
+
   it('shows a refused move, and the card stays in the backlog', async () => {
     const wrapper = await mountView()
     const accept = post.getMockImplementation()!

@@ -26,11 +26,17 @@ export function useBoardAddCard(options: BoardAddCardOptions) {
   const { columns, items, moveError, reload, moveFromMenu, focusControl } = options
   const { t } = useI18n()
   const addingTo = ref<string | null>(null)
-  const addNotice = ref<string | null>(null)
+  const unseen = ref<{ id: string; title: string } | null>(null)
+  /** Goes away by itself once the board holds the card, for instance after Retry. */
+  const addNotice = computed(() => {
+    const card = unseen.value
+    if (!card || items.value.some(i => i.id === card.id)) return null
+    return t('llc.board.addedNotShown', { title: card.title })
+  })
   const addColumn = computed(() => columns.value.find(c => c.id === addingTo.value) ?? null)
 
   function openAdd(columnId: string) {
-    addNotice.value = null
+    unseen.value = null
     addingTo.value = columnId
   }
 
@@ -49,7 +55,7 @@ export function useBoardAddCard(options: BoardAddCardOptions) {
     moveError.value = null // an earlier refusal is not about this card
     await reload()
     if (!items.value.some(i => i.id === card.id)) {
-      addNotice.value = t('llc.board.addedNotShown', { title: card.title })
+      unseen.value = { id: card.id, title: card.title }
     } else if (columnId) {
       await moveFromMenu(card.id, columnId)
     }
