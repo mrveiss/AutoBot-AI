@@ -34,7 +34,7 @@ from api.schemas_workflows import (
     AdvancedControlTakeoverSessionStatusResponse,
     AdvancedControlTakeoverSystemStatusResponse,
 )
-from api.ws_security import enforce_ws_admin, enforce_ws_desktop_auth, enforce_ws_origin
+from api.ws_security import enforce_ws_admin, enforce_ws_desktop_auth, enforce_ws_origin, require_ws_desktop
 from auth_middleware import check_admin_permission
 from autobot_shared.client_disconnect import PEER_CLOSED_ERRORS, log_client_disconnect
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
@@ -51,7 +51,7 @@ from task_execution_tracker import get_task_tracker
 from type_defs.common import Metadata
 
 logger = get_logger(__name__)
-router = APIRouter(tags=["advanced_control"])
+router = APIRouter(tags=["advanced_control"], dependencies=[Depends(require_ws_desktop)])  # its sockets (#14963)
 
 # Map the resource classifier's verdict to this control plane's health vocabulary
 # (#12243). "warning" (approaching a threshold) is a soft degrade; "critical"

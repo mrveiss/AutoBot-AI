@@ -33,7 +33,7 @@
           <div v-else-if="hosts.length === 0" class="empty-state">
             <Icon name="exclamation-circle" size="md" />
             <span>{{ t('ui.hostSelection.noHostsConfigured') }}</span>
-            <button type="button" @click="openSecretsManager" class="add-host-link">
+            <button v-if="userStore.isAdmin" type="button" @click="openSecretsManager" class="add-host-link">
               <Icon name="plus" size="sm" /> {{ t('ui.hostSelection.addHost') }}
             </button>
           </div>
@@ -77,7 +77,7 @@
                 </div>
                 <div class="host-details">
                   <span class="host-connection">
-                    <Icon name="user" size="xs" /> <router-link v-if="!host.username" to="/secrets"
+                    <Icon name="user" size="xs" /> <router-link v-if="!host.username" to="/secrets?type=infrastructure_host"
                       class="host-username-missing">{{
                       t('ui.hostSelection.usernameMissing') }}</router-link><template v-else>{{
                       host.username }}@{{ host.host }}:{{ host.ssh_port || DEFAULT_SSH_PORT }}</template>
@@ -168,12 +168,12 @@ import { fetchWithAuth } from '@/utils/fetchWithAuth';
 import { createLogger } from '@/utils/debugUtils';
 import Icon, { type IconName } from '@/components/ui/Icon.vue';
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue';
-import {
-  BaseButton, BaseModal, DEFAULT_SSH_PORT,
-} from '@autobot/ui';
+import { BaseButton, BaseModal, DEFAULT_SSH_PORT } from '@autobot/ui';
+import { useUserStore } from '@/stores/useUserStore';
 
 const logger = createLogger('HostSelectionDialog');
 const { t } = useI18n();
+const userStore = useUserStore();
 
 // Types
 interface InfrastructureHost {
@@ -366,7 +366,7 @@ const getHostIcon = (host: InfrastructureHost): IconName => {
 
 // Open secrets manager to add new host
 const openSecretsManager = () => {
-  window.location.href = '/secrets';
+  window.location.href = '/secrets?type=infrastructure_host';
 };
 
 // Handle confirm selection
@@ -589,7 +589,7 @@ watch(() => props.show, (newValue) => {
   gap: var(--spacing-1);
   padding: var(--spacing-1) var(--spacing-2);
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
   font-size: var(--text-xs);
   font-weight: var(--font-weight-medium);
   border-radius: var(--radius-sm);
@@ -616,7 +616,7 @@ watch(() => props.show, (newValue) => {
 }
 
 .host-capability {
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .host-purpose {
@@ -647,7 +647,7 @@ watch(() => props.show, (newValue) => {
 
 .set-default-btn:hover {
   border-color: var(--color-warning);
-  color: var(--color-warning);
+  color: var(--warn-fg);
   background: var(--color-warning-bg);
 }
 
@@ -714,7 +714,7 @@ watch(() => props.show, (newValue) => {
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
-  color: var(--color-error-dark);
+  color: var(--alert-text);
   font-size: var(--text-sm);
 }
 

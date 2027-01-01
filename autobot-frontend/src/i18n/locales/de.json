@@ -181,6 +181,9 @@
       "deletedWithFactsRemoved": "{count}-Chats gelöscht und zugehörige Fakten entfernt",
       "deletedWithFactsPreserved": "Gelöschte {count}-Chats (Fakten bleiben in der Wissensdatenbank erhalten)",
       "deletedSuccess": "Gelöschte {count}-Chats",
+      "filesKept": "Der Chat wurde nicht gelöscht, weil einige Dateien nicht verschoben werden konnten. Wenn ein neuer Versuch nicht hilft, wählen Sie einen anderen Ordner oder eine andere Option.",
+      "filesNotMoved": "Nicht verschoben: {files}.",
+      "filesCopiedKept": "Kopiert, aber das Original ist geblieben: {files}.",
       "deleteFailed": "Einige Chats konnten nicht gelöscht werden",
       "sharedSuccess": "Chat erfolgreich geteilt",
       "showFallbackChip": "Fallback-Badge anzeigen"
@@ -4840,8 +4843,6 @@
       "loading": "Wird geladen...",
       "noPending": "Keine Genehmigungen ausstehend",
       "requestedBy": "Angefordert von: {id}",
-      "showPayload": "Payload anzeigen",
-      "hidePayload": "Payload ausblenden",
       "approve": "Genehmigen",
       "reject": "Ablehnen",
       "requestChanges": "Änderungen anfordern",
@@ -6509,5 +6510,24 @@
     "label": "Sandbox-Dateibaum",
     "empty": "Die Sandbox ist leer",
     "loading": "Wird geladen…"
+  },
+  "approvals": {
+    "version": {
+      "changed": "Diese Anfrage hat sich geändert, nachdem du sie geöffnet hast. Lies sie erneut und entscheide dann.",
+      "read": "Ich habe die neue Version gelesen",
+      "reload": "Lade die Seite neu, bevor du entscheidest. Diese Seite hat nicht die aktuelle Version der Anfrage.",
+      "settled": "Über diese Anfrage wurde bereits entschieden oder sie wurde zurückgezogen. Die Liste wurde aktualisiert.",
+      "reviewInInbox": "Im Posteingang prüfen",
+      "fields": "Geänderte Felder: {fields}"
+    },
+    "details": {
+      "show": "Details anzeigen",
+      "hide": "Details ausblenden",
+      "openToApprove": "Öffne die Details, bevor du genehmigst.",
+      "label": "Details der Anfrage"
+    },
+    "requester": {
+      "named": "{id} (nennt sich: {name})"
+    }
   }
 }

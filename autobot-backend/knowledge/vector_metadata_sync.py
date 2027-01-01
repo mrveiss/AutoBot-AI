@@ -19,6 +19,7 @@ from knowledge.ownership_index import OWNER_KEYS, OWNERSHIP_KEYS
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
 from knowledge.serving import VALIDITY_END_FIELDS, VALIDITY_START_FIELD
 from knowledge.vector_repair import FACT_ID_METADATA_KEYS
+from utils.chroma_paging import METADATA_PAGE_SIZE, iter_collection_pages_sync
 
 logger = get_logger(__name__)
 
@@ -31,7 +32,12 @@ SEARCH_FILTER_KEYS = frozenset(
     | {key for clause in RESEARCH_QUARANTINE_FILTER["$and"] for key in clause}
 )
 
-_STALE_MESSAGE = "The change is saved, but search still applies the previous access. Send it again."
+#: A failed write is cured by a resend. A row that cannot be shown to be the fact's is not: saving the fact's text
+#: again is, since that deletes every row naming the fact and writes one new row (``delete_fact_vector``).
+_STALE_MESSAGE = (
+    "The change is saved, but search may still apply the previous access. Send it again. "
+    "If this message comes back, save the text of the fact again: that rebuilds its search entry."
+)
 
 
 def stale_access(written: bool, fact_id: str, update: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -87,24 +93,35 @@ def _rows(found: Any) -> Dict[str, Any]:
     return dict(zip(found.get("ids") or [], found.get("metadatas") or []))
 
 
+def _rows_where(collection: Any, where: Dict[str, Any]) -> Dict[str, Any]:
+    """Every row matching *where*, read to the end in pages, so a write after it cannot shift the read."""
+    rows: Dict[str, Any] = {}
+    for page in iter_collection_pages_sync(
+        collection.get, page_size=METADATA_PAGE_SIZE, where=where, include=["metadatas"]
+    ):
+        rows.update(_rows(page))
+    return rows
+
+
 def update_fact_rows(collection: Any, fact_id: str, changes: Dict[str, Any]) -> bool:
     """Apply *changes* to each row of *fact_id*; with none found, address the row by the fact id.
 
-    ``False`` when no row is provably the fact's but rows without a ``fact_id`` name it: nothing was written.
+    ``False`` when a row without a ``fact_id`` names it: that row was not written. It can stand beside a proven
+    one, because an earlier background writer stored facts under fresh ids and the fact was then vectorized again.
     """
-    by_id = _rows(collection.get(where={"fact_id": fact_id}, include=["metadatas"]))
+    by_id = _rows_where(collection, {"fact_id": fact_id})
     by_id.update(_rows(collection.get(ids=[fact_id], include=["metadatas"])))
     unproven = _log_unproven_rows(collection, fact_id, by_id)
     ids = list(by_id) or [fact_id]
     metadatas = [_with_node_copy(by_id.get(row_id) or {}, changes) for row_id in ids]
     collection.update(ids=ids, metadatas=metadatas)
-    return bool(by_id) or not unproven
+    return not unproven
 
 
 def _log_unproven_rows(collection: Any, fact_id: str, ours: Dict[str, Any]) -> int:
     """Count the rows that name *fact_id* only as a document reference and so were not written."""
     where = {"$or": [{key: fact_id} for key in FACT_ID_METADATA_KEYS if key != "fact_id"]}
-    named = _rows(collection.get(where=where, include=["metadatas"]))
+    named = _rows_where(collection, where)
     left = [row_id for row_id, meta in named.items() if row_id not in ours and not (meta or {}).get("fact_id")]
     if left:
         logger.warning("Fact %s: %d row(s) with no fact_id name it as a document; left unchanged", fact_id, len(left))

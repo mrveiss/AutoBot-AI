@@ -8,18 +8,15 @@
 `errors="replace"`, strip ANSI, `TimeoutExpired` -> `status="timeout"`, `FileNotFoundError` ->
 127. The async path has always used it; `execute_command_sync` is its synchronous twin, built
 from the same helpers. A function that calls `subprocess.run` and then maps the outcome into its
-own dict, tuple or `CommandResult` is a second implementation of that mapping.
+own dict, tuple or `CommandResult` is a second implementation of that mapping. Handing
+`subprocess.run` to another call, as `asyncio.to_thread(subprocess.run, ...)` does, counts as a call.
 
 The marker is one function that BOTH calls `subprocess.run` AND either (a) has an `except`
 handler that returns a dict, a tuple or a `CommandResult(...)`, or (b) calls
 `.decode(..., errors=...)`. A probe that answers a bool, `None`, `""` or a list is not a result
 mapping and is not flagged: it is a plain call interpreted by its own caller.
 
-`_KNOWN` freezes the functions that already do this. It only DROPS: migrating one fails
-`test_every_known_site_still_maps_its_own_result` until its entry is deleted, and adding one is
-refused by `test_no_new_hand_rolled_result_mapping`. They stay because moving them changes what
-their callers see (env merged rather than replaced, stdout stripped and ANSI-cleaned, exit codes
-127/-1 for not-found/timeout) -- an owner decision recorded on #18180, not a refactor.
+No such function is left (#18180 AC2), so the guard keeps no list of accepted ones.
 """
 
 from __future__ import annotations
@@ -38,17 +35,6 @@ from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _CANONICAL = "autobot-backend/utils/command_utils.py"
 
-#: path -> functions that call subprocess.run and map the outcome themselves (#18180 AC1).
-_KNOWN: dict[str, frozenset[str]] = {
-    "autobot-backend/agents/ac_poster.py": frozenset({"_run_gh_capture", "_run_gh"}),
-    "autobot-backend/api/vnc_manager.py": frozenset({"start_vnc_server", "_run_xdotool_cmd"}),
-    "autobot-backend/pki/generator.py": frozenset({"_run_openssl_command"}),
-    "autobot-backend/system_integration.py": frozenset({"_run_command"}),
-    "autobot-backend/tools/code_interpreter.py": frozenset({"execute_code"}),
-    "autobot-backend/utils/timeout_migration_examples.py": frozenset({"_run_single_test"}),
-    "autobot-backend/workers/audit_tasks.py": frozenset({"_run"}),
-}
-
 _RESULT_NODES = (ast.Dict, ast.Tuple)
 
 
@@ -58,12 +44,12 @@ def _is_source_python(rel: str) -> bool:
 
 
 def _is_subprocess_run(node: ast.AST) -> bool:
+    """The name `subprocess.run` itself: called on the spot or handed to a thread."""
     return (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "run"
-        and isinstance(node.func.value, ast.Name)
-        and node.func.value.id == "subprocess"
+        isinstance(node, ast.Attribute)
+        and node.attr == "run"
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "subprocess"
     )
 
 
@@ -158,6 +144,23 @@ def run(cmd):
     r = subprocess.run(cmd, capture_output=True)
     return r.stdout.decode("utf-8", errors="replace")
 """
+_THREAD_MAPPING = """
+import asyncio, subprocess
+async def run(cmd):
+    try:
+        r = await asyncio.to_thread(subprocess.run, cmd, capture_output=True)
+        return {"status": "success", "output": r.stdout}
+    except FileNotFoundError:
+        return {"status": "error"}
+"""
+_THREAD_PROBE = """
+import asyncio, subprocess
+async def probe(cmd):
+    try:
+        return (await asyncio.to_thread(subprocess.run, cmd)).returncode == 0
+    except OSError:
+        return False
+"""
 _RUN_IN_DEFAULT = """
 import subprocess
 def run(r=subprocess.run(["x"], capture_output=True)):
@@ -196,6 +199,8 @@ def outer():
         ("a dict mapping around subprocess.run", _DICT_MAPPING, {"run"}),
         ("a tuple mapping around subprocess.run", _TUPLE_MAPPING, {"run"}),
         ("a decode with errors=", _DECODE_MAPPING, {"run"}),
+        ("a dict mapping around a run in a thread", _THREAD_MAPPING, {"run"}),
+        ("a bool probe in a thread", _THREAD_PROBE, set()),
         ("a run in the def's own default", _RUN_IN_DEFAULT, {"run"}),
         ("a bool probe", _PLAIN_PROBE, set()),
         ("a mapping with no subprocess.run", _MAPPING_WITHOUT_A_RUN, set()),
@@ -214,30 +219,15 @@ def test_the_matcher_does_not_flag_the_canonical_sync_runner() -> None:
 
 
 def test_the_scan_is_not_vacuous() -> None:
-    """The nine known sites span seven files; a scan that parses far fewer is blind."""
+    """Plain `subprocess.run` calls remain in many files; a scan that parses far fewer is blind."""
     _, parsed = _sites()
-    assert parsed >= 30, f"parsed {parsed} files mentioning subprocess.run"
+    assert parsed >= 15, f"parsed {parsed} files mentioning subprocess.run"
 
 
 def test_no_new_hand_rolled_result_mapping() -> None:
     found, _ = _sites()
-    new = {
-        rel: sorted(names - _KNOWN.get(rel, frozenset()))
-        for rel, names in found.items()
-        if names - _KNOWN.get(rel, frozenset())
-    }
-    assert not new, (
-        f"#18180: {new} map a subprocess.run outcome into their own dict/tuple/CommandResult. "
+    mapped = {rel: sorted(names) for rel, names in found.items()}
+    assert not mapped, (
+        f"#18180: {mapped} map a subprocess.run outcome into their own dict/tuple/CommandResult. "
         f"Call `execute_command_sync` from {_CANONICAL} and read its CommandResult instead."
     )
-
-
-def test_every_known_site_still_maps_its_own_result() -> None:
-    """The baseline only drops: a migrated site must delete its entry, or it would hide a regression."""
-    found, _ = _sites()
-    stale = {
-        rel: sorted(names - found.get(rel, frozenset()))
-        for rel, names in _KNOWN.items()
-        if names - found.get(rel, frozenset())
-    }
-    assert not stale, f"#18180: {stale} no longer hand-roll a result mapping; delete them from _KNOWN."

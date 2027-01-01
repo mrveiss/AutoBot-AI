@@ -29,10 +29,13 @@ from api.schemas_code import (
 )
 from auth_middleware import get_current_user
 from auth_rbac import check_dispatched_tool_permission
+from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.ssot_constants import QueryDefaults
+from knowledge.identical_passages import VISIBILITY_OVERFETCH, one_place_per_text
+from knowledge.organization_write import require_writable_ownership
 from knowledge.ownership_index import refuses_platform_wide
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER, with_quarantine
 from knowledge.schemas.mcp import (
@@ -105,14 +108,7 @@ async def _knowledge_stats(kb, include_details: bool = False) -> Metadata:
 
 
 def _create_search_tool() -> McpToolsResponse:
-    """
-    Create MCP tool for knowledge base search.
-
-    Issue #665: Extracted from _get_knowledge_search_tools to reduce function length.
-
-    Returns:
-        McpToolsResponse definition for search_knowledge_base operation
-    """
+    """The definition of the ``search_knowledge_base`` tool (#665)."""
     return McpToolsResponse(
         name="search_knowledge_base",
         description="Search the AutoBot knowledge base using LlamaIndex and Redis vector store",
@@ -471,11 +467,11 @@ async def mcp_search_knowledge_base(
         # #13009/#18946: quarantined facts excluded; caller filter AND-ed in. #18820: KB.search withholds the rest.
         results = await kb.search(
             query=request.query,
-            top_k=request.top_k,
+            top_k=request.top_k * VISIBILITY_OVERFETCH,
             filters=with_quarantine(request.filters),
         )
         require_searched(results, kb)
-        results = await visible_to_caller(results, kb, current_user)  # #16665
+        results = one_place_per_text(await visible_to_caller(results, kb, current_user), request.top_k)  # #16665
 
         # Format results for MCP
         formatted_results = []
@@ -517,6 +513,8 @@ async def mcp_add_to_knowledge_base(
     writer = writer_for(current_user)  # a model call never writes as an admin
     if refuses_platform_wide(request.metadata, writer.get("role")):  # before the try: it swallows errors
         raise HTTPException(status_code=403, detail="Only admins can make knowledge visible to every signed-in user")
+    if is_admin_role(writer.get("role")):  # anyone else's is dropped below (#24050)
+        await require_writable_ownership(writer, request.metadata or {})
     kb = await _live_knowledge_base()
     try:
         result = await add_document_as(  # #19517: drops the caller's ownership, stamps their own id
@@ -539,10 +537,7 @@ async def mcp_get_knowledge_stats(
     request: KnowledgeStatsRequest,
     current_user: dict = Depends(get_current_user),
 ):
-    """MCP tool: Get knowledge base statistics.
-
-    Issue #744: Requires authenticated user.
-    """
+    """MCP tool: Get knowledge base statistics, for a signed-in user (#744)."""
     kb = await _live_knowledge_base()
     try:
         stats = await _knowledge_stats(kb, request.include_details)
@@ -565,7 +560,6 @@ async def mcp_summarize_knowledge_topic(
     current_user: dict = Depends(get_current_user),
 ):
     """MCP tool: Summarize knowledge on a topic.
-
     Issue #744: Requires authenticated user. #16665: only the caller's visible facts are summarised.
     """
     caller_principal(current_user)  # 401 before the try below, which would swallow it
@@ -578,7 +572,7 @@ async def mcp_summarize_knowledge_topic(
         # Issue #13009: exclude quarantined research facts (#12622).
         results = await kb.search(query=topic, top_k=QueryDefaults.DEFAULT_TOP_K, filters=RESEARCH_QUARANTINE_FILTER)
         require_searched(results, kb)
-        results = await filter_for_user_id(results, kb, scoped_reader(current_user))  # #16665 no bypass
+        results = one_place_per_text(await filter_for_user_id(results, kb, scoped_reader(current_user)))  # #16665
 
         if not results:
             return {
@@ -629,14 +623,13 @@ async def mcp_vector_similarity_search(
     current_user: dict = Depends(get_current_user),
 ):
     """MCP tool: Perform vector similarity search in Redis.
-
     Issue #744: Requires authenticated user. #16665: only the caller's visible facts are returned.
     """
     caller_principal(current_user)  # 401 before the try below, which would swallow it
     kb = await _live_knowledge_base()
     try:
         query = request.get("query")
-        top_k = request.get("top_k", QueryDefaults.DEFAULT_TOP_K)
+        top = int(request.get("top_k", QueryDefaults.DEFAULT_TOP_K))
         threshold = request.get("threshold", 0.7)
 
         # Use the vector store directly for similarity search
@@ -645,9 +638,11 @@ async def mcp_vector_similarity_search(
             # Note: kb.search() handles embedding generation internally
             results = []
             # Issue #13009: exclude quarantined research facts (#12622).
-            search_results = await kb.search(query, top_k, filters=RESEARCH_QUARANTINE_FILTER)
+            search_results = await kb.search(query, top * VISIBILITY_OVERFETCH, filters=RESEARCH_QUARANTINE_FILTER)
             require_searched(search_results, kb)
-            search_results = await visible_to_caller(search_results, kb, current_user)  # #16665
+            search_results = one_place_per_text(
+                await visible_to_caller(search_results, kb, current_user), top
+            )  # #16665
 
             for result in search_results:
                 if result.get("score", 0) >= threshold:
@@ -684,7 +679,6 @@ async def mcp_langchain_qa_chain(
     current_user: dict = Depends(get_current_user),
 ):
     """MCP tool: Use LangChain QA chain for comprehensive answers.
-
     Issue #744: Requires authenticated user. #16665: only the caller's visible facts reach the prompt.
     """
     caller_principal(current_user)  # 401 before the try below, which would swallow it
@@ -697,7 +691,7 @@ async def mcp_langchain_qa_chain(
         # Issue #13009: exclude quarantined research facts (#12622).
         search_results = await kb.search(question, context_size, filters=RESEARCH_QUARANTINE_FILTER)
         require_searched(search_results, kb)
-        search_results = await filter_for_user_id(search_results, kb, scoped_reader(current_user))  # #16665 no bypass
+        search_results = one_place_per_text(await filter_for_user_id(search_results, kb, scoped_reader(current_user)))
 
         if not search_results:
             return {

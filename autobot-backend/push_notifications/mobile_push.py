@@ -20,6 +20,7 @@ import asyncio
 import os
 from typing import Optional
 
+from autobot_shared.env_utils import env_flag
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.prometheus_metrics import get_metrics_manager
 from autobot_shared.security.failure_description import describe_failure
@@ -31,7 +32,7 @@ metrics = get_metrics_manager()
 _APNS_KEY_ID: str = os.environ.get("APNS_KEY_ID", "")
 _APNS_TEAM_ID: str = os.environ.get("APNS_TEAM_ID", "")
 _APNS_KEY_PATH: str = os.environ.get("APNS_KEY_PATH", "")
-_APNS_USE_SANDBOX: bool = os.environ.get("APNS_USE_SANDBOX", "false").lower() == "true"
+_APNS_USE_SANDBOX: bool = env_flag("APNS_USE_SANDBOX")
 
 # FCM configuration
 _FCM_PROJECT_ID: str = os.environ.get("FCM_PROJECT_ID", "")

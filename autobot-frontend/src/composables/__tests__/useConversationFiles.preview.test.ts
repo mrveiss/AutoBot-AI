@@ -8,9 +8,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const rawRequest = vi.fn()
 const get = vi.fn()
-vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ rawRequest, get }) }))
+vi.mock('@/plugins/api', () => ({ useApiClient: () => typedApiStub({ rawRequest, get }) }))
 vi.mock('@/config/ssot-config', () => ({ getApiBase: () => '/api' }))
 
+import { typedApiStub } from '@/test/utils/typedApiStub'
 import { useConversationFiles } from '../useConversationFiles'
 import { PREVIEW_BLOB_REVOKE_MS, previewBlobType } from '../useConversationFilePreview'
 
@@ -35,7 +36,7 @@ describe('useConversationFiles preview (#20195)', () => {
     })
     window.URL.revokeObjectURL = vi.fn()
     rawRequest.mockReset()
-    rawRequest.mockResolvedValue({ blob: async () => new Blob(['x']) })
+    rawRequest.mockResolvedValue({ ok: true, blob: async () => new Blob(['x']) })
     get.mockReset()
   })
 

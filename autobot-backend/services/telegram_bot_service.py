@@ -23,7 +23,7 @@ from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.secret_redaction import LOG_MASK
 from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.security.redaction import safe_log_text
-from services.gateway.egress_governor import egress_governor
+from services.gateway.egress_governor import RecipientKind, egress_governor
 
 logger = get_logger(__name__)
 
@@ -35,6 +35,8 @@ TELEGRAM_WEBHOOK_SECRET_KEY = "autobot:settings:telegram_webhook_secret"  # nose
 # The bot's own numeric Telegram user id (getMe().id), not a secret — feeds
 # the Gateway ingest self-filter (#14028), see api/telegram_bot.py.
 TELEGRAM_BOT_ID_KEY = "autobot:settings:telegram_bot_id"
+# How updates arrive, "webhook" or "polling" (#19010), see services/telegram_polling.py.
+TELEGRAM_INGEST_MODE_KEY = "autobot:settings:telegram_ingest_mode"
 
 
 #: How Telegram answers a token it doesn't know, and one that isn't shaped like a token.
@@ -67,8 +69,9 @@ class TelegramRequestFailed(RuntimeError):
     The HTTP client's own error quotes the address, which holds the bot token.
     """
 
-    def __init__(self, status: Optional[int] = None) -> None:
-        super().__init__(f"Telegram answered HTTP {status}" if status else "Telegram gave no answer")
+    def __init__(self, status: Optional[int] = None, reason: Optional[str] = None) -> None:
+        super().__init__(reason or (f"Telegram answered HTTP {status}" if status else "Telegram gave no answer"))
+        self.status = status
 
 
 class TelegramBotService:
@@ -102,16 +105,20 @@ class TelegramBotService:
 
         return cls(bot_token=bot_token)
 
-    async def _refused(self, action: str, response: Any, *sent: str) -> TelegramRequestFailed:
+    async def _refused(
+        self, action: str, response: Any, *sent: str, code: Optional[int] = None
+    ) -> TelegramRequestFailed:
         """Log why Telegram refused *action*, and return the error to raise.
 
+        *code* is the error code of a refusal that came with HTTP 200.
         The answer may quote the request, so the bot token and the other credentials *sent* are taken out of it.
         """
         answer = await response.text()
         for value in (self.bot_token, *sent):
             answer = answer.replace(value, LOG_MASK) if value else answer
-        logger.error("Telegram %s failed: %s - %s", action, response.status, safe_log_text(answer))
-        return TelegramRequestFailed(response.status)
+        status = code or response.status
+        logger.error("Telegram %s failed: %s - %s", action, status, safe_log_text(answer))
+        return TelegramRequestFailed(status)
 
     async def _egress_denied(
         self,
@@ -122,11 +129,9 @@ class TelegramBotService:
         """The egress gate every live Telegram send passes through (#14270).
 
         One helper rather than the check inlined per method: this class has three
-        senders that each reach the Bot API, and the first version of #14270
-        gated only ``send_message``. Review found ``send_photo`` and
-        ``send_document`` still posting ungoverned — both reachable from the
-        agent-response dispatcher this control exists to protect. A copied guard
-        is a guard the next sender silently omits.
+        senders that each reach the Bot API, and the first version of #14270 gated
+        only ``send_message``, not ``send_photo`` and ``send_document``. A copied
+        guard is a guard the next sender silently omits.
 
         Returns the denial response to hand straight back, or ``None`` to proceed.
 
@@ -144,9 +149,10 @@ class TelegramBotService:
         """
         verdict = await egress_governor.gate(
             platform="telegram",
-            channel_id=str(chat_id),
+            recipient=str(chat_id),
+            kind=RecipientKind.OPAQUE,
+            what="Telegram send",
             message_id=str(reply_to_message_id or ""),
-            subject=f"Telegram send to chat {chat_id}",
             require_approval=require_approval,
         )
         if verdict.allowed:
@@ -237,6 +243,11 @@ class TelegramBotService:
                 raise await self._refused("setWebhook", response, secret_token, webhook_url)
 
             result = await response.json()
+            if result.get("ok") is False:
+                code = result.get("error_code")
+                raise await self._refused("setWebhook", response, secret_token, webhook_url, code=code)
+            if not result.get("ok"):  # neither done nor refused
+                raise TelegramRequestFailed()
             # The host only: a path can hold a token
             logger.info("Set the Telegram webhook to host %s", urlsplit(webhook_url).hostname)
             return result
@@ -445,7 +456,8 @@ class TelegramBotService:
             Telegram's ``result`` object (id, username, …), or None when there is no token or Telegram says it is wrong.
 
         Raises:
-            TelegramRequestFailed: If Telegram said nothing about the token: a limit, an outage or no connection
+            TelegramRequestFailed: If Telegram said nothing about the token: a limit, an outage, no connection or an
+                answer without the bot's data
         """
         if not self.bot_token or not self.base_url:
             return None
@@ -457,8 +469,17 @@ class TelegramBotService:
                     return None
                 if response.status != 200:
                     raise await self._refused("getMe", response)
-                result = await response.json()
-                return result.get("result", {}) if result.get("ok") else None
+                answer = await response.json()
+                if not answer.get("ok"):
+                    code = answer.get("error_code")
+                    if code in _TOKEN_REFUSED:
+                        return None
+                    raise await self._refused("getMe", response, code=code)
+                account = answer.get("result") or {}
+                if not account.get("id"):
+                    logger.error("Telegram getMe answered without the bot's data")
+                    raise TelegramRequestFailed()
+                return account
         except TelegramRequestFailed:
             raise
         except Exception as exc:
@@ -482,25 +503,39 @@ class TelegramBotService:
         return False
 
 
-async def save_telegram_bot_token(bot_token: str) -> None:
+def seal_telegram_config(
+    bot_token: str, bot_id: str, ingest_mode: str, webhook_secret: Optional[str] = None
+) -> Dict[str, str]:
     """
-    Save Telegram bot token to Redis (encrypted).
+    The bot's settings as they are stored, for ``store_telegram_config``.
+
+    Security: the token and the webhook secret are encrypted (#9606). The bot's
+    own numeric id is no secret; the ingest self-filter compares authors with it (#14028).
 
     Args:
         bot_token: Telegram Bot API token
+        bot_id: Numeric Telegram user id from getMe()
+        ingest_mode: How updates arrive, "webhook" or "polling"
+        webhook_secret: The secret of a new webhook; without one the stored secret stays
     """
+    settings = {
+        TELEGRAM_BOT_TOKEN_KEY: seal_tagged(bot_token, context=_context(TELEGRAM_BOT_TOKEN_KEY)),
+        TELEGRAM_BOT_ID_KEY: bot_id,
+        TELEGRAM_INGEST_MODE_KEY: ingest_mode,
+    }
+    if webhook_secret:
+        sealed = seal_tagged(webhook_secret, context=_context(TELEGRAM_WEBHOOK_SECRET_KEY))
+        settings[TELEGRAM_WEBHOOK_SECRET_KEY] = sealed
+    return settings
+
+
+async def store_telegram_config(settings: Dict[str, str]) -> None:
+    """Store the settings from ``seal_telegram_config`` in one step: all of them, or none (#24100)."""
     redis = await get_redis_client(async_client=True)
     if redis is None:
         raise RuntimeError("Redis client not available")
-
-    # Encrypt the token before storing
-    try:
-        encrypted_token = seal_tagged(bot_token, context=_context(TELEGRAM_BOT_TOKEN_KEY))
-        await redis.set(TELEGRAM_BOT_TOKEN_KEY, encrypted_token)
-        logger.info("Saved encrypted Telegram bot token to Redis")
-    except Exception as exc:
-        logger.error(f"Failed to encrypt Telegram bot token: {describe_failure(exc)}")
-        raise
+    await redis.mset(settings)
+    logger.info("Saved the Telegram bot settings to Redis")
 
 
 async def get_telegram_bot_token() -> Optional[str]:
@@ -516,22 +551,6 @@ async def get_telegram_bot_token() -> Optional[str]:
         return None
 
     return await _read_sealed(redis, TELEGRAM_BOT_TOKEN_KEY)
-
-
-async def save_telegram_bot_id(bot_id: str) -> None:
-    """
-    Persist this bot's own Telegram user id (#14028 ingest self-filter).
-
-    Not a secret — stored in plaintext, unlike the token/webhook secret.
-
-    Args:
-        bot_id: Numeric Telegram user id from getMe()
-    """
-    redis = await get_redis_client(async_client=True)
-    if redis is None:
-        raise RuntimeError("Redis client not available")
-    await redis.set(TELEGRAM_BOT_ID_KEY, bot_id)
-    logger.info("Saved Telegram bot id to Redis")
 
 
 async def get_telegram_bot_id() -> Optional[str]:
@@ -550,25 +569,6 @@ async def get_telegram_bot_id() -> Optional[str]:
     if bot_id is None:
         return None
     return decode_redis_value(bot_id)
-
-
-async def save_telegram_webhook_secret(secret: str) -> None:
-    """
-    Save Telegram webhook secret to Redis with encryption.
-
-    Security: Secret is encrypted using AES-256-GCM before storage (#9606).
-
-    Args:
-        secret: Webhook secret token
-    """
-    redis = await get_redis_client(async_client=True)
-    if redis is None:
-        raise RuntimeError("Redis client not available")
-
-    # Encrypt secret before storage (#9606)
-    encrypted_secret = seal_tagged(secret, context=_context(TELEGRAM_WEBHOOK_SECRET_KEY))
-    await redis.set(TELEGRAM_WEBHOOK_SECRET_KEY, encrypted_secret)
-    logger.info("Saved encrypted Telegram webhook secret to Redis")
 
 
 async def get_telegram_webhook_secret() -> Optional[str]:

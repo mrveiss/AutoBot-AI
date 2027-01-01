@@ -4,6 +4,7 @@
 Status Panel - NPU Worker Status Display
 """
 
+from gui.utils.figures import NOT_REPORTED, figure_text
 from PySide6.QtCore import Slot
 from PySide6.QtWidgets import QGridLayout, QGroupBox, QLabel, QProgressBar, QVBoxLayout, QWidget
 
@@ -109,23 +110,20 @@ class StatusPanel(QWidget):
             self.npu_available_label.setStyleSheet("color: orange; font-weight: bold;")
 
         # Update NPU metrics
-        npu_metrics = metrics.get("npu_metrics", {})
-        utilization = npu_metrics.get("utilization_percent", 0)
-        self.npu_utilization.setValue(int(utilization))
+        measured = metrics.get("measured", {})
+        utilization = measured.get("utilization_percent")
+        self.npu_utilization.setValue(int(utilization or 0))
+        self.npu_utilization.setFormat(NOT_REPORTED if utilization is None else "%v%")
 
-        temperature = npu_metrics.get("temperature_c", 0)
-        self.npu_temperature.setText(f"{temperature:.1f} °C")
-
-        power = npu_metrics.get("power_usage_w", 0)
-        self.npu_power.setText(f"{power:.1f} W")
+        self.npu_temperature.setText(figure_text(measured.get("temperature_c"), " °C"))
+        self.npu_power.setText(figure_text(measured.get("power_usage_w"), " W"))
 
         # Update task statistics
         stats = metrics.get("stats", {})
         self.tasks_completed.setText(str(stats.get("tasks_completed", 0)))
         self.tasks_failed.setText(str(stats.get("tasks_failed", 0)))
 
-        avg_time = stats.get("average_response_time_ms", 0)
-        self.avg_response_time.setText(f"{avg_time:.2f} ms")
+        self.avg_response_time.setText(figure_text(stats.get("average_response_time_ms"), " ms", digits=2))
 
         self.embeddings_generated.setText(str(stats.get("embedding_generations", 0)))
         self.semantic_searches.setText(str(stats.get("semantic_searches", 0)))

@@ -17,7 +17,7 @@ import type {
 import ConnectorStatusCard from './ConnectorStatusCard.vue'
 import ConnectorConfigModal from './ConnectorConfigModal.vue'
 import ConnectorHistoryPanel from './ConnectorHistoryPanel.vue'
-import { BaseAlert, BaseModal, BaseButton } from '@autobot/ui'
+import { BaseAlert, BaseModal, BaseButton, ownValue } from '@autobot/ui'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import { createLogger } from '@/utils/debugUtils'
 import { useI18n } from 'vue-i18n'
@@ -160,16 +160,14 @@ async function refreshConnectorStatus(id: string) {
 }
 
 function getStatus(id: string): ConnectorStatus {
-  return (
-    store.connectorStatuses[id] || {
-      connector_id: id,
-      is_healthy: false,
-      last_sync_at: null,
-      last_sync_status: 'never',
-      documents_indexed: 0,
-      last_error: null
-    }
-  )
+  return ownValue(store.connectorStatuses, id, {
+    connector_id: id,
+    is_healthy: false,
+    last_sync_at: null,
+    last_sync_status: 'never',
+    documents_indexed: 0,
+    last_error: null
+  })
 }
 
 function setCardRef(id: string, el: InstanceType<typeof ConnectorStatusCard> | null) {
@@ -332,7 +330,7 @@ onMounted(() => {
 .header-icon {
   width: 22px;
   height: 22px;
-  color: var(--color-info);
+  color: var(--info-fg);
   flex-shrink: 0;
 }
 
@@ -405,7 +403,7 @@ onMounted(() => {
 }
 
 .status-success {
-  color: var(--color-success-dark);
+  color: var(--ok-fg);
   background: var(--color-success-bg);
 }
 
@@ -415,7 +413,7 @@ onMounted(() => {
 }
 
 .status-partial {
-  color: var(--color-warning-dark);
+  color: var(--warn-fg);
   background: var(--color-warning-bg);
 }
 
@@ -443,11 +441,11 @@ onMounted(() => {
 }
 
 .stat-num.added {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .stat-num.updated {
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .stat-num.deleted {

@@ -18,7 +18,7 @@ that change either side of it:
 * ``FactsMixin.update_fact`` -- the one writer that changes an existing fact's ``collection`` marker
   (the promotion gate, a re-quarantine), through :func:`sync_fact_quarantine`, which decides from the
   stored metadata and re-reads after its write (#21990); ``FactsMixin.delete_fact`` -- membership lost,
-  through :func:`remove_from_category` (#21984);
+  through :func:`unindex_deleted_fact` (#21984);
 * :func:`rebuild_category_quarantine_index` -- repairs every set from the facts' own metadata.
 
 Atomicity. A membership change and its index entry go in one Lua script, gated on the fact hash: the
@@ -78,6 +78,27 @@ return 1
 _TAKE_HASH_LUA = """
 local category = redis.call('HGET', KEYS[1], 'category_id')
 return {redis.call('DEL', KEYS[1]), category}
+"""
+#: ``_TAKE_HASH_LUA`` for a hash that must still be the one read before; -1 leaves a later write's hash alone.
+_TAKE_HASH_AS_READ_LUA = """
+if redis.call('EXISTS', KEYS[1]) == 0 then return {0, false} end
+if redis.call('HGET', KEYS[1], 'content') ~= ARGV[1] or (redis.call('HGET', KEYS[1], 'timestamp') or '') ~= ARGV[2] then
+  return {-1, false}
+end
+local category = redis.call('HGET', KEYS[1], 'category_id')
+return {redis.call('DEL', KEYS[1]), category}
+"""
+#: Take a deleted fact out of the set and the quarantine index, unless a hash under its id holds that ``category_id``
+#: again: then the entry belongs to the fact stored since (#24249). ``ARGV = category_id, fact_id``, the gate of
+#: ``_MEMBERSHIP_LUA`` turned round. ``fact_count`` (``KEYS[4]``, never below zero) moves only with the set.
+_LEAVE_LUA = """
+if redis.call('HGET', KEYS[1], 'category_id') == ARGV[1] then return 0 end
+redis.call('SREM', KEYS[3], ARGV[2])
+if redis.call('SREM', KEYS[2], ARGV[2]) == 1 then
+  local c = tonumber(redis.call('HGET', KEYS[4], 'fact_count'))
+  if c and c > 0 then redis.call('HSET', KEYS[4], 'fact_count', c - 1) end
+end
+return 1
 """
 #: Floor-at-zero ``HINCRBY -1`` on one hash field, atomic (#21984).
 _FLOOR_DECR_LUA = """
@@ -170,6 +191,20 @@ async def remove_from_category(redis: Any, fact_id: str, category_id: str) -> No
         await pipe.execute()
 
 
+async def leave_category_of_deleted(redis: Any, fact_id: str, category_id: str) -> None:
+    """Leave the set, the index and the count in one script, refused while a fact under the id is in the category."""
+    await redis.eval(
+        _LEAVE_LUA,
+        4,
+        f"fact:{fact_id}",
+        FACTS_KEY.format(category_id),
+        QUARANTINED_KEY.format(category_id),
+        f"category:{category_id}",
+        category_id,
+        fact_id,
+    )
+
+
 async def _stored_held(redis: Any, fact_id: str) -> bool:
     """Whether the fact's *stored* metadata marks it quarantined."""
     return _is_held(await redis.hget(f"fact:{fact_id}", "metadata"))
@@ -190,6 +225,28 @@ async def take_fact_hash(redis_client: Any, fact_id: str) -> tuple[int, str | No
     return int(removed), (decode_redis_value(category) if category else None)
 
 
+async def take_fact_hash_as_read(redis_client: Any, fact_id: str, read: dict) -> tuple[int, str | None]:
+    """:func:`take_fact_hash`, only while the hash holds the ``content`` and ``timestamp`` of *read*.
+
+    The first item is -1 when the hash was written again since *read*; it is left as it is then.
+    """
+    removed, category = await asyncio.to_thread(
+        redis_client.eval,
+        _TAKE_HASH_AS_READ_LUA,
+        1,
+        f"fact:{fact_id}",
+        read.get("content", ""),
+        read.get("timestamp", ""),
+    )
+    return int(removed), (decode_redis_value(category) if category else None)
+
+
+async def read_fact_hash_stamp(redis_client: Any, fact_id: str) -> dict:
+    """The ``content`` and ``timestamp`` the hash holds now, as :func:`take_fact_hash_as_read` compares them."""
+    values = await asyncio.to_thread(redis_client.hmget, f"fact:{fact_id}", ["content", "timestamp"])
+    return {name: decode_redis_value(value) or "" for name, value in zip(("content", "timestamp"), values)}
+
+
 async def decrement_category_count(redis: Any, category_id: str) -> None:
     """Decrement the category hash's ``fact_count`` (never below zero, atomic); the one implementation (#21984)."""
     await redis.eval(_FLOOR_DECR_LUA, 1, f"category:{category_id}", "fact_count")
@@ -204,8 +261,7 @@ async def unindex_deleted_fact(redis: Any, fact_id: str, category_id: Any) -> No
     if not category_id:
         return
     try:
-        await remove_from_category(redis, fact_id, category_id)
-        await decrement_category_count(redis, category_id)
+        await leave_category_of_deleted(redis, fact_id, category_id)
     except Exception as exc:
         logger.warning(
             "Deleted fact %s left a stale entry in category %s: %s", fact_id, category_id, type(exc).__name__

@@ -55,7 +55,7 @@
 </template>
 
 <script setup lang="ts">
-import { BaseSkeleton } from '@autobot/ui'
+import { BaseSkeleton, ownValue } from '@autobot/ui'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -95,7 +95,7 @@ const LINE_WIDTHS: Record<string, string> = {
   '1/3': '33.333333%',
   '1/4': '25%'
 }
-const lineWidth = computed(() => LINE_WIDTHS[props.width] ?? '100%')
+const lineWidth = computed(() => ownValue(LINE_WIDTHS, props.width, '100%'))
 </script>
 
 <style scoped>

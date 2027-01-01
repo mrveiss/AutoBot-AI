@@ -222,6 +222,6 @@ const formatSimilarityGroup = (similarity: string): string => {
 /** Issue #704: Migrated to design tokens */
 
 .section-loading .icon {
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 </style>

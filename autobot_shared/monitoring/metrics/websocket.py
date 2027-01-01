@@ -31,6 +31,7 @@ DROP_NS_EVENTS = "events"
 DROP_NS_LIVE_EVENTS = "live_events"
 DROP_NS_GATEWAY = "gateway"
 DROP_NS_LLC = "llc"
+DROP_NS_LONG_RUNNING = "long_running_operations"
 DROP_NS_QUEUES = "queues"  # #23256: bounded hot-path queues (see autobot_shared.bounded_queue)
 DROP_REASON_BROADCAST_CALLBACK_FAILED = "broadcast_callback_failed"
 DROP_REASON_CLIENT_SEND_FAILED = "client_send_failed"

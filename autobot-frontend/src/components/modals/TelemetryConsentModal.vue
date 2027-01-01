@@ -193,7 +193,7 @@ async function updateConsent(enabled: boolean) {
 }
 
 .summary-title .icon {
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .data-list {
@@ -221,7 +221,7 @@ async function updateConsent(enabled: boolean) {
 }
 
 .privacy-note .icon {
-  color: var(--color-success);
+  color: var(--ok-fg);
   flex-shrink: 0;
   margin-top: 2px;
 }

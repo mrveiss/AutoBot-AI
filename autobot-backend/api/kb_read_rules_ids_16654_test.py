@@ -37,7 +37,7 @@ def _fact_client() -> MagicMock:
 
 
 def _kb(store: dict) -> MagicMock:
-    kb = MagicMock()
+    kb = MagicMock(embedding_dimensions=3)
     kb.ownership_manager = KnowledgeOwnership(redis_client=_fact_client())
     kb.redis_client.get = MagicMock(side_effect=store.get)
     kb.redis_client.setex = MagicMock(side_effect=lambda key, _ttl, value: store.__setitem__(key, value))
@@ -78,6 +78,17 @@ async def test_a_cached_status_of_one_reader_is_not_served_to_another():
 
 
 @pytest.mark.asyncio
+async def test_a_cached_status_without_dimensions_does_not_answer_a_request_for_them():
+    store: dict = {}
+    with _vectorization(store) as mod:
+        for dimensions in (False, True):
+            body = {"fact_ids": ["f1"], "include_dimensions": dimensions}
+            answer = await mod.check_vectorization_status_batch(body, MagicMock(), U1)
+            assert answer["cached"] is False
+            assert ("dimensions" in answer["statuses"]["f1"]) is dimensions
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("user", "facts"), CASES)
 async def test_failed_jobs_are_those_of_readable_facts(user, facts):
     with _vectorization({}) as mod:
@@ -113,3 +124,6 @@ async def test_organisation_statistics_count_readable_facts(user, facts):
 
     assert answer.total_facts == len(facts)
     assert answer.user_count == len(facts)
+    assert sorted((top["user_id"], top["count"]) for top in answer.top_contributors) == [
+        (FACTS[key]["metadata"]["owner_id"], 1) for key in facts
+    ]

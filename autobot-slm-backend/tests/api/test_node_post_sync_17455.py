@@ -46,7 +46,7 @@ _CTX = SimpleNamespace(node_ip="node.example.test", node_user="svc", node_port=2
 
 def _role(name, units=None, cmd=None):
     return SimpleNamespace(
-        name=name, display_name=name, post_sync_cmd=cmd, systemd_service=units, auto_restart=bool(units)
+        name=name, display_name=name, post_sync_cmd=cmd, systemd_service=units, auto_restart=bool(units), target_path=""
     )
 
 
@@ -75,6 +75,7 @@ class _World:
         self.fail = set(fail)
         monkeypatch.setattr(node_post_sync, "get_sync_orchestrator", lambda: self.orch)
         monkeypatch.setattr(node_post_sync, "_load_roles", AsyncMock(side_effect=lambda names: _by_name(names)))
+        monkeypatch.setattr(node_post_sync, "_nodes_here", AsyncMock(return_value=["n1", "host"]))
         monkeypatch.setattr(plan_runner, "run_post_sync_command", self._command)
         monkeypatch.setattr(plan_runner, "restart_units", self._restart)
         monkeypatch.setattr(plan_runner, "record_action_run", self._record)
@@ -191,6 +192,52 @@ async def test_a_role_whose_files_fail_is_reported_and_left_out_of_the_plan(monk
     assert [r["success"] for r in outcome.roles].count(False) == 1
     assert not node_post_sync._outcome_ok(outcome)
     assert world.orch.record_role_synced.await_count == len(_ROLES) - 1
+
+
+async def test_a_role_sync_into_a_directory_of_this_machine_takes_its_turn(tmp_path):
+    """#23746: no second copy into one directory; another machine's directory of the same name is not asked about."""
+    held, here = [], {"backend": [str(tmp_path / "backend")]}
+
+    async def files(_node_id, name, _commit):
+        try:
+            async with node_post_sync.copy_window([tmp_path / name], "a second copy"):
+                held.append(None)
+        except node_post_sync.CopyInProgress as why:
+            held.append(str(why))
+        return False, "sent", None
+
+    async def sync(directories):
+        orchestrator = SimpleNamespace(sync_role_files=files)
+        (result,), *_ = await node_post_sync._sync_role_files(orchestrator, "n", ["backend"], "c", directories)
+        return result
+
+    async with node_post_sync.copy_window([tmp_path / "backend"], "a deploy"):
+        refused, elsewhere = await sync(here), await sync({})
+    assert refused["success"] is False and "a deploy is still using" in refused["message"]
+    assert elsewhere["message"] == "sent"
+    await sync(here)
+    assert "the file sync of backend is still using" in held[-1], "taken while the files are sent"
+    await sync({})
+    assert held[-1] is None, "and free afterwards"
+
+
+@pytest.mark.parametrize(
+    ("node", "host", "expected"),
+    [("slm", "slm", True), ("same-machine", "slm", True), ("other", "slm", False), ("slm", None, False)],
+)
+async def test_which_nodes_are_this_machine(monkeypatch, node, host, expected):
+    role = SimpleNamespace(name="backend", target_path="/x")
+    monkeypatch.setattr(node_post_sync, "_load_roles", AsyncMock(return_value=[role]))
+    monkeypatch.setattr(node_post_sync, "_nodes_here", AsyncMock(return_value=["slm", "same-machine"]))
+    found = await node_post_sync._directories_here(node, host, ["backend"])
+    assert found == ({"backend": ["/x"]} if expected else {})
+
+
+async def test_a_role_sent_with_the_shared_library_takes_that_directory_too(monkeypatch):
+    role = SimpleNamespace(name="browser-service", target_path="/srv/base/worker")
+    monkeypatch.setattr(node_post_sync, "_load_roles", AsyncMock(return_value=[role]))
+    found = await node_post_sync._directories_here("slm", "slm", ["browser-service"])
+    assert found == {"browser-service": ["/srv/base/autobot_shared", "/srv/base/worker"]}
 
 
 async def test_role_sync_goes_through_the_same_plan_with_one_run_id_across_nodes(monkeypatch):

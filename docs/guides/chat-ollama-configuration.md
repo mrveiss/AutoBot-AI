@@ -1035,16 +1035,15 @@ performs the routing:
 def get_ollama_endpoint_for_model(self, model_name: str) -> str:
     """Get Ollama endpoint routed by model name (#1070)."""
     ollama_cfg = self.get_nested("backend.llm.ollama", {})
-    gpu_endpoint = ollama_cfg.get("gpu_endpoint", "")
     gpu_models = ollama_cfg.get("gpu_models", [])
 
-    if gpu_endpoint and gpu_models:
-        gpu_set = {m.strip().lower() for m in gpu_models}
-        if model_name.strip().lower() in gpu_set:
-            return gpu_endpoint
+    if gpu_models and model_name.strip().lower() in {m.strip().lower() for m in gpu_models}:
+        url = gpu_ollama_url(ollama_cfg)  # gpu_endpoint: a URL or host:port; warns if unusable
+        if url:
+            return url
 
     # Fall back to default endpoint
-    return self._resolve_default_ollama_endpoint()
+    return self.resolve_default_ollama_endpoint()
 ```
 
 Model names are compared case-insensitively. The returned URL is a base URL

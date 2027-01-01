@@ -209,7 +209,7 @@ validate_deployment() {
         warn "AI Stack service health check failed"
     fi
 
-    if curl -s -f "http://${AUTOBOT_NPU_WORKER_HOST}:8081/health" > /dev/null; then
+    if curl -s -f "http://${AUTOBOT_NPU_WORKER_HOST}:${AUTOBOT_NPU_WORKER_PORT}/health" > /dev/null; then
         success "NPU Worker service is healthy"
     else
         warn "NPU Worker service health check failed"
@@ -234,7 +234,7 @@ show_summary() {
     log "INFO" "  Redis:       redis://${AUTOBOT_REDIS_HOST}:${AUTOBOT_REDIS_PORT}"
     log "INFO" "  RedisInsight: http://${AUTOBOT_REDIS_HOST}:8002"
     log "INFO" "  AI Stack:    http://${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT}"
-    log "INFO" "  NPU Worker:  http://${AUTOBOT_NPU_WORKER_HOST}:8081"
+    log "INFO" "  NPU Worker:  http://${AUTOBOT_NPU_WORKER_HOST}:${AUTOBOT_NPU_WORKER_PORT}"
     log "INFO" "  Browser:     http://${AUTOBOT_BROWSER_SERVICE_HOST}:${AUTOBOT_BROWSER_SERVICE_PORT}"
     log "INFO" "  VNC Server:  vnc://${AUTOBOT_VNC_SERVER_HOST}:${AUTOBOT_VNC_SERVER_PORT}"
     log "INFO" ""

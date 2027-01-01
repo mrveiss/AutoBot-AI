@@ -99,10 +99,10 @@ def _validate_path_security(path: str, project_root: str) -> JSONResponse | None
     Returns:
         JSONResponse error if validation fails, None if valid
     """
-    from autobot_shared.security.path_validator import validate_path
+    from autobot_shared.security.path_validator import validate_source_path
 
     try:
-        validate_path(path, allowed_roots=[project_root])
+        validate_source_path(path, project_root, opened_as_sent=True)
         return None
     except ValueError:
         # #13602: this fired on every legitimate source-scoped request and read

@@ -101,7 +101,7 @@
               >
                 <div class="item-header">
                   <span class="item-severity" :class="smell.severity?.toLowerCase()">
-                    {{ smell.severity || 'unknown' }}
+                    {{ smell.severity || $t('analytics.codebase.shared.unknown') }}
                   </span>
                 </div>
                 <div class="item-description">{{ smell.description }}</div>
@@ -139,7 +139,7 @@
  */
 
 import Icon from '@/components/ui/Icon.vue'
-import { BaseSelectMenu, BaseSpinner, useShowMore } from '@autobot/ui'
+import { BaseSelectMenu, BaseSpinner, useShowMore, ownValue } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 import TruncationNotice from './TruncationNotice.vue'
 import { computed } from 'vue'
@@ -200,11 +200,12 @@ const summary = computed(() => summarizeSmells(props.smells))
 // Issue #4036: Memoized type grouping with severity counts
 const smellsByType = useGroupingMemo(
   () => {
-    const groups: Record<string, { smells: CodeSmell[], severityCounts: Record<string, number> }> = {}
+    const groups: Record<string, { smells: CodeSmell[], severityCounts: Record<string, number> }> = Object.create(null)
     props.smells.forEach(s => {
       const type = s.smell_type || 'unknown'
-      groups[type] ??= { smells: [], severityCounts: summary.value.byType[type] }
-      groups[type].smells.push(s)
+      const group = ownValue(groups, type, { smells: [], severityCounts: summary.value.byType[type] })
+      group.smells.push(s)
+      groups[type] = group
     })
     return groups
   },

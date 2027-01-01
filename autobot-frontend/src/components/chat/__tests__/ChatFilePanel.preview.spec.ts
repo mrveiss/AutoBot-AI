@@ -7,7 +7,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 
 const { get } = vi.hoisted(() => ({ get: vi.fn() }))
 
-vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ get, rawRequest: vi.fn() }) }))
+vi.mock('@/plugins/api', () => ({ useApiClient: () => typedApiStub({ get, rawRequest: vi.fn() }) }))
 vi.mock('@/config/ssot-config', () => ({ getApiBase: () => '/api' }))
 vi.mock('@/composables/useConfirmDialog', () => ({ useConfirmDialog: () => ({ confirm: vi.fn() }) }))
 vi.mock('vue-i18n', async (importOriginal) => ({
@@ -15,6 +15,7 @@ vi.mock('vue-i18n', async (importOriginal) => ({
   useI18n: () => ({ t: (k: string) => k, locale: { value: 'en' } }),
 }))
 
+import { typedApiStub } from '@/test/utils/typedApiStub'
 import ChatFilePanel from '../ChatFilePanel.vue'
 
 const textFile = { file_id: 'f1', filename: 'notes.txt', original_filename: 'notes.txt', size: 5, mime_type: 'text/plain', uploaded_at: '2026-11-01T10:00:00Z', uploaded_by: 'alice' }

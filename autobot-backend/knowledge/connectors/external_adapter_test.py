@@ -186,6 +186,50 @@ async def test_sync_state_messages_persisted(adapter):
 
 
 @pytest.mark.asyncio
+async def test_the_cursor_does_not_pass_a_record_that_was_not_stored(adapter):
+    """#24189: the next run starts from the cursor, so it would never read that record again."""
+
+    def _state(cursor: str) -> str:
+        return json.dumps({"type": "STATE", "state": {"data": {"cursor": cursor}}})
+
+    record = json.dumps({"type": "RECORD", "stream": "issues", "record": {"data": {"title": "t", "body": "b"}}})
+    proc = _make_process_mock([_state("1"), record, _state("2")])
+    with (
+        patch("asyncio.create_subprocess_exec", return_value=proc),
+        patch.object(adapter, "_ingest_content", new=AsyncMock(side_effect=RuntimeError("store down"))),
+        patch.object(adapter, "_save_state", new=AsyncMock()) as mock_save,
+    ):
+        result = await adapter.sync(incremental=False)
+    assert result.status == "partial"
+    mock_save.assert_called_once_with({"cursor": "1"})
+
+
+@pytest.mark.asyncio
+async def test_a_status_trace_is_no_error_and_the_cursor_is_saved(adapter):
+    """#24189: a source that reports its progress would otherwise start from the old cursor in every run."""
+    status = json.dumps({"type": "TRACE", "trace": {"type": "STREAM_STATUS", "stream_status": {"status": "COMPLETE"}}})
+    state = json.dumps({"type": "STATE", "state": {"data": {"cursor": "1"}}})
+    proc = _make_process_mock([status, state])
+    with (
+        patch("asyncio.create_subprocess_exec", return_value=proc),
+        patch.object(adapter, "_save_state", new=AsyncMock()) as mock_save,
+    ):
+        result = await adapter.sync(incremental=False)
+    assert result.status == "success" and result.errors == []
+    mock_save.assert_called_once_with({"cursor": "1"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exit_code, status", [(0, "success"), (1, "partial"), (-9, "partial")])
+async def test_a_process_that_stopped_before_its_end_is_no_success(adapter, exit_code, status):
+    """#24245: its stream ends the same way as one that was read to the end; only the exit code tells."""
+    proc = _make_process_mock([])
+    proc.wait.return_value = exit_code
+    with patch("asyncio.create_subprocess_exec", return_value=proc):
+        assert (await adapter.sync(incremental=False)).status == status
+
+
+@pytest.mark.asyncio
 async def test_sync_trace_messages_recorded_as_errors(adapter):
     trace_msg = json.dumps(
         {

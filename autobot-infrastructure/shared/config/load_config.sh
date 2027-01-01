@@ -136,10 +136,15 @@ _autobot_given() {
 _set_ollama_vars() {
     _autobot_given OLLAMA_HOST || { unset OLLAMA_HOST; OLLAMA_HOST=$(get_config "infrastructure.hosts.ollama"); }
     _autobot_given OLLAMA_PORT || { unset OLLAMA_PORT; OLLAMA_PORT=$(get_config "infrastructure.ports.ollama"); }
-    _autobot_given OLLAMA_URL && return 0
     if [[ "${_AUTOBOT_OLLAMA_URL_FOR-}" != "asked:${_AUTOBOT_OLLAMA_CALLER}" ]]; then
         _AUTOBOT_OLLAMA_URL=$(get_service_url "ollama") || _AUTOBOT_OLLAMA_URL=""
         _AUTOBOT_OLLAMA_URL_FOR="asked:${_AUTOBOT_OLLAMA_CALLER}"
+    fi
+    # A given OLLAMA_URL is one input of that precedence, not its answer (#23916): it takes the address the
+    # backend dials, still exported, and keeps its own value only when nothing can say.
+    if _autobot_given OLLAMA_URL; then
+        [[ -z "${_AUTOBOT_OLLAMA_URL}" ]] || OLLAMA_URL="${_AUTOBOT_OLLAMA_URL}"
+        return 0
     fi
     unset OLLAMA_URL
     OLLAMA_URL="${_AUTOBOT_OLLAMA_URL}"

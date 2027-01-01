@@ -30,7 +30,9 @@
             :disabled="retrying || retryCount >= maxRetries"
           >
             <Icon name="redo" :spin="retrying" />
-            {{ retrying ? 'Retrying...' : `Retry${retryCount > 0 ? ` (${retryCount}/${maxRetries})` : ''}` }}
+            <template v-if="retrying">{{ $t('common.errorBoundary.retrying') }}</template>
+            <template v-else-if="retryCount > 0">{{ $t('common.errorBoundary.retryAttempts', { count: retryCount, max: maxRetries }) }}</template>
+            <template v-else>{{ $t('common.retry') }}</template>
           </BaseButton>
 
           <BaseButton
@@ -53,7 +55,7 @@
             variant="ghost"
             @click="toggleDetails"
           >
-            {{ showDetails ? 'Hide Details' : 'Show Details' }}
+            {{ $t(showDetails ? 'common.errorBoundary.hideDetails' : 'common.errorBoundary.showDetails') }}
           </BaseButton>
         </div>
       </div>
@@ -277,7 +279,7 @@ if (props.error) {
 
 .error-icon {
   font-size: var(--text-4xl);
-  color: var(--color-warning-hover);
+  color: var(--warn-fg);
   flex-shrink: 0;
   animation: pulse 2s infinite;
 }
@@ -293,14 +295,14 @@ if (props.error) {
 
 .error-title {
   margin: 0 0 var(--spacing-3) 0;
-  color: var(--color-warning-dark);
+  color: var(--warn-fg);
   font-size: var(--text-2xl);
   font-weight: var(--font-semibold);
 }
 
 .error-message {
   margin: 0 0 var(--spacing-6) 0;
-  color: var(--color-error-dark);
+  color: var(--alert-text);
   line-height: var(--leading-relaxed);
   font-size: var(--text-base);
 }
@@ -315,7 +317,7 @@ if (props.error) {
 
 .error-details-toggle {
   cursor: pointer;
-  color: var(--color-warning-hover);
+  color: var(--warn-fg);
   font-weight: var(--font-medium);
   font-size: var(--text-sm);
 }
@@ -340,7 +342,7 @@ if (props.error) {
 
 .error-info {
   margin-top: var(--spacing-3);
-  color: var(--color-error-hover);
+  color: var(--alert-text);
   font-size: var(--text-sm);
   line-height: var(--leading-normal);
 }

@@ -32,15 +32,14 @@ from __future__ import annotations
 import configparser
 import re
 import shlex
-import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 from repo_tests._paths import repo_root
 
-from autobot_shared.paths import scrubbed_git_env
 from tools.lint._comment_syntax import code_lines
+from tools.lint._scan_helpers import tracked_paths
 
 REPO_ROOT = repo_root()
 WATCHED_ROOTS = ("autobot-infrastructure/shared/tests", "libs")
@@ -96,17 +95,9 @@ def _testpaths_roots() -> set[str]:
 
 
 def _tracked_modules_under(root: str) -> list[str]:
-    listed = subprocess.run(  # nosec B603
-        ["git", "ls-files", "-z", "--", f"{root}/*.py"],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-        env=scrubbed_git_env(),
-    ).stdout
     return [
         path
-        for path in listed.split("\0")
+        for path in tracked_paths(REPO_ROOT, f"{root}/*.py")
         if path and (Path(path).name.startswith("test_") or path.endswith("_test.py"))
     ]
 

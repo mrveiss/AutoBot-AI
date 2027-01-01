@@ -12,6 +12,7 @@ and the lock is released in between. Stretches that yield no text are reported, 
 
 import asyncio
 import os
+import sys
 import threading
 import wave
 from dataclasses import dataclass
@@ -25,6 +26,7 @@ from autobot_shared.logging_manager import get_logger
 from media.audio import pipeline
 from media.audio.model_load import load_model_for_recording
 from media.audio.recording_energy import AudioEnergy, measure_wav_levels
+from media.audio.speech_input import read_wav
 from media.audio.wav_reader import open_wav
 from media.audio.wav_slices import turn_slice
 from voice_processing.hallucination_filter import SILENCE_RMS_THRESHOLD, is_silence_hallucination
@@ -64,12 +66,22 @@ def _clock(seconds: float) -> str:
     return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
 
 
+def piece_seconds() -> float:
+    """The longest piece really used: the piece length, never over what may be decoded whole (#24185)."""
+    return min(float(env("AUTOBOT_KB_AUDIO_CHUNK_SECONDS")), float(env("AUTOBOT_AUDIO_DECODE_MAX_SECONDS")))
+
+
+def _windows(seconds: float, window_seconds: float) -> int:
+    """Whole windows that fit in *seconds*, at least one."""
+    return max(1, int(min(seconds / window_seconds + 1e-9, sys.maxsize)))  # a limit may be set to "inf"
+
+
 def plan_pieces(energy: AudioEnergy) -> list[tuple[int, int]]:
     """``(first, last)`` window indexes of each piece, cut at the quietest window before each boundary.
 
     The search covers at most half a piece, so a wide setting cannot shrink pieces to single windows.
     """
-    size = max(1, round(float(env("AUTOBOT_KB_AUDIO_CHUNK_SECONDS")) / energy.window_seconds))
+    size = _windows(piece_seconds(), energy.window_seconds)
     search = round(float(env("AUTOBOT_KB_AUDIO_CUT_SEARCH_SECONDS")) / energy.window_seconds)
     search = min(max(1, search), size // 2)
     pieces, first, total = [], 0, len(energy.levels)
@@ -80,12 +92,14 @@ def plan_pieces(energy: AudioEnergy) -> list[tuple[int, int]]:
         first = cut
     if total > first:
         pieces.append((first, total))
-    return _merge_short_tail(pieces, min(round(_MIN_TAIL_SECONDS / energy.window_seconds), size // 2))
+    longest = _windows(float(env("AUTOBOT_AUDIO_DECODE_MAX_SECONDS")), energy.window_seconds)
+    shortest = min(round(_MIN_TAIL_SECONDS / energy.window_seconds), size // 2)
+    return _merge_short_tail(pieces, shortest, longest)
 
 
-def _merge_short_tail(pieces: list[tuple[int, int]], shortest: int) -> list[tuple[int, int]]:
-    """*pieces*, with a final one under *shortest* windows joined to its predecessor."""
-    if len(pieces) > 1 and pieces[-1][1] - pieces[-1][0] < shortest:
+def _merge_short_tail(pieces: list[tuple[int, int]], shortest: int, longest: int) -> list[tuple[int, int]]:
+    """*pieces*, with a final one under *shortest* windows joined to its predecessor, up to *longest* together."""
+    if len(pieces) > 1 and pieces[-1][1] - pieces[-1][0] < shortest and pieces[-1][1] - pieces[-2][0] <= longest:
         return pieces[:-2] + [(pieces[-2][0], pieces[-1][1])]
     return pieces
 
@@ -123,14 +137,14 @@ def _run_piece(
 ) -> tuple[str, float]:
     """Transcribe one stretch of *wav_path*. BLOCKING; owns its slice file until the model is done."""
 
-    def model(inputs: Any, **kwargs: Any) -> Any:  # called with the shared Whisper lock held
+    def holding() -> None:  # called with the shared Whisper lock held
         if stop.is_set():
             raise _Abandoned
         started()
-        return pipe(inputs, **kwargs)
 
     with turn_slice(wav_path, *span) as (path, rms):
-        return pipeline.transcribe_path(model, path, language=language, timestamps=True).text, rms
+        heard = pipeline.transcribe_path(pipe, path, language=language, timestamps=True, before=holding)
+        return heard.text, rms
 
 
 async def _wait_for_model(task: asyncio.Task, started: asyncio.Event) -> None:
@@ -208,6 +222,31 @@ async def transcribe_in_pieces(
     return PieceTranscript(" ".join(texts), tuple(gaps))
 
 
+def in_pieces(wav_path: str, hear: Callable[[Any], Any]) -> Any:
+    """The transcript of a WAV too long to take whole: *hear* gets one piece's samples at a time. BLOCKING.
+
+    The answer is what *hear* returns, with the texts joined and the chunk times on the recording's clock.
+    """
+    energy = measure_wav_levels(wav_path)
+    texts, chunks, language = [], [], "unknown"
+    for first, last in plan_pieces(energy):
+        if not holds_speech(energy.levels[first:last]):
+            continue
+        start, end = first * energy.window_seconds, last * energy.window_seconds
+        with turn_slice(wav_path, start, end) as (path, _rms):
+            heard = hear(read_wav(path))
+        texts.append(heard.text)
+        chunks.extend(_shifted(chunk, start, end) for chunk in heard.chunks)
+        language = heard.language if language == "unknown" else language
+    return pipeline.WhisperTranscription(" ".join(filter(None, texts)), language, chunks)
+
+
+def _shifted(chunk: dict, start: float, end: float) -> dict:
+    begins, ends = chunk.get("timestamp") or (None, None)
+    times = (start if begins is None else start + begins, end if ends is None else start + ends)
+    return {**chunk, "timestamp": times}
+
+
 async def transcribe_long_recording(wav_path: str, *, language: str) -> tuple[PieceTranscript, float]:
     """``(transcript, seconds)`` of the WAV of a long upload, silence hallucinations left out (#23731).
 
@@ -218,7 +257,7 @@ async def transcribe_long_recording(wav_path: str, *, language: str) -> tuple[Pi
         wav_path,
         energy,
         language=language,
-        piece_timeout=pipeline.inference_budget_seconds(float(env("AUTOBOT_KB_AUDIO_CHUNK_SECONDS"))),
+        piece_timeout=pipeline.inference_budget_seconds(piece_seconds()),
         keep=lambda text, rms: "" if is_silence_hallucination(text, language or None, rms=rms) else text,
     )
     if transcript is None:

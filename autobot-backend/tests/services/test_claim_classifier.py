@@ -60,8 +60,9 @@ def mock_redis_client():
 
 
 @pytest.fixture
-def claim_classifier(mock_knowledge_base):
-    """Create a ClaimClassifier instance with mock KB."""
+def claim_classifier(mock_knowledge_base, monkeypatch):
+    """Create a ClaimClassifier instance with mock KB at a readable access epoch."""
+    monkeypatch.setattr("services.claim_classifier.trusted_acl_epoch", AsyncMock(return_value="e1"))
     classifier = ClaimClassifier(mock_knowledge_base)
     classifier._initialized = True
     classifier._semaphore = asyncio.Semaphore(5)
@@ -550,16 +551,16 @@ class TestCaching:
     def test_cache_key_generation(self, claim_classifier):
         """Cache key generation is consistent."""
         claim = "The service is running"
-        key1 = claim_classifier._make_cache_key(claim)
-        key2 = claim_classifier._make_cache_key(claim)
+        key1 = claim_classifier._make_cache_key(claim, "s")
+        key2 = claim_classifier._make_cache_key(claim, "s")
 
         assert key1 == key2
         assert key1.startswith("claim:classification:")
 
     def test_cache_key_unique_for_different_claims(self, claim_classifier):
         """Different claims produce different cache keys."""
-        key1 = claim_classifier._make_cache_key("Claim 1")
-        key2 = claim_classifier._make_cache_key("Claim 2")
+        key1 = claim_classifier._make_cache_key("Claim 1", "s")
+        key2 = claim_classifier._make_cache_key("Claim 2", "s")
 
         assert key1 != key2
 
@@ -572,7 +573,7 @@ class TestCaching:
 
     @pytest.mark.asyncio
     async def test_cache_save_with_no_client(self, claim_classifier):
-        """Cache save doesn't error if no Redis client."""
+        """Cache save doesn't raise if no Redis client."""
         claim_classifier._redis_client = None
         claim = Claim(
             claim_text="Test",
@@ -580,7 +581,6 @@ class TestCaching:
             kb_status=KBStatus.UNKNOWN,
             confidence=0.5,
         )
-        # Should not raise
         await claim_classifier._save_to_cache("test_key", claim)
 
 

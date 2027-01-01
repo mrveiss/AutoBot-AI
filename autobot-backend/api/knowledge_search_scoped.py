@@ -19,11 +19,13 @@ from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.pass_through import PassThroughError
+from knowledge.identical_passages import VISIBILITY_OVERFETCH, one_place_per_text
 from knowledge.root_read import AdminReadLedger, admin_read_audit
 from knowledge.search_filters import (
     augment_search_request_with_permissions,
     extract_user_context_from_request,
     filter_search_results_by_permission,
+    request_user_context,
 )
 from knowledge_factory import get_or_create_knowledge_base
 from user_management.models.user import User
@@ -49,7 +51,7 @@ async def _resolve_search_context(request: Request, current_user: User, query: s
     if kb is None or not kb.ownership_manager:
         raise HTTPException(status_code=503, detail="Knowledge base not available")
 
-    user_id, user_org_id, user_group_ids = extract_user_context_from_request(current_user)
+    user_id, user_org_id, user_group_ids = await request_user_context(current_user)
 
     logger.info(
         "Scoped search for user %s (org: %s, groups: %d): %s",
@@ -87,7 +89,7 @@ async def _execute_permission_filtered_search(
 
     return await kb.search(
         query=search_request.query,
-        top_k=search_request.top_k,
+        top_k=search_request.top_k * VISIBILITY_OVERFETCH,
         filters=permission_where,
     )
 
@@ -113,6 +115,7 @@ async def _build_scoped_search_response(
         ownership_manager=ownership_manager,
         is_admin=is_admin,
     )
+    filtered_results = one_place_per_text(filtered_results, search_request.top_k, name_copies=True)
 
     logger.info(
         "Scoped search returned %d/%d accessible results",
@@ -266,7 +269,7 @@ async def scoped_rag_search(
 
     try:
         # Extract user context (Issue #1088: context extracted here, synthesis delegated)
-        user_id, user_org_id, user_group_ids = extract_user_context_from_request(current_user)
+        user_id, user_org_id, user_group_ids = await request_user_context(current_user)
 
         logger.info(
             "Scoped RAG search for user %s: %s",
@@ -311,7 +314,7 @@ async def get_accessible_scopes(request: Request, current_user: User = Depends(g
     """
     try:
         # Extract user context
-        user_id, user_org_id, user_group_ids = extract_user_context_from_request(current_user)
+        user_id, user_org_id, user_group_ids = await request_user_context(current_user)
 
         # Build accessible scopes list
         scopes = [

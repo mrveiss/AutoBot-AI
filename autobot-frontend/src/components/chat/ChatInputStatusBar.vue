@@ -27,7 +27,7 @@
       <span
         v-if="characterCount > 0"
         class="font-mono transition-colors"
-        :class="nearLimit ? 'font-medium text-[var(--aui-color-warning)]' : ''"
+        :class="nearLimit ? 'font-medium text-[var(--aui-color-warning-text)]' : ''"
         data-testid="character-count"
       >
         {{ characterCount }}/{{ maxCharacters }}<template v-if="nearLimit"> · {{ $t('chat.input.charactersLeft', { count: maxCharacters - characterCount }) }}</template>
@@ -49,7 +49,7 @@
       <span v-if="failed" class="text-[var(--aui-color-error-text)]" role="status" data-testid="stop-failed">{{ $t('chat.input.stopFailed') }}</span>
       <span v-if="voiceRecording" class="inline-flex items-center gap-1 text-[var(--aui-color-error-text)]" role="status">
         <Icon name="circle" size="xs" class="animate-pulse fill-current motion-reduce:animate-none" />
-        {{ $t('chat.input.recording') }}
+        {{ transcribing ? $t('chat.voice.hintTranscribing') : $t('chat.input.recording') }}
       </span>
       <span class="hidden sm:block">{{ $t('chat.input.keyboardHint') }}<span class="adv"> · {{ $t('chat.input.keyboardHintAdvanced') }}</span></span>
     </div>
@@ -68,9 +68,11 @@ withDefaults(defineProps<{
   maxCharacters: number
   nearLimit: boolean
   voiceRecording: boolean
+  /** The dictation was recorded and its words are being worked out. */
+  transcribing?: boolean
   /** Translated names of the options that are on but hidden in Minimal mode. */
   hiddenActive?: string[]
-}>(), { hiddenActive: () => [] })
+}>(), { transcribing: false, hiddenActive: () => [] })
 
 const store = useChatStore()
 const { stopping, failed, stop } = useStopGeneration()

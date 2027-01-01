@@ -277,7 +277,7 @@ app.post('/navigate', async (req, res) => {
     await guardedGoto(page, url, { waitUntil: 'domcontentloaded', timeout: 30000 });
     res.json(await navInteractionResponse(page));
   } catch (e) {
-    logger.error('navigate error:', e.message);
+    logger.error('navigate error:', e.name); // the message can hold the address
     res.status(500).json({ success: false, error: e.message });
   }
 });
@@ -411,8 +411,8 @@ app.post('/hover', async (req, res) => {
 
 
 app.post('/search', async (req, res) => {
-  logger.info('Received search request:', req.body);
-  const { query, search_engine = 'duckduckgo' } = req.body;
+  logger.info('Received search request, query characters:', String((req.body && req.body.query) || '').length);
+  const { query, search_engine = 'duckduckgo', safe_search } = req.body;
 
   if (!query) {
     return res.status(400).json({
@@ -435,8 +435,10 @@ app.post('/search', async (req, res) => {
       duckduckgo: 'https://duckduckgo.com/?q=' + encodeURIComponent(query)
     };
 
-    const searchUrl = searchUrls[search_engine] || searchUrls.duckduckgo;
-    logger.info('Navigating to:', searchUrl);
+    // The caller's adult filter, as DuckDuckGo's own parameter; absent leaves the engine default (#19225).
+    const safety = typeof safe_search === 'boolean' ? `&kp=${safe_search ? '1' : '-2'}` : '';
+    const searchUrl = (searchUrls[search_engine] || searchUrls.duckduckgo) + safety;
+    logger.info('Navigating to the results page of:', search_engine); // the address holds the query
 
     await guardedGoto(page, searchUrl, {
       waitUntil: 'domcontentloaded',
@@ -500,10 +502,10 @@ app.post('/search', async (req, res) => {
     });
 
   } catch (error) {
-    logger.error('Search error:', error);
+    logger.error('Search error:', error.name); // the message can hold the address, so the query
     res.status(500).json({
       success: false,
-      error: error.message
+      error: 'Search failed'
     });
   } finally {
     if (page && !page.isClosed()) {

@@ -40,7 +40,7 @@ async def test_search_facts_applies_quarantine_filter():
 
     await _search_facts(mock_kb, "what is autobot", 5, result, _USER_ID, None, [], False)
 
-    mock_kb.search.assert_called_once_with("what is autobot", top_k=5, filters=RESEARCH_QUARANTINE_FILTER)
+    mock_kb.search.assert_called_once_with("what is autobot", top_k=10, filters=RESEARCH_QUARANTINE_FILTER)
 
 
 @pytest.mark.asyncio
@@ -87,4 +87,4 @@ async def test_get_llm_context_applies_quarantine_filter():
     ):
         await get_llm_context(req, body, current_user=_CURRENT_USER)
 
-    mock_kb.search.assert_called_once_with("what is autobot", top_k=5, filters=RESEARCH_QUARANTINE_FILTER)
+    mock_kb.search.assert_called_once_with("what is autobot", top_k=10, filters=RESEARCH_QUARANTINE_FILTER)

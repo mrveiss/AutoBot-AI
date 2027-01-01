@@ -174,7 +174,7 @@
 </template>
 
 <script setup lang="ts">
-import { BaseButton, saveTextFile } from '@autobot/ui'
+import { BaseButton, saveTextFile, ownValue } from '@autobot/ui'
 import { createDateFormatter, formatISOString } from '@/utils/formatHelpers'
 import type { IconName } from '@/components/ui/Icon.vue'
 import Icon from '@/components/ui/Icon.vue'
@@ -224,7 +224,7 @@ const getTypeIcon = (type: string): IconName => {
     video: 'video',
     screen: 'desktop',
   };
-  return icons[type] || 'file';
+  return ownValue(icons, type, 'file');
 };
 
 const truncateFilename = (filename: string, maxLength: number = 20): string => {
@@ -438,7 +438,7 @@ onUnmounted(() => {
 
 .btn-action.btn-delete:hover {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* Empty State */
@@ -682,7 +682,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--color-warning);
+  color: var(--warn-fg);
   font-size: var(--text-xl);
 }
 

@@ -69,7 +69,7 @@ const canProceedStep2 = computed(() => selectedRoles.value.length > 0)
 
 // Group roles by category
 const rolesByCategory = computed(() => {
-  const groups: Record<string, WizardRoleChoice[]> = {}
+  const groups: Record<string, WizardRoleChoice[]> = Object.create(null)
   for (const role of roles.value) {
     if (!groups[role.category]) {
       groups[role.category] = []
@@ -340,7 +340,7 @@ function getCategoryIcon(category: string): string {
                     node.status === 'online'
                       ? 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg'
                       : node.status === 'offline'
-                        ? 'bg-autobot-bg-tertiary text-autobot-text-primary'
+                        ? 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
                         : 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg',
                   ]"
                 >
@@ -352,7 +352,7 @@ function getCategoryIcon(category: string): string {
               <span
                 v-for="role in node.roles"
                 :key="role"
-                class="px-2 py-0.5 text-xs bg-autobot-bg-tertiary text-autobot-text-secondary rounded-sm"
+                class="px-2 py-0.5 text-xs bg-autobot-pill-idle-bg text-autobot-pill-idle-fg rounded-sm"
               >
                 {{ role }}
               </span>
