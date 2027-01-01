@@ -311,18 +311,43 @@ async def run_delegated_subtask(
     return result
 
 
+def _delegation_choice(params: Dict[str, Any], ctx: Any) -> "tuple[str, str, int]":
+    """The call's agent type and engine, and the depth the calling run is at."""
+    depth = int(((getattr(ctx, "context", None) or {}) if ctx else {}).get("delegation_depth", 0))
+    return params.get("agent_type", "research_agent"), params.get("engine", "claude_code"), depth
+
+
+def _failed_delegation(task: str, exc: Exception, execution_results: list):
+    """Record a failed subtask; the error message the user sees."""
+    from async_chat_workflow import WorkflowMessage
+
+    logger.warning("[GH#11207] Delegation failed: %s", exc)
+    execution_results.append({"tool": "delegate", "task": task, "status": "error", "error": str(exc)})
+    metadata = {"message_type": "delegate_tool", "error": True}
+    return WorkflowMessage(type="error", content=f"Delegation failed: {exc}", metadata=metadata)
+
+
+def _completed_delegation(task: str, agent_type: str, engine: str, result: str, execution_results: list):
+    """Record a finished subtask; the message the user sees."""
+    from async_chat_workflow import WorkflowMessage
+
+    record = {"tool": "delegate", "task": task, "agent_type": agent_type, "engine": engine}
+    execution_results.append({**record, "status": "completed", "result": result})
+    return WorkflowMessage(
+        type="delegation",
+        content=f"Subagent ({agent_type}) completed: {result[:200]}",
+        metadata={"message_type": "delegate_tool", "agent_type": agent_type, "engine": engine},
+    )
+
+
 async def run_delegation_call(task: str, params: Dict[str, Any], ctx: Any, execution_results: list):
     """One permitted ``delegate`` tool call: run the subtask, record its result and yield what the user sees.
 
     A switch refusal is not a failed delegation: it is raised, so the turn says and stores it once (#23730).
     """
-    from async_chat_workflow import WorkflowMessage
     from services.llm_default_route import ProviderTurnRefused
 
-    agent_type = params.get("agent_type", "research_agent")
-    engine = params.get("engine", "claude_code")
-    depth = int(((getattr(ctx, "context", None) or {}) if ctx else {}).get("delegation_depth", 0))
-    record = {"tool": "delegate", "task": task}
+    agent_type, engine, depth = _delegation_choice(params, ctx)
     try:
         result = await run_delegated_subtask(
             task,
@@ -335,19 +360,9 @@ async def run_delegation_call(task: str, params: Dict[str, Any], ctx: Any, execu
     except ProviderTurnRefused:
         raise
     except Exception as exc:
-        logger.warning("[GH#11207] Delegation failed: %s", exc)
-        execution_results.append({**record, "status": "error", "error": str(exc)})
-        metadata = {"message_type": "delegate_tool", "error": True}
-        yield WorkflowMessage(type="error", content=f"Delegation failed: {exc}", metadata=metadata)
+        yield _failed_delegation(task, exc, execution_results)
         return
-    execution_results.append(
-        {**record, "agent_type": agent_type, "engine": engine, "status": "completed", "result": result}
-    )
-    yield WorkflowMessage(
-        type="delegation",
-        content=f"Subagent ({agent_type}) completed: {result[:200]}",
-        metadata={"message_type": "delegate_tool", "agent_type": agent_type, "engine": engine},
-    )
+    yield _completed_delegation(task, agent_type, engine, result, execution_results)
 
 
 def _record_only_delegation(params: Dict[str, Any], execution_results: list):
