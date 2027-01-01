@@ -20,13 +20,9 @@ from typing import Any, AsyncIterator, Dict
 
 from acp.protocol import agent_message_chunk, agent_thought_chunk, tool_call_update
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.singleton_factory import async_lazy_singleton
 
 logger = get_logger(__name__)
-
-# One manager per agent process, initialised on the first turn.  The ACP entry
-# point is a sub-process serving a single client, so process-wide is the correct
-# scope here — unlike the API layer, which caches on ``app.state``.
-_manager: Any = None
 
 # AutoBot message types that represent the agent's visible reply.
 _REPLY_TYPES = {"llm_response", "agent_llm_chunk", "default", "bot"}
@@ -45,6 +41,22 @@ def _text_of(message: Dict[str, Any]) -> str:
     return ""
 
 
+async def _build_manager() -> Any:
+    """One initialised manager; a failed setup raises, so the next turn tries again (#24257)."""
+    from chat_workflow import ChatWorkflowManager
+
+    manager = ChatWorkflowManager()
+    if not await manager.initialize():
+        raise RuntimeError("chat workflow setup failed")
+    return manager
+
+
+# One manager per agent process, built on the first turn.  The ACP entry point is a
+# sub-process serving a single client, so process-wide is the correct scope here —
+# unlike the API layer, which caches on ``app.state``.
+_get_manager = async_lazy_singleton(_build_manager)
+
+
 async def autobot_turn_runner(session_id: str, prompt: str, cwd: str) -> AsyncIterator[Dict[str, Any]]:
     """Run one turn through AutoBot and yield ACP ``session/update`` payloads.
 
@@ -52,19 +64,13 @@ async def autobot_turn_runner(session_id: str, prompt: str, cwd: str) -> AsyncIt
     the whole chat stack at module import time, and a missing dependency should
     surface as a clear error on the first turn rather than an import crash.
     """
-    global _manager
     try:
-        if _manager is None:
-            from chat_workflow import ChatWorkflowManager
-
-            _manager = ChatWorkflowManager()
-            await _manager.initialize()
+        manager = await _get_manager()
     except Exception as exc:
         logger.error("Chat workflow unavailable for ACP turn: %s", exc)
         yield agent_message_chunk(session_id, f"AutoBot chat workflow is unavailable: {exc}")
         return
 
-    manager = _manager
     context: Dict[str, Any] = {"cwd": cwd, "source": "acp"}
 
     async for message in manager.process_message_stream(session_id, prompt, context):

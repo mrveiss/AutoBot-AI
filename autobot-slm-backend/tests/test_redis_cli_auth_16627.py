@@ -91,9 +91,26 @@ def test_a_local_command_names_the_port_and_keeps_the_credential_out_of_its_argv
     assert "REDISCLI_AUTH" not in env
 
 
+def test_config_values_are_found_behind_a_message_of_ssh():
+    """#24367: taking every second line would read the message as the name of the first setting."""
+    output = "Warning: added the host to the list of known hosts.\ndir\n/data/redis\nappendonly\nno\n"
+    assert _mod.config_get_values(output, "dir", "appendonly") == {"dir": "/data/redis", "appendonly": "no"}
+
+
+def test_a_setting_without_an_answer_is_missing():
+    assert _mod.config_get_values("NOAUTH Authentication required.\n", "dir") == {}
+    assert _mod.config_get_values("dbfilename\ndump.rdb\ndir\n", "dir", "dbfilename") == {"dbfilename": "dump.rdb"}
+
+
 # --- replication and backup no longer grep a config file or put it in argv -----------
 
-_CALLERS = ["services/replication.py", "services/backup.py", "api/stateful.py", "api/redis_service.py"]
+_CALLERS = [
+    "services/replication.py",
+    "services/backup.py",
+    "services/redis_restore.py",
+    "api/stateful.py",
+    "api/redis_service.py",
+]
 
 
 def _string_parts(rel: str) -> list[str]:

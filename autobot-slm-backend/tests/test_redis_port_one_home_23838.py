@@ -29,10 +29,10 @@ _ALLOWED = {
     (
         "inventory/dynamic/generate_inventory.py",
         "REDIS_PORT or AUTOBOT_REDIS_PORT: Redis server port (default: 6379)",
-    ): "the docstring of the line below",
+    ): "the docstring of the default below",
     (
         "inventory/dynamic/generate_inventory.py",
-        'self.redis_port = int(os.getenv("REDIS_PORT") or os.getenv("AUTOBOT_REDIS_PORT") or "6379")',
+        "_DEFAULT_REDIS_PORT = 6379",
     ): "a standalone inventory source: it reads Redis to build the inventory, before any group_vars exist",
 }
 

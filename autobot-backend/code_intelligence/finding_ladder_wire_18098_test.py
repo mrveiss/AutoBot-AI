@@ -20,6 +20,7 @@ from unittest.mock import patch
 
 import pytest
 
+from autobot_shared.security import path_validator
 from autobot_shared.status_enums import Severity
 
 OLD_ORDER = ["info", "low", "medium", "high", "critical"]
@@ -61,7 +62,9 @@ def test_the_fork_is_the_canonical(module, name):
 
 
 @pytest.fixture
-def target(tmp_path):
+def target(tmp_path, monkeypatch):
+    # The scan-file handlers take project files only (#12358), so the temporary folder stands in for the project.
+    monkeypatch.setattr(path_validator, "PROJECT_ALLOWED_ROOTS", (str(tmp_path),))
     path = tmp_path / "x.py"
     path.write_text("x = 1\n", encoding="utf-8")
     return path

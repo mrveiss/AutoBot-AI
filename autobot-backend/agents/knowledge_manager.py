@@ -41,6 +41,7 @@ from agents.machine_aware_system_knowledge_manager import (
 )
 from agents.system_knowledge_manager import SystemKnowledgeManager
 from autobot_shared.logging_manager import get_llm_logger
+from autobot_shared.single_flight import SingleFlight
 from knowledge_base import KnowledgeBase
 from temporal_knowledge_manager import (
     FreshnessStatus,
@@ -235,23 +236,14 @@ class KnowledgeManager:
 
         # Initialization state
         self._initialized = False
-        self._init_lock = asyncio.Lock()
+        self._init_flight: SingleFlight[None, None] = SingleFlight()
 
         logger.info(f"KnowledgeManager created (temporal={enable_temporal}, " f"machine_aware={enable_machine_aware})")
 
     async def _ensure_initialized(self):
-        """
-        Ensure manager is initialized (thread-safe lazy initialization)
-
-        Uses double-check locking to prevent race conditions when multiple
-        concurrent calls attempt to initialize simultaneously.
-        """
+        """Initialize on first use; concurrent callers share the one setup (#22597)."""
         if not self._initialized:
-            async with self._init_lock:
-                # Double-check after acquiring lock
-                if not self._initialized:
-                    await self._initialize_managers()
-                    self._initialized = True
+            await self._init_flight.run(None, self._initialize_managers)
 
     async def _initialize_managers(self):
         """Initialize all enabled managers"""
@@ -265,6 +257,7 @@ class KnowledgeManager:
             # Standard system knowledge initialization
             await self._system_manager.initialize_system_knowledge()
 
+        self._initialized = True
         logger.info("Knowledge managers initialized successfully")
 
     # ========================================================================

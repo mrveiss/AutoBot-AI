@@ -49,6 +49,7 @@ from api.system_health import ComponentHealth, register_health_probe
 from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.singleton_factory import async_lazy_singleton
 from autobot_shared.ssot_config import config
 
 logger = get_logger(__name__)
@@ -903,21 +904,15 @@ class ContinuousLearningEngine:
 # Global Instance
 # =============================================================================
 
-_engine: ContinuousLearningEngine | None = None
-_engine_lock = asyncio.Lock()
+
+async def _build_continuous_learning_engine() -> ContinuousLearningEngine:
+    """One initialised learning engine."""
+    engine = ContinuousLearningEngine()
+    await engine.initialize()
+    return engine
 
 
-async def get_continuous_learning_engine() -> ContinuousLearningEngine:
-    """Get or create the global learning engine."""
-    global _engine
-
-    if _engine is None:
-        async with _engine_lock:
-            if _engine is None:
-                _engine = ContinuousLearningEngine()
-                await _engine.initialize()
-
-    return _engine
+get_continuous_learning_engine = async_lazy_singleton(_build_continuous_learning_engine)
 
 
 # =============================================================================

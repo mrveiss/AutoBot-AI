@@ -343,4 +343,9 @@ MID: dict[str, tuple[str, str, str]] = {
         "SUBSET_DRIFTS",
         "Non-test source is a subset of tracked .py under autobot-backend; the test-file share drifts.",
     ),
+    "admin-only-surfaces-17812": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "The main app's view components, a small subset of all tracked `.vue`; the components and the other app drift.",
+    ),
 }
