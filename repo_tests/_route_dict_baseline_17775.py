@@ -74,7 +74,6 @@ BASELINE = (
     "autobot-backend/api/scrape_templates.py::run_template",
     "autobot-backend/api/skills_hub.py::uninstall_skill",
     "autobot-backend/api/slm/deployments.py::list_deployments",
-    "autobot-backend/api/task_workspace_ws.py::workspace_stats",
     "autobot-backend/api/themes.py::uninstall_theme",
     "autobot-backend/api/verbatim_memory.py::delete_session_verbatim",
     "autobot-backend/api/verbatim_memory.py::verbatim_search",

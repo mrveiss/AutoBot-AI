@@ -34,6 +34,17 @@ class WorkspaceInfoResponse(BaseModel):
     checkpoint_tags: list[str]
 
 
+class WorkspaceStatsResponse(BaseModel):
+    """All workspaces and the limits they run under."""
+
+    active_count: int
+    max_workspaces: int
+    idle_expiry_seconds: int
+    disk_quota_mb: int
+    disk_quota_enabled: bool
+    workspaces: list[WorkspaceInfoResponse]
+
+
 class ExecResponse(BaseModel):
     success: bool
     exit_code: int

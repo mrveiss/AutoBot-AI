@@ -19,8 +19,8 @@ const mockConfirm = vi.fn()
 // Plain functions in the factories: the config resets mocks between tests.
 vi.mock('@/utils/ApiClient', () => ({
   default: {
-    get: (url: string) => mockGet(url),
-    delete: (url: string) => mockDelete(url),
+    call: (method: 'get' | 'delete', path: string, init?: { path: { task_id: string } }) =>
+      ({ get: () => mockGet(path), delete: () => mockDelete(path, init?.path) })[method](),
   },
 }))
 vi.mock('@/composables/useConfirmDialog', () => ({
@@ -114,7 +114,7 @@ describe('TaskWorkspacesPanel.vue', () => {
     await click(view, copy.remove)
 
     expect(mockConfirm.mock.calls[0][0].message).toContain('task-7')
-    expect(mockDelete).toHaveBeenCalledWith('/api/workspace/tasks/task-7')
+    expect(mockDelete).toHaveBeenCalledWith('/api/workspace/tasks/{task_id}', { task_id: 'task-7' })
     expect(view.text()).toContain(copy.emptyTitle)
   })
 

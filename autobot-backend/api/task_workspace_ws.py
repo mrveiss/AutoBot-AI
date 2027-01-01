@@ -50,6 +50,7 @@ from api.schemas_task_workspace import (
     SnapshotRequest,
     SnapshotResponse,
     WorkspaceInfoResponse,
+    WorkspaceStatsResponse,
 )
 from api.ws_security import authenticate_ws_admin
 from api.ws_security import validate_ws_origin as _validate_ws_origin
@@ -197,10 +198,10 @@ async def destroy_workspace(
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=detail)
 
 
-@router.get("/stats")
+@router.get("/stats", response_model=WorkspaceStatsResponse)
 async def workspace_stats(
     _admin: bool = Depends(check_admin_permission),
-) -> dict:
+) -> WorkspaceStatsResponse:
     """Return quota + all active workspace metadata."""
     from services.docker_task_workspace import (
         _DISK_QUOTA_ENABLED,
@@ -211,14 +212,14 @@ async def workspace_stats(
 
     mgr = await get_task_workspace_manager()
     workspaces = await mgr.list_all()
-    return {
-        "active_count": len(workspaces),
-        "max_workspaces": _MAX_WORKSPACES,
-        "idle_expiry_seconds": _IDLE_EXPIRY_SECONDS,
-        "disk_quota_mb": _DISK_QUOTA_MB,
-        "disk_quota_enabled": _DISK_QUOTA_ENABLED,  # the size above is applied only when this is on
-        "workspaces": [_info_to_response(w).model_dump() for w in workspaces],
-    }
+    return WorkspaceStatsResponse(
+        active_count=len(workspaces),
+        max_workspaces=_MAX_WORKSPACES,
+        idle_expiry_seconds=_IDLE_EXPIRY_SECONDS,
+        disk_quota_mb=_DISK_QUOTA_MB,
+        disk_quota_enabled=_DISK_QUOTA_ENABLED,  # the size above is applied only when this is on
+        workspaces=[_info_to_response(w) for w in workspaces],
+    )
 
 
 # ---------------------------------------------------------------------------

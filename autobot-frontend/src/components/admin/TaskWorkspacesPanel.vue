@@ -14,30 +14,15 @@ import { useI18n } from 'vue-i18n'
 import { BaseAlert, BaseButton, BaseCard, BaseTable, isHttpError, type BaseTableColumn } from '@autobot/ui'
 import apiClient from '@/utils/ApiClient'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
-import { getApiBase } from '@/config/ssot-config'
 import { createLogger } from '@/utils/debugUtils'
 import { formatDateTime, formatFileSize, formatUptime } from '@/utils/formatHelpers'
 import type { components } from '@/types/generated/api'
 
-type Workspace = components['schemas']['WorkspaceInfoResponse']
-
-// GET /stats is typed `dict` on the server, so api.ts has no schema for the envelope.
-interface WorkspaceStats {
-  active_count: number
-  max_workspaces: number
-  idle_expiry_seconds: number
-  disk_quota_mb: number
-  disk_quota_enabled: boolean
-  workspaces: Workspace[]
-}
+type WorkspaceStats = components['schemas']['WorkspaceStatsResponse']
 
 const { t } = useI18n()
 const { confirm } = useConfirmDialog()
 const logger = createLogger('TaskWorkspacesPanel')
-
-// A URL helper, so the unconnected-code gate counts the DELETE below by its method:
-// GET on the same path has no caller and stays recorded as such.
-const tasksUrl = (): string => `${getApiBase()}/workspace/tasks`
 
 const stats = ref<WorkspaceStats | null>(null)
 const loading = ref(true)
@@ -83,7 +68,7 @@ async function load(): Promise<void> {
   loading.value = true
   loadFailure.value = null
   try {
-    stats.value = await apiClient.get<WorkspaceStats>('/api/workspace/stats')
+    stats.value = await apiClient.call('get', '/api/workspace/stats')
   } catch (err) {
     stats.value = null
     loadFailure.value = isHttpError(err) && [401, 403].includes(err.status) ? 'refused' : 'failed'
@@ -102,7 +87,7 @@ async function remove(taskId: string): Promise<void> {
   removing.value = taskId
   removeFailed.value = null
   try {
-    await apiClient.delete(`${tasksUrl()}/${encodeURIComponent(taskId)}`)
+    await apiClient.call('delete', '/api/workspace/tasks/{task_id}', { path: { task_id: taskId } })
     await load()
   } catch (err) {
     removeFailed.value = taskId

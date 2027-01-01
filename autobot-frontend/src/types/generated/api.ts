@@ -82331,6 +82331,23 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** WorkspaceStatsResponse */
+        WorkspaceStatsResponse: {
+            /** Active Count */
+            active_count: number;
+            /** Max Workspaces */
+            max_workspaces: number;
+            /** Idle Expiry Seconds */
+            idle_expiry_seconds: number;
+            /** Disk Quota Mb */
+            disk_quota_mb: number;
+            /** Disk Quota Enabled */
+            disk_quota_enabled: boolean;
+            /** Workspaces */
+            workspaces: components["schemas"]["WorkspaceInfoResponse"][];
+        } & {
+            [key: string]: unknown;
+        };
         /** WriteFileRequest */
         WriteFileRequest: {
             /** Path */
@@ -137776,9 +137793,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["WorkspaceStatsResponse"];
                 };
             };
         };
