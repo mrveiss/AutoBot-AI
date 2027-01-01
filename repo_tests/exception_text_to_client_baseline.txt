@@ -74,8 +74,6 @@ autobot-backend/api/mcp_external_servers.py::update_external_server::HTTPExcepti
 autobot-backend/api/memory.py::create_entity::HTTPException::e28c5f59
 autobot-backend/api/openai_compat.py::_select_provider_or_503::HTTPException::f198836b
 autobot-backend/api/personality.py::delete_profile::HTTPException::b7f90d4c
-autobot-backend/api/plugins.py::approve_plugin_capabilities::HTTPException::df251880
-autobot-backend/api/plugins.py::update_plugin_config::HTTPException::f198836b
 autobot-backend/api/provider_auth.py::_persist::HTTPException::f198836b
 autobot-backend/api/provider_auth.py::_pinned_connector::HTTPException::f198836b
 autobot-backend/api/provider_auth.py::_resolve_client::HTTPException::9205ea50

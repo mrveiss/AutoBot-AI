@@ -42,6 +42,7 @@ from autobot_shared.plugin_sdk.lifecycle import RestartRequired
 from autobot_shared.plugin_sdk.loader import validate_plugin_config
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
+from constants.threshold_constants import QueryDefaults
 from plugin_capability_audit_models import CapabilityAuditEntry, CapabilityAuditLogResponse
 from plugin_config_store import load_plugin_config as _load_plugin_config
 from plugin_config_store import save_plugin_config as _save_plugin_config
@@ -309,7 +310,7 @@ async def disable_plugin(
 @router.get("/plugins/audit", response_model=CapabilityAuditLogResponse)
 @with_error_handling(error_code_prefix="PLUGIN_AUDIT_GET")
 async def get_capability_audit_log(
-    limit: int = 100,
+    limit: int = QueryDefaults.KNOWLEDGE_DEFAULT_LIMIT,
     admin_check: bool = Depends(check_admin_permission),
 ) -> CapabilityAuditLogResponse:
     """
@@ -321,7 +322,7 @@ async def get_capability_audit_log(
     Issue #9049.
 
     Args:
-        limit: Maximum number of audit entries to return (default 100)
+        limit: Maximum number of audit entries to return
 
     Returns:
         List of audit entries ordered by timestamp descending
@@ -444,7 +445,7 @@ async def update_plugin_config(
         except PluginLoadError as exc:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail=str(exc),
+                detail=safe_http_detail(exc, "Plugin configuration does not match the plugin's config schema"),
             ) from exc
 
     # Update plugin config
@@ -556,7 +557,7 @@ async def approve_plugin_capabilities(
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Invalid capability: {exc}",
+            detail=safe_http_detail(exc, "Invalid capability requested"),
         ) from exc
 
     # Grant capabilities
