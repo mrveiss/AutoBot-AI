@@ -51,6 +51,6 @@ class DeduplicationMixin:
         if not messages:
             return messages
 
-        result = without_partial_copies(without_repeated_saves(messages), _is_streaming_type)
-        result.sort(key=timestamp_sort_key)  # #21846: old and new timestamp formats order together
-        return result
+        ordered = sorted(messages, key=timestamp_sort_key)  # #21846: old and new timestamp formats order together
+        # In time order, so that a message stored late still keeps the replies around it apart (#24478)
+        return without_partial_copies(without_repeated_saves(ordered), _is_streaming_type)

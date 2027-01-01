@@ -17,7 +17,6 @@ import asyncio
 import json
 import logging
 import uuid
-from collections import Counter
 from typing import Any, Dict, List, NamedTuple
 from uuid import uuid4
 
@@ -75,11 +74,11 @@ from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import CategoryDefaults
 from autobot_shared.time_utils import utc_timestamp
 from chat_history.deduplication import timestamp_sort_key
-from chat_history.message_schema import llm_role, message_text, message_type
+from chat_history.message_schema import COMPLETED_KEY, llm_role, message_text, message_type
 
 # Import context overflow protection (#9043)
 from chat_history.overflow_integration import create_summary_message, handle_message_completion
-from chat_history.partial_copies import with_longer_stored_versions, without_partial_copies
+from chat_history.partial_copies import with_longer_stored_versions, without_partial_copies, without_sent
 from chat_history.session_merge import dropped_keys
 from chat_workflow.reasoning_kwargs import chat_turn_request_kwargs, effort_context, resolve_reasoning_effort
 from chat_workflow.session_work_item import SessionWorkItemService
@@ -129,6 +128,8 @@ async def validate_chat_ownership(chat_id: str, request: Request) -> Dict:
     Returns:
         Dict with authorization status and user data
     """
+    if not validate_chat_session_id(chat_id):  # a chat id is checked before it is used
+        raise HTTPException(status_code=400, detail="Invalid session ID format")
     # chat_id IS the session_id - just pass it through with the correct name
     return await validate_session_ownership(session_id=chat_id, request=request)
 
@@ -210,29 +211,6 @@ def _get_message_signature(msg: Dict) -> tuple:
         return ("id", msg_id)
 
     return (msg.get("timestamp", ""), sender, text_content)
-
-
-def _filter_preserved_messages(existing: List[Dict], new: List[Dict]) -> List[Dict]:
-    """The stored messages that *new* does not carry (Issue #281: extracted).
-
-    A new message stands for one stored message: the one with its id, else one with its signature.
-    So words repeated on purpose are kept as often as they are stored (#24478).
-    """
-    new_ids = {msg.get("id") or msg.get("messageId") for msg in new} - {None}
-    stored_ids = {msg.get("id") or msg.get("messageId") for msg in existing} - {None}
-    unmatched = Counter(
-        _get_message_signature(msg) for msg in new if (msg.get("id") or msg.get("messageId")) not in stored_ids
-    )
-    preserved = []
-    for msg in existing:
-        if (msg.get("id") or msg.get("messageId")) in new_ids:
-            continue  # use the new version
-        sig = _get_message_signature(msg)
-        if unmatched[sig]:
-            unmatched[sig] -= 1
-            continue
-        preserved.append(msg)
-    return preserved
 
 
 # ====================================================================
@@ -337,6 +315,8 @@ def _to_persisted_message(api_data: Dict[str, Any], default_type: str) -> Dict[s
     }
     if "authorId" in api_data:
         persisted["authorId"] = api_data["authorId"]
+    if default_type == "response":  # stored whole, never an unfinished streaming state (#24478)
+        persisted["metadata"] = {**persisted["metadata"], COMPLETED_KEY: True}
     return persisted
 
 
@@ -1456,7 +1436,7 @@ async def merge_messages(existing: List[Dict], new: List[Dict]) -> List[Dict]:
         Merged message list, sorted by timestamp, with duplicates removed
     """
     new = with_longer_stored_versions(existing, new, _is_streaming_response)
-    merged = _filter_preserved_messages(existing, new) + new
+    merged = without_sent(existing, new, _get_message_signature) + new
     merged.sort(key=timestamp_sort_key)  # #21846: old and new timestamp formats order together
     # In time order, so that a message between two replies keeps them apart (#24478)
     final_merged = without_partial_copies(merged, _is_streaming_response)
