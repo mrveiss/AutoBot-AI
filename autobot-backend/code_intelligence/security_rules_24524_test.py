@@ -5,9 +5,11 @@
 """Each security rule reports its real case and none of the false ones (#24524)."""
 
 import textwrap
+from pathlib import Path
 
 import pytest
 
+from code_intelligence.performance_analysis import PerformanceAnalyzer
 from code_intelligence.security import SecurityAnalyzer
 
 _REAL = [
@@ -88,3 +90,10 @@ def test_the_summary_states_the_suppressed_count(tmp_path):
     analyzer = SecurityAnalyzer(project_root=str(tmp_path))
     analyzer.analyze_directory()
     assert analyzer.get_summary()["suppressed_findings"] == 1
+
+
+@pytest.mark.parametrize("table", ["security/patterns.py", "security/constants.py", "performance_analysis/patterns.py"])
+def test_the_analyzers_do_not_report_their_own_pattern_tables(table):
+    path = str(Path(__file__).parent / table)
+    assert SecurityAnalyzer().analyze_file(path) == []
+    assert PerformanceAnalyzer().analyze_file(path) == []
