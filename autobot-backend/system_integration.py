@@ -13,6 +13,8 @@ extraction and Content-Type dispatch (#7401, #18826).
 import json
 import os
 import platform
+import re
+import shlex
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
@@ -22,6 +24,8 @@ logger = get_logger(__name__)
 
 # Performance optimization: O(1) lookup for valid service actions (Issue #326)
 VALID_SERVICE_ACTIONS = {"start", "stop", "restart"}
+# Every character PowerShell reads as a single quote; doubling one keeps it inside a '...' string.
+_POWERSHELL_QUOTES = re.compile("(['\u2018\u2019\u201a\u201b])")
 
 
 def _parse_windows_systeminfo(output: str) -> Dict[str, str]:
@@ -219,14 +223,15 @@ class SystemIntegration:
     def _manage_windows_service(self, service_name: str, action: str) -> Dict[str, Any]:
         """Manage Windows service (Issue #665: extracted helper)."""
         # Map action to PowerShell cmdlet
+        name = _POWERSHELL_QUOTES.sub(r"\1\1", service_name)
         action_map = {
-            "start": f"Start-Service -Name '{service_name}'",
-            "stop": f"Stop-Service -Name '{service_name}'",
-            "restart": f"Restart-Service -Name '{service_name}'",
+            "start": f"Start-Service -Name '{name}'",
+            "stop": f"Stop-Service -Name '{name}'",
+            "restart": f"Restart-Service -Name '{name}'",
         }
         cmd = [
             "powershell",
-            action_map.get(action, f"Start-Service -Name '{service_name}'"),
+            action_map.get(action, f"Start-Service -Name '{name}'"),
         ]
 
         result = self._run_command(cmd)
@@ -265,7 +270,7 @@ class SystemIntegration:
         # threadpool detour in that case; behavior identical otherwise.
         elevation_result = run_or_schedule(
             execute_with_elevation(
-                f"systemctl {action} {service_name}",
+                f"systemctl {action} {shlex.quote(service_name)}",
                 operation=f"Manage service: {service_name}",
                 reason=(f"Need administrator privileges to {action} the {service_name} " f"service"),
                 risk_level="MEDIUM",
