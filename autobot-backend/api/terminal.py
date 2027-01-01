@@ -898,7 +898,7 @@ async def ssh_terminal_websocket(
         await websocket.close(code=1008, reason="Admin role required for infrastructure SSH access")
         return
 
-    if not await resolve_ssh_host_id(host_id):
+    if not await resolve_ssh_host_id(user, host_id, conversation_id):
         logger.warning(
             "SSH terminal WebSocket rejected: unknown host_id %s (user %s)",
             host_id,

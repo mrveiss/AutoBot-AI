@@ -9,6 +9,7 @@ import base64
 import struct
 from typing import Dict, List
 
+from api.user_ssh_hosts import HostViewer
 from api.vnc_host_target import resolve_vnc_target
 from api.vnc_humanization import simulate_mouse_curve
 from api.vnc_rfb_client import VncAuthError, VncProtocolError, VncRfbSession, frame_to_png
@@ -85,9 +86,9 @@ async def _type(session: VncRfbSession, text: str) -> None:
         await _tap_keys(session, [keysym])
 
 
-async def run_on_host(host_id: str, action: str, **params) -> Dict[str, object]:
-    """Run one control (*action*) on the selected host; returns the endpoint result dict."""
-    target = await resolve_vnc_target(host_id)
+async def run_on_host(viewer: HostViewer, host_id: str, action: str, **params) -> Dict[str, object]:
+    """Run one control (*action*) on the selected host for *viewer*; returns the endpoint result dict."""
+    target = await resolve_vnc_target(viewer, host_id)
     try:
         async with VncRfbSession(target.address, target.port, target.password) as session:
             return await _dispatch(session, action, params)

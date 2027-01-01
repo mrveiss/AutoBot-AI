@@ -285,6 +285,13 @@ class SecretAccessControl:
         return self.has_shared_permission(user_id, secret.id)
 ```
 
+**Hosts kept as secrets** (`autobot-backend/api/user_ssh_hosts.py`, the one reader): the host list, the
+SSH terminal and the Desktop controls look a host up with the caller and the chat they are in. A chat-scoped
+host resolves in its own chat only, and its VNC password is read in the host's own scope. The Desktop and
+host-list routes take the chat as the `chat_id` query parameter, and only from an administrator; the terminal
+socket takes `conversation_id`. Deleting a host through `DELETE /api/infrastructure/hosts/{id}` writes the same
+audit record as deleting a secret.
+
 #### 3. Audit Logging
 ```python
 async def log_secret_access(secret_id: str, user_id: str, action: str,
