@@ -114,6 +114,7 @@ class PerformanceAnalyzer(BaseCodeAnalyzer):
             "files_with_issues": len(set(f.file_path for f in self.results)),
             "top_issues": self._get_top_issues(),
             "suppressed_findings": getattr(self.results, "suppressed_findings", 0),
+            "files_not_analysed": getattr(self.results, "files_not_analysed", 0),
         }
 
     def _get_top_issues(self) -> List[Dict[str, Any]]:

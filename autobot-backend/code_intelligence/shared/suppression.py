@@ -23,20 +23,23 @@ _ALLOWLIST_RE = re.compile(r"#\s*pragma:\s*allowlist secret")
 
 
 class ScanResults(list):
-    """Findings of a scan, with the number a comment suppressed."""
+    """Findings of a scan, with the number a comment suppressed and the files no rule could read."""
 
     suppressed_findings: int = 0
+    files_not_analysed: int = 0
 
     def absorb(self, other: List[Any]) -> None:
-        """Add the findings and the suppressed count of *other*."""
+        """Add the findings and the counts of *other*."""
         self.extend(other)
         self.suppressed_findings += getattr(other, "suppressed_findings", 0)
+        self.files_not_analysed += getattr(other, "files_not_analysed", 0)
 
 
 def keep_suppressed_count(source: List[Any], filtered: List[Any]) -> ScanResults:
-    """*filtered* carrying the suppressed count of the *source* it was cut from."""
+    """*filtered* carrying the counts of the *source* it was cut from."""
     results = ScanResults(filtered)
     results.suppressed_findings = getattr(source, "suppressed_findings", 0)
+    results.files_not_analysed = getattr(source, "files_not_analysed", 0)
     return results
 
 

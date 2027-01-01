@@ -84,6 +84,7 @@ DB_OPERATIONS_HIGH_CONFIDENCE = {
     "db.query",
     "collection.find",
     "collection.find_one",
+    "collection.add",
     "collection.insert",
     "collection.insert_one",
     "collection.insert_many",

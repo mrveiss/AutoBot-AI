@@ -115,6 +115,7 @@ class SecurityAnalyzer(BaseCodeAnalyzer):
             "files_analyzed": files_analyzed,
             "files_with_issues": len(set(f.file_path for f in self.results)),
             "suppressed_findings": getattr(self.results, "suppressed_findings", 0),
+            "files_not_analysed": getattr(self.results, "files_not_analysed", 0),
         }
 
     def _get_risk_level(self, score: int) -> str:

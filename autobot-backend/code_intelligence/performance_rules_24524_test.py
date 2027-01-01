@@ -79,6 +79,48 @@ _REAL = [
                 requests.get(url)
         """,
     ),
+    (
+        "nested_loop_complexity",
+        """
+        def f(x):
+            for i in range(len(x)):
+                for j in range(i + 1, len(x)):
+                    compare(x[i], x[j])
+        """,
+    ),
+    (
+        "nested_loop_complexity",
+        """
+        def f(x):
+            for i, a in enumerate(x):
+                for b in x[i + 1 :]:
+                    compare(a, b)
+        """,
+    ),
+    (
+        "memory_leak_risk",
+        """
+        def track(path):
+            conn = sqlite3.connect(path)
+            conn.execute("SELECT 1")
+            conn.close()
+        """,
+    ),
+    (
+        "memory_leak_risk",
+        """
+        async def resolve(path, content):
+            await asyncio.to_thread(lambda: open(path, "w", encoding="utf-8").write(content))
+        """,
+    ),
+    (
+        "n_plus_one_query",
+        """
+        async def store(self, chunks):
+            for chunk in chunks:
+                await self.collection.add(ids=[chunk.id], documents=[chunk.text])
+        """,
+    ),
 ]
 
 _FALSE = [
@@ -199,6 +241,43 @@ _FALSE = [
                 urllib.parse.quote(url)
         """,
     ),
+    (
+        "nested_loop_complexity",
+        """
+        def f(rows):
+            for row in rows:
+                for j in range(len(row)):
+                    print(row[j])
+        """,
+    ),
+    (
+        "memory_leak_risk",
+        """
+        def track(path):
+            conn = sqlite3.connect(path)
+            try:
+                conn.execute("SELECT 1")
+            finally:
+                conn.close()
+        """,
+    ),
+    (
+        "blocking_io_in_async",
+        """
+        async def f(dest, make):
+            with dest.open("wb") as out, Path(dest).open() as other, make().open() as third:
+                pass
+        """,
+    ),
+    (
+        "sequential_awaits",
+        """
+        async def f(self):
+            await self.start_queue()
+            await self.start_workers()
+            await self.start_monitor()
+        """,
+    ),
 ]
 
 
@@ -219,7 +298,9 @@ def test_real_case_is_reported_once(tmp_path, rule, code):
 
 @pytest.mark.parametrize("rule,code", _FALSE)
 def test_false_case_is_not_reported(tmp_path, rule, code):
-    assert rule not in _kinds(_scan(tmp_path, code))
+    findings = _scan(tmp_path, code)
+    assert findings.files_not_analysed == 0
+    assert rule not in _kinds(findings)
 
 
 def test_a_call_in_two_loops_is_reported_once_at_the_inner_loop(tmp_path):
@@ -247,3 +328,8 @@ def test_the_summary_states_the_suppressed_count(tmp_path):
     analyzer = PerformanceAnalyzer(project_root=str(tmp_path))
     analyzer.analyze_directory()
     assert analyzer.get_summary()["suppressed_findings"] == 1
+
+
+@pytest.mark.parametrize("code", ["def broken(:\n", "x = " + "1 + " * 5000 + "1\n"])
+def test_a_file_no_rule_can_read_is_counted(tmp_path, code):
+    assert _scan(tmp_path, code).files_not_analysed == 1

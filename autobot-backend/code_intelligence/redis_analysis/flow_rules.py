@@ -18,11 +18,10 @@ _WRITES = frozenset({"set", "hset"})
 
 
 def _assigned_to(nodes: List[ast.AST], call: ast.Call) -> Set[str]:
-    """Names that receive the result of *call*."""
+    """Names that receive the result of *call*, also through ``int(...)`` or ``json.loads(...)``."""
     for node in nodes:
         if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
-            value = node.value.value if isinstance(node.value, ast.Await) else node.value
-            if value is call:
+            if any(child is call for child in ast.walk(node.value)):
                 return bound_names(node)
     return set()
 
@@ -42,6 +41,16 @@ def _writes_back(write: ast.Call, names: Set[str]) -> bool:
 
 def _tests_for_a_miss(nodes: List[ast.AST], names: Set[str]) -> bool:
     return any(isinstance(node, (ast.If, ast.IfExp)) and read_names(node.test) & names for node in nodes)
+
+
+def _refuses_a_hit(nodes: List[ast.AST], names: Set[str]) -> bool:
+    """``if existing: raise``: check-then-set, not a cache that a miss fills."""
+    return any(
+        isinstance(node, ast.If)
+        and read_names(node.test) & names
+        and any(isinstance(statement, ast.Raise) for statement in node.body)
+        for node in nodes
+    )
 
 
 def _takes_a_lock(nodes: List[ast.AST]) -> bool:
@@ -96,15 +105,14 @@ def _result(
 def _classify(
     file_path: str, read: RedisOperation, write: RedisOperation, nodes: List[ast.AST], source_lines: List[str]
 ) -> RedisOptimizationResult | None:
-    """Writing back a changed value is a race; filling a missed key unlocked is a stampede."""
+    """Writing back a changed or checked value is a race; filling a missed key unlocked is a stampede."""
     names = flowing_names(nodes, _assigned_to(nodes, read.node))
-    if not names:
-        return None
-    if _writes_back(write.node, names):
+    inline = any(child is read.node for child in ast.walk(write.node))
+    if inline or _writes_back(write.node, names):
         return _result(file_path, read, write, source_lines, stampede=False)
-    if _tests_for_a_miss(nodes, names) and not _takes_a_lock(nodes):
-        return _result(file_path, read, write, source_lines, stampede=True)
-    return None
+    if not _tests_for_a_miss(nodes, names) or _takes_a_lock(nodes):
+        return None
+    return _result(file_path, read, write, source_lines, stampede=not _refuses_a_hit(nodes, names))
 
 
 def find_read_then_write(
@@ -118,7 +126,7 @@ def find_read_then_write(
             (
                 op
                 for op in operations
-                if op.operation in _WRITES and op.scope == read.scope and op.line_number > read.line_number
+                if op.operation in _WRITES and op.scope == read.scope and op.line_number >= read.line_number
                 if _same_key(read, op)
             ),
             None,

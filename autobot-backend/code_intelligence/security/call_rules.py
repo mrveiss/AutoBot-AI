@@ -48,14 +48,16 @@ def _is_text_safe(node: ast.expr) -> bool:
 
 
 def _opened_path(call: ast.Call) -> ast.expr | None:
-    """The path given to the builtin ``open``, ``io.open`` or ``Path(...).open``."""
-    if get_call_name(call) in {"open", "io.open"}:
-        return call.args[0] if call.args else None
+    """The path given to ``open``, ``io.open``, ``aiofiles.open`` or ``Path(...).open``."""
     func = call.func
     if isinstance(func, ast.Attribute) and func.attr == "open" and isinstance(func.value, ast.Call):
-        if get_call_name(func.value) in {"Path", "pathlib.Path"} and func.value.args:
-            return func.value.args[0]
-    return None
+        owner = func.value
+        return owner.args[0] if dotted_name(owner.func) in {"Path", "pathlib.Path"} and owner.args else None
+    if dotted_name(func) not in {"open", "io.open", "aiofiles.open"}:
+        return None
+    if call.args:
+        return call.args[0]
+    return next((keyword.value for keyword in call.keywords if keyword.arg == "file"), None)
 
 
 def find_path_traversal(file_path: str, lines: List[str], tree: ast.AST) -> Iterator[SecurityFinding]:
@@ -105,9 +107,17 @@ def find_weak_encryption(file_path: str, lines: List[str], tree: ast.AST) -> Ite
             )
 
 
+def _settings_statements(node: ast.AST) -> Iterator[ast.AST]:
+    """Module level and class bodies, where settings live; not function locals."""
+    for child in walk_own_scope(node):
+        yield child
+        if isinstance(child, ast.ClassDef):
+            yield from _settings_statements(child)
+
+
 def find_debug_enabled(file_path: str, lines: List[str], tree: ast.AST) -> Iterator[SecurityFinding]:
-    """``DEBUG = True`` at module level."""
-    for node in walk_own_scope(tree):
+    """``DEBUG = True`` at module level or in a settings class."""
+    for node in _settings_statements(tree):
         if not isinstance(node, ast.Assign) or not isinstance(node.value, ast.Constant) or node.value.value is not True:
             continue
         if any(isinstance(t, ast.Name) and t.id.upper() in DEBUG_MODE_VARS for t in node.targets):

@@ -10,9 +10,10 @@ constants and generated ``?`` lists put no input into the text.
 
 import ast
 import re
-from typing import Iterator, List, Set
+from typing import Dict, Iterator, List, Set, Tuple
 
 from code_intelligence.shared.ast_names import get_call_name
+from code_intelligence.shared.scope_walk import bound_names, read_names, walk_own_scope
 
 from .constants import SecuritySeverity, VulnerabilityType
 from .finding import SecurityFinding, build_security_finding
@@ -46,17 +47,36 @@ def _is_safe(node: ast.expr, safe: Set[str]) -> bool:
     return False
 
 
-def _safe_names(tree: ast.AST) -> Set[str]:
-    """Names every one of whose assignments in this file is fixed text."""
-    values: dict = {}
-    for node in ast.walk(tree):
+def _assignments(scope: ast.AST) -> Dict[str, List[ast.expr | None]]:
+    """Every value each name of *scope* gets; ``None`` stands for a value from outside."""
+    values: Dict[str, List[ast.expr | None]] = {}
+    if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        arguments = scope.args
+        for arg in [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs, arguments.vararg, arguments.kwarg]:
+            if arg is not None:
+                values[arg.arg] = [None]
+    nodes = list(walk_own_scope(scope))
+    for node in nodes:
         if isinstance(node, ast.Assign):
             for target in node.targets:
-                if isinstance(target, ast.Name):
-                    values.setdefault(target.id, []).append(node.value)
-        elif isinstance(node, (ast.AugAssign, ast.AnnAssign)) and isinstance(node.target, ast.Name):
-            values.setdefault(node.target.id, []).append(node.value)
-    safe: Set[str] = set()
+                for name in read_names(target) if not isinstance(target, ast.Subscript) else ():
+                    values.setdefault(name, []).append(node.value if isinstance(target, ast.Name) else None)
+        elif isinstance(node, (ast.AugAssign, ast.AnnAssign, ast.NamedExpr, ast.For, ast.AsyncFor)):
+            value = node.iter if isinstance(node, (ast.For, ast.AsyncFor)) else node.value
+            for name in bound_names(node) if value is not None else ():
+                values.setdefault(name, []).append(value)
+    for node in nodes:
+        func = node.func if isinstance(node, ast.Call) else None
+        if isinstance(func, ast.Attribute) and func.attr in {"append", "extend"} and isinstance(func.value, ast.Name):
+            if func.value.id in values:
+                values[func.value.id].extend(node.args)
+    return values
+
+
+def _safe_names(scope: ast.AST, inherited: Set[str]) -> Set[str]:
+    """Names that hold only fixed text in *scope*; a local name hides an inherited one."""
+    values = _assignments(scope)
+    safe = inherited - set(values)
     grew = True
     while grew:
         grew = False
@@ -65,6 +85,17 @@ def _safe_names(tree: ast.AST) -> Set[str]:
                 safe.add(name)
                 grew = True
     return safe
+
+
+def _queries(scope: ast.AST, inherited: Set[str]) -> Iterator[Tuple[ast.Call, Set[str]]]:
+    """Each SQL call with the fixed names its own function sees."""
+    safe = _safe_names(scope, inherited)
+    for node in walk_own_scope(scope):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            yield from _queries(node, safe)
+        elif isinstance(node, ast.Call) and node.args:
+            if (get_call_name(node) or "").rsplit(".", 1)[-1] in _SQL_CALLS:
+                yield node, safe
 
 
 def _built_how(query: ast.expr, safe: Set[str]) -> str | None:
@@ -89,12 +120,7 @@ def _reads_as_sql(query: ast.expr) -> bool:
 
 def find_sql_injection(file_path: str, lines: List[str], tree: ast.AST) -> Iterator[SecurityFinding]:
     """Calls that run SQL text assembled from values."""
-    safe = _safe_names(tree)
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call) or not node.args:
-            continue
-        if (get_call_name(node) or "").rsplit(".", 1)[-1] not in _SQL_CALLS:
-            continue
+    for node, safe in _queries(tree, set()):
         query = node.args[0]
         if isinstance(query, ast.Call) and get_call_name(query) in {"text", "sqlalchemy.text"} and query.args:
             query = query.args[0]

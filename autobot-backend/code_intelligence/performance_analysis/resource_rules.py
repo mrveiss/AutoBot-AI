@@ -8,7 +8,7 @@ import ast
 from typing import Dict, Iterator, List, Set, Tuple
 
 from code_intelligence.shared.ast_names import get_call_name
-from code_intelligence.shared.scope_walk import walk_own_scope
+from code_intelligence.shared.scope_walk import dotted_name, walk_own_scope
 
 from .rule_context import RuleContext
 from .types import PerformanceIssue, PerformanceIssueType, PerformanceSeverity
@@ -27,16 +27,29 @@ _EXPENSIVE_WORDS = frozenset(
 )
 
 
-def _kept_value(node: ast.AST) -> ast.expr | None:
+def _scope_nodes(scope: ast.AST) -> List[ast.AST]:
+    """The nodes of *scope*, lambda bodies included: a handle opened there has no other owner."""
+    nodes = list(walk_own_scope(scope))
+    for node in nodes:  # grows while read, so lambdas inside lambdas are reached
+        if isinstance(node, ast.Lambda):
+            nodes.extend([node.body, *walk_own_scope(node.body)])
+    return nodes
+
+
+def _kept_value(node: ast.AST, in_finally: Set[int]) -> ast.expr | None:
     """What *node* closes, scopes, returns or stores on an object."""
     if isinstance(node, ast.withitem):
         return node.context_expr
     if isinstance(node, (ast.Return, ast.Yield)):
         return node.value
+    if isinstance(node, ast.Lambda):
+        return node.body
     if isinstance(node, ast.Assign) and any(isinstance(target, ast.Attribute) for target in node.targets):
         return node.value
     if isinstance(node, ast.Attribute) and node.attr in _RELEASE_METHODS:
-        return node.value
+        # ``f.close()`` on the success path only leaves the handle open when a line before it raises.
+        named_close = node.attr == "close" and isinstance(node.value, ast.Name)
+        return None if named_close and id(node) not in in_finally else node.value
     return None
 
 
@@ -44,11 +57,13 @@ def _released_or_handed_on(nodes: List[ast.AST]) -> Tuple[Set[int], Set[str]]:
     """Calls scoped by ``with``/``return``/an attribute, and names closed or handed on."""
     calls: Set[int] = set()
     names: Set[str] = set()
+    tries = [node for node in nodes if isinstance(node, ast.Try)]
+    in_finally = {id(child) for node in tries for statement in node.finalbody for child in ast.walk(statement)}
     for node in nodes:
         if isinstance(node, ast.withitem):
             # ``with closing(connect())`` scopes the inner call as much as the outer one.
             calls.update(id(child) for child in ast.walk(node.context_expr) if isinstance(child, ast.Call))
-        value = _kept_value(node)
+        value = _kept_value(node, in_finally)
         for item in value.elts if isinstance(value, ast.Tuple) else [value]:
             if isinstance(item, ast.Call):
                 calls.add(id(item))
@@ -63,7 +78,7 @@ def _unclosed_issue(ctx: RuleContext, call: ast.Call, name: str) -> PerformanceI
         call,
         PerformanceIssueType.MEMORY_LEAK_RISK,
         PerformanceSeverity.MEDIUM,
-        f"{description} not scoped by a context manager or explicitly released",
+        f"{description} not scoped by a context manager or closed in a finally block",
         f"Use {fix} to guarantee release on all code paths",
         "Unbounded resource growth",
         "File descriptor / connection exhaustion under load",
@@ -74,8 +89,8 @@ def _unclosed_issue(ctx: RuleContext, call: ast.Call, name: str) -> PerformanceI
 
 
 def find_unclosed_resources(ctx: RuleContext, scope: ast.AST) -> Iterator[PerformanceIssue]:
-    """Acquiring calls whose handle this function neither closes nor passes back."""
-    nodes = list(walk_own_scope(scope))
+    """Acquiring calls whose handle this function neither closes safely nor passes back."""
+    nodes = _scope_nodes(scope)
     calls, names = _released_or_handed_on(nodes)
     owners = {
         id(node.value): node.targets[0].id
@@ -83,10 +98,9 @@ def find_unclosed_resources(ctx: RuleContext, scope: ast.AST) -> Iterator[Perfor
         if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
     }
     for node in nodes:
-        if not isinstance(node, ast.Call) or get_call_name(node) not in _ACQUIRE_CALLS:
-            continue
-        if id(node) not in calls and owners.get(id(node)) not in names:
-            yield _unclosed_issue(ctx, node, get_call_name(node))
+        name = dotted_name(node.func) if isinstance(node, ast.Call) else None
+        if name in _ACQUIRE_CALLS and id(node) not in calls and owners.get(id(node)) not in names:
+            yield _unclosed_issue(ctx, node, name)
 
 
 def _is_computation(call: ast.Call, name: str) -> bool:

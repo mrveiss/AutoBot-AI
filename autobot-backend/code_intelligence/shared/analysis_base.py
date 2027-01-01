@@ -121,6 +121,7 @@ class BaseCodeAnalyzer(SemanticAnalysisMixin):
     def analyze_file(self, file_path: str) -> ScanResults:
         """Analyze a single file for this analyzer's domain-specific findings."""
         findings = ScanResults()
+        analysed = False
         path = Path(file_path)
 
         if not path.exists() or not path.suffix == ".py":
@@ -142,6 +143,7 @@ class BaseCodeAnalyzer(SemanticAnalysisMixin):
                 visitor = self.AST_VISITOR_CLASS(str(path), lines)
                 visitor.visit(tree)
                 findings.extend(visitor.findings)
+                analysed = True
             else:
                 logger.warning("Syntax error in %s, skipping AST analysis", file_path)
 
@@ -149,7 +151,9 @@ class BaseCodeAnalyzer(SemanticAnalysisMixin):
 
         except Exception as e:
             logger.error("Error analyzing %s: %s", file_path, e)
+            analysed = False
 
+        findings.files_not_analysed = 0 if analysed else 1
         return findings
 
     def _suppression_codes(self, finding: Any) -> FrozenSet[str]:

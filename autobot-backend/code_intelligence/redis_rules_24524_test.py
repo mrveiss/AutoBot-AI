@@ -88,6 +88,127 @@ _REAL = [
             return await redis_client.keys("a:*")
         """,
     ),
+    (
+        "inefficient_scan",
+        """
+        class Cache:
+            async def start(self):
+                self.client = await get_async_redis_client()
+
+            def stop(self):
+                self.client = None
+
+            async def clear(self):
+                return await self.client.keys("cache:*")
+        """,
+    ),
+    (
+        "blocking_in_async",
+        """
+        class Middleware:
+            def __init__(self):
+                try:
+                    self.client = get_redis_client(database="main", async_client=False)
+                except Exception:
+                    self.client = None
+
+            async def read(self, key):
+                return self.client.get(key)
+        """,
+    ),
+    (
+        "blocking_in_async",
+        """
+        def _redis_or_503():
+            redis_client = get_redis_client(database="main")
+            return redis_client
+
+        async def read_job(job_id):
+            redis_client = _redis_or_503()
+            return redis_client.get(job_id)
+        """,
+    ),
+    (
+        "blocking_in_async",
+        """
+        class Recovery:
+            def __init__(self):
+                self._redis: Any | None = None
+
+            def _get_redis(self):
+                if self._redis is None:
+                    self._redis = get_redis_client(async_client=False, database="main")
+                return self._redis
+
+            async def count(self, key):
+                redis = self._get_redis()
+                redis.incr(key)
+        """,
+    ),
+    (
+        "inefficient_scan",
+        """
+        class Trust:
+            def _redis(self):
+                return get_redis_client(database="main")
+
+            def list_peers(self):
+                r = self._redis()
+                return r.keys("a2a:trust:*")
+        """,
+    ),
+    (
+        "read_modify_write",
+        """
+        async def create_board(kb, board_id, entry):
+            redis_client = kb.redis()
+            existing = await redis_client.hget(_BOARDS_KEY, board_id)
+            if existing:
+                raise HTTPException(status_code=409)
+            await redis_client.hset(_BOARDS_KEY, board_id, json.dumps(entry))
+        """,
+    ),
+    (
+        "read_modify_write",
+        """
+        async def step(redis_client):
+            steps = int(await redis_client.get(KEY) or 0) + 1
+            await redis_client.set(KEY, str(steps))
+        """,
+    ),
+    (
+        "read_modify_write",
+        """
+        async def push(redis_client, key, item):
+            items = json.loads(await redis_client.get(key))
+            items.append(item)
+            await redis_client.set(key, json.dumps(items))
+        """,
+    ),
+    (
+        "string_to_hash",
+        """
+        async def f(redis_client, a, b, c):
+            await redis_client.set(f"user:name:{a}", a, ex=60)
+            await redis_client.set(f"user:mail:{b}", b, ex=60)
+            await redis_client.set(f"user:role:{c}", c, ex=60)
+        """,
+    ),
+    (
+        "missing_expiry",
+        """
+        async def f(redis_client, key, value):
+            await redis_client.set(key, value)
+        """,
+    ),
+    (
+        "sequential_sets",
+        """
+        async def f(redis_client, a, b):
+            await redis_client.set("a", a, ex=60)
+            await redis_client.set("b", b, ex=60)
+        """,
+    ),
 ]
 
 _FALSE = [
@@ -183,6 +304,35 @@ _FALSE = [
             await redis_client.get(f"{c}")
         """,
     ),
+    (
+        "blocking_in_async",
+        """
+        class Cache:
+            def __init__(self):
+                self.client = get_redis_client(async_client=False)
+
+            async def start(self):
+                self.client = await get_async_redis_client()
+
+            async def read(self, key):
+                return self.client.get(key)
+        """,
+    ),
+    (
+        "missing_expiry",
+        """
+        async def f(redis_client, key, value):
+            await redis_client.set(key, value, ex=60)
+        """,
+    ),
+    (
+        "sequential_sets",
+        """
+        async def f(redis_client):
+            a = await redis_client.incr("a")
+            await redis_client.set("b", a, ex=60)
+        """,
+    ),
 ]
 
 
@@ -203,7 +353,9 @@ def test_real_case_is_reported_once(tmp_path, rule, code):
 
 @pytest.mark.parametrize("rule,code", _FALSE)
 def test_false_case_is_not_reported(tmp_path, rule, code):
-    assert rule not in _kinds(_scan(tmp_path, code))
+    findings = _scan(tmp_path, code)
+    assert findings.files_not_analysed == 0
+    assert rule not in _kinds(findings)
 
 
 def test_the_summary_states_the_suppressed_count(tmp_path):

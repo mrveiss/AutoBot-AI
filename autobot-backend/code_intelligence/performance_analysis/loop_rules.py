@@ -46,14 +46,47 @@ def _is_fixed_size(node: ast.expr) -> bool:
     return False
 
 
+_SAME_ITEMS = frozenset({"enumerate", "reversed", "sorted", "list", "zip"})
+
+
+def _sized_by(iterable: ast.expr) -> List[ast.expr]:
+    """What the number of iterations comes from: a slice or an index range is its collection."""
+    if isinstance(iterable, ast.Subscript) and isinstance(iterable.slice, ast.Slice):
+        return _sized_by(iterable.value)
+    if isinstance(iterable, ast.Call) and get_call_name(iterable) == "range" and iterable.args:
+        stop = iterable.args[1] if len(iterable.args) > 1 else iterable.args[0]
+        lengths = [n for n in ast.walk(stop) if isinstance(n, ast.Call) and get_call_name(n) == "len" and n.args]
+        return [length.args[0] for length in lengths] or [stop]
+    if isinstance(iterable, ast.Call) and get_call_name(iterable) in _SAME_ITEMS:
+        return [size for arg in iterable.args for size in _sized_by(arg)]
+    return [iterable]
+
+
+def _index_names(loops: Tuple[ast.AST, ...]) -> Set[str]:
+    """Position counters of the outer loops (``range`` and ``enumerate``)."""
+    names: Set[str] = set()
+    for loop in loops:
+        call = get_call_name(loop.iter) if isinstance(loop.iter, ast.Call) else None
+        if call == "range":
+            names |= read_names(loop.target)
+        elif call == "enumerate" and isinstance(loop.target, ast.Tuple):
+            names |= read_names(loop.target.elts[0])
+    return names
+
+
 def _is_independent(loop: ast.AST, outer: Tuple[ast.AST, ...]) -> bool:
-    """True when *loop* walks its own collection, not one taken from an outer loop's item."""
+    """True when *loop* walks its own collection, or pairs up the one an outer loop walks."""
     if _is_fixed_size(loop.iter):
         return False
     if not outer:
         return True
+    sizes = _sized_by(loop.iter)
+    # ``range(i)`` is the lower half of all pairs, although ``i`` comes from the outer loop.
+    if any(isinstance(size, ast.Name) and size.id in _index_names(outer) for size in sizes):
+        return True
     seeds = set().union(*(bound_names(each) for each in outer))
-    return not read_names(loop.iter) & flowing_names(walk_own_scope(outer[0]), seeds)
+    derived = flowing_names(walk_own_scope(outer[0]), seeds)
+    return any(not read_names(size) & derived for size in sizes)
 
 
 def _nested_loop_issue(ctx: RuleContext, loop: ast.AST, level: int) -> PerformanceIssue:
@@ -90,7 +123,8 @@ def _database_confidence(call_name: str) -> float:
         return 0.0
     parts = lower.split(".")
     owner, method = (parts[-2], parts[-1]) if len(parts) >= 2 else ("", lower)
-    if method == "add" or (method == "get" and owner in {"session", "collection"}):
+    # A session only stages ``add``; a vector store's ``collection.add`` is a round trip.
+    if (method == "add" and owner in {"session", "db"}) or (method == "get" and owner in {"session", "collection"}):
         return 0.0
     for pattern in DB_OPERATIONS_HIGH_CONFIDENCE:
         if lower == pattern:

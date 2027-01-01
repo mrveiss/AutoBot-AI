@@ -22,12 +22,16 @@ _NAMED_PATTERNS = [entry for entry in SECRET_PATTERNS if not any(mark in entry[0
 _PRIVATE_KEY_RE = re.compile(r"-----BEGIN\s+(RSA\s+)?PRIVATE\s+KEY-----\s*[A-Za-z0-9+/=]{16,}")
 _DB_URL_RE = re.compile(r"(?i)(mongodb|postgresql|mysql|redis)://[^:@/\s]*:(?P<password>[^@/\s]+)@")
 _NOT_A_SECRET = frozenset({"password", "passwd", "pass", "pwd", "secret", "token", "string", "str", "text"})
-_TEMPLATE_MARKS = ("${", "{{", "{", "<", "***", "redact")
+_MASK_MARKS = ("***", "redact")
+# A named slot to be filled in, not a password that merely holds ``{`` or ``<``.
+_TEMPLATE_RE = re.compile(r"\$\{[^}]*\}|\{\{[^}]*\}\}|\{[A-Za-z_][\w.]*\}|\{\}|<[A-Za-z][\w .-]*>|%\(\w+\)s|%s")
 
 
 def _is_example(value: str) -> bool:
     lower = value.lower()
-    return lower in _NOT_A_SECRET or not value.strip("*.x-") or any(mark in lower for mark in _TEMPLATE_MARKS)
+    if lower in _NOT_A_SECRET or not value.strip("*.x-") or any(mark in lower for mark in _MASK_MARKS):
+        return True
+    return bool(_TEMPLATE_RE.search(value))
 
 
 def _named(target: ast.AST) -> str | None:
@@ -50,7 +54,9 @@ def _pairs(node: ast.AST) -> Iterator[Tuple[str | None, ast.expr | None]]:
     elif isinstance(node, ast.keyword):
         yield node.arg, node.value
     elif isinstance(node, ast.Dict):
-        yield from ((_named(key), value) for key, value in zip(node.keys, node.values) if key is not None)
+        # Only written-out keys: ``{Kind.PASSWORD: "..."}`` maps an enum member, it stores no credential.
+        pairs = zip(node.keys, node.values)
+        yield from ((_named(key), value) for key, value in pairs if isinstance(key, ast.Constant))
     elif isinstance(node, ast.Compare):
         yield _named(node.left), node.comparators[0]
     elif isinstance(node, ast.arguments):

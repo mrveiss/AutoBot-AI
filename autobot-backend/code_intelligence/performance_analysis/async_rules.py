@@ -8,7 +8,7 @@ import ast
 from typing import Iterator, List, Set, Tuple
 
 from code_intelligence.shared.ast_names import get_call_name
-from code_intelligence.shared.scope_walk import NodeContext, Run, independent_runs, read_names
+from code_intelligence.shared.scope_walk import NodeContext, Run, dotted_name, independent_runs, read_names
 
 from .patterns import BLOCKING_IO_PATTERNS_HIGH_CONFIDENCE
 from .rule_context import RuleContext
@@ -73,7 +73,7 @@ def find_blocking_calls(ctx: RuleContext, contexts: List[NodeContext]) -> Iterat
         call = each.node
         if not isinstance(each.function, ast.AsyncFunctionDef) or not isinstance(call, ast.Call) or id(call) in awaited:
             continue
-        name = get_call_name(call)
+        name = dotted_name(call.func)  # ``Path(p).open`` has none and is not the builtin
         match = _blocking_match(name) if name else None
         if name == "time.sleep":
             yield _sleep_issue(ctx, call)

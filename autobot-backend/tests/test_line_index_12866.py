@@ -83,10 +83,17 @@ def test_scales_linearly_not_quadratically():
 
 
 def test_the_old_idiom_is_gone_from_the_traced_analyzer():
-    """py-spy caught _check_sql_injection mid-stall; it must not regress."""
+    """py-spy caught the security SQL check mid-stall; no rescan per finding may come back (#24524).
+
+    The security rules take the line from the syntax node (``lineno``), so they
+    turn no offset into a line and need no index. What must stay true is that no
+    module of theirs counts or slices the file text to find a line.
+    """
     from pathlib import Path
 
-    src = (Path(__file__).parent.parent / "code_intelligence" / "security" / "analyzer.py").read_text(encoding="utf-8")
+    package = Path(__file__).parent.parent / "code_intelligence" / "security"
+    sources = {path.name: path.read_text(encoding="utf-8") for path in package.glob("*.py")}
 
-    assert "content[: match.start()].count" not in src
-    assert src.count("LineIndex(content)") == 4, "every checker in this file must build the index once"
+    assert {"analyzer.py", "ast_visitor.py", "sql_rules.py", "secret_rules.py", "call_rules.py"} <= set(sources)
+    for name, src in sources.items():
+        assert not re.search(r"\.count\(.\\n.|content\[\s*:", src), f"{name} rescans the file to find a line"

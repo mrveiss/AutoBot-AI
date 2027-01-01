@@ -110,7 +110,9 @@ class RedisOptimizer:
         except Exception as e:
             logger.error("Error analyzing %s: %s", file_path, e)
 
-        return ScanResults()
+        failed = ScanResults()
+        failed.files_not_analysed = 1
+        return failed
 
     def _get_default_exclude_patterns(self) -> List[str]:
         """Return default patterns to exclude from analysis."""
@@ -217,6 +219,7 @@ class RedisOptimizer:
                 "files_analyzed": self.total_files_scanned,
                 "files_with_issues": 0,
                 "suppressed_findings": getattr(self.results, "suppressed_findings", 0),
+                "files_not_analysed": getattr(self.results, "files_not_analysed", 0),
             }
 
         # Count by category (Issue #620: extracted helper)
@@ -241,6 +244,7 @@ class RedisOptimizer:
             "critical_findings": self._get_priority_findings(OptimizationSeverity.CRITICAL),
             "high_priority": self._get_priority_findings(OptimizationSeverity.HIGH),
             "suppressed_findings": getattr(self.results, "suppressed_findings", 0),
+            "files_not_analysed": getattr(self.results, "files_not_analysed", 0),
         }
 
 

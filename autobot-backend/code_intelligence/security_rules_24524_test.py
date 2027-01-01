@@ -24,6 +24,14 @@ _REAL = [
     ("path_traversal", 'open(f"/data/{name}")\n'),
     ("path_traversal", 'open("/data/" + name)\n'),
     ("debug_mode_enabled", "DEBUG = True\n"),
+    ("debug_mode_enabled", "class Settings:\n    DEBUG = True\n"),
+    ("hardcoded_password", 'password = "Xy{9<kq2#vLm"\n'),  # pragma: allowlist secret
+    ("path_traversal", 'aiofiles.open(f"/data/{name}")\n'),
+    ("path_traversal", 'Path(f"/data/{name}").open()\n'),
+    (
+        "sql_injection",
+        'def a():\n    where = "x = 1"\n\ndef b(where):\n    cursor.execute(f"SELECT 1 FROM t WHERE {where}")\n',
+    ),
 ]
 
 _FALSE = [
@@ -46,6 +54,13 @@ _FALSE = [
     ("path_traversal", 'webbrowser.open(f"http://{host}")\n'),
     ("path_traversal", "os.open(lock_dir + name, 0)\n"),
     ("debug_mode_enabled", 'class Level(Enum):\n    DEBUG = "debug"\n'),
+    ("debug_mode_enabled", "def f():\n    DEBUG = True\n"),
+    (
+        "hardcoded_password",
+        'OWASP = {Kind.HARDCODED_PASSWORD: "A02:2021-Cryptographic Failures"}\n',  # pragma: allowlist secret
+    ),
+    ("hardcoded_password", 'password = "{db_password}"\n'),  # pragma: allowlist secret
+    ("hardcoded_password", 'password = "<your password>"\n'),  # pragma: allowlist secret
 ]
 
 
@@ -66,7 +81,9 @@ def test_real_case_is_reported_once(tmp_path, rule, code):
 
 @pytest.mark.parametrize("rule,code", _FALSE)
 def test_false_case_is_not_reported(tmp_path, rule, code):
-    assert rule not in _kinds(_scan(tmp_path, code))
+    findings = _scan(tmp_path, code)
+    assert findings.files_not_analysed == 0
+    assert rule not in _kinds(findings)
 
 
 @pytest.mark.parametrize(
@@ -95,5 +112,7 @@ def test_the_summary_states_the_suppressed_count(tmp_path):
 @pytest.mark.parametrize("table", ["security/patterns.py", "security/constants.py", "performance_analysis/patterns.py"])
 def test_the_analyzers_do_not_report_their_own_pattern_tables(table):
     path = str(Path(__file__).parent / table)
-    assert SecurityAnalyzer().analyze_file(path) == []
-    assert PerformanceAnalyzer().analyze_file(path) == []
+    for analyzer in (SecurityAnalyzer(), PerformanceAnalyzer()):
+        findings = analyzer.analyze_file(path)
+        assert findings.files_not_analysed == 0
+        assert findings == []
