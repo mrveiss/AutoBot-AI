@@ -55,6 +55,7 @@
           :eligible-count="eligibleCount"
           :can-vectorize="canVectorizeSelection"
           :is-vectorizing="isVectorizing"
+          :may-vectorize="userStore.isAdmin"
           @vectorize="vectorizeSelected"
           @deselect-all="deselectAll"
         />
@@ -66,6 +67,7 @@
           :selected-id="selectedFile?.id"
           :selected-documents="selectedDocuments"
           :vectorization-states="documentStates"
+          :may-vectorize="userStore.isAdmin"
           :has-more="hasMoreCategoryFacts"
           :is-loading-more="isLoadingMoreCategoryFacts"
           :selected-doc-id="selectedDocId"
@@ -131,6 +133,7 @@ import { useKnowledgeBrowserTree } from '@/composables/knowledge/useKnowledgeBro
 import { useKnowledgeBrowserCategories } from '@/composables/knowledge/useKnowledgeBrowserCategories'
 import { useKnowledgeBrowserSelection } from '@/composables/knowledge/useKnowledgeBrowserSelection'
 import { useTransientError } from '@/composables/useTransientError'
+import { useUserStore } from '@/stores/useUserStore'
 import { formatCategoryName } from '@/utils/formatHelpers'
 import KnowledgeBrowserHeader from './KnowledgeBrowserHeader.vue'
 import KnowledgeMainCategories from './KnowledgeMainCategories.vue'
@@ -154,6 +157,7 @@ const props = withDefaults(
 const { t } = useI18n()
 const router = useRouter()
 const route = useRoute()
+const userStore = useUserStore()
 
 // Selection and vectorization state is one instance, shared by the tree and the actions.
 const vec = useKnowledgeVectorization()

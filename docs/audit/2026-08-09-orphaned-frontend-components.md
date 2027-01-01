@@ -29,6 +29,10 @@ referenced nowhere else:      11   (10 actionable; 1 example excluded)
 `examples/ThemingPatternExample.vue` is excluded — an example component with no consumer is expected. That is why this table
 lists 10 while the count above says 11, and why #13810 is titled "10 components".
 
+**Update (#13810):** no component in this table is left unmounted. `HealthBar` was removed: its only user, the Hosts view, went in
+#10488, and the SLM fleet's `NodeCard` draws the same CPU, memory and disk bars. `MCPPromptTemplatePicker` was removed: the
+composer mounts `McpPromptPicker`, which does what it did for all three bridges.
+
 † `#2849` is a later memory-leak fix that touched the file, not the issue the component was built for. The column records
 whatever issue the source cites; for this row that is provenance of a repair, not of the design.
 

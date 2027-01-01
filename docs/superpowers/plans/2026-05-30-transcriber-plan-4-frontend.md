@@ -1,5 +1,7 @@
 # Transcriber Module — Plan 4: Frontend
 
+**Issue:** https://github.com/mrveiss/AutoBot-AI/issues/9044
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Complete Vue 3 + TypeScript frontend — Projects list, Project detail with upload/progress, Transcript workspace (waveform, segments, AI panel, export), DocumentsView integration, i18n label keys.

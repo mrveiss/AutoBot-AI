@@ -44,17 +44,18 @@
           <div v-else-if="showNoResults" class="search-status">
             {{ $t('knowledge.share.noResults') }}
           </div>
-          <div
+          <button
             v-for="result in searchResults"
             v-else
             :key="`${result.type}-${result.id}`"
-            class="search-result-item"
+            type="button"
+            class="search-result-item w-full border-0 bg-transparent text-start"
             @click="addEntity(result)"
           >
             <Icon :name="result.type === 'user' ? 'user' : 'users'" />
             <span class="result-name">{{ result.name }}</span>
             <span class="result-type">{{ result.type === 'user' ? $t('knowledge.share.user') : $t('knowledge.share.team') }}</span>
-          </div>
+          </button>
         </div>
 
         <!-- Current access list -->
@@ -75,16 +76,8 @@
                 <span class="access-type">{{ access.type === 'user' ? $t('knowledge.share.user') : $t('knowledge.share.team') }}</span>
               </div>
               <div class="access-controls">
-                <select
-                  v-model="access.permission"
-                  class="permission-select"
-                  @change="handlePermissionChange(access)"
-                >
-                  <option value="read">{{ $t('knowledge.share.read') }}</option>
-                  <option value="write">{{ $t('knowledge.share.write') }}</option>
-                  <option value="admin">{{ $t('knowledge.share.admin') }}</option>
-                </select>
                 <button
+                  type="button"
                   class="remove-button"
                   @click="removeEntity(access)"
                   :aria-label="$t('knowledge.share.removeAccess')"
@@ -96,6 +89,8 @@
           </div>
         </div>
 
+        <BaseAlert v-if="saveFailed" variant="error" :message="$t('knowledge.share.saveFailed')" />
+
     <template #actions>
         <BaseButton variant="secondary" @click="closeDialog">
           {{ $t('knowledge.share.cancel') }}
@@ -104,8 +99,8 @@
           @click="saveChanges"
           :disabled="saving || !hasChanges"
         >
-          <Icon name="spinner" class="animate-spin" />
-          <Icon name="save" />
+          <Icon v-if="saving" name="spinner" class="animate-spin" />
+          <Icon v-else name="save" />
           {{ saving ? $t('knowledge.share.saving') : $t('knowledge.share.saveChanges') }}
         </BaseButton>
     </template>
@@ -114,7 +109,7 @@
 
 <script setup lang="ts">
 import Icon from '@/components/ui/Icon.vue'
-import { BaseModal, BaseButton } from '@autobot/ui'
+import { BaseAlert, BaseModal, BaseButton } from '@autobot/ui'
 import { ref, computed, watch } from 'vue'
 import { displayNameOf } from '@/utils/displayName'
 import { useI18n } from 'vue-i18n'
@@ -132,6 +127,7 @@ const logger = createLogger('ShareKnowledgeDialog')
  * Issue #679: Dialog for sharing knowledge with users and groups.
  * Issue #2072: Replaced mock user search data with real API call.
  * Issue #3984: Fetch user/group names from API instead of displaying IDs.
+ * Issue #22023: Mounted on the Manage entry dialog; the parent saves (`useKnowledgeShare`).
  */
 
 // Types
@@ -139,7 +135,6 @@ interface ShareEntity {
   id: string
   name: string
   type: 'user' | 'group'
-  permission?: 'read' | 'write' | 'admin'
 }
 
 interface Props {
@@ -148,24 +143,29 @@ interface Props {
   factTitle: string
   currentUsers?: string[]
   currentGroups?: string[]
+  /** The parent is writing the change to the server. */
+  saving?: boolean
+  /** The last write was refused or failed; the list shows what the server holds. */
+  saveFailed?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
   currentUsers: () => [],
   currentGroups: () => [],
+  saving: false,
+  saveFailed: false,
 })
 
 // Emits
 const emit = defineEmits<{
   'close': []
-  'save': [users: string[], groups: string[], permissions: Record<string, string>]
+  'save': [users: string[], groups: string[]]
 }>()
 
 // State
 const searchQuery = ref('')
 const searchResults = ref<ShareEntity[]>([])
 const currentAccess = ref<ShareEntity[]>([])
-const saving = ref(false)
 const originalAccess = ref<ShareEntity[]>([])
 const searching = ref(false)
 const searchError = ref<string | null>(null)
@@ -180,6 +180,18 @@ const hasChanges = computed(() => {
 })
 
 // Methods
+/** Names from the organisation search: reading one user by id is for that user or an admin only. */
+const cacheOrganisationNames = async (): Promise<void> => {
+  try {
+    const response = (await apiClient.call('get', '/api/user-management/users/search', {
+      query: { q: '', limit: 50 },
+    })) as { users?: ShareEntity[] }
+    for (const user of response?.users ?? []) entityCache.set(`user:${user.id}`, user)
+  } catch (err) {
+    logger.warn('Failed to list organisation users: %o', err)
+  }
+}
+
 const fetchEntityName = async (id: string, type: 'user' | 'group'): Promise<string> => {
   const cacheKey = `${type}:${id}`
 
@@ -214,6 +226,7 @@ const fetchEntityName = async (id: string, type: 'user' | 'group'): Promise<stri
 
 const initializeAccessList = async () => {
   const accessList: ShareEntity[] = []
+  if (props.currentUsers.length > 0) await cacheOrganisationNames()
 
   // Add users with fetched names
   for (const userId of props.currentUsers) {
@@ -222,7 +235,6 @@ const initializeAccessList = async () => {
       id: userId,
       name,
       type: 'user',
-      permission: 'read',
     })
   }
 
@@ -233,7 +245,6 @@ const initializeAccessList = async () => {
       id: groupId,
       name,
       type: 'group',
-      permission: 'read',
     })
   }
 
@@ -296,10 +307,7 @@ const addEntity = (entity: ShareEntity) => {
   )
 
   if (!exists) {
-    currentAccess.value.push({
-      ...entity,
-      permission: 'read',
-    })
+    currentAccess.value.push({ ...entity })
   }
 
   // Clear search
@@ -315,35 +323,9 @@ const removeEntity = (entity: ShareEntity) => {
   )
 }
 
-const handlePermissionChange = (_entity: ShareEntity) => {
-  // Permission changes are already bound via v-model
-  // Permissions are updated automatically via v-model binding
-}
-
-const saveChanges = async () => {
-  saving.value = true
-
-  try {
-    const users = currentAccess.value
-      .filter((a) => a.type === 'user')
-      .map((a) => a.id)
-
-    const groups = currentAccess.value
-      .filter((a) => a.type === 'group')
-      .map((a) => a.id)
-
-    const permissions: Record<string, string> = {}
-    currentAccess.value.forEach((a) => {
-      permissions[`${a.type}:${a.id}`] = a.permission || 'read'
-    })
-
-    emit('save', users, groups, permissions)
-
-    // Update original to match current (changes saved)
-    originalAccess.value = JSON.parse(JSON.stringify(currentAccess.value))
-  } finally {
-    saving.value = false
-  }
+const saveChanges = () => {
+  const idsOf = (type: ShareEntity['type']) => currentAccess.value.filter((a) => a.type === type).map((a) => a.id)
+  emit('save', idsOf('user'), idsOf('group'))
 }
 
 const closeDialog = async () => {
@@ -515,16 +497,6 @@ const closeDialog = async () => {
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
-}
-
-.permission-select {
-  padding: var(--spacing-1) var(--spacing-2);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-default);
-  font-size: var(--text-sm);
-  cursor: pointer;
-  background-color: var(--bg-secondary);
-  color: var(--text-primary);
 }
 
 .remove-button {

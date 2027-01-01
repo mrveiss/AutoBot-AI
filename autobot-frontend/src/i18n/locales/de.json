@@ -3086,14 +3086,6 @@
       "aboutIndexDocs": "Indexiert Dokumentationsdateien aus konfigurierten Verzeichnissen (z.B. /usr/share/doc) in die Wissensdatenbank.",
       "aboutWhenToUse": "Führen Sie <strong>Initialisieren</strong> zuerst auf neuen Systemen aus. Verwenden Sie <strong>Man-Pages aktualisieren</strong> und <strong>Befehle befüllen</strong> nach der Installation neuer Software. <strong>Neu indexieren</strong> bei nachlassender Suchleistung."
     },
-    "vectorization": {
-      "actionVectorize": "Vektorisieren",
-      "actionRetry": "Wiederholen",
-      "actionAlreadyDone": "Vektorisiert",
-      "tooltipVectorize": "Dieses Dokument vektorisieren",
-      "tooltipRetry": "Vektorisierung wiederholen",
-      "tooltipAlreadyDone": "Bereits vektorisiert"
-    },
     "batchSelection": {
       "eligible": "{count} geeignet"
     },

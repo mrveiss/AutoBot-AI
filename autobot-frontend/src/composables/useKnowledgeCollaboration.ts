@@ -10,7 +10,7 @@ import { ref, computed } from 'vue'
 import { ApiClient } from '@/utils/ApiClient'
 import { extractErrorMessage } from '@/utils/errorExtract'
 import { useLoadingState } from '@/composables/useLoadingState'
-import { CATEGORY_DEFAULTS } from '@/config/ssot-config'
+import { CATEGORY_DEFAULTS, getApiBase } from '@/config/ssot-config'
 import i18n from '@/i18n'
 
 export interface KnowledgeScope {
@@ -89,7 +89,7 @@ export function useKnowledgeCollaboration() {
         }
 
         const response = await apiClient.get<{ facts: KnowledgeFact[]; count: number; total: number }>(
-          `/knowledge/collaboration/facts?${params.toString()}`
+          `${getApiBase()}/knowledge/collaboration/facts?${params.toString()}`
         )
 
         return response
@@ -114,7 +114,7 @@ export function useKnowledgeCollaboration() {
         })
 
         const response = await apiClient.get<{ facts: KnowledgeFact[]; count: number }>(
-          `/knowledge/collaboration/facts/organization/${organizationId}?${params.toString()}`
+          `${getApiBase()}/knowledge/collaboration/facts/organization/${organizationId}?${params.toString()}`
         )
 
         return response
@@ -139,7 +139,7 @@ export function useKnowledgeCollaboration() {
         })
 
         const response = await apiClient.get<{ facts: KnowledgeFact[]; count: number }>(
-          `/knowledge/collaboration/facts/group/${groupId}?${params.toString()}`
+          `${getApiBase()}/knowledge/collaboration/facts/group/${groupId}?${params.toString()}`
         )
 
         return response
@@ -158,7 +158,7 @@ export function useKnowledgeCollaboration() {
     return wrap(async () => {
       try {
         const response = await apiClient.post<Record<string, unknown>>(
-          `/knowledge/collaboration/facts/${factId}/share`,
+          `${getApiBase()}/knowledge/collaboration/facts/${factId}/share`,
           shareRequest
         )
 
@@ -179,7 +179,7 @@ export function useKnowledgeCollaboration() {
     return wrap(async () => {
       try {
         const response = await apiClient.delete<Record<string, unknown>>(
-          `/knowledge/collaboration/facts/${factId}/share/${entityId}?entity_type=${entityType}`
+          `${getApiBase()}/knowledge/collaboration/facts/${factId}/share/${entityId}?entity_type=${entityType}`
         )
 
         return response
@@ -198,7 +198,7 @@ export function useKnowledgeCollaboration() {
     return wrap(async () => {
       try {
         const response = await apiClient.put<Record<string, unknown>>(
-          `/knowledge/collaboration/facts/${factId}/permissions`,
+          `${getApiBase()}/knowledge/collaboration/facts/${factId}/permissions`,
           permissionsRequest
         )
 
@@ -215,7 +215,7 @@ export function useKnowledgeCollaboration() {
     return wrap(async () => {
       try {
         const response = await apiClient.get<AccessInfo>(
-          `/knowledge/collaboration/facts/${factId}/access`
+          `${getApiBase()}/knowledge/collaboration/facts/${factId}/access`
         )
 
         return response
@@ -240,7 +240,7 @@ export function useKnowledgeCollaboration() {
           organization_id?: string
           group_count: number
           accessible_scopes: KnowledgeScope[]
-        }>('/knowledge/search/accessible-scopes')
+        }>(`${getApiBase()}/knowledge/search/accessible-scopes`)
 
         return response
       } catch (err: unknown) {

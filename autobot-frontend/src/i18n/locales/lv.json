@@ -2199,14 +2199,6 @@
       "aboutIndexDocs": "Indeksē dokumentācijas failus no konfigurētajām direktorijām (piem., /usr/share/doc) zināšanu bāzē.",
       "aboutWhenToUse": "Jaunās sistēmās vispirms palaidiet <strong>Inicializēt</strong>. Pēc jaunas programmatūras instalēšanas izmantojiet <strong>Atjaunināt man lapas</strong> un <strong>Aizpildīt komandas</strong>. <strong>Pārindeksēt</strong>, ja meklēšanas veiktspēja pasliktinās."
     },
-    "vectorization": {
-      "actionVectorize": "Vektorizēt",
-      "actionRetry": "Mēģināt vēlreiz",
-      "actionAlreadyDone": "Vektorizēts",
-      "tooltipVectorize": "Vektorizēt šo dokumentu",
-      "tooltipRetry": "Atkārtot vektorizāciju",
-      "tooltipAlreadyDone": "Jau vektorizēts"
-    },
     "batchSelection": {
       "eligible": "Derīgi {count}"
     },

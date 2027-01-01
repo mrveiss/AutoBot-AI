@@ -1,5 +1,7 @@
 # Knowledge Manager Frontend Implementation Plan
 
+**Issue:** https://github.com/mrveiss/AutoBot-AI/issues/747
+
 > **For Claude:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.
 
 **Goal:** Complete the Knowledge Manager frontend with category CRUD, system docs viewer, prompt editor, and source attribution.

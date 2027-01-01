@@ -2578,14 +2578,6 @@
       "aboutIndexDocs": "Indexe les fichiers de documentation depuis les répertoires configurés (ex. : /usr/share/doc) dans la base de connaissances.",
       "aboutWhenToUse": "Exécutez <strong>Initialiser</strong> en premier sur les nouveaux systèmes. Utilisez <strong>Actualiser les pages man</strong> et <strong>Alimenter les commandes</strong> après l'installation de nouveaux logiciels. <strong>Réindexer</strong> si les performances de recherche se dégradent."
     },
-    "vectorization": {
-      "actionVectorize": "Vectoriser",
-      "actionRetry": "Réessayer",
-      "actionAlreadyDone": "Vectorisé",
-      "tooltipVectorize": "Vectoriser ce document",
-      "tooltipRetry": "Réessayer la vectorisation",
-      "tooltipAlreadyDone": "Déjà vectorisé"
-    },
     "batchSelection": {
       "eligible": "{count} éligible(s)"
     },

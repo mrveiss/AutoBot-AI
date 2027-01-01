@@ -1,4 +1,6 @@
 # Transcriber Module — Design Spec
+
+**Issue:** https://github.com/mrveiss/AutoBot-AI/issues/9044
 **Date:** 2026-05-30
 **Author:** mrveiss
 **Status:** Approved

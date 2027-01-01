@@ -13,7 +13,7 @@
     <span v-if="eligibleCount !== undefined && eligibleCount < selectionCount" class="batch-eligible text-[var(--muted)]">
       {{ $t('knowledge.batchSelection.eligible', { count: eligibleCount }) }}
     </span>
-    <BaseTooltip :text="$t('knowledge.batchToolbar.vectorizeTip')" placement="top">
+    <BaseTooltip v-if="mayVectorize" :text="$t('knowledge.batchToolbar.vectorizeTip')" placement="top">
       <template #default="{ describedby }">
         <BaseButton
           variant="primary"
@@ -28,7 +28,7 @@
         </BaseButton>
       </template>
     </BaseTooltip>
-    <BaseButton variant="outline" size="sm" @click="$emit('deselect-all')">
+    <BaseButton variant="outline" size="sm" :class="{ 'ms-auto': !mayVectorize }" @click="$emit('deselect-all')">
       {{ $t('knowledge.batchToolbar.clearSelection') }}
     </BaseButton>
   </div>
@@ -45,8 +45,10 @@ withDefaults(
     isVectorizing?: boolean
     /** Selected documents that still need vectorizing; the note shows when it is below the selection. */
     eligibleCount?: number
+    /** The vectorize routes are admin-only; false hides the action. */
+    mayVectorize?: boolean
   }>(),
-  { isVectorizing: false, eligibleCount: undefined },
+  { isVectorizing: false, eligibleCount: undefined, mayVectorize: true },
 )
 
 defineEmits<{

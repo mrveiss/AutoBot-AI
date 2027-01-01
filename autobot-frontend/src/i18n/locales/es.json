@@ -3018,14 +3018,6 @@
       "vectorNotGeneratedDesc": "Aún no se han generado vectores para {count} hechos en la base de conocimientos.",
       "vectorNotGeneratedHint": "Haga clic en 'Generar vectores' arriba para crear embeddings para búsqueda semántica."
     },
-    "vectorization": {
-      "actionVectorize": "Vectorizar",
-      "actionRetry": "Reintentar",
-      "actionAlreadyDone": "Vectorizado",
-      "tooltipVectorize": "Vectorizar este documento",
-      "tooltipRetry": "Reintentar vectorización",
-      "tooltipAlreadyDone": "Ya vectorizado"
-    },
     "batchSelection": {
       "eligible": "{count} elegible(s)"
     },

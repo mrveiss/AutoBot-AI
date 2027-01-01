@@ -1053,10 +1053,7 @@
       "empty": "No templates available from {bridge}",
       "parameters": "Parameters:",
       "insert": "Insert template",
-      "bridgesFailed": "Could not load prompts from: {bridges}",
-      "parameterCount": "{count} parameter | {count} parameters",
-      "applying": "Applying...",
-      "apply": "Apply Template"
+      "bridgesFailed": "Could not load prompts from: {bridges}"
     }
   },
   "settings": {
@@ -4504,12 +4501,6 @@
       "vectorizePending": "Vectorize Facts ({pending} pending)"
     },
     "vectorization": {
-      "actionVectorize": "Vectorize",
-      "actionRetry": "Retry",
-      "actionAlreadyDone": "Vectorized",
-      "tooltipVectorize": "Vectorize this document",
-      "tooltipRetry": "Retry vectorization",
-      "tooltipAlreadyDone": "Already vectorized",
       "cancelButton": "Cancel button",
       "completed": "Completed",
       "done": "Done",
@@ -4667,13 +4658,11 @@
       "scanError": "Scan failed"
     },
     "share": {
-      "admin": "Admin",
       "cancel": "Cancel",
       "closeAriaLabel": "Close dialog",
       "currentAccess": "Current Access",
       "noAccess": "No one else has access yet",
       "noResults": "No results found",
-      "read": "Read",
       "removeAccess": "Remove access",
       "saveChanges": "Save changes",
       "saving": "Saving...",
@@ -4683,10 +4672,12 @@
       "team": "Team",
       "title": "Share \"{name}\"",
       "user": "User",
-      "write": "Write",
       "searchError": "Search failed",
       "searchUnavailable": "Search unavailable",
-      "unsavedConfirm": "You have unsaved changes. Are you sure you want to close?"
+      "unsavedConfirm": "You have unsaved changes. Are you sure you want to close?",
+      "shareBtn": "Share",
+      "accessUnread": "Who may see this entry could not be read, so it cannot be shared from here.",
+      "saveFailed": "The sharing could not be saved in full. The list shows what is stored now."
     },
     "systemDocs": {
       "copied": "Copied",

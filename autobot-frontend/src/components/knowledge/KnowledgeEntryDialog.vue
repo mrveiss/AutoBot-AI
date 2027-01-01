@@ -16,6 +16,12 @@
     @update:model-value="emit('update:modelValue', $event)"
   >
     <div v-if="entry && mode === 'view'">
+      <BaseAlert v-if="accessUnread" variant="warning" class="mb-3">
+        {{ $t('knowledge.share.accessUnread') }}
+        <template #actions>
+          <BaseButton variant="secondary" size="sm" @click="emit('retry-access')">{{ $t('common.retry') }}</BaseButton>
+        </template>
+      </BaseAlert>
       <dl class="mb-4 mt-0 grid grid-cols-[repeat(auto-fit,minmax(12rem,1fr))] gap-3">
         <div>
           <dt class="text-xs text-[var(--muted)]">{{ $t('knowledge.entries.titleLabel') }}</dt>
@@ -74,6 +80,9 @@
     </form>
 
     <template #actions>
+      <BaseButton v-if="mode === 'view' && mayShare" variant="outline" class="entry-share" @click="emit('share')">
+        <Icon name="share-alt" aria-hidden="true" />{{ $t('knowledge.share.shareBtn') }}
+      </BaseButton>
       <BaseButton v-if="mode === 'view'" variant="outline" @click="emit('export')">
         <Icon name="download" aria-hidden="true" />{{ $t('knowledge.entries.exportBtn') }}
       </BaseButton>
@@ -105,6 +114,10 @@ const props = defineProps<{
   entry: KnowledgeDocument | null
   categories: KnowledgeCategory[]
   canSave: boolean
+  /** The server admits this user to share the entry (#22023). */
+  mayShare?: boolean
+  /** Who may see the entry could not be read, so Share is not offered. */
+  accessUnread?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -112,6 +125,8 @@ const emit = defineEmits<{
   edit: []
   cancel: []
   export: []
+  share: []
+  'retry-access': []
   save: [edit: EntryEdit]
 }>()
 

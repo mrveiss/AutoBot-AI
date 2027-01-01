@@ -5,7 +5,7 @@ import { describe, it, expect } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { isVectorizable, vectorizableIds } from '../vectorizable'
-import VectorizationActionButton from '@/components/knowledge/VectorizationActionButton.vue'
+import TreeNodeComponent from '@/components/knowledge/TreeNodeComponent.vue'
 
 const i18n = createI18n({ legacy: false, locale: 'en', missingWarn: false, fallbackWarn: false, messages: { en: {} } })
 
@@ -27,10 +27,21 @@ describe('isVectorizable', () => {
 })
 
 describe('the button follows the same rule', () => {
-  it('VectorizationActionButton is enabled for pending and disabled only when vectorized', () => {
-    const mountWith = (status: 'pending' | 'vectorized') =>
-      mount(VectorizationActionButton, { props: { documentId: 'd', status }, global: { plugins: [i18n], stubs: { Icon: true } } })
-    expect(mountWith('pending').attributes('disabled')).toBeUndefined()
-    expect(mountWith('vectorized').attributes('disabled')).toBeDefined()
+  it('the tree row offers Vectorize for pending, not for vectorized, and not to a non-admin', () => {
+    const node = { id: 'd', name: 'a.md', type: 'file' as const, path: '/a.md' }
+    const row = (status: 'pending' | 'vectorized', mayVectorize = true) =>
+      mount(TreeNodeComponent, {
+        props: {
+          node,
+          expandedNodes: new Set<string>(),
+          selectedDocuments: new Set<string>(),
+          vectorizationStates: new Map([['d', { documentId: 'd', status }]]),
+          mayVectorize,
+        },
+        global: { plugins: [i18n], stubs: { Icon: true, VectorizationStatusBadge: true } },
+      })
+    expect(row('pending').find('.vectorize-btn').exists()).toBe(true)
+    expect(row('vectorized').find('.vectorize-btn').exists()).toBe(false)
+    expect(row('pending', false).find('.vectorize-btn').exists()).toBe(false)
   })
 })

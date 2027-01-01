@@ -223,6 +223,8 @@ const props = withDefaults(defineProps<Props>(), {
 
 #### 2. **VectorizationActionButton.vue**
 
+**Since #22023:** there is no separate action component. The tree row (`TreeNodeComponent.vue`) has the Vectorize and Retry button, and `VectorizationStatusBadge.vue` shows a vectorized document.
+
 **Purpose**: Trigger vectorization for individual documents
 
 ```vue

@@ -1336,7 +1336,6 @@ route:autobot-slm-backend/api/code_sync.py:GET /nodes/{node_id}/package	#21651
 route:autobot-slm-backend/api/performance.py:GET /metrics/node/{node_id}	#21651
 route:autobot-slm-backend/api/redis_service.py:GET /status	#21651
 # The one-time re-measure of #21629 (frozen in unconnected_code_remeasure_21583.txt): frontend source files nothing imports.
-frontend:autobot-frontend/src/components/chat/MCPPromptTemplatePicker.vue	#21629
 frontend:autobot-frontend/src/components/collaboration/index.ts	#21629
 frontend:autobot-frontend/src/components/examples/ThemingPatternExample.vue	#21629
 frontend:autobot-frontend/src/components/manpage/index.ts	#21629
@@ -1347,7 +1346,6 @@ frontend:autobot-frontend/src/composables/useConnectionTester.ts	#21629
 frontend:autobot-frontend/src/composables/useDebouncedSearch.ts	#21629
 frontend:autobot-frontend/src/composables/useFakeProgress.ts	#21629
 frontend:autobot-frontend/src/composables/useHostInventory.ts	#21629
-frontend:autobot-frontend/src/composables/useKnowledgeCollaboration.ts	#21629
 frontend:autobot-frontend/src/composables/useLocalStorage.ts	#21629
 frontend:autobot-frontend/src/composables/useServiceDiscovery.ts	#21629
 frontend:autobot-frontend/src/composables/useSessionSync.ts	#21629

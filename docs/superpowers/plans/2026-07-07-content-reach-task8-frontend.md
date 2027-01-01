@@ -1,5 +1,7 @@
 # Content Reach — Task 8 (Frontend doctor/status panel) Plan
 
+**Issue:** https://github.com/mrveiss/AutoBot-AI/issues/10932
+
 **Goal:** Surface the backend `CONTENT_REACH` health probe in the UI — a standalone admin System Health view showing per-source/per-backend live status. Umbrella #10932. Makes the layer 100% end-to-end (backend capability → visible in app).
 
 **Constraints:** reuse `useProbeBackedHealth` (no new fetch plumbing); all user-facing strings via `$t()` with keys in ALL 11 locales; clear the frontend gate — `type-check` (vue-tsc), `lint` (oxlint `-D correctness` + eslint, 0 warnings), `test:unit` (vitest), `check:i18n`. No commit trailers (mrveiss). Commit `feat(content-reach): <desc> (#10932)`.

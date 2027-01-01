@@ -32,6 +32,7 @@
           :selected-id="selectedId"
           :selected-documents="selectedDocuments"
           :vectorization-states="vectorizationStates"
+          :may-vectorize="mayVectorize"
           @toggle="$emit('toggle', $event)"
           @select="$emit('select', $event)"
           @toggle-select="$emit('toggle-select', $event)"
@@ -65,7 +66,7 @@ import TreeNodeComponent, { type TreeNode } from './TreeNodeComponent.vue'
 import KnowledgeDocumentsBranch from './KnowledgeDocumentsBranch.vue'
 import type { DocumentVectorizationState } from '@/composables/useKnowledgeVectorization'
 
-defineProps<{
+withDefaults(defineProps<{
   isLoading: boolean
   error: Error | null
   nodes: TreeNode[]
@@ -76,7 +77,9 @@ defineProps<{
   hasMore: boolean
   isLoadingMore: boolean
   selectedDocId: string | null
-}>()
+  /** The vectorize routes are admin-only. */
+  mayVectorize?: boolean
+}>(), { selectedId: undefined, mayVectorize: true })
 
 defineEmits<{
   retry: []

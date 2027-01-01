@@ -38,7 +38,7 @@
       </BaseTooltip>
       <span v-else-if="node.size !== undefined" class="node-size">{{ formatFileSize(node.size, sizeOptions) }}</span>
 
-      <BaseTooltip v-if="isFolder && unvectorizedCount > 0" class="adv" :text="$t('knowledge.treeNode.vectorizeFolderTitle', { count: unvectorizedCount })" placement="left">
+      <BaseTooltip v-if="mayVectorize && isFolder && unvectorizedCount > 0" class="adv" :text="$t('knowledge.treeNode.vectorizeFolderTitle', { count: unvectorizedCount })" placement="left">
         <template #default="{ describedby }">
           <BaseButton
             variant="ghost"
@@ -55,7 +55,7 @@
 
       <VectorizationStatusBadge v-if="!isFolder" class="adv" :status="vectorizationStatus" :show-label="true" />
 
-      <BaseTooltip v-if="!isFolder && canVectorize" class="adv" :text="vectorizeTip" placement="left">
+      <BaseTooltip v-if="mayVectorize && !isFolder && canVectorize" class="adv" :text="vectorizeTip" placement="left">
         <template #default="{ describedby }">
           <BaseButton
             variant="ghost"
@@ -82,6 +82,7 @@
         :selected-id="selectedId"
         :selected-documents="selectedDocuments"
         :vectorization-states="vectorizationStates"
+        :may-vectorize="mayVectorize"
         @toggle="$emit('toggle', $event)"
         @select="$emit('select', $event)"
         @toggle-select="$emit('toggle-select', $event)"
@@ -139,11 +140,14 @@ interface Props {
   vectorizationStates: Map<string, DocumentVectorizationState>
   /** Depth in the tree, 1 for a top-level node (aria-level and the indent). */
   level?: number
+  /** The vectorize routes are admin-only; false hides the actions, not the status. */
+  mayVectorize?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
   selectedId: undefined,
-  level: 1
+  level: 1,
+  mayVectorize: true
 })
 
 // Emits

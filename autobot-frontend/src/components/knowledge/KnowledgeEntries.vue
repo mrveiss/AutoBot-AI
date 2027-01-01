@@ -80,10 +80,27 @@
       :entry="dialog.currentEntry.value"
       :categories="store.categories"
       :can-save="dialog.canSaveEdit.value"
+      :may-share="share.mayShare.value"
+      :access-unread="share.accessUnread.value"
+      @share="share.isOpen.value = true"
+      @retry-access="share.load"
       @edit="dialog.currentEntry.value && dialog.editEntry(dialog.currentEntry.value)"
       @cancel="dialog.cancelEdit"
       @export="openDocumentExport"
       @save="dialog.saveEdit"
+    />
+
+    <ShareKnowledgeDialog
+      v-if="share.access.value && dialog.currentEntry.value"
+      :is-open="share.isOpen.value"
+      :fact-id="dialog.currentEntry.value.id"
+      :fact-title="dialog.currentEntry.value.title || $t('knowledge.entries.untitled')"
+      :current-users="share.access.value.shared_with"
+      :current-groups="share.access.value.group_ids"
+      :saving="share.saving.value"
+      :save-failed="share.saveFailed.value"
+      @close="share.isOpen.value = false"
+      @save="share.save"
     />
 
     <BulkEditModal
@@ -113,6 +130,7 @@ import type { KnowledgeDocument } from '@/stores/useKnowledgeStore'
 import { useKnowledgeController } from '@/models/controllers'
 import { MANAGE_PAGE_SIZE, useKnowledgeManageList } from '@/composables/knowledge/useKnowledgeManageList'
 import { useKnowledgeEntryDialog } from '@/composables/knowledge/useKnowledgeEntryDialog'
+import { useKnowledgeShare } from '@/composables/knowledge/useKnowledgeShare'
 import { exportEntries } from '@/composables/knowledge/knowledgeEntryExport'
 import type { ExportFormat } from '@/composables/knowledge/knowledgeEntryExport'
 import { formatManPageTitle } from '@/utils/formatHelpers'
@@ -124,6 +142,7 @@ import BulkActionsToolbar from './BulkActionsToolbar.vue'
 import KnowledgeEntriesFilters from './KnowledgeEntriesFilters.vue'
 import KnowledgeEntriesTable from './KnowledgeEntriesTable.vue'
 import KnowledgeEntryDialog from './KnowledgeEntryDialog.vue'
+import ShareKnowledgeDialog from './ShareKnowledgeDialog.vue'
 import BulkEditModal from './modals/BulkEditModal.vue'
 import type { BulkEditMode, BulkEditEntry } from './modals/BulkEditModal.vue'
 import DocumentExportModal from './modals/DocumentExportModal.vue'
@@ -156,6 +175,10 @@ const list = useKnowledgeManageList(() => store.documents)
 const selection = list.selection
 const filtersActive = computed(() => !!(list.searchQuery.value || list.filterCategory.value || list.filterType.value))
 const dialog = useKnowledgeEntryDialog((id, updates) => controller.updateDocument(id, updates))
+// Sharing is offered on the entry being viewed (#22023).
+const share = useKnowledgeShare(() =>
+  dialog.showDialog.value && dialog.dialogMode.value === 'view' ? (dialog.currentEntry.value?.id ?? null) : null,
+)
 
 // Bulk edit (#747)
 const showBulkEditModal = ref(false)

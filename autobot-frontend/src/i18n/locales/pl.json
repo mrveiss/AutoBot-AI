@@ -2222,14 +2222,6 @@
       "aboutIndexDocs": "Indeksuje pliki dokumentacji ze skonfigurowanych katalogów (np. /usr/share/doc) do bazy wiedzy.",
       "aboutWhenToUse": "Uruchom <strong>Inicjalizację</strong> najpierw na nowych systemach. Użyj <strong>Odśwież strony man</strong> i <strong>Wypełnij polecenia</strong> po zainstalowaniu nowego oprogramowania. <strong>Reindeksuj</strong>, jeśli wydajność wyszukiwania spada."
     },
-    "vectorization": {
-      "actionVectorize": "Wektoryzuj",
-      "actionRetry": "Spróbuj ponownie",
-      "actionAlreadyDone": "Zwektoryzowano",
-      "tooltipVectorize": "Wektoryzuj ten dokument",
-      "tooltipRetry": "Ponów wektoryzację",
-      "tooltipAlreadyDone": "Już zwektoryzowano"
-    },
     "batchSelection": {
       "eligible": "Kwalifikuje się {count}"
     },

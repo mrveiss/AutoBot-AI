@@ -2221,14 +2221,6 @@
       "aboutIndexDocs": "Indexa arquivos de documentação de diretórios configurados (ex.: /usr/share/doc) na base de conhecimento.",
       "aboutWhenToUse": "Execute <strong>Inicializar</strong> primeiro em sistemas novos. Use <strong>Atualizar Man Pages</strong> e <strong>Popular Comandos</strong> após instalar novo software. <strong>Reindexar</strong> se o desempenho de busca degradar."
     },
-    "vectorization": {
-      "actionVectorize": "Vetorizar",
-      "actionRetry": "Tentar novamente",
-      "actionAlreadyDone": "Vetorizado",
-      "tooltipVectorize": "Vetorizar este documento",
-      "tooltipRetry": "Tentar vetorização novamente",
-      "tooltipAlreadyDone": "Já vetorizado"
-    },
     "batchSelection": {
       "eligible": "{count} elegível/elegíveis"
     },

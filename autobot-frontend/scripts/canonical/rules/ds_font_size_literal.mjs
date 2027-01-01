@@ -21,7 +21,6 @@ export const FIX_HINT =
 //: than recorded is reported again. A size with no token of equal value stays
 //: here until the scale gains one.
 const WAIVED_FILES = new Map([
-  ["autobot-frontend/src/components/admin/HealthBar.vue", { count: 2, pr: "#19907" }],
   ["autobot-frontend/src/components/agents/AgentTaskDetail.vue", { count: 2, pr: "#19907" }],
   ["autobot-frontend/src/components/agents/HeartbeatPanel.vue", { count: 3, pr: "#19907" }],
   ["autobot-frontend/src/components/analytics/AdvancedAnalytics.vue", { count: 1, pr: "#19907" }],
