@@ -312,7 +312,7 @@ class SecretsApiClient {
       }
       groups[scope].push(secret);
       return groups;
-    }, {});
+    }, Object.create(null));
   }
 
   /**
@@ -328,7 +328,7 @@ class SecretsApiClient {
       }
       groups[type].push(secret);
       return groups;
-    }, {});
+    }, Object.create(null));
   }
 
   /**

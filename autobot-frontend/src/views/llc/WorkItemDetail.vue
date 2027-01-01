@@ -245,7 +245,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted } from 'vue'
-import { BaseAvatar, BaseDrawer } from '@autobot/ui'
+import { BaseAvatar, BaseDrawer, ownValue } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
@@ -343,7 +343,7 @@ const statusTransitions = computed<Record<string, { key: string; label: string }
 }))
 
 const availableActions = computed(() => {
-  const transitions = (statusTransitions.value[localItem.value.status] ?? []).map(tr => ({ ...tr, type: 'transition' }))
+  const transitions = ownValue(statusTransitions.value, localItem.value.status, []).map(tr => ({ ...tr, type: 'transition' }))
   const extras: { key: string; label: string; type: string }[] = []
   if (!['done', 'cancelled'].includes(localItem.value.status)) {
     extras.push({ key: 'claim', label: t('llc.workItem.claim'), type: 'action' })

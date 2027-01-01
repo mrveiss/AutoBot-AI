@@ -21,6 +21,8 @@ from api.codebase_analytics.endpoints.shared import resolve_scan_root
 from api.source_scope import require_source_id
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.security.path_http import require_contained_relative_path
+from autobot_shared.security.path_validator import enters_code_sources
+from utils.file_categorization import is_skipped_path
 
 _WHAT = "bug-prediction scan"
 _MAX_PATTERN_LENGTH = env_int_clamped("AUTOBOT_BUG_PREDICTION_MAX_PATTERN_LENGTH", 128, 1, 1024)
@@ -68,17 +70,22 @@ def scoped_key(base: str, source_id: str) -> str:
 
 def file_in_source(root: Path, file_path: str) -> Path:
     """``file_path`` (relative to the source root) as an existing path inside that root, or a 4xx."""
-    return require_contained_relative_path(file_path, root, must_exist=True)
+    contained = require_contained_relative_path(file_path, root, must_exist=True)
+    if enters_code_sources(contained, root):
+        raise HTTPException(status_code=404, detail="File not found in this source")
+    return contained
 
 
 def contained_files(root: Path, candidates: Iterable[Path]) -> Iterator[Path]:
     """The candidates that are real paths inside ``root``: a symlink, or anything resolving outside, is dropped.
 
     ``rglob`` follows a symlinked ``*.py`` to its target, and the analysis would then read a host file
-    the source never contained.
+    the source never contained. The directories no scan reads (``SKIP_DIRS``) are left out too.
     """
     real_root = root.resolve()
     for candidate in candidates:
+        if is_skipped_path(candidate, root):
+            continue
         try:
             if not candidate.is_symlink() and candidate.resolve().is_relative_to(real_root):
                 yield candidate
