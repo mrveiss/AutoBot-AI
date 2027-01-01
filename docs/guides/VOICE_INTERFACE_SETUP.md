@@ -101,6 +101,11 @@ the rest. The words are sent as they are `VITE_VOICE_TURN_HOLD_MS` (4000) after 
 `VITE_VOICE_TURN_HOLD_MAX_MS` (15000) after they were first held. Both are build settings of the frontend. Only
 languages with a word list (`src/utils/turnEndWords.json`, at present English) hold anything.
 
+In full-duplex, what the microphone picks up over a reply interrupts it only once it is transcribed into words. A
+transcript is taken for the reply heard back, and ignored, when it has four words or more and at least 80% of them
+stand together in what was just spoken. Shorter ones always interrupt, so "stop" works even when the reply says it;
+the other side of that is that an echo of one to three words can interrupt.
+
 ## API routes
 
 - `POST /api/voice/transcribe` - speech to text for an uploaded clip

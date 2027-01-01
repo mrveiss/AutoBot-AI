@@ -344,17 +344,20 @@ function _armGestureUnlock(): void {
 // #16805: every sound goes through one gain, so that the whole of it can be ducked while someone speaks over it.
 const _DUCKED_GAIN = 0.15
 let _master: GainNode | null = null
+let _ducked = false // asked for before there is any audio, it holds for the first of it
 
 function _output(ctx: AudioContext): GainNode {
   if (!_master) {
     _master = ctx.createGain()
     _master.connect(ctx.destination)
+    _master.gain.value = _ducked ? _DUCKED_GAIN : 1
   }
   return _master
 }
 
 /** Lower what is sounding, or bring it back. Nothing is stopped and nothing is lost. */
 function duckSpeech(on: boolean): void {
+  _ducked = on
   if (_master) _master.gain.value = on ? _DUCKED_GAIN : 1
 }
 

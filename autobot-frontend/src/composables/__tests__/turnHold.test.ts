@@ -45,12 +45,14 @@ describe('createTurnHold (#13105)', () => {
     expect(send).toHaveBeenCalledWith('and')
   })
 
-  it('holds nothing in a language without a list, and keeps no later speech', () => {
+  it('holds nothing in a language without a list, and keeps later speech only when asked', () => {
     const hold = held()
     hold.speaking()
     expect(hold.take('set it to', 'lv')).toBe('set it to')
-    hold.defer(new Blob(), 'lv')
+    hold.defer(new Blob(), false)
     expect(hold.next()).toBeUndefined()
+    hold.defer(new Blob(), true)
+    expect(hold.waiting).toBe(true)
   })
 
   it('hands over the words of a chat that was switched, instead of sending them', () => {

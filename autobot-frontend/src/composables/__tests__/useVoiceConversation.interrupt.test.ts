@@ -45,7 +45,7 @@ vi.mock('@/composables/localSpeech', () => ({
   isMicRefusal: () => false,
   maxUtteranceMinutes: () => 5,
   recordUtterance: vi.fn(),
-  transcribeSpeech: async () => ({ text: m.heard, notice: null }),
+  transcribeSpeech: async () => ({ text: await m.heard, notice: null }),
 }))
 vi.mock('@/composables/useVoiceOutput', () => {
   const isSpeaking = ref(false)
@@ -116,6 +116,8 @@ class FakeRecognition {
 }
 
 import { _resetForTests, useVoiceConversation, type ConversationMode } from '../useVoiceConversation'
+import { speechSettled } from '../voiceReplyEnd'
+import { usePreferences } from '@/composables/usePreferences'
 
 /** What the controller was given for the last send, and how the stream of its reply ends. */
 let turn: { replace: () => void; end: () => void }
@@ -383,5 +385,148 @@ describe('useVoiceConversation: a sentence that stops in the middle (#13105)', (
     await vi.waitFor(() => expect(m.cancel).toHaveBeenCalledWith('c1'))
     expect(m.stopSpeaking).toHaveBeenCalled()
     expect(m.send).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('useVoiceConversation: what is not an interruption, and what survives one', () => {
+  beforeEach(() => {
+    useVoiceConversation().cleanup()
+    _resetForTests()
+    vi.clearAllMocks()
+    Object.assign(m, { detector: null, detectorsMade: 0, spoken: [], heard: 'stop please', toCome: false, browser: false })
+    FakeRecognition.made = []
+    chat.currentSessionId = 'c1'
+    chat.sessions[0].messages.length = 0
+    usePreferences().language.value = 'en'
+    m.send.mockImplementation((_text: string, _options: unknown, sent: (id: string, message: unknown) => void) => {
+      sent('c1', { onReplaced: () => undefined })
+      return new Promise<void>((resolve) => { turn = { replace: () => undefined, end: resolve } })
+    })
+  })
+
+  const say = () => m.detector!.onSpeechEnd(new Float32Array(16))
+
+  it('drops a transcript of the reply\'s own words and goes on', async () => {
+    await speakingReply()
+    m.heard = FIRST
+
+    m.voice(true)
+    say()
+
+    await vi.waitFor(() => expect(m.duck).toHaveBeenLastCalledWith(false))
+    expect(m.send).toHaveBeenCalledTimes(1)
+    expect(m.stopSpeaking).not.toHaveBeenCalled()
+  })
+
+  it('keeps the echo cooldown when the reply ends while a sound is over it', async () => {
+    const { voice } = await speakingReply()
+    m.voice(true)
+    turn.end()
+    await vi.waitFor(() => expect(voice.state.value).toBe('listening'))
+    m.detector!.onVADMisfire()
+
+    say()
+    await settle()
+
+    expect(m.send).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['en', 'lv'])('keeps speech that ends while an earlier sound is transcribed (%s)', async (language) => {
+    usePreferences().language.value = language
+    await speakingReply()
+    let first: (text: string) => void = () => undefined
+    m.heard = new Promise<string>((resolve) => { first = resolve }) as unknown as string
+    m.voice(true)
+    say()
+    m.detector!.onSpeechStart()
+    say()
+    m.heard = 'what about tomorrow'
+
+    first('')
+
+    await vi.waitFor(() => expect(m.send).toHaveBeenCalledTimes(2))
+    expect(m.send.mock.calls[1][0]).toBe('what about tomorrow')
+  })
+
+  it('stays ducked while the person still talks when an earlier sound held no words', async () => {
+    await speakingReply()
+    m.heard = ''
+    m.voice(true)
+    say()
+    m.detector!.onSpeechStart()
+    await settle()
+    expect(m.duck).toHaveBeenLastCalledWith(true)
+    m.heard = 'what about tomorrow'
+
+    say()
+
+    await vi.waitFor(() => expect(m.send).toHaveBeenCalledTimes(2))
+  })
+
+  it('reads nothing that reaches the chat after the turn has ended', async () => {
+    await speakingReply()
+    m.toCome = true // the reply still plays
+    turn.end()
+    await settle()
+
+    reply('The same answer again, brought by a history reload.')
+    await settle()
+
+    expect(m.spoken).toEqual([FIRST])
+  })
+
+  it('reads an error that takes the reply\'s place from its beginning', async () => {
+    const { message } = await speakingReply()
+
+    message.content = 'Response was interrupted due to an error.'
+    turn.end()
+
+    await vi.waitFor(() => expect(m.spoken).toEqual([FIRST, 'Response was interrupted due to an error.']))
+  })
+
+  it.each(['hello', 'set it to', null])('cancels nothing in the chat that was left (%s)', async (heard) => {
+    const { voice } = await speakingReply()
+    chat.currentSessionId = 'c2'
+
+    if (heard === null) voice.toggleListening()
+    else {
+      m.heard = heard
+      m.voice(true)
+      say()
+    }
+
+    await vi.waitFor(() => expect(m.stopSpeaking).toHaveBeenCalled())
+    expect(m.cancel).not.toHaveBeenCalled()
+  })
+
+  it.each(['network', 'not-allowed'])('goes on with the reply when the recogniser fails with %s', async (error) => {
+    m.browser = true
+    const { voice } = await speakingReply()
+    m.voice(true)
+    const made = FakeRecognition.made.length
+
+    FakeRecognition.made[made - 1].onerror!({ error })
+
+    expect(m.duck).toHaveBeenLastCalledWith(false)
+    expect(voice.state.value).toBe('speaking')
+    expect(FakeRecognition.made).toHaveLength(made)
+  })
+
+  it('listens again when a send fails before it has a chat, once earlier audio is over', async () => {
+    m.send.mockRejectedValue(new Error('no chat'))
+    m.toCome = true
+    const voice = useVoiceConversation()
+    voice.micAccessAvailable.value = true
+    voice.mode.value = 'hands-free'
+    await voice.activate()
+    await vi.waitFor(() => expect(m.detector).not.toBeNull())
+    say()
+    await vi.waitFor(() => expect(m.send).toHaveBeenCalled())
+    await settle()
+
+    m.toCome = false
+    speechSettled.value++
+
+    await vi.waitFor(() => expect(voice.state.value).toBe('listening'))
   })
 })

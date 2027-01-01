@@ -93,12 +93,16 @@ export function createTurnHold(hooks: TurnHoldHooks, holdMs: number = TURN_HOLD_
     transcribing: (): void => now(false, true),
     /** The transcription brought no words. */
     nothing: (): void => now(talking, false),
-    /** Speech to transcribe after the one in hand; a language that holds nothing keeps none. */
-    defer(audio: Blob, language: string): void {
-      if (hasEndWords(language)) deferred.push(audio)
+    /** Speech to transcribe after the one in hand, when it is to be kept. */
+    defer(audio: Blob, keep: boolean): void {
+      if (keep) deferred.push(audio)
       now(false, transcribing)
     },
     next: (): Blob | undefined => deferred.shift(),
+    /** Speech is waiting to be transcribed. */
+    get waiting(): boolean {
+      return deferred.length > 0
+    },
     /** Send what is held now, because the person ended the turn. */
     flush(): void {
       send()

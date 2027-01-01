@@ -36,12 +36,15 @@ class FakeAudioContext {
 }
 
 describe('useVoiceOutput: ducking', () => {
-  it('turns the one gain down and back, and a stop restores it', async () => {
+  it('holds a duck asked for before any audio, turns the one gain down and back, and a stop restores it', async () => {
     vi.stubGlobal('AudioContext', FakeAudioContext)
     const { playAudioChunk, duckSpeech, stopSpeaking, isSpeaking } = useVoiceOutput()
+    duckSpeech(true)
     playAudioChunk(btoa('wav'))
     await vi.waitFor(() => expect(isSpeaking.value).toBe(true))
-    const master = gains[0]
+    const master = gains[1] // the first is the source's own gain
+    expect(master.gain.value).toBeLessThan(0.5)
+    duckSpeech(false)
 
     duckSpeech(true)
     expect(master.gain.value).toBeLessThan(0.5)

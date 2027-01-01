@@ -11,14 +11,12 @@ import { openMicStream } from '@/composables/micCapture'
 let _context: AudioContext | null = null
 let _node: AudioWorkletNode | null = null
 let _stream: MediaStream | null = null
+let _opening: Promise<void> | null = null
 let _run = 0 // counts closes, so a microphone that opens after one is closed again
 
-/** Open it, unless it is open. A failure is thrown only while it is still wanted. */
-export async function openBargeInMonitor(
-  offsetFrames: (sampleRate: number) => number,
-  onVoice: (speaking: boolean) => void,
-): Promise<void> {
-  if (_context) return
+type OffsetFrames = (sampleRate: number) => number
+
+async function _open(offsetFrames: OffsetFrames, onVoice: (speaking: boolean) => void): Promise<void> {
   const run = _run
   try {
     const stream = await openMicStream()
@@ -37,12 +35,26 @@ export async function openBargeInMonitor(
     _node.port.onmessage = (event) => onVoice(Boolean(event.data.speaking))
     source.connect(_node)
   } catch (error) {
-    if (run === _run) throw error
+    if (run !== _run) return
+    closeBargeInMonitor() // half open is not open: the next call starts again
+    throw error
   }
+}
+
+/** Open it, unless it is open or opening. A failure is thrown only while it is still wanted. */
+export function openBargeInMonitor(offsetFrames: OffsetFrames, onVoice: (speaking: boolean) => void): Promise<void> {
+  if (_node) return Promise.resolve()
+  if (_opening) return _opening
+  const opening = _open(offsetFrames, onVoice).finally(() => {
+    if (_opening === opening) _opening = null
+  })
+  _opening = opening
+  return opening
 }
 
 export function closeBargeInMonitor(): void {
   _run++
+  _opening = null
   _node?.disconnect()
   _node = null
   _context?.close().catch(() => undefined) // already closed

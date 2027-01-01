@@ -41,20 +41,30 @@ function showReply(bubbles: ReplyHooks['bubbles'], message: ChatMessage): void {
   else bubbles.value.push({ id, sender: 'assistant', content: message.content, timestamp: Date.now() })
 }
 
+/** The start of the first word of `text` that differs from `seen`. */
+function unchangedTo(seen: string, text: string): number {
+  let at = 0
+  while (at < seen.length && seen[at] === text[at]) at++
+  return at ? text.lastIndexOf(' ', at - 1) + 1 : 0
+}
+
 /** Hands each chunk of a growing message to `say` once, shaped for speech. */
 function sentenceReader(say: (sentence: string) => void) {
-  const read = new Map<string, { chunks: ReturnType<typeof createTtsStream>; shaper: ReturnType<typeof createSpeechShaper>; at: number; ended: boolean }>()
+  const read = new Map<string, { chunks: ReturnType<typeof createTtsStream>; shaper: ReturnType<typeof createSpeechShaper>; at: number; seen: string; ended: boolean }>()
   const speak = (sentence: string): void => {
     if (sentence.trim()) say(sentence.trim())
   }
   return (message: ChatMessage, ended: boolean): void => {
-    const state = read.get(message.id) ?? { chunks: createTtsStream(), shaper: createSpeechShaper(speechPlaceholders()), at: 0, ended: false }
+    const state = read.get(message.id) ?? { chunks: createTtsStream(), shaper: createSpeechShaper(speechPlaceholders()), at: 0, seen: '', ended: false }
     read.set(message.id, state)
     if (state.ended) return
     const text = plainText(message.content)
+    // A tag half written, or an error in the reply's place, changes what was already read: go on from what is unchanged.
+    if (!text.startsWith(state.seen)) state.at = unchangedTo(state.seen, text)
     const { spans, consumed } = state.chunks.next(text.slice(state.at))
     for (const span of spans) speak(state.shaper.push(span))
     state.at += consumed
+    state.seen = text.slice(0, state.at)
     if (!ended) return
     speak(state.shaper.push(text.slice(state.at)))
     speak(state.shaper.flush())
@@ -71,11 +81,15 @@ export class ReplyFollower {
   private said = false
   private unsent = 0
   private chain: Promise<unknown> = Promise.resolve()
-  private watches: (() => void)[] = []
+  private unwatchMessages: () => void = () => undefined
+  private readonly unwatchSettled: () => void
   private readonly fit = speechBudget()
   private readonly read = sentenceReader((sentence) => this.handOn(() => this.speak(sentence)))
 
-  constructor(private readonly hooks: ReplyHooks) {}
+  constructor(private readonly hooks: ReplyHooks) {
+    // From the start: a send can fail before it has a chat, while earlier audio still plays.
+    this.unwatchSettled = watch(speechSettled, () => this.check())
+  }
 
   /** The send has its chat: what the chat holds now is no part of the reply. */
   readonly sent = (chatId: string, message: SentMessage): void => {
@@ -84,10 +98,7 @@ export class ReplyFollower {
     this.before = new Set(this.hooks.messagesOf(chatId).map((m) => m.id))
     this.since = Date.now()
     message.onReplaced(() => this.replaced(chatId))
-    this.watches = [
-      watch(() => this.replies().map((m) => `${m.id}:${m.content.length}`).join(), () => this.feed(false)),
-      watch(speechSettled, () => this.check()),
-    ]
+    this.unwatchMessages = watch(() => this.replies().map((m) => `${m.id}:${m.content}`).join(), () => this.feed(false))
   }
 
   /** The reply has ended: speak what is left. */
@@ -95,22 +106,24 @@ export class ReplyFollower {
     this.done = true // also when stopped: a turn that has ended is never cancelled
     if (this.stopped) return
     this.feed(true)
+    this.unwatchMessages() // what the chat gets from now on is not this turn's: history, another person's answer
     this.handOn(() => (this.said ? this.hooks.flush() : undefined)) // never ahead of the last sentence
   }
 
   /** Speak nothing further from this reply. */
   stop(): void {
     this.stopped = true
-    this.watches.forEach((unwatch) => unwatch())
+    this.unwatchMessages()
+    this.unwatchSettled()
   }
 
   /**
-   * The person spoke over it: stop, and cancel their turn if the reply is still being written (#16805). A message
-   * about to be sent to `replacedBy` replaces the turn of that chat by itself, so it is not cancelled twice.
+   * The person interrupted: stop, and cancel their turn if the reply is still being written in `cancelIn`, the chat
+   * they have open (#16805). Pass null when a message about to be sent replaces the turn by itself.
    */
-  interrupt(replacedBy: string | null): void {
+  interrupt(cancelIn: string | null): void {
     this.stop()
-    if (!this.done && this.chat && this.chat !== replacedBy) void cancelOwnTurn(this.chat)
+    if (!this.done && this.chat && this.chat === cancelIn) void cancelOwnTurn(this.chat)
   }
 
   private replaced(chatId: string): void {
@@ -202,9 +215,9 @@ export function createReplySlot(out: { duck: (on: boolean) => void; silence: () 
     noise(): void {
       if (overheard) hear(false)
     },
-    interrupt(replacedBy: string | null): void {
+    interrupt(cancelIn: string | null): void {
       out.silence()
-      current?.interrupt(replacedBy)
+      current?.interrupt(cancelIn)
       drop()
     },
   }
