@@ -26,7 +26,8 @@ class WakeWordCheckRequest(BaseModel):
 class WakeWordCheckResponse(BaseModel):
     """Response for wake word check: whether the text matched, and the confidence only (#16247 ruling).
 
-    A signed-in person also gets ``enabled``, ``addressed`` and ``command`` (#20976); an anonymous caller does not.
+    A signed-in person also gets ``enabled``, ``addressed``, ``command`` and ``first_sentence`` (#20976); an anonymous
+    caller does not.
     """
 
     detected: bool
@@ -37,3 +38,5 @@ class WakeWordCheckResponse(BaseModel):
     addressed: Optional[bool] = None
     #: What follows that wake word; '' when it was said alone. Absent when nobody was addressed.
     command: Optional[str] = None
+    #: That wake word stood in the first sentence of the text. Absent when nobody was addressed.
+    first_sentence: Optional[bool] = None

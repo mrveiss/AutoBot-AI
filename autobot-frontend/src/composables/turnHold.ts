@@ -113,6 +113,10 @@ export function createTurnHold(hooks: TurnHoldHooks, holdMs: number = TURN_HOLD_
     goesOn(): void {
       cutShort = true
     },
+    /** Add words to what is held, if anything is. */
+    append(text: string): void {
+      if (pending.value) pending.value = `${pending.value} ${text}`
+    },
     /** Whether words of speech that has already ended are still to come. */
     expecting(more: boolean): void {
       expected = more

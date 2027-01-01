@@ -12,7 +12,7 @@
 //             interrupted one. It is the first that BEGAN in that time, however long it lasts.
 //
 // Words the turn hold keeps are the first part of an admitted message, unfinished or cut: what follows needs no wake
-// word, and a wake word it begins with is still cut off.
+// word, and a wake word in its first sentence is still cut off.
 
 import { computed, ref, shallowRef, watch, type Ref } from 'vue'
 import { getEnvPositiveInt } from '@autobot/ui'
@@ -108,13 +108,16 @@ export function createWakeGate(hooks: WakeGateHooks) {
   }
 
   /** The server's answer, or null when there is none a message could be taken from. Nothing of *text* is logged. */
-  async function ask(text: string): Promise<{ addressed: boolean; command: string; enabled: boolean } | null> {
+  async function ask(
+    text: string,
+  ): Promise<{ addressed: boolean; command: string; first: boolean; enabled: boolean } | null> {
     try {
       const answer = await apiClient.call('post', '/api/wake_word/check', { body: { text, confidence: 1 } })
       const addressed = answer.detected && answer.addressed === true
       const whole = typeof answer.enabled === 'boolean' && typeof answer.addressed === 'boolean'
       if (!whole || (addressed && typeof answer.command !== 'string')) return null
-      return { addressed, command: answer.command ?? '', enabled: answer.enabled === true }
+      const first = answer.first_sentence === true
+      return { addressed, command: answer.command ?? '', first, enabled: answer.enabled === true }
     } catch (error) {
       logger.warn('The wake word check failed', error instanceof Error ? error.name : 'unknown error')
       return null
@@ -127,13 +130,12 @@ export function createWakeGate(hooks: WakeGateHooks) {
     else if (hooks.errorMessage.value === message) hooks.errorMessage.value = ''
   }
 
-  /** The rest of an admitted message: taken as it is, less a wake word it begins with. */
+  /** The rest of an admitted message: taken as it is, less a wake word in its first sentence. */
   async function rest(text: string, asked: number): Promise<string | null> {
     const answer = await ask(text)
     if (asked !== epoch) return null
-    if (!answer?.addressed) return text
-    const before = text.slice(0, text.length - answer.command.length).trim()
-    return /[.!?…。！？]\s+\S/.test(before) ? text : answer.command // a phrase further in is part of the message
+    // A phrase further in is part of the message: cutting there would lose the words before it.
+    return answer?.addressed && answer.first ? answer.command : text
   }
 
   async function decide(text: string, startedAt: number, asked: number): Promise<string | null> {

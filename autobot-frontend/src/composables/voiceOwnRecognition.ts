@@ -75,6 +75,7 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
   const spokenWhen = new WeakMap<Blob, Spoken>() // when each clip's speech began (#20976)
   let spoken: Spoken = { at: 0, open: true } // of what the detector hears now
   let life = 0 // moved on when what is in hand is given up: a wake word check then changes nothing
+  let unchecked: string[] = [] // rests of a held message that are being checked
   let inSpeech = false // the detector has heard speech begin and not yet end
   let transcribing = false // one utterance is in hand
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -94,7 +95,7 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
     controller?.abort()
     controller = new AbortController()
     // #20976: speech that still needs the wake word is not to be saved by the server.
-    const unkept = !said.open && !hold.holding && !!hooks.wake?.applies() && !hooks.wake.admitted(said.at)
+    const unkept = !hold.holding && !!hooks.wake?.applies() && !hooks.wake.admitted(said.at)
     const turnOf = { previous: previousLanguage(), unkept: unkept || undefined }
     const answer = await transcribeSpeech(audio, shortLanguage(), controller.signal, turnOf)
     const { text, language } = answer
@@ -154,9 +155,14 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
     } else {
       // #20976: only what the wake word lets through goes on; what it does not is used nowhere.
       const asked = life
-      if (hold.holding) hold.expecting(true) // held words wait while their rest is looked at
+      const ofHeld = hold.holding
+      if (ofHeld) {
+        unchecked.push(text)
+        hold.expecting(true) // held words wait while their rest is looked at
+      }
       return hooks.wake.admit(text, startedAt).then((words) => {
         if (asked !== life) return
+        if (ofHeld) unchecked.shift()
         hold.expecting(stream.awaiting || !!hooks.wake?.pending())
         if (words) accept(words, language, heardAt, cut)
         else nothingHeard()
@@ -381,6 +387,8 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
       turn++
       life++
       transcribing = false
+      unchecked.forEach(hold.append) // a turn ended by hand sends them, unchecked, with what is held
+      unchecked = []
       stream.forget()
       hooks.wake?.reset()
     },
@@ -396,6 +404,7 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
       inSpeech = false
       transcribing = false
       spoken = { at: 0, open: true }
+      unchecked = []
       life++
       sileroVad = null
       loading = fallingBack = false

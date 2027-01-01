@@ -123,7 +123,7 @@ def test_a_signed_in_person_gets_what_follows_the_wake_word(detector, monkeypatc
     assert body["detected"] is True
     assert body["command"] == command
     assert body["addressed"] is True and body["enabled"] is True
-    assert set(body) == {"detected", "confidence", "enabled", "addressed", "command"}
+    assert set(body) == {"detected", "confidence", "enabled", "addressed", "command", "first_sentence"}
 
 
 def test_a_signed_in_miss_says_only_that_the_wake_word_is_on(detector, monkeypatch):
@@ -240,7 +240,7 @@ def test_a_longer_word_does_not_escape_the_noise_penalty(detector):
         (None, {"detected", "confidence"}),
         (
             {"username": "someone", "auth_method": "api_key"},
-            {"detected", "confidence", "enabled", "addressed", "command"},
+            {"detected", "confidence", "enabled", "addressed", "command", "first_sentence"},
         ),
         ({"username": "device", "auth_method": "device_jwt"}, {"detected", "confidence"}),
     ],

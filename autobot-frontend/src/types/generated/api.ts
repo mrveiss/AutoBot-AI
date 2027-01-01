@@ -81002,6 +81002,8 @@ export interface components {
             addressed?: boolean | null;
             /** Command */
             command?: string | null;
+            /** First Sentence */
+            first_sentence?: boolean | null;
         } & {
             [key: string]: unknown;
         };

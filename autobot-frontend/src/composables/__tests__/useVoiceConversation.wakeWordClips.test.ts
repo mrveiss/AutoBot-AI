@@ -83,6 +83,23 @@ describe('over the clip path', () => {
     expect(m.upload.mock.calls[0][3]).toEqual(expect.objectContaining({ unkept: true }))
   })
 
+  it('does not have a clip saved whose open time another one used up before it was sent', async () => {
+    await clips()
+    await clip('hey autobot.')
+    let transcribed: (answer: unknown) => void = () => undefined
+    m.upload.mockImplementationOnce(() => new Promise((done) => { transcribed = done }))
+    m.upload.mockResolvedValueOnce({ text: '', notice: null })
+    m.speechStart!()
+    m.speechEnd!(new Float32Array(16))
+    m.speechStart!() // begun while the next message is still open
+    m.speechEnd!(new Float32Array(16))
+
+    transcribed({ text: 'what is the time', notice: null })
+    await settle()
+
+    expect(m.upload.mock.calls[2][3]).toEqual(expect.objectContaining({ unkept: true }))
+  })
+
   it('shows the link for a long clip that needed no wake word', async () => {
     const voice = await clips()
     await clip('hey autobot.')

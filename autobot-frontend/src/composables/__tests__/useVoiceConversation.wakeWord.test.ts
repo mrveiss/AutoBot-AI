@@ -279,6 +279,31 @@ describe('speech that comes while a check is running', () => {
   })
 })
 
+describe('the rest of a held message', () => {
+  it('keeps the words before a phrase the server found further in', async () => {
+    await listening()
+    await say(1, 'hey autobot turn on the lights and')
+    const further = { detected: true, confidence: 1, enabled: true, addressed: true, first_sentence: false }
+    m.call.mockImplementationOnce(() => Promise.resolve({ ...further, command: '\u5173\u95e8' }))
+
+    await say(2, '\u6253\u5f00\u706f\u3002AutoBot \u5173\u95e8')
+
+    expect(sentTexts()).toEqual(['turn on the lights and \u6253\u5f00\u706f\u3002AutoBot \u5173\u95e8'])
+  })
+
+  it('is sent with it when the person ends the turn while it is being checked', async () => {
+    const voice = await listening()
+    await say(1, 'hey autobot turn on the lights and')
+    const answer = holdCheck('')
+    await say(2, 'close the door')
+
+    voice.stopListening()
+    await answer()
+
+    expect(sentTexts()).toEqual(['turn on the lights and close the door'])
+  })
+})
+
 describe('around a reply', () => {
   it('takes an answer without the wake word for a limited time after it', async () => {
     await listening()

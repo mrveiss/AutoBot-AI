@@ -140,13 +140,15 @@ def _verdict(config: WakeWordConfig, text: str, event: WakeWordEvent | None, sig
     confidence = event.confidence if event else 0.0
     if not signed_in:
         return WakeWordCheckResponse(detected=event is not None, confidence=confidence)
-    command = command_after(text, config.wake_words) if event else None
+    found = command_after(text, config.wake_words) if event else None
+    command, first_sentence = found or (None, None)
     return WakeWordCheckResponse(
         detected=event is not None,
         confidence=confidence,
         enabled=config.enabled,
-        addressed=command is not None,
+        addressed=found is not None,
         command=command,
+        first_sentence=first_sentence,
     )
 
 

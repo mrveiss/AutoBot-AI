@@ -166,11 +166,12 @@ def _forms(wake_words: List[str]) -> List[str]:
     return sorted(forms, key=len, reverse=True)
 
 
-def command_after(text: str, wake_words: List[str]) -> Optional[str]:
+def command_after(text: str, wake_words: List[str]) -> Optional[tuple[str, bool]]:
     """What *text* says to AutoBot: the words after a wake word that begins it or one of its sentences (#20976).
 
-    '' when the wake word stands alone; None when no sentence begins with one, so nobody was addressed. The first
-    such sentence counts, and in it the longest wake word. A mishearing of one counts in the first sentence only:
+    The words, and whether that wake word stood in the first sentence. The words are '' when it stands alone; None
+    when no sentence begins with one, so nobody was addressed. The first such sentence counts, and in it the longest
+    wake word. A mishearing of one counts in the first sentence only:
     later, "Mr. Otto Bot" is a name, not an address.
     """
     spoken, sources = _normalized_with_sources(text)
@@ -182,7 +183,7 @@ def command_after(text: str, wake_words: List[str]) -> Optional[str]:
             end = start + len(form)
             if spoken.startswith(form, start) and _word_ends(text, spoken, sources, end):
                 rest = "" if end >= len(spoken) else text[sources[end] :]
-                return rest.lstrip(_LEADING_SEPARATORS).rstrip()
+                return rest.lstrip(_LEADING_SEPARATORS).rstrip(), first
     return None
 
 

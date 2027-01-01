@@ -15,18 +15,20 @@ _WORDS = ["hey autobot", "autobot"]
 
 
 @pytest.mark.parametrize(
-    ("text", "command"),
+    ("text", "found"),
     [
         ("We met Mr. Otto Bot yesterday", None),
-        ("Otto Bot, what time is it", "what time is it"),
-        ("That is done. AutoBot, what time is it", "what time is it"),
-        ("\u1794\u17b6\u1791\u17d4 AutoBot what time is it", "what time is it"),
-        ("\u101f\u102f\u1010\u103a\u104b AutoBot what time is it", "what time is it"),
-        ("AutoBot\u17d4 what time is it", "what time is it"),
+        ("Otto Bot, what time is it", ("what time is it", True)),
+        ("um. um. AutoBot what time is it", ("what time is it", True)),
+        ("That is done. AutoBot, what time is it", ("what time is it", False)),
+        ("\u6253\u5f00\u706f\u3002AutoBot \u5173\u95e8", ("\u5173\u95e8", False)),
+        ("\u1794\u17b6\u1791\u17d4 AutoBot what time is it", ("what time is it", False)),
+        ("\u101f\u102f\u1010\u103a\u104b AutoBot what time is it", ("what time is it", False)),
+        ("AutoBot\u17d4 what time is it", ("what time is it", True)),
     ],
 )
-def test_what_is_addressed(text, command):
-    assert command_after(text, _WORDS) == command
+def test_what_is_addressed(text, found):
+    assert command_after(text, _WORDS) == found
 
 
 def test_a_run_of_hesitations_is_walked_once():

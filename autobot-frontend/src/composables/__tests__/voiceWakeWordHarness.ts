@@ -157,14 +157,15 @@ function server(method: string, path: string, options?: { body?: { text: string 
   const match = enabled ? /(?:^|[.!?]\s+)hey autobot\b[\s,.!]*/i.exec(said) : null
   if (!match) return Promise.resolve({ detected, confidence: 0, enabled, addressed: false })
   const command = said.slice(match.index + match[0].length)
-  return Promise.resolve({ detected, confidence: 1, enabled, addressed: true, command })
+  const first_sentence = match.index === 0
+  return Promise.resolve({ detected, confidence: 1, enabled, addressed: true, command, first_sentence })
 }
 /** The next check waits until it is answered: *command* is what follows the phrase it heard. */
 export function holdCheck(command: string): () => Promise<void> {
   let resolve: (value: unknown) => void = () => undefined
   m.call.mockImplementationOnce(() => new Promise((done) => { resolve = done }))
   return async () => {
-    resolve({ detected: true, confidence: 1, enabled: true, addressed: true, command })
+    resolve({ detected: true, confidence: 1, enabled: true, addressed: true, command, first_sentence: true })
     await settle()
   }
 }
