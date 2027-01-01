@@ -50,7 +50,7 @@ from services.grounded_agent_models import (
 from services.grounding_stats import record_conflict_resolved, record_grounding_stats
 from services.knowledge_grounding_models import (
     Claim,
-    ClaimStatus,
+    KBStatus,
     VerificationMethod,
     VerifiedClaim,
 )
@@ -155,9 +155,9 @@ class GroundedAgent:
             # unverified, not verified (#11834: _classify_and_verify_claim
             # returns UNKNOWN, never UNVERIFIABLE, so unknown claims were
             # silently reported as verified with confidence 0.0).
-            if verified.kb_status in (ClaimStatus.UNVERIFIABLE, ClaimStatus.UNKNOWN):
+            if verified.kb_status in (KBStatus.UNVERIFIABLE, KBStatus.UNKNOWN):
                 unverified_claims.append(claim)
-            elif verified.kb_status == ClaimStatus.CONTRADICTS:
+            elif verified.kb_status == KBStatus.CONTRADICTS:
                 conflicts.append(
                     Conflict(
                         claim_1_id=claim.claim_id,
@@ -328,7 +328,7 @@ Format as JSON array of objects with fields: claim_text, subject, predicate, obj
         to ClaimVerifier for a second RAG pass with research-agent fallback (#10602).
         """
         if not self.kb:
-            return VerifiedClaim(claim=claim, kb_status=ClaimStatus.UNKNOWN, confidence=0.0)
+            return VerifiedClaim(claim=claim, kb_status=KBStatus.UNKNOWN, confidence=0.0)
 
         try:
             # Issue #13024: canonical search() has no search_mode kwarg, and
@@ -353,9 +353,9 @@ Format as JSON array of objects with fields: claim_text, subject, predicate, obj
             fact_id = best_match.get("fact_id", "")
 
             if match_confidence > 0.85:
-                status = ClaimStatus.IN_KB
+                status = KBStatus.IN_KB
             elif match_confidence > 0.5:
-                status = ClaimStatus.VERIFIED
+                status = KBStatus.VERIFIED
             else:
                 return await self._escalate_to_claim_verifier(claim, best_match.get("content", "")[:200], user_id)
 
@@ -372,7 +372,7 @@ Format as JSON array of objects with fields: claim_text, subject, predicate, obj
             logger.error("Error classifying claim: %s", e)
             return VerifiedClaim(
                 claim=claim,
-                kb_status=ClaimStatus.UNKNOWN,
+                kb_status=KBStatus.UNKNOWN,
                 confidence=0.0,
                 evidence=[f"Classification error: {str(e)[:100]}"],
             )
@@ -389,7 +389,7 @@ Format as JSON array of objects with fields: claim_text, subject, predicate, obj
         if not CLAIM_VERIFICATION_ENABLED:
             return VerifiedClaim(
                 claim=claim,
-                kb_status=ClaimStatus.UNKNOWN,
+                kb_status=KBStatus.UNKNOWN,
                 confidence=0.0,
                 evidence=[kb_evidence] if kb_evidence else ["No matching KB facts found"],
                 verification_method=VerificationMethod.KB_LOOKUP.value,
@@ -405,7 +405,7 @@ Format as JSON array of objects with fields: claim_text, subject, predicate, obj
                     rag_result.confidence,
                     claim.claim_text[:60],
                 )
-                status = ClaimStatus.VERIFIED if rag_result.confidence >= 0.8 else ClaimStatus.UNKNOWN
+                status = KBStatus.VERIFIED if rag_result.confidence >= 0.8 else KBStatus.UNKNOWN
                 evidence = [m.text[:200] for m in rag_result.matches[:2]] if rag_result.matches else []
                 return VerifiedClaim(
                     claim=claim,
@@ -419,7 +419,7 @@ Format as JSON array of objects with fields: claim_text, subject, predicate, obj
 
         return VerifiedClaim(
             claim=claim,
-            kb_status=ClaimStatus.UNKNOWN,
+            kb_status=KBStatus.UNKNOWN,
             confidence=0.0,
             evidence=[kb_evidence] if kb_evidence else [],
             verification_method=VerificationMethod.KB_LOOKUP.value,
@@ -500,7 +500,7 @@ Format as JSON array of objects with fields: claim_text, subject, predicate, obj
                     },
                     {
                         "step": "kb_classification",
-                        "kb_matches": sum(1 for c in verified_claims if c.kb_status == ClaimStatus.IN_KB),
+                        "kb_matches": sum(1 for c in verified_claims if c.kb_status == KBStatus.IN_KB),
                         "unknown": len(unverified_claims),
                     },
                 ],

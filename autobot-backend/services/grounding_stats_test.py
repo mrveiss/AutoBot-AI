@@ -16,7 +16,7 @@ import pytest
 
 from services.grounded_agent import GroundedAgent
 from services.grounding_stats import record_conflict_resolved, record_grounding_stats
-from services.knowledge_grounding_models import Claim, ClaimStatus, VerificationMethod, VerifiedClaim
+from services.knowledge_grounding_models import Claim, KBStatus, VerificationMethod, VerifiedClaim
 from tests.fixtures import make_async_redis, make_redis_pipeline
 
 _KEY = "grounding:stats"
@@ -43,7 +43,7 @@ def stats_pipeline():
 def _verified(claim: Claim, method: VerificationMethod, confidence: float) -> VerifiedClaim:
     return VerifiedClaim(
         claim=claim,
-        kb_status=ClaimStatus.IN_KB,
+        kb_status=KBStatus.IN_KB,
         confidence=confidence,
         verification_method=method.value,
     )

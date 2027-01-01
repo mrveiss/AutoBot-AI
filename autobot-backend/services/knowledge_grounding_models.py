@@ -10,7 +10,7 @@ This module defines the data structures for claim extraction and classification.
 Issue: Knowledge Grounding Tier 4 implementation
 - Claim: Extracted factual assertion from LLM output
 - ClaimType: Categorization of claim types (FACTUAL, PROCEDURAL, PREDICTIVE, OPINION)
-- KBStatus: Classification result (IN_KB, UNKNOWN, CONTRADICTS, AMBIGUOUS)
+- KBStatus: Where a claim stands against the knowledge base
 - KBSource: Source reference from knowledge base
 """
 
@@ -39,18 +39,28 @@ class ClaimType(str, Enum):
 
 class KBStatus(str, Enum):
     """
-    Knowledge base matching status for a claim.
+    Where a claim stands against the knowledge base: the one ``kb_status`` vocabulary (#16590).
+
+    ``ClaimClassifier`` sets it on ``Claim``, ``GroundedAgent`` on ``VerifiedClaim``.
 
     - IN_KB: Found corroborating information in knowledge base
     - UNKNOWN: Not found in knowledge base
     - CONTRADICTS: Knowledge base contains conflicting information
     - AMBIGUOUS: Multiple conflicting sources in knowledge base
+    - VERIFIED: GroundedAgent's weaker match (a medium-similarity KB fact, or a confident
+      second search). Not ``VerificationStatus.VERIFIED``, which is ClaimVerifier's outcome
+      for ``VerifiedClaim.verified_as``; the two fields answer different questions.
+    - UNVERIFIABLE: Claim cannot be verified
+    - CONFLICTED: Claim conflicts with other verified claims
     """
 
     IN_KB = "in_kb"
     UNKNOWN = "unknown"
     CONTRADICTS = "contradicts"
     AMBIGUOUS = "ambiguous"
+    VERIFIED = "verified"
+    UNVERIFIABLE = "unverifiable"
+    CONFLICTED = "conflicted"
 
 
 class VerificationMethod(str, Enum):
@@ -229,19 +239,8 @@ class Claim:
         )
 
 
-class ClaimStatus(str, Enum):
-    """Status of a claim in the grounding process (GroundedAgent's vocabulary)."""
-
-    IN_KB = "in_kb"  # Claim verified in knowledge base
-    UNKNOWN = "unknown"  # Claim not found in KB, needs research
-    CONTRADICTS = "contradicts"  # Claim contradicts KB knowledge
-    VERIFIED = "verified"  # Claim verified through external source
-    UNVERIFIABLE = "unverifiable"  # Claim cannot be verified
-    CONFLICTED = "conflicted"  # Claim conflicts with other verified claims
-
-
 class VerificationStatus(str, Enum):
-    """Outcome of ClaimVerifier's verification (the verifier's vocabulary)."""
+    """Outcome of ClaimVerifier's verification, ``VerifiedClaim.verified_as``; not a ``KBStatus``."""
 
     VERIFIED = "verified"
     UNVERIFIED = "unverified"
@@ -256,7 +255,7 @@ class VerifiedClaim:
     """
     The one verified-claim model (#18086), replacing GroundedAgent's and ClaimVerifier's.
 
-    GroundedAgent fills ``kb_status`` (a ClaimStatus), ``kb_source`` (KB fact id),
+    GroundedAgent fills ``kb_status`` (a KBStatus), ``kb_source`` (KB fact id),
     ``evidence`` and ``verification_method``; ClaimVerifier fills ``verified_as`` (a
     VerificationStatus), ``source`` (channel: knowledge_base, kb_rag, research_agent),
     ``source_text``/``source_url`` and ``requires_human_review``. Each producer leaves the
@@ -264,7 +263,7 @@ class VerifiedClaim:
     """
 
     claim: Claim
-    kb_status: ClaimStatus | None = None
+    kb_status: KBStatus | None = None
     verified_as: VerificationStatus | None = None
     kb_source: str | None = None
     source: str = ""
@@ -301,7 +300,7 @@ class VerifiedClaim:
         return cls(
             claim=Claim.from_dict(data.get("original_claim", {})),
             verified_as=VerificationStatus(verified_as) if verified_as else None,
-            kb_status=ClaimStatus(kb_status) if kb_status else None,
+            kb_status=KBStatus(kb_status) if kb_status else None,
             source=data.get("source", "unknown"),
             source_text=data.get("source_text"),
             source_url=data.get("source_url"),

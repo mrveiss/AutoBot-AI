@@ -12,7 +12,7 @@ import pytest
 from knowledge.ownership import KnowledgeOwnership
 from services.grounded_agent import GroundedAgent
 from services.grounded_agent_models import GroundedResponse
-from services.knowledge_grounding_models import Claim, ClaimStatus, VerificationMethod, VerifiedClaim
+from services.knowledge_grounding_models import Claim, KBStatus, VerificationMethod, VerifiedClaim
 
 
 @pytest.fixture
@@ -46,7 +46,7 @@ def sample_verified_claim(sample_claim):
     """Create a sample verified claim."""
     return VerifiedClaim(
         claim=sample_claim,
-        kb_status=ClaimStatus.IN_KB,
+        kb_status=KBStatus.IN_KB,
         kb_source="fact-123",
         confidence=0.95,
         evidence=["Found in KB monitoring facts"],

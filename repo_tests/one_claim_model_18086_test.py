@@ -14,7 +14,7 @@ ClaimVerifier's / ConflictResolver's) and are merged the same way: VerifiedClaim
 `services/knowledge_grounding_models.py`, Conflict and ConflictResolution into
 `api/knowledge_grounding_models.py`. `services/agents/subagent_task.py` also has a dataclass named
 `ConflictResolution` (consensus between subagent outputs); it is a different concept, so that name
-is checked as an Enum only.
+is checked as an Enum only. `KBStatus` is the one status vocabulary for a claim (#16590).
 
 The marker is a class statement of an exact name in non-test Python source. The detector reads the
 syntax tree, so a docstring or comment that names the class is not a definition, and it matches
@@ -42,6 +42,7 @@ _ONE_MODEL = {
     "VerifiedClaim": ("autobot-backend/services/knowledge_grounding_models.py", "any"),
     "Conflict": ("autobot-backend/api/knowledge_grounding_models.py", "any"),
     "ConflictResolution": ("autobot-backend/api/knowledge_grounding_models.py", "enum"),
+    "KBStatus": ("autobot-backend/services/knowledge_grounding_models.py", "any"),
 }
 _ROOTS = ("autobot-backend", "autobot-slm-backend", "autobot_shared")
 

@@ -20,7 +20,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from services.grounded_agent import GroundedAgent
-from services.knowledge_grounding_models import Claim, ClaimStatus, VerificationMethod
+from services.knowledge_grounding_models import Claim, KBStatus, VerificationMethod
 
 
 def _make_claim(text: str = "test claim") -> Claim:
@@ -48,7 +48,7 @@ class TestEscalateToClaimVerifier:
             result = await agent._escalate_to_claim_verifier(claim, "no evidence")
 
         mock_cv.assert_not_called()
-        assert result.kb_status == ClaimStatus.UNKNOWN
+        assert result.kb_status == KBStatus.UNKNOWN
         assert result.confidence == 0.0
 
     @pytest.mark.asyncio
@@ -68,7 +68,7 @@ class TestEscalateToClaimVerifier:
 
         mock_verifier.kb_rag_search.assert_called_once_with(claim.claim_text, "alice")
         # confidence >= 0.8 → VERIFIED
-        assert result.kb_status == ClaimStatus.VERIFIED
+        assert result.kb_status == KBStatus.VERIFIED
         assert result.confidence == pytest.approx(0.85)
         assert result.verification_method == VerificationMethod.CLAIM_VERIFIER_RAG.value
 
@@ -87,7 +87,7 @@ class TestEscalateToClaimVerifier:
             result = await agent._escalate_to_claim_verifier(claim, "")
 
         # confidence 0.7-0.8 → status is UNKNOWN (threshold for VERIFIED is 0.8)
-        assert result.kb_status == ClaimStatus.UNKNOWN
+        assert result.kb_status == KBStatus.UNKNOWN
         assert result.confidence == pytest.approx(0.75)
 
     @pytest.mark.asyncio
@@ -105,7 +105,7 @@ class TestEscalateToClaimVerifier:
             result = await agent._escalate_to_claim_verifier(claim, "")
 
         # Below 0.7 threshold → falls through to UNKNOWN
-        assert result.kb_status == ClaimStatus.UNKNOWN
+        assert result.kb_status == KBStatus.UNKNOWN
 
     @pytest.mark.asyncio
     async def test_claim_verifier_error_swallowed_returns_unknown(self, monkeypatch):
@@ -121,7 +121,7 @@ class TestEscalateToClaimVerifier:
         ):
             result = await agent._escalate_to_claim_verifier(claim, "evidence")
 
-        assert result.kb_status == ClaimStatus.UNKNOWN
+        assert result.kb_status == KBStatus.UNKNOWN
 
 
 class TestClassifyAndVerifyClaimDelegation:
@@ -132,7 +132,7 @@ class TestClassifyAndVerifyClaimDelegation:
         agent.kb = None
         claim = _make_claim()
         result = await agent._classify_and_verify_claim(claim)
-        assert result.kb_status == ClaimStatus.UNKNOWN
+        assert result.kb_status == KBStatus.UNKNOWN
 
     @pytest.mark.asyncio
     async def test_low_confidence_delegates_to_escalate(self, monkeypatch):
@@ -145,4 +145,4 @@ class TestClassifyAndVerifyClaimDelegation:
 
         result = await agent._classify_and_verify_claim(claim)
         # With flag off, escalation returns UNKNOWN
-        assert result.kb_status == ClaimStatus.UNKNOWN
+        assert result.kb_status == KBStatus.UNKNOWN

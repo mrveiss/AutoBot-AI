@@ -38,7 +38,7 @@ from autobot_shared.status_enums import Severity
 from knowledge.ownership import KnowledgeOwnership
 from services.grounded_agent import GroundedAgent, get_grounded_agent
 from services.grounded_agent_models import GroundedResponse
-from services.knowledge_grounding_models import Claim, ClaimStatus, VerificationMethod, VerifiedClaim
+from services.knowledge_grounding_models import Claim, KBStatus, VerificationMethod, VerifiedClaim
 
 
 @pytest.fixture
@@ -72,7 +72,7 @@ def sample_verified_claim(sample_claim):
     """Create a sample verified claim."""
     return VerifiedClaim(
         claim=sample_claim,
-        kb_status=ClaimStatus.IN_KB,
+        kb_status=KBStatus.IN_KB,
         kb_source="fact-123",
         confidence=0.95,
         evidence=["Found in KB monitoring facts"],
@@ -195,7 +195,7 @@ async def test_classify_claim_found_in_kb(grounded_agent, sample_claim):
 
     verified = await grounded_agent._classify_and_verify_claim(sample_claim, "alice")
 
-    assert verified.kb_status == ClaimStatus.IN_KB
+    assert verified.kb_status == KBStatus.IN_KB
     assert verified.confidence > 0.85
     assert verified.kb_source == "fact-123"
     assert verified.verification_method == VerificationMethod.KB_LOOKUP.value
@@ -211,7 +211,7 @@ async def test_classify_claim_not_in_kb(grounded_agent, sample_claim):
 
     verified = await grounded_agent._classify_and_verify_claim(sample_claim, "alice")
 
-    assert verified.kb_status == ClaimStatus.UNKNOWN
+    assert verified.kb_status == KBStatus.UNKNOWN
     assert verified.confidence == 0.0
 
 
@@ -234,7 +234,7 @@ async def test_classify_claim_partial_match(grounded_agent, sample_claim):
 
     verified = await grounded_agent._classify_and_verify_claim(sample_claim, "alice")
 
-    assert verified.kb_status == ClaimStatus.VERIFIED
+    assert verified.kb_status == KBStatus.VERIFIED
     assert 0.5 < verified.confidence < 0.85
 
 
@@ -248,7 +248,7 @@ async def test_classify_claim_kb_error(grounded_agent, sample_claim):
 
     verified = await grounded_agent._classify_and_verify_claim(sample_claim, "alice")
 
-    assert verified.kb_status == ClaimStatus.UNKNOWN
+    assert verified.kb_status == KBStatus.UNKNOWN
     assert "error" in verified.evidence[0].lower()
 
 
@@ -261,7 +261,7 @@ async def test_reconstruct_response_with_annotations(grounded_agent):
     claim = Claim(claim_text="Latency increased")
     verified = VerifiedClaim(
         claim=claim,
-        kb_status=ClaimStatus.IN_KB,
+        kb_status=KBStatus.IN_KB,
         kb_source="fact-789",
         confidence=0.95,
     )
@@ -282,7 +282,7 @@ async def test_reconstruct_response_no_matches(grounded_agent):
     claim = Claim(claim_text="Some other claim")
     verified = VerifiedClaim(
         claim=claim,
-        kb_status=ClaimStatus.IN_KB,
+        kb_status=KBStatus.IN_KB,
         kb_source="fact-999",
         confidence=0.95,
     )
@@ -451,7 +451,7 @@ def _build_grounding_test_app() -> FastAPI:
 def _sample_verified_claim() -> VerifiedClaim:
     return VerifiedClaim(
         claim=Claim(claim_text="Latency increased", subject="Latency", predicate="increased", object="15%"),
-        kb_status=ClaimStatus.IN_KB,
+        kb_status=KBStatus.IN_KB,
         kb_source="fact-1",
         confidence=0.9,
         evidence=["Found in KB monitoring facts"],

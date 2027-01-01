@@ -31,7 +31,7 @@ import pytest
 
 from services.grounded_agent import GroundedAgent
 from services.grounded_agent_models import GroundedResponse
-from services.knowledge_grounding_models import Claim, ClaimStatus, VerificationMethod, VerifiedClaim
+from services.knowledge_grounding_models import Claim, KBStatus, VerificationMethod, VerifiedClaim
 
 
 @pytest.fixture
@@ -57,7 +57,7 @@ def sample_verified_claim(sample_claim):
     """Create a sample verified claim."""
     return VerifiedClaim(
         claim=sample_claim,
-        kb_status=ClaimStatus.IN_KB,
+        kb_status=KBStatus.IN_KB,
         kb_source="fact-123",
         confidence=0.95,
         evidence=["Found in KB monitoring facts"],
@@ -162,7 +162,7 @@ async def test_classify_claim_in_kb(grounded_agent, kb_reader, sample_claim):
 
     verified = await grounded_agent._classify_and_verify_claim(sample_claim, kb_reader)
 
-    assert verified.kb_status == ClaimStatus.IN_KB
+    assert verified.kb_status == KBStatus.IN_KB
     assert verified.confidence > 0.85
     assert verified.kb_source == "f1"
 
@@ -176,7 +176,7 @@ async def test_classify_claim_unknown(grounded_agent, sample_claim):
 
     verified = await grounded_agent._classify_and_verify_claim(sample_claim)
 
-    assert verified.kb_status == ClaimStatus.UNKNOWN
+    assert verified.kb_status == KBStatus.UNKNOWN
     assert verified.confidence == 0.0
 
 
@@ -197,7 +197,7 @@ async def test_classify_claim_partial_match(grounded_agent, kb_reader, sample_cl
 
     verified = await grounded_agent._classify_and_verify_claim(sample_claim, kb_reader)
 
-    assert verified.kb_status == ClaimStatus.VERIFIED
+    assert verified.kb_status == KBStatus.VERIFIED
     assert 0.5 < verified.confidence < 0.85
 
 
@@ -210,7 +210,7 @@ async def test_classify_claim_kb_error(grounded_agent, sample_claim):
 
     verified = await grounded_agent._classify_and_verify_claim(sample_claim)
 
-    assert verified.kb_status == ClaimStatus.UNKNOWN
+    assert verified.kb_status == KBStatus.UNKNOWN
 
 
 @pytest.mark.asyncio
@@ -220,7 +220,7 @@ async def test_classify_claim_no_kb(grounded_agent, sample_claim):
 
     verified = await grounded_agent._classify_and_verify_claim(sample_claim)
 
-    assert verified.kb_status == ClaimStatus.UNKNOWN
+    assert verified.kb_status == KBStatus.UNKNOWN
     assert verified.confidence == 0.0
 
 
@@ -247,7 +247,7 @@ async def test_classify_claim_calls_real_search_signature_and_returns_content(gr
 
     verified = await grounded_agent._classify_and_verify_claim(sample_claim, kb_reader)
 
-    assert verified.kb_status == ClaimStatus.IN_KB
+    assert verified.kb_status == KBStatus.IN_KB
     assert verified.kb_source == "f1"
     mock_kb.search.assert_called_once_with(query=sample_claim.claim_text, top_k=5, filters=RESEARCH_QUARANTINE_FILTER)
 
@@ -261,7 +261,7 @@ async def test_reconstruct_response_with_annotation(grounded_agent):
     claim = Claim(claim_text="Latency increased")
     verified = VerifiedClaim(
         claim=claim,
-        kb_status=ClaimStatus.IN_KB,
+        kb_status=KBStatus.IN_KB,
         kb_source="f789",
         confidence=0.95,
     )
@@ -283,7 +283,7 @@ async def test_reconstruct_response_no_match(grounded_agent):
     claim = Claim(claim_text="Something else")
     verified = VerifiedClaim(
         claim=claim,
-        kb_status=ClaimStatus.IN_KB,
+        kb_status=KBStatus.IN_KB,
         kb_source="f999",
         confidence=0.95,
     )

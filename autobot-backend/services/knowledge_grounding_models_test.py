@@ -19,6 +19,8 @@ import ast
 import subprocess  # nosec B404  # fixed argv, no shell, no caller input
 from pathlib import Path
 
+import pytest
+
 from autobot_shared.paths import scrubbed_git_env
 from autobot_shared.status_enums import Severity
 from services.knowledge_grounding_models import VerificationMethod
@@ -212,9 +214,9 @@ class TestTheMergedVerifiedClaimAndConflictKeepTheirWireShapes:
         assert loaded.claim.claim_text == "x" and loaded.requires_human_review is True
 
     def test_a_grounded_verified_claim_round_trips(self):
-        from services.knowledge_grounding_models import Claim, ClaimStatus, VerifiedClaim
+        from services.knowledge_grounding_models import Claim, KBStatus, VerifiedClaim
 
-        vc = VerifiedClaim(claim=Claim(claim_text="x"), kb_status=ClaimStatus.IN_KB, kb_source="f1", evidence=["e"])
+        vc = VerifiedClaim(claim=Claim(claim_text="x"), kb_status=KBStatus.IN_KB, kb_source="f1", evidence=["e"])
         assert VerifiedClaim.from_dict(vc.to_dict()) == vc
 
     def test_conflict_without_either_producers_identity_raises(self):
@@ -231,3 +233,34 @@ class TestTheMergedVerifiedClaimAndConflictKeepTheirWireShapes:
         by_id = Conflict(claim_1_id="c1", description="d", severity=Severity.HIGH.value)
         assert by_id.resolution is ConflictResolution.PENDING_REVIEW.__class__("pending_review")
         assert by_id.max_confidence() == 0.0 and by_id.kb_says is None
+
+
+class TestOneVocabularyPerOutcome:
+    """#16590: one status enum for a claim's KB standing, one word per conflict outcome."""
+
+    def test_kb_status_is_the_only_claim_status(self):
+        import services.knowledge_grounding_models as models
+
+        assert not hasattr(models, "ClaimStatus")
+        assert {s.value for s in models.KBStatus} >= {"in_kb", "unknown", "contradicts", "ambiguous", "verified"}
+
+    @pytest.mark.parametrize("value", ["in_kb", "unknown", "contradicts", "verified", "unverifiable", "conflicted"])
+    def test_a_cached_verified_claim_status_still_loads(self, value):
+        from services.knowledge_grounding_models import KBStatus, VerifiedClaim
+
+        cached = {"original_claim": {"claim_text": "x", "confidence": 0.5}, "kb_status": value}
+
+        assert VerifiedClaim.from_dict(cached).kb_status is KBStatus(value)
+
+    @pytest.mark.parametrize(("old", "new"), [("human_review", "pending_review"), ("unresolved", "inconclusive")])
+    def test_an_earlier_resolution_spelling_is_read_as_the_kept_one(self, old, new):
+        from api.knowledge_grounding_models import ConflictResolution
+
+        assert ConflictResolution(old) is ConflictResolution(new)
+        assert old not in {member.value for member in ConflictResolution}
+
+    def test_an_unknown_resolution_is_still_refused(self):
+        from api.knowledge_grounding_models import ConflictResolution
+
+        with pytest.raises(ValueError):
+            ConflictResolution("nonsense")

@@ -15,7 +15,7 @@ from api.knowledge_grounding import router as grounding_router
 from auth_middleware import get_current_user
 from knowledge.ownership import KnowledgeOwnership
 from services.grounded_agent import GroundedAgent
-from services.knowledge_grounding_models import Claim, ClaimStatus
+from services.knowledge_grounding_models import Claim, KBStatus
 from testkit.read_path_fakes_16665 import QuarantineGatedKB, quarantined_fact
 
 
@@ -62,9 +62,9 @@ async def test_grounding_never_verifies_a_claim_against_another_users_private_fa
     for_alice = await grounded_agent._classify_and_verify_claim(sample_claim, "alice")
     for_nobody = await grounded_agent._classify_and_verify_claim(sample_claim)
 
-    assert for_alice.kb_status == ClaimStatus.IN_KB
+    assert for_alice.kb_status == KBStatus.IN_KB
     for denied in (for_bob, for_nobody):
-        assert denied.kb_status == ClaimStatus.UNKNOWN
+        assert denied.kb_status == KBStatus.UNKNOWN
         assert "alice" not in repr(denied.evidence) and denied.kb_source in (None, "")
 
 

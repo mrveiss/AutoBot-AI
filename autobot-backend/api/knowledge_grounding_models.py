@@ -43,17 +43,24 @@ class GroundingSourceType(str, Enum):
 
 
 class ConflictResolution(str, Enum):
-    """Possible outcomes of conflict resolution."""
+    """Possible outcomes of conflict resolution, one word per outcome (#16590).
+
+    ``human_review`` and ``unresolved`` are earlier spellings of ``pending_review`` and
+    ``inconclusive``; they are still read, never written.
+    """
 
     KB_WINS = "kb_wins"  # Knowledge base fact was most confident
     RESEARCH_WINS = "research_wins"  # Research result was most confident
     AGENT_WINS = "agent_wins"  # Agent claim was most confident
-    HUMAN_REVIEW = "human_review"  # Escalated for human decision
-    UNRESOLVED = "unresolved"  # Could not resolve with confidence
-    # GroundedAgent's status vocabulary for a Conflict (#18086); these values are on its wire.
+    # A Conflict's status (#18086); these values are on the wire.
     RESOLVED = "resolved"  # Conflict resolved with clear winner
-    PENDING_REVIEW = "pending_review"  # Needs human review
-    INCONCLUSIVE = "inconclusive"  # Multiple valid interpretations
+    PENDING_REVIEW = "pending_review"  # Escalated for human decision
+    INCONCLUSIVE = "inconclusive"  # Could not resolve with confidence
+
+    @classmethod
+    def _missing_(cls, value: object) -> "ConflictResolution | None":
+        """Read the earlier spellings."""
+        return {"human_review": cls.PENDING_REVIEW, "unresolved": cls.INCONCLUSIVE}.get(str(value))
 
 
 class ReviewTicketStatus(str, Enum):
