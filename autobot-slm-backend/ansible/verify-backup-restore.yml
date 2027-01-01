@@ -26,12 +26,19 @@
   become: true
   gather_facts: true
 
+  vars_files:
+    - _shared/vars/transcriber_store.yml
+
   vars:
-    # Backup directory produced by backup-node-data.yml (contains checksums.sha256)
-    backup_path: "{{ backup_path | mandatory }}"
     scratch_dir: "/tmp/autobot-restore-verify-{{ ansible_facts['date_time'].epoch }}"
 
   tasks:
+    # backup_path has no default and is not a play variable: one that referred to itself could not be read.
+    - name: Check that a backup is named
+      ansible.builtin.assert:
+        that: backup_path | default('') | length > 0
+        fail_msg: "Set backup_path to one node backup's folder (contains checksums.sha256)"
+
     - name: Ensure backup manifest of checksums exists
       ansible.builtin.stat:
         path: "{{ backup_path }}/checksums.sha256"
@@ -120,14 +127,81 @@
           loop_control:
             label: "{{ item.path | basename }}"
 
+        # =====================================================================
+        # 5. Transcriber store (#24151) — databases open and count, files present
+        # =====================================================================
+        - name: Check the transcriber's part of the backup
+          ansible.builtin.stat:
+            path: "{{ backup_path }}/{{ item }}"
+          loop:
+            - transcriber.FAILED
+            - transcriber/store.json
+            - transcriber.NONE
+            - transcriber.SUSPECT
+          register: transcriber_part
+
+        - name: Fail a backup whose transcriber part failed
+          ansible.builtin.fail:
+            msg: "{{ backup_path }} is marked transcriber.FAILED; the transcriber's data is not in it"
+          when: transcriber_part.results[0].stat.exists
+
+        - name: Fail a backup that holds less of the transcriber's data than expected
+          ansible.builtin.fail:
+            msg: "{{ backup_path }} is marked transcriber.SUSPECT; that file says what was expected and not found"
+          when: transcriber_part.results[3].stat.exists
+
+        # A backup made before #24151 has no transcriber part: allow_no_transcriber_part=true accepts it.
+        - name: Fail a backup that does not say what became of the transcriber
+          ansible.builtin.fail:
+            msg: >-
+              {{ backup_path }} has no transcriber part. For a backup made before it had one, set
+              allow_no_transcriber_part=true
+          when:
+            - not transcriber_part.results[1].stat.exists
+            - not transcriber_part.results[2].stat.exists
+            - not (allow_no_transcriber_part | default(false) | bool)
+
+        - name: Verify the transcriber's database and recordings
+          when: transcriber_part.results[1].stat.exists and not ansible_check_mode
+          block:
+            - name: Send the transcriber store tool
+              ansible.builtin.include_tasks: _shared/tasks/transcriber_store_ship.yml
+
+            - name: Open the databases and check the files
+              ansible.builtin.command:
+                argv: >-
+                  {{ ['python3', '-B', transcriber_tool.path ~ '/transcriber_store_archive.py', 'verify',
+                  '--backup=' ~ backup_path, '--min-free-gb=' ~ transcriber_min_free_gb,
+                  '--buffer-percent=' ~ transcriber_buffer_percent]
+                  + (['--allow-missing'] if allow_missing_recordings | default(false) | bool else []) }}
+              register: transcriber_verify
+              changed_when: false
+
+          always:
+            - name: Remove the transcriber store tool
+              ansible.builtin.file:
+                path: "{{ transcriber_tool.path }}"
+                state: absent
+              when: transcriber_tool.path is defined
+
+        - name: Look for the completeness mark
+          ansible.builtin.stat:
+            path: "{{ backup_path }}/BACKUP.COMPLETE"
+          register: completeness
+
         - name: Restore-verification summary
           ansible.builtin.debug:
             msg: |
               ✅ Backup restore-verification PASSED — {{ backup_path }}
                 - checksums.sha256 ......... verified
+                - BACKUP.COMPLETE .......... {{ 'present' if completeness.stat.exists else 'ABSENT: a part of that run did not succeed, or it was made before the mark' }}
                 - postgres dump ............ {{ 'restored to scratch, role/database DDL present' if pg_dump.stat.exists else 'not present' }}
                 - redis rdb ................ {{ 'loadable (redis-check-rdb)' if redis_rdb.stat.exists else 'not present' }}
                 - tar artifacts restored ... {{ tar_artifacts.files | length }}
+                - transcriber .............. {{ (transcriber_verify.stdout_lines | default(['not checked in check mode']) | last)
+                  if transcriber_part.results[1].stat.exists
+                  else ('no transcriber store on this node (recorded by the backup)' if transcriber_part.results[2].stat.exists
+                  else 'NO TRANSCRIBER PART in this backup: nothing here says whether the node has a store') }}
               Non-destructive: no production service or datastore was modified.
 
       always:

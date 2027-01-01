@@ -650,6 +650,11 @@ slm_frontend_publish_lock_wait_seconds: 900
 # excludes other publishes; build_publish_slm_frontend.yml asserts it before the lock is taken.
 slm_frontend_publish_build_timeout_seconds: 1800
 
+# #24151: where restore-transcriber-store.yml records a restore in progress on the node. Only root may
+# write it, it must survive a restart, and it lies outside the backup folders, which retention prunes.
+# So it is neither under autobot.base_dir nor the backend's data folder, which the service user can write.
+restore_record_dir: /var/lib/autobot-transcriber-restore
+
 # #20505: seconds the detached lock holder keeps the per-root publish lock before it expires on its own, so a
 # killed play cannot hold it forever. Read with a `default(3600)` equal to this value in
 # roles/_shared/tasks/build_publish_slm_frontend.yml; keep the two together.

@@ -190,3 +190,11 @@ def test_setup_ai_stack_provisions_chromadb_on_the_ssot_port():
 
     entry = next(p for p in _CATALOG if p.id == "setup-ai-stack")
     assert entry.variables["chromadb_port"] == config.port.chromadb
+
+
+def test_the_transcriber_restore_entry_asks_first():
+    """#24151: a restore runs only when a person starts it, names the node and the backup, and confirms."""
+    (entry,) = [p for p in _CATALOG if p.id == "restore-transcriber-store"]
+    assert entry.playbook_file == "restore-transcriber-store.yml"
+    assert entry.variables == {"target_host": "", "backup_path": ""}
+    assert entry.requires_confirmation is True
