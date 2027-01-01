@@ -34,6 +34,8 @@ class SynthesisProvider(ABC):
     takes_rate: bool = False
     #: True: the personality's voice ids (the speech worker's) mean something to it.
     takes_personality_voices: bool = True
+    #: True: an administrator edits its voices, so they are asked for each time, not kept.
+    voices_are_editable: bool = False
 
     def configured(self) -> bool:
         """Whether an administrator has set up what it needs. May BLOCK."""

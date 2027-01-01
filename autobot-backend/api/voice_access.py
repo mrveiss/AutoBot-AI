@@ -72,12 +72,14 @@ def _personality_voices() -> set[str]:
 
 
 async def _builtin_voice_ids(service) -> frozenset:
-    """The ids of *service*'s built-in voices, asked at most once per TTL."""
-    kept = _builtin_ids.get(service)
+    """The ids of *service*'s built-in voices, asked at most once per TTL; every time where they are edited."""
+    editable = getattr(service, "voices_are_editable", False) is True
+    kept = None if editable else _builtin_ids.get(service)
     if kept and time.monotonic() < kept[0]:
         return kept[1]
     ids = frozenset(voice.get("id") for voice in await service.list_voices() if voice.get("builtin"))
-    _builtin_ids[service] = (time.monotonic() + BUILTIN_VOICES_TTL_SECONDS, ids)
+    if not editable:
+        _builtin_ids[service] = (time.monotonic() + BUILTIN_VOICES_TTL_SECONDS, ids)
     return ids
 
 

@@ -49,6 +49,13 @@ describe('SpeechOutputChoice, the speech server', () => {
     expect(wrapper.find('[data-test="output-unset-openai_compatible"]').text()).toBe(words.output.notSetUp)
   })
 
+  it('says no server is set up to an account that may not see the server either', () => {
+    const text = mountChoice(null, false).text()
+
+    expect(text).toContain(words.output.serverUnsetHint)
+    expect(text).not.toContain('the speech server an administrator configured')
+  })
+
   it('shows no address to an account that may not see it', () => {
     const text = mountChoice(null).text()
 

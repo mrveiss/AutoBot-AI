@@ -67,6 +67,9 @@ def clean_output_server(
 
 
 def _parsed(saved: dict) -> Optional[SpeechOutputServer]:
+    for field in ("voices", "languages"):  # a string here would be read letter by letter
+        if not isinstance(saved[field], list) or not all(isinstance(name, str) for name in saved[field]):
+            raise ValueError("not a list of names")
     return clean_output_server(*(saved[field] for field in SpeechOutputServer._fields))
 
 

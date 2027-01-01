@@ -93,13 +93,14 @@ Realtime voice (speech to speech) is separate: it has its own provider setting a
 ## Who speaks
 
 Speech output uses the provider an administrator chose on the same SLM page, under **Speech output** (`PUT
-/api/voice/speech-setup/output-choice`), and no other (#23066). Both providers keep the text on AutoBot and speak
-English:
+/api/voice/speech-setup/output-choice`), and no other (#23066). The speech worker and the offline engine keep the
+text on AutoBot and speak English. The speech server gets the text, and speaks the languages saved for it:
 
 | Choice | What speaks |
 | --- | --- |
 | Speech worker (`local`) | this installation's speech worker; voices and voice cloning |
 | Offline engine (`offline`) | `espeak-ng` through `pyttsx3` on the backend host; one plain voice, no cloning |
+| OpenAI-compatible speech server (`openai_compatible`) | the server an administrator names; no cloning |
 
 The offline engine needs the `pyttsx3` package, an optional media requirement, and the `espeak-ng` system library.
 Without them the page says so and nothing is spoken. It speaks one text at a time
@@ -122,6 +123,24 @@ deleting a voice are refused with `voice.provider_cannot`.
 
 The choice is saved in `config/speech_output.json` of the backend, beside the recognition choice, and survives a
 restart.
+
+### An OpenAI-compatible speech server for speech output
+
+For a server that answers `POST <address>/v1/audio/speech` with WAV audio. On the same SLM page an administrator
+gives its address, model id, voices, default voice and languages (`PUT /api/voice/speech-setup/output-server`), and
+then chooses it; saving the server does not choose it. The values are saved in `config/speech_output_server.json` of
+the backend, for the whole installation, and nothing is built in. It is set apart from the server that recognises
+speech. A server that wants a key has it stored on the secrets page as `OPENAI_COMPATIBLE_TTS_API_KEY`.
+
+- The text to be spoken is sent to that address, and only while the server is the chosen speech output. AutoBot does
+  not know its price and does not record how many characters are sent.
+- The address rules are those of the recognising server above: plain `http` for this host and private networks only,
+  the egress policy and `AUTOBOT_DISABLE_EXTERNAL_APIS` for any other address, and no redirects.
+- The request connects to the addresses that were checked; `https` still checks the certificate against the name.
+- The address is shown only to who may change it. A stored key is sent to whatever address is saved.
+- One request may take `AUTOBOT_TTS_SERVER_TIMEOUT_SECONDS`, and an answer is read up to
+  `AUTOBOT_TTS_SERVER_ANSWER_MAX_BYTES`. The answer must be PCM WAV.
+- A voice AutoBot asks for that the server does not list is spoken with its default voice.
 
 ## Speech models for single languages
 

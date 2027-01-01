@@ -32,15 +32,16 @@ const name = (id: string) => (NAMED.includes(id) ? t(`settings.admin.speechRecog
 const KEY = 'settings.admin.speechRecognitionSettings.output'
 
 /** Where the speech server sends the text, in words: by its saved address, never called local. */
-function serverHint(languages: string): string {
-  if (!props.server) return t(`${KEY}.serverHiddenHint`, { languages })
-  const address = props.server.base_url
+function serverHint(languages: string, configured?: boolean): string {
+  // not set up is said as such, also to an account that may not see the address
+  if (!props.server && configured !== false) return t(`${KEY}.serverHiddenHint`, { languages })
+  const address = props.server?.base_url
   return address ? t(`${KEY}.serverHint`, { address, languages }) : t(`${KEY}.serverUnsetHint`)
 }
 
 function hint(provider: SpeechOutputProvider): string {
   const languages = provider.languages.join(', ')
-  if (provider.id === SERVER) return serverHint(languages)
+  if (provider.id === SERVER) return serverHint(languages, provider.configured)
   const kind = provider.external ? 'external' : provider.id === 'offline' ? 'offline' : 'local'
   return t(`${KEY}.${kind}Hint`, { name: name(provider.id), languages })
 }

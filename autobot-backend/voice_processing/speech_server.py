@@ -17,6 +17,10 @@ origin is internal. :func:`trusted_for_this_request` makes the one configured or
 request, for the task that sends it and no other, and only while every address it resolves to is loopback or
 private. Nothing stays listed afterwards. A public address is never listed, so the public-only check and the
 external-APIs switch apply to it as to any other. Plain ``http`` is for this host and private networks only.
+
+A request connects to the addresses that were checked: :func:`checked_server` looks the name up once, and
+:func:`at_checked_addresses` asks the shared client for one of those addresses, naming the host in the ``Host``
+header and to TLS, so the certificate is still checked against the name.
 """
 
 from __future__ import annotations
@@ -26,13 +30,15 @@ import json
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Callable, Iterator, NamedTuple, Optional, TypeVar
+from typing import Awaitable, Callable, Iterator, NamedTuple, Optional, TypeVar
 from urllib.parse import urlsplit
 
 import aiohttp
+from yarl import URL
 
 from autobot_shared.egress_allowlist import register_internal_origin_source, strict_origin
 from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
+from autobot_shared.http_egress_guard import EgressBlockedError
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.url_safety import browser_target_allowed, resolve_url_addresses_async
 
@@ -145,12 +151,58 @@ async def needs_https(base_url: str) -> bool:
     return not await is_private(base_url)
 
 
-async def private_if_reachable(base_url: str) -> Optional[bool]:
-    """Whether the server is private. None: neither private nor ``https``, so nothing may be sent to it."""
-    private = await is_private(base_url)
-    if not private and urlsplit(base_url).scheme.lower() != "https":
-        return None
-    return private
+class CheckedServer(NamedTuple):
+    """A server's address, and the addresses its name led to when it was checked."""
+
+    base_url: str
+    addresses: tuple[str, ...]
+    private: bool
+
+
+async def checked_server(base_url: str) -> Optional[CheckedServer]:
+    """*base_url* judged from ONE lookup. None: neither private nor ``https``, so nothing may be sent to it.
+
+    :class:`EgressBlockedError` for an ``https`` name that does not resolve, or not to public addresses alone.
+    """
+    found = await resolve_url_addresses_async(base_url)
+    private = bool(found) and all(browser_target_allowed(ip, internal=True) for ip in found)
+    if not private:
+        if urlsplit(base_url).scheme.lower() != "https":
+            return None
+        if not found or not all(browser_target_allowed(ip) for ip in found):
+            raise EgressBlockedError("The speech server's address is not allowed or does not resolve")
+    return CheckedServer(base_url, tuple(str(ip) for ip in found), private)
+
+
+_Answer = TypeVar("_Answer")
+
+
+async def at_checked_addresses(
+    server: CheckedServer, path: str, headers: dict, attempt: Callable[[str, dict], Awaitable[_Answer]]
+) -> _Answer:
+    """``attempt(url, request_arguments)`` at each checked address in turn, until one takes a connection.
+
+    Only a failure to connect moves on: nothing was sent then.
+    """
+    *earlier, last = server.addresses
+    for address in earlier:
+        try:
+            return await _at_address(server, address, path, headers, attempt)
+        except aiohttp.ClientConnectorError:
+            continue
+    return await _at_address(server, last, path, headers, attempt)
+
+
+async def _at_address(
+    server: CheckedServer, address: str, path: str, headers: dict, attempt: Callable[[str, dict], Awaitable[_Answer]]
+) -> _Answer:
+    named = URL(server.base_url)
+    url = str(named.with_host(address)) + path
+    arguments: dict = {"headers": {**headers, "Host": named.host_port_subcomponent}}
+    if named.scheme == "https":
+        arguments["server_hostname"] = named.raw_host
+    with trusted_for_this_request(url, server.private):
+        return await attempt(url, arguments)
 
 
 async def read_bounded(response: aiohttp.ClientResponse, limit: int) -> Optional[bytes]:

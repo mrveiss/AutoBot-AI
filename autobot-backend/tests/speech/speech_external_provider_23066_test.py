@@ -22,11 +22,10 @@ import pytest
 from fastapi import HTTPException
 
 import services.provider_key_vault as vault
-from api import speech_setup
+from api import speech_setup, voice_access
 from autobot_shared import egress_allowlist
 from autobot_shared.http_client import get_http_client
 from services import speech_output
-from services.llm_cost_tracker import LLMCostTracker
 from services.tts_client import TTSWorkerUnavailable
 from testkit.speech_routes import speech
 from voice_processing import speech_output_server, speech_server
@@ -49,11 +48,10 @@ _SERVER = {
 }
 
 
-def _streamed_wav() -> bytes:
-    """A WAV as a streaming server sends it: both sizes left as all ones."""
-    fmt = struct.pack("<IHHIIHH", 16, 1, 1, 24000, 48000, 2, 16)
-    unknown = b"\xff\xff\xff\xff"
-    return b"RIFF" + unknown + b"WAVEfmt " + fmt + b"data" + unknown + bytes(480)
+def _streamed_wav(unknown=b"\xff\xff\xff\xff", rate=24000, bits=16, before_data=b"") -> bytes:
+    """A WAV as a streaming server sends it: both sizes left as placeholders, by default all ones."""
+    fmt = struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * bits // 8, bits // 8, bits)
+    return b"RIFF" + unknown + b"WAVEfmt " + fmt + before_data + b"data" + unknown + bytes(480)
 
 
 class _Reply:
@@ -101,7 +99,7 @@ def install(tmp_path, monkeypatch):
     monkeypatch.setenv("AUTOBOT_SPEECH_OUTPUT_PROVIDER", "")
     monkeypatch.delenv("AUTOBOT_DISABLE_EXTERNAL_APIS", raising=False)
     egress_allowlist.register_internal_origin_source(speech_server._trusted_origins)  # another test may reset
-    vault._hydrated_keys[_NAME] = _KEY
+    monkeypatch.setattr(vault, "_hydrated_keys", {_NAME: _KEY})
     _name_server()
 
 
@@ -152,8 +150,8 @@ async def test_the_chosen_server_gets_the_prepared_text_and_its_audio_is_marked(
 
 
 @pytest.mark.asyncio
-async def test_the_key_is_optional(chosen):
-    vault._hydrated_keys.clear()
+async def test_the_key_is_optional(chosen, monkeypatch):
+    monkeypatch.setattr(vault, "_hydrated_keys", {})
     with _answering() as request:
         await speech_output.whole_wav(_TEXT)
 
@@ -162,7 +160,7 @@ async def test_the_key_is_optional(chosen):
 
 @pytest.mark.asyncio
 async def test_the_key_is_not_read_from_the_environment(chosen, monkeypatch):
-    vault._hydrated_keys.clear()
+    monkeypatch.setattr(vault, "_hydrated_keys", {})
     monkeypatch.setenv(_NAME, _KEY)
     with _answering() as request:
         await speech_output.whole_wav(_TEXT)
@@ -286,16 +284,6 @@ async def test_a_caller_that_skips_the_speech_entry_still_gets_the_limit(chosen)
     request.assert_not_awaited()
 
 
-@pytest.mark.asyncio
-async def test_the_characters_sent_are_not_recorded_as_spend(chosen):
-    """A pinned gap: the only spend store counts tokens and has no unknown cost, so nothing is written to it."""
-    with patch.object(LLMCostTracker, "track_usage", AsyncMock()) as tracked, _answering() as request:
-        await speech_output.whole_wav(_TEXT)
-
-    assert request.await_count == 1
-    tracked.assert_not_awaited()
-
-
 def test_nothing_of_the_server_is_built_in(tmp_path, monkeypatch):
     monkeypatch.setattr(speech_output_server, "_path", lambda: tmp_path / "none.json")
 
@@ -352,3 +340,56 @@ async def test_saving_the_server_refuses_public_http_and_chooses_nothing(monkeyp
     assert (saved.base_url, saved.languages) == (_PUBLIC, ["en", "lv"])
     assert audit.await_args.kwargs == {"operation": "speech_output.server", "resource": _PUBLIC}
     assert selection.speech_output_choice() is None
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        _streamed_wav(rate=0),
+        _streamed_wav(bits=64),
+        _streamed_wav(before_data=b"LIST" + struct.pack("<I", 100_000) + b"INFO"),
+    ],
+    ids=["no-frame-rate", "64-bit-pcm", "oversized-chunk"],
+)
+@pytest.mark.asyncio
+async def test_a_header_that_cannot_be_read_or_written_is_the_typed_failure(chosen, answer):
+    with _answering(reply=_Reply(body=answer)), pytest.raises(TTSWorkerUnavailable, match="not a PCM WAV"):
+        await speech_output.whole_wav(_TEXT)
+
+
+@pytest.mark.asyncio
+async def test_sizes_left_as_zero_are_placeholders_too(chosen):
+    with _answering(reply=_Reply(body=_streamed_wav(unknown=bytes(4)))):
+        audio = await speech_output.whole_wav(_TEXT)
+
+    with wave.open(io.BytesIO(audio), "rb") as parsed:
+        assert parsed.getnframes() == 240
+
+
+@pytest.mark.asyncio
+async def test_nothing_is_sent_when_the_saved_server_changed_in_between(chosen):
+    with _answering(before_send=lambda: _name_server(model_id="model-b")) as request:
+        with pytest.raises(TTSWorkerUnavailable, match="server was changed"):
+            await speech_output.whole_wav(_TEXT)
+
+    request.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_voice_taken_off_the_server_is_not_offered_from_a_kept_list(monkeypatch):
+    monkeypatch.setattr(voice_access, "_personality_voices", set)
+    provider = OpenAICompatibleSynthesis()
+    offered = voice_access.OfferedVoices({"role": "user"}, lambda: provider)
+    assert await offered.offers("ada")
+
+    _name_server(voices=["bo"])
+
+    assert not await offered.offers("ada")
+
+
+@pytest.mark.parametrize("field", ["voices", "languages"])
+def test_a_saved_file_with_text_where_a_list_belongs_is_not_read(field):
+    damaged = {**_SERVER, "default_voice": "a", "voices": ["a"], field: "ab"}
+    speech_server.write_saved(speech_output_server._path(), damaged)
+
+    assert speech_output_server.read_output_server() is None

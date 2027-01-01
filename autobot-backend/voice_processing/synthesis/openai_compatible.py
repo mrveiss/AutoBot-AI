@@ -14,9 +14,12 @@ The request names no language; the server reads the text in the language it is w
 """
 
 import asyncio
+import contextlib
 import io
+import struct
 import wave
 from collections.abc import AsyncIterator
+from functools import partial
 from typing import Any
 
 import aiohttp
@@ -27,6 +30,7 @@ from autobot_shared.http_client_manager import checked_before_send
 from autobot_shared.http_egress_guard import EGRESS_POLICY, EgressBlockedError
 from autobot_shared.logging_manager import get_logger
 from services import speech_output
+from services.synthetic_audio import UnmarkableAudio, mark_wav_synthetic
 from services.tts_client import TTSWorkerUnavailable
 from voice_processing import speech_output_server, speech_server
 from voice_processing.providers.cloud.base import vault_key
@@ -43,8 +47,9 @@ def _refused(reason: str) -> TTSWorkerUnavailable:
     return TTSWorkerUnavailable(reason)
 
 
-def _still_chosen() -> None:
-    """Raise unless the saved choice still names this provider (#18233). BLOCKING file read."""
+def _still_chosen(server: speech_output_server.SpeechOutputServer) -> None:
+    """Raise unless the saved choice still names this provider and the saved server is still *server*, the one
+    about to be sent to (#18233). BLOCKING file reads."""
     from voice_processing.synthesis.selection import speech_output_choice  # function-local: it names this module's id
 
     chosen = speech_output_choice()
@@ -52,6 +57,8 @@ def _still_chosen() -> None:
         raise speech_output.SpeechOutputNotConfigured(speech_output.SPEECH_NOT_CONFIGURED_MESSAGE)
     if chosen != OPENAI_COMPATIBLE_PROVIDER_ID:
         raise _refused("it is no longer the chosen provider; no text was sent")
+    if speech_output_server.read_output_server() != server:
+        raise _refused("its server was changed; no text was sent")
 
 
 def _prepared(text: str, language: str) -> str:
@@ -69,21 +76,24 @@ def _as_wav(audio: bytes) -> bytes:
 
     Anything else is refused: audio that is no WAV could not be marked as synthetic.
     """
+    with contextlib.suppress(UnmarkableAudio):  # what it cannot size is judged below as it came
+        audio = mark_wav_synthetic(audio)  # gives placeholder sizes, all ones or zero, their true values
+    buffer = io.BytesIO()
     try:
         with wave.open(io.BytesIO(audio), "rb") as source:
             params = source.getparams()
             frames = source.readframes(source.getnframes())
-    except (wave.Error, EOFError):
+        frames = frames[: len(frames) - len(frames) % (params.nchannels * params.sampwidth)]
+        if frames:
+            with wave.open(buffer, "wb") as out:
+                out.setnchannels(params.nchannels)
+                out.setsampwidth(params.sampwidth)
+                out.setframerate(params.framerate)
+                out.writeframes(frames)
+    except (wave.Error, EOFError, RuntimeError, struct.error):  # a broken header or chunk, in or out
         raise _refused("its answer is not a PCM WAV") from None
-    frames = frames[: len(frames) - len(frames) % (params.nchannels * params.sampwidth)]
     if not frames:
         raise _refused("its answer holds no audio")
-    buffer = io.BytesIO()
-    with wave.open(buffer, "wb") as out:
-        out.setnchannels(params.nchannels)
-        out.setsampwidth(params.sampwidth)
-        out.setframerate(params.framerate)
-        out.writeframes(frames)
     return buffer.getvalue()
 
 
@@ -99,20 +109,25 @@ async def _read_answer(response: aiohttp.ClientResponse) -> bytes:
 
 async def _post(server: speech_output_server.SpeechOutputServer, body: dict, key: str | None) -> bytes:
     """One request through the shared client under the egress policy; no redirect is followed."""
-    private = await speech_server.private_if_reachable(server.base_url)
-    if private is None:
-        raise _refused("the address is not on this host or a private network, so it needs https")
+
+    async def attempt(url: str, arguments: dict) -> bytes:
+        async with get_http_client().tracked_request(
+            "POST",
+            url,
+            json=body,
+            timeout=aiohttp.ClientTimeout(total=env("AUTOBOT_TTS_SERVER_TIMEOUT_SECONDS")),
+            guard_egress=EGRESS_POLICY,  # a server-chosen address: an administrator's setting
+            **arguments,
+        ) as response:
+            return await _read_answer(response)
+
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
     try:
-        with speech_server.trusted_for_this_request(server.base_url, private), checked_before_send(_still_chosen):
-            async with get_http_client().tracked_request(
-                "POST",
-                f"{server.base_url}/v1/audio/speech",
-                json=body,
-                headers={"Authorization": f"Bearer {key}"} if key else {},
-                timeout=aiohttp.ClientTimeout(total=env("AUTOBOT_TTS_SERVER_TIMEOUT_SECONDS")),
-                guard_egress=EGRESS_POLICY,  # a server-chosen address: an administrator's setting
-            ) as response:
-                return await _read_answer(response)
+        checked = await speech_server.checked_server(server.base_url)
+        if checked is None:
+            raise _refused("the address is not on this host or a private network, so it needs https")
+        with checked_before_send(partial(_still_chosen, server)):
+            return await speech_server.at_checked_addresses(checked, "/v1/audio/speech", headers, attempt)
     except EgressBlockedError:
         raise _refused("the address is not allowed") from None
     except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
@@ -125,6 +140,7 @@ class OpenAICompatibleSynthesis(SynthesisProvider):
     provider_id = OPENAI_COMPATIBLE_PROVIDER_ID
     is_external = True
     takes_personality_voices = False
+    voices_are_editable = True
 
     @property
     def supported_languages(self) -> list[str]:

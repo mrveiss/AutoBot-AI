@@ -14,8 +14,9 @@ import json
 import math
 import os
 import wave
+from functools import partial
 from pathlib import Path
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 import aiohttp
 
@@ -151,12 +152,12 @@ class SpeechServerProvider(CloudSpeechProvider):
         server = await asyncio.to_thread(speech_server.read_server)
         if server is None:
             raise ProviderUnavailable(f"{_NAME}: no address and model are configured")
-        private = await self._reachable_safely(server)
+        checked = await self._reachable_safely(server)
         audio = await asyncio.to_thread(_read_audio, audio_path)
         key = await asyncio.to_thread(self._resolve_key)
         code = None if language in (None, AUTO_LANGUAGE) else language.split("-")[0]
         code = "lv" if code == "lat" else code
-        answer = await self._ask(server, audio, code, key, private)
+        answer = await self._ask(server, audio, code, key, checked)
         seconds = await asyncio.to_thread(_seconds_of, audio_path)
         try:
             heard = code or _language_of(answer)
@@ -164,42 +165,51 @@ class SpeechServerProvider(CloudSpeechProvider):
         except (KeyError, TypeError, ValueError, AttributeError, OverflowError) as exc:
             raise ProviderFailed(f"{_NAME}: unexpected answer") from exc
 
-    async def _reachable_safely(self, server: speech_server.SpeechServer) -> bool:
-        """Whether the server is private. Any other is reached over ``https`` only, with or without a key."""
-        private = await speech_server.private_if_reachable(server.base_url)
-        if private is None:
+    async def _reachable_safely(self, server: speech_server.SpeechServer) -> speech_server.CheckedServer:
+        """The server's checked addresses. Any but a private one is reached over ``https`` only, key or none."""
+        try:
+            checked = await speech_server.checked_server(server.base_url)
+        except EgressBlockedError as exc:
+            logger.warning("%s could not be reached: %s", _NAME, type(exc).__name__)
+            raise ProviderUnavailable(f"{_NAME}: the address could not be reached or is not allowed") from exc
+        if checked is None:
             raise ProviderUnavailable(
                 f"{_NAME}: the address is not on this host or a private network, so it needs https"
             )
-        return private
+        return checked
 
-    async def _ask(self, server, audio: bytes, code: Optional[str], key: Optional[str], private: bool) -> dict:
+    async def _ask(
+        self, server, audio: bytes, code: Optional[str], key: Optional[str], checked: speech_server.CheckedServer
+    ) -> dict:
         """``verbose_json``, and once more as ``json`` where that is refused: the same server and engine.
 
         The shared client asks again whether this provider is still chosen before each body is sent.
         """
         try:
-            return await self._post(server, _form(server, audio, code, "verbose_json"), key, private)
+            return await self._post(checked, partial(_form, server, audio, code, "verbose_json"), key)
         except _Refused:
-            return await self._post(server, _form(server, audio, code, "json"), key, private)
+            return await self._post(checked, partial(_form, server, audio, code, "json"), key)
 
     async def _post(
-        self, server: speech_server.SpeechServer, form: aiohttp.FormData, key: Optional[str], private: bool
+        self, checked: speech_server.CheckedServer, form: Callable[[], aiohttp.FormData], key: Optional[str]
     ) -> dict:
         """One request through the shared client under the egress policy; no redirect is followed."""
         from autobot_shared.http_client import get_http_client
 
+        async def attempt(url: str, arguments: dict) -> dict:
+            async with get_http_client().tracked_request(
+                "POST",
+                url,
+                data=form(),  # a form can be sent once
+                timeout=_DEFAULT_TIMEOUT,
+                guard_egress=EGRESS_POLICY,  # a server-chosen address: an administrator's setting
+                **arguments,
+            ) as response:
+                return await _read_answer(response)
+
+        headers = {"Authorization": self._auth_header(key)} if key else {}
         try:
-            with speech_server.trusted_for_this_request(server.base_url, private):
-                async with get_http_client().tracked_request(
-                    "POST",
-                    f"{server.base_url}/v1/audio/transcriptions",
-                    data=form,
-                    headers={"Authorization": self._auth_header(key)} if key else {},
-                    timeout=_DEFAULT_TIMEOUT,
-                    guard_egress=EGRESS_POLICY,  # a server-chosen address: an administrator's setting
-                ) as response:
-                    return await _read_answer(response)
+            return await speech_server.at_checked_addresses(checked, "/v1/audio/transcriptions", headers, attempt)
         except (EgressBlockedError, aiohttp.ClientConnectorError) as exc:
             logger.warning("%s could not be reached: %s", _NAME, type(exc).__name__)
             raise ProviderUnavailable(f"{_NAME}: the address could not be reached or is not allowed") from exc

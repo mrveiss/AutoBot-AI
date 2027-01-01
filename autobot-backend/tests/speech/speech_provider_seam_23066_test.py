@@ -91,10 +91,10 @@ async def test_the_slm_page_route_saves_the_choice_and_answers_it(choice_file, m
         answer = await speech_setup.choose_speech_output(speech_setup.SpeechChoice(choice="local"), MagicMock())
 
     assert answer.output_choice == "local"
-    assert [(p.id, p.external, p.installed) for p in answer.output_providers] == [
-        ("local", False, True),
-        ("offline", False, False),
-        ("openai_compatible", True, True),
+    assert [(p.id, p.external, p.languages, p.installed) for p in answer.output_providers] == [
+        ("local", False, ["en"], True),
+        ("offline", False, ["en"], False),
+        ("openai_compatible", True, [], True),
     ]
 
 
