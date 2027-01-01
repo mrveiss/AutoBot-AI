@@ -85,7 +85,7 @@
 </template>
 
 <script setup lang="ts">
-import { BaseButton, BaseModal, BaseSpinner } from '@autobot/ui'
+import { BaseButton, BaseModal, BaseSpinner, ownValue } from '@autobot/ui'
 import { ref, watch } from 'vue'
 import { usePlugins, type CapabilityInfo } from '@/composables/usePlugins'
 
@@ -137,7 +137,7 @@ const capabilityDescriptions: Record<string, string> = {
 }
 
 function getCapabilityDescription(capability: string): string {
-  return capabilityDescriptions[capability] || 'Unknown capability'
+  return ownValue(capabilityDescriptions, capability, 'Unknown capability')
 }
 
 async function fetchCapabilities() {
