@@ -186,8 +186,7 @@ class SessionOwnershipValidator:
             context["team_id"] = team_id
         if context:
             await self.redis.hset(ctx_key, mapping=context)
-            # As long as the organisation's list, or a listed session can no longer be reviewed (#17832).
-            await self.redis.expire(ctx_key, TTL_30_DAYS)
+            await self.redis.expire(ctx_key, self.ownership_ttl)
 
     async def get_session_owner(self, session_id: str) -> str | None:
         """
