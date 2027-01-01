@@ -97,10 +97,8 @@ async def test_a_scheduler_failure_is_surfaced_and_the_row_is_restored(harness, 
     with pytest.raises(HTTPException) as exc:
         await harness.call(route, state)
     assert (exc.value.status_code, exc.value.detail) == (503, SCHEDULER_FAILED_DETAIL)
-    restored = dict(vars(state))
-    # The restore is itself a control: a fresh id, so a later restore cannot mistake it for its own change.
-    assert restored.pop("control_id") not in (None, before.pop("control_id"))
-    assert restored == before  # the row matches the loop, which did not change
+    # The row matches the loop, which did not change. The id too: what is put back is the same state (#8734).
+    assert dict(vars(state)) == before
     assert _outcomes(harness) == ["attempted", "failed"]
     assert harness.rows[1].metadata["failure"] == "RuntimeError"
 

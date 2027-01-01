@@ -142,7 +142,7 @@ import Icon from '@/components/ui/Icon.vue'
 import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { createLogger } from '@/utils/debugUtils'
-import { BaseModal, BaseButton } from '@autobot/ui'
+import { BaseModal, BaseButton, ownValue } from '@autobot/ui'
 import { KEY_SOURCE_LINKS } from '@/constants/keySourceLinks'
 import apiClient from '@/utils/ApiClient'
 
@@ -225,7 +225,7 @@ const requiredKeys = computed<KeyEntry[]>(() => {
   const keys: KeyEntry[] = []
   const seen = new Set<string>()
   for (const roleId of selectedRoles.value) {
-    for (const mapping of roleKeyMapping[roleId] ?? []) {
+    for (const mapping of ownValue(roleKeyMapping, roleId, [])) {
       if (!seen.has(mapping.envVar)) {
         seen.add(mapping.envVar)
         keys.push({ ...mapping, configured: configuredNames.value.has(mapping.envVar) })

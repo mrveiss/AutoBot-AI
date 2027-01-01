@@ -47,6 +47,34 @@ SCENARIOS = [
         {FACTS: {"f1"}},
         1,
     ),
+    (
+        "leave-counts-once",
+        cq._LEAVE_LUA,
+        MEMBERSHIP_ARGS,
+        ["c1", "f1"],
+        {COUNT: {"fact_count": "3"}},
+        {FACTS: {"f1", "f2"}, HELD: {"f1"}},
+        1,
+    ),
+    ("leave-not-a-member", cq._LEAVE_LUA, MEMBERSHIP_ARGS, ["c1", "f1"], {COUNT: {"fact_count": "3"}}, {}, 1),
+    (
+        "leave-moved",
+        cq._LEAVE_LUA,
+        MEMBERSHIP_ARGS,
+        ["c1", "f1"],
+        {FACT: {"category_id": "c2"}, COUNT: {"fact_count": "0"}},
+        {FACTS: {"f1"}},
+        1,
+    ),
+    (
+        "leave-refused-for-a-newer-fact",
+        cq._LEAVE_LUA,
+        MEMBERSHIP_ARGS,
+        ["c1", "f1"],
+        {FACT: {"category_id": "c1"}, COUNT: {"fact_count": "1"}},
+        {FACTS: {"f1"}, HELD: {"f1"}},
+        0,
+    ),
     ("floor-missing-field", cq._FLOOR_DECR_LUA, [COUNT], ["fact_count"], {}, {}, None),
     ("floor-at-zero", cq._FLOOR_DECR_LUA, [COUNT], ["fact_count"], {COUNT: {"fact_count": "0"}}, {}, 0),
     ("floor-decrements", cq._FLOOR_DECR_LUA, [COUNT], ["fact_count"], {COUNT: {"fact_count": "3"}}, {}, 3),
@@ -113,6 +141,21 @@ async def test_set_category_never_recreates_a_deleted_hash(real):
     """Without the EXISTS guard, an assign after a delete would leave a stub hash holding only category_id."""
     assert await real.eval(cq._SET_CATEGORY_LUA, 1, FACT, "c1") == 0
     assert await real.exists(FACT) == 0
+
+
+@pytest.mark.parametrize("stored_again", [True, False])
+async def test_a_deleted_fact_takes_no_entry_from_one_stored_again_in_the_category(real, stored_again):
+    """#24249: the delete took the earlier hash; the one that is there by now may name the same category."""
+    members = cq.FACTS_KEY.format("c1")
+    await real.sadd(members, "f1", "f2")
+    await real.hset(COUNT, "fact_count", 2)
+    if stored_again:
+        await real.hset(FACT, "category_id", "c1")
+
+    await cq.unindex_deleted_fact(real, "f1", "c1")
+
+    assert await real.smembers(members) == ({"f1", "f2"} if stored_again else {"f2"})
+    assert await real.hget(COUNT, "fact_count") == ("2" if stored_again else "1")
 
 
 async def test_take_hash_returns_the_category_it_deleted(real):

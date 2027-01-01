@@ -455,7 +455,7 @@ async def test_a_redis_failure_unindexing_a_deleted_fact_neither_fails_the_delet
     async def boom(*args):
         raise ConnectionError("redis down")
 
-    monkeypatch.setattr(category_quarantine, "remove_from_category", boom)
+    monkeypatch.setattr(category_quarantine, "leave_category_of_deleted", boom)
     with caplog.at_level("WARNING"):
         result = await kb.delete_fact("s0")
 

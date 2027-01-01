@@ -114,7 +114,7 @@ const promptText = ref('')
 
 // Map model spec → formatted context window label (GH#8990)
 const contextWindowLabel = computed(() => {
-  const map: Record<string, string> = {}
+  const map: Record<string, string> = Object.create(null)
   for (const m of llmModels.value) {
     if (!m.context_window) continue
     const cw = m.context_window

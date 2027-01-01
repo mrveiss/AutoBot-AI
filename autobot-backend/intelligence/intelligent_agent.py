@@ -9,13 +9,13 @@ This module orchestrates the complete workflow from natural language goals
 to OS-aware command execution with real-time streaming and intelligent commentary.
 """
 
-import asyncio
 import time
 from dataclasses import dataclass
 from typing import Any, AsyncGenerator, Dict, FrozenSet, List
 
 from autobot_shared.llm_response_failure import response_failed
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.singleton_factory import async_lazy_singleton
 
 logger = get_logger(__name__)
 
@@ -804,43 +804,24 @@ OS-specific commands.
         logger.info("All processes killed")
 
 
-# Global instance for reuse (thread-safe)
-import asyncio as _asyncio
-
-_agent_instance: IntelligentAgent | None = None
-_agent_lock = _asyncio.Lock()
-
-
-async def get_intelligent_agent(
+# Global instance for reuse
+async def _build_intelligent_agent(
     llm_interface: Any = None,  # duck-typed; accepts LLMService (Phase 2D #3185)
     knowledge_base: KnowledgeBase = None,
     worker_node: WorkerNode = None,
     command_validator: CommandValidator = None,
 ) -> IntelligentAgent:
-    """
-    Get singleton intelligent agent instance (thread-safe).
+    """One initialised agent; only the components of the call that builds it count."""
+    if not all([llm_interface, knowledge_base, worker_node, command_validator]):
+        raise ValueError("All components required for first initialization")
 
-    Args:
-        llm_interface: LLM interface instance
-        knowledge_base: Knowledge base instance
-        worker_node: Worker node instance
-        command_validator: Command validator instance
+    agent = IntelligentAgent(llm_interface, knowledge_base, worker_node, command_validator)
+    if (await agent.initialize())["status"] == "initialization_failed":
+        raise RuntimeError("Intelligent agent setup failed")
+    return agent
 
-    Returns:
-        IntelligentAgent: Global agent instance
-    """
-    global _agent_instance
-    if _agent_instance is None:
-        async with _agent_lock:
-            # Double-check after acquiring lock
-            if _agent_instance is None:
-                if not all([llm_interface, knowledge_base, worker_node, command_validator]):
-                    raise ValueError("All components required for first initialization")
 
-                _agent_instance = IntelligentAgent(llm_interface, knowledge_base, worker_node, command_validator)
-                await _agent_instance.initialize()
-
-    return _agent_instance
+get_intelligent_agent = async_lazy_singleton(_build_intelligent_agent)
 
 
 # Note (#7127): early `__main__` guard at the top of this file handles the
