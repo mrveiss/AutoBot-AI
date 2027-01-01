@@ -50,8 +50,8 @@ def limited_reads(source: str) -> list[int]:
     streams = {"content"} | {
         target.id
         for node in ast.walk(tree)
-        if isinstance(node, ast.Assign) and _is_content(node.value)
-        for target in node.targets
+        if isinstance(node, ast.Assign | ast.AnnAssign) and _is_content(node.value)
+        for target in (node.targets if isinstance(node, ast.Assign) else [node.target])
         if isinstance(target, ast.Name)
     }
     return sorted(
@@ -86,6 +86,7 @@ def test_no_single_limited_read_of_a_response_body() -> None:
         "async def f(resp):\n    return await resp.content.read(n=100)\n",
         "async def f(content):\n    return await content.read(100)\n",
         "async def f(resp):\n    stream = resp.content\n    return await stream.read(100)\n",
+        "async def f(resp):\n    stream: StreamReader = resp.content\n    return await stream.read(100)\n",
     ],
 )
 def test_each_limited_read_is_flagged(source: str) -> None:

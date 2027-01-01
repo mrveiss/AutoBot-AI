@@ -57,8 +57,10 @@ def _only_zombies_left(pgid: int) -> bool:
         try:
             # "pid (name) state ppid pgrp ...": the name may hold spaces and parentheses, so split after it.
             fields = stat.read_text(encoding="utf-8", errors="replace").rpartition(")")[2].split()
-        except OSError:
+        except (FileNotFoundError, ProcessLookupError):
             continue  # it went away while we looked
+        except OSError:
+            return False  # cannot be read, so it may still run
         if len(fields) > 2 and fields[2] == str(pgid):
             states.append(fields[0])
     return bool(states) and all(state == "Z" for state in states)

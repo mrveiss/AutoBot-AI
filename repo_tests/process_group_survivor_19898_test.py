@@ -33,9 +33,9 @@ def coordinator_module(monkeypatch) -> ModuleType:
 
 
 @pytest.fixture
-def groups(coordinator_module, monkeypatch) -> dict[int, float]:
-    """The process groups that "run": ``{pid: when its leader was created}``. Nothing real is looked at."""
-    live: dict[int, float] = {}
+def groups(coordinator_module, monkeypatch) -> dict[int, float | None]:
+    """The groups that "run": ``{pid: when its leader was created, None once it is gone}``. Nothing real is read."""
+    live: dict[int, float | None] = {}
     state = sys.modules["startup_state"]
 
     class _Process:
@@ -43,6 +43,8 @@ def groups(coordinator_module, monkeypatch) -> dict[int, float]:
             self.pid = pid
 
         def create_time(self) -> float:
+            if live.get(self.pid) is None:
+                raise state.psutil.NoSuchProcess(self.pid)
             return live[self.pid]
 
     monkeypatch.setattr(state, "process_group_is_running", lambda pid: pid in live)
@@ -64,10 +66,27 @@ def _stopping(module: ModuleType, tmp_path):
     return coordinator
 
 
-def _leftover(tmp_path, pid: int = 4242, state: str = "ready", written_at: float = 2000.0) -> None:
+def _leftover(tmp_path, *, name: str = "backend", started: float | None = 1000.0, written_at: float = 2000.0) -> None:
+    """A state file of an earlier run; ``started=None`` is a record from before ``pid_started``."""
     path = tmp_path / "startup_state.json"
-    path.write_text(json.dumps({"backend": {"state": state, "pid": pid}}), encoding="utf-8")
+    record = {"state": "ready", "pid": 4242} | ({} if started is None else {"pid_started": started})
+    path.write_text(json.dumps({name: record}), encoding="utf-8")
     os.utime(path, (written_at, written_at))
+
+
+def _saved(tmp_path) -> dict:
+    return json.loads((tmp_path / "startup_state.json").read_text(encoding="utf-8"))
+
+
+def _recording_stop(monkeypatch, groups) -> list[int]:
+    stopped: list[int] = []
+
+    def _stop(pid):
+        stopped.append(pid)
+        del groups[pid]
+
+    monkeypatch.setattr(sys.modules["startup_state"], "stop_process_group_id", _stop)
+    return stopped
 
 
 def _fake_start(coordinator, module: ModuleType, monkeypatch) -> dict[str, str]:
@@ -200,3 +219,93 @@ def test_a_saved_state_can_be_read_back(coordinator_module, groups, tmp_path) ->
     reading.load_state()
 
     assert reading.components["backend"].state is coordinator_module.ComponentState.READY
+
+
+@pytest.mark.asyncio
+async def test_a_group_without_its_leader_is_reported_never_signalled(
+    coordinator_module, groups, monkeypatch, tmp_path, caplog
+) -> None:
+    """The number may have been handed out again to a group whose leader has ended too."""
+    _leftover(tmp_path)
+    groups[4242] = None
+    stopped = _recording_stop(monkeypatch, groups)
+    coordinator = _coordinator(coordinator_module, tmp_path)
+    started = _fake_start(coordinator, coordinator_module, monkeypatch)
+
+    with caplog.at_level(logging.ERROR):
+        assert coordinator.stop_recorded() is False
+        assert await asyncio.wait_for(coordinator.startup_sequence(), timeout=5) is False
+
+    assert (stopped, started) == ([], {})
+    assert _saved(tmp_path)["backend"]["pid"] == 4242
+    assert any("backend" in m and "4242" in m for m in (record.getMessage() for record in caplog.records))
+
+
+def test_an_old_record_is_stopped_when_its_leader_is_older_than_the_file(
+    coordinator_module, groups, monkeypatch, tmp_path
+) -> None:
+    _leftover(tmp_path, started=None)
+    groups[4242] = 1000.0
+    stopped = _recording_stop(monkeypatch, groups)
+
+    assert _coordinator(coordinator_module, tmp_path).stop_recorded() is True
+    assert stopped == [4242]
+
+
+def test_an_old_record_with_a_younger_leader_stays_unsure_over_a_save(
+    coordinator_module, groups, monkeypatch, tmp_path
+) -> None:
+    """A save moves the file's time on; the record must still be judged by when it was written."""
+    _leftover(tmp_path, started=None)
+    groups[4242] = 3000.0
+    stopped = _recording_stop(monkeypatch, groups)
+    coordinator = _coordinator(coordinator_module, tmp_path)
+
+    coordinator.save_state()
+
+    assert _saved(tmp_path)["backend"]["recorded_at"] == 2000.0
+    assert coordinator.stop_recorded() is False
+    assert stopped == []
+
+
+def test_a_record_of_a_name_no_longer_listed_is_kept(coordinator_module, groups, tmp_path) -> None:
+    _leftover(tmp_path, name="retired")
+    groups[4242] = 1000.0
+
+    _coordinator(coordinator_module, tmp_path).save_state()
+
+    assert _saved(tmp_path)["retired"]["pid"] == 4242
+
+
+def test_an_interrupted_save_leaves_the_earlier_record(coordinator_module, groups, monkeypatch, tmp_path) -> None:
+    _leftover(tmp_path)
+    before = (tmp_path / "startup_state.json").read_text(encoding="utf-8")
+
+    def _interrupted(*_args):
+        raise OSError("interrupted")
+
+    monkeypatch.setattr(os, "replace", _interrupted)
+    _coordinator(coordinator_module, tmp_path).save_state()
+
+    assert (tmp_path / "startup_state.json").read_text(encoding="utf-8") == before
+    assert os.listdir(tmp_path) == ["startup_state.json"]
+
+
+@pytest.mark.asyncio
+async def test_the_pid_is_saved_before_the_first_health_check(
+    coordinator_module, groups, monkeypatch, tmp_path
+) -> None:
+    groups[4242] = 1000.0
+    coordinator = _coordinator(coordinator_module, tmp_path)
+    monkeypatch.setattr(coordinator_module.subprocess, "Popen", lambda *a, **k: SimpleNamespace(pid=4242))
+    seen: list[tuple] = []
+
+    async def _health(component, process):
+        record = _saved(tmp_path)["backend"]
+        seen.append((record["pid"], record["pid_started"]))
+        return True
+
+    monkeypatch.setattr(coordinator, "_wait_for_component_health", _health)
+
+    assert await coordinator.start_component(coordinator.components["backend"]) is True
+    assert seen == [(4242, 1000.0)]

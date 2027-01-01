@@ -106,6 +106,7 @@ class ComponentInfo:
     name: str
     state: ComponentState = ComponentState.PENDING
     pid: Optional[int] = None
+    pid_started: Optional[float] = None  # the leader's own start time: tells it from a later reuse of the pid
     port: Optional[int] = None
     health_url: Optional[str] = None
     dependencies: List[str] = None
@@ -327,6 +328,8 @@ class StartupCoordinator:
 
                 self.processes[component.name] = process
                 component.pid = process.pid
+                component.pid_started = psutil.Process(process.pid).create_time()
+                self.save_state()  # --stop must find it before the first health check ends
 
                 logger.info("Started %s with PID %s", component.name, component.pid)
 

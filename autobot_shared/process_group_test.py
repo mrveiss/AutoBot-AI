@@ -67,3 +67,11 @@ def test_an_id_that_is_not_a_group_of_ours_is_never_signalled(monkeypatch, tmp_p
     with pytest.raises(ValueError):
         process_group.stop_process_group_id(pgid)
     assert sent == []
+
+
+def test_a_thread_that_cannot_be_read_may_still_run(monkeypatch, tmp_path) -> None:
+    """A read refused for any reason but "gone" must not make the group look like zombies only."""
+    _stubbed(monkeypatch, tmp_path, dies=False, threads="Z")
+    (tmp_path / "9" / "task" / "9" / "stat").mkdir(parents=True)  # reading a directory raises OSError
+    with pytest.raises(process_group.ProcessGroupSurvivedError):
+        process_group.stop_process_group(_process(), grace_s=0)
