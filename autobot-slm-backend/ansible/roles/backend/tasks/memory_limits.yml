@@ -1,40 +1,34 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-# #13765: guarantee `ansible_facts['memtotal_mb']` before the backend unit is rendered.
+# #13765: guarantee `host_memtotal_mb` before the backend unit is rendered.
 #
-# autobot-backend.service.j2 derives MemoryHigh/MemoryMax from that fact. Every
-# play in playbooks/update-all-nodes.yml — the playbook behind code-sync and
-# self-update — runs `gather_facts: false`, so through the builtin update path
-# the fact is UNDEFINED. The template's `| default(0)` would then compute a
-# derived limit of 0M, fall under the floor, and render no limits at all: a
-# silent no-op that looks identical to a deliberate "this host is too small".
+# autobot-backend.service.j2 derives MemoryHigh/MemoryMax from it. Without a value the
+# template's `| default(0)` would compute a derived limit of 0M, fall under the floor, and
+# render no limits at all: a silent no-op that looks identical to a deliberate "this host
+# is too small". So the size is read here, and an unreadable one fails loudly.
 #
-# That is the failure shape this whole issue is about, so it is closed here
-# rather than left to the template: gather the one fact subset that carries
-# memory, and fail loudly if it still does not resolve.
+# It is not taken from Ansible's facts: the update path runs `gather_facts: false`, and the
+# `hardware` subset returns nothing on a host with a mount entry it cannot parse (#24498).
 ---
-- name: "Backend | Gather memory facts for derived limits (#13765)"
-  ansible.builtin.setup:
-    gather_subset:
-      - "!all"
-      - "!min"
-      - hardware
-  when: ansible_facts['memtotal_mb'] is not defined
+- name: "Backend | Read host memory for derived limits (#13765, #24498)"
+  ansible.builtin.include_tasks:
+    file: ../../../_shared/tasks/host_memory_mb.yml
+    apply:
+      tags: [backend, systemd, unit, config]
   tags: [backend, systemd, unit, config]
 
-# Assert PRESENCE, not the absence of an error. `setup` above can succeed while
-# reporting no memory fact (a container without the expected /proc view), and an
-# absent fact reads exactly like a clean small-host result downstream.
+# Assert a usable VALUE, not the absence of an error: an unreadable size is 0 here, and
+# reads exactly like a clean small-host result downstream.
 - name: "Backend | Fail loudly when host memory cannot be detected (#13765)"
   ansible.builtin.assert:
     that:
-      - ansible_facts['memtotal_mb'] is defined
-      - (ansible_facts['memtotal_mb'] | int) > 0
+      - (host_memtotal_mb | default(0) | int) > 0
     fail_msg: >-
-      Cannot detect host memory, so autobot-backend's MemoryHigh/MemoryMax
-      cannot be derived (#13765). Rendering the unit now would emit no limits
-      and look indistinguishable from a host deliberately left unlimited.
-    success_msg: "Detected {{ ansible_facts.memtotal_mb | default(0) }}M host memory"
+      Cannot detect host memory (no MemTotal could be read from /proc/meminfo), so
+      autobot-backend's MemoryHigh/MemoryMax cannot be derived (#13765). Rendering the
+      unit now would emit no limits and look indistinguishable from a host deliberately
+      left unlimited.
+    success_msg: "Detected {{ host_memtotal_mb | default(0) }}M host memory"
   tags: [backend, systemd, unit, config]
 
 # MemoryHigh throttles, MemoryMax kills. Inverting them gives a unit that is
