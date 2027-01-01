@@ -1,0 +1,277 @@
+// Copyright 2025-2026 mrveiss
+// SPDX-License-Identifier: Apache-2.0
+// AutoBot - AI-Powered Automation Platform
+// Author: mrveiss
+//
+// The voice conversation's own recognition, as opposed to the browser's (#1030): Silero VAD finds each utterance of
+// hands-free and full-duplex, and each is transcribed by AutoBot. Walkie-talkie hands its recording in here too.
+
+import type { Ref } from 'vue'
+import { openMicStream } from '@/composables/micCapture'
+import { _silenceMsToRedemptionMs } from '@/composables/voiceEndpointing'
+import { isMicRefusal, transcribeSpeech } from '@/composables/localSpeech'
+import { type TranscriptionNotice, linked, withNotice } from '@/composables/transcriber/queuedTranscription'
+import { heardTurn, previousLanguage, shortLanguage, spokenIn } from '@/composables/voiceTurnLanguage'
+import { speechEnded } from '@/composables/voiceTiming'
+import type { createTurnHold } from '@/composables/turnHold'
+import type { createReplySlot } from '@/composables/voiceReply'
+import type { ConversationMode, ConversationState } from '@/composables/useVoiceConversation'
+import type { createSpokenMemory } from '@/utils/echoText'
+import type { TurnLanguage } from '@/utils/turnLanguage'
+import { hasEndWords } from '@/utils/turnEnd'
+import { createLogger } from '@/utils/debugUtils'
+import { float32ToWav } from '@/utils/float32ToWav'
+
+const logger = createLogger('voiceOwnRecognition')
+
+export type MicMode = 'fullDuplex' | 'walkieTalkie' | 'handsFree'
+
+/** What of the conversation the recognition reads and changes. */
+export interface OwnRecognitionHooks {
+  state: Ref<ConversationState>
+  mode: Ref<ConversationMode>
+  isActive: Ref<boolean>
+  errorMessage: Ref<string>
+  audioLevel: Ref<number>
+  silenceThreshold: Ref<number>
+  micAccessAvailable: Ref<boolean>
+  transcriptionNotices: Ref<TranscriptionNotice[]>
+  hold: ReturnType<typeof createTurnHold>
+  replies: ReturnType<typeof createReplySlot>
+  spoken: ReturnType<typeof createSpokenMemory>
+  /** The preferred language, for the words a sentence does not end on. */
+  preferred: () => string
+  /** For a while after a reply, what is heard is taken to be its echo (#1371). */
+  coolingDown: () => boolean
+  startCooldown: () => void
+  /** The browser's recogniser is listening. */
+  recogniserOpen: () => boolean
+  /** The words to send now; '' while they wait for the rest (#13105). */
+  wordsToSend: (text: string) => string
+  dispatch: (text: string) => void
+  micContextError: (modeKey: MicMode) => string
+  say: (key: string) => string
+}
+
+export function createOwnRecognition(hooks: OwnRecognitionHooks) {
+  const { state, isActive, errorMessage, hold, replies } = hooks
+  const heardOverReply = new WeakSet<Blob>() // clips kept for later that were spoken over a reply
+  let inSpeech = false // the detector has heard speech begin and not yet end
+  let transcribing = false // one utterance is in hand
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let sileroVad: any = null
+  let detectorRun = 0 // counts starts and stops of the detector, so a late load can tell it was stopped
+  // Aborts an in-flight transcription when a new one starts.
+  let controller: AbortController | null = null
+  let turn = 0 // the utterance being transcribed; a teardown moves it on, so a late answer changes nothing
+
+  /** The words in *audio*; a turn without any leaves a notice saying why (#23731). */
+  async function transcribe(audio: Blob, asked: number): Promise<{ text: string; language?: TurnLanguage | null }> {
+    controller?.abort()
+    controller = new AbortController()
+    const { text, notice, language } = await transcribeSpeech(audio, shortLanguage(), controller.signal, { previous: previousLanguage() })
+    // A turn that was given up leaves only the link to a recording the server kept.
+    if (asked !== turn && !notice?.recordingId) return { text: '' }
+    // A transcript that came back clears an earlier refusal, not the link to a queued recording.
+    const notices = hooks.transcriptionNotices
+    notices.value = notice ? withNotice(notices.value, notice) : linked(notices.value)
+    return { text, language }
+  }
+
+  /** Let a reply that was spoken over go on, unless the person is still talking or more of their speech waits. */
+  function goOn(): void {
+    if (!inSpeech && !transcribing && !hold.waiting) replies.noise()
+  }
+
+  /** A turn that produced nothing to send: with a detector running, listening goes on. */
+  function awaitNextSpeech(): void {
+    state.value = isActive.value && (sileroVad || hooks.recogniserOpen()) ? 'listening' : 'idle'
+  }
+
+  /** No words: a reply that was spoken over goes on, else listening does. */
+  function nothingHeard(): void {
+    hold.nothing()
+    if (replies.overheard) goOn()
+    else if (!replies.following) awaitNextSpeech()
+  }
+
+  /** What an utterance was heard to say: sent, held for the rest of it, or nothing. */
+  function heard(text: string, language: TurnLanguage | null, overReply: boolean, heardAt: number): void {
+    if (!text || !isActive.value) nothingHeard()
+    else if (overReply && hooks.spoken.isEcho(text)) {
+      nothingHeard()
+      if (state.value === 'listening') hooks.startCooldown() // the reply is over: its tail may follow
+    } else {
+      speechEnded(heardAt) // #21365: a cough over a reply must not replace the reply's record
+      heardTurn(language)
+      const whole = hooks.wordsToSend(text)
+      if (whole) hooks.dispatch(whole)
+      else awaitNextSpeech() // held: the rest of the sentence is listened for
+    }
+  }
+
+  /** Speech that ended while the one before was being transcribed is next (#13105). */
+  function recogniseNext(): void {
+    const next = hold.next()
+    if (next) recognise(next)
+  }
+
+  /** Transcribe one utterance and send it, unless the conversation was closed or changed mode meanwhile. */
+  function recognise(audio: Blob): void {
+    const heardAt = performance.now()
+    const asked = ++turn
+    const overReply = replies.overheard || heardOverReply.has(audio)
+    transcribing = true
+    hold.transcribing()
+    if (!replies.overheard) state.value = 'processing' // over a reply, only words change the state
+    transcribe(audio, asked)
+      .then(({ text, language }) => {
+        if (asked !== turn) return
+        transcribing = false
+        heard(text, language ?? null, overReply, heardAt)
+        recogniseNext()
+      })
+      .catch((err) => {
+        if (asked !== turn) return
+        transcribing = false
+        logger.error('Transcription error:', err)
+        errorMessage.value = hooks.say('transcriptionFailed')
+        nothingHeard()
+        recogniseNext()
+      })
+  }
+
+  /** Called by Silero VAD when speech ends: encode, transcribe, dispatch. */
+  function onSpeechEnd(audio: Float32Array): void {
+    inSpeech = false
+    if (!isActive.value) return hold.quiet()
+    if (transcribing) {
+      // Kept for the rest of a sentence (#13105), or because it may be the words that interrupt (#16805).
+      const clip = float32ToWav(audio, 16000)
+      if (replies.overheard) heardOverReply.add(clip)
+      return hold.defer(clip, replies.overheard || hasEndWords(spokenIn(hooks.preferred())))
+    }
+    // Speech over a reply is taken whatever the state: its words decide whether it interrupts (#16805).
+    // Issue #1371: Ignore VAD events during TTS cooldown to prevent echo loop.
+    // Silero VAD captures TTS speaker audio via mic; without this guard the
+    // captured audio would be transcribed and sent back to the LLM.
+    if (!replies.overheard && (state.value !== 'listening' || hooks.coolingDown())) return hold.quiet()
+    recognise(float32ToWav(audio, 16000))
+  }
+
+  function detectorOptions() {
+    return {
+      // Issue #1150: provide explicit asset paths so MicVAD can fetch its
+      // ONNX model (silero_vad_legacy.onnx), worklet bundle, and WASM runtime
+      // from the root of the frontend — these are copied to dist/ by the
+      // vadAssetsPlugin in vite.config.ts.
+      baseAssetPath: '/',
+      onnxWASMBasePath: '/',
+      getStream: openMicStream, // with the microphone processing the user chose (#23312)
+      resumeStream: openMicStream,
+      positiveSpeechThreshold: 0.8,
+      minSpeechMs: 150,
+      // #12505: derive from the single silence-tolerance knob (was a
+      // hardcoded 250ms that cut speech off on a natural pause).
+      redemptionMs: _silenceMsToRedemptionMs(hooks.silenceThreshold.value),
+      onSpeechStart: () => {
+        inSpeech = true
+        hold.speaking()
+      },
+      onVADMisfire: () => {
+        inSpeech = false
+        hold.quiet()
+        goOn()
+      },
+      onSpeechEnd,
+      onFrameProcessed: (probs: { isSpeech: number }) => {
+        hooks.audioLevel.value = probs.isSpeech
+      },
+    }
+  }
+
+  function detectorFailed(error: Error, modeKey: MicMode): void {
+    // #1311: distinguish mic-denied from ONNX/WASM init failures
+    if (isMicRefusal(error)) {
+      errorMessage.value = hooks.micContextError(modeKey)
+    } else if (modeKey === 'fullDuplex') {
+      errorMessage.value = hooks.say('fullDuplexInitFailed')
+    } else if (typeof SharedArrayBuffer === 'undefined' || error.message?.includes('SharedArrayBuffer')) {
+      errorMessage.value = hooks.say('isolationRequired')
+    } else {
+      errorMessage.value = hooks.say('handsFreeInitFailed')
+    }
+    state.value = 'idle'
+  }
+
+  /** Start Silero VAD, which finds each utterance for hands-free and full-duplex (#1030). */
+  async function start(): Promise<void> {
+    if (sileroVad) {
+      state.value = 'listening'
+      return
+    }
+
+    const modeKey: MicMode = hooks.mode.value === 'full-duplex' ? 'fullDuplex' : 'handsFree'
+    if (!hooks.micAccessAvailable.value) {
+      errorMessage.value = hooks.micContextError(modeKey)
+      state.value = 'idle'
+      return
+    }
+
+    const run = ++detectorRun
+    state.value = 'listening'
+    try {
+      const { MicVAD } = await import('@ricky0123/vad-web')
+      const detector = await MicVAD.new(detectorOptions())
+      if (run !== detectorRun) {
+        detector.destroy() // stopped while it loaded: it must not keep the microphone open
+        return
+      }
+      sileroVad = detector
+      sileroVad.start()
+      logger.debug('Silero VAD started:', modeKey)
+    } catch (e) {
+      if (run !== detectorRun) return
+      logger.error('Silero VAD init failed:', e)
+      detectorFailed(e instanceof Error ? e : new Error(String(e)), modeKey)
+    }
+  }
+
+  function stop(): void {
+    detectorRun++
+    if (sileroVad) {
+      try { sileroVad.destroy() } catch { /* ignore */ }
+      sileroVad = null
+    }
+    hooks.audioLevel.value = 0
+  }
+
+  return {
+    start,
+    stop,
+    recognise,
+    awaitNextSpeech,
+    /** Give up the utterance in hand: its answer changes nothing. */
+    giveUp(): void {
+      turn++
+      transcribing = false
+    },
+    /** Test-only: forget everything without touching the detector. */
+    reset(): void {
+      inSpeech = false
+      transcribing = false
+      sileroVad = null
+      detectorRun++
+      controller = null
+    },
+    get inSpeech(): boolean {
+      return inSpeech
+    },
+    get transcribing(): boolean {
+      return transcribing
+    },
+    get detecting(): boolean {
+      return sileroVad !== null
+    },
+  }
+}
