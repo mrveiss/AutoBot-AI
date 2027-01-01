@@ -3,14 +3,15 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 /**
- * The browser's own speech recogniser, and the user's choice to use it (#20094).
+ * The browser's own speech recogniser: the administrator's permission (#24219) and the user's choice (#20094).
  *
  * That recogniser may send the recording to the browser vendor's servers. Voice input therefore uses AutoBot's
- * own recognition (`localSpeech.ts`) unless the user has chosen the browser's in the voice
- * settings: it is never the default and never a fallback. {@link browserRecogniser} is the only place that hands
- * the recogniser out, so no voice mode can start it without that choice.
+ * own recognition (`localSpeech.ts`) unless an administrator has allowed the browser's for the installation and
+ * the user has chosen it in the voice settings: it is never the default and never a fallback.
+ * {@link browserRecogniser} is the only place that hands the recogniser out, so no voice mode can start it
+ * without both.
  */
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { createLogger } from '@/utils/debugUtils'
 import { ownValue } from '@autobot/ui'
 
@@ -22,6 +23,31 @@ let storageKey: string | null = null // the signed-in user's; nobody's choice is
 
 /** Whether the signed-in user chose the browser's recogniser (default off). */
 export const browserSpeechChosen = ref<boolean>(false)
+
+/** The administrator's answer for the installation; null while it is not known, which allows nothing. */
+export const browserSpeechAllowed = ref<boolean | null>(null)
+
+let asked = 0 // only the newest question's answer counts
+
+/** Ask AutoBot whether the browser's recogniser is allowed. One that cannot be asked allows nothing. */
+export async function refreshBrowserSpeechAllowed(): Promise<void> {
+  const question = ++asked
+  let answer: boolean | null = null
+  try {
+    // Imported when needed: the user store imports this module, and the client is not wanted with it.
+    const { default: apiClient } = await import('@/utils/ApiClient')
+    const status = await apiClient.call('get', '/api/voice/speech-setup/status')
+    answer = status.browser_recogniser_allowed === true
+  } catch (error) {
+    logger.warn("Could not ask whether the browser's speech recognition is allowed", error)
+  }
+  if (question === asked) browserSpeechAllowed.value = answer
+}
+
+/** Chosen by the user and allowed by the administrator. When this ends, a running recogniser is stopped. */
+export const browserSpeechPermitted = computed(
+  () => browserSpeechChosen.value && browserSpeechAllowed.value === true,
+)
 
 function readStored(): boolean {
   if (storageKey === null) return false
@@ -36,12 +62,17 @@ function readStored(): boolean {
 export function browserSpeechFor(username: string | null): void {
   storageKey = username === null ? null : `${STORAGE_PREFIX}:${username}`
   browserSpeechChosen.value = readStored()
+  asked++ // a question asked for the session before is void
+  browserSpeechAllowed.value = null
+  if (browserSpeechChosen.value) void refreshBrowserSpeechAllowed()
 }
 
 // Another tab flipping the switch applies here too. A null key is that tab's localStorage.clear().
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('storage', (event) => {
-    if (event.key === storageKey || event.key === null) browserSpeechChosen.value = readStored()
+    if (event.key !== storageKey && event.key !== null) return
+    browserSpeechChosen.value = readStored()
+    if (browserSpeechChosen.value) void refreshBrowserSpeechAllowed()
   })
 }
 
@@ -92,8 +123,13 @@ export interface Recognition {
 }
 type RecognitionCtor = new () => Recognition
 
-/** A new browser recogniser, or null when the user has not chosen it, or it is absent or without network. */
+/**
+ * A new browser recogniser, or null when it is not allowed or not chosen, or is absent or without network.
+ * Whoever chose it has the permission asked again here: a changed answer holds without a reload, and one that
+ * was withdrawn stops the recogniser just handed out.
+ */
 export function browserRecogniser(): Recognition | null {
+  if (browserSpeechChosen.value) void refreshBrowserSpeechAllowed()
   const Ctor = usableCtor()
   return Ctor ? new Ctor() : null
 }
@@ -104,7 +140,7 @@ export function browserSpeechInUse(): boolean {
 }
 
 function usableCtor(): RecognitionCtor | undefined {
-  if (!browserSpeechChosen.value || offline.value) return undefined
+  if (!browserSpeechPermitted.value || offline.value) return undefined
   const w = window as unknown as { SpeechRecognition?: RecognitionCtor; webkitSpeechRecognition?: RecognitionCtor }
   return w.SpeechRecognition ?? w.webkitSpeechRecognition
 }

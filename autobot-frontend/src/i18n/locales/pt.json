@@ -846,6 +846,9 @@
       "label": "Limpar o áudio do microfone",
       "hint": "Cancelamento de eco, supressão de ruído e ganho automático, para que a voz do assistente nos seus alto-falantes não seja ouvida como a sua. Desative com fones de ouvido ou um microfone de estúdio."
     },
+    "browserSpeech": {
+      "notAllowed": "O administrador não permitiu o reconhecimento de voz do navegador."
+    },
     "costUnknown": "Desconhecido",
     "costUnknownSessions": "Não contabilizadas: {count} de custo desconhecido",
     "tryOut": {

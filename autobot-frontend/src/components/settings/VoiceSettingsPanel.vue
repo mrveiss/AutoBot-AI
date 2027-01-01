@@ -25,18 +25,26 @@ VoiceSettingsPanel.vue - Voice profile selection and management (#1054)
     </label>
     <p :id="micHintId" class="m-0 px-[var(--spacing-md)] pb-[var(--spacing-sm)] text-sm text-secondary">{{ $t('voice.micProcessing.hint') }}</p>
 
-    <!-- The browser's own recogniser may send speech to its vendor: only on the user's choice (#20094) -->
-    <label class="voice-item">
-      <input
-        type="checkbox"
-        data-testid="browser-speech"
-        :checked="browserSpeechChosen"
-        :aria-describedby="browserSpeechHintId"
-        @change="onBrowserSpeechChange"
-      />
-      <span class="voice-name">{{ $t('voice.browserSpeech.label') }}</span>
-    </label>
-    <p :id="browserSpeechHintId" class="m-0 px-[var(--spacing-md)] pb-[var(--spacing-sm)] text-sm text-secondary">{{ $t('voice.browserSpeech.hint') }}</p>
+    <!-- The browser's own recogniser may send speech to its vendor: only where an administrator allows it (#24219),
+         and then only on the user's choice (#20094). Nothing is said while the permission is not known. -->
+    <template v-if="browserSpeechAllowed">
+      <label class="voice-item">
+        <input
+          type="checkbox"
+          data-testid="browser-speech"
+          :checked="browserSpeechChosen"
+          :aria-describedby="browserSpeechHintId"
+          @change="onBrowserSpeechChange"
+        />
+        <span class="voice-name">{{ $t('voice.browserSpeech.label') }}</span>
+      </label>
+      <p :id="browserSpeechHintId" class="m-0 px-[var(--spacing-md)] pb-[var(--spacing-sm)] text-sm text-secondary">{{ $t('voice.browserSpeech.hint') }}</p>
+    </template>
+    <p
+      v-else-if="browserSpeechAllowed === false"
+      data-testid="browser-speech-not-allowed"
+      class="m-0 px-[var(--spacing-md)] pb-[var(--spacing-sm)] text-sm text-secondary"
+    >{{ $t('voice.browserSpeech.notAllowed') }}</p>
 
     <div class="voice-list" v-if="!loading">
       <!-- Default (no profile) -->
@@ -197,7 +205,12 @@ import { useVoiceProfiles, type ConsentAttestation } from '@/composables/useVoic
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { createLogger } from '@/utils/debugUtils'
 import { recordingName } from '@/utils/recordingName'
-import { browserSpeechChosen, setBrowserSpeechChosen } from '@/composables/browserSpeech'
+import {
+  browserSpeechAllowed,
+  browserSpeechChosen,
+  refreshBrowserSpeechAllowed,
+  setBrowserSpeechChosen,
+} from '@/composables/browserSpeech'
 import { micAudioProcessing, openMicStream, setMicAudioProcessing } from '@/composables/micCapture'
 
 const logger = createLogger('VoiceSettingsPanel')
@@ -247,6 +260,7 @@ let recordedChunks: Blob[] = []
 onMounted(() => {
   fetchVoices()
   fetchPersonalityVoice()
+  void refreshBrowserSpeechAllowed()
 })
 
 function triggerFileUpload() {

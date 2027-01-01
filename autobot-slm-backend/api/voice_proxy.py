@@ -63,7 +63,10 @@ _CHOICE_BODY = {
             "application/json": {
                 "schema": {
                     "type": "object",
-                    "properties": {"choice": {"anyOf": [{"type": "string"}, {"type": "null"}]}},
+                    "properties": {
+                        "choice": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                        "browser_recogniser_allowed": {"anyOf": [{"type": "boolean"}, {"type": "null"}]},
+                    },
                 }
             }
         },

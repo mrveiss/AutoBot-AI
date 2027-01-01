@@ -82,7 +82,16 @@ def read_choice_file(path: Path, key: str) -> Optional[str]:
     return value
 
 
-def write_choice_file(path: Path, key: str, value: Optional[str]) -> None:
+def write_choice_file(path: Path, key: str, value: Optional[str], flags: Optional[dict[str, bool]] = None) -> None:
     """Replace the choice file in one step, one writer at a time across processes. BLOCKING."""
     with exclusive_file_lock(path):
-        write_atomically(path, json.dumps({key: value}) + "\n")
+        write_atomically(path, json.dumps({key: value, **(flags or {})}) + "\n")
+
+
+def read_flag_file(path: Path, key: str) -> bool:
+    """Whether *key* is ``true`` in the choice file *path*; anything else, an unreadable file too, is no. BLOCKING."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return json.load(handle).get(key) is True
+    except (OSError, ValueError, AttributeError):
+        return False

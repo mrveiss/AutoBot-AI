@@ -847,6 +847,9 @@
       "label": "Attīrīt mikrofona skaņu",
       "hint": "Atbalss slāpēšana, trokšņu slāpēšana un automātiska pastiprināšana, lai asistenta balss no jūsu skaļruņiem netiktu uztverta kā jūsējā. Izslēdziet, ja lietojat austiņas vai studijas mikrofonu."
     },
+    "browserSpeech": {
+      "notAllowed": "Administrators nav atļāvis pārlūka runas atpazīšanu."
+    },
     "costUnknown": "Nezināmas",
     "costUnknownSessions": "Nav ieskaitītas: {count} ar nezināmām izmaksām",
     "tryOut": {

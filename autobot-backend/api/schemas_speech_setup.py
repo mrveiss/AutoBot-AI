@@ -23,13 +23,19 @@ class SpeechSetup(BaseModel):
     #: None: not configured. "local": on AutoBot's own servers. Else the external provider's id.
     choice: Optional[str]
     providers: list[SpeechProviderState]
+    #: The administrator allowed the browser's own recogniser (#24219).
+    browser_recogniser_allowed: bool = False
 
 
 class SpeechSetupStatus(BaseModel):
     configured: bool
     #: True while audio is sent to a company outside AutoBot.
     external: bool
+    #: False: no browser may use its own recogniser, whatever its user chose (#24219).
+    browser_recogniser_allowed: bool = False
 
 
 class SpeechChoice(BaseModel):
     choice: Optional[str] = None
+    #: None: leave it as it is.
+    browser_recogniser_allowed: Optional[bool] = None

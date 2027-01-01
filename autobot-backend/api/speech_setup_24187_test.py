@@ -30,7 +30,7 @@ def test_the_service_key_is_admitted_by_name_on_the_read_route_only():
 @pytest.mark.parametrize("choice", [None, "local", "deepgram"])
 async def test_the_choice_is_saved_and_answered_as_saved(monkeypatch, choice):
     saved = []
-    monkeypatch.setattr(selection, "_store", saved.append)
+    monkeypatch.setattr(selection, "_store", lambda value, _allow=None: saved.append(value))
     monkeypatch.setattr(selection, "recognition_choice", lambda: choice)
     monkeypatch.setattr(selection, "list_available_providers", lambda: [])
     monkeypatch.setattr(speech_setup, "audit_log_from_request", AsyncMock())
@@ -77,7 +77,7 @@ async def test_the_key_state_is_read_off_the_event_loop(monkeypatch):
 @pytest.mark.parametrize("name", ["", "unheard-of"])
 async def test_a_name_that_is_no_providers_is_refused_and_nothing_is_saved(monkeypatch, name):
     saved = []
-    monkeypatch.setattr(selection, "_store", saved.append)
+    monkeypatch.setattr(selection, "_store", lambda value, _allow=None: saved.append(value))
 
     with pytest.raises(HTTPException) as refused:
         await speech_setup.choose_speech_recognition(speech_setup.SpeechChoice(choice=name), MagicMock())

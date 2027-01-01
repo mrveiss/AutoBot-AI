@@ -19,7 +19,7 @@ vi.mock('@/utils/ApiClient', () => ({ default: {
   },
 } }))
 
-import { browserSpeechChosen } from '@/composables/browserSpeech'
+import { browserSpeechAllowed, browserSpeechChosen } from '@/composables/browserSpeech'
 import VoiceStateRing from '../VoiceStateRing.vue'
 import VoiceMicButton from '../VoiceMicButton.vue'
 import VoiceConversationNotices from '../VoiceConversationNotices.vue'
@@ -91,6 +91,7 @@ describe('VoiceConversationNotices (#22349)', () => {
     expect(wrapper.text()).not.toContain('chat.voice.walkieTalkieFallback')
     vi.stubGlobal('SpeechRecognition', class {})
     browserSpeechChosen.value = true
+    browserSpeechAllowed.value = true
     await nextTick()
     expect(wrapper.text()).toContain('chat.voice.walkieTalkieFallback')
     browserSpeechChosen.value = false

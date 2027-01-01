@@ -63,6 +63,6 @@ describe('SpeechRecognitionSettings', () => {
     expect(saveChoice).not.toHaveBeenCalled()
     await wrapper.find('[data-test="save"]').trigger('click')
 
-    expect(saveChoice).toHaveBeenCalledWith(null)
+    expect(saveChoice).toHaveBeenCalledWith(null, false)
   })
 })

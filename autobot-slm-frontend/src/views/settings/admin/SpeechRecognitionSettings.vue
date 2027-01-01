@@ -17,12 +17,18 @@ const api = useSpeechSetupApi()
 
 const setup = ref<SpeechSetup | null>(null)
 const picked = ref(NOT_CONFIGURED)
+const allowBrowser = ref(false)
 const loading = ref(false)
 const saving = ref(false)
 const saved = ref(false)
 const error = ref<string | null>(null)
 
-const changed = computed(() => !!setup.value && picked.value !== (setup.value.choice ?? NOT_CONFIGURED))
+const changed = computed(
+  () =>
+    !!setup.value &&
+    (picked.value !== (setup.value.choice ?? NOT_CONFIGURED) ||
+      allowBrowser.value !== (setup.value.browser_recogniser_allowed === true))
+)
 
 /** A saved provider the list does not offer (set on the server) is still shown, and as external. */
 const external = computed(() => {
@@ -35,6 +41,7 @@ const external = computed(() => {
 function show(next: SpeechSetup) {
   setup.value = next
   picked.value = next.choice ?? NOT_CONFIGURED
+  allowBrowser.value = next.browser_recogniser_allowed === true
 }
 
 async function load(): Promise<void> {
@@ -54,7 +61,7 @@ async function save(): Promise<void> {
   saved.value = false
   error.value = null
   try {
-    show(await api.saveChoice(picked.value || null))
+    show(await api.saveChoice(picked.value || null, allowBrowser.value))
     saved.value = true
   } catch (e: unknown) {
     error.value = autobotApiErrorMessage(e, t('settings.admin.speechRecognitionSettings.failedToSave'))
@@ -105,6 +112,13 @@ onMounted(load)
         </span>
       </label>
       <p class="text-xs text-autobot-text-tertiary">{{ t('settings.admin.speechRecognitionSettings.stillLocal') }}</p>
+      <label class="flex items-start gap-3 border-t border-autobot-border pt-4">
+        <input v-model="allowBrowser" type="checkbox" role="switch" data-test="allow-browser" class="mt-1" />
+        <span>
+          <span class="block text-sm font-semibold text-autobot-text-primary">{{ t('settings.admin.speechRecognitionSettings.allowBrowser') }}</span>
+          <span class="block text-xs text-autobot-text-tertiary">{{ t('settings.admin.speechRecognitionSettings.allowBrowserHint') }}</span>
+        </span>
+      </label>
       <BaseButton data-test="save" :disabled="!changed || saving" @click="save">
         {{ t(`settings.admin.speechRecognitionSettings.${saving ? 'saving' : 'save'}`) }}
       </BaseButton>

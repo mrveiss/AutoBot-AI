@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
-/** No voice mode starts the browser's recogniser unless the user has chosen it (#20094). */
+/** No voice mode starts the browser's recogniser unless the user has chosen it (#20094); here it is allowed. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 
@@ -50,11 +50,15 @@ vi.mock('@/composables/useRealtimeVoice', () => ({
 }))
 vi.mock('@/models/controllers', () => ({ useChatController: () => ({ sendMessage: m.sendMessage }) }))
 vi.mock('@/stores/useChatStore', () => ({ useChatStore: () => ({ sessions: [], currentSessionId: null }) }))
-vi.mock('@/utils/ApiClient', () => ({ default: { callRaw: vi.fn() } }))
+vi.mock('@/utils/ApiClient', () => ({
+  default: { callRaw: vi.fn(), call: vi.fn() },
+}))
 vi.mock('@/config/AppConfig.js', () => ({ default: { getTimeout: () => 1000 } }))
 
 import apiClient from '@/utils/ApiClient'
-import { browserRecogniser, browserSpeechChosen, browserSpeechFor, setBrowserSpeechChosen } from '../browserSpeech'
+import {
+  browserRecogniser, browserSpeechAllowed, browserSpeechChosen, browserSpeechFor, setBrowserSpeechChosen,
+} from '../browserSpeech'
 import { _resetForTests, useVoiceConversation, type ConversationMode } from '../useVoiceConversation'
 import { MAX_UTTERANCE_MS } from '../localSpeech'
 import { FakeRecorder, installMicrophone, removeMicrophone } from './microphoneFake'
@@ -92,6 +96,8 @@ beforeEach(() => {
   _resetForTests()
   setBrowserSpeechChosen(false) // also forgets an earlier 'no network'
   browserSpeechFor('ada')
+  browserSpeechAllowed.value = true
+  vi.mocked(apiClient.call).mockResolvedValue({ browser_recogniser_allowed: true } as never)
   FakeRecognition.made = []
   FakeRecognition.late = false
   win.SpeechRecognition = FakeRecognition
@@ -345,6 +351,7 @@ describe('on a shared computer', () => {
     browserSpeechFor('grace')
     expect(browserRecogniser()).toBeNull()
     browserSpeechFor('ada')
+    browserSpeechAllowed.value = true // asked again after a sign-in
     expect(browserRecogniser()).not.toBeNull()
   })
 

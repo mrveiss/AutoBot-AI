@@ -12,7 +12,7 @@ import { useI18n } from 'vue-i18n'
 import { useToast } from '@autobot/ui'
 import { createLogger } from '@/utils/debugUtils'
 import {
-  browserLanguageTag, browserRecogniser, browserSpeechChosen, browserSpeechOffline, type Recognition, type SpeechResultEvent,
+  browserLanguageTag, browserRecogniser, browserSpeechOffline, browserSpeechPermitted, type Recognition, type SpeechResultEvent,
 } from '@/composables/browserSpeech'
 import { canRecord, isMicRefusal, maxUtteranceMinutes, recordUtterance, transcribeSpeech } from '@/composables/localSpeech'
 import { canOpenMic } from '@/composables/micCapture'
@@ -204,9 +204,9 @@ export function useComposerVoice(messageText: Ref<string>) {
     }
   }
 
-  // #20094: the user withdrew the browser's engine while it was listening
-  watch(browserSpeechChosen, (chosen) => {
-    if (!chosen && dictation?.engine === 'browser') abortDictation()
+  // #20094, #24219: the browser's engine was withdrawn while it was listening
+  watch(browserSpeechPermitted, (permitted) => {
+    if (!permitted && dictation?.engine === 'browser') abortDictation()
   }, { flush: 'sync' }) // at once: a choice given back within the same step would otherwise pass unseen
 
   // Leaving the composer ends capture for good, so no final result is delivered afterwards.

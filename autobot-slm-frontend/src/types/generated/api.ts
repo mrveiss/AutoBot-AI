@@ -25900,6 +25900,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    browser_recogniser_allowed?: boolean | null;
                     choice?: string | null;
                 } & {
                     [key: string]: unknown;

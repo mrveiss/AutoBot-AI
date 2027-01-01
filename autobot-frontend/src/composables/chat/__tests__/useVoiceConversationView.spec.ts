@@ -11,7 +11,7 @@ vi.mock('vue-i18n', async (importOriginal) => ({
 }))
 
 import { useVoiceConversationView, VOICE_HINT_KEYS } from '../useVoiceConversationView'
-import { browserSpeechChosen } from '@/composables/browserSpeech'
+import { browserSpeechAllowed, browserSpeechChosen } from '@/composables/browserSpeech'
 import type { ConversationMode, ConversationState } from '@/composables/useVoiceConversation'
 
 const PANEL = VOICE_HINT_KEYS.panel
@@ -59,6 +59,7 @@ describe('useVoiceConversationView (#22349)', () => {
     expect(view.showInsecureContextWarning.value).toBe(true) // #20094: AutoBot's own recognition records
     vi.stubGlobal('SpeechRecognition', class {})
     browserSpeechChosen.value = true
+    browserSpeechAllowed.value = true
     expect(view.showInsecureContextWarning.value).toBe(false)
     voice.mode.value = 'hands-free'
     expect(view.showInsecureContextWarning.value).toBe(true)

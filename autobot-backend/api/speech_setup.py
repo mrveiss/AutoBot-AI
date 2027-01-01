@@ -32,15 +32,23 @@ _SLM = "slm-voice-proxy"
 
 async def _setup() -> SpeechSetup:
     providers = await asyncio.to_thread(selection.list_available_providers)  # #23409: reads the vault
-    return SpeechSetup(choice=await asyncio.to_thread(selection.recognition_choice), providers=providers)
+    return SpeechSetup(
+        choice=await asyncio.to_thread(selection.recognition_choice),
+        providers=providers,
+        browser_recogniser_allowed=await asyncio.to_thread(selection.browser_recogniser_allowed),
+    )
 
 
 @router.get("/status", response_model=SpeechSetupStatus)
 @with_error_handling(category=ErrorCategory.SERVER_ERROR, operation="speech_setup_status", error_code_prefix="VOICE")
 async def speech_setup_status(_user: dict = Depends(get_current_user)) -> SpeechSetupStatus:
-    """Whether recognition is configured, and whether audio leaves AutoBot; for every signed-in user."""
+    """Whether recognition is configured, whether audio leaves AutoBot, and whether browsers may recognise."""
     choice = await asyncio.to_thread(selection.recognition_choice)
-    return SpeechSetupStatus(configured=choice is not None, external=choice not in (None, selection.LOCAL))
+    return SpeechSetupStatus(
+        configured=choice is not None,
+        external=choice not in (None, selection.LOCAL),
+        browser_recogniser_allowed=await asyncio.to_thread(selection.browser_recogniser_allowed),
+    )
 
 
 @router.get("", response_model=SpeechSetup, dependencies=[Depends(check_admin_permission)])
@@ -56,10 +64,16 @@ async def read_speech_setup() -> SpeechSetup:
 async def choose_speech_recognition(body: SpeechChoice, request: Request) -> SpeechSetup:
     """Save the choice; it holds for every backend worker at once."""
     try:
-        await asyncio.to_thread(selection.set_recognition_choice, body.choice)
+        await asyncio.to_thread(selection.set_recognition_choice, body.choice, body.browser_recogniser_allowed)
     except PassThroughError:
         raise  # a refused settings write is a ValueError too, and not a bad choice (#23738)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="unknown_provider") from exc
-    await audit_log_from_request(request, operation="speech_recognition.choose", resource=body.choice or "unset")
+    allowed = await asyncio.to_thread(selection.browser_recogniser_allowed)
+    await audit_log_from_request(
+        request,
+        operation="speech_recognition.choose",
+        resource=body.choice or "unset",
+        details={"browser_recogniser_allowed": allowed},
+    )
     return await _setup()

@@ -2896,6 +2896,8 @@
         "localHint": "Recognition runs on AutoBot's servers; audio stays on AutoBot.",
         "externalHint": "Audio is sent to {name}, a company outside AutoBot.",
         "noKey": "No key is stored for this provider. Until one is stored on AutoBot, speech is not recognised.",
+        "allowBrowser": "Allow the browser's own speech recogniser",
+        "allowBrowserHint": "Users can then switch it on in their voice settings. It may send their audio to the browser maker's servers on the internet.",
         "stillLocal": "With a provider chosen, AutoBot's own servers do not recognise speech in its place when it cannot.",
         "save": "Save",
         "saving": "Saving...",

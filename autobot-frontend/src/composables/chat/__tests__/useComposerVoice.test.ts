@@ -21,11 +21,13 @@ vi.mock('@autobot/ui', async (importOriginal) => ({
 }))
 
 vi.mock('@/composables/usePreferences', () => ({ usePreferences: () => ({ language: { value: 'lv' } }) }))
-vi.mock('@/utils/ApiClient', () => ({ default: { callRaw: vi.fn() } }))
+vi.mock('@/utils/ApiClient', () => ({
+  default: { callRaw: vi.fn(), call: vi.fn() },
+}))
 vi.mock('@/config/AppConfig.js', () => ({ default: { getTimeout: () => 1000 } }))
 
 import apiClient from '@/utils/ApiClient'
-import { browserSpeechChosen, setBrowserSpeechChosen } from '@/composables/browserSpeech'
+import { browserSpeechAllowed, browserSpeechChosen, setBrowserSpeechChosen } from '@/composables/browserSpeech'
 import { FakeRecorder, installMicrophone, removeMicrophone } from '@/composables/__tests__/microphoneFake'
 import { useComposerVoice } from '../useComposerVoice'
 
@@ -50,6 +52,8 @@ beforeEach(() => {
   showToast.mockReset()
   FakeRecognition.last = null
   win.SpeechRecognition = FakeRecognition
+  browserSpeechAllowed.value = true
+  vi.mocked(apiClient.call).mockResolvedValue({ browser_recogniser_allowed: true } as never)
 })
 afterEach(() => {
   setBrowserSpeechChosen(false) // also forgets an earlier 'no network'

@@ -23,7 +23,13 @@ from voice_processing.providers.cloud.assemblyai_provider import AssemblyAIProvi
 from voice_processing.providers.cloud.deepgram_provider import DeepgramProvider
 from voice_processing.providers.cloud.google_provider import GoogleSpeechProvider
 from voice_processing.providers.lv.tilde_provider import TildeProvider
-from voice_processing.saved_choice import SavedChoiceUnreadable, read_choice, read_choice_file, write_choice_file
+from voice_processing.saved_choice import (
+    SavedChoiceUnreadable,
+    read_choice,
+    read_choice_file,
+    read_flag_file,
+    write_choice_file,
+)
 
 logger = get_logger(__name__)
 
@@ -31,6 +37,8 @@ logger = get_logger(__name__)
 _CHOICE_FILE = "speech_recognition.json"
 #: The key in that file.
 _KEY = "asr_provider"
+#: Beside it: whether the administrator allowed the browser's own recogniser (#24219). Absent means not allowed.
+_BROWSER_KEY = "browser_recogniser_allowed"
 #: Where the choice was kept before: a value in the general settings, read once to take it over.
 _EARLIER_SETTING = "transcriber.asr_provider"
 #: Kept with the data, not the settings: the earlier choice has been taken over, which happens once.
@@ -146,11 +154,17 @@ def _stored() -> Optional[str]:
         return _UNREADABLE
 
 
-def _store(value: str) -> None:
-    """Save *value* as the choice, for every process at once. BLOCKING."""
+def browser_recogniser_allowed() -> bool:
+    """Whether the administrator allowed the browser's own recogniser, which may send audio outside. BLOCKING."""
+    return read_flag_file(_choice_path(), _BROWSER_KEY)
+
+
+def _store(value: str, allow_browser: Optional[bool] = None) -> None:
+    """Save *value* as the choice, for every process at once; *allow_browser* None keeps that answer. BLOCKING."""
     path = _choice_path()
     with exclusive_file_lock(path):
-        write_choice_file(path, _KEY, value)
+        allowed = browser_recogniser_allowed() if allow_browser is None else allow_browser
+        write_choice_file(path, _KEY, value, {_BROWSER_KEY: allowed})
         _record_take_over()  # a saved choice is never replaced by an earlier one
 
 
@@ -177,21 +191,21 @@ def recognition_choice() -> Optional[str]:
     return chosen
 
 
-def set_recognition_choice(choice: Optional[str]) -> None:
+def set_recognition_choice(choice: Optional[str], allow_browser: Optional[bool] = None) -> None:
     """Save *choice* for every process: None (not configured), ``LOCAL`` or a provider id. BLOCKING."""
     if choice is None:
-        _store(_UNSET)
+        _store(_UNSET, allow_browser)
         logger.info("Speech recognition is now not configured")
         return
-    set_active_asr_provider(None if choice == LOCAL else choice)
+    set_active_asr_provider(None if choice == LOCAL else choice, allow_browser)
 
 
-def set_active_asr_provider(provider_id: Optional[str]) -> None:
+def set_active_asr_provider(provider_id: Optional[str], allow_browser: Optional[bool] = None) -> None:
     """Save the choice for every process; None saves "none", which the environment cannot override. BLOCKING."""
     valid = [*_PROVIDER_MAP, *_OTHER_EXTERNAL]
     if provider_id is not None and provider_id not in valid:
         raise ValueError(f"Unknown provider: {provider_id!r}. Valid: {valid}")
-    _store(provider_id or _NONE)
+    _store(provider_id or _NONE, allow_browser)
     logger.info("Active cloud ASR provider set to: %s", provider_id or "(none)")
 
 

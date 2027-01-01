@@ -75429,6 +75429,8 @@ export interface components {
         SpeechChoice: {
             /** Choice */
             choice?: string | null;
+            /** Browser Recogniser Allowed */
+            browser_recogniser_allowed?: boolean | null;
         } & {
             [key: string]: unknown;
         };
@@ -75451,6 +75453,11 @@ export interface components {
             choice: string | null;
             /** Providers */
             providers: components["schemas"]["SpeechProviderState"][];
+            /**
+             * Browser Recogniser Allowed
+             * @default false
+             */
+            browser_recogniser_allowed: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -75460,6 +75467,11 @@ export interface components {
             configured: boolean;
             /** External */
             external: boolean;
+            /**
+             * Browser Recogniser Allowed
+             * @default false
+             */
+            browser_recogniser_allowed: boolean;
         } & {
             [key: string]: unknown;
         };

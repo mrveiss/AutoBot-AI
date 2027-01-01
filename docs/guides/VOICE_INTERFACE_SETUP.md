@@ -106,8 +106,10 @@ hands-free, walkie-talkie, full-duplex and dictation in the chat box.
 ### The browser's own recognition
 
 A browser may have speech recognition of its own, which can send the recording to the browser maker's servers. AutoBot
-does not use it unless the user turns on **Use the browser's speech recognition** in the voice settings (off by
-default, kept per person and browser). It then serves walkie-talkie, full-duplex and dictation; hands-free always uses AutoBot's.
+does not use it unless an administrator has turned on **Allow the browser's own speech recogniser** on the SLM's speech
+recognition page (off by default, for the whole installation) and the user has then turned on **Use the browser's speech
+recognition** in the voice settings (off by default, kept per person and browser). It then serves walkie-talkie,
+full-duplex and dictation; hands-free always uses AutoBot's.
 If the browser's recognition has no network, AutoBot's own takes over; the other way round never happens.
 
 AutoBot's own recognition records through the browser's microphone access, which needs a trusted HTTPS certificate.

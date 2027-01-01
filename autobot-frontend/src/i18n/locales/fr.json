@@ -827,6 +827,9 @@
       "label": "Nettoyer l'audio du micro",
       "hint": "Annulation d'écho, réduction du bruit et gain automatique, pour que la voix de l'assistant dans vos haut-parleurs ne soit pas entendue comme la vôtre. Désactivez-le avec un casque ou un micro de studio."
     },
+    "browserSpeech": {
+      "notAllowed": "Votre administrateur n'a pas autorisé la reconnaissance vocale du navigateur."
+    },
     "costUnknown": "Inconnu",
     "costUnknownSessions": "Non comptées : {count} au coût inconnu",
     "tryOut": {

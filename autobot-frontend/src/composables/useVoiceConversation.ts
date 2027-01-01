@@ -7,7 +7,7 @@
  * useVoiceConversation.ts - Voice conversation state machine (#1029, #1030, #1031)
  * Manages walkie-talkie, hands-free, and full-duplex voice conversation modes.
  * Every mode but realtime recognises speech with AutoBot's own model; walkie-talkie and full-duplex use the
- * browser's recogniser instead only when the user has chosen it (#20094).
+ * browser's recogniser instead only when allowed (#24219) and chosen by the user (#20094).
  * Hands-free and full-duplex find each utterance with Silero VAD (#1030).
  * Full-duplex adds WebSocket signaling + AudioWorklet VAD for barge-in (#1031).
  */
@@ -22,7 +22,7 @@ import { useChatStore } from '@/stores/useChatStore'
 import { usePreferences } from '@/composables/usePreferences'
 import { createLogger } from '@/utils/debugUtils'
 import { canOpenMic, openMicStream } from '@/composables/micCapture'
-import { browserLanguageTag, browserRecogniser, browserSpeechChosen, browserSpeechOffline, type Recognition } from '@/composables/browserSpeech'
+import { browserLanguageTag, browserRecogniser, browserSpeechOffline, browserSpeechPermitted, type Recognition } from '@/composables/browserSpeech'
 import { canRecord, isMicRefusal, maxUtteranceMinutes, recordUtterance, transcribeSpeech, type UtteranceRecording } from '@/composables/localSpeech'
 import { type TranscriptionNotice, linked, withNotice } from '@/composables/transcriber/queuedTranscription'
 import { shapeForSpeech } from '@/utils/ttsSentences'
@@ -360,7 +360,7 @@ function _startListeningInternal(): void {
   else _startRecording()
 }
 
-/** Listen with the browser's own recogniser, which the user has chosen. */
+/** Listen with the browser's own recogniser, which is allowed and chosen. */
 function _startBrowserRecognition(recogniser: Recognition): void {
   _recognition = recogniser
   _stopAsked = false
@@ -752,9 +752,9 @@ watch(prefLanguage, (newLang) => {
   logger.debug('Language preference changed:', newLang)
 })
 
-// #20094: the user withdrew the browser's engine while it was listening: stop it now, go on with AutoBot's own
-watch(browserSpeechChosen, (chosen) => {
-  if (chosen || !_recognition) return
+// #20094, #24219: the browser's engine was withdrawn while listening: stop it now, go on with AutoBot's own
+watch(browserSpeechPermitted, (permitted) => {
+  if (permitted || !_recognition) return
   _stopRecognition()
   _resumeAutoListening()
 }, { flush: 'sync' }) // at once: a choice given back within the same step would otherwise pass unseen

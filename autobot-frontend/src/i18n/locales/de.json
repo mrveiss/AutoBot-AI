@@ -830,6 +830,9 @@
       "label": "Mikrofonton bereinigen",
       "hint": "Echounterdrückung, Rauschunterdrückung und automatische Verstärkung, damit die Stimme des Assistenten aus Ihren Lautsprechern nicht als Ihre erkannt wird. Bei Headset oder Studiomikrofon ausschalten."
     },
+    "browserSpeech": {
+      "notAllowed": "Ihr Administrator hat die Spracherkennung des Browsers nicht zugelassen."
+    },
     "costUnknown": "Unbekannt",
     "costUnknownSessions": "Nicht mitgezählt: {count} mit unbekannten Kosten",
     "tryOut": {
