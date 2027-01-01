@@ -5,21 +5,24 @@
 """The NPU worker's shared client, pool and queue are handed out only once set up (#24257, #22597)."""
 
 import asyncio
-from pathlib import Path
 
 import pytest
 
-import npu_integration
+from autobot_shared.paths import project_root
+from autobot_shared.testkit.module_loader import load_module_from_path
+
+# Loaded by its path: the backend has an ``npu_integration`` of its own. It stands here because pytest does not
+# collect the worker's tree.
+npu_integration = load_module_from_path(
+    "npu_worker_integration_24257",
+    project_root() / "autobot-npu-worker" / "core" / "npu_integration.py",
+    register=False,
+)
 
 GETTERS = [
     (npu_integration.get_npu_client, "NPUWorkerClient", "check_health"),
     (npu_integration.get_npu_pool, "NPUWorkerPool", "start_health_monitor"),
 ]
-
-
-def test_the_module_under_test_is_the_worker_one():
-    """The backend has an ``npu_integration`` too, and the worker's conftest puts both on the path."""
-    assert Path(npu_integration.__file__).resolve().parent == Path(__file__).resolve().parent
 
 
 @pytest.mark.parametrize("getter,class_name,setup_name", GETTERS)
