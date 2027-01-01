@@ -416,11 +416,12 @@ async def analyze_declarations(request: CodeAnalyticsRequest, user=Depends(get_c
         if index_failed(index_result):
             raise HTTPException(status_code=500, detail="Failed to index codebase")
 
-        analysis_results, capped = await analyze_all_declarations(_get_code_search_agent(), request.source_id)
+        agent = _get_code_search_agent()
+        analysis_results, capped, files = await analyze_all_declarations(agent, request.source_id, root)
 
         return JSONResponse(
             status_code=200,
-            content=build_declarations_summary(analysis_results, capped, request.root_path, request.source_id),
+            content=build_declarations_summary(analysis_results, capped, files, request.root_path, request.source_id),
         )
 
     except Exception as e:

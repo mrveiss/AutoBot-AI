@@ -281,6 +281,12 @@ class _FakeRedis:
     def scard(self, key):
         return len(self.data.get(key, ()))
 
+    def delete(self, key):
+        self.data.pop(key, None)
+
+    def srem(self, key, member):
+        self.data.get(key, set()).discard(member)
+
     def keys(self, pattern):
         import fnmatch
 
@@ -335,8 +341,8 @@ async def test_two_roots_with_the_same_relative_path_are_both_retrievable(tmp_pa
 
     file_keys = sorted(agent.redis_client.keys("autobot:code:index:source_id:*:file:*"))
     assert file_keys == [
-        "autobot:code:index:source_id:src-a:file:pkg/mod.py",
-        "autobot:code:index:source_id:src-b:file:pkg/mod.py",
+        f"autobot:code:index:source_id:src-a:file:{roots['a']}/pkg/mod.py",
+        f"autobot:code:index:source_id:src-b:file:{roots['b']}/pkg/mod.py",
     ]
     with patch("agents.npu_code_search_agent.validate_path", identity):
         found_a = await agent._search_exact("only_in_a", None, 10, "src-a")
@@ -389,7 +395,7 @@ async def test_get_index_status_scopes_its_key_patterns_to_one_source():
     agent.redis_async_client = MagicMock(scan_iter=scan_iter)
     await agent.get_index_status("src-a")
     patterns = seen
-    assert any("src-a" in p for p in patterns if "file:" in p or "lang:" in p)
+    assert any("src-a" in p for p in patterns if "file:" in p or "language:" in p)
     assert not any("source_id:*" in p for p in patterns)
     assert all("src-a" in p for p in patterns)  # the search-cache count is the source's own too
     with pytest.raises(TypeError):

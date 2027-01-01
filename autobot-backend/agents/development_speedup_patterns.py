@@ -4,9 +4,8 @@
 # Author: mrveiss
 """The built-in patterns of the development speed-up analyses (#24409).
 
-Each is matched over a whole file with ``^``/``$`` per line. Every repetition is bounded, or is followed by
-something its own characters cannot start, so the cost stays linear on ordinary text. They are heuristics:
-a match inside a string literal counts.
+Each is matched over a whole file with ``^``/``$`` per line, and a repetition that can cross lines is
+bounded. They are heuristics: a match inside a one-line string literal counts.
 """
 
 import re
@@ -15,8 +14,8 @@ from dataclasses import dataclass
 from agents.npu_code_search_scan import ScanPattern
 
 
-def _pattern(regex: str, language: str | None = "python", max_hits: int = 50) -> ScanPattern:
-    return ScanPattern(re.compile(regex, re.MULTILINE), language, max_hits)
+def _pattern(regex: str, language: str | None = "python", max_hits: int = 50, code_only: bool = False) -> ScanPattern:
+    return ScanPattern(re.compile(regex, re.MULTILINE), language, max_hits, code_only)
 
 
 @dataclass(frozen=True)
@@ -34,12 +33,15 @@ TODO_PATTERN_NAME = "TODO/FIXME Comments"
 ANTI_PATTERNS = (
     NamedPattern(
         "Exception Handling Anti-pattern",  # an except whose body starts with pass
-        _pattern(r"^[ \t]*except\b[^\n:]{0,200}:(?:[ \t]*(?:#[^\n]*)?\n)*[ \t]*pass\b"),
+        _pattern(r"^[ \t]*except\b[^\n:]{0,200}:(?:[ \t]*(?:#[^\n]*)?\n){0,200}[ \t]*pass\b"),
         "Consider logging exceptions or handling them specifically",
     ),
     NamedPattern(
         TODO_PATTERN_NAME,  # only in a comment
-        _pattern(r"(?:#|//|/\*|<!--|^[ \t]*\*)[^\n]{0,200}?\b(?:TODO|FIXME|HACK|XXX)\b", language=None),
+        _pattern(  # after a line's first comment marker, or on a block comment's continuation line
+            r"^(?:[ \t]*\*|(?:[^\n#/<]|/(?![/*])|<(?!!--))*+(?:#|//|/\*|<!--))[^\n]{0,200}?\b(?:TODO|FIXME|HACK|XXX)\b",
+            language=None,
+        ),
         "Address technical debt items",
     ),
     NamedPattern(
@@ -55,13 +57,14 @@ ANTI_PATTERNS = (
     NamedPattern(
         "Deep Nesting",  # a block opened four or more levels in
         _pattern(
-            r"^[ \t]{16,}(?:async[ \t]+)?(?:if|for|while|with|try)\b[^\n]{0,200}:[ \t]*(?:#[^\n]*)?$",
+            r"^(?=\t{4}|[ \t]{16})[ \t]++(?:async[ \t]+)?(?:if|for|while|with|try)\b[^\n]{0,200}:[ \t]*(?:#[^\n]*)?$",
+            code_only=True,
         ),
         "Consider extracting functions to reduce complexity",
     ),
     NamedPattern(
         "Star Imports",
-        _pattern(r"^[ \t]*from[ \t]+[\w.]+[ \t]+import[ \t]+\*"),
+        _pattern(r"^[ \t]*from[ \t]+[\w.]+[ \t]+import[ \t]+\*", code_only=True),
         "Use explicit imports instead of star imports",
     ),
 )
@@ -69,17 +72,18 @@ ANTI_PATTERNS = (
 DEAD_CODE_PATTERNS = (
     NamedPattern(
         "Code after return",  # the next statement at the same indentation as the return
-        _pattern(r"^([ \t]+)return\b[^\n]*\n(?:[ \t]*(?:#[^\n]*)?\n)*\1(?P<at>\w)"),
+        _pattern(r"^([ \t]+)return\b[^\n]*\n(?:[ \t]*(?:#[^\n]*)?\n){0,200}\1(?P<at>\w)", code_only=True),
     ),
     NamedPattern(
         "Unreachable except clause",  # after `except Exception`, unless it catches more than Exception
         _pattern(
-            r"^([ \t]*)except[ \t]+Exception\b[^\n]*\n(?:(?:\1[ \t]+[^ \t\n][^\n]*|[ \t]*)\n)*"
+            r"^([ \t]*)except[ \t]+Exception\b[^\n]*\n(?:(?:\1[ \t]+[^ \t\n][^\n]*|[ \t]*)\n){0,200}"
             r"\1(?P<at>except)\b(?![ \t]*:)"
-            r"(?![^\n:]{0,200}(?:BaseException|KeyboardInterrupt|SystemExit|GeneratorExit|CancelledError))"
+            r"(?![^\n:]{0,200}(?:BaseException|KeyboardInterrupt|SystemExit|GeneratorExit|CancelledError))",
+            code_only=True,
         ),
     ),
-    NamedPattern("Dead if conditions", _pattern(r"^[ \t]*(?:el)?if[ \t]+False[ \t]*:")),
+    NamedPattern("Dead if conditions", _pattern(r"^[ \t]*(?:el)?if[ \t]+False[ \t]*:", code_only=True)),
 )
 
 #: Four or more operands joined by the same operator, before the condition's colon.
@@ -88,13 +92,20 @@ COMPLEX_CONDITION_PATTERNS = {
     for word in ("and", "or")
 }
 
-CAMEL_CASE_FUNCTION = _pattern(r"^[ \t]*(?:async[ \t]+)?def[ \t]+_*[a-z][a-z0-9_]*[A-Z]\w*")
+#: Names a framework dictates (unittest hooks, ``visit_Name``, ``do_GET``) are not naming faults.
+CAMEL_CASE_FUNCTION = _pattern(
+    r"^[ \t]*(?:async[ \t]+)?def[ \t]+"
+    r"(?!(?:visit|do)_|(?:async)?(?:setUp|tearDown)(?:Class|Module)?\b|asyncSetUp\b|asyncTearDown\b)"
+    r"_*[a-z][a-z0-9_]*[A-Z]\w*",
+    code_only=True,
+)
 
 #: A def whose first statement line is not a string. A one-line ``def f(): ...`` is not looked at.
 MISSING_DOCSTRING = _pattern(
     r"^[ \t]*(?:async[ \t]+)?def[ \t]+\w+[ \t]*\((?:[^()]|\((?:[^()]|\([^()]{0,200}\)){0,500}\)){0,2000}\)"
     r"[ \t]*(?:->[^\n]{0,200}?)?:[ \t]*(?:#[^\n]*)?\n"
-    r"(?!(?:[ \t]*(?:#[^\n]*)?\n)*[ \t]*[rRuUbB]{0,2}[\"'])"
+    r"(?!(?:[ \t]*(?:#[^\n]*)?\n){0,200}[ \t]*[rRuUbB]{0,2}[\"'])",
+    code_only=True,
 )
 
-IMPORT_LINE = _pattern(r"^[ \t]*(?:from|import)[ \t][^\n]*", max_hits=1000)
+IMPORT_LINE = _pattern(r"^[ \t]*(?:from|import)[ \t][^\n]*", max_hits=1000, code_only=True)

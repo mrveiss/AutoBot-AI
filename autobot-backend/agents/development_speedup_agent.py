@@ -17,13 +17,14 @@ import hashlib
 import json
 import os
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
 import aiofiles
 
+from agents.development_speedup_duplicates import scan_duplicates
 from agents.development_speedup_patterns import (
     ANTI_PATTERNS,
     CAMEL_CASE_FUNCTION,
@@ -36,10 +37,12 @@ from agents.development_speedup_patterns import (
 from agents.npu_code_search_agent import get_npu_code_search
 from agents.npu_code_search_scan import (
     CodeIndexError,
+    FileCounts,
     PatternScan,
     ScanPattern,
     index_failed,
     scan_patterns,
+    too_large,
 )
 from api.source_scope import analysis_scope
 from autobot_shared.logging_manager import get_logger
@@ -51,17 +54,7 @@ logger = get_logger(__name__)
 
 # Issue #380: Module-level tuple for import statement prefixes
 _IMPORT_PREFIXES = ("import ", "from ")
-
-
-@dataclass
-class DuplicateCode:
-    """Represents duplicate code found in the codebase"""
-
-    content: str
-    locations: List[Tuple[str, int]]  # (file_path, line_number)
-    similarity_score: float
-    size_lines: int
-    hash_signature: str
+_WORD = re.compile(r"\w+")
 
 
 @dataclass
@@ -154,8 +147,8 @@ class DevelopmentSpeedupAgent:
         cache_key = f"{self.analysis_cache_prefix}{hashlib.md5(root_path.encode(), usedforsecurity=False).hexdigest()}"
         await asyncio.to_thread(self.redis_client.setex, cache_key, self.cache_ttl, json.dumps(report))
 
-    async def _scan_root(self, root_path: str, patterns: Dict[str, ScanPattern]) -> PatternScan:
-        """Index ``root_path`` alone, then match; this tool has no code source (#20402).
+    async def _index_root(self, root_path: str) -> str:
+        """Index ``root_path`` alone and return its scope; this tool has no code source (#20402).
 
         A root that cannot be indexed raises, so it never reads as "nothing found" (#24409).
         """
@@ -163,135 +156,51 @@ class DevelopmentSpeedupAgent:
         result = await self.npu_code_search.index_codebase(root_path, force_reindex=False, source_id=scope)
         if not os.path.isdir(root_path) or index_failed(result):
             raise CodeIndexError("The code index could not be built")
-        return await scan_patterns(self.npu_code_search, scope, patterns)
+        return scope
+
+    async def _scan_root(self, root_path: str, patterns: Dict[str, ScanPattern]) -> PatternScan:
+        """Index ``root_path``, then match over its files."""
+        scope = await self._index_root(root_path)
+        return await scan_patterns(self.npu_code_search, scope, patterns, root=root_path)
+
+    async def _run_sections(self, root_path: str) -> List[Any]:
+        """The six analyses at once, after ONE index run; a failed one cancels the rest (#24409)."""
+        await self._index_root(root_path)
+        tasks = [
+            asyncio.create_task(section(root_path))
+            for section in (
+                self.find_duplicate_code,
+                self.identify_code_patterns,
+                self.analyze_imports_and_dependencies,
+                self.detect_dead_code,
+                self.find_refactoring_opportunities,
+                self.analyze_code_quality_consistency,
+            )
+        ]
+        try:
+            return await asyncio.gather(*tasks)
+        except BaseException:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
 
     async def analyze_codebase_comprehensive(self, root_path: str) -> Dict[str, Any]:
         """Perform comprehensive codebase analysis (Issue #398: refactored)."""
         self.logger.info("Starting comprehensive codebase analysis: %s", root_path)
 
-        analysis_tasks = [
-            self.find_duplicate_code(root_path),
-            self.identify_code_patterns(root_path),
-            self.analyze_imports_and_dependencies(root_path),
-            self.detect_dead_code(root_path),
-            self.find_refactoring_opportunities(root_path),
-            self.analyze_code_quality_consistency(root_path),
-        ]
-
-        results = await asyncio.gather(*analysis_tasks)  # a failed section fails the analysis (#24409)
+        results = await self._run_sections(root_path)
         report = self._build_analysis_report(root_path, results)
         report["recommendations"] = self._generate_recommendations(report)
         await self._cache_analysis_report(root_path, report)
 
         return report
 
-    def _analyze_block_duplicates(
-        self, content: str, file_path: str, file_hashes: Dict[str, list], min_lines: int
-    ) -> None:
-        """Analyze file content for duplicate code blocks (Issue #334 - extracted helper)."""
-        lines = content.splitlines()
-        for i in range(len(lines) - min_lines + 1):
-            block = "\n".join(lines[i : i + min_lines])
-            block_normalized = self._normalize_code(block)
-
-            if len(block_normalized.strip()) <= 50:  # Skip trivial blocks
-                continue
-
-            block_hash = hashlib.sha256(block_normalized.encode()).hexdigest()
-            file_hashes[block_hash].append((file_path, i + 1, block))
-
-    def _analyze_function_duplicates(self, content: str, file_path: str, function_hashes: Dict[str, list]) -> None:
-        """Analyze AST for duplicate functions (Issue #334 - extracted helper)."""
-        try:
-            tree = ast.parse(content)
-        except SyntaxError as e:
-            self.logger.debug("Skipping file with syntax error: %s", e)
-            return
-
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.FunctionDef):
-                continue
-            func_source = ast.get_source_segment(content, node)
-            if not func_source:
-                continue
-            func_normalized = self._normalize_code(func_source)
-            func_hash = hashlib.sha256(func_normalized.encode()).hexdigest()
-            function_hashes[func_hash].append((file_path, node.lineno, func_source, node.name))
-
-    def _process_block_duplicates(self, file_hashes: Dict[str, list]) -> List["DuplicateCode"]:
-        """Process file-level duplicate hashes into results (Issue #334 - extracted helper)."""
-        duplicates = []
-        for block_hash, locations in file_hashes.items():
-            if len(locations) <= 1:
-                continue
-            content = locations[0][2]
-            duplicate = DuplicateCode(
-                content=content,
-                locations=[(loc[0], loc[1]) for loc in locations],
-                similarity_score=1.0,  # Exact match
-                size_lines=len(content.splitlines()),
-                hash_signature=block_hash,
-            )
-            duplicates.append(duplicate)
-        return duplicates
-
-    def _process_function_duplicates(self, function_hashes: Dict[str, list]) -> List["DuplicateCode"]:
-        """Process function-level duplicate hashes into results (Issue #334 - extracted helper)."""
-        function_duplicates = []
-        for func_hash, locations in function_hashes.items():
-            if len(locations) <= 1:
-                continue
-            content = locations[0][2]
-            func_names = [loc[3] for loc in locations]
-            duplicate = DuplicateCode(
-                content=content,
-                locations=[(loc[0], loc[1]) for loc in locations],
-                similarity_score=1.0,
-                size_lines=len(content.splitlines()),
-                hash_signature=f"func_{func_hash}",
-            )
-            duplicate.function_names = func_names
-            function_duplicates.append(duplicate)
-        return function_duplicates
-
     async def find_duplicate_code(self, root_path: str, min_lines: int | None = None) -> Dict[str, Any]:
         """Find duplicate code blocks by content hashing; ``min_lines`` is this call's block size."""
         self.logger.info("Analyzing duplicate code...")
-
-        file_hashes = defaultdict(list)
-        function_hashes = defaultdict(list)
-
-        # Get all Python files for detailed analysis
         python_files = await self._get_files_by_extension(root_path, [".py"])
-
-        for file_path in python_files:
-            try:
-                async with aiofiles.open(file_path, "r", encoding="utf-8", errors="ignore") as f:
-                    content = await f.read()
-
-                block = min_lines or self.min_duplicate_lines
-                self._analyze_block_duplicates(content, file_path, file_hashes, block)
-                self._analyze_function_duplicates(content, file_path, function_hashes)
-
-            except OSError as e:
-                self.logger.debug("Failed to read file %s: %s", file_path, e)
-            except Exception as e:
-                self.logger.error("Error analyzing %s: %s", file_path, e)
-
-        duplicates = self._process_block_duplicates(file_hashes)
-        function_duplicates = self._process_function_duplicates(function_hashes)
-
-        return {
-            "total_duplicates": len(duplicates) + len(function_duplicates),
-            "code_block_duplicates": [self._duplicate_to_dict(d) for d in duplicates],
-            "function_duplicates": [self._duplicate_to_dict(d) for d in function_duplicates],
-            "potential_savings": {
-                "lines_of_code": sum(d.size_lines * (len(d.locations) - 1) for d in duplicates + function_duplicates),
-                "estimated_files_affected": len(
-                    set(loc[0] for d in duplicates + function_duplicates for loc in d.locations)
-                ),
-            },
-        }
+        return await scan_duplicates(python_files, min_lines or self.min_duplicate_lines)
 
     async def identify_code_patterns(self, root_path: str) -> Dict[str, Any]:
         """Identify recurring code patterns (Issue #398: refactored)."""
@@ -316,6 +225,7 @@ class DevelopmentSpeedupAgent:
             "patterns": [self._pattern_to_dict(p) for p in patterns],
             "high_priority_issues": len(scan.hits[TODO_PATTERN_NAME]),
             "capped": bool(scan.capped),
+            "files": scan.files.to_dict(),
         }
 
     def _extract_module_name(self, import_line: str) -> str | None:
@@ -342,26 +252,42 @@ class DevelopmentSpeedupAgent:
                 self.logger.error("Error analyzing import %s: %s", result.content, e)
         return import_stats
 
-    async def _check_unused_import(self, result) -> Dict[str, Any] | None:
-        """Check if import is unused (Issue #334 - extracted helper)."""
-        import_line = result.content.strip()
-        if not import_line.startswith("import "):
-            return None
-        module = import_line.split()[1].split(".")[0]
-        try:
-            async with aiofiles.open(result.file_path, "r", encoding="utf-8", errors="ignore") as f:
-                file_content = await f.read()
-            if file_content.count(module) == 1:
-                return {
-                    "file": result.file_path,
-                    "line": result.line_number,
-                    "import": import_line,
-                }
-        except OSError as e:
-            self.logger.debug("Failed to read file %s: %s", result.file_path, e)
-        except Exception:
-            self.logger.debug("Suppressed exception in try block", exc_info=True)
-        return None
+    @staticmethod
+    def _bound_names(import_line: str) -> List[str]:
+        """The names an ``import a, b as c`` line binds: here ``a`` and ``c``."""
+        names = []
+        for part in import_line[len("import ") :].split("#")[0].split(";")[0].split(","):
+            words = part.split()
+            if not words:
+                continue
+            name = words[words.index("as") + 1] if "as" in words[:-1] else words[0].split(".")[0]
+            if name.isidentifier():
+                names.append(name)
+        return names
+
+    def _unused_in_file(self, content: str, hits: List[Any]) -> List[Dict[str, Any]]:
+        """The ``import`` lines of one file binding a name that appears nowhere else in it."""
+        words = Counter(_WORD.findall(content))
+        return [
+            {"file": hit.file_path, "line": hit.line_number, "import": hit.content}
+            for hit in hits
+            if hit.content.startswith("import ") and any(words[n] == 1 for n in self._bound_names(hit.content))
+        ]
+
+    async def _find_unused_imports(self, root_path: str, hits: List[Any]) -> List[Dict[str, Any]]:
+        """Unused imports among ``hits``, reading each file once through the index's read gate."""
+        by_file: Dict[str, List[Any]] = defaultdict(list)
+        for hit in hits:
+            by_file[hit.file_path].append(hit)
+        unused: List[Dict[str, Any]] = []
+        for path, file_hits in by_file.items():
+            try:
+                _, content = await self.npu_code_search._read_indexed(path, os.path.realpath(root_path))
+            except Exception as e:
+                self.logger.error("Failed to read file %s: %s", path, e)
+                continue
+            unused.extend(await asyncio.to_thread(self._unused_in_file, content, file_hits))
+        return unused
 
     async def analyze_imports_and_dependencies(self, root_path: str) -> Dict[str, Any]:
         """Analyze import patterns and suggest optimizations"""
@@ -371,11 +297,7 @@ class DevelopmentSpeedupAgent:
         import_results = scan.hits["imports"]
         import_stats = self._count_import_modules(import_results)
 
-        unused_imports = []
-        for result in import_results:
-            unused = await self._check_unused_import(result)
-            if unused:
-                unused_imports.append(unused)
+        unused_imports = await self._find_unused_imports(root_path, import_results)
 
         return {
             "import_statistics": dict(import_stats),
@@ -383,6 +305,7 @@ class DevelopmentSpeedupAgent:
             "potential_unused_imports": unused_imports[:20],
             "total_potential_unused_imports": len(unused_imports),
             "capped": bool(scan.capped),
+            "files": scan.files.to_dict(),
             "optimization_suggestions": [
                 "Consider using relative imports for internal modules",
                 "Group imports by type (standard library, third-party, local)",
@@ -407,14 +330,19 @@ class DevelopmentSpeedupAgent:
             for hit in hits
         ]
 
-        return {"potential_dead_code": indicators, "total_issues": len(indicators), "capped": bool(scan.capped)}
+        return {
+            "potential_dead_code": indicators,
+            "total_issues": len(indicators),
+            "capped": bool(scan.capped),
+            "files": scan.files.to_dict(),
+        }
 
     async def find_refactoring_opportunities(self, root_path: str) -> Dict[str, Any]:
         """Identify refactoring opportunities to improve code quality"""
         self.logger.info("Finding refactoring opportunities...")
 
-        long_functions, files_left_out = await self._find_long_functions(root_path)
-        conditions, conditions_capped = await self._find_complex_conditions(root_path)
+        long_functions, files_left_out, long_files = await self._find_long_functions(root_path)
+        conditions, conditions_capped, condition_files = await self._find_complex_conditions(root_path)
         opportunities = long_functions + conditions
 
         return {
@@ -422,6 +350,7 @@ class DevelopmentSpeedupAgent:
             "total_opportunities": len(opportunities),
             "high_priority": len([o for o in opportunities if o.complexity_score > 8]),
             "capped": files_left_out or conditions_capped,
+            "files": condition_files.widest(long_files).to_dict(),
         }
 
     async def analyze_code_quality_consistency(self, root_path: str) -> Dict[str, Any]:
@@ -436,6 +365,7 @@ class DevelopmentSpeedupAgent:
             "total_issues": len(quality_issues),
             "critical_issues": len([q for q in quality_issues if q.severity == "critical"]),
             "capped": bool(scan.capped),
+            "files": scan.files.to_dict(),
             "recommendations": [
                 "Establish and enforce consistent naming conventions",
                 "Add docstrings to all public functions and classes",
@@ -471,14 +401,6 @@ class DevelopmentSpeedupAgent:
 
         return await asyncio.to_thread(_walk_files)
 
-    def _normalize_code(self, code: str) -> str:
-        """Normalize code for comparison by removing comments and extra whitespace"""
-        # Remove comments
-        code = re.sub(r"#.*$", "", code, flags=re.MULTILINE)
-        # Normalize whitespace
-        code = re.sub(r"\s+", " ", code)
-        return code.strip()
-
     def _check_function_length(self, node: ast.FunctionDef, file_path: str) -> "RefactoringOpportunity" | None:
         """Check if function is too long (Issue #334 - extracted helper)."""
         if not hasattr(node, "end_lineno") or not node.end_lineno:
@@ -512,26 +434,32 @@ class DevelopmentSpeedupAgent:
 
         return opportunities
 
-    async def _find_long_functions(self, root_path: str) -> Tuple[List[RefactoringOpportunity], bool]:
-        """Long functions in the first 20 Python files, and whether any file was left out."""
-        opportunities = []
+    async def _find_long_functions(self, root_path: str) -> Tuple[List[RefactoringOpportunity], bool, FileCounts]:
+        """Long functions in the first 20 Python files, whether any file was left out, and what was read."""
+        opportunities, counts = [], FileCounts()
         python_files = await self._get_files_by_extension(root_path, [".py"])
 
         for file_path in python_files[:20]:  # Limit to prevent timeout
+            counts.seen += 1
+            if too_large(file_path):
+                counts.left_out_large += 1
+                continue
             try:
                 async with aiofiles.open(file_path, "r", encoding="utf-8", errors="ignore") as f:
                     content = await f.read()
 
-                opportunities.extend(self._analyze_file_for_long_functions(content, file_path))
+                found = await asyncio.to_thread(self._analyze_file_for_long_functions, content, file_path)
+                opportunities.extend(found)
+                counts.read += 1
+            except FileNotFoundError:
+                counts.removed += 1
+            except Exception as e:
+                self.logger.error("Failed to analyze %s: %s", file_path, e)
+                counts.not_read += 1
 
-            except OSError as e:
-                self.logger.debug("Failed to read file %s: %s", file_path, e)
-            except Exception:
-                self.logger.debug("Suppressed exception in try block", exc_info=True)
+        return opportunities, len(python_files) > 20 or bool(counts.left_out_large), counts
 
-        return opportunities, len(python_files) > 20
-
-    async def _find_complex_conditions(self, root_path: str) -> Tuple[List[RefactoringOpportunity], bool]:
+    async def _find_complex_conditions(self, root_path: str) -> Tuple[List[RefactoringOpportunity], bool, FileCounts]:
         """Find complex conditional statements that could be simplified"""
         scan = await self._scan_root(root_path, COMPLEX_CONDITION_PATTERNS)
         opportunities = [
@@ -546,7 +474,7 @@ class DevelopmentSpeedupAgent:
             for hits in scan.hits.values()
             for hit in hits
         ]
-        return opportunities, bool(scan.capped)
+        return opportunities, bool(scan.capped), scan.files
 
     def _naming_issues(self, hits: List[Any]) -> List[CodeQualityIssue]:
         """Naming convention violations."""
@@ -616,16 +544,6 @@ class DevelopmentSpeedupAgent:
         return recommendations
 
     # Conversion methods for serialization
-    def _duplicate_to_dict(self, duplicate: DuplicateCode) -> Dict[str, Any]:
-        """Convert DuplicateCode dataclass to serializable dictionary."""
-        return {
-            "content_preview": (duplicate.content[:200] + "..." if len(duplicate.content) > 200 else duplicate.content),
-            "locations": duplicate.locations,
-            "similarity_score": duplicate.similarity_score,
-            "size_lines": duplicate.size_lines,
-            "hash_signature": duplicate.hash_signature,
-        }
-
     def _pattern_to_dict(self, pattern: SpeedupCodePattern) -> Dict[str, Any]:
         """Convert SpeedupCodePattern dataclass to serializable dictionary."""
         return {
@@ -635,6 +553,7 @@ class DevelopmentSpeedupAgent:
             "total_occurrences": len(pattern.occurrences),
             "confidence": pattern.confidence,
             "suggestion": pattern.suggestion,
+            "capped": pattern.capped,
         }
 
     def _opportunity_to_dict(self, opportunity: RefactoringOpportunity) -> Dict[str, Any]:
