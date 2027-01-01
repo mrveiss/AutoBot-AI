@@ -30,9 +30,9 @@ def _reset_detector_singleton():
     """_get_detector() memoizes into a module-global singleton; reset it around
     every test so a real-loaded detector from one test can't leak into the
     next (or vice versa: a mocked call leaving stale global state)."""
-    anti_pattern_module._detector_instance = None
+    anti_pattern_module._get_detector.set_for_test(None)
     yield
-    anti_pattern_module._detector_instance = None
+    anti_pattern_module._get_detector.set_for_test(None)
 
 
 class TestGetDetectorRealLoad:

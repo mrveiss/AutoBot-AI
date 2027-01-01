@@ -103,6 +103,11 @@ def bind_run(source_id: str | None, root_path: str | None, task_id: str) -> RunF
     return fence
 
 
+def bound_run() -> RunFence | None:
+    """The run this context is fenced as, or None outside an indexing run."""
+    return _current.get()
+
+
 async def ensure_lease() -> None:
     """The write boundary's check: a no-op outside an indexing run, ``IndexLeaseLost`` once the claim is lost."""
     if (fence := _current.get()) is not None:

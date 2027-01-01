@@ -140,6 +140,7 @@ import Icon from '@/components/ui/Icon.vue'
 import RunStateNotice from './RunStateNotice.vue'
 import type { AnalyticsProgressState } from '@/composables/analytics/useAnalyticsProgressState'
 import type { ScanRunnerReturn, ScanStatus } from '@/composables/useAnalyticsScanRunner'
+import { ownValue } from '@autobot/ui'
 
 interface JobPhase {
   id: string
@@ -208,7 +209,7 @@ const PANEL_STATES: AnalyticsProgressState[] = ['panelsLoaded', 'panelsPartial',
 
 /** The icon comes from the state enum, never from substrings of the translated text (#23115). */
 function stateIcon(state: AnalyticsProgressState): IconName {
-  return STATE_ICONS[state] ?? 'info-circle'
+  return ownValue(STATE_ICONS, state, 'info-circle')
 }
 
 /** The heading says what the line counts: panel loads after a scan, the indexing status otherwise. */

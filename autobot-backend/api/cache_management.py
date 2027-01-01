@@ -38,6 +38,7 @@ from api.schemas_system import (
 )
 from api.system_health import ComponentHealth, register_health_probe
 from auth_middleware import check_admin_permission, get_current_user
+from auth_service_opt_in import service_opt_in
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from type_defs.common import Metadata
@@ -71,7 +72,8 @@ def _process_data_type_stats_results(data_types: List[str], stats_results: list)
     operation="get_cache_stats",
     error_code_prefix="CACHE_MANAGEMENT",
 )
-async def get_cache_stats():
+@service_opt_in("slm-cache-proxy")  # the SLM cache page reads this; its proxy checks the SLM admin session first
+async def get_cache_stats(_user: dict = Depends(get_current_user)):
     """Get comprehensive cache statistics from all Redis databases."""
     stats = {
         "redis_databases": {},
@@ -158,14 +160,9 @@ async def clear_cache_type(
     operation="save_cache_config",
     error_code_prefix="CACHE_MANAGEMENT",
 )
-async def save_cache_config(config_data: Metadata):
+async def save_cache_config(config_data: Metadata, _admin: bool = Depends(check_admin_permission)):
     """Save cache configuration settings."""
-    required_fields = [
-        "defaultTTLMinutes",
-        "settingsTTLMinutes",
-        "autoCleanupEnabled",
-        "maxCacheSizeMB",
-    ]
+    required_fields = ("defaultTTLMinutes", "settingsTTLMinutes", "autoCleanupEnabled", "maxCacheSizeMB")
     for field in required_fields:
         if field not in config_data:
             raise HTTPException(status_code=400, detail=f"Missing required field: {field}")
@@ -186,7 +183,8 @@ async def save_cache_config(config_data: Metadata):
     operation="get_cache_config",
     error_code_prefix="CACHE_MANAGEMENT",
 )
-async def get_cache_config():
+@service_opt_in("slm-cache-proxy")  # the read only, for the same page and proxy; saving stays with an administrator
+async def get_cache_config(_admin: bool = Depends(check_admin_permission)):
     """Get current cache configuration."""
     saved = await asyncio.to_thread(load_config)
     if saved is not None:

@@ -210,7 +210,7 @@ import type { IconName } from '@/components/ui/Icon.vue'
 import Icon from '@/components/ui/Icon.vue'
 import { ref, computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseButton, saveBlob } from '@autobot/ui'
+import { BaseButton, saveBlob, ownValue } from '@autobot/ui'
 import { useNotificationBus } from '@/composables/useNotificationBus'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import { useCodeEvolutionData } from '@/composables/analytics/useCodeEvolutionData'
@@ -362,7 +362,7 @@ function getLinePath(metric: string): string {
 }
 
 function getMetricColor(metric: string): string {
-  return metricColors[metric] || 'var(--text-tertiary, #6b7280)'
+  return ownValue(metricColors, metric, 'var(--text-tertiary, #6b7280)')
 }
 
 // Tooltip

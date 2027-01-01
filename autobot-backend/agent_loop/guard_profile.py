@@ -83,7 +83,7 @@ _ENV_OVERRIDES: dict[str, tuple[str, object]] = {
 
 def resolve_profile_name() -> str:
     """Return the active profile name, defaulting to ``standard`` for unset/unknown."""
-    name = os.environ.get("AUTOBOT_GUARD_PROFILE", "").strip().lower() or DEFAULT_PROFILE
+    name = os.environ.get("AUTOBOT_GUARD_PROFILE", "").strip().lower() or DEFAULT_PROFILE  # ssot-config-exempt: unset
     if name not in GUARD_PROFILES:
         logger.warning(
             "AUTOBOT_GUARD_PROFILE='%s' is not a known profile (%s); using '%s'.",
