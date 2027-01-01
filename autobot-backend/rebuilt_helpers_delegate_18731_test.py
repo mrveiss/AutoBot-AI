@@ -47,16 +47,15 @@ async def test_sandbox_check_permission_delegates_to_files(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_sandbox_tree_and_stats_use_the_files_walkers(monkeypatch, tmp_path):
-    from api import sandbox_files
+async def test_sandbox_tree_and_stats_use_the_shared_walkers(monkeypatch, tmp_path):
+    from api import file_manager, sandbox_files
 
     monkeypatch.setattr(sandbox_files, "_check_permission", AsyncMock(return_value={}))
-    monkeypatch.setattr(sandbox_files, "_validate_path", lambda path: tmp_path)
     monkeypatch.setattr(sandbox_files, "sandbox_files_root", lambda: tmp_path)
     tree = MagicMock(return_value=[])
     stats = MagicMock(return_value=(1, 2, 3))
-    monkeypatch.setattr(sandbox_files, "build_directory_tree", tree)
-    monkeypatch.setattr(sandbox_files, "collect_directory_stats", stats)
+    monkeypatch.setattr(file_manager, "build_directory_tree", tree)
+    monkeypatch.setattr(file_manager, "collect_directory_stats", stats)
 
     assert (await sandbox_files.get_directory_tree(object(), ""))["tree"] == []
     tree.assert_called_once_with(tmp_path, tmp_path)
@@ -66,7 +65,7 @@ async def test_sandbox_tree_and_stats_use_the_files_walkers(monkeypatch, tmp_pat
 
 
 def test_directory_walkers_shape(tmp_path):
-    from api.files import build_directory_tree, collect_directory_stats
+    from api.file_manager import build_directory_tree, collect_directory_stats
 
     (tmp_path / "d").mkdir()
     (tmp_path / "d" / "x.PY").write_text("abc", encoding="utf-8")

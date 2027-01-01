@@ -111,17 +111,18 @@ def is_invalid_name(name: str) -> bool:
     """
     Validate that a filename or directory name is safe for filesystem operations.
 
-    Combines empty check with path traversal detection for common validation
-    pattern used in file/directory creation and renaming.
+    A safe name is exactly one part of a path: not empty, not ``.``, and without a separator, ``..`` or a null byte.
 
     Args:
         name: Filename or directory name to validate
 
     Returns:
-        True if the name is invalid (empty or contains path traversal), False if safe
+        True if the name is invalid, False if safe
 
     Examples:
         >>> is_invalid_name("")
+        True
+        >>> is_invalid_name(".")
         True
         >>> is_invalid_name("../parent")
         True
@@ -130,7 +131,7 @@ def is_invalid_name(name: str) -> bool:
         >>> is_invalid_name("file/name")
         True
     """
-    return not name or contains_path_traversal(name)
+    return not name or name == "." or contains_injection_patterns(name)
 
 
 def is_safe_identifier(identifier: str) -> bool:

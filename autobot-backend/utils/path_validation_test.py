@@ -129,6 +129,13 @@ class TestIsInvalidName:
     def test_slash_is_invalid(self):
         assert is_invalid_name("sub/dir") is True
 
+    def test_dot_and_null_byte_are_invalid(self):
+        assert is_invalid_name(".") is True
+        assert is_invalid_name("a\x00b") is True
+
+    def test_a_hidden_name_is_valid(self):
+        assert is_invalid_name(".hidden") is False
+
 
 class TestIsSafeIdentifier:
     """Tests for is_safe_identifier."""

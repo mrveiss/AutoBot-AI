@@ -14,7 +14,6 @@ when the main asyncio thread pool is saturated by indexing operations.
 
 import asyncio
 import mimetypes
-import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -23,6 +22,8 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Reques
 from fastapi.responses import FileResponse
 from fastapi.security import HTTPBearer
 
+from api import file_manager
+from api.file_manager import FileActor, FileRoot, get_file_info
 from api.files_admin_paths import _admin_roots, _validate_admin_path, _visible_items
 from api.schemas_admin_files import AdminFileRootsResponse
 from api.schemas_system import (
@@ -32,7 +33,6 @@ from api.schemas_system import (
     DirectoryListing,
     DirectoryTreeResponse,
     FileDeleteResponse,
-    FileInfo,
     FilePreviewResponse,
     FileRenameResponse,
     FilesAPIUploadResponse,
@@ -52,7 +52,6 @@ from autobot_shared.security.path_validator import (
 from constants.error_constants import (
     ERR_DIRECTORY_NOT_FOUND,
     ERR_FILE_NOT_FOUND,
-    ERR_FILE_OR_DIR_NOT_FOUND,
     ERR_PATH_NOT_FOUND,
 )
 from dependencies import provide_security_layer as get_security_layer  # #18705: fail-closed 503 accessor
@@ -64,7 +63,6 @@ from security.upload_filename_policy import (  # noqa: F401 -- re-exported for a
     is_safe_file,
 )
 from utils.io_executor import run_in_file_executor
-from utils.path_validation import is_invalid_name
 from utils.paths_manager import ensure_data_directory, get_data_path
 
 logger = get_logger(__name__)
@@ -126,13 +124,14 @@ MAX_FILE_SIZE = 50 * 1024 * 1024
 INVALID_PATH_CHARACTERS = SANDBOX_INVALID_PATH_CHARACTERS
 
 
-async def _check_file_permission(request: Request, permission: str) -> dict:
+async def _check_file_permission(request: Request, permission: str, refusal: str | None = None) -> dict:
     """
     Check file permissions and return user data.
 
     Args:
         request: FastAPI request object
         permission: Permission type to check (view, upload, download, delete)
+        refusal: The 403 text, where a route has its own
 
     Returns:
         dict: User data if authenticated
@@ -146,7 +145,7 @@ async def _check_file_permission(request: Request, permission: str) -> dict:
     if not has_permission:
         raise HTTPException(
             status_code=403,
-            detail=f"Insufficient permissions for file {permission} operations",
+            detail=refusal or f"Insufficient permissions for file {permission} operations",
         )
     request.state.user = user_data
     return user_data
@@ -187,25 +186,9 @@ def validate_and_resolve_path(path: str, root: Path | None = None) -> Path:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
-def get_file_info(file_path: Path, relative_path: str) -> FileInfo:
-    """Get file information for a given path"""
-    stat = file_path.stat()
-
-    # Get MIME type
-    mime_type = None
-    if file_path.is_file():
-        mime_type, _ = mimetypes.guess_type(str(file_path))
-
-    return FileInfo(
-        name=file_path.name,
-        path=relative_path,
-        is_directory=file_path.is_dir(),
-        size=stat.st_size if file_path.is_file() else None,
-        mime_type=mime_type,
-        last_modified=datetime.fromtimestamp(stat.st_mtime),
-        permissions=oct(stat.st_mode)[-3:],
-        extension=file_path.suffix.lower() if file_path.suffix else None,
-    )
+def _file_root() -> FileRoot:
+    """This router's root, read once per request (#22259)."""
+    return FileRoot("files", sandbox_root(), "/api/files/download", validate_and_resolve_path)
 
 
 def _list_directory_contents(target_path: Path) -> tuple:
@@ -466,68 +449,6 @@ def _log_upload_audit(
     )
 
 
-async def _delete_file_item(target_path: Path, path: str, security_layer, user_data: dict, request: Request) -> dict:
-    """
-    Delete a single file and log audit.
-
-    Issue #398: Extracted from delete_file to reduce method length.
-    """
-    file_stat = await run_in_file_executor(target_path.stat)
-    file_size = file_stat.st_size
-    await run_in_file_executor(target_path.unlink)
-
-    security_layer.audit_log(
-        "file.delete",
-        user_data.get("username", "unknown"),
-        "success",
-        {
-            "path": path,
-            "type": "file",
-            "size": file_size,
-            "filename": target_path.name,
-            "user_role": user_data.get("role", "unknown"),
-            "ip": request.client.host if request.client else "unknown",
-        },
-    )
-    return {"message": f"File '{target_path.name}' deleted successfully"}
-
-
-async def _delete_directory_item(
-    target_path: Path, path: str, security_layer, user_data: dict, request: Request
-) -> dict:
-    """
-    Delete a directory (empty or recursively) and log audit.
-
-    Issue #398: Extracted from delete_file to reduce method length.
-    """
-    try:
-        await run_in_file_executor(target_path.rmdir)
-        delete_type = "directory"
-        extra = {}
-    except OSError:
-        await run_in_file_executor(shutil.rmtree, target_path)
-        delete_type = "directory_recursive"
-        extra = {"warning": "recursive_delete_performed"}
-
-    security_layer.audit_log(
-        "file.delete",
-        user_data.get("username", "unknown"),
-        "success",
-        {
-            "path": path,
-            "type": delete_type,
-            "dirname": target_path.name,
-            "user_role": user_data.get("role", "unknown"),
-            "ip": request.client.host if request.client else "unknown",
-            **extra,
-        },
-    )
-
-    if delete_type == "directory_recursive":
-        return {"message": f"Directory '{target_path.name}' and all contents deleted successfully"}
-    return {"message": f"Directory '{target_path.name}' deleted successfully"}
-
-
 @router.post("/upload", response_model=FilesAPIUploadResponse)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -668,109 +589,8 @@ async def view_file(request: Request, path: str):
     Args:
         path: File path within the sandbox
     """
-    # SECURITY FIX: Use modern auth_middleware instead of deprecated function
-    has_permission, user_data = await get_auth_middleware().check_file_permissions(request, "view")
-    if not has_permission:
-        raise HTTPException(status_code=403, detail="Insufficient permissions for file viewing")
-
-    # Store user data in request state for audit logging
-    request.state.user = user_data
-    root = sandbox_root()  # read once: the data root is resolved per call
-    target_file = validate_and_resolve_path(path, root)
-
-    # Issue #358/#718: Use dedicated executor for non-blocking file I/O
-    if not await run_in_file_executor(target_file.exists):
-        raise HTTPException(status_code=404, detail=ERR_FILE_NOT_FOUND)
-
-    if not await run_in_file_executor(target_file.is_file):
-        raise HTTPException(status_code=400, detail="Path is not a file")
-
-    # Issue #358: Get file info in thread to avoid blocking
-    relative_path = str(target_file.relative_to(root))
-    file_info = await run_in_file_executor(get_file_info, target_file, relative_path)
-
-    # Try to read content for text files
-    content = None
-    if file_info.mime_type and file_info.mime_type.startswith("text/"):
-        try:
-            # PERFORMANCE FIX: Convert to async file I/O
-            async with aiofiles.open(target_file, "r", encoding="utf-8") as f:
-                content = await f.read()
-        except OSError as e:
-            logger.error("Failed to read file %s: %s", target_file, e)
-            raise HTTPException(status_code=500, detail="Internal server error")
-        except UnicodeDecodeError as e:
-            # File is binary, don't include content
-            logger.debug("File is binary, skipping content read: %s", e)
-
-    return {"file_info": file_info, "content": content, "is_text": content is not None}
-
-
-def _log_rename_audit(
-    request: Request,
-    security_layer,
-    user_data: dict,
-    old_path: str,
-    new_name: str,
-    new_path: str,
-    is_directory: bool,
-) -> None:
-    """
-    Log rename operation audit information.
-
-    Args:
-        request: FastAPI request object
-        user_data: Authenticated user data
-        old_path: Original path before rename
-        new_name: New name for the item
-        new_path: New relative path after rename
-        is_directory: Whether the renamed item is a directory
-
-    Issue #620.
-    """
-    security_layer.audit_log(
-        "file_rename",
-        user_data.get("username", "unknown"),
-        "success",
-        {
-            "old_path": old_path,
-            "new_name": new_name,
-            "new_path": new_path,
-            "type": "directory" if is_directory else "file",
-            "user_role": user_data.get("role", "unknown"),
-            "ip": request.client.host if request.client else "unknown",
-        },
-    )
-
-
-async def _validate_rename_paths(source_path: Path, new_name: str) -> Path:
-    """
-    Validate source exists and target doesn't exist for rename.
-
-    Args:
-        source_path: Path to source file/directory
-        new_name: New name for the item
-
-    Returns:
-        Path: Target path for the rename
-
-    Raises:
-        HTTPException: If validation fails
-
-    Issue #620.
-    """
-    if not await run_in_file_executor(source_path.exists):
-        raise HTTPException(status_code=404, detail=ERR_FILE_OR_DIR_NOT_FOUND)
-
-    target_path = source_path.parent / new_name
-
-    if await run_in_file_executor(target_path.exists):
-        raise HTTPException(
-            status_code=409,
-            detail=f"A file or directory named '{new_name}' already exists",
-        )
-
-    return target_path
+    await _check_file_permission(request, "view", "Insufficient permissions for file viewing")
+    return await file_manager.view_file(_file_root(), path)
 
 
 @router.post("/rename", response_model=FileRenameResponse)
@@ -792,75 +612,8 @@ async def rename_file_or_directory(
         new_name: New name for the file/directory (not full path, just name)
     """
     user_data = await _check_file_permission(request, "upload")
-
-    if is_invalid_name(new_name):
-        raise HTTPException(status_code=400, detail="Invalid file/directory name")
-    root = sandbox_root()  # read once: the data root is resolved per call
-    source_path = validate_and_resolve_path(path, root)
-    target_path = await _validate_rename_paths(source_path, new_name)
-
-    # Issue #358: Perform rename in thread to avoid blocking
-    await run_in_file_executor(source_path.rename, target_path)
-
-    # Issue #358/#620: Get info for the renamed item in thread
-    relative_path = str(target_path.relative_to(root))
-    item_info = await run_in_file_executor(get_file_info, target_path, relative_path)
-    is_directory = await run_in_file_executor(target_path.is_dir)
-
-    _log_rename_audit(request, security_layer, user_data, path, new_name, relative_path, is_directory)
-
-    return {
-        "message": f"Successfully renamed to '{new_name}'",
-        "item_info": item_info,
-    }
-
-
-def _determine_file_type(mime_type: str | None) -> str:
-    """
-    Determine the preview file type from MIME type.
-
-    Args:
-        mime_type: MIME type string or None
-
-    Returns:
-        str: File type category (text, image, pdf, or binary)
-
-    Issue #620.
-    """
-    if not mime_type:
-        return "binary"
-
-    if mime_type.startswith("text/"):
-        return "text"
-    if mime_type.startswith("image/"):
-        return "image"
-    if mime_type == "application/pdf":
-        return "pdf"
-
-    return "binary"
-
-
-async def _read_text_content(target_file: Path) -> tuple:
-    """
-    Read text content from file for preview.
-
-    Args:
-        target_file: Path to file to read
-
-    Returns:
-        Tuple of (content, file_type) where file_type may change to binary on decode error
-
-    Issue #620.
-    """
-    try:
-        async with aiofiles.open(target_file, "r", encoding="utf-8") as f:
-            content = await f.read()
-        return content, "text"
-    except OSError as e:
-        logger.error("Failed to read file %s: %s", target_file, e)
-        raise HTTPException(status_code=500, detail="Internal server error")
-    except UnicodeDecodeError:
-        return None, "binary"
+    actor = FileActor(request, user_data, security_layer)
+    return await file_manager.rename_item(_file_root(), actor, path, new_name)
 
 
 @router.get("/preview", response_model=FilePreviewResponse)
@@ -882,33 +635,7 @@ async def preview_file(request: Request, path: str):
         Dict with type, url, and content for preview
     """
     await _check_file_permission(request, "view")
-    root = sandbox_root()  # read once: the data root is resolved per call
-    target_file = validate_and_resolve_path(path, root)
-    # Issue #358/#718: Use dedicated executor for non-blocking file I/O
-    if not await run_in_file_executor(target_file.exists):
-        raise HTTPException(status_code=404, detail=ERR_FILE_NOT_FOUND)
-
-    if not await run_in_file_executor(target_file.is_file):
-        raise HTTPException(status_code=400, detail="Path is not a file")
-
-    # Issue #358/#620: Get file info in thread to avoid blocking
-    relative_path = str(target_file.relative_to(root))
-    file_info = await run_in_file_executor(get_file_info, target_file, relative_path)
-
-    file_type = _determine_file_type(file_info.mime_type)
-    content = None
-
-    if file_type == "text":
-        content, file_type = await _read_text_content(target_file)
-
-    return {
-        "type": file_type,
-        "url": f"/api/files/download/{path}",
-        "content": content,
-        "mime_type": file_info.mime_type,
-        "size": file_info.size,
-        "name": file_info.name,
-    }
+    return await file_manager.preview_file(_file_root(), path)
 
 
 @router.delete("/delete", response_model=FileDeleteResponse)
@@ -917,64 +644,24 @@ async def preview_file(request: Request, path: str):
     operation="delete_file",
     error_code_prefix="FILES",
 )
-async def delete_file(request: Request, path: str, security_layer=Depends(get_security_layer)):
+async def delete_file(
+    request: Request,
+    path: str,
+    recursive: bool = False,
+    force: bool = False,
+    security_layer=Depends(get_security_layer),
+):
     """
     Delete a file or directory within the sandbox.
 
-    Issue #398: Refactored with extracted helper methods.
+    A folder with content needs `recursive`; one with uncommitted work needs `force` as well (#24526).
 
     Args:
         path: Path to the file/directory to delete (query parameter)
     """
-    has_permission, user_data = await get_auth_middleware().check_file_permissions(request, "delete")
-    if not has_permission:
-        raise HTTPException(status_code=403, detail="Insufficient permissions for file deletion")
-
-    request.state.user = user_data
-    target_path = validate_and_resolve_path(path)
-
-    if not await run_in_file_executor(target_path.exists):
-        raise HTTPException(status_code=404, detail=ERR_FILE_OR_DIR_NOT_FOUND)
-
-    is_file = await run_in_file_executor(target_path.is_file)
-
-    if is_file:
-        return await _delete_file_item(target_path, path, security_layer, user_data, request)
-    return await _delete_directory_item(target_path, path, security_layer, user_data, request)
-
-
-def _log_directory_create_audit(
-    request: Request,
-    security_layer,
-    user_data: dict,
-    relative_path: str,
-    name: str,
-    parent_path: str,
-) -> None:
-    """
-    Log directory creation audit information.
-
-    Args:
-        request: FastAPI request object
-        user_data: Authenticated user data
-        relative_path: Relative path of the new directory
-        name: Name of the new directory
-        parent_path: Parent directory path
-
-    Issue #620.
-    """
-    security_layer.audit_log(
-        "directory_create",
-        user_data.get("username", "unknown"),
-        "success",
-        {
-            "path": relative_path,
-            "name": name,
-            "parent_path": parent_path,
-            "user_role": user_data.get("role", "unknown"),
-            "ip": request.client.host if request.client else "unknown",
-        },
-    )
+    user_data = await _check_file_permission(request, "delete", "Insufficient permissions for file deletion")
+    actor = FileActor(request, user_data, security_layer)
+    return await file_manager.delete_item(_file_root(), actor, path, recursive=recursive, force=force)
 
 
 @router.post("/create_directory", response_model=DirectoryCreateResponse)
@@ -996,70 +683,7 @@ async def create_directory(
         name: New directory name
     """
     user_data = await _check_file_permission(request, "upload")
-
-    if is_invalid_name(name):
-        raise HTTPException(status_code=400, detail="Invalid directory name")
-    root = sandbox_root()  # read once: the data root is resolved per call
-    parent_dir = validate_and_resolve_path(path, root)
-    new_dir = parent_dir / name
-
-    # Issue #358/#718: Use dedicated executor for non-blocking file I/O
-    if await run_in_file_executor(new_dir.exists):
-        raise HTTPException(status_code=409, detail="Directory already exists")
-
-    # Issue #358/#620: mkdir in thread to avoid blocking
-    await run_in_file_executor(lambda: new_dir.mkdir(parents=True, exist_ok=False))
-
-    relative_path = str(new_dir.relative_to(root))
-    dir_info = await run_in_file_executor(get_file_info, new_dir, relative_path)
-
-    _log_directory_create_audit(request, security_layer, user_data, relative_path, name, path)
-
-    return {
-        "message": f"Directory '{name}' created successfully",
-        "directory_info": dir_info,
-    }
-
-
-def build_directory_tree(directory: Path, root: Path) -> list:
-    """Recursively build the file-browser tree under *directory*, paths relative to *root*.
-
-    Sync (run it in the file executor). The one tree walk shared by ``/files/tree``
-    and ``/sandbox/files/tree`` (#18731).
-    """
-    try:
-        items = []
-        for item in sorted(directory.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower())):
-            try:
-                item_info = {
-                    "name": item.name,
-                    "path": str(item.relative_to(root)),
-                    "type": "directory" if item.is_dir() else "file",
-                }
-                if item.is_file():
-                    item_info["size"] = item.stat().st_size
-                    item_info["extension"] = item.suffix.lower() if item.suffix else None
-                else:
-                    item_info["children"] = build_directory_tree(item, root)
-                items.append(item_info)
-            except (OSError, PermissionError) as e:
-                logger.warning("Skipping inaccessible item %s: %s", item, e)
-        return items
-    except Exception as e:
-        logger.error("Error building tree for %s: %s", directory, e)
-        return []
-
-
-def collect_directory_stats(root: Path) -> tuple:
-    """``(total_files, total_directories, total_size)`` under *root*; shared with sandbox_files (#18731)."""
-    total_files = total_directories = total_size = 0
-    for item in root.rglob("*"):
-        if item.is_file():
-            total_files += 1
-            total_size += item.stat().st_size
-        elif item.is_dir():
-            total_directories += 1
-    return total_files, total_directories, total_size
+    return await file_manager.create_folder(_file_root(), FileActor(request, user_data, security_layer), path, name)
 
 
 @router.get("/tree", response_model=DirectoryTreeResponse)
@@ -1070,30 +694,8 @@ def collect_directory_stats(root: Path) -> tuple:
 )
 async def get_directory_tree(request: Request, path: str = ""):
     """Get directory tree structure for file browser"""
-    # SECURITY FIX: Enable proper authentication and authorization
-    has_permission, user_data = await get_auth_middleware().check_file_permissions(request, "view")
-    if not has_permission:
-        raise HTTPException(
-            status_code=403,
-            detail="Insufficient permissions for viewing directory tree",
-        )
-
-    # Store user data in request state for audit logging
-    request.state.user = user_data
-
-    target_path = validate_and_resolve_path(path)
-
-    # Issue #358/#718: Use dedicated executor for non-blocking file I/O
-    if not await run_in_file_executor(target_path.exists):
-        raise HTTPException(status_code=404, detail=ERR_DIRECTORY_NOT_FOUND)
-
-    if not await run_in_file_executor(target_path.is_dir):
-        raise HTTPException(status_code=400, detail="Path is not a directory")
-
-    # Issue #358: Run entire recursive tree building in thread to avoid blocking
-    tree_data = await run_in_file_executor(build_directory_tree, target_path, sandbox_root())
-
-    return {"path": path, "tree": tree_data}
+    await _check_file_permission(request, "view", "Insufficient permissions for viewing directory tree")
+    return await file_manager.directory_tree(_file_root(), path)
 
 
 @router.get("/stats", response_model=FileStatsResponse)
@@ -1104,26 +706,8 @@ async def get_directory_tree(request: Request, path: str = ""):
 )
 async def get_file_stats(request: Request):
     """Get file system statistics for the sandbox"""
-    # SECURITY FIX: Enable proper authentication and authorization
-    has_permission, user_data = await get_auth_middleware().check_file_permissions(request, "view")
-    if not has_permission:
-        raise HTTPException(status_code=403, detail="Insufficient permissions for file statistics")
-
-    # Store user data in request state for audit logging
-    request.state.user = user_data
-
-    # Issue #358: Run stats collection in thread to avoid blocking event loop
-    total_files, total_directories, total_size = await run_in_file_executor(collect_directory_stats, sandbox_root())
-
-    return {
-        "sandbox_root": str(sandbox_root()),
-        "total_files": total_files,
-        "total_directories": total_directories,
-        "total_size": total_size,
-        "total_size_mb": round(total_size / (1024 * 1024), 2),
-        "max_file_size_mb": MAX_FILE_SIZE // (1024 * 1024),
-        "allowed_extensions": sorted(list(ALLOWED_EXTENSIONS)),
-    }
+    await _check_file_permission(request, "view", "Insufficient permissions for file statistics")
+    return await file_manager.directory_stats(_file_root(), MAX_FILE_SIZE)
 
 
 # SLM Admin File Browser (Issue #984) ==========================================

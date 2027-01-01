@@ -112,7 +112,7 @@ def test_the_scan_saw_the_concept_writers(live) -> None:
     for rel, value in (
         ("autobot-backend/auth_middleware.py", "auth.login"),
         ("autobot-backend/auth_middleware.py", "auth.logout"),
-        ("autobot-backend/api/files.py", "file.delete"),
+        ("autobot-backend/api/file_manager.py", "file.delete"),
         ("autobot-backend/middleware/audit_middleware.py", "auth.login"),
         ("autobot-slm-backend/api/sso_auth.py", "auth.login"),
         ("autobot_shared/user_management/user_service_access.py", "login_success"),

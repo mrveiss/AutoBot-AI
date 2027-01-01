@@ -332,9 +332,9 @@ register_env_var(
         type=int,
         default=10,
         description=(
-            "Seconds the sandbox delete guard waits for `git status --porcelain` "
+            "Seconds the delete guard of both file managers waits for one git call "
             "before treating the work tree as unverifiable and refusing the "
-            "recursive delete (api/sandbox_files.py, #15777)."
+            "delete without force (api/file_manager_delete_guard.py, #15777)."
         ),
         component="backend",
     )
