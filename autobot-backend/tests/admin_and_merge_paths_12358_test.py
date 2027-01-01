@@ -186,3 +186,31 @@ def test_analyze_judges_the_file_a_link_leads_to(tree, client):
     response = client.post("/analyze", json={"file_path": str(link)})
 
     assert (response.status_code, response.json()["detail"]) == (400, PATH_REFUSED_DETAIL)
+
+
+def _conflicted(tree, name):
+    file = tree.project / name
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(CONFLICT, encoding="utf-8")
+    return file
+
+
+@pytest.mark.parametrize("name", ["src/envelope_secrets.py", "src/views/secrets/panel.py"])
+def test_analyze_takes_a_source_file_named_after_its_subject(tree, client, name):
+    response = client.post("/analyze", json={"file_path": str(_conflicted(tree, name))})
+
+    assert response.status_code == 200
+
+
+@pytest.mark.parametrize("route", ["/analyze", "/resolve", "/apply"])
+@pytest.mark.parametrize(
+    "name", [".env", ".kube/config", "id_rsa", "secrets.key", "credentials.json", "secrets/prod.json"]
+)
+def test_merge_routes_refuse_a_file_that_holds_secrets(tree, client, route, name):
+    secret = _conflicted(tree, name)
+    body = {"file_path": str(secret), "resolved_content": RESOLVED, "create_backup": False}
+
+    response = client.post(route, json=body)
+
+    assert (response.status_code, response.json()["detail"]) == (400, PATH_REFUSED_DETAIL)
+    assert secret.read_text(encoding="utf-8") == CONFLICT

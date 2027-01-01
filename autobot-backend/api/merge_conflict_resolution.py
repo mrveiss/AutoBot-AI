@@ -55,6 +55,13 @@ from code_intelligence.merge_conflict_resolver import (
     ResolutionStrategy,
     analyze_repository,
 )
+from utils.file_categorization import (
+    ALL_CODE_EXTENSIONS,
+    BAT_EXTENSIONS,
+    POWERSHELL_EXTENSIONS,
+    SHELL_EXTENSIONS,
+    SQL_EXTENSIONS,
+)
 from utils.response_helpers import create_success_response
 
 logger = get_logger(__name__)
@@ -167,6 +174,19 @@ def _assert_safe_path(user_path: str) -> Path:
     return require_outside_checkouts(safe)  # #12358: a source checkout belongs to its own source
 
 
+#: Program source, where a word such as ``secrets`` in a name is its subject. Scripts that export variables, SQL and
+#: ``.edn`` data are not counted as source here.
+_SOURCE_EXTENSIONS = ALL_CODE_EXTENSIONS - SHELL_EXTENSIONS - POWERSHELL_EXTENSIONS - BAT_EXTENSIONS
+_SOURCE_EXTENSIONS = _SOURCE_EXTENSIONS - SQL_EXTENSIONS - {".edn"}
+
+
+def _names_a_secret(path: str | Path, root: str) -> bool:
+    """A key, env or credential file or a secret directory; a word alone does not mark a source file (#12358)."""
+    by_stem = Path(path).suffix.lower() not in _SOURCE_EXTENSIONS
+    parts = Path(os.path.relpath(path, root)).parts
+    return any(is_secret_file_name(part, by_stem=by_stem) for part in parts if part != "..")
+
+
 def _require_usable_conflict_file(user_path: str, safe: Path) -> None:
     """Refuse a secret file, and a name that would not be read back as it is written (#12358).
 
@@ -174,8 +194,7 @@ def _require_usable_conflict_file(user_path: str, safe: Path) -> None:
     """
     root = os.path.realpath(PROJECT_ALLOWED_ROOTS[0])
     asked = os.path.abspath(canonicalize_path(user_path))
-    names = (part for path in (asked, safe) for part in Path(os.path.relpath(path, root)).parts if part != "..")
-    if any(map(is_secret_file_name, names)) or not opens_as_named(safe):
+    if any(_names_a_secret(path, root) for path in (asked, safe)) or not opens_as_named(safe):
         raise HTTPException(status_code=PATH_REFUSED_STATUS, detail=PATH_REFUSED_DETAIL)
 
 
