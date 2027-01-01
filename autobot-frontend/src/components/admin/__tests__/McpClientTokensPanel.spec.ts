@@ -24,7 +24,7 @@ import McpClientTokensPanel from '../McpClientTokensPanel.vue'
 const L = en.admin.mcpServers.tokens
 const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages: { en } })
 const TOKEN = {
-  token_id: 'id-1', label: 'Editor', scopes: ['kb', 'later'], created_at: 1_766_880_000, last_used: null, masked_secret: 'x',
+  token_id: 'id-1', label: 'Editor', scopes: ['kb', 'later'], created_at: 1_766_880_000, last_used: null, masked_secret: 'x', mint_again: false,
 }
 const MADE = { token_id: 'id-2', token: 'full-text:kb', scopes: ['kb'], label: 'New one' }
 const listed = (...tokens: unknown[]) => ({ tokens, count: tokens.length })
@@ -60,6 +60,18 @@ describe('McpClientTokensPanel.vue', () => {
     await open()
     expect(get).toHaveBeenCalledWith('/api/mcp/tokens')
     for (const text of ['Editor', 'id-1', L.scope.kb, 'later', '2025', L.never]) expect(wrapper.text()).toContain(text)
+  })
+
+  it('marks only a token that names no minter as one to make again (#22437)', async () => {
+    get.mockResolvedValue(listed(TOKEN))
+    await open()
+    expect(at('mcp-token-mint-again').exists()).toBe(false)
+    wrapper.unmount()
+
+    get.mockResolvedValue(listed(TOKEN, { ...TOKEN, token_id: 'id-old', mint_again: true }))
+    await open()
+    expect(wrapper.findAll('[data-testid="mcp-token-mint-again"]')).toHaveLength(1)
+    expect(at('mcp-token-mint-again').text()).toBe(L.mintAgain)
   })
 
   it('says so when there is none', async () => {
