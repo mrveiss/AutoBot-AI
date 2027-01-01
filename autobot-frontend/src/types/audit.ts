@@ -31,12 +31,13 @@ const UNFINISHED_RESULT: Record<AuditResult, boolean> = {
 }
 
 /**
- * Whether an audit row's outcome is final. An `attempted` row records that an operation began, not how
- * it ended, so it counts neither as a success nor as a failure. The wire row types `result` as a plain
- * string, hence the parameter; a value outside {@link AuditResult} is not an unfinished claim.
+ * Whether an audit row says how an operation ended: a {@link AuditResult} other than `attempted`, the rows the
+ * server's success rate is taken over (#21513). An `attempted` row records that an operation began, and a value
+ * outside the vocabulary (`approved`, `verified`) is neither a success nor a failure. The wire row types `result`
+ * as a plain string, hence the parameter.
  */
 export function isTerminalAuditResult(result: string): boolean {
-  return UNFINISHED_RESULT[result as AuditResult] !== true
+  return UNFINISHED_RESULT[result as AuditResult] === false
 }
 
 /**
@@ -62,6 +63,8 @@ export interface AuditQueryParams {
   start_time?: string
   end_time?: string
   operation?: string
+  /** Only the operations of this group (the server holds the list). */
+  operation_group?: 'secret'
   user_id?: string
   session_id?: string
   vm_name?: string
@@ -76,58 +79,17 @@ export interface AuditQueryParams {
 export type AuditDashboardResponse<E = AuditEntry> = AuditQueryResponse<E, AuditQueryParams>
 
 /**
- * What `GET /audit/statistics` carries in `statistics` today: the process counters and the 24-hour
- * record count of `AuditLogger.get_statistics` (backend `services/audit_logger.py`). The generated
- * schema types the object as `{ [key: string]: unknown }`, so this is the hand-written contract.
- * `entries_last_24h` is absent when the store is unreachable (`redis_available` false). The
- * per-result counts and rate are NOT sent; they are optional here so a server that starts sending
- * them is used as sent ({@link resolveAuditStatistics}, #21513).
+ * `GET /audit/statistics` (backend `api/schemas_audit.py`): the server counts the audit log for a time range and
+ * filters, so nothing here is derived from the rows a page has loaded (#21513). `success_rate` is absent when no
+ * counted row has finished.
  */
-export interface AuditServerStatistics {
-  total_logged?: number
-  total_failed?: number
-  redis_available?: boolean
-  entries_last_24h?: number
-  total_entries?: number
-  success_count?: number
-  denied_count?: number
-  failed_count?: number
-  error_count?: number
-  success_rate?: number
-  operations_by_type?: Record<string, number>
-  entries_by_hour?: Record<string, number>
-  top_users?: Array<{ user_id: string; count: number }>
-  top_operations?: Array<{ operation: string; count: number }>
-}
+export type AuditStatisticsResponse = components['schemas']['AuditStatisticsResponse']
 
-/**
- * Audit statistics response from backend
- */
-export interface AuditStatisticsResponse {
-  success: boolean
-  statistics: AuditServerStatistics
-  vm_info: {
-    vm_source: string
-    vm_name: string
-  }
-}
+/** The figures of {@link AuditStatisticsResponse}. */
+export type AuditStatistics = components['schemas']['AuditStatisticsFigures']
 
-/**
- * The figures the statistics panel shows: {@link AuditServerStatistics} resolved by
- * {@link resolveAuditStatistics}, so every count is present (served, else derived from the rows).
- */
-export interface AuditStatistics {
-  total_entries: number
-  success_count: number
-  denied_count: number
-  failed_count: number
-  error_count: number
-  success_rate: number
-  operations_by_type: Record<string, number>
-  entries_by_hour: Record<string, number>
-  top_users: Array<{ user_id: string; count: number }>
-  top_operations: Array<{ operation: string; count: number }>
-}
+/** The query of `GET /audit/statistics`: the list's time range and filters, without its result filter and paging. */
+export type AuditStatisticsParams = Omit<AuditQueryParams, 'result' | 'limit' | 'offset'>
 
 /**
  * Cleanup request payload
@@ -235,57 +197,6 @@ export const DEFAULT_AUDIT_FILTER: AuditFilter = {
   vmName: null,
   result: null,
   limit: 100
-}
-
-/**
- * The one definition of the success rate: successes as a whole percentage of the rows whose outcome is
- * final (see {@link isTerminalAuditResult}). With no final row there is no rate to speak of, so it is 0.
- */
-export function calculateSuccessRate(successCount: number, terminalCount: number): number {
-  if (terminalCount === 0) return 0
-  return Math.round((successCount / terminalCount) * 100)
-}
-
-/** A server-sent figure when it is a finite number, else undefined. */
-function served(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
-}
-
-/**
- * The figures the statistics panel shows (#20665 AC3, #21513). A count or rate the server sent is used
- * as sent; one it did not send is derived from the loaded `entries`, which describes that window and
- * not the whole log. An `attempted` row is neither a success nor a failure: it is in no result count
- * and not in the rate's denominator ({@link isTerminalAuditResult}). Null when there is neither a
- * statistics object nor a row to derive from.
- */
-export function resolveAuditStatistics(
-  server: AuditServerStatistics | null,
-  entries: ReadonlyArray<{ result: string }>
-): AuditStatistics | null {
-  if (!server && entries.length === 0) return null
-  const count = (result: AuditResult) => entries.filter((e) => e.result === result).length
-  const success = served(server?.success_count) ?? count('success')
-  const denied = served(server?.denied_count) ?? count('denied')
-  const failed = served(server?.failed_count) ?? count('failed')
-  const error = served(server?.error_count) ?? count('error')
-  // No count served: the rows alone decide the rate, over every FINAL outcome (timed_out included, attempted
-  // excluded). Counts the server did serve are the figures shown, so the rate is taken over those.
-  const anyServed = [server?.success_count, server?.denied_count, server?.failed_count, server?.error_count].some((v) => served(v) !== undefined)
-  const denominator = anyServed ? success + denied + failed + error : entries.filter((e) => isTerminalAuditResult(e.result)).length
-  return {
-    ...server,
-    operations_by_type: server?.operations_by_type ?? {},
-    entries_by_hour: server?.entries_by_hour ?? {},
-    top_users: server?.top_users ?? [],
-    top_operations: server?.top_operations ?? [],
-    total_entries: served(server?.total_entries) ?? entries.length,
-    success_count: success,
-    denied_count: denied,
-    failed_count: failed,
-    error_count: error,
-    // A rate the server did not send is derived from the counts shown beside it, or from the final rows; `attempted` is in neither.
-    success_rate: served(server?.success_rate) ?? calculateSuccessRate(success, denominator),
-  }
 }
 
 /**

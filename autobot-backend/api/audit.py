@@ -21,6 +21,7 @@ Endpoints:
 
 import asyncio
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.exc import SQLAlchemyError
@@ -31,13 +32,14 @@ from api.schemas_audit import (
     AuditIntegrityRequest,
     AuditIntegrityStatus,
     AuditQueryResponse,
+    AuditStatisticsResponse,
 )
 from api.schemas_system import (
     AuditCleanupData,
     AuditCleanupRequest,
     AuditOperationsData,
-    AuditStatisticsResponse,
 )
+from api.secrets_audit import SECRET_OPERATIONS
 from auth_middleware import check_admin_permission
 from autobot_shared.audit_chain_writer import ChainKeyUnavailable
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
@@ -48,6 +50,7 @@ from autobot_shared.user_management.user_service_errors import DuplicateUserErro
 from security.human_admin import refuse_service_principal
 from services.audit.chain_watch import StartBeyondHead, last_result, verify_now
 from services.audit.integrity import current_head, report_summary
+from services.audit.taxonomy import AuditAction
 from services.audit_logger import AuditResult, get_audit_logger
 from user_management.database import db_session_context
 from user_management.services.user_service import UserService
@@ -62,6 +65,14 @@ logger = get_logger(__name__)
 #: One verification at a time per process: it streams the whole chain, so a second run only adds load (#17219).
 _verify_in_flight = asyncio.Lock()
 
+#: A named set of operations ``/logs`` and ``/statistics`` can be narrowed to, each read from the vocabulary of the
+#: code that writes those rows (#20173). ``secret`` is more than ``SECRET_OPERATIONS`` (what the secret routes
+#: write): the approved removal of duplicate secrets is recorded by its own action and belongs to the same log.
+OperationGroup = Literal["secret"]
+_OPERATION_GROUPS: dict[str, frozenset[str]] = {
+    "secret": frozenset({*SECRET_OPERATIONS.values(), AuditAction.SECRET_DUPLICATE_CLEANUP.value}),
+}
+
 
 def _build_query_dict(
     start_time: str | None,
@@ -73,6 +84,7 @@ def _build_query_dict(
     result: AuditResult | None,
     limit: int,
     offset: int,
+    operation_group: str | None = None,
 ) -> dict:
     """Build query parameters dictionary for response.
 
@@ -82,6 +94,7 @@ def _build_query_dict(
         "start_time": start_time,
         "end_time": end_time,
         "operation": operation,
+        "operation_group": operation_group,
         "user_id": user_id,
         "session_id": session_id,
         "vm_name": vm_name,
@@ -146,6 +159,7 @@ async def query_audit_logs(
     session_id: str | None = Query(None, description="Session filter"),
     vm_name: str | None = Query(None, description="VM filter"),
     result: AuditResult | None = Query(None, description="Result filter"),
+    operation_group: OperationGroup | None = Query(None, description="Only the operations of this group"),
     pagination: PaginationParams = Depends(),
     admin_check: bool = Depends(check_admin_permission),
 ):
@@ -167,6 +181,7 @@ async def query_audit_logs(
             session_id=session_id,
             vm_name=vm_name,
             result=result,
+            operations=_OPERATION_GROUPS.get(operation_group),
             limit=pagination.limit + 1,
             offset=pagination.offset,
         )
@@ -190,6 +205,7 @@ async def query_audit_logs(
                 result,
                 pagination.limit,
                 pagination.offset,
+                operation_group,
             ),
         )
     except HTTPException:
@@ -199,21 +215,54 @@ async def query_audit_logs(
         raise_server_error("API_0003", "Audit log query error")
 
 
-@router.get("/statistics", response_model=AuditStatisticsResponse)
+async def _named_actors(stats: dict) -> dict:
+    """*stats* with a display name on each top actor that is a user, looked up like the list's rows (#22338)."""
+    top = stats.get("top_users") or []
+    try:
+        async with db_session_context() as session:
+            names = await actor_names(session, (item["user_id"] for item in top))
+    except _USER_DB_ERRORS:
+        logger.warning("audit actor names could not be resolved; showing the raw ids", exc_info=True)
+        return stats
+    named = [{**item, "user_name": names[item["user_id"]]} if names.get(item["user_id"]) else item for item in top]
+    return {**stats, "top_users": named}
+
+
+@router.get("/statistics", response_model=AuditStatisticsResponse, response_model_exclude_unset=True)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="get_audit_statistics",
     error_code_prefix="AUDIT",
 )
-async def get_audit_statistics(request: Request, admin_check: bool = Depends(check_admin_permission)):
+async def get_audit_statistics(
+    request: Request,
+    start_time: str | None = Query(None, description="Start time (ISO format)"),
+    end_time: str | None = Query(None, description="End time (ISO format)"),
+    operation: str | None = Query(None, description="Operation filter"),
+    user_id: str | None = Query(None, description="User filter: a user id, a username or service:<caller>"),
+    session_id: str | None = Query(None, description="Session filter"),
+    vm_name: str | None = Query(None, description="VM filter"),
+    operation_group: OperationGroup | None = Query(None, description="Only the operations of this group"),
+    admin_check: bool = Depends(check_admin_permission),
+):
     """
-    Get audit logging statistics
+    Get audit log statistics
 
-    Requires admin permission. Returns overall audit system health and metrics.
+    Requires admin permission, like ``/logs``, and takes its time range and filters, so the figures describe the
+    rows that route pages through. There is no result filter: the figures are the breakdown by result.
     """
     try:
         audit_logger = await get_audit_logger()
-        stats = await audit_logger.get_statistics()
+        stats = await audit_logger.get_statistics(
+            start_time=parse_utc_iso(start_time) if start_time else None,
+            end_time=parse_utc_iso(end_time) if end_time else None,
+            operation=operation,
+            user_ids=await _actor_filter(user_id),
+            session_id=session_id,
+            vm_name=vm_name,
+            operations=_OPERATION_GROUPS.get(operation_group),
+        )
+        stats = await _named_actors(stats)
 
         return AuditStatisticsResponse(
             success=True,

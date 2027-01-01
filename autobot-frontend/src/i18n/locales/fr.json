@@ -3703,6 +3703,9 @@
   },
   "secrets": {
     "auditLog": {
+      "duplicateCleanup": "Suppression des doublons",
+      "loadFailed": "Impossible de lire le journal d'audit.",
+      "customStartHint": "Sans date de début, les entrées sont affichées depuis la première.",
       "title": "Journal d'audit des secrets",
       "allActions": "Toutes les actions",
       "access": "Accès",
@@ -3710,7 +3713,7 @@
       "by": "par",
       "details": "Détails",
       "noEntries": "Aucune entrée d'audit",
-      "noEntriesHint": "L'utilisation des secrets sera enregistrée ici",
+      "noEntriesHint": "Rien n'a été enregistré pour la période et les filtres choisis",
       "justNow": "à l'instant",
       "minutesAgo": "il y a {minutes} min",
       "hoursAgo": "il y a {hours} h",
@@ -3993,6 +3996,14 @@
       "viewDetails": "Voir les détails"
     },
     "statistics": {
+      "rateBasis": "Réussites parmi les opérations réussies, refusées, échouées et en erreur",
+      "error": "Erreur",
+      "attempted": "Tentés",
+      "other": "Autres résultats",
+      "loadFailed": "Impossible de charger les statistiques d'audit.",
+      "noEntries": "Aucune entrée d'audit pour cette période et ces filtres.",
+      "noRate": "Aucune opération terminée",
+      "scope": "Compté sur tout le journal d'audit pour la période et les filtres de l'onglet Journaux d'audit. Le filtre de résultat ne restreint pas ces chiffres.",
       "totalEvents": "Total des événements",
       "successful": "Réussis",
       "denied": "Refusés",

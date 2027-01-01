@@ -3363,6 +3363,9 @@
   },
   "secrets": {
     "auditLog": {
+      "duplicateCleanup": "Limpeza de duplicados",
+      "loadFailed": "Não foi possível ler o registo de auditoria.",
+      "customStartHint": "Sem data de início, os registos são mostrados desde o primeiro.",
       "title": "Registo de auditoria de segredos",
       "allActions": "Todas as ações",
       "access": "Acesso",
@@ -3370,7 +3373,7 @@
       "by": "por",
       "details": "Detalhes",
       "noEntries": "Sem entradas de auditoria",
-      "noEntriesHint": "A utilização de segredos será registada aqui",
+      "noEntriesHint": "Nada foi registado para o período e os filtros escolhidos",
       "justNow": "agora mesmo",
       "minutesAgo": "há {minutes} min",
       "hoursAgo": "há {hours} h",
@@ -3663,6 +3666,14 @@
       "viewDetails": "Ver detalhes"
     },
     "statistics": {
+      "rateBasis": "Sucessos entre as operações bem-sucedidas, negadas, falhadas e com erro",
+      "error": "Erro",
+      "attempted": "Tentativas",
+      "other": "Outros resultados",
+      "loadFailed": "Não foi possível carregar as estatísticas de auditoria.",
+      "noEntries": "Não há registos de auditoria para este período e estes filtros.",
+      "noRate": "Nenhuma operação concluída",
+      "scope": "Contado em todo o registo de auditoria para o período e os filtros do separador Registos de auditoria. O filtro de resultado não restringe estes valores.",
       "totalEvents": "Total de eventos",
       "successful": "Bem-sucedidos",
       "denied": "Negados",

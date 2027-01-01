@@ -6,14 +6,14 @@
  * Issue #3988: Fetch real audit logs from backend instead of using hardcoded mock data
  *
  * Provides API access to security audit logs for secret operations.
- * Handles filtering by operation type, user, and date range.
+ * Handles filtering by operation type, user, and date range. The server returns secret operations only
+ * (`operation_group=secret`), so a page and its `has_more` count nothing else (#20173).
  */
 
 import { ref } from 'vue'
 import { useApiClient } from '@/plugins/api'
 import { getApiBase } from '@/config/ssot-config'
 import { createLogger } from '@/utils/debugUtils'
-import { showSubtleErrorNotification } from '@/utils/cacheManagement'
 import { useLoadingState } from '@/composables/useLoadingState'
 import type { AuditApiEntry, AuditDashboardResponse } from '@/types/audit'
 
@@ -23,10 +23,14 @@ export function useSecretsAuditApi() {
   const api = useApiClient()
 
   const { isLoading: loading, wrap } = useLoadingState()
-  const error = ref<string | null>(null)
+  // True when the log could not be read, which is not the same as an empty log.
+  const failed = ref(false)
   const entries = ref<AuditApiEntry[]>([])
   const hasMore = ref(false)
   const totalCount = ref(0)
+
+  // A slower answer for an earlier filter must not replace the answer for the current one.
+  let latestRequest = 0
 
   const fetchAuditLogs = async (options?: {
     operationFilter?: string
@@ -36,9 +40,10 @@ export function useSecretsAuditApi() {
     limit?: number
     offset?: number
   }) => {
-    error.value = null
+    const request = ++latestRequest
+    failed.value = false
 
-    const params = new URLSearchParams()
+    const params = new URLSearchParams({ operation_group: 'secret' })
 
     if (options?.operationFilter && options.operationFilter !== 'all') {
       // The backend writes `secret.<verb>` (api/secrets_audit.py SECRET_OPERATIONS)
@@ -67,6 +72,7 @@ export function useSecretsAuditApi() {
         if (!data.success) {
           throw new Error('Failed to fetch audit logs')
         }
+        if (request !== latestRequest) return null
 
         entries.value = data.entries
         hasMore.value = data.has_more
@@ -75,7 +81,9 @@ export function useSecretsAuditApi() {
         return data
       } catch (err: unknown) {
         logger.error('Failed to fetch audit logs', err)
-        showSubtleErrorNotification('Error', 'Failed to fetch audit logs', 'error')
+        if (request !== latestRequest) return null
+        clearCache()
+        failed.value = true
         return null
       }
     })
@@ -85,12 +93,12 @@ export function useSecretsAuditApi() {
     entries.value = []
     hasMore.value = false
     totalCount.value = 0
-    error.value = null
+    failed.value = false
   }
 
   return {
     loading,
-    error,
+    failed,
     entries,
     hasMore,
     totalCount,

@@ -1,125 +1,168 @@
 <template>
   <div class="audit-statistics">
-    <div class="stats-grid">
-      <!-- Total Events Card -->
-      <div class="stat-card">
-        <div class="stat-icon total">
-          <Icon name="list-alt" />
-        </div>
-        <div class="stat-content">
-          <span class="stat-value">{{ formatNumber(statistics?.total_entries || 0) }}</span>
-          <span class="stat-label">{{ $t('audit.statistics.totalEvents') }}</span>
-        </div>
-      </div>
-
-      <!-- Success Card -->
-      <div class="stat-card">
-        <div class="stat-icon success">
-          <Icon name="check-circle" />
-        </div>
-        <div class="stat-content">
-          <span class="stat-value">{{ formatNumber(statistics?.success_count || 0) }}</span>
-          <span class="stat-label">{{ $t('audit.statistics.successful') }}</span>
-        </div>
-      </div>
-
-      <!-- Denied Card -->
-      <div class="stat-card">
-        <div class="stat-icon denied">
-          <Icon name="ban" />
-        </div>
-        <div class="stat-content">
-          <span class="stat-value">{{ formatNumber(statistics?.denied_count || 0) }}</span>
-          <span class="stat-label">{{ $t('audit.statistics.denied') }}</span>
-        </div>
-      </div>
-
-      <!-- Failed Card -->
-      <div class="stat-card">
-        <div class="stat-icon failed">
-          <Icon name="times-circle" />
-        </div>
-        <div class="stat-content">
-          <span class="stat-value">{{ formatNumber(statistics?.failed_count || 0) }}</span>
-          <span class="stat-label">{{ $t('audit.statistics.failed') }}</span>
-        </div>
-      </div>
-
-      <!-- Success Rate Card -->
-      <div class="stat-card stat-card-wide">
-        <div class="stat-icon rate">
-          <Icon name="chart-pie" />
-        </div>
-        <div class="stat-content">
-          <div class="success-rate-display">
-            <span class="stat-value" :class="successRateClass">
-              {{ successRate }}%
-            </span>
-            <div class="progress-bar">
-              <div
-                class="progress-fill"
-                :class="successRateClass"
-                :style="{ width: `${successRate}%` }"
-              ></div>
+    <p v-if="failed" class="mb-4 text-sm text-autobot-text-secondary" role="alert">{{ $t('audit.statistics.loadFailed') }}</p>
+    <p v-else-if="!statistics" class="mb-4 text-sm text-autobot-text-secondary" role="status">{{ $t('audit.statistics.loading') }}</p>
+    <template v-else>
+      <p class="mb-4 text-sm text-autobot-text-secondary">{{ $t('audit.statistics.scope') }}</p>
+      <p v-if="statistics.total_entries === 0" class="mb-4 text-sm text-autobot-text-secondary" role="status">{{ $t('audit.statistics.noEntries') }}</p>
+      <template v-else>
+        <div class="stats-grid">
+          <!-- Total Events Card -->
+          <div class="stat-card">
+            <div class="stat-icon total">
+              <Icon name="list-alt" />
+            </div>
+            <div class="stat-content">
+              <span class="stat-value">{{ formatNumber(statistics.total_entries) }}</span>
+              <span class="stat-label">{{ $t('audit.statistics.totalEvents') }}</span>
             </div>
           </div>
-          <span class="stat-label">{{ $t('audit.statistics.successRate') }}</span>
-        </div>
-      </div>
 
-      <!-- VM Info Card -->
-      <div v-if="vmInfo" class="stat-card stat-card-wide">
-        <div class="stat-icon vm">
-          <Icon name="server" />
-        </div>
-        <div class="stat-content">
-          <span class="stat-value stat-value-small">{{ vmInfo.vm_name }}</span>
-          <span class="stat-label">{{ vmInfo.vm_source }}</span>
-        </div>
-      </div>
-    </div>
+          <!-- Success Card -->
+          <div class="stat-card">
+            <div class="stat-icon success">
+              <Icon name="check-circle" />
+            </div>
+            <div class="stat-content">
+              <span class="stat-value">{{ formatNumber(statistics.success_count) }}</span>
+              <span class="stat-label">{{ $t('audit.statistics.successful') }}</span>
+            </div>
+          </div>
 
-    <!-- Top Operations Section -->
-    <div v-if="statistics?.top_operations?.length" class="stat-section">
-      <h4 class="section-title">
-        <Icon name="bolt" />
-        {{ $t('audit.statistics.topOperations') }}
-      </h4>
-      <div class="top-list">
-        <div
-          v-for="(item, index) in statistics.top_operations.slice(0, 5)"
-          :key="item.operation"
-          class="top-item"
-        >
-          <span class="top-rank">{{ index + 1 }}</span>
-          <span class="top-name">{{ formatOperationName(item.operation) }}</span>
-          <span class="top-count">{{ formatNumber(item.count) }}</span>
-        </div>
-      </div>
-    </div>
+          <!-- Denied Card -->
+          <div class="stat-card">
+            <div class="stat-icon denied">
+              <Icon name="ban" />
+            </div>
+            <div class="stat-content">
+              <span class="stat-value">{{ formatNumber(statistics.denied_count) }}</span>
+              <span class="stat-label">{{ $t('audit.statistics.denied') }}</span>
+            </div>
+          </div>
 
-    <!-- Top Users Section -->
-    <div v-if="statistics?.top_users?.length" class="stat-section">
-      <h4 class="section-title">
-        <Icon name="users" />
-        {{ $t('audit.statistics.mostActiveUsers') }}
-      </h4>
-      <div class="top-list">
-        <div
-          v-for="(item, index) in statistics.top_users.slice(0, 5)"
-          :key="item.user_id"
-          class="top-item clickable"
-          @click="emit('user-click', item.user_id)"
-        >
-          <span class="top-rank">{{ index + 1 }}</span>
-          <span class="top-name">{{ item.user_id }}</span>
-          <span class="top-count">{{ formatNumber(item.count) }} {{ $t('audit.statistics.events') }}</span>
-        </div>
-      </div>
-    </div>
+          <!-- Failed Card -->
+          <div class="stat-card">
+            <div class="stat-icon failed">
+              <Icon name="times-circle" />
+            </div>
+            <div class="stat-content">
+              <span class="stat-value">{{ formatNumber(statistics.failed_count) }}</span>
+              <span class="stat-label">{{ $t('audit.statistics.failed') }}</span>
+            </div>
+          </div>
 
-    <!-- Loading Overlay -->
-    <div v-if="loading" class="loading-overlay">
+          <!-- Error Card -->
+          <div class="stat-card">
+            <div class="stat-icon failed">
+              <Icon name="exclamation-triangle" />
+            </div>
+            <div class="stat-content">
+              <span class="stat-value">{{ formatNumber(statistics.error_count) }}</span>
+              <span class="stat-label">{{ $t('audit.statistics.error') }}</span>
+            </div>
+          </div>
+
+          <!-- Attempted Card: started, no outcome yet, not in the rate -->
+          <div class="stat-card">
+            <div class="stat-icon total">
+              <Icon name="clock" />
+            </div>
+            <div class="stat-content">
+              <span class="stat-value">{{ formatNumber(statistics.attempted_count) }}</span>
+              <span class="stat-label">{{ $t('audit.statistics.attempted') }}</span>
+            </div>
+          </div>
+
+          <!-- Outcomes outside the five above, so the cards add up to the total -->
+          <div v-if="statistics.other_count" class="stat-card">
+            <div class="stat-icon total">
+              <Icon name="list-alt" />
+            </div>
+            <div class="stat-content">
+              <span class="stat-value">{{ formatNumber(statistics.other_count) }}</span>
+              <span class="stat-label">{{ $t('audit.statistics.other') }}</span>
+            </div>
+          </div>
+
+          <!-- Success Rate Card -->
+          <div class="stat-card stat-card-wide">
+            <div class="stat-icon rate">
+              <Icon name="chart-pie" />
+            </div>
+            <div class="stat-content">
+              <div v-if="successRate !== null" class="success-rate-display">
+                <span class="stat-value" :class="successRateClass">
+                  {{ successRate }}%
+                </span>
+                <div class="progress-bar">
+                  <div
+                    class="progress-fill"
+                    :class="successRateClass"
+                    :style="{ width: `${successRate}%` }"
+                  ></div>
+                </div>
+              </div>
+              <span v-else class="stat-value stat-value-small">{{ $t('audit.statistics.noRate') }}</span>
+              <span class="stat-label">{{ $t('audit.statistics.successRate') }}</span>
+              <span class="stat-label">{{ $t('audit.statistics.rateBasis') }}</span>
+            </div>
+          </div>
+
+          <!-- VM Info Card -->
+          <div v-if="vmInfo" class="stat-card stat-card-wide">
+            <div class="stat-icon vm">
+              <Icon name="server" />
+            </div>
+            <div class="stat-content">
+              <span class="stat-value stat-value-small">{{ vmInfo.vm_name }}</span>
+              <span class="stat-label">{{ vmInfo.vm_source }}</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Top Operations Section -->
+        <div v-if="statistics.top_operations.length" class="stat-section">
+          <h4 class="section-title">
+            <Icon name="bolt" />
+            {{ $t('audit.statistics.topOperations') }}
+          </h4>
+          <div class="top-list">
+            <div
+              v-for="(item, index) in statistics.top_operations"
+              :key="item.operation"
+              class="top-item"
+            >
+              <span class="top-rank">{{ index + 1 }}</span>
+              <span class="top-name">{{ formatOperationName(item.operation) }}</span>
+              <span class="top-count">{{ formatNumber(item.count) }}</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Top Users Section -->
+        <div v-if="statistics.top_users.length" class="stat-section">
+          <h4 class="section-title">
+            <Icon name="users" />
+            {{ $t('audit.statistics.mostActiveUsers') }}
+          </h4>
+          <div class="top-list">
+            <div
+              v-for="(item, index) in statistics.top_users"
+              :key="item.user_id"
+              class="top-item clickable"
+              @click="emit('user-click', item.user_id)"
+            >
+              <span class="top-rank">{{ index + 1 }}</span>
+              <span class="top-name">{{ item.user_name || item.user_id }}</span>
+              <span class="top-count">{{ formatNumber(item.count) }} {{ $t('audit.statistics.events') }}</span>
+            </div>
+          </div>
+        </div>
+      </template>
+    </template>
+
+    <!-- Loading Overlay: figures are on screen and are being read again -->
+    <div v-if="loading && statistics" class="loading-overlay">
       <Icon name="spinner" class="animate-spin" />
       <span>{{ $t('audit.statistics.loading') }}</span>
     </div>
@@ -135,6 +178,7 @@ interface Props {
   statistics: AuditStatistics | null
   vmInfo: { vm_source: string; vm_name: string } | null
   loading?: boolean
+  failed?: boolean
 }
 
 interface Emits {
@@ -142,18 +186,20 @@ interface Emits {
 }
 
 const props = withDefaults(defineProps<Props>(), {
-  loading: false
+  loading: false,
+  failed: false
 })
 
 const emit = defineEmits<Emits>()
 
+// Null when the server sent no rate: nothing has finished, which is not a rate of 0.
 const successRate = computed(() => {
-  if (!props.statistics || props.statistics.total_entries === 0) return 0
-  return Math.round(props.statistics.success_rate || 0)
+  const rate = props.statistics?.success_rate
+  return typeof rate === 'number' ? Math.round(rate) : null
 })
 
 const successRateClass = computed(() => {
-  const rate = successRate.value
+  const rate = successRate.value ?? 0
   if (rate >= 95) return 'excellent'
   if (rate >= 80) return 'good'
   if (rate >= 60) return 'warning'

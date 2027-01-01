@@ -21,7 +21,8 @@ import type {
   AuditQueryParams,
   AuditDashboardResponse,
   AuditStatisticsResponse,
-  AuditServerStatistics,
+  AuditStatisticsParams,
+  AuditStatistics,
   AuditCleanupRequest,
   AuditCleanupResponse,
   AuditOperationsResponse,
@@ -31,10 +32,8 @@ import type {
 import {
   DEFAULT_AUDIT_FILTER,
   auditTimestampToDate,
-  calculateSuccessRate,
   getDateRangeForFilter,
   isTerminalAuditResult,
-  resolveAuditStatistics,
 } from '@/types/audit'
 import { getApiBase } from '@/config/ssot-config'
 import appConfig from '@/config/AppConfig.js'
@@ -81,24 +80,23 @@ export type AuditChainFinding = components['schemas']['AuditIntegrityFinding']
 
 const logger = createLogger('useAuditApi')
 
+/** `params` as a query string with its `?`, leaving out what is unset; empty when nothing is set. */
+function toQueryString(params: AuditQueryParams = {}): string {
+  const search = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    if (value) search.append(key, String(value))
+  }
+  const query = search.toString()
+  return query ? `?${query}` : ''
+}
+
 export function useAuditApi() {
   const api = useApiClient()
 
   return {
     async queryLogs(params?: AuditQueryParams): Promise<AuditDashboardResponse | null> {
       try {
-        const searchParams = new URLSearchParams()
-        if (params?.start_time) searchParams.append('start_time', params.start_time)
-        if (params?.end_time) searchParams.append('end_time', params.end_time)
-        if (params?.operation) searchParams.append('operation', params.operation)
-        if (params?.user_id) searchParams.append('user_id', params.user_id)
-        if (params?.session_id) searchParams.append('session_id', params.session_id)
-        if (params?.vm_name) searchParams.append('vm_name', params.vm_name)
-        if (params?.result) searchParams.append('result', params.result)
-        if (params?.limit) searchParams.append('limit', params.limit.toString())
-        if (params?.offset) searchParams.append('offset', params.offset.toString())
-        const queryString = searchParams.toString()
-        const url = `${getApiBase()}/audit/logs${queryString ? `?${queryString}` : ''}`
+        const url = `${getApiBase()}/audit/logs${toQueryString(params)}`
         return await api.get<AuditDashboardResponse>(url)
       } catch (error: unknown) {
         logger.error('Failed to load audit logs', error)
@@ -143,9 +141,9 @@ export function useAuditApi() {
       return await api.call('post', '/api/audit/integrity/verify', { timeout: appConfig.getTimeout('long') })
     },
 
-    async getStatistics(): Promise<AuditStatisticsResponse | null> {
+    async getStatistics(params?: AuditStatisticsParams): Promise<AuditStatisticsResponse | null> {
       try {
-        return await api.get<AuditStatisticsResponse>(`${getApiBase()}/audit/statistics`)
+        return await api.get<AuditStatisticsResponse>(`${getApiBase()}/audit/statistics${toQueryString(params)}`)
       } catch (error: unknown) {
         logger.error('Failed to load audit statistics', error)
         showSubtleErrorNotification('Error', 'Failed to load audit statistics', 'error')
@@ -211,10 +209,11 @@ export function useAuditState() {
   const auditApi = useAuditApi()
 
   const entries = ref<AuditEntry[]>([])
-  const statistics = ref<AuditServerStatistics | null>(null)
-  // Failed Operations rows live apart from `entries`: dashboard figures derive from the general log window.
+  // The server's count over the whole log for the current filters; null until read, and after a failed read.
+  const statistics = ref<AuditStatistics | null>(null)
+  // Failed Operations rows live apart from `entries`, which is the Audit Logs tab's page.
   const failureEntries = ref<AuditEntry[]>([])
-  // True when the last statistics request failed: the row-derived estimates are then NOT the server's figures.
+  // True when the last statistics request failed.
   const statisticsFailed = ref(false)
   const vmInfo = ref<{ vm_source: string; vm_name: string } | null>(null)
   const operationCategories = ref<Record<string, string[]>>({})
@@ -245,16 +244,6 @@ export function useAuditState() {
   const failedEntries = computed(() => terminalEntries.value.filter((e) => e.result !== 'success'))
   const deniedEntries = computed(() => entries.value.filter((e) => e.result === 'denied'))
 
-  const successRate = computed(() => {
-    // The server does not send a rate today, so the object being present says nothing about it.
-    const served: unknown = statistics.value?.success_rate
-    if (typeof served === 'number' && Number.isFinite(served)) return served
-    return calculateSuccessRate(successEntries.value.length, terminalEntries.value.length)
-  })
-
-  // What the statistics panel shows: the server's figures where it sent them, else derived from the rows (#21513).
-  const resolvedStatistics = computed(() => resolveAuditStatistics(statistics.value, entries.value))
-
   const uniqueOperations = computed(() => {
     const ops = new Set(entries.value.map((e) => e.operation))
     return Array.from(ops).sort()
@@ -265,11 +254,9 @@ export function useAuditState() {
     return Array.from(users).sort() as string[]
   })
 
-  function buildQueryParams(): AuditQueryParams {
-    const params: AuditQueryParams = {
-      limit: filter.value.limit,
-      offset: (currentPage.value - 1) * pageSize.value
-    }
+  /** The time range and filters shared by the list and its statistics. */
+  function buildScopeParams(): AuditStatisticsParams {
+    const params: AuditStatisticsParams = {}
     if (filter.value.dateRange === 'custom') {
       if (filter.value.startDate) params.start_time = filter.value.startDate
       if (filter.value.endDate) params.end_time = filter.value.endDate
@@ -282,6 +269,15 @@ export function useAuditState() {
     if (filter.value.userId) params.user_id = filter.value.userId
     if (filter.value.sessionId) params.session_id = filter.value.sessionId
     if (filter.value.vmName) params.vm_name = filter.value.vmName
+    return params
+  }
+
+  function buildQueryParams(): AuditQueryParams {
+    const params: AuditQueryParams = {
+      ...buildScopeParams(),
+      limit: filter.value.limit,
+      offset: (currentPage.value - 1) * pageSize.value
+    }
     if (filter.value.result) params.result = filter.value.result
     return params
   }
@@ -304,22 +300,29 @@ export function useAuditState() {
     })
   }
 
+  // A slower answer for an earlier filter must not replace the answer for the current one.
+  let statisticsRequest = 0
+
   async function loadStatistics() {
+    const request = ++statisticsRequest
     statisticsFailed.value = false
     await wrapStats(async () => {
+      let result: AuditStatisticsResponse | null = null
       try {
-        const result = await auditApi.getStatistics()
-        if (result && result.success) {
-          statistics.value = result.statistics
-          vmInfo.value = result.vm_info
-        } else {
-          statisticsFailed.value = true // getStatistics resolves null when the request failed
-        }
+        result = await auditApi.getStatistics(buildScopeParams())
       } catch (e) {
-        statisticsFailed.value = true
         logger.error('Failed to load audit statistics:', e)
       }
+      if (request !== statisticsRequest) return
+      statisticsFailed.value = !result?.success // getStatistics resolves null when the request failed
+      statistics.value = result?.success ? result.statistics : null
+      if (result?.success) vmInfo.value = result.vm_info
     })
+  }
+
+  /** The list and its statistics, which follow the same filters. */
+  async function reload() {
+    await Promise.all([loadLogs(), loadStatistics()])
   }
 
   async function loadOperationCategories() {
@@ -395,13 +398,13 @@ export function useAuditState() {
   async function setFilter(newFilter: Partial<AuditFilter>) {
     filter.value = { ...filter.value, ...newFilter }
     currentPage.value = 1
-    await loadLogs()
+    await reload()
   }
 
   async function resetFilter() {
     filter.value = { ...DEFAULT_AUDIT_FILTER }
     currentPage.value = 1
-    await loadLogs()
+    await reload()
   }
 
   async function nextPage() {
@@ -498,8 +501,8 @@ export function useAuditState() {
     loading, loadingStats, error, hasMore, totalReturned,
     filter, currentPage, pageSize, isPolling, refreshTick, pollingIntervalMs,
     selectedEntry, selectedSessionId, selectedUserId, sessionTrail, userTrail, loadingTrail,
-    successEntries, failedEntries, deniedEntries, successRate, resolvedStatistics, uniqueOperations, uniqueUsers,
-    loadLogs, loadStatistics, loadOperationCategories, loadSessionTrail, loadUserTrail,
+    successEntries, failedEntries, deniedEntries, uniqueOperations, uniqueUsers,
+    loadLogs, reload, loadStatistics, loadOperationCategories, loadSessionTrail, loadUserTrail,
     loadFailedOperations, cleanupLogs, setFilter, resetFilter, nextPage, prevPage,
     selectEntry, startPolling, stopPolling, initialize, exportToJson, exportToCsv, downloadExport
   }

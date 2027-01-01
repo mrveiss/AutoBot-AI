@@ -34,6 +34,26 @@ one `SELECT ... WHERE actor = U AND created_at BETWEEN ...` across every categor
 `query_filtered` raises `AuditStoreUnavailable` when the store cannot be read, so an unreadable
 trail is never reported as an empty one (#13258).
 
+## Statistics (#21513)
+
+`GET /api/audit/statistics` counts the same rows `GET /api/audit/logs` pages through: the system of record, the same
+admin check, and the same time range (last day when no start is given) and `operation`, `user_id`, `session_id` and
+`vm_name` filters. It takes no `result` filter, because its figures are the breakdown by result. The store counts with
+grouped queries (`count_grouped`); no row is loaded.
+
+Both routes also take `operation_group`, which narrows them to a named set of operations through `AuditFilter.actions`.
+The one group is `secret`, which the Secrets audit log uses: the values of `SECRET_OPERATIONS`
+(`api/secrets_audit.py`) and `AuditAction.SECRET_DUPLICATE_CLEANUP`, the approved removal of duplicate secrets.
+
+* One count per operation result (`success`, `denied`, `failed`, `error`, `attempted`), and `other_count` for outcomes
+  outside that vocabulary (identity and security-layer rows), so the counts add up to `total_entries`.
+* `success_rate` is `success` as a percentage of `success + denied + failed + error`. `attempted` rows and outcomes
+  outside the vocabulary are in neither side. With no finished row it is absent.
+* The five most frequent operations and actors. An actor recorded by username before #22338 is counted apart from the
+  same user's id.
+* `total_logged` and `total_failed` are the answering process's write counters; `entries_last_24h` ignores the filters.
+* A trail that cannot be read is an error response, never zeros.
+
 ## Tamper evidence (#17219)
 
 `audit_logs` is **tamper-evident, not immutable**. Every row written after the genesis anchor carries

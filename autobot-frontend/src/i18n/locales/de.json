@@ -4214,13 +4214,16 @@
   },
   "secrets": {
     "auditLog": {
+      "duplicateCleanup": "Duplikatbereinigung",
+      "loadFailed": "Das Audit-Protokoll konnte nicht gelesen werden.",
+      "customStartHint": "Ohne Startdatum werden die Einträge ab dem ersten angezeigt.",
       "title": "Secret-Prüfprotokoll",
       "allActions": "Alle Aktionen",
       "access": "Zugriff",
       "allUsers": "Alle Benutzer",
       "by": "von",
       "noEntries": "Keine Prüfeinträge",
-      "noEntriesHint": "Die Nutzung von Secrets wird hier protokolliert",
+      "noEntriesHint": "Für den gewählten Zeitraum und die Filter wurde nichts erfasst",
       "justNow": "gerade eben",
       "minutesAgo": "vor {minutes} Min.",
       "hoursAgo": "vor {hours} Std.",
@@ -4505,6 +4508,14 @@
       "viewDetails": "Details anzeigen"
     },
     "statistics": {
+      "rateBasis": "Erfolge unter erfolgreichen, abgelehnten, fehlgeschlagenen und fehlerhaften Vorgängen",
+      "error": "Fehler",
+      "attempted": "Versucht",
+      "other": "Andere Ergebnisse",
+      "loadFailed": "Die Audit-Statistiken konnten nicht geladen werden.",
+      "noEntries": "Keine Audit-Einträge für diesen Zeitraum und diese Filter.",
+      "noRate": "Keine abgeschlossenen Vorgänge",
+      "scope": "Gezählt über das gesamte Audit-Protokoll für den Zeitraum und die Filter des Tabs „Audit-Protokolle“. Der Ergebnisfilter schränkt diese Zahlen nicht ein.",
       "totalEvents": "Ereignisse gesamt",
       "successful": "Erfolgreich",
       "denied": "Abgelehnt",

@@ -2795,14 +2795,6 @@ class AuditQueryRequest(BaseModel):
     offset: int = Field(0, ge=0, description="Pagination offset")
 
 
-class AuditStatisticsResponse(BaseModel):
-    """Audit statistics response."""
-
-    success: bool
-    statistics: dict
-    vm_info: dict
-
-
 class AuditCleanupRequest(BaseModel):
     """Audit log cleanup request."""
 

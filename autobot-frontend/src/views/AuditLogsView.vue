@@ -41,16 +41,12 @@
         </button>
       </div>
 
-      <div v-if="statisticsFailed" class="error-banner">
-        <Icon name="exclamation-circle" />
-        <span>{{ $t('views.auditLogs.statisticsError') }}</span>
-      </div>
-
       <!-- Dashboard Tab -->
       <div v-if="activeTab === 'dashboard'" :id="`audit-panel-dashboard`" role="tabpanel" :aria-labelledby="`audit-tab-dashboard`" class="tab-content">
         <AuditChainPanel v-if="userStore.isAdmin" class="mb-4" :refresh-tick="refreshTick" @show-entry="showChainEntry" />
         <AuditStatistics
-          :statistics="resolvedStatistics"
+          :statistics="statistics"
+          :failed="statisticsFailed"
           :vm-info="vmInfo"
           :loading="loadingStats"
           @user-click="openUserTrail"
@@ -63,7 +59,7 @@
           :filter="filter"
           :operation-categories="operationCategories"
           @update:filter="updateFilter"
-          @apply="loadLogs"
+          @apply="reload"
           @reset="resetFilter"
         />
 
@@ -213,8 +209,8 @@ const userStore = useUserStore()
 const {
   entries,
   failureEntries,
+  statistics,
   statisticsFailed,
-  resolvedStatistics,
   vmInfo,
   operationCategories,
   loading,
@@ -228,6 +224,7 @@ const {
   userTrail,
   loadingTrail,
   loadLogs,
+  reload,
   loadStatistics,
   loadOperationCategories,
   loadSessionTrail,

@@ -26,9 +26,10 @@ were written with (D2).
 import asyncio
 import socket
 import uuid
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Literal
+from typing import Any, Dict, List, Literal, get_args
 
 from autobot_shared.audit_actions import canonical_action
 from autobot_shared.logging_manager import get_logger
@@ -36,6 +37,7 @@ from autobot_shared.secret_redaction import MatchPolicy, is_credential_entry
 from autobot_shared.ssot_config import config
 from constants.network_constants import NetworkConstants
 from services.audit import audit as canonical
+from services.audit.outcome import ATTEMPTED
 from services.audit.taxonomy import AuditCategory, AuditEvent, AuditFilter
 from type_defs.common import Metadata
 
@@ -53,6 +55,9 @@ SYSTEM_ACTOR = "system"
 
 #: Default query window when the caller gives no start time.
 _DEFAULT_QUERY_WINDOW = timedelta(days=1)
+
+#: How many operations and actors the statistics name (#21513).
+_TOP_LIMIT = 5
 
 _ENTRY_META_KEYS = ("user_role", "vm_name", "vm_source", "performance_ms")
 
@@ -173,12 +178,47 @@ def _entry_filter(start: datetime, end: datetime, **filters: Any) -> AuditFilter
         actor_id=filters.get("user_id"),
         actor_ids=frozenset(filters["user_ids"]) if filters.get("user_ids") else None,
         action=filters.get("operation"),
+        actions=frozenset(filters["operations"]) if filters.get("operations") else None,
         session_id=filters.get("session_id"),
         outcome=filters.get("result"),
         metadata=(("vm_name", vm_name),) if vm_name else (),
         from_ts=start.timestamp(),
         to_ts=end.timestamp(),
     )
+
+
+def _window_filter(start_time: datetime | None, end_time: datetime | None, filters: Dict[str, Any]) -> AuditFilter:
+    """The one reading of a time range and filters, so the list and its statistics count the same rows."""
+    end = end_time or _now()
+    start = start_time or end - _DEFAULT_QUERY_WINDOW
+    return _entry_filter(start, end, **{k: v for k, v in filters.items() if v is not None})
+
+
+def _outcome_figures(counts: Dict[str, int]) -> Metadata:
+    """One count per :data:`AuditResult`, the total, and the success rate (#21513).
+
+    ``other_count`` holds the outcomes outside the operation vocabulary (``approved``, ``verified``, ``pending``
+    and more), so the counts add up to the total. The rate is ``success`` among the finished results of the
+    vocabulary: every one but ``attempted`` (unfinished, #20665). An outcome outside it is neither a success nor a
+    failure and does not move the rate. With no finished row there is no ``success_rate`` key at all.
+    """
+    total = sum(counts.values())
+    figures: Metadata = {f"{name}_count": counts.get(name, 0) for name in get_args(AuditResult)}
+    figures["other_count"] = total - sum(figures.values())
+    figures["total_entries"] = total
+    finished = sum(figures[f"{name}_count"] for name in get_args(AuditResult) if name != ATTEMPTED)
+    if finished:
+        figures["success_rate"] = round(100 * figures["success_count"] / finished, 1)
+    return figures
+
+
+async def _top_operations(flt: AuditFilter) -> List[Dict[str, Any]]:
+    """The most frequent operations, old and new spellings of one counted together (#18716)."""
+    merged: Counter = Counter()
+    for action, count in (await canonical.count_by_field(flt, "action")).items():
+        merged[canonical_action(action)] += count
+    ranked = sorted(merged.items(), key=lambda item: (-item[1], item[0]))
+    return [{"operation": name, "count": count} for name, count in ranked[:_TOP_LIMIT]]
 
 
 class AuditLogger:
@@ -270,23 +310,33 @@ class AuditLogger:
         offset: int = 0,
         **filters: Any,
     ) -> List[AuditEntry]:
-        """Entries matching ``operation``/``user_id`` (or any of ``user_ids``)/``session_id``/``vm_name``/``result``.
+        """Entries matching ``operation`` (and any of ``operations``)/``user_id`` (or any of ``user_ids``)/
+        ``session_id``/``vm_name``/``result``.
 
         Newest first.
         """
-        end = end_time or _now()
-        start = start_time or end - _DEFAULT_QUERY_WINDOW
-        flt = _entry_filter(start, end, **{k: v for k, v in filters.items() if v is not None})
+        flt = _window_filter(start_time, end_time, filters)
         events = await canonical.query_filtered(flt, limit=limit, offset=offset)
         return [AuditEntry.from_event(e) for e in events]
 
-    async def get_statistics(self) -> Metadata:
-        """Process counters plus the number of audit records in the last 24 hours."""
+    async def get_statistics(
+        self, start_time: datetime | None = None, end_time: datetime | None = None, **filters: Any
+    ) -> Metadata:
+        """Counts per result, success rate and top lists of the entries :meth:`query` would page through.
+
+        Also the process counters and the number of records in the last 24 hours, which no filter narrows.
+        Raises ``AuditStoreUnavailable`` when the trail cannot be read.
+        """
+        flt = _window_filter(start_time, end_time, filters)
+        actors = await canonical.count_by_field(flt, "actor", _TOP_LIMIT)
         recent = await canonical.count_since((_now() - timedelta(days=1)).timestamp())
         stats: Metadata = {
             "total_logged": self._total_logged,
             "total_failed": self._total_failed,
             "redis_available": recent is not None,
+            **_outcome_figures(await canonical.count_by_field(flt, "outcome")),
+            "top_operations": await _top_operations(flt),
+            "top_users": [{"user_id": actor, "count": count} for actor, count in actors.items()],
         }
         if recent is not None:
             stats["entries_last_24h"] = recent

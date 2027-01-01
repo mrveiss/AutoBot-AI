@@ -42343,18 +42343,74 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** AuditStatisticsFigures */
+        AuditStatisticsFigures: {
+            /** Total Logged */
+            total_logged: number;
+            /** Total Failed */
+            total_failed: number;
+            /** Redis Available */
+            redis_available: boolean;
+            /** Entries Last 24H */
+            entries_last_24h?: number | null;
+            /** Total Entries */
+            total_entries: number;
+            /** Success Count */
+            success_count: number;
+            /** Denied Count */
+            denied_count: number;
+            /** Failed Count */
+            failed_count: number;
+            /** Error Count */
+            error_count: number;
+            /** Attempted Count */
+            attempted_count: number;
+            /** Other Count */
+            other_count: number;
+            /** Success Rate */
+            success_rate?: number | null;
+            /** Top Operations */
+            top_operations: components["schemas"]["AuditTopOperation"][];
+            /** Top Users */
+            top_users: components["schemas"]["AuditTopActor"][];
+        } & {
+            [key: string]: unknown;
+        };
         /** AuditStatisticsResponse */
         AuditStatisticsResponse: {
             /** Success */
             success: boolean;
-            /** Statistics */
-            statistics: {
-                [key: string]: unknown;
-            };
-            /** Vm Info */
-            vm_info: {
-                [key: string]: unknown;
-            };
+            statistics: components["schemas"]["AuditStatisticsFigures"];
+            vm_info: components["schemas"]["AuditStatisticsVm"];
+        } & {
+            [key: string]: unknown;
+        };
+        /** AuditStatisticsVm */
+        AuditStatisticsVm: {
+            /** Vm Source */
+            vm_source: string;
+            /** Vm Name */
+            vm_name: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** AuditTopActor */
+        AuditTopActor: {
+            /** User Id */
+            user_id: string;
+            /** User Name */
+            user_name?: string | null;
+            /** Count */
+            count: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** AuditTopOperation */
+        AuditTopOperation: {
+            /** Operation */
+            operation: string;
+            /** Count */
+            count: number;
         } & {
             [key: string]: unknown;
         };
@@ -82965,6 +83021,7 @@ export interface operations {
                 session_id?: string | null;
                 vm_name?: string | null;
                 result?: ("success" | "denied" | "failed" | "error" | "attempted") | null;
+                operation_group?: "secret" | null;
                 limit?: number;
                 offset?: number;
             };
@@ -82994,7 +83051,15 @@ export interface operations {
     };
     get_audit_statistics_api_audit_statistics_get: {
         parameters: {
-            query?: never;
+            query?: {
+                start_time?: string | null;
+                end_time?: string | null;
+                operation?: string | null;
+                user_id?: string | null;
+                session_id?: string | null;
+                vm_name?: string | null;
+                operation_group?: "secret" | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -83007,6 +83072,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuditStatisticsResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

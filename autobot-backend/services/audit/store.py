@@ -112,6 +112,24 @@ async def select_events(flt: AuditFilter, limit: int, offset: int) -> List[Dict[
     return [row_to_event(r) for r in rows]
 
 
+#: What :func:`count_grouped` may group on; a caller names one of these, never a column of its own.
+_GROUPABLE = {"outcome": AuditLog.outcome, "action": AuditLog.action, "actor": AuditLog.actor}
+
+
+async def count_grouped(flt: AuditFilter, field: str, limit: int | None = None) -> Dict[str, int]:
+    """Rows matching *flt* counted per value of *field*, largest first, in one grouped query (#21513).
+
+    A row with no value for *field* is left out, so no caller gets a ``None`` key.
+    """
+    column = _GROUPABLE[field]
+    total = func.count()
+    stmt = select(column, total).where(*where_clauses(flt), column.is_not(None))
+    stmt = stmt.group_by(column).order_by(total.desc(), column).limit(limit)
+    async with db_session_context() as session:
+        rows = (await session.execute(stmt)).all()
+    return {value: int(count) for value, count in rows}
+
+
 async def count_events(from_ts: float) -> int:
     """Rows recorded at or after *from_ts*."""
     since = datetime.fromtimestamp(from_ts, tz=timezone.utc)

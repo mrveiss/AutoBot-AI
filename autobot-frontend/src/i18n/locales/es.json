@@ -4159,6 +4159,9 @@
   },
   "secrets": {
     "auditLog": {
+      "duplicateCleanup": "Limpieza de duplicados",
+      "loadFailed": "No se pudo leer el registro de auditoría.",
+      "customStartHint": "Sin fecha de inicio, las entradas se muestran desde la primera.",
       "title": "Registro de auditoría de secretos",
       "allActions": "Todas las acciones",
       "access": "Acceso",
@@ -4166,7 +4169,7 @@
       "by": "por",
       "details": "Detalles",
       "noEntries": "Sin entradas de auditoría",
-      "noEntriesHint": "El uso de secretos se registrará aquí",
+      "noEntriesHint": "No se registró nada para el período y los filtros elegidos",
       "justNow": "justo ahora",
       "minutesAgo": "hace {minutes} min",
       "hoursAgo": "hace {hours} h",
@@ -4455,6 +4458,13 @@
       "viewDetails": "Ver detalles"
     },
     "statistics": {
+      "rateBasis": "Éxitos entre las operaciones exitosas, denegadas, fallidas y con error",
+      "attempted": "Intentados",
+      "other": "Otros resultados",
+      "loadFailed": "No se pudieron cargar las estadísticas de auditoría.",
+      "noEntries": "No hay entradas de auditoría para este intervalo y estos filtros.",
+      "noRate": "Ninguna operación finalizada",
+      "scope": "Recuento sobre todo el registro de auditoría para el intervalo y los filtros de la pestaña Registros de auditoría. El filtro de resultado no limita estas cifras.",
       "totalEvents": "Total de eventos",
       "successful": "Exitosos",
       "denied": "Denegados",

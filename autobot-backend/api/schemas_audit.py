@@ -49,6 +49,61 @@ class AuditQueryResponse(BaseModel):
     query: dict
 
 
+class AuditTopOperation(BaseModel):
+    """One of the most frequent operations among the counted rows."""
+
+    operation: str
+    count: int
+
+
+class AuditTopActor(BaseModel):
+    """One of the most active actors; ``user_name`` is absent when the actor is not a user row (#22338)."""
+
+    user_id: str
+    user_name: Optional[str] = None
+    count: int
+
+
+class AuditStatisticsFigures(BaseModel):
+    """What the audit store counts for one time range and filter set (#21513).
+
+    The per-result counts and ``other_count`` add up to ``total_entries``. ``success_rate`` is ``success_count`` as a
+    percentage of the success, denied, failed and error rows; it is absent when there is none. ``attempted`` and
+    ``other_count`` rows are in neither side of it. ``total_logged`` and ``total_failed`` are
+    this process's write counters and ``entries_last_24h`` ignores the filters.
+    """
+
+    total_logged: int
+    total_failed: int
+    redis_available: bool
+    entries_last_24h: Optional[int] = None
+    total_entries: int
+    success_count: int
+    denied_count: int
+    failed_count: int
+    error_count: int
+    attempted_count: int
+    other_count: int
+    success_rate: Optional[float] = None
+    top_operations: List[AuditTopOperation]
+    top_users: List[AuditTopActor]
+
+
+class AuditStatisticsVm(BaseModel):
+    """The node that answered."""
+
+    vm_source: str
+    vm_name: str
+
+
+class AuditStatisticsResponse(BaseModel):
+    """Audit statistics response."""
+
+    success: bool
+    statistics: AuditStatisticsFigures
+    vm_info: AuditStatisticsVm
+
+
 class AuditIntegrityFinding(BaseModel):
     """One finding of an audit-chain verification, positioned at the ``chain_seq`` where it was found (#17219)."""
 

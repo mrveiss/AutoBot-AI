@@ -194,6 +194,7 @@ class TestAuditLoggerLog:
         with (
             patch.object(audit_logger_module.canonical, "emit", side_effect=RuntimeError("boom")),
             patch.object(audit_logger_module.canonical, "count_since", new=AsyncMock(return_value=0)),
+            patch.object(audit_logger_module.canonical, "count_by_field", new=AsyncMock(return_value={})),
         ):
             assert await al.log("auth.login") is False
             assert (await al.get_statistics())["total_failed"] == 1
@@ -227,13 +228,19 @@ class TestAuditLoggerQuery:
 class TestStatisticsAndRetention:
     @pytest.mark.asyncio
     async def test_statistics_report_an_unreachable_store(self) -> None:
-        with patch.object(audit_logger_module.canonical, "count_since", new=AsyncMock(return_value=None)):
+        with (
+            patch.object(audit_logger_module.canonical, "count_since", new=AsyncMock(return_value=None)),
+            patch.object(audit_logger_module.canonical, "count_by_field", new=AsyncMock(return_value={})),
+        ):
             stats = await AuditLogger().get_statistics()
         assert stats["redis_available"] is False and "entries_last_24h" not in stats
 
     @pytest.mark.asyncio
     async def test_statistics_count_the_last_day(self) -> None:
-        with patch.object(audit_logger_module.canonical, "count_since", new=AsyncMock(return_value=4)):
+        with (
+            patch.object(audit_logger_module.canonical, "count_since", new=AsyncMock(return_value=4)),
+            patch.object(audit_logger_module.canonical, "count_by_field", new=AsyncMock(return_value={})),
+        ):
             stats = await AuditLogger().get_statistics()
         assert stats["entries_last_24h"] == 4
 

@@ -3350,6 +3350,9 @@
   },
   "secrets": {
     "auditLog": {
+      "duplicateCleanup": "Dublikātu tīrīšana",
+      "loadFailed": "Audita žurnālu neizdevās nolasīt.",
+      "customStartHint": "Ja sākuma datums nav norādīts, ieraksti tiek rādīti no paša pirmā.",
       "title": "Noslēpumu audita žurnāls",
       "allActions": "Visas darbības",
       "access": "Piekļuve",
@@ -3357,7 +3360,7 @@
       "by": "no",
       "details": "Detaļas",
       "noEntries": "Nav audita ierakstu",
-      "noEntriesHint": "Noslēpumu lietojums tiks reģistrēts šeit",
+      "noEntriesHint": "Izvēlētajam periodam un filtriem nekas nav reģistrēts",
       "justNow": "tikko",
       "minutesAgo": "pirms {minutes} min.",
       "hoursAgo": "pirms {hours} st.",
@@ -3649,6 +3652,14 @@
       "viewDetails": "Skatīt detaļas"
     },
     "statistics": {
+      "rateBasis": "Veiksmīgās starp veiksmīgām, noraidītām, neveiksmīgām un kļūdainām darbībām",
+      "error": "Kļūda",
+      "attempted": "Mēģinājumi",
+      "other": "Citi iznākumi",
+      "loadFailed": "Neizdevās ielādēt audita statistiku.",
+      "noEntries": "Šajā laika periodā un ar šiem filtriem audita ierakstu nav.",
+      "noRate": "Nav pabeigtu darbību",
+      "scope": "Saskaitīts visā audita žurnālā cilnes “Audita žurnāli” laika periodam un filtriem. Rezultāta filtrs šos skaitļus nesašaurina.",
       "totalEvents": "Kopējie notikumi",
       "successful": "Veiksmīgi",
       "denied": "Noraidīti",

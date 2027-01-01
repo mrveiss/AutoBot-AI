@@ -14584,7 +14584,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
         # Check get_audit_statistics preserves statistics retrieval
         source_stats = inspect.getsource(audit.get_audit_statistics)
-        self.assertIn("await audit_logger.get_statistics()", source_stats)
+        self.assertIn("await audit_logger.get_statistics(", source_stats)
 
         # Check cleanup_old_logs preserves cleanup logic
         source_cleanup = inspect.getsource(audit.cleanup_old_logs)

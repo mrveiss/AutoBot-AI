@@ -291,6 +291,17 @@ async def query_filtered(flt: AuditFilter, limit: int = 100, offset: int = 0) ->
         raise AuditStoreUnavailable(f"the audit trail cannot be read: {type(exc).__name__}") from exc
 
 
+async def count_by_field(flt: AuditFilter, field: str, limit: int | None = None) -> Dict[str, int]:
+    """Events matching *flt* counted per ``outcome``, ``action`` or ``actor``, by the system of record (#21513).
+
+    Raises :class:`AuditStoreUnavailable` like :func:`query_filtered`: no count is not a count of zero.
+    """
+    try:
+        return await store.count_grouped(flt, field, limit)
+    except Exception as exc:  # noqa: BLE001 -- re-raised as the one "cannot read" signal
+        raise AuditStoreUnavailable(f"the audit trail cannot be read: {type(exc).__name__}") from exc
+
+
 async def query(
     category: AuditCategory | None = None,
     actor_id: str | None = None,

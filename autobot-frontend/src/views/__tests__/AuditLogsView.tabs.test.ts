@@ -21,10 +21,10 @@ vi.mock('@/composables/useAuditApi', async () => {
   const noop = vi.fn()
   return {
     useAuditState: () => ({
-      entries: ref([]), failureEntries: ref([]), statisticsFailed: ref(false), resolvedStatistics: ref(null),
+      entries: ref([]), failureEntries: ref([]), statisticsFailed: ref(false), statistics: ref(null),
       vmInfo: ref(null), operationCategories: ref([]), loading: ref(false), loadingStats: ref(false),
       hasMore: ref(false), filter: ref({}), currentPage: ref(1), isPolling: ref(false), sessionTrail: ref([]),
-      userTrail: ref([]), loadingTrail: ref(false), loadLogs: noop, loadStatistics: noop,
+      userTrail: ref([]), loadingTrail: ref(false), loadLogs: noop, reload: noop, loadStatistics: noop,
       loadOperationCategories: noop, loadSessionTrail: noop, loadUserTrail: noop, loadFailedOperations: noop,
       cleanupLogs: noop, setFilter: noop, resetFilter: noop, nextPage: noop, prevPage: noop, startPolling: noop,
       stopPolling: noop, downloadExport: noop,

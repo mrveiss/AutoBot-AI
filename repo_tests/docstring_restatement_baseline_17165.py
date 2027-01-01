@@ -58,7 +58,6 @@ KNOWN_RESTATEMENTS: dict[str, frozenset[str]] = {
     ),
     "autobot-backend/api/schemas_system.py": frozenset(
         {
-            "AuditStatisticsResponse",
             "ElementDetectionRequest",
             "FailureAnalysisResponse",
             "HealthCheckResponse",

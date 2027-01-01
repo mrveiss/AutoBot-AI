@@ -3356,6 +3356,9 @@
   },
   "secrets": {
     "auditLog": {
+      "duplicateCleanup": "Usuwanie duplikatów",
+      "loadFailed": "Nie można odczytać dziennika audytu.",
+      "customStartHint": "Bez daty początkowej wpisy są pokazywane od pierwszego.",
       "title": "Dziennik audytu sekretów",
       "allActions": "Wszystkie akcje",
       "access": "Dostęp",
@@ -3363,7 +3366,7 @@
       "by": "przez",
       "details": "Szczegóły",
       "noEntries": "Brak wpisów audytu",
-      "noEntriesHint": "Użycie sekretów będzie rejestrowane tutaj",
+      "noEntriesHint": "Dla wybranego okresu i filtrów nic nie zarejestrowano",
       "justNow": "przed chwilą",
       "minutesAgo": "{minutes} min temu",
       "hoursAgo": "{hours} godz. temu",
@@ -3654,6 +3657,14 @@
       "viewDetails": "Zobacz szczegóły"
     },
     "statistics": {
+      "rateBasis": "Sukcesy wśród operacji udanych, odmówionych, nieudanych i zakończonych błędem",
+      "error": "Błąd",
+      "attempted": "Próby",
+      "other": "Inne wyniki",
+      "loadFailed": "Nie udało się załadować statystyk audytu.",
+      "noEntries": "Brak wpisów audytu dla tego okresu i tych filtrów.",
+      "noRate": "Brak zakończonych operacji",
+      "scope": "Policzone w całym dzienniku audytu dla okresu i filtrów karty Dzienniki audytu. Filtr wyniku nie zawęża tych liczb.",
       "totalEvents": "Łącznie zdarzeń",
       "successful": "Udane",
       "denied": "Odmówione",
