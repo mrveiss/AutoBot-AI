@@ -205,7 +205,7 @@ async def search_code(request: CodeSearchRequest, user=Depends(get_current_user)
         )
 
     except Exception as e:
-        reraise_http_or_refusal(e)  # 400 stays 400; a refused query space is a 503 with its reason (#18185)
+        reraise_http_or_refusal(e)  # 400 stays 400; an index to build first is a 409
         logger.error("Search endpoint error: %s", e)
         raise HTTPException(status_code=500, detail="Search failed")
 
@@ -505,6 +505,8 @@ async def get_codebase_statistics(source_id: SourceIdQuery, user=Depends(get_cur
         # Get current index status
         index_status = await _get_code_search_agent().get_index_status(source_id)
 
+        if index_status.get("status") == "error":  # a store failure is not "nothing indexed"
+            raise HTTPException(status_code=500, detail="Statistics failed")
         if not index_status.get("total_files_indexed", 0) > 0:
             raise HTTPException(
                 status_code=404,

@@ -4,8 +4,10 @@
 # Author: mrveiss
 """Built-in patterns match as patterns, and a failed index is a failure (#24409)."""
 
+import asyncio
 import json
-from unittest.mock import AsyncMock, MagicMock, patch
+import os
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
@@ -30,6 +32,7 @@ from agents.npu_code_search_scan import (
     count_names,
     scan_patterns,
 )
+from agents.npu_code_search_store import INDEX_TO_BE_REBUILT, NOT_INDEXED, CodeIndexStale
 from api import code_search as mod
 from api.code_search_declarations import build_declarations_summary
 from api.schemas_code import CodeAnalyticsRequest, CodeSearchRequest
@@ -260,7 +263,7 @@ async def test_lost_entries_are_indexed_again_once(tmp_path, indexer):
     indexer.index_codebase = AsyncMock()  # and this time nothing comes back
     with pytest.raises(CodeIndexError):
         await scan_patterns(indexer, "src-a", _ALL, root=root)
-    indexer.index_codebase.assert_awaited_once_with(root, True, source_id="src-a")
+    indexer.index_codebase.assert_awaited_once_with(root, source_id="src-a", replacing=ANY)
 
 
 @pytest.mark.asyncio
@@ -318,7 +321,7 @@ async def test_a_cache_that_cannot_be_read_is_skipped(tmp_path, indexer):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("search_type", "broken"), [("exact", "scan"), ("exact", "mget"), ("element", "lrange")])
+@pytest.mark.parametrize(("search_type", "broken"), [("exact", "scan"), ("exact", "mget"), ("element", "smembers")])
 async def test_a_store_failure_during_a_search_is_not_nothing_found(tmp_path, indexer, search_type, broken):
     await indexer.index_codebase(_write(tmp_path, _SHOP), source_id="src-a")
     down = ConnectionError("down")
@@ -328,7 +331,7 @@ async def test_a_store_failure_during_a_search_is_not_nothing_found(tmp_path, in
     elif broken == "mget":
         indexer.redis_async_client.mget = AsyncMock(side_effect=down)
     else:
-        indexer.redis_client.lrange = MagicMock(side_effect=down)
+        indexer.redis_client.smembers = MagicMock(side_effect=down)
 
     with pytest.raises(CodeIndexError):
         await indexer.search_code("Invoice", search_type, source_id="src-a")
@@ -478,3 +481,104 @@ def test_a_pattern_runs_on_its_own_languages_only():
     pattern = ScanPattern(_NAMED["camel"].regex, ("python", "ruby"))
 
     assert (pattern.applies("ruby"), pattern.applies("markdown")) == (True, False)
+
+
+def _older_index(agent, root: str) -> None:
+    """What a source indexed before the key change holds: relative file keys and an unversioned record."""
+    scope = agent._scope("src-a")
+    agent.redis_client.setex(
+        f"{scope}file:shop.py", TTL_24_HOURS, json.dumps({"file_path": "shop.py", "root_path": root})
+    )
+    agent.redis_client.setex(agent._get_index_key(root, "src-a"), TTL_24_HOURS, json.dumps({"indexed_files": 1}))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("search_type", ["exact", "hybrid", "element"])
+@pytest.mark.parametrize(("older", "said"), [(True, INDEX_TO_BE_REBUILT), (False, NOT_INDEXED)])
+async def test_a_source_without_a_current_index_is_not_no_matches(tmp_path, indexer, search_type, older, said):
+    indexer._search_code_embeddings = AsyncMock(return_value=[])
+    if older:
+        _older_index(indexer, _write(tmp_path, _SHOP))
+
+    with pytest.raises(CodeIndexStale, match=said):
+        await indexer.search_code("Invoice", search_type, source_id="src-a")
+
+
+@pytest.mark.asyncio
+async def test_the_search_route_answers_409_for_an_index_to_be_rebuilt():
+    stale = AsyncMock(side_effect=CodeIndexStale(INDEX_TO_BE_REBUILT))
+    request = CodeSearchRequest(query="a", source_id="src-a", search_type="exact")
+    with patch.object(mod, "authorize_source_access", AsyncMock()), patch.object(mod, "search_codebase", stale):
+        with pytest.raises(HTTPException) as refused:
+            await mod.search_code(request, {"u": 1})
+
+    assert (refused.value.status_code, refused.value.detail) == (409, INDEX_TO_BE_REBUILT)
+
+
+async def _element_lines(agent, name: str) -> list[int]:
+    return [found.line_number for found in await agent._search_elements(name, None, 10, "src-a")]
+
+
+@pytest.mark.asyncio
+async def test_a_reindex_replaces_the_elements_of_a_file(tmp_path, indexer):
+    root = _write(tmp_path, "def old_name():\n    pass\n")
+    await indexer.index_codebase(root, source_id="src-a")
+    await indexer.index_codebase(root, True, source_id="src-a")
+    assert await _element_lines(indexer, "old_name") == [1]
+
+    _write(tmp_path, "\ndef new_name():\n    pass\n")
+    await indexer.index_codebase(root, True, source_id="src-a")
+
+    assert (await _element_lines(indexer, "old_name"), await _element_lines(indexer, "new_name")) == ([], [2])
+    (tmp_path / "shop.py").unlink()
+    assert await _element_lines(indexer, "new_name") == []
+
+
+@pytest.mark.asyncio
+async def test_a_search_says_when_the_entries_of_an_indexed_folder_are_gone(tmp_path, indexer):
+    await indexer.index_codebase(_write(tmp_path, _SHOP), source_id="src-a")
+    _lose_entries(indexer)
+
+    with pytest.raises(CodeIndexStale, match=INDEX_TO_BE_REBUILT):
+        await indexer.search_code("Invoice", "exact", source_id="src-a")
+
+
+@pytest.mark.asyncio
+async def test_other_languages_do_not_fill_an_element_search(tmp_path, indexer):
+    await asyncio.to_thread((tmp_path / "a.js").write_text, "function start() {}\n", encoding="utf-8")
+    await indexer.index_codebase(_write(tmp_path, "def start():\n    pass\n"), source_id="src-a")
+
+    any_language = await indexer._search_elements("start", None, 1, "src-a")
+    python_only = await indexer._search_elements("start", "python", 1, "src-a")
+
+    assert [os.path.basename(r.file_path) for r in any_language + python_only] == ["a.js", "shop.py"]
+
+
+@pytest.mark.asyncio
+async def test_sections_that_find_the_entries_gone_rebuild_once(tmp_path, indexer):
+    root = _write(tmp_path, "# TODO one\n")
+    await indexer.index_codebase(root, source_id="src-a")
+    _lose_entries(indexer)
+    walks, walk = [], indexer._index_tree
+
+    async def _counted(*args):
+        walks.append(args[0])
+        return await walk(*args)
+
+    indexer._index_tree = _counted
+
+    found = await asyncio.gather(*(scan_patterns(indexer, "src-a", _ALL, root=root) for _ in range(5)))
+
+    assert walks == [root]
+    assert [len(scan.hits["todo"]) for scan in found] == [1] * 5
+
+
+@pytest.mark.asyncio
+async def test_savings_use_each_copys_own_length(tmp_path, indexer):
+    head = "def total(alpha_value, beta_value):\n"
+    body = "    return compute_something_long(alpha_value, beta_value)\n"
+    root = _write(tmp_path, head + "    # why\n" * 10 + body + "\n\n" + head + body)
+
+    found = await _speedup(indexer).find_duplicate_code(root)
+
+    assert found["potential_savings"]["lines_of_code"] == 2  # the second copy's lines, not the first's

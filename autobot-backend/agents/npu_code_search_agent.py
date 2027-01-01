@@ -49,7 +49,13 @@ from .npu_code_search_patterns import (
     source_kb_filters,
 )
 from .npu_code_search_reader import cache_reader, read_cache, write_cache
-from .npu_code_search_scan import REGEX_NOT_OFFERED, CodeIndexError, delete_matching, indexed_entries
+from .npu_code_search_scan import (
+    REGEX_NOT_OFFERED,
+    CodeIndexError,
+    delete_matching,
+    require_index,
+    searchable_entries,
+)
 from .npu_code_search_status import fetch_index_status
 from .npu_code_search_store import KEY_FORMAT, current_record, element_entries, remove_file_entry, store_file_entry
 from .standardized_agent import ActionHandler, StandardizedAgent
@@ -397,12 +403,17 @@ class NPUCodeSearchAgent(StandardizedAgent):
         }
 
     async def index_codebase(
-        self, root_path: str, force_reindex: bool = False, *, source_id: str | None = None
+        self,
+        root_path: str,
+        force_reindex: bool = False,
+        *,
+        source_id: str | None = None,
+        replacing: float | None = None,
     ) -> Dict[str, Any]:
         """Index a codebase under ``source_id``'s keys (Issue #398, #20402); runs of one source are serialised."""
         scope = self._scope(source_id)  # refuse an unscoped index before touching anything
         async with self._index_lock(scope):
-            return await self._index_codebase_locked(root_path, force_reindex, source_id)
+            return await self._index_codebase_locked(root_path, force_reindex, source_id, replacing)
 
     async def _index_tree(self, root_path: str, errors: list, source_id: str | None) -> tuple:
         """Walk ``root_path`` and index every file; return (indexed, skipped) counts."""
@@ -415,7 +426,7 @@ class NPUCodeSearchAgent(StandardizedAgent):
         return indexed_files, skipped_files
 
     async def _index_codebase_locked(
-        self, root_path: str, force_reindex: bool, source_id: str | None
+        self, root_path: str, force_reindex: bool, source_id: str | None, replacing: float | None = None
     ) -> Dict[str, Any]:
         """The index run itself; callers hold the source's lock."""
         start_time = time.time()
@@ -429,8 +440,10 @@ class NPUCodeSearchAgent(StandardizedAgent):
             self.logger.info("Starting codebase indexing: %s", root_path)
             index_key = self._get_index_key(root_path, source_id)
 
-            already_indexed = await asyncio.to_thread(current_record, self.redis_client, index_key)
-            if not force_reindex and already_indexed:
+            record = await asyncio.to_thread(current_record, self.redis_client, index_key)
+            # ``replacing`` is the time of a record whose entries were found gone: rebuild only if it is still that one
+            rebuild = force_reindex or (replacing is not None and record.get("timestamp") == replacing)
+            if record and not rebuild:
                 self.logger.info("Codebase already indexed, use force_reindex=True to re-index")
                 return {"status": "already_indexed", "index_key": index_key}
 
@@ -774,26 +787,21 @@ class NPUCodeSearchAgent(StandardizedAgent):
 
         # Search across all element types - Issue #380: Use module-level tuple
         for element_type in _CODE_ELEMENT_TYPES:
-            element_key = f"{self._scope(source_id)}element:{element_type}:{query}"
-            element_data_list = await element_entries(self.redis_client, element_key, max_results)
-
-            for element_data in element_data_list:
+            scope = self._scope(source_id)
+            found = await element_entries(self.redis_client, scope, element_type, query, language, max_results)
+            for element in found:
                 try:
-                    result = await self._element_result(json.loads(element_data), element_type, query, language)
-                    if result is not None:
-                        results.append(result)
+                    results.append(await self._element_result(element, element_type, query))
                 except Exception as e:
                     self.logger.error("Error processing element result: %s", e)
 
+        if not results:
+            await require_index(self, source_id)
         return results[:max_results]
 
-    async def _element_result(
-        self, element: Dict[str, Any], element_type: str, query: str, language: str | None
-    ) -> NpuCodeSearchResult | None:
-        """Build the exact-match result for one indexed element; None if the language filter excludes it."""
+    async def _element_result(self, element: Dict[str, Any], element_type: str, query: str) -> NpuCodeSearchResult:
+        """Build the exact-match result for one indexed element."""
         file_path = os.path.join(element.get("root_path", ""), element["file_path"])
-        if language and not self._file_matches_language(file_path, language):
-            return None
         root_path = element.get("root_path") or ""
         content_lines = await self._get_file_context(file_path, element["line_number"], root_path=root_path)
         return NpuCodeSearchResult(
@@ -848,7 +856,7 @@ class NPUCodeSearchAgent(StandardizedAgent):
     ) -> List[NpuCodeSearchResult]:
         """Perform exact string search"""
         results = []
-        async for file_data in indexed_entries(self, source_id):
+        async for file_data in searchable_entries(self, source_id):
             results.extend(await self._search_file_exact(file_data, query, language))
             if len(results) >= max_results:
                 break
@@ -1057,7 +1065,7 @@ class NPUCodeSearchAgent(StandardizedAgent):
         """
         results = []
         query_words = query.lower().split()
-        async for file_data in indexed_entries(self, source_id):
+        async for file_data in searchable_entries(self, source_id):
             try:
                 file_results = await self._search_file_semantic(file_data, query, query_words, language)
                 results.extend(file_results)
@@ -1094,12 +1102,6 @@ class NPUCodeSearchAgent(StandardizedAgent):
             self.logger.warning("NPU semantic search failed: %s, using word matching", e)
 
         return await self._fallback_word_matching(query, language, max_results, source_id)
-
-    def _file_matches_language(self, file_path: str, language: str) -> bool:
-        """Check if file matches the specified language"""
-        file_ext = os.path.splitext(file_path)[1]
-        detected_language = language_name_for_extension(file_ext)
-        return detected_language == language
 
     async def _read_indexed(self, file_path: str, root_path: str | None) -> tuple[str, str]:
         """Read the file an index entry names, if it still opens within *root_path* (#12358); else ``ValueError``."""

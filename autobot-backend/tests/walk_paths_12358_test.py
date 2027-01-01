@@ -181,7 +181,7 @@ async def _read_back(agent, root, name):
     """What each search reader, and the context reader with no root, returns for one indexed file."""
     entry = agent._build_file_index_data(name, "python", "", {}, str(root))
     element = {"file_path": name, "root_path": str(root), "line_number": 2}
-    result = await agent._element_result(element, "functions", "f", None)
+    result = await agent._element_result(element, "functions", "f")
     return [
         await agent._search_file_exact(entry, "return", None),
         await npu_code_search_scan.read_entry(agent, entry),
