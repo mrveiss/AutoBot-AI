@@ -13,6 +13,7 @@ from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from api import code_search
 from api.ai_stack_multi_agent import multi_agent_query  # noqa: F401 - re-exported for existing importers
 from api.ai_stack_multi_agent import router as _multi_agent_router
 from api.embedding_refusal import reraise_http_or_refusal
@@ -24,7 +25,6 @@ from api.schemas_ai_stack import (
     AIStackAgentsData,
     ChatResult,
     ClassificationResult,
-    CodeSearchResult,
     DevelopmentSpeedupResult,
     DocumentAnalysisResult,
     KnowledgeExtractionResult,
@@ -33,13 +33,13 @@ from api.schemas_ai_stack import (
     SystemKnowledgeResult,
     WebResearchResult,
 )
+from api.schemas_code import CodeSearchGetResponse, CodeSearchRequest
 from api.schemas_common import DataResponse
 from api.schemas_knowledge import (
     ChatRequest,
     ComprehensiveResearchRequest,
     ContentClassificationRequest,
     DevelopmentAnalysisRequest,
-    KbCodeSearchRequest,
     KnowledgeExtractionRequest,
     RAGQueryRequest,
 )
@@ -461,26 +461,25 @@ async def web_research(
 # ====================================================================
 
 
-@router.post("/development/search-code", response_model=DataResponse[CodeSearchResult])
+@router.post("/development/search-code", response_model=CodeSearchGetResponse)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="search_code",
     error_code_prefix="AI_STACK_INTEGRATION",
 )
-async def search_code(request: KbCodeSearchRequest, admin_check: bool = Depends(check_admin_permission)):
+async def search_code(
+    request: CodeSearchRequest,
+    user: dict = Depends(get_current_user),
+    admin_check: bool = Depends(check_admin_permission),
+):
     """
-    Search codebase using NPU-accelerated AI.
+    Search one code source's index with the in-repo code search (#22382).
+
+    The same search as ``POST /code-search/search``: it answers 404 for a source the caller may not read.
 
     Issue #744: Requires admin authentication.
     """
-    ai_client = await get_ai_stack_client()
-    result = await ai_client.search_code(
-        query=request.query,
-        search_scope=request.search_scope,
-        include_npu=request.include_npu,
-    )
-
-    return create_success_response(result, "Code search completed successfully")
+    return await code_search.search_code(request, user)
 
 
 @router.post("/development/analyze-speedup", response_model=DataResponse[DevelopmentSpeedupResult])

@@ -42338,18 +42338,41 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** AuditServerStatistics */
+        AuditServerStatistics: {
+            /** Total Logged */
+            total_logged: number;
+            /** Total Failed */
+            total_failed: number;
+            /** Redis Available */
+            redis_available: boolean;
+            /** Entries Last 24H */
+            entries_last_24h?: number | null;
+            /** Top Users */
+            top_users?: components["schemas"]["AuditTopUser"][] | null;
+        } & {
+            [key: string]: unknown;
+        };
         /** AuditStatisticsResponse */
         AuditStatisticsResponse: {
             /** Success */
             success: boolean;
-            /** Statistics */
-            statistics: {
-                [key: string]: unknown;
-            };
+            statistics: components["schemas"]["AuditServerStatistics"];
             /** Vm Info */
             vm_info: {
                 [key: string]: unknown;
             };
+        } & {
+            [key: string]: unknown;
+        };
+        /** AuditTopUser */
+        AuditTopUser: {
+            /** User Id */
+            user_id: string;
+            /** User Name */
+            user_name?: string | null;
+            /** Count */
+            count: number;
         } & {
             [key: string]: unknown;
         };
@@ -46738,17 +46761,6 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** CodeSearchResult */
-        CodeSearchResult: {
-            /** Matches */
-            matches?: unknown[] | null;
-            /** Total Results */
-            total_results?: number | null;
-            /** Search Scope */
-            search_scope?: string | null;
-        } & {
-            [key: string]: unknown;
-        };
         /** CodeSearchSearchResultResponse */
         CodeSearchSearchResultResponse: {
             /** Results */
@@ -51097,21 +51109,6 @@ export interface components {
              */
             success: boolean;
             data?: components["schemas"]["CodeSearchRefactorSuggestionsResultResponse"] | null;
-            /** Message */
-            message?: string | null;
-            /** Timestamp */
-            timestamp?: string | null;
-        } & {
-            [key: string]: unknown;
-        };
-        /** DataResponse[CodeSearchResult] */
-        DataResponse_CodeSearchResult_: {
-            /**
-             * Success
-             * @default true
-             */
-            success: boolean;
-            data?: components["schemas"]["CodeSearchResult"] | null;
             /** Message */
             message?: string | null;
             /** Timestamp */
@@ -59741,23 +59738,6 @@ export interface components {
             facts_preserved: number;
             /** Cleanup Error */
             cleanup_error?: string | null;
-        } & {
-            [key: string]: unknown;
-        };
-        /** KbCodeSearchRequest */
-        KbCodeSearchRequest: {
-            /** Query */
-            query: string;
-            /**
-             * Search Scope
-             * @default codebase
-             */
-            search_scope: string;
-            /**
-             * Include Npu
-             * @default true
-             */
-            include_npu: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -68874,16 +68854,10 @@ export interface components {
             input_per_1m: number;
             /** Output Per 1M */
             output_per_1m: number;
-            /**
-             * Cache Read Per 1M
-             * @default 0
-             */
-            cache_read_per_1m: number;
-            /**
-             * Cache Write Per 1M
-             * @default 0
-             */
-            cache_write_per_1m: number;
+            /** Cache Read Per 1M */
+            cache_read_per_1m?: number | null;
+            /** Cache Write Per 1M */
+            cache_write_per_1m?: number | null;
         } & {
             [key: string]: unknown;
         };
@@ -141742,7 +141716,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["KbCodeSearchRequest"];
+                "application/json": components["schemas"]["CodeSearchRequest"];
             };
         };
         responses: {
@@ -141751,7 +141725,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DataResponse_CodeSearchResult_"];
+                    "application/json": components["schemas"]["CodeSearchGetResponse"];
                 };
             };
             422: {

@@ -292,6 +292,10 @@ class AuditLogger:
             stats["entries_last_24h"] = recent
         return stats
 
+    async def get_top_actors(self, limit: int) -> list[tuple[str, int]] | None:
+        """The most active actors of the last 24 hours; ``None`` when the trail cannot be read."""
+        return await canonical.top_actors_since((_now() - timedelta(days=1)).timestamp(), limit)
+
     async def cleanup_old_logs(self, days_to_keep: int | None = None) -> None:
         """Apply retention now; ``days_to_keep`` caps every category's period from the policy table."""
         result = await canonical.apply_retention(cap_days=days_to_keep)

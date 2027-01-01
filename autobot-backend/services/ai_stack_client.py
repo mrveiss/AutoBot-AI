@@ -202,7 +202,6 @@ class AIStackClient:
             "system_knowledge_manager": "/agents/system_knowledge_manager/process",
             "research": "/agents/research/process",
             "web_research_assistant": "/agents/web_research_assistant/process",
-            "npu_code_search": "/agents/npu_code_search/process",
             "development_speedup": "/agents/development_speedup/process",
             "classification": "/agents/classification/process",
         }
@@ -633,26 +632,6 @@ class AIStackClient:
     # ====================================================================
     # Development & Code Analysis Integration
     # ====================================================================
-
-    async def search_code(self, query: str, search_scope: str = "codebase", include_npu: bool = True) -> Metadata:
-        """
-        Search codebase using NPU acceleration.
-
-        Args:
-            query: Code search query
-            search_scope: Scope of search (file, function, class, codebase)
-            include_npu: Whether to use NPU acceleration
-
-        Returns:
-            Code search results with context
-        """
-        payload = {
-            "query": query,
-            "search_scope": search_scope,
-            "include_npu": include_npu,
-        }
-
-        return await self._agent_request("npu_code_search", "search_code", payload)
 
     async def analyze_development_speedup(
         self, code_path: str | None = None, analysis_type: str = "comprehensive"

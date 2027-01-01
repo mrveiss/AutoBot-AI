@@ -27,6 +27,7 @@ from api.schemas_workflows import (
 )
 from api.workflow_complex import _execute_complex_workflow
 from api.workflow_librarian_step import _handle_librarian_step
+from api.workflow_views import workflow_detail, workflow_status, workflow_summary
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
@@ -314,21 +315,6 @@ _workflows_lock = asyncio.Lock()
 _approvals_lock = asyncio.Lock()
 
 
-def _legacy_workflow_to_summary(workflow_id: str, workflow_data: Dict) -> Dict:
-    """Convert a legacy in-memory workflow dict to API summary."""
-    return {
-        "workflow_id": workflow_id,
-        "user_message": workflow_data.get("user_message", ""),
-        "classification": workflow_data.get("classification", "unknown"),
-        "total_steps": len(workflow_data.get("steps", [])),
-        "current_step": workflow_data.get("current_step", 0),
-        "status": workflow_data.get("status", "unknown"),
-        "created_at": workflow_data.get("created_at", ""),
-        "estimated_duration": workflow_data.get("estimated_duration", "unknown"),
-        "agents_involved": workflow_data.get("agents_involved", []),
-    }
-
-
 @router.get("/workflows", response_model=WorkflowListResponse)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -343,7 +329,7 @@ async def list_active_workflows(admin_check: bool = Depends(check_admin_permissi
 
     Issue #744: Requires admin authentication."""
     async with _workflows_lock:
-        workflows_list = [_legacy_workflow_to_summary(wf_id, wf) for wf_id, wf in active_workflows.items()]
+        workflows_list = [workflow_summary(wf_id, wf) for wf_id, wf in active_workflows.items()]
     return {
         "success": True,
         "active_workflows": len(workflows_list),
@@ -368,7 +354,7 @@ async def get_workflow_details(workflow_id: str, admin_check: bool = Depends(che
         # Create a copy to avoid race conditions
         workflow = dict(active_workflows[workflow_id])
 
-    return {"success": True, "workflow": workflow}
+    return {"success": True, "workflow": workflow_detail(workflow)}
 
 
 @router.get("/workflow/{workflow_id}/status", response_model=WorkflowStatusResponse)
@@ -384,25 +370,7 @@ async def get_workflow_status(workflow_id: str, admin_check: bool = Depends(chec
     if workflow_id not in active_workflows:
         raise HTTPException(status_code=404, detail=ERR_WORKFLOW_NOT_FOUND)
 
-    workflow = active_workflows[workflow_id]
-    current_step = workflow.get("current_step", 0)
-    steps = workflow.get("steps", [])
-
-    if current_step < len(steps):
-        current_step_info = steps[current_step]
-    else:
-        current_step_info = None
-
-    return {
-        "success": True,
-        "workflow_id": workflow_id,
-        "status": workflow.get("status", "unknown"),
-        "current_step": current_step,
-        "total_steps": len(steps),
-        "progress": current_step / len(steps) if steps else 0.0,
-        "current_step_info": current_step_info,
-        "estimated_remaining": workflow.get("estimated_remaining", "unknown"),
-    }
+    return workflow_status(workflow_id, active_workflows[workflow_id])
 
 
 async def _resolve_approval_future(approval_key: str, approval: "WorkflowApprovalResponse") -> None:

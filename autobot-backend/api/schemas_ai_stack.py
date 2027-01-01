@@ -194,14 +194,6 @@ class WebResearchResult(AIStackAgentPayload):
     pages_analyzed: int | None = None
 
 
-class CodeSearchResult(AIStackAgentPayload):
-    """Data payload for POST /ai-stack/development/search-code."""
-
-    matches: List[Any] | None = None
-    total_results: int | None = None
-    search_scope: str | None = None
-
-
 class DevelopmentSpeedupResult(AIStackAgentPayload):
     """Data payload for POST /ai-stack/development/analyze-speedup."""
 
