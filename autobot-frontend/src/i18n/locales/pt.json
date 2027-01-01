@@ -602,11 +602,24 @@
         "speakingInterrupt": "A falar — interrompa quando quiser",
         "speaking": "O AutoBot está a falar...",
         "serverError": "O serviço de voz comunicou um erro. Tente novamente.",
-        "sessionLimit": "A sessão de voz atingiu o limite e foi terminada."
+        "sessionLimit": "A sessão de voz atingiu o limite e foi terminada.",
+        "costUnknown": "A sessão de voz foi terminada porque não é possível calcular o seu custo, pelo que não se pôde verificar o limite de custo."
       },
       "realtimeWebrtc": "WebRTC em tempo real",
       "languageUnclear": "Idioma pouco claro: a responder em {language}.",
-      "browserLanguage": "A ouvir em {language}. O reconhecimento de voz do navegador não deteta o idioma; para mudar é preciso o reconhecimento do próprio AutoBot."
+      "browserLanguage": "A ouvir em {language}. O reconhecimento de voz do navegador não deteta o idioma; para mudar é preciso o reconhecimento do próprio AutoBot.",
+      "realtimeProviderChanged": "O fornecedor de voz foi alterado para {name}. Comece de novo para o utilizar.",
+      "realtimeProviderNamed": "A voz em tempo real utiliza {name}. Comece de novo para o utilizar.",
+      "realtimeNotShown": "A voz em tempo real não está configurada.",
+      "realtimeListUnavailable": "Não foi possível carregar a lista de fornecedores de voz. Tente novamente dentro de momentos.",
+      "realtimeUnavailableFor": "A voz em tempo real com {name} não está disponível.",
+      "realtimeUnavailable": "A voz em tempo real não está disponível. Para uma conversa de voz normal, escolha outro modo de voz; este utiliza o motor de voz configurado para ele.",
+      "realtimeNotConfigured": "{label} · não configurado; um administrador define AUTOBOT_VOICE_REALTIME_PROVIDER",
+      "realtimeProviderOff": "{label} · {name} · não disponível",
+      "realtimePriceUnknown": "O preço do modelo de voz em tempo real não é conhecido, por isso a chamada não foi iniciada.",
+      "realtimePriceSet": "Defina-o na página Preços de modelos; um preço novo aplica-se em poucos minutos.",
+      "realtimePriceAsk": "Peça a um administrador que o defina.",
+      "realtimePriceListUnavailable": "A lista de preços não está disponível neste momento. Tente novamente dentro de momentos."
     },
     "typing": {
       "aiAssistant": "Assistente de IA",
@@ -851,6 +864,14 @@
       "speakerLabel": "Nome da pessoa que concordou com a clonagem da voz",
       "hint": "Uma voz só é clonada com o consentimento de quem fala. Sua declaração fica guardada com a voz.",
       "notRecorded": "Consentimento não registrado"
+    },
+    "costUnknown": "Desconhecido",
+    "costUnknownSessions": "Não contabilizadas: {count} de custo desconhecido",
+    "tryOut": {
+      "label": "Texto para experimentar",
+      "button": "Experimentar esta voz",
+      "running": "A gerar…",
+      "failed": "Não foi possível experimentar a voz. Tente novamente."
     }
   },
   "analytics": {
@@ -4908,7 +4929,11 @@
       "fieldInputPrice": "Preço de entrada (por 1M tokens)",
       "fieldOutputPrice": "Preço de saída (por 1M tokens)",
       "fieldCacheReadPrice": "Preço de leitura de cache (por 1M tokens)",
-      "fieldCacheWritePrice": "Preço de escrita de cache (por 1M tokens)"
+      "fieldCacheWritePrice": "Preço de escrita de cache (por 1M tokens)",
+      "fieldAudioInputPrice": "Preço de entrada de áudio (por 1M tokens)",
+      "fieldAudioOutputPrice": "Preço de saída de áudio (por 1M tokens)",
+      "fieldAudioCachePrice": "Preço de entrada de áudio em cache (por 1M tokens)",
+      "realtimeRates": "A voz em tempo real precisa dos preços de entrada, saída, leitura de cache, entrada de áudio e saída de áudio. Um preço de cache ou de áudio deixado vazio é obtido da lista de preços."
     },
     "mcpServers": {
       "title": "Servidores MCP",
