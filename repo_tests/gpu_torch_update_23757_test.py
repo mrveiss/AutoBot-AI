@@ -17,7 +17,9 @@ from pathlib import Path
 import pytest
 import yaml
 from repo_tests._paths import repo_root
-from repo_tests.backend_role_tasks import ROLE, load_role_tasks, provision_tasks, walk
+from repo_tests.backend_role_tasks import ROLE, load_role_tasks, provision_tasks
+
+from testkit.ansible_tasks import walk_tasks
 
 _ANSIBLE = "autobot-slm-backend/ansible"
 _CHECK = repo_root() / ROLE / "files/check_gpu_torch_build.py"
@@ -134,7 +136,7 @@ def test_the_install_refuses_torchcodec_only_when_it_got_worse(
 ) -> None:
     step = next(
         t
-        for t in walk(load_role_tasks(f"{ROLE}/tasks/gpu_torch_install.yml"))
+        for t in walk_tasks(load_role_tasks(f"{ROLE}/tasks/gpu_torch_install.yml"))
         if t["name"] == "Backend | Import torchcodec from the new build (needs the system's FFmpeg libraries)"
     )
     facts = {"_gpu_torch_codec": {"rc": rc}, "_gpu_torch_before": {"stdout": before}}
@@ -147,7 +149,7 @@ def test_the_install_refuses_torchcodec_only_when_it_got_worse(
 def test_an_update_does_not_try_a_refused_build_again(tmp_path: Path, update: bool, needed: str) -> None:
     decide = next(
         t
-        for t in walk(load_role_tasks(f"{ROLE}/tasks/gpu_torch.yml"))
+        for t in walk_tasks(load_role_tasks(f"{ROLE}/tasks/gpu_torch.yml"))
         if t["name"].startswith("Backend | Decide whether")
     )
     tasks = [
@@ -182,7 +184,7 @@ def test_an_index_that_labels_nothing_is_not_installed_from_again(tmp_path: Path
 
 def _install_step(register: str) -> dict:
     return next(
-        t for t in walk(load_role_tasks(f"{ROLE}/tasks/gpu_torch_install.yml")) if t.get("register") == register
+        t for t in walk_tasks(load_role_tasks(f"{ROLE}/tasks/gpu_torch_install.yml")) if t.get("register") == register
     )
 
 
@@ -252,7 +254,7 @@ def test_the_four_are_forced_only_where_their_label_cannot_select_them(
 def test_the_install_names_each_build_with_the_label_of_the_index(tmp_path: Path, index: str, label: str) -> None:
     facts_step = next(
         t
-        for t in walk(load_role_tasks(f"{ROLE}/tasks/gpu_torch_install.yml"))
+        for t in walk_tasks(load_role_tasks(f"{ROLE}/tasks/gpu_torch_install.yml"))
         if t["name"].startswith("Backend | Name the exact CUDA torch builds")
     )
     words = [w for w in _install_step("_gpu_torch_install")["ansible.builtin.command"]["argv"] if "==" in w]
@@ -312,7 +314,7 @@ def test_the_venv_counts_as_importing_by_the_last_answer_there_is(
     tmp_path: Path, earlier: bool | None, before: str | None, imports: bool
 ) -> None:
     """Also where nothing is installed; without a GPU answer, what the recovery found is the last one."""
-    steps = list(walk(load_role_tasks(f"{ROLE}/tasks/gpu_torch.yml")))
+    steps = list(walk_tasks(load_role_tasks(f"{ROLE}/tasks/gpu_torch.yml")))
     count = next(t for t in steps if t["name"].startswith("Backend | Count a build that"))
     value = steps[0]["ansible.builtin.set_fact"]["backend_venv_imports"]
     tasks = [
@@ -330,7 +332,7 @@ def test_the_venv_counts_as_importing_by_the_last_answer_there_is(
 @pytest.mark.parametrize(("body", "imports"), [("exit 0", True), ("exit 1", False)], ids=["repaired", "still-broken"])
 def test_a_repaired_venv_starts_the_backend_on_a_node_without_a_gpu(tmp_path: Path, body: str, imports: bool) -> None:
     """The dependency steps after the recovery can install torch, and the GPU check asks nothing there."""
-    steps = list(walk(load_role_tasks(f"{ROLE}/tasks/gpu_torch.yml")))
+    steps = list(walk_tasks(load_role_tasks(f"{ROLE}/tasks/gpu_torch.yml")))
     again = next(i for i, task in enumerate(steps) if task.get("register") == "_gpu_torch_again")
     python = tmp_path / "venv/bin/python"
     python.parent.mkdir(parents=True)
@@ -353,7 +355,7 @@ def test_vllm_in_the_venv_is_said_so_that_an_update_leaves_torch(tmp_path: Path)
     line = _answer(tmp_path, {**_built("cu130"), "vllm": "0.9.0"})
     decide = next(
         t
-        for t in walk(load_role_tasks(f"{ROLE}/tasks/gpu_torch.yml"))
+        for t in walk_tasks(load_role_tasks(f"{ROLE}/tasks/gpu_torch.yml"))
         if t["name"].startswith("Backend | Decide whether")
     )
 
@@ -363,7 +365,7 @@ def test_vllm_in_the_venv_is_said_so_that_an_update_leaves_torch(tmp_path: Path)
 
 def _update_tasks() -> list[dict]:
     plays = load_role_tasks(f"{_ANSIBLE}/playbooks/update-all-nodes.yml")
-    return [task for play in plays for task in walk(play.get("tasks"))]
+    return [task for play in plays for task in walk_tasks(play.get("tasks"))]
 
 
 def test_the_update_runs_the_role_file_before_it_restarts_the_backend() -> None:
@@ -422,7 +424,7 @@ def test_a_provision_recovers_first_and_starts_nothing_without_an_interpreter() 
     top = load_role_tasks(f"{ROLE}/tasks/main.yml")
     names = [str(task.get("name", "")) for task in top]
     recover = names.index("Backend | Put back a venv an interrupted install left (#23757)")
-    guard = next(t for t in walk(top) if str(t.get("name", "")).startswith("Backend | Always-restart guard"))
+    guard = next(t for t in walk_tasks(top) if str(t.get("name", "")).startswith("Backend | Always-restart guard"))
 
     assert recover < names.index("Backend | Create per-role service account")
     assert top[recover + 1]["ansible.builtin.assert"]["that"] == "venv_recover_error | length == 0"
@@ -467,10 +469,10 @@ def test_the_step_exists_once_and_restarts_nothing() -> None:
 
 def test_nothing_is_fetched_unless_the_install_is_needed() -> None:
     top = load_role_tasks(f"{ROLE}/tasks/gpu_torch.yml")
-    block = next(t for t in walk(top) if t["name"] == "Backend | Install the CUDA torch builds")
+    block = next(t for t in walk_tasks(top) if t["name"] == "Backend | Install the CUDA torch builds")
 
     assert block["when"] == "gpu_torch_needed | bool"
-    outside = [t for t in walk(top) if t not in list(walk([block]))]
+    outside = [t for t in walk_tasks(top) if t not in list(walk_tasks([block]))]
     assert not any("requirements-gpu-torch" in str(t) for t in outside if "block" not in t)
 
 

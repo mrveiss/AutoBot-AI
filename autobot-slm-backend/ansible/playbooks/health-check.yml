@@ -717,9 +717,9 @@
           - "Disk: {{ vm_health_summary.disk_usage }}"
           - "Memory: {{ vm_health_summary.memory_usage }}"
           - "Services: {{ vm_health_summary.services_status }}"
-          - "SLM Agent: {{ 'OK' if (slm_agent_status | default({})).get('status', {}).get('ActiveState') == 'active' else 'WARN' }}"
-          - "TLS Certs: {{ 'OK' if (ca_cert_stat | default({})).get('stat', {}).get('exists') and (server_cert_stat | default({})).get('stat', {}).get('exists') else 'MISSING' }}"
-          - "Fleet Redis: {{ 'NOT CHECKED' if redis_host is not defined else 'OK' if 'PONG' in [(redis_tls_ping | default({})).get('stdout'), (redis_plain_ping | default({})).get('stdout')] else 'FAILED' }}"
+          - "SLM Agent: {{ 'NOT CHECKED' if slm_agent_status is not defined or slm_agent_status is skipped else 'OK' if (slm_agent_status.status | default({})).get('ActiveState') == 'active' else 'WARN' }}"
+          - "TLS Certs: {{ 'NOT CHECKED' if cert_dir_stat is not defined or cert_dir_stat is skipped else 'OK' if (ca_cert_stat | default({})).get('stat', {}).get('exists') and (server_cert_stat | default({})).get('stat', {}).get('exists') else 'MISSING' }}"
+          - "Fleet Redis: {{ 'NOT CHECKED' if (redis_tls_ping | default({})).get('stdout') is none and (redis_plain_ping | default({})).get('stdout') is none else 'OK' if 'PONG' in [(redis_tls_ping | default({})).get('stdout'), (redis_plain_ping | default({})).get('stdout')] else 'FAILED' }}"
       tags: always
 
     # ==========================================
@@ -785,6 +785,7 @@
     - name: Leave the cross-service checks out of a one-host run
       meta: end_play
       when: target_host is defined
+      tags: always
 
     - name: Test frontend to backend connectivity
       uri:
@@ -849,10 +850,10 @@
         msg:
           - "Integration Test Results"
           - "=============================="
-          - "Frontend -> Backend: {{ 'OK' if (frontend_backend_test.status | default(0)) == 200 else 'FAILED' }}"
-          - "Backend -> Database: {{ 'OK' if (backend_database_test.status | default(0)) == 200 else 'FAILED' }}"
-          - "Backend -> AI/ML: {{ 'OK' if (backend_ai_test.status | default(0)) == 200 else 'TIMEOUT/FAILED' }}"
-          - "NPU Worker: {{ 'OK' if (npu_connectivity_test.status | default(0)) == 200 else 'DEGRADED/FAILED' }}"
+          - "Frontend -> Backend: {{ 'NOT CHECKED' if frontend_backend_test is not defined or frontend_backend_test is skipped else 'OK' if (frontend_backend_test.status | default(0)) == 200 else 'FAILED' }}"
+          - "Backend -> Database: {{ 'NOT CHECKED' if backend_database_test is not defined or backend_database_test is skipped else 'OK' if (backend_database_test.status | default(0)) == 200 else 'FAILED' }}"
+          - "Backend -> AI/ML: {{ 'NOT CHECKED' if backend_ai_test is not defined or backend_ai_test is skipped else 'OK' if (backend_ai_test.status | default(0)) == 200 else 'TIMEOUT/FAILED' }}"
+          - "NPU Worker: {{ 'NOT CHECKED' if npu_connectivity_test is not defined or npu_connectivity_test is skipped else 'OK' if (npu_connectivity_test.status | default(0)) == 200 else 'DEGRADED/FAILED' }}"
       tags: [integration]
 
 # ==========================================
@@ -875,6 +876,7 @@
     - name: Leave the cross-service checks out of a one-host run
       meta: end_play
       when: target_host is defined
+      tags: always
 
     - name: Collect VM health data
       set_fact:
@@ -949,10 +951,10 @@
           - Browser VM: {{ overall_health.browser_vm.services_status }}
 
           Integration Tests:
-          - Frontend -> Backend: {{ 'OK' if (hostvars['localhost']['frontend_backend_test']['status'] | default(0)) == 200 else 'FAILED' }}
-          - Backend -> Database: {{ 'OK' if (hostvars['localhost']['backend_database_test']['status'] | default(0)) == 200 else 'FAILED' }}
-          - Backend -> AI/ML: {{ 'OK' if (hostvars['localhost']['backend_ai_test']['status'] | default(0)) == 200 else 'TIMEOUT/FAILED' }}
-          - NPU Worker: {{ 'OK' if (hostvars['localhost']['npu_connectivity_test']['status'] | default(0)) == 200 else 'DEGRADED/FAILED' }}
+          - Frontend -> Backend: {{ 'NOT CHECKED' if hostvars['localhost']['frontend_backend_test'] is not defined or hostvars['localhost']['frontend_backend_test'] is skipped else 'OK' if (hostvars['localhost']['frontend_backend_test']['status'] | default(0)) == 200 else 'FAILED' }}
+          - Backend -> Database: {{ 'NOT CHECKED' if hostvars['localhost']['backend_database_test'] is not defined or hostvars['localhost']['backend_database_test'] is skipped else 'OK' if (hostvars['localhost']['backend_database_test']['status'] | default(0)) == 200 else 'FAILED' }}
+          - Backend -> AI/ML: {{ 'NOT CHECKED' if hostvars['localhost']['backend_ai_test'] is not defined or hostvars['localhost']['backend_ai_test'] is skipped else 'OK' if (hostvars['localhost']['backend_ai_test']['status'] | default(0)) == 200 else 'TIMEOUT/FAILED' }}
+          - NPU Worker: {{ 'NOT CHECKED' if hostvars['localhost']['npu_connectivity_test'] is not defined or hostvars['localhost']['npu_connectivity_test'] is skipped else 'OK' if (hostvars['localhost']['npu_connectivity_test']['status'] | default(0)) == 200 else 'DEGRADED/FAILED' }}
 
           Next Steps:
           1. Review any failed services

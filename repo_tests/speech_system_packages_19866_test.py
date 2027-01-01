@@ -7,8 +7,8 @@ from __future__ import annotations
 import yaml
 from repo_tests._paths import repo_root
 from repo_tests.backend_role_tasks import ROLE as _ROLE
-from repo_tests.backend_role_tasks import walk
 
+from testkit.ansible_tasks import walk_tasks
 from tools.lint._comment_syntax import code_lines, code_text
 
 _LIST = "autobot-backend/media/audio/system-packages.txt"
@@ -26,7 +26,7 @@ def _words(relative: str) -> list[str]:
 
 def _role_installs_the_lists(text: str) -> bool:
     """Whether a task reads each list and another gives what was read to the package manager."""
-    tasks = list(walk(yaml.safe_load(text)))
+    tasks = list(walk_tasks(yaml.safe_load(text)))
     read = [t for t in tasks if t.get("loop") == "{{ backend_system_package_lists }}"]
     apt = [t["ansible.builtin.apt"] for t in tasks if isinstance(t.get("ansible.builtin.apt"), dict)]
     return any("_backend_declared_packages" in (t.get("ansible.builtin.set_fact") or {}) for t in read) and any(

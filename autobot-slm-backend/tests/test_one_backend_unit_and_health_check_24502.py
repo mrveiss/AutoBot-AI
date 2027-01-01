@@ -129,3 +129,58 @@ def test_the_health_check_covers_the_checks_of_both(task_name: str) -> None:
     plays = yaml.safe_load((_ANSIBLE / "playbooks" / "health-check.yml").read_text(encoding="utf-8"))
 
     assert task_name in {task.get("name") for task in walk_tasks(plays)}
+
+
+def _play_tasks() -> list[dict]:
+    plays = yaml.safe_load((_ANSIBLE / "playbooks" / "health-check.yml").read_text(encoding="utf-8"))
+    return list(walk_tasks(plays))
+
+
+def _summary_line(label: str, **registered: object) -> str:
+    """One line of a summary, rendered with only the results that were registered."""
+    vm_line = label.startswith(("SLM", "TLS", "Fleet"))
+    name = "Display VM health summary" if vm_line else "Display integration test results"
+    (task,) = [t for t in _play_tasks() if t.get("name") == name]
+    (line,) = [line for line in task["debug"]["msg"] if line.startswith(f"{label}:")]
+    environment = jinja2.Environment(undefined=jinja2.StrictUndefined)
+    environment.tests["skipped"] = lambda result: bool(result.get("skipped"))
+    return environment.from_string(line).render(**registered).split(": ", 1)[1]
+
+
+@pytest.mark.parametrize("label", ["SLM Agent", "TLS Certs", "Fleet Redis", "Frontend -> Backend", "NPU Worker"])
+def test_a_check_that_did_not_run_is_reported_as_not_checked(label: str) -> None:
+    assert _summary_line(label) == "NOT CHECKED"
+
+
+@pytest.mark.parametrize(
+    ("label", "name"),
+    [
+        ("SLM Agent", "slm_agent_status"),
+        ("TLS Certs", "cert_dir_stat"),
+        ("Fleet Redis", "redis_plain_ping"),
+        ("NPU Worker", "npu_connectivity_test"),
+    ],
+)
+def test_a_skipped_check_is_reported_as_not_checked(label: str, name: str) -> None:
+    assert _summary_line(label, **{name: {"skipped": True}}) == "NOT CHECKED"
+
+
+@pytest.mark.parametrize(
+    ("label", "registered", "verdict"),
+    [
+        ("SLM Agent", {"slm_agent_status": {"status": {"ActiveState": "failed"}}}, "WARN"),
+        ("TLS Certs", {"cert_dir_stat": {"stat": {"exists": False}}}, "MISSING"),
+        ("Fleet Redis", {"redis_plain_ping": {"stdout": ""}}, "FAILED"),
+        ("Fleet Redis", {"redis_tls_ping": {"stdout": "PONG"}, "redis_plain_ping": {"skipped": True}}, "OK"),
+        ("NPU Worker", {"npu_connectivity_test": {"status": 200}}, "OK"),
+    ],
+    ids=["agent-down", "no-certificates", "redis-silent", "redis-tls", "npu-up"],
+)
+def test_a_check_that_ran_keeps_its_verdict(label: str, registered: dict, verdict: str) -> None:
+    assert _summary_line(label, **registered) == verdict
+
+
+def test_the_one_host_stop_runs_under_any_tag_selection() -> None:
+    stops = [t for t in _play_tasks() if t.get("meta") == "end_play"]
+
+    assert [t.get("tags") for t in stops] == ["always", "always"]
