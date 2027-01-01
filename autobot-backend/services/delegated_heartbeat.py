@@ -27,6 +27,7 @@ logger = get_logger(__name__)
 NOT_RUNNABLE = "Agent cannot be run: the scheduler that runs agents does not know it"
 BUSY = "Agent is already running, so it cannot be run now"
 NOTHING_PENDING = "no wakeup request is pending"
+BACKING_OFF = "its last runs failed before they started"
 
 
 class AgentRunner(Protocol):
@@ -34,6 +35,9 @@ class AgentRunner(Protocol):
 
     async def is_busy(self, session: AsyncSession, agent_id: str) -> bool:
         """Whether the agent has a run that waits or is in progress."""
+
+    async def backs_off(self, session: AsyncSession, agent_id: str) -> bool:
+        """Whether the agent's runs keep failing before they start, and the wait after the last one is not over."""
 
     async def trigger_manual(self, session: AsyncSession, agent_id: str) -> Tuple[Any, Dict[str, Any]]:
         """Add one run to *session*; the run and the agent's settings. ``ValueError`` when the agent may not run."""
@@ -113,14 +117,17 @@ class DelegatedHeartbeat(HeartbeatScheduler):
                 logger.debug("No run was started for the wakeup of agent %s: %s", agent_id, refusal)
 
     async def _start_run_for(self, agent_id: str, *, only_pending: bool = False) -> str | None:
-        """Start one run, or return why not; with *only_pending* a run without a request is not started.
+        """Start one run, or return why not.
+
+        *only_pending* is the start that nobody waits for: it needs a request, does not wait for a locked state row
+        (the poll that calls it is the only one), and backs off while the agent's runs fail before they start.
 
         The state row stays locked until the run is committed: a pause either comes first and is seen, or waits for
         it, and a second call sees the first one's run. The request only names its run here. The claim that makes the
         run RUNNING marks it consumed (``llc.scheduler.run_status``), so a run that never starts leaves it pending.
         """
         async with self._session_factory() as session:
-            state = await _find_state(session, agent_id, for_update=True)
+            state = await _find_state(session, agent_id, for_update=True, skip_locked=only_pending)
             if state is None or state.status != HeartbeatStatus.ACTIVE.value:
                 return NOT_ACTIVE
             if await self._runner.is_busy(session, agent_id):
@@ -128,6 +135,8 @@ class DelegatedHeartbeat(HeartbeatScheduler):
             request = await _next_wakeup(session, agent_id)
             if request is None and only_pending:
                 return NOTHING_PENDING
+            if only_pending and await self._runner.backs_off(session, agent_id):
+                return BACKING_OFF
             try:
                 run, agent = await self._runner.trigger_manual(session, agent_id)
             except ValueError as exc:

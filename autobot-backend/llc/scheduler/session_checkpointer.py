@@ -13,13 +13,15 @@ scheduler begins dispatching.  For each ``status='running'`` run it:
   2. Releases every work-item checkout the run made (the DB row and its Redis fence), returning an
      unfinished item to ``ready`` with its assignee
   3. Re-queues agent in ``llc:heartbeat:schedule`` sorted set at score=now
+
+Each poll does the same for a run a stopped process left ``queued`` (:func:`recover_orphaned_queued_runs`).
 """
 
 import asyncio
 import json
 import os
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 
@@ -28,6 +30,7 @@ from autobot_shared.leader_lease import LeaderLease
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.poll_loop_scheduler import PollLoopScheduler
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.time_utils import now_utc
 from user_management.database import get_async_session_factory
 
 from ..models.enums import LLCRunStatus
@@ -85,6 +88,7 @@ class SessionCheckpointer(PollLoopScheduler):
             logger.info("SessionCheckpointer started (poll interval: %ds)", self._poll_interval)
 
     async def _tick(self) -> None:
+        await recover_orphaned_queued_runs()
         await self._check_once()
 
     async def _check_once(self) -> None:
@@ -118,6 +122,9 @@ class SessionCheckpointer(PollLoopScheduler):
         key = f"{_CHECKPOINT_KEY_PREFIX}{run.id}"
         await redis.set(key, payload, ex=LLC_CHECKPOINT_TTL_SECONDS)
 
+
+#: How long a run may stay ``queued`` before no process can be about to start it (:func:`recover_orphaned_queued_runs`).
+QUEUED_RUN_GRACE_SECONDS = env_int_clamped("AUTOBOT_LLC_QUEUED_RUN_GRACE_SECONDS", 300, min_v=60, max_v=3600)
 
 #: How many times startup recovery asks for the lease while Redis does not answer, and the pause between asks.
 #: The default spans the lease TTL, so a worker that finds Redis down at boot still recovers once it is back.
@@ -184,9 +191,9 @@ async def _interrupt_run(session, run: LLCHeartbeatRun) -> list[ReleasedCheckout
 async def _recover_runs(session, runs: list[LLCHeartbeatRun]) -> None:  # noqa: ANN001 - AsyncSession
     """Interrupt each run in its own savepoint, commit, and only then drop the released fences and re-queue.
 
-    A run whose interrupt or release fails rolls back to its savepoint: it stays ``running``, its locks are not
-    dropped and its agent is not re-queued. It keeps its agent busy until the liveness monitor times it out,
-    which is the backstop.
+    A run whose interrupt or release fails rolls back to its savepoint: it keeps its status, its locks are not
+    dropped and its agent is not re-queued. A ``running`` one keeps its agent busy until the liveness monitor times
+    it out, which is the backstop; a ``queued`` one is tried again at the next poll.
     """
     redis = await get_async_redis_client()
     now_ts = time.time()
@@ -198,7 +205,7 @@ async def _recover_runs(session, runs: list[LLCHeartbeatRun]) -> None:  # noqa: 
             async with session.begin_nested():  # all of a run's release, or none of it
                 batch = await _interrupt_run(session, run)
         except Exception:
-            # The run stays ``running`` (and its checkouts held), so the next startup recovers it again.
+            # The run keeps its status (and its checkouts), so the next recovery takes it again.
             logger.exception("Recovery failed for run %s — rolled back to its savepoint", run_id)
             continue
         released.extend(batch)
@@ -213,6 +220,35 @@ async def _recover_runs(session, runs: list[LLCHeartbeatRun]) -> None:  # noqa: 
         await drop_released_fences(released)  # only once the DB release is durable
         for agent_id in requeue:  # a poller that sees the wake-up must find the item ready
             await _requeue_agent(redis, agent_id, now_ts)
+
+
+async def recover_orphaned_queued_runs() -> None:
+    """Interrupt the runs a stopped process left ``queued``, as startup recovery does for ``running`` ones (#24484).
+
+    A live process starts a run right after the commit that makes it ``queued``, also when it resumes a
+    rate-limited one, and no run waits for its turn in that status: one that finds its agent busy is skipped. So a
+    row that is ``queued`` and unchanged for ``QUEUED_RUN_GRACE_SECONDS`` has no task any more. ``updated_at``
+    tells it, not ``created_at``, which is old for a resumed run. Should a task still be that late, it does not run
+    beside the recovery: only a ``queued`` run can be claimed (``run_status._claim_running``).
+
+    Each worker asks at each poll; the row locks give each run to one of them. Never raises.
+    """
+    orphaned = (
+        select(LLCHeartbeatRun)
+        .where(
+            LLCHeartbeatRun.status == LLCRunStatus.QUEUED.value,
+            LLCHeartbeatRun.updated_at < now_utc() - timedelta(seconds=QUEUED_RUN_GRACE_SECONDS),
+        )
+        .with_for_update(skip_locked=True)
+    )
+    try:
+        async with get_async_session_factory()() as session:
+            runs = list((await session.execute(orphaned)).scalars().all())
+            if runs:
+                logger.warning("SessionCheckpointer: recovering %d run(s) that were never started", len(runs))
+                await _recover_runs(session, runs)
+    except Exception:
+        logger.exception("SessionCheckpointer: recover_orphaned_queued_runs failed (swallowed)")
 
 
 async def recover_incomplete_runs() -> None:

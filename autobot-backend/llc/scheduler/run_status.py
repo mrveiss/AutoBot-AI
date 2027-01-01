@@ -6,7 +6,8 @@ Sits beside `run_context` and `run_workspace`: one small module per per-run conc
 rather than another few dozen lines inside the scheduler.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from itertools import takewhile
 from typing import Any, Optional
 from uuid import UUID
 
@@ -14,6 +15,7 @@ from sqlalchemy import exists, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from autobot_shared.backoff import exponential_backoff_delay
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc
 from models.agent_org import AgentOrgNode
@@ -38,6 +40,12 @@ _SUPERSEDED_RELEASE = ReleaseWhy(reason=LLCRunStatus.SKIPPED.value, source="run_
 
 #: Written to a run refused because its agent has no ``agent_org_nodes`` row to lock (#19642).
 NO_ORG_NODE_REASON = "the agent has no org-node row; the run was not claimed"
+
+
+#: The longest wait between two runs of an agent whose claims keep failing, and how many failures are counted:
+#: 2 s doubled that often is past the cap.
+CLAIM_BACKOFF_CAP_SECONDS = 600.0
+_CLAIM_FAILURES_COUNTED = 10
 
 
 class RunSuperseded(Exception):
@@ -77,8 +85,32 @@ async def active_run(session: AsyncSession, agent_id: str) -> Optional[LLCHeartb
     return await latest_run_in(session, agent_id, ACTIVE_RUN_STATUSES, is_live())
 
 
+async def claims_back_off(session: AsyncSession, agent_id: str) -> bool:
+    """Whether the agent's newest runs failed before they were claimed, and the wait after the last is not over.
+
+    Such a run has no ``started_at``: the claim that writes it was rolled back. The wait doubles with each one in a
+    row, and any other run ends the row. Read from the stored runs, so every worker sees the same wait.
+    """
+    newest = await session.execute(
+        select(LLCHeartbeatRun.id, LLCHeartbeatRun.status, LLCHeartbeatRun.started_at)
+        .where(LLCHeartbeatRun.agent_id == agent_id)
+        .order_by(LLCHeartbeatRun.created_at.desc())
+        .limit(_CLAIM_FAILURES_COUNTED)
+    )
+    unclaimed = list(takewhile(lambda r: r.status == LLCRunStatus.FAILED.value and r.started_at is None, newest.all()))
+    if not unclaimed:
+        return False
+    wait = exponential_backoff_delay(len(unclaimed), cap=CLAIM_BACKOFF_CAP_SECONDS)
+    last = select(LLCHeartbeatRun.id).where(
+        LLCHeartbeatRun.id == unclaimed[0].id, LLCHeartbeatRun.finished_at > now_utc() - timedelta(seconds=wait)
+    )
+    return (await session.execute(last)).first() is not None
+
+
 def _claim_running(run_id: UUID) -> Any:
-    """UPDATE that marks *run_id* RUNNING only while no OTHER live run of its agent is RUNNING.
+    """UPDATE that marks *run_id* RUNNING only while it is QUEUED and no OTHER live run of its agent is RUNNING.
+
+    QUEUED, because a run that was cancelled or recovered before its task got here must not start.
 
     This is the per-agent claim (#19582): a tick and an event can each create a run,
     but only one of them can hold RUNNING, so the two never run the agent at once.
@@ -93,7 +125,7 @@ def _claim_running(run_id: UUID) -> Any:
     )
     return (
         update(LLCHeartbeatRun)
-        .where(LLCHeartbeatRun.id == run_id, ~busy)
+        .where(LLCHeartbeatRun.id == run_id, LLCHeartbeatRun.status == LLCRunStatus.QUEUED.value, ~busy)
         .values(status=LLCRunStatus.RUNNING.value, started_at=datetime.now(tz=timezone.utc))
         .execution_options(synchronize_session=False)
     )
@@ -150,6 +182,9 @@ async def _mark_superseded(session: AsyncSession, run_id: UUID, reason: str) -> 
     if run is None:
         logger.warning("Run %s: superseded run row missing; nothing to release", run_id)
         return
+    if run.status != LLCRunStatus.QUEUED.value:
+        logger.info("Run %s not started: it is already %s", run_id, run.status)
+        return
     run.status = LLCRunStatus.SKIPPED.value
     run.finished_at = datetime.now(tz=timezone.utc)
     run.error = reason
@@ -186,10 +221,11 @@ async def mark_running(factory: Any, run_id: UUID) -> Optional[int]:
         return None
 
 
-def _consume_wakeup(run_id: UUID, agent_id: str) -> Any:
+def consume_wakeup(run_id: UUID, agent_id: str) -> Any:
     """UPDATE that marks the wakeup request *run_id* was started for, if any, as consumed (#24484).
 
-    In the transaction of the claim: the request of a run that never holds RUNNING stays pending.
+    In the transaction of the claim: the request of a run that never holds RUNNING stays pending. A cancel does the
+    same for a run that was not claimed yet, so that the request does not start another one.
     """
     return (
         update(AgentWakeupRequest)
@@ -214,7 +250,7 @@ async def _claim_or_supersede(session: AsyncSession, run_id: UUID) -> int:
     if reason is not None:
         await _mark_superseded(session, run_id, reason)
         raise RunSuperseded(reason)
-    await session.execute(_consume_wakeup(run_id, agent_id))
+    await session.execute(consume_wakeup(run_id, agent_id))
     return (row.retry_count if row else 0) or 0
 
 

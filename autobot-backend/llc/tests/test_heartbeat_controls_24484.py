@@ -227,7 +227,9 @@ async def test_a_wakeup_of_an_agent_that_may_not_run_stays_pending(
 async def test_a_wakeup_is_kept_when_the_run_cannot_be_made(factory) -> None:  # noqa: ANN001
     node = await _agent(factory, ACTIVE)
     runner = MagicMock(
-        is_busy=AsyncMock(return_value=False), trigger_manual=AsyncMock(side_effect=ConnectionError("db down"))
+        is_busy=AsyncMock(return_value=False),
+        backs_off=AsyncMock(return_value=False),
+        trigger_manual=AsyncMock(side_effect=ConnectionError("db down")),
     )
 
     request_id = await DelegatedHeartbeat(factory, runner).wakeup(node.agent_id)
@@ -235,6 +237,7 @@ async def test_a_wakeup_is_kept_when_the_run_cannot_be_made(factory) -> None:  #
     (request,) = await _requests(factory, node.agent_id)
     assert (str(request.id), request.consumed_at) == (request_id, None)
     runner.dispatch_run.assert_not_called()
+    runner.trigger_manual.assert_awaited_once()
 
 
 async def test_a_request_gives_the_run_its_task_and_nothing_else(factory, dispatched, controls) -> None:  # noqa: ANN001
