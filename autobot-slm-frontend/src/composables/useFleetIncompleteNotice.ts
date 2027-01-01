@@ -10,6 +10,9 @@
  * `incomplete`. Every caller of `fetchNodes` (the shell, the fleet page, the deployment, backup,
  * maintenance and NPU views) therefore gets the same notice from this one place; no view carries a
  * copy. Mounted once at the shell, under the toast provider.
+ *
+ * #21849: a node list that could not be read at all, and a change that succeeded while the read after
+ * it failed, are told from here too.
  */
 
 import { watch } from 'vue'
@@ -22,6 +25,31 @@ export function useFleetIncompleteNotice(): void {
   const { showToast } = useToast()
   const fleetStore = useFleetStore()
   let announced = ''
+  let failureAnnounced = ''
+
+  watch(
+    () => fleetStore.nodesError,
+    (failure) => {
+      // A poll clears the error before each read: the same failure again is news only after a good read.
+      if (!failure || failure === failureAnnounced) return
+      failureAnnounced = failure
+      showToast(t('fleetOverview.loadFailed', { message: failure }), 'error')
+    },
+    { immediate: true },
+  )
+  watch(
+    () => fleetStore.lastRefresh,
+    () => {
+      failureAnnounced = ''
+    },
+  )
+  watch(
+    () => fleetStore.refreshError,
+    (failure) => {
+      if (failure) showToast(failure, 'warning')
+    },
+    { immediate: true },
+  )
 
   watch(
     () => fleetStore.incomplete,

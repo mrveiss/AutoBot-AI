@@ -12,7 +12,12 @@ import type { EffectScope } from 'vue'
 
 const showToast = vi.fn()
 type Shortfall = { read: number; total: number | null; reason: string }
-const store = reactive({ incomplete: null as Shortfall | null })
+const store = reactive({
+  incomplete: null as Shortfall | null,
+  nodesError: null as string | null,
+  refreshError: null as string | null,
+  lastRefresh: null as Date | null,
+})
 
 vi.mock('@/stores/fleet', () => ({ useFleetStore: () => store }))
 vi.mock('vue-i18n', () => ({
@@ -33,6 +38,7 @@ describe('useFleetIncompleteNotice (#21584)', () => {
   beforeEach(() => {
     showToast.mockReset()
     store.incomplete = null
+    store.nodesError = store.refreshError = null
     scope = effectScope()
   })
 
@@ -79,5 +85,27 @@ describe('useFleetIncompleteNotice (#21584)', () => {
     store.incomplete = { read: 100, total: null, reason: '504' }
     await nextTick()
     expect(showToast.mock.calls[0][0]).toContain('"total":"fleetOverview.incompleteTotalUnknown:{}"')
+  })
+
+  it('says once that the node list could not be read, and again only after a good read (#21849)', async () => {
+    mountNotice()
+    for (const failure of ['down', null, 'down']) {
+      store.nodesError = failure
+      await nextTick()
+    }
+    expect(showToast).toHaveBeenCalledTimes(1)
+    store.lastRefresh = new Date()
+    store.nodesError = null
+    await nextTick()
+    store.nodesError = 'down'
+    await nextTick()
+    expect(showToast).toHaveBeenCalledTimes(2)
+  })
+
+  it('warns when a change succeeded and the read after it failed (#21849)', async () => {
+    mountNotice()
+    store.refreshError = 'done, not read again'
+    await nextTick()
+    expect(showToast).toHaveBeenCalledWith('done, not read again', 'warning')
   })
 })

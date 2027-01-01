@@ -56,7 +56,7 @@ async function initializeApp(): Promise<void> {
   ensureTimezone()
 
   // Load initial fleet data
-  await fleetStore.fetchNodes()
+  await fleetStore.fetchNodes().catch(() => {}) // the shell tells it; the live updates start anyway
 
   // Connect WebSocket for real-time updates
   ws.connect()

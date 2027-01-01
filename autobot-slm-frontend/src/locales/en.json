@@ -32,10 +32,6 @@
     "iUnderstandThatThis": "I understand that this will permanently remove the existing node",
     "ifAPasswordIs": "If a password is provided, it will be used to connect and deploy PKI certificates.",
     "importExistingNodeNo": "Import existing node (no deployment)",
-    "keyPath": "Key Path",
-    "keySourceBrowse": "Browse for key file",
-    "keySourceDefault": "Use default key (~/.ssh/autobot_key)",
-    "keySourcePaste": "Paste key content",
     "noServices": "No services",
     "node": "Node",
     "nodeOperationFailed": "Operation failed",
@@ -52,7 +48,6 @@
     "placeholderEnterPassword": "Enter password",
     "placeholderHostname": "e.g., npu-worker-02",
     "placeholderIpAddress": "e.g., 10.0.0.26",
-    "placeholderKeyPath": "/path/to/private_key",
     "placeholderLeaveEmptyForEdit": "Leave empty for basic edit",
     "sshServerDefault": "default from the server settings",
     "portValue0": "(Port {value0})",
@@ -65,17 +60,12 @@
     "required": "(required)",
     "roleAssignment": "Role Assignment",
     "runAnsibleEnrollmentTo": "Run Ansible enrollment to update dependencies and services on the node.",
-    "sSHKeyRequired": "SSH key is required",
-    "sSHKeySource": "SSH Key Source",
-    "sSHKeySourceAria": "SSH key source",
     "sSHKeysWillBe": "SSH keys will be deployed to the node for passwordless authentication in future connections.",
     "sSHPort": "SSH Port",
-    "sSHPrivateKey": "SSH Private Key",
     "saveChanges": "Save Changes",
     "saving": "Saving...",
     "selectedRolesWillConfigure": "Selected roles will configure:",
     "showPasswordAria": "Show password",
-    "sshKeyPemHint": "Paste your OpenSSH private key in PEM format",
     "startEnrollmentImmediatelyAfter": "Start enrollment immediately after adding",
     "successfullyConnectedTo": "Successfully connected to {ip}. OS: {os}",
     "sudoUserWithPassword": "Sudo user with password",
@@ -90,7 +80,8 @@
     "usingSSHKeyAuthentication": "Using SSH key authentication. No password required.",
     "willBeDeleted": "will be deleted.",
     "willBeRemovedAnd": "will be removed and replaced with the new node configuration.\n                    This action cannot be undone.",
-    "youAreReplacingAn": "You are replacing an existing node"
+    "youAreReplacingAn": "You are replacing an existing node",
+    "serverKeyOnly": "The server signs in with its own SSH key. A different key cannot be given here."
   },
   "agents": {
     "configHistoryTab": {
@@ -784,7 +775,34 @@
       "type": "Type"
     },
     "errors": {
-      "nodeNotFound": "Node {nodeId} was not found in the fleet."
+      "nodeNotFound": "Node {nodeId} was not found in the fleet.",
+      "doneNotRefreshed": "The change was made, but what it changed could not be read again: {reason}",
+      "updateSummary": "Could not load the update summary",
+      "roles": "Could not load the roles",
+      "refreshNode": "Could not refresh the node",
+      "register": "Could not register the node",
+      "delete": "Could not delete the node",
+      "update": "Could not save the node",
+      "updateRoles": "Could not save the roles of the node",
+      "enroll": "Could not enroll the node",
+      "testConnection": "Could not test the connection",
+      "certificate": "Could not load the certificate of the node",
+      "renewCertificate": "Could not renew the certificate",
+      "deployCertificate": "Could not deploy the certificate",
+      "events": "Could not load the events of the node",
+      "checkUpdates": "Could not check for updates",
+      "applyUpdates": "Could not apply the updates",
+      "npuNodes": "Could not load the NPU workers",
+      "npuStatus": "Could not load the NPU status of the node",
+      "npuDetection": "Could not run NPU detection",
+      "assignNpu": "Could not assign the NPU worker role",
+      "removeNpu": "Could not remove the NPU worker role",
+      "saveLoadBalancing": "Could not save the load balancing settings",
+      "loadBalancing": "Could not load the load balancing settings",
+      "npuMetrics": "Could not load the NPU figures",
+      "npuNodeMetrics": "Could not load the NPU figures of the node",
+      "npuConfig": "Could not load the NPU worker settings",
+      "saveNpuConfig": "Could not save the NPU worker settings"
     },
     "enrollNodeDialog": {
       "done": "The agent is installed on {hostname}",
@@ -931,7 +949,8 @@
       "uptime": "Uptime",
       "utilization": "Utilization",
       "value0Errors": "{value0} errors",
-      "value0OfValue1NPUNodesOnline": "{value0} of {value1} NPU nodes online"
+      "value0OfValue1NPUNodesOnline": "{value0} of {value1} NPU nodes online",
+      "loadFailed": "Could not load the NPU figures."
     },
     "nPUWorkerMonitor": {
       "avgUtilization": "Avg utilization:",
@@ -1029,7 +1048,9 @@
       "value0Security": "({value0} security)",
       "value0UpdatePluralAvailable": "{value0} update{plural} available",
       "eventsUnavailable": "Lifecycle events could not be loaded.",
-      "retry": "Retry"
+      "retry": "Retry",
+      "checkFailed": "Could not check for updates: {message}",
+      "installFailed": "Could not install the updates: {message}"
     },
     "nodeServicesPanel": {
       "actionFailed": "Failed to {action} {service}",
@@ -1125,7 +1146,8 @@
     "webSocketConnected": "Connected",
     "webSocketDisconnected": "Disconnected",
     "webSocketReconnecting": "Reconnecting",
-    "webSocketStatusAria": "WebSocket: {status}"
+    "webSocketStatusAria": "WebSocket: {status}",
+    "deleteFailed": "Could not delete the node: {message}"
   },
   "infrastructureView": {
     "aboutInfrastructureSetup": "About Infrastructure Setup",
@@ -4018,7 +4040,11 @@
     "provisioningFailed": "Provisioning failed",
     "retryProvisioning": "Retry provisioning",
     "failedToSaveKeys": "Failed to save API keys. Check the console for details.",
-    "failedToAddNode": "Failed to add node"
+    "failedToAddNode": "Failed to add node",
+    "elapsedSeconds": "{seconds}s",
+    "elapsedMinutes": "{minutes}m {seconds}s",
+    "elapsedHours": "{hours}h {minutes}m {seconds}s",
+    "provisionReadFailed": "Could not read the state of the provisioning run"
   },
   "skills": {
     "approvalsTab": {

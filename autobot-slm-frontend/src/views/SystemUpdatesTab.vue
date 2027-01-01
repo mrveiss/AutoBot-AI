@@ -227,7 +227,7 @@ onMounted(async () => {
     systemUpdates.fetchPackages(),
     systemUpdates.fetchJobs(),
     systemUpdates.fetchSummary(),
-    fleetStore.fetchNodes(),
+    fleetStore.fetchNodes().catch(() => {}), // the shell tells the failure
   ])
   // Start job polling if there are running jobs (a no-op when the watch already did)
   if (systemUpdates.hasRunningJobs.value) ensureJobPolling()

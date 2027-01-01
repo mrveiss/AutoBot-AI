@@ -323,3 +323,12 @@ describe('getRoleOwners (#19706)', () => {
     await expect(useSlmApi().getRoleOwners()).resolves.toEqual({ redis: 'node-1' })
   })
 })
+
+describe('useSlmApi — applying updates (#21849)', () => {
+  it('posts the update ids as the bare array the route takes', async () => {
+    mockRaw.mockReset()
+    mockRaw.mockResolvedValue(jsonResponse({ applied_updates: ['u1'], failed_updates: [] }))
+    await useSlmApi().applyUpdates('n1', ['u1'])
+    expect(mockRaw.mock.calls[0]).toEqual(['/nodes/n1/updates/apply', expect.objectContaining({ body: ['u1'] })])
+  })
+})

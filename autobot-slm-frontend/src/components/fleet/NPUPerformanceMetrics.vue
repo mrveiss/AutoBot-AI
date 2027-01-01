@@ -15,7 +15,7 @@
 import { formatFleetTime } from '@/composables/useTimezone'
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { PollingPausedAlert, BaseSkeleton, formatUptime } from '@autobot/ui'
+import { BaseAlert, PollingPausedAlert, BaseSkeleton, formatUptime } from '@autobot/ui'
 import { useDashboardPoller } from '@/composables/useDashboardPoller'
 import type { NPUFleetMetrics, NPUWorkerMetrics } from '@/types/slm'
 import { useFleetStore } from '@/stores/fleet'
@@ -25,6 +25,8 @@ import NPUUsageBar from './NPUUsageBar.vue'
 const fleetStore = useFleetStore()
 
 const isLoading = ref(true)
+/** The last read failed: the figures are unknown, not empty. */
+const loadFailed = ref(false)
 const expandedNodes = ref<Set<string>>(new Set())
 
 const REFRESH_INTERVAL_MS = 5000
@@ -91,6 +93,10 @@ const { t } = useI18n()
 async function loadMetrics(): Promise<void> {
   try {
     await fleetStore.fetchNpuFleetMetrics()
+    loadFailed.value = false
+  } catch (e) {
+    loadFailed.value = true
+    throw e
   } finally {
     isLoading.value = false
   }
@@ -112,6 +118,7 @@ onMounted(() => metricsPoller.start(''))
       :retry-label="t('common.polling.retry')"
       @retry="metricsPoller.start('')"
     />
+    <BaseAlert v-if="loadFailed" variant="error" :message="t('fleet.nPUPerformanceMetrics.loadFailed')" />
     <!-- Loading Skeleton -->
     <template v-if="isLoading">
       <!-- Summary skeleton -->
@@ -226,7 +233,7 @@ onMounted(() => metricsPoller.start(''))
         <h3 class="text-lg font-semibold text-autobot-text-primary">{{ $t('fleet.nPUPerformanceMetrics.perNodeMetrics') }}</h3>
 
         <p
-          v-if="nodeMetrics.length === 0"
+          v-if="nodeMetrics.length === 0 && !loadFailed"
           class="text-sm text-autobot-text-tertiary bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6 text-center"
         >{{ $t('fleet.nPUPerformanceMetrics.noNPUWorkerMetricsAvailable') }}</p>
 

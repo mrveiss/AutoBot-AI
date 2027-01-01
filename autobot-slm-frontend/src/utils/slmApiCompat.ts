@@ -60,6 +60,17 @@ export interface AdapterRequestOptions {
 }
 
 /**
+ * Refuse a path with an empty or dot segment (#21849): the browser folds `.` and `..` away, so an id
+ * of that shape would name a different resource than the caller meant. The query is not a path.
+ */
+function assertWholePath(endpoint: string): void {
+  const path = endpoint.split(/[?#]/, 1)[0]
+  if (/\/\/|\/(\.|%2e){1,2}(\/|$)/i.test(path)) {
+    throw new Error(`SLM request refused: "${path}" has an empty or dot path segment`)
+  }
+}
+
+/**
  * Shared core: route one call through `slmApiClient.rawRequest` and reproduce the
  * axios `{ data }` / `err.response` surface exactly.
  */
@@ -69,6 +80,7 @@ export async function adapterRequest<T>(
   body?: unknown,
   opts?: AdapterRequestOptions
 ): Promise<AxiosLikeResponse<T>> {
+  assertWholePath(endpoint)
   const response = await slmApiClient.rawRequest(endpoint, { method, body, timeout: opts?.timeout })
 
   if (!response.ok) {

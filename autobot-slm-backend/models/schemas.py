@@ -13,7 +13,7 @@ from pydantic import AfterValidator, BaseModel, Field, computed_field, field_val
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import model_config
 from autobot_shared.user_management.schemas.user import _checked_username
-from services.ssh_utils import SshHost, SshPassword, SshUser
+from services.ssh_utils import NodeId, SshHost, SshPassword, SshUser
 
 from .database import BackupServiceType, NodeStatus, ScheduleTargetType  # noqa: F401  (re-exported)
 from .schemas_blue_green import (  # noqa: F401  (re-exported, #23540)
@@ -179,7 +179,7 @@ class NodeCreate(BaseModel):
     hostname: str
     ansible_name: str | None = Field(None, min_length=1)  # Ansible inventory name (#1814, #2011)
     ip_address: SshHost
-    node_id: str | None = None  # Custom node_id; if not provided, derived from hostname
+    node_id: NodeId | None = None  # Custom node_id; if not provided, derived from hostname
     roles: List[str] = Field(default_factory=list)
     ssh_user: SshUser | None = config.path.ssh_user  # #19730
     ssh_port: int | None = config.path.ssh_port

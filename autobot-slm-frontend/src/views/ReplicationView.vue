@@ -74,7 +74,7 @@ const availableTargets = computed(() =>
 onMounted(async () => {
   await Promise.all([
     fetchReplications(),
-    fleetStore.fetchNodes(),
+    fleetStore.fetchNodes().catch(() => {}), // the shell tells the failure
   ])
 
   // Connect to WebSocket for real-time updates

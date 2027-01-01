@@ -136,3 +136,23 @@ describe('makeAxiosCompatClient — textFallback for non-JSON 2xx', () => {
     expect(res.data).toEqual({})
   })
 })
+
+describe('path segments (#21849)', () => {
+  beforeEach(() => { mockRaw.mockReset() })
+
+  it.each(['/nodes/..', '/nodes/./certificate', '/nodes//enroll', '/nodes/%2E%2e/enroll'])(
+    'refuses %s before anything is sent',
+    async (endpoint) => {
+      await expect(makeAxiosCompatClient().delete(endpoint)).rejects.toThrow('empty or dot path segment')
+      expect(mockRaw).not.toHaveBeenCalled()
+    }
+  )
+
+  it('sends a dotted id, a trailing slash and dots in the query', async () => {
+    mockRaw.mockResolvedValue(makeResponse(200, {}))
+    for (const endpoint of ['/nodes/node.1', '/settings/', '/logs?path=../x']) {
+      await makeAxiosCompatClient().get(endpoint)
+    }
+    expect(mockRaw).toHaveBeenCalledTimes(3)
+  })
+})

@@ -96,10 +96,10 @@ onMounted(() => {
 })
 
 async function loadData(): Promise<void> {
-  await Promise.all([fleetStore.fetchNodes(), fetchRoles()])
+  const [listRead] = await Promise.all([fleetStore.fetchNodes().then(() => true, () => false), fetchRoles()])
 
   // If no nodes exist, switch to manual mode
-  if (nodes.value.length === 0) {
+  if (listRead && nodes.value.length === 0) {
     manualMode.value = true
   }
 }

@@ -99,7 +99,7 @@ const connectionTestResult = computed(() => connectionTest.result.value)
 // Lifecycle
 onMounted(async () => {
   await refreshFleet()
-  fleetStore.fetchFleetUpdateSummary()
+  fleetStore.fetchFleetUpdateSummary().catch(() => showToast(fleetStore.error ?? t('fleet.errors.updateSummary'), 'error'))
   ws.connect()
 
   watch(() => ws.connected.value, (connected) => {
@@ -258,13 +258,13 @@ function closeDeleteConfirm(): void {
 
 async function confirmDelete(): Promise<void> {
   if (!selectedNode.value) return
-
   isDeleting.value = true
   try {
     await fleetStore.deleteNode(selectedNode.value.node_id)
     closeDeleteConfirm()
   } catch (err) {
     logger.error('Failed to delete node:', err)
+    showToast(t('fleetOverview.deleteFailed', { message: fleetStore.error }), 'error')
   } finally {
     isDeleting.value = false
   }

@@ -140,8 +140,7 @@ function queueShare(queueDepth: number | null | undefined): number | null {
 
 /**
  * Load all data: fleet metrics, load balancing config, worker configs.
- * The poller's tick follows the dashboard (nodes) read: only fetchNodes throws, the store's
- * NPU fetches swallow their errors, so an NPU-only outage does not pause the poller.
+ * The poller's tick fails when a read above does: every one of the store's rethrows.
  */
 async function refreshData(): Promise<void> {
   loading.value = true
@@ -305,7 +304,7 @@ onMounted(() => refreshPoller.start(''))
     <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
       <h2 class="text-lg font-semibold text-autobot-text-primary mb-4">{{ $t('fleet.loadBalancingView.taskDistribution') }}</h2>
 
-      <div v-if="workerMetrics.length === 0 && !loading" class="text-sm text-autobot-text-tertiary text-center py-8">
+      <div v-if="workerMetrics.length === 0 && !loading && !error" class="text-sm text-autobot-text-tertiary text-center py-8">
         {{ $t('fleet.loadBalancingView.noNPUWorkerMetrics') }}
       </div>
 
@@ -359,7 +358,7 @@ onMounted(() => refreshPoller.start(''))
     <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
       <h2 class="text-lg font-semibold text-autobot-text-primary mb-4">{{ $t('fleet.loadBalancingView.workerLoadOverview') }}</h2>
 
-      <div v-if="sortedWorkers.length === 0 && !loading" class="text-sm text-autobot-text-tertiary text-center py-8">
+      <div v-if="sortedWorkers.length === 0 && !loading && !error" class="text-sm text-autobot-text-tertiary text-center py-8">
         {{ $t('fleet.loadBalancingView.noNPUWorkersFound') }}
       </div>
 

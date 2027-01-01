@@ -15,6 +15,7 @@ import { BaseAlert } from '@autobot/ui'
 
 import { ref, computed, onMounted, watch } from 'vue'
 import { useFleetStore } from '@/stores/fleet'
+import { errorText } from '@/utils/errorText'
 import { meanOfReported } from '@/composables/fleetMetricsModel'
 import { useFigureText } from '@/composables/useFigureText'
 import NPUNodeCard from './NPUNodeCard.vue'
@@ -83,7 +84,7 @@ async function refreshAll(): Promise<void> {
     await fleetStore.fetchNpuNodes()
     await fleetStore.fetchNpuLoadBalancing()
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Failed to refresh NPU status'
+    error.value = errorText(e)
   } finally {
     loading.value = false
   }
@@ -110,7 +111,7 @@ onMounted(() => {
 
 // Watch for node list changes
 watch(() => fleetStore.nodeList, () => {
-  fleetStore.fetchNpuNodes()
+  fleetStore.fetchNpuNodes().catch((e) => { error.value = errorText(e) })
 }, { deep: true })
 </script>
 
@@ -230,7 +231,7 @@ watch(() => fleetStore.nodeList, () => {
     <!-- Overview Tab (original content) -->
     <template v-if="activeTab === 'overview'">
       <!-- Empty State -->
-      <div v-if="npuNodes.length === 0 && !loading" class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-12 text-center">
+      <div v-if="npuNodes.length === 0 && !loading && !error" class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-12 text-center">
         <div class="mx-auto w-16 h-16 bg-autobot-bg-tertiary rounded-full flex items-center justify-center mb-4">
           <svg class="w-8 h-8 text-autobot-text-tertiary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z" />

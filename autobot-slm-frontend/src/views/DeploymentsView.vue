@@ -236,8 +236,8 @@ onMounted(async () => {
   await Promise.all([
     fetchDeployments(),
     fetchBgDeployments(),
-    fleetStore.fetchNodes(),
-    fleetStore.fetchRoles(),
+    fleetStore.fetchNodes().catch(() => {}), // the shell tells the failure
+    fleetStore.fetchRoles().catch((err) => logger.warn('Could not load the roles:', err)),
     fetchRoleOwners(),
   ])
 

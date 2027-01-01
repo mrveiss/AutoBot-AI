@@ -134,7 +134,7 @@ function goToPage(next: number): void {
   void readLog()
 }
 
-onMounted(() => { void fleetStore.fetchNodes() })
+onMounted(() => { fleetStore.fetchNodes().catch(() => {}) }) // the shell tells the failure
 </script>
 
 <template>

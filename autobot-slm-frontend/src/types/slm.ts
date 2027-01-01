@@ -142,14 +142,13 @@ export interface SLMNode {
  *
  * `Partial`, because the contract lists every field with a server default as required. The named fields keep what
  * the contract cannot say: the two that must be sent, and the unions behind `string`. The form also sends
- * `ssh_key` and `deploy_pki`, which the server does not read yet (#13145).
+ * `deploy_pki`, which the server does not read yet (#13145), as it does not act on `auto_enroll`.
  */
 export type NodeCreate = Partial<components['schemas']['NodeCreate']> & {
   hostname: string
   ip_address: string
   roles?: NodeRole[]
   auth_method?: AuthMethod
-  ssh_key?: string
   deploy_pki?: boolean
 }
 
@@ -160,7 +159,6 @@ export type NodeUpdate = components['schemas']['NodeUpdate'] & {
   ssh_port?: number
   ssh_password?: string
   auth_method?: AuthMethod
-  ssh_key?: string
   deploy_pki?: boolean
   run_enrollment?: boolean
 }
@@ -284,11 +282,10 @@ export interface ConnectionTestResult {
   os?: string
 }
 
-/** Request payload for connection test; `Partial` as for `NodeCreate`. The server does not read `ssh_key` yet (#13145). */
+/** Request payload for connection test; `Partial` as for `NodeCreate`. The server signs in with its own key. */
 export type ConnectionTestRequest = Partial<components['schemas']['ConnectionTestRequest']> & {
   ip_address: string
   auth_method: AuthMethod
-  ssh_key?: string
 }
 
 /**
@@ -629,18 +626,16 @@ export interface NPUNodeStatus {
 }
 
 /**
- * NPU load-balancing configuration (#13138).
- *
- * `strategy` is a bare `str` on the model (models/schemas.py:2115), but the
- * value set is enumerated by `NPULoadBalancingStrategy`
- * (models/schemas.py:2078-2085) and matches this union exactly, so the
- * narrowing is kept by intersection. `modelAffinity` is `default_factory=dict`,
- * hence optional in the contract.
+ * NPU load-balancing configuration (#13138), as it is sent. `strategy` is a bare `str` on the model;
+ * `NPULoadBalancingStrategy` enumerates the same values, so the narrowing is kept by intersection.
  */
 export type NPULoadBalancingConfig =
   components['schemas']['NPULoadBalancingConfig'] & {
     strategy: NPULoadBalancingStrategy
   }
+
+/** As it is read: the server always answers both fields. */
+export type NPULoadBalancingState = Required<NPULoadBalancingConfig>
 
 export interface NPUModelInfo {
   name: string

@@ -39,7 +39,7 @@ vi.mock('@/stores/fleet', () => ({
     get isLoading() {
       return isLoading.value
     },
-    get error() {
+    get nodesError() {
       return error.value
     },
     fetchNodes,

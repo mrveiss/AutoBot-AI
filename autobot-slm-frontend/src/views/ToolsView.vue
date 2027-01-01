@@ -208,7 +208,7 @@ async function serviceAction(action: 'start' | 'stop' | 'restart'): Promise<void
 
 // Load nodes on mount
 onMounted(async () => {
-  await fleetStore.fetchNodes()
+  await fleetStore.fetchNodes().catch(() => {}) // the shell tells the failure
 })
 </script>
 

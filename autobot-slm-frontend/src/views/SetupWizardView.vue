@@ -378,10 +378,11 @@
         </p>
 
         <!-- Phase & status bar -->
+        <BaseAlert v-if="provisionStore.readError" variant="warning" :message="provisionStore.readError" />
         <PollingPausedAlert :poller="provisionPoller" :message="t('common.polling.paused')" :retry-label="t('common.polling.retry')" @retry="provisionStore.retryPolling()" />
         <div v-if="provisioning || provisionComplete || provisionFailed" class="provision-status-bar">
           <span class="provision-stage">{{ provisionStage }}</span>
-          <span class="provision-elapsed">{{ formatElapsed(provisionElapsed) }}</span>
+          <span class="provision-elapsed">{{ provisionStore.elapsedFormatted }}</span>
         </div>
 
         <!-- Phase progress chips -->
@@ -510,7 +511,7 @@ import type { NodeRole } from '@/types/slm'
 import { useToast } from '@/composables/useToast'
 import { useWizardSecretStatus } from '@/composables/useWizardSecretStatus'
 import { useI18n } from 'vue-i18n'
-import { PollingPausedAlert, BaseButton, createLogger, ownValue } from '@autobot/ui'
+import { PollingPausedAlert, BaseAlert, BaseButton, createLogger, ownValue } from '@autobot/ui'
 
 const logger = createLogger('SetupWizard')
 
@@ -777,7 +778,6 @@ const provisionFailed = computed(() => provisionStore.isFailed)
 const provisionError = computed(() => provisionStore.error)
 const provisionLogs = computed(() => provisionStore.logs)
 const provisionStage = computed(() => formatStage(provisionStore.stage))
-const provisionElapsed = computed(() => provisionStore.elapsedSeconds)
 const currentTask = computed(() => provisionStore.currentTask)
 const currentPhase = computed(() => provisionStore.currentPhase)
 const completedPhases = computed(() => provisionStore.completedPhases)
@@ -1017,13 +1017,6 @@ async function saveAndContinueRoles() {
 // survives component unmount (user navigates away mid-provision). The view
 // only consumes the store's reactive state via the computed proxies above.
 
-function formatElapsed(seconds: number): string {
-  if (seconds < 60) return `${seconds}s`
-  const m = Math.floor(seconds / 60), s = seconds % 60
-  if (m < 60) return `${m}m ${s}s`
-  return `${Math.floor(m / 60)}h ${m % 60}m ${s}s`
-}
-
 function formatStage(stage: string): string {
   const stageLabels: Record<string, string> = {
     starting: 'Starting...',
@@ -1102,7 +1095,8 @@ onMounted(async () => {
   await loadSecretStatus()
   // #7096: pick up any in-flight or recently-finished provision state
   // so the user sees live progress even after navigating away and back.
-  await provisionStore.restoreFromBackend()
+  // A failed read is shown from `readError`; the page is usable without it.
+  await provisionStore.restoreFromBackend().catch((err) => logger.warn('Provision state not read:', err))
 })
 </script>
 

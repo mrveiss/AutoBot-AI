@@ -232,62 +232,7 @@
             />
           </div>
 
-          <!-- Key Source Selection -->
-          <div>
-            <label class="block text-sm font-medium text-autobot-text-secondary mb-2">{{ $t('addNodeModal.sSHKeySource') }}</label>
-            <div class="space-y-2" role="radiogroup" :aria-label="$t('addNodeModal.sSHKeySourceAria')">
-              <label
-                v-for="option in keySourceOptions"
-                :key="option.value"
-                :class="[
-                  'flex items-center gap-3 p-3 border rounded-lg cursor-pointer transition-all',
-                  keySource === option.value
-                    ? 'border-autobot-primary bg-autobot-primary-bg'
-                    : 'border-autobot-border hover:border-autobot-border-strong'
-                ]"
-              >
-                <input
-                  type="radio"
-                  v-model="keySource"
-                  :value="option.value"
-                  class="w-4 h-4 text-autobot-primary border-autobot-border-strong focus:ring-autobot-primary"
-                />
-                <span class="text-sm text-autobot-text-secondary">{{ option.label }}</span>
-              </label>
-            </div>
-          </div>
-
-          <!-- Key Path (for browse) -->
-          <div v-if="keySource === 'browse'">
-            <label for="ssh_key_path" class="block text-sm font-medium text-autobot-text-secondary mb-1">
-              {{ $t('addNodeModal.keyPath') }}
-            </label>
-            <input
-              v-model="formData.ssh_key_path"
-              type="text"
-              id="ssh_key_path"
-              class="input"
-              :placeholder="$t('addNodeModal.placeholderKeyPath')"
-            />
-          </div>
-
-          <!-- Key Content (for paste) -->
-          <div v-if="keySource === 'paste'">
-            <label for="ssh_key" class="block text-sm font-medium text-autobot-text-secondary mb-1">
-              {{ $t('addNodeModal.sSHPrivateKey') }}
-            </label>
-            <textarea
-              v-model="formData.ssh_key"
-              id="ssh_key"
-              rows="5"
-              :class="['input font-mono text-xs', { 'border-autobot-error focus:ring-autobot-error focus:border-autobot-error-hover': errors.ssh_key }]"
-              :placeholder="$t('addNodeModal.sshKeyPemHint')"
-              :aria-invalid="!!errors.ssh_key"
-              :aria-describedby="errors.ssh_key ? 'ssh-key-error' : undefined"
-              @blur="validateField('ssh_key')"
-            ></textarea>
-            <p v-if="errors.ssh_key" id="ssh-key-error" class="mt-1 text-xs text-autobot-error" role="alert">{{ errors.ssh_key }}</p>
-          </div>
+          <p class="text-sm text-autobot-text-tertiary">{{ $t('addNodeModal.serverKeyOnly') }}</p>
         </div>
       </fieldset>
 
@@ -582,8 +527,6 @@ interface FormData {
   ssh_user: string
   ssh_password: string
   has_sudo: boolean
-  ssh_key: string
-  ssh_key_path: string
   roles: NodeRole[]
   import_existing: boolean
   auto_enroll: boolean
@@ -665,13 +608,6 @@ onMounted(() => {
   fetchRoles()
 })
 
-// Key source options
-const keySourceOptions = [
-  { value: 'default', label: t('addNodeModal.keySourceDefault') },
-  { value: 'browse', label: t('addNodeModal.keySourceBrowse') },
-  { value: 'paste', label: t('addNodeModal.keySourcePaste') },
-] as const
-
 // State
 const isSubmitting = ref(false)
 const isTesting = ref(false)
@@ -679,7 +615,6 @@ const error = ref<string | null>(null)
 const success = ref<string | null>(null)
 const testResult = ref<TestResult | null>(null)
 const showPassword = ref(false)
-const keySource = ref<'default' | 'browse' | 'paste'>('default')
 const replaceConfirmed = ref(false)
 const errors = ref<Record<string, string>>({})
 
@@ -691,8 +626,6 @@ const formData = ref<FormData>({
   auth_method: 'password',
   ssh_password: '',
   has_sudo: true,
-  ssh_key: '',
-  ssh_key_path: '',
   roles: [],
   import_existing: false,
   auto_enroll: false,
@@ -807,8 +740,6 @@ function populateEditData() {
     ssh_user: props.existingNode.ssh_user || '',
     ssh_password: '',
     has_sudo: true,
-    ssh_key: '',
-    ssh_key_path: '',
     roles: [...props.existingNode.roles],
     import_existing: false,
     auto_enroll: false,
@@ -831,8 +762,6 @@ function populateReplaceData() {
     ssh_user: '',
     ssh_password: '',
     has_sudo: true,
-    ssh_key: '',
-    ssh_key_path: '',
     roles: [...props.existingNode.roles],
     import_existing: false,
     auto_enroll: false,
@@ -854,8 +783,6 @@ function resetForm() {
     auth_method: 'password',
     ssh_password: '',
     has_sudo: true,
-    ssh_key: '',
-    ssh_key_path: '',
     roles: [],
     import_existing: false,
     auto_enroll: false,
@@ -867,7 +794,6 @@ function resetForm() {
   testResult.value = null
   errors.value = {}
   showPassword.value = false
-  keySource.value = 'default'
   replaceConfirmed.value = false
 }
 
@@ -909,14 +835,6 @@ function validateField(field: string) {
       break
     }
 
-    case 'ssh_key':
-      if (formData.value.auth_method === 'pki' && keySource.value === 'paste' && (!value || (typeof value === 'string' && value.trim() === ''))) {
-        errors.value.ssh_key = t('addNodeModal.sSHKeyRequired')
-      } else {
-        delete errors.value.ssh_key
-      }
-      break
-
     case 'roles':
       if (formData.value.roles.length === 0) {
         errors.value.roles = t('addNodeModal.atLeastOneRoleRequired')
@@ -934,26 +852,9 @@ function validateAll(): boolean {
 
   if (formData.value.auth_method === 'password') {
     validateField('ssh_password')
-  } else if (keySource.value === 'paste') {
-    validateField('ssh_key')
   }
 
   return Object.keys(errors.value).length === 0
-}
-
-function getSshKey(): string | undefined {
-  if (formData.value.auth_method !== 'pki') return undefined
-
-  switch (keySource.value) {
-    case 'default':
-      return undefined
-    case 'browse':
-      return formData.value.ssh_key_path || undefined
-    case 'paste':
-      return formData.value.ssh_key || undefined
-    default:
-      return undefined
-  }
 }
 
 async function testConnection() {
@@ -969,7 +870,6 @@ async function testConnection() {
       ssh_user: formData.value.ssh_user.trim() || undefined,
       auth_method: formData.value.auth_method,
       password: formData.value.auth_method === 'password' ? formData.value.ssh_password : undefined,
-      ssh_key: getSshKey(),
     })
 
     testResult.value = {
@@ -1005,7 +905,6 @@ async function handleSubmit() {
       ssh_port: formData.value.ssh_port || undefined,
       auth_method: formData.value.auth_method,
       ssh_password: formData.value.auth_method === 'password' ? formData.value.ssh_password : undefined,
-      ssh_key: getSshKey(),
       roles: formData.value.roles,
       auto_enroll: skipEnrollment ? false : formData.value.auto_enroll,
       deploy_pki: skipEnrollment ? false : formData.value.deploy_pki,

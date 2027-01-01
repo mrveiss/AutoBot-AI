@@ -15,11 +15,12 @@
  */
 
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
-import { BaseButton, PollingPausedAlert, formatDuration, createLogger, createDateFormatter, ownValue } from '@autobot/ui'
+import { BaseButton, PollingPausedAlert, formatDuration, createLogger, createDateFormatter, ownValue, useToast, httpErrorText } from '@autobot/ui'
 import { getTimezoneOption } from '@/composables/useTimezone'
 import { throwUnlessLoaded, useDashboardPoller } from '@/composables/useDashboardPoller'
 import { useSlmApi } from '@/composables/useSlmApi'
 import { useFleetStore } from '@/stores/fleet'
+import i18n from '@/i18n'
 import { getConfig, getSlmApiBase } from '@/config/ssot-config'
 import { formatCompactRelativeTime } from '@/utils/dateUtils'
 
@@ -94,9 +95,9 @@ const emit = defineEmits<{
   updateApplied: [updateIds: string[]]
 }>()
 
-// API composable (methods will be added later)
 const api = useSlmApi()
 const fleetStore = useFleetStore()
+const { showToast } = useToast()
 
 // State
 const events = ref<LifecycleEvent[]>([])
@@ -409,8 +410,8 @@ async function checkForUpdates(): Promise<void> {
     }
   } catch (error) {
     logger.error('Failed to check for updates:', error)
-    // Show empty updates if API fails
-    availableUpdates.value = { count: 0, security: 0, updates: [], codeUpdateAvailable: false }
+    availableUpdates.value = null // unknown, never "up to date" (#21849)
+    showToast(i18n.global.t('fleet.nodeLifecyclePanel.checkFailed', { message: fleetStore.error }), 'error')
   } finally {
     isCheckingUpdates.value = false
   }
@@ -428,10 +429,8 @@ async function installUpdates(): Promise<void> {
   updateProgress.value = 0
 
   try {
-    // Call backend API to apply updates
     const result = await api.applyUpdates(props.nodeId, updateIds)
 
-    // Show progress animation
     const progressInterval = setInterval(() => {
       updateProgress.value += 10
       if (updateProgress.value >= 100) {
@@ -461,6 +460,7 @@ async function installUpdates(): Promise<void> {
     }, 500)
   } catch (error) {
     logger.error('Failed to install updates:', error)
+    showToast(i18n.global.t('fleet.nodeLifecyclePanel.installFailed', { message: httpErrorText(error, i18n.global.t('common.errors.unknown')) }), 'error')
     isInstallingUpdates.value = false
     updateProgress.value = 0
   }

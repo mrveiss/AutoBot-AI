@@ -43,7 +43,7 @@ import type {
   MaintenanceWindowCreate,
   MaintenanceWindowListResponse,
   NPUNodeStatus,
-  NPULoadBalancingConfig,
+  NPULoadBalancingConfig, NPULoadBalancingState,
   NPUFleetMetrics,
   NPUWorkerMetrics,
   NPUWorkerConfig,
@@ -266,7 +266,7 @@ export function useSlmApi() {
     nodeId: string,
     updateIds: string[]
   ): Promise<{ applied_updates: string[]; failed_updates: string[] }> {
-    const response = await client.post<{ applied_updates: string[]; failed_updates: string[] }>(`/nodes/${nodeId}/updates/apply`, { update_ids: updateIds })
+    const response = await client.post<{ applied_updates: string[]; failed_updates: string[] }>(`/nodes/${nodeId}/updates/apply`, updateIds) // the route's body is the bare array
     return response.data
   }
 
@@ -915,8 +915,8 @@ export function useSlmApi() {
     return response.data
   }
 
-  async function getNpuLoadBalancing(): Promise<NPULoadBalancingConfig> {
-    const response = await client.get<NPULoadBalancingConfig>('/npu/load-balancing')
+  async function getNpuLoadBalancing(): Promise<NPULoadBalancingState> {
+    const response = await client.get<NPULoadBalancingState>('/npu/load-balancing')
     return response.data
   }
 

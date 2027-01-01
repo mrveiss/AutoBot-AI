@@ -17,9 +17,18 @@ export function nodeNotFoundError(nodeId: string): Error {
   return new Error(i18n.global.t('fleet.errors.nodeNotFound', { nodeId }))
 }
 
+/** What one live update check found for a node. */
+export interface LiveScan {
+  nodeId: string
+  hostname: string
+  systemUpdates: number
+  codeUpdateAvailable: boolean
+  codeStatus: string
+}
+
 /**
- * Reconcile a single node's cached update summary with a fresh live-check
- * result (#11964).
+ * Reconcile a node's entry in the update summary with a fresh live-check result (#11964); a node
+ * the summary does not list gets one (#21849).
  *
  * The live "Check for updates" scan (NodeLifecyclePanel) re-reads
  * node.code_status directly from the DB at click-time. The fleet-wide
@@ -27,24 +36,22 @@ export function nodeNotFoundError(nodeId: string): Error {
  * on page load, so it can go stale. Patching the cached entry here after
  * every live check keeps the badge and the live scan from disagreeing.
  */
-export function reconcileUpdateSummary(
-  summary: FleetUpdateSummary | null,
-  nodeId: string,
-  systemUpdates: number,
-  codeUpdateAvailable: boolean,
-  codeStatus: string
-): void {
-  const entry = summary?.nodes.find(n => n.node_id === nodeId)
-  if (!summary || !entry) return
+export function reconcileUpdateSummary(summary: FleetUpdateSummary | null, scan: LiveScan): void {
+  if (!summary) return
+  let entry = summary.nodes.find(n => n.node_id === scan.nodeId)
+  if (!entry) {
+    entry = { node_id: scan.nodeId, hostname: scan.hostname } as FleetUpdateSummary['nodes'][number]
+    summary.nodes.push(entry)
+  }
 
-  entry.system_updates = systemUpdates
-  entry.code_update_available = codeUpdateAvailable
-  entry.code_status = codeStatus
-  entry.total_updates = systemUpdates + (codeUpdateAvailable ? 1 : 0)
+  entry.system_updates = scan.systemUpdates
+  entry.code_update_available = scan.codeUpdateAvailable
+  entry.code_status = scan.codeStatus
+  entry.total_updates = scan.systemUpdates + (scan.codeUpdateAvailable ? 1 : 0)
 
-  summary.total_system_updates = summary.nodes.reduce((sum, n) => sum + n.system_updates, 0)
+  summary.total_system_updates = summary.nodes.reduce((sum, n) => sum + (n.system_updates ?? 0), 0)
   summary.total_code_updates = summary.nodes.filter(n => n.code_update_available).length
-  summary.nodes_needing_updates = summary.nodes.filter(n => n.total_updates > 0).length
+  summary.nodes_needing_updates = summary.nodes.filter(n => (n.total_updates ?? 0) > 0).length
 }
 
 /** The node list the store was left holding when it is not the whole fleet (#21584). */

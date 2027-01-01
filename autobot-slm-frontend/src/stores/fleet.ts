@@ -7,7 +7,8 @@
  * Fleet Store
  *
  * Pinia store for global fleet state management.
- * Node management: CRUD operations, enrollment, certificates, events and updates.
+ * Node management: CRUD operations and enrollment. Certificates, events and updates are in
+ * `fleetDetails.ts`, the NPU workers in `fleetNpu.ts`, what they share in `fleetContext.ts`.
  */
 
 import { defineStore } from 'pinia'
@@ -16,30 +17,22 @@ import type {
   SLMNode,
   NodeHealth,
   FleetSummary,
-  FleetUpdateSummary,
-  NodeUpdateSummary,
   NodeHealthStatus,
   NodeRole,
   NodeCreate,
   NodeUpdate,
-  NodeEvent,
-  NodeEventFilters,
-  CertificateResponse,
-  NodeUpdateRecord,
-  NodeUpdateCheckResponse,
   ConnectionTestResult,
+  NodeEvent,
+  CertificateResponse,
   RoleInfo,
-  NPUNodeStatus,
-  NPULoadBalancingConfig,
-  NPUFleetMetrics,
-  NPUWorkerMetrics,
-  NPUWorkerConfig,
 } from '@/types/slm'
 import { useSlmApi } from '@/composables/useSlmApi'
-import i18n from '@/i18n'
-import { errorText } from '@/utils/errorText'
 import { PartialListError } from '@/utils/fetchAllPages'
-import { incompleteOf, nodeNotFoundError, reconcileUpdateSummary, toNodeMap } from './fleetHelpers'
+import { createReadGuard, recorded, refreshAfter, reportError, storeNode } from './fleetContext'
+import type { FleetContext } from './fleetContext'
+import { createFleetDetails } from './fleetDetails'
+import { createFleetNpu } from './fleetNpu'
+import { incompleteOf, nodeNotFoundError, toNodeMap } from './fleetHelpers'
 import type { NodeListIncomplete } from './fleetHelpers'
 
 export const useFleetStore = defineStore('fleet', () => {
@@ -57,31 +50,18 @@ export const useFleetStore = defineStore('fleet', () => {
   const incomplete = ref<NodeListIncomplete | null>(null)
   /** Why the last node-list read failed outright; null after a read that succeeded, empty or not. */
   const nodesError = ref<string | null>(null)
-  let nodesRequest = 0 // newest fetchNodes call
+  /** Set when a change succeeded but the read after it failed (#21849). */
+  const refreshError = ref<string | null>(null)
 
   /** Currently selected node for detail view */
   const selectedNode = ref<SLMNode | null>(null)
 
-  /** Cache of node events by node ID */
-  const nodeEvents = ref<Map<string, NodeEvent[]>>(new Map())
-
-  /** Cache of certificate status by node ID */
-  const certificateStatus = ref<Map<string, CertificateResponse>>(new Map())
-
-  /** Cache of available updates by node ID */
-  const nodeUpdates = ref<Map<string, NodeUpdateRecord[]>>(new Map())
-
   /** Available roles from the backend */
   const availableRoles = ref<RoleInfo[]>([])
 
-  /** NPU capabilities cache by node ID (Issue #255 - NPU Fleet Integration) */
-  const npuCapabilities = ref<Map<string, NPUNodeStatus>>(new Map())
-
-  /** NPU load balancing configuration */
-  const npuLoadBalancingConfig = ref<NPULoadBalancingConfig | null>(null)
-
-  /** Fleet-wide update summary (#682) */
-  const fleetUpdateSummary = ref<FleetUpdateSummary | null>(null)
+  const ctx: FleetContext = { api, nodes, selectedNode, error, refreshError, reads: createReadGuard() }
+  const details = createFleetDetails(ctx, readNode)
+  const npu = createFleetNpu(ctx)
 
   // ============================================================
   // Getters
@@ -96,7 +76,7 @@ export const useFleetStore = defineStore('fleet', () => {
     let offline = 0
 
     for (const node of nodes.value.values()) {
-      switch (node.status) {
+      switch (node.status as string) { // a failed enrollment writes 'unhealthy'
         case 'online':
           healthy++
           break
@@ -104,6 +84,7 @@ export const useFleetStore = defineStore('fleet', () => {
           degraded++
           break
         case 'error':
+        case 'unhealthy':
           unhealthy++
           break
         case 'offline':
@@ -136,137 +117,90 @@ export const useFleetStore = defineStore('fleet', () => {
   /** Get events for currently selected node */
   const selectedNodeEvents = computed<NodeEvent[]>(() => {
     if (!selectedNode.value) return []
-    return nodeEvents.value.get(selectedNode.value.node_id) || []
+    return details.state.nodeEvents.value.get(selectedNode.value.node_id) || []
   })
 
   /** Get certificate info for currently selected node */
   const selectedNodeCertificate = computed<CertificateResponse | null>(() => {
     if (!selectedNode.value) return null
-    return certificateStatus.value.get(selectedNode.value.node_id) || null
+    return details.state.certificateStatus.value.get(selectedNode.value.node_id) || null
   })
-
-  /** Get all nodes with npu-worker role (Issue #255 - NPU Fleet Integration) */
-  const npuNodes = computed<SLMNode[]>(() => {
-    return Array.from(nodes.value.values()).filter(
-      node => node.roles.includes('npu-worker')
-    )
-  })
-
-  /** Get nodes without npu-worker role (for role assignment) */
-  const nonNpuNodes = computed<SLMNode[]>(() => {
-    return Array.from(nodes.value.values()).filter(
-      node => !node.roles.includes('npu-worker')
-    )
-  })
-
-  /** Count of nodes that need updates (#682) */
-  const nodesNeedingUpdates = computed(() => {
-    return fleetUpdateSummary.value?.nodes_needing_updates ?? 0
-  })
-
-  // ============================================================
-  // Actions - Fleet Update Summary (#682)
-  // ============================================================
-
-  /**
-   * Fetch fleet-wide update summary from API.
-   * Updates are supplementary info; failures are silently handled.
-   */
-  async function fetchFleetUpdateSummary(): Promise<void> {
-    try {
-      fleetUpdateSummary.value = await api.getFleetUpdateSummary()
-    } catch {
-      // Silently fail - updates are supplementary info
-      fleetUpdateSummary.value = null
-    }
-  }
-
-  /**
-   * Get update summary for a specific node by ID (#682)
-   */
-  function getNodeUpdateSummary(nodeId: string): NodeUpdateSummary | undefined {
-    return fleetUpdateSummary.value?.nodes.find(n => n.node_id === nodeId)
-  }
-
-  /** Patch one node's cached update summary after a live check (#11964); see `reconcileUpdateSummary`. */
-  function reconcileNodeUpdateSummary(
-    nodeId: string,
-    systemUpdates: number,
-    codeUpdateAvailable: boolean,
-    codeStatus: string
-  ): void {
-    reconcileUpdateSummary(fleetUpdateSummary.value, nodeId, systemUpdates, codeUpdateAvailable, codeStatus)
-  }
 
   // ============================================================
   // Actions - Roles
   // ============================================================
 
-  /**
-   * Fetch available roles from API
-   */
-  async function fetchRoles(): Promise<RoleInfo[]> {
-    try {
+  /** Fetch available roles from API */
+  function fetchRoles(): Promise<RoleInfo[]> {
+    const current = ctx.reads.claim('roles')
+    return recorded(ctx, 'fleet.errors.roles', async () => {
       const roles = await api.getRoles()
-      availableRoles.value = roles
+      if (current()) availableRoles.value = roles
       return roles
-    } catch (err) {
-      error.value = errorText(err)
-      throw err
-    }
+    })
   }
 
   // ============================================================
   // Actions - Node Fetching
   // ============================================================
 
+  /** Point the selection at the current entry of the selected node; a node that is gone clears it. */
+  function resolveSelection(partial: boolean): void {
+    const selected = selectedNode.value
+    if (!selected) return
+    const entry = nodes.value.get(selected.node_id)
+    // A partial list says nothing about a node it does not hold.
+    selectedNode.value = entry ?? (partial ? selected : null)
+  }
+
   /**
-   * Fetch all nodes from API
+   * Fetch all nodes from API. Only the newest call writes; an overlapped one resolves quietly.
    */
   async function fetchNodes(): Promise<void> {
-    const request = ++nodesRequest // the newest call owns every mutation; an overlapped one is stale
+    const current = ctx.reads.claim('nodes')
     isLoading.value = true
-    error.value = nodesError.value = null
+    error.value = nodesError.value = refreshError.value = null
 
     try {
       const loaded = toNodeMap(await api.getNodes())
-      if (request !== nodesRequest) return
+      if (!current()) return
       nodes.value = loaded
+      resolveSelection(false)
       incomplete.value = null
       lastRefresh.value = new Date()
     } catch (err) {
-      if (request !== nodesRequest) return // superseded
+      if (!current()) return // superseded
       // #21584: a partial read is a flagged result, not a failure; an outright failure keeps `incomplete` as it was.
       if (err instanceof PartialListError) {
         incomplete.value = incompleteOf(err)
         nodes.value = toNodeMap(err.items as SLMNode[]) // usable data: `incomplete` is the signal, not `error`
+        resolveSelection(true)
         return
       }
-      error.value = nodesError.value = err instanceof Error ? err.message : i18n.global.t('fleetOverview.loadFailedUnknown')
+      // A rejection that is not an Error says nothing a reader can use: the translated fallback stands.
+      reportError(ctx, err instanceof Error ? err : null, 'fleetOverview.loadFailedUnknown')
+      nodesError.value = error.value
       throw err
     } finally {
-      if (request === nodesRequest) isLoading.value = false
+      if (current()) isLoading.value = false
     }
   }
 
-  /**
-   * Refresh a single node from API
-   */
-  async function refreshNode(nodeId: string): Promise<SLMNode> {
-    try {
-      const node = await api.getNode(nodeId)
-      nodes.value.set(node.node_id, node)
+  /** Read the node list again after a change that succeeded. */
+  function reloadNodes(): Promise<void> {
+    return refreshAfter(ctx, fetchNodes)
+  }
 
-      // Update selected node if it matches
-      if (selectedNode.value?.node_id === nodeId) {
-        selectedNode.value = node
-      }
+  async function readNode(nodeId: string): Promise<SLMNode> {
+    const current = ctx.reads.claim('node', nodeId)
+    const node = await api.getNode(nodeId)
+    if (current()) storeNode(ctx, node)
+    return node
+  }
 
-      return node
-    } catch (err) {
-      error.value = errorText(err)
-      throw err
-    }
+  /** Refresh a single node from API */
+  function refreshNode(nodeId: string): Promise<SLMNode> {
+    return recorded(ctx, 'fleet.errors.refreshNode', () => readNode(nodeId))
   }
 
   // ============================================================
@@ -294,7 +228,7 @@ export const useFleetStore = defineStore('fleet', () => {
    * Update node in local state (no API call)
    */
   function setNodeLocal(node: SLMNode): void {
-    nodes.value.set(node.node_id, node)
+    storeNode(ctx, node)
   }
 
   /**
@@ -307,7 +241,7 @@ export const useFleetStore = defineStore('fleet', () => {
       node.status = health.status === 'healthy' ? 'online' :
                     health.status === 'degraded' ? 'degraded' :
                     health.status === 'unhealthy' ? 'error' : 'offline'
-      nodes.value.set(nodeId, { ...node })
+      storeNode(ctx, { ...node })
     }
   }
 
@@ -318,7 +252,7 @@ export const useFleetStore = defineStore('fleet', () => {
     const node = nodes.value.get(nodeId)
     if (node) {
       node.status = status as SLMNode['status']
-      nodes.value.set(nodeId, { ...node })
+      storeNode(ctx, { ...node })
     }
   }
 
@@ -340,87 +274,38 @@ export const useFleetStore = defineStore('fleet', () => {
       selectedNode.value = null
     }
 
-    // Clear cached data
-    nodeEvents.value.delete(nodeId)
-    certificateStatus.value.delete(nodeId)
-    nodeUpdates.value.delete(nodeId)
+    clearNodeCache(nodeId)
   }
 
   // ============================================================
   // Actions - Node CRUD (API calls)
   // ============================================================
 
-  /**
-   * Register a new node
-   */
+  /** Register a new node */
   async function registerNode(data: NodeCreate): Promise<SLMNode> {
-    try {
-      const node = await api.registerNode(data)
-      nodes.value.set(node.node_id, node)
-      return node
-    } catch (err) {
-      error.value = errorText(err)
-      throw err
-    }
+    const node = await recorded(ctx, 'fleet.errors.register', () => api.registerNode(data))
+    storeNode(ctx, node)
+    return node
   }
 
-  /**
-   * Delete a node via API and remove from local state
-   */
+  /** Delete a node via API and remove from local state */
   async function deleteNode(nodeId: string): Promise<void> {
-    try {
-      await api.deleteNode(nodeId)
-      removeNodeLocal(nodeId)
-    } catch (err) {
-      error.value = errorText(err)
-      throw err
-    }
+    await recorded(ctx, 'fleet.errors.delete', () => api.deleteNode(nodeId))
+    removeNodeLocal(nodeId)
   }
 
-  /**
-   * Update node details via API
-   */
-  async function updateNode(
-    nodeId: string,
-    data: NodeUpdate
-  ): Promise<SLMNode> {
-    try {
-      const updatedNode = await api.updateNode(nodeId, data)
-      nodes.value.set(updatedNode.node_id, updatedNode)
-
-      // Update selected node if it matches
-      if (selectedNode.value?.node_id === nodeId) {
-        selectedNode.value = updatedNode
-      }
-
-      return updatedNode
-    } catch (err) {
-      error.value = errorText(err)
-      throw err
-    }
+  /** Update node details via API */
+  async function updateNode(nodeId: string, data: NodeUpdate): Promise<SLMNode> {
+    const node = await recorded(ctx, 'fleet.errors.update', () => api.updateNode(nodeId, data))
+    storeNode(ctx, node)
+    return node
   }
 
-  /**
-   * Update node roles via API
-   */
-  async function updateNodeRoles(
-    nodeId: string,
-    roles: NodeRole[]
-  ): Promise<SLMNode> {
-    try {
-      const updatedNode = await api.updateNodeRoles(nodeId, roles)
-      nodes.value.set(updatedNode.node_id, updatedNode)
-
-      // Update selected node if it matches
-      if (selectedNode.value?.node_id === nodeId) {
-        selectedNode.value = updatedNode
-      }
-
-      return updatedNode
-    } catch (err) {
-      error.value = errorText(err)
-      throw err
-    }
+  /** Update node roles via API */
+  async function updateNodeRoles(nodeId: string, roles: NodeRole[]): Promise<SLMNode> {
+    const node = await recorded(ctx, 'fleet.errors.updateRoles', () => api.updateNodeRoles(nodeId, roles))
+    storeNode(ctx, node)
+    return node
   }
 
   // ============================================================
@@ -434,20 +319,21 @@ export const useFleetStore = defineStore('fleet', () => {
   async function enrollNode(nodeId: string, sshPassword?: string): Promise<void> {
     // Optimistic update
     updateNodeStatus(nodeId, 'enrolling')
+    refreshError.value = null
 
     try {
       await api.enrollNode(nodeId, sshPassword)
     } catch (err) {
       // Revert on failure - fetch fresh state
-      await refreshNode(nodeId).catch(() => {
+      await readNode(nodeId).catch(() => {
         // If refresh also fails, set to unhealthy
         updateNodeStatus(nodeId, 'unhealthy')
       })
-      error.value = errorText(err)
+      reportError(ctx, err, 'fleet.errors.enroll')
       throw err
     }
-    // The node is enrolled; a failed read of its status is kept in `error` and does not undo that.
-    await refreshNode(nodeId).catch(() => {})
+    // The node is enrolled; a failed read of its status does not undo that.
+    await refreshAfter(ctx, () => readNode(nodeId))
   }
 
   /**
@@ -459,408 +345,46 @@ export const useFleetStore = defineStore('fleet', () => {
       throw nodeNotFoundError(nodeId)
     }
 
-    try {
-      const result = await api.testConnection({
+    return recorded(ctx, 'fleet.errors.testConnection', () =>
+      api.testConnection({
         ip_address: node.ip_address,
         // Left out when the node has none, so the backend's configured default applies (#23436).
         ssh_user: node.ssh_user || undefined,
         ssh_port: node.ssh_port || undefined,
         auth_method: node.auth_method || 'password',
       })
-      return result
-    } catch (err) {
-      error.value = errorText(err)
-      throw err
-    }
-  }
-
-  // ============================================================
-  // Actions - Certificate Management
-  // ============================================================
-
-  /**
-   * Get certificate status for a node
-   */
-  async function checkNodeCertificate(nodeId: string): Promise<CertificateResponse> {
-    try {
-      const certInfo = await api.getCertificateStatus(nodeId)
-      certificateStatus.value.set(nodeId, certInfo)
-      return certInfo
-    } catch (err) {
-      error.value = errorText(err)
-      throw err
-    }
-  }
-
-  /**
-   * Renew certificate for a node
-   */
-  async function renewNodeCertificate(nodeId: string): Promise<void> {
-    try {
-      await api.renewCertificate(nodeId)
-      // Refresh certificate status after renewal
-      await checkNodeCertificate(nodeId)
-    } catch (err) {
-      error.value = errorText(err)
-      throw err
-    }
-  }
-
-  /**
-   * Deploy certificate to a node (initial issuance)
-   */
-  async function deployNodeCertificate(nodeId: string): Promise<void> {
-    try {
-      await api.deployCertificate(nodeId)
-      // Refresh certificate status after deployment
-      await checkNodeCertificate(nodeId)
-    } catch (err) {
-      error.value = errorText(err)
-      throw err
-    }
-  }
-
-  // ============================================================
-  // Actions - Events
-  // ============================================================
-
-  /**
-   * Get lifecycle events for a node
-   */
-  async function getNodeEvents(
-    nodeId: string,
-    filters?: NodeEventFilters
-  ): Promise<NodeEvent[]> {
-    try {
-      const events = await api.getNodeEvents(nodeId, filters)
-      nodeEvents.value.set(nodeId, events)
-      return events
-    } catch (err) {
-      error.value = errorText(err)
-      throw err
-    }
-  }
-
-  // ============================================================
-  // Actions - Updates
-  // ============================================================
-
-  /**
-   * Check for available updates for a node.
-   *
-   * Reconciles the cached fleet-wide update summary with this fresh scan
-   * (#11964) so the node-card badge can never disagree with a live check.
-   * Returns the full check response so callers get code_update_available/
-   * code_status directly, even if this node has no cached summary entry yet.
-   */
-  async function checkNodeUpdates(nodeId: string): Promise<NodeUpdateCheckResponse> {
-    try {
-      const result = await api.checkUpdates(nodeId)
-      nodeUpdates.value.set(nodeId, result.updates)
-      reconcileNodeUpdateSummary(nodeId, result.total, result.code_update_available, result.code_status)
-      return result
-    } catch (err) {
-      error.value = errorText(err)
-      throw err
-    }
-  }
-
-  /**
-   * Apply updates to a node
-   */
-  async function applyNodeUpdates(
-    nodeId: string,
-    updateIds: string[]
-  ): Promise<{ applied: string[]; failed: string[] }> {
-    try {
-      const result = await api.applyUpdates(nodeId, updateIds)
-
-      // Refresh updates list after applying
-      await checkNodeUpdates(nodeId)
-
-      // Refresh node status
-      await refreshNode(nodeId)
-
-      return {
-        applied: result.applied_updates,
-        failed: result.failed_updates,
-      }
-    } catch (err) {
-      error.value = errorText(err)
-      throw err
-    }
-  }
-
-  // ============================================================
-  // Actions - NPU Management (Issue #255 - NPU Fleet Integration)
-  // ============================================================
-
-  /**
-   * Fetch all NPU nodes with their status from the backend.
-   * This is more efficient than fetching status individually.
-   */
-  async function fetchNpuNodes(): Promise<NPUNodeStatus[]> {
-    try {
-      const npuStatuses = await api.getNpuNodes()
-      // Update cache with all NPU statuses
-      npuCapabilities.value.clear()
-      for (const status of npuStatuses) {
-        npuCapabilities.value.set(status.node_id, status)
-      }
-      return npuStatuses
-    } catch (err) {
-      error.value = errorText(err)
-      return []
-    }
-  }
-
-  /**
-   * Fetch NPU status for a specific node
-   */
-  async function fetchNpuStatus(nodeId: string): Promise<NPUNodeStatus> {
-    try {
-      const status = await api.getNpuStatus(nodeId)
-      npuCapabilities.value.set(nodeId, status)
-      return status
-    } catch (err) {
-      error.value = errorText(err)
-      throw err
-    }
-  }
-
-  /**
-   * Fetch NPU status for all NPU nodes
-   */
-  async function fetchAllNpuStatus(): Promise<void> {
-    const npuNodeList = npuNodes.value
-    await Promise.all(
-      npuNodeList.map(node => fetchNpuStatus(node.node_id))
     )
-  }
-
-  /**
-   * Trigger NPU capability detection for a node.
-   */
-  async function triggerNpuDetection(nodeId: string, force: boolean = false): Promise<boolean> {
-    try {
-      const result = await api.triggerNpuDetection(nodeId, force)
-      if (result.success && result.capabilities) {
-        // Update cache if capabilities were returned immediately
-        const existing = npuCapabilities.value.get(nodeId)
-        if (existing) {
-          npuCapabilities.value.set(nodeId, {
-            ...existing,
-            capabilities: result.capabilities,
-            detectionStatus: 'detected',
-          })
-        }
-      }
-      return result.success
-    } catch (err) {
-      error.value = errorText(err)
-      return false
-    }
-  }
-
-  /**
-   * Get cached NPU status for a node
-   */
-  function getNpuStatus(nodeId: string): NPUNodeStatus | undefined {
-    return npuCapabilities.value.get(nodeId)
-  }
-
-  /**
-   * Assign npu-worker role to a node and trigger capability detection.
-   * Uses dedicated NPU API endpoint which handles role assignment and detection.
-   */
-  async function assignNpuRole(nodeId: string): Promise<SLMNode> {
-    const node = nodes.value.get(nodeId)
-    if (!node) {
-      throw nodeNotFoundError(nodeId)
-    }
-
-    try {
-      // Use dedicated NPU API endpoint for proper role assignment and detection
-      const result = await api.assignNpuRole(nodeId)
-      if (!result.success) {
-        throw new Error(result.message)
-      }
-
-      // Update local node state with the new role
-      const updatedNode: SLMNode = {
-        ...node,
-        roles: [...node.roles, 'npu-worker'] as NodeRole[],
-      }
-      nodes.value.set(nodeId, updatedNode)
-
-      // Fetch NPU status if detection was triggered
-      if (result.detection_triggered) {
-        await fetchNpuStatus(nodeId)
-      }
-
-      return updatedNode
-    } catch (err) {
-      error.value = errorText(err)
-      throw err
-    }
-  }
-
-  /**
-   * Remove npu-worker role from a node.
-   * Uses dedicated NPU API endpoint which cleans up NPU-specific data.
-   */
-  async function removeNpuRole(nodeId: string): Promise<SLMNode> {
-    const node = nodes.value.get(nodeId)
-    if (!node) {
-      throw nodeNotFoundError(nodeId)
-    }
-
-    try {
-      // Use dedicated NPU API endpoint for proper cleanup
-      const result = await api.removeNpuRole(nodeId)
-      if (!result.success) {
-        throw new Error(result.message)
-      }
-
-      // Update local node state to remove the role
-      const updatedNode: SLMNode = {
-        ...node,
-        roles: node.roles.filter(r => r !== 'npu-worker') as NodeRole[],
-      }
-      nodes.value.set(nodeId, updatedNode)
-
-      // Clear cached NPU data
-      npuCapabilities.value.delete(nodeId)
-
-      return updatedNode
-    } catch (err) {
-      error.value = errorText(err)
-      throw err
-    }
-  }
-
-  /**
-   * Update NPU load balancing configuration
-   */
-  async function updateNpuLoadBalancing(
-    config: NPULoadBalancingConfig
-  ): Promise<void> {
-    try {
-      await api.updateNpuLoadBalancing(config)
-      npuLoadBalancingConfig.value = config
-    } catch (err) {
-      error.value = errorText(err)
-      throw err
-    }
-  }
-
-  /**
-   * Fetch current NPU load balancing configuration
-   */
-  async function fetchNpuLoadBalancing(): Promise<NPULoadBalancingConfig> {
-    try {
-      const config = await api.getNpuLoadBalancing()
-      npuLoadBalancingConfig.value = config
-      return config
-    } catch (err) {
-      error.value = errorText(err)
-      throw err
-    }
-  }
-
-  // Actions - NPU Metrics & Config (Issue #590)
-
-  /** Cached fleet-level metrics */
-  const npuFleetMetrics = ref<NPUFleetMetrics | null>(null)
-  /** Per-node config cache */
-  const npuWorkerConfigs = ref<Map<string, NPUWorkerConfig>>(new Map())
-
-  async function fetchNpuFleetMetrics(): Promise<NPUFleetMetrics> {
-    try {
-      const metrics = await api.getNpuFleetMetrics()
-      npuFleetMetrics.value = metrics
-      return metrics
-    } catch (err) {
-      error.value = errorText(err)
-      throw err
-    }
-  }
-
-  async function fetchNpuNodeMetrics(
-    nodeId: string
-  ): Promise<NPUWorkerMetrics> {
-    try {
-      return await api.getNpuNodeMetrics(nodeId)
-    } catch (err) {
-      error.value = errorText(err)
-      throw err
-    }
-  }
-
-  async function fetchNpuWorkerConfig(
-    nodeId: string
-  ): Promise<NPUWorkerConfig> {
-    try {
-      const config = await api.getNpuWorkerConfig(nodeId)
-      npuWorkerConfigs.value.set(nodeId, config)
-      return config
-    } catch (err) {
-      error.value = errorText(err)
-      throw err
-    }
-  }
-
-  async function updateNpuWorkerConfig(
-    nodeId: string,
-    config: NPUWorkerConfig
-  ): Promise<boolean> {
-    try {
-      const result = await api.updateNpuWorkerConfig(nodeId, config)
-      if (result.success) {
-        npuWorkerConfigs.value.set(nodeId, result.config)
-      }
-      return result.success
-    } catch (err) {
-      error.value = errorText(err)
-      return false
-    }
   }
 
   // ============================================================
   // Actions - Cache Management
   // ============================================================
 
-  /**
-   * Clear all cached data for a node
-   */
+  /** Clear all cached data for a node; reads under way for it no longer write. */
   function clearNodeCache(nodeId: string): void {
-    nodeEvents.value.delete(nodeId)
-    certificateStatus.value.delete(nodeId)
-    nodeUpdates.value.delete(nodeId)
-    npuCapabilities.value.delete(nodeId)
+    ctx.reads.drop(nodeId)
+    details.clearNode(nodeId)
+    npu.clearNode(nodeId)
   }
 
-  /**
-   * Clear all cached data
-   */
+  /** Clear the events, certificate and update caches; reads under way for a node no longer write. */
   function clearAllCaches(): void {
-    nodeEvents.value.clear()
-    certificateStatus.value.clear()
-    nodeUpdates.value.clear()
+    ctx.reads.dropNodes()
+    details.clearCaches()
   }
 
-  /**
-   * Reset store to initial state
-   */
+  /** Reset store to initial state */
   function $reset(): void {
+    ctx.reads.dropAll() // an in-flight read must not repopulate
     nodes.value.clear()
     isLoading.value = false
-    error.value = nodesError.value = null
-    nodesRequest++ // an in-flight read must not repopulate
+    error.value = nodesError.value = refreshError.value = null
     lastRefresh.value = null
     incomplete.value = null
     selectedNode.value = null
-    clearAllCaches()
+    availableRoles.value = []
+    details.reset()
+    npu.reset()
   }
 
   return {
@@ -868,17 +392,14 @@ export const useFleetStore = defineStore('fleet', () => {
     nodes,
     isLoading,
     error,
+    refreshError,
     lastRefresh,
     incomplete,
     nodesError,
     selectedNode,
-    nodeEvents,
-    certificateStatus,
-    nodeUpdates,
     availableRoles,
-    npuCapabilities,
-    npuLoadBalancingConfig,
-    fleetUpdateSummary,
+    ...details.state,
+    ...npu.state,
 
     // Getters
     nodeList,
@@ -886,20 +407,13 @@ export const useFleetStore = defineStore('fleet', () => {
     overallHealth,
     selectedNodeEvents,
     selectedNodeCertificate,
-    npuNodes,
-    nonNpuNodes,
-    nodesNeedingUpdates,
-
-    // Actions - Fleet Update Summary (#682)
-    fetchFleetUpdateSummary,
-    getNodeUpdateSummary,
-    reconcileNodeUpdateSummary,
 
     // Actions - Roles
     fetchRoles,
 
     // Actions - Node Fetching
     fetchNodes,
+    reloadNodes,
     refreshNode,
 
     // Actions - Node Selection
@@ -922,36 +436,9 @@ export const useFleetStore = defineStore('fleet', () => {
     enrollNode,
     testConnection,
 
-    // Actions - Certificate Management
-    checkNodeCertificate,
-    renewNodeCertificate,
-    deployNodeCertificate,
-
-    // Actions - Events
-    getNodeEvents,
-
-    // Actions - Updates
-    checkNodeUpdates,
-    applyNodeUpdates,
-
-    // Actions - NPU Management
-    fetchNpuNodes,
-    fetchNpuStatus,
-    fetchAllNpuStatus,
-    triggerNpuDetection,
-    getNpuStatus,
-    assignNpuRole,
-    removeNpuRole,
-    updateNpuLoadBalancing,
-    fetchNpuLoadBalancing,
-
-    // Actions - NPU Metrics & Config (Issue #590)
-    npuFleetMetrics,
-    npuWorkerConfigs,
-    fetchNpuFleetMetrics,
-    fetchNpuNodeMetrics,
-    fetchNpuWorkerConfig,
-    updateNpuWorkerConfig,
+    // Actions - Certificates, events, updates and the NPU workers
+    ...details.actions,
+    ...npu.actions,
 
     // Actions - Cache Management
     clearNodeCache,

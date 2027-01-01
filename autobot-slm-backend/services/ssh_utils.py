@@ -115,7 +115,19 @@ def ssh_remote_path(user: object, host: object, path: str) -> str:
     return f"{ssh_destination(user, host)}:{path}"
 
 
+#: Starts with a letter or digit, then letters, digits, ``.``, ``_`` and ``-``; 64 at most, the column's width.
+_NODE_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+
+def validate_node_id(value: str) -> str:
+    """A node id goes into URL paths, file paths and command lines (#21849): ``..``, ``/`` or a leading ``-`` escape."""
+    if not _NODE_ID_RE.fullmatch(value):
+        raise ValueError("node_id must start with a letter or digit and hold only letters, digits, . _ - (64 at most)")
+    return value
+
+
 # Pydantic field types: the node create/update/test-connection schemas reject a bad value with 422.
+NodeId = Annotated[str, AfterValidator(validate_node_id)]
 SshUser = Annotated[str, AfterValidator(validate_ssh_user)]
 SshHost = Annotated[str, AfterValidator(validate_ssh_host)]
 SshPassword = Annotated[str, AfterValidator(validate_ssh_password)]

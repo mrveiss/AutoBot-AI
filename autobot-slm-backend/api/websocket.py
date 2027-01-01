@@ -332,16 +332,17 @@ class ConnectionManager:
         # Broadcast to node-specific channel
         await self.broadcast(f"node:{node_id}", event_message)
 
-    async def send_provision_log(self, log_type: str, message: str) -> None:
-        """Send a provisioning log line to watchers (#2754)."""
-        await self.broadcast(
-            "provision",
-            {
-                "type": "log",
-                "log_type": log_type,
-                "message": message,
-            },
-        )
+    async def send_provision_log(self, log_type: str, message: str, line: int | None = None) -> None:
+        """Send a provisioning log line to watchers (#2754).
+
+        ``line`` is the line's place in the run's log as ``/provision-status`` counts it, 1 for the
+        first, so a watcher that reconnects or polls reads on from there (#21849). A message that is
+        not in that log has none.
+        """
+        frame = {"type": "log", "log_type": log_type, "message": message}
+        if line is not None:
+            frame["line"] = line
+        await self.broadcast("provision", frame)
 
     async def send_provision_status(
         self, status: str, stage: str = "", elapsed: float = 0, error: str | None = None

@@ -55,7 +55,7 @@ const nodeOptions = computed(() =>
 const serviceTypes = ['redis', 'chromadb', 'sqlite', 'secrets']
 
 onMounted(async () => {
-  await Promise.all([fetchBackups(), fleetStore.fetchNodes()])
+  await Promise.all([fetchBackups(), fleetStore.fetchNodes().catch(() => {})]) // the shell tells a failed node list
 })
 
 // =============================================================================

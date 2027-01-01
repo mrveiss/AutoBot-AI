@@ -54,12 +54,12 @@ const currentHost = computed(() => hosts.value.find(h => h.id === selectedHostId
  */
 const nodeListState = computed<'loading' | 'failed' | 'empty' | 'ready'>(() => {
   if (fleet.isLoading && hosts.value.length === 0) return 'loading'
-  if (fleet.error) return 'failed'
+  if (fleet.nodesError) return 'failed'
   if (hosts.value.length === 0) return 'empty'
   return 'ready'
 })
 
-const isShowingStaleList = computed(() => Boolean(fleet.error) && hosts.value.length > 0)
+const isShowingStaleList = computed(() => Boolean(fleet.nodesError) && hosts.value.length > 0)
 
 async function loadNodes(): Promise<void> {
   try {
@@ -152,7 +152,7 @@ function onError(message: string) {
       <!-- #15227: an unreadable node list is never shown as an empty or a
            current fleet. It says which it is, and offers the retry. -->
       <BaseAlert
-        v-if="fleet.error"
+        v-if="fleet.nodesError"
         variant="warning"
         size="compact"
         class="m-3"

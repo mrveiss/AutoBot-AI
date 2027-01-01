@@ -72,7 +72,7 @@ const summaryStats = computed(() => ({
 onMounted(async () => {
   await Promise.all([
     fetchMaintenanceWindows(),
-    fleetStore.fetchNodes(),
+    fleetStore.fetchNodes().catch(() => {}), // the shell tells the failure
   ])
 })
 
@@ -218,7 +218,7 @@ async function handleDrainNode(nodeId: string): Promise<void> {
   isDraining.value = true
   try {
     await api.drainNode(nodeId)
-    await fleetStore.fetchNodes()
+    await fleetStore.reloadNodes() // done; a failed read of the list is told apart
     selectedDrainNode.value = null
     logger.info('Node drained successfully:', nodeId)
   } catch (err) {
@@ -233,7 +233,7 @@ async function handleResumeNode(nodeId: string): Promise<void> {
   isResuming.value = true
   try {
     await api.resumeNode(nodeId)
-    await fleetStore.fetchNodes()
+    await fleetStore.reloadNodes() // done; a failed read of the list is told apart
     selectedResumeNode.value = null
     logger.info('Node resumed successfully:', nodeId)
   } catch (err) {

@@ -985,7 +985,7 @@ async def _provision_log_callback(progress: dict) -> None:
         log_type = "success"
     elif "error" in msg.lower() or "failed" in msg.lower():
         log_type = "error"
-    await ws_manager.send_provision_log(log_type, msg)
+    await ws_manager.send_provision_log(log_type, msg, line=len(_provision_state["output_lines"]))
     elapsed = time.time() - (_provision_state.get("started_at") or time.time())
     await ws_manager.send_provision_status("running", stage, elapsed)
 
