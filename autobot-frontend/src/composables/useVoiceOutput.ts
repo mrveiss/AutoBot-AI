@@ -539,8 +539,8 @@ function _armStallTimer(): void {
  * to survive: audio arriving slower than it plays starves the player whatever
  * the cause.
  *
- * NOT THE SAME NUMBER AS THE BACKEND'S (#13841). `_SynthesisThroughput` in
- * `services/tts_client.py` also calls its result a real-time factor and exports
+ * NOT THE SAME NUMBER AS THE BACKEND'S (#13841). `SynthesisThroughput` in
+ * `services/tts_throughput.py` also calls its result a real-time factor and exports
  * it as `autobot_tts_realtime_factor`, but it restarts its clock after every
  * yield so a slow consumer is not billed to the worker. It answers *is the
  * worker fast enough*; this answers *will the player starve*. Do not replace

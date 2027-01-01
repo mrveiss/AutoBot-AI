@@ -89,3 +89,12 @@ def test_the_warning_fires_once_per_cause_and_again_after_recovery(voice_system)
         asyncio.run(collector.collect())  # reachable again (the fixture's system)
         _collect_failing(collector, ImportError("gone"))
         assert logger.warning.call_count == 3
+
+
+def test_a_cause_that_comes_back_before_recovery_does_not_warn_again():
+    collector = AudioContextCollector()
+    with patch.object(audio_collector, "logger") as logger:
+        _collect_failing(collector, RuntimeError("boom"))
+        _collect_failing(collector, ImportError("gone"))
+        _collect_failing(collector, RuntimeError("boom"))
+    assert (logger.warning.call_count, logger.debug.call_count) == (2, 1)

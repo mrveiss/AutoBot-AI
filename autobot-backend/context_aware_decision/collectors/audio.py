@@ -28,8 +28,8 @@ class AudioContextCollector:
     def __init__(self):
         """Initialize audio context collector with time provider."""
         self.time_provider = TimeProvider()
-        # Cause of the last failure to reach the voice system; warn once per cause until it recovers (#23351).
-        self._unavailable_cause: str | None = None
+        # Causes already warned about since the voice system was last reachable: once per cause (#23351).
+        self._unavailable_causes: set[str] = set()
 
     async def collect(self) -> List[ContextElement]:
         """Collect audio/voice context; an unreachable voice system yields an explicit audio-unavailable element."""
@@ -42,7 +42,7 @@ class AudioContextCollector:
         except Exception as e:
             return [self._audio_unavailable(e)]
 
-        self._unavailable_cause = None
+        self._unavailable_causes.clear()
         audio_elements = []
         if voice_status.get("recent_activity"):
             audio_elements.append(self._create_voice_activity_context(voice_status["recent_activity"]))
@@ -53,9 +53,9 @@ class AudioContextCollector:
     def _audio_unavailable(self, error: Exception) -> ContextElement:
         """Log the failure (warning on a new cause, debug on a repeat) and describe it to the caller."""
         cause = type(error).__name__
-        log = logger.warning if cause != self._unavailable_cause else logger.debug
+        log = logger.debug if cause in self._unavailable_causes else logger.warning
         log("Audio context collector cannot reach the voice processing system: %s: %s", cause, error)
-        self._unavailable_cause = cause
+        self._unavailable_causes.add(cause)
         return ContextElement(
             context_id=f"audio_unavailable_{self.time_provider.current_timestamp_millis()}",
             context_type=ContextType.AUDIO,

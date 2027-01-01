@@ -25,7 +25,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import aiohttp
 import pytest
 
-from services.tts_client import STREAM_PROBE_TTL, TTSClient, TTSWorkerUnavailable, _wav_duration_seconds
+from services.tts_client import STREAM_PROBE_TTL, TTSClient, TTSWorkerUnavailable
+from services.tts_throughput import _wav_duration_seconds
 
 
 class _FakeStreamReader:
@@ -359,7 +360,7 @@ async def test_stream_or_synthesize_warns_and_records_below_real_time(caplog):
             "autobot_shared.monitoring.prometheus_metrics.get_metrics_manager",
             return_value=metrics,
         ),
-        caplog.at_level(logging.WARNING, logger="services.tts_client"),
+        caplog.at_level(logging.WARNING, logger="services.tts_throughput"),
     ):
         tts_client = TTSClient()
         received = [c async for c in tts_client.stream_or_synthesize("hello")]
@@ -394,7 +395,7 @@ async def test_stream_or_synthesize_does_not_warn_at_or_above_real_time(caplog):
             "autobot_shared.monitoring.prometheus_metrics.get_metrics_manager",
             return_value=metrics,
         ),
-        caplog.at_level(logging.WARNING, logger="services.tts_client"),
+        caplog.at_level(logging.WARNING, logger="services.tts_throughput"),
     ):
         tts_client = TTSClient()
         received = [c async for c in tts_client.stream_or_synthesize("hello")]
@@ -485,7 +486,7 @@ async def test_stream_or_synthesize_does_not_bill_consumer_backpressure_to_the_w
             "autobot_shared.monitoring.prometheus_metrics.get_metrics_manager",
             return_value=metrics,
         ),
-        caplog.at_level(logging.WARNING, logger="services.tts_client"),
+        caplog.at_level(logging.WARNING, logger="services.tts_throughput"),
     ):
         tts_client = TTSClient()
         async for _ in tts_client.stream_or_synthesize("hello"):
@@ -535,7 +536,7 @@ async def test_stream_or_synthesize_excludes_warm_up_from_the_rate(caplog):
             "autobot_shared.monitoring.prometheus_metrics.get_metrics_manager",
             return_value=metrics,
         ),
-        caplog.at_level(logging.WARNING, logger="services.tts_client"),
+        caplog.at_level(logging.WARNING, logger="services.tts_throughput"),
     ):
         tts_client = TTSClient()
         async for _ in tts_client.stream_or_synthesize("hello"):
