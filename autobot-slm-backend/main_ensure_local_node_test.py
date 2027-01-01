@@ -343,3 +343,30 @@ class TestEnsureLocalNode:
 
         node_obj = added_objects[0]
         assert node_obj.ip_address == "172.16.0.10"
+
+
+class TestEnsureAdminUser:
+    """What startup does with the admin name it looked up (#22504)."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("found", "created", "synced"),
+        [((None, True), 0, 0), ((None, False), 1, 0), ((SimpleNamespace(username="admin"), False), 0, 1)],
+        ids=["ambiguous-pair", "absent", "present"],
+    )
+    async def test_an_ambiguous_admin_name_neither_creates_nor_changes_an_account(self, found, created, synced):
+        mod = load_module_stubbed("isolated_main_admin", _SLM_ROOT / "main.py", _MAIN_STUBS)
+        seams = {
+            "services.admin_seed_password": MagicMock(),
+            "user_management.database": SimpleNamespace(get_slm_session=lambda: _ctx(_make_session())),
+            "user_management.services.admin_bootstrap": SimpleNamespace(
+                find_startup_admin=AsyncMock(return_value=found)
+            ),
+        }
+        with (
+            patch.dict(sys.modules, seams),
+            patch.object(mod, "_create_admin", AsyncMock()) as create,
+            patch.object(mod, "_sync_existing_admin", AsyncMock()) as sync,
+        ):
+            await mod._ensure_admin_user()
+        assert (create.await_count, sync.await_count) == (created, synced)

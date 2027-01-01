@@ -51,7 +51,7 @@ async def setup_mfa(
     mfa_service = MFAService(db, context)
 
     username = current_user.get("sub")
-    user = await _get_user_by_username(db, username)
+    user = await auth_service.get_user_by_username(db, username)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
@@ -75,7 +75,7 @@ async def verify_mfa_setup(
     mfa_service = MFAService(db, context)
 
     username = current_user.get("sub")
-    user = await _get_user_by_username(db, username)
+    user = await auth_service.get_user_by_username(db, username)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
@@ -145,7 +145,7 @@ async def disable_mfa(
     mfa_service = MFAService(db, context)
 
     username = current_user.get("sub")
-    user = await _get_user_by_username(db, username)
+    user = await auth_service.get_user_by_username(db, username)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
@@ -168,7 +168,7 @@ async def get_mfa_status(
     mfa_service = MFAService(db, context)
 
     username = current_user.get("sub")
-    user = await _get_user_by_username(db, username)
+    user = await auth_service.get_user_by_username(db, username)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
@@ -187,7 +187,7 @@ async def regenerate_backup_codes(
     mfa_service = MFAService(db, context)
 
     username = current_user.get("sub")
-    user = await _get_user_by_username(db, username)
+    user = await auth_service.get_user_by_username(db, username)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
@@ -198,12 +198,6 @@ async def regenerate_backup_codes(
     except MFAServiceError as e:
         logger.warning("Backup code regeneration error for %s: %s", username, e)
         raise fixed_refusal(400)
-
-
-async def _get_user_by_username(db: AsyncSession, username: str) -> User:
-    """Get user by username."""
-    result = await db.execute(select(User).where(User.username == username))
-    return result.scalar_one_or_none()
 
 
 async def _get_user_by_id(db: AsyncSession, user_id: uuid.UUID) -> User:

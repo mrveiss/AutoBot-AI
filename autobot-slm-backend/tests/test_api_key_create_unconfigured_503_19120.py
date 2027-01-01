@@ -47,12 +47,16 @@ def test_create_without_pepper_is_503_without_internals(monkeypatch):
     errors.APIKeyService = _Svc
     monkeypatch.setitem(sys.modules, "_svc_errors", errors)
 
+    async def _user(*a, **k):
+        return SimpleNamespace(id=1)
+
     star = lambda *names: SimpleNamespace(**{n: type(n, (BaseModel,), {}) for n in names})  # noqa: E731
     fakes = {
-        "services.auth": SimpleNamespace(get_current_user=lambda: None),
+        "services.auth": SimpleNamespace(
+            get_current_user=lambda: None, auth_service=SimpleNamespace(get_user_by_username=_user)
+        ),
         "user_management.database": SimpleNamespace(get_slm_db=lambda: None),
         "user_management.models.api_key": SimpleNamespace(API_KEY_SCOPES={}),
-        "user_management.models.user": star("User"),
         "user_management.schemas.api_key": star(
             "APIKeyCreate",
             "APIKeyCreateResponse",
@@ -72,10 +76,6 @@ def test_create_without_pepper_is_503_without_internals(monkeypatch):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 
-    async def _user(*a, **k):
-        return SimpleNamespace(id=1)
-
-    mod._get_user_by_username = _user
     req = SimpleNamespace(name="n", scopes=[], description=None, expires_days=None)
     with pytest.raises(HTTPException) as exc:
         asyncio.run(mod.create_api_key(req, {"sub": "u"}, object()))

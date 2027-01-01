@@ -48,7 +48,7 @@ from services.system_secrets_vault import retrieve_secret
 from user_management.database import get_slm_session
 from user_management.models import Role, User, UserRole
 from user_management.services.base_service import TenantContext
-from user_management.services.scim_provisioning import provision_user, scim_error
+from user_management.services.scim_provisioning import or_conflict, provision_user, scim_error
 from user_management.services.user_service import UserService
 
 logger = logging.getLogger(__name__)
@@ -275,10 +275,10 @@ async def _apply_scim_filter(filter_str: str, user_svc: UserService) -> User | N
     lower = filter_str.strip().lower()
     if lower.startswith("username eq "):
         value = filter_str.split('"')[1] if '"' in filter_str else filter_str.split("'")[1]
-        return await user_svc.get_user_by_username(value)
+        return await or_conflict(user_svc.get_user_by_username(value))
     if lower.startswith("emails.value eq ") or lower.startswith("email eq "):
         value = filter_str.split('"')[1] if '"' in filter_str else filter_str.split("'")[1]
-        return await user_svc.get_user_by_email(value)
+        return await or_conflict(user_svc.get_user_by_email(value))
     return None
 
 
@@ -303,7 +303,7 @@ async def scim_replace_user(user_id: str, request: Request, db: AsyncSession = D
     await _refuse_before_changes(user_svc, user, not fields["active"])
     try:
         await _apply_active_flag(user, fields["active"], user_svc)  # first, see _apply_patch_ops
-        await user_svc.update_user(user.id, email=fields["email"], display_name=fields["display_name"])
+        await or_conflict(user_svc.update_user(user.id, email=fields["email"], display_name=fields["display_name"]))
     except LastPlatformAdminError as exc:  # a refusal that arose after the early check
         raise await _scim_last_admin_refusal(db, exc, late=True) from exc
     await _commit_scim(db)

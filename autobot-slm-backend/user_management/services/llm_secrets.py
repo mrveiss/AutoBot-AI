@@ -168,15 +168,19 @@ async def delete_provider_vault_row(
     return removed
 
 
-async def _audit_dropped_copy(name: str, actor: str, *, scheduled: bool, wrote_entry: bool) -> None:
+async def _audit_dropped_copy(
+    name: str, actor: str, *, db: AsyncSession | None, scheduled: bool, wrote_entry: bool
+) -> None:
     """Audit a dropped earlier copy: ``delete-scheduled`` when its delete runs after the commit, else a ``delete``.
 
     A plain ``delete`` is written only when the vault wrote no entry of its own for this delete (*wrote_entry*).
     """
     if scheduled:
-        await slm_vault.record_legacy_delete(name, actor, operation=slm_vault.OP_DELETE_SCHEDULED, store="main-backend")
+        await slm_vault.record_legacy_delete(
+            name, actor, db=db, operation=slm_vault.OP_DELETE_SCHEDULED, store="main-backend"
+        )
     elif wrote_entry:
-        await slm_vault.record_legacy_delete(name, actor)
+        await slm_vault.record_legacy_delete(name, actor, db=db)
 
 
 async def delete_provider_legacy_copy(
@@ -185,6 +189,7 @@ async def delete_provider_legacy_copy(
     *,
     vault_row_removed: bool,
     actor: str | None = None,
+    db: AsyncSession | None = None,
     deferred: list[uuid.UUID] | None = None,
 ) -> None:
     """Phase 2 of a key delete: the earlier main-backend copy and the inline value and references.
@@ -193,7 +198,7 @@ async def delete_provider_legacy_copy(
     external call a rollback cannot undo. With *deferred* it is NOT made: the copy's id is appended and the caller
     records it durably with its own commit, then deletes after it (#23200), audited ``delete-scheduled`` here and
     ``delete`` when it runs. Without it the copy is deleted here (a 404 counts as removed). Leaving a copy would
-    let the key resurrect through the fallback read (#10337).
+    let the key resurrect through the fallback read (#10337). *db* is the session the caller's save commits in.
     """
     removed = bool(provider_dict.get(_SENSITIVE_FIELD))
     copy_id = vault_client.copy_id_or_none(provider_dict.get(_VAULT_ID_KEY), label=f"provider={provider_name}")
@@ -206,7 +211,7 @@ async def delete_provider_legacy_copy(
         else:
             removed = await vault_client.delete_backend_copy(copy_id) or removed
     name, who = _valid_ref(provider_dict) or _vault_name(provider_name), actor or slm_vault.SERVICE_ACTOR
-    await _audit_dropped_copy(name, who, scheduled=scheduled, wrote_entry=removed and not vault_row_removed)
+    await _audit_dropped_copy(name, who, db=db, scheduled=scheduled, wrote_entry=removed and not vault_row_removed)
     for field in _SECRET_REF_FIELDS:
         provider_dict.pop(field, None)
 
@@ -225,7 +230,7 @@ async def delete_provider_api_key(
     provider's name, so another row that shares it is never touched.
     """
     removed = await delete_provider_vault_row(provider_name, provider_dict, actor=actor, db=db)
-    await delete_provider_legacy_copy(provider_name, provider_dict, vault_row_removed=removed, actor=actor)
+    await delete_provider_legacy_copy(provider_name, provider_dict, vault_row_removed=removed, actor=actor, db=db)
 
 
 # ---------------------------------------------------------------------------

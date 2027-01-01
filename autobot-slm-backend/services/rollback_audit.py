@@ -13,13 +13,23 @@ record the request, the rollback is refused rather than run unrecorded. ``outcom
 the run ended is the update-all job and ``GET /code-sync/update-all/report``. When the run ends in
 the same process an entry with the final outcome is added; a run cut by the SLM's own restart
 finishes in a process that does not know it was a rollback, so that last entry is not written.
+
+A change that commits in its caller's transaction (a vault write, #22656) is two entries: an ``attempted`` one
+before the commit, and through :func:`finish_with_transaction` a ``finished`` one linked to it by
+``details.attempt_id``. An ``attempted`` entry without a finished one is unconfirmed: nobody knows it landed.
+The word and the link are those of ``services/audit/outcome.py`` in the backend.
 """
 
 from __future__ import annotations
 
-from typing import Any
+import uuid
+from typing import TYPE_CHECKING, Any
 
 from autobot_shared.logging_manager import get_logger
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+    from sqlalchemy.orm import Session, SessionTransaction
 
 logger = get_logger(__name__)
 
@@ -29,9 +39,14 @@ RESOURCE_TYPE = "code_version"
 
 SUCCESS, DENIED, FAILED, ERROR = "success", "denied", "failed", "error"
 OUTCOMES = frozenset({SUCCESS, DENIED, FAILED, ERROR})
+#: Not an outcome: the change was authorised and has not ended yet.
+ATTEMPTED = "attempted"
 
 PHASE_REQUESTED = "requested"
 PHASE_FINISHED = "finished"
+
+#: ``Session.info`` keys: the attempts waiting for the open transaction to end, and whether it committed.
+_ATTEMPTS, _COMMITTED = "_audit_attempts", "_audit_committed"
 
 
 class AuditRowUnavailable(Exception):
@@ -50,14 +65,16 @@ async def record_audit_step(
     actor: str | None,
     outcome: str,
     phase: str,
+    event_id: str | None = None,
     **details: Any,
 ) -> None:
     """Commit one ``audit_logs`` row through ``audit_row``; the SLM's one writer of that table (#20214, #22033).
 
-    Raises ``ValueError`` for an outcome outside ``OUTCOMES`` and ``AuditRowUnavailable`` when the row
-    cannot be stored; each caller turns the latter into its own "refuse, nothing was done" error.
+    Raises ``ValueError`` for an outcome outside ``OUTCOMES`` (``ATTEMPTED`` is accepted too) and
+    ``AuditRowUnavailable`` when the row cannot be stored; each caller turns the latter into its own "refuse,
+    nothing was done" error. *event_id* is the row's id, for a caller that links a second row to it.
     """
-    if outcome not in OUTCOMES:
+    if outcome not in OUTCOMES and outcome != ATTEMPTED:
         raise ValueError(f"unknown audit outcome: {outcome!r}")
     from autobot_shared.user_management.audit_rows import audit_row
     from user_management.database import get_slm_session
@@ -72,11 +89,68 @@ async def record_audit_step(
                     actor=actor,
                     outcome=outcome,
                     details={"phase": phase, **details},
+                    event_id=event_id,
                 )
             )
     except Exception as exc:
         logger.error("%s: audit entry could not be stored (%s)", action, type(exc).__name__)
         raise AuditRowUnavailable(type(exc).__name__) from exc
+
+
+async def record_attempt(db: AsyncSession, *, phase: str, **step: Any) -> None:
+    """Commit the ``attempted`` entry of a change in *db*'s open transaction; its finished entry follows by itself.
+
+    Raises ``AuditRowUnavailable`` when it cannot be stored: the caller then changes nothing.
+    """
+    attempt_id = str(uuid.uuid4())
+    await record_audit_step(**step, outcome=ATTEMPTED, phase=phase, event_id=attempt_id)
+    finish_with_transaction(db, {**step, "attempt_id": attempt_id})
+
+
+def finish_with_transaction(db: AsyncSession, step: dict[str, Any]) -> None:
+    """Write *step*'s ``finished`` entry when *db*'s open transaction ends, whoever commits or rolls it back.
+
+    ``success`` after a commit, ``failed`` after anything else. It hangs on the session's own events, so a route,
+    a service and a session scope are all covered without a call of their own.
+    """
+    from sqlalchemy import event  # local: the callers' unit tests load this module without SQLAlchemy
+
+    session = db.sync_session
+    if _ATTEMPTS not in session.info:
+        session.info[_ATTEMPTS] = []
+        event.listen(session, "after_commit", _note_commit)
+        event.listen(session, "after_transaction_end", _finish_attempts)
+    session.info[_ATTEMPTS].append(step)
+
+
+def _note_commit(session: Session) -> None:
+    if not session.in_nested_transaction():  # a released savepoint is not the commit
+        session.info[_COMMITTED] = True
+
+
+def _finish_attempts(session: Session, transaction: SessionTransaction) -> None:
+    """The outermost transaction ended: one finished entry per attempt made in it."""
+    if transaction.parent is not None:  # a flush or a savepoint inside it
+        return
+    from sqlalchemy.util import await_only  # local: as in finish_with_transaction
+
+    outcome = SUCCESS if session.info.pop(_COMMITTED, False) else FAILED
+    steps, session.info[_ATTEMPTS] = session.info[_ATTEMPTS], []
+    for step in steps:
+        await_only(_record_finished(step, outcome))  # an AsyncSession runs its events where this may await
+
+
+async def _record_finished(step: dict[str, Any], outcome: str) -> None:
+    """The change has landed or not by now, so an entry that cannot be stored is logged, never raised."""
+    try:
+        await record_audit_step(**step, outcome=outcome, phase=PHASE_FINISHED)
+    except AuditRowUnavailable:
+        logger.error(
+            "%s: attempt %s ended '%s' but has no finished entry; it reads as unconfirmed",
+            step["action"],
+            step["attempt_id"],
+            outcome,
+        )
 
 
 async def record_rollback(*, actor: str | None, commit: str | None, outcome: str, phase: str, **details: Any) -> None:

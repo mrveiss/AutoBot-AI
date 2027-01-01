@@ -430,7 +430,7 @@ class TestSSOSecretsManagerLegacyReadFallback:
         assert [(e["resource"], e["actor"], e["operation"], e.get("store")) for e in slm.audit] == [
             (key, "admin-2", "delete", "legacy")
         ]
-        assert "legacy-secret" not in repr(slm.audit)
+        assert slm.attempt_sessions == [async_session] and "legacy-secret" not in repr(slm.audit)
 
     @pytest.mark.asyncio
     async def test_a_vault_entry_and_a_legacy_row_are_one_audited_delete(

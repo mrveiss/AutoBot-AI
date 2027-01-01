@@ -16,6 +16,7 @@ import secrets
 import sys
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import NonCallableMock
 
 import pytest
@@ -23,6 +24,7 @@ import pytest
 from autobot_shared.user_management.base_service import TenantContext
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "api"))
+from _real_auth_import import load_real_auth  # noqa: E402
 from _real_orm_import import (  # noqa: E402
     REAL_MODULES,
     USER_SERVICE_BASE_LAYER,
@@ -54,6 +56,7 @@ _BY_NAME = dict(zip(_IMPORT_NAMES, _LOADED))
 User = _BY_NAME["user_management.models.user"].User
 UserService = _BY_NAME["autobot_shared.user_management.user_service"].UserService
 main_backend_client = _BY_NAME["services.main_backend_client"]
+_AUTH = load_real_auth(secrets.token_urlsafe(32))
 
 with real_modules_swapped():
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -123,6 +126,38 @@ async def test_login_works_from_the_local_copy_with_the_main_app_unreachable(ses
     assert user is not None and user.username == "admin" and user.is_platform_admin
     assert by_email is not None and by_email.id == user.id
     assert main_app_down == []
+
+
+async def _session_account(db, monkeypatch, name):
+    """What the real ``services.auth`` lookup of a session's account answers, over the real user service."""
+    service = SimpleNamespace(UserService=_SlmUserService)
+    monkeypatch.setitem(sys.modules, "user_management.services.user_service", service)
+    return await _AUTH.auth_service.get_user_by_username(db, name)
+
+
+@pytest.mark.asyncio
+async def test_a_session_account_is_looked_up_by_the_logins_case_policy(session, monkeypatch):
+    """#22504: with two accounts that differ only in case, the exact name wins and any other spelling is nobody."""
+    for name in ("Bob", "bob", "carol"):
+        session.add(User(id=uuid.uuid4(), username=name, email=f"{name}-{uuid.uuid4()}@example.test", is_active=True))
+    await session.commit()
+
+    assert (await _session_account(session, monkeypatch, "Bob")).username == "Bob"
+    assert (await _session_account(session, monkeypatch, "bob")).username == "bob"
+    assert await _session_account(session, monkeypatch, "BOB") is None
+    assert (await _session_account(session, monkeypatch, "Carol")).username == "carol"
+
+
+@pytest.mark.parametrize("rel", ("api/auth.py", "api/mfa.py", "api/api_keys.py", "services/auth.py"))
+def test_no_session_route_matches_a_username_by_its_own_query(rel):
+    """#22504: the one lookup is ``auth_service.get_user_by_username``; a second query would be a second policy."""
+    tree = ast.parse((_SLM / rel).read_text(encoding="utf-8"))
+    own = [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Compare) and ast.unparse(node.left) == "User.username"
+    ]
+    assert own == []
 
 
 _SHARED = "autobot_shared.user_management."

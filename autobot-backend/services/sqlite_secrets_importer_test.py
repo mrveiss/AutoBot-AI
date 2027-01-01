@@ -1,0 +1,63 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Which legacy rows an import reads (#22647). The write into the vault is covered by ``tests/migrations``."""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import timedelta
+
+import pytest
+
+from autobot_shared.time_utils import now_utc
+from services.credential_write import CONNECTOR_NAME_PREFIX
+from services.sqlite_secrets_importer import _read_active_rows
+
+_PAST = (now_utc() - timedelta(minutes=5)).isoformat()
+_FUTURE = (now_utc() + timedelta(days=1)).isoformat()
+
+#: id -> (name, expires_at, is_active)
+_ROWS = {
+    "no-expiry": ("connector:a:auth", None, 1),
+    "later": ("connector:b:auth", _FUTURE, 1),
+    "expired": ("connector:c:auth", _PAST, 1),
+    "inactive": ("connector:d:auth", None, 0),
+    "other-kind": ("deploy-key", None, 1),
+    "other-case": ("Connector:e:auth", None, 1),
+    "inner": ("my-connector:f:auth", None, 1),
+}
+
+
+@pytest.fixture
+def legacy_store(tmp_path) -> str:
+    path = str(tmp_path / "secrets.db")
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE secrets (id TEXT PRIMARY KEY, name TEXT, description TEXT, secret_type TEXT, "
+        "encrypted_value TEXT, scope TEXT, chat_id TEXT, created_by TEXT, expires_at TEXT, is_active INTEGER)"
+    )
+    conn.executemany(
+        "INSERT INTO secrets (id, name, expires_at, is_active) VALUES (?,?,?,?)",
+        [(row_id, *columns) for row_id, columns in _ROWS.items()],
+    )
+    conn.commit()
+    conn.close()
+    return path
+
+
+def _ids(path: str, **kwargs) -> set[str]:
+    return {row["id"] for row in _read_active_rows(path, **kwargs)}
+
+
+def test_only_active_unexpired_rows_with_the_prefix_are_read(legacy_store) -> None:
+    assert _ids(legacy_store, name_prefix=CONNECTOR_NAME_PREFIX) == {"no-expiry", "later"}
+
+
+def test_without_a_prefix_every_active_unexpired_row_is_read(legacy_store) -> None:
+    assert _ids(legacy_store) == {"no-expiry", "later", "other-kind", "other-case", "inner"}
+
+
+def test_a_wildcard_in_the_prefix_is_an_ordinary_character(legacy_store) -> None:
+    assert _ids(legacy_store, name_prefix="%") == set()

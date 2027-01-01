@@ -124,11 +124,12 @@ def test_set_rotate_and_delete_each_audit_one_entry_without_the_value(vault):
     assert vault.names() == []
 
 
-def test_every_audit_entry_is_an_intent_because_the_audit_commits_before_the_caller_does(vault):
+def test_every_vault_write_is_an_attempt_bound_to_the_session_it_commits_in(vault):
     _run(vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE_SYSTEM, actor="admin-1"))
     _run(vault.module.delete_secret(None, KEY, actor="admin-1"))
     assert [e["phase"] for e in vault.audit] == ["intent", "intent"]
-    assert {e["outcome"] for e in vault.audit} == {"success"}  # an authorised change, never a completion claim
+    assert {e["outcome"] for e in vault.audit} == {"attempted"}  # never a completion claim
+    assert len(vault.attempt_sessions) == 2 and None not in vault.attempt_sessions
 
 
 def test_deleting_an_absent_key_audits_nothing(vault):
@@ -208,7 +209,7 @@ def test_an_unusable_root_key_is_said_once_when_readers_fall_back_never_per_read
 
 
 def test_a_legacy_only_delete_is_audited_with_its_store(vault):
-    _run(vault.module.record_legacy_delete(KEY, "admin-1"))
+    _run(vault.module.record_legacy_delete(KEY, "admin-1", db=FakeAsyncSession()))
     assert [(e["resource"], e["actor"], e["operation"], e["store"]) for e in vault.audit] == [
         (KEY, "admin-1", "delete", "legacy")
     ]

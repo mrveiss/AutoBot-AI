@@ -319,9 +319,11 @@ class TestDeleteProviderApiKey:
         monkeypatch.setattr(uvc, "delete_backend_copy", removed, raising=False)
         stored = _provider("openai", "", api_key_vault_id=str(copy_id), keep="me")
         deferred: list[uuid.UUID] = []
+        session = object()
         await _llm_sec.delete_provider_legacy_copy(
-            "openai", stored, vault_row_removed=False, actor="admin-2", deferred=deferred
+            "openai", stored, vault_row_removed=False, actor="admin-2", db=session, deferred=deferred
         )
+        assert slm.attempt_sessions == [session]  # the entry is finished by the save's own session (#22656)
         removed.assert_not_awaited()
         assert deferred == [copy_id] and stored == {"name": "openai", "keep": "me"}
         # audited as scheduled now; the drain audits ``delete`` when the external call actually runs (#23200)

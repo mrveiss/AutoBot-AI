@@ -30,21 +30,27 @@ _USER = {"sub": "s-1", "username": "alice"}
 
 
 def _refused(svc: MagicMock, call) -> HTTPException:
-    with patch.object(workflow_secrets, "_svc", return_value=svc), pytest.raises(HTTPException) as refused:
+    with (
+        patch.object(workflow_secrets, "_svc", return_value=svc),
+        patch.object(workflow_secrets, "audit_secret_op", AsyncMock()),  # its own rows: api/workflow_secrets_audit_test
+        pytest.raises(HTTPException) as refused,
+    ):
         asyncio.run(call())
     return refused.value
 
 
 def _update():
-    return workflow_secrets.update_workflow_secret(_NAME, WorkflowSecretUpdateRequest(value=_VALUE), _USER)
+    return workflow_secrets.update_workflow_secret(_NAME, WorkflowSecretUpdateRequest(value=_VALUE), MagicMock(), _USER)
 
 
 def _delete():
-    return workflow_secrets.delete_workflow_secret(_NAME, _USER)
+    return workflow_secrets.delete_workflow_secret(_NAME, MagicMock(), _USER)
 
 
 def _create():
-    return workflow_secrets.create_workflow_secret(WorkflowSecretCreateRequest(name=_NAME, value=_VALUE), _USER)
+    return workflow_secrets.create_workflow_secret(
+        WorkflowSecretCreateRequest(name=_NAME, value=_VALUE), MagicMock(), _USER
+    )
 
 
 @pytest.mark.parametrize("call", [_update, _delete])

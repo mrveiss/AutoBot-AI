@@ -18,11 +18,13 @@ from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from _service_stubs import stub_module
 
 from autobot_shared.slm_stale_file_actions import MAX_FILES_PER_PROPOSAL
 from autobot_shared.testkit.module_loader import load_module_from_path
+from services import slm_approval_client as approval_client
 from services import stale_sync_audit as audit
 from services.stale_sync_targets import StaleFile
 
@@ -61,6 +63,8 @@ def _state() -> SimpleNamespace:
         remove_result="removed",
         claim_status=200,
         claim_files=[],
+        claims=[],
+        queue_down=False,
         audit_down=False,
         key_ok=True,
         ssh_down=False,
@@ -70,14 +74,10 @@ def _state() -> SimpleNamespace:
 
 
 def _fake_backend(state: SimpleNamespace):
-    """``call_main_backend``: the claim answers with ``claim_files``; a proposal POST echoes its counts."""
+    """``call_main_backend`` for a proposal POST: the answer echoes its counts."""
 
     async def call_main_backend(method, path, *, content=None, **_kw):
         body = json.loads(content)
-        if path.endswith("/claim"):
-            state.events.append("claim")
-            data = {"old_target": _ROOT, "files": state.claim_files}
-            return SimpleNamespace(status_code=state.claim_status, json=lambda: data)
         state.events.append("post")
         state.posts.append(body)
         proposed, total = state.stored_counts or (len(body["files"]), body["total_found"])
@@ -88,6 +88,19 @@ def _fake_backend(state: SimpleNamespace):
         )
 
     return call_main_backend
+
+
+def _fake_queue(state: SimpleNamespace):
+    """``post_to_queue`` under the real ``claim_at_queue`` (#22653): answers the claim with ``claim_files``."""
+
+    async def post_to_queue(path, body):
+        state.events.append("claim")
+        state.claims.append((path, body))
+        if state.queue_down:
+            raise approval_client.ApprovalRefused(503, "the backend's approval queue could not be reached (timeout)")
+        return httpx.Response(state.claim_status, json={"old_target": _ROOT, "files": state.claim_files})
+
+    return post_to_queue
 
 
 def _fake_node(state: SimpleNamespace):
@@ -127,6 +140,7 @@ def _install_stubs(monkeypatch, state: SimpleNamespace) -> None:
     _module(monkeypatch, "services.stale_sync_remote", remove_files=remove_files, stat_candidates=None)
     _module(monkeypatch, "models.database", Node=object, NodeRole=object)
     monkeypatch.setattr(audit, "record_cleanup_step", record)
+    monkeypatch.setattr(approval_client, "post_to_queue", _fake_queue(state))
 
 
 def _load_registered(monkeypatch) -> types.ModuleType:
@@ -237,6 +251,27 @@ async def test_a_refused_claim_removes_nothing_and_leaves_a_denied_row(env) -> N
     with pytest.raises(env.mod.StaleRefused) as refused:
         await env.mod.remove_approved(None, "n1", _APPROVAL)
     assert refused.value.status_code == 403 and env.removed == []
+    assert env.events[-1] == "audit:finished:denied"
+
+
+async def test_the_claim_goes_through_the_shared_client_at_this_kinds_own_path(env) -> None:
+    """#22653"""
+    env.fresh, env.claim_files = [_file("a.py")], [_entry("a.py")]
+    await env.mod.remove_approved(None, "n1", _APPROVAL)
+    assert env.mod.claim_at_queue is approval_client.claim_at_queue
+    assert env.claims == [
+        (
+            f"/api/internal/slm/stale-file-approvals/{_APPROVAL}/claim",
+            {"action": "slm_node_stale_sync_files_cleanup", "node_id": "n1"},
+        )
+    ]
+
+
+async def test_a_queue_that_cannot_be_reached_removes_nothing_and_finishes_the_audit(env) -> None:
+    env.fresh, env.queue_down = [_file("a.py")], True
+    with pytest.raises(env.mod.StaleRefused) as refused:
+        await env.mod.remove_approved(None, "n1", _APPROVAL)
+    assert refused.value.status_code == 503 and env.removed == []
     assert env.events[-1] == "audit:finished:denied"
 
 

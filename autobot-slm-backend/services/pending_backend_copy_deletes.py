@@ -101,7 +101,7 @@ async def _attempt(db: AsyncSession, row: PendingBackendCopyDelete) -> bool:
     try:
         await vault_client.delete_backend_copy(uuid.UUID(row.copy_id))
         who = row.actor or slm_vault.SERVICE_ACTOR
-        await slm_vault.record_legacy_delete(_audit_name(row.provider_name), who, store="main-backend")
+        await slm_vault.record_legacy_delete(_audit_name(row.provider_name), who, db=None, store="main-backend")
     except _TRANSPORT_ERRORS as exc:  # CancelledError is a BaseException: it still propagates
         await _fail(db, row, exc)
         return False

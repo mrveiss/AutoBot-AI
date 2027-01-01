@@ -37,6 +37,7 @@ from services.git_tracker import DEFAULT_REPO_PATH
 from services.main_backend_client import MainBackendUnavailable, call_main_backend
 from services.node_ssh_key_probe import key_auth_and_sudo_work
 from services.role_registry import DEFAULT_ROLES
+from services.slm_approval_client import ApprovalRefused, claim_at_queue
 from services.stale_sync_remote import remove_files, stat_candidates
 from services.stale_sync_targets import (
     KeptFile,
@@ -215,15 +216,12 @@ class Approved:
 
 async def _claim(approval_id: str, node_id: str) -> Approved:
     """Have the backend verify the approval is a human's, for this node, and unused -- and spend it."""
-    response = await call_main_backend(
-        "POST",
-        api_relative(CLAIM_PATH_TEMPLATE.format(approval_id=approval_id)),
-        content=json.dumps({"action": STALE_SYNC_FILES_CLEANUP.name, "node_id": node_id}).encode("utf-8"),
-        content_type="application/json",
-        service="Stale file cleanup",
-    )
-    if response.status_code != 200:
-        raise StaleRefused(403 if response.status_code == 403 else 503, "the approval does not authorize this removal")
+    try:
+        response = await claim_at_queue(
+            STALE_SYNC_FILES_CLEANUP.name, approval_id, {"node_id": node_id}, CLAIM_PATH_TEMPLATE
+        )
+    except ApprovalRefused as exc:
+        raise StaleRefused(exc.status_code, exc.reason) from exc
     data = response.json()
     return Approved(str(data["old_target"]), list(data["files"]))
 

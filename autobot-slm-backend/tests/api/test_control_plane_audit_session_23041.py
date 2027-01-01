@@ -91,6 +91,7 @@ SSOProvider = _BY_NAME["user_management.models.sso"].SSOProvider
 security = _BY_NAME["api.security"]
 route = _BY_NAME["api.legacy_email_internal"]
 _APPROVAL_GLOBALS = route.verify_approval.__globals__
+_CLAIM_GLOBALS = _APPROVAL_GLOBALS["claim_at_queue"].__globals__  # the shared approval client the claim goes through
 _control = REAL_MODULES["models.database"]
 
 with real_modules_swapped():
@@ -177,6 +178,7 @@ async def _post(databases, user_id: uuid.UUID, approval_id: uuid.UUID | None = N
             _APPROVAL_GLOBALS,
             {"call_main_backend": backend, "assert_egress_policy": AsyncMock(), "backend_url": lambda: "https://b"},
         ),
+        patch.dict(_CLAIM_GLOBALS, {"post_to_queue": backend}),
     ):
         transport = ASGITransport(app=app, raise_app_exceptions=False)
         async with AsyncClient(transport=transport, base_url="http://slm") as client:

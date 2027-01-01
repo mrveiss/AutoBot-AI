@@ -269,9 +269,10 @@ def _build_end_session_url(link: "UserSSOLink") -> str | None:
 
 async def _get_user_sso_link(db: AsyncSession, username: str) -> "UserSSOLink | None":
     """Return the first active SSO link for *username*, or None."""
-    result = await db.execute(
-        select(UserSSOLink).join(User, UserSSOLink.user_id == User.id).where(User.username == username).limit(1)
-    )
+    user = await auth_service.get_user_by_username(db, username)
+    if user is None:
+        return None
+    result = await db.execute(select(UserSSOLink).where(UserSSOLink.user_id == user.id).limit(1))
     return result.scalar_one_or_none()
 
 

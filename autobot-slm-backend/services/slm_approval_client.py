@@ -2,11 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The SLM's one client for the backend's credential-approval queue (#22630, #17038, #20046).
+"""The SLM's one client for the backend's approval queue (#22630, #22653, #17038, #20046).
 
 Proposing, claiming and reporting all POST to the backend with the internal key, through the egress guard.
-Each SLM flow that applies a human-approved change (a stored SSH password's deletion, a secret's move into
-the SLM vault) used to carry its own copy of that call; they share this one, and one ``ApprovalRefused``.
+Every SLM flow that applies a human-approved change (a stored SSH password's deletion, a secret's move into
+the SLM vault, a legacy email rewrite, a stale file cleanup) claims its approval with ``claim_at_queue`` and no
+other way; the kinds differ only in the path and the body. ``ApprovalRefused`` is the one refusal.
 Bodies name an action, a node (or a key batch) and key NAMES, never a value.
 """
 
@@ -20,7 +21,7 @@ import httpx
 from autobot_shared import node_proxy
 from autobot_shared.http_egress_guard import EgressBlockedError, assert_egress_policy
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.slm_credential_actions import claim_path, outcome_path
+from autobot_shared.slm_credential_actions import CLAIM_PATH_TEMPLATE, outcome_path
 from autobot_shared.slm_service_key import SigningKeyMissing
 from config import settings
 
@@ -28,12 +29,16 @@ logger = get_logger(__name__)
 
 
 class ApprovalRefused(Exception):
-    """The approved change may not proceed; ``status_code`` is what the route answers."""
+    """The approved change may not proceed; ``status_code`` is what the route answers.
 
-    def __init__(self, status_code: int, reason: str):
+    ``answer`` is the backend's own response when it gave one, for a flow that reads its fixed refusal text.
+    """
+
+    def __init__(self, status_code: int, reason: str, answer: httpx.Response | None = None):
         super().__init__(reason)
         self.status_code = status_code
         self.reason = reason
+        self.answer = answer
 
 
 async def post_to_queue(path: str, body: dict[str, Any]) -> httpx.Response:
@@ -55,13 +60,18 @@ async def post_to_queue(path: str, body: dict[str, Any]) -> httpx.Response:
         raise ApprovalRefused(503, f"the backend's approval queue could not be reached ({reason})") from exc
 
 
-async def claim_at_queue(action: str, approval_id: uuid.UUID, body: dict[str, Any]) -> None:
-    """Have the backend verify the approval is a human's, for *action* and *body*'s subject, and spend it."""
-    response = await post_to_queue(claim_path(str(approval_id)), {"action": action, **body})
+async def claim_at_queue(
+    action: str, approval_id: uuid.UUID | str, body: dict[str, Any], path_template: str = CLAIM_PATH_TEMPLATE
+) -> httpx.Response:
+    """Have the backend verify the approval is a human's, for *action* and *body*'s subject, and spend it.
+
+    Returns the backend's 200 answer. Any other answer, or none, raises ``ApprovalRefused``: nothing may change.
+    """
+    response = await post_to_queue(path_template.format(approval_id=approval_id), {"action": action, **body})
     if response.status_code != 200:
-        raise ApprovalRefused(
-            403 if response.status_code == 403 else 503, "the approval does not authorize this change"
-        )
+        status_code = 403 if response.status_code == 403 else 503
+        raise ApprovalRefused(status_code, "the approval does not authorize this change", answer=response)
+    return response
 
 
 async def report(action: str, approval_id: uuid.UUID, body: dict[str, Any], applied: bool, detail: str) -> None:

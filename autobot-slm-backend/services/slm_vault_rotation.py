@@ -136,7 +136,7 @@ async def _drop_marker(session: AsyncSession, marker: slm_vault.SlmVaultSecret, 
     """Delete the marker (a row with no secret) and audit *operation*; no stored value is touched."""
     await slm_vault._remove(session, marker)
     await session.flush()
-    await slm_vault._audit(slm_vault.ROTATION_MARKER, operation, actor)
+    await slm_vault._audit(session, slm_vault.ROTATION_MARKER, operation, actor)
 
 
 async def abort_rotation(
@@ -245,7 +245,7 @@ async def _rewrap_named(session: AsyncSession, name: str, new_kek: bytes, actor:
     if moving:
         _rewrap_row(row, new_kek)
         await session.flush()
-        await slm_vault._audit(name, slm_vault.OP_REWRAP, actor)
+        await slm_vault._audit(session, name, slm_vault.OP_REWRAP, actor)
     return True
 
 

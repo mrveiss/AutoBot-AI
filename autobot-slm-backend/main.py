@@ -436,14 +436,14 @@ async def _ensure_admin_user():
     from autobot_shared.ssot_slm_admin import slm_admin_username
     from services.admin_seed_password import password_for_existing_admin, password_for_new_admin
     from user_management.database import get_slm_session
-    from user_management.services import TenantContext, UserService
+    from user_management.services.admin_bootstrap import find_startup_admin
 
     username = slm_admin_username()
     async with get_slm_session() as db:
-        existing = await UserService(db, TenantContext(is_platform_admin=True)).get_user_by_username(username)
+        existing, ambiguous = await find_startup_admin(db, username)
         if existing:
             await _sync_existing_admin(db, existing, password_for_existing_admin())
-        else:
+        elif not ambiguous:
             await _create_admin(db, username, password_for_new_admin())
 
 

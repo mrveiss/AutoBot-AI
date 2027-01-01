@@ -479,7 +479,7 @@ Common rules for all four:
 | [`json_secrets_importer.py`](../../autobot-backend/services/json_secrets_importer.py) | Legacy JSON file store (`secrets.json`, behind `api/secrets.py`) to the System vault. Rows carry no owner, so every row gets the fixed system owner. | The file's own key (`secrets.key`) builds the `Fernet`. | `import_json_secrets(session, *, secrets_path, fernet, root_key)` |
 | [`legacy_secrets_migrator.py`](../../autobot-backend/services/legacy_secrets_migrator.py) | In place: legacy Fernet rows of the PostgreSQL `secrets` table to envelope crypto, same row id. `encrypted_value` is kept until a later cleanup. | Legacy `AUTOBOT_SECRETS_KEY` builds the `Fernet`. | `migrate_pg_legacy_secrets(session, *, fernet, root_key)` |
 | [`llc_secrets_importer.py`](../../autobot-backend/services/llc_secrets_importer.py) | Active rows of the legacy `llc_secrets` table (per-company HKDF plus Fernet) to envelope rows owned by the company vault. Revoked rows are not imported. | `LLC_SECRET_MASTER_KEY` bytes as `master_key`. | `import_llc_secrets(session, *, master_key, root_key)` |
-| [`sqlite_secrets_importer.py`](../../autobot-backend/services/sqlite_secrets_importer.py) | Legacy SQLite `secrets` table (`secrets.db`) to envelope rows owned by each creator's user vault. Rows whose `created_by` is missing or does not parse as a UUID are not imported and are listed in `failed`, never given an invented owner. The check is the UUID syntax only: a well-formed id that matches no user is imported, so reconcile the owner ids against the users table before the cutover. | The legacy service's own cipher builds the `Fernet`: `AUTOBOT_SECRETS_KEY` (or `security.secrets_key`) when set, otherwise the shared key file beside `secrets.db`, so take the key the legacy `SecretsService` actually initialised with rather than assuming the variable is set. The SQLite file path is `sqlite_path`. | `import_sqlite_secrets(session, *, sqlite_path, fernet, root_key)` |
+| [`sqlite_secrets_importer.py`](../../autobot-backend/services/sqlite_secrets_importer.py) | Legacy SQLite `secrets` table (`secrets.db`) to envelope rows owned by each creator's user vault. Rows whose `created_by` is missing or does not parse as a UUID are not imported and are listed in `failed`, never given an invented owner. The check is the UUID syntax only: a well-formed id that matches no user is imported, so reconcile the owner ids against the users table before the cutover. | The legacy service's own cipher builds the `Fernet`: `AUTOBOT_SECRETS_KEY` (or `security.secrets_key`) when set, otherwise the shared key file beside `secrets.db`, so take the key the legacy `SecretsService` actually initialised with rather than assuming the variable is set. The SQLite file path is `sqlite_path`. | `import_sqlite_secrets(session, *, sqlite_path, fernet, root_key, name_prefix=None)` |
 
 Verification: the call shape and the expected report for each tool are the tests under
 `autobot-backend/tests/migrations/` (`test_json_secrets_importer.py`, `test_legacy_secrets_migrator.py`,
@@ -489,11 +489,12 @@ reconcile the counts against the rows each tool actually reads; the reports do n
 - **JSON:** a `secrets_path` that does not exist is read as an empty source, not as an error (`_read_rows` returns
   `{}`), so a mistyped path yields `total` 0 and no `failed` rows. Verify that the file exists before importing.
   `total` is every entry of the file; reconcile it against `imported`, `skipped_existing` and `failed`.
-- **SQLite:** only active rows (`is_active = 1`) are read, so `total` counts those; reconcile `total` against
-  `imported`, `skipped_existing` and `failed`. Inactive rows are outside the report. After an approved run
-  (`connector_vault_import`) the approval carries only the three counts ("added", "already in the vault", "failed"),
+- **SQLite:** only active rows (`is_active = 1`) that are not past `expires_at` are read, so `total` counts those;
+  reconcile `total` against `imported`, `skipped_existing` and `failed`. Inactive and expired rows are outside the
+  report. `name_prefix` limits a run to names that start with it; the approved run (`connector_vault_import`) passes
+  `connector:`, so it copies connector credentials only. After that run the approval carries only the three counts ("added", "already in the vault", "failed"),
   not `total` and not the failed row ids or reasons (the latter can carry decrypt errors). Their sum is `total`, since
-  every active row lands in exactly one of them. To see which rows still fail, call `import_sqlite_secrets` yourself in a
+  every row read lands in exactly one of them. To see which rows still fail, call `import_sqlite_secrets` yourself in a
   maintenance step and read `report.failed`; the import is additive and idempotent, so that second run is safe. This
   list shows only rows that fail again: a row that fails during the approved run and imports on the second call
   appears in no report, and the approval keeps only its count.

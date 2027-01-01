@@ -75,6 +75,7 @@ class Double:
         self.rows: dict[str, Row] = {}
         self.audit: list[dict] = []
         self.audit_fails = False
+        self.attempt_sessions: list = []  # per intent entry, the session whose end writes its finished entry
         self.locks: list[tuple[str, bool]] = []  # (what, exclusive): the rotation advisory locks taken
         self.name_locks: list[str] = []  # the names whose stage/save/promote advisory lock was taken
         self.rotation = None  # the loaded ``services.slm_vault_rotation`` (set by ``install``)
@@ -106,7 +107,7 @@ def _stub_dependencies(monkeypatch, double_holder: list) -> None:
     monkeypatch.setitem(sys.modules, "models.slm_vault_secret", models)
 
     audit = types.ModuleType("services.rollback_audit")
-    audit.SUCCESS = "success"
+    audit.SUCCESS, audit.PHASE_FINISHED = "success", "finished"
     audit.AuditRowUnavailable = AuditFailure
 
     async def record_audit_step(**kwargs):
@@ -114,7 +115,12 @@ def _stub_dependencies(monkeypatch, double_holder: list) -> None:
             raise AuditFailure("audit store down")
         double_holder[0].audit.append(kwargs)
 
-    audit.record_audit_step = record_audit_step
+    async def record_attempt(db, *, phase, **step):
+        # The finished entry needs a real session: tests/services/test_slm_vault_finished_row_22656.py runs it.
+        await record_audit_step(**step, outcome="attempted", phase=phase)
+        double_holder[0].attempt_sessions.append(db)
+
+    audit.record_audit_step, audit.record_attempt = record_audit_step, record_attempt
     monkeypatch.setitem(sys.modules, "services.rollback_audit", audit)
     vault_client = sys.modules.get("user_management.services.vault_client")
     if vault_client is None or not hasattr(vault_client, "VaultClientError"):

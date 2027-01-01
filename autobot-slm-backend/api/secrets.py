@@ -466,7 +466,7 @@ async def _record_possible_remote_copy(db: AsyncSession, key: str, actor: str) -
         logger.warning("Remote-copy removal proposal for a deleted secret was not filed: %s", exc.reason)
         proposal = "unavailable"
     try:
-        await slm_vault.record_remote_copy_possible(key, actor, proposal=proposal)
+        await slm_vault.record_remote_copy_possible(key, actor, db=db, proposal=proposal)
     except slm_vault.SlmVaultError as exc:
         await db.rollback()
         raise slm_vault.refusal_http(exc) from exc
@@ -484,7 +484,7 @@ async def _delete_legacy_row(db: AsyncSession, key: str, actor: str, *, audited:
 
 async def _audit_legacy_delete(db: AsyncSession, key: str, actor: str) -> None:
     try:
-        await slm_vault.record_legacy_delete(key, actor)
+        await slm_vault.record_legacy_delete(key, actor, db=db)
     except slm_vault.SlmVaultError as exc:
         await db.rollback()
         raise slm_vault.refusal_http(exc) from exc

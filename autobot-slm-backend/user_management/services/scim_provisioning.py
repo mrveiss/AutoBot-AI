@@ -4,6 +4,8 @@
 # Author: mrveiss
 """SCIM user provisioning: create the user an IdP push describes, refusals as SCIM errors (#22420)."""
 
+from typing import Awaitable, TypeVar
+
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +17,7 @@ from user_management.services.base_service import TenantContext
 from user_management.services.user_service import UserService
 
 logger = get_logger(__name__)
+_T = TypeVar("_T")
 
 SCIM_ERROR_SCHEMA = "urn:ietf:params:scim:api:messages:2.0:Error"
 
@@ -25,6 +28,17 @@ def scim_error(
     """A SCIM error body; ``scimType`` is left out for a server error, which RFC 7644 gives none."""
     error = {"schemas": [SCIM_ERROR_SCHEMA], "detail": detail, "status": str(status_code)}
     return {**error, "scimType": scim_type} if scim_type else error
+
+
+async def or_conflict(operation: Awaitable[_T]) -> _T:
+    """*operation*'s result; a username or email that another account also holds is a SCIM 409 (#22504)."""
+    try:
+        return await operation
+    except DuplicateUserError as exc:
+        detail = f"More than one account would match this {exc.field}"
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=scim_error(detail, "uniqueness", status.HTTP_409_CONFLICT)
+        ) from exc
 
 
 async def commit_new_user(db: AsyncSession) -> None:

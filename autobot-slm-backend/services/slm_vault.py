@@ -13,14 +13,13 @@ vault. The main backend never stores an SLM secret and is never asked to.
 Every consumer resolves a credential through :func:`get_secret` on each use. Nothing is cached, so a
 rotation takes effect on the next read with no restart.
 
-Every set, rotate and delete writes ONE audit entry, through the SLM's one ``audit_logs`` writer,
-carrying the key name, the actor and the operation, never a value. The entry is written after the row
-is flushed and before the caller commits; if it cannot be stored nothing is committed (fail closed).
+Every set, rotate and delete is audited through the SLM's one ``audit_logs`` writer, with the key name, the
+actor and the operation, never a value. An INTENT entry (``details.phase = "intent"``, outcome ``attempted``) is
+written after the row is flushed and before the caller commits; if it cannot be stored nothing is committed
+(fail closed). When the caller's transaction ends, a FINISHED entry linked to it says ``success`` or ``failed``
+(``rollback_audit.record_attempt``, #22656). An intent without a finished entry is unconfirmed.
 
-The audit writer (``rollback_audit.record_audit_step``) commits in its own session, so it cannot join the
-caller's transaction. The entry is therefore recorded as an INTENT (``details.phase = "intent"``): it says
-the change was authorised and is about to be committed, not that it was. A caller commit that then fails
-leaves an intent row and no change, which is the true state; it never leaves a row claiming a completed write.
+The writer commits in its own session, so the intent stays on the trail when the caller's commit fails.
 Audit action: ``AuditAction.CONFIG_UPDATE`` (``config.update``), resource type ``slm_secret``.
 
 Root-key rotation (the write block between the rewrap pass and the cutover, #23198) lives in
@@ -58,7 +57,7 @@ from autobot_shared.secrets_envelope import (
 )
 from autobot_shared.secrets_vault import VaultKind, VaultRef
 from models.slm_vault_secret import SlmVaultSecret
-from services.rollback_audit import SUCCESS, AuditRowUnavailable, record_audit_step
+from services.rollback_audit import PHASE_FINISHED, SUCCESS, AuditRowUnavailable, record_attempt, record_audit_step
 from user_management.services.vault_client import VaultClientError
 
 logger = get_logger(__name__)
@@ -69,9 +68,7 @@ VAULT = VaultRef(VaultKind.SERVICE, "slm-backend")
 SERVICE_ACTOR = "slm-backend"
 AUDIT_ACTION = "config.update"  # AuditAction.CONFIG_UPDATE; the SLM cannot import the backend's taxonomy
 AUDIT_RESOURCE_TYPE = "slm_secret"
-#: The audit phase of every entry: written before the caller commits, so it records intent, not completion.
-#: ``rollback_audit.OUTCOMES`` has no neutral outcome, so an intent row says ``success`` although the caller's
-#: commit may still fail; ``phase`` is what tells a reader it is intent (the finished row is a tracked follow-up).
+#: The audit phase of the entry written before the caller commits.
 PHASE_INTENT = "intent"
 #: The width of ``slm_vault_secrets.name`` (``models/slm_vault_secret.py``); a longer name cannot be stored.
 NAME_MAX_LENGTH = 255
@@ -326,19 +323,19 @@ def _open(row: SlmVaultSecret) -> str:
         raise SlmVaultError("a vault entry cannot be opened (wrong key, malformed or tampered row)") from exc
 
 
-async def _audit(name: str, operation: str, actor: str, **details: str) -> None:
-    """One INTENT entry: the key name, the actor and the operation. Never a value. Raises when it cannot be stored."""
+async def _audit(db: AsyncSession | None, name: str, operation: str, actor: str, **details: str) -> None:
+    """Audit one change: the key name, the actor and the operation, never a value. Raises when it cannot be stored.
+
+    With *db*, the session the change commits in: an intent entry now, a finished one when that transaction ends.
+    ``None`` is a change that has already happened: one finished entry.
+    """
+    step = {"action": AUDIT_ACTION, "resource_type": AUDIT_RESOURCE_TYPE, "resource": name, "actor": actor}
+    step |= {"operation": operation, **details}
     try:
-        await record_audit_step(
-            action=AUDIT_ACTION,
-            resource_type=AUDIT_RESOURCE_TYPE,
-            resource=name,
-            actor=actor,
-            outcome=SUCCESS,
-            phase=PHASE_INTENT,
-            operation=operation,
-            **details,
-        )
+        if db is None:
+            await record_audit_step(**step, outcome=SUCCESS, phase=PHASE_FINISHED)
+        else:
+            await record_attempt(db, **step, phase=PHASE_INTENT)
     except AuditRowUnavailable as exc:
         raise SlmVaultError("the audit entry could not be stored, so the vault was not changed") from exc
 
@@ -434,7 +431,7 @@ async def _write_secret(
         _seal_into(row, value)
         await pending().drop_stale_pending(session, name, actor)
         await session.flush()
-        await _audit(name, operation or verb, actor)
+        await _audit(session, name, operation or verb, actor)
         return operation or verb
 
 
@@ -458,7 +455,7 @@ async def _delete_row(db: AsyncSession | None, name: str, actor: str) -> bool:
             await session.flush()
             return dropped
         await session.flush()
-        await _audit(name, OP_DELETE, actor)
+        await _audit(session, name, OP_DELETE, actor)
         return True
 
 
@@ -493,24 +490,27 @@ def rotation():
     return slm_vault_rotation
 
 
-async def record_legacy_delete(name: str, actor: str, *, operation: str = OP_DELETE, store: str = "legacy") -> None:
+async def record_legacy_delete(
+    name: str, actor: str, *, db: AsyncSession | None, operation: str = OP_DELETE, store: str = "legacy"
+) -> None:
     """Audit an admin's delete of a secret held outside the vault, the same entry a vault delete writes.
 
     The entry carries ``store`` (``legacy``, or ``main-backend`` for a copy there) so the trail says which store
     held it; *operation* is ``OP_DELETE_SCHEDULED`` when the external delete is only recorded and runs after the
-    save commits (#23200). Raises ``SlmVaultError`` when it cannot be stored; the caller then does not commit.
+    save commits (#23200). *db* is the session the delete commits in, ``None`` when the copy is already gone.
+    Raises ``SlmVaultError`` when it cannot be stored; the caller then does not commit.
     """
-    await _audit(name, operation, actor, store=store)
+    await _audit(db, name, operation, actor, store=store)
 
 
-async def record_remote_copy_possible(name: str, actor: str, *, proposal: str) -> None:
+async def record_remote_copy_possible(name: str, actor: str, *, db: AsyncSession, proposal: str) -> None:
     """Audit that deleting *name* without backend credentials may have left a main-backend copy (#23199).
 
     *proposal* says what became of the approval-queue proposal to remove it (``filed`` or ``unavailable``). The
     trail is what a human cleans up from; raises ``SlmVaultError`` when it cannot be stored, so the delete is not
     committed with the possible copy unrecorded.
     """
-    await _audit(name, OP_REMOTE_COPY_POSSIBLE, actor, store="main-backend", proposal=proposal)
+    await _audit(db, name, OP_REMOTE_COPY_POSSIBLE, actor, store="main-backend", proposal=proposal)
 
 
 async def update_metadata(

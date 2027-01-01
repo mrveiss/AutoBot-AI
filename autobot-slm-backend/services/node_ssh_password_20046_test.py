@@ -42,7 +42,7 @@ _load("models.schemas_node_ssh_password", "models/schemas_node_ssh_password.py")
 route = _load("node_ssh_password_internal_under_20046_test", "api/node_ssh_password_internal.py")
 csrf = _load("security_headers_under_20046_test", "middleware/security_headers.py")  # the REAL CSRF guard
 ssh = sys.modules["services.node_ssh_password"]  # the very module the route imported, so patches reach both
-approvals = _load("slm_approval_client_under_20046_test", "services/slm_approval_client.py")
+approvals = sys.modules["services.slm_approval_client"]  # the module the deletion proposes and claims through
 assert not isinstance(ssh.delete_stored_password, MagicMock), "services.node_ssh_password is a stub"
 for _name in [n for n in sys.modules if n not in _BEFORE]:
     del sys.modules[_name]
@@ -53,7 +53,7 @@ sys.modules.update(_BEFORE)
 def _egress_checked(monkeypatch):
     """The real check refuses the test's made-up backend address; whether it is called is pinned below."""
     check = AsyncMock()
-    monkeypatch.setattr(ssh, "assert_egress_policy", check)
+    monkeypatch.setattr(approvals, "assert_egress_policy", check)
     return check
 
 
@@ -85,14 +85,12 @@ def _configure(monkeypatch, client: _Client, probe: bool = True) -> None:
     monkeypatch.setattr(ssh, "key_auth_and_sudo_work", AsyncMock(return_value=probe))
     monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", _KEY)
     monkeypatch.setenv("SLM_SERVICE_KEY", _SIGNING_KEY)
-    monkeypatch.setattr(ssh.node_proxy, "resolve_node_url", lambda fallback="": "https://backend.invalid")
-    monkeypatch.setattr(ssh.node_proxy, "node_client", lambda **_: client)
+    monkeypatch.setattr(approvals.node_proxy, "resolve_node_url", lambda fallback="": "https://backend.invalid")
+    monkeypatch.setattr(approvals.node_proxy, "node_client", lambda **_: client)
 
 
-def _ok() -> MagicMock:
-    response = MagicMock()
-    response.raise_for_status = MagicMock()
-    return response
+def _ok() -> httpx.Response:
+    return httpx.Response(201)
 
 
 async def test_a_node_with_a_stored_password_proposes_by_name_never_by_value(monkeypatch) -> None:
@@ -128,12 +126,7 @@ async def test_an_unreachable_backend_does_not_fail_enrollment(monkeypatch, capl
 
 
 async def test_a_backend_refusal_is_logged_not_raised(monkeypatch, caplog) -> None:
-    response = _ok()
-    request = httpx.Request("POST", "https://backend.invalid/x")
-    response.raise_for_status.side_effect = httpx.HTTPStatusError(
-        "no", request=request, response=httpx.Response(403, request=request)
-    )
-    _configure(monkeypatch, _Client(response))
+    _configure(monkeypatch, _Client(httpx.Response(403)))
     with caplog.at_level("ERROR"):
         assert await ssh.propose_password_deletion(_node({"ssh_password": _SECRET})) is False
     assert "HTTP 403" in caplog.text
@@ -217,8 +210,8 @@ def world(monkeypatch):
     backend = _Backend()
     audit = AsyncMock()
     monkeypatch.setitem(sys.modules, "api.security", SimpleNamespace(create_audit_log=audit))
-    monkeypatch.setattr(ssh.node_proxy, "resolve_node_url", lambda fallback="": "https://backend.invalid")
-    monkeypatch.setattr(ssh.node_proxy, "node_client", lambda **_: backend)
+    monkeypatch.setattr(approvals.node_proxy, "resolve_node_url", lambda fallback="": "https://backend.invalid")
+    monkeypatch.setattr(approvals.node_proxy, "node_client", lambda **_: backend)
     monkeypatch.setattr(ssh, "key_auth_and_sudo_work", AsyncMock(return_value=True))
     node = _node({"ssh_password": _SECRET, "ssh_password_encrypted": True, "keep": "me"})
     return SimpleNamespace(node=node, db=_db(node), backend=backend, audit=audit)
@@ -402,14 +395,19 @@ def test_the_route_answers_409_when_key_access_is_not_proven(world, monkeypatch)
 # --- wiring -------------------------------------------------------------------
 
 
-def test_the_stored_password_is_deleted_only_in_the_one_module_the_route_calls() -> None:
-    """The deleting module is named; nothing else in api/ or services/ may call it but the route."""
-    callers = {
-        path.name
+def _product_sources() -> dict[str, str]:
+    """The text of every module of ``api/`` and ``services/`` that is not a test, by file name."""
+    return {
+        path.name: path.read_text(encoding="utf-8")
         for tree in ("api", "services")
         for path in (_ROOT / tree).rglob("*.py")
-        if not path.name.endswith("_test.py") and "delete_stored_password" in path.read_text(encoding="utf-8")
+        if not path.name.endswith("_test.py")
     }
+
+
+def test_the_stored_password_is_deleted_only_in_the_one_module_the_route_calls() -> None:
+    """The deleting module is named; nothing else in api/ or services/ may call it but the route."""
+    callers = {name for name, text in _product_sources().items() if "delete_stored_password" in text}
     assert callers == {"node_ssh_password.py", "node_ssh_password_internal.py"}
 
 
@@ -491,13 +489,32 @@ async def test_a_fast_command_still_returns_its_output() -> None:
     assert (code, out.strip()) == (0, b"hi")
 
 
-@pytest.mark.asyncio
-async def test_both_calls_to_the_backend_are_checked_against_the_egress_policy(_egress_checked) -> None:
+async def test_both_calls_to_the_backend_are_checked_against_the_egress_policy(world, _egress_checked) -> None:
     """#17576 rule 8: an outbound call states its policy; the address comes from config but is still checked."""
-    import inspect
+    world.backend.post.return_value = httpx.Response(200)
+    assert await ssh.propose_password_deletion(world.node) is True
+    assert await ssh.delete_stored_password(world.db, "node-a", _APPROVAL) is True
+    checked = [call.args[0] for call in _egress_checked.await_args_list]
+    assert checked == [call.args[0] for call in world.backend.post.await_args_list]
+    assert [url.rsplit("/", 1)[-1] for url in checked] == ["credential-proposals", "claim"]
 
-    source = inspect.getsource(ssh)
-    assert source.count("await assert_egress_policy(url)") == 2
+
+async def test_the_deletion_claims_through_the_shared_approval_client(world, monkeypatch) -> None:
+    """#22653: the one claim function, with the deletion's action and node; this module asks no backend itself."""
+    assert ssh.claim_at_queue is approvals.claim_at_queue
+    claim = AsyncMock()
+    monkeypatch.setattr(ssh, "claim_at_queue", claim)
+    assert await ssh.delete_stored_password(world.db, "node-a", _APPROVAL) is True
+    claim.assert_awaited_once_with("slm_node_ssh_password_delete", _APPROVAL, {"node_id": "node-a"})
+    world.backend.post.assert_not_awaited()
+
+
+def test_every_module_that_names_a_claim_path_claims_through_the_one_function() -> None:
+    """#22653: a claim path is an argument of ``claim_at_queue``; no module posts to one by another route."""
+    sources = _product_sources()
+    naming = {name for name, text in sources.items() if "CLAIM_PATH_TEMPLATE" in text or "claim_path(" in text}
+    assert naming == {"slm_approval_client.py", "legacy_email_approval.py", "stale_sync_files.py"}
+    assert all("claim_at_queue(" in sources[name] for name in naming)
 
 
 @pytest.mark.asyncio
@@ -507,11 +524,11 @@ async def test_a_refused_backend_address_never_raises_out_of_the_proposal(_egres
 
     _egress_checked.side_effect = EgressBlockedError("refused")
     monkeypatch.setattr(ssh, "key_auth_and_sudo_work", AsyncMock(return_value=True))
-    monkeypatch.setattr(ssh.node_proxy, "resolve_node_url", lambda _url: "https://backend.invalid")
+    monkeypatch.setattr(approvals.node_proxy, "resolve_node_url", lambda _url: "https://backend.invalid")
     monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", _KEY)
     monkeypatch.setenv("SLM_SERVICE_KEY", _SIGNING_KEY)
     client = _Client()
-    monkeypatch.setattr(ssh.node_proxy, "node_client", lambda: client)
+    monkeypatch.setattr(approvals.node_proxy, "node_client", lambda: client)
     with patch.object(ssh.logger, "error") as error:
         assert await ssh.propose_password_deletion(_node({"ssh_password": _SECRET})) is False
     client.post.assert_not_called()
@@ -519,22 +536,18 @@ async def test_a_refused_backend_address_never_raises_out_of_the_proposal(_egres
 
 
 async def test_a_signing_key_that_goes_missing_before_the_request_is_a_plain_refusal(
-    _egress_checked, monkeypatch, caplog
+    world, monkeypatch, caplog
 ) -> None:
     """#20750: the key can go between the check and the signing; no caller sees the bare exception, nothing is sent."""
-    client = _Client(_ok())
-    _configure(monkeypatch, client)
-    monkeypatch.setattr(approvals, "assert_egress_policy", _egress_checked)
-    monkeypatch.setattr(ssh.node_proxy, "signed_internal_headers", MagicMock(side_effect=ssh.SigningKeyMissing()))
+    missing = MagicMock(side_effect=approvals.SigningKeyMissing())
+    monkeypatch.setattr(approvals.node_proxy, "signed_internal_headers", missing)
     with caplog.at_level("ERROR"):
-        assert await ssh.propose_password_deletion(_node({"ssh_password": _SECRET})) is False
+        assert await ssh.propose_password_deletion(world.node) is False
     assert "signing key" in caplog.text
     with pytest.raises(ssh.DeletionRefused) as deletion:
-        await ssh._claim_approval(_APPROVAL, "node-a")
-    with pytest.raises(approvals.ApprovalRefused) as approval:
-        await approvals.post_to_queue("/api/internal/x", {})
-    assert (deletion.value.status_code, approval.value.status_code) == (503, 503)
-    client.post.assert_not_awaited()
+        await ssh.delete_stored_password(world.db, "node-a", _APPROVAL)
+    assert deletion.value.status_code == 503 and "ssh_password" in world.node.extra_data
+    world.backend.post.assert_not_awaited()
 
 
 # --- through the REAL CSRF middleware (#20046): the backend's DELETE carries only the internal key ---

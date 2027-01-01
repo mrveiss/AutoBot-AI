@@ -214,10 +214,13 @@ class SSOSecretsManager:
         # SLM entries in place, else the next read would serve the superseded copy.
         async with slm_vault.transaction() as vault_db:
             await slm_vault.ensure_writable(vault_db)
-            earlier = await self._delete_backend_copies(provider_id) | await self._delete_legacy(provider_id)
+            copies, legacy = await self._delete_backend_copies(provider_id), await self._delete_legacy(provider_id)
             in_vault = await self._delete_slm_entries(vault_db, provider_id, actor)
-        for field in sorted(earlier - in_vault):
-            await slm_vault.record_legacy_delete(_vault_name(provider_id, field), actor or slm_vault.SERVICE_ACTOR)
+        for field in sorted((copies | legacy) - in_vault):
+            session = self._session if field in legacy else None  # a main-backend copy is already gone
+            await slm_vault.record_legacy_delete(
+                _vault_name(provider_id, field), actor or slm_vault.SERVICE_ACTOR, db=session
+            )
 
     async def _delete_backend_copies(self, provider_id: uuid.UUID) -> set[str]:
         """Remove the main backend's copies, when it is provisioned (else only legacy rows exist); the fields hit."""

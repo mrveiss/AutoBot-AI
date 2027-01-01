@@ -21,15 +21,13 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.security.redaction import safe_log_text
-from services.auth import get_current_user
+from services.auth import auth_service, get_current_user
 from user_management.database import get_slm_db
 from user_management.models.api_key import API_KEY_SCOPES
-from user_management.models.user import User
 from user_management.schemas.api_key import (
     APIKeyCreate,
     APIKeyCreateResponse,
@@ -61,7 +59,7 @@ async def create_api_key(
     api_key_service = APIKeyService(db, context)
 
     username = current_user.get("sub")
-    user = await _get_user_by_username(db, username)
+    user = await auth_service.get_user_by_username(db, username)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
@@ -106,7 +104,7 @@ async def list_api_keys(
     api_key_service = APIKeyService(db, context)
 
     username = current_user.get("sub")
-    user = await _get_user_by_username(db, username)
+    user = await auth_service.get_user_by_username(db, username)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
@@ -142,7 +140,7 @@ async def get_api_key(
     api_key_service = APIKeyService(db, context)
 
     username = current_user.get("sub")
-    user = await _get_user_by_username(db, username)
+    user = await auth_service.get_user_by_username(db, username)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
@@ -165,7 +163,7 @@ async def update_api_key(
     api_key_service = APIKeyService(db, context)
 
     username = current_user.get("sub")
-    user = await _get_user_by_username(db, username)
+    user = await auth_service.get_user_by_username(db, username)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
@@ -198,7 +196,7 @@ async def revoke_api_key(
     api_key_service = APIKeyService(db, context)
 
     username = current_user.get("sub")
-    user = await _get_user_by_username(db, username)
+    user = await auth_service.get_user_by_username(db, username)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
@@ -210,9 +208,3 @@ async def revoke_api_key(
     except APIKeyServiceError as e:
         logger.warning("API key revoke error for %s: %s", username, safe_log_text(e))
         raise fixed_refusal(400)
-
-
-async def _get_user_by_username(db: AsyncSession, username: str) -> User:
-    """Get user by username."""
-    result = await db.execute(select(User).where(User.username == username))
-    return result.scalar_one_or_none()

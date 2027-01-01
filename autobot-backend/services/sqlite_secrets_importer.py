@@ -54,15 +54,26 @@ class ImportReport:
     failed: list[str] = field(default_factory=list)
 
 
-def _read_active_rows(sqlite_path: str) -> list[dict]:
-    """Read active rows from the legacy SQLite secrets store (sync, one-shot)."""
+#: The rows an import may read: active, and not past their expiry (the store's own test, as in its listing).
+_ACTIVE_ROWS = (
+    "SELECT id, name, description, secret_type, encrypted_value, scope, chat_id, created_by "
+    "FROM secrets WHERE is_active = 1 AND (expires_at IS NULL OR datetime(expires_at) > datetime('now'))"
+)
+
+
+def _read_active_rows(sqlite_path: str, name_prefix: str | None = None) -> list[dict]:
+    """Read active, unexpired rows from the legacy SQLite secrets store (sync, one-shot).
+
+    With *name_prefix*, only rows whose name starts with it, compared as written: no wildcard, no case folding.
+    """
+    query = _ACTIVE_ROWS
+    params: tuple[int | str, ...] = ()
+    if name_prefix is not None:
+        query, params = f"{query} AND substr(name, 1, ?) = ?", (len(name_prefix), name_prefix)
     conn = sqlite3.connect(sqlite_path)  # sqlite-defaults: secrets store: WAL, FK and NORMAL are unsafe
     try:
         conn.row_factory = sqlite3.Row
-        cur = conn.execute(
-            "SELECT id, name, description, secret_type, encrypted_value, scope, chat_id, created_by "
-            "FROM secrets WHERE is_active = 1"
-        )
+        cur = conn.execute(query, params)
         return [dict(r) for r in cur.fetchall()]
     finally:
         conn.close()
@@ -97,17 +108,23 @@ def _build_secret_grant(row: dict, plaintext: bytes, owner: uuid.UUID, root_key:
 
 
 async def import_sqlite_secrets(
-    session: AsyncSession, *, sqlite_path: str, fernet: "Fernet | MultiFernet", root_key: bytes
+    session: AsyncSession,
+    *,
+    sqlite_path: str,
+    fernet: "Fernet | MultiFernet",
+    root_key: bytes,
+    name_prefix: str | None = None,
 ) -> ImportReport:
     """Import the legacy SQLite secrets store into the unified store. Returns a reconciliation report.
 
     ``fernet`` is a ``cryptography.fernet.Fernet`` built from the legacy ``AUTOBOT_SECRETS_KEY``;
-    ``root_key`` is the envelope root key. See the module docstring for the transaction contract.
+    ``root_key`` is the envelope root key; ``name_prefix`` limits the import to one kind of credential
+    (every name without it). See the module docstring for the transaction contract.
     """
     from cryptography.fernet import InvalidToken
 
     report = ImportReport()
-    rows = _read_active_rows(sqlite_path)
+    rows = _read_active_rows(sqlite_path, name_prefix)
     report.total = len(rows)
     already = await _existing_markers(session)
 

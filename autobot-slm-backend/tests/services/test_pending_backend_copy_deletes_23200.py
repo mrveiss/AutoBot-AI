@@ -109,7 +109,7 @@ def test_drain_deletes_the_copy_and_clears_its_row(env):
 
     env.backend.assert_awaited_once_with(copy_id)
     assert left == 0 and env.table == []
-    env.audited.assert_awaited_once_with("llm:provider:gone:api_key", "admin", store="main-backend")
+    env.audited.assert_awaited_once_with("llm:provider:gone:api_key", "admin", db=None, store="main-backend")
 
 
 def test_a_delete_whose_audit_cannot_be_stored_keeps_its_row_and_is_retried(env):
