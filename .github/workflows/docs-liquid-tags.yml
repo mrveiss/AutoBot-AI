@@ -28,7 +28,7 @@
 # the pull request.
 #
 # The `paths:` list below is load-bearing twice over: it is this job's trigger,
-# AND `repo_tests/glob_declared_reads_15900_test.py` reads it to verify that
+# AND `repo_tests/glob_declared_dedicated_workflow_19353_test.py` reads it to verify that
 # the guard's `docs/**/*.md` declaration really does run on its own trigger --
 # which is what lets that declaration stay OUT of
 # `repo_tests/_glob_declared_uncovered.py`, whose header forbids an entry added

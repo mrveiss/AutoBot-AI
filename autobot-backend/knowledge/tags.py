@@ -83,7 +83,10 @@ class TagsMixin(TagStyleMixin):
                 return {"status": "error", "message": "No valid tags provided"}
 
             written = await self._set_fact_tags(
-                fact_id, lambda current: current | set(normalized_tags), self.redis_client.sadd, normalized_tags
+                fact_id,
+                lambda current: current | set(normalized_tags),
+                index_op=self.redis_client.sadd,
+                tags=normalized_tags,
             )
             if written is None:
                 return {"status": "error", "message": FACT_NOT_FOUND, "fact_id": fact_id}
@@ -106,7 +109,10 @@ class TagsMixin(TagStyleMixin):
                 return {"status": "error", "message": "No valid tags provided"}
 
             written = await self._set_fact_tags(
-                fact_id, lambda current: current - set(normalized_tags), self.redis_client.srem, normalized_tags
+                fact_id,
+                lambda current: current - set(normalized_tags),
+                index_op=self.redis_client.srem,
+                tags=normalized_tags,
             )
             if written is None:
                 return {"status": "error", "message": FACT_NOT_FOUND, "fact_id": fact_id}
