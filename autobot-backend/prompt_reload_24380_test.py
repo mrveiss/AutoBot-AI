@@ -127,17 +127,65 @@ async def test_a_bad_request_does_not_end_the_subscription(prompts, listener, re
 
 
 @pytest.mark.asyncio
-async def test_a_lost_connection_is_followed_by_a_new_subscription(redis, monkeypatch):
+async def test_a_subscription_that_follows_a_failure_reloads_what_was_missed(prompts, redis, monkeypatch):
+    _edit(prompts, "new text")
     monkeypatch.setattr(prompt_reload, "PROMPT_RELOAD_ACK_TIMEOUT_SECONDS", 0.01)
     connect = AsyncMock(side_effect=[ConnectionError("down"), redis])
     monkeypatch.setattr(prompt_reload, "get_async_redis_client", connect)
 
     task = asyncio.create_task(prompt_reload.serve_reload_requests())
     try:
-        await eventually(lambda: redis.listeners(prompt_reload.RELOAD_CHANNEL) == 1, watch=task)
+        await eventually(lambda: prompts.get("greeting") == "new text", watch=task)
+        assert redis.listeners(prompt_reload.RELOAD_CHANNEL) == 1
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.fixture
+def reloads(monkeypatch):
+    """``reload_this_process`` replaced: each call is counted and waits until ``release`` is set."""
+    calls = SimpleNamespace(count=0, release=asyncio.Event())
+
+    async def _reload():
+        calls.count += 1
+        await calls.release.wait()
+        return True
+
+    monkeypatch.setattr(prompt_reload, "reload_this_process", _reload)
+    return calls
+
+
+def _confirm(redis):
+    """What redis-py yields for a subscription: once at start, again after it reconnected by itself."""
+    redis.subscribers[prompt_reload.RELOAD_CHANNEL][0].put_nowait({"type": "subscribe"})
+
+
+@pytest.mark.asyncio
+async def test_the_first_subscription_does_not_reload(reloads, listener, redis):
+    _confirm(redis)
+    await redis.publish(
+        prompt_reload.RELOAD_CHANNEL, json.dumps({"origin": prompt_reload.WORKER_ID, "request_id": "r"})
+    )
+    await eventually(lambda: redis.subscribers[prompt_reload.RELOAD_CHANNEL][0].empty(), watch=listener)
+
+    assert reloads.count == 0
+
+
+@pytest.mark.asyncio
+async def test_a_flapping_subscription_reloads_one_at_a_time_and_keeps_listening(reloads, listener, redis):
+    queue = redis.subscribers[prompt_reload.RELOAD_CHANNEL][0]
+    for _ in range(2):
+        _confirm(redis)
+    await eventually(lambda: reloads.count == 1, watch=listener)
+    for _ in range(3):
+        _confirm(redis)
+    await eventually(queue.empty, watch=listener)  # the listener goes on while the reload waits
+    assert reloads.count == 1
+
+    reloads.release.set()
+
+    await eventually(lambda: reloads.count == 2, watch=listener)
 
 
 @pytest.mark.asyncio

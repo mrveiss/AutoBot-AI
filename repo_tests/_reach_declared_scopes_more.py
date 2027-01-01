@@ -12,6 +12,7 @@ from __future__ import annotations
 
 MORE_DECLARED_SCOPES = {
     "config-writers-gate-23908": ("autobot-backend",),
+    "deferred-import-swept-files": ("autobot-backend/",),
     "inline-lazy-singleton": (
         ".claude",
         "autobot-backend",

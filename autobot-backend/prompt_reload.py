@@ -9,6 +9,9 @@ prompt listing (``api/prompts.py``), so a reload in the worker that got the requ
 Every worker therefore listens on :data:`RELOAD_CHANNEL`; the worker asked to reload does its own first,
 publishes, and waits for one answer from each listener ``PUBLISH`` counted.
 
+A worker whose subscription was down has missed what was published meanwhile, so it reloads when it
+is subscribed again.
+
 A reload is all or nothing: if any prompt file does not load, the worker keeps the prompts it had. A YAML
 file that is empty or not a mapping is no prompt, here as in the normal load.
 
@@ -196,20 +199,55 @@ class _Outage:
             return
         self.logged_at = now
 
-    def over(self) -> None:
-        """One line when the subscription is back."""
-        if self.logged_at is not None:
-            logger.warning("Prompt reload listener subscribed again; a reload sent meanwhile did not reach it")
-            self.logged_at = None
+    def over(self) -> bool:
+        """True, and one line, when this subscription follows a failure."""
+        if self.logged_at is None:
+            return False
+        logger.warning("Prompt reload listener subscribed again; reloading for what it may have missed")
+        self.logged_at = None
+        return True
 
 
-async def _listen(redis: Any, outage: _Outage) -> None:
+class _CatchUp:
+    """Reload after a lost subscription, beside the listener: one at a time, and once more if asked meanwhile."""
+
+    def __init__(self) -> None:
+        self.task: asyncio.Task | None = None
+        self.wanted = False
+
+    def request(self) -> None:
+        self.wanted = True
+        if self.task is None or self.task.done():
+            self.task = asyncio.create_task(self._run(), name="prompt-reload-catch-up")
+
+    async def _run(self) -> None:
+        while self.wanted:
+            self.wanted = False
+            try:
+                await reload_this_process()
+            except Exception:
+                logger.exception("Prompt reload after a lost subscription failed")
+
+    def cancel(self) -> None:
+        if self.task is not None:
+            self.task.cancel()
+
+
+async def _listen(redis: Any, outage: _Outage, catch_up: _CatchUp) -> None:
     """Answer reload requests until the subscription ends; one bad request does not end it."""
     pubsub = redis.pubsub()
     try:
         await pubsub.subscribe(RELOAD_CHANNEL)
-        outage.over()
+        if outage.over():
+            catch_up.request()
+        confirmed = False
         async for message in pubsub.listen():
+            # redis-py reconnects and subscribes again by itself; only a second confirmation shows it.
+            if message.get("type") == "subscribe":
+                if confirmed:
+                    logger.warning("Prompt reload subscription was renewed; reloading for what it may have missed")
+                    catch_up.request()
+                confirmed = True
             if message.get("type") != "message":
                 continue
             try:
@@ -222,18 +260,21 @@ async def _listen(redis: Any, outage: _Outage) -> None:
 
 async def serve_reload_requests() -> None:
     """The per-worker listener; it subscribes again after any failure."""
-    outage = _Outage()
-    while True:
-        try:
-            redis = await get_async_redis_client(database="main")
-            if redis is None:
-                outage.failed("Prompt reload listener has no Redis connection")
-            else:
-                await _listen(redis, outage)
-                outage.failed("Prompt reload subscription ended")
-        except Exception:
-            outage.failed("Prompt reload listener failed", trace=True)
-        await asyncio.sleep(PROMPT_RELOAD_ACK_TIMEOUT_SECONDS)
+    outage, catch_up = _Outage(), _CatchUp()
+    try:
+        while True:
+            try:
+                redis = await get_async_redis_client(database="main")
+                if redis is None:
+                    outage.failed("Prompt reload listener has no Redis connection")
+                else:
+                    await _listen(redis, outage, catch_up)
+                    outage.failed("Prompt reload subscription ended")
+            except Exception:
+                outage.failed("Prompt reload listener failed", trace=True)
+            await asyncio.sleep(PROMPT_RELOAD_ACK_TIMEOUT_SECONDS)
+    finally:
+        catch_up.cancel()
 
 
 def start_prompt_reload_listener(app: Any) -> None:
