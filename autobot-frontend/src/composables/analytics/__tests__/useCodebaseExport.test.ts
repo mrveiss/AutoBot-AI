@@ -77,9 +77,10 @@ const DATA: Record<SectionType, unknown> = {
     code_health: {
       grade: 'B', health_score: 83, total_issues: 14, files_analyzed: 21, severity_breakdown: { high: 3, low: 11 },
     },
-    suggestions: [], history: [], history_limited: false, trends: [], findings: [],
+    suggestions: [], history: [], history_limited: false, trends: [], findings: [], not_included: [], omitted_fields: [],
   },
   'code-findings': {
+    omitted_fields: [],
     lists: [{
       list: 'security', found: 1, held: 1,
       findings: [{ severity: 'high', vulnerability_type: 'x', file_path: 'src/mark-finding.py', line_start: 4, description: 'd' }],

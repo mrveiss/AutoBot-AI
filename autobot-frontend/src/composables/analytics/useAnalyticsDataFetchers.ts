@@ -86,7 +86,7 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
     load: _loadDependencyTask,
   } = useTaskLoader<DependencyExport>(
     `${getApiBase()}/analytics/codebase/analytics/dependencies`,
-    (r) => readDependencyRun(r, deps.sourceIdParam.value),
+    (r) => readDependencyRun(r, sourceIdQuery.value.source_id),
   )
 
   const {
@@ -320,8 +320,8 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
       path: '/api/analytics/codebase/analytics/dependencies/cached',
       scopeToSource: true, requireSource: true,
       label: 'Cached dependencies endpoint',
-      pickData: (raw) => readDependencyRun(raw, deps.sourceIdParam.value) ?? null,
-      onSuccess: (d, raw, forSource) => { dependencyData.value = { ...d, run: { ...d.run, source_id: forSource } }; staleResults.markFromCached('dependencies', raw, forSource) }, onNoData: (forSource) => { dependencyData.value = null; staleResults.clear('dependencies', forSource) },
+      pickData: (raw) => readDependencyRun(raw, sourceIdQuery.value.source_id) ?? null,
+      onSuccess: (d, raw, forSource) => { dependencyData.value = { ...d, run: { ...d.run, source_id: new URLSearchParams(forSource).get('source_id') ?? undefined } }; staleResults.markFromCached('dependencies', raw, forSource) }, onNoData: (forSource) => { dependencyData.value = null; staleResults.clear('dependencies', forSource) },
     },
     { withSourceId },
   )

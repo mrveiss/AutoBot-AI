@@ -1900,7 +1900,11 @@
         "value": "Value",
         "grade": "Grade",
         "title": "Title",
-        "historyLimited": "Only the newest {count} stored analyses are listed."
+        "historyLimited": "Only the newest {count} stored analyses are listed.",
+        "snippetsLeftOut": "Code snippets are left out of this file.",
+        "runFailed": "The last run of this list failed.",
+        "earlierRows": "The rows below are from the earlier run of {time}.",
+        "notIncluded": "Not in this file"
       },
       "impact": {
         "title": "Impact Analysis",

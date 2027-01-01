@@ -7,6 +7,7 @@
  * Markdown for the code intelligence findings, dependency, change impact and score exports (#24509).
  * Rows are collected in arrays and joined once, so that thousands of findings are written in one pass.
  */
+import { ownValue } from '@autobot/ui'
 import i18n from '@/i18n'
 import type {
   AnyFinding,
@@ -32,6 +33,9 @@ function cell(value: unknown): string {
     .replace(/\\/g, '\\\\')
     .replace(/\|/g, '\\|')
     .replace(/`/g, '\\`')
+    .replace(/</g, '\\<')
+    .replace(/\[/g, '\\[')
+    .replace(/\]/g, '\\]')
     .replace(/\r\n|\r|\n/g, ' ')
 }
 
@@ -41,9 +45,15 @@ function table(columns: string[], rows: unknown[][]): string {
   return head + rows.map((r) => `| ${r.map(cell).join(' | ')} |`).join('\n') + '\n\n'
 }
 
+function sourceLine(sourceId?: string, sourceName?: string): string {
+  const source = sourceName && sourceId ? `${sourceName} (${sourceId})` : (sourceId || x('notReported'))
+  return `- **${x('source')}:** ${cell(source)}\n`
+}
+
+const time = (ranAt: unknown): string => (typeof ranAt === 'string' && ranAt ? ranAt : x('notReported'))
+
 function runLines(sourceId?: string, ranAt?: string, sourceName?: string): string {
-  const source = sourceName && sourceId ? `${sourceName} (${sourceId})` : (sourceId ?? x('notReported'))
-  return `- **${x('source')}:** ${cell(source)}\n- **${x('ranAt')}:** ${cell(ranAt ?? x('notReported'))}\n`
+  return `${sourceLine(sourceId, sourceName)}- **${x('ranAt')}:** ${cell(time(ranAt))}\n`
 }
 
 const LIST_LABEL: Record<FindingsList, string> = {
@@ -89,12 +99,19 @@ function groupRows(findings: AnyFinding[]): FindingRow[][] {
 }
 
 function findingLines(rows: FindingRow[]): string {
+  const advice = (f: AnyFinding) => {
+    const row = f as Record<string, unknown>
+    return { recommendation: row.recommendation ?? row.suggestion, owasp: row.owasp_category }
+  }
   const withFunction = rows.some((r) => r.functionName)
+  const withOwasp = rows.some((r) => advice(r.finding).owasp)
   const columns = [
     x('file'),
     x('line'),
     ...(withFunction ? [x('function')] : []),
     t('analytics.findings.table.message'),
+    t('analytics.findings.table.recommendation'),
+    ...(withOwasp ? [t('analytics.findings.table.owasp')] : []),
   ]
   return table(
     columns,
@@ -103,6 +120,8 @@ function findingLines(rows: FindingRow[]): string {
       finding.line_start,
       ...(withFunction ? [functionName] : []),
       finding.description,
+      advice(finding).recommendation,
+      ...(withOwasp ? [advice(finding).owasp] : []),
     ]),
   )
 }
@@ -110,6 +129,11 @@ function findingLines(rows: FindingRow[]): string {
 function findingsListMd(run: FindingsRun): string {
   let md = `## ${t(LIST_LABEL[run.list])}\n\n${runLines(run.source_id, run.ran_at)}`
   if (run.files_analyzed !== undefined) md += `- **${x('filesAnalyzed')}:** ${run.files_analyzed}\n`
+  if (run.failed) {
+    md += `\n**${x('runFailed')}**\n\n`
+    if (!run.ran_at) return md
+    md += `${x('earlierRows', { time: run.ran_at })}\n`
+  }
   md += `\n${x('held', { held: run.held, found: run.found })}\n\n`
   const groups = groupRows(run.findings)
   md += table(
@@ -121,8 +145,8 @@ function findingsListMd(run: FindingsRun): string {
 }
 
 export function generateCodeFindingsMd(data: CodeFindingsExport): string {
-  const head = data.source_name ? `${runLines(data.source_id, data.lists[0]?.ran_at, data.source_name)}\n` : ''
-  return head + data.lists.map(findingsListMd).join('')
+  const head = data.source_name ? `${sourceLine(data.source_id, data.source_name)}\n` : ''
+  return `${head}${x('snippetsLeftOut')}\n\n${data.lists.map(findingsListMd).join('')}`
 }
 
 function loopsMd(data: DependencyExport): string {
@@ -139,14 +163,14 @@ function loopsMd(data: DependencyExport): string {
     [t('analytics.findings.table.severity'), x('modules')],
     loops.map((loop) => {
       const modules = Array.isArray(loop) ? loop : (loop.modules ?? [])
-      return [Array.isArray(loop) ? undefined : loop.severity, modules.join(' <-> ')]
+      return [Array.isArray(loop) ? undefined : loop.severity, modules.join(' ↔ ')]
     }),
   )
 }
 
 export function generateDependenciesMd(data: DependencyExport): string {
   const external = (data.external_dependencies ?? []) as unknown as Array<{ package: string; usage_count?: number }>
-  const modules = (data.modules ?? []) as unknown as Array<{ path?: string; name?: string; import_count?: number }>
+  const modules = (data.modules ?? []) as unknown as Array<{ path?: string; name?: string; imports?: unknown[] }>
   const relations = (data.import_relationships ?? []) as unknown as Array<{ source: string; target: string }>
   const summary = data.summary
   const held = (items: unknown[], found?: number) => `${x('held', { held: items.length, found: found ?? items.length })}\n\n`
@@ -157,7 +181,7 @@ export function generateDependenciesMd(data: DependencyExport): string {
   md += held(external, summary?.external_dependency_count)
   md += table([x('package'), x('count')], external.map((d) => [d.package, d.usage_count]))
   md += `## ${t('analytics.codebase.dependencies.pythonModules')}\n\n${held(modules, summary?.total_modules)}`
-  md += table([x('file'), x('imports')], modules.map((m) => [m.path ?? m.name, m.import_count]))
+  md += table([x('file'), x('imports')], modules.map((m) => [m.path ?? m.name, m.imports?.length]))
   md += `## ${t('analytics.codebase.dependencies.importRelationships')}\n\n`
   md += held(relations, summary?.total_import_relationships)
   md += table([x('file'), x('imports')], relations.map((r) => [r.source, r.target]))
@@ -199,28 +223,76 @@ function scoreRows(data: IntelligenceScoresExport): unknown[][] {
   const rows: unknown[][] = []
   if (security) {
     rows.push([intel('security'), security.security_score, security.grade, security.total_findings,
-      security.files_analyzed, security.ran_at])
+      security.files_analyzed, time(security.ran_at)])
   }
   if (performance) {
     rows.push([intel('performanceLabel'), performance.performance_score, performance.grade,
-      performance.total_issues, performance.files_analyzed, performance.ran_at])
+      performance.total_issues, performance.files_analyzed, time(performance.ran_at)])
   }
   if (redis) {
     rows.push([intel('redisUsage'), redis.redis_health_score, redis.grade, redis.total_issues,
-      redis.total_files, redis.ran_at])
+      redis.total_files, time(redis.ran_at)])
   }
   if (health) {
     const issues = Object.values(health.issues_count).reduce((sum, n) => sum + n, 0)
-    rows.push([intel('healthScore'), health.health_score, undefined, issues, health.total_files, health.timestamp])
+    rows.push([intel('healthScore'), health.health_score, undefined, issues, health.total_files, time(health.timestamp)])
   }
   if (quality) {
-    rows.push([intel('qualityScore'), quality.overall_score, quality.grade, undefined, undefined, undefined])
+    rows.push([intel('qualityScore'), quality.overall_score, quality.grade, undefined, undefined, time(undefined)])
   }
   if (codeHealth) {
     rows.push([intel('codeSmellsTitle'), codeHealth.health_score, codeHealth.grade, codeHealth.total_issues,
-      codeHealth.files_analyzed, undefined])
+      codeHealth.files_analyzed, time(codeHealth.timestamp)])
   }
   return rows
+}
+
+/** What the score cards show besides the score: status, counts, debt hours and the quality measures. */
+function detailsMd(data: IntelligenceScoresExport): string {
+  const intel = (key: string, params: Params = {}) => t(`analytics.codebase.intelligence.${key}`, params)
+  const { security, performance, redis, health, quality } = data
+  const rows: unknown[][] = []
+  if (security) {
+    rows.push([intel('security'), security.status_message])
+    rows.push([intel('security'), intel('criticalCount', { count: security.critical_issues })])
+    rows.push([intel('security'), intel('highCount', { count: security.high_issues })])
+  }
+  if (performance) rows.push([intel('performanceLabel'), performance.status_message])
+  if (redis) rows.push([intel('redisUsage'), redis.status_message])
+  if (health?.technical_debt_hours !== undefined) {
+    rows.push([intel('healthScore'), intel('technicalDebtHours', { hours: health.technical_debt_hours })])
+  }
+  if (quality) {
+    const measure = (key: string) => t(`analytics.evolution.metrics.${key}`)
+    const values = quality.metrics
+    rows.push(
+      [intel('qualityScore'), `${measure('complexity')}: ${values.complexity}`],
+      [intel('qualityScore'), `${measure('maintainability')}: ${values.maintainability}`],
+      [intel('qualityScore'), `${measure('documentation')}: ${values.documentation}`],
+      [intel('qualityScore'), `${intel('metricTesting')}: ${values.testing}`],
+      [intel('qualityScore'), `${intel('security')}: ${values.security}`],
+    )
+    if (quality.trend) rows.push([intel('qualityScore'), quality.trend])
+  }
+  return table([x('score'), x('value')], rows.filter((row) => row[1]))
+}
+
+function notIncludedMd(parts: string[]): string {
+  const intel = (key: string) => t(`analytics.codebase.intelligence.${key}`)
+  const names: Record<string, () => string> = {
+    'score:security': () => `${x('score')}: ${intel('security')}`,
+    'score:performance': () => `${x('score')}: ${intel('performanceLabel')}`,
+    'score:redis': () => `${x('score')}: ${intel('redisUsage')}`,
+    'score:health': () => intel('healthScore'),
+    'score:quality': () => intel('qualityScore'),
+    'findings:security': () => intel('securityFindings'),
+    'findings:performance': () => intel('performanceIssues'),
+    'findings:redis': () => intel('redisOptimizations'),
+    history: () => intel('analysisHistoryTitle'),
+    comparison: () => intel('analysisCompareTitle'),
+  }
+  const lines = parts.map((part) => `- ${ownValue(names, part, () => part)()}`)
+  return lines.length ? `## ${x('notIncluded')}\n\n${lines.join('\n')}\n\n` : ''
 }
 
 function breakdownMd(data: IntelligenceScoresExport): string {
@@ -236,17 +308,19 @@ function breakdownMd(data: IntelligenceScoresExport): string {
 
 export function generateScoresMd(data: IntelligenceScoresExport): string {
   const intel = (key: string, params: Params = {}) => t(`analytics.codebase.intelligence.${key}`, params)
-  let md = `${runLines(data.source_id, data.security?.ran_at ?? data.health?.timestamp, data.source_name)}\n`
+  let md = `${sourceLine(data.source_id, data.source_name)}\n${x('snippetsLeftOut')}\n\n`
   md += table(
     [x('score'), x('value'), x('grade'), x('count'), x('filesAnalyzed'), x('ranAt')],
     scoreRows(data),
   )
-  md += breakdownMd(data)
+  md += detailsMd(data) + breakdownMd(data) + notIncludedMd(data.not_included ?? [])
   if (data.suggestions.length) {
     md += `## ${intel('suggestionsTitle')} (${data.suggestions.length})\n\n`
+    md += `- **${x('ranAt')}:** ${x('notReported')}\n\n`
     md += table(
-      [t('analytics.findings.table.type'), t('analytics.findings.table.severity'), x('title'), t('analytics.findings.table.message')],
-      data.suggestions.map((s) => [s.type, s.priority, s.title, s.description]),
+      [t('analytics.findings.table.type'), t('analytics.findings.table.severity'), x('title'), t('analytics.findings.table.message'),
+        t('analytics.codebase.shared.impact')],
+      data.suggestions.map((s) => [s.type, s.priority, s.title, s.description, s.impact]),
     )
   }
   if (data.history.length) {

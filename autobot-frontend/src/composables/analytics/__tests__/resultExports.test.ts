@@ -97,6 +97,47 @@ describe('code intelligence findings export (#24509)', () => {
     expect(md).toContain('| src/sec-1.py | 2 | load_all | a \\| b \\`c\\` d |')
   })
 
+  it('leaves the quoted code out of the file and says so', async () => {
+    const quoting = { ...security(1), current_code: 'QUOTED_FROM_THE_FILE', optimized_code: 'QUOTED_FROM_THE_FILE' }
+    const one = buildFindingsExport({ security: {} }, { security: [quoting] as never, performance: null, redis: null })
+    const json = await exported('code-findings', one, 'json')
+    const md = await exported('code-findings', one, 'md')
+    expect(json + md).not.toContain('QUOTED_FROM_THE_FILE')
+    expect(JSON.parse(json).omitted_fields).toContain('current_code')
+    expect(md).toContain('Code snippets are left out of this file.')
+  })
+
+  it('exports a run with no finding, and names a failed list with the time of the rows it kept', async () => {
+    const data = buildFindingsExport(
+      { security: { ran_at: RAN_AT, found: 0 }, performance: { failed: true }, redis: { failed: true, ran_at: RAN_AT } },
+      { security: [], performance: null, redis: [security(3)] as never },
+    )
+    const md = await exported('code-findings', data, 'md')
+    expect(md).toContain('This file holds 0 of 0.')
+    expect(md.match(/The last run of this list failed\./g)).toHaveLength(2)
+    expect(md).toContain(`The rows below are from the earlier run of ${RAN_AT}.`)
+    expect(md).toContain('security message 3')
+  })
+
+  it('carries recommendation and OWASP category, and escapes markup characters', async () => {
+    const finding = { ...security(1), description: '<img> [x](y)', recommendation: 'bind it', owasp_category: 'A03' }
+    const one = buildFindingsExport({ security: {} }, { security: [finding] as never, performance: null, redis: null })
+    const md = await exported('code-findings', one, 'md')
+    expect(md).toContain('| \\<img> \\[x\\](y) | bind it | A03 |')
+  })
+
+  it('records a failed run', async () => {
+    vi.mocked(fetchWithAuth).mockImplementation(() => Promise.resolve(new Response('{}', { status: 500 })))
+    const scores = useCodeIntelScores({
+      sourceIdQuery: computed(() => ({ source_id: 'atlas' })),
+      withSourceId: (u: string) => `${u}?source_id=atlas`,
+    } as unknown as UseCodeIntelAnalysisDeps)
+    await scores.loadSecurityFindings()
+    expect(scores.codeFindingsExport.value?.lists).toEqual([
+      expect.objectContaining({ list: 'security', failed: true, held: 0 }),
+    ])
+  })
+
   it('is nothing before any list has run', () => {
     expect(buildFindingsExport({}, { security: null, performance: null, redis: null })).toBeNull()
   })
@@ -139,7 +180,7 @@ describe('dependency, impact and score exports (#24509)', () => {
             ['loop/c.py', 'loop/d.py'],
           ],
           external_dependencies: [{ package: 'requests', usage_count: 4 }],
-          modules: [{ path: 'mod/a.py', import_count: 2 }],
+          modules: [{ path: 'mod/a.py', imports: ['os', 'sys'] }],
           import_relationships: [{ source: 'mod/a.py', target: 'requests' }],
           summary: { circular_dependency_count: 70, external_dependency_count: 1, total_modules: 1 },
         },
@@ -148,9 +189,10 @@ describe('dependency, impact and score exports (#24509)', () => {
     )
     const md = await exported('dependencies', data, 'md')
     expect(md).toContain('This file holds 2 of 70.')
-    expect(md).toContain('| high | loop/a.py <-> loop/b.py |')
-    expect(md).toContain('loop/c.py <-> loop/d.py')
+    expect(md).toContain('| high | loop/a.py ↔ loop/b.py |')
+    expect(md).toContain('loop/c.py ↔ loop/d.py')
     expect(md).toContain('| requests | 4 |')
+    expect(md).toContain('| mod/a.py | 2 |')
     expect(md).toContain('| mod/a.py | requests |')
     expect(md).toContain('Atlas project (atlas)')
     expect(md).toContain(RAN_AT)
@@ -188,7 +230,7 @@ describe('dependency, impact and score exports (#24509)', () => {
         },
         performance: null, redis: null, health: null, quality: null, code_health: null,
         suggestions: [
-          { id: 's1', type: 'refactoring', priority: 'high', title: 'split it', description: 'too long', impact: '' },
+          { id: 's1', type: 'refactoring', priority: 'high', title: 'split it', description: 'too long', impact: 'shorter' },
         ],
         findings: buildFindingsExport(
           { security: {} },
@@ -202,7 +244,10 @@ describe('dependency, impact and score exports (#24509)', () => {
     )
     const md = await exported('code-intelligence', data, 'md')
     expect(md).toContain(`| Security | 61 | C | 8 | 40 | ${RAN_AT} |`)
-    expect(md).toContain('split it')
+    expect(md).toContain('| split it | too long | shorter |')
+    expect(md).toContain('## Not in this file')
+    expect(md).toContain('- Quality Score')
+    expect(md).toContain('- Performance Issues')
     expect(md.match(/stored-\d+\.py/g)).toHaveLength(50)
     expect(md).toContain('Only the newest 50 stored analyses are listed.')
     expect(md).toContain('security message 0')

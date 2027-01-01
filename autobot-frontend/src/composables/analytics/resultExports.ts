@@ -32,6 +32,8 @@ export interface FindingsRunMeta {
   /** How many findings the run says it found; the file holds `held` of them. */
   found?: number
   files_analyzed?: number
+  /** The last run of this list failed; `ran_at` and the rows are then those of an earlier one. */
+  failed?: boolean
 }
 
 export interface FindingsRun extends FindingsRunMeta {
@@ -41,13 +43,24 @@ export interface FindingsRun extends FindingsRunMeta {
   findings: AnyFinding[]
 }
 
+/**
+ * Code quoted from the scanned files, which the page does not show and which can hold a credential, so no
+ * export carries it. Each file that had such rows says so in `omitted_fields`.
+ */
+export const OMITTED_FIELDS = ['current_code', 'optimized_code', 'before', 'after']
+
+function withoutCode<T extends object>(row: T): T {
+  return Object.fromEntries(Object.entries(row).filter(([key]) => !OMITTED_FIELDS.includes(key))) as T
+}
+
 export interface CodeFindingsExport {
   source_id?: string
   source_name?: string
+  omitted_fields: string[]
   lists: FindingsRun[]
 }
 
-/** The lists that have both a run and its rows; `null` when no list has been loaded. */
+/** The lists that have run: with their rows, or named as failed. `null` when no list has run. */
 export function buildFindingsExport(
   runs: Partial<Record<FindingsList, FindingsRunMeta>>,
   rows: Record<FindingsList, AnyFinding[] | null>,
@@ -56,11 +69,12 @@ export function buildFindingsExport(
   for (const list of ['security', 'performance', 'redis'] as const) {
     const run = runs[list]
     const findings = rows[list]
-    if (!run || !findings) continue
-    lists.push({ ...run, list, found: run.found ?? findings.length, held: findings.length, findings })
+    if (!run || (!findings && !run.failed)) continue
+    const kept = (findings ?? []).map(withoutCode)
+    lists.push({ ...run, list, found: run.found ?? kept.length, held: kept.length, findings: kept })
   }
   if (lists.length === 0) return null
-  return { source_id: lists[0].source_id, lists }
+  return { source_id: lists[0].source_id, omitted_fields: OMITTED_FIELDS, lists }
 }
 
 export type DependencyExport = DependencyGraph & {
@@ -116,9 +130,26 @@ export interface IntelligenceScoresExport {
   history_limited: boolean
   trends: StoredAnalyses['trends']
   findings: FindingsRun[]
+  /** What the section can show and this file does not hold, as `SCORE_PARTS` names. */
+  not_included: string[]
+  omitted_fields: string[]
 }
 
-type ScoreParts = Omit<IntelligenceScoresExport, 'history' | 'history_limited' | 'trends' | 'source_name'>
+type ScoreParts = Omit<
+  IntelligenceScoresExport,
+  'history' | 'history_limited' | 'trends' | 'source_name' | 'not_included' | 'omitted_fields'
+>
+
+function notIncluded(parts: ScoreParts, stored: StoredAnalyses | null): string[] {
+  const cards = ['security', 'performance', 'redis', 'health', 'quality'] as const
+  const lists = ['security', 'performance', 'redis'] as const
+  return [
+    ...cards.filter((card) => !parts[card]).map((card) => `score:${card}`),
+    ...lists.filter((list) => !parts.findings.some((run) => run.list === list)).map((list) => `findings:${list}`),
+    // the comparison of two files lives in the history panel only
+    stored ? 'comparison' : 'history',
+  ]
+}
 
 /** `null` when the section shows nothing at all. */
 export function buildScoresExport(parts: ScoreParts, stored: StoredAnalyses | null): IntelligenceScoresExport | null {
@@ -129,6 +160,9 @@ export function buildScoresExport(parts: ScoreParts, stored: StoredAnalyses | nu
   if (!shown.some(Boolean) && !parts.suggestions.length && !history.length && !parts.findings.length) return null
   return {
     ...parts,
+    suggestions: parts.suggestions.map(withoutCode),
+    not_included: notIncluded(parts, stored),
+    omitted_fields: OMITTED_FIELDS,
     history,
     history_limited: history.length >= ANALYSIS_HISTORY_LIMIT,
     trends: stored?.trends ?? [],

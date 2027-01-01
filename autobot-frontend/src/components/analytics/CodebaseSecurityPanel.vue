@@ -11,7 +11,7 @@
         ({{ props.totalFindings.toLocaleString() }} findings)
       </span>
       <div class="section-actions">
-        <SectionExportButtons v-if="hasFindings" @export="(fmt) => emit('export', fmt)" />
+        <SectionExportButtons v-if="hasFindings || props.exportable" @export="(fmt) => emit('export', fmt)" />
         <button
           @click="showFileScanModal = true"
           class="action-btn"
@@ -119,6 +119,8 @@ interface Props {
   findingsLoading: boolean
   analysisLoading: boolean
   totalFindings: number
+  /** A run has answered or failed, so there is something to export even with no finding. */
+  exportable?: boolean
 }
 
 const props = defineProps<Props>()

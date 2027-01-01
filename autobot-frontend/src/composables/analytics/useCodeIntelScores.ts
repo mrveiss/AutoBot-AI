@@ -185,6 +185,10 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
       },
     }
   }
+  // A failed run keeps what the earlier one said, so the export can name both.
+  const recordFailure = (list: FindingsList) => {
+    findingsRuns.value = { ...findingsRuns.value, [list]: { ...findingsRuns.value[list], failed: true } }
+  }
 
   const securityFindingsEndpoint = useFetchEndpoint<
     Schemas['SecurityAnalyzeResultResponse'],
@@ -197,6 +201,7 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
     body: () => ({}),
     pickData: (r) => (r.status === 'success' ? (r.findings ?? []) : []),
     onSuccess: (_rows, r) => recordRun('security', r, r.total_findings, r.summary?.files_analyzed),
+    onError: () => recordFailure('security'),
   }, { withSourceId })
   const showSecurityDetails = ref(false)
 
@@ -211,6 +216,7 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
     body: () => ({}),
     pickData: (r) => (r.status === 'success' ? (r.findings ?? []) : []),
     onSuccess: (_rows, r) => recordRun('performance', r, r.total_findings, r.summary?.files_analyzed),
+    onError: () => recordFailure('performance'),
   }, { withSourceId })
   const showPerformanceDetails = ref(false)
 
@@ -225,6 +231,7 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
     body: () => ({}),
     pickData: (r) => (r.status === 'success' ? (r.optimizations ?? []) : []),
     onSuccess: (_rows, r) => recordRun('redis', r, r.summary?.total_optimizations, r.summary?.files_analyzed),
+    onError: () => recordFailure('redis'),
   }, { withSourceId })
   const showRedisDetails = ref(false)
 

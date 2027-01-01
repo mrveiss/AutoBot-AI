@@ -148,7 +148,7 @@
         :redis-findings="codeIntelRedisFindings"
         :findings-loading="codeIntelFindingsLoading"
         :analysis-loading="codeIntelLoading"
-        :total-findings="codeIntelTotalFindings"
+        :total-findings="codeIntelTotalFindings" :exportable="!!codeFindingsExport"
         @run-analysis="runCodeIntelligenceAnalysis"
         @scan-file="handleFileScan"
         @export="(fmt: string) => exportSection('code-findings', fmt as 'md' | 'json')"
