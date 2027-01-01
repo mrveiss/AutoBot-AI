@@ -20,10 +20,9 @@ from autobot_shared.redis_client import get_redis_client
 from autobot_shared.redis_utils import delete_if_holder
 from autobot_shared.user_management.login_eligibility import usable_account_criteria
 from chat_history import ChatHistoryManager
-from models.approval import ApprovalComment
 from security.session_owner_errors import SessionOwnerUnreadable
 from security.session_ownership import SessionOwnershipValidator, build_owner_metadata
-from services.approval_execution import register_post_approval_action
+from services.approval_execution import add_system_comment, register_post_approval_action
 from services.approval_four_eyes import is_self_approval
 from services.audit.outcome import FAILED, SUCCESS, record_control_attempt, record_control_outcome
 from services.audit_logger import audit_log
@@ -95,11 +94,6 @@ async def _audit_skipped(approval: "Approval", session_id: str, **details: objec
         resource=session_id,
         details={"approval_id": str(approval.id), **details},
     )
-
-
-async def _comment(approval: "Approval", session: "AsyncSession", body: str) -> None:
-    session.add(ApprovalComment(approval_id=approval.id, author="system", author_type="system", body=body))
-    await session.commit()
 
 
 async def _write_owner(manager, session_id: str, owner: str, user_id: str) -> None:
@@ -203,12 +197,13 @@ async def execute_owner_assign(approval: "Approval", session: "AsyncSession") ->
     held_before = await validator.get_session_owner(session_id)
     existing = await _owner_elsewhere(manager, validator, session_id, owner)
     if existing:
-        await _comment(approval, session, f"Session {session_id} already belongs to {existing}; nothing changed.")
+        note = f"Session {session_id} already belongs to {existing}; nothing changed."
+        await add_system_comment(approval, session, note)
         await _audit_skipped(approval, session_id, stage="skipped", existing_owner=existing)
         return
     attempt = await _attempt(approval, manager, validator, held_before is None, user_id, self_approved)
     note = " (self-approved)" if self_approved else ""
-    await _comment(approval, session, f"Session {session_id} now belongs to {owner}{note}.")
+    await add_system_comment(approval, session, f"Session {session_id} now belongs to {owner}{note}.")
     await record_control_outcome(attempt, SUCCESS, details={"stage": "success"})
 
 
