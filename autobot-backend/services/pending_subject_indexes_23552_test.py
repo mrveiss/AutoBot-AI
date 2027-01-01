@@ -39,6 +39,7 @@ _SUBJECTS = {
     "uq_approvals_pending_ai_line_change": (_PLANLESS, {**_PLANLESS, "plan_ref": "p"}, None),
     "uq_approvals_pending_code_source_removal_retry": ({}, None, _COMPANY),
     "uq_approvals_pending_attachment_orphan_files": ({}, None, None),
+    "uq_approvals_pending_code_index_legacy_removal": ({"collection": "a"}, {"collection": "b"}, None),
 }
 
 
@@ -161,6 +162,20 @@ async def test_two_sessions_filing_a_backfill_leave_one_row(sessions, monkeypatc
 
     assert second.id == first.id and len(await _rows(sessions)) == 1
     assert second.context["preview"] == {"missing": 2}
+
+
+async def test_two_runs_proposing_the_legacy_removal_leave_one_row(sessions, monkeypatch) -> None:
+    from api.codebase_analytics import collection_retirement, legacy_removal
+
+    client = SimpleNamespace(get_collection_or_none=AsyncMock(return_value=object()))
+    holdings = collection_retirement.LegacyHoldings(ids=frozenset(), registered=frozenset(), folders=frozenset())
+    monkeypatch.setattr(collection_retirement, "index_client", AsyncMock(return_value=client))
+    monkeypatch.setattr(collection_retirement, "legacy_holdings", AsyncMock(return_value=holdings))
+    assert await legacy_removal.propose_legacy_removal() is not None
+    _blind_once(monkeypatch)
+
+    assert await legacy_removal.propose_legacy_removal() is None
+    assert len(await _rows(sessions)) == 1
 
 
 async def test_two_sessions_filing_a_line_change_leave_one_row(sessions, monkeypatch) -> None:

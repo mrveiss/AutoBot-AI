@@ -10,7 +10,7 @@ only asks. Approving it runs :func:`execute_legacy_removal`, which checks again 
 the collection, that it holds no more folder analyses than the approver was told, and copies any run record
 that exists only there before deleting it.
 
-Two runs finishing together can each raise a proposal (no unique index). Approving the second removes nothing.
+One proposal can be pending: of two runs finishing together, the unique index refuses the second one's.
 """
 
 from __future__ import annotations

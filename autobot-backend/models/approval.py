@@ -525,6 +525,12 @@ PENDING_SUBJECT_INDEXES = {
             # the sweep reads only its own requests, so another requester's row never blocks it
             (Approval.context["kind"].astext, Approval.requested_by_agent),
         ),
+        (
+            "uq_approvals_pending_code_index_legacy_removal",
+            "action",
+            "code_index_legacy_removal",
+            (Approval.context["collection"].astext,),
+        ),
     )
 }
 for _name, (_where, _keys) in PENDING_SUBJECT_INDEXES.items():

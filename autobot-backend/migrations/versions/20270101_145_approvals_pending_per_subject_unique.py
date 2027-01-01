@@ -73,6 +73,12 @@ _INDEXES = (
         "attachment_orphan_files",
         ("(context ->> 'kind')", "requested_by_agent"),
     ),
+    (
+        "uq_approvals_pending_code_index_legacy_removal",
+        "action",
+        "code_index_legacy_removal",
+        ("(context ->> 'collection')",),
+    ),
 )
 
 

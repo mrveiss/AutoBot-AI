@@ -176,6 +176,7 @@ INDEX_MARKERS: dict[str, tuple[tuple[str, str], ...]] = {
         ("approvals", "uq_approvals_pending_ai_line_change"),
         ("approvals", "uq_approvals_pending_code_source_removal_retry"),
         ("approvals", "uq_approvals_pending_attachment_orphan_files"),
+        ("approvals", "uq_approvals_pending_code_index_legacy_removal"),
     ),
     # the column alone would stamp 132 applied on a schema that has it without the (path, generation) index
     "20261215_132": (("llc_workspace_leases", "uq_llc_workspace_leases_path_generation"),),
