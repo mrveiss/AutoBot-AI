@@ -219,3 +219,13 @@ Old variable names are aliased in `design-tokens.css` for gradual migration:
 - [ ] Light and dark theme both tested
 - [ ] Color contrast ≥ 4.5:1 (WCAG AA)
 - [ ] Hover/focus/active states use token variants
+
+## Rendered contrast check (#21745)
+
+`autobot-frontend/tests/contrast/` opens the built app in a browser with a stubbed backend and measures six labels on
+primary fills (About tile, Marketplace count badge, active mobile navigation row, profile avatar, System status primary
+button, a user chat message) under the five themes and under the eight accents in light and dark. It requires 4.5:1
+(3:1 for large text) and 7:1 in the two high contrast themes. A label that is missing, translucent, on a gradient or not
+on the primary fill fails. CI runs it as the `Rendered contrast check` job of `_gate-frontend-test.yml` and uploads the
+ratio tables as the `rendered-contrast-ratios` artifact. Locally: `npm run build-only`, then `npm run test:contrast`.
+The WCAG maths for this and the stylesheet specs is `src/test/wcagContrast.ts`.

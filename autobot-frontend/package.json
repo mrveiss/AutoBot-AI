@@ -29,6 +29,7 @@
     "test:playwright:report": "playwright show-report",
     "test:visual": "playwright test --config playwright.visual.config.ts",
     "test:visual:update": "playwright test --config playwright.visual.config.ts --update-snapshots",
+    "test:contrast": "playwright test --config playwright.contrast.config.ts",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "test:all": "run-s test:unit test:integration test:playwright",
     "build-only": "vite build",

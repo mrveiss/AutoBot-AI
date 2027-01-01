@@ -52,6 +52,7 @@ pnpm-lock.yaml
 /playwright-report/
 /blob-report/
 /playwright/.cache/
+/contrast-report/
 
 # Coverage reports
 coverage/
