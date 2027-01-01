@@ -17,4 +17,8 @@ export interface SourceCard {
   domain: string
   recommendation: string | null
   decision: 'accepted' | 'rejected' | null
+  /** Set by Accept (#18745): waiting for the server, why it refused, or that the page was there already. */
+  accepting?: boolean
+  acceptError?: string | null
+  alreadyStored?: boolean
 }

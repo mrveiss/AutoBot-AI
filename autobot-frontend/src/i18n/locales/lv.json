@@ -2283,6 +2283,15 @@
     },
     "chromaExplorer": {
       "subtitle": "Pārlūkot un meklēt vektoru kolekcijas"
+    },
+    "research": {
+      "accepting": "Pievieno…",
+      "alreadyStored": "Jau ir zināšanu bāzē",
+      "acceptFailed": "Avots netika pievienots. Lapa, iespējams, nav sasniedzama, ir noraidīta vai to apturēja satura pārbaude. Mēģiniet vēlreiz.",
+      "acceptForbidden": "Jums nav atļaujas pievienot zināšanu bāzei.",
+      "acceptTooLarge": "Avots netika pievienots: lapa ir lielāka par {max} MB.",
+      "acceptUnsupported": "Avots netika pievienots: adresē nav ne tīmekļa lapas, ne teksta.",
+      "acceptPartial": "Saglabātas tikai {stored} no {total} daļām. Pieņemiet vēlreiz, lai saglabātu pārējās."
     }
   },
   "workflow": {

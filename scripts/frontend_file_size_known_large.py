@@ -63,7 +63,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/components/knowledge/KnowledgeGraph.vue": 2066,
     "autobot-frontend/src/components/knowledge/KnowledgeHealth.vue": 925,
     "autobot-frontend/src/components/knowledge/KnowledgePersistenceDialog.vue": 888,  # #18819+#18849 one import (-1)
-    "autobot-frontend/src/components/knowledge/KnowledgeResearchPanel.vue": 1189,
+    "autobot-frontend/src/components/knowledge/KnowledgeResearchPanel.vue": 974,  # #18745: 1189 -> 974 (card split out)
     "autobot-frontend/src/components/knowledge/KnowledgeSystemDocs.vue": 846,
     "autobot-frontend/src/components/knowledge/KnowledgeVerificationQueue.vue": 772,
     "autobot-frontend/src/components/knowledge/SystemKnowledgeManager.vue": 1018,  # #19906: 1034 -> 1018

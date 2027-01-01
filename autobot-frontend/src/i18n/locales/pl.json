@@ -2306,6 +2306,15 @@
     },
     "chromaExplorer": {
       "subtitle": "Przeglądaj i przeszukuj kolekcje wektorów"
+    },
+    "research": {
+      "accepting": "Dodawanie…",
+      "alreadyStored": "Już jest w bazie wiedzy",
+      "acceptFailed": "Nie dodano źródła. Strona może być niedostępna, odrzucona lub zatrzymana przez kontrolę treści. Spróbuj ponownie.",
+      "acceptForbidden": "Nie masz uprawnień do dodawania do bazy wiedzy.",
+      "acceptTooLarge": "Nie dodano źródła: strona jest większa niż {max} MB.",
+      "acceptUnsupported": "Nie dodano źródła: pod adresem nie ma ani strony internetowej, ani tekstu.",
+      "acceptPartial": "Zapisano tylko {stored} z {total} części. Zaakceptuj ponownie, aby zapisać resztę."
     }
   },
   "workflow": {

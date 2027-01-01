@@ -2660,6 +2660,15 @@
     },
     "chromaExplorer": {
       "subtitle": "Parcourir et rechercher des collections de vecteurs"
+    },
+    "research": {
+      "accepting": "Ajout en cours…",
+      "alreadyStored": "Déjà dans la base de connaissances",
+      "acceptFailed": "La source n'a pas été ajoutée. La page est peut-être inaccessible, refusée ou bloquée par le contrôle du contenu. Réessayez.",
+      "acceptForbidden": "Vous n'êtes pas autorisé à ajouter à la base de connaissances.",
+      "acceptTooLarge": "La source n'a pas été ajoutée : la page dépasse {max} Mo.",
+      "acceptUnsupported": "La source n'a pas été ajoutée : l'adresse ne contient ni page web ni texte.",
+      "acceptPartial": "Seules {stored} parties sur {total} sont enregistrées. Acceptez à nouveau pour enregistrer le reste."
     }
   },
   "workflow": {

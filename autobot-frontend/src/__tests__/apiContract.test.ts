@@ -96,12 +96,6 @@ const FROZEN: FrozenEntry[] = [
     path: '/api/code-intelligence/batch-analyze',
     home: '#18751',
   },
-  {
-    file: 'components/knowledge/KnowledgeResearchPanel.vue',
-    method: 'post',
-    path: '/api/knowledge/verification/approve',
-    home: '#12419',
-  },
 ]
 
 /** Call sites whose path cannot be resolved statically (variable or helper-built paths),

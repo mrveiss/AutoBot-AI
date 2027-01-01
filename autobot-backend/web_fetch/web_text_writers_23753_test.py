@@ -5,6 +5,7 @@
 """Every way that stores web text uses the same content check (#23753). The check is the real one."""
 
 import contextlib
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -14,6 +15,7 @@ from agents.kb_librarian.librarian import KBLibrarian
 from agents.librarian_assistant import LibrarianAssistant
 from agents.web_researcher import WebResearcher
 from api.knowledge import _fetch_and_extract_url
+from autobot_shared.testkit.http_responses import streamed_content
 from knowledge.connectors.models import ConnectorConfig, ContentResult, SourceLeftOut
 from knowledge.connectors.web_crawler import WebCrawlerConnector
 from services.research.models import ExtractedClaim
@@ -110,8 +112,13 @@ async def _crawled_page(text: str) -> list[str]:
 
 async def _added_url(text: str) -> list[str]:
     body = f"<p>{text.replace('<', '&lt;').replace('>', '&gt;')}</p>".encode("utf-8")
-    fetched = AsyncMock(return_value=(200, body, "text/html"))
-    with patch("autobot_shared.security.ssrf_guard.fetch_safe_url", fetched):
+    page = SimpleNamespace(status=200, headers={"Content-Type": "text/html"}, content=streamed_content(body))
+
+    @contextlib.asynccontextmanager
+    async def fetched(*_args, **_kwargs):
+        yield page
+
+    with patch("autobot_shared.security.ssrf_guard.pinned_request_with_redirects", fetched):
         try:
             content, _title = await _fetch_and_extract_url(URL, "")
         except HTTPException:

@@ -3103,6 +3103,15 @@
     },
     "chromaExplorer": {
       "subtitle": "Explorar y buscar colecciones de vectores"
+    },
+    "research": {
+      "accepting": "Añadiendo…",
+      "alreadyStored": "Ya está en la base de conocimiento",
+      "acceptFailed": "No se añadió la fuente. Puede que la página no sea accesible, se haya rechazado o la haya detenido la comprobación de contenido. Inténtalo de nuevo.",
+      "acceptForbidden": "No tienes permiso para añadir a la base de conocimiento.",
+      "acceptTooLarge": "No se añadió la fuente: la página supera los {max} MB.",
+      "acceptUnsupported": "No se añadió la fuente: la dirección no contiene una página web ni texto.",
+      "acceptPartial": "Solo se han guardado {stored} de {total} partes. Vuelve a aceptar para guardar el resto."
     }
   },
   "workflow": {

@@ -28,12 +28,8 @@
 # --- #12378: misc aspirational calls, no backend ---
 # Re-verified in #12894 against a route table built from current source: these
 # have no surviving route that serves the same resource, so they remain
-# unimplemented-endpoint entries, NOT renames. `/api/knowledge/verification/
-# approve` in particular is not the same capability as the real
-# `/api/knowledge_base/verification/{fact_id}/approve`: the caller approves a
-# research SOURCE (posts {source_url, title}, no fact_id), not a pending fact.
+# unimplemented-endpoint entries, NOT renames.
 /api/multimodal/health
-/api/knowledge/verification/approve
 /api/knowledge_base/documents/{p}/similar
 
 # --- #12364: analytics/code-intelligence redesign, deferred ---

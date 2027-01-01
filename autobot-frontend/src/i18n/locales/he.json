@@ -416,7 +416,17 @@
       "statusReady": "Ready to research",
       "statusSearching": "Searching with {engine}...",
       "statusStarting": "Starting research...",
-      "statusStopped": "Research stopped"
+      "statusStopped": "Research stopped",
+      "accepting": "מוסיף…",
+      "alreadyStored": "כבר קיים במאגר הידע",
+      "acceptFailed": "המקור לא נוסף. ייתכן שהדף אינו נגיש, נדחה או נעצר בבדיקת התוכן. נסו שוב.",
+      "acceptForbidden": "אין לכם הרשאה להוסיף למאגר הידע.",
+      "acceptTooLarge": "המקור לא נוסף: הדף גדול מ-{max} מגה-בייט.",
+      "acceptUnsupported": "המקור לא נוסף: בכתובת הזו אין דף אינטרנט או טקסט.",
+      "acceptPartial": "רק {stored} מתוך {total} חלקים נשמרו. אשרו שוב כדי לשמור את השאר.",
+      "accept": "אישור",
+      "acceptTitle": "הוספת המקור הזה למאגר הידע",
+      "accepted": "אושר"
     },
     "watchFolders": {
       "description": "קבצים חדשים מתיקיות במעקב נקלטים אוטומטית למאגר הידע שלך.",

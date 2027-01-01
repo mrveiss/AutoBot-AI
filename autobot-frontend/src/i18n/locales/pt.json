@@ -2306,6 +2306,15 @@
     },
     "chromaExplorer": {
       "subtitle": "Navegar e pesquisar coleções de vetores"
+    },
+    "research": {
+      "accepting": "A adicionar…",
+      "alreadyStored": "Já está na base de conhecimento",
+      "acceptFailed": "A fonte não foi adicionada. A página pode estar inacessível, ter sido recusada ou travada pela verificação de conteúdo. Tente novamente.",
+      "acceptForbidden": "Não tem permissão para adicionar à base de conhecimento.",
+      "acceptTooLarge": "A fonte não foi adicionada: a página tem mais de {max} MB.",
+      "acceptUnsupported": "A fonte não foi adicionada: o endereço não contém uma página web nem texto.",
+      "acceptPartial": "Apenas {stored} de {total} partes estão guardadas. Aceite novamente para guardar o resto."
     }
   },
   "workflow": {

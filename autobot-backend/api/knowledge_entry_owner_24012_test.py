@@ -157,7 +157,7 @@ def test_the_count_is_split_by_category() -> None:
 @pytest.mark.asyncio
 async def test_a_page_whose_body_times_out_is_a_failed_fetch() -> None:
     """#24260: the body is read to the end now, so the total timeout can end it."""
-    with patch("autobot_shared.security.ssrf_guard.fetch_safe_url", AsyncMock(side_effect=TimeoutError)):
+    with patch("autobot_shared.security.ssrf_guard.pinned_request_with_redirects", MagicMock(side_effect=TimeoutError)):
         with pytest.raises(HTTPException) as refused:
             await mod._fetch_and_extract_url("https://example.com/p", "")
 

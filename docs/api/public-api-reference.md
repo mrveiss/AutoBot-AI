@@ -446,7 +446,10 @@ Upload a document file to the knowledge base.
 
 ### POST /knowledge_base/url
 
-Add content from a URL.
+Add content from a URL. Needs an administrator. The page is fetched by the server (public addresses only;
+up to five redirects are followed, and each address on the way is checked); a web page, plain text or JSON is
+taken, up to `AUTOBOT_WEB_FETCH_MAX_BYTES` (10 MB unless set). The entry keeps the address sent, not the one a
+redirect ended at.
 
 **Headers:** `Authorization: Bearer <token>`
 
@@ -467,9 +470,13 @@ Add content from a URL.
 ```json
 {
   "success": true,
+  "status": "success",
   "message": "URL content added to knowledge base"
 }
 ```
+
+`status` is `duplicate` when the same page with the same title was already stored. Refusals: `400` (address
+refused, too many redirects, page not reachable, or content check), `413` (too large), `415` (not a page, text or JSON).
 
 ### POST /knowledge_base/query
 

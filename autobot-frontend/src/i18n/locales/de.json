@@ -3169,6 +3169,15 @@
     },
     "chromaExplorer": {
       "subtitle": "Vektorsammlungen durchsuchen und erkunden"
+    },
+    "research": {
+      "accepting": "Wird hinzugefügt…",
+      "alreadyStored": "Bereits in der Wissensdatenbank",
+      "acceptFailed": "Die Quelle wurde nicht hinzugefügt. Die Seite ist möglicherweise nicht erreichbar, wurde abgelehnt oder von der Inhaltsprüfung gestoppt. Versuchen Sie es erneut.",
+      "acceptForbidden": "Sie dürfen nichts zur Wissensdatenbank hinzufügen.",
+      "acceptTooLarge": "Die Quelle wurde nicht hinzugefügt: Die Seite ist größer als {max} MB.",
+      "acceptUnsupported": "Die Quelle wurde nicht hinzugefügt: Unter der Adresse liegt weder eine Webseite noch Text.",
+      "acceptPartial": "Nur {stored} von {total} Teilen sind gespeichert. Akzeptieren Sie erneut, um den Rest zu speichern."
     }
   },
   "workflow": {

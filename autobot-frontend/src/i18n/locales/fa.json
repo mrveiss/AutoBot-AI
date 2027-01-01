@@ -416,7 +416,17 @@
       "statusReady": "Ready to research",
       "statusSearching": "Searching with {engine}...",
       "statusStarting": "Starting research...",
-      "statusStopped": "Research stopped"
+      "statusStopped": "Research stopped",
+      "accepting": "در حال افزودن…",
+      "alreadyStored": "از قبل در پایگاه دانش موجود است",
+      "acceptFailed": "منبع افزوده نشد. ممکن است صفحه در دسترس نباشد، رد شده باشد یا بررسی محتوا آن را متوقف کرده باشد. دوباره تلاش کنید.",
+      "acceptForbidden": "اجازه افزودن به پایگاه دانش را ندارید.",
+      "acceptTooLarge": "منبع افزوده نشد: صفحه بزرگ‌تر از {max} مگابایت است.",
+      "acceptUnsupported": "منبع افزوده نشد: در این نشانی نه صفحه وب هست و نه متن.",
+      "acceptPartial": "فقط {stored} از {total} بخش ذخیره شده است. برای ذخیره بقیه دوباره بپذیرید.",
+      "accept": "پذیرفتن",
+      "acceptTitle": "افزودن این منبع به پایگاه دانش",
+      "accepted": "پذیرفته شد"
     },
     "watchFolders": {
       "description": "فایل‌های جدید از پوشه‌های تحت نظارت به‌طور خودکار وارد پایگاه دانش شما می‌شوند.",

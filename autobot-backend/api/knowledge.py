@@ -59,6 +59,7 @@ from api.knowledge_chunked_upload import router as chunked_upload_router
 from api.knowledge_docs_filter import _filter_docs, _paginate_docs, _sort_docs
 from api.knowledge_office_upload import OFFICE_EXTENSIONS, extract_office_upload, verified_upload_extension
 from api.knowledge_upload_limit import router as upload_limit_router
+from api.knowledge_url_page import already_stored, fetch_page
 from api.queued_transcription import QUEUED_RESPONSES, queued_knowledge_link, queued_knowledge_upload
 from api.schemas_knowledge import (
     AddFactsRequest,
@@ -150,6 +151,8 @@ from services.kb_wipe_request import request_kb_wipe
 from services.knowledge.stats_service import fetch_kb_core_stats  # Issue #11554 canonical stats
 from utils.kb_validation import KB_READ_ERRORS, raise_kb_unavailable
 from utils.path_validation import contains_path_traversal
+from web_fetch.content_types import BodyKind, page_from_body
+from web_fetch.profile import IngestProfile
 
 # =============================================================================
 # Issue #549: Pydantic Models for Knowledge Ingestion Endpoints
@@ -678,17 +681,22 @@ async def add_text_to_knowledge(
 # =============================================================================
 
 
-async def _store_fact_in_kb(kb, content: str, metadata: dict) -> str:
+async def _store_fact_in_kb(kb, content: str, metadata: dict, ingested: dict | None = None) -> str:
     """Store all of *content* under *metadata* and return the fact id (#549); see :func:`ingest_whole_in_kb`."""
-    return (await ingest_whole_in_kb(kb, content, metadata))["fact_id"]
+    result = await ingest_whole_in_kb(kb, content, metadata)
+    if ingested is not None:
+        ingested.update(result)
+    return result["fact_id"]
 
 
-async def _store_entry_of_caller(req: Request, kb, content: str, metadata: dict, user: dict | None = None) -> str:
+async def _store_entry_of_caller(
+    req: Request, kb, content: str, metadata: dict, user: dict | None = None, ingested: dict | None = None
+) -> str:
     """Store an entry the signed-in person adds, as theirs unless *metadata* names an owner, and audit it (#24012)."""
     user = user or get_auth_middleware().get_user_from_request(req)
     owned = with_owner(metadata, user)
     with entry_write_scope(owned, user):
-        fact_id, refused = await stored_or_refused(_store_fact_in_kb(kb, content, owned))
+        fact_id, refused = await stored_or_refused(_store_fact_in_kb(kb, content, owned, ingested))
     audit_record(
         user_id=require_principal_id(user),
         action=AuditAction.KNOWLEDGE_ADD,
@@ -921,29 +929,14 @@ async def add_facts_to_knowledge(
 
 
 async def _fetch_and_extract_url(url: str, fallback_title: str) -> "tuple[str, str]":
-    """Return (content, title) of a page as it may be stored; public hosts only, no redirects (#6533, #23753)."""
-    import aiohttp
-
-    from autobot_shared.security.ssrf_guard import SSRFError, fetch_safe_url
-
-    # Imported locally rather than at module scope: `config` is already a local name in add_watch_folder (a
-    # WatchFolderConfig), so a module-level import would be silently shadowed there. Kept outside the try so an
-    # ImportError surfaces as itself instead of as a fetch failure.
-    from autobot_shared.ssot_config import config
+    """Return (content, title) of a page as it may be stored (#6533, #23753); :func:`fetch_page` has the limits."""
     from web_fetch.ingest import storable_page_text
 
-    try:
-        status, body_bytes, _ = await fetch_safe_url(url, timeout=config.timeout.default_request)
-    except SSRFError:
-        raise HTTPException(status_code=400, detail="Request failed")
-    except (aiohttp.ClientError, TimeoutError):  # the total timeout can end the body read
-        raise HTTPException(status_code=400, detail="Failed to fetch URL")
-
-    if status != 200:
-        raise HTTPException(status_code=400, detail=f"HTTP {status}")
-
-    html_content = body_bytes.decode("utf-8", errors="replace")
-    content, extracted_title = _sanitize_html_content(html_content)  # safe HTML parser, not regex (#549)
+    body, content_type, kind = await fetch_page(url)
+    if kind is BodyKind.HTML:
+        content, extracted_title = _sanitize_html_content(body)  # safe HTML parser, not regex (#549)
+    else:  # text and JSON are kept as they are, not parsed as a page
+        _, extracted_title, content = page_from_body(body, content_type, IngestProfile.DOCUMENT, url)
     content = await storable_page_text(content, url, fallback_title or extracted_title)
     if content is None:
         raise HTTPException(status_code=400, detail="Not stored: the page has no text or failed the content check")
@@ -979,12 +972,13 @@ async def add_url_to_knowledge(
 
     logger.info("Fetching content from URL: %s", request.url)
 
-    # SSRF validation + fetch handled in _fetch_and_extract_url via fetch_safe_url (#6533)
+    # SSRF validation + fetch handled in _fetch_and_extract_url in fetch_page (#6533)
     content, title = await _fetch_and_extract_url(request.url, request.title or "")
 
     url_metadata: dict = {
         "title": title,
         "source": request.url,
+        "url": request.url,  # the field the other web sources name their address in
         "category": request.category,
         "tags": request.tags,
         "type": "url",
@@ -993,14 +987,17 @@ async def add_url_to_knowledge(
     if request.board_id and request.board_id != "__global__":
         url_metadata["board_id"] = request.board_id
 
-    fact_id = await _store_entry_of_caller(req, kb_to_use, content, url_metadata)
+    ingested: dict = {}
+    fact_id = await _store_entry_of_caller(req, kb_to_use, content, url_metadata, ingested=ingested)
+    duplicate = already_stored(ingested)
 
     return AddUrlResponse(
         success=True,
+        status="duplicate" if duplicate else "success",
         document_id=fact_id,
         title=title,
         content=content[:100] + "..." if len(content) > 100 else content,
-        message=f"URL content added ({len(content)} chars)",
+        message="This page is already stored" if duplicate else f"URL content added ({len(content)} chars)",
     )
 
 

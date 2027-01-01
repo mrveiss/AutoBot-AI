@@ -39,6 +39,19 @@ A sidebar on the left lists all available sections.
 
 <!-- Screenshot: Upload form with title, category, and tags -->
 
+## Accepting Research Sources
+
+In **Research** (`/knowledge/research`), **Accept** on a source card adds that source to the knowledge base.
+AutoBot fetches the page itself and stores its text, not the summary shown on the card, on the selected board.
+
+- The card says **Accepted** only once the page is stored.
+- **Already in the knowledge base** means the same page with the same title was there before.
+- If the page cannot be added, the card says why and stays open, so you can try again or reject it.
+
+Adding needs an administrator. Pages over 10 MB (unless configured otherwise), files other than web pages,
+text or JSON, and addresses that are not public are refused. Redirects are followed (up to five), as long as
+each one leads to a public web address.
+
 ## Searching Knowledge
 
 1. Go to the **Browser** (`/knowledge/browser`).

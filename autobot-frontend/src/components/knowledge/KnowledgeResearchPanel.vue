@@ -19,6 +19,8 @@ import ApiClient from '@/utils/ApiClient'
 import { getBackendWsUrl, getApiBase } from '@/config/ssot-config'
 import { createLogger } from '@/utils/debugUtils'
 import InteractiveScreenshot from '@/components/browser/InteractiveScreenshot.vue'
+import ResearchSourceCard from './ResearchSourceCard.vue'
+import { useAcceptResearchSource } from '@/composables/knowledge/useAcceptResearchSource'
 import { useUserStore } from '@/stores/useUserStore'
 import { useWebSocket } from '@/composables/useWebSocket'
 import { buildAuthenticatedWsSubprotocols } from '@/utils/buildAuthenticatedWsUrl'
@@ -27,8 +29,6 @@ import type { Board, SourceCard } from './knowledgeResearchTypes'
 
 const logger = createLogger('KnowledgeResearchPanel')
 
-// Accept returns with its route (#18745); until then its button is hidden and acceptSource sends nothing.
-const ACCEPT_SOURCE_ENABLED = false
 const userStore = useUserStore()
 
 const { t } = useI18n()
@@ -197,13 +197,6 @@ function _extractDomain(url: string): string {
   }
 }
 
-function scoreColor(score: number | null): string {
-  if (score === null) return 'var(--text-muted)'
-  if (score >= 0.8) return 'var(--ok-fg)'
-  if (score >= 0.6) return 'var(--warn-fg)'
-  return 'var(--alert-text)'
-}
-
 // ── WebSocket research session ─────────────────────────────────────────────
 
 function _buildWsUrl(): string {
@@ -305,16 +298,10 @@ async function _emitAnnotationFeedback(
   }
 }
 
+const { acceptIntoKnowledge } = useAcceptResearchSource(() => selectedBoardId.value)
+
 async function acceptSource(card: SourceCard): Promise<void> {
-  if (!ACCEPT_SOURCE_ENABLED) return
-  card.decision = 'accepted'
-  try {
-    const body = { source_url: card.url, title: card.title }
-    await ApiClient.post<Record<string, unknown>>(`${getApiBase()}/knowledge/verification/approve`, body)
-  } catch (e) {
-    logger.warn('Accept source API call failed (non-critical):', e)
-  }
-  await _emitAnnotationFeedback(card, 'accepted')
+  if (await acceptIntoKnowledge(card)) await _emitAnnotationFeedback(card, 'accepted')
 }
 
 async function rejectSource(card: SourceCard): Promise<void> {
@@ -479,59 +466,13 @@ onUnmounted(() => {
           </div>
 
           <!-- Cards -->
-          <div
+          <ResearchSourceCard
             v-for="card in sources"
             :key="card.url"
-            class="source-card"
-            :class="{
-              'source-card--accepted': card.decision === 'accepted',
-              'source-card--rejected': card.decision === 'rejected',
-            }"
-          >
-            <div class="card-header">
-              <span class="card-domain">{{ card.domain }}</span>
-              <span
-                v-if="card.score !== null"
-                class="card-score"
-                :style="{ color: scoreColor(card.score) }"
-              >
-                {{ (card.score * 100).toFixed(0) }}%
-              </span>
-            </div>
-
-            <p class="card-title">{{ card.title }}</p>
-
-            <p v-if="card.snippet" class="card-snippet">{{ card.snippet }}</p>
-
-            <div class="card-footer">
-              <a :href="card.url" target="_blank" rel="noopener noreferrer" class="card-link">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                    d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-                </svg>
-                {{ $t('knowledge.research.open') }}
-              </a>
-
-              <div class="card-actions" v-if="!card.decision">
-                <button v-if="ACCEPT_SOURCE_ENABLED" class="btn-accept" @click="acceptSource(card)" :title="$t('knowledge.research.acceptTitle')">
-                  <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
-                  </svg>
-                  {{ $t('knowledge.research.accept') }}
-                </button>
-                <button class="btn-reject" @click="rejectSource(card)" :title="$t('knowledge.research.rejectTitle')">
-                  <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-                  </svg>
-                  {{ $t('knowledge.research.reject') }}
-                </button>
-              </div>
-
-              <span v-else class="card-decision" :class="`card-decision--${card.decision}`">
-                {{ card.decision === 'accepted' ? $t('knowledge.research.accepted') : $t('knowledge.research.rejected') }}
-              </span>
-            </div>
-          </div>
+            :card="card"
+            @accept="acceptSource(card)"
+            @reject="rejectSource(card)"
+          />
         </div>
       </div>
 
@@ -859,150 +800,6 @@ onUnmounted(() => {
   justify-content: center;
 }
 
-/* ── Source card ─────────────────────────────────────────────────────────── */
-
-.source-card {
-  background: var(--bg-tertiary);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-  padding: var(--spacing-3);
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-2);
-  transition: border-color var(--duration-150);
-}
-
-.source-card--accepted {
-  border-color: var(--color-success);
-  background: var(--color-success-bg, rgba(34,197,94,0.05));
-}
-
-.source-card--rejected {
-  border-color: var(--border-default);
-  opacity: 0.5;
-}
-
-.card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-2);
-}
-
-.card-domain {
-  font-size: var(--text-xs);
-  color: var(--info-fg);
-  font-family: var(--font-mono);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 220px;
-}
-
-.card-score {
-  font-size: var(--text-xs);
-  font-weight: 700;
-  flex-shrink: 0;
-}
-
-.card-title {
-  font-size: var(--text-sm);
-  font-weight: 500;
-  color: var(--text-primary);
-  margin: var(--spacing-0);
-  line-height: 1.4;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.card-snippet {
-  font-size: var(--text-xs);
-  color: var(--text-secondary);
-  margin: var(--spacing-0);
-  line-height: 1.5;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.card-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-2);
-  flex-wrap: wrap;
-}
-
-.card-link {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-1);
-  font-size: var(--text-xs);
-  color: var(--text-muted);
-  text-decoration: none;
-  transition: color var(--duration-150);
-}
-
-.card-link:hover {
-  color: var(--info-fg);
-}
-
-.card-actions {
-  display: flex;
-  gap: var(--spacing-1-5);
-}
-
-.btn-accept,
-.btn-reject {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-1);
-  padding: 3px 10px;
-  border-radius: var(--radius-sm);
-  font-size: var(--text-xs);
-  font-weight: 500;
-  cursor: pointer;
-  transition: background var(--duration-150), color var(--duration-150);
-}
-
-.btn-accept {
-  background: var(--color-success-bg, rgba(34,197,94,0.1));
-  color: var(--ok-fg);
-  border: 1px solid var(--color-success);
-}
-
-.btn-accept:hover {
-  background: var(--color-success);
-  color: var(--text-on-success);
-}
-
-.btn-reject {
-  background: var(--color-error-bg);
-  color: var(--alert-text);
-  border: 1px solid var(--color-error-border);
-}
-
-.btn-reject:hover {
-  background: var(--color-error-solid);
-  color: var(--kresearch-on-accent);
-}
-
-.card-decision {
-  font-size: var(--text-xs);
-  font-weight: 600;
-}
-
-.card-decision--accepted {
-  color: var(--ok-fg);
-}
-
-.card-decision--rejected {
-  color: var(--text-muted);
-}
-
 /* ── Right panel ─────────────────────────────────────────────────────────── */
 
 .panel-right {
@@ -1087,18 +884,6 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   background: var(--bg-primary);
-}
-
-.screenshot-img {
-  display: block;
-  max-width: 100%;
-  height: auto;
-  object-fit: contain;
-  transition: opacity var(--duration-200);
-}
-
-.screenshot-img--loading {
-  opacity: 0.6;
 }
 
 .viewport-empty {
