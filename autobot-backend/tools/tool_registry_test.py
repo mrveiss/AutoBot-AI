@@ -152,7 +152,8 @@ async def test_agent_kb_tools_never_return_another_users_private_fact(call):
 
 @pytest.mark.asyncio
 async def test_system_read_tools_work_through_get_tool_registry_without_worker_node(monkeypatch):
-    """#22267: the system-info tool returns real data from the production singleton (service list: unit test below)."""
+    """#22267: both system-read tools return data from the production singleton; the service list is faked."""
+    from system_integration import SystemIntegration
     from tools.tool_registry import get_tool_registry
 
     registry = get_tool_registry()
@@ -163,6 +164,16 @@ async def test_system_read_tools_work_through_get_tool_registry_without_worker_n
 
     assert info["status"] == "success"
     assert "os_type" in info["result"]
+
+    fake = create_autospec(SystemIntegration, instance=True)
+    services = [{"Name": "ssh", "Status": "active"}]
+    fake.list_services.return_value = {"status": "success", "services": services}
+    monkeypatch.setattr(registry, "_system_integration", fake)  # no real systemctl
+
+    listed = await registry.list_system_services()
+
+    assert listed["status"] == "success"
+    assert listed["result"] == services
 
 
 @pytest.mark.asyncio

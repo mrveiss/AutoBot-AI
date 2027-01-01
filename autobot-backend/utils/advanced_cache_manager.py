@@ -7,7 +7,6 @@ Advanced Redis-based Caching Manager
 Implements intelligent caching strategies for different data types
 """
 
-import asyncio
 import hashlib
 import inspect
 import json
@@ -20,6 +19,7 @@ from typing import Any, Callable, Dict, List
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client, get_redis_client
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.single_flight import SingleFlight
 from autobot_shared.ssot_constants import TTL_24_HOURS
 from constants.ttl_constants import TTL_1_HOUR, TTL_5_MINUTES
 
@@ -202,8 +202,8 @@ class AdvancedCacheManager:
         self.stats_prefix = "autobot:cache:stats:"
         self._redis_client_initialized = False
 
-        # Lock for thread-safe async Redis client initialization
-        self._lock = asyncio.Lock()
+        # Concurrent first uses share one async Redis client setup
+        self._redis_flight: SingleFlight[None, None] = SingleFlight()
 
         # Cache configurations for different data types
         self.cache_configs = {
@@ -236,23 +236,21 @@ class AdvancedCacheManager:
             logger.warning("AdvancedCacheManager initialized without Redis - caching disabled")
 
     async def _ensure_redis_client(self):
-        """Ensure async Redis client is initialized (thread-safe)"""
-        # Fast path: check without lock first
-        if self._redis_client_initialized:
-            return
+        """Set the async Redis client up once, whatever the outcome.
 
-        # Slow path: acquire lock and double-check
-        async with self._lock:
-            if self._redis_client_initialized:
-                return  # Another coroutine initialized while we waited
-            try:
-                self.redis_client = await get_async_redis_client()
-                self._redis_client_initialized = True
-                logger.debug("Async Redis client initialized successfully")
-            except Exception as e:
-                logger.error("Failed to initialize async Redis client: %s", e)
-                self.redis_client = None
-                self._redis_client_initialized = True  # Prevent retry loops
+        A repeat is not cheap: until the circuit breaker opens, each attempt runs the pool's retries
+        with backoff, and this sits in front of every cache read and write.
+        """
+        if not self._redis_client_initialized:
+            await self._redis_flight.run(None, self._open_redis_client)
+
+    async def _open_redis_client(self) -> None:
+        try:
+            self.redis_client = await get_async_redis_client()
+        except Exception as e:
+            logger.error("Failed to initialize async Redis client: %s", e)
+            self.redis_client = None
+        self._redis_client_initialized = True
 
     def _make_cache_key(self, data_type: str, key: str, user_id: str | None = None) -> str:
         """Generate hierarchical cache key"""

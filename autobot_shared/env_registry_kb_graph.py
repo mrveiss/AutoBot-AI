@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Knowledge-graph bucket-section AUTOBOT_* environment variable registrations (#20945), plus the Chroma
 write-lease ones (#20992), the category quarantine index rebuild one (#21957) and the category stale-id
-sweep ones (#22223), and the paged-read / IVFPQ-build ones (#23426).
+sweep ones (#22223), the paged-read / IVFPQ-build ones (#23426) and the documentation orphan ones (#24433).
 
 Sibling of ``env_registry_knowledge`` (which sat at the 600-line ceiling), imported by
 ``env_registry`` itself like every split module, so registration happens whenever it loads.
@@ -325,5 +325,26 @@ register_env_var(
             "uvicorn's graceful wait and shares what the unit's stop timeout leaves with every other shutdown step."
         ),
         component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KNOWLEDGE_ORPHAN_MAX_SHARE",
+        type=float,
+        default=0.25,
+        description="Orphaned share of documentation entries above which the nightly clean-up removes none (#24433).",
+        component="knowledge",
+        range=(0.0, 1.0),
+    )
+)
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KNOWLEDGE_ORPHAN_ALWAYS_REMOVE_FILES",
+        type=int,
+        default=3,
+        description="Orphaned files up to this count are removed whatever their share of the index (#24433).",
+        component="knowledge",
+        range=(0, 100),
     )
 )
