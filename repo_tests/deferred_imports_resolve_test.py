@@ -27,7 +27,10 @@ from pathlib import Path
 
 import pytest
 from repo_tests import cross_module_symbol_binding as xmod
+from repo_tests._reach import declare
 from repo_tests.embedded_python_dependency_declared_test import _is_declared
+
+from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _BACKEND = xmod.REPO_ROOT / "autobot-backend"
 _EXTERNAL_CHECKED = ("api", "services")
@@ -42,6 +45,35 @@ _KNOWN_BROKEN = {
 
 def _is_test_file(rel: Path) -> bool:
     return rel.name.endswith("_test.py") or rel.name.startswith("test_") or "tests" in rel.parts
+
+
+def _product_files(root: Path) -> list[Path]:
+    """The backend python files whose function bodies are swept."""
+    backend = root / "autobot-backend"
+    found = []
+    for path in sorted(backend.rglob("*.py")):
+        rel = path.relative_to(backend)
+        if not xmod.SKIP.intersection(rel.parts) and not _is_test_file(rel):
+            found.append(path)
+    return found
+
+
+def _tracked_backend_python(root: Path) -> list[str]:
+    try:
+        return tracked_paths(root, "autobot-backend/*.py")
+    except EmptyEnumeration:
+        return []
+
+
+#: About half the tracked backend python is product code; the rest is tests.
+REACH = declare(
+    "deferred-import-swept-files",
+    discover=_product_files,
+    what="backend python files",
+    min_fraction=0.4,
+    reference=lambda root: len(_tracked_backend_python(root)),
+    roots=("autobot-backend/",),
+)
 
 
 def _is_first_party(top: str) -> bool:
@@ -133,18 +165,18 @@ def _offences(node: ast.stmt, guarded: bool, check_external: bool) -> list[str]:
 def _sweep() -> tuple[list[tuple[str, str, int]], int]:
     """((file, missing target, line), ...) and the number of function-body imports looked at."""
     found: list[tuple[str, str, int]] = []
-    seen = 0
-    for path in sorted(_BACKEND.rglob("*.py")):
+    seen = parsed = 0
+    for path in REACH.examined(xmod.REPO_ROOT):
         rel = path.relative_to(_BACKEND)
-        if xmod.SKIP.intersection(rel.parts) or _is_test_file(rel):
-            continue
         tree = xmod.parse(path)
         if tree is None:
             continue
+        parsed += 1
         for node, guarded in _deferred_sites(tree):
             seen += 1
             for target in _offences(node, guarded, rel.parts[0] in _EXTERNAL_CHECKED):
                 found.append((rel.as_posix(), target, node.lineno))
+    REACH.completed(parsed, xmod.REPO_ROOT)
     return found, seen
 
 
