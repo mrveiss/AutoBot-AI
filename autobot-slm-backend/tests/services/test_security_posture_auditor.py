@@ -14,9 +14,11 @@ Covers:
 - audit_fleet_security_posture: creates events and dedups against open findings.
 """
 
+import asyncio
 import importlib.util
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -27,7 +29,7 @@ if str(_slm_root) not in sys.path:
     sys.path.insert(0, str(_slm_root))
 
 # The slm-backend conftest stubs `models`/`services` as MagicMocks for API tests,
-# but this module's logic depends on the real SecurityEventSeverity enum. Load the
+# but this module's logic depends on the real SlmSecurityEvent model. Load the
 # real models.database (self-contained: stdlib + sqlalchemy only), swap it in while
 # executing the auditor, then restore the stub so sibling test files are unaffected.
 _real_md_spec = importlib.util.spec_from_file_location("models.database", _slm_root / "models" / "database.py")
@@ -114,6 +116,15 @@ class TestSensitivePortsSanity:
 
         assert spa.SENSITIVE_PORTS[config.port.chromadb] == ("chromadb", "high")
 
+    def test_redis_is_watched_on_its_default_and_on_the_configured_port(self, monkeypatch):
+        """#17551: the table is built on import, so the module is loaded again with another port."""
+        ports = SimpleNamespace(redis=7001, chromadb=7002)
+        monkeypatch.setattr("autobot_shared.ssot_config.config", SimpleNamespace(port=ports))
+        monkeypatch.setitem(sys.modules, "models.database", _real_md)
+        auditor = importlib.util.module_from_spec(_spec)
+        _spec.loader.exec_module(auditor)
+        assert auditor.SENSITIVE_PORTS[7001] == auditor.SENSITIVE_PORTS[6379] == ("redis", "high")
+
 
 class _RecordingEvent:
     """Stand-in for the SlmSecurityEvent model (stubbed by the slm conftest).
@@ -186,3 +197,24 @@ class TestAuditFleet:
         assert created == 1
         assert len(session.added) == 1
         assert session.added[0].raw_data["port"] == 5432
+
+
+def test_one_cycle_runs_both_audits_even_when_the_first_fails(monkeypatch):
+    """#17551: the port audit and the Redis check do not depend on each other."""
+    ran = []
+
+    async def ports():
+        ran.append("ports")
+        raise RuntimeError("no database")
+
+    async def redis():
+        ran.append("redis")
+        spa._auditor_running = False  # the loop ends after this cycle
+        return 1
+
+    monkeypatch.setattr(spa, "audit_fleet_security_posture", ports)
+    monkeypatch.setattr(spa, "audit_open_redis", redis)
+    monkeypatch.setattr(spa, "_AUDIT_INTERVAL_SECONDS", 0)
+    monkeypatch.setattr(spa, "_auditor_running", False)
+    asyncio.run(asyncio.wait_for(spa._auditor_loop(), timeout=5))
+    assert ran == ["ports", "redis"]

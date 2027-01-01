@@ -31,50 +31,51 @@
     redis_host: >-
       {{ hostvars[groups['database'][0]]['ansible_host']
          | default('127.0.0.1') }}
-    redis_port: 6379
 
   tasks:
-    - name: Determine this host service ID
-      ansible.builtin.set_fact:
-        this_service_id: >-
-          {%- if inventory_hostname in groups['backend'] -%}main-backend
-          {%- elif inventory_hostname in groups['frontend'] -%}frontend
-          {%- elif inventory_hostname in groups['npu'] -%}npu-worker
-          {%- elif inventory_hostname in groups['database'] -%}redis-stack
-          {%- elif inventory_hostname in groups['aiml'] -%}ai-stack
-          {%- elif inventory_hostname in groups['browser'] -%}browser-service
-          {%- else -%}unknown{%- endif -%}
+    - name: Determine the services of this host
+      ansible.builtin.include_role:
+        name: service_auth
+        tasks_from: service-ids.yml
+        apply:
+          tags: [validate]
       tags: [validate]
 
     - name: Check current key file exists
       ansible.builtin.stat:
-        path: "{{ service_auth_keys_dir }}/{{ this_service_id }}.env"
-      register: _pre_key_file
-      when: this_service_id != 'unknown'
+        path: "{{ service_auth_keys_dir }}/{{ service_id }}.env"
+      register: _pre_key_files
+      loop: "{{ service_ids }}"
+      loop_control:
+        loop_var: service_id
       tags: [validate]
 
     - name: Warn if current key file is missing
       ansible.builtin.debug:
         msg: >-
-          WARNING: No existing key file for {{ this_service_id }}.
+          WARNING: No existing key file for {{ key_file.service_id }}.
           This is expected for first-time deployment.
-      when:
-        - this_service_id != 'unknown'
-        - not (_pre_key_file.stat.exists | default(false))
+      loop: "{{ _pre_key_files.results }}"
+      loop_control:
+        loop_var: key_file
+        label: "{{ key_file.service_id }}"
+      when: not (key_file.stat.exists | default(false))
       tags: [validate]
 
     - name: Backup current key file before rotation
       ansible.builtin.copy:
-        src: "{{ service_auth_keys_dir }}/{{ this_service_id }}.env"
-        dest: "{{ service_auth_keys_dir }}/{{ this_service_id }}.env.pre-rotate"
+        src: "{{ service_auth_keys_dir }}/{{ key_file.service_id }}.env"
+        dest: "{{ service_auth_keys_dir }}/{{ key_file.service_id }}.env.pre-rotate"
         remote_src: true
         mode: "0600"
         owner: autobot
         group: autobot
       diff: false  # the file carries secrets (#20941)
-      when:
-        - this_service_id != 'unknown'
-        - _pre_key_file.stat.exists | default(false)
+      loop: "{{ _pre_key_files.results }}"
+      loop_control:
+        loop_var: key_file
+        label: "{{ key_file.service_id }}"
+      when: key_file.stat.exists | default(false)
       tags: [validate]
 
 # ======================================================================
@@ -96,7 +97,6 @@
     redis_host: >-
       {{ hostvars[groups['database'][0]]['ansible_host']
          | default('127.0.0.1') }}
-    redis_port: 6379
 
   tasks:
     - name: Display rotation information
@@ -247,72 +247,81 @@
     redis_host: >-
       {{ hostvars[groups['database'][0]]['ansible_host']
          | default('127.0.0.1') }}
-    redis_port: 6379
 
   tasks:
-    - name: Determine this host service ID
-      ansible.builtin.set_fact:
-        this_service_id: >-
-          {%- if inventory_hostname in groups['backend'] -%}main-backend
-          {%- elif inventory_hostname in groups['frontend'] -%}frontend
-          {%- elif inventory_hostname in groups['npu'] -%}npu-worker
-          {%- elif inventory_hostname in groups['database'] -%}redis-stack
-          {%- elif inventory_hostname in groups['aiml'] -%}ai-stack
-          {%- elif inventory_hostname in groups['browser'] -%}browser-service
-          {%- else -%}unknown{%- endif -%}
+    - name: Determine the services of this host
+      ansible.builtin.include_role:
+        name: service_auth
+        tasks_from: service-ids.yml
+        apply:
+          tags: [verify]
       tags: [verify]
 
     - name: Verify key file exists on VM
       ansible.builtin.stat:
-        path: "{{ service_auth_keys_dir }}/{{ this_service_id }}.env"
-      register: key_file_stat
-      when: this_service_id != 'unknown'
+        path: "{{ service_auth_keys_dir }}/{{ service_id }}.env"
+      register: key_file_stats
+      loop: "{{ service_ids }}"
+      loop_control:
+        loop_var: service_id
       tags: [verify]
 
     - name: Verify key file is recent (updated within last 10 minutes)
       ansible.builtin.assert:
         that:
-          - key_file_stat.stat.exists
-          - (ansible_facts['date_time'].epoch | int) - (key_file_stat.stat.mtime | int) < 600
+          - key_file.stat.exists
+          - (ansible_facts['date_time'].epoch | int) - (key_file.stat.mtime | int) < 600
         fail_msg: >-
-          Key file for {{ this_service_id }} is missing or stale
+          Key file for {{ key_file.service_id }} is missing or stale
           (older than 10 minutes)
-      when: this_service_id != 'unknown'
+      loop: "{{ key_file_stats.results }}"
+      loop_control:
+        loop_var: key_file
+        label: "{{ key_file.service_id }}"
       tags: [verify]
 
     - name: Verify key exists in Redis
       ansible.builtin.command:
         cmd: >-
           redis-cli -h {{ redis_host }} -p {{ redis_port }}
-          exists service:key:{{ this_service_id }}
-      register: redis_key_check
+          exists service:key:{{ service_id }}
+      register: redis_key_checks
       changed_when: false
       delegate_to: localhost
-      when: this_service_id != 'unknown'
+      loop: "{{ service_ids }}"
+      loop_control:
+        loop_var: service_id
       tags: [verify]
 
     - name: Assert key present in Redis
       ansible.builtin.assert:
         that:
-          - "'1' in redis_key_check.stdout"
+          - "'1' in key_check.stdout"
         fail_msg: >-
-          Key for {{ this_service_id }} NOT found in Redis.
+          Key for {{ key_check.service_id }} NOT found in Redis.
           Run key generation again.
-      when: this_service_id != 'unknown'
+      loop: "{{ redis_key_checks.results }}"
+      loop_control:
+        loop_var: key_check
+        label: "{{ key_check.service_id }}"
       tags: [verify]
 
     - name: Remove pre-rotation backup (rotation succeeded)
       ansible.builtin.file:
-        path: "{{ service_auth_keys_dir }}/{{ this_service_id }}.env.pre-rotate"
+        path: "{{ service_auth_keys_dir }}/{{ service_id }}.env.pre-rotate"
         state: absent
-      when: this_service_id != 'unknown'
+      loop: "{{ service_ids }}"
+      loop_control:
+        loop_var: service_id
       tags: [verify]
 
     - name: Display verification result
       ansible.builtin.debug:
         msg: >-
-          {{ this_service_id }}: Key file OK, Redis key OK
-      when: this_service_id != 'unknown'
+          {{ service_id }}: Key file OK, Redis key OK
+      loop: "{{ service_ids }}"
+      loop_control:
+        loop_var: service_id
       tags: [verify]
 
 # ======================================================================

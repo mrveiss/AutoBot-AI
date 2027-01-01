@@ -19,7 +19,7 @@ import logging
 import os
 import time
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Awaitable, Callable, Dict, List
 
 import aiohttp
 
@@ -97,6 +97,7 @@ class BackendTelemetryClient:
         self._npu_available = False
         self._loaded_models: List[str] = []
         self._metrics: Dict[str, Any] = {}
+        self._figures: Callable[[], Awaitable[Dict[str, Any]]] | None = None
 
         # Retry configuration
         self._retry_delay = 5
@@ -147,6 +148,13 @@ class BackendTelemetryClient:
             await self._session.close()
 
         logger.info("Backend telemetry stopped")
+
+    def report_from(self, figures: Callable[[], Awaitable[Dict[str, Any]]]) -> None:
+        """Ask *figures* before every heartbeat, for the arguments of :meth:`update_metrics` (#24126).
+
+        Figures set once at the start would tell the backend 0 finished tasks for as long as the worker runs.
+        """
+        self._figures = figures
 
     def update_metrics(
         self,
@@ -246,6 +254,8 @@ class BackendTelemetryClient:
         if not self._session:
             return False
 
+        if self._figures is not None:
+            self.update_metrics(**await self._figures())
         uptime = time.time() - self._start_time
 
         heartbeat_data = {
@@ -360,7 +370,7 @@ _telemetry_lock = asyncio.Lock()
 _telemetry_client: BackendTelemetryClient | None = None
 
 
-def _load_service_credentials(config: dict) -> tuple[str | None, str | None]:
+def load_service_credentials(config: dict) -> tuple[str | None, str | None]:
     """
     Load service authentication credentials.
 
@@ -493,7 +503,7 @@ async def get_telemetry_client(config: dict) -> BackendTelemetryClient | None:
         worker_url = f"http://{local_ip}:{port}"
 
         # Issue #255: Load service authentication credentials
-        service_id, service_key = _load_service_credentials(config)
+        service_id, service_key = load_service_credentials(config)
 
         _telemetry_client = BackendTelemetryClient(
             backend_host=backend_host,

@@ -63,12 +63,7 @@ describe('SecurityView audit-log pagination (#12044)', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    // Load the first page of audit logs via the tab (onTabChange -> fetch page 1).
-    const auditTab = wrapper.findAll('button').find((b) => b.text() === 'Audit Logs')
-    expect(auditTab).toBeTruthy()
-    await auditTab!.trigger('click')
-    await flushPromises()
-
+    // The route opens the audit tab, which loads its first page.
     expect(getAuditLogs).toHaveBeenCalledTimes(1)
     expect(getAuditLogs.mock.calls[0][0]).toBe(1)
 
@@ -86,9 +81,6 @@ describe('SecurityView audit-log pagination (#12044)', () => {
 
   it('disables Previous on the first page', async () => {
     const wrapper = mountView()
-    await flushPromises()
-    const auditTab = wrapper.findAll('button').find((b) => b.text() === 'Audit Logs')
-    await auditTab!.trigger('click')
     await flushPromises()
 
     const prevBtn = wrapper.findAll('button').find((b) => b.text() === 'Previous')

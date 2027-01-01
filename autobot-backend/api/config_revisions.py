@@ -15,12 +15,12 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.schemas_system import ConfigRevisionResponse
+from api.settings_config import require_settings_admin
 from api.user_management.dependencies import get_db_session
-from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, PassThroughError, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.models.pagination import PaginationParams
-from services.config_revision_service import ConfigRevisionService
+from services.config_revision_service import ConfigRevisionService, redact_secrets
 from services.config_rollback import UnsupportedRollbackTarget
 
 logger = get_logger(__name__)
@@ -31,13 +31,16 @@ router = APIRouter()
 
 
 def _to_response(revision) -> ConfigRevisionResponse:
-    """Convert a ConfigRevision ORM object to response schema (#1404)."""
+    """Convert a ConfigRevision ORM object to response schema (#1404).
+
+    Masked again here: a row stored before #23909 still holds nested credentials.
+    """
     return ConfigRevisionResponse(
         id=str(revision.id),
         entity_type=revision.entity_type,
         entity_id=revision.entity_id,
-        before_config=revision.before_config,
-        after_config=revision.after_config,
+        before_config=redact_secrets(revision.before_config),
+        after_config=redact_secrets(revision.after_config),
         changed_keys=revision.changed_keys or [],
         source=revision.source,
         created_by=revision.created_by,
@@ -52,6 +55,7 @@ def _to_response(revision) -> ConfigRevisionResponse:
 @router.get(
     "/config-revisions/{entity_type}/{entity_id}",
     response_model=List[ConfigRevisionResponse],
+    dependencies=[Depends(require_settings_admin)],  # as the settings routes (#23909)
 )
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -62,7 +66,6 @@ async def list_revisions(
     entity_type: str,
     entity_id: str,
     pagination: PaginationParams = Depends(),
-    current_user: dict = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ):
     """List revision history for an entity, newest first (#1404)."""
@@ -79,6 +82,7 @@ async def list_revisions(
 @router.get(
     "/config-revisions/{entity_type}/{entity_id}/{revision_id}",
     response_model=ConfigRevisionResponse,
+    dependencies=[Depends(require_settings_admin)],  # as the settings routes (#23909)
 )
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -89,7 +93,6 @@ async def get_revision(
     entity_type: str,
     entity_id: str,
     revision_id: uuid.UUID,
-    current_user: dict = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ):
     """Get a specific revision with diff metadata (#1404)."""
@@ -122,7 +125,7 @@ async def rollback_to_revision(
     entity_type: str,
     entity_id: str,
     revision_id: uuid.UUID,
-    current_user: dict = Depends(get_current_user),
+    actor: str = Depends(require_settings_admin),
     session: AsyncSession = Depends(get_db_session),
 ):
     """Roll back entity config to a prior revision (#1404).
@@ -131,7 +134,6 @@ async def rollback_to_revision(
     action is part of the audit trail (#18478). Unknown entities return 400.
     """
     svc = ConfigRevisionService(session)
-    username = current_user.get("username", "unknown")
     target = await svc.get_revision(revision_id)
     if target is not None and (target.entity_type, target.entity_id) != (entity_type, entity_id):
         raise HTTPException(
@@ -139,7 +141,7 @@ async def rollback_to_revision(
             detail=f"Revision {revision_id} does not belong to {entity_type}/{entity_id}",
         )
     try:
-        new_revision = await svc.rollback_to_revision(revision_id, username)
+        new_revision = await svc.rollback_to_revision(revision_id, actor)
     except UnsupportedRollbackTarget as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     except PassThroughError:

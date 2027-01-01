@@ -59,10 +59,10 @@ Issue GH#4459: Web push notifications for async task completion
           <span class="toggle-text">
             <template v-if="loading">
               <BaseSpinner size="sm" />
-              {{ subscribed ? 'Disabling…' : 'Enabling…' }}
+              {{ $t(subscribed ? 'settings.pushNotifications.disabling' : 'settings.pushNotifications.enabling') }}
             </template>
             <template v-else>
-              {{ subscribed ? 'On' : 'Off' }}
+              {{ $t(subscribed ? 'settings.pushNotifications.on' : 'settings.pushNotifications.off') }}
             </template>
           </span>
         </button>
@@ -145,7 +145,7 @@ async function handleToggle() {
   gap: var(--spacing-2);
   padding: var(--spacing-3) var(--spacing-4);
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
   border: 1px solid var(--color-error);
   border-radius: var(--radius-md);
   font-size: var(--text-sm);
@@ -167,7 +167,7 @@ async function handleToggle() {
   gap: var(--spacing-2);
   padding: var(--spacing-3) var(--spacing-4);
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
   border: 1px solid var(--color-warning);
   border-radius: var(--radius-md);
   font-size: var(--text-sm);
@@ -282,10 +282,10 @@ async function handleToggle() {
 }
 
 .status-icon.ok {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .status-icon.info {
-  color: var(--color-info, var(--color-primary));
+  color: var(--info-fg);
 }
 </style>

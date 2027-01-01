@@ -12,13 +12,14 @@ Issue #424: Added periodic task for incremental man page updates.
 
 import asyncio
 import fnmatch
-import os
 import time
 from pathlib import Path
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.worker_loop import run_in_worker_loop
 from celery_app import celery_app
+from knowledge.doc_orphans import ROOT_UNREADABLE_REASON, OrphanScan, scan_orphans, still_missing
+from knowledge.source_file import root_problem
 from tasks.man_page_indexing import run_man_page_indexing
 from type_defs.common import Metadata
 
@@ -153,16 +154,16 @@ async def _reindex_stats() -> dict:
     from knowledge_base import KnowledgeBase
 
     kb = KnowledgeBase()
-    await kb.initialize()
+    if not await kb.initialize():
+        raise RuntimeError("Knowledge base initialization failed")
     return await kb.get_stats()
 
 
 def _run_async_in_loop(coro):
     """Run an async coroutine on the worker's persistent loop (helper for Celery tasks).
 
-    The async Redis pools are created once on that loop and reused by every task
-    (#20887). They are deliberately NOT reset per call: a reset abandons live
-    pools and builds a new one per task (the #10936 workaround this replaces).
+    The async Redis pools are created once on that loop and reused by every task (#20887). They are deliberately NOT
+    reset per call: a reset abandons live pools and builds a new one per task (the #10936 workaround this replaces).
     """
     return run_in_worker_loop(coro)
 
@@ -461,103 +462,75 @@ def full_man_page_index(
 # =========================================================================
 
 
-def _collect_orphan_doc_ids(collection) -> tuple[list[str], list[str], int]:
-    """Scan ChromaDB collection and return IDs whose file paths no longer exist.
+def _cleanup_result(scanned: int, removed: int, dry_run: bool, paths: list, reason: str = "") -> dict:
+    """The orphan clean-up's answer; with *reason* it is a skip that removed nothing."""
+    result = {"status": "skipped" if reason else "success", "scanned": scanned, "removed": removed}
+    if reason:
+        result["reason"] = reason
+    return {**result, "dry_run": dry_run, "sample_removed_paths": paths[:10]}
 
-    Args:
-        collection: ChromaDB collection object.
 
-    Returns:
-        Tuple of (orphan_ids, orphan_paths, scanned_count).
-    """
-    from utils.chromadb_client import get_all_paginated
-
-    page = get_all_paginated(collection, include=["metadatas"])
-    ids = page.get("ids") or []
-    metadatas = page.get("metadatas") or []
-    scanned = len(ids)
-
-    orphan_ids: list[str] = []
-    orphan_paths: list[str] = []
-
-    for doc_id, meta in zip(ids, metadatas):
-        if not meta:
-            continue
-        # Accept either "file_path" (DocIndexerService) or legacy "path" keys
-        path = meta.get("file_path") or meta.get("path")
-        if not path:
+def _delete_orphans(collection, scan: OrphanScan, root: Path, batch_size: int = 500) -> tuple[int, bool]:
+    """Delete in batches; (entries removed, whether a batch failed). A failed batch does not stop the rest."""
+    removed, failed = 0, False
+    for i in range(0, len(scan.ids), batch_size):
+        # A file restored since the scan keeps its entries.
+        batch = still_missing(scan.ids[i : i + batch_size], scan.paths[i : i + batch_size], root)
+        if not batch:
             continue
         try:
-            if not os.path.exists(path):
-                orphan_ids.append(doc_id)
-                orphan_paths.append(path)
-        except (OSError, ValueError) as e:
-            logger.warning("Path check failed for %s: %s", path, e)
+            collection.delete(ids=batch)
+            removed += len(batch)
+        except Exception as e:
+            logger.error("Failed to delete orphan batch (size=%d): %s", len(batch), e)
+            failed = True
+    return removed, failed
 
-    return orphan_ids, orphan_paths, scanned
+
+def _remove_orphans(collection, root: Path, dry_run: bool) -> dict:
+    """Scan below *root* and remove what lost its file, unless the scan cannot be believed (#24433)."""
+    if problem := root_problem(root):
+        logger.warning("Orphan cleanup removes nothing: %s", problem)
+        return _cleanup_result(0, 0, dry_run, [], ROOT_UNREADABLE_REASON)
+    scan = scan_orphans(collection, root)
+    if reason := scan.refusal():
+        logger.warning("Orphan cleanup removes nothing: %d of %d entries look orphaned", len(scan.ids), scan.judged)
+        return _cleanup_result(scan.scanned, 0, dry_run, scan.paths, reason)
+    if dry_run:
+        for path in scan.paths:
+            logger.info("[dry_run] Would remove orphan document: %s", path)
+        return _cleanup_result(scan.scanned, 0, True, scan.paths)
+    removed, failed = _delete_orphans(collection, scan, root)
+    logger.info("cleanup_orphan_documents: scanned=%d removed=%d", scan.scanned, removed)
+    result = _cleanup_result(scan.scanned, removed, False, scan.paths)
+    if failed:
+        result.update(status="partial" if removed else "failed", reason="delete_failed")
+    return result
 
 
 async def _cleanup_orphan_documents_async(dry_run: bool) -> dict:
     """Async core for cleanup_orphan_documents Celery task."""
     from services.knowledge.doc_indexer import get_doc_indexer_service
 
-    service = get_doc_indexer_service()
+    service = await asyncio.to_thread(get_doc_indexer_service)  # #18998: it reads config
     if not getattr(service, "_initialized", False):
         await service.initialize()
 
     collection = getattr(service, "_collection", None)
     if collection is None:
         logger.warning("DocIndexerService collection unavailable; skipping orphan cleanup")
-        return {
-            "status": "skipped",
-            "reason": "collection_unavailable",
-            "scanned": 0,
-            "removed": 0,
-            "dry_run": dry_run,
-            "sample_removed_paths": [],
-        }
-
-    orphan_ids, orphan_paths, scanned = _collect_orphan_doc_ids(collection)
-
-    if dry_run:
-        for path in orphan_paths:
-            logger.info("[dry_run] Would remove orphan document: %s", path)
-        return {
-            "status": "success",
-            "scanned": scanned,
-            "removed": 0,
-            "dry_run": True,
-            "sample_removed_paths": orphan_paths[:10],
-        }
-
-    removed = 0
-    batch_size = 500
-    for i in range(0, len(orphan_ids), batch_size):
-        batch = orphan_ids[i : i + batch_size]
-        try:
-            collection.delete(ids=batch)
-            removed += len(batch)
-        except Exception as e:
-            logger.error("Failed to delete orphan batch (size=%d): %s", len(batch), e)
-
-    logger.info(
-        "cleanup_orphan_documents: scanned=%d removed=%d",
-        scanned,
-        removed,
-    )
-    return {
-        "status": "success",
-        "scanned": scanned,
-        "removed": removed,
-        "dry_run": False,
-        "sample_removed_paths": orphan_paths[:10],
-    }
+        return _cleanup_result(0, 0, dry_run, [], "collection_unavailable")
+    # The indexer's own root: a file is found the way it was named.
+    return await asyncio.to_thread(_remove_orphans, collection, service._root_dir, dry_run)
 
 
 @celery_app.task(bind=True, name="tasks.cleanup_orphan_documents")
 def cleanup_orphan_documents(self, dry_run: bool = False) -> Metadata:
     """
     Remove ChromaDB document entries whose source file no longer exists.
+
+    Removes nothing, and says why (``reason``), when the documentation root cannot be
+    read or too large a share of the entries looks orphaned (#24433).
 
     Issue #4455: Scheduled nightly cleanup of dangling vectors left behind by
     deleted or moved source files. Metadata field ``file_path`` (or legacy
@@ -569,7 +542,7 @@ def cleanup_orphan_documents(self, dry_run: bool = False) -> Metadata:
 
     Returns:
         Dict with cleanup statistics:
-            - status: 'success' | 'skipped' | 'failed'
+            - status: 'success' | 'partial' | 'skipped' | 'failed'
             - scanned: Number of documents inspected
             - removed: Number of documents deleted
             - dry_run: Whether this was a preview run

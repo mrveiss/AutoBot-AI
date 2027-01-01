@@ -31,6 +31,11 @@ INGESTED_DOCUMENT_VISIBILITY = "system"
 #: What the backfill merges into a fact: the visibility, and a tag to find and reverse it by.
 BACKFILL_MARK = {"visibility": INGESTED_DOCUMENT_VISIBILITY, "visibility_backfill": "16693"}
 
+#: What the backfill did with a candidate. ``updated`` and ``failed`` count by ingestion
+#: class. ``kept_private`` counts by ``source_type/category``, as the owner asked on #16693.
+#: ``skipped`` is a fact that vanished, or whose Redis copy no longer qualifies.
+BACKFILL_OUTCOMES = ("updated", "failed", "skipped", "kept_private")
+
 #: ``source`` values written only by the admin-only population router and the man-page parser.
 _SOURCE_CLASSES = {
     "manual_pages_population": "man_page",
@@ -66,9 +71,19 @@ def ingested_document_class(metadata: Dict[str, Any]) -> Optional[str]:
     return _SOURCE_CLASSES.get(source) if isinstance(source, str) else None
 
 
+def provenance_label(metadata: Dict[str, Any]) -> str:
+    """``source_type/category`` for the backfill report."""
+    return f"{metadata.get('source_type') or '-'}/{metadata.get('category') or '-'}"
+
+
+def is_unowned(metadata: Dict[str, Any]) -> bool:
+    """Nobody owns it or scopes it to an organisation, group, share or board."""
+    return not any(metadata.get(key) for key in _OWNED_OR_SCOPED)
+
+
 def _unclaimed(metadata: Dict[str, Any]) -> bool:
     """No visibility yet, and nobody owns it or scopes it to an organisation, group, share or board."""
-    return not metadata.get("visibility") and not any(metadata.get(key) for key in _OWNED_OR_SCOPED)
+    return not metadata.get("visibility") and is_unowned(metadata)
 
 
 def system_backfill_class(metadata: Dict[str, Any]) -> Optional[str]:

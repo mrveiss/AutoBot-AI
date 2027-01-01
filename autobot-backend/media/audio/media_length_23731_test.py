@@ -18,8 +18,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import numpy as np
 import pytest
 
-from media.audio import decode, disk_reserve, ffmpeg_service, recording_energy
-from media.audio.disk_reserve import AudioTooLongError, DiskReserveError
+from media.audio import decode, disk_reserve, ffmpeg_service, recording_energy, speech_input
+from media.audio.disk_reserve import DiskReserveError
 from media.audio.ffmpeg_service import FFmpegService, FFmpegTimeoutError
 
 _RATE = 10
@@ -59,6 +59,7 @@ def copying_ffmpeg():
     with (
         patch.object(recording_energy, "get_ffmpeg_service", return_value=_CopyingFfmpeg()),
         patch.object(decode, "get_ffmpeg_service", return_value=_CopyingFfmpeg()),
+        patch.object(speech_input, "get_ffmpeg_service", return_value=_CopyingFfmpeg()),  # 10 Hz is decoded
     ):
         yield
 
@@ -144,7 +145,9 @@ async def test_a_long_upload_is_transcribed_without_the_clip_timeout(copying_ffm
     assert _bounded(read_sizes)
 
 
-def test_the_local_provider_takes_a_long_recording_piece_by_piece(tmp_path, monkeypatch, fake_model, read_sizes):
+def test_the_local_provider_takes_a_long_recording_piece_by_piece(
+    tmp_path, monkeypatch, copying_ffmpeg, fake_model, read_sizes
+):
     from voice_processing.providers import whisper_provider
 
     monkeypatch.setenv("AUTOBOT_AUDIO_DECODE_MAX_SECONDS", "60")
@@ -155,7 +158,7 @@ def test_the_local_provider_takes_a_long_recording_piece_by_piece(tmp_path, monk
     def pipe(_inputs, **_kwargs):
         return {"text": "words", "chunks": [{"text": "words", "timestamp": (1.0, 2.0)}]}
 
-    monkeypatch.setattr(whisper_provider, "recorded_pipeline", lambda _loader: (pipe, None))
+    monkeypatch.setattr(whisper_provider, "recorded_pipeline", lambda _loader, _language: (pipe, None))
     segments = whisper_provider.WhisperProvider()._transcribe_blocking(str(path), "en")
 
     assert len(segments) >= 4
@@ -244,16 +247,6 @@ async def test_a_cancelled_decode_leaves_no_file_behind(tmp_path):
     assert process.killed and not out.exists()
 
 
-@pytest.mark.asyncio
-async def test_decoding_stops_as_soon_as_the_file_is_more_than_a_wav_can_hold(tmp_path, monkeypatch):
-    monkeypatch.setattr(ffmpeg_service, "_WAV_MAX_BYTES", 10)
-    monkeypatch.setattr(ffmpeg_service, "_POLL_SECONDS", 0.02)
-    process = _WritingProcess(str(tmp_path / "out.wav"), steps=1, hangs=True)  # would never end by itself
-    with pytest.raises(AudioTooLongError):
-        await _extract(tmp_path, process)
-    assert process.killed
-
-
 def _free(*amounts: int):
     """``disk_usage`` answering each of *amounts* in turn, then the last one for good."""
     left = list(amounts)
@@ -336,59 +329,3 @@ def test_a_quiet_codec_does_not_pass_a_long_recording_as_a_clip():
     header = b"\x1a\x45\xdf\xa3"
     assert decode.may_exceed_clip_limit(header + bytes(20 * 60 * 6000 // 8))  # 20 minutes at 6 kbit/s
     assert not decode.may_exceed_clip_limit(header + bytes(30 * 32000 // 8))  # half a minute at 32 kbit/s
-
-
-_TOO_LONG = "longer than can be decoded into one file \\(about 37 hours\\)"
-
-
-@pytest.fixture
-def tiny_wav_limit(monkeypatch):
-    """Any decoded file is over what "one WAV" holds; ffmpeg is a process that writes it."""
-    monkeypatch.setattr(ffmpeg_service, "_WAV_MAX_BYTES", 10)
-
-    async def spawn(*argv, **_kwargs):
-        return _WritingProcess(argv[-1], steps=1)
-
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
-
-
-@pytest.mark.asyncio
-async def test_too_long_a_recording_is_said_plainly_on_the_knowledge_route(long_wav, tmp_path, tiny_wav_limit):
-    from fastapi import HTTPException
-
-    from api.knowledge_audio import fetch_transcript
-
-    connector = SimpleNamespace(fetch_content=lambda _id: recording_energy.decode_and_measure(long_wav, str(tmp_path)))
-    with pytest.raises(HTTPException, match=_TOO_LONG) as refused:
-        await fetch_transcript(connector, "id")
-    assert refused.value.status_code == 422
-
-
-@pytest.mark.asyncio
-async def test_too_long_a_recording_is_said_plainly_on_the_multimodal_route(tiny_wav_limit):
-    from fastapi import HTTPException
-
-    from api.multimodal_outcome import raise_if_failed
-    from multimodal_processor.models import MultiModalInput
-    from multimodal_processor.processors import voice
-    from multimodal_processor.types import ModalityType
-
-    with (
-        patch.object(voice, "_get_torch", return_value=MagicMock()),
-        patch.object(voice.VoiceProcessor, "_load_models", lambda self: None),
-    ):
-        processor = voice.VoiceProcessor()
-        processor.enabled = True
-        upload = MultiModalInput(
-            input_id="t", modality_type=ModalityType.AUDIO, intent=None, data=_wav_bytes(_LONG_SECONDS)
-        )
-        result = await processor.process(upload)
-
-    with pytest.raises(HTTPException, match=_TOO_LONG):
-        raise_if_failed(result, "process")
-
-
-def test_too_long_a_recording_is_the_stored_reason_of_a_transcriber_run():
-    from transcriber.orchestrator import _failure_reason
-
-    assert "about 37 hours" in _failure_reason(AudioTooLongError())

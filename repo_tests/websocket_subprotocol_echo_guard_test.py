@@ -62,6 +62,10 @@ BACKEND_AUTHENTICATORS: dict[str, tuple[str, ...]] = {
         # #17009: the one call nine formerly unauthenticated endpoints now make; it
         # authenticates and accepts through ``accept_websocket`` itself.
         "open_authenticated_ws",
+        # #14963: the guards that sit on a router, and the function that makes one
+        "ws_guard",
+        "require_ws_terminal",
+        "require_ws_desktop",
     ),
     "autobot-slm-backend": ("_authenticate_websocket_token",),
 }

@@ -57,6 +57,7 @@ const newProvider = reactive<LLMProviderConfig>({
   model: '',
   temperature: 0.7,
   max_tokens: 2048,
+  api_key_set: false,
 })
 
 const newGpuModel = ref('')
@@ -149,6 +150,13 @@ function addProvider(): void {
   newProvider.max_tokens = 2048
   showAddProvider.value = false
   markDirty()
+}
+
+function keyStatus(provider: LLMProviderConfig): string {
+  if (provider.api_key) return t('settings.admin.lLMSettings.keyUnsaved')
+  return provider.api_key_set
+    ? t('settings.admin.lLMSettings.keyStored')
+    : t('settings.admin.lLMSettings.keyNotSet')
 }
 
 function removeProvider(index: number): void {
@@ -349,7 +357,7 @@ onMounted(fetchConfig)
               <span v-if="config.active_provider === provider.name"
                 class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-autobot-pill-info-bg text-autobot-pill-info-fg">{{ $t('settings.admin.lLMSettings.active') }}</span>
               <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium"
-                :class="provider.enabled ? 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg' : 'bg-autobot-bg-tertiary text-autobot-text-secondary'">
+                :class="provider.enabled ? 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg' : 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'">
                 {{ provider.enabled ? $t('settings.admin.lLMSettings.enabled') : $t('settings.admin.lLMSettings.disabled') }}
               </span>
             </div>
@@ -359,6 +367,7 @@ onMounted(fetchConfig)
             <div v-if="provider.model"><span class="font-medium">{{ $t('settings.admin.lLMSettings.model1') }}</span> {{ provider.model }}</div>
             <div v-if="provider.endpoint"><span class="font-medium">{{ $t('settings.admin.lLMSettings.endpoint1') }}</span> {{ provider.endpoint }}</div>
             <div><span class="font-medium">{{ $t('settings.admin.lLMSettings.temperature') }}</span> {{ provider.temperature }}</div>
+            <div><span class="font-medium">{{ $t('settings.admin.lLMSettings.keyStatusLabel') }}</span> {{ keyStatus(provider) }}</div>
           </div>
           <div class="flex items-center gap-2 mt-3 pt-3 border-t border-autobot-border-subtle">
             <button class="text-sm text-autobot-text-link hover:bg-autobot-pill-info-bg hover:text-autobot-pill-info-fg" @click="setActiveProvider(provider.name)">{{ $t('settings.admin.lLMSettings.setActive') }}</button>
@@ -430,7 +439,7 @@ onMounted(fetchConfig)
               @click="config.flash_attention = !config.flash_attention; markDirty()"
               :class="['relative inline-flex h-6 w-11 items-center rounded-full transition-colors',
                 config.flash_attention ? 'bg-autobot-primary' : 'bg-autobot-border-strong']">
-              <span :class="['inline-block h-4 w-4 transform rounded-full bg-white transition-transform',
+              <span :class="['inline-block h-4 w-4 transform rounded-full bg-autobot-bg-secondary transition-transform',
                 config.flash_attention ? 'translate-x-6' : 'translate-x-1']" />
             </button>
           </div>

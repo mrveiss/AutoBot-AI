@@ -15,10 +15,10 @@ Routes:
 """
 
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, StringConstraints
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.user_management.dependencies import get_current_user, require_org_context
@@ -29,7 +29,9 @@ from llc.deps import SESSION_DEP, service_dep
 from user_management.services import TenantContext
 
 from ..exceptions import WipLimitExceeded
+from ..models.sprint import LLCProject, LLCSprint
 from ..services.board import BoardService
+from ..services.delete_guard import load_in_org
 from ..services.work_item_service import InvalidTransition
 from ._common import event_actor, moving_as, refused_transition
 
@@ -43,22 +45,26 @@ _service = service_dep(BoardService)
 # ------------------------------------------------------------------
 
 
+#: A board name is never blank; a new board without one gets the default name of its type.
+BoardName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
 class KanbanBoardRequest(BaseModel):
     company_id: str
     project_id: str
-    name: Optional[str] = None
+    name: Optional[BoardName] = None
 
 
 class SprintBoardRequest(BaseModel):
     company_id: str
     sprint_id: str
-    name: Optional[str] = None
+    name: Optional[BoardName] = None
 
 
 class BoardUpdateRequest(BaseModel):
     """GH#12695: rename a board. Only the name is updatable — see BoardService.update_board."""
 
-    name: str
+    name: BoardName
 
 
 class MoveItemRequest(BaseModel):
@@ -164,6 +170,7 @@ async def create_kanban_board(
     if str(body.company_id) != str(ctx.org_id):
         raise HTTPException(status_code=404, detail="Company not found")
     try:
+        await load_in_org(session, LLCProject, uuid.UUID(body.project_id), ctx.org_id, "Project", lock="keep")
         board = await svc.get_or_create_kanban(session, body.company_id, body.project_id, name=body.name)
         await session.commit()
     except ValueError as exc:
@@ -185,6 +192,7 @@ async def create_sprint_board(
     if str(body.company_id) != str(ctx.org_id):
         raise HTTPException(status_code=404, detail="Company not found")
     try:
+        await load_in_org(session, LLCSprint, uuid.UUID(body.sprint_id), ctx.org_id, "Sprint", lock="keep")
         board = await svc.get_or_create_sprint_board(session, body.company_id, body.sprint_id, name=body.name)
         await session.commit()
     except ValueError as exc:

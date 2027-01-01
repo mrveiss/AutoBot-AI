@@ -128,7 +128,7 @@ async function assignRole(): Promise<void> {
           <div class="flex justify-between">
             <dt class="text-autobot-text-tertiary">{{ $t('fleet.assignNPURoleModal.currentRoles') }}</dt>
             <dd class="text-autobot-text-primary">
-              {{ selectedNode.roles.length > 0 ? selectedNode.roles.join(', ') : 'None' }}
+              {{ selectedNode.roles.length > 0 ? selectedNode.roles.join(', ') : $t('fleet.assignNPURoleModal.noRoles') }}
             </dd>
           </div>
         </dl>

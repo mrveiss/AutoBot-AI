@@ -29,6 +29,7 @@ When reviving a class: remove its per-class skip + add behavior coverage elsewhe
 Converted tests go to a module without this skip; do not restore the file-level skip without updating #22754.
 """
 
+import asyncio
 import inspect
 import time
 import unittest
@@ -7264,9 +7265,7 @@ class TestBatch79IntelligentAgentMigrations(unittest.TestCase):
         from api.intelligent_agent import reload_agent
 
         source = inspect.getsource(reload_agent)
-        self.assertIn("global _agent_instance", source)
-        self.assertIn("_agent_instance = None", source)
-        self.assertIn("await get_agent()", source)
+        self.assertIn("await _agent_or_503(_agent.reload)", source)
 
     # Endpoint 5: websocket_stream (Mixed Pattern)
     def test_websocket_stream_decorator_present(self):
@@ -8158,7 +8157,7 @@ class TestBatch83CodebaseAnalyticsMigrations(unittest.TestCase):
 
         source = inspect.getsource(get_codebase_stats)
         # Should preserve ChromaDB collection access
-        self.assertIn("get_code_collection()", source)
+        self.assertIn("get_code_collection", source)
         # Should preserve stats extraction logic
         self.assertIn("numeric_fields", source)
         self.assertIn("stats_metadata", source)
@@ -8342,7 +8341,7 @@ class TestBatch84CodebaseAnalyticsMigrations(unittest.TestCase):
 
         source = inspect.getsource(get_codebase_problems)
         # Should preserve ChromaDB collection access
-        self.assertIn("get_code_collection()", source)
+        self.assertIn("get_code_collection", source)
         # Should preserve Redis fallback
         self.assertIn("get_redis_connection()", source)
         # Should preserve severity sorting logic
@@ -8395,7 +8394,7 @@ class TestBatch84CodebaseAnalyticsMigrations(unittest.TestCase):
 
         source = inspect.getsource(get_code_declarations)
         # Should preserve ChromaDB collection access
-        self.assertIn("get_code_collection()", source)
+        self.assertIn("get_code_collection", source)
         # Should preserve type counting logic
         self.assertIn("functions = sum", source)
         self.assertIn("classes = sum", source)
@@ -20415,15 +20414,14 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
         """Verify migration preserves get_knowledge_base dependency"""
         from api import knowledge_mcp
 
-        # Verify get_knowledge_base is defined
-        self.assertTrue(hasattr(knowledge_mcp, "get_knowledge_base"))
+        # Verify the canonical accessor is what the module uses (#18122)
+        self.assertTrue(hasattr(knowledge_mcp, "get_knowledge_base_async"))
 
-        # Verify it's used in endpoints
         search_source = inspect.getsource(knowledge_mcp.mcp_search_knowledge_base)
-        self.assertIn("get_knowledge_base()", search_source)
+        self.assertIn("_live_knowledge_base()", search_source)
 
         stats_source = inspect.getsource(knowledge_mcp.mcp_get_knowledge_stats)
-        self.assertIn("get_knowledge_base()", stats_source)
+        self.assertIn("_live_knowledge_base()", stats_source)
 
     def test_batch_162_migration_preserves_pydantic_models(self):
         """Verify migration preserves Pydantic request models"""
@@ -20500,12 +20498,12 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
         """Verify migration preserves knowledge stats with optional details"""
         from api import knowledge_mcp
 
-        # Verify mcp_get_knowledge_stats includes conditional details
         stats_source = inspect.getsource(knowledge_mcp.mcp_get_knowledge_stats)
         self.assertIn("request.include_details", stats_source)
-        self.assertIn("total_documents", stats_source)
-        self.assertIn("vector_store_type", stats_source)
-        self.assertIn("embedding_model", stats_source)
+        stored = {"total_documents": 2, "vector_store": 3, "embedding_model": 4}
+        kb = Mock(redis_index_name=5, get_stats=AsyncMock(return_value=stored))
+        stats = asyncio.run(knowledge_mcp._knowledge_stats(kb))  # #13569
+        self.assertEqual(stats, {"total_documents": 2, "vector_store_type": 3, "embedding_model": 4, "index_name": 5})
 
     def test_batch_162_migration_preserves_topic_summarization(self):
         """Verify migration preserves topic summarization with LLM fallback"""

@@ -181,6 +181,9 @@
       "deletedWithFactsRemoved": "{count}-Chats gelöscht und zugehörige Fakten entfernt",
       "deletedWithFactsPreserved": "Gelöschte {count}-Chats (Fakten bleiben in der Wissensdatenbank erhalten)",
       "deletedSuccess": "Gelöschte {count}-Chats",
+      "filesKept": "Der Chat wurde nicht gelöscht, weil einige Dateien nicht verschoben werden konnten. Wenn ein neuer Versuch nicht hilft, wählen Sie einen anderen Ordner oder eine andere Option.",
+      "filesNotMoved": "Nicht verschoben: {files}.",
+      "filesCopiedKept": "Kopiert, aber das Original ist geblieben: {files}.",
       "deleteFailed": "Einige Chats konnten nicht gelöscht werden",
       "sharedSuccess": "Chat erfolgreich geteilt",
       "showFallbackChip": "Fallback-Badge anzeigen"
@@ -305,6 +308,8 @@
       "riskLevel": "Risikostufe",
       "purpose": "Zweck",
       "reasons": "Gründe",
+      "calls": "Aufrufe",
+      "unnamedTool": "(unbenanntes Werkzeug)",
       "interactiveCommand": "Interaktiver Befehl",
       "interactiveInfo": "Dieser Befehl erfordert möglicherweise eine Benutzereingabe während der Ausführung. Es wird in einer interaktiven Terminalsitzung ausgeführt.",
       "inputRequired": "Eingabe erforderlich für",
@@ -561,7 +566,28 @@
       "hintAutoStart": "Das Zuhören beginnt automatisch",
       "hintTapToSpeak": "Tippen Sie, um zu sprechen",
       "micRequired": "Für den Modus {mode} ist Mikrofonzugriff erforderlich.",
-      "micUnavailable": "Mikrofonzugriff für den Modus {mode} nicht verfügbar. Ihr Browser verlangt ein vertrauenswürdiges HTTPS-Zertifikat. Lösung: Installieren Sie das AutoBot-CA-Zertifikat als vertrauenswürdige Stammzertifizierungsstelle, oder öffnen Sie in Chrome/Edge chrome://flags/#unsafely-treat-insecure-origin-as-secure und fügen Sie {origin} hinzu."
+      "micUnavailable": "Mikrofonzugriff für den Modus {mode} nicht verfügbar. Ihr Browser verlangt ein vertrauenswürdiges HTTPS-Zertifikat. Lösung: Installieren Sie das AutoBot-CA-Zertifikat als vertrauenswürdige Stammzertifizierungsstelle, oder öffnen Sie in Chrome/Edge chrome://flags/#unsafely-treat-insecure-origin-as-secure und fügen Sie {origin} hinzu.",
+      "session": {
+        "transcriptionFailed": "Transkription fehlgeschlagen. Versuchen Sie es erneut.",
+        "sendFailed": "Nachricht konnte nicht gesendet werden. Versuchen Sie es erneut.",
+        "browserUnsupported": "Für die Spracheingabe ist Chrome, Edge oder Safari 15+ erforderlich.",
+        "micDenied": "Mikrofonzugriff verweigert. Erlauben Sie das Mikrofon in den Browsereinstellungen.",
+        "speechError": "Die Spracherkennung ist fehlgeschlagen. Versuchen Sie es erneut.",
+        "fullDuplexInitFailed": "Vollduplex konnte nicht gestartet werden.",
+        "micInitFailed": "Das Mikrofon konnte nicht gestartet werden.",
+        "handsFreeInitFailed": "Der Freisprechmodus konnte nicht gestartet werden.",
+        "isolationRequired": "Der Freisprechmodus benötigt Header zur Cross-Origin-Isolation (COOP/COEP). Bitten Sie Ihre Administration, die nginx-Konfiguration anzupassen.",
+        "connecting": "Verbindung wird hergestellt...",
+        "realtimeReady": "Echtzeit — sprechen Sie jederzeit",
+        "connectionFailed": "Verbindung fehlgeschlagen",
+        "ready": "Bereit — sprechen Sie jederzeit",
+        "listening": "Hört zu...",
+        "speakingInterrupt": "Spricht — Sie können jederzeit unterbrechen",
+        "speaking": "AutoBot spricht...",
+        "serverError": "Der Sprachdienst hat einen Fehler gemeldet. Versuchen Sie es erneut.",
+        "sessionLimit": "Die Sprachsitzung hat ihr Limit erreicht und wurde beendet."
+      },
+      "realtimeWebrtc": "Echtzeit-WebRTC"
     },
     "typing": {
       "aiAssistant": "KI-Assistent",
@@ -599,6 +625,20 @@
       "files": "Dateien",
       "novnc": "Remotedesktop",
       "ariaLabel": "Chat-Bereiche"
+    },
+    "contentNotice": {
+      "flagged": "Inhalt wurde zurückgehalten (Quelle: {source}), weil die Sicherheitsprüfung ihn als möglichen Versuch eingestuft hat, dem Assistenten Anweisungen zu geben oder einen schädlichen Befehl auszuführen.",
+      "unchecked": "Inhalt wurde zurückgehalten (Quelle: {source}), weil die Sicherheitsprüfung dafür nicht durchgeführt werden konnte.",
+      "source": {
+        "mcp": "ein verbundenes Werkzeug",
+        "web": "eine Webseite",
+        "web_title": "der Titel einer Webseite",
+        "rag": "die Wissensdatenbank",
+        "history": "frühere Unterhaltungen",
+        "file": "eine Datei",
+        "stdout": "die Ausgabe eines Werkzeugs",
+        "unknown": "eine externe Quelle"
+      }
     },
     "attachmentNotice": {
       "unavailable": "Eine angehängte Datei wurde in dieser Unterhaltung nicht gefunden und wurde nicht verwendet.",
@@ -764,6 +804,8 @@
     "confirmDeleteVoice": "Stimme „{name}“ löschen?",
     "languageVoicesActive": "{count} sprachspezifische(n) Stimme(n) konfiguriert",
     "confirmDeleteVoiceTitle": "Stimmprofil löschen",
+    "voiceNotOffered": "Diese Stimme steht Ihnen nicht zur Verfügung, daher wird die Standardstimme verwendet.",
+    "speechNotPermitted": "Ihr Konto darf die Sprachausgabe nicht verwenden.",
     "tapToEnableAudio": "Tippen Sie irgendwo, um die Audiowiedergabe zu aktivieren",
     "speech": {
       "url": "ein Link",
@@ -2126,6 +2168,10 @@
     }
   },
   "knowledge": {
+    "mcpResources": {
+      "noContent": "Kein Inhalt vorhanden",
+      "readFailed": "Der Inhalt der Ressource konnte nicht geladen werden."
+    },
     "title": "Wissensdatenbank",
     "upload": {
       "tagsPlaceholder": "Tags durch Kommas getrennt eingeben...",
@@ -4745,7 +4791,8 @@
       "stepRollupEmpty": "Es sind noch keine Prozessschritte abgebildet, daher gibt es nichts zu summieren.",
       "stepRollupUnavailable": "Die Summen konnten nicht geladen werden.",
       "stepRollupToolNote": "Ein Schritt zählt für jedes Werkzeug seiner Rolle; die Werkzeugsummen ergeben daher nicht die Rollensummen.",
-      "perMonth": "pro Monat"
+      "perMonth": "pro Monat",
+      "loadFailed": "Einige Kosten konnten nicht geladen werden, die Summen unten sind daher unvollständig"
     },
     "heartbeat": {
       "title": "Heartbeat-Monitor",
@@ -4795,10 +4842,8 @@
       "statusChangesRequested": "Änderungen angefordert",
       "searchPlaceholder": "Suchen...",
       "loading": "Wird geladen...",
-      "noPending": "Keine ausstehenden Genehmigungen.",
+      "noPending": "Keine Genehmigungen ausstehend",
       "requestedBy": "Angefordert von: {id}",
-      "showPayload": "Payload anzeigen",
-      "hidePayload": "Payload ausblenden",
       "approve": "Genehmigen",
       "reject": "Ablehnen",
       "requestChanges": "Änderungen anfordern",
@@ -4806,12 +4851,16 @@
       "cancel": "Abbrechen",
       "confirm": "Bestätigen",
       "noHistory": "Kein Verlauf gefunden.",
-      "decidedBy": "Entschieden von: {id}"
+      "decidedBy": "Entschieden von: {id}",
+      "noPendingHint": "Wenn ein Agent vor einer geschützten Aktion Ihre Zustimmung braucht, erscheint die Anfrage hier.",
+      "seeActivity": "Letzte Aktivitäten ansehen",
+      "noMatch": "Keine Genehmigungen entsprechen diesen Filtern",
+      "loadFailed": "Die Genehmigungen konnten nicht geladen werden"
     },
     "boards": {
-      "count": "{count} Boards",
+      "count": "{count} Board | {count} Boards",
       "loading": "Boards werden geladen…",
-      "empty": "Noch keine Boards — Boards werden pro Projekt (Kanban) und pro Sprint (Sprint) erstellt.",
+      "empty": "Noch keine Boards",
       "created": "Erstellt am {date}",
       "newKanban": "Neues Kanban-Board",
       "createTitle": "Kanban-Board erstellen",
@@ -4820,7 +4869,24 @@
       "loadingProjects": "Projekte werden geladen…",
       "noProjects": "Noch keine Projekte — erstellen Sie zuerst ein Projekt.",
       "creating": "Wird erstellt…",
-      "create": "Board erstellen"
+      "create": "Board erstellen",
+      "loadFailed": "Die Boards konnten nicht geladen werden",
+      "emptyHint": "Erstellen Sie ein Board, um zu sehen, wie die Arbeitselemente eines Projekts vom Backlog bis zur Fertigstellung wandern.",
+      "kinds": "Kanban pro Projekt, Sprint pro Sprint",
+      "newSprint": "Neues Sprint-Board",
+      "createSprintTitle": "Sprint-Board erstellen",
+      "selectSprint": "Sprint auswählen…",
+      "loadingSprints": "Sprints werden geladen…",
+      "noSprints": "Dieses Projekt hat keinen offenen Sprint — erstellen Sie zuerst einen.",
+      "sprintsFailed": "Die Sprints konnten nicht geladen werden",
+      "projectsFailed": "Die Projekte konnten nicht geladen werden",
+      "createFailed": "Das Board konnte nicht erstellt werden",
+      "renameFailed": "Das Board konnte nicht umbenannt werden",
+      "rename": "Board umbenennen",
+      "nameLabel": "Name des Boards",
+      "actionsFor": "Weitere Aktionen für {name}",
+      "typeKanbanHint": "Kanban: stetiger Fluss mit WIP-Limits, ohne Sprints",
+      "typeSprintHint": "Sprint: zeitlich begrenztes Board für die zugesagten Elemente eines Sprints"
     },
     "kanban": {
       "title": "Kanban-Board",
@@ -4857,7 +4923,9 @@
       "ariaChart": "Projekt-Zeitachsen-Gantt-Diagramm",
       "unscheduled": "ungeplant",
       "scopedTo": "Eingegrenzt auf {name}",
-      "showAll": "Gesamtes Unternehmen anzeigen"
+      "showAll": "Gesamtes Unternehmen anzeigen",
+      "loadFailed": "Die Zeitleiste konnte nicht geladen werden",
+      "scopeLoadFailed": "Der Board-Filter konnte nicht geladen werden und ist nicht aktiv"
     },
     "backlog": {
       "itemCount": "{count} Elemente",
@@ -5082,11 +5150,12 @@
       "title": "Zielbaum",
       "retry": "Erneut versuchen",
       "loading": "Wird geladen…",
-      "empty": "Keine Ziele gefunden.",
+      "empty": "Noch keine Ziele",
       "linkedItemsFor": "Verknüpfte Elemente für:",
       "loadingItems": "Elemente werden geladen…",
       "noLinkedItems": "Keine verknüpften Arbeitselemente.",
-      "itemCount": "{count} Elemente"
+      "itemCount": "{count} Elemente",
+      "emptyHint": "Beginnen Sie mit einer Vision und unterteilen Sie sie in Missionen, Ziele und Schlüsselergebnisse."
     },
     "companyTree": {
       "title": "Unternehmenshierarchie",
@@ -5143,7 +5212,8 @@
       "toastImportFailedMsg": "Import fehlgeschlagen: {msg}"
     },
     "reviewInbox": {
-      "breadcrumbMyReviews": "Meine Prüfungen"
+      "breadcrumbMyReviews": "Meine Prüfungen",
+      "loadFailed": "Die Prüfungen konnten nicht geladen werden"
     },
     "enums": {
       "workItemType": {
@@ -6012,11 +6082,21 @@
       "inKnowledgeBase": "In der Wissensdatenbank",
       "reindex": "Neu indexieren",
       "push": "An Wissensdatenbank senden",
-      "collectionIdPlaceholder": "Sammlungs-ID",
       "pushing": "Wird gesendet…",
       "confirm": "Bestätigen",
       "pushFailed": "Diese Aufnahme konnte nicht zur Wissensdatenbank hinzugefügt werden. Bitte erneut versuchen.",
-      "collectionNotJoined": "Gespeichert, aber die angegebene Sammlung wurde nicht gefunden — das Transkript ist in der Wissensdatenbank, aber nicht in dieser Sammlung."
+      "collectionNotJoined": "Gespeichert, aber die angegebene Sammlung wurde nicht gefunden — das Transkript ist in der Wissensdatenbank, aber nicht in dieser Sammlung.",
+      "collection": "Sammlung",
+      "noCollection": "Keine Sammlung",
+      "collectionsFailed": "Die Sammlungen konnten nicht geladen werden.",
+      "added": "Zur Wissensdatenbank hinzugefügt: {indexed} neu, {duplicate} bereits vorhanden.",
+      "alreadyStored": "Diese Aufnahme ist bereits in der Wissensdatenbank.",
+      "partialFailed": "Nur ein Teil wurde hinzugefügt: {added} von {total} Teilen. Fügen Sie erneut hinzu, um den Rest zu ergänzen.",
+      "allFailed": "Es konnte nichts zur Wissensdatenbank hinzugefügt werden.",
+      "handoverFailed": "Das Transkript ist fertig, konnte aber nicht zur Wissensdatenbank hinzugefügt werden.",
+      "similarKept": "Die Wissensdatenbank hat einen früheren, fast identischen Text behalten, daher wurde diese Fassung nicht hinzugefügt. Entfernen oder bearbeiten Sie den früheren Eintrag und fügen Sie dann erneut hinzu.",
+      "beingAdded": "Diese Aufnahme wird bereits zur Wissensdatenbank hinzugefügt. Sobald das erledigt ist, wird sie als hinzugefügt angezeigt.",
+      "addNotFinished": "Das Hinzufügen zur Wissensdatenbank ist nicht abgeschlossen. Sie können erneut hinzufügen; wird es weiterhin abgelehnt, versuchen Sie es später noch einmal."
     },
     "notices": {
       "separation": {
@@ -6030,6 +6110,8 @@
         "token_unreadable": "HF_TOKEN ist gespeichert, kann aber nicht gelesen werden. Prüfen Sie die Seite „Secrets“.",
         "licence_not_accepted": "Die Modelllizenz wurde für dieses Token nicht akzeptiert. Akzeptieren Sie sie auf huggingface.co.",
         "model_integrity": "Die Modelldateien stimmen nicht mit den festgelegten Prüfsummen überein; nichts wurde geladen.",
+        "not_enough_memory": "Der Server hatte nicht genug freien Speicher, um die Sprecher einer so langen Aufnahme zu trennen. Der Text ist vollständig.",
+        "disk_full": "Der Server hatte nicht genug freien Speicherplatz, um die Sprecher zu trennen. Der Text ist vollständig.",
         "error": "Die Ursache steht in den Serverprotokollen."
       },
       "failedTurns": "Nicht transkribierte Redebeiträge: {count}.",
@@ -6120,17 +6202,25 @@
       "exportWithTranscript": "Word mit Transkript",
       "saved": "Gespeicherte Ergebnisse",
       "failed": "Die Analyse ist fehlgeschlagen. Bitte versuchen Sie es erneut.",
-      "failedWithReason": "Die Analyse ist fehlgeschlagen: {reason}",
-      "exportFailed": "Der Export ist fehlgeschlagen. Bitte versuchen Sie es erneut."
+      "exportFailed": "Der Export ist fehlgeschlagen. Bitte versuchen Sie es erneut.",
+      "budgetReached": "Ihr Ausgabenlimit ist erreicht. Versuchen Sie es nach dem Zurücksetzen erneut oder bitten Sie Ihre Administration, es anzuheben.",
+      "cutOff": "Die Analyse wurde abgebrochen. Der angezeigte Text ist nur ein Teil."
     },
     "player": {
       "refused": "Die Wiedergabe wurde abgelehnt. Melden Sie sich erneut an oder laden Sie die Seite neu.",
       "play": "Abspielen",
-      "pause": "Anhalten"
+      "pause": "Anhalten",
+      "back": "10 Sekunden zurück",
+      "forward": "10 Sekunden vor",
+      "position": "Wiedergabeposition"
     },
     "upload": {
       "failed": "Das Hochladen ist fehlgeschlagen. Bitte versuchen Sie es erneut.",
-      "speakerRange": "Geben Sie eine ganze Zahl von 1 bis {max} ein."
+      "speakerRange": "Geben Sie eine ganze Zahl von 1 bis {max} ein.",
+      "title": "Aufnahme hochladen",
+      "drop": "Audio- oder Videodatei hierher ziehen oder auswählen",
+      "submit": "Hochladen und verarbeiten",
+      "uploading": "Wird hochgeladen…"
     },
     "asr": {
       "heading": "Anbieter für Spracherkennung",
@@ -6157,8 +6247,9 @@
       "inProgress": "Transkription läuft… Der Text erscheint hier, sobald sie fertig ist.",
       "runningAgain": "Diese Aufnahme wird erneut verarbeitet. Bis dahin wird das frühere Transkript angezeigt und kann nicht korrigiert werden. Hängt die Verarbeitung, starten Sie sie auf der Projektseite erneut.",
       "failed": "Die Transkription ist fehlgeschlagen.",
-      "failedWithReason": "Die Transkription ist fehlgeschlagen: {reason}",
-      "noSegments": "Für diese Aufnahme wurden keine Abschnitte erzeugt."
+      "noSegments": "Für diese Aufnahme wurden keine Abschnitte erzeugt.",
+      "backToProject": "Zurück zum Projekt",
+      "speakerCount": "Sprecher: {count}"
     },
     "project": {
       "loadFailed": "Dieses Projekt konnte nicht geladen werden.",
@@ -6173,11 +6264,62 @@
       "emptyHint": "Laden Sie eine Audio- oder Videodatei hoch, um mit der Transkription zu beginnen.",
       "viewTranscript": "Transkript ansehen",
       "status": {
-        "pending": "wartend",
-        "processing": "in Bearbeitung",
-        "complete": "abgeschlossen",
+        "pending": "Wartend",
+        "processing": "In Bearbeitung",
+        "complete": "Abgeschlossen",
         "error": "Fehler"
       }
+    },
+    "queued": {
+      "background": "Diese Aufnahme ist lang und wird deshalb im Hintergrund transkribiert.",
+      "queueUnavailable": "Die Aufnahme wurde gespeichert, aber die Warteschlange ist nicht verfügbar. Starten Sie sie später auf ihrer Seite erneut.",
+      "noSpace": "Auf dem Server ist nicht genug Speicherplatz für diese Aufnahme frei.",
+      "timedOut": "Die Verarbeitung dieser Aufnahme kam nicht mehr voran. Bitte versuchen Sie es erneut.",
+      "unreadable": "Diese Aufnahme kann nicht verarbeitet werden. Prüfen Sie, ob es eine gültige Audiodatei ist.",
+      "failed": "Die Transkription ist derzeit nicht verfügbar. Bitte versuchen Sie es erneut.",
+      "open": "Aufnahme öffnen",
+      "dismiss": "Ausblenden"
+    },
+    "export": {
+      "menu": "Exportieren",
+      "exporting": "Wird exportiert…",
+      "docx": "Word-Dokument (.docx)",
+      "pdf": "PDF-Dokument (.pdf)",
+      "srt": "Untertitel (.srt)",
+      "vtt": "WebVTT-Untertitel (.vtt)"
+    },
+    "speaker": {
+      "rename": "{name} umbenennen",
+      "failed": "Der Name konnte nicht gespeichert werden."
+    },
+    "projects": {
+      "title": "Transkriptionsprojekte",
+      "subtitle": "Laden Sie Audio oder Video hoch und erhalten Sie ein Transkript mit unterschiedenen Sprechern.",
+      "new": "Neues Projekt",
+      "name": "Bezeichnung",
+      "namePlaceholder": "z. B. Kundeninterviews Q3",
+      "description": "Beschreibung (optional)",
+      "create": "Projekt anlegen",
+      "creating": "Wird angelegt…",
+      "loading": "Projekte werden geladen…",
+      "loadFailed": "Die Projekte konnten nicht geladen werden.",
+      "empty": "Noch keine Projekte.",
+      "emptyHint": "Legen Sie ein Projekt an, um Audio oder Video hochzuladen.",
+      "created": "Angelegt am {date}",
+      "delete": "Projekt {name} löschen",
+      "confirmDelete": "Projekt „{name}“ mit allen Aufnahmen löschen?",
+      "deleteFailed": "Das Projekt konnte nicht gelöscht werden.",
+      "createFailed": "Das Projekt konnte nicht angelegt werden.",
+      "nameRequired": "Ein Projektname ist erforderlich."
+    },
+    "failure": {
+      "stopped": "Der Lauf wurde ohne Ergebnis beendet. Starten Sie ihn erneut.",
+      "diskFull": "Es ist nicht genug freier Speicherplatz vorhanden. Geben Sie Speicherplatz frei und starten Sie den Lauf erneut.",
+      "decodingStalled": "Das Dekodieren der Datei kam nicht mehr voran. Prüfen Sie, ob sich die Datei abspielen lässt, und starten Sie den Lauf erneut.",
+      "modelStalled": "Das Laden des Sprachmodells kam nicht mehr voran. Prüfen Sie das Netzwerk und starten Sie den Lauf erneut.",
+      "engineHung": "Die Sprachengine reagiert nicht. Bitten Sie Ihre Administration, sie neu zu starten, und starten Sie den Lauf erneut.",
+      "noProvider": "Kein Sprachanbieter konnte diese Aufnahme transkribieren. Prüfen Sie die Sprache und die Anbietereinstellungen und starten Sie den Lauf erneut.",
+      "undecodable": "Die Datei konnte nicht als Audio oder Video gelesen werden. Laden Sie sie in einem anderen Format hoch."
     }
   },
   "systemStatus": {
@@ -6369,5 +6511,24 @@
     "label": "Sandbox-Dateibaum",
     "empty": "Die Sandbox ist leer",
     "loading": "Wird geladen…"
+  },
+  "approvals": {
+    "version": {
+      "changed": "Diese Anfrage hat sich geändert, nachdem du sie geöffnet hast. Lies sie erneut und entscheide dann.",
+      "read": "Ich habe die neue Version gelesen",
+      "reload": "Lade die Seite neu, bevor du entscheidest. Diese Seite hat nicht die aktuelle Version der Anfrage.",
+      "settled": "Über diese Anfrage wurde bereits entschieden oder sie wurde zurückgezogen. Die Liste wurde aktualisiert.",
+      "reviewInInbox": "Im Posteingang prüfen",
+      "fields": "Geänderte Felder: {fields}"
+    },
+    "details": {
+      "show": "Details anzeigen",
+      "hide": "Details ausblenden",
+      "openToApprove": "Öffne die Details, bevor du genehmigst.",
+      "label": "Details der Anfrage"
+    },
+    "requester": {
+      "named": "{id} (nennt sich: {name})"
+    }
   }
 }

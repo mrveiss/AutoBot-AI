@@ -264,8 +264,9 @@ async def test_a_node_whose_write_failed_keeps_the_records_the_file_still_produc
     indexer = _indexer(store, tmp_path)
     await indexer.index_directory(str(root))
     store.refuse_upsert.add(f"{SOURCE}:a.f")
+    # h comes first, so f's line moves and f is rewritten: an identical record would not be written at all (#23514)
     await asyncio.to_thread(
-        _write, root, {"a.py": "def f():\n    pass\n\n\ndef g():\n    pass\n\n\ndef h():\n    pass\n"}
+        _write, root, {"a.py": "def h():\n    pass\n\n\ndef f():\n    pass\n\n\ndef g():\n    pass\n"}
     )
 
     result = await indexer.index_file(str(root / "a.py"), str(root))

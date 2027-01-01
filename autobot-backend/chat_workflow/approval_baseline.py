@@ -22,7 +22,7 @@ from typing import Any, Dict, Iterable, List, Optional
 from autobot_shared.ai_lines import DECLARED_CATEGORIES_KEY
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.tool_catalogue import valid_approval_categories
-from llc.services.slm_policy import fetch_slm_policy_json
+from services.slm_policy import fetch_slm_policy_json
 
 logger = get_logger(__name__)
 

@@ -74,8 +74,8 @@ OptionalMetadata = Metadata | None
 #   SkipPersistenceTypes: "is this message persisted somewhere other than the
 #       websocket broadcast path?"
 #   StreamingTypes:       "may an earlier frame of this type be discarded in
-#       favour of a longer one?" — api/chat.py::_process_streaming_groups keeps
-#       only the longest message per 2-minute window for every type listed.
+#       favour of a longer one?" — chat_history.partial_copies::without_partial_copies
+#       drops, for every type listed, a text a longer one of its 2-minute window continues.
 SkipPersistenceTypes = NewType("SkipPersistenceTypes", FrozenSet[str])
 StreamingTypes = NewType("StreamingTypes", FrozenSet[str])
 
@@ -106,7 +106,7 @@ class MessageTypes(str, Enum):
     # System message types
     SYSTEM = "system"
     ERROR = "error"
-    DEFAULT = "default"
+    UNTYPED = "default"
 
     # User message types
     USER = "user"
@@ -177,8 +177,8 @@ SKIP_WEBSOCKET_PERSISTENCE_TYPES: SkipPersistenceTypes = SkipPersistenceTypes(
 #     (true for terminal/approval types, which their own handlers persist)
 #   - STREAMING_MESSAGE_TYPES: "may an earlier frame of this type be discarded
 #     in favour of a longer one?" (true ONLY for token-accumulating LLM output)
-# api/chat.py::_process_streaming_groups keeps just the longest message per
-# 2-minute window for every type listed here, so aliasing the two made
+# chat_history.partial_copies::without_partial_copies merges the copies of every
+# type listed here (within a 2-minute window), so aliasing the two made
 # merge_messages silently drop terminal output, terminal commands, approval
 # requests and reasoning-trace events from restored chat history.
 STREAMING_MESSAGE_TYPES: StreamingTypes = StreamingTypes(

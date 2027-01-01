@@ -10,15 +10,15 @@ for languages without specialized providers.
 Part of Issue MVA-2185.
 """
 
-import io
+import asyncio
 import os
 import time
-import wave
 from typing import List, Optional
 
-from autobot_shared.audio_params import STT_CHANNELS, STT_SAMPLE_RATE, describe_wav
+from autobot_shared.audio_params import STT_CHANNELS, STT_SAMPLE_RATE
 from autobot_shared.audio_wav import wav_duration_seconds
 from autobot_shared.logging_manager import get_logger
+from media.audio.wav_reader import open_wav
 from voice_processing.models import AudioInput, SpeechRecognitionResult
 from voice_processing.providers import (
     ProviderFailed,
@@ -27,6 +27,7 @@ from voice_processing.providers import (
     TranscriptSegment,
     failures_as_provider_failed,
 )
+from voice_processing.speech_audio import BARE_WAV_HEADER_BYTES
 from voice_processing.speech_recognition import SpeechRecognitionEngine
 
 logger = get_logger(__name__)
@@ -75,7 +76,7 @@ class GenericProvider(SpeechProvider):
                 raise ProviderFailed(f"Generic: {audio_input.metadata['load_error']}")
             lang = language or "en"
             result: SpeechRecognitionResult = await self.engine.transcribe_audio(audio_input, language=lang)
-            segments = self._convert_to_segments(result)
+            segments = self._convert_to_segments(result, audio_input.duration)
         logger.info("Generic provider transcription completed: %d segments", len(segments))
         return segments
 
@@ -87,7 +88,7 @@ class GenericProvider(SpeechProvider):
         """Load a WAV file into a complete AudioInput.
 
         Sample rate, channel count and sample width come from the WAV header
-        (``describe_wav``), not from assumptions. Issue #17778: both constructions
+        (RIFF or RF64), not from assumptions. Issue #17778: both constructions
         here omitted the required ``format``/``channels``/``timestamp`` fields, so
         every call raised ``TypeError`` and ``transcribe`` reported ``[]``.
 
@@ -98,7 +99,7 @@ class GenericProvider(SpeechProvider):
             AudioInput; on an unreadable file one with empty data and ``load_error``.
         """
         try:
-            return self._wav_audio_input(audio_path)
+            return await asyncio.to_thread(self._wav_audio_input, audio_path)
         except Exception as e:
             logger.error(f"Failed to load audio file {audio_path}: {e}")
             return AudioInput(
@@ -114,66 +115,48 @@ class GenericProvider(SpeechProvider):
 
     @staticmethod
     def _wav_audio_input(audio_path: str) -> AudioInput:
-        """Read *audio_path* as WAV; raises on a corrupt or non-WAV file."""
-        with open(audio_path, "rb") as fh:
-            data = fh.read()
-        fmt = describe_wav(data)
-        if fmt.sample_rate <= 0:
-            # A corrupt header is a load error, not a zero-duration input nobody
-            # mentions (review on #17887): the shared duration helper never raises.
-            raise ValueError(f"WAV header declares frame rate {fmt.sample_rate}")
-        with wave.open(io.BytesIO(data), "rb") as wav:
+        """Read *audio_path* as WAV (RIFF or RF64); raises on a corrupt or non-WAV file. BLOCKING."""
+        with open_wav(audio_path) as wav:
+            sample_rate, channels, width = wav.getframerate(), wav.getnchannels(), wav.getsampwidth()
+            if sample_rate <= 0:
+                # A corrupt header is a load error, not a zero-duration input nobody
+                # mentions (review on #17887): the shared duration helper never raises.
+                raise ValueError(f"WAV header declares frame rate {sample_rate}")
             frames = wav.readframes(wav.getnframes())
-            duration = wav_duration_seconds(wav)
+            if not frames and os.path.getsize(audio_path) > BARE_WAV_HEADER_BYTES:
+                # A streaming placeholder in the header: a failure, never "heard nothing" (#16807).
+                raise ValueError("WAV header states no audio length")
+            # A cut-off file holds less than its header states: the length is of the audio that is there.
+            duration = wav_duration_seconds(wav, file_bytes=os.path.getsize(audio_path))
         return AudioInput(
             audio_id=os.path.basename(audio_path),
             audio_data=frames,
-            sample_rate=fmt.sample_rate,
+            sample_rate=sample_rate,
             duration=duration,
-            format=fmt.container,
-            channels=fmt.channels,
+            format="wav",
+            channels=channels,
             timestamp=time.time(),
-            metadata={"source_file": audio_path, "sample_width": fmt.sample_width},
+            metadata={"source_file": audio_path, "sample_width": width},
         )
 
-    def _convert_to_segments(self, result: SpeechRecognitionResult) -> List[TranscriptSegment]:
-        """Convert SpeechRecognitionResult to TranscriptSegments.
+    def _convert_to_segments(self, result: SpeechRecognitionResult, duration: float) -> List[TranscriptSegment]:
+        """One segment for the whole transcript, from where speech starts to where it ends.
 
-        Args:
-            result: Speech recognition result
-
-        Returns:
-            List of transcript segments
+        The engine returns one text for the recording, so it cannot be divided between the stretches of speech.
+        Without detected speech the segment spans the recording (*duration* seconds).
         """
-        segments = []
         if not result.transcription.strip():
-            return segments  # the engine ran and heard nothing
-
-        # If we have speech segments with timing, use those
-        if result.speech_segments:
-            for seg in result.speech_segments:
-                segments.append(
-                    TranscriptSegment(
-                        text=result.transcription,
-                        start_time=seg.get("start_time", 0.0),
-                        end_time=seg.get("end_time", 0.0),
-                        confidence=result.confidence,
-                        language=result.language,
-                    )
-                )
-        else:
-            # No timing information - create single segment
-            segments.append(
-                TranscriptSegment(
-                    text=result.transcription,
-                    start_time=0.0,
-                    end_time=0.0,  # Unknown duration
-                    confidence=result.confidence,
-                    language=result.language,
-                )
+            return []  # the engine ran and heard nothing
+        found = result.speech_segments
+        return [
+            TranscriptSegment(
+                text=result.transcription,
+                start_time=found[0]["start_time"] if found else 0.0,
+                end_time=found[-1]["end_time"] if found else duration,
+                confidence=result.confidence,
+                language=result.language,
             )
-
-        return segments
+        ]
 
     @property
     def provider_name(self) -> str:

@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import builtins
 import pathlib
+import threading
 import uuid
 from typing import List, Optional
 
@@ -231,6 +232,33 @@ async def test_a_refusal_is_a_clean_skip_not_a_swallowed_exception(
     ), "a refused path was reported as an unreadable file -- the operator is told the wrong thing"
 
 
+@pytest.mark.asyncio
+async def test_the_file_is_read_outside_the_event_loop(llc_root: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A large file on slow storage must not hold up everything else on the loop (#24064)."""
+    product_file = _plant(llc_root / _COMPANY / "notes.md", "text\n")
+    seen: List[tuple] = []
+    for name in ("_contained_storage_path", "_read_product_file"):  # the check, and the function around both
+
+        def spy(*args, _name=name, _real=getattr(artifact_ingestor, name)):
+            seen.append((_name, threading.get_ident()))
+            return _real(*args)
+
+        monkeypatch.setattr(artifact_ingestor, name, spy)
+    assert await ArtifactIngestor()._resolve_text(_Product(str(product_file))) == "text\n"
+    assert [name for name, _ in seen] == ["_read_product_file", "_contained_storage_path"]
+    assert threading.get_ident() not in {thread for _, thread in seen}
+
+
+@pytest.mark.asyncio
+async def test_a_failed_read_logs_the_kind_of_error_and_no_path(
+    llc_root: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    missing = llc_root / _COMPANY / "gone-a1b2c3.md"
+    assert await ArtifactIngestor()._resolve_text(_Product(str(missing))) is None
+    assert "unreadable storage_path" in caplog.text and "FileNotFoundError" in caplog.text
+    assert "gone-a1b2c3" not in caplog.text
+
+
 def test_the_read_failure_log_literal_still_exists() -> None:
     """The negative assertion above is worthless if its literal is renamed.
 
@@ -256,3 +284,17 @@ async def test_another_companys_file_in_the_shared_root_is_never_opened(
 
     assert await ArtifactIngestor()._resolve_text(_Product(str(theirs))) is None
     assert str(theirs) not in opened, "the other company's file was opened before being refused"
+
+
+@pytest.mark.asyncio
+async def test_control_a_boundary_at_the_shared_root_reads_the_other_companys_file(
+    llc_root: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The mutation #17416 asks for: with the company directory widened to the shared root, the file is read.
+
+    So the refusal above comes from the company boundary, not from another check on the way.
+    """
+    theirs = _plant(llc_root / str(uuid.uuid4()) / "item" / "secret.txt", "other company\n")
+    monkeypatch.setattr("llc.storage_root.confined_company_dir", lambda root, _company_id: root.resolve())
+
+    assert await ArtifactIngestor()._resolve_text(_Product(str(theirs))) == "other company\n"

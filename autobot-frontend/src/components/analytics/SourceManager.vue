@@ -22,7 +22,7 @@
               <Icon name="clock" />
               {{ queueLength }} {{ $t('analytics.sources.queued') }}
             </span>
-            <BaseButton variant="info" size="sm" @click="$emit('open-add-source')">
+            <BaseButton :variant="sources.length ? 'primary' : 'secondary'" size="sm" @click="$emit('open-add-source')">
               <Icon name="plus" />
               {{ $t('analytics.sources.addSource') }}
             </BaseButton>
@@ -50,7 +50,7 @@
           <Icon name="folder-open" />
           <p>{{ $t('analytics.sources.noSources') }}</p>
           <p class="panel-empty-hint">{{ $t('analytics.sources.noSourcesHint') }}</p>
-          <BaseButton variant="info" size="sm" @click="$emit('open-add-source')">
+          <BaseButton variant="primary" size="sm" @click="$emit('open-add-source')">
             <Icon name="plus" />
             {{ $t('analytics.sources.addFirstSource') }}
           </BaseButton>
@@ -72,16 +72,16 @@
             <div class="source-info" @click="$emit('select-source', source)" role="button" tabindex="0"
               @keydown.enter="$emit('select-source', source)">
               <div class="source-icon">
-                <i :class="source.source_type === 'github' ? 'github' : 'folder'"></i>
+                <Icon :name="source.source_type === 'github' ? 'code-branch' : 'folder'" />
               </div>
               <div class="source-details">
                 <div class="source-name">
                   <span class="source-name-text">{{ source.name }}</span>
                   <!-- GH#11129: LLC project label per source row -->
                   <span
-                    v-if="projectLabels?.[source.id]"
+                    v-if="ownValue(projectLabels ?? {}, source.id, '')"
                     class="source-project-label"
-                  >{{ projectLabels![source.id] }}</span>
+                  >{{ ownValue(projectLabels ?? {}, source.id, '') }}</span>
                 </div>
                 <div class="source-meta">
                   <span v-if="source.repo" class="source-repo">{{ source.repo }}</span>
@@ -125,7 +125,7 @@
                 @click="syncSource(source)"
                 :title="source.status === 'syncing' ? $t('analytics.sources.syncing') : $t('analytics.sources.syncNow')"
               >
-                <i :class="syncingId === source.id ? 'fas fa-spinner fa-spin' : 'sync-alt'"></i>
+                <Icon :name="syncingId === source.id ? 'spinner' : 'sync-alt'" :spin="syncingId === source.id" />
               </button>
               <button
                 class="btn-action btn-action--edit"
@@ -147,7 +147,7 @@
                 @click="deleteSource(source)"
                 :title="$t('analytics.sources.deleteTitle')"
               >
-                <i :class="deletingId === source.id ? 'fas fa-spinner fa-spin' : 'trash-alt'"></i>
+                <Icon :name="deletingId === source.id ? 'spinner' : 'trash-alt'" :spin="deletingId === source.id" />
               </button>
             </div>
           </div>
@@ -191,7 +191,7 @@ import Icon from '@/components/ui/Icon.vue'
 import { ref, watch, toRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
-import { useFocusTrap, useFocusRestore, useInitialFocus, useBodyScrollLock, BaseButton, formatRelativeTime } from '@autobot/ui'
+import { useFocusTrap, useFocusRestore, useInitialFocus, useBodyScrollLock, BaseButton, formatRelativeTime, ownValue } from '@autobot/ui'
 import { usePollingJob } from '@/composables/usePollingJob'
 import { useAnalyticsSourceManagement } from '@/composables/analytics/useAnalyticsSourceManagement'
 import { createLogger } from '@/utils/debugUtils'
@@ -372,7 +372,7 @@ function getStatusIcon(status: string): IconName {
     ready: 'check-circle',
     error: 'exclamation-circle'
   }
-  return icons[status] ?? 'question-circle'
+  return ownValue(icons, status, 'question-circle')
 }
 
 function getAccessIcon(access: string): IconName {
@@ -381,7 +381,7 @@ function getAccessIcon(access: string): IconName {
     shared: 'users',
     public: 'globe'
   }
-  return icons[access] ?? 'lock'
+  return ownValue(icons, access, 'lock')
 }
 
 function formatSyncedAt(isoString: string): string {
@@ -451,8 +451,8 @@ defineExpose({ loadSources })
   gap: var(--spacing-2-5);
 }
 
-.panel-title i {
-  color: var(--color-info);
+.panel-title .icon {
+  color: var(--info-fg);
 }
 
 .panel-header-actions {
@@ -508,19 +508,16 @@ defineExpose({ loadSources })
   flex: 1;
 }
 
-.panel-loading i,
-.panel-error i,
-.panel-empty > i {
-  font-size: 2.5rem;
+.panel-loading .icon,
+.panel-error .icon,
+.panel-empty > .icon {
+  width: 2.5rem;
+  height: 2.5rem;
   margin-bottom: var(--spacing-2);
 }
 
 .panel-error {
-  color: var(--color-error);
-}
-
-.panel-empty > i {
-  color: var(--text-muted);
+  color: var(--alert-text);
 }
 
 .panel-empty p {
@@ -589,7 +586,7 @@ defineExpose({ loadSources })
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  color: var(--color-info);
+  color: var(--info-fg);
   font-size: var(--text-lg);
 }
 
@@ -619,7 +616,7 @@ defineExpose({ loadSources })
   flex-shrink: 0;
   font-size: 0.7em;
   font-weight: 500;
-  color: var(--color-accent-text, var(--color-accent));
+  color: var(--text-secondary);
   background: var(--bg-hover);
   padding: 0.1rem 0.4rem;
   border-radius: 999px;
@@ -688,17 +685,17 @@ defineExpose({ loadSources })
 
 .status-badge--syncing {
   background: rgba(245, 158, 11, 0.15);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .status-badge--ready {
   background: rgba(16, 185, 129, 0.15);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .status-badge--error {
   background: rgba(239, 68, 68, 0.15);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .access-badge--private {
@@ -708,18 +705,18 @@ defineExpose({ loadSources })
 
 .access-badge--shared {
   background: rgba(59, 130, 246, 0.12);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .access-badge--public {
   background: rgba(16, 185, 129, 0.12);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 /* Error message */
 .source-error {
   font-size: var(--text-xs);
-  color: var(--color-error);
+  color: var(--alert-text);
   display: flex;
   align-items: flex-start;
   gap: var(--spacing-1-5);
@@ -755,7 +752,7 @@ defineExpose({ loadSources })
 
 .btn-action--sync {
   background: rgba(59, 130, 246, 0.15);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .btn-action--sync:hover:not(:disabled) {
@@ -764,7 +761,7 @@ defineExpose({ loadSources })
 
 .btn-action--edit {
   background: rgba(245, 158, 11, 0.15);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .btn-action--edit:hover {
@@ -773,7 +770,7 @@ defineExpose({ loadSources })
 
 .btn-action--share {
   background: rgba(16, 185, 129, 0.15);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .btn-action--share:hover {
@@ -782,11 +779,11 @@ defineExpose({ loadSources })
 
 .btn-action--delete {
   background: rgba(239, 68, 68, 0.15);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .btn-action--delete:hover:not(:disabled) {
-  background: rgba(239, 68, 68, 0.3);
+  background: var(--color-error-bg-hover);
 }
 
 /* Queue Footer */
@@ -802,7 +799,7 @@ defineExpose({ loadSources })
   align-items: center;
   gap: var(--spacing-2);
   font-size: var(--text-xs);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .queue-source-id {
@@ -813,7 +810,7 @@ defineExpose({ loadSources })
 .btn-dequeue {
   margin-left: auto;
   background: rgba(239, 68, 68, 0.15);
-  color: var(--color-error);
+  color: var(--alert-text);
   border: none;
   border-radius: var(--radius-md);
   padding: var(--spacing-1) var(--spacing-2);
@@ -825,6 +822,6 @@ defineExpose({ loadSources })
 }
 
 .btn-dequeue:hover {
-  background: rgba(239, 68, 68, 0.3);
+  background: var(--color-error-bg-hover);
 }
 </style>

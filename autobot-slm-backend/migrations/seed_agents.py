@@ -51,7 +51,7 @@ def migrate(db_url: str) -> None:
     from agent_seed_roster import SEED_AGENT_CONFIGS
     from autobot_shared.ssot_config import config as _ssot_config
 
-    ollama_endpoint = _ssot_config.llm.ollama_endpoint
+    ollama_endpoint = _ssot_config.ollama_url
 
     conn = get_connection(db_url)
     cursor = conn.cursor()

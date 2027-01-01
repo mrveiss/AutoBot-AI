@@ -249,7 +249,7 @@
     - name: "System Update [database] | Wait for Redis"
       ansible.builtin.wait_for:
         host: "{{ ansible_host }}"
-        port: 6379
+        port: "{{ redis_port }}"
         delay: 3
         timeout: 60
         state: started

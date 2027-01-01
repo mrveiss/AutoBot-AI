@@ -216,17 +216,19 @@ class TestValidateMetadata:
     def test_valid_metadata_no_errors(self):
         content = self._content({"path": "/x", "name": "f.txt", "extension": ".txt"})
         self.conn._validate_metadata(content, self.result)
-        assert len(self.result.errors) == 0
+        assert len(self.result.warnings) == 0
 
     def test_missing_required_field(self):
         content = self._content({"path": "/x", "name": "f.txt"})  # missing extension
         self.conn._validate_metadata(content, self.result)
-        assert any("extension" in e for e in self.result.errors)
+        assert any("extension" in e for e in self.result.warnings)
+        assert self.result.errors == []
 
     def test_wrong_type_logs_error(self):
         content = self._content({"path": "/x", "name": "f.txt", "extension": 123})  # int not str
         self.conn._validate_metadata(content, self.result)
-        assert any("extension" in e for e in self.result.errors)
+        assert any("extension" in e for e in self.result.warnings)
+        assert self.result.errors == []
 
     def test_no_schema_no_errors(self):
         conn = _MinimalConnector(_config())
@@ -237,7 +239,7 @@ class TestValidateMetadata:
             status="running",
         )
         conn._validate_metadata(self._content({}), result)
-        assert len(result.errors) == 0
+        assert len(result.warnings) == 0
 
 
 # ---------------------------------------------------------------------------

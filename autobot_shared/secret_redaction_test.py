@@ -190,3 +190,9 @@ def test_the_jwt_rule_is_not_narrower_than_the_a2a_scanner() -> None:
     """Both JWT shapes must redact, so this module cannot miss what A2A blocks."""
     for token in (_JWT_SHAPED, _JWT_NON_EYJ_PAYLOAD):
         assert token not in redact_content(token), f"{token!r} survived redaction"
+
+
+@pytest.mark.parametrize("scheme", ["https", "mongodb+srv", "postgresql+psycopg2", "a." * 40 + "amqp"])
+def test_a_password_url_is_found_with_a_bounded_scheme(scheme):
+    text = f"see {scheme}://app:" + "s3cretpw" + "@db.example.com/x"
+    assert "basic_auth_url" in [m.pattern for m in scan_content_for_credentials(text)]

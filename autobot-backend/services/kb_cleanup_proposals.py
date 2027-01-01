@@ -133,6 +133,20 @@ async def record_cleanup_proposed(approval_id: uuid.UUID, current_user: dict, *,
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, _NOT_RECORDED)
 
 
+async def record_cleanup_refused(approval: "Approval", *, operation: str, resource: str) -> None:
+    """The durable audit row of a proposal that ended without a yes; raises when it was not written."""
+    written = await audit_log(
+        operation,
+        result="denied",
+        user_id=approval.decided_by_user,
+        resource=resource,
+        details={"approval_id": str(approval.id), "decision": approval.status},
+        durable=True,
+    )
+    if not written:
+        raise RuntimeError(f"the audit entry for the refusal of approval {approval.id} was not written")
+
+
 def require_context(approval: "Approval", *keys: str) -> list[Any]:
     """The named context values; raises when one is missing so the dispatcher records the failure (#17141)."""
     context = approval.context or {}
@@ -190,6 +204,11 @@ async def _audit_outcome(
     if written:
         return
     logger.error("Cleanup outcome for approval %s (%s) was NOT audit-logged", approval.id, resource)
+    await report_missing_outcome(approval, session, resource)
+
+
+async def report_missing_outcome(approval: "Approval", session: "AsyncSession", resource: str) -> None:
+    """Say on the approval that the audit entry for its outcome is missing."""
     session.add(
         ApprovalComment(
             approval_id=approval.id,
@@ -262,12 +281,14 @@ async def create_proposal_or_none(
     title: str,
     description: str,
     context: dict[str, Any],
+    approval_id: uuid.UUID | None = None,
 ) -> "Approval | None":
     """Create a PENDING destructive-action proposal, or ``None`` when a concurrent one won the unique index.
 
     The read-then-create can race; the partial unique index of the action (``uq_approvals_pending_*``) makes the
     loser's insert fail, which is read as "already proposed" after the session is rolled back.
     ``create_approval`` commits *db* (no savepoint can isolate it): call with no uncommitted work on *db*.
+    *approval_id* is for a proposal whose durable audit row, written first, names it already.
     """
     try:
         return await service.create_approval(
@@ -276,6 +297,7 @@ async def create_proposal_or_none(
             description=description,
             requested_by_agent=requested_by,
             context=context,
+            **({"approval_id": approval_id} if approval_id else {}),
         )
     except IntegrityError as exc:
         await db.rollback()

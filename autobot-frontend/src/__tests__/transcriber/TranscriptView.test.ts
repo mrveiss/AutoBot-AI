@@ -62,6 +62,7 @@ function mountView() {
       stubs: {
         WaveformPlayer: WaveformPlayerStub,
         SegmentTable: SegmentTableStub,
+        ProcessingProgress: { name: 'ProcessingProgress', render: () => null },
       },
     },
   })

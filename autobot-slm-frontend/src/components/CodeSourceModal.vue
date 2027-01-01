@@ -15,12 +15,15 @@
  */
 
 import { ref, onMounted } from 'vue'
-import { BaseModal, createLogger } from '@autobot/ui'
+import { useI18n } from 'vue-i18n'
+import { BaseModal, createLogger, httpErrorText } from '@autobot/ui'
 import { useFleetStore } from '@/stores/fleet'
 import slmApiClient from '@/utils/ApiClient'
+import { isUnanswered } from '@/utils/requestFailure'
 import type { SLMNode } from '@/types/slm'
 
 const logger = createLogger('CodeSourceModal')
+const { t } = useI18n()
 const fleetStore = useFleetStore()
 
 const props = defineProps<{
@@ -50,9 +53,8 @@ onMounted(async () => {
     await fleetStore.fetchNodes() // a partial read is kept and announced once by the shell
     nodes.value = fleetStore.nodeList
   } catch (e: unknown) {
-    // Show actual error for debugging (Issue #860)
-    const err = e as { response?: { data?: { detail?: string } }; message?: string }
-    error.value = err.response?.data?.detail || err.message || 'Failed to load nodes'
+    const fallback = t('codeSourceModal.failedToLoadNodes')
+    error.value = isUnanswered(e) ? fallback : httpErrorText(e, fallback) // the server's own reason first (#860)
     logger.error('Failed to load nodes:', e)
   } finally {
     isLoading.value = false
@@ -74,7 +76,9 @@ async function handleAssign(): Promise<void> {
     emit('saved')
     emit('close')
   } catch (e: unknown) {
-    error.value = e instanceof Error ? e.message : 'Failed to assign code source'
+    error.value = isUnanswered(e)
+      ? t('codeSourceModal.assignUnanswered')
+      : httpErrorText(e, t('codeSourceModal.failedToAssign'))
   } finally {
     isSaving.value = false
   }

@@ -49,6 +49,22 @@ export const INSTALL_METRICS_POLL_INTERVAL_MS = pollMs('VITE_SLM_INSTALL_METRICS
 /** Live log tail refresh. */
 export const LOG_POLL_INTERVAL_MS = pollMs('VITE_SLM_LOG_POLL_MS', 5_000)
 
+/** A text setting from the env, falling back to the default when unset or empty. */
+function envText(key: string, fallback: string): string {
+  return String(env[key] || fallback)
+}
+
+/** The Grafana tag every dashboard AutoBot provisions carries (#22158). */
+export const GRAFANA_DASHBOARD_TAG = envText('VITE_SLM_GRAFANA_TAG', 'autobot')
+/** The dashboard shown first; the first one Grafana lists when it has no such dashboard. */
+export const GRAFANA_FIRST_DASHBOARD_UID = envText('VITE_SLM_GRAFANA_FIRST_DASHBOARD', 'autobot-system')
+/** How an embedded dashboard opens: how far back it looks, how often it refreshes, how tall it is. */
+export const GRAFANA_TIME_RANGE = envText('VITE_SLM_GRAFANA_TIME_RANGE', 'now-1h')
+export const GRAFANA_REFRESH = envText('VITE_SLM_GRAFANA_REFRESH', '5s')
+export const GRAFANA_HEIGHT_PX = getEnvPositiveInt(env, 'VITE_SLM_GRAFANA_HEIGHT_PX', 600)
+/** How long Grafana may take to list its dashboards, and to show one, before the page says so. */
+export const GRAFANA_TIMEOUT_MS = pollMs('VITE_SLM_GRAFANA_TIMEOUT_MS', 15_000)
+
 export type UsageLevel = 'ok' | 'warn' | 'critical'
 
 /** One usage value, one level, on every screen. */

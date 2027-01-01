@@ -33,12 +33,13 @@ Endpoints:
 - POST   /api/npu/pool/reload - Hot-reload pool configuration (Issue #168)
 """
 
+import json
 from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import JSONResponse
 
-from auth_middleware import check_admin_permission
+from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.http_egress_guard import assert_egress_policy
 from autobot_shared.logging_manager import get_logger
@@ -55,6 +56,7 @@ from models.npu_models import (
     WorkerTestResult,
 )
 from services.npu_worker_manager import get_worker_manager
+from services.npu_worker_pairing import paired_device_info, pairing_headers, upgrade_notice
 from utils.catalog_http_exceptions import raise_internal_error, raise_invalid_input, raise_not_found
 
 from .schemas_system import (
@@ -142,7 +144,7 @@ async def add_worker(
         raise_invalid_input("worker", str(e))
     except Exception as e:
         logger.error("Failed to add worker: %s", e)
-        raise_internal_error("Failed to register worker")
+        raise_internal_error(getattr(e, "public_reason", "Failed to register worker"))
 
 
 @router.get("/npu/workers/{worker_id}", response_model=NPUWorkerDetails)
@@ -234,7 +236,7 @@ async def update_worker(
         raise
     except Exception as e:
         logger.error("Failed to update worker %s: %s", worker_id, e)
-        raise_internal_error("Failed to update worker")
+        raise_internal_error(getattr(e, "public_reason", "Failed to update worker"))
 
 
 @router.delete("/npu/workers/{worker_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
@@ -271,7 +273,7 @@ async def remove_worker(
         raise_not_found("Worker", worker_id)
     except Exception as e:
         logger.error("Failed to remove worker %s: %s", worker_id, e)
-        raise_internal_error("Failed to remove worker")
+        raise_internal_error(getattr(e, "public_reason", "Failed to remove worker"))
 
 
 @router.post("/npu/workers/{worker_id}/test", response_model=WorkerTestResult)
@@ -549,7 +551,7 @@ async def update_load_balancing_config(
         raise_invalid_input("load_balancing_config", str(e))
     except Exception as e:
         logger.error("Failed to update load balancing config: %s", e)
-        raise_internal_error("Failed to update load balancing configuration")
+        raise_internal_error(getattr(e, "public_reason", "Failed to update load balancing configuration"))
 
 
 # ==============================================
@@ -609,7 +611,7 @@ async def get_npu_status(admin_check: bool = Depends(check_admin_permission)):
     operation="proxy_npu_health",
     error_code_prefix="NPU_WORKERS",
 )
-async def proxy_npu_health():
+async def proxy_npu_health(_user: dict = Depends(get_current_user)):
     """
     Proxy NPU worker health check to avoid CORS/mixed content.
 
@@ -690,7 +692,7 @@ async def unpair_worker(
         raise
     except Exception as e:
         logger.error("Failed to unpair worker %s: %s", worker_id, e)
-        raise_internal_error("Failed to unpair worker")
+        raise_internal_error(getattr(e, "public_reason", "Failed to unpair worker"))
 
 
 def _generate_repair_bootstrap_config() -> dict:
@@ -829,7 +831,7 @@ async def repair_worker(
         raise
     except Exception as e:
         logger.error("Failed to re-pair worker %s: %s", worker_id, e)
-        raise_internal_error("Failed to re-pair worker")
+        raise_internal_error(getattr(e, "public_reason", "Failed to re-pair worker"))
 
 
 # ==============================================
@@ -850,6 +852,7 @@ class WorkerHealthInfo:
     platform: str
     existing_worker_id: str | None
     already_paired: bool
+    pairing_instance: str  # #16658: what /pair is signed for; empty for a worker that checks nobody
 
 
 async def _check_worker_health(client: httpx.AsyncClient, worker_url: str) -> WorkerHealthInfo:
@@ -877,6 +880,7 @@ async def _check_worker_health(client: httpx.AsyncClient, worker_url: str) -> Wo
             platform=health_data.get("platform", "unknown"),
             existing_worker_id=health_data.get("worker_id"),
             already_paired=health_data.get("paired", False),
+            pairing_instance=str(health_data.get("pairing_instance") or ""),
         )
 
         logger.info(
@@ -934,39 +938,18 @@ async def _send_pairing_request(
     worker_id: str,
     worker_config: Dict,
     main_host: str,
+    pairing_instance: str,
 ) -> Dict:
-    """
-    Send pairing request to worker and return device info.
-
-    Args:
-        client: HTTP client for requests
-        worker_url: Base URL of the worker
-        worker_id: Assigned worker ID
-        worker_config: Configuration for the worker
-        main_host: Main host address
-
-    Returns:
-        Device info dict from worker response
-
-    Raises:
-        HTTPException: If pairing request fails
-    """
-    pair_request = {
-        "worker_id": worker_id,
-        "main_host": main_host,
-        "config": worker_config,
-    }
-
+    """Send the signed pairing request (#16658) and return the worker's device info; 400 when refused."""
+    pair_request = {"worker_id": worker_id, "main_host": main_host, "config": worker_config}
+    body = json.dumps(pair_request).encode("utf-8")
+    headers = await pairing_headers("/pair", body, pairing_instance)
     try:
         # pending #18257: node-registry provider / admin-only pairing to a registered node
-        pair_response = await client.post(f"{worker_url}/pair", json=pair_request)
-        if pair_response.status_code != 200:
-            raise_invalid_input("worker_url", f"Worker rejected pairing: {pair_response.text}")
-        pair_result = pair_response.json()
-        return pair_result.get("device_info", {})
-
+        pair_response = await client.post(f"{worker_url}/pair", content=body, headers=headers)
     except httpx.RequestError:
         raise_invalid_input("worker_url", "Failed to send pair request to worker")
+    return paired_device_info(pair_response)
 
 
 async def _register_worker_in_backend(
@@ -1020,8 +1003,12 @@ async def _execute_worker_pairing(worker_url: str, worker_name: str, enabled: bo
     async with httpx.AsyncClient(timeout=_ssot_config.timeout.http) as client:
         health_info = await _check_worker_health(client, worker_url)
         worker_id = _generate_worker_id(health_info)
+        # Before the worker stores a pairing that could not be registered (#22597).
+        (await get_worker_manager()).require_config_read(unless_known=worker_id)
         worker_config, main_host = _build_pairing_config()
-        device_info = await _send_pairing_request(client, worker_url, worker_id, worker_config, main_host)
+        device_info = await _send_pairing_request(
+            client, worker_url, worker_id, worker_config, main_host, health_info.pairing_instance
+        )
 
     await _register_worker_in_backend(worker_id, worker_url, health_info.platform, worker_name, enabled)
 
@@ -1032,7 +1019,7 @@ async def _execute_worker_pairing(worker_url: str, worker_name: str, enabled: bo
         "platform": health_info.platform,
         "device_info": device_info,
         "paired_at": utc_timestamp(),
-        "message": f"Successfully paired with worker at {worker_url}",
+        "message": f"Successfully paired with worker at {worker_url}{upgrade_notice(health_info.pairing_instance)}",
     }
 
 
@@ -1047,11 +1034,9 @@ async def pair_worker(
     request: dict = None,
 ):
     """
-    Issue #641: Pair with an NPU worker at the given IP:port.
+    Pair with an NPU worker at the given IP:port (#641); admin authentication is required (#744).
 
-    Issue #744: Requires admin authentication.
-
-    This is the AUTHORITATIVE way to register workers. The main host:
+    The AUTHORITATIVE way to register workers. The main host:
     1. Contacts the worker at the given URL
     2. Generates a permanent worker ID
     3. Sends the ID to the worker via POST /pair
@@ -1087,7 +1072,7 @@ async def pair_worker(
         raise
     except Exception as e:
         logger.error("Failed to pair with worker: %s", e)
-        raise_internal_error("Failed to pair with worker")
+        raise_internal_error(getattr(e, "public_reason", "Failed to pair with worker"))
 
 
 # ==============================================

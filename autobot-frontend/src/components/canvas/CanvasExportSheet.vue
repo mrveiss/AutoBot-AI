@@ -12,7 +12,7 @@
   >
     <!-- Format selection -->
     <fieldset class="mb-4">
-      <legend class="text-sm font-medium text-text-secondary mb-2">{{ t('canvasExport.format') }}</legend>
+      <legend class="text-sm font-medium text-autobot-text-secondary mb-2">{{ t('canvasExport.format') }}</legend>
       <div class="grid grid-cols-2 gap-2">
         <label
           v-for="fmt in formats"
@@ -21,7 +21,7 @@
             'flex items-center gap-2 p-3 rounded border cursor-pointer transition-colors',
             selectedFormat === fmt.id
               ? 'border-autobot-primary bg-autobot-primary/5'
-              : 'border-border-default hover:bg-bg-hover',
+              : 'border-autobot-border hover:bg-autobot-bg-hover',
           ]"
         >
           <input
@@ -38,7 +38,7 @@
 
     <!-- Cell type toggles -->
     <fieldset class="mb-6">
-      <legend class="text-sm font-medium text-text-secondary mb-2">{{ t('canvasExport.includeCellTypes') }}</legend>
+      <legend class="text-sm font-medium text-autobot-text-secondary mb-2">{{ t('canvasExport.includeCellTypes') }}</legend>
       <div class="space-y-2">
         <label
           v-for="toggle in cellTypeToggles"
@@ -49,7 +49,7 @@
             type="checkbox"
             :value="toggle.id"
             v-model="includedTypes"
-            class="rounded border-border-default"
+            class="rounded border-autobot-border"
           />
           <span class="text-sm">{{ toggle.label }}</span>
         </label>
@@ -65,7 +65,7 @@
         {{ t('common.export') }}
       </button>
       <button
-        class="px-4 py-2 border border-border-default rounded hover:bg-bg-hover"
+        class="px-4 py-2 border border-autobot-border rounded hover:bg-autobot-bg-hover"
         :aria-label="t('common.cancel')"
         @click="$emit('close')"
       >

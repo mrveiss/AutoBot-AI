@@ -2,126 +2,161 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Tests for the KB write guard (GH#8598).
+"""Tests for the KB write guard (GH#8598, #24059), against real company rows.
 
-Verifies that assert_not_writing_to_ancestor_kb raises HTTP 403 when a
-sub-company agent targets an ancestor org's KB, and passes in all other cases.
+A company may write to its own knowledge base and to that of a company below it, and to no other. Where the chain of
+parents cannot be read, the write is refused.
 """
 
 import uuid
-from unittest.mock import AsyncMock, MagicMock
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 
 import pytest
+import pytest_asyncio
 from fastapi import HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
-from llc.kb.write_guard import assert_not_writing_to_ancestor_kb
+from llc.kb import write_guard
+from llc.kb.write_guard import assert_not_writing_to_ancestor_kb, is_company_below
+from llc.tests import _e2e_harness  # noqa: F401  # JSONB on SQLite, and the models Organization relates to
+from module_connections import KNOWLEDGE_ORGANIZATION_WRITE, connections
+from user_management.models.organization import Organization
 
-GRANDPARENT_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
-PARENT_ID = uuid.UUID("00000000-0000-0000-0000-000000000002")
-CHILD_ID = uuid.UUID("00000000-0000-0000-0000-000000000003")
-SIBLING_ID = uuid.UUID("00000000-0000-0000-0000-000000000004")
-
-
-def _session_for_chain(*parent_pairs: tuple[uuid.UUID, uuid.UUID | None]) -> AsyncMock:
-    """Build a mock session that resolves parent_org_id lookups.
-
-    Each tuple is (org_id, parent_org_id).  The session returns the matching
-    parent for each execute() call in order.
-    """
-
-    async def _execute(stmt):
-        # Extract the WHERE id == X clause to find which org is being queried.
-        # We inspect the compiled params; simpler: capture calls in order.
-        result = MagicMock()
-        # We can't easily inspect SQLAlchemy statements in unit tests, so we
-        # store the lookup table and return a sentinel that the mock resolves.
-        result.scalar_one_or_none = MagicMock(return_value=None)
-        return result
-
-    session = AsyncMock()
-    return session
+GRANDPARENT, PARENT, CHILD, SIBLING, DELETED, ORPHAN, LOOP_A, LOOP_B = (uuid.UUID(int=n) for n in range(1, 9))
+#: company -> its parent
+_COMPANIES = {
+    GRANDPARENT: None,
+    PARENT: GRANDPARENT,
+    CHILD: PARENT,
+    SIBLING: PARENT,
+    DELETED: GRANDPARENT,
+    ORPHAN: DELETED,
+    LOOP_A: LOOP_B,
+    LOOP_B: LOOP_A,
+}
 
 
-def _session_with_ancestry(requester_id: uuid.UUID, ancestors: list[uuid.UUID]) -> AsyncMock:
-    """Return a session mock that walks ancestry: requester → ancestors[0] → … → None."""
-    chain = ancestors + [None]
-    call_count = 0
-
-    async def _execute(stmt):
-        nonlocal call_count
-        parent = chain[min(call_count, len(chain) - 1)]
-        call_count += 1
-        result = MagicMock()
-        result.scalar_one_or_none = MagicMock(return_value=parent)
-        return result
-
-    session = AsyncMock()
-    session.execute.side_effect = _execute
-    return session
+@pytest_asyncio.fixture
+async def session():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")  # canonical: ignore py-adhoc-db-engine (test-local)
+    async with engine.begin() as conn:
+        await conn.run_sync(Organization.__table__.create)
+    async with AsyncSession(engine, expire_on_commit=False) as db:
+        for company, parent in _COMPANIES.items():
+            name = f"company-{company.int}"
+            gone = datetime.now(timezone.utc) if company == DELETED else None
+            db.add(Organization(id=company, name=name, slug=name, parent_org_id=parent, deleted_at=gone))
+        await db.flush()
+        yield db
+    await engine.dispose()
 
 
-class TestAssertNotWritingToAncestorKb:
-    async def test_same_org_is_allowed(self):
-        session = AsyncMock()
-        # Should not raise and should not even query the DB.
-        await assert_not_writing_to_ancestor_kb(str(CHILD_ID), str(CHILD_ID), session)
-        session.execute.assert_not_called()
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("requester", "target"),
+    [
+        (CHILD, CHILD),
+        (PARENT, CHILD),
+        (GRANDPARENT, CHILD),
+        (None, PARENT),
+        (CHILD, None),
+    ],
+    ids=["itself", "child", "from the top", "no requester", "no target"],
+)
+async def test_a_write_to_the_own_company_or_one_below_it_passes(session, requester, target):
+    await assert_not_writing_to_ancestor_kb(requester and str(requester), target and str(target), session)
 
-    async def test_missing_requester_org_is_allowed(self):
-        session = AsyncMock()
-        await assert_not_writing_to_ancestor_kb(None, str(PARENT_ID), session)
-        session.execute.assert_not_called()
 
-    async def test_missing_target_org_is_allowed(self):
-        session = AsyncMock()
-        await assert_not_writing_to_ancestor_kb(str(CHILD_ID), None, session)
-        session.execute.assert_not_called()
+@pytest.mark.asyncio
+async def test_two_spellings_of_one_company_are_the_same_company(session):
+    """A deleted parent makes any walk up from this company a refusal, so passing shows that there was none."""
+    await assert_not_writing_to_ancestor_kb(str(ORPHAN), ORPHAN.hex, session)
 
-    async def test_write_to_direct_parent_is_blocked(self):
-        # CHILD's parent is PARENT — writing to PARENT must be blocked.
-        session = _session_with_ancestry(CHILD_ID, [PARENT_ID])
-        with pytest.raises(HTTPException) as exc_info:
-            await assert_not_writing_to_ancestor_kb(str(CHILD_ID), str(PARENT_ID), session)
-        assert exc_info.value.status_code == 403
 
-    async def test_write_to_grandparent_is_blocked(self):
-        # CHILD → PARENT → GRANDPARENT
-        session = _session_with_ancestry(CHILD_ID, [PARENT_ID, GRANDPARENT_ID])
-        with pytest.raises(HTTPException) as exc_info:
-            await assert_not_writing_to_ancestor_kb(str(CHILD_ID), str(GRANDPARENT_ID), session)
-        assert exc_info.value.status_code == 403
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("requester", "target", "reason"),
+    [
+        (CHILD, PARENT, "only to its own"),
+        (CHILD, GRANDPARENT, "only to its own"),
+        (CHILD, SIBLING, "only to its own"),
+        (LOOP_A, CHILD, "only to its own"),
+        (LOOP_A, LOOP_B, "only to its own"),
+        ("not-a-uuid", PARENT, "not valid"),
+        (CHILD, "not-a-uuid", "not valid"),
+        ("not-a-uuid", "not-a-uuid", "not valid"),
+        ("not-a-uuid", None, "not valid"),
+        (uuid.UUID(int=99), PARENT, "could not be verified"),
+        (DELETED, SIBLING, "could not be verified"),
+        (PARENT, ORPHAN, "could not be verified"),
+        (CHILD, uuid.UUID(int=99), "could not be verified"),
+        (CHILD, DELETED, "could not be verified"),
+    ],
+    ids=[
+        "parent",
+        "grandparent",
+        "sibling",
+        "unrelated",
+        "parent in a cycle",
+        "unreadable requester",
+        "unreadable target",
+        "the same unreadable id twice",
+        "unreadable requester, no target",
+        "requester does not exist",
+        "requester is deleted",
+        "a deleted company hides the target",
+        "target does not exist",
+        "target is deleted",
+    ],
+)
+async def test_any_other_write_and_one_that_cannot_be_checked_is_refused(session, requester, target, reason):
+    with pytest.raises(HTTPException) as refused:
+        await assert_not_writing_to_ancestor_kb(str(requester), target and str(target), session)
+    assert refused.value.status_code == 403
+    assert reason in refused.value.detail
 
-    async def test_write_to_unrelated_org_is_allowed(self):
-        # CHILD's ancestors are PARENT only; SIBLING is not in the chain.
-        session = _session_with_ancestry(CHILD_ID, [PARENT_ID])
-        # Should not raise.
-        await assert_not_writing_to_ancestor_kb(str(CHILD_ID), str(SIBLING_ID), session)
 
-    async def test_root_org_write_to_any_org_is_allowed(self):
-        # Root org has no parent — writing to any other org is not blocked by ancestry.
-        session = _session_with_ancestry(PARENT_ID, [])  # no ancestors
-        await assert_not_writing_to_ancestor_kb(str(PARENT_ID), str(SIBLING_ID), session)
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("company", "named", "below"),
+    [
+        (PARENT, CHILD, True),
+        (GRANDPARENT, CHILD, True),
+        (CHILD, PARENT, False),
+        (CHILD, SIBLING, False),
+        (CHILD, LOOP_A, False),
+        (LOOP_A, LOOP_B, False),
+        (GRANDPARENT, DELETED, False),
+        (GRANDPARENT, ORPHAN, False),
+        (DELETED, ORPHAN, False),
+        (PARENT, uuid.UUID(int=99), False),
+        ("not-a-uuid", CHILD, False),
+        (PARENT, "not-a-uuid", False),
+    ],
+)
+async def test_the_knowledge_base_is_told_which_company_is_below(session, monkeypatch, company, named, below):
+    """What Company OS answers at the connection point: a living company below the caller's, nothing else (#24050)."""
 
-    async def test_malformed_uuid_is_skipped(self):
-        session = AsyncMock()
-        # Should not raise, not query DB.
-        await assert_not_writing_to_ancestor_kb("not-a-uuid", str(PARENT_ID), session)
-        session.execute.assert_not_called()
+    @asynccontextmanager
+    async def opened():
+        yield session
 
-    async def test_cycle_in_ancestry_does_not_loop_forever(self):
-        # Simulate a corrupt cycle: CHILD → PARENT → CHILD (visited guard).
-        call_count = 0
-        cycle = [PARENT_ID, CHILD_ID]  # will trigger visited guard on CHILD_ID
+    monkeypatch.setattr(write_guard, "get_async_session_factory", lambda: opened)
+    assert await is_company_below(str(company), str(named)) is below
+    assert connections.provider(KNOWLEDGE_ORGANIZATION_WRITE) is is_company_below
 
-        async def _execute(stmt):
-            nonlocal call_count
-            parent = cycle[min(call_count, len(cycle) - 1)]
-            call_count += 1
-            result = MagicMock()
-            result.scalar_one_or_none = MagicMock(return_value=parent)
-            return result
 
-        session = AsyncMock()
-        session.execute.side_effect = _execute
-        # SIBLING_ID is the target — it's not in the corrupt cycle, so no 403.
-        await assert_not_writing_to_ancestor_kb(str(CHILD_ID), str(SIBLING_ID), session)
+@pytest.mark.asyncio
+async def test_a_database_that_does_not_answer_is_a_no(monkeypatch, caplog):
+    """The route then refuses with 403; the log names the kind of error and not its text."""
+
+    @asynccontextmanager
+    async def unreachable():
+        raise OSError("connection details")
+        yield
+
+    monkeypatch.setattr(write_guard, "get_async_session_factory", lambda: unreachable)
+    with caplog.at_level("ERROR", logger=write_guard.logger.name):
+        assert await is_company_below(str(PARENT), str(CHILD)) is False
+    assert "OSError" in caplog.text and "connection details" not in caplog.text

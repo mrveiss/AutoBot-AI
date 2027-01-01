@@ -13,7 +13,7 @@
     >
       <template #chat>
         <slot name="chat">
-          <div class="flex items-center justify-center h-full text-text-secondary text-sm p-4">
+          <div class="flex items-center justify-center h-full text-autobot-text-secondary text-sm p-4">
             Chat panel — connect to chat interface via slot
           </div>
         </slot>

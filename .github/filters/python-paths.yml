@@ -71,7 +71,7 @@ python:
   - '.github/workflows/release-eligible.yml'
   - '.github/actions/pr-context/**'
   - '.github/filters/satellite-paths.yml'
-  - '.github/filters/satellite-paths-ignore.yml'
+  # retired #15361: '.github/filters/satellite-paths-ignore.yml'
   # #19868: proxy_upload_cap_one_home_19868_test.py reads it
   - 'docker/nginx/nginx-common.conf'
   - 'docker/nginx/nginx-locations.conf'
@@ -86,6 +86,15 @@ python:
   - 'autobot-backend/**/*.sh'
   - 'autobot-slm-backend/**/*.sh'
   - 'docker/**/*.sh'
+  # #17551: redis_open_without_password_17551_test.py reads every configuration, YAML, template and unit file under
+  # docker/, and every compose file in the root.
+  - 'docker/**/*.conf'
+  - 'docker/**/*.j2'
+  - 'docker/**/*.service'
+  - 'docker/**/*.yaml'
+  - 'docker/**/*.yml'
+  - 'docker-compose*.yml'
+  - 'compose*.yml'
   - 'autobot-npu-worker/**/*.sh'
   - 'autobot-tts-worker/**/*.sh'
   - 'autobot_shared/**/*.sh'
@@ -112,6 +121,9 @@ python:
   - 'scripts/ci/pytest_crash_gate.sh'  # #23050: repo_tests/ci_faulthandler_timeout_16516_test.py pins its call
   - 'scripts/ci/pytest_inflight_report.sh'  # #23190: repo_tests/ci_inflight_watch_23190_test.py runs it
   - 'scripts/ci/mem_lease.sh'  # #23210: scripts/ci/mem_lease_test.py runs it
+  - 'scripts/ci/mock_path_artifacts.sh'  # #14895: scripts/ci/mock_path_artifacts_test.py runs it
+  # #15194: no_fixed_machine_count_15194_test.py names it as a place that does not describe the architecture.
+  - 'data/file_manager_root/Rag_optimization_methods.md'
   - 'scripts/pr-preflight.sh'  # #23534: a KNOWN_LARGE shell ceiling; pinned by python_filter_covers_its_guards_test.py
   - 'scripts/ci/mem_pool_host_conf.sh'  # #23210: scripts/ci/mem_pool_host_conf_23210_test.py runs it
   # #17500, #18729: compose_exposure_and_credentials_17500_test.py and docker_admin_seed_18729_test.py read the secrets generator.
@@ -125,11 +137,15 @@ python:
   - 'autobot-backend/config/permission_rules.yaml'
   - 'autobot-backend/static/error_messages.yaml'
   - 'autobot-monitoring/prometheus.yml'
+  # #22763: promtool_rules_test.py checks the alert rules and runs their tests.
+  - 'autobot-monitoring/alerts-*.yml'
+  - '**/*.promtool-test.yml'
   - 'autobot-monitoring/grafana/provisioning/datasources/prometheus.yml'
   - 'autobot-backend/config/llm_models.yaml'
   # #20884: claude_model_id_ssot_20884_test.py holds this table to the Claude ID SSOT; the pinned-ID
   # scan in hosted_model_literal_guard_15501_test.py names the workflow and usage-metering docs in its baseline.
   - 'autobot-backend/config/context_windows.yaml'
+  - 'autobot-backend/media/audio/system-packages.txt'  # #19866: speech_system_packages_19866_test.py
   - 'docs/developer/CLAUDE_WORKFLOW.md'
   - 'docs/api/USAGE_METERING_API.md'
   # retired #19674: 'docs/developer/ENV_VARS.md' (generated at docs build, no longer a committed file)
@@ -336,6 +352,8 @@ python:
   - 'scripts/lib/git-scope.sh'
   - 'scripts/lib/hardcoded-value-rules.sh'
   - 'scripts/lib/hardcoded-value-prune.sh'  # #18054: the baseline prune split out of hardcoded-value-rules.sh
+  - 'scripts/lib/hook-python.sh'  # #22937: repo_tests/hook_pinned_python_22937_test.py sources it
+  - 'scripts/lib/hook-node.sh'  # #22937: repo_tests/hook_pinned_node_22937_test.py sources it
   - 'scripts/lib/retry.sh'  # #22803: retry_transient_test.py; #22828: gh_calls_go_through_retry_test.py
   # #15473: the same shape one level out. scripts/lint_conventions_test.py runs
   # lint-conventions.sh (34 tests) and scripts/validate_pr_body_test.py asserts
@@ -407,6 +425,8 @@ python:
   # #19324: browser_port_single_home_19324_test.py pins this file's browser-port
   # fallback to ssot_config.port.browser; an edit confined to it must run that guard.
   - 'autobot-frontend/vite.config.js'
+  # #22763: sync_env_targets_read_test.py reads the `vite.config.*` of each frontend for the settings it uses.
+  - '**/vite.config.*'
   # #13841: `preroll_reset_is_complete_13841_test.py` reads this composable by literal
   # path, comparing the fields `_preroll` declares against the fields its `reset()`
   # clears -- a property nothing behavioural catches, since dropping a field leaves all
@@ -617,6 +637,10 @@ python:
   # #20903: `python_version_declaration_drift_test.py` sweeps this file's python floor
   # lines by concrete literal. One file, not `docs/**` (the #17930 owner decision above).
   - 'docs/DEPENDENCIES.md'
+  # #19187: `deployment_profile_one_source_19315_test.py` reads the deployment modes in these
+  # files by concrete literal. One file each, not `docs/**` (the #17930 owner decision above).
+  - 'README.md'
+  - 'docs/developer/SINGLE_HOST_DEPLOYMENT.md'
   # #18266: `social_preview_18266_test.py` pins the repository social-preview
   # image's dimensions and size. A change confined to the image -- replacing it
   # with one of the wrong shape -- is exactly what the guard exists to catch.
@@ -632,7 +656,11 @@ python:
   # trees, not every `*.json` / `*.yaml` in the repo).
   - 'autobot-backend/config/**'
   - 'autobot-backend/llc/**/*.json'
+  # #23842: what each installed package offers the base; module_connections_test.py loads every one.
+  - 'autobot-backend/**/connection_points.json'
   - 'autobot-backend/resources/**/*.yaml'
+  # #15194: no_fixed_machine_count_15194_test.py reads the chat's prompts.
+  - 'autobot-backend/resources/prompts/**'
   - 'autobot-plugins/**'
   - 'docs/*.md'
   # #20884: nested docs the same guard holds to a per-file count of version-first Claude ids (its baseline).

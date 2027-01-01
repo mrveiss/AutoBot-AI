@@ -14,13 +14,7 @@
         class="refresh-btn"
         style="margin-left: 10px;"
       >
-        <i
-          :class="
-            securityLoading || performanceLoading || redisLoading
-              ? 'fas fa-spinner fa-spin'
-              : 'sync-alt'
-          "
-        ></i>
+        <Icon :name="securityLoading || performanceLoading || redisLoading ? 'spinner' : 'sync-alt'" :spin="securityLoading || performanceLoading || redisLoading" />
       </button>
     </h3>
 
@@ -36,7 +30,7 @@
             class="card-refresh-btn"
             :title="$t('analytics.codebase.intelligence.refreshSecurity')"
           >
-            <i :class="securityLoading ? 'fas fa-spinner fa-spin' : 'sync-alt'"></i>
+            <Icon :name="securityLoading ? 'spinner' : 'sync-alt'" :spin="securityLoading" />
           </button>
         </div>
         <div v-if="securityLoading" class="score-loading">
@@ -69,15 +63,7 @@
             @click="toggleSecurityDetails"
             :disabled="securityFindingsLoading"
           >
-            <i
-              :class="
-                securityFindingsLoading
-                  ? 'fas fa-spinner fa-spin'
-                  : showSecurityDetails
-                  ? 'chevron-up'
-                  : 'chevron-down'
-              "
-            ></i>
+            <Icon :name="securityFindingsLoading ? 'spinner' : showSecurityDetails ? 'chevron-up' : 'chevron-down'" :spin="securityFindingsLoading" />
             {{
               showSecurityDetails
                 ? $t('analytics.codebase.intelligence.hideDetails')
@@ -101,7 +87,7 @@
             class="card-refresh-btn"
             :title="$t('analytics.codebase.intelligence.refreshPerformance')"
           >
-            <i :class="performanceLoading ? 'fas fa-spinner fa-spin' : 'sync-alt'"></i>
+            <Icon :name="performanceLoading ? 'spinner' : 'sync-alt'" :spin="performanceLoading" />
           </button>
         </div>
         <div v-if="performanceLoading" class="score-loading">
@@ -131,15 +117,7 @@
             @click="togglePerformanceDetails"
             :disabled="performanceFindingsLoading"
           >
-            <i
-              :class="
-                performanceFindingsLoading
-                  ? 'fas fa-spinner fa-spin'
-                  : showPerformanceDetails
-                  ? 'chevron-up'
-                  : 'chevron-down'
-              "
-            ></i>
+            <Icon :name="performanceFindingsLoading ? 'spinner' : showPerformanceDetails ? 'chevron-up' : 'chevron-down'" :spin="performanceFindingsLoading" />
             {{
               showPerformanceDetails
                 ? $t('analytics.codebase.intelligence.hideDetails')
@@ -163,7 +141,7 @@
             class="card-refresh-btn"
             :title="$t('analytics.codebase.intelligence.refreshRedis')"
           >
-            <i :class="redisLoading ? 'fas fa-spinner fa-spin' : 'sync-alt'"></i>
+            <Icon :name="redisLoading ? 'spinner' : 'sync-alt'" :spin="redisLoading" />
           </button>
         </div>
         <div v-if="redisLoading" class="score-loading">
@@ -193,15 +171,7 @@
             @click="toggleRedisDetails"
             :disabled="redisOptimizationsLoading"
           >
-            <i
-              :class="
-                redisOptimizationsLoading
-                  ? 'fas fa-spinner fa-spin'
-                  : showRedisDetails
-                  ? 'chevron-up'
-                  : 'chevron-down'
-              "
-            ></i>
+            <Icon :name="redisOptimizationsLoading ? 'spinner' : showRedisDetails ? 'chevron-up' : 'chevron-down'" :spin="redisOptimizationsLoading" />
             {{
               showRedisDetails
                 ? $t('analytics.codebase.intelligence.hideDetails')
@@ -330,15 +300,7 @@
             </div>
           </div>
           <div v-if="qualityScore.trend" class="quality-trend" :class="'trend-' + qualityScore.trend">
-            <i
-              :class="
-                qualityScore.trend === 'improving'
-                  ? 'arrow-up'
-                  : qualityScore.trend === 'declining'
-                  ? 'arrow-down'
-                  : 'minus'
-              "
-            ></i>
+            <Icon :name="qualityScore.trend === 'improving' ? 'arrow-up' : qualityScore.trend === 'declining' ? 'arrow-down' : 'minus'" />
             {{ qualityScore.trend }}
           </div>
         </div>
@@ -577,13 +539,15 @@ function getHealthGrade(score: number): string {
 
 </script>
 
+<style scoped src="@/components/analytics/styles/analysis-panel-shared.css"></style>
+
 <style scoped>
 .code-intelligence-scores-section {
   margin-top: var(--spacing-8);
   padding: var(--spacing-6);
-  background: rgba(30, 41, 59, 0.5);
+  background: var(--bg-card);
   border-radius: var(--radius-xl);
-  border: 1px solid rgba(71, 85, 105, 0.5);
+  border: 1px solid var(--border-default);
   contain: layout style;}
 
 .code-intelligence-scores-section h3 {
@@ -596,7 +560,7 @@ function getHealthGrade(score: number): string {
   font-weight: 600;
 }
 
-.code-intelligence-scores-section h3 > .icon, .code-intelligence-scores-section h3 i {
+.code-intelligence-scores-section h3 > .icon {
   color: var(--chart-blue);
 }
 
@@ -608,16 +572,15 @@ function getHealthGrade(score: number): string {
 }
 
 .score-card {
-  background: rgba(17, 24, 39, 0.6);
+  background: var(--bg-secondary);
   border-radius: var(--radius-xl);
   padding: var(--spacing-5);
-  border: 1px solid rgba(71, 85, 105, 0.4);
+  border: 1px solid var(--border-default);
   transition: all var(--duration-200) var(--ease-out);
 }
 
 .score-card:hover {
-  border-color: rgba(71, 85, 105, 0.7);
-  background: rgba(17, 24, 39, 0.8);
+  background: var(--bg-tertiary);
 }
 
 .score-card .score-header {
@@ -633,19 +596,18 @@ function getHealthGrade(score: number): string {
 .score-card .score-header .card-refresh-btn {
   margin-left: auto;
   padding: var(--spacing-1) var(--spacing-2);
-  background: rgba(59, 130, 246, 0.1);
-  border: 1px solid rgba(59, 130, 246, 0.3);
+  background: var(--bg-card);
+  border: 1px solid var(--border-default);
   border-radius: var(--radius-default);
-  color: var(--color-info-light);
+  color: var(--text-primary);
   cursor: pointer;
   font-size: 0.8em;
   transition: all var(--duration-200) var(--ease-out);
 }
 
 .score-card .score-header .card-refresh-btn:hover:not(:disabled) {
-  background: rgba(59, 130, 246, 0.2);
-  border-color: rgba(59, 130, 246, 0.5);
-  color: var(--color-info);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
 }
 
 .score-card .score-header .card-refresh-btn:disabled {
@@ -653,17 +615,17 @@ function getHealthGrade(score: number): string {
   cursor: not-allowed;
 }
 
-.score-card.security-card .score-header > .icon, .score-card.security-card .score-header i { color: var(--color-error); }
-.score-card.performance-card .score-header > .icon, .score-card.performance-card .score-header i { color: var(--color-warning); }
-.score-card.redis-card .score-header > .icon, .score-card.redis-card .score-header i { color: var(--chart-green); }
-.score-card.health-card .score-header > .icon, .score-card.health-card .score-header i { color: var(--color-error-light); }
-.score-card.quality-card .score-header > .icon, .score-card.quality-card .score-header i { color: var(--chart-indigo); }
+.score-card.security-card .score-header > .icon { color: var(--alert-text); }
+.score-card.performance-card .score-header > .icon { color: var(--warn-fg); }
+.score-card.redis-card .score-header > .icon { color: var(--chart-green); }
+.score-card.health-card .score-header > .icon { color: var(--alert-text); }
+.score-card.quality-card .score-header > .icon { color: var(--chart-indigo); }
 
 .score-card .score-loading {
   display: flex;
   justify-content: center;
   padding: var(--spacing-8);
-  color: var(--color-info-light);
+  color: var(--info-fg);
   font-size: 1.5em;
 }
 
@@ -672,13 +634,13 @@ function getHealthGrade(score: number): string {
   align-items: center;
   gap: var(--spacing-2);
   padding: var(--spacing-3);
-  background: rgba(239, 68, 68, 0.1);
+  background: var(--bad-bg);
   border-radius: var(--radius-lg);
-  color: var(--color-error-light);
+  color: var(--bad-fg);
   font-size: 0.85em;
 }
 
-.score-card .score-error .icon { color: var(--color-error); }
+.score-card .score-error .icon { color: inherit; }
 
 .score-card .score-content {
   display: flex;
@@ -705,18 +667,18 @@ function getHealthGrade(score: number): string {
 }
 
 .score-card .detail-item.critical {
-  background: rgba(239, 68, 68, 0.2);
-  color: var(--color-error-light);
+  background: var(--bad-bg);
+  color: var(--bad-fg);
 }
 
 .score-card .detail-item.warning {
-  background: rgba(245, 158, 11, 0.2);
-  color: var(--color-warning-light);
+  background: var(--warn-bg);
+  color: var(--warn-fg);
 }
 
 .score-card .detail-item.info {
-  background: rgba(59, 130, 246, 0.2);
-  color: var(--color-info-light);
+  background: var(--info-bg);
+  color: var(--info-fg);
 }
 
 .score-card .score-empty {
@@ -750,7 +712,7 @@ function getHealthGrade(score: number): string {
 .quality-metric .metric-bar {
   flex: 1;
   height: 6px;
-  background: rgba(71, 85, 105, 0.4);
+  background: var(--bar-track);
   border-radius: var(--radius-default);
   overflow: hidden;
 }
@@ -784,27 +746,27 @@ function getHealthGrade(score: number): string {
 }
 
 .quality-trend.trend-improving {
-  background: rgba(34, 197, 94, 0.15);
-  color: var(--color-success-light);
+  background: var(--ok-bg);
+  color: var(--ok-fg);
 }
 
 .quality-trend.trend-stable {
-  background: rgba(59, 130, 246, 0.15);
-  color: var(--color-info-light);
+  background: var(--info-bg);
+  color: var(--info-fg);
 }
 
 .quality-trend.trend-declining {
-  background: rgba(239, 68, 68, 0.15);
-  color: var(--color-error-light);
+  background: var(--bad-bg);
+  color: var(--bad-fg);
 }
 
 /* Suggestions Section (#3073) */
 .suggestions-section {
   margin-top: var(--spacing-6);
   padding: var(--spacing-5);
-  background: rgba(30, 41, 59, 0.4);
+  background: var(--bg-card);
   border-radius: var(--radius-xl);
-  border: 1px solid rgba(71, 85, 105, 0.3);
+  border: 1px solid var(--border-default);
 }
 
 .suggestions-section h4 {
@@ -817,14 +779,14 @@ function getHealthGrade(score: number): string {
   font-weight: 600;
 }
 
-.suggestions-section h4 > .icon { color: var(--color-warning); }
+.suggestions-section h4 > .icon { color: var(--warn-fg); }
 
 .suggestions-count {
   padding: var(--spacing-0-5) var(--spacing-2);
-  background: rgba(245, 158, 11, 0.2);
+  background: var(--warn-bg);
   border-radius: var(--radius-xl);
   font-size: 0.75em;
-  color: var(--color-warning-light);
+  color: var(--warn-fg);
 }
 
 .suggestions-list {
@@ -835,7 +797,7 @@ function getHealthGrade(score: number): string {
 
 .suggestion-item {
   padding: var(--spacing-3-5) var(--spacing-4);
-  background: rgba(17, 24, 39, 0.5);
+  background: var(--bg-secondary);
   border-radius: var(--radius-lg);
   border-left: 4px solid var(--text-tertiary);
 }
@@ -853,10 +815,10 @@ function getHealthGrade(score: number): string {
 
 .suggestion-type-badge {
   padding: var(--spacing-0-5) var(--spacing-2);
-  background: rgba(99, 102, 241, 0.2);
+  background: var(--info-bg);
   border-radius: var(--radius-default);
   font-size: 0.75em;
-  color: var(--chart-indigo-light);
+  color: var(--info-fg);
   text-transform: capitalize;
 }
 
@@ -869,18 +831,18 @@ function getHealthGrade(score: number): string {
 }
 
 .suggestion-priority.priority-high {
-  background: rgba(239, 68, 68, 0.2);
-  color: var(--color-error-light);
+  background: var(--warn-bg);
+  color: var(--warn-fg);
 }
 
 .suggestion-priority.priority-medium {
-  background: rgba(245, 158, 11, 0.2);
-  color: var(--color-warning-light);
+  background: var(--info-bg);
+  color: var(--info-fg);
 }
 
 .suggestion-priority.priority-low {
-  background: rgba(34, 197, 94, 0.2);
-  color: var(--color-success-light);
+  background: var(--idle-bg);
+  color: var(--idle-fg);
 }
 
 .suggestion-title {
@@ -911,9 +873,9 @@ function getHealthGrade(score: number): string {
 .analysis-history-section {
   margin-top: var(--spacing-6);
   padding: var(--spacing-5);
-  background: rgba(30, 41, 59, 0.4);
+  background: var(--bg-card);
   border-radius: var(--radius-xl);
-  border: 1px solid rgba(71, 85, 105, 0.3);
+  border: 1px solid var(--border-default);
 }
 
 .analysis-history-section :deep(h4) {
@@ -926,7 +888,7 @@ function getHealthGrade(score: number): string {
   font-weight: 600;
 }
 
-.analysis-history-section :deep(h4 i) { color: var(--chart-blue); }
+.analysis-history-section :deep(h4 .icon) { color: var(--chart-blue); }
 
 .analysis-history-section :deep(.history-list) {
   display: flex;
@@ -941,13 +903,13 @@ function getHealthGrade(score: number): string {
   align-items: center;
   gap: var(--spacing-3);
   padding: var(--spacing-2-5) var(--spacing-3-5);
-  background: rgba(17, 24, 39, 0.5);
+  background: var(--bg-secondary);
   border-radius: var(--radius-md);
   transition: background var(--duration-200) var(--ease-out);
 }
 
 .analysis-history-section :deep(.history-item:hover) {
-  background: rgba(17, 24, 39, 0.8);
+  background: var(--bg-tertiary);
 }
 
 .analysis-history-section :deep(.history-meta) {
@@ -977,9 +939,9 @@ function getHealthGrade(score: number): string {
   text-align: center;
 }
 
-.analysis-history-section :deep(.history-score.score-high) { color: var(--chart-green); }
-.analysis-history-section :deep(.history-score.score-medium) { color: var(--color-warning); }
-.analysis-history-section :deep(.history-score.score-low) { color: var(--color-error); }
+.analysis-history-section :deep(.history-score.score-high) { color: var(--ok-fg); }
+.analysis-history-section :deep(.history-score.score-medium) { color: var(--warn-fg); }
+.analysis-history-section :deep(.history-score.score-low) { color: var(--alert-text); }
 
 .analysis-history-section :deep(.history-time) {
   font-size: 0.75em;
@@ -992,10 +954,10 @@ function getHealthGrade(score: number): string {
   width: 100%;
   margin-top: var(--spacing-3);
   padding: var(--spacing-2) var(--spacing-4);
-  background: rgba(99, 102, 241, 0.2);
-  border: 1px solid rgba(99, 102, 241, 0.4);
+  background: var(--bg-card);
+  border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
-  color: var(--chart-indigo-light);
+  color: var(--text-primary);
   font-size: 0.85em;
   font-weight: 500;
   cursor: pointer;
@@ -1007,9 +969,9 @@ function getHealthGrade(score: number): string {
 }
 
 .view-details-btn:hover:not(:disabled) {
-  background: rgba(99, 102, 241, 0.3);
-  border-color: rgba(99, 102, 241, 0.6);
-  color: var(--chart-indigo-light);
+  background: var(--bg-tertiary);
+  border-color: var(--border-default);
+  color: var(--text-primary);
 }
 
 .view-details-btn:disabled {
@@ -1020,9 +982,9 @@ function getHealthGrade(score: number): string {
 /* Findings Panel Styles */
 .findings-panel {
   margin-top: var(--spacing-4);
-  background: rgba(30, 41, 59, 0.6);
+  background: var(--bg-card);
   border-radius: var(--radius-xl);
-  border: 1px solid rgba(71, 85, 105, 0.5);
+  border: 1px solid var(--border-default);
   overflow: hidden;
   animation: slideDown 0.3s ease-out;
 }
@@ -1045,8 +1007,8 @@ function getHealthGrade(score: number): string {
   justify-content: space-between;
   align-items: center;
   padding: var(--spacing-4) var(--spacing-5);
-  background: rgba(30, 41, 59, 0.8);
-  border-bottom: 1px solid rgba(71, 85, 105, 0.5);
+  background: var(--bg-tertiary);
+  border-bottom: 1px solid var(--border-default);
 }
 
 .findings-header h4 {
@@ -1059,15 +1021,15 @@ function getHealthGrade(score: number): string {
   font-weight: 600;
 }
 
-.security-findings-panel .findings-header h4 > .icon { color: var(--color-error-light); }
-.performance-findings-panel .findings-header h4 > .icon { color: var(--color-warning-light); }
-.redis-findings-panel .findings-header h4 > .icon { color: var(--color-info); }
+.security-findings-panel .findings-header h4 > .icon { color: var(--alert-text); }
+.performance-findings-panel .findings-header h4 > .icon { color: var(--warn-fg); }
+.redis-findings-panel .findings-header h4 > .icon { color: var(--info-fg); }
 
 .findings-count {
   padding: var(--spacing-1) var(--spacing-3);
-  background: rgba(71, 85, 105, 0.5);
+  background: var(--idle-bg);
   border-radius: var(--radius-2xl);
-  color: var(--text-muted);
+  color: var(--idle-fg);
   font-size: 0.85em;
   font-weight: 500;
 }

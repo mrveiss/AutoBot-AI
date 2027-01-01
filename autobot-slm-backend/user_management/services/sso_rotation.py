@@ -21,8 +21,9 @@ surfaced in the log AND returned in the rotation-status response so the
 
 Audit
 -----
-Every rotation writes an ``AuditLog`` row (category="sso", action="rotate_kek"
-or "rotate_value") so there is a durable rotation history per provider.
+Every rotation writes an ``SlmNodeAuditLog`` row (category="security", action="rotate_kek"
+or "rotate_value") so there is a rotation history per provider. That table is in the control-plane
+database, so the row is written on its own session, never on the request's users-database one.
 
 Never log secret values.
 """
@@ -114,34 +115,42 @@ def _is_stale(rotated_at_iso: str | None) -> bool:
 
 
 async def _write_audit(
-    session: AsyncSession,
     *,
     provider_id: uuid.UUID,
     action: str,
     actor_id: str | None,
     details: dict[str, Any],
+    done: str,
 ) -> None:
     """Append an audit row for this rotation event (best-effort).
 
     Reuses the canonical ``create_audit_log`` helper so the row matches the
     ``slm_node_audit_logs`` schema (``log_id``/``user_id``/``extra_data`` — there is no
-    ``actor_id``/``details`` column). A failure here never aborts the rotation.
+    ``actor_id``/``details`` column). *done* names only what the vault has already committed: the
+    provider row is committed later, by the caller. A failure here never aborts the rotation.
     """
     try:
         from api.security import create_audit_log
+        from services.database import db_service
 
-        await create_audit_log(
-            session,
-            category="security",
-            action=action,
-            user_id=actor_id,
-            resource_type="sso_provider",
-            resource_id=str(provider_id),
-            description=f"SSO secret {action} for field {details.get('field')}",
-            extra_data=details,
-        )
+        async with db_service.session() as audit_db:
+            await create_audit_log(
+                audit_db,
+                category="security",
+                action=action,
+                user_id=actor_id,
+                resource_type="sso_provider",
+                resource_id=str(provider_id),
+                description=f"SSO secret {action} for field {details.get('field')}: {done}",
+                extra_data=details,
+            )
     except Exception as exc:
         logger.warning("SSO rotation audit write failed: %s", type(exc).__name__)
+
+
+def _why(exc: vault_client.VaultClientError) -> str:
+    """The reason an API may show: the SLM vault's fixed text, else the class (a client error quotes the response)."""
+    return exc.detail if isinstance(exc, slm_vault.SlmVaultError) else type(exc).__name__
 
 
 def _require_secret_field(field: str) -> None:
@@ -212,7 +221,7 @@ async def _slm_located(name: str) -> dict[str, Any]:
     """Where a just-rewrapped SLM vault entry is held; the route answers with its id, as rotate_value does."""
     entry = await slm_vault.get_entry(None, name)
     if entry is None:  # the entry went between the rewrap and this read
-        raise SSORotationError(f"KEK rotation: vault entry {name} vanished after the rewrap")
+        raise SSORotationError("KEK rotation: the vault entry vanished after the rewrap")
     return {"vault_id": str(entry.secret_id), "vault_name": name}
 
 
@@ -245,7 +254,7 @@ async def rotate_kek(
         vault_id = await _backend_vault_id(session, provider_id, field)
         meta = await vault_client.vault_rewrap_kek(vault_id, new_root_key_b64)
     except (vault_client.VaultClientError, slm_vault.SlmVaultError) as exc:
-        raise SSORotationError(f"KEK rotation failed for provider {provider_id} field {field}: {exc}") from exc
+        raise SSORotationError(f"KEK rotation failed for provider {provider_id} field {field}: {_why(exc)}") from exc
     return await _finish_rewrap(session, provider_id, field, actor_id, {"vault_id": str(vault_id), **meta})
 
 
@@ -256,7 +265,9 @@ async def _finish_rewrap(
     now_iso = utc_timestamp()
     await _update_provider_config(session, provider_id, {_rotated_at_key(field): now_iso})
     details = {"field": field, "rotated_at": now_iso, **{k: v for k, v in located.items() if k.startswith("vault_")}}
-    await _write_audit(session, provider_id=provider_id, action="rotate_kek", actor_id=actor_id, details=details)
+    await _write_audit(
+        provider_id=provider_id, action="rotate_kek", actor_id=actor_id, details=details, done="vault entry rewrapped"
+    )
     logger.info("SSO KEK rotation complete: provider=%s field=%s", provider_id, field)
     return {"rotated_at": now_iso, "action": "rotate_kek", **located}
 
@@ -270,7 +281,7 @@ async def _stage_pending(name: str, new_value: str, actor_id: str | None, what: 
     except slm_vault.SlmVaultRotationInProgress as exc:
         raise SSORotationUnavailable(slm_vault.ROTATION_IN_PROGRESS_DETAIL) from exc
     except slm_vault.SlmVaultError as exc:
-        raise SSORotationError(f"value rotation failed for {what}: {exc}") from exc
+        raise SSORotationError(f"value rotation failed for {what}: {_why(exc)}") from exc
 
 
 async def rotate_value(
@@ -295,7 +306,13 @@ async def rotate_value(
     now_iso = utc_timestamp()
     await _update_provider_config(session, provider_id, {_staged_at_key(field): now_iso})
     details = {"field": field, "vault_name": name, "staged_at": now_iso}
-    await _write_audit(session, provider_id=provider_id, action="rotate_value", actor_id=actor_id, details=details)
+    await _write_audit(
+        provider_id=provider_id,
+        action="rotate_value",
+        actor_id=actor_id,
+        details=details,
+        done="new value staged in the vault, not yet active",
+    )
     logger.info("SSO value rotation staged: provider=%s field=%s", provider_id, field)
     staged = slm_vault.staged_token(new_value)  # what promote_rotation must find pending, or it refuses
     return {"vault_id": None, "rotated_at": now_iso, "action": "rotate_value", "operation": operation, "staged": staged}

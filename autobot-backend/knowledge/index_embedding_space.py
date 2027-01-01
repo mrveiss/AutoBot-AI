@@ -24,6 +24,7 @@ from autobot_shared.embedding_model import EmbeddingUnavailableError
 
 HYBRID_FAISS_INDEX = "hybrid_faiss"
 CODE_INDEX = "autobot_code_embeddings"
+CODE_GRAPH_COLLECTION = "autobot_code_graph"  # written by codebase analytics, listed by the knowledge graph
 TEXT_ACCESSOR = "npu_client"  # services.npu_client: the NPU worker, else Ollama, same model name
 
 _FAISS_UNRECORDED = (
@@ -112,8 +113,6 @@ async def embed_in_index_space(text: str, index: str) -> np.ndarray:
     if space.accessor != TEXT_ACCESSOR:
         raise ValueError(f"index '{index}' is embedded by {space.accessor}, not the text accessor")
     vector = await generate_embedding_with_fallback(text, model_name=space.model_id)
-    if not vector:
-        raise EmbeddingUnavailableError(f"model '{space.model_id}' of index '{index}' produced no vector; refused")
     require_query_dim(index, vector)
     return np.asarray(vector, dtype=np.float32)
 

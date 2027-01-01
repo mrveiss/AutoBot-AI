@@ -118,6 +118,26 @@ class TestAnAdmittedWriteRecordsItsAuthor:
         """#16333: the key is not an admin, so a key-bearing write is the session's admin's."""
         assert self._recorded_author(internal_key=True) == "test-user"
 
+    @pytest.mark.parametrize(
+        ("claims", "author"),
+        [({"user_id": "u-7", "sub": "s-7"}, "u-7"), ({"sub": "s-7"}, "s-7")],
+        ids=["user_id", "sub"],
+    )
+    def test_a_session_without_a_username_is_recorded_by_its_next_claim(self, claims, author):
+        """#16468: a stored session is admitted on its role alone, so it may carry no username."""
+        with patch.object(settings_config, "get_current_user", AsyncMock(return_value={"role": "admin", **claims})):
+            assert self._recorded_author(internal_key=False) == author
+
+    def test_a_session_with_no_identity_claim_writes_nothing(self):
+        with (
+            patch.object(settings_config, "get_current_user", AsyncMock(return_value={"role": "admin"})),
+            patch.object(settings_config, "ConfigService") as config,
+            patch.object(settings_config, "ConfigRevisionService") as revisions,
+        ):
+            assert _client().post("/api/settings/", json={"key": "value"}).status_code == 401
+        config.save_full_config.assert_not_called()
+        revisions.assert_not_called()
+
 
 # Built at runtime: it looks like a credential to a reader and to a scanner, and is never stored.
 SENTINEL = "-".join(["sk", "live", "sentinel", "18207"])
@@ -126,12 +146,14 @@ SENTINEL = "-".join(["sk", "live", "sentinel", "18207"])
 @pytest.fixture
 def live_config(monkeypatch, tmp_path):
     """The real ConfigService over a temp config.yaml whose LLM config holds a planted credential."""
+    import services.config_merge as config_merge_module
     import services.config_service as config_service_module
     from services.config_service import ConfigService
 
     llm = {"cloud": {"provider": "openai", "api_key": SENTINEL}}
     manager = FileBackedConfigManager(tmp_path / "config.yaml", llm_config=llm)
     monkeypatch.setattr(config_service_module, "config_manager", manager)
+    monkeypatch.setattr(config_merge_module, "config_manager", manager)  # the merge reads the same temp file
     monkeypatch.setattr(
         settings_config, "ConfigRevisionService", MagicMock(return_value=MagicMock(create_revision=AsyncMock()))
     )
@@ -166,6 +188,9 @@ class TestSettingsReadsRedactTheLlmSubtree18207:
 
 class TestAPlaceholderRoundTripKeepsTheStoredCredential18207:
     def test_get_then_unchanged_post_leaves_the_api_key_identical(self, live_config):
+        live_config.base_config_file.write_text(  # the copy the file already holds
+            json.dumps({"backend": {"llm": live_config.llm_config}}), encoding="utf-8"
+        )
         client = _client()
         body = client.get("/api/settings/").json()
         assert body["backend"]["llm"]["cloud"]["api_key"] == REDACTED_PLACEHOLDER

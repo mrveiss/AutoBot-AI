@@ -61,7 +61,7 @@ _YAML_WRITERS = {
     "save_full_config": lambda manager: _Service.save_full_config({"ui": {"theme": "new"}}),
     "save_full_config-replace": lambda manager: _Service.save_full_config({"ui": {"theme": "new"}}, merge=False),
     "update_backend_settings": lambda manager: _Service.update_backend_settings({"timeout": 5}),
-    "update_redis_config": lambda manager: _Service.update_redis_config({"type": "redis"}),
+    "update_redis_config": lambda manager: _Service.update_redis_config({"type": "local"}),
 }
 _JSON_WRITERS = {
     "save_settings": _save_settings,
@@ -171,7 +171,7 @@ _AFTER_A_FAILED_LOAD = {
         "new",
     ),
     "update_backend_settings": (_YAML_WRITERS["update_backend_settings"], ("backend", "timeout"), 5),
-    "update_redis_config": (_YAML_WRITERS["update_redis_config"], ("task_transport", "type"), "redis"),
+    "update_redis_config": (_YAML_WRITERS["update_redis_config"], ("task_transport", "type"), "local"),
     "set_config_value_async": (
         lambda manager: asyncio.run(manager.set_config_value_async("main", "ui.theme", "new")),
         ("ui", "theme"),
@@ -304,7 +304,8 @@ _NESTED_EDITS = {
 
 @pytest.mark.parametrize("write", _NESTED_EDITS.values(), ids=_NESTED_EDITS.keys())
 def test_a_refused_edit_stays_out_of_the_live_config_and_later_saves(manager, tmp_path, write):
-    (tmp_path / "config.yaml").write_text(json.dumps({"task_transport": {"redis": {"host": "old"}}}), encoding="utf-8")
+    good = json.dumps({"task_transport": {"redis": {"host": "old"}}})
+    (tmp_path / "config.yaml").write_text(good, encoding="utf-8")
     manager.reload()
     (tmp_path / "config.yaml").write_text(_BROKEN_YAML["syntax"], encoding="utf-8")
 
@@ -313,7 +314,16 @@ def test_a_refused_edit_stays_out_of_the_live_config_and_later_saves(manager, tm
     assert manager.get_nested_loaded("task_transport.redis.host") == "old"
 
     manager.set_nested("ui.theme", "other")
+    with pytest.raises(
+        ConfigFileUnloadableError, match=r"config\.yaml"
+    ):  # a lost credential could not be told (#23908)
+        manager.save_settings()
+    assert _on_disk(tmp_path / "settings.json") == {}
+
+    (tmp_path / "config.yaml").write_text(good, encoding="utf-8")
+    manager.set_nested("ui.theme", "other")
     manager.save_settings()
+    assert _on_disk(tmp_path / "settings.json")["ui"]["theme"] == "other"
     assert "task_transport" not in _on_disk(tmp_path / "settings.json")
 
 
@@ -391,6 +401,14 @@ def test_a_reload_while_the_cache_is_built_makes_the_next_read_rebuild_it(manage
         _Service.get_full_config()
 
     assert _Service.get_full_config()["ui"]["theme"] == "reloaded"
+
+
+def test_a_cache_built_while_the_manager_was_stale_serves_the_next_read(manager):
+    manager._sync_cache_timestamp = None  # as after its cache time: the build itself loads the files again
+
+    built = _Service.get_full_config()
+
+    assert _Service.get_full_config() is built
 
 
 def test_a_cache_built_from_the_defaults_is_not_saved_over_a_repaired_file(manager, tmp_path):
@@ -510,7 +528,7 @@ def _rollback_route():
         service.return_value.get_revision = AsyncMock(return_value=None)
         service.return_value.rollback_to_revision = AsyncMock(side_effect=_refuse)
         asyncio.run(
-            config_revisions.rollback_to_revision("system", "settings", uuid.uuid4(), current_user={}, session=None)
+            config_revisions.rollback_to_revision("system", "settings", uuid.uuid4(), actor="admin", session=None)
         )
 
 

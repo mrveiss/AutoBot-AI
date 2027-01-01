@@ -40,7 +40,7 @@ describe('useSlmJsonSetting', () => {
   it('load() returns null when the key is absent (404)', async () => {
     global.fetch = vi.fn(async () => ({ ok: false, status: 404, headers: new Headers() })) as unknown as typeof fetch
 
-    const { load } = useSlmJsonSetting<Payload>('some.key')
+    const { load } = useSlmJsonSetting<Payload>('absent.key')
     await expect(load()).resolves.toBeNull()
   })
 

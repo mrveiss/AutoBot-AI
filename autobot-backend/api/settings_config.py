@@ -24,16 +24,19 @@ credential is kept) and, when it carries ``If-Match``, is refused with 409 if th
 changed since that read (#18493).
 """
 
-from typing import Any, Callable, Dict
+from functools import partial
+from typing import Any, Callable, Dict, Iterable, List
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.schemas_system import ClearCacheResponse
+from api.settings_env_copies import router as env_copies_router
 from api.user_management.dependencies import get_db_session
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, PassThroughError, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.principal import require_principal_id
 from autobot_shared.secret_redaction import redact_nested
 from autobot_shared.settings_version import (
     ETAG_HEADER,
@@ -43,18 +46,16 @@ from autobot_shared.settings_version import (
     format_etag,
     stale_conflict,
 )
+from config.config_removal import KeyPath, parse_key_paths, state_after_save
+from services.config_merge import full_view
 from services.config_revision_service import ConfigRevisionService
-from services.config_rollback import keep_live_secrets
 from services.config_service import ConfigService
 from utils.catalog_http_exceptions import raise_server_error
 
 router = APIRouter()
+router.include_router(env_copies_router)  # #23716: its own module, admin-gated there
 
 logger = get_logger(__name__)
-
-#: Revision author for a write made with the internal-service API key (#1145),
-#: which ``check_admin_permission`` admits without a user behind it.
-INTERNAL_SERVICE_ACTOR = "internal-service"
 
 
 async def require_settings_admin(request: Request, _: bool = Depends(check_admin_permission)) -> str:
@@ -64,9 +65,11 @@ async def require_settings_admin(request: Request, _: bool = Depends(check_admin
     callers before this body runs, and since #16333 the internal service key is
     not an admin, so what reaches it is always an admin session. The revision
     names that admin, even when the SLM proxy sent the key beside the session.
+    A session without a username is recorded by its next identity claim, and one
+    with no claim at all is a 401: never as the internal service (#16293, #16468).
     """
     user = await get_current_user(request)
-    return user.get("username") or INTERNAL_SERVICE_ACTOR
+    return user.get("username") or require_principal_id(user)
 
 
 def _masked_read(data: Any, response: Response) -> Any:
@@ -81,10 +84,8 @@ def _guarded_save(
     """Run the save; returns ``(before_config, result)``. A stale ``If-Match`` is a 409 (#18493)."""
     try:
         before_config = read()
-        result = save(
-            keep_live_secrets(data, before_config),
-            expected_version=expected_version(request),
-        )
+        # masks are restored inside the save, under the lock, against a fresh view (#23716)
+        result = save(data, expected_version=expected_version(request))
     except StaleSettingsVersion as exc:
         raise stale_conflict(exc) from exc
     except PassThroughError:
@@ -105,19 +106,23 @@ async def _save_with_revision(
     read: Callable[[], Any],
     save: Callable[..., Dict[str, str]],
     data: dict,
+    remove: Iterable[KeyPath] = (),
+    recorded: Callable[[], Any] | None = None,
 ) -> Dict[str, str]:
     """Save ``data`` and record the audit revision (#1747).
 
     A masked placeholder in ``data`` keeps the stored value (#18207); a stale ``If-Match`` is a 409 that
-    changes nothing (#18493).
+    changes nothing (#18493). ``recorded`` reads what the revision compares with, where ``read`` leaves keys out.
     """
+    recorded_before = recorded() if recorded else None
     before_config, result = _guarded_save(request, entity_id, read, save, data)
     response.headers[ETAG_HEADER] = format_etag(compute_settings_version(read()))  # the next write's If-Match
+    before_config = before_config if recorded_before is None else recorded_before
     await ConfigRevisionService(session).create_revision(
         entity_type="system",
         entity_id=entity_id,
         before_config=before_config,
-        after_config=data,
+        after_config=state_after_save(before_config, data, remove),
         source="api",
         created_by=actor,
     )
@@ -241,8 +246,16 @@ async def save_backend_settings(
     backend_settings: dict,
     session: AsyncSession = Depends(get_db_session),
     actor: str = Depends(require_settings_admin),
+    remove: List[str] = Query(default_factory=list, description="Dotted key paths to remove from the section"),
 ):
-    """Save backend-specific settings (#1747: audit trail)."""
+    """Merge into the backend settings (#1747: audit trail).
+
+    A key the body leaves out stays; ``remove`` names the keys to remove, and a stored credential is refused (#23908).
+    """
+    paths = parse_key_paths(remove)
+    save = (
+        partial(ConfigService.update_backend_settings, remove=paths) if paths else ConfigService.update_backend_settings
+    )
     return await _save_with_revision(
         request,
         response,
@@ -250,8 +263,9 @@ async def save_backend_settings(
         actor,
         entity_id="backend",
         read=ConfigService.get_backend_settings,
-        save=ConfigService.update_backend_settings,
+        save=save,
         data=backend_settings,
+        remove=paths,
     )
 
 
@@ -278,8 +292,13 @@ async def save_full_config(
     config_data: dict,
     session: AsyncSession = Depends(get_db_session),
     actor: str = Depends(require_settings_admin),
+    remove: List[str] = Query(default_factory=list, description="Dotted key paths to remove from the config"),
 ):
-    """Save complete application configuration (#1747: audit trail)."""
+    """Merge into the stored configuration (#1747: audit trail).
+
+    A key the body leaves out stays; ``remove`` names the keys to remove, and a stored credential is refused (#23146).
+    """
+    paths = parse_key_paths(remove)
     return await _save_with_revision(
         request,
         response,
@@ -287,8 +306,10 @@ async def save_full_config(
         actor,
         entity_id="config",
         read=ConfigService.get_full_config,
-        save=ConfigService.save_full_config,
+        save=partial(ConfigService.save_full_config, remove=paths) if paths else ConfigService.save_full_config,
         data=config_data,
+        remove=paths,
+        recorded=partial(full_view, ConfigService) if paths else None,  # a removed key may be one no page shows
     )
 
 

@@ -1,0 +1,27 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+---
+# Shared: node_cert_names_rows, the inventory names of the machine this runs on (#23858).
+#
+# A machine can be in the inventory more than once (the co-located frontend is its own row). The rows share
+# one certificate, so it names them all and is recorded for each. From the inventory, not from facts: a run
+# limited to one node must arrive at the same names.
+#
+# Discoverable: grep -rn "node_cert_rows.yml" lists all consumers.
+
+- name: "Certificate | Find the inventory names of this machine"
+  ansible.builtin.set_fact:
+    node_cert_names_rows: >-
+      {{ ([inventory_hostname]
+          + ((groups['slm_server'] | default([]) + groups['infrastructure'] | default([])
+              + groups['database'] | default([])) | map('extract', hostvars)
+             | selectattr('ansible_host', 'defined')
+             | selectattr('ansible_host', 'equalto', ansible_host | default(inventory_hostname))
+             | map(attribute='inventory_hostname') | list)
+          + ((groups['slm_server'] | default([]) + groups['infrastructure'] | default([])
+              + groups['database'] | default([])) | map('extract', hostvars)
+             | selectattr('ansible_connection', 'defined') | selectattr('ansible_connection', 'equalto', 'local')
+             | map(attribute='inventory_hostname') | list
+             if ansible_connection | default('') == 'local' else [])) | unique | sort }}

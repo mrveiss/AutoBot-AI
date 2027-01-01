@@ -41,6 +41,8 @@ from typing import Any, Iterable, Mapping, Optional
 
 from autobot_shared.ai_lines import (
     CONVERSATION_TOOLS,
+    SCOPE_USER,
+    SOURCE_COMMAND_RULE,
     VERIFIED_COMPANY_KEY,
     VERIFIED_USER_KEY,
     AiLine,
@@ -61,10 +63,10 @@ from autobot_shared.tool_catalogue import (
     canonical_tool_name,
     valid_approval_categories,
 )
-from llc.services.ai_lines import stored_line
+from module_connections import COMPANY_AI_LINE, connections
 from services.audit_logger import audit_log
 from services.command_line_risk import is_read_only_call as _is_read_only_command
-from services.command_line_risk import lift_by_learned_rule
+from services.command_line_risk import lift_by_learned_rule, refuse_by_rule, rule_refusal_message
 from user_management.database import get_async_session_factory
 
 logger = get_logger(__name__)
@@ -93,6 +95,8 @@ class LineVerdict:
         key, why = self.resolution.key, self.resolution.reason
         if self.outcome is Outcome.RUN:
             return f"'{key}' ran on line 1 (autonomous) and was reported"
+        if self.outcome is Outcome.REFUSE and self.resolution.source == SOURCE_COMMAND_RULE:
+            return rule_refusal_message(why)
         if self.outcome is Outcome.REFUSE:
             return f"'{key}' is refused: AI never touches this action ({why})"
         if key.split(":", 1)[0] == TERMINAL_TOOL:
@@ -113,10 +117,16 @@ async def gated_categories(declared: Iterable[str]) -> list[str]:
 
 
 async def _stored(scope: Optional[LineScope], key: str) -> tuple[Optional[AiLine], bool]:
-    """``(stored line, store unavailable)``. No scope means nothing to read a line from: unset."""
-    if scope is None:
+    """``(stored line, store unavailable)``. No scope means nothing to read a line from: unset.
+
+    A personal line is unset too when no installed module stores lines at all (#23842), so reads run and a
+    mutating call is held for a person. A company's line, or a store that is declared but unloadable, is
+    unavailable and refuses.
+    """
+    if scope is None or (scope.kind == SCOPE_USER and not connections.declared(COMPANY_AI_LINE)):
         return None, False
     try:
+        stored_line = connections.require(COMPANY_AI_LINE)  # none: the store is unavailable (#23842)
         async with get_async_session_factory()() as session:
             return await stored_line(session, scope.id, key, scope.kind), False
     except Exception as exc:  # noqa: BLE001 - fail closed
@@ -159,7 +169,8 @@ async def resolve_action_line(
         store_unavailable=unavailable,
         scope_missing=scope is None,
     )
-    return await lift_by_learned_rule(resolution, tool_name, params, user_id, applies=learned_rules_apply)
+    resolution = await lift_by_learned_rule(resolution, tool_name, params, user_id, applies=learned_rules_apply)
+    return refuse_by_rule(resolution, tool_name, params)  # last, so nothing above lifts a refusal (#17852)
 
 
 def turn_requires_approval(tool_name: str, ctx: Any) -> bool:

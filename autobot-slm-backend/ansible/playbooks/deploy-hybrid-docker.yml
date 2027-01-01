@@ -22,7 +22,6 @@
   vars:
     docker_compose_version: "2.29.1"
     autobot_repo: "https://github.com/autobot/autobot.git"
-    autobot_dir: "{{ autobot.base_dir }}"
   # vnc_rfb_port: the port of the VNC display, derived there (#22211); no second copy here.
   vars_files:
     - ../roles/vnc/defaults/main.yml
@@ -90,11 +89,15 @@
         group: autobot
         mode: '0755'
       loop:
-        - "{{ autobot_dir }}"
-        - "{{ autobot_dir }}/data"
-        - "{{ autobot_dir }}/logs"
-        - "{{ autobot_dir }}/config"
-        - "{{ autobot_dir }}/compose"
+        - "{{ autobot.base_dir }}"
+        - "{{ autobot.base_dir }}/data"
+        - "{{ autobot.base_dir }}/logs"
+        - "{{ autobot.base_dir }}/config"
+        - "{{ autobot.base_dir }}/compose"
+
+    - name: Close the development port to everyone
+      ansible.builtin.include_tasks: ../roles/frontend/tasks/close_dev_port.yml
+      when: inventory_hostname_short == 'autobot-frontend'
 
     - name: Configure firewall for each service
       ufw:
@@ -102,14 +105,15 @@
         # by name: each host defines only the ports of its own services
         port: "{{ lookup('vars', item.port) }}"
         proto: tcp
+        from_ip: "{{ item.src | default('any') }}"
         comment: "{{ item.name }}"
       loop: "{{ service_ports[inventory_hostname_short] | default([]) }}"
       vars:
         service_ports:
           'autobot-frontend':
-            - { name: 'Vue Frontend', port: frontend_port }
-            - { name: 'Nginx HTTP', port: nginx_port }
-            - { name: 'Nginx HTTPS', port: nginx_ssl_port }
+            - { name: 'Vue Frontend', port: frontend_port, src: "{{ network_subnet }}" }  # #17849
+            - { name: 'Nginx HTTP', port: nginx_http_port }
+            - { name: 'Nginx HTTPS', port: frontend_tls_port }
           'autobot-database':
             - { name: 'Redis', port: redis_port }
             - { name: 'RedisInsight', port: redis_insight_port }
@@ -167,13 +171,13 @@
           networks:
             autobot_network:
               driver: bridge
-        dest: "{{ autobot_dir }}/compose/redis-docker-compose.yml"
+        dest: "{{ autobot.base_dir }}/compose/redis-docker-compose.yml"
         owner: autobot
         group: autobot
 
     - name: Start Redis Stack
       community.docker.docker_compose_v2:
-        project_src: "{{ autobot_dir }}/compose"
+        project_src: "{{ autobot.base_dir }}/compose"
         files:
           - redis-docker-compose.yml
         state: present
@@ -206,6 +210,9 @@
   become: true
   vars:
     container_name: autobot-frontend
+    # The tree this playbook sits in, unless the caller names one; the later plays reuse it.
+    source_tree: &source_tree "{{ code_source_dir | default(playbook_dir | dirname | dirname | dirname, true) }}"
+    build_context_dir: &build_context_dir "{{ autobot.base_dir }}/build-context"
 
   tasks:
     - name: Create Frontend docker-compose.yml
@@ -221,9 +228,9 @@
                 - target: 5173
                   published: {{ frontend_port }}
                 - target: 80
-                  published: {{ nginx_port }}
+                  published: {{ nginx_http_port }}
                 - target: 443
-                  published: {{ nginx_ssl_port }}
+                  published: {{ frontend_tls_port }}
               volumes:
                 - frontend_dist:/app/dist
                 - frontend_logs:/var/log/nginx
@@ -235,7 +242,7 @@
                 - VITE_AI_STACK_HOST={{ hostvars['autobot-aiml']['ansible_host'] }}
                 - VITE_BROWSER_HOST={{ hostvars['autobot-browser']['ansible_host'] }}
               build:
-                context: /tmp/autobot
+                context: "{{ build_context_dir }}"
                 dockerfile: docker/frontend/Dockerfile
               healthcheck:
                 test: ["CMD", "curl", "-f", "http://localhost:5173"]
@@ -252,28 +259,14 @@
           networks:
             autobot_network:
               driver: bridge
-        dest: "{{ autobot_dir }}/compose/frontend-docker-compose.yml"
+        dest: "{{ autobot.base_dir }}/compose/frontend-docker-compose.yml"
         owner: autobot
         group: autobot
 
-    - name: Copy AutoBot source for building
-      synchronize:
-        src: ${AUTOBOT_PROJECT_ROOT:-{{ autobot.base_dir }}/code_source}/
-        dest: /tmp/autobot/
-        delete: false
-        recursive: true
-        rsync_opts:
-          - "--chmod=o-w"  # #19503
-      delegate_to: localhost
-
     - name: Build and start Frontend
-      community.docker.docker_compose_v2:
-        project_src: "{{ autobot_dir }}/compose"
-        files:
-          - frontend-docker-compose.yml
-        build: always
-        state: present
-      become_user: autobot
+      ansible.builtin.import_tasks: ../roles/_shared/tasks/build_from_staged_context.yml
+      vars:
+        build_compose_file: frontend-docker-compose.yml
 
     - name: Wait for Frontend to be ready
       wait_for:
@@ -289,6 +282,8 @@
   vars:
     ai_container: autobot-ai-stack
     npu_container: autobot-npu-worker
+    source_tree: *source_tree
+    build_context_dir: *build_context_dir
   # One home for the pulled model set and its embedding role (#19736): the agent_config role's
   # defaults, which the native agent install reads too -- no second copy of the list here.
   # Play vars_files outrank inventory, so this play reads every name in that file at play
@@ -324,7 +319,7 @@
                 # the port published below: localhost is this container
                 - OLLAMA_HOST=http://{{ ansible_facts['default_ipv4'].address | default(ansible_host) }}:{{ ollama_port }}
               build:
-                context: /tmp/autobot
+                context: "{{ build_context_dir }}"
                 dockerfile: docker/ai-stack/Dockerfile
               healthcheck:
                 test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
@@ -352,7 +347,7 @@
                 - REDIS_PORT={{ redis_port }}
                 - DEVICE=CPU  # Change to NPU when available
               build:
-                context: /tmp/autobot
+                context: "{{ build_context_dir }}"
                 dockerfile: docker/npu-worker/Dockerfile
               healthcheck:
                 test: ["CMD", "curl", "-f", "http://localhost:8081/health"]
@@ -388,28 +383,14 @@
           networks:
             autobot_network:
               driver: bridge
-        dest: "{{ autobot_dir }}/compose/aiml-docker-compose.yml"
+        dest: "{{ autobot.base_dir }}/compose/aiml-docker-compose.yml"
         owner: autobot
         group: autobot
 
-    - name: Copy AutoBot source for building
-      synchronize:
-        src: ${AUTOBOT_PROJECT_ROOT:-{{ autobot.base_dir }}/code_source}/
-        dest: /tmp/autobot/
-        delete: false
-        recursive: true
-        rsync_opts:
-          - "--chmod=o-w"  # #19503
-      delegate_to: localhost
-
     - name: Build and start AI Stack and NPU Worker
-      community.docker.docker_compose_v2:
-        project_src: "{{ autobot_dir }}/compose"
-        files:
-          - aiml-docker-compose.yml
-        build: always
-        state: present
-      become_user: autobot
+      ansible.builtin.import_tasks: ../roles/_shared/tasks/build_from_staged_context.yml
+      vars:
+        build_compose_file: aiml-docker-compose.yml
 
     - name: Pull required Ollama models (6-tier mapping, #2553)
       shell: |
@@ -443,12 +424,38 @@
   become: true
   vars:
     container_name: autobot-browser
-  # vnc_rfb_port: the port of the VNC display, derived there (#22211); no second copy here.
-  vars_files:
-    - ../roles/vnc/defaults/main.yml
-    - ../roles/vnc/vars/main.yml
+    # #19431: the compose paths' server, modules, image, settings and egress sidecar, read from their own files.
+    source_tree: *source_tree
+    browser_worker_dir: "{{ autobot.base_dir }}/autobot-browser-worker"
+    # ansible_host as it is written in a URL: an IPv6 address takes brackets.
+    browser_url_host: &browser_url_host "{{ '[%s]' % ansible_host if ':' in ansible_host else ansible_host }}"
+    browser_manifest: >-
+      {{ lookup('file', source_tree ~ '/autobot-infrastructure/autobot-browser-worker/manifest.yml')
+         | from_yaml }}
+    browser_compose: >-
+      {{ lookup('file', source_tree
+                ~ '/autobot-infrastructure/shared/docker/compose/docker-compose.playwright-vnc.yml') | from_yaml }}
+    browser_shipped_files: "{{ browser_manifest.deploy.files }}"
+    browser_compose_env: >-
+      {{ browser_compose.services['playwright-vnc'].environment
+         | select('match', 'AUTOBOT_BROWSER_GUARD_|HEADLESS=') | list }}
+    browser_guard_service: >-
+      {{ browser_compose.services['playwright-vnc-egress-guard']
+         | combine({'network_mode': 'service:browser',
+                    'volumes': [autobot.base_dir ~ '/autobot_shared:/app/autobot_shared:ro']}) }}
 
   tasks:
+    - name: Check that the browser host's address is an IP address
+      ansible.builtin.assert:
+        that:
+          - >-
+            ansible_host is match('^((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])$')
+            or ansible_host is match('^[0-9a-fA-F]*:[0-9a-fA-F:.]*$')
+          - ansible_host is not match('^(0[.]0[.]0[.]0|[0:]+)$')
+        fail_msg: >-
+          The browser ports are published on ansible_host, which must be one IP address of this host.
+          Set AUTOBOT_BROWSER_SERVICE_HOST (or ansible_host of autobot-browser in the inventory) to that address.
+
     - name: Install X11 and VNC dependencies
       apt:
         name:
@@ -460,36 +467,65 @@
           - firefox
         state: present
 
+    - name: Ship autobot_shared, which the egress proxy runs
+      ansible.builtin.import_tasks: ../roles/_shared/tasks/install_agent_autobot_shared.yml
+
+    - name: Create the browser worker directory
+      ansible.builtin.file:
+        path: "{{ browser_worker_dir }}"
+        state: directory
+        mode: '0755'
+
+    - name: Copy the browser server, its modules and its package.json
+      ansible.builtin.copy:
+        src: "{{ source_tree }}/autobot-browser-worker/{{ item }}"
+        dest: "{{ browser_worker_dir }}/{{ item }}"
+        mode: '0644'
+      loop: "{{ browser_shipped_files + ['package.json'] }}"
+
     - name: Create Browser docker-compose.yml
       copy:
         content: |
           version: '3.8'
           services:
             browser:
-              image: mcr.microsoft.com/playwright:v1.40.0-jammy
+              image: {{ browser_compose.services['playwright-vnc'].image }}
               container_name: {{ container_name }}
               restart: unless-stopped
               ports:
-                - "{{ playwright_port }}:{{ playwright_port }}"
-                - target: {{ vnc_rfb_base_port }}
-                  published: {{ vnc_rfb_port }}
+                - target: {{ playwright_port }}
+                  published: {{ playwright_port }}
+                  host_ip: "{{ ansible_host }}"
+              working_dir: /app
               volumes:
                 - browser_data:/app/data
                 - browser_logs:/app/logs
+          {% for file in browser_shipped_files + ['package.json'] %}
+                - {{ browser_worker_dir }}/{{ file }}:/app/{{ file }}:ro
+          {% endfor %}
               environment:
-                - PLAYWRIGHT_SERVER_PORT={{ playwright_port }}
+                - PLAYWRIGHT_PORT={{ playwright_port }}
                 - DISPLAY=:99
                 - REDIS_HOST={{ hostvars['autobot-database']['ansible_host'] }}
+          {% for entry in browser_compose_env %}
+                - {{ entry }}
+          {% endfor %}
               command: >
-                sh -c "Xvfb :99 -screen 0 1920x1080x24 &
-                       npx playwright run-server --port {{ playwright_port }} --host 0.0.0.0"
+                sh -c "rm -f /tmp/.X99-lock;
+                Xvfb :99 -screen 0 1920x1080x24 &
+                npm install --omit=dev --no-save &&
+                npx playwright install chromium &&
+                exec node playwright-server.js"
               healthcheck:
                 test: ["CMD", "curl", "-f", "http://localhost:{{ playwright_port }}/health"]
                 interval: 30s
                 timeout: 10s
                 retries: 3
+                start_period: 60s
               networks:
                 - autobot_network
+
+            browser-egress-guard: {{ browser_guard_service | to_json }}
 
           volumes:
             browser_data:
@@ -498,24 +534,34 @@
           networks:
             autobot_network:
               driver: bridge
-        dest: "{{ autobot_dir }}/compose/browser-docker-compose.yml"
+        dest: "{{ autobot.base_dir }}/compose/browser-docker-compose.yml"
         owner: autobot
         group: autobot
 
     - name: Start Browser Service
       community.docker.docker_compose_v2:
-        project_src: "{{ autobot_dir }}/compose"
+        project_src: "{{ autobot.base_dir }}/compose"
         files:
           - browser-docker-compose.yml
         state: present
+        # neither running container reloads a changed mounted file
+        recreate: always
       become_user: autobot
 
     - name: Wait for Browser service to be ready
       wait_for:
         port: "{{ playwright_port }}"
-        host: "{{ ansible_facts['default_ipv4'].address | default(ansible_host) }}"
+        host: "{{ ansible_host }}"
         delay: 10
         timeout: 120
+
+    - name: Wait for the Browser service to report healthy with its browser connected
+      ansible.builtin.uri:
+        url: "http://{{ browser_url_host }}:{{ playwright_port }}/health"
+      register: browser_health
+      until: browser_health.status == 200 and browser_health.json.browser_connected | default(false)
+      retries: 30
+      delay: 10
 
 # Final validation and configuration
 - name: Validate All Services
@@ -533,7 +579,7 @@
 
     - name: Test service endpoints
       uri:
-        url: "http://localhost:{{ lookup('vars', item.port) }}{{ item.path | default('') }}"
+        url: "http://{{ item.host | default('localhost') }}:{{ lookup('vars', item.port) }}{{ item.path | default('') }}"
         method: GET
         status_code: "{{ item.expected_status | default(200) }}"
       loop: "{{ service_tests[inventory_hostname_short] | default([]) }}"
@@ -547,7 +593,7 @@
             - { port: ai_stack_port, path: '/health', name: 'AI Stack' }
             - { port: npu_worker_port, path: '/health', name: 'NPU Worker' }
           'autobot-browser':
-            - { port: playwright_port, path: '/health', name: 'Browser Service' }
+            - { port: playwright_port, path: '/health', name: 'Browser Service', host: *browser_url_host }
       # Endpoint tests are informational; services may still be starting (#2950)
       failed_when: false
 

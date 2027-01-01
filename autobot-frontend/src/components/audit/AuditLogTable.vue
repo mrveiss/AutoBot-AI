@@ -57,7 +57,7 @@
               @keydown.space.prevent="sortBy('timestamp')"
             >
               <span>{{ $t('audit.logTable.timestamp') }}</span>
-              <i v-if="sortField === 'timestamp'" :class="sortIcon" aria-hidden="true"></i>
+              <Icon :name="sortIcon" v-if="sortField === 'timestamp'" />
             </th>
             <th
               class="col-operation"
@@ -70,7 +70,7 @@
               @keydown.space.prevent="sortBy('operation')"
             >
               <span>{{ $t('audit.logTable.operation') }}</span>
-              <i v-if="sortField === 'operation'" :class="sortIcon" aria-hidden="true"></i>
+              <Icon :name="sortIcon" v-if="sortField === 'operation'" />
             </th>
             <th class="col-result">{{ $t('audit.logTable.result') }}</th>
             <th class="col-user">{{ $t('audit.logTable.user') }}</th>
@@ -221,13 +221,11 @@
 </template>
 
 <script setup lang="ts">
-import type { IconName } from '@/components/ui/Icon.vue'
-import Icon from '@/components/ui/Icon.vue'
+import Icon, { type IconName } from '@/components/ui/Icon.vue'
 import { BaseModal, BasePagination, createRecencyFormatter } from '@autobot/ui'
 import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { AuditEntry } from '@/types/audit'
-import { AUDIT_RESULT_CONFIG, auditTimestampToDate } from '@/types/audit'
+import { AUDIT_RESULT_CONFIG, auditTimestampToDate, type AuditEntry } from '@/types/audit'
 import { formatDateTime } from '@/utils/formatHelpers'
 
 interface Props {
@@ -510,22 +508,22 @@ th span {
 
 .badge-success {
   background: var(--color-success-bg);
-  color: var(--color-success-dark);
+  color: var(--ok-fg);
 }
 
 .badge-denied {
   background: var(--color-error-bg);
-  color: var(--color-error-dark);
+  color: var(--alert-text);
 }
 
 .badge-failed {
   background: var(--color-warning-bg);
-  color: var(--color-warning-dark);
+  color: var(--warn-fg);
 }
 
 .badge-error {
   background: var(--color-warning-bg);
-  color: var(--color-warning-dark);
+  color: var(--warn-fg);
 }
 
 .col-user, .col-session {
@@ -535,7 +533,7 @@ th span {
 .link-btn {
   background: none;
   border: none;
-  color: var(--color-info);
+  color: var(--info-fg);
   font-size: inherit;
   cursor: pointer;
   padding: var(--spacing-0);
@@ -544,7 +542,7 @@ th span {
 }
 
 .link-btn:hover {
-  color: var(--color-info-dark);
+  color: var(--info-fg);
 }
 
 /* Issue #901: Monospace font for IDs */
@@ -616,9 +614,10 @@ th span {
   color: var(--text-tertiary);
 }
 
-.empty-state i {
-  font-size: var(--text-3xl);
-  margin-bottom: var(--spacing-2);
+.empty-state .icon {
+  width: var(--text-3xl);
+  height: var(--text-3xl);
+  margin: 0 auto var(--spacing-2);
   display: block;
 }
 
@@ -693,8 +692,9 @@ th span {
   color: var(--text-secondary);
 }
 
-.loading-overlay i {
-  font-size: var(--text-2xl);
+.loading-overlay .icon {
+  width: var(--text-2xl);
+  height: var(--text-2xl);
   color: var(--color-primary);
 }
 

@@ -27,6 +27,7 @@ from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.role_group_ownership import split_node_role_rows, warn_stale_detected_roles, withhold_unowned_groups
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT, effective_ssh_user
+from autobot_shared.ssot_value import declared_default
 from autobot_shared.subprocess_reap import wait_or_kill
 from config import settings
 from services.auth import get_current_user
@@ -249,18 +250,17 @@ def _build_inventory_children(
 # Role name -> (variable_name, port) for service discovery (#1431). Ports are INTERNAL listen ports, not nginx's
 # 8443. Co-located nodes use 127.0.0.1 so uvicorn binds to loopback; nginx already holds 8443 there (#3426).
 _ROLE_INFRA_VARS: dict[str, tuple[str, int]] = {
-    "backend": ("backend_host", 8001),  # uvicorn internal port (#3426: was 8443)
-    "redis": ("redis_host", 6379),
-    "frontend": ("frontend_host", 5173),
-    "ai-stack": ("ai_stack_host", 8080),
-    "npu-worker": ("npu_worker_host", 8081),
+    "backend": ("backend_host", config.port.backend),  # uvicorn internal port (#3426: was 8443)
+    "redis": ("redis_host", config.port.redis),
+    "frontend": ("frontend_host", declared_default("port.frontend")),
+    "ai-stack": ("ai_stack_host", config.port.aistack),
+    "npu-worker": ("npu_worker_host", config.port.npu),
     "browser-service": ("browser_host", config.port.browser),  # #19324: was Grafana's 3000
-    "tts-worker": ("tts_host", 8083),  # Issue #3431: 8082 is WSL2/Hyper-V reserved (Windows NPU)
+    "tts-worker": ("tts_host", config.port.tts),  # Issue #3431: 8082 is WSL2/Hyper-V reserved (Windows NPU)
 }
 
-# ChromaDB runs on the AI stack VM but is NOT a separately-routed role, so it has no
-# _ROLE_INFRA_VARS entry (#3526). Its port is the SSOT's (#19321); the ansible
-# chromadb_port / backend_chromadb_port defaults are pinned to it by a repo test.
+# ChromaDB runs on the AI stack VM but is NOT a separately-routed role, so it has no _ROLE_INFRA_VARS entry (#3526).
+# Its port is the SSOT's (#19321); a repo test pins the ansible chromadb_port / backend_chromadb_port defaults to it.
 _CHROMADB_PORT = config.port.chromadb
 
 

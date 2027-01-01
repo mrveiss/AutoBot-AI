@@ -41,9 +41,9 @@ _KEYS = frozenset(
 #: Readers of a provenance key whose question is not "where did this come from".
 _OTHER_QUESTIONS = {
     "autobot-backend/knowledge/ingest_sanitize.py": "the sanitizer's route label: a bounded metrics label, where an origin would be per-item",
-    "autobot-backend/knowledge/ingestion_visibility.py": "which ownerless facts are visible to everyone (#16693): a visibility class",
+    "autobot-backend/knowledge/ingestion_visibility.py": "which ownerless facts are visible to everyone (#16693), and its report label",
     "autobot-backend/knowledge/ownership.py": "ownership rules keyed on how a fact entered",
-    "autobot-backend/knowledge/fact_projection.py": "a projection's source_type/category grouping key",
+    "autobot-backend/knowledge/connectors/claim.py": "the page's own `source_type`, handed on unchanged so the store keeps it",
     "autobot-backend/knowledge/facts.py": "dedupe: a connector item's unique key",
     "autobot-backend/api/knowledge_organization.py": "a count of facts per source_type",
     "autobot-backend/services/research/orchestrator.py": "the research result's own source_type, not a stored fact's",

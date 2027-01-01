@@ -45,10 +45,11 @@ API contract::
 
 from typing import Any, Dict
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from api.schemas_knowledge_web import ExtractPageRequest, ExtractResponse
 from auth_middleware import get_current_user
+from auth_rbac import check_knowledge_write_permission
 from autobot_shared.logging_manager import get_logger
 from web_fetch.extractors import InspectedPage, extract_with_page
 from web_fetch.ingest import ingest_markdown
@@ -61,7 +62,11 @@ router = APIRouter(dependencies=[Depends(get_current_user)])
 
 
 @router.post("/extract", response_model=ExtractResponse, summary="Extract structured data from a URL via LLM")
-async def extract_url_endpoint(request: ExtractPageRequest) -> ExtractResponse:
+async def extract_url_endpoint(
+    request: ExtractPageRequest,
+    http_request: Request = None,  # injected by FastAPI
+    current_user: dict = Depends(get_current_user),
+) -> ExtractResponse:
     """Fetch *request.url* and extract structured data matching *request.json_schema*.
 
     The LLM gateway is called with ``structured_output=True`` so the model
@@ -71,6 +76,8 @@ async def extract_url_endpoint(request: ExtractPageRequest) -> ExtractResponse:
     When ``ingest=True``, the page markdown that was inspected (not the extracted
     data) is indexed into ChromaDB; only a page the firewall passed is stored.
     """
+    if request.ingest:  # #18122: storing needs knowledge.write; extracting alone stays open (#16375)
+        await check_knowledge_write_permission(http_request, current_user)
     try:
         result, page = await extract_with_page(
             url=request.url,

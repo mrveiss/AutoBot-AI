@@ -28,12 +28,6 @@
   gather_facts: true
   become: true
 
-  # node_major (the Node.js major, #19328) comes from its single definition by
-  # name: a run with a bare `-i "<host>,"` loads no group_vars, the same reason
-  # deploy.yml and enroll-slm-agent.yml load it (#15348).
-  vars_files:
-    - ../inventory/group_vars/all.yml
-
   vars:
     enrollment_timestamp: "{{ ansible_facts['date_time'].iso8601 }}"
     autobot_user: "autobot"
@@ -55,7 +49,7 @@
       frontend:
         services: ['nginx', 'node']
         packages: ['nginx']  # Node.js comes from the nodejs role below (#19661)
-        ports: [5173, 80, 443]
+        ports: [80, 443]
       npu-worker:
         services: ['npu-service']
         packages: ['python3', 'python3-pip', 'python3-venv']
@@ -63,7 +57,7 @@
       redis:
         services: ['redis-stack-server']
         packages: ['redis-stack-server']
-        ports: [6379, 6380]
+        ports: ["{{ redis_port }}", "{{ lookup('env', 'AUTOBOT_REDIS_TLS_PORT') | default(6380, true) }}"]
       ai-stack:
         services: ['llm-server']
         packages: ['python3', 'python3-pip', 'python3-venv']
@@ -88,6 +82,14 @@
         ports: [8000, 873]  # 873 = rsync daemon
 
   pre_tasks:
+    # node_major (#19328), the install directory and the ports are defined there; a bare `-i "<host>,"` has none.
+    # Loaded only then: include_vars would outrank the values that an inventory sets for a host or a group (#24074).
+    - name: "Load the shared settings when the inventory has none"
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/../inventory/group_vars/all.yml"
+      when: autobot is not defined
+      tags: ['always']
+
     - name: "Display enrollment information"
       debug:
         msg:
@@ -217,6 +219,9 @@
     - name: "Phase 1.5 - Service Authentication Keys"
       ansible.builtin.include_role:
         name: service_auth
+        apply:
+          # #20782: not `keys`, which the role gives to its key step only; the rest turns enforcement on
+          tags: [service_auth]
       vars:
         service_auth_enabled: true
       tags: ['service_auth', 'keys']

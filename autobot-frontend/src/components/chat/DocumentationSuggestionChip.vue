@@ -46,6 +46,7 @@ import Icon from '@/components/ui/Icon.vue'
 import { CATEGORY_DEFAULTS } from '@/config/ssot-config'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { ownValue } from '@autobot/ui'
 
 const { t } = useI18n()
 
@@ -95,7 +96,7 @@ const categoryIcons: Record<string, IconName> = {
 }
 
 const categoryIcon = computed(() => {
-  return categoryIcons[props.category] || categoryIcons.general
+  return ownValue(categoryIcons, props.category, categoryIcons.general)
 })
 
 const iconClass = computed(() => {
@@ -170,7 +171,7 @@ const handleClick = () => {
 .doc-suggestion-chip.selected {
   background: var(--color-info-bg);
   border-color: var(--color-info);
-  color: var(--color-info-dark);
+  color: var(--info-fg);
 }
 
 .chip-icon {
@@ -187,9 +188,9 @@ const handleClick = () => {
 /* Category-specific icon colors - using design token chart colors */
 .chip-icon.category-architecture { color: var(--chart-purple); }
 .chip-icon.category-developer { color: var(--chart-blue); }
-.chip-icon.category-api { color: var(--color-success); }
-.chip-icon.category-troubleshooting { color: var(--color-warning); }
-.chip-icon.category-deployment { color: var(--color-error); }
+.chip-icon.category-api { color: var(--ok-fg); }
+.chip-icon.category-troubleshooting { color: var(--warn-fg); }
+.chip-icon.category-deployment { color: var(--alert-text); }
 .chip-icon.category-security { color: var(--color-primary); }
 .chip-icon.category-features { color: var(--chart-orange); }
 .chip-icon.category-testing { color: var(--chart-teal); }
@@ -216,17 +217,17 @@ const handleClick = () => {
 
 .chip-score.score-excellent {
   background: var(--color-success-bg);
-  color: var(--color-success-dark);
+  color: var(--ok-fg);
 }
 
 .chip-score.score-good {
   background: var(--color-info-bg);
-  color: var(--color-info-dark);
+  color: var(--info-fg);
 }
 
 .chip-score.score-fair {
   background: var(--color-warning-bg);
-  color: var(--color-warning-dark);
+  color: var(--warn-fg);
 }
 
 .chip-score.score-low {
@@ -252,7 +253,7 @@ const handleClick = () => {
 
 .chip-dismiss:hover {
   background: var(--color-error-bg);
-  color: var(--color-error-hover);
+  color: var(--alert-text);
 }
 
 .chip-dismiss:focus-visible {

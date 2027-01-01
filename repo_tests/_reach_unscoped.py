@@ -27,6 +27,9 @@ UNSCOPED = frozenset(
         # #22825: every tracked .py file, since an inline bytes decode could be copied into any component;
         # the population is the whole tree by suffix, not a set of prefixes.
         "decode-redis-value-one-home",
+        # #23851: every tracked script and source file, since a redis-cli command can be written in any component;
+        # the population is the whole tree by suffix, not a set of prefixes.
+        "redis-cli-names-its-port-23851",
         # #23400: every tracked non-test .py file, since a bare SQLite connect could be written in any
         # component; the population is the whole tree, so no prefix describes it.
         "sqlite-pragmas-one-home-23400",
@@ -191,5 +194,8 @@ UNSCOPED = frozenset(
         "full-suite-trigger-paths-23643",
         # #23632: every tracked file, since a key-shaped literal can be written in any file of any component.
         "no-keyshaped-literals",
+        # #14982: every tracked conftest.py and testkit file, since a stub module can be added beside any test
+        # tree; the population is chosen by file name at any depth, not by a set of prefixes.
+        "conftest-testkit-stubs-14982",
     }
 )

@@ -26,7 +26,9 @@ from pydantic import BaseModel
 
 sys.path.append(os.path.join(os.path.dirname(__file__), "../.."))
 from autobot_shared.async_compat import fire_and_forget
+from autobot_shared.npu_worker_report import LOADED_MODELS, MEASURED, NPU_PRESENT
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.ssot_config import config
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -51,13 +53,12 @@ class NPUTaskResponse(BaseModel):
     result: Optional[Dict[str, Any]] = None
     error: Optional[str] = None
     processing_time_ms: Optional[float] = None
-    npu_utilization_percent: Optional[float] = None
 
 
 class NPUWorker:
     """Windows NPU Worker for AutoBot integration."""
 
-    def __init__(self, redis_host: str = "localhost", redis_port: int = 6379):
+    def __init__(self, redis_host: str = "localhost", redis_port: int = config.port.redis):
         """Initialize NPU worker with Redis connection and FastAPI routes setup."""
         self.worker_id = f"npu_worker_{uuid.uuid4().hex[:8]}"
         self.redis_host = redis_host
@@ -65,13 +66,9 @@ class NPUWorker:
         self.redis_client = None
         self.app = FastAPI(title="AutoBot NPU Worker", version="1.0.0")
         self.npu_available = False
+        self.npu_present: Optional[bool] = None  # None while OpenVINO has not listed the devices
         self.loaded_models = {}
-        self.task_stats = {
-            "tasks_completed": 0,
-            "tasks_failed": 0,
-            "average_response_time_ms": 0,
-            "npu_utilization_percent": 0,
-        }
+        self.failed_count = 0  # the one thing this script counts: every answer it completes is simulated
 
         # Setup FastAPI routes
         self.setup_routes()
@@ -107,8 +104,9 @@ class NPUWorker:
                 "status": "healthy",
                 "worker_id": self.worker_id,
                 "npu_available": self.npu_available,
-                "loaded_models": list(self.loaded_models.keys()),
-                "stats": self.task_stats,
+                NPU_PRESENT: self.npu_present,
+                LOADED_MODELS: list(self.loaded_models.keys()),
+                MEASURED: self.measured(),
                 "timestamp": datetime.now().isoformat(),
             }
 
@@ -117,13 +115,11 @@ class NPUWorker:
             """Get detailed worker statistics."""
             return {
                 "worker_id": self.worker_id,
-                "uptime_seconds": time.time() - self.start_time,
-                "npu_status": await self.get_npu_status(),
-                "task_stats": self.task_stats,
-                "loaded_models": {
+                NPU_PRESENT: self.npu_present,
+                MEASURED: self.measured(),
+                LOADED_MODELS: {
                     name: {
-                        "size_mb": info.get("size_mb", 0),
-                        "load_time": info.get("load_time", "unknown"),
+                        "estimated_size_mb": info.get("size_mb", 0),  # guessed from the name
                         "last_used": info.get("last_used", "never"),
                     }
                     for name, info in self.loaded_models.items()
@@ -154,11 +150,11 @@ class NPUWorker:
                     status="completed",
                     result=result,
                     processing_time_ms=processing_time,
-                    npu_utilization_percent=await self.get_npu_utilization(),
                 )
 
             except Exception as e:
                 logger.error("Inference failed for task %s: %s", task_id, e)
+                self.failed_count += 1
                 return NPUTaskResponse(task_id=task_id, status="failed", error=str(e))
 
         @self.app.post("/model/load")
@@ -166,7 +162,7 @@ class NPUWorker:
             """Load a specific model into NPU memory."""
             try:
                 await self.load_model(model_name)
-                return {"status": "success", "model": model_name, "loaded": True}
+                return {"status": "success", "model": model_name, "loaded": True, "mock": True}  # reads nothing
             except Exception as e:
                 logger.error("Failed to load model %s: %s", model_name, e)
                 raise HTTPException(status_code=500, detail="Internal server error") from e
@@ -178,6 +174,10 @@ class NPUWorker:
                 "loaded_models": list(self.loaded_models.keys()),
                 "available_models": await self.get_available_models(),
             }
+
+    def measured(self) -> Dict[str, float]:
+        """Only what was counted or timed, under the names of ``autobot_shared/npu_worker_report.py`` (#24206)."""
+        return {"failed_count": self.failed_count, "uptime_seconds": round(time.time() - self.start_time, 1)}
 
     def setup_routes(self):
         """Setup FastAPI routes for health, stats, inference, and model management."""
@@ -228,6 +228,7 @@ class NPUWorker:
                 core = Core()
                 devices = core.available_devices
                 npu_devices = [d for d in devices if "NPU" in d]
+                self.npu_present = bool(npu_devices) if devices else None
 
                 if npu_devices:
                     self.npu_available = True
@@ -359,9 +360,6 @@ class NPUWorker:
             await self.redis_client.lpush("npu_tasks_completed", json.dumps(response))
             await self.redis_client.lrem("npu_tasks_processing", 1, json.dumps(task))
 
-            # Update stats
-            self.task_stats["tasks_completed"] += 1
-
             logger.info(f"✅ Task {task_id} completed in {(end_time - start_time)*1000:.2f}ms")
 
         except Exception as e:
@@ -379,7 +377,7 @@ class NPUWorker:
             await self.redis_client.lpush("npu_tasks_failed", json.dumps(error_response))
             await self.redis_client.lrem("npu_tasks_processing", 1, json.dumps(task))
 
-            self.task_stats["tasks_failed"] += 1
+            self.failed_count += 1
 
     async def process_task(self, task_id: str, task_data: Dict[str, Any]) -> Dict[str, Any]:
         """Process a specific task."""
@@ -412,10 +410,9 @@ class NPUWorker:
         await asyncio.sleep(0.1)  # NPU would be much faster
 
         return {
-            "response": f"NPU processed: {message[:50]}..." if len(message) > 50 else f"NPU processed: {message}",
+            "response": f"Simulated: {message[:50]}..." if len(message) > 50 else f"Simulated: {message}",
             "model_used": model_name,
-            "device": "NPU" if self.npu_available else "CPU",
-            "confidence": 0.95,
+            "mock": True,
         }
 
     async def process_embedding_task(self, input_data: Dict[str, Any], model_name: str) -> Dict[str, Any]:
@@ -433,7 +430,7 @@ class NPUWorker:
         return {
             "embedding": embedding,
             "model_used": model_name,
-            "device": "NPU" if self.npu_available else "CPU",
+            "mock": True,
             "text_length": len(text),
         }
 
@@ -445,39 +442,9 @@ class NPUWorker:
 
         return {
             "classification": "positive",
-            "confidence": 0.89,
             "model_used": model_name,
-            "device": "NPU" if self.npu_available else "CPU",
+            "mock": True,
         }
-
-    async def get_npu_status(self) -> Dict[str, Any]:
-        """Get current NPU status."""
-        return {
-            "available": self.npu_available,
-            "utilization_percent": await self.get_npu_utilization(),
-            "temperature_c": await self.get_npu_temperature(),
-            "power_usage_w": await self.get_npu_power_usage(),
-        }
-
-    async def get_npu_utilization(self) -> float:
-        """Get NPU utilization percentage."""
-        # This would query actual NPU utilization
-        # For now, simulate based on loaded models
-        if self.loaded_models:
-            return min(len(self.loaded_models) * 25.0, 100.0)
-        return 0.0
-
-    async def get_npu_temperature(self) -> float:
-        """Get NPU temperature."""
-        # Simulate NPU temperature (would be real sensor data)
-        return 45.0 + (await self.get_npu_utilization()) * 0.3
-
-    async def get_npu_power_usage(self) -> float:
-        """Get NPU power usage in watts."""
-        # Simulate NPU power usage (would be real power data)
-        base_power = 2.0  # Idle power
-        active_power = (await self.get_npu_utilization() / 100.0) * 8.0  # Max 8W under load
-        return base_power + active_power
 
     async def get_available_models(self) -> List[str]:
         """Get list of available models for NPU."""
@@ -503,7 +470,7 @@ def main():
     parser.add_argument("--host", default="0.0.0.0", help="Host to bind to")
     parser.add_argument("--port", default=8080, type=int, help="Port to bind to")
     parser.add_argument("--redis-host", default="localhost", help="Redis host")
-    parser.add_argument("--redis-port", default=6379, type=int, help="Redis port")
+    parser.add_argument("--redis-port", default=config.port.redis, type=int, help="Redis port")
     args = parser.parse_args()
 
     # Create NPU worker

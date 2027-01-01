@@ -29,6 +29,8 @@ ADMIN = {"id": str(uuid.uuid4()), "role": "admin"}
 class FakeKB:
     """Collections of fact ids. ``mutations`` records every delete, in order; reads are not recorded."""
 
+    chromadb_collection = "kb_facts"
+
     def __init__(self, events: list):
         self.collections = {"c1": {"f1", "f2", "f3"}, "c2": {"g1"}}
         self.created = {"c1": "t1", "c2": "t2"}

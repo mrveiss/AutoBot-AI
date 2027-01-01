@@ -13,7 +13,7 @@ security:
   firewall_rules:
     # Redis Stack (infrastructure only)
     - rule: allow
-      port: 6379
+      port: "{{ redis_port }}"
       proto: tcp
       src: "{{ network_subnet }}"
       comment: "Redis Stack"
@@ -71,7 +71,7 @@ redis:
 
   # Basic configuration
   bind: "0.0.0.0"  # Allow connections from all VMs
-  port: 6379
+  port: "{{ redis_port }}"
   protected_mode: false  # Disabled for internal network
 
   # Memory and persistence
@@ -274,7 +274,7 @@ backup:
   methods:
     redis_dump:
       enabled: true
-      command: "redis-cli --rdb"
+      command: "redis-cli -p {{ redis_port }} --rdb"
       compression: true
 
     filesystem_sync:
@@ -359,7 +359,7 @@ systemd_services:
 ufw_rules:
   # Redis database port
   - rule: allow
-    port: 6379
+    port: "{{ redis_port }}"
     protocol: tcp
     src: "{{ network_subnet }}"
     comment: "Redis Stack database"
@@ -417,12 +417,12 @@ monitoring:
   # Health checks
   health_checks:
     - name: "redis-ping"
-      command: "redis-cli ping"
+      command: "redis-cli -p {{ redis_port }} ping"
       expected_output: "PONG"
       interval: 30
 
     - name: "redis-info"
-      command: "redis-cli info server"
+      command: "redis-cli -p {{ redis_port }} info server"
       check_pattern: "redis_version"
       interval: 60
 
@@ -478,7 +478,7 @@ cleanup:
     # Clean expired keys
     - name: "cleanup-expired"
       schedule: "0 * * * *"  # hourly
-      command: "redis-cli EVAL 'return redis.call(\"DEL\", unpack(redis.call(\"KEYS\", \"*:expired:*\")))' 0"
+      command: "redis-cli -p {{ redis_port }} EVAL 'return redis.call(\"DEL\", unpack(redis.call(\"KEYS\", \"*:expired:*\")))' 0"
 
     # Clean old logs
     - name: "cleanup-logs"

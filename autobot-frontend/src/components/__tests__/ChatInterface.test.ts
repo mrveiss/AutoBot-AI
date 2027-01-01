@@ -104,6 +104,7 @@ const mockController = {
   // reconciling with backend. Must be mocked or `initializeChatInterface`
   // throws `controller.pushLocalOnlySessions is not a function`.
   pushLocalOnlySessions: vi.fn().mockResolvedValue(undefined),
+  syncTyping: vi.fn(),
   // Message handling
   sendMessage: vi.fn().mockResolvedValue(undefined),
   // Settings
@@ -178,7 +179,7 @@ vi.mock('@/composables/useVoiceConversation', () => ({
     currentLanguage: { value: 'en' },
     bubbles: { value: [] },
     isActive: { value: false },
-    errorMessage: { value: null },
+    errorMessage: { value: null }, transcriptionNotices: { value: [] },
     wsConnected: { value: false },
     audioLevel: { value: 0 },
     silenceThreshold: { value: 0.01 },
@@ -315,11 +316,10 @@ describe('ChatInterface', () => {
 
       renderComponent(ChatInterface, { pinia: true, router: true })
 
-      // The sessions are synced to the Pinia store via syncSessionsWithBackend
-      // With createTestingPinia, the store actions are spied on
-      await waitFor(() => {
-        expect(mockInitializeChatInterface).toHaveBeenCalled()
-      })
+      // createTestingPinia spies on the store's actions
+      await waitFor(() => expect(useChatStore().syncSessionsWithBackend).toHaveBeenCalled())
+      // #24051: the controller decides then whether an answer still runs
+      await waitFor(() => expect(mockController.syncTyping).toHaveBeenCalled())
     })
 
     it('shows loading state while fetching chat history', () => {

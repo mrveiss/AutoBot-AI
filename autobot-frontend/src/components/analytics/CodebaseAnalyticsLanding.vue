@@ -35,7 +35,7 @@
         <!-- Card Header -->
         <div class="card-header">
           <div class="card-icon">
-            <i :class="source.source_type === 'github' ? 'github' : 'folder'"></i>
+            <Icon :name="source.source_type === 'github' ? 'code-branch' : 'folder'" />
           </div>
           <div class="card-badges">
             <span class="status-badge" :class="`status-badge--${source.status}`">
@@ -79,7 +79,7 @@
             :title="source.status === 'syncing' ? $t('analytics.sources.syncing') : $t('analytics.sources.syncNow')"
             @click="syncSource(source)"
           >
-            <i :class="syncingId === source.id ? 'fas fa-spinner fa-spin' : 'sync-alt'"></i>
+            <Icon :name="syncingId === source.id ? 'spinner' : 'sync-alt'" :spin="syncingId === source.id" />
           </button>
           <button
             class="btn-card-action btn-card-action--delete"
@@ -87,7 +87,7 @@
             :title="$t('analytics.sources.deleteTitle')"
             @click="deleteSource(source)"
           >
-            <i :class="deletingId === source.id ? 'fas fa-spinner fa-spin' : 'trash-alt'"></i>
+            <Icon :name="deletingId === source.id ? 'spinner' : 'trash-alt'" :spin="deletingId === source.id" />
           </button>
         </div>
 
@@ -179,7 +179,7 @@ import Icon from '@/components/ui/Icon.vue'
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { createRecencyFormatter } from '@autobot/ui'
+import { createRecencyFormatter, ownValue } from '@autobot/ui'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
 import { useSourcesListEndpoint } from '@/composables/analytics/useSourcesListEndpoint'
@@ -295,7 +295,7 @@ function getStatusIcon(status: string): IconName {
     ready: 'check-circle',
     error: 'exclamation-circle'
   }
-  return icons[status] ?? 'question-circle'
+  return ownValue(icons, status, 'question-circle')
 }
 
 function getAccessIcon(access: string): IconName {
@@ -304,7 +304,7 @@ function getAccessIcon(access: string): IconName {
     shared: 'users',
     public: 'globe'
   }
-  return icons[access] ?? 'lock'
+  return ownValue(icons, access, 'lock')
 }
 
 // ---- Source Actions (#1468, #5153 B) ---------------------------------------
@@ -424,8 +424,8 @@ onMounted(() => {
   gap: var(--spacing-3);
 }
 
-.landing-title i {
-  color: var(--color-info);
+.landing-title .icon {
+  color: var(--info-fg);
 }
 
 .landing-subtitle {
@@ -445,8 +445,10 @@ onMounted(() => {
   font-size: var(--text-sm);
 }
 
-.landing-loading i {
-  font-size: var(--text-2xl);
+.landing-loading .icon,
+.project-card--add .icon {
+  width: var(--text-2xl);
+  height: var(--text-2xl);
 }
 
 /* Projects Grid */
@@ -500,13 +502,9 @@ onMounted(() => {
   gap: var(--spacing-2);
 }
 
-.project-card--add i {
-  font-size: var(--text-2xl);
-}
-
 .project-card--add:hover {
   border-color: var(--color-info);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 /* Card Header */
@@ -525,7 +523,7 @@ onMounted(() => {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  color: var(--color-info);
+  color: var(--info-fg);
   font-size: var(--text-lg);
 }
 
@@ -555,17 +553,17 @@ onMounted(() => {
 
 .status-badge--syncing {
   background: rgba(245, 158, 11, 0.15);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .status-badge--ready {
   background: rgba(16, 185, 129, 0.15);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .status-badge--error {
   background: rgba(239, 68, 68, 0.15);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .access-badge--private {
@@ -575,12 +573,12 @@ onMounted(() => {
 
 .access-badge--shared {
   background: rgba(59, 130, 246, 0.12);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .access-badge--public {
   background: rgba(16, 185, 129, 0.12);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 /* Card Body */
@@ -630,7 +628,7 @@ onMounted(() => {
 /* Error */
 .card-error {
   font-size: var(--text-xs);
-  color: var(--color-error);
+  color: var(--alert-text);
   display: flex;
   align-items: flex-start;
   gap: var(--spacing-1-5);
@@ -657,9 +655,9 @@ onMounted(() => {
   color: var(--text-secondary);
 }
 
-.timestamp-row > i {
+.timestamp-row > .icon {
   width: 1rem;
-  text-align: center;
+  height: 1rem;
   color: var(--text-muted);
   flex-shrink: 0;
 }
@@ -677,7 +675,7 @@ onMounted(() => {
 .commit-link {
   font-family: var(--font-mono, monospace);
   font-size: var(--text-xs);
-  color: var(--color-info);
+  color: var(--info-fg);
   text-decoration: none;
   padding: 0.1rem var(--spacing-1-5);
   background: rgba(59, 130, 246, 0.1);
@@ -745,12 +743,12 @@ onMounted(() => {
 }
 
 .btn-card-action--sync:hover:not(:disabled) {
-  color: var(--color-info);
+  color: var(--info-fg);
   border-color: var(--color-info);
 }
 
 .btn-card-action--delete:hover:not(:disabled) {
-  color: var(--color-error);
+  color: var(--alert-text);
   border-color: var(--color-error);
 }
 </style>

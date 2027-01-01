@@ -14,6 +14,11 @@ BLUE='\033[0;34m'
 NC='\033[0m' # No Color
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../lib/ssot-config.sh" || {
+    echo "FATAL: ${SCRIPT_DIR}/../lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
+    return 1 2>/dev/null || exit 1
+}
 # Import roots for the inline Python below, derived from this script's own
 # location: the repo root is four levels up (setup/ -> scripts/ -> shared/ ->
 # autobot-infrastructure/ -> repo root). `config.*` and `agents.*` live under
@@ -110,7 +115,7 @@ check_item "Multi-agent documentation" "[ -f docs/agents/multi-agent-architectur
 
 # Network connectivity
 echo -e "\n${BLUE}🌐 Network Connectivity${NC}"
-check_item "Redis connectivity" "redis-cli -h localhost ping | grep PONG"
+check_item "Redis connectivity" "redis-cli -h localhost -p ${AUTOBOT_REDIS_PORT} ping | grep PONG"
 check_item "Playwright service" "curl -sf http://localhost:${AUTOBOT_BROWSER_SERVICE_PORT:-9001}/health"
 
 # Agent configuration test

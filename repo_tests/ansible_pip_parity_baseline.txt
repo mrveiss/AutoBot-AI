@@ -11,7 +11,7 @@
 # declaring `>=0.141.1` and `>=0.52.4`, `docs/guides/requirements-local.txt`
 # states the older pair verbatim, and the union found it. #15623 raised both by
 # reading; nothing would have caught the next one.
-# `repo_tests/ansible_manifest_resolution.py` now resolves each site to the
+# `repo_tests/ansible_manifest_sites.py` now resolves each site to the
 # manifest(s) it actually provisions, and a site it cannot resolve is a failure
 # rather than a skipped comparison.
 #

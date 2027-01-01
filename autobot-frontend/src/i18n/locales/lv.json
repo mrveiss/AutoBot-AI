@@ -188,6 +188,9 @@
       "deletedWithFactsRemoved": "Izdzēstas {count} tērzēšanas sarunas un noņemti saistītie fakti",
       "deletedWithFactsPreserved": "Izdzēstas {count} tērzēšanas sarunas (fakti saglabāti zināšanu bāzē)",
       "deletedSuccess": "Izdzēstas {count} tērzēšanas sarunas",
+      "filesKept": "Tērzēšana netika izdzēsta, jo dažus failus neizdevās pārvietot. Ja atkārtots mēģinājums nepalīdz, izvēlieties citu mapi vai citu iespēju.",
+      "filesNotMoved": "Nav pārvietoti: {files}.",
+      "filesCopiedKept": "Nokopēti, bet oriģināls palika: {files}.",
       "deleteFailed": "Neizdevās izdzēst dažas tērzēšanas sarunas",
       "sharedSuccess": "Tērzēšana veiksmīgi kopīgota",
       "showFallbackChip": "Rādīt rezerves atzīmi"
@@ -313,6 +316,8 @@
       "riskLevel": "Riska līmenis",
       "purpose": "Mērķis",
       "reasons": "Iemesli",
+      "calls": "Izsaukumi",
+      "unnamedTool": "(rīks bez nosaukuma)",
       "interactiveCommand": "Interaktīvā komanda",
       "interactiveInfo": "Šī komanda izpildes laikā var prasīt lietotāja ievadi. Tas darbosies interaktīvā termināļa sesijā.",
       "inputRequired": "Nepieciešama ievade",
@@ -573,7 +578,28 @@
       "hintAutoStart": "Klausīšanās sāksies automātiski",
       "hintTapToSpeak": "Pieskarieties, lai runātu",
       "micRequired": "Režīmam „{mode}” nepieciešama piekļuve mikrofonam.",
-      "micUnavailable": "Piekļuve mikrofonam režīmā „{mode}” nav pieejama. Pārlūkam nepieciešams uzticams HTTPS sertifikāts. Risinājums: instalējiet AutoBot CA sertifikātu kā uzticamu saknes sertifikātu vai pārlūkā Chrome/Edge atveriet chrome://flags/#unsafely-treat-insecure-origin-as-secure un pievienojiet {origin}."
+      "micUnavailable": "Piekļuve mikrofonam režīmā „{mode}” nav pieejama. Pārlūkam nepieciešams uzticams HTTPS sertifikāts. Risinājums: instalējiet AutoBot CA sertifikātu kā uzticamu saknes sertifikātu vai pārlūkā Chrome/Edge atveriet chrome://flags/#unsafely-treat-insecure-origin-as-secure un pievienojiet {origin}.",
+      "session": {
+        "transcriptionFailed": "Neizdevās atšifrēt. Mēģiniet vēlreiz.",
+        "sendFailed": "Ziņu neizdevās nosūtīt. Mēģiniet vēlreiz.",
+        "browserUnsupported": "Balss ievadei nepieciešams Chrome, Edge vai Safari 15+.",
+        "micDenied": "Piekļuve mikrofonam ir liegta. Atļaujiet to pārlūka iestatījumos.",
+        "speechError": "Runas atpazīšana neizdevās. Mēģiniet vēlreiz.",
+        "fullDuplexInitFailed": "Neizdevās palaist pilndupleksa režīmu.",
+        "micInitFailed": "Neizdevās palaist mikrofonu.",
+        "handsFreeInitFailed": "Neizdevās palaist brīvroku režīmu.",
+        "isolationRequired": "Brīvroku režīmam nepieciešamas starpavotu izolācijas galvenes (COOP/COEP). Lūdziet administratoram atjaunināt nginx konfigurāciju.",
+        "connecting": "Notiek savienošana...",
+        "realtimeReady": "Reāllaiks — runājiet, kad vēlaties",
+        "connectionFailed": "Savienojums neizdevās",
+        "ready": "Gatavs — runājiet, kad vēlaties",
+        "listening": "Klausos...",
+        "speakingInterrupt": "Runā — varat pārtraukt jebkurā brīdī",
+        "speaking": "AutoBot runā...",
+        "serverError": "Balss pakalpojums ziņoja par kļūdu. Mēģiniet vēlreiz.",
+        "sessionLimit": "Balss sesija sasniedza ierobežojumu un tika pārtraukta."
+      },
+      "realtimeWebrtc": "Reāllaika WebRTC"
     },
     "typing": {
       "aiAssistant": "AI palīgs",
@@ -614,6 +640,20 @@
       "browser": "Pārlūks",
       "novnc": "Attālā darbvirsma",
       "ariaLabel": "Tērzēšanas sadaļas"
+    },
+    "contentNotice": {
+      "flagged": "Saturs tika aizturēts (avots: {source}), jo drošības pārbaude to novērtēja kā iespējamu mēģinājumu dot norādījumus asistentam vai izpildīt kaitīgu komandu.",
+      "unchecked": "Saturs tika aizturēts (avots: {source}), jo tam neizdevās veikt drošības pārbaudi.",
+      "source": {
+        "mcp": "pievienots rīks",
+        "web": "tīmekļa lapa",
+        "web_title": "tīmekļa lapas virsraksts",
+        "rag": "zināšanu bāze",
+        "history": "agrākas sarunas",
+        "file": "fails",
+        "stdout": "rīka izvade",
+        "unknown": "ārējs avots"
+      }
     },
     "attachmentNotice": {
       "unavailable": "Pievienotais fails šajā sarunā netika atrasts, tāpēc tas netika izmantots.",
@@ -781,6 +821,8 @@
     "confirmDeleteVoice": "Vai dzēst balsi \"{name}\"?",
     "languageVoicesActive": "{count} valodai konfigurēta balss(-es).",
     "confirmDeleteVoiceTitle": "Dzēst balss profilu",
+    "voiceNotOffered": "Šī balss jums nav pieejama, tāpēc tiek izmantota noklusējuma balss.",
+    "speechNotPermitted": "Jūsu kontam nav atļauts izmantot runu.",
     "tapToEnableAudio": "Pieskarieties jebkur, lai iespējotu audio atskaņošanu",
     "speech": {
       "url": "saite",
@@ -1331,6 +1373,10 @@
     }
   },
   "knowledge": {
+    "mcpResources": {
+      "noContent": "Satura nav",
+      "readFailed": "Neizdevās ielādēt resursa saturu."
+    },
     "title": "Zināšanu bāze",
     "upload": {
       "tagsPlaceholder": "Ievadiet birkas, atdalot ar komatiem...",
@@ -3820,7 +3866,8 @@
       "stepRollupEmpty": "Procesa soļi vēl nav kartēti, tāpēc nav ko summēt.",
       "stepRollupUnavailable": "Kopsummas neizdevās ielādēt.",
       "stepRollupToolNote": "Solis tiek ieskaitīts katram tā lomas rīkam, tāpēc rīku kopsummas nesakrīt ar lomu kopsummām.",
-      "perMonth": "mēnesī"
+      "perMonth": "mēnesī",
+      "loadFailed": "Daļu izmaksu neizdevās ielādēt, tāpēc zemāk redzamās kopsummas ir nepilnīgas"
     },
     "heartbeat": {
       "skipReasonLabel": "Izlaists:",
@@ -3832,7 +3879,9 @@
     },
     "gantt": {
       "scopedTo": "Ierobežots uz {name}",
-      "showAll": "Rādīt visu uzņēmumu"
+      "showAll": "Rādīt visu uzņēmumu",
+      "loadFailed": "Neizdevās ielādēt laika joslu",
+      "scopeLoadFailed": "Tāfeles filtru neizdevās ielādēt, tāpēc tas nav lietots"
     },
     "backlog": {
       "allProjects": "Visi projekti",
@@ -4282,6 +4331,54 @@
         "convertFailed": "Neizdevās izveidot darbplūsmas.",
         "retryFailed": "Neizdevās atkārtot MI rindu priekšlikumus."
       }
+    },
+    "boards": {
+      "loadFailed": "Neizdevās ielādēt tāfeles",
+      "empty": "Vēl nav nevienas tāfeles",
+      "emptyHint": "Izveidojiet tāfeli, lai redzētu, kā projekta darba vienumi virzās no neizpildīto saraksta līdz pabeigtiem.",
+      "count": "Tāfeles: {count}",
+      "kinds": "Kanban katram projektam, sprinta tāfele katram sprintam",
+      "newSprint": "Jauna sprinta tāfele",
+      "createSprintTitle": "Izveidot sprinta tāfeli",
+      "sprint": "Sprints",
+      "selectSprint": "Izvēlieties sprintu…",
+      "loadingSprints": "Ielādē sprintus…",
+      "noSprints": "Šim projektam nav atvērta sprinta — vispirms izveidojiet to.",
+      "sprintsFailed": "Neizdevās ielādēt sprintus",
+      "projectsFailed": "Neizdevās ielādēt projektus",
+      "createFailed": "Neizdevās izveidot tāfeli",
+      "renameFailed": "Neizdevās pārdēvēt tāfeli",
+      "rename": "Pārdēvēt tāfeli",
+      "nameLabel": "Tāfeles nosaukums",
+      "actionsFor": "Citas darbības: {name}",
+      "typeSprint": "sprints",
+      "typeKanbanHint": "Kanban: nepārtraukta plūsma ar WIP ierobežojumiem, bez sprintiem",
+      "typeSprintHint": "Sprints: laikā ierobežota tāfele viena sprinta apņemtajiem vienumiem",
+      "loading": "Ielādē tāfeles…",
+      "created": "Izveidota {date}",
+      "newKanban": "Jauna Kanban tāfele",
+      "createTitle": "Izveidot Kanban tāfeli",
+      "project": "Projekts",
+      "selectProject": "Izvēlieties projektu…",
+      "loadingProjects": "Ielādē projektus…",
+      "noProjects": "Vēl nav neviena projekta — vispirms izveidojiet projektu.",
+      "creating": "Izveido…",
+      "create": "Izveidot tāfeli",
+      "title": "Tāfeles"
+    },
+    "approvals": {
+      "noPending": "Neviens apstiprinājums negaida",
+      "noPendingHint": "Kad aģentam pirms ierobežotas darbības būs vajadzīga jūsu piekrišana, pieprasījums parādīsies šeit.",
+      "seeActivity": "Skatīt nesenās darbības",
+      "noMatch": "Neviens apstiprinājums neatbilst šiem filtriem",
+      "loadFailed": "Neizdevās ielādēt apstiprinājumus"
+    },
+    "goals": {
+      "empty": "Vēl nav neviena mērķa",
+      "emptyHint": "Sāciet ar vīziju un sadaliet to misijās, mērķos un galvenajos rezultātos."
+    },
+    "reviewInbox": {
+      "loadFailed": "Neizdevās ielādēt pārskatīšanas"
     }
   },
   "videoCell": {
@@ -4848,11 +4945,21 @@
       "inKnowledgeBase": "Zināšanu bāzē",
       "reindex": "Pārindeksēt",
       "push": "Nosūtīt uz zināšanu bāzi",
-      "collectionIdPlaceholder": "Kolekcijas ID",
       "pushing": "Nosūta…",
       "confirm": "Apstiprināt",
       "pushFailed": "Neizdevās pievienot šo ierakstu zināšanu bāzei. Lūdzu, mēģiniet vēlreiz.",
-      "collectionNotJoined": "Saglabāts, bet norādītā kolekcija netika atrasta — transkripts ir zināšanu bāzē, taču nav šajā kolekcijā."
+      "collectionNotJoined": "Saglabāts, bet norādītā kolekcija netika atrasta — transkripts ir zināšanu bāzē, taču nav šajā kolekcijā.",
+      "collection": "Kolekcija",
+      "noCollection": "Bez kolekcijas",
+      "collectionsFailed": "Kolekcijas neizdevās ielādēt.",
+      "added": "Pievienots zināšanu bāzei: {indexed} jauni, {duplicate} jau bija.",
+      "alreadyStored": "Šis ieraksts jau ir zināšanu bāzē.",
+      "partialFailed": "Pievienota tikai daļa: {added} no {total} daļām. Pievienojiet vēlreiz, lai pievienotu pārējo.",
+      "allFailed": "Zināšanu bāzei neko neizdevās pievienot.",
+      "handoverFailed": "Atšifrējums ir gatavs, bet to neizdevās pievienot zināšanu bāzei.",
+      "similarKept": "Zināšanu bāzē palika agrāks, gandrīz identisks teksts, tāpēc šī versija netika pievienota. Noņemiet vai rediģējiet agrāko ierakstu un pēc tam pievienojiet vēlreiz.",
+      "beingAdded": "Šis ieraksts jau tiek pievienots zināšanu bāzei. Kad tas būs pabeigts, tas tiks rādīts kā pievienots.",
+      "addNotFinished": "Pievienošana zināšanu bāzei nav pabeigta. Varat pievienot vēlreiz; ja tas joprojām tiek atteikts, mēģiniet vēlāk."
     },
     "notices": {
       "separation": {
@@ -4866,6 +4973,8 @@
         "token_unreadable": "HF_TOKEN ir saglabāts, bet to nevar nolasīt. Pārbaudiet noslēpumu lapu.",
         "licence_not_accepted": "Modeļa licence šai pilnvarai nav akceptēta. Akceptējiet to vietnē huggingface.co.",
         "model_integrity": "Modeļa faili neatbilst fiksētajām kontrolsummām; nekas netika ielādēts.",
+        "not_enough_memory": "Serverim nepietika brīvas atmiņas, lai tik garā ierakstā nošķirtu runātājus. Teksts ir pilnīgs.",
+        "disk_full": "Serverim nepietika brīvas vietas diskā, lai nošķirtu runātājus. Teksts ir pilnīgs.",
         "error": "Cēloni skatiet servera žurnālos."
       },
       "failedTurns": "Netranskribēti runas posmi: {count}.",
@@ -4956,17 +5065,25 @@
       "exportWithTranscript": "Word ar atšifrējumu",
       "saved": "Saglabātie rezultāti",
       "failed": "Analīze neizdevās. Mēģiniet vēlreiz.",
-      "failedWithReason": "Analīze neizdevās: {reason}",
-      "exportFailed": "Eksportēšana neizdevās. Mēģiniet vēlreiz."
+      "exportFailed": "Eksportēšana neizdevās. Mēģiniet vēlreiz.",
+      "budgetReached": "Sasniegts jūsu tēriņu ierobežojums. Mēģiniet vēlreiz pēc tā atiestatīšanas vai lūdziet administratoram to paaugstināt.",
+      "cutOff": "Analīze tika pārtraukta. Redzamais teksts ir tikai daļa."
     },
     "player": {
       "refused": "Atskaņošana tika atteikta. Piesakieties vēlreiz vai pārlādējiet lapu.",
       "play": "Atskaņot",
-      "pause": "Pauzēt"
+      "pause": "Pauzēt",
+      "back": "10 sekundes atpakaļ",
+      "forward": "10 sekundes uz priekšu",
+      "position": "Atskaņošanas pozīcija"
     },
     "upload": {
       "failed": "Augšupielāde neizdevās. Mēģiniet vēlreiz.",
-      "speakerRange": "Ievadiet veselu skaitli no 1 līdz {max}."
+      "speakerRange": "Ievadiet veselu skaitli no 1 līdz {max}.",
+      "title": "Augšupielādēt ierakstu",
+      "drop": "Ievelciet šeit audio vai video failu vai izvēlieties to",
+      "submit": "Augšupielādēt un apstrādāt",
+      "uploading": "Augšupielādē…"
     },
     "asr": {
       "heading": "Runas pārvēršanas tekstā nodrošinātājs",
@@ -4993,8 +5110,9 @@
       "inProgress": "Notiek atšifrēšana… Kad tā būs pabeigta, teksts parādīsies šeit.",
       "runningAgain": "Šis ieraksts tiek apstrādāts vēlreiz. Līdz tas beigsies, ir redzams iepriekšējais atšifrējums, un to nevar labot. Ja apstrāde ir iestrēgusi, palaidiet to vēlreiz projekta lapā.",
       "failed": "Atšifrēšana neizdevās.",
-      "failedWithReason": "Atšifrēšana neizdevās: {reason}",
-      "noSegments": "Šim ierakstam netika izveidots neviens fragments."
+      "noSegments": "Šim ierakstam netika izveidots neviens fragments.",
+      "backToProject": "Atpakaļ uz projektu",
+      "speakerCount": "Runātāji: {count}"
     },
     "project": {
       "loadFailed": "Šo projektu neizdevās ielādēt.",
@@ -5009,11 +5127,62 @@
       "emptyHint": "Augšupielādējiet audio vai video failu, lai sāktu atšifrēšanu.",
       "viewTranscript": "Skatīt atšifrējumu",
       "status": {
-        "pending": "gaida",
-        "processing": "apstrādā",
-        "complete": "pabeigts",
-        "error": "kļūda"
+        "pending": "Gaida",
+        "processing": "Apstrādā",
+        "complete": "Pabeigts",
+        "error": "Kļūda"
       }
+    },
+    "queued": {
+      "background": "Šis ieraksts ir garš, tāpēc tas tiek transkribēts fonā.",
+      "queueUnavailable": "Ieraksts ir saglabāts, bet fona rinda nav pieejama. Vēlāk palaidiet to vēlreiz no ieraksta lapas.",
+      "noSpace": "Serverī nav pietiekami daudz brīvas vietas diskā šim ierakstam.",
+      "timedOut": "Šī ieraksta apstrāde vairs nevirzījās uz priekšu. Lūdzu, mēģiniet vēlreiz.",
+      "unreadable": "Šo ierakstu nevar apstrādāt. Pārbaudiet, vai tas ir derīgs audio fails.",
+      "failed": "Transkripcija pašlaik nav pieejama. Lūdzu, mēģiniet vēlreiz.",
+      "open": "Atvērt ierakstu",
+      "dismiss": "Aizvērt"
+    },
+    "export": {
+      "menu": "Eksportēt",
+      "exporting": "Eksportē…",
+      "docx": "Word dokuments (.docx)",
+      "pdf": "PDF dokuments (.pdf)",
+      "srt": "Subtitri (.srt)",
+      "vtt": "WebVTT subtitri (.vtt)"
+    },
+    "speaker": {
+      "rename": "Pārdēvēt {name}",
+      "failed": "Vārdu neizdevās saglabāt."
+    },
+    "projects": {
+      "title": "Transkripcijas projekti",
+      "subtitle": "Augšupielādējiet audio vai video un saņemiet atšifrējumu ar nošķirtiem runātājiem.",
+      "new": "Jauns projekts",
+      "name": "Nosaukums",
+      "namePlaceholder": "piem., 3. ceturkšņa klientu intervijas",
+      "description": "Apraksts (neobligāts)",
+      "create": "Izveidot projektu",
+      "creating": "Izveido…",
+      "loading": "Ielādē projektus…",
+      "loadFailed": "Projektus neizdevās ielādēt.",
+      "empty": "Projektu vēl nav.",
+      "emptyHint": "Izveidojiet projektu, lai augšupielādētu audio vai video.",
+      "created": "Izveidots {date}",
+      "delete": "Dzēst projektu {name}",
+      "confirmDelete": "Vai dzēst projektu \"{name}\" un visus tā ierakstus?",
+      "deleteFailed": "Projektu neizdevās dzēst.",
+      "createFailed": "Projektu neizdevās izveidot.",
+      "nameRequired": "Projekta nosaukums ir obligāts."
+    },
+    "failure": {
+      "stopped": "Apstrāde apstājās bez rezultāta. Palaidiet vēlreiz.",
+      "diskFull": "Diskā nepietiek brīvas vietas. Atbrīvojiet vietu un palaidiet vēlreiz.",
+      "decodingStalled": "Faila atkodēšana vairs nevirzījās uz priekšu. Pārbaudiet, vai failu var atskaņot, un palaidiet vēlreiz.",
+      "modelStalled": "Runas modeļa ielāde vairs nevirzījās uz priekšu. Pārbaudiet tīklu un palaidiet vēlreiz.",
+      "engineHung": "Runas dzinējs neatbild. Lūdziet administratoram to restartēt un palaidiet vēlreiz.",
+      "noProvider": "Neviens runas pakalpojumu sniedzējs nevarēja atšifrēt šo ierakstu. Pārbaudiet valodu un sniedzēja iestatījumus un palaidiet vēlreiz.",
+      "undecodable": "Failu neizdevās nolasīt kā audio vai video. Augšupielādējiet to citā formātā."
     }
   },
   "systemStatus": {
@@ -5207,5 +5376,24 @@
     "label": "Smilšu kastes failu koks",
     "empty": "Smilšu kaste ir tukša",
     "loading": "Notiek ielāde…"
+  },
+  "approvals": {
+    "version": {
+      "changed": "Šis pieprasījums mainījās pēc tam, kad to atvērāt. Izlasiet to vēlreiz un tad izlemiet.",
+      "read": "Esmu izlasījis jauno versiju",
+      "reload": "Pirms lemšanas pārlādējiet lapu. Šajā lapā nav pašreizējās pieprasījuma versijas.",
+      "settled": "Par šo pieprasījumu jau ir izlemts, vai tas ir atsaukts. Saraksts ir atjaunināts.",
+      "reviewInInbox": "Pārskatīt iesūtnē",
+      "fields": "Mainītie lauki: {fields}"
+    },
+    "details": {
+      "show": "Rādīt detaļas",
+      "hide": "Paslēpt detaļas",
+      "openToApprove": "Pirms apstiprināšanas atveriet detaļas.",
+      "label": "Pieprasījuma detaļas"
+    },
+    "requester": {
+      "named": "{id} (dēvē sevi: {name})"
+    }
   }
 }

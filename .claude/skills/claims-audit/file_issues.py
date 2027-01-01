@@ -5,9 +5,11 @@
 File discovery issues for broken claims found during verification.
 
 Usage:
-    python file-issues.py [--inventory-path PATH] [--dry-run]
+    python file_issues.py --repo OWNER/NAME [--inventory-path PATH] [--dry-run]
 
 Options:
+    --repo OWNER/NAME       The repository whose files change when the claim is fixed: the issues go there, and
+                            so does the search for duplicates (#16153)
     --inventory-path PATH   Path to verification-inventory.json (default: docs/verification-inventory.json)
     --dry-run              Print what would be filed without actually creating issues
 """
@@ -37,46 +39,38 @@ def save_inventory(inventory: Dict, inventory_path: Path) -> None:
         f.write("\n")  # trailing newline
 
 
-def check_duplicate_issue(capability: str, claim: str) -> Optional[str]:
-    """
-    Check if an issue already exists for this claim.
+class DuplicateSearchFailed(RuntimeError):
+    """The search for an existing issue gave no answer, so nobody knows whether there is one."""
 
-    Returns the issue URL if found, None otherwise.
-    """
-    # Search GitHub for existing discovery issues matching this capability
-    search_query = f"discovery {capability} in:title repo:mrveiss/AutoBot-AI"
 
+#: How many issues one duplicate search reads. A full page means there may be more, so it counts as a failed search.
+_SEARCH_LIMIT = 500
+
+
+def issue_title(claim_text: str) -> str:
+    """The title of the issue for a claim. The duplicate check compares whole titles, so both use this."""
+    title_claim = claim_text[:80] + "..." if len(claim_text) > 80 else claim_text
+    return f"discovery(docs): {title_claim} not verified"
+
+
+def check_duplicate_issue(title: str, repo: str) -> Optional[str]:
+    """
+    Find the issue this script filed earlier under *title* in *repo*, open or closed.
+
+    Returns the issue URL if found, None if there is none. Raises DuplicateSearchFailed when the search failed.
+    """
+    argv = ["gh", "issue", "list", "--repo", repo, "--state", "all"]
+    argv += ["--search", '"discovery(docs)" "not verified" in:title', "--json", "url,title"]
+    argv += ["--limit", str(_SEARCH_LIMIT)]
     try:
-        result = subprocess.run(
-            [
-                "gh",
-                "issue",
-                "list",
-                "--repo",
-                "mrveiss/AutoBot-AI",
-                "--search",
-                search_query,
-                "--json",
-                "url,title",
-                "--limit",
-                "5",
-            ],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-
+        result = subprocess.run(argv, capture_output=True, text=True, check=True)
         issues = json.loads(result.stdout)
-
-        # Look for exact match in title
-        for issue in issues:
-            if capability.lower() in issue["title"].lower():
-                return issue["url"]
-
-        return None
-    except (subprocess.CalledProcessError, Exception) as e:
-        print(f"Warning: Failed to search for duplicates: {e}", file=sys.stderr)  # noqa: print
-        return None
+        found = next((issue["url"] for issue in issues if issue["title"] == title), None)
+    except (OSError, subprocess.CalledProcessError, ValueError, KeyError) as e:
+        raise DuplicateSearchFailed(str(e)) from e
+    if found is None and len(issues) >= _SEARCH_LIMIT:
+        raise DuplicateSearchFailed(f"more than {_SEARCH_LIMIT} issues to compare with")
+    return found
 
 
 def create_issue_body(claim_data: Dict) -> str:
@@ -129,7 +123,7 @@ documented and actual functionality.
    - Wire the capability properly (add missing endpoint/service/registration), OR
    - Remove the claim from documentation if the capability is not intended to be available
 3. Update verification inventory to reflect the fix
-4. Re-run `/claims-audit` to verify status is now ✅ wired
+4. Run the claims audit again to verify status is now ✅ wired
 
 ## Related
 
@@ -143,31 +137,29 @@ documented and actual functionality.
     return body
 
 
-def file_issue(claim_data: Dict, dry_run: bool = False) -> Optional[str]:
+def file_issue(claim_data: Dict, repo: str, dry_run: bool = False) -> Optional[str]:
     """
-    File a discovery issue for a broken claim.
+    File a discovery issue for a broken claim in *repo*.
 
     Returns the issue URL if created, None if skipped or failed.
     """
-    capability = claim_data["capability"]
-    claim_text = claim_data["claim"]
+    title = issue_title(claim_data["claim"])
 
     # Check for duplicates first
-    existing_url = check_duplicate_issue(capability, claim_text)
+    try:
+        existing_url = check_duplicate_issue(title, repo)
+    except DuplicateSearchFailed as e:
+        print(f"  ❌ Not filed, the search for duplicates failed: {e}", file=sys.stderr)  # noqa: print
+        return None
     if existing_url:
         print(f"  ⏭️  Skipped (duplicate found): {existing_url}")  # noqa: print
         return existing_url
-
-    # Generate issue title
-    # Format: "discovery(docs): <claim text> not verified"
-    title_claim = claim_text[:80] + "..." if len(claim_text) > 80 else claim_text
-    title = f"discovery(docs): {title_claim} not verified"
 
     # Generate issue body
     body = create_issue_body(claim_data)
 
     if dry_run:
-        print("  [DRY RUN] Would file issue:")  # noqa: print
+        print(f"  [DRY RUN] Would file issue in {repo}:")  # noqa: print
         print(f"    Title: {title}")  # noqa: print
         print("    Labels: tech-debt, docs")  # noqa: print
         print(f"    Body preview: {body[:200]}...")  # noqa: print
@@ -181,7 +173,7 @@ def file_issue(claim_data: Dict, dry_run: bool = False) -> Optional[str]:
                 "issue",
                 "create",
                 "--repo",
-                "mrveiss/AutoBot-AI",
+                repo,
                 "--title",
                 title,
                 "--label",
@@ -203,9 +195,9 @@ def file_issue(claim_data: Dict, dry_run: bool = False) -> Optional[str]:
         return None
 
 
-def process_broken_claims(inventory: Dict, dry_run: bool = False) -> List[Dict]:
+def process_broken_claims(inventory: Dict, repo: str, dry_run: bool = False) -> List[Dict]:
     """
-    Process all broken claims and file issues for them.
+    Process all broken claims and file issues for them in *repo*.
 
     Returns a list of filed issues with metadata.
     """
@@ -223,7 +215,7 @@ def process_broken_claims(inventory: Dict, dry_run: bool = False) -> List[Dict]:
 
         print(f"📝 Processing: {claim['capability']}")  # noqa: print
 
-        issue_url = file_issue(claim, dry_run=dry_run)
+        issue_url = file_issue(claim, repo, dry_run=dry_run)
 
         if issue_url:
             # Update the claim with the discovery issue URL
@@ -238,6 +230,10 @@ def main():
         description="File discovery issues for broken claims",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
+    )
+    # No default: the place an issue goes to is decided once per run, not taken from where the script happens to sit.
+    parser.add_argument(
+        "--repo", required=True, metavar="OWNER/NAME", help="Repository whose files change when the claims are fixed"
     )
     parser.add_argument(
         "--inventory-path",
@@ -259,7 +255,7 @@ def main():
 
     # Process broken claims
     print("\n🔍 Processing broken claims...")  # noqa: print
-    filed_issues = process_broken_claims(inventory, dry_run=args.dry_run)
+    filed_issues = process_broken_claims(inventory, args.repo, dry_run=args.dry_run)
 
     # Save updated inventory (unless dry run)
     if not args.dry_run and filed_issues:
@@ -275,13 +271,17 @@ def main():
     )  # noqa: print
     print(f"  Issues filed this run: {len(filed_issues)}")  # noqa: print
 
+    # A dry run files nothing on purpose; otherwise a broken claim without an issue is a failure.
+    unfiled = [c for c in inventory["claims"] if c.get("status") == "broken" and not c.get("discovery_issue")]
+    failed = bool(unfiled) and not args.dry_run
+
     if filed_issues:
         print("\nFiled issues:")  # noqa: print
         for issue in filed_issues:
             print(f"  - {issue['capability']}")  # noqa: print
             print(f"    → {issue['url']}")  # noqa: print
 
-    return 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

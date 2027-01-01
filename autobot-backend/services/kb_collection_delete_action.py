@@ -41,8 +41,6 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from sqlalchemy import text
-
 from autobot_shared.logging_manager import get_logger
 from knowledge.collection_bulk import NOT_FOUND
 from models.approval import Approval, ApprovalComment, ApprovalType
@@ -55,6 +53,7 @@ from services.kb_approved_delete import (
     refuse_more_than_approved,
     require_approved,
     run_audited_delete,
+    the_only_proposer,
     write_audit,
 )
 from services.kb_wipe_action import (
@@ -219,7 +218,7 @@ async def propose(session: "AsyncSession", op: CollectionOp, requested_by: str, 
 
     selector = plan["selector"]
     lock = f"{op.action}:{selector.get('collection_id', '')}"
-    await session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:name))"), {"name": lock})
+    await the_only_proposer(session, lock)
     if (pending := await _pending_proposal(session, op, selector)) is not None:
         await refresh_pending_plan(
             session,
@@ -284,6 +283,11 @@ def _approved_scope(approval: "Approval") -> dict:
 def _deletes_facts(op: CollectionOp, selector: dict) -> bool:
     """A bulk delete always deletes facts; a collection delete only when asked to."""
     return op is BULK_DELETE or bool(selector.get("delete_facts"))
+
+
+def _leased_collections(op: CollectionOp, kb, selector: dict) -> list[str]:
+    """The Chroma collection whose delete lease this delete needs (#21945): none when no fact is deleted."""
+    return [kb.chromadb_collection] if op is DOCUMENTS_DELETE or _deletes_facts(op, selector) else []
 
 
 async def _refuse_recreated(approval: "Approval", audit: Audit, collection: dict) -> None:
@@ -380,6 +384,7 @@ async def execute(op: CollectionOp, approval: "Approval", session: "AsyncSession
         failure=lambda exc: {"error": type(exc).__name__},
         completion=lambda count: {"deleted": count},
         details=lambda fields: decision_details(approval, self_approval, selector=selector, **fields),
+        collections=_leased_collections(op, kb, selector),
     )
     suffix = " (self-approved by the only admin)." if self_approval else "."
     body = f"Ran {op.operation}: {deleted} facts deleted{suffix}"

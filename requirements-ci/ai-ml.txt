@@ -6,7 +6,11 @@ openai
 # SDK signature, which is exactly how the 1.x temperature/top_p/top_k removal
 # reached CI green. Its range lives once, in constraints/shared.txt (#21471).
 anthropic
+xxhash  # production dep (autobot-backend/requirements.txt); the LLM cache tests use the real library, so it is not left to another package to bring (#14741)
 tiktoken  # >=0.13 ships cp314 wheels (0.11 builds pyo3-ffi from source, caps at py3.13) — #9825
+# #16807: production dep (autobot-backend/requirements-media.txt). Mirrored so the speech detection tests run the
+# real model on silence, noise and very short audio.
+silero-vad[onnx-cpu]  # version from constraints/shared.txt
 transformers==5.27.1  # the same version as autobot-backend/requirements.txt, which production installs; raise both together
 sentence-transformers
 -c ../constraints/shared.txt  # single source of truth for shared versions (#10524)

@@ -153,7 +153,7 @@ def analyze_all_redis_databases():
     logger.info("• ⚠️ Potential system reconfiguration needed")
 
     logger.info("\n🛡️ PROTECTION STRATEGIES:")
-    logger.info("• Create Redis backup before any operations: redis-cli --rdb dump.rdb")
+    logger.info("• Create Redis backup before any operations: redis-cli -p <port> --rdb dump.rdb")
     logger.info("• Consider moving vectors to dedicated database (e.g., DB 3)")
     logger.info("• Document database usage in CLAUDE.md")
     logger.info("• Implement automated backup system")

@@ -150,19 +150,35 @@ Expected response:
   "status": "healthy",
   "worker_id": "enhanced_npu_worker_xxxxxxxx",
   "npu_available": true,
+  "npu_present": true,
   "loaded_models": ["nomic-embed-text", "llama3.2:1b-instruct-q4_K_M"],
   "stats": {
     "tasks_completed": 0,
     "tasks_failed": 0,
-    "average_response_time_ms": 0
+    "average_response_time_ms": null
   },
-  "npu_metrics": {
-    "utilization_percent": 0,
-    "temperature_c": 35,
-    "power_usage_w": 1.5
+  "device": "NPU",
+  "measured": {
+    "inference_count": 0,
+    "failed_count": 0,
+    "queue_depth": 0,
+    "cache_hits": 0,
+    "cache_misses": 0,
+    "uptime_seconds": 42.0
   }
 }
 ```
+
+`measured` holds only what the worker counted or timed. `average_inference_time_ms` appears after the first request.
+Utilization, temperature and power are not in the answer, because the worker cannot measure them.
+
+`device`, here and in every other answer, is the device the model manager selected (`NPU`, `GPU`, `GPU.1`, `DirectML`,
+`CUDA` or `CPU`). It is `null` when that is not known, for example when the `openvino` package is missing and the
+device could only be assumed. `npu_available` is true for a GPU too; `npu_present` says whether an NPU was listed.
+An answer about embeddings names the device that made the vectors, cached ones included, and `null` when they do not
+share one. `optimized_for_npu` is true only for a model whose session is on the NPU. A semantic search answers
+`mock: true` when the query's vector was made up. In `/device-info`, `default_openvino_device` is the default of the
+device selection; a session can be on another one, which `selected_device` and the model entries name.
 
 ### Performance Benchmark
 ```powershell
@@ -357,13 +373,33 @@ For development/testing:
 
 ### Model Optimization
 
-Pre-optimize models for NPU:
+To have a model optimized for the NPU when the service starts, set `preload: true` and
+`optimization_level: "speed"` for it under `models:` in `config\npu_worker.yaml`, then restart the
+service. `POST /model/optimize` accepts only requests signed by the main host.
 
-```powershell
-curl -X POST http://localhost:8082/model/optimize `
-  -H "Content-Type: application/json" `
-  -d '{"model_name": "nomic-embed-text", "optimization_level": "speed"}'
-```
+### Pairing and the service key
+
+The worker accepts `/pair`, `/unpair` and `/model/optimize` only when they are signed with the worker's
+service key, which its main host has. The main host signs the pairing for you. Install the key once, before pairing:
+
+1. On the main host, export the service keys with `export_service_keys.py`; it prints the folder it
+   wrote to. If there are none, `generate_service_keys.py` creates them. It creates a new key for
+   **every** service, so each service then needs its new file, not only the workers.
+2. Copy `npu-worker.env` to `C:\ProgramData\AutoBot\service-keys\npu-worker.env` on the worker, over
+   an encrypted connection or on removable media. Let only administrators and the service account read it.
+3. Pair the worker from the AutoBot interface. No restart is needed.
+
+| Message when pairing | What to do |
+| --- | --- |
+| This worker has no service key | Install the key file (step 2). |
+| The signature does not match | The key was renewed: copy the current `npu-worker.env`. |
+| Outside the allowed time window | Correct the clock on the worker or the main host. |
+| The backend has no service key | Service keys expire after 90 days. Renew them on the main host, then repeat step 2. |
+| Worker already paired with different host | Use **Re-pair** in the worker's own window, then pair again. |
+| Accepts this request only from its main host | The main host is older than the worker: update it. |
+
+Update the main host before the workers. An older worker can still be paired; the result then says
+that it has to be updated.
 
 ## API Endpoints
 
@@ -377,7 +413,7 @@ curl -X POST http://localhost:8082/model/optimize `
 
 ### Management
 - **GET** `/stats` - Detailed statistics
-- **POST** `/model/optimize` - Optimize model
+- **POST** `/model/optimize` - Optimize model (main host only)
 - **GET** `/performance/benchmark` - Performance benchmark
 
 ## Support

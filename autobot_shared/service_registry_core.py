@@ -42,13 +42,12 @@ _ROOT_PATH = "/"
 
 
 class DeploymentMode(Enum):
-    """Deployment mode detection."""
+    """The valid modes: the registry's ``choices`` for ``AUTOBOT_DEPLOYMENT_MODE`` (#19187)."""
 
     LOCAL = "local"  # Single machine, no containers
     DOCKER_LOCAL = "docker_local"  # Docker Compose on single machine
     DISTRIBUTED = "distributed"  # Services across multiple machines
     KUBERNETES = "kubernetes"  # Kubernetes deployment
-    CLOUD = "cloud"  # Cloud-managed services
 
 
 def parse_deployment_mode(raw: str, log: logging.Logger, source: str) -> Optional[DeploymentMode]:
@@ -129,11 +128,17 @@ class ServiceEndpointSpec:
         return str(getattr(ssot_config.vm, self.host_attr))
 
     def base_url(self) -> str:
-        """`scheme://host:port` from SSOT; Redis's from the one endpoint resolver (#19232)."""
+        """`scheme://host:port` from SSOT; Redis's and the frontend's from their one resolver (#19232, #23691).
+
+        The frontend's ``port`` is the Vite dev server's, so its URL is the served one; an unknown
+        ``AUTOBOT_FRONTEND_SERVED_BY`` raises ``FrontendServedByError``.
+        """
         if self.name == "redis":
             from autobot_shared.redis_management.endpoint import resolve_redis_endpoint
 
             return resolve_redis_endpoint().url(with_auth=False)
+        if self.name == "frontend":
+            return deployment_profile.frontend_url(ssot_config)
         return build_base_url(self.scheme, self.host, self.port)
 
 
@@ -149,6 +154,17 @@ SERVICE_DEFINITIONS: Dict[str, ServiceEndpointSpec] = {
         ServiceEndpointSpec("ollama", "ollama", "ollama", PATH_OLLAMA_TAGS),
     )
 }
+
+
+def service_base_urls() -> Dict[str, str]:
+    """The base URL of every service; one whose URL cannot be known is left out, never guessed (#23691)."""
+    urls: Dict[str, str] = {}
+    for name, spec in SERVICE_DEFINITIONS.items():
+        try:
+            urls[name] = spec.base_url()
+        except deployment_profile.FrontendServedByError as exc:
+            logging.getLogger(__name__).warning("no URL for %s, it is left out: %s", name, exc)
+    return urls
 
 
 def shared_endpoint(name: str, *, health_path: bool = True, tls: bool = False) -> Dict[str, Any]:
@@ -188,4 +204,5 @@ class ServiceHealth:
     last_check: float
     failure_count: int = 0
     circuit_open_until: float = 0
-    response_time: float = 0
+    response_time: Optional[float] = None  # None: no answer, so no time either (#23691)
+    error: Optional[str] = None  # why the last check failed, or why there was none

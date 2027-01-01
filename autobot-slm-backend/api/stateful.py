@@ -9,6 +9,7 @@ Handles backups, replications, and data verification for stateful services.
 """
 
 import asyncio
+import functools
 import logging
 import uuid
 from datetime import datetime, timezone
@@ -34,8 +35,11 @@ from models.schemas import (
     ReplicationListResponse,
     ReplicationResponse,
 )
+from services import backup_jobs
 from services.auth import get_current_user
+from services.backup_file import mark_missing_files, missing_file_reason
 from services.database import get_db
+from services.redis_cli_auth import redis_cli_auth
 from services.replication import replication_service
 from services.replication_jobs import setup_replication
 from services.secrets_store_snapshot import secrets_runner
@@ -84,7 +88,8 @@ async def list_backups(
     result = await db.execute(query)
     backups = result.scalars().all()
 
-    return BackupListResponse(backups=[BackupResponse.model_validate(b) for b in backups], total=total)
+    answers = await mark_missing_files([BackupResponse.model_validate(b) for b in backups])
+    return BackupListResponse(backups=answers, total=total)
 
 
 @router.get("/backups/{backup_id}", response_model=BackupResponse)
@@ -98,12 +103,9 @@ async def get_backup(
     backup = result.scalar_one_or_none()
 
     if not backup:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Backup not found",
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Backup not found")
 
-    return BackupResponse.model_validate(backup)
+    return (await mark_missing_files([BackupResponse.model_validate(backup)]))[0]
 
 
 @router.post("/backups", response_model=BackupResponse, status_code=status.HTTP_201_CREATED)
@@ -117,10 +119,7 @@ async def create_backup(
     node_result = await db.execute(select(Node).where(Node.node_id == request.node_id))
     node = node_result.scalar_one_or_none()
     if not node:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Node not found",
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Node not found")
 
     backup_id = str(uuid.uuid4())[:16]
     backup = Backup(
@@ -129,11 +128,8 @@ async def create_backup(
         service_type=request.service_type.value,
         status=BackupStatus.PENDING.value,
     )
-    db.add(backup)
-    await db.commit()
-    await db.refresh(backup)
-
-    fire_and_forget(_run_backup(backup_id, node.ip_address, request.service_type), name=f"backup:{backup_id}")
+    job = functools.partial(_run_backup, backup_id, node.ip_address, request.service_type)
+    await backup_jobs.commit_and_start(db, backup, job, fire_and_forget)
 
     logger.info("Backup created: %s for node %s", backup_id, request.node_id)
     return BackupResponse.model_validate(backup)
@@ -184,9 +180,13 @@ async def restore_backup(
         detail = f"A {backup.service_type} backup is restored by the operator, not by this action"
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
 
-    # Start async restore job
+    if reason := await missing_file_reason(backup):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=reason)
+
     job_id = str(uuid.uuid4())[:16]
-    fire_and_forget(_run_restore(job_id, backup.backup_id, backup.node_id), name=f"restore:{job_id}")
+    job = functools.partial(_run_restore, job_id, backup_id, backup.node_id)
+    if not backup_jobs.start_restore(backup_id, backup.node_id, job, fire_and_forget, job_id):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A Redis backup or restore is already running")
 
     logger.info("Restore started: %s from backup %s", job_id, backup_id)
     return BackupRestoreResponse(
@@ -577,14 +577,12 @@ async def _run_restore(job_id: str, backup_id: str, node_id: str) -> None:
     logger.info("Running restore %s from backup %s to node %s", job_id, backup_id, node_id)
 
     async with db_service.session() as db:
-        # Get the target node
         node_result = await db.execute(select(Node).where(Node.node_id == node_id))
         node = node_result.scalar_one_or_none()
         if not node:
             logger.error("Target node %s not found for restore", node_id)
             return
 
-        # Execute restore
         success, message = await backup_service.execute_restore(db, backup_id, node)
         if success:
             logger.info("Restore %s completed: %s", job_id, message)
@@ -599,14 +597,16 @@ async def _run_restore(job_id: str, backup_id: str, node_id: str) -> None:
 
 async def _run_redis_ssh_check(host: str):
     """Helper for _verify_redis. Ref: #1088."""
+    auth = redis_cli_auth()
     cmd = [
         "ssh",
         *ssh_options("StrictHostKeyChecking=accept-new", "ConnectTimeout=10"),
         *ssh_destination_args(effective_ssh_user(), host),
-        "redis-cli PING && redis-cli INFO keyspace && redis-cli DBSIZE",
+        auth.remote("PING", "INFO keyspace", "DBSIZE"),
     ]
-    process = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
-    out = await communicate_or_kill(process, timeout=15)
+    pipe = asyncio.subprocess.PIPE
+    process = await asyncio.create_subprocess_exec(*cmd, stdin=pipe, stdout=pipe, stderr=pipe)
+    out = await communicate_or_kill(process, timeout=15, input=auth.stdin)
     return process.returncode, *out
 
 
@@ -647,9 +647,7 @@ def _build_redis_checks_from_result(returncode: int, stdout: bytes, stderr: byte
 
 async def _verify_redis(host: str) -> dict:
     """Verify Redis data integrity."""
-    checks = []
-    details = {}
-    is_healthy = True
+    checks, details = [], {}
 
     try:
         returncode, stdout, stderr = await _run_redis_ssh_check(host)
@@ -673,8 +671,4 @@ async def _verify_redis(host: str) -> dict:
             }
         )
 
-    return {
-        "is_healthy": is_healthy,
-        "checks": checks,
-        "details": details,
-    }
+    return {"is_healthy": is_healthy, "checks": checks, "details": details}

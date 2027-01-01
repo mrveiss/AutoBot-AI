@@ -55,7 +55,7 @@
           </div>
           <div class="card-actions">
             <BaseButton size="xs" @click.stop="executeAction(opportunity)" :disabled="executing">
-              <i :class="executing ? 'fas fa-spinner fa-spin' : 'play'"></i>
+              <Icon :name="executing ? 'spinner' : 'play'" :spin="executing" />
               {{ executing ? t('vision.guiAutomation.verifying') : t('vision.guiAutomation.execute') }}
             </BaseButton>
             <BaseButton variant="secondary" size="xs" @click.stop="viewDetails(opportunity)">
@@ -154,7 +154,7 @@
         </div>
         <div class="modal-actions">
           <BaseButton size="sm" @click="executeAction(selectedOpportunity)" :disabled="executing">
-            <i :class="executing ? 'fas fa-spinner fa-spin' : 'play'"></i>
+            <Icon :name="executing ? 'spinner' : 'play'" :spin="executing" />
             {{ executing ? t('vision.guiAutomation.verifying') : t('vision.guiAutomation.executeAction') }}
           </BaseButton>
           <BaseButton variant="secondary" size="sm" @click="selectedOpportunity = null">
@@ -167,7 +167,7 @@
 </template>
 
 <script setup lang="ts">
-import { BaseAlert, BaseButton, httpErrorText, isHttpError } from '@autobot/ui'
+import { BaseAlert, BaseButton, httpErrorText, isHttpError, ownValue } from '@autobot/ui'
 import type { IconName } from '@/components/ui/Icon.vue'
 import Icon from '@/components/ui/Icon.vue';
 import { ref, onMounted } from 'vue';
@@ -272,7 +272,7 @@ const getTypeColor = (elementType: string): string => {
     icon: '#95a5a6',
     window: '#2c3e50',
   };
-  return colors[elementType.toLowerCase()] || '#7f8c8d';
+  return ownValue(colors, elementType.toLowerCase(), '#7f8c8d');
 };
 
 const getTypeIcon = (elementType: string): IconName => {
@@ -289,7 +289,7 @@ const getTypeIcon = (elementType: string): IconName => {
     icon: 'th-large',
     window: 'window-maximize',
   };
-  return icons[elementType.toLowerCase()] || 'cube';
+  return ownValue(icons, elementType.toLowerCase(), 'cube');
 };
 
 // #9724: hand-pointer/hand-point-right/arrows-alt-v/arrows-alt/hand-point-up
@@ -305,7 +305,7 @@ const getInteractionIcon = (interactionType: string): IconName => {
     drag: 'expand-arrows-alt',
     select: 'check',
   };
-  return icons[interactionType.toLowerCase()] || 'hand-paper';
+  return ownValue(icons, interactionType.toLowerCase(), 'hand-paper');
 };
 
 const getConfidenceClass = (confidence: number): string => {
@@ -437,17 +437,17 @@ onMounted(() => {
 
 .confidence-badge.high {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .confidence-badge.medium {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .confidence-badge.low {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .card-description {
@@ -534,7 +534,7 @@ onMounted(() => {
   gap: var(--spacing-2-5);
 }
 
-.reference-header i:last-child {
+.reference-header .icon:last-child {
   color: var(--text-tertiary);
 }
 
@@ -601,7 +601,7 @@ onMounted(() => {
   border-radius: var(--radius-lg);
 }
 
-.interaction-item i {
+.interaction-item .icon {
   color: var(--color-primary);
 }
 

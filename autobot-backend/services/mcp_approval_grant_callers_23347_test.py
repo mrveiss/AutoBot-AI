@@ -28,7 +28,7 @@ SESSION = grant_tests.SESSION
 _AsgiPoster = grant_tests._AsgiPoster
 _http = grant_tests._http
 
-ADMIN = {"user_id": "a1", "role": "admin"}
+ADMIN = {"user_id": "a1", "role": "admin", "auth_method": "jwt"}
 PLAIN = {"user_id": "u1", "role": "user"}
 CALLERS = pytest.mark.parametrize("caller", [ADMIN, PLAIN], ids=["admin", "non-admin"])
 KEYS = {"keys": ["autobot:agent:x", "autobot:agent:y"]}

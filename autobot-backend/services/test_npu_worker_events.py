@@ -78,6 +78,7 @@ def _make_manager(redis_client=None) -> NPUWorkerManager:
     mgr._failover_monitor_task = None
     mgr._pulse_task = None
     mgr._running = False
+    mgr._config_unread = False
     mgr._load_balancing_config = MagicMock()
     mgr._load_balancing_config.health_check_interval = 30
     mgr._load_balancing_config.timeout_seconds = 10

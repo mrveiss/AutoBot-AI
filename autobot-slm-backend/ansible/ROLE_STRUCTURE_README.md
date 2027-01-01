@@ -12,7 +12,7 @@ ansible/
 │   ├── dynamic/              # Dynamic inventory from Redis
 │   │   ├── generate_inventory.py
 │   │   └── README.md
-│   ├── production.yml        # Static inventory (5 VMs + WSL host)
+│   ├── production.yml        # Static inventory: one entry per role, any of them on one machine
 │   └── group_vars/           # Group-specific variables
 ├── roles/
 │   ├── common/               # Base configuration (all hosts)
@@ -101,7 +101,7 @@ ansible-playbook playbooks/deploy_role.yml -e 'role_name=redis target_host=autob
 
 **Usage**:
 ```bash
-ansible-playbook playbooks/deploy_role.yml -e 'role_name=npu_worker target_host=autobot-npu'
+ansible-playbook playbooks/deploy_role.yml -e 'role_name=npu-worker target_host=autobot-npu'
 ```
 
 ### AI Stack Role
@@ -118,7 +118,7 @@ ansible-playbook playbooks/deploy_role.yml -e 'role_name=npu_worker target_host=
 
 **Usage**:
 ```bash
-ansible-playbook playbooks/deploy_role.yml -e 'role_name=ai_stack target_host=autobot-aiml'
+ansible-playbook playbooks/deploy_role.yml -e 'role_name=ai-stack target_host=autobot-aiml'
 ```
 
 ### Browser Role

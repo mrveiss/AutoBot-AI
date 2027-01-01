@@ -8,6 +8,7 @@ Synchronous operations for unified config manager.
 """
 
 import logging  # stdlib: avoids deadlock — config is on the logging-manager init path (GH#7765 pattern)
+import threading
 import time
 from contextlib import contextmanager
 from copy import deepcopy
@@ -18,9 +19,11 @@ import yaml
 
 from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
 from config.loader import REPAIRED_SINCE_LOAD, ConfigFileUnloadableError, require_loadable
-from config.settings_merge import save_changes
+from config.settings_merge import file_with_changes, leaf_paths, refuse_yaml_credential_loss, save_changes
 
 logger = logging.getLogger(__name__)
+
+_LOCK_CREATION = threading.Lock()
 
 
 def reload_if_repaired(manager: Any, path: Path | None = None) -> bool:
@@ -79,9 +82,9 @@ class SyncOperationsMixin:
         registry -> ``get``), so a plain Lock deadlocks itself (#18661).
         """
         if self._sync_lock is None:
-            import threading
-
-            self._sync_lock = threading.RLock()
+            with _LOCK_CREATION:  # two threads that both find None must share one lock (#18670)
+                if self._sync_lock is None:
+                    self._sync_lock = threading.RLock()
         return self._sync_lock
 
     def _refresh_if_stale(self) -> None:
@@ -188,14 +191,8 @@ class SyncOperationsMixin:
         A submitted value is then written even when it equals a stale cached one; its siblings are not.
         """
         with self._get_sync_lock():
-            pending = [(tuple(path.split(".")), changes)]
-            while pending:
-                prefix, values = pending.pop()
-                for key, value in values.items():
-                    if isinstance(value, dict) and value:
-                        pending.append(((*prefix, key), value))
-                    else:
-                        self._note_set((*prefix, key))
+            for leaf in leaf_paths(changes, tuple(path.split("."))):
+                self._note_set(leaf)
 
     def _remember_loaded_state(self) -> None:
         """What this copy holds now: the next save writes only what differs from it, or was set."""
@@ -234,7 +231,8 @@ class SyncOperationsMixin:
         with self.settings_write():
             try:
                 loaded = getattr(self, "_loaded", {})
-                save_changes(self.settings_file, loaded, self._config, getattr(self, "_set_paths", set()))
+                chosen = getattr(self, "_set_paths", set())
+                save_changes(self.settings_file, loaded, self._config, chosen, base_file=self.base_config_file)
                 self._remember_loaded_state()
 
                 # Clear cache to force fresh load on next access
@@ -251,17 +249,14 @@ class SyncOperationsMixin:
             try:
                 require_loadable(self.base_config_file)  # memory must not replace a broken file (#23738)
                 reload_if_repaired(self)  # nor defaults a repaired one
-                # Filter out prompts and legacy fields before saving
-                import copy
-
-                filtered_config = copy.deepcopy(self._config)
-
-                if "prompts" in filtered_config:
-                    logger.info("Removing prompts section from YAML save")
-                    del filtered_config["prompts"]
+                # Only what was set or changed here goes into what the file holds: the merged configuration carries
+                # environment, default and settings.json values, which must not be stored (#23716)
+                loaded, chosen = getattr(self, "_loaded", {}), getattr(self, "_set_paths", set())
+                content = file_with_changes(self.base_config_file, loaded, self._config, chosen)
+                refuse_yaml_credential_loss(self.base_config_file, content)
 
                 # Temp file + atomic replace: a reader in another process never sees a truncated file (#18482)
-                write_atomically(self.base_config_file, yaml.dump(filtered_config, default_flow_style=False, indent=2))
+                write_atomically(self.base_config_file, yaml.dump(content, default_flow_style=False, indent=2))
 
                 # Clear cache to force fresh load on next access
                 self._sync_cache_timestamp = None

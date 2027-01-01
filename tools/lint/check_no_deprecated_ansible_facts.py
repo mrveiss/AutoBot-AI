@@ -17,6 +17,9 @@ Connection/inventory variables (`ansible_user`, `ansible_host`,
 `ansible_become_*`, `ansible_python_interpreter`, `ansible_ssh_*`,
 `ansible_connection`, `ansible_port`, `ansible_password`) are NOT
 auto-injected facts and are intentionally excluded.
+So are the variables of the running play (`ansible_play_hosts`,
+`ansible_play_batch`, `ansible_play_role_names`): `ansible_facts` has no such
+keys (#23969).
 
 This hook covers regression of #7180 (84 files mass-replaced).
 
@@ -104,9 +107,6 @@ FACT_ATTRS = frozenset(
         "user_gecos",
         "user_shell",
         "is_chroot",
-        "play_role_names",
-        "play_hosts",
-        "play_batch",
         "python",
         "python_version",
     }

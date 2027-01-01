@@ -101,6 +101,14 @@ async def test_nonsensitive_master_ip_still_templated(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_the_replica_follows_the_configured_port(tmp_path, monkeypatch):
+    """A fixed port pointed the replica at the wrong one when Redis listens elsewhere (#23838)."""
+    monkeypatch.setattr(_repl_mod.ssot_config.port, "redis", 6400)
+    captured = await _run_capture(tmp_path)
+    assert "redis_master_port: 6400\n" in captured["content"]
+
+
+@pytest.mark.asyncio
 async def test_temp_playbook_is_cleaned_up(tmp_path):
     """The temp playbook must be removed after the run (no lingering file)."""
     await _run_capture(tmp_path)

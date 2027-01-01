@@ -75,6 +75,9 @@
           <VoiceConversationNotices
             class="px-5"
             :error="voice.errorMessage.value"
+            :notices="voice.transcriptionNotices.value"
+            @dismiss-notice="voice.dismissNotice"
+            @open-recording="close"
             :show-insecure-context="view.showInsecureContextWarning.value"
             :origin="origin"
           />
@@ -256,7 +259,7 @@ onBeforeUnmount(() => voice.cleanup())
   border: 1px dashed color-mix(in srgb, var(--aui-color-info) 30%, transparent);
   border-radius: var(--aui-radius-lg);
   background: color-mix(in srgb, var(--aui-color-info) 8%, transparent);
-  color: var(--aui-color-info);
+  color: var(--aui-color-info-text);
   font-size: var(--aui-text-sm);
   font-style: italic;
 }

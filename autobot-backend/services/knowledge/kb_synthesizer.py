@@ -330,6 +330,27 @@ class KBSynthesizer:
         )
         return template
 
+    @staticmethod
+    def _chat_kwargs(prompt: str, docs_text: str, collection_config: "CollectionConfig | None") -> dict:
+        """The ``chat`` arguments of one cluster: its messages and the collection's model override (#4688)."""
+        if "{documents}" in prompt:
+            messages = [{"role": "user", "content": prompt.format(documents=docs_text)}]
+        else:
+            messages = [
+                {"role": "system", "content": prompt},
+                {"role": "user", "content": docs_text},
+            ]
+        override_model: str | None = collection_config.synthesis_model if collection_config is not None else None
+        chat_kwargs: dict = {"messages": messages, "temperature": 0.3, "max_tokens": 600}
+        if override_model:
+            chat_kwargs["model_name"] = override_model
+            logger.debug(
+                "KBSynthesizer: using synthesis_model override '%s' for collection '%s'",
+                override_model,
+                collection_config.name if collection_config else "<default>",  # type: ignore[union-attr]
+            )
+        return chat_kwargs
+
     async def _synthesize_cluster(
         self,
         file_paths: List[str],
@@ -351,22 +372,7 @@ class KBSynthesizer:
         variants = collection_config.prompt_variants if collection_config is not None else []
         collection_key_for_ucb = collection_config.name if collection_config is not None else "default"
         prompt, variant_id = await self._select_prompt_variant(collection_key_for_ucb, variants, base_prompt)
-        if "{documents}" in prompt:
-            messages = [{"role": "user", "content": prompt.format(documents=docs_text)}]
-        else:
-            messages = [
-                {"role": "system", "content": prompt},
-                {"role": "user", "content": docs_text},
-            ]
-        override_model: str | None = collection_config.synthesis_model if collection_config is not None else None
-        chat_kwargs: dict = {"messages": messages, "temperature": 0.3, "max_tokens": 600}
-        if override_model:
-            chat_kwargs["model"] = override_model
-            logger.debug(
-                "KBSynthesizer: using synthesis_model override '%s' for collection '%s'",
-                override_model,
-                collection_config.name if collection_config else "<default>",  # type: ignore[union-attr]
-            )
+        chat_kwargs = self._chat_kwargs(prompt, docs_text, collection_config)
         try:
             response = await self._llm.chat(**chat_kwargs)
         except Exception:

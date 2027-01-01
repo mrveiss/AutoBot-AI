@@ -104,7 +104,7 @@ async def test_switch_provider_on_the_singleton_is_visible_to_chat(chat_module):
 
     assert result["success"] is True
     assert chat.get_llm_service() is singleton
-    assert chat.get_llm_service()._active_provider == "openai"
+    assert (await chat.get_llm_service().get_active_provider())["active_provider"] == "openai"
 
 
 @pytest.mark.asyncio
@@ -229,10 +229,14 @@ def test_construction_detector_sees_both_shapes():
     assert _llm_service_constructions(tree) == [1, 2]
 
 
-def test_chat_streaming_groups_use_the_deduplication_timestamp_parser():
+def test_chat_copy_rules_use_the_public_timestamp_parser():
     """Chat's private timestamp parser was a byte-identical copy (#18731 G076)."""
     tree = ast.parse((_BACKEND / "api/chat.py").read_text(encoding="utf-8"))
     defs = {n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
     imports = {(n.module, a.name) for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names}
     assert "_parse_message_timestamp" not in defs
-    assert ("chat_history.deduplication", "parse_message_timestamp") in imports
+    assert ("chat_history.partial_copies", "without_partial_copies") in imports
+    rules = ast.parse((_BACKEND / "chat_history/partial_copies.py").read_text(encoding="utf-8"))
+    assert "parse_message_timestamp" in {
+        a.name for n in ast.walk(rules) if isinstance(n, ast.ImportFrom) for a in n.names
+    }

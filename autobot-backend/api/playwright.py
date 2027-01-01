@@ -43,6 +43,7 @@ from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
 from constants.network_constants import NetworkConstants, ServiceURLs
 from research_browser_manager import get_research_browser_manager
+from services.browser_url_guard import ACCESS_OPERATOR
 from services.playwright_service import (
     get_playwright_service,
     playwright_service,
@@ -56,7 +57,6 @@ router = APIRouter(dependencies=[Depends(check_admin_permission)])
 logger = get_logger(__name__)
 
 
-# Browser VM connection
 BROWSER_VM_URL = ServiceURLs.BROWSER_SERVICE
 
 
@@ -99,7 +99,7 @@ async def probe_playwright(
     try:
         from services import playwright_service as _ps_mod
 
-        if getattr(_ps_mod, "_playwright_service", None) is None:
+        if _ps_mod.get_playwright_service.peek() is None:
             return ComponentHealth(
                 name="playwright",
                 status="idle",
@@ -121,14 +121,9 @@ async def probe_playwright(
     error_code_prefix="PLAYWRIGHT",
 )
 async def web_search(request: PlaywrightSearchRequest):
-    """
-    Perform web search using embedded Playwright
-
-    This endpoint provides the same functionality as direct container access
-    but integrated into the main API
-    """
+    """Perform web search using embedded Playwright; a refused query answers 400."""
     try:
-        logger.info(f"Web search request: '{request.query}' via {request.search_engine}")
+        logger.info("Web search request: %d characters via %s", len(request.query), request.search_engine)
 
         result = await search_web_embedded(
             query=request.query,
@@ -140,12 +135,13 @@ async def web_search(request: PlaywrightSearchRequest):
             return result
         else:
             logger.warning("Web search failed: %s", result.get("error", "Unknown error"))
-            raise HTTPException(status_code=500, detail=result.get("error", "Web search failed"))
+            status = 400 if result.get("reason") == "query_blocked" else 500
+            raise HTTPException(status_code=status, detail=result.get("error", "Web search failed"))
 
     except HTTPException:
         raise
     except Exception as e:
-        logger.error("Web search error: %s", e)
+        logger.error("Web search error: %s", type(e).__name__)
         raise HTTPException(status_code=500, detail="Web search failed")
 
 
@@ -366,6 +362,7 @@ async def reload_page(request: PlaywrightReloadRequest):
             json={
                 "wait_until": request.wait_until,
                 "session_id": request.session_id or DEFAULT_BROWSER_SESSION_ID,
+                "access": ACCESS_OPERATOR,
             },
             timeout=aiohttp.ClientTimeout(total=35),
             guard_egress=EGRESS_POLICY,
@@ -411,7 +408,7 @@ async def go_back(request: PlaywrightSessionRequest | None = None):
         http_client = get_http_client()
         async with await http_client.post(
             f"{BROWSER_VM_URL}/back",
-            json={"session_id": session_id},
+            json={"session_id": session_id, "access": ACCESS_OPERATOR},
             timeout=aiohttp.ClientTimeout(total=35),
             guard_egress=EGRESS_POLICY,
         ) as response:
@@ -456,7 +453,7 @@ async def go_forward(request: PlaywrightSessionRequest | None = None):
         http_client = get_http_client()
         async with await http_client.post(
             f"{BROWSER_VM_URL}/forward",
-            json={"session_id": session_id},
+            json={"session_id": session_id, "access": ACCESS_OPERATOR},
             timeout=aiohttp.ClientTimeout(total=35),
             guard_egress=EGRESS_POLICY,
         ) as response:
@@ -489,7 +486,6 @@ async def go_forward(request: PlaywrightSessionRequest | None = None):
 async def get_worker_status(session_id: str | None = None):
     """
     Get browser worker connectivity status from Browser VM (#1130)
-
     Proxies to Browser VM /status endpoint which checks the persistent navPage
     for this caller's session (#11539 — session_id selects which isolated
     context's navPage is inspected; omitted = shared default session).
@@ -498,7 +494,7 @@ async def get_worker_status(session_id: str | None = None):
         http_client = get_http_client()
         async with await http_client.get(
             f"{BROWSER_VM_URL}/status",
-            params={"session_id": session_id or DEFAULT_BROWSER_SESSION_ID},
+            params={"session_id": session_id or DEFAULT_BROWSER_SESSION_ID, "access": ACCESS_OPERATOR},
             timeout=aiohttp.ClientTimeout(total=10),
             guard_egress=EGRESS_POLICY,
         ) as response:
@@ -544,7 +540,7 @@ async def take_worker_screenshot(request: PlaywrightSessionRequest | None = None
         http_client = get_http_client()
         async with await http_client.post(
             f"{BROWSER_VM_URL}/screenshot",
-            json={"session_id": session_id},
+            json={"session_id": session_id, "access": ACCESS_OPERATOR},
             timeout=aiohttp.ClientTimeout(total=30),
             guard_egress=EGRESS_POLICY,
         ) as response:
@@ -594,7 +590,7 @@ async def interact_with_page(request: PlaywrightInteractRequest):
             payload = {"text": request.text}
 
         # #11539: route to this conversation's isolated browser context.
-        payload["session_id"] = request.session_id or DEFAULT_BROWSER_SESSION_ID
+        payload.update(session_id=request.session_id or DEFAULT_BROWSER_SESSION_ID, access=ACCESS_OPERATOR)
 
         http_client = get_http_client()
         async with await http_client.post(

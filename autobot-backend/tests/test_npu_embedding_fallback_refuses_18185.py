@@ -12,6 +12,7 @@ import pytest
 from autobot_shared.embedding_model import EmbeddingUnavailableError
 from knowledge import index_embedding_space as spaces
 from knowledge.index_embedding_space import CODE_INDEX, HYBRID_FAISS_INDEX, IndexSpace
+from knowledge.search_filters import SYSTEM_SCOPE
 
 ACC = "npu_semantic_search.accelerated_embedding_generation"
 ACCESSOR = "services.npu_client.generate_embedding_with_fallback"
@@ -105,7 +106,7 @@ async def test_populated_hybrid_index_is_a_failed_search_with_its_reason():
     obj.hybrid_search = MagicMock(search=AsyncMock(side_effect=AssertionError("searched")))
     obj.hybrid_search.gpu_index.index.ntotal = 5
     obj.knowledge_base = MagicMock(search=AsyncMock(side_effect=AssertionError("text fallback used")))
-    results, metrics = await obj.search("q")
+    results, metrics = await obj.search("q", principal=SYSTEM_SCOPE)
     assert results == [] and "hybrid_faiss" in metrics.error and metrics.device_used == "embedding_unavailable"
 
 
@@ -114,11 +115,11 @@ async def test_populated_hybrid_index_is_a_failed_search_with_its_reason():
 async def test_kb_search_works_without_an_accelerator_and_with_the_query_text(enable_npu):
     """enable_npu_acceleration=False used to refuse on every host; the KB embeds in its own space."""
     obj = _instance()
-    node = MagicMock(score=0.9, node=MagicMock(text="t", metadata={}, id_="d"))
+    node = MagicMock(score=0.9, node=MagicMock(text="t", metadata={"visibility": "public"}, id_="d"))
     engine = MagicMock(query=MagicMock(return_value=MagicMock(source_nodes=[node])))
     obj.knowledge_base = MagicMock(vector_store=True, vector_index=MagicMock(as_query_engine=lambda **_: engine))
     with patch(ACC, AsyncMock(side_effect=AssertionError("accelerator used"))):
-        results, metrics = await obj.search("real query", enable_npu_acceleration=enable_npu)
+        results, metrics = await obj.search("real query", enable_npu_acceleration=enable_npu, principal=SYSTEM_SCOPE)
     engine.query.assert_called_once_with("real query")
     assert [r.doc_id for r in results] == ["d"] and metrics.error is None
     assert metrics.device_used == "knowledge_base"
@@ -128,7 +129,7 @@ async def test_kb_search_works_without_an_accelerator_and_with_the_query_text(en
 async def test_batch_embedding_refusal_keeps_its_reason_per_query():
     obj = _instance()
     obj.collections = {}
-    ((results, metrics),) = await obj.batch_search(["q"])
+    ((results, metrics),) = await obj.batch_search(["q"], principal=SYSTEM_SCOPE)
     assert results == [] and "autobot_text_embeddings" in metrics.error and metrics.device_used == "error"
 
 
@@ -137,7 +138,7 @@ async def test_cross_modal_search_refuses_instead_of_returning_no_matches():
     obj = _instance()
     obj.chroma_client, obj.collections = MagicMock(), {"text": MagicMock(), "image": MagicMock()}
     with patch(ACC, AsyncMock(side_effect=AssertionError("embedded"))), pytest.raises(EmbeddingUnavailableError):
-        await obj.cross_modal_search("q", "text", target_modalities=["image"])
+        await obj.cross_modal_search("q", "text", target_modalities=["image"], principal=SYSTEM_SCOPE)
 
 
 @pytest.mark.asyncio
@@ -173,3 +174,12 @@ async def test_two_different_queries_reach_the_query_engine_as_two_different_str
     sent = [call.args[0] for call in engine.query.call_args_list]
     assert sent == ["how do I rotate keys", "what is the backup schedule"]
     assert "search query" not in sent
+
+
+@pytest.mark.asyncio
+async def test_cross_modal_search_raises_when_the_query_cannot_be_embedded():
+    obj = _instance()
+    obj.chroma_client, obj.collections = MagicMock(), {"text": MagicMock()}
+    obj._require_recorded_spaces = MagicMock()
+    with patch(ACC, AsyncMock(side_effect=RuntimeError("device lost"))), pytest.raises(RuntimeError):
+        await obj.cross_modal_search("q", "text", target_modalities=["text"], principal=SYSTEM_SCOPE)

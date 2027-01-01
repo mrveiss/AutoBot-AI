@@ -15,10 +15,13 @@ import aiohttp
 from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.singleton_factory import async_lazy_singleton
 from autobot_shared.ssot_config import config
 from autobot_shared.url_safety import is_public_url_async
 from constants.network_constants import NetworkConstants, ServiceURLs
 from exceptions import ServiceUnavailableError
+from services.browser_url_guard import browser_access
+from services.web_search_privacy import BLOCKED_MESSAGE, QueryBlocked, outbound_query, saved_flag
 from type_defs.common import Metadata
 
 logger = get_logger(__name__)
@@ -145,6 +148,10 @@ class PlaywrightService:
             Search results with metadata
         """
         try:
+            query = outbound_query(query)  # anonymize_requests (#19225)
+        except QueryBlocked:
+            return {"success": False, "error": BLOCKED_MESSAGE, "reason": "query_blocked", "results": []}
+        try:
             if not await self.is_ready():
                 raise ServiceUnavailableError(
                     "Playwright service not available",
@@ -156,13 +163,14 @@ class PlaywrightService:
                 "query": query,
                 "search_engine": search_engine,
                 "max_results": max_results,
+                "safe_search": saved_flag("filter_adult_content"),
             }
             result = await self._post_and_parse("search", payload)
-            logger.info(f"Web search completed: '{query}' -> {len(result.get('results', []))} results")
+            logger.info("Web search completed: %d results", len(result.get("results", [])))
             return result
 
         except asyncio.TimeoutError:
-            logger.error("Web search timed out after %ss: '%s'", self.timeout, query)
+            logger.error("Web search timed out after %ss", self.timeout)
             return {
                 "success": False,
                 "error": f"Search timed out after {self.timeout}s",
@@ -213,7 +221,8 @@ class PlaywrightService:
                     url=self.base_url,
                 )
 
-            result = await self._post_and_parse("test-frontend", {"frontend_url": frontend_url})
+            access = await browser_access({"url": frontend_url}, internal_ok=True)  # admin route (#16562)
+            result = await self._post_and_parse("test-frontend", {"frontend_url": frontend_url, **access})
             logger.info("Frontend test completed: %s", result.get("summary", {}))
             return result
 
@@ -274,7 +283,9 @@ class PlaywrightService:
                     url=self.base_url,
                 )
 
-            result = await self._post_and_parse("send-test-message", {"message": message, "frontend_url": frontend_url})
+            access = await browser_access({"url": frontend_url}, internal_ok=True)  # admin route (#16562)
+            payload = {"message": message, "frontend_url": frontend_url, **access}
+            result = await self._post_and_parse("send-test-message", payload)
             logger.info(f"Test message sent: '{message}' -> {len(result.get('steps', []))} steps completed")
             return result
 
@@ -426,29 +437,19 @@ class PlaywrightService:
             }
 
 
-# Global service instance (thread-safe)
-import asyncio as _asyncio_lock
+# Global service instance
+async def _build_playwright_service() -> PlaywrightService:
+    """One initialised Playwright service."""
+    # Use correct Playwright container IP address
+    container_host = config.vm.browser
+    if not container_host:
+        raise ValueError("AUTOBOT_BROWSER_SERVICE_HOST environment variable must be set")
+    service = PlaywrightService(container_host=container_host)
+    await service.initialize()
+    return service
 
-_playwright_service: PlaywrightService | None = None
-_playwright_service_lock = _asyncio_lock.Lock()
 
-
-async def get_playwright_service() -> PlaywrightService:
-    """Get or create the global Playwright service instance (thread-safe)."""
-    global _playwright_service
-
-    if _playwright_service is None:
-        async with _playwright_service_lock:
-            # Double-check after acquiring lock
-            if _playwright_service is None:
-                # Use correct Playwright container IP address
-                container_host = config.vm.browser
-                if not container_host:
-                    raise ValueError("AUTOBOT_BROWSER_SERVICE_HOST environment variable must be set")
-                _playwright_service = PlaywrightService(container_host=container_host)
-                await _playwright_service.initialize()
-
-    return _playwright_service
+get_playwright_service = async_lazy_singleton(_build_playwright_service)
 
 
 @asynccontextmanager

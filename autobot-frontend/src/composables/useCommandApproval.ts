@@ -28,6 +28,7 @@ import { usePermissionStore } from '@/stores/usePermissionStore'
 import { getApiBase } from '@/config/ssot-config'
 import { getRiskSeverity, type RiskSeverity } from '@/utils/riskLevel'
 import i18n from '@/i18n'
+import { ownValue } from '@autobot/ui'
 
 const logger = createLogger('useCommandApproval')
 
@@ -78,7 +79,7 @@ const APPROVAL_ERROR_CODE_KEYS: Record<string, string> = {
 
 /** Translate a backend outcome, falling back to its untranslated detail. */
 export function translateApprovalOutcome(code?: string, detail?: string): string {
-  const key = code ? APPROVAL_ERROR_CODE_KEYS[code] : undefined
+  const key = ownValue(APPROVAL_ERROR_CODE_KEYS, code, null)
   if (key) return i18n.global.t(key)
   return detail || i18n.global.t('ui.commandPermission.executionFailed')
 }
@@ -428,7 +429,7 @@ export function useCommandApproval() {
       low: 'text-green-600',
       medium: 'text-yellow-600',
       high: 'text-orange-600',
-      critical: 'text-red-600'
+      critical: 'text-autobot-error'
     }
     const severity = getRiskSeverity(riskLevel)
     return severity ? riskClasses[severity] : 'text-gray-600'

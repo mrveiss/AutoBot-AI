@@ -29,12 +29,14 @@ which hosts the fleet contains; whether reaching one is permitted is
 from __future__ import annotations
 
 import asyncio
+import functools
 import os
 import time
 from dataclasses import dataclass
 
 from autobot_shared.http_egress_guard import assert_egress_policy
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.single_flight import SingleFlight
 from autobot_shared.ssot_constants import TTL_1_MINUTE
 from constants.network_constants import NetworkConstants
 
@@ -215,7 +217,7 @@ class _SnapshotCache:
 
     def __init__(self, ttl_seconds: int) -> None:
         self._ttl = ttl_seconds
-        self._lock = asyncio.Lock()
+        self._reads: SingleFlight[None, FleetSnapshot] = SingleFlight()  # the one in-flight read
         self._snapshot: FleetSnapshot | None = None
         self._read_at: float = 0.0
 
@@ -232,21 +234,27 @@ class _SnapshotCache:
         self._read_at = 0.0
 
     async def get(self, *, force_refresh: bool = False) -> FleetSnapshot:
-        if not force_refresh:
-            cached = self._fresh()
-            if cached is not None:
-                return cached
-        async with self._lock:
-            if not force_refresh:
-                cached = self._fresh()
-                if cached is not None:
-                    return cached
-            snapshot = await self._read()
-            # A degraded read is cached too, but only so a hard-down SLM does
-            # not mean one HTTP attempt per navigate; the TTL still expires it.
-            self._snapshot = snapshot
-            self._read_at = time.monotonic()
-            return snapshot
+        if force_refresh:
+            previous = self._reads.live(None)
+            self._reads.forget(None)  # that read may predate what this caller wants to see
+            return await self._reads.run(None, functools.partial(self._refresh_after, previous))
+        cached = self._fresh()
+        if cached is not None:
+            return cached
+        return await self._reads.run(None, self._refresh)
+
+    async def _refresh_after(self, previous: asyncio.Task | None) -> FleetSnapshot:
+        if previous is not None:
+            await self._reads.wait(previous)  # in order, so an older snapshot never replaces a newer one
+        return await self._refresh()
+
+    async def _refresh(self) -> FleetSnapshot:
+        snapshot = await self._read()
+        # A degraded read is cached too, but only so a hard-down SLM does
+        # not mean one HTTP attempt per navigate; the TTL still expires it.
+        self._snapshot = snapshot
+        self._read_at = time.monotonic()
+        return snapshot
 
     async def _read(self) -> FleetSnapshot:
         try:

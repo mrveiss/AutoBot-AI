@@ -82,13 +82,13 @@ collect_application_logs() {
             ssh -i "$SSH_KEY" "${AUTOBOT_SSH_USER:-autobot}"@"$vm_ip" "
                 # Redis application data
                 echo '--- Redis database info ---'
-                redis-cli info keyspace 2>/dev/null || echo 'Redis not accessible'
+                redis-cli -p '${AUTOBOT_REDIS_PORT}' info keyspace 2>/dev/null || echo 'Redis not accessible'
 
                 echo '--- Redis memory usage ---'
-                redis-cli info memory 2>/dev/null || echo 'Redis memory info not accessible'
+                redis-cli -p '${AUTOBOT_REDIS_PORT}' info memory 2>/dev/null || echo 'Redis memory info not accessible'
 
                 echo '--- Redis client connections ---'
-                redis-cli info clients 2>/dev/null || echo 'Redis client info not accessible'
+                redis-cli -p '${AUTOBOT_REDIS_PORT}' info clients 2>/dev/null || echo 'Redis client info not accessible'
             " > "$CENTRALIZED_DIR/$vm_name/application/redis-data-$timestamp.log" 2>/dev/null
             ;;
         "vm4-ai-stack")

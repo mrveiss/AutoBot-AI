@@ -74,13 +74,8 @@ vi.mock('@/stores/useChatStore', () => ({
   useChatStore: () => ({ sessions: [], currentSessionId: null }),
 }))
 
-vi.mock('@/config/ssot-config', () => ({
-  getApiBase: () => '/api',
-}))
-
-vi.mock('@/utils/fetchWithAuth', () => ({
-  fetchWithAuth: vi.fn(),
-}))
+vi.mock('@/utils/ApiClient', () => ({ default: { callRaw: vi.fn() } }))
+vi.mock('@/config/AppConfig.js', () => ({ default: { getTimeout: () => 1000 } }))
 
 // createLogger is called ONCE by production (module scope, `const logger =
 // createLogger(...)`); the `debug` fn is defined inside this factory's
@@ -105,6 +100,10 @@ import { usePreferences } from '@/composables/usePreferences'
 import { createLogger } from '@/utils/debugUtils'
 import { _sanitizeForSpeech, _getMicContextError } from '../useVoiceConversation'
 import i18n from '@/i18n'
+import en from '@/i18n/locales/en.json'
+
+// The app's i18n starts with no messages (#12342); initI18n() loads them before mount.
+i18n.global.setLocaleMessage('en', en as never)
 
 // Same singleton instances the module-scope watch() calls in
 // useVoiceConversation.ts observe.
@@ -153,11 +152,11 @@ describe('useVoiceConversation — watcher single-registration (#12153)', () => 
     mockIsSpeaking.value = false
     await nextTick()
 
-    // _resumeAutoListening → _startListeningInternal; jsdom has no
-    // SpeechRecognition, so the browser-unsupported error surfaces and
-    // state settles at 'idle' — same as pre-fix single-caller behavior.
+    // _resumeAutoListening → _startListeningInternal → AutoBot's own speech
+    // detector (#20094); jsdom cannot open a microphone, so the mic error
+    // surfaces and state settles at 'idle'.
     expect(conversation.state.value).toBe('idle')
-    expect(conversation.errorMessage.value).toContain('Chrome, Edge, or Safari 15+')
+    expect(conversation.errorMessage.value).toBe(_getMicContextError('fullDuplex'))
 
     conversation.isActive.value = false
   })

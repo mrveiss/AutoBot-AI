@@ -69,7 +69,7 @@ def test_literal_expectations() -> None:
     assert detect_deployment_mode(None, True, True, True) is M.KUBERNETES
     assert detect_deployment_mode(None, True, False, True) is M.DISTRIBUTED
     assert detect_deployment_mode(None, True, False, False) is M.DOCKER_LOCAL
-    assert detect_deployment_mode(M.CLOUD, True, True, True) is M.CLOUD
+    assert detect_deployment_mode(M.LOCAL, True, True, True) is M.LOCAL
 
 
 #: The shared functions a thin ``_detect_deployment_mode`` may delegate to (#19372 added the resolver).

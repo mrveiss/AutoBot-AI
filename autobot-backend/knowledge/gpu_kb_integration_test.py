@@ -21,6 +21,8 @@ two real defects for as long as the file has existed:
 They now assert instead of returning, so a regression fails the run.
 """
 
+import sys
+
 import pytest
 
 from autobot_shared.live_service_probe import require_real_redis_client
@@ -29,20 +31,17 @@ from utils.semantic_chunker_gpu import get_gpu_semantic_chunker
 
 @pytest.fixture(autouse=True)
 def _require_real_redis(request) -> None:
-    """Skip while the backend conftest's Redis stand-in is installed (#14930, #14932).
+    """Skip a marked test when a knowledge base cannot be built here (#14930, #14932).
 
-    ``get_knowledge_base()`` initialises Redis first (``knowledge/base.py``
-    step 1) and raises ``RuntimeError: Failed to initialize knowledge base``
-    when it cannot. In the marker-excluded run that is not an infrastructure
-    gap — the workflow provides a healthy Redis — it is
-    ``autobot-backend/conftest.py`` replacing ``autobot_shared.redis_client``
-    with a socket-free stand-in whose ``get_redis_client`` returns ``None`` for
-    every item under ``autobot-backend/``, markers included. #14932 owns that.
+    ``get_knowledge_base()`` needs a real Redis client and a real chromadb. A run
+    that sets ``AUTOBOT_LIVE_TESTS``, as the marker tests workflow does, gives an
+    ``integration`` item the real client; any other run keeps the backend
+    conftest's stand-in. That conftest stubs chromadb in every run (#MVA-1119),
+    so the marked test still skips under it.
 
-    The condition checked is structural (is the real module installed?), not the
-    test's own failure, so this stops skipping by itself the moment #14932
-    lands — and a knowledge base that then fails to initialise fails the test,
-    which is the point.
+    Both conditions are structural (is the real module installed?), not the
+    test's own failure: a knowledge base that fails to initialise with both
+    installed fails the test, which is the point.
 
     Scoped to ``integration``-marked items only. Both files in this directory
     pair the marked test with a hermetic one that needs no Redis at all and runs
@@ -52,6 +51,9 @@ def _require_real_redis(request) -> None:
     if request.node.get_closest_marker("integration") is None:
         return
     require_real_redis_client("the knowledge base")
+    chromadb = sys.modules.get("chromadb")
+    if chromadb is not None and not isinstance(vars(chromadb).get("__file__"), str):
+        pytest.skip("the knowledge base needs a real chromadb, and the backend conftest stubs it (#MVA-1119)")
 
 
 # Long enough that chunking has something to divide, short enough to stay fast.

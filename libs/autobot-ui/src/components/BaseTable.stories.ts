@@ -5,7 +5,8 @@
 // subject: plain, numeric columns, sortable, empty, loading, and a wide table
 // that scrolls inside its container.
 import type { Meta, StoryObj } from '@storybook/vue3'
-import BaseTable, { type BaseTableColumn } from './BaseTable.vue'
+import { ref } from 'vue'
+import BaseTable, { type BaseTableColumn, type TableRowKey } from './BaseTable.vue'
 
 const COLUMNS: BaseTableColumn[] = [
   { key: 'host', label: 'Host', monospace: true },
@@ -65,6 +66,21 @@ export const Paged: Story = {
     paginationLabels: { previous: 'Previous', next: 'Next' },
     paginationSummary: (page: number, count: number) => `Page ${page} of ${count}`,
   },
+}
+// The app owns which rows are open, because opening one usually loads something (#14778).
+export const RowDetails: Story = {
+  args: { columns: NUMERIC, detailLabel: (row) => `Details of ${row.host}` },
+  render: (args) => ({
+    components: { BaseTable },
+    setup: () => {
+      const open = ref<TableRowKey[]>([])
+      const toggle = (key: TableRowKey) => { open.value = open.value.includes(key) ? [] : [key] }
+      return { args, open, toggle }
+    },
+    template: `<BaseTable v-bind="args" :expanded-keys="open" @toggle-detail="toggle">
+      <template #detail="{ row }">Everything about {{ row.host }}</template>
+    </BaseTable>`,
+  }),
 }
 export const ColumnMenu: Story = {
   args: {

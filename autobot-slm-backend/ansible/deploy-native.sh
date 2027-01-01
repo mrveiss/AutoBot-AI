@@ -62,11 +62,11 @@ show_deployment_plan() {
     log "INFO" "WSL (${AUTOBOT_BACKEND_HOST}) - autobot-backend:"
     log "INFO" "  • FastAPI backend service (port 8001)"
     log "INFO" "  • Terminal service (ttyd) on port 7681"
-    log "INFO" "  • noVNC service on port 6080"
+    log "INFO" "  • noVNC service on port ${AUTOBOT_VNC_PORT}"
     log "INFO" "  • Connects to services on VMs"
     log "INFO" ""
     log "INFO" "VM2 (${AUTOBOT_NPU_WORKER_HOST}) - autobot-npu:"
-    log "INFO" "  • NPU Worker service (port 8081)"
+    log "INFO" "  • NPU Worker service (port ${AUTOBOT_NPU_WORKER_PORT})"
     log "INFO" "  • OpenVINO runtime with NPU + GPU access"
     log "INFO" "  • Hardware passthrough for AI acceleration"
     log "INFO" "  • SystemD service: autobot-npu-worker"
@@ -130,15 +130,15 @@ AUTOBOT_BACKEND_PORT=8001
 
 # VM Service Endpoints - NATIVE DEPLOYMENT
 AUTOBOT_REDIS_HOST=${AUTOBOT_REDIS_HOST}
-AUTOBOT_REDIS_PORT=6379
+AUTOBOT_REDIS_PORT=${AUTOBOT_REDIS_PORT}
 AUTOBOT_REDIS_PASSWORD=${redis_password}
 AUTOBOT_REDIS_USERNAME=${redis_username}
 
 AUTOBOT_AI_STACK_HOST=${AUTOBOT_AI_STACK_HOST}
 AUTOBOT_AI_STACK_PORT=${AUTOBOT_AI_STACK_PORT}
 
-AUTOBOT_NPU_WORKER_HOST=${AUTOBOT_AI_STACK_HOST}
-AUTOBOT_NPU_WORKER_PORT=8081
+AUTOBOT_NPU_WORKER_HOST=${AUTOBOT_NPU_WORKER_HOST}
+AUTOBOT_NPU_WORKER_PORT=${AUTOBOT_NPU_WORKER_PORT}
 
 AUTOBOT_OLLAMA_HOST=${AUTOBOT_AI_STACK_HOST}
 AUTOBOT_OLLAMA_PORT=11434
@@ -169,10 +169,10 @@ validate_deployment() {
     # Test VM services
     local services=(
         "${AUTOBOT_FRONTEND_HOST}:80|Frontend"
-        "${AUTOBOT_REDIS_HOST}:6379|Redis Stack"
+        "${AUTOBOT_REDIS_HOST}:${AUTOBOT_REDIS_PORT}|Redis Stack"
         "${AUTOBOT_REDIS_HOST}:8002|RedisInsight"
         "${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT}|AI Stack"
-        "${AUTOBOT_AI_STACK_HOST}:8081|NPU Worker"
+        "${AUTOBOT_NPU_WORKER_HOST}:${AUTOBOT_NPU_WORKER_PORT}|NPU Worker"
         "${AUTOBOT_AI_STACK_HOST}:11434|Ollama"
         "${AUTOBOT_BROWSER_SERVICE_HOST}:${AUTOBOT_BROWSER_SERVICE_PORT}|Browser Service"
     )
@@ -203,7 +203,7 @@ validate_deployment() {
 import redis
 import os
 try:
-    r = redis.Redis(host='${AUTOBOT_REDIS_HOST}', port=6379, password=os.environ.get('REDIS_PASSWORD', os.environ.get('AUTOBOT_REDIS_PASSWORD', '')), decode_responses=True)
+    r = redis.Redis(host='${AUTOBOT_REDIS_HOST}', port=${AUTOBOT_REDIS_PORT}, password=os.environ.get('REDIS_PASSWORD', os.environ.get('AUTOBOT_REDIS_PASSWORD', '')), decode_responses=True)
     r.ping()
     print('✅ Backend can connect to VM Redis')
 except Exception as e:
@@ -233,8 +233,8 @@ show_summary() {
     log "INFO" "📡 Service Endpoints:"
     log "INFO" "  Frontend:     http://${AUTOBOT_FRONTEND_HOST} (PRIMARY APP ACCESS)"
     log "INFO" "  Backend:      http://${AUTOBOT_BACKEND_HOST}:8001 (WSL)"
-    log "INFO" "  NPU Worker:   http://${AUTOBOT_NPU_WORKER_HOST}:8081"
-    log "INFO" "  Redis:        redis://${AUTOBOT_REDIS_HOST}:6379"
+    log "INFO" "  NPU Worker:   http://${AUTOBOT_NPU_WORKER_HOST}:${AUTOBOT_NPU_WORKER_PORT}"
+    log "INFO" "  Redis:        redis://${AUTOBOT_REDIS_HOST}:${AUTOBOT_REDIS_PORT}"
     log "INFO" "  RedisInsight: http://${AUTOBOT_REDIS_HOST}:8002"
     log "INFO" "  AI Stack:     http://${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT}"
     log "INFO" "  Ollama:       http://${AUTOBOT_AI_STACK_HOST}:11434"
@@ -242,7 +242,7 @@ show_summary() {
     log "INFO" ""
     log "INFO" "🖥️  Management Access:"
     log "INFO" "  Terminal:     http://${AUTOBOT_BACKEND_HOST}:7681 (WSL)"
-    log "INFO" "  noVNC:        http://${AUTOBOT_BACKEND_HOST}:6080 (WSL)"
+    log "INFO" "  noVNC:        http://${AUTOBOT_BACKEND_HOST}:${AUTOBOT_VNC_PORT} (WSL)"
     log "INFO" "  VNC:          vnc://${AUTOBOT_BROWSER_SERVICE_HOST}:5900 (Browser VM)"
     log "INFO" ""
     log "INFO" "💻 SystemD Services:"

@@ -9,13 +9,45 @@ import os
 import signal
 import sys
 import time
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from autobot_shared import subprocess_reap
 from autobot_shared.process_group import process_group_is_dead
-from autobot_shared.subprocess_reap import communicate_or_kill, kill_and_reap, wait_or_kill
+from autobot_shared.subprocess_reap import (
+    communicate_or_kill,
+    communicate_within,
+    kill_and_reap,
+    sudo_argv_within,
+    wait_or_kill,
+)
+
+
+@pytest.mark.parametrize("seconds", [7, 30, 60.9, 600.0])
+def test_a_sudo_command_is_ended_by_root_before_its_caller_gives_up(seconds):
+    """#23744: SIGTERM, and SIGKILL after it, both come before *seconds* have passed."""
+    sudo, tool, kill_after, limit, *command = sudo_argv_within(seconds, "chown", "-R", "x")
+    assert (sudo, tool, command) == ("sudo", "timeout", ["chown", "-R", "x"])
+    assert 0 < int(limit) and int(limit) + int(kill_after.partition("=")[2]) < seconds
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("returncode", "timed_out"), [(124, True), (137, True), (-9, True), (1, False), (0, False)])
+async def test_the_end_that_root_made_is_a_timeout_for_the_caller_too(returncode, timed_out):
+    child = MagicMock(returncode=returncode, communicate=AsyncMock(return_value=(b"out", b"")))
+    if timed_out:
+        with pytest.raises(asyncio.TimeoutError):
+            await communicate_within(child, timeout=5)
+    else:
+        assert await communicate_within(child, timeout=5) == (b"out", b"")
+
+
+@pytest.mark.parametrize("seconds", [0.5, 6.9])
+def test_a_limit_that_leaves_root_no_time_is_refused(seconds):
+    """The caller would give up first and leave the command running. To ``timeout`` a 0 even means no limit."""
+    with pytest.raises(ValueError, match="too short"):
+        sudo_argv_within(seconds, "true")
 
 
 @pytest.mark.asyncio

@@ -24,6 +24,7 @@ from typing import Any, Dict, List
 from api_schemas import NPUTaskRequest, NPUTaskResponse
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
+from worker_caller_auth import INSTANCE, MAIN_HOST_ONLY
 from worker_settings import DEFAULT_PORT, DEFAULT_SEMANTIC_SEARCH_TOP_K, config
 
 logger = logging.getLogger(__name__)
@@ -33,6 +34,21 @@ class WorkerRoutesMixin:
     """Route registration and handlers for :class:`WindowsNPUWorker`."""
 
     _preload_failed: bool
+    #: Whether OpenVINO listed an NPU; None while it was not asked or gave no list. ``npu_available`` counts a GPU too.
+    npu_present: bool | None = None
+
+    def device_in_use(self, model_name: str | None = None) -> str | None:
+        """The one name of the device in use (#24280): what the model manager selected, else None.
+
+        None when nothing was selected or the selection was only assumed. A model has the device of its own
+        session, because parallel mode puts workloads on different devices.
+        """
+        if self._model_manager is None:
+            return None
+        if not model_name:
+            return self._model_manager.selected_device
+        model = self.loaded_models.get(model_name, {})
+        return model["device"] if "device" in model else self._model_manager.device_of(model_name)
 
     def setup_routes(self):
         """Register all API routes. Issue #2346: decomposed from monolithic method."""
@@ -59,8 +75,7 @@ class WorkerRoutesMixin:
 
         @self.app.get("/health")
         async def health_check():
-            """Health check with NPU metrics"""
-            npu_metrics = await self.get_npu_metrics()
+            """Readiness, and what this worker measured (``autobot_shared/npu_worker_report.py`` has the names)."""
             stats = await self.task_stats.get_all()
             ready = not self._preload_failed or bool(self.loaded_models)
 
@@ -70,12 +85,15 @@ class WorkerRoutesMixin:
                 "platform": "windows",
                 "port": config.get("service", {}).get("port", DEFAULT_PORT),
                 "npu_available": self.npu_available,
+                "npu_present": self.npu_present,
                 "loaded_models": list(self.loaded_models.keys()),
+                "device": self.device_in_use(),
+                "measured": await self.measured(),
                 "stats": stats,
-                "npu_metrics": npu_metrics,
                 "optimization_config": self.npu_optimization,
                 "timestamp": datetime.now().isoformat(),
                 "paired": self.pairing_status.get("paired", False),
+                "pairing_instance": INSTANCE,  # #16658: the main host signs /pair for this process
             }
             if not ready:
                 return JSONResponse(status_code=503, content=result)
@@ -92,11 +110,12 @@ class WorkerRoutesMixin:
                 "worker_id": self.worker_id,
                 "platform": "windows",
                 "uptime_seconds": time.time() - self.start_time,
-                "npu_status": await self.get_npu_status(),
+                "measured": await self.measured(),
                 "task_stats": stats,
                 "loaded_models": {
                     name: {
-                        "size_mb": info.get("size_mb", 0),
+                        "device": info.get("device"),
+                        "estimated_size_mb": info.get("size_mb", 0),
                         "load_time": info.get("load_time", "unknown"),
                         "last_used": info.get("last_used", "never"),
                         "optimized_for_npu": info.get("optimized_for_npu", False),
@@ -139,7 +158,6 @@ class WorkerRoutesMixin:
                 try:
                     manager_info = self._model_manager.get_device_info()
                     info["model_manager"] = manager_info
-                    info["selected_device"] = manager_info.get("selected_device", "UNKNOWN")
                     info["available_providers"] = manager_info.get("available_providers", [])
                     info["directml_available"] = manager_info.get("directml_available", False)
                 except Exception as e:
@@ -147,12 +165,13 @@ class WorkerRoutesMixin:
                     info["model_manager_error"] = "Failed to retrieve model manager info"
             else:
                 info["model_manager"] = None
-                info["selected_device"] = "MOCK (no model manager)"
+            # From the same snapshot: a load in another thread may change the selection in between (#24280)
+            info["selected_device"] = (info.get("model_manager") or {}).get("selected_device")
 
             # Add loaded models with their device info
             info["loaded_models"] = {
                 name: {
-                    "device": model_info.get("device", "UNKNOWN"),
+                    "device": model_info.get("device"),
                     "real_inference": model_info.get("real_inference", False),
                     "optimized_for_npu": model_info.get("optimized_for_npu", False),
                     "backend": model_info.get("backend", "Unknown"),
@@ -210,7 +229,8 @@ class WorkerRoutesMixin:
         task_id = str(uuid.uuid4())
         try:
             start_time = time.time()
-            result = await self.process_task(task_id, request.dict())
+            async with self.task_stats.task():
+                result = await self.process_task(task_id, request.dict())
             processing_time = (time.time() - start_time) * 1000
 
             return NPUTaskResponse(
@@ -218,7 +238,6 @@ class WorkerRoutesMixin:
                 status="completed",
                 result=result,
                 processing_time_ms=processing_time,
-                npu_utilization_percent=await self.get_npu_utilization(),
             )
         except Exception as e:
             logger.error(f"Inference failed for task {task_id}: {e}")
@@ -238,13 +257,13 @@ class WorkerRoutesMixin:
         """
         try:
             start_time = time.time()
-            embeddings, mock = await self._generate_npu_embeddings_with_origin(
-                texts, model_name, use_cache, optimization_level
-            )
+            async with self.task_stats.task():
+                embeddings, mock, device = await self._generate_npu_embeddings_with_origin(
+                    texts, model_name, use_cache, optimization_level
+                )
             processing_time = (time.time() - start_time) * 1000
 
             model_info = self.loaded_models.get(model_name, {})
-            device = model_info.get("device", "NPU" if self.npu_available else "CPU")
             real_inference = model_info.get("real_inference", False)
 
             return {
@@ -272,22 +291,24 @@ class WorkerRoutesMixin:
         """Handle POST /search/semantic — perform semantic similarity search."""
         try:
             start_time = time.time()
-            results = await self.perform_semantic_search(
-                query_text,
-                document_embeddings,
-                document_metadata,
-                top_k,
-                similarity_threshold,
-            )
+            async with self.task_stats.task():
+                results, mock, device = await self.perform_semantic_search(
+                    query_text,
+                    document_embeddings,
+                    document_metadata,
+                    top_k,
+                    similarity_threshold,
+                )
             processing_time = (time.time() - start_time) * 1000
 
             return {
                 "search_results": results,
+                "mock": mock,  # the query's vector was made up, so the ranking means nothing
                 "query": query_text,
                 "documents_searched": len(document_embeddings),
                 "results_returned": len(results),
                 "processing_time_ms": processing_time,
-                "device": "NPU" if self.npu_available else "CPU",
+                "device": device,
             }
         except Exception as e:
             logger.error(f"Semantic search failed: {e}")
@@ -296,7 +317,7 @@ class WorkerRoutesMixin:
     def _register_model_routes(self):
         """Register /model/optimize and /performance/benchmark routes."""
 
-        @self.app.post("/model/optimize")
+        @self.app.post("/model/optimize", dependencies=MAIN_HOST_ONLY)
         async def optimize_model(model_name: str, optimization_level: str = "balanced"):
             """Optimize model for NPU"""
             try:
@@ -305,7 +326,7 @@ class WorkerRoutesMixin:
                     "status": "success",
                     "model": model_name,
                     "optimization_level": optimization_level,
-                    "optimized_for_npu": True,
+                    "optimized_for_npu": self.loaded_models.get(model_name, {}).get("optimized_for_npu", False),
                 }
             except Exception as e:
                 logger.error(f"Model optimization failed: {e}")

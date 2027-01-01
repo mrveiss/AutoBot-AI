@@ -21,7 +21,6 @@ import multimodal_processor.processors.voice as voice_module
 _RESULT_KEYS = {
     "type",
     "transcribed_text",
-    "wav2vec_transcription",
     "command_type",
     "confidence",
     "processing_device",
@@ -41,12 +40,12 @@ def processor():
 
 
 def _build(processor, text: str) -> dict:
-    return processor._build_voice_result(text, text, "unknown", np.zeros(16_000, dtype=np.float32), 16_000, None)
+    return processor._build_voice_result(text, "unknown", np.zeros(16_000, dtype=np.float32), 16_000, None)
 
 
 def test_the_multimodal_result_shape_is_pinned(processor) -> None:
     result = _build(processor, "hello")
-    assert set(result) == _RESULT_KEYS
+    assert set(result) == _RESULT_KEYS | {"audio_embedding_missing"}  # built here with none (#24181)
     assert (result["type"], result["transcribed_text"], result["audio_duration_seconds"]) == (
         "voice_command",
         "hello",

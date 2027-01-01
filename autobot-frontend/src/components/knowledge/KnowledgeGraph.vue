@@ -435,7 +435,7 @@
 // Author: mrveiss
 
 import Icon from '@/components/ui/Icon.vue'
-import { BaseModal } from '@autobot/ui'
+import { BaseModal, ownValue } from '@autobot/ui'
 import { ref, shallowRef, computed, onMounted, onUnmounted, watch, nextTick, defineAsyncComponent } from 'vue'
 // Type-only imports — runtime load handled by the shared composable (#5234).
 import type cytoscape from 'cytoscape'
@@ -652,7 +652,7 @@ function getNodeColor(type: string): string {
     implementation: getCssVar('--chart-cyan', '#06b6d4'),
     chat_session: getCssVar('--chart-blue', '#3b82f6')
   }
-  return colorMap[type] || getCssVar('--text-tertiary', '#6b7280')
+  return ownValue(colorMap, type, '') || getCssVar('--text-tertiary', '#6b7280')
 }
 
 /**
@@ -678,7 +678,7 @@ function getEntityIcon(type: string): string {
     implementation: '💻',
     chat_session: '💬'
   }
-  return icons[type] || '📄'
+  return ownValue(icons, type, '📄')
 }
 
 /**
@@ -1348,7 +1348,7 @@ watch(layoutMode, () => {
 
 .action-btn.cleanup {
   border-color: var(--color-warning);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .action-btn.cleanup:hover:not(:disabled) {
@@ -1396,13 +1396,11 @@ watch(layoutMode, () => {
   border: 1px solid var(--color-error-border);
   border-left: 4px solid var(--color-error);
   border-radius: var(--radius-md);
-  /* #17552/#17612: `--color-error-text` is defined nowhere, so this banner's
-     text was inheriting its colour rather than taking the intended one. */
-  color: var(--text-on-error);
+  color: var(--alert-text);
 }
 
 .error-notification i.fa-exclamation-circle {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .error-notification span {
@@ -1636,7 +1634,7 @@ watch(layoutMode, () => {
   width: var(--spacing-10);
   height: var(--spacing-10);
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
   border-radius: 50%;
   font-weight: bold;
   font-size: var(--text-xl);

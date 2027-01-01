@@ -1,13 +1,11 @@
 const { createClient } = require('redis');
 const { v4: uuidv4 } = require('uuid');
+const { redisClientOptions, redisDatabase } = require('./connection.cjs');
 
 async function ingestOurFullConversation() {
   console.log('🔄 Ingesting our complete Claude conversation into MCP tracker...');
 
-  const redis = createClient({
-    socket: { host: '172.16.168.23', port: 6379 },
-    database: 10
-  });
+  const redis = createClient(redisClientOptions(redisDatabase('mcp_tracker')));
   await redis.connect();
 
   // Our complete conversation about creating and using the MCP AutoBot Tracker

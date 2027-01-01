@@ -39,8 +39,8 @@ _COMMENT = re.compile(r"^\s*//")
 # HTML comments are removed by the shared ``strip_html_comments`` (#21643), which keeps newlines so line numbers
 # hold; a table inside a closed comment is not counted, and an unclosed ``<!--`` leaves the text counted (fail closed).
 
-# Measured on the live tree: 38 table-opening lines in 27 autobot-frontend files, 51 in 32
-# autobot-slm-frontend files (#19698, #17562 batch 2). Lower an entry by exactly what a PR converts; delete it at 0.
+# Measured on the live tree: 35 table-opening lines in 24 autobot-frontend files, 47 in 30
+# autobot-slm-frontend files (#21909). Lower an entry by exactly what a PR converts; delete it at 0.
 PINS: dict[str, dict[str, int]] = {
     "autobot-frontend/src": {
         "components/agents/HeartbeatPanel.vue": 2,
@@ -63,7 +63,6 @@ PINS: dict[str, dict[str, int]] = {
         "views/UsageView.vue": 3,
         "views/VisionAutomationView.vue": 2,
         "views/llc/BacklogView.vue": 1,
-        "views/llc/CompanySecretsView.vue": 1,
         "views/llc/CostDashboard.vue": 2,
         "views/llc/HeartbeatMonitor.vue": 1,
         "views/llc/RoutinesView.vue": 1,
@@ -85,13 +84,11 @@ PINS: dict[str, dict[str, int]] = {
         "views/OrchestrationView.vue": 5,
         "views/ReplicationView.vue": 1,
         "views/RolesView.vue": 1,
-        "views/SecurityView.vue": 3,
         "views/SystemUpdatesTab.vue": 2,
         "views/monitoring/AgentLedgerMonitor.vue": 1,
-        "views/monitoring/LogViewer.vue": 2,
+        "views/monitoring/LogViewer.vue": 1,
         "views/performance/AlertRulesView.vue": 1,
         "views/performance/PerformanceOverview.vue": 1,
-        "views/performance/TracingView.vue": 1,
         "views/settings/SecuritySettings.vue": 1,
         "views/settings/admin/BudgetAuditView.vue": 1,
         "views/settings/admin/ConfigDefaultsSettings.vue": 1,

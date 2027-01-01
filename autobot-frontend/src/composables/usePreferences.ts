@@ -9,7 +9,11 @@
  */
 
 import { ref, watch } from 'vue'
-import { setLocale } from '@/i18n'
+import {
+  DEFAULT_LAYOUT_DENSITY, PREFERENCES_STORAGE_KEY, applyLayoutDensity, normaliseLayoutDensity,
+  type LayoutDensity,
+} from '@autobot/ui'
+import { applyLocale, forgetStoredLocale, setLocale, startingLocale } from '@/i18n'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { getApiBase } from '@/config/ssot-config'
@@ -54,7 +58,8 @@ export type FontSize = 'small' | 'medium' | 'large'
 // so the accent applied or not depending on which composable a view called.
 // Re-exported rather than redeclared -- a second declaration is the fork.
 export type AccentColor = ThemeAccentColor
-export type LayoutDensity = 'compact' | 'comfortable' | 'spacious'
+// #22008: the densities, their storage key and the attribute are the kit's, shared with the SLM.
+export type { LayoutDensity }
 export type VoiceDisplayMode = 'modal' | 'sidepanel'
 export type ContextOverflowMode = 'auto' | 'warn' | 'disabled'
 // Reasoning effort default (#9460/#9471) — matches backend UserPreferences pattern.
@@ -70,13 +75,13 @@ export interface UserPreferences {
   reasoningEffort: ReasoningEffort
 }
 
-// Default preferences (#18223: the `theme` accent, so the theme's own primary stands)
-const DEFAULT_PREFERENCES: UserPreferences = {
+// Default preferences (#18223: the `theme` accent, so the theme's own primary stands).
+// No language: startingLocale() decides it (#24230).
+const DEFAULT_PREFERENCES: Omit<UserPreferences, 'language'> = {
   fontSize: 'medium',
   accentColor: 'theme',
-  layoutDensity: 'comfortable',
+  layoutDensity: DEFAULT_LAYOUT_DENSITY,
   voiceDisplayMode: 'sidepanel',
-  language: 'en',
   contextOverflowMode: 'auto',
   reasoningEffort: 'auto'
 }
@@ -84,14 +89,11 @@ const DEFAULT_PREFERENCES: UserPreferences = {
 // Reactive preferences state
 const fontSize = ref<FontSize>('medium')
 const accentColor = ref<AccentColor>('theme')
-const layoutDensity = ref<LayoutDensity>('comfortable')
+const layoutDensity = ref<LayoutDensity>(DEFAULT_LAYOUT_DENSITY)
 const voiceDisplayMode = ref<VoiceDisplayMode>('sidepanel')
 const language = ref<string>('en')
 const contextOverflowMode = ref<ContextOverflowMode>('auto')
 const reasoningEffort = ref<ReasoningEffort>('auto')
-
-// Local storage key
-const STORAGE_KEY = 'autobot-preferences'
 
 // Debounce window for coalescing appearance changes into one account-sync request (#8988)
 const APPEARANCE_SYNC_DEBOUNCE_MS = 600
@@ -99,19 +101,45 @@ const APPEARANCE_SYNC_DEBOUNCE_MS = 600
 // Module-level initialization flag (#1502)
 let _initialized = false
 
+// #24230: false while the language is only the browser's; it is then never stored.
+const languageChosen = ref(false)
+// What the saved preferences hold. Only a choice or a reset changes it, so an unknown value stays.
+let _preferenceLanguage: string | undefined
+
+/** Take the starting language: `saved` from the preferences, else what i18n starts in. */
+function adoptStartingLanguage(saved?: string): void {
+  const { locale, chosen } = startingLocale(saved)
+  language.value = locale
+  languageChosen.value = chosen
+  _preferenceLanguage = saved
+}
+
+/** Show the language, storing it only when chosen; English, unstored, if its file will not load. */
+async function showLanguage(): Promise<void> {
+  try {
+    await (languageChosen.value ? setLocale : applyLocale)(language.value)
+  } catch (error) {
+    logger.warn('Language could not be loaded, showing English', error)
+    language.value = 'en'
+    languageChosen.value = false
+    await applyLocale('en').catch((fallbackError) => logger.error('English could not be loaded', fallbackError))
+  }
+}
+
 /**
  * Load preferences from localStorage
  */
 function loadPreferences(): void {
+  let savedLanguage: string | undefined
   try {
-    const stored = localStorage.getItem(STORAGE_KEY)
+    const stored = localStorage.getItem(PREFERENCES_STORAGE_KEY)
     if (stored) {
       const parsed = JSON.parse(stored) as UserPreferences
       fontSize.value = parsed.fontSize || DEFAULT_PREFERENCES.fontSize
       accentColor.value = normaliseAccent(parsed.accentColor || DEFAULT_PREFERENCES.accentColor)
-      layoutDensity.value = parsed.layoutDensity || DEFAULT_PREFERENCES.layoutDensity
+      layoutDensity.value = normaliseLayoutDensity(parsed.layoutDensity)
       voiceDisplayMode.value = parsed.voiceDisplayMode || DEFAULT_PREFERENCES.voiceDisplayMode
-      language.value = parsed.language || localStorage.getItem('autobot-language') || DEFAULT_PREFERENCES.language
+      savedLanguage = parsed.language
       contextOverflowMode.value = parsed.contextOverflowMode || DEFAULT_PREFERENCES.contextOverflowMode
       reasoningEffort.value = parsed.reasoningEffort || DEFAULT_PREFERENCES.reasoningEffort
 
@@ -126,6 +154,7 @@ function loadPreferences(): void {
   } catch (error) {
     logger.error('Failed to load preferences from localStorage', error)
   }
+  adoptStartingLanguage(savedLanguage)
 }
 
 /**
@@ -133,16 +162,17 @@ function loadPreferences(): void {
  */
 function savePreferences(): void {
   try {
-    const preferences: UserPreferences = {
+    const preferences: Partial<UserPreferences> = {
       fontSize: fontSize.value,
       accentColor: accentColor.value,
       layoutDensity: layoutDensity.value,
       voiceDisplayMode: voiceDisplayMode.value,
-      language: language.value,
+      // Undefined until saved or chosen, so left out of the JSON (#24230).
+      language: _preferenceLanguage,
       contextOverflowMode: contextOverflowMode.value,
       reasoningEffort: reasoningEffort.value
     }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(preferences))
+    localStorage.setItem(PREFERENCES_STORAGE_KEY, JSON.stringify(preferences))
     logger.debug('Preferences saved to localStorage', preferences)
   } catch (error) {
     logger.error('Failed to save preferences to localStorage', error)
@@ -181,15 +211,6 @@ function applyAccentColor(color: AccentColor): void {
   // attribute. `data-accent-color` is retired; `accents.css` reads `data-accent`.
   useTheme().setAccentColor(normaliseAccent(color))
   logger.debug(`Accent color applied: ${color}`)
-}
-
-/**
- * Apply layout density preference to document root
- */
-function applyLayoutDensity(density: LayoutDensity): void {
-  const root = document.documentElement
-  root.setAttribute('data-layout-density', density)
-  logger.debug(`Layout density applied: ${density}`)
 }
 
 /**
@@ -302,7 +323,7 @@ export function usePreferences() {
         if (prefs.theme) theme.setTheme(prefs.theme)
         if (prefs.accent_color) theme.setAccentColor(prefs.accent_color)
       }
-      if (prefs.layout_density) setLayoutDensity(prefs.layout_density)
+      if (prefs.layout_density) setLayoutDensity(normaliseLayoutDensity(prefs.layout_density))
       if (prefs.font_size) setFontSize(prefs.font_size)
       if (prefs.reasoning_effort) setReasoningEffort(prefs.reasoning_effort)
       uiMode.applyAccount(prefs.ui_mode, prefs.ui_start)
@@ -319,11 +340,11 @@ export function usePreferences() {
 
     loadPreferences()
 
-    // Apply current preferences (#1331, #1547: always call setLocale for html[lang]; #1337: setLocale also sets html[dir] for RTL)
+    // Apply current preferences (#1331, #1547: always set html[lang]; #1337: and html[dir] for RTL)
     applyFontSize(fontSize.value)
     applyAccentColor(accentColor.value)
     applyLayoutDensity(layoutDensity.value)
-    setLocale(language.value)
+    void showLanguage()
 
     // Debounced account sync so rapid changes coalesce into one request (#8988)
     let _appearanceSyncTimer: ReturnType<typeof setTimeout> | null = null
@@ -406,25 +427,44 @@ export function usePreferences() {
     reasoningEffort.value = effort
   }
 
-  async function setLanguage(code: string): Promise<void> {
+  /**
+   * Choose a language. Nothing changes until its file has loaded (#24230): resolves false
+   * when a newer request or a reset overtook this one, throws when the file will not load.
+   */
+  async function setLanguage(code: string): Promise<boolean> {
+    let applied: boolean
+    try {
+      applied = await setLocale(code)
+    } catch (error) {
+      // This request may have overtaken one still loading: ask for the current language again.
+      void showLanguage()
+      throw error
+    }
+    if (!applied) return false
     language.value = code
-    await setLocale(code)
+    languageChosen.value = true
+    _preferenceLanguage = code
     savePreferences()
     syncLanguageToBackend(code)
+    return true
   }
 
   /**
-   * Reset all preferences to defaults
+   * Reset all preferences to defaults. The language default is the browser's (#24230):
+   * the stored choice is dropped, as for a visitor who never made one.
    */
   function resetPreferences(): void {
     fontSize.value = DEFAULT_PREFERENCES.fontSize
     accentColor.value = DEFAULT_PREFERENCES.accentColor
     layoutDensity.value = DEFAULT_PREFERENCES.layoutDensity
     voiceDisplayMode.value = DEFAULT_PREFERENCES.voiceDisplayMode
-    language.value = DEFAULT_PREFERENCES.language
     contextOverflowMode.value = DEFAULT_PREFERENCES.contextOverflowMode
     reasoningEffort.value = DEFAULT_PREFERENCES.reasoningEffort
-    setLocale(DEFAULT_PREFERENCES.language)
+    forgetStoredLocale()
+    adoptStartingLanguage()
+    void showLanguage()
+    // The watchers fire only for values that changed; the language must go regardless.
+    savePreferences()
     logger.debug('Preferences reset to defaults')
   }
 
@@ -436,6 +476,7 @@ export function usePreferences() {
     layoutDensity,
     voiceDisplayMode,
     language,
+    languageChosen,
     contextOverflowMode,
     reasoningEffort,
 

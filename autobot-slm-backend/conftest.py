@@ -121,22 +121,33 @@ import importlib.util as _importlib_util  # noqa: E402
 # directory is not on pytest.ini's pythonpath, so a bare `import status_enums` would
 # not reach it. Production resolves the SLM's own; so does the suite.
 # service_status (#16019) is not on the suite's path at all (#20796).
+import os  # noqa: E402
+
 for _top in ("status_enums", "service_status"):
     _STUBS.real_load(_top, Path(__file__).parent / f"{_top}.py")
 
+# #16025: the manifests of this checkout, not the production default, which a dev or CI host does not have.
+os.environ.setdefault("SLM_INFRA_BASE_DIR", str(_SLM_ROOT.parent / "autobot-infrastructure"))
+
 _REAL_SERVICE_MODULES = (
+    "code_tree_lock",  # #14570: ansible_utils and playbook_executor import it, so it loads first
     # #22211: code_sync's update paths run through it; a MagicMock here cannot be awaited.
     "pending_role_resume",
     "pending_role_provisioning",
     "ssh_utils",
+    "node_command_rules",  # #23786: api/nodes_execution.py judges commands by it; a stub would accept all
     "deploy_artifacts",
     "ansible_extra_vars",  # #19005: inventory_builder imports it, so it loads first
+    "certificate_deployment",  # #23971: its own test runs it, and api/tls.py imports it
+    "certificate_renewal",  # #23965: api/tls.py tests an error against its exception class
     "inventory_files",  # #22262: inventory_builder re-exports its write_temp_* helpers, so it loads first
+    "fleet_redis",  # #24030: inventory_builder imports it, so it loads first
     "inventory_builder",
     "a2a_card_fetcher",
     "hf_token_validator",
     "service_extra_data",
     "ansible_utils",
+    "temp_inventory",  # #15348: playbook_executor imports it, also where a test swaps `services` for a mock
     "provision_progress",
     "process_divergence",
     "unit_names",  # #18359: stdlib-only validators; journal_fetch imports it
@@ -163,6 +174,8 @@ _REAL_SERVICE_MODULES = (
     # #16712: reconciler.py imports this at module scope; its co-located test
     # drives the real read/write/clear logic, not MagicMocks.
     "service_remediation_tracker",
+    "node_reachability",  # #23943: reconciler.py awaits its ping_all
+    "remediation_pass",  # #14383: reconciler.py awaits its helpers; it imports the tracker above, so it loads after it
     # #15495: the pure hardware-capability -> LLM tier-set mapping and the
     # node capability-profile store, both added with co-located tests that
     # import them directly. Without a real load they resolve to MagicMocks
@@ -193,10 +206,29 @@ _REAL_SERVICE_MODULES = (
     # (a MagicMock stub cannot be awaited). It imports secrets_store_snapshot (BACKEND_DATA_DIR), so that loads first.
     "secrets_store_snapshot",
     "sync_restart",
+    "restart_outcome",  # #24021: code_sync awaits it after every restart and reads its step lines
+    "restarted_resolve_jobs",  # #24021: code_sync awaits it around its own restart
+    "startup_reconcile",  # #24021: its test runs the lifespan step that finishes a job our own restart interrupted
     # #22277: the pure self-model reconcile; its co-located test imports it directly.
     "self_model_reconcile",
     "slm_locale_inputs",  # #22744: code_sync awaits it in the self-sync path; its test imports it
+    "role_shared_sync",  # #16562: sync_orchestrator takes its source list from it; its co-located test imports it
     "background_tasks",  # #23200: lifespan cancel-all-then-await; its co-located test awaits the real coroutines
+    "backup_checksum",  # #24267: services/backup.py awaits it, a MagicMock stub cannot be awaited
+    "backup_file",  # #24375: api/stateful.py and services/backup.py await it; imports backup_checksum, so after it
+    "redis_save",  # #24395: services/backup.py awaits it; imports backup_file, so after it
+    "redis_restore_files",  # #24367: names and shell lines only; the tests of services/redis_restore.py run the lines
+    "backup_jobs",  # #24267: api/stateful.py and services/backup.py share its set; a mock would refuse every delete
+    # #16025: code_sync and service_orchestrator read their unit names from the manifests at import; a MagicMock here
+    # would restart nothing and look healthy. Dependency order, manifest_units last.
+    "role_manifest_errors",
+    "role_manifest_shape",
+    "manifest_loader",
+    "manifest_units",
+    "node_health_status",  # #24073: role_removal_dir reads a report's time with it
+    "role_removal_dir",  # #24073: a mock here would call every report fresh
+    "deploy_inventory",  # #24073: deployment and blue_green import it
+    "purge_playbook",
 )
 
 # The placeholder a failed real-load falls back to (#15563). Loaded by path for

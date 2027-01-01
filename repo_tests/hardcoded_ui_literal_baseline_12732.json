@@ -415,7 +415,6 @@
   "2ba707ec",
   "391ef8c2",
   "3b6559d6",
-  "4ec675a7",
   "848a55a8",
   "90e997d6",
   "c3c73fc9",
@@ -537,15 +536,6 @@
   "b038cc60",
   "fd678690"
  ],
- "autobot-frontend/src/components/transcriber/ExportMenu.vue": [
-  "22ea305b",
-  "2e7389f6",
-  "dad71c60"
- ],
- "autobot-frontend/src/components/transcriber/UploadModal.vue": [
-  "1d4ef8aa",
-  "bb7a1e2b"
- ],
  "autobot-frontend/src/components/ui/PreferencesPanel.vue": [
   "fd678690"
  ],
@@ -585,7 +575,6 @@
   "3e6953cc",
   "5be770cc",
   "73f02816",
-  "80c02779",
   "b984c1cd",
   "f4353b87"
  ],
@@ -729,24 +718,6 @@
   "b24ff30d",
   "e7b1b5e5"
  ],
- "autobot-frontend/src/views/transcriber/ProjectsView.vue": [
-  "03da0d71",
-  "20b701fa",
-  "2770e6ec",
-  "2b62263f",
-  "2ba707ec",
-  "2f8fb615",
-  "30398754",
-  "4ad1cbb5",
-  "579be6a9",
-  "7da96d36",
-  "7e520b02",
-  "a6c700d2",
-  "c4c064da",
-  "c8de9f17",
-  "cb30a465",
-  "fda59fe4"
- ],
  "autobot-frontend/src/views/voice/VoiceBundleInfo.vue": [
   "0f0caa5d",
   "903bf18c",
@@ -816,10 +787,6 @@
   "a7a4ec78",
   "ebf2ee40",
   "f66d9184"
- ],
- "autobot-slm-frontend/src/components/monitoring/GrafanaDashboard.vue": [
-  "640d369f",
-  "9942d16f"
  ],
  "autobot-slm-frontend/src/components/orchestration/RestartConfirmDialog.vue": [
   "dd2f7d75"

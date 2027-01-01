@@ -257,9 +257,6 @@ _START_FOLDER_CONFIG = re.compile(r"(\./)?config/[\w./-]+\.(ya?ml|json)")
 _KNOWN_START_FOLDER_LITERALS = {
     # A response label, not a read.
     ("autobot-backend/api/knowledge_rag.py", "config/complete.yaml"),
-    # Resolved against ``project_root()`` by its one reader, ``services/permission_matcher.py``, so the
-    # start folder does not matter. No install finds rules there yet: #17852 settles which file is the policy.
-    ("autobot_shared/ssot_config.py", "config/permission_rules.yaml"),
 }
 
 

@@ -76,8 +76,8 @@ deploy_to_vms() {
     local ports=(
         -e "backend_port=${AUTOBOT_BACKEND_PORT}"
         -e "frontend_port=${AUTOBOT_FRONTEND_PORT}"
-        -e "nginx_port=${AUTOBOT_FRONTEND_HTTP_PORT}"
-        -e "nginx_ssl_port=${AUTOBOT_FRONTEND_TLS_PORT}"
+        -e "nginx_http_port=${AUTOBOT_FRONTEND_HTTP_PORT}"
+        -e "frontend_tls_port=${AUTOBOT_FRONTEND_TLS_PORT}"
         -e "redis_port=${AUTOBOT_REDIS_PORT}"
         -e "ai_stack_port=${AUTOBOT_AI_STACK_PORT}"
         -e "npu_worker_port=${AUTOBOT_NPU_WORKER_PORT}"

@@ -153,20 +153,58 @@ def _note_save_recovered(task_id: str) -> None:
         logger.info("[Task %s] Redis task state save recovered", task_id)
 
 
+# #18764: a finished record is final. One script, so no writer lands between the read and the write.
+# KEYS[1] = the task record; ARGV = the new record, its TTL, then every terminal status.
+_REPLACED_UNREADABLE = 2
+_SAVE_UNLESS_FINISHED_LUA = """
+local saved, outcome = redis.call('GET', KEYS[1]), 1
+if saved then
+  local ok, record = pcall(cjson.decode, saved)
+  if not ok or type(record) ~= 'table' then
+    outcome = 2
+  else
+    for i = 3, #ARGV do
+      if record.status == ARGV[i] then return 0 end
+    end
+  end
+end
+redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
+return outcome
+"""
+
+
+#: One save at a time: each serialises the state after the one before it landed, so the record never goes back.
+_SAVE_ORDER = asyncio.Lock()
+
+
 async def _save_task_to_redis(task_id: str, indexing_tasks: Dict) -> None:
     """Persist task state to Redis so all uvicorn workers can read it (#1179)."""
-    state = indexing_tasks.get(task_id)
-    try:
-        redis = await get_async_redis_client(database="analytics")
-        if redis is None:  # an outage the connection manager reports as no client: same path as a refused connection
-            raise ConnectionError("Redis client unavailable")
-        if state:
-            # #23018: the sign of life a worker reads to tell a running job from a dead one's claim.
-            stamped = {**state, "updated_at": datetime.now(tz=timezone.utc).isoformat()}
-            await redis.set(f"{_TASK_REDIS_PREFIX}{task_id}", json.dumps(stamped, default=str), ex=_TASK_REDIS_TTL)
-            _note_save_recovered(task_id)
-    except Exception as e:
-        _record_save_failure(task_id, e, state)
+    async with _SAVE_ORDER:
+        state = indexing_tasks.get(task_id)
+        try:
+            redis = await get_async_redis_client(database="analytics")
+            if redis is None:  # no client is an outage: same path as a refused connection
+                raise ConnectionError("Redis client unavailable")
+            if state:
+                key = f"{_TASK_REDIS_PREFIX}{task_id}"
+                # #23018: the sign of life a worker reads to tell a running job from a dead one's claim.
+                stamped = {**state, "updated_at": datetime.now(tz=timezone.utc).isoformat()}
+                record = json.dumps(stamped, default=str)
+                args = (key, record, _TASK_REDIS_TTL, *TERMINAL_STATUSES)
+                if await redis.eval(_SAVE_UNLESS_FINISHED_LUA, 1, *args) == _REPLACED_UNREADABLE:
+                    logger.warning("[Task %s] An unreadable task record was replaced", task_id)
+                _note_save_recovered(task_id)
+        except Exception as e:
+            _record_save_failure(task_id, e, state)
+
+
+async def adopt_saved_task(task_id: str, indexing_tasks: Dict) -> None:
+    """Take the shared record over this process's copy, which stops at the initial state once a worker writes (#18764).
+
+    Ending a job from the stale copy would reset its progress and ``started_at``. No record leaves the copy as is.
+    """
+    if saved := await load_task_from_redis(task_id):
+        indexing_tasks[task_id] = saved
 
 
 def _record_save_failure(task_id: str, error: Exception, state: Dict | None) -> None:
@@ -188,14 +226,13 @@ def _record_save_failure(task_id: str, error: Exception, state: Dict | None) -> 
         _forget_save_failure(task_id)  # nothing will save again, so nothing would ever clear it
 
 
-async def load_task_from_redis(task_id: str) -> Dict | None:
-    """Load task state from Redis (#1179: cross-worker visibility)."""
+async def load_task_from_redis(task_id: str, absent: Dict | None = None) -> Dict | None:
+    """Task state from Redis (#1179). ``None``: it could not be read; ``absent``: Redis holds no record (#18055)."""
     try:
         redis = await get_async_redis_client(database="analytics")
         if redis:
             data = await redis.get(f"{_TASK_REDIS_PREFIX}{task_id}")
-            if data:
-                return json.loads(data)
+            return json.loads(data) if data else absent
     except Exception as e:
         logger.debug("[Task %s] Redis task state load failed (non-fatal): %s", task_id, e)
     return None

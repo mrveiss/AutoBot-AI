@@ -23,6 +23,8 @@
  * ```
  */
 
+import { ownValue } from '@autobot/ui'
+
 /**
  * Icon identifiers for common application icons
  */
@@ -99,7 +101,7 @@ export function useSvgIcons() {
    * @returns The icon ID for use in <use href="/icons.svg#id">
    */
   const icon = (name: keyof typeof ICON_IDS): string => {
-    return ICON_IDS[name] || 'icon-info'
+    return ownValue(ICON_IDS, name, 'icon-info')
   }
 
   /**
@@ -108,7 +110,7 @@ export function useSvgIcons() {
    * @returns The status icon ID for use in <use href="/status.svg#id">
    */
   const status = (statusName: keyof typeof STATUS_IDS): string => {
-    return STATUS_IDS[statusName] || 'status-offline'
+    return ownValue(STATUS_IDS, statusName, 'status-offline')
   }
 
   /**

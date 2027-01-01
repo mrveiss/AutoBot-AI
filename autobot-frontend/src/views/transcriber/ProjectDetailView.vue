@@ -1,6 +1,7 @@
 <!-- AutoBot - AI-Powered Automation Platform -->
 <!-- Copyright (c) 2025-2026 mrveiss -->
 <script setup lang="ts">
+import { BaseBadge, BaseButton, EmptyState, PageHeader, type BadgeVariant } from '@autobot/ui'
 import { ref, computed, onMounted, watch } from 'vue'
 import { formatDuration, createDateFormatter } from '@/utils/formatHelpers'
 import { useRoute, useRouter } from 'vue-router'
@@ -8,6 +9,7 @@ import UploadModal from '@/components/transcriber/UploadModal.vue'
 import ProcessingProgress from '@/components/transcriber/ProcessingProgress.vue'
 import RerunDialog from '@/components/transcriber/RerunDialog.vue'
 import ProjectSpeakers from '@/components/transcriber/ProjectSpeakers.vue'
+import { failureKey } from '@/composables/transcriber/failureReason'
 import { useRunPolling } from '@/composables/transcriber/useRunPolling'
 import { useI18n } from 'vue-i18n'
 import {
@@ -20,8 +22,8 @@ import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('TranscriberProjectDetailView')
 
-// Live progress returns with its route (#18746): the SSE /recordings/{id}/progress route is not served.
-const LIVE_PROGRESS_ENABLED = false
+// A browser allows few connections to one server: only this many recordings are followed by their stream.
+const MAX_STREAMS = 3
 
 const route = useRoute()
 const router = useRouter()
@@ -43,6 +45,7 @@ const { t } = useI18n()
 async function loadRecordings() {
   const list = await api.listRecordings(projectId.value)
   recordings.value = list
+  live.value.clear() // no stream has delivered for the list as it now is
   store.setRecordings(list)
 }
 
@@ -62,7 +65,7 @@ async function load() {
 }
 
 function onUploaded(recording: Recording) {
-  // Surface the new recording immediately; polling (or ProcessingProgress) drives it to done.
+  // Surface the new recording immediately; its progress stream, or polling, drives it to done.
   recordings.value = [recording, ...recordings.value]
   store.setRecordings(recordings.value)
 }
@@ -88,7 +91,10 @@ async function onProcessingSettled(recordingId: number) {
     const fresh = await api.getRecording(recordingId)
     const idx = recordings.value.findIndex((r) => r.id === recordingId)
     if (idx !== -1) recordings.value[idx] = fresh
-    if (!isInProgress(fresh)) settledRuns.value += 1
+    if (!isInProgress(fresh)) {
+      settledRuns.value += 1
+      live.value.delete(recordingId)
+    }
   } catch (err) {
     logger.warn('Failed to refresh recording after processing', err)
   }
@@ -121,13 +127,27 @@ function isInProgress(r: Recording): boolean {
   return r.status === 'pending' || r.status === 'processing'
 }
 
+const STATUS_VARIANTS: Record<Recording['status'], BadgeVariant> = {
+  pending: 'warning',
+  processing: 'warning',
+  complete: 'success',
+  error: 'error',
+}
+
 const formatDate = createDateFormatter({ emptyText: '—', invalidText: '—' })
 
-// While live progress is off, a pending/processing recording is refreshed by polling its served GET.
-const hasInProgress = computed(() => !LIVE_PROGRESS_ENABLED && recordings.value.some(isInProgress))
-useRunPolling(hasInProgress, () =>
-  Promise.all(recordings.value.filter(isInProgress).map((r) => onProcessingSettled(r.id))),
+const followed = computed(() => new Set(recordings.value.filter(isInProgress).slice(0, MAX_STREAMS).map((r) => r.id)))
+// The recordings whose stream is delivering; every other one in progress is polled.
+const live = ref(new Set<number>())
+const polled = computed(() => recordings.value.filter((r) => isInProgress(r) && !live.value.has(r.id)))
+useRunPolling(computed(() => polled.value.length > 0), () =>
+  Promise.all(polled.value.map((r) => onProcessingSettled(r.id))),
 )
+
+function onLive(recordingId: number, on: boolean) {
+  if (on) live.value.add(recordingId)
+  else live.value.delete(recordingId)
+}
 
 // Re-load when navigating directly between sibling project routes.
 watch(projectId, (next, prev) => {
@@ -138,98 +158,90 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="project-detail-view">
-    <header class="project-detail-header">
-      <div class="project-detail-heading">
-        <button type="button" class="btn btn-sm" @click="backToProjects">← {{ t('transcriber.project.back') }}</button>
-        <h1 class="project-detail-title">{{ project?.name ?? t('transcriber.project.fallbackName') }}</h1>
-      </div>
-      <button type="button" class="btn btn-primary" :disabled="!project" @click="uploadOpen = true">
-        {{ t('transcriber.project.upload') }}
-      </button>
-    </header>
+  <div class="project-detail-view flex flex-col gap-5 p-4 md:p-6">
+    <PageHeader>
+      <template #title>
+        <span class="project-title block whitespace-normal break-all">{{ project?.name ?? t('transcriber.project.fallbackName') }}</span>
+      </template>
+      <template #leading>
+        <BaseButton variant="outline" size="sm" @click="backToProjects">← {{ t('transcriber.project.back') }}</BaseButton>
+      </template>
+      <template #actions>
+        <BaseButton :disabled="!project" @click="uploadOpen = true">{{ t('transcriber.project.upload') }}</BaseButton>
+      </template>
+    </PageHeader>
+    <p v-if="project?.description" class="project-description m-0 break-words text-sm text-autobot-text-secondary">
+      {{ project.description }}
+    </p>
 
-    <p v-if="project?.description" class="project-detail-desc">{{ project.description }}</p>
+    <p v-if="loading" class="p-8 text-center text-autobot-text-secondary" role="status">{{ t('transcriber.project.loading') }}</p>
 
-    <div v-if="loading" class="recordings-state">{{ t('transcriber.project.loading') }}</div>
-
-    <div v-else-if="error" class="recordings-state recordings-error">
+    <div v-else-if="error" class="recordings-error flex flex-col items-center gap-2 p-8 text-center text-autobot-error" role="alert">
       <p>{{ error }}</p>
-      <button type="button" class="btn btn-sm" @click="load">{{ t('common.retry') }}</button>
+      <BaseButton variant="outline" size="sm" @click="load">{{ t('common.retry') }}</BaseButton>
     </div>
 
-    <div v-else-if="!recordings.length" class="recordings-state">
-      <p>{{ t('transcriber.project.empty') }}</p>
-      <p>{{ t('transcriber.project.emptyHint') }}</p>
-    </div>
+    <EmptyState v-else-if="!recordings.length" :title="t('transcriber.project.empty')" :description="t('transcriber.project.emptyHint')" />
 
-    <ul v-else class="recordings-list">
-      <li v-for="recording in recordings" :key="recording.id" class="recording-card">
-        <div class="recording-main">
-          <span class="recording-filename">{{ recording.filename }}</span>
-          <span class="recording-meta">
-            <span class="recording-status" :class="`recording-status-${recording.status}`">
+    <ul v-else class="recordings-list m-0 flex list-none flex-col overflow-hidden rounded-lg border border-autobot-border bg-autobot-bg-elevated p-0">
+      <li v-for="recording in recordings" :key="recording.id" class="recording-card flex flex-wrap items-center gap-3 border-b border-autobot-border px-4 py-3 last:border-b-0">
+        <div class="recording-main flex min-w-0 flex-1 basis-60 flex-col gap-1">
+          <span class="break-words font-mono text-sm font-semibold text-autobot-text-primary">{{ recording.filename }}</span>
+          <span class="flex flex-wrap items-center gap-3 text-xs text-autobot-text-secondary">
+            <BaseBadge :variant="STATUS_VARIANTS[recording.status]" size="sm">
               {{ t(`transcriber.project.status.${recording.status}`) }}
-            </span>
+            </BaseBadge>
             <span>{{ formatDuration(recording.duration, { style: 'clock', nullText: '—' }) }}</span>
             <span>{{ formatDate(recording.uploaded_at) }}</span>
           </span>
 
           <ProcessingProgress
-            v-if="LIVE_PROGRESS_ENABLED && isInProgress(recording)"
+            v-if="followed.has(recording.id)"
             :recording-id="recording.id"
-            class="recording-progress"
-            @complete="onProcessingSettled(recording.id)"
-            @error="onProcessingSettled(recording.id)"
+            class="mt-1"
+            @changed="onProcessingSettled(recording.id)"
+            @live="onLive(recording.id, $event)"
           />
 
           <span
-            v-else-if="recording.status === 'error'"
-            class="recording-failure"
+            v-if="recording.status === 'error'"
+            class="recording-failure text-sm text-autobot-error"
           >
-            {{
-              recording.failure_stage === 'QueueUnavailable'
-                ? t('transcriber.rerun.queueUnavailable')
-                : recording.failure_stage === 'Cancelled'
-                  ? t('transcriber.rerun.cancelled')
-                  : recording.failure_reason || t('transcriber.view.failed')
-            }}
+            {{ t(failureKey(recording)) }}
           </span>
         </div>
 
-        <div class="recording-actions">
-          <button
-            type="button"
-            class="btn btn-sm"
+        <div class="recording-actions flex flex-wrap items-center gap-2">
+          <BaseButton
+            class="view-transcript"
+            variant="outline"
+            size="sm"
             :disabled="recording.status !== 'complete' && !recording.has_transcript"
             @click="openTranscript(recording)"
           >
             {{ t('transcriber.project.viewTranscript') }}
-          </button>
-          <button
+          </BaseButton>
+          <BaseButton
             v-if="recording.status === 'pending'"
-            type="button"
-            class="btn btn-sm cancel-queued-button"
+            class="cancel-queued-button"
+            variant="outline"
+            size="sm"
             @click="cancelQueued(recording)"
           >
             {{ t('transcriber.rerun.cancelQueued') }}
-          </button>
+          </BaseButton>
           <!-- A processing run can be stale; the API refuses a live one (#23666). -->
-          <button
-            type="button"
-            class="btn btn-sm rerun-button"
-            @click="rerunTarget = recording"
-          >
+          <BaseButton class="rerun-button" variant="outline" size="sm" @click="rerunTarget = recording">
             {{ t('transcriber.rerun.action') }}
-          </button>
-          <button
-            type="button"
-            class="btn-icon"
+          </BaseButton>
+          <BaseButton
+            variant="ghost"
+            size="sm"
             :aria-label="t('transcriber.project.delete', { name: recording.filename })"
             @click="deleteRecording(recording)"
           >
-            ✕
-          </button>
+            <span aria-hidden="true">✕</span>
+          </BaseButton>
         </div>
       </li>
     </ul>
@@ -247,129 +259,3 @@ onMounted(load)
     />
   </div>
 </template>
-
-<style scoped>
-.project-detail-view {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-  padding: 1rem;
-}
-
-.project-detail-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-}
-
-.project-detail-heading {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-}
-
-.project-detail-title {
-  margin: 0;
-  font-size: var(--text-2xl, 1.5rem);
-  font-weight: var(--font-medium, 600);
-  color: var(--text-primary);
-}
-
-.project-detail-desc {
-  margin: 0;
-  color: var(--text-secondary);
-}
-
-.recordings-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 2rem;
-  color: var(--text-secondary);
-  text-align: center;
-}
-
-.recordings-error {
-  color: var(--color-error);
-}
-
-.recordings-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
-.recording-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 0.75rem 1rem;
-  border: 1px solid var(--border-default);
-  border-radius: 0.5rem;
-  background: var(--bg-card);
-}
-
-.recording-main {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  min-width: 0;
-  flex: 1;
-}
-
-.recording-filename {
-  font-weight: var(--font-medium, 600);
-  color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.recording-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-  font-size: var(--text-xs, 0.75rem);
-  color: var(--text-tertiary);
-}
-
-.recording-status {
-  text-transform: capitalize;
-  font-weight: var(--font-medium, 600);
-}
-
-.recording-status-complete {
-  color: var(--color-success);
-}
-
-.recording-status-processing,
-.recording-status-pending {
-  color: var(--color-warning);
-}
-
-.recording-status-error {
-  color: var(--color-error);
-}
-
-.recording-progress {
-  margin-top: 0.25rem;
-}
-
-.recording-failure {
-  font-size: var(--text-sm, 0.875rem);
-  color: var(--color-error);
-}
-
-.recording-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  flex-shrink: 0;
-}
-</style>

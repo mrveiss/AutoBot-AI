@@ -15,6 +15,7 @@ import asyncio
 import csv
 import json
 import os
+import uuid
 from datetime import datetime, timezone
 from io import StringIO
 from typing import TYPE_CHECKING, Any, Dict, List
@@ -26,10 +27,17 @@ from autobot_shared.security.path_validator import require_path_string
 from autobot_shared.time_utils import parse_utc_iso
 from constants.threshold_constants import CategoryDefaults
 from knowledge.backup_audit import audit_backup_action, resolve_backup_name, run_audited
-from knowledge.backup_embeddings import fetch_backup_embeddings, restore_backup_embedding
+from knowledge.backup_embeddings import fetch_backup_embeddings, has_embedding, restore_backup_embedding
 from knowledge.backup_stream import write_backup
 from knowledge.export_fields import filter_fact_fields
-from knowledge.quarantine import BACKUP_AUDIT_ACTOR, EXPORT_AUDIT_ACTOR, QuarantineAuditFailed, read_every_fact
+from knowledge.quarantine import (
+    BACKUP_AUDIT_ACTOR,
+    EXPORT_AUDIT_ACTOR,
+    QuarantineAuditFailed,
+    apply_quarantine,
+    read_every_fact,
+)
+from knowledge.write_scope import retention_exempt_writes
 from services.audit.taxonomy import AuditAction
 
 if TYPE_CHECKING:
@@ -151,8 +159,12 @@ class BulkOperationsMixin:
         date_to: str | None,
         audit_actor: str,
     ) -> List[Dict[str, Any]]:
-        """Get and filter facts for export (Issue #398: extracted)."""
-        facts = await self._get_facts_by_ids(fact_ids) if fact_ids else await read_every_fact(self, audit_actor)
+        """Get and filter facts for export; both reads keep quarantined facts and audit it (#19163, #24169)."""
+        if fact_ids is not None:  # an empty choice is none, not all
+            chosen = await self._get_facts_by_ids(fact_ids)
+            facts = await apply_quarantine(chosen, True, audit_actor, surface="kb.export_facts")
+        else:
+            facts = await read_every_fact(self, audit_actor)
         facts = self._apply_category_filter(facts, category)
         facts = self._apply_categories_filter(facts, categories)
         facts = self._apply_tags_filter(facts, tags)
@@ -233,20 +245,7 @@ class BulkOperationsMixin:
         date_from: str | None,
         date_to: str | None,
     ) -> List[Dict[str, Any]]:
-        """
-        Filter facts by date range.
-
-        Issue #415: Date filtering for export.
-        Issue #398: Refactored using extracted helpers.
-
-        Args:
-            facts: List of facts to filter
-            date_from: Start date (YYYY-MM-DD), inclusive
-            date_to: End date (YYYY-MM-DD), inclusive
-
-        Returns:
-            Filtered list of facts
-        """
+        """Those of *facts* from *date_from* to *date_to* (YYYY-MM-DD), both days included."""
         if not date_from and not date_to:
             return facts
 
@@ -311,15 +310,15 @@ class BulkOperationsMixin:
         return fact
 
     async def _get_facts_by_ids(self, fact_ids: List[str]) -> List[Dict[str, Any]]:
-        """Get specific facts by their IDs (Issue #398: refactored)."""
+        """Those of *fact_ids* that exist; a failed read raises, one that is damaged is left out (#24142)."""
         facts = []
         for fact_id in fact_ids:
+            fact_data = await asyncio.to_thread(self.redis_client.hgetall, f"fact:{fact_id}")
             try:
-                fact_data = await asyncio.to_thread(self.redis_client.hgetall, f"fact:{fact_id}")
                 if fact_data:
                     facts.append(self._parse_fact_data(fact_id, fact_data))
             except Exception as e:
-                logger.warning("Failed to get fact %s: %s", fact_id, e)
+                logger.warning("The stored fact %s cannot be read: %s", fact_id, e)
         return facts
 
     async def _fetch_embeddings_from_vector_store(self, fact_ids: List[str]) -> Dict[str, Dict[str, Any]]:
@@ -387,7 +386,7 @@ class BulkOperationsMixin:
         """Format facts as CSV"""
         output = StringIO()
         writer = csv.writer(output)
-        writer.writerow(["fact_id", "content", "category", "tags", "timestamp"])
+        writer.writerow(["fact_id", "content", "category", "tags", "timestamp", "collection"])
 
         for fact in facts:
             metadata = fact.get("metadata", {})
@@ -398,6 +397,7 @@ class BulkOperationsMixin:
                     metadata.get("category", ""),
                     ", ".join(metadata.get("tags", [])),
                     fact.get("timestamp", ""),
+                    metadata.get("collection") or "",  # the quarantine marker travels with the fact (#24169)
                 ]
             )
 
@@ -418,6 +418,8 @@ class BulkOperationsMixin:
             lines.append(f"**ID**: {fact.get('fact_id', '')}")
             lines.append(f"**Category**: {metadata.get('category', 'N/A')}")
             lines.append(f"**Tags**: {', '.join(metadata.get('tags', []))}")
+            if metadata.get("collection"):
+                lines.append(f"**Collection**: {metadata['collection']}")
             lines.append("")
             lines.append(fact.get("content", ""))
             lines.append("")
@@ -503,7 +505,7 @@ class BulkOperationsMixin:
             "imported": import_results["imported"],
             "skipped": import_results["skipped"],
             "updated": import_results.get("updated", 0),
-            "errors": import_results["errors"] + invalid_count,
+            "errors": import_results["errors"],
             "import_results": import_results.get("per_fact_results", []),
             "validation_errors": [v for v in validation_results if not v["valid"]],
         }
@@ -784,46 +786,24 @@ class BulkOperationsMixin:
             }
 
     def _count_import_results(self, results: List[Any]) -> Dict[str, Any]:
-        """
-        Count import results by action type.
-
-        Issue #398: Extracted from _import_valid_facts.
-        """
-        imported = 0
-        skipped = 0
-        updated = 0
-        errors = 0
-        per_fact_results = []
-
-        for result in results:
-            if isinstance(result, Exception):
-                errors += 1
-                per_fact_results.append(
-                    {
-                        "action": "error",
-                        "status": "error",
-                        "message": str(result),
-                    }
-                )
-            else:
-                per_fact_results.append(result)
-                action = result.get("action")
-                status = result.get("status")
-
-                if action == "imported" and status == "success":
-                    imported += 1
-                elif action == "updated" and status == "success":
-                    updated += 1
-                elif action == "skipped":
-                    skipped += 1
-                else:
-                    errors += 1
-
+        """Count import results by action; ``errors`` lists the failed ones, as the response model takes (#23998)."""
+        per_fact_results = [
+            {"action": "error", "status": "error", "message": str(result)} if isinstance(result, Exception) else result
+            for result in results
+        ]
+        stored = [r.get("action") for r in per_fact_results if r.get("status") == "success"]
+        skipped = [r for r in per_fact_results if r.get("action") == "skipped"]
+        done = (("imported", "success"), ("updated", "success"))
+        failed = [
+            r
+            for r in per_fact_results
+            if (r.get("action"), r.get("status")) not in done and r.get("action") != "skipped"
+        ]
         return {
-            "imported": imported,
-            "skipped": skipped,
-            "updated": updated,
-            "errors": errors,
+            "imported": stored.count("imported"),
+            "skipped": len(skipped),
+            "updated": stored.count("updated"),
+            "errors": failed,
             "per_fact_results": per_fact_results,
         }
 
@@ -850,16 +830,13 @@ class BulkOperationsMixin:
         reader = csv.DictReader(StringIO(content))
         facts = []
         for row in reader:
-            facts.append(
-                {
-                    "fact_id": row.get("fact_id"),
-                    "content": row.get("content", ""),
-                    "metadata": {
-                        "category": row.get("category", CategoryDefaults.GENERAL),
-                        "tags": [t.strip() for t in row.get("tags", "").split(",") if t.strip()],
-                    },
-                }
-            )
+            metadata = {
+                "category": row.get("category", CategoryDefaults.GENERAL),
+                "tags": [t.strip() for t in row.get("tags", "").split(",") if t.strip()],
+            }
+            if row.get("collection"):  # a quarantined fact comes back quarantined
+                metadata["collection"] = row["collection"]
+            facts.append({"fact_id": row.get("fact_id"), "content": row.get("content", ""), "metadata": metadata})
         return facts
 
     def _build_empty_duplicates_result(self, use_embeddings: bool) -> Dict[str, Any]:
@@ -1175,15 +1152,10 @@ class BulkOperationsMixin:
             logger.error("Bulk delete failed: %s", e)
             return {"status": "error", "message": "Bulk operation failed"}
 
-    def _count_bulk_update_results(self, results: List[Any]) -> tuple[int, int]:
-        """Count bulk update results (Issue #398: extracted)."""
-        updated = errors = 0
-        for result in results:
-            if isinstance(result, Exception) or result.get("status") != "success":
-                errors += 1
-            else:
-                updated += 1
-        return updated, errors
+    @staticmethod
+    def _failed_updates(fact_ids: List[str], results: List[Any]) -> List[str]:
+        """The ids whose update did not succeed; the route's response model takes a list, not a count (#23998)."""
+        return [i for i, r in zip(fact_ids, results) if isinstance(r, Exception) or r.get("status") != "success"]
 
     async def bulk_update_category(self, fact_ids: List[str], new_category: str) -> Dict[str, Any]:
         """Update category for multiple facts using parallel processing (Issue #398: refactored)."""
@@ -1198,12 +1170,12 @@ class BulkOperationsMixin:
                         return {"status": "error", "message": "Bulk operation failed"}
 
             results = await asyncio.gather(*[bounded_update(fid) for fid in fact_ids], return_exceptions=True)
-            updated, errors = self._count_bulk_update_results(results)
+            failed = self._failed_updates(fact_ids, results)
 
             return {
                 "status": "success",
-                "updated": updated,
-                "errors": errors,
+                "updated": len(results) - len(failed),
+                "errors": failed,
                 "total": len(fact_ids),
             }
 
@@ -1384,10 +1356,11 @@ class BulkOperationsMixin:
         facts: List,
         file_size: int,
         include_embeddings: bool,
+        embeddings_count: int,
         compression: bool,
         created_at: str,
     ) -> Dict[str, Any]:
-        """Build successful backup result (Issue #398: extracted)."""
+        """The result of a backup: the embeddings that were asked for, and how many facts have theirs (#24132)."""
         return {
             "status": "success",
             "backup_file": backup_file,
@@ -1395,6 +1368,7 @@ class BulkOperationsMixin:
             "facts_count": len(facts),
             "file_size": file_size,
             "include_embeddings": include_embeddings,
+            "embeddings_count": embeddings_count,
             "compression": compression,
             "created_at": created_at,
         }
@@ -1418,21 +1392,19 @@ class BulkOperationsMixin:
 
             facts = await read_every_fact(self, audit_actor)
             backup_data = await self._build_backup_data(facts, description, include_embeddings, include_metadata)
-            await write_backup(self, backup_file, backup_data, compression)
+            embedded = await write_backup(self, backup_file, backup_data, compression)
 
             file_size = os.path.getsize(backup_file)
-            logger.info(
-                "Backup created: %s (%d facts, %d bytes)",
-                backup_file,
-                len(facts),
-                file_size,
-            )
+            log = logger.warning if include_embeddings and embedded < len(facts) else logger.info
+            line = "Backup created: %s (%d facts, %d of them with their embedding, %d bytes)"
+            log(line, backup_file, len(facts), embedded, file_size)
             return self._build_backup_success_result(
                 backup_name,
                 backup_file,
                 facts,
                 file_size,
                 include_embeddings,
+                embedded,
                 compression,
                 backup_data["created_at"],
             )
@@ -1460,13 +1432,10 @@ class BulkOperationsMixin:
         return resolve_backup_name(self._get_backup_dir(None), backup_file)
 
     def _generate_backup_path(self, backup_dir: str, compression: bool) -> tuple:
-        """
-        Generate backup filename and path.
-
-        Issue #398: Extracted from create_backup.
-        """
+        """The filename and path of a new backup (Issue #398: extracted from create_backup)."""
         timestamp = datetime.now(tz=timezone.utc).strftime("%Y%m%d_%H%M%S")
-        backup_name = f"kb_backup_{timestamp}"
+        # Of its own also within one second: two backups never share a file, finished or not (#24082)
+        backup_name = f"kb_backup_{timestamp}_{uuid.uuid4().hex[:8]}"
         ext = ".jsongz" if compression else ".json"
         backup_file = os.path.join(backup_dir, f"{backup_name}{ext}")
         return backup_name, backup_file
@@ -1615,19 +1584,17 @@ class BulkOperationsMixin:
         return None
 
     def _build_dry_run_response(self, backup_data: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        Build dry run response with preview.
-
-        Issue #398: Extracted from restore_backup.
-        """
+        """What a backup file holds, with a preview; its embeddings are counted, not taken from its word (#24132)."""
         facts = backup_data.get("facts", [])
+        embeddings_count = sum(has_embedding(fact) for fact in facts)
         return {
             "status": "success",
             "mode": "dry_run",
             "backup_version": backup_data.get("version", "unknown"),
             "backup_created_at": backup_data.get("created_at", "unknown"),
             "total_facts_in_backup": len(facts),
-            "has_embeddings": backup_data.get("include_embeddings", False),
+            "has_embeddings": embeddings_count > 0,
+            "embeddings_count": embeddings_count,
             "metadata": backup_data.get("metadata", {}),
             "preview": [
                 {
@@ -1666,27 +1633,14 @@ class BulkOperationsMixin:
         restore_embeddings: bool,
     ) -> Dict[str, Any]:
         """
-        Restore facts from backup data.
+        Restore facts from backup data. It puts back what was stored; team ids in it are not checked (#24137).
 
-        Issue #419: Helper for backup restore.
-        Issue #398: Refactored using extracted helpers.
+        Issue #419: Helper for backup restore. Issue #398: Refactored using extracted helpers.
         """
-        semaphore = asyncio.Semaphore(50)
-
-        restore_results = await asyncio.gather(
-            *[
-                self._restore_single_backup_fact(
-                    fact,
-                    semaphore,
-                    overwrite_existing,
-                    skip_duplicates,
-                    restore_embeddings,
-                )
-                for fact in facts
-            ],
-            return_exceptions=True,
-        )
-
+        options = (asyncio.Semaphore(50), overwrite_existing, skip_duplicates, restore_embeddings)
+        with retention_exempt_writes():  # #22348: a backup holds the metadata this store wrote itself
+            restores = [self._restore_single_backup_fact(fact, *options) for fact in facts]
+            restore_results = await asyncio.gather(*restores, return_exceptions=True)
         return self._count_restore_results(restore_results)
 
     async def _restore_single_backup_fact(
@@ -1769,7 +1723,7 @@ class BulkOperationsMixin:
         if result.get("status") != "success":
             return {"action": "error", "reason": "store_failed"}
 
-        if restore_embeddings and fact_data.get("embedding") and self.vector_store:
+        if restore_embeddings and has_embedding(fact_data) and self.vector_store:
             return await self._restore_fact_embedding(result.get("fact_id", fact_id), fact_data)
 
         return {"action": "restored", "embedding": False}

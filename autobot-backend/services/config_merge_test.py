@@ -4,6 +4,8 @@
 # Author: mrveiss
 """A settings save merges into the persisted config; omitted keys survive (#19802)."""
 
+import copy
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -115,3 +117,55 @@ def test_rollback_keeps_persisted_sections_absent_from_get_full_config(service_o
     assert disk["telemetry"] == {"enabled": False}
     assert disk["timeouts"] == {"http": 7}
     assert disk["llm"] == {"model": "a"}
+
+
+_RESOLVED = "http://gpu.example.test:11434"
+
+
+def _address_view():
+    """What the settings view reports: every Ollama address resolved from the environment and defaults."""
+    providers = {"ollama": {"endpoint": f"{_RESOLVED}/api/generate", "host": _RESOLVED}}
+    return {"ollama": {"endpoint": _RESOLVED}, "unified": {"local": {"providers": providers}}}
+
+
+def test_a_full_config_round_trip_does_not_store_the_resolved_address(service_on_disk):
+    stored = {"backend": {"llm": {"ollama": {"endpoint": "http://127.0.0.1:11434"}}}}
+    _write(service_on_disk.base_config_file, stored)
+    service_on_disk.llm_config = _address_view()
+
+    ConfigService.save_full_config(ConfigService.get_full_config())
+
+    llm = _disk(service_on_disk)["backend"]["llm"]
+    assert llm == stored["backend"]["llm"]
+
+
+def test_an_address_the_person_changed_is_stored(service_on_disk):
+    service_on_disk.llm_config = _address_view()
+    payload = copy.deepcopy(ConfigService.get_full_config())
+    payload["backend"]["llm"]["ollama"]["endpoint"] = "http://typed.example.test:11434"
+
+    ConfigService.save_full_config(payload)
+
+    assert _disk(service_on_disk)["backend"]["llm"]["ollama"] == {"endpoint": "http://typed.example.test:11434"}
+
+
+def test_an_edit_back_to_a_cached_value_is_not_reverted(service_on_disk):
+    """Another worker changed the address after this process cached its view (#18357)."""
+    service_on_disk.llm_config = _address_view()
+    stale = copy.deepcopy(ConfigService.get_full_config())
+    moved = _address_view()
+    moved["ollama"]["endpoint"] = "http://moved.example.test:11434"
+    service_on_disk.llm_config = moved
+
+    ConfigService.save_full_config(stale)
+
+    assert _disk(service_on_disk)["backend"]["llm"]["ollama"]["endpoint"] == _RESOLVED
+
+
+def test_a_settings_sync_does_not_store_the_resolved_address(service_on_disk, tmp_path):
+    path = tmp_path / "settings.json"
+    service_on_disk.llm_config = _address_view()
+
+    config_merge.merge_sync_into_settings(path, {"backend": {"llm": _address_view()}}, ConfigService)
+
+    assert json.loads(path.read_text(encoding="utf-8")) == {}

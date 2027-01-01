@@ -131,7 +131,7 @@ import { useI18n } from 'vue-i18n'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
 import Icon from '@/components/ui/Icon.vue'
 import { useModal } from '@/composables/useModal'
-import { BaseButton, BaseModal } from '@autobot/ui'
+import { BaseButton, BaseModal, ownValue } from '@autobot/ui'
 import { createLogger } from '@/utils/debugUtils'
 import { useCommandPermissions } from '@/composables/useCommandPermissions'
 import { approvalErrorMessage } from '@/utils/approvalResult'
@@ -271,7 +271,7 @@ watch(() => props.show, (newValue) => {
 
 const getRiskVariant = (riskLevel: string): 'success' | 'warning' | 'info' | 'primary' | 'secondary' | 'error' | undefined => {
   const variantMap: Record<string, 'success' | 'warning' | 'error' | 'secondary'> = { LOW: 'success', MEDIUM: 'warning', HIGH: 'error', CRITICAL: 'error' }
-  return variantMap[riskLevel] ?? 'secondary'
+  return ownValue(variantMap, riskLevel, 'secondary')
 }
 </script>
 
@@ -383,7 +383,7 @@ const getRiskVariant = (riskLevel: string): 'success' | 'warning' | 'info' | 'pr
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
-  color: var(--color-error-dark);
+  color: var(--alert-text);
   font-size: var(--text-sm);
 }
 

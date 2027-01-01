@@ -182,6 +182,10 @@ function handleOverlayClick(): void {
   box-shadow: var(--aui-shadow-xl);
 }
 
+[dir='rtl'] .aui-drawer {
+  padding: env(safe-area-inset-top, 0) 0 env(safe-area-inset-bottom, 0) env(safe-area-inset-left, 0);
+}
+
 .aui-drawer-header {
   display: flex;
   justify-content: space-between;
@@ -271,6 +275,11 @@ function handleOverlayClick(): void {
 .aui-drawer-enter-from .aui-drawer,
 .aui-drawer-leave-to .aui-drawer {
   transform: translateX(100%);
+}
+/* The drawer sits at the reading end, so in RTL it slides out to the left (#14779). */
+[dir='rtl'] .aui-drawer-enter-from .aui-drawer,
+[dir='rtl'] .aui-drawer-leave-to .aui-drawer {
+  transform: translateX(-100%);
 }
 
 @media (prefers-reduced-motion: reduce) {

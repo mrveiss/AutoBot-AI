@@ -28,6 +28,7 @@ from starlette.requests import HTTPConnection
 from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.logging_manager import get_logger
 from chat_history.company_scope import ActiveCompany
+from module_connections import COMPANY_MEMBER_CHECK, connections
 from security.named_company import COMPANY_QUERY_PARAM, ORGANIZATION_HEADER, named_company, parse_uuid
 from security.session_owner_errors import SessionOwnerUnreadable
 
@@ -44,14 +45,13 @@ ACTIVE_COMPANY_KEY = "active_company"
 
 
 async def may_act_in_company(company_id: uuid.UUID, user: dict) -> bool:
-    """Whether *user* may act in *company_id*: a platform admin, or a member of it (``llc.services.authz``).
+    """Whether *user* may act in *company_id*: a platform admin, or a member of it (``company.member_check``).
 
     With authentication off there is no caller to hold a membership, so the answer is yes, the same as
     ``_resolve_company_scope`` (no scope, no refusal) gives every other chat route (#21997).
     """
     from api.user_management.dependencies import _is_platform_admin_claim
     from auth_middleware import get_auth_middleware
-    from llc.services.authz import is_company_member
     from user_management.database import get_async_session_factory
 
     if user.get("auth_disabled") or not get_auth_middleware().enable_auth:
@@ -59,7 +59,8 @@ async def may_act_in_company(company_id: uuid.UUID, user: dict) -> bool:
     if _is_platform_admin_claim(user):
         return True
     user_id = user.get("user_id") or user.get("id") or user.get("sub")
-    if not user_id:
+    is_company_member = connections.provider(COMPANY_MEMBER_CHECK)
+    if not user_id or is_company_member is None:  # nothing can vouch for the membership (#23842)
         return False
     async with get_async_session_factory()() as session:
         return await is_company_member(session, company_id, str(user_id))
@@ -149,14 +150,17 @@ async def enforce_session_company(session_id: str, request: Request, user: dict 
 async def require_session_company(conn: HTTPConnection) -> None:
     """Route dependency for a router whose paths name a chat session: another company's chat is the canonical 403.
 
-    The session is the path's ``session_id`` / ``chat_id``; a path with neither, or with an id that is not a chat
-    session id (read as such nowhere else), is left to its route. HTTP and WebSocket routes both take it.
+    The session is the path's ``session_id`` / ``chat_id``; a path with neither is left to its route. A chat id is
+    checked before it is used: one that is not a chat session id is a 400. HTTP and WebSocket routes both take it.
     """
     from utils.chat_utils import validate_chat_session_id
 
     session_id = next((conn.path_params[k] for k in ("session_id", "chat_id") if k in conn.path_params), None)
-    if session_id and validate_chat_session_id(str(session_id)):
-        await enforce_session_company(str(session_id), conn)  # type: ignore[arg-type]
+    if session_id is None:
+        return
+    if not validate_chat_session_id(str(session_id)):
+        raise HTTPException(status_code=400, detail="Invalid session ID format")
+    await enforce_session_company(str(session_id), conn)  # type: ignore[arg-type]
 
 
 async def connection_company(websocket: WebSocket, user: dict | None) -> ActiveCompany | None:

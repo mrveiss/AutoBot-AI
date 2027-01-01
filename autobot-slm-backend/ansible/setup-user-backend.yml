@@ -50,7 +50,6 @@
 
     # Integration endpoints
     redis_host: "{{ infrastructure.hosts.database }}"
-    redis_port: 6379
     ai_stack_host: "{{ infrastructure.hosts.aiml }}"
     npu_worker_host: "{{ infrastructure.hosts.npu }}"
     npu_worker_port: 8081
@@ -162,6 +161,8 @@
       ansible.builtin.include_role:
         name: vnc
         tasks_from: register-vnc-password
+        apply:
+          tags: [vnc, migrations]
       when:
         - enable_vnc | default(true)
         - vnc_password_result is defined

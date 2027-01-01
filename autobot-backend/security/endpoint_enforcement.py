@@ -41,7 +41,7 @@ def route_pattern(request: Request) -> str:
     return route_path if isinstance(route_path, str) and route_path else str(request.url.path)
 
 
-async def effective_enforcement_mode(feature_flags, global_mode: str, request: Request) -> str:
+async def effective_enforcement_mode(feature_flags, global_mode: EnforcementMode, request: Request) -> EnforcementMode:
     """Combine *global_mode* with any per-endpoint override for *request*'s route.
 
     The stricter of the two always wins -- see :func:`combine_enforcement_modes`
@@ -59,8 +59,8 @@ async def effective_enforcement_mode(feature_flags, global_mode: str, request: R
             "Could not read per-endpoint enforcement override for %s (%s); using global mode %s.",
             endpoint,
             exc,
-            global_mode,
+            global_mode.value,
         )
         return global_mode
 
-    return combine_enforcement_modes(EnforcementMode(global_mode), override).value
+    return combine_enforcement_modes(global_mode, override)

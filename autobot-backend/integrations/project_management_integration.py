@@ -17,11 +17,13 @@ and CRUD operations for tasks/issues/cards.
 import base64
 import time
 from typing import Any, Dict, List
+from urllib.parse import urlencode
 
 import aiohttp
 
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failed_request, describe_failure
 from integrations.base import (
     BaseIntegration,
     IntegrationAction,
@@ -80,8 +82,8 @@ class JiraIntegration(BaseIntegration):
                     status=IntegrationStatus.ERROR,
                     message=f"HTTP {result.get('status_code')}",
                 )
-        except Exception:
-            self.logger.exception("Jira connection test failed")
+        except Exception as exc:
+            self.logger.error("Jira connection test failed: %s", describe_failure(exc))
             self._status = IntegrationStatus.ERROR
             return IntegrationHealth(provider="jira", status=IntegrationStatus.ERROR, message="Connection test failed")
 
@@ -148,8 +150,8 @@ class JiraIntegration(BaseIntegration):
 
         try:
             return await handler(params)
-        except Exception:
-            self.logger.exception("Jira action %s failed", action)
+        except Exception as exc:
+            self.logger.error("Jira action %s failed: %s", action, describe_failure(exc))
             return {"error": "Action failed"}
 
     async def _list_projects(self, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -237,21 +239,19 @@ class JiraIntegration(BaseIntegration):
         return {"error": f"HTTP {result.get('status_code')}"}
 
     async def _search_jql(self, params: Dict[str, Any]) -> Dict[str, Any]:
-        """Search issues using JQL."""
+        """Search issues using JQL; the first page only."""
         jql = params.get("jql")
         if not jql:
             return {"error": "jql required"}
 
         max_results = params.get("max_results", 50)
-        endpoint = f"/rest/api/3/search?jql={jql}&maxResults={max_results}"
-        result = await self._jira_request("GET", endpoint)
+        # Jira Cloud's search (#24333): no total, and only ids unless the fields are named.
+        query = urlencode({"jql": jql, "maxResults": max_results, "fields": "*navigable"})
+        result = await self._jira_request("GET", f"/rest/api/3/search/jql?{query}")
 
         if result.get("status_code") == 200:
             body = result.get("body", {})
-            return {
-                "total": body.get("total", 0),
-                "issues": body.get("issues", []),
-            }
+            return {"issues": body.get("issues", [])}
         return {"error": f"HTTP {result.get('status_code')}"}
 
     async def _jira_request(
@@ -286,8 +286,8 @@ class JiraIntegration(BaseIntegration):
                 body = await resp.json()
                 return {"status_code": resp.status, "body": body}
         except aiohttp.ClientError as exc:
-            self.logger.warning("Jira request to %s failed: %s", url, exc)
-            return {"status_code": 0, "error": str(exc)}
+            self.logger.warning("Jira request failed: %s", describe_failed_request(method, url, exc))
+            return {"status_code": 0, "error": type(exc).__name__}
 
 
 # =============================================================================
@@ -339,8 +339,8 @@ class TrelloIntegration(BaseIntegration):
                     status=IntegrationStatus.ERROR,
                     message=f"HTTP {result.get('status_code')}",
                 )
-        except Exception:
-            self.logger.exception("Trello connection test failed")
+        except Exception as exc:
+            self.logger.error("Trello connection test failed: %s", describe_failure(exc))
             self._status = IntegrationStatus.ERROR
             return IntegrationHealth(
                 provider="trello",
@@ -403,8 +403,8 @@ class TrelloIntegration(BaseIntegration):
 
         try:
             return await handler(params)
-        except Exception:
-            self.logger.exception("Trello action %s failed", action)
+        except Exception as exc:
+            self.logger.error("Trello action %s failed: %s", action, describe_failure(exc))
             return {"error": "Action failed"}
 
     async def _list_boards(self, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -481,8 +481,7 @@ class TrelloIntegration(BaseIntegration):
         data: Dict[str, Any] | None = None,
     ) -> Dict[str, Any]:
         """Make authenticated request to Trello API."""
-        base_url = self.config.base_url or "https://api.trello.com/1"
-        url = f"{base_url}{endpoint}"
+        url = (self.config.base_url or "https://api.trello.com/1") + endpoint
 
         params = {
             "key": self.config.api_key,
@@ -505,8 +504,8 @@ class TrelloIntegration(BaseIntegration):
                 body = await resp.json()
                 return {"status_code": resp.status, "body": body}
         except aiohttp.ClientError as exc:
-            self.logger.warning("Trello request to %s failed: %s", url, exc)
-            return {"status_code": 0, "error": str(exc)}
+            self.logger.warning("Trello request failed: %s", describe_failed_request(method, url, exc))
+            return {"status_code": 0, "error": type(exc).__name__}
 
 
 # =============================================================================
@@ -558,8 +557,8 @@ class AsanaIntegration(BaseIntegration):
                     status=IntegrationStatus.ERROR,
                     message=f"HTTP {result.get('status_code')}",
                 )
-        except Exception:
-            self.logger.exception("Asana connection test failed")
+        except Exception as exc:
+            self.logger.error("Asana connection test failed: %s", describe_failure(exc))
             self._status = IntegrationStatus.ERROR
             return IntegrationHealth(
                 provider="asana",
@@ -628,8 +627,8 @@ class AsanaIntegration(BaseIntegration):
 
         try:
             return await handler(params)
-        except Exception:
-            self.logger.exception("Asana action %s failed", action)
+        except Exception as exc:
+            self.logger.error("Asana action %s failed: %s", action, describe_failure(exc))
             return {"error": "Action failed"}
 
     async def _list_workspaces(self, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -739,5 +738,5 @@ class AsanaIntegration(BaseIntegration):
                 body = await resp.json()
                 return {"status_code": resp.status, "body": body}
         except aiohttp.ClientError as exc:
-            self.logger.warning("Asana request to %s failed: %s", url, exc)
-            return {"status_code": 0, "error": str(exc)}
+            self.logger.warning("Asana request failed: %s", describe_failed_request(method, url, exc))
+            return {"status_code": 0, "error": type(exc).__name__}

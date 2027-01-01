@@ -1,9 +1,6 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
 import asyncio
-import sys
-from pathlib import Path
-from types import ModuleType
 from typing import Iterator
 from unittest.mock import AsyncMock, MagicMock
 
@@ -11,50 +8,15 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-APP_DIR = Path(__file__).resolve().parents[2] / "autobot-npu-worker" / "resources" / "windows-npu-worker" / "app"
-_APP_DIR = str(APP_DIR)
-# The standalone worker and backend both publish a top-level ``utils`` package.
-_WORKER_MODULE_NAMES = {path.stem for path in APP_DIR.glob("*.py")}
+from testkit.npu_worker_app import WorkerApp
 
-
-def _utils_modules() -> dict[str, ModuleType | None]:
-    return {name: module for name, module in sys.modules.items() if name == "utils" or name.startswith("utils.")}
-
-
-def _clear_utils_modules() -> None:
-    for name in tuple(sys.modules):
-        if name == "utils" or name.startswith("utils."):
-            sys.modules.pop(name)
-
-
-_backend_worker_modules = {name: sys.modules[name] for name in _WORKER_MODULE_NAMES if name in sys.modules}
-_backend_utils_modules = _utils_modules()
-_inserted_app_dir = _APP_DIR not in sys.path
-if _inserted_app_dir:
-    sys.path.insert(0, _APP_DIR)
-
-try:
-    for name in _WORKER_MODULE_NAMES:
-        sys.modules.pop(name, None)
-    _clear_utils_modules()
-
-    import worker_startup as _worker_startup
-    from api_schemas import NPUTaskRequest
-    from worker_inference import WorkerInferenceMixin
-    from worker_routes import WorkerRoutesMixin
-    from worker_startup import WorkerStartupMixin
-    from worker_state import LRUCache, ThreadSafeStats
-
-    _worker_modules = {name: sys.modules[name] for name in _WORKER_MODULE_NAMES if name in sys.modules}
-    _worker_utils_modules = _utils_modules()
-finally:
-    for name in _WORKER_MODULE_NAMES:
-        sys.modules.pop(name, None)
-    _clear_utils_modules()
-    sys.modules.update(_backend_worker_modules)
-    sys.modules.update(_backend_utils_modules)
-    if _inserted_app_dir:
-        sys.path.remove(_APP_DIR)
+_WORKER = WorkerApp("worker_startup", "api_schemas", "worker_inference", "worker_routes", "worker_state")
+_worker_startup = _WORKER["worker_startup"]
+NPUTaskRequest = _WORKER["api_schemas"].NPUTaskRequest
+WorkerInferenceMixin = _WORKER["worker_inference"].WorkerInferenceMixin
+WorkerRoutesMixin = _WORKER["worker_routes"].WorkerRoutesMixin
+WorkerStartupMixin = _worker_startup.WorkerStartupMixin
+LRUCache, ThreadSafeStats = _WORKER["worker_state"].LRUCache, _WORKER["worker_state"].ThreadSafeStats
 
 
 @pytest.fixture(autouse=True)
@@ -62,22 +24,8 @@ def _worker_import_namespace(request: pytest.FixtureRequest) -> Iterator[None]:
     for fixture_name in ("empty_reachable_provider_key_vault", "fake_session_lease", "reset_feature_flags_singleton"):
         if fixture_name in request.fixturenames:
             request.getfixturevalue(fixture_name)
-
-    backend_worker_modules = {name: sys.modules[name] for name in _WORKER_MODULE_NAMES if name in sys.modules}
-    backend_utils_modules = _utils_modules()
-    for name in _WORKER_MODULE_NAMES:
-        sys.modules.pop(name, None)
-    _clear_utils_modules()
-    sys.modules.update(_worker_modules)
-    sys.modules.update(_worker_utils_modules)
-    try:
+    with _WORKER.active():
         yield
-    finally:
-        for name in _WORKER_MODULE_NAMES:
-            sys.modules.pop(name, None)
-        _clear_utils_modules()
-        sys.modules.update(backend_worker_modules)
-        sys.modules.update(backend_utils_modules)
 
 
 class FailingModelManager:
@@ -105,6 +53,9 @@ def test_unavailable_inference_fails_when_mock_mode_is_disabled():
 
 
 class RouteHarness(WorkerRoutesMixin):
+    def __init__(self):
+        self.task_stats = ThreadSafeStats()
+
     async def _generate_npu_embeddings_with_origin(self, *args):
         raise RuntimeError("model is not loaded")
 
@@ -146,9 +97,6 @@ class HTTPHarness(WorkerInferenceMixin, WorkerRoutesMixin):
         self.npu_available = False
         self._register_inference_routes()
 
-    async def get_npu_utilization(self):
-        return 0
-
 
 @pytest.mark.parametrize("error", [KeyError("missing model"), RuntimeError("private inference failure")])
 @pytest.mark.parametrize("endpoint", ["/inference", "/embedding/generate"])
@@ -187,8 +135,16 @@ def test_mixed_batch_marks_cached_mock_and_new_real_embedding():
     worker._allow_mock_inference = True
     client = TestClient(worker.app)
     client.post("/embedding/generate", json=["cached"], params={"model_name": "model"})
+    query = {"model_name": "nomic-embed-text"}
+    vector = client.post("/embedding/generate", json=["q"], params=query).json()["embeddings"][0]
+    documents = {"document_embeddings": [vector], "document_metadata": [{}]}
 
     class Manager:
+        selected_device = "CPU"
+
+        def device_of(self, model_name):
+            return self.selected_device
+
         def generate_embedding(self, text, model_name):
             return [1.0, 0.0]
 
@@ -196,9 +152,18 @@ def test_mixed_batch_marks_cached_mock_and_new_real_embedding():
     response = client.post("/embedding/generate", json=["cached", "real"], params={"model_name": "model"})
     assert response.status_code == 200
     assert response.json()["mock"] is True
+    assert response.json()["device"] is None  # one of the two vectors was made on no device
     real = client.post("/embedding/generate", json=["real"], params={"model_name": "model"}).json()
-    assert real["mock"] is False
+    assert (real["mock"], real["device"]) == (False, "CPU")
     assert real["embeddings"] == [[1.0, 0.0]]
+    # What was made up stays made on no device, however it is asked for again (#24280)
+    task = {"task_type": "embedding_generation", "model_name": "model", "input_data": {"text": "cached"}}
+    assert client.post("/inference", json=task).json()["result"]["device"] is None
+    search = client.post("/search/semantic", params={"query_text": "q"}, json=documents).json()
+    assert (search["mock"], search["device"]) == (True, None)
+    documents = {"document_embeddings": [[1.0, 0.0]], "document_metadata": [{}]}
+    search = client.post("/search/semantic", params={"query_text": "fresh"}, json=documents).json()
+    assert (search["mock"], search["device"]) == (False, "CPU")
 
 
 def test_failed_preload_is_unhealthy_until_a_model_loads(monkeypatch):
@@ -215,8 +180,11 @@ def test_failed_preload_is_unhealthy_until_a_model_loads(monkeypatch):
             self.pairing_status = {}
             self._register_health_routes()
 
-        async def get_npu_metrics(self):
+        async def measured(self):
             return {}
+
+        def device_in_use(self):
+            return None
 
         async def load_and_optimize_model(self, name, optimization_level):
             raise RuntimeError("load failed")

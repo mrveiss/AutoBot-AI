@@ -2484,6 +2484,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/monitoring/app-logs/services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_app_log_services_api_monitoring_app_logs_services_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/monitoring/dashboard": {
         parameters: {
             query?: never;
@@ -3119,6 +3135,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["reboot_node_api_nodes__node_id__reboot_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/nodes/{node_id}/redis-command": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["run_node_redis_command_api_nodes__node_id__redis_command_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6222,10 +6254,21 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** AppLogServicesResponse */
+        AppLogServicesResponse: {
+            /** Node Id */
+            node_id: string;
+            /** Services */
+            services: string[];
+        } & {
+            [key: string]: unknown;
+        };
         /** AppLogsResponse */
         AppLogsResponse: {
             /** Entries */
             entries: components["schemas"]["AppLogEntry"][];
+            /** Log Available */
+            log_available: boolean;
             /** Node Id */
             node_id: string;
             /** Page */
@@ -8036,6 +8079,11 @@ export interface components {
         };
         /** HealthResponse */
         HealthResponse: {
+            /**
+             * Autobot Users Database
+             * @default unknown
+             */
+            autobot_users_database: string;
             /** Database */
             database: string;
             /**
@@ -8058,6 +8106,11 @@ export interface components {
             nodes_total: number;
             /** Redis */
             redis: string;
+            /**
+             * Slm Users Database
+             * @default unknown
+             */
+            slm_users_database: string;
             /** Status */
             status: string;
             /** Uptime Seconds */
@@ -8214,6 +8267,11 @@ export interface components {
              */
             api_key: string;
             /**
+             * Api Key Set
+             * @default false
+             */
+            api_key_set: boolean;
+            /**
              * Enabled
              * @default false
              */
@@ -8325,6 +8383,102 @@ export interface components {
             id: string;
             /** Needs Normalising */
             needs_normalising: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /** LifecycleDecay */
+        LifecycleDecay: {
+            config: components["schemas"]["LifecycleDecayConfig"];
+            /** Last Run */
+            last_run: string | null;
+            /**
+             * Last Run Unavailable
+             * @default false
+             */
+            last_run_unavailable: boolean;
+            /** Prune Candidates */
+            prune_candidates: number | null;
+            /** Prune Preview */
+            prune_preview: components["schemas"]["LifecyclePruneCandidate"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** LifecycleDecayConfig */
+        LifecycleDecayConfig: {
+            /** Epoch Set */
+            epoch_set: boolean | null;
+            /** Max Age Days */
+            max_age_days: number | null;
+            /** Max Per Run */
+            max_per_run: number | null;
+            /** Only Reports */
+            only_reports: boolean | null;
+            /** Quality Floor */
+            quality_floor: number | null;
+            /** Scan Limit */
+            scan_limit: number | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** LifecycleFactUsage */
+        LifecycleFactUsage: {
+            /** Access Count */
+            access_count: number | null;
+            /** Effective Score */
+            effective_score: number | null;
+            /** Fact Id */
+            fact_id: string | null;
+            /** Last Accessed */
+            last_accessed: string | null;
+            /** Quality Score */
+            quality_score: number | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** LifecyclePruneCandidate */
+        LifecyclePruneCandidate: {
+            /** Fact Id */
+            fact_id: string | null;
+            /** Reasons */
+            reasons: string[];
+        } & {
+            [key: string]: unknown;
+        };
+        /** LifecycleReinforcement */
+        LifecycleReinforcement: {
+            /** Cold */
+            cold: components["schemas"]["LifecycleFactUsage"][];
+            /** Facts Read */
+            facts_read: number | null;
+            /** Hot */
+            hot: components["schemas"]["LifecycleFactUsage"][];
+            /** Scan Limit Reached */
+            scan_limit_reached: boolean | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** ListedSetting */
+        ListedSetting: {
+            /** Description */
+            description?: string | null;
+            /** Id */
+            id: number;
+            /** Key */
+            key: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Value */
+            value?: string | null;
+            /** Value Type */
+            value_type: string;
+            /**
+             * Version
+             * @default
+             */
+            version: string;
         } & {
             [key: string]: unknown;
         };
@@ -8539,6 +8693,15 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** MemoryLifecycleResponse */
+        MemoryLifecycleResponse: {
+            /** Degraded */
+            degraded: boolean;
+            /** Nodes */
+            nodes: components["schemas"]["NodeMemoryLifecycle"][];
+        } & {
+            [key: string]: unknown;
+        };
         /** MetricsSummary */
         MetricsSummary: {
             /** Critical Errors */
@@ -8623,23 +8786,16 @@ export interface components {
              * @default unknown
              */
             deviceType: string;
-            /**
-             * Maxconcurrent
-             * @default 1
-             */
-            maxConcurrent: number;
-            /**
-             * Memorygb
-             * @default 0
-             */
-            memoryGB: number;
+            /** Maxconcurrent */
+            maxConcurrent?: number | null;
+            /** Memorygb */
+            memoryGB?: number | null;
             /** Models */
             models?: string[];
-            /**
-             * Utilization
-             * @default 0
-             */
-            utilization: number;
+            /** Npuavailable */
+            npuAvailable?: boolean | null;
+            /** Utilization */
+            utilization?: number | null;
         } & {
             [key: string]: unknown;
         };
@@ -8672,16 +8828,10 @@ export interface components {
         NPUDeviceType: "intel-npu" | "nvidia-gpu" | "amd-gpu" | "unknown";
         /** NPUFleetMetricsResponse */
         NPUFleetMetricsResponse: {
-            /**
-             * Avg Latency Ms
-             * @default 0
-             */
-            avg_latency_ms: number;
-            /**
-             * Avg Utilization
-             * @default 0
-             */
-            avg_utilization: number;
+            /** Avg Latency Ms */
+            avg_latency_ms?: number | null;
+            /** Avg Utilization */
+            avg_utilization?: number | null;
             /** Node Metrics */
             node_metrics?: components["schemas"]["NPUWorkerMetrics"][];
             /**
@@ -8689,26 +8839,17 @@ export interface components {
              * @default 0
              */
             online_nodes: number;
-            /**
-             * Total Inference Count
-             * @default 0
-             */
-            total_inference_count: number;
+            /** Total Inference Count */
+            total_inference_count?: number | null;
             /**
              * Total Nodes
              * @default 0
              */
             total_nodes: number;
-            /**
-             * Total Queue Depth
-             * @default 0
-             */
-            total_queue_depth: number;
-            /**
-             * Total Throughput Rps
-             * @default 0
-             */
-            total_throughput_rps: number;
+            /** Total Queue Depth */
+            total_queue_depth?: number | null;
+            /** Total Throughput Rps */
+            total_throughput_rps?: number | null;
         } & {
             [key: string]: unknown;
         };
@@ -8751,11 +8892,8 @@ export interface components {
             loadedModels?: string[];
             /** Node Id */
             node_id: string;
-            /**
-             * Queuedepth
-             * @default 0
-             */
-            queueDepth: number;
+            /** Queuedepth */
+            queueDepth?: number | null;
         } & {
             [key: string]: unknown;
         };
@@ -8821,57 +8959,35 @@ export interface components {
         };
         /** NPUWorkerMetrics */
         NPUWorkerMetrics: {
-            /**
-             * Avg Latency Ms
-             * @default 0
-             */
-            avg_latency_ms: number;
-            /**
-             * Error Count
-             * @default 0
-             */
-            error_count: number;
-            /**
-             * Inference Count
-             * @default 0
-             */
-            inference_count: number;
-            /**
-             * Memory Total Gb
-             * @default 0
-             */
-            memory_total_gb: number;
-            /**
-             * Memory Used Gb
-             * @default 0
-             */
-            memory_used_gb: number;
+            /** Avg Latency Ms */
+            avg_latency_ms?: number | null;
+            /** Error Count */
+            error_count?: number | null;
+            /** Inference Count */
+            inference_count?: number | null;
+            /** Memory Total Gb */
+            memory_total_gb?: number | null;
+            /** Memory Used Gb */
+            memory_used_gb?: number | null;
             /** Node Id */
             node_id: string;
             /**
-             * Queue Depth
-             * @default 0
+             * Online
+             * @default false
              */
-            queue_depth: number;
+            online: boolean;
+            /** Queue Depth */
+            queue_depth?: number | null;
             /** Temperature Celsius */
             temperature_celsius?: number | null;
-            /**
-             * Throughput Rps
-             * @default 0
-             */
-            throughput_rps: number;
+            /** Throughput Rps */
+            throughput_rps?: number | null;
             /** Timestamp */
             timestamp?: string | null;
-            /**
-             * Uptime Seconds
-             * @default 0
-             */
-            uptime_seconds: number;
-            /**
-             * Utilization
-             * @default 0
-             */
-            utilization: number;
+            /** Uptime Seconds */
+            uptime_seconds?: number | null;
+            /** Utilization */
+            utilization?: number | null;
         } & {
             [key: string]: unknown;
         };
@@ -9153,6 +9269,23 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** NodeMemoryLifecycle */
+        NodeMemoryLifecycle: {
+            decay: components["schemas"]["LifecycleDecay"];
+            /**
+             * Degraded
+             * @default false
+             */
+            degraded: boolean;
+            error: components["schemas"]["NodeReadFailure"] | null;
+            /** Http Status */
+            http_status: number | null;
+            /** Node */
+            node: string;
+            reinforcement: components["schemas"]["LifecycleReinforcement"];
+        } & {
+            [key: string]: unknown;
+        };
         /** NodeMetrics */
         NodeMetrics: {
             /** Cpu Percent */
@@ -9237,6 +9370,33 @@ export interface components {
              * @default []
              */
             skipped: string[];
+            /** Success */
+            success: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * NodeReadFailure
+         * @enum {string}
+         */
+        NodeReadFailure: "node_unreachable" | "node_timeout" | "node_url_not_configured" | "internal_api_key_not_configured" | "service_signing_key_missing" | "node_status" | "node_bad_payload";
+        /** NodeRedisCommandRequest */
+        NodeRedisCommandRequest: {
+            /** Command */
+            command: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** NodeRedisCommandResponse */
+        NodeRedisCommandResponse: {
+            /** Exit Code */
+            exit_code: number;
+            /** Node Id */
+            node_id: string;
+            /** Stderr */
+            stderr: string;
+            /** Stdout */
+            stdout: string;
             /** Success */
             success: boolean;
         } & {
@@ -9622,7 +9782,7 @@ export interface components {
             /** P99 Latency Ms */
             p99_latency_ms: number;
             /** Slo Compliance Percent */
-            slo_compliance_percent: number;
+            slo_compliance_percent: number | null;
             /** Throughput Rpm */
             throughput_rpm: number;
             /** Top Slow Traces */
@@ -10538,16 +10698,22 @@ export interface components {
              * @default true
              */
             enabled: boolean;
-            /** Metric Type */
-            metric_type: string;
+            /**
+             * Metric Type
+             * @enum {string}
+             */
+            metric_type: "latency" | "error_rate" | "throughput" | "availability";
             /** Name */
             name: string;
             /** Node Id */
             node_id?: string | null;
             /** Target Percent */
             target_percent: number;
-            /** Threshold Unit */
-            threshold_unit: string;
+            /**
+             * Threshold Unit
+             * @enum {string}
+             */
+            threshold_unit: "ms" | "s" | "%" | "rpm";
             /** Threshold Value */
             threshold_value: number;
             /**
@@ -17650,9 +17816,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["MemoryLifecycleResponse"];
                 };
             };
             422: {
@@ -18301,7 +18465,6 @@ export interface operations {
                 q?: string | null;
                 page?: number;
                 per_page?: number;
-                mcp_instance?: string | null;
             };
             header?: never;
             path?: never;
@@ -18315,6 +18478,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AppLogsResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_app_log_services_api_monitoring_app_logs_services_get: {
+        parameters: {
+            query: {
+                node_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppLogServicesResponse"];
                 };
             };
             422: {
@@ -19812,6 +20004,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_node_redis_command_api_nodes__node_id__redis_command_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NodeRedisCommandRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeRedisCommandResponse"];
                 };
             };
             422: {
@@ -23322,7 +23547,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SettingResponse"][];
+                    "application/json": components["schemas"]["ListedSetting"][];
                 };
             };
         };

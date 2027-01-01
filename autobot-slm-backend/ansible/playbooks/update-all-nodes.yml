@@ -25,6 +25,10 @@
 #   slm-agent            - slm_agent role redeploy (code + secrets + restart) (#11480)
 #   shared               - autobot_shared deploy tasks (all nodes)
 #
+# A run with --tags updates only that part (#20782): it builds fresh archives, and it does not mark the node
+# as synced. The pre-flight (code sync, archives) runs on every run, `--tags restart` included. `deploy` renders
+# service files and configs only: use it on a node that already has the code. A new tagged include_tasks/include_role needs the same tags in `apply:`, or its tasks are skipped.
+#
 # NOTE (#20743): restarts come from two places, and a sync without restarts has to
 # stop both. Restart TASKS are tagged `restart`. Restart HANDLERS (the agent's
 # `Restart SLM agent` among them, notified by its code, config and secrets) cannot
@@ -42,6 +46,9 @@
 - name: "Play 0 - Pre-flight & Build Archives"
   hosts: localhost
   gather_facts: false
+  # #20782: with `--tags backend` the later plays unpack the archives and read the dependency flags this
+  # play makes, so it runs whole on every run. Untagged, a tagged run unpacked whatever an earlier run left.
+  tags: [always]
 
   vars:
     github_repo: "https://github.com/mrveiss/AutoBot-AI.git"
@@ -82,6 +89,18 @@
         (groups['slm_server'] | default([]) | length == 0) or
         (groups['infrastructure'] | default([]) | length == 0)
 
+    # Before the sync: a refused branch must not leave the SLM's checkout switched to it (#20782).
+    - name: "[PRE-FLIGHT] ABORT - Not on allowed branch"
+      fail:
+        msg: >-
+          Branch '{{ deploy_ref }}' not in allowed list
+          ({{ allowed_branches | join(', ') }}).
+          Override: -e skip_branch_check=true
+      when:
+        - not skip_branch_check | bool
+        - not deploy_is_rollback | bool
+        - deploy_ref not in allowed_branches
+
     # #16310: no `depth:` -- a shallow clone made services/sync_deletions.py's
     # bootstrap plan (`git log --diff-filter=AR` over the WHOLE history) see
     # only the one commit this fetch kept, so it silently reported "nothing
@@ -91,12 +110,16 @@
     # baseline. pre-flight-code-sync.yml and provision-fleet-roles.yml clone
     # the same repo without `depth:` already; this playbook was the one
     # inconsistent with them.
+    # #14570: under the lock that every run holds. A run the SLM started finds the checkout synced
+    # (`code_source_sync`), so nothing changes it while the run uses it.
+    # `script`, because this can be another machine than the one that has the playbook.
     - name: "[PRE-FLIGHT] Sync code from GitHub"
-      git:
-        repo: "{{ github_repo }}"
-        dest: "{{ git_repo_root }}"
-        version: "{{ deploy_ref }}"
-        force: true
+      ansible.builtin.script:
+        cmd: >-
+          {{ playbook_dir }}/../../scripts/sync_code_tree.sh
+          {{ git_repo_root | quote }} {{ deploy_ref | quote }} {{ code_source_sync | default('') | quote }}
+        executable: bash
+      changed_when: false
 
     # #16310: no `depth:` above stops a FUTURE clone from starting shallow,
     # but the checkout that is actually on disk came from initial
@@ -150,27 +173,20 @@
           - "  Method:  git pull → git archive"
           - ""
 
-    - name: "[PRE-FLIGHT] ABORT - Not on allowed branch"
-      fail:
-        msg: >-
-          Branch '{{ deploy_ref }}' not in allowed list
-          ({{ allowed_branches | join(', ') }}).
-          Override: -e skip_branch_check=true
-      when:
-        - not skip_branch_check | bool
-        - not deploy_is_rollback | bool
-        - deploy_ref not in allowed_branches
-
     - name: "[PRE-FLIGHT] Create deploy archive directory"
       file:
         path: "{{ deploy_tmp }}"
         state: directory
         mode: '0755'
 
+    # pipefail: without it a failing `git archive` leaves an empty archive and this step is still green (#20782).
     - name: "[PRE-FLIGHT] Create component archives"
       shell: >-
+        set -o pipefail;
         git -c safe.directory={{ git_repo_root }} -C {{ git_repo_root }} archive {{ deploy_ref }}
         -- {{ item.path }} | gzip > {{ deploy_tmp }}/{{ item.name }}.tar.gz
+      args:
+        executable: /bin/bash
       loop:
         - { name: slm-backend, path: autobot-slm-backend/ }
         - { name: slm-frontend, path: autobot-slm-frontend/ }
@@ -201,9 +217,12 @@
     # #11424 — the aiml deploy must not be lost in the canonical consolidation).
     - name: "[PRE-FLIGHT] Create AI Stack archive"
       shell: >-
+        set -o pipefail;
         git -c safe.directory={{ git_repo_root }} -C {{ git_repo_root }} archive {{ deploy_ref }}
         -- autobot-infrastructure/shared/docker/ai-stack/
         | gzip > {{ deploy_tmp }}/ai-stack.tar.gz
+      args:
+        executable: /bin/bash
       changed_when: true
       tags: [always, ai-stack, aiml]
 
@@ -366,7 +385,9 @@
         validate_certs: false
         status_code: [200, 404]
       ignore_errors: true
-      when: not deploy_is_rollback | bool
+      when:
+        - not deploy_is_rollback | bool
+        - "'all' in ansible_run_tags | default(['all'])"  # #20782: a partial run is not a fleet-wide release
 
 # =============================================================================
 # PLAY 1: Update SLM Server First
@@ -412,6 +433,9 @@
     # (that redundant step was removed from the role itself in #16020).
     - name: "[PLAY 1] SLM | Ensure the shared node TLS cert"
       include_tasks: "../_shared/tasks/ensure_node_tls_cert.yml"
+      args:
+        apply:
+          tags: [slm, slm-backend]
       tags: [slm, slm-backend]
 
     - name: "[PLAY 1] SLM | Deploy autobot-slm-backend"
@@ -433,7 +457,7 @@
         src: "{{ deploy_tmp }}/shared.tar.gz"
         dest: "{{ autobot.base_dir }}/"
       become: true
-      tags: [slm, shared]
+      tags: [slm, slm-backend, shared]  # slm-backend: its new code may import a module that is new in here
 
     # #15462: must land BEFORE the npm ci / build tasks below, which resolve
     # @autobot/ui and the plugins through symlinks into these directories.
@@ -472,6 +496,9 @@
     # same contract roles/backend and roles/frontend use.
     - name: "[PLAY 1] SLM | Delete files removed from source: slm-backend (#16310)"
       ansible.builtin.include_tasks: ../roles/_shared/tasks/sync_deletions.yml
+      args:
+        apply:
+          tags: [slm, slm-backend]
       vars:
         sync_deletions_label: "SLM Backend (self-update)"
         sync_deletions_source_dir: "{{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}/autobot-slm-backend"
@@ -481,6 +508,9 @@
 
     - name: "[PLAY 1] SLM | Delete files removed from source: slm-frontend (#16310)"
       ansible.builtin.include_tasks: ../roles/_shared/tasks/sync_deletions.yml
+      args:
+        apply:
+          tags: [slm, slm-frontend]
       vars:
         sync_deletions_label: "SLM Frontend (self-update)"
         sync_deletions_source_dir: "{{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}/autobot-slm-frontend"
@@ -490,6 +520,9 @@
 
     - name: "[PLAY 1] SLM | Delete files removed from source: autobot_shared (#16310)"
       ansible.builtin.include_tasks: ../roles/_shared/tasks/sync_deletions.yml
+      args:
+        apply:
+          tags: [slm, shared]
       vars:
         sync_deletions_label: "SLM autobot_shared (self-update)"
         sync_deletions_source_dir: "{{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}/autobot_shared"
@@ -505,6 +538,9 @@
     # that deletion runs after every component's sync.
     - name: "[PLAY 1] SLM | Delete files removed from source: libs (#16310)"
       ansible.builtin.include_tasks: ../roles/_shared/tasks/sync_deletions.yml
+      args:
+        apply:
+          tags: [slm, slm-frontend, libs]
       vars:
         sync_deletions_label: "SLM libs (self-update)"
         sync_deletions_source_dir: "{{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}/libs"
@@ -514,6 +550,9 @@
 
     - name: "[PLAY 1] SLM | Delete files removed from source: autobot-plugins (#16310)"
       ansible.builtin.include_tasks: ../roles/_shared/tasks/sync_deletions.yml
+      args:
+        apply:
+          tags: [slm, slm-frontend, plugins]
       vars:
         sync_deletions_label: "SLM autobot-plugins (self-update)"
         sync_deletions_source_dir: "{{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}/autobot-plugins"
@@ -535,6 +574,9 @@
     # points wrote no marker at all.
     - name: "[PLAY 1] SLM | Record deployed commit marker (#12223, #12202, #15557)"
       ansible.builtin.include_tasks: ../roles/_shared/tasks/record_slm_deployed_commit.yml
+      args:
+        apply:
+          tags: [slm]
       vars:
         deployed_commit_label: "[PLAY 1] SLM"
         deployed_commit_dir: "{{ autobot.base_dir }}/autobot-slm-backend"
@@ -556,6 +598,8 @@
       ansible.builtin.include_role:
         name: slm_manager
         tasks_from: service_units.yml
+        apply:
+          tags: [slm, systemd]
       tags: [slm, systemd]
 
     # #19051: the #14758 root-key back-fill, from the SAME task file the role
@@ -568,6 +612,8 @@
       ansible.builtin.include_role:
         name: slm_manager
         tasks_from: secrets_root_key.yml
+        apply:
+          tags: [slm, secrets]
       tags: [slm, secrets]
 
     # #23110: the same add-only back-fill for LLC_SECRET_MASTER_KEY, from the role's own task file.
@@ -575,6 +621,8 @@
       ansible.builtin.include_role:
         name: slm_manager
         tasks_from: llc_secret_master_key.yml
+        apply:
+          tags: [slm, secrets]
       tags: [slm, secrets]
 
     # Issue #9225: slm-agent needs autobot_shared in PYTHONPATH
@@ -601,6 +649,7 @@
         tasks_from: credentials_reconcile
         apply:
           become: true
+          tags: [slm, slm-backend, credentials]
       vars:
         db_env_prefix: SLM
       tags: [slm, slm-backend, credentials]
@@ -614,6 +663,7 @@
         tasks_from: config_file
         apply:
           become: true
+          tags: [slm, postgresql]
       tags: [slm, postgresql]
 
     # --- SLM custom migrations (#1630) ---
@@ -702,6 +752,9 @@
     # (#15557).
     - name: "[PLAY 1] SLM | Build and publish the frontend (staged, #15557)"
       ansible.builtin.include_tasks: ../roles/_shared/tasks/build_publish_slm_frontend.yml
+      args:
+        apply:
+          tags: [slm, slm-frontend]
       vars:
         slm_frontend_publish_label: "[PLAY 1] SLM"
         slm_frontend_publish_dir: "{{ autobot.base_dir }}/autobot-slm-frontend"
@@ -738,6 +791,16 @@
               agent may run stale code / miss agent-secrets.env (#11480).
               Continuing to backend restart.
 
+    # #20750: the key the SLM signs its requests to the backend with, from the role's own task file.
+    # After the dependency install (it needs the redis client) and before the restart, which loads it.
+    - name: "[PLAY 1] SLM | Ensure the SLM's signing key (#20750)"
+      ansible.builtin.include_role:
+        name: slm_manager
+        tasks_from: service_signing_key.yml
+        apply:
+          tags: [slm, secrets]
+      tags: [slm, secrets]
+
     - name: "[PLAY 1] SLM | Restart backend service"
       ansible.builtin.include_tasks:
         file: ../_shared/tasks/restart_unit.yml
@@ -761,6 +824,7 @@
         tasks_from: nginx_site.yml
         apply:
           become: true
+          tags: [slm, slm-frontend, nginx]
       tags: [slm, slm-frontend, nginx]
 
     - name: "[PLAY 1] SLM | Restart nginx"
@@ -838,7 +902,10 @@
       delay: 10
       delegate_to: localhost
       ignore_errors: true
-      when: slm_login_play1.status == 200
+      # #20782: a run with --tags updates only a part, so it must not report the node as fully synced.
+      when:
+        - slm_login_play1.status == 200
+        - "'all' in ansible_run_tags | default(['all'])"
       tags: [always]
       no_log: true  # #19764: credentials in the request or response
 
@@ -876,6 +943,13 @@
   vars:
     deploy_tmp: "/tmp/autobot-deploy"
     node_cert_dir: "{{ autobot_tls_remote_cert_dir | default('/etc/autobot/certs') }}"  # #19366
+    backend_venv_blocked: "{{ (autobot.base_dir ~ '/autobot-backend/venv') in venv_unrecovered_paths | default([]) }}"
+    backend_may_restart: "{{ not backend_venv_blocked | bool and backend_venv_imports | default(true) | bool }}"  # #23757: also its migrations
+    backend_venv_put_back: "{{ (autobot.base_dir ~ '/autobot-backend/venv') in venv_put_back_paths | default([]) }}"
+    tts_update_restarts: true  # this play restarts the speech worker itself: its handler stands down (#19930)
+    # Which nodes the speech steps run on: by the worker, never by a group. A tts-worker node need not be in `npu`.
+    tts_worker_installed: "{{ tts_worker_file.stat.exists | default(false) }}"
+    tts_worker_here: "{{ role_tts_worker_active | default(false) | bool or tts_worker_installed | bool }}"
 
   pre_tasks:
     - name: "[PLAY 2] Resolve the SLM admin password (#19318)"
@@ -929,18 +1003,9 @@
       when: "'frontend' in group_names or 'browser' in group_names"
       tags: [frontend, browser, browser-worker, deps]
 
-    # #17243: the pip steps below constrain against constraints/shared.txt, but
-    # they used to reference it inside `code_source` -- the git checkout, which
-    # exists only on the manager. On an infrastructure node that path is absent
-    # and pip aborts with "Could not open constraint file", the exact failure
-    # scripts/build-filtered-requirements.sh warns about in its own header.
-    # Stage the file onto the node and constrain against the local copy.
-    # Tagged `always` deliberately. The staged file is a precondition for the
-    # backend, npu/npu-worker, browser/browser-worker and deps task groups, so
-    # a tag selection like `--tags backend` would otherwise skip the staging
-    # and leave the pip step constraining against a file that is not there.
-    # Enumerating the union of consumer tags would go stale the moment another
-    # tagged consumer is added; `always` cannot, and this play already uses it.
+    # #17243: code_source exists only on the manager, so the constraints file is staged onto each node.
+    # Tagged `always` on purpose: it is a precondition of the backend, npu, browser and deps groups, and a list
+    # of their tags would go stale when a consumer is added.
     - name: "[PLAY 2] Ensure the constraints directory exists on the node (#17243)"
       ansible.builtin.file:
         path: "{{ autobot.base_dir }}/constraints"
@@ -976,6 +1041,9 @@
     # updates ... go through the builtin updater only").
     - name: "[PLAY 2] Backend | Ensure the shared node TLS cert"
       include_tasks: "../_shared/tasks/ensure_node_tls_cert.yml"
+      args:
+        apply:
+          tags: [backend]
       when: "'backend' in group_names"
       tags: [backend]
 
@@ -998,6 +1066,45 @@
       when: "'backend' in group_names"
       tags: [backend]
 
+    # #23757: before anything touches the backend tree. `always`: every run that can restart the service recovers.
+    - name: "[PLAY 2] Backend | Put back a venv an interrupted install left (#23757)"
+      ansible.builtin.include_tasks:
+        file: ../roles/_shared/tasks/venv_recover_interrupted.yml
+        apply:
+          tags: [always]
+      vars:
+        venv_path: "{{ autobot.base_dir }}/autobot-backend/venv"
+      when: "'backend' in group_names"
+      tags: [always]
+
+    # The copy is the venv as it was, which may have been broken: that can be what the interrupted install repaired.
+    # The GPU torch step asks again after it, but not under `--tags restart` or `--skip-tags deps`.
+    - name: "[PLAY 2] Backend | See that the venv put back imports torch (#23757)"
+      ansible.builtin.command:
+        argv:
+          - "{{ autobot.base_dir }}/autobot-backend/venv/bin/python"
+          - -c
+          - "import importlib.util as u, torch; [__import__(n) for n in ('torchvision', 'torchaudio') if u.find_spec(n)]"
+      register: _backend_venv_after_put_back
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      become: true
+      become_user: autobot
+      when: "'backend' in group_names and backend_venv_put_back | bool"
+      tags: [always]
+
+    - name: "[PLAY 2] Backend | Keep a backend from restarting on a venv that does not import (#23757)"
+      ansible.builtin.set_fact:
+        backend_venv_imports: false
+        gpu_torch_report: >-
+          {{ inventory_hostname }}: the venv put back after an interrupted install does not import torch; until it
+          does, the backend is not restarted and its database not migrated
+      when:
+        - "'backend' in group_names and backend_venv_put_back | bool"
+        - _backend_venv_after_put_back.rc | default(1) != 0
+      tags: [always]
+
     - name: "[PLAY 2] Backend | Deploy autobot-backend"
       unarchive:
         src: "{{ deploy_tmp }}/backend.tar.gz"
@@ -1012,7 +1119,7 @@
         dest: "{{ autobot.base_dir }}/"
       become: true
       when: "'backend' in group_names"
-      tags: [backend, shared]
+      tags: [backend, shared, browser, browser-worker]
 
     - name: "[PLAY 2] Backend | Fix ownership"
       command: chown --no-dereference -R autobot:autobot {{ autobot.base_dir }}/autobot-backend
@@ -1030,6 +1137,9 @@
     # reaches this host through Update All).
     - name: "[PLAY 2] Backend | Delete files removed from source: backend (#16310)"
       ansible.builtin.include_tasks: ../roles/_shared/tasks/sync_deletions.yml
+      args:
+        apply:
+          tags: [backend]
       vars:
         sync_deletions_label: "Backend (fleet update)"
         sync_deletions_source_dir: "{{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}/autobot-backend"
@@ -1047,8 +1157,23 @@
       ansible.builtin.include_role:
         name: backend
         tasks_from: npu_workers_cleanup
+        apply:
+          tags: [backend]
       vars:
         backend_code_dir: "{{ autobot.base_dir }}/autobot-backend"
+      when: "'backend' in group_names"
+      tags: [backend]
+
+    # #17852: the ruleset is not part of the backend archive, so the update copies it too.
+    - name: "[PLAY 2] Backend | Deploy the base permission ruleset (#17852)"
+      ansible.builtin.include_role:
+        name: backend
+        tasks_from: permission_rules
+        apply:
+          tags: [backend]
+      # This play restarts explicitly below, so suppress the role's handler.
+      vars:
+        backend_permission_rules_notify_restart: false
       when: "'backend' in group_names"
       tags: [backend]
 
@@ -1060,17 +1185,20 @@
         recurse: true
       become: true
       when: "'backend' in group_names"
-      tags: [backend, shared]
+      tags: [backend, shared, browser, browser-worker]
 
     - name: "[PLAY 2] Backend | Delete files removed from source: autobot_shared (#16310)"
-      ansible.builtin.include_tasks: ../roles/_shared/tasks/sync_deletions.yml
+      ansible.builtin.include_tasks:
+        file: ../roles/_shared/tasks/sync_deletions.yml
+        apply:
+          tags: [browser, browser-worker, backend, shared]
       vars:
         sync_deletions_label: "Backend autobot_shared (fleet update)"
         sync_deletions_source_dir: "{{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}/autobot_shared"
         sync_deletions_target_dir: "{{ autobot.base_dir }}/autobot_shared"
         sync_deletions_owner: autobot
       when: "'backend' in group_names"
-      tags: [backend, shared]
+      tags: [backend, shared, browser, browser-worker]
 
     - name: "[PLAY 2] Backend | Ensure autobot_shared symlink inside backend dir (#2651)"
       ansible.builtin.import_tasks: ../roles/_shared/tasks/link_autobot_shared.yml
@@ -1078,6 +1206,18 @@
         shared_link_component: autobot-backend
       when: "'backend' in group_names"
       tags: [backend, shared, symlink]
+
+    # #23815: after the autobot_shared link, so the script and the backend see the same package.
+    - name: "[PLAY 2] Backend | Move config.yaml values to the config home (#23815)"
+      ansible.builtin.include_role:
+        name: backend
+        tasks_from: config_adopt
+        apply:
+          tags: [backend]
+      vars:
+        backend_code_dir: "{{ autobot.base_dir }}/autobot-backend"
+      when: "'backend' in group_names"
+      tags: [backend]
 
     - name: "[PLAY 2] Backend | Remove legacy backend symlink"
       file:
@@ -1097,8 +1237,8 @@
         repo_source_root: "{{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}"  # #20509
         husk_venv_dir: "{{ autobot.base_dir }}/autobot-backend/venv"
       when:
-        - "'backend' in group_names"
-        - hostvars['localhost']['python_deps_changed'] | bool
+        - "'backend' in group_names and not backend_venv_blocked | bool"
+        - hostvars['localhost']['python_deps_changed'] | bool or backend_venv_put_back | bool
       tags: [backend, deps]
 
     - name: "[PLAY 2] Backend | Install Python dependencies"
@@ -1119,8 +1259,8 @@
         PIP_DEFAULT_TIMEOUT: "120"
       timeout: 600  # Issue #2835: prevent indefinite hang on dependency resolution conflicts
       when:
-        - "'backend' in group_names"
-        - hostvars['localhost']['python_deps_changed'] | bool
+        - "'backend' in group_names and not backend_venv_blocked | bool"
+        - hostvars['localhost']['python_deps_changed'] | bool or backend_venv_put_back | bool
       register: backend_pip_install
       tags: [backend, deps]
 
@@ -1162,7 +1302,21 @@
         - name: "[PLAY 2] Backend | Warn that the media install did not finish (#23661)"
           ansible.builtin.debug:
             msg: "WARNING: optional media libraries: {{ media_install_warning }}"
-      when: "'backend' in group_names"
+      when: "'backend' in group_names and not backend_venv_blocked | bool"
+      tags: [backend, deps]
+
+    # #23757: only a full provisioning installed the CUDA builds, so an existing node never got them. The role's
+    # own task file, after the dependency steps (which can move torch) and before the restart below.
+    - name: "[PLAY 2] Backend | CUDA torch builds on a GPU node (#23757)"
+      ansible.builtin.include_role:
+        name: backend
+        tasks_from: gpu_torch
+        apply:
+          tags: [backend, deps]
+      vars:
+        gpu_torch_update: true
+        backend_code_dir: "{{ autobot.base_dir }}/autobot-backend"
+      when: "'backend' in group_names and not backend_venv_blocked | bool"
       tags: [backend, deps]
 
     # #12907/#12959: the credential-store reconciliation is owned by
@@ -1180,6 +1334,7 @@
         tasks_from: credentials_reconcile
         apply:
           become: true
+          tags: [backend, env, credentials]
       vars:
         db_env_prefix: AUTOBOT
       when: "'backend' in group_names"
@@ -1193,6 +1348,7 @@
         tasks_from: config_file
         apply:
           become: true
+          tags: [backend, postgresql]
       when: "'backend' in group_names"
       tags: [backend, postgresql]
 
@@ -1267,38 +1423,15 @@
       when: "'backend' in group_names"
       tags: [backend, env]
 
-    # Full user management requires the autobot_app DB password (#10636).
-    #
-    # GH#12883: this used to read ONLY /etc/autobot/autobot-db-credentials.env.
-    # On a live host that file was a month stale and held a value PostgreSQL
-    # rejects — that is what tried to overwrite a working credential and would
-    # have taken the database out on the next backend restart.
-    #
-    # /etc/autobot/db-credentials.env is the canonical store: PLAY 1 already
-    # slurps it for the SLM migrations above, and its value is the one that
-    # actually authenticates. Prefer it; keep the legacy file as a fallback for
-    # hosts provisioned before it existed.
-    #
-    # `tail -n 1` is load-bearing, not defensive. db-credentials.env is appended
-    # to rather than rewritten, so this key can appear more than once with the
-    # CURRENT value LAST. That matches `set -a; . file` semantics (last
-    # assignment wins); a `head -1` would read the stale first copy and
-    # reintroduce the exact outage this fixes.
+    # Full user management requires the autobot_app DB password (#10636). Which file holds it, and
+    # which of two assignments counts, is the shared reader's business (#12883, #21336): a copy of
+    # it here is how this play and the roles came to read different files.
     - name: "[PLAY 2] Backend | Read autobot_app DB password (#10636, #12883)"
-      ansible.builtin.shell:
-        cmd: |
-          k=AUTOBOT_DB_PASSWORD
-          v=$(grep -oP "^${k}=\K.*" /etc/autobot/db-credentials.env 2>/dev/null | tail -n 1)
-          if [ -z "$v" ]; then
-            v=$(grep -oP "^${k}=\K.*" /etc/autobot/autobot-db-credentials.env 2>/dev/null | tail -n 1)
-          fi
-          printf '%s' "$v"
-      register: existing_autobot_db_password
-      become: true
+      ansible.builtin.include_tasks:
+        file: ../_shared/tasks/read_postgres_app_credentials.yml
+        apply:
+          tags: [backend, env]
       when: "'backend' in group_names"
-      failed_when: false
-      changed_when: false
-      no_log: true
       tags: [backend, env]
 
     # Initial platform-admin password — backend seeds the default admin into
@@ -1314,19 +1447,9 @@
       when: "'backend' in group_names"
       tags: [backend, env]
 
-    # GH#12883: this render was unreachable until #12871 was fixed, and the first
-    # time it ran it overwrote a WORKING AUTOBOT_POSTGRES_PASSWORD with one
-    # PostgreSQL rejects — the next backend restart would have lost the database.
-    #
-    # Two stores claimed to hold this secret and they disagreed:
-    #   /etc/autobot/autobot-db-credentials.env   (legacy, observed a month stale)
-    #   /etc/autobot/db-credentials.env           (canonical; authenticates)
-    #
-    # The read task above now prefers the canonical store (last-wins), which is
-    # the convergence this issue asked for. This check stays as defence in depth:
-    # it costs nothing, and it still catches any host whose stores diverge for a
-    # reason we have not seen yet. A visibly failed update is recoverable; a dead
-    # credential on next restart is an outage.
+    # #12883: two stores held the database password and disagreed, and the render overwrote a working one with a
+    # rejected one. The read above prefers the canonical store; this check stays in case stores diverge again, as
+    # a failed update can be recovered from and a dead credential at the next restart cannot.
     - name: "[PLAY 2] Backend | Read the DB password currently in use (#12883)"
       ansible.builtin.shell:
         cmd: >-
@@ -1343,11 +1466,11 @@
     - name: "[PLAY 2] Backend | Refuse to overwrite a working DB password (#12883)"
       vars:
         _current: "{{ current_env_db_password.stdout | default('') | trim }}"
-        _incoming: "{{ existing_autobot_db_password.stdout | default('') | trim }}"
+        _incoming: "{{ _postgres_app_password_read | default('') }}"
       ansible.builtin.fail:
         msg: >-
-          Refusing to rewrite .env: the DB password in
-          /etc/autobot/autobot-db-credentials.env differs from the one currently
+          Refusing to rewrite .env: the DB password in the node's
+          database credentials file differs from the one currently
           authenticating in {{ autobot.base_dir }}/autobot-backend/.env. Writing it would
           break PostgreSQL auth on the next backend restart (#12883). Reconcile
           the two credential stores, then re-run. The working value is the one in
@@ -1372,6 +1495,8 @@
       ansible.builtin.include_role:
         name: backend
         tasks_from: env_only
+        apply:
+          tags: [backend, env]
       when: "'backend' in group_names"
       vars:
         backend_model_check_warn_only: true  # #19731: this play is any_errors_fatal
@@ -1384,7 +1509,7 @@
         backend_jwt_secret: "{{ (existing_slm_secret_key.stdout | default('') | trim) if (existing_slm_secret_key.stdout | default('') | trim) | length > 0 else (existing_secret_key.stdout | default('') | trim) }}"
         # #10636: full-user-management DB password, read from /etc/autobot above. The internal
         # service API key is the fact resolved above (#20750), not passed here.
-        backend_postgres_password: "{{ existing_autobot_db_password.stdout | default('') | trim }}"
+        backend_postgres_password: "{{ _postgres_app_password_read | default('') }}"
         # #10636: seed the default platform admin on first boot (full user mgmt).
         autobot_admin_password: "{{ _admin_seed_password_read | default('') }}"
       tags: [backend, env]
@@ -1400,7 +1525,7 @@
 
     - name: "[PLAY 2] Backend | Database migration sequence (#10001)"
       when:
-        - "'backend' in group_names"
+        - "'backend' in group_names and backend_may_restart | bool"
         - backend_user_mode_probe.stdout | default('') | trim != ''
       tags: [backend, migrate]
       block:
@@ -1423,6 +1548,8 @@
       ansible.builtin.include_role:
         name: backend
         tasks_from: unit_only
+        apply:
+          tags: [backend, systemd, unit]
       when: "'backend' in group_names"
       tags: [backend, systemd, unit]
 
@@ -1467,7 +1594,9 @@
       ansible.builtin.include_role:
         name: access_control
         tasks_from: enforcement_mode
-      when: "'backend' in group_names"
+        apply:
+          tags: [backend, access-control, enforcement]
+      when: "'backend' in group_names and backend_may_restart | bool"  # #23757: it runs the venv's interpreter
       tags: [backend, access-control, enforcement]
 
     # #22146: the fleet update never ran the vnc role, so a node installed before the
@@ -1498,24 +1627,12 @@
       vars:
         restart_unit_name: autobot-backend
         restart_unit_daemon_reload: true
-      when: "'backend' in group_names"
+      when: "'backend' in group_names and backend_may_restart | bool"  # #23757
       tags: [backend, restart]
 
-    # #13539: celery and celery-beat import the same tree this play just synced,
-    # but they were never restarted. The role DOES define `restart celery` /
-    # `restart celery beat` handlers (roles/backend/handlers/main.yml) and
-    # main.yml notifies them — and this play never includes main.yml, only
-    # env_only/unit_only/code_only, none of which contain a single `notify:`.
-    # So the handlers are present, correct and unreachable, and the workers
-    # served pre-deploy modules until someone restarted them by hand. Measured
-    # on a live host: celery ran 7 days behind the code, and any task lazily
-    # importing a symbol added in that window raised ImportError naming a file
-    # that visibly contained it.
-    #
-    # Restarting explicitly rather than notifying the handlers, for the same
-    # reason #13144 replaced the #13143 flush_handlers attempt: a handler only
-    # fires when its task reports `changed`, so once a file is already current
-    # the notify never happens and the restart silently does not occur.
+    # #13539: celery and celery-beat import the tree this play synced. The role's handlers are unreachable from
+    # here (main.yml is not included), and a handler fires only on `changed` (#13144), so they are restarted by
+    # a task: without it they ran days-old code.
     - name: "[PLAY 2] Backend | Check which celery units are installed (#13539)"
       ansible.builtin.stat:
         path: "/etc/systemd/system/{{ item }}.service"
@@ -1541,6 +1658,7 @@
         - "'backend' in group_names"
         - item.stat is defined
         - item.stat.exists
+        - backend_may_restart | bool  # #23757
       tags: [backend, restart, celery]
 
     # A host that carries the backend but no celery unit is a real deployment
@@ -1579,7 +1697,7 @@
       until: backend_health_check.status == 200
       retries: 42
       delay: 10
-      when: "'backend' in group_names"
+      when: "'backend' in group_names and backend_may_restart | bool"  # #23757
       tags: [backend, restart]
 
     - name: "[PLAY 2] Backend | Check the re-aligned internal key works, and report it (#20750)"
@@ -1590,7 +1708,7 @@
       vars:
         internal_api_key_backend_url: "http://127.0.0.1:{{ backend_port }}"  # pragma: allowlist secret -- a URL; vars/backend-env.yml (#21343)
       when:
-        - "'backend' in group_names"
+        - "'backend' in group_names and backend_may_restart | bool"
         - internal_api_key_realign_applying | default(false) | bool
       tags: [backend, restart]
 
@@ -1600,6 +1718,9 @@
     # fleet updater, not just full provisioning.
     - name: "[PLAY 2] Frontend | Ensure the shared node TLS cert"
       include_tasks: "../_shared/tasks/ensure_node_tls_cert.yml"
+      args:
+        apply:
+          tags: [frontend]
       when: "'frontend' in group_names"
       tags: [frontend]
 
@@ -1630,6 +1751,9 @@
     # group_names here would silently exempt exactly this node.
     - name: "[PLAY 2] VNC | Ensure the shared node TLS cert"
       include_tasks: "../_shared/tasks/ensure_node_tls_cert.yml"
+      args:
+        apply:
+          tags: [vnc]
       when: "role_vnc_active | default(false) | bool"
       tags: [vnc]
 
@@ -1657,6 +1781,9 @@
     # `unarchive` above is the actual deploy mechanism on this path.
     - name: "[PLAY 2] Frontend | Delete files removed from source: frontend (#16310)"
       ansible.builtin.include_tasks: ../roles/_shared/tasks/sync_deletions.yml
+      args:
+        apply:
+          tags: [frontend]
       vars:
         sync_deletions_label: "Frontend (fleet update)"
         sync_deletions_source_dir: "{{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}/autobot-frontend"
@@ -1682,6 +1809,9 @@
     # restarts and starts answering 403 for every path.
     - name: "[PLAY 2] Frontend | Build and publish production dist, staged (#15603)"
       ansible.builtin.include_tasks: ../roles/_shared/tasks/build_publish_slm_frontend.yml
+      args:
+        apply:
+          tags: [frontend]
       vars:
         slm_frontend_publish_label: "Fleet update (user frontend)"
         slm_frontend_publish_dir: "{{ autobot.base_dir }}/autobot-frontend"
@@ -1753,6 +1883,9 @@
     # on this path.
     - name: "[PLAY 2] NPU | Delete files removed from source: npu-worker (#16310)"
       ansible.builtin.include_tasks: ../roles/_shared/tasks/sync_deletions.yml
+      args:
+        apply:
+          tags: [npu, npu-worker]
       vars:
         sync_deletions_label: "NPU worker (fleet update)"
         sync_deletions_source_dir: "{{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}/autobot-npu-worker"
@@ -1848,55 +1981,61 @@
       tags: [npu, npu-worker, restart]
 
     # ----- TTS Worker -----
-    # #12886: the TTS worker had NO update path at all — it is excluded from
-    # per-component drift resolve (its deployed file is a rendered template, not
-    # a 1:1 sync) and this playbook never mentioned it. So every backend update
-    # advanced the caller while the worker stayed behind, and the streaming route
-    # the backend calls simply 404'd. That is the #12959 pattern: the fix existed
-    # in the role and had no route to the host.
-    #
-    # Applies the role's code_only task file — the service files that carry code
-    # changes — NOT the full role. Provisioning (service account, venv, torch and
-    # pocket-tts installs, gated-model pre-download) is slow, needs network, and
-    # must not re-run on a box that is already installed correctly.
-    # become is required and not inherited: this play sets no play-level become
-    # (unlike deploy-full.yml, which the role is normally applied under), and
-    # /opt/autobot/autobot-tts-worker is owned by the autobot-tts service
-    # account, not the autobot user ansible connects as. Without it the very
-    # first task fails "Destination /opt/autobot/autobot-tts-worker not
-    # writable" — the same wrong-user ownership class as #12872.
+    - name: "[PLAY 2] TTS | Find a deployed speech worker (#19930)"
+      ansible.builtin.stat:
+        path: "{{ tts_install_dir | default(autobot.base_dir ~ '/autobot-tts-worker') }}/tts-worker.py"
+      register: tts_worker_file
+      become: true
+      tags: [always]
+
+    # #12886: the worker had no update path, so the backend called routes an older worker did not have.
+    # Code: the role's code_only file. Packages: its packages_update file, the same tasks a new install
+    # runs (#19930). Never the full role: the account, the venv and the model download stay provisioning.
+    # become is not inherited here (no play-level become), and the worker's folder belongs to its own
+    # account (#12872), so `apply` hands privilege on: ansible rejects `become` on the include itself.
+    - name: "[PLAY 2] TTS | Put back a venv an interrupted update left (#19930)"
+      ansible.builtin.include_role:
+        name: tts-worker
+        tasks_from: recover
+        apply:
+          become: true
+          tags: [always]  # every run that can restart the worker recovers first
+      when: "tts_worker_here | bool"
+      tags: [always]
+
     - name: "[PLAY 2] TTS | Refresh deployed TTS worker service files (#12886)"
       ansible.builtin.include_role:
         name: tts-worker
         tasks_from: code_only
-        # `become` is NOT a valid task keyword on include_role (a dynamic
-        # include) — ansible rejects the whole playbook with "'become' is not a
-        # valid attribute for a IncludeRole", which breaks every self-update.
-        # `apply` is how privilege is handed to the included tasks.
         apply:
           become: true
-      when: "'npu' in group_names"
+          tags: [tts, tts-worker, deploy]
+      when: "tts_worker_installed | bool"
       tags: [tts, tts-worker, deploy]
 
-    # Restart explicitly rather than via the role's notify handler, matching how
-    # every other component in this play is restarted (NPU, Browser, backend).
-    #
-    # Handlers are wrong here for two compounding reasons, both observed on a
-    # live host (#12886):
-    #   1. they flush at END of play, and PLAY 2 has a known terminal failure in
-    #      the browser tasks below (#12912) — so the queued restart was discarded
-    #      and the worker kept serving 4-day-old code;
-    #   2. once the file is already current, the template task reports `ok` and
-    #      never notifies at all — so a host that received the file but missed
-    #      the restart stays stale forever, with nothing left to trigger it.
-    #
-    # An unconditional restart is idempotent in effect and cannot be swallowed.
-    # Deliberately NOT `failed_when: false`, unlike the NPU/Browser restarts
-    # above. This whole issue exists because a worker kept serving stale code
-    # while the update reported success — swallowing a failed restart here would
-    # reintroduce exactly that: the file lands, the process never reloads, and
-    # nothing says so. A restart that cannot complete is a real failure and
-    # should be visible.
+    # Before the restart below, so the worker starts with them.
+    - name: "[PLAY 2] TTS | Bring the speech packages to what a new install has (#19930)"
+      ansible.builtin.include_role:
+        name: tts-worker
+        tasks_from: packages_update
+        apply:
+          become: true
+          tags: [tts, tts-worker, deps]
+      when: "tts_worker_here | bool"
+      tags: [tts, tts-worker, deps]
+
+    # A task, not the role's handler (#12886): a handler is lost when the play dies later (#12912) and never
+    # fires once the files are current. No `failed_when: false`: a worker left serving old code must be seen.
+    - name: "[PLAY 2] TTS | See that the worker can start before any restart (#19930)"
+      ansible.builtin.include_role:
+        name: tts-worker
+        tasks_from: can_start
+        apply:
+          become: true
+          tags: [always]  # whatever restarts the worker reads this, the handler at the end of the play too
+      when: "tts_worker_here | bool"
+      tags: [always]
+
     - name: "[PLAY 2] TTS | Restart service"
       ansible.builtin.include_tasks:
         file: ../_shared/tasks/restart_unit.yml
@@ -1904,7 +2043,7 @@
           tags: [tts, tts-worker, restart]
       vars:
         restart_unit_name: autobot-tts-worker
-      when: "'npu' in group_names"
+      when: "tts_worker_installed | default(false) | bool and tts_worker_can_start | default(false) | bool"  # #19930
       tags: [tts, tts-worker, restart]
 
     # ----- Browser Worker -----
@@ -1931,6 +2070,9 @@
     # #16310 review round 6 (reachability): same gap as backend/frontend/npu.
     - name: "[PLAY 2] Browser | Delete files removed from source: browser-worker (#16310)"
       ansible.builtin.include_tasks: ../roles/_shared/tasks/sync_deletions.yml
+      args:
+        apply:
+          tags: [browser, browser-worker]
       vars:
         sync_deletions_label: "Browser worker (fleet update)"
         sync_deletions_source_dir: "{{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}/autobot-browser-worker"
@@ -2037,37 +2179,6 @@
         - browser_playwright_install.rc | default(0) != 0
       tags: [browser, browser-worker, deps]
 
-    - name: "[PLAY 2] Browser | Restart service"
-      ansible.builtin.include_tasks:
-        file: ../_shared/tasks/restart_unit.yml
-        apply:
-          tags: [browser, browser-worker, restart]
-      vars:
-        restart_unit_name: autobot-playwright
-        restart_unit_tolerate_failure: true
-      when: >-
-        'browser' in group_names
-      tags: [browser, browser-worker, restart]
-
-    # #12912: waited on 3000, which nothing serves — autobot-playwright binds
-    # PLAYWRIGHT_PORT (9001, roles/browser/defaults/main.yml). On a live host
-    # 3000 is Grafana, bound to loopback only, so this timed out for 61s and
-    # failed PLAY 2 every single run — the terminal blocker that also swallowed
-    # other components' handlers.
-    #
-    # `| default(9001)` because role defaults are NOT in scope in a playbook
-    # task (the #12871 trap); this mirrors setup-browser-worker.yml.
-    - name: "[PLAY 2] Browser | Wait for service to be ready"
-      wait_for:
-        host: "{{ ansible_host }}"
-        port: "{{ playwright_port | default(browser_port | default(9001)) }}"
-        timeout: 60
-        delay: 5
-      delegate_to: localhost
-      when: >-
-        'browser' in group_names
-      tags: [browser, browser-worker, restart]
-
     # ----- AI Stack (LangChain/LlamaIndex agent router + ChromaDB) -----
     # Ported from the retired top-level update-all-nodes.yml (#11424) so the
     # aiml node keeps receiving code updates through the canonical entrypoint.
@@ -2091,6 +2202,9 @@
     # services/drift_checker.py's override for "autobot-ai-stack".
     - name: "[PLAY 2] AI Stack | Delete files removed from source: ai-stack (#16310)"
       ansible.builtin.include_tasks: ../roles/_shared/tasks/sync_deletions.yml
+      args:
+        apply:
+          tags: [ai-stack, aiml]
       vars:
         sync_deletions_label: "AI Stack (fleet update)"
         sync_deletions_source_dir: >-
@@ -2133,7 +2247,7 @@
         dest: "{{ autobot.base_dir }}/"
       become: true
       when: "'backend' not in group_names"
-      tags: [shared]
+      tags: [shared, browser, browser-worker]
 
     - name: "[PLAY 2] Shared | Fix ownership"
       file:
@@ -2143,21 +2257,63 @@
         recurse: true
       become: true
       when: "'backend' not in group_names"
-      tags: [shared]
+      tags: [shared, browser, browser-worker]
 
     # #16310 review round 6 (reachability): the backend-colocated copy of
     # this same component is handled separately, right after "Backend |
     # Delete files removed from source: backend" above -- the two `when`
     # conditions are mutually exclusive, one marker file per host either way.
     - name: "[PLAY 2] Shared | Delete files removed from source: autobot_shared (#16310)"
-      ansible.builtin.include_tasks: ../roles/_shared/tasks/sync_deletions.yml
+      ansible.builtin.include_tasks:
+        file: ../roles/_shared/tasks/sync_deletions.yml
+        apply:
+          tags: [browser, browser-worker, shared]
       vars:
         sync_deletions_label: "Shared autobot_shared (fleet update)"
         sync_deletions_source_dir: "{{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}/autobot_shared"
         sync_deletions_target_dir: "{{ autobot.base_dir }}/autobot_shared"
         sync_deletions_owner: autobot
       when: "'backend' not in group_names"
-      tags: [shared]
+      tags: [shared, browser, browser-worker]
+
+    # #16562: the browser worker runs autobot_shared code (its egress proxy), so it restarts only after the
+    # shared package above has landed; restarting earlier would keep the previous address rules loaded.
+    - name: "[PLAY 2] Browser | Restart service"
+      ansible.builtin.include_tasks:
+        file: ../_shared/tasks/restart_unit.yml
+        apply:
+          tags: [browser, browser-worker, restart]
+      vars:
+        restart_unit_name: autobot-playwright
+        restart_unit_tolerate_failure: true
+      when: >-
+        'browser' in group_names
+      tags: [browser, browser-worker, restart]
+
+    # #12912: waited on 3000, which nothing serves — autobot-playwright binds
+    # PLAYWRIGHT_PORT (9001, roles/browser/defaults/main.yml). On a live host
+    # 3000 is Grafana, bound to loopback only, so this timed out for 61s and
+    # failed PLAY 2 every single run — the terminal blocker that also swallowed
+    # other components' handlers.
+    #
+    # `| default(9001)` because role defaults are NOT in scope in a playbook
+    # task (the #12871 trap); this mirrors setup-browser-worker.yml.
+    # #16562: an open port is not readiness -- /health answers 503 while the egress guard cannot start, and a
+    # worker without it loads no page.
+    - name: "[PLAY 2] Browser | Wait for service to be ready"
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:{{ playwright_port | default(browser_port | default(9001)) }}/health"
+        status_code: 200
+        timeout: 10
+      register: browser_ready
+      until: browser_ready.status | default(0) == 200
+      retries: 12
+      delay: 5
+      become: false
+      delegate_to: localhost
+      when: >-
+        'browser' in group_names
+      tags: [browser, browser-worker, restart]
 
     # #11480: redeploy the slm-agent (code + agent-secrets.env + restart) on
     # remote nodes too. block/rescue keeps a single node's agent failure from
@@ -2226,7 +2382,10 @@
       delay: 10
       delegate_to: localhost
       ignore_errors: true
-      when: slm_token | default('') | length > 0
+      # #20782: a run with --tags updates only a part, so it must not report the node as fully synced.
+      when:
+        - slm_token | default('') | length > 0
+        - "'all' in ansible_run_tags | default(['all'])"
       tags: [always]
       no_log: true  # #19764: credentials in the request or response
 
@@ -2317,29 +2476,32 @@
 
     - name: "[PLAY 2] Verify | TTS worker carries the streaming route (#12886, #12959)"
       ansible.builtin.command:
-        cmd: grep -c '/tts/synthesize/stream' {{ autobot.base_dir }}/autobot-tts-worker/tts-worker.py
+        argv:
+          - grep
+          - -c
+          - /tts/synthesize/stream
+          - "{{ tts_install_dir | default(autobot.base_dir ~ '/autobot-tts-worker') }}/tts-worker.py"
       register: tts_stream_route
       become: true
       changed_when: false
       failed_when: false
-      when: "'npu' in group_names"
+      when: "tts_worker_installed | bool"
       tags: [tts, verify]
 
     - name: "[PLAY 2] Verify | Fail if the TTS worker was not refreshed (#12886, #12959)"
       ansible.builtin.assert:
         that:
-          - tts_stream_route.stdout | default('0') | trim | int > 0
+          # grep -c exits 1 when it counts nothing and 2 when it cannot read the file: only 0 is a pass.
+          - tts_stream_route.rc | default(2) == 0
         fail_msg: >-
-          #12959: /opt/autobot/autobot-tts-worker/tts-worker.py lacks
-          /tts/synthesize/stream after this update — roles/tts-worker code_only
-          did not deliver, so backend TTS calls will 404 (#12886).
+          #12959: the deployed tts-worker.py lacks /tts/synthesize/stream after this update,
+          or could not be read (grep exit {{ tts_stream_route.rc | default('unknown') }}) —
+          roles/tts-worker code_only did not deliver, so backend TTS calls will 404 (#12886).
         success_msg: "TTS worker refreshed (#12886)"
-      # rc != 0 also means "file absent", i.e. the worker is not installed on
-      # this node at all — that is a provisioning gap (#12872), not a delivery
-      # regression, so it is not this assertion's failure to report.
+      # A node with no deployed worker is not asked (#12872 is that gap's home). A check run skips the grep.
       when:
-        - "'npu' in group_names"
-        - tts_stream_route.rc | default(1) == 0
+        - "tts_worker_installed | bool"
+        - tts_stream_route is not skipped
       tags: [tts, verify]
 
     # =========================================================================
@@ -2360,6 +2522,7 @@
         tasks_from: code_only
         apply:
           become: true
+          tags: [ai-stack, deploy]
       when: "'aiml' in group_names"
       tags: [ai-stack, deploy]
 
@@ -2369,6 +2532,7 @@
         tasks_from: code_only
         apply:
           become: true
+          tags: [npu, npu-worker, deploy]
       when: "'npu' in group_names"
       tags: [npu, npu-worker, deploy]
 
@@ -2378,6 +2542,7 @@
         tasks_from: code_only
         apply:
           become: true
+          tags: [frontend, nginx, deploy]
       when: "'frontend' in group_names"
       tags: [frontend, nginx, deploy]
 
@@ -2387,6 +2552,7 @@
         tasks_from: code_only
         apply:
           become: true
+          tags: [browser, deploy]
       when: "'browser' in group_names"
       tags: [browser, deploy]
 
@@ -2441,6 +2607,9 @@
     # this playbook could never repair a missing cert otherwise.
     - name: "[PLAY 2b] Database | Ensure the shared node TLS cert"
       include_tasks: "../_shared/tasks/ensure_node_tls_cert.yml"
+      args:
+        apply:
+          tags: [database, redis]
       when: "role_redis_active | default(false) | bool"
       tags: [database, redis]
 
@@ -2460,6 +2629,7 @@
         tasks_from: code_only
         apply:
           become: true
+          tags: [database, redis, deploy]  # #20782: not `chromadb`, the role's own tasks carry it
       tags: [database, redis, chromadb, deploy]
 
     # #19848: as in PLAY 1 -- the database node's postgresql.conf, before the handler flush below.
@@ -2469,6 +2639,7 @@
         tasks_from: config_file
         apply:
           become: true
+          tags: [database, postgresql]
       tags: [database, postgresql]
 
     # Flush here rather than letting the handlers fall to the end of the play.
@@ -2534,6 +2705,50 @@
     - name: "[PLAY 2b] Database Node Update Complete"
       ansible.builtin.debug:
         msg: "{{ inventory_hostname }} updated"
+
+# =============================================================================
+# PLAY 2b-cert: certificates from the fleet CA (#23858)
+# =============================================================================
+# The certificate AutoBot made for a node was signed by that node, so no other node can check it. This
+# gives it one from the fleet CA for the same key. After Plays 1/2/2b, which make sure there is a
+# certificate; `--limit` bounds it to the nodes being updated. A failed step leaves the old one in use.
+- name: "Play 2b-cert - Move nodes to certificates from the fleet CA"
+  hosts: slm_server:infrastructure:database
+  gather_facts: false
+  tags: [certificates]
+
+  tasks:
+    # One of the names a machine has here does the work, for all of them.
+    - name: "[PLAY 2b-cert] Certificate | Find the inventory names of this machine"
+      ansible.builtin.import_tasks: ../_shared/tasks/node_cert_rows.yml
+
+    # The condition stays on the include: inside, it would also decide the CA steps, which run once.
+    - name: "[PLAY 2b-cert] Certificate | Replace one that AutoBot signed itself"
+      ansible.builtin.include_tasks:
+        file: ../_shared/tasks/replace_node_cert.yml
+        apply:
+          tags: [certificates]
+      vars:
+        node_cert_dir: "{{ autobot_tls_remote_cert_dir | default('/etc/autobot/certs') }}"  # #19366
+      when:
+        - autobot_restart_services | default(true) | bool
+        - inventory_hostname == (node_cert_names_rows | intersect(ansible_play_hosts) | sort | first)
+
+    # Before Play 2c, which gives Prometheus and Alertmanager the CA. The backend and the frontend's proxy
+    # take it with their next update, when their configuration is written with the file in place.
+    - name: "[PLAY 2b-cert] Certificate | Put the fleet CA on the node once every node can be verified"
+      ansible.builtin.include_tasks:
+        file: ../_shared/tasks/place_fleet_ca.yml
+        apply:
+          tags: [certificates]
+      vars:
+        node_cert_dir: "{{ autobot_tls_remote_cert_dir | default('/etc/autobot/certs') }}"  # #19366
+        fleet_ca_rows: >-
+          {{ (groups['slm_server'] | default([]) + groups['infrastructure'] | default([])
+              + groups['database'] | default([])) | unique }}
+      when:
+        - autobot_restart_services | default(true) | bool
+        - inventory_hostname == (node_cert_names_rows | intersect(ansible_play_hosts) | sort | first)
 
 # =============================================================================
 # PLAY 2c: Re-render the monitoring config (#18994)
@@ -2677,6 +2892,7 @@
       file:
         path: /tmp/autobot-deploy
         state: absent
+      tags: [always]  # #20782: Play 0 builds them on every run
 
     # Read by services/self_update_log_reader.py, so the update page says so too.
     - name: Report nodes still offline after the update
@@ -2701,18 +2917,41 @@
 
     # #21343: where the credential re-alignment stands, from each node that reported it; the proposal
     # step records it and never fails the update.
+    # `always` on these reports and the summary: a run limited with --tags collects findings too (#24030).
     - name: "Collect the credential re-alignment reports (#21343)"
+      tags: [always]
       ansible.builtin.set_fact:
         internal_key_realign_lines: >-
           {{ groups['infrastructure'] | default([]) | map('extract', hostvars, 'internal_api_key_realign_report')
              | select('defined') | list }}
+        slm_service_key_lines: >-
+          {{ groups['slm_server'] | default([]) | map('extract', hostvars, 'slm_service_key_report')
+             | select('defined') | list }}
+
+    - name: "Collect what happened to each node's certificate (#23858)"
+      tags: [always]
+      ansible.builtin.set_fact:
+        node_cert_lines: >-
+          {{ (groups['slm_server'] | default([]) + groups['infrastructure'] | default([])
+              + groups['database'] | default([])) | unique
+             | map('extract', hostvars, 'node_cert_report') | select('defined') | list }}
+        node_ca_lines: >-
+          {{ (groups['slm_server'] | default([]) + groups['infrastructure'] | default([])
+              + groups['database'] | default([])) | unique
+             | map('extract', hostvars, 'node_ca_report') | select('defined') | list }}
+        redis_address_lines: >-
+          {{ (groups['all'] | default([]) | map('extract', hostvars, 'fleet_redis_problem') | select('defined')
+              | select | list
+              + groups['all'] | default([]) | map('extract', hostvars, 'redis_address_findings') | select('defined')
+              | flatten) | unique | list }}
 
     - name: Display update summary
+      tags: [always]
       debug:
         msg:
           - ""
           - "======================================================="
-          - "  Fleet Update Complete (Git-Based Deploy)"
+          - "  Fleet Update Complete (Git-Based Deploy){{ ' - WARNING: a service venv needs attention' if False in (groups['backend'] | default([]) | map('extract', hostvars, 'backend_venv_imports') | select('defined') | map('bool') | list) or False in (groups['infrastructure'] | default([]) | map('extract', hostvars, 'tts_venv_imports') | select('defined') | map('bool') | list) or groups['all'] | default([]) | map('extract', hostvars, 'venv_recover_errors') | select('defined') | select | list else '' }}"
           - "======================================================="
           - ""
           - "  Method:  GitHub pull → git archive"
@@ -2723,6 +2962,14 @@
           - "  User Frontend: https://{{ frontend_host | default('(not-deployed)') }}/"
           - ""
           - "  Media libraries: {{ groups['backend'] | default([]) | map('extract', hostvars, 'media_install_warning') | select('defined') | join(' | ') or 'no failure recorded' }}"
+          - "  config.yaml move: {{ groups['backend'] | default([]) | map('extract', hostvars, 'backend_config_move_report') | select('defined') | join(' | ') or 'nothing to move' }}"
+          - "  Certificates: {{ node_cert_lines | default([]) | join(' | ') or 'none looked at' }}"
+          - "  Fleet CA: {{ node_ca_lines | default([]) | join(' | ') or 'not looked at' }}"
+          - "  SLM signing key: {{ slm_service_key_lines | default([]) | join(' | ') or 'not looked at' }}"
+          - "  Venv recovery: {{ groups['all'] | default([]) | map('extract', hostvars, 'venv_recover_errors') | select('defined') | flatten | join(' | ') or 'no failure recorded' }}"
+          - "  GPU torch: {{ groups['backend'] | default([]) | map('extract', hostvars, 'gpu_torch_report') | select('defined') | join(' | ') or 'nothing to report' }}"
+          - "  Speech packages: {{ groups['infrastructure'] | default([]) | map('extract', hostvars, 'tts_packages_report') | select('defined') | join(' | ') or 'not looked at' }}"
+          - "  Redis address: {{ redis_address_lines | default([]) | join(' | ') or 'nothing to report' }}"
           - "  Credential re-alignment: {{ internal_key_realign_lines | default([]) | join(' | ') or 'nothing pending' }}"
           - ""
 

@@ -14,7 +14,7 @@
           <option value="168">{{ $t('analytics.conversationFlow.last7Days') }}</option>
         </select>
         <button @click="runAnalysis" class="analyze-btn" :disabled="isLoading">
-          <i :class="isLoading ? 'fas fa-spinner fa-spin' : 'chart-line'"></i>
+          <Icon :name="isLoading ? 'spinner' : 'chart-line'" :spin="isLoading" />
           {{ isLoading ? $t('analytics.conversationFlow.analyzing') : $t('analytics.conversationFlow.analyze') }}
         </button>
       </div>
@@ -349,7 +349,7 @@ onMounted(() => {
   color: var(--text-primary);
 }
 
-.header-content h2 i {
+.header-content h2 .icon {
   color: var(--chart-cyan);
   margin-right: var(--spacing-2);
 }
@@ -429,7 +429,7 @@ onMounted(() => {
 
 .metric-icon.conversations {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .metric-icon.messages {
@@ -439,17 +439,17 @@ onMounted(() => {
 
 .metric-icon.satisfaction {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .metric-icon.satisfaction.medium {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .metric-icon.satisfaction.low {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .metric-icon.resolution {
@@ -505,7 +505,7 @@ onMounted(() => {
   color: var(--text-primary);
 }
 
-.panel-header h3 i {
+.panel-header h3 .icon {
   margin-right: var(--spacing-2);
   color: var(--chart-cyan);
 }
@@ -600,7 +600,8 @@ onMounted(() => {
   color: var(--text-secondary);
 }
 
-.intent-meta i {
+.intent-meta .icon,
+.flow-stats .stat .icon {
   margin-right: var(--spacing-1);
 }
 
@@ -637,8 +638,9 @@ onMounted(() => {
   border-radius: var(--radius-default);
 }
 
-.flow-step i {
-  font-size: 0.6rem;
+.flow-step .icon {
+  width: 0.6rem;
+  height: 0.6rem;
   color: var(--text-muted);
 }
 
@@ -650,10 +652,6 @@ onMounted(() => {
 .flow-stats .stat {
   font-size: var(--text-xs);
   color: var(--text-secondary);
-}
-
-.flow-stats .stat i {
-  margin-right: var(--spacing-1);
 }
 
 /* Bottleneck List */
@@ -702,17 +700,17 @@ onMounted(() => {
 
 .impact-badge.impact-high {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .impact-badge.impact-medium {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .impact-badge.impact-low {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .bottleneck-item .location {
@@ -785,17 +783,18 @@ onMounted(() => {
   color: var(--text-muted);
 }
 
-.empty-state i {
-  font-size: var(--text-3xl);
+.empty-state .icon {
+  width: var(--text-3xl);
+  height: var(--text-3xl);
   margin-bottom: var(--spacing-2);
 }
 
 .empty-state.success {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
-.empty-state.success i {
-  color: var(--color-success);
+.empty-state.success .icon {
+  color: var(--ok-fg);
 }
 
 .empty-state-full {
@@ -804,8 +803,9 @@ onMounted(() => {
   color: var(--text-muted);
 }
 
-.empty-state-full i {
-  font-size: var(--text-5xl);
+.empty-state-full .icon {
+  width: var(--text-5xl);
+  height: var(--text-5xl);
   margin-bottom: var(--spacing-4);
   color: var(--border-subtle);
 }
@@ -841,15 +841,15 @@ onMounted(() => {
 }
 
 .detail-item .value.success-high {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .detail-item .value.success-medium {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .detail-item .value.success-low {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .samples-section h4 {

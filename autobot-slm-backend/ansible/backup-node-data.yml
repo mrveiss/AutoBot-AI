@@ -63,8 +63,12 @@
     - name: Backup PostgreSQL databases
       block:
         - name: Create PostgreSQL backup
+          # pipefail: without it a failing pg_dumpall leaves a short file and this step is still green (#24395).
           ansible.builtin.shell: |
+            set -o pipefail
             su - {{ postgres_user }} -c "pg_dumpall --clean --if-exists" | gzip > {{ backup_path }}/postgresql-all.sql.gz
+          args:
+            executable: /bin/bash
           register: pg_backup
 
         - name: Get PostgreSQL backup size
@@ -166,41 +170,53 @@
     # =========================================================================
     # REDIS BACKUP
     # =========================================================================
-    - name: Check if Redis data exists
+    - name: Look for Redis data
       ansible.builtin.stat:
-        path: /var/lib/redis
-      register: redis_dir
+        path: "{{ item }}"
+      loop:
+        - /var/lib/redis-stack  # where roles/redis keeps it
+        - /var/lib/redis
+      register: redis_dirs
 
-    - name: Backup Redis RDB and AOF
+    - name: Backup Redis data
       block:
-        - name: Trigger Redis BGSAVE
-          ansible.builtin.command:
-            cmd: redis-cli BGSAVE
-          register: redis_save
-          ignore_errors: true
-          changed_when: false
+        # redis-cli has Redis make a new snapshot, receives it, and ends with an error when it does not get all of
+        # it (#24395). A BGSAVE would only be started here, and the file copied after a pause could be an older one.
+        # The credential is read as the nightly backup reads it (roles/redis/templates/redis-backup.sh.j2, #17932).
+        - name: Take a new Redis snapshot
+          ansible.builtin.shell: |
+            set -euo pipefail
+            env_file="{{ redis_backup_env_file | default('/etc/autobot/redis-backup.env') }}"
+            user=""
+            if [ -r "$env_file" ]; then
+              password="$(sed -n 's/^REDISCLI_AUTH=//p' "$env_file" | head -n 1)"
+              if [ -n "$password" ]; then
+                export REDISCLI_AUTH="$password"
+                user="$(sed -n 's/^REDIS_USERNAME=//p' "$env_file" | head -n 1)"
+              fi
+            fi
+            redis-cli -p {{ redis_port }} ${user:+--user "$user"} --rdb "{{ backup_path }}/dump.rdb"
+          args:
+            executable: /bin/bash
 
-        - name: Wait for BGSAVE to complete
-          ansible.builtin.wait_for:
-            timeout: 30
-          when: redis_save.rc == 0
+        - name: Look for the append-only file of an older Redis
+          ansible.builtin.stat:
+            path: /var/lib/redis/appendonly.aof
+          register: redis_aof
 
-        - name: Copy Redis dump files
+        - name: Copy the append-only file
           ansible.builtin.copy:
-            src: "{{ item }}"
-            dest: "{{ backup_path }}/{{ item | basename }}"
+            src: /var/lib/redis/appendonly.aof
+            dest: "{{ backup_path }}/appendonly.aof"
             remote_src: true
-          loop:
-            - /var/lib/redis/dump.rdb
-            - /var/lib/redis/appendonly.aof
-          ignore_errors: true
+          when: redis_aof.stat.exists
 
         - name: Update manifest with Redis info
           ansible.builtin.lineinfile:
             path: "{{ backup_path }}/manifest.yml"
             insertafter: "components:"
-            line: "  - name: redis\n    path: dump.rdb,appendonly.aof"
-      when: redis_dir.stat.exists
+            line: "  - name: redis\n    path: dump.rdb{{ ',appendonly.aof' if redis_aof.stat.exists else '' }}"
+      when: redis_dirs.results | selectattr('stat.exists') | list | length > 0
 
     # =========================================================================
     # CHROMADB BACKUP
@@ -347,7 +363,7 @@
           ║   {% if prometheus_dir.stat.exists %}✅{% else %}⏹️{% endif %} Prometheus metrics                            ║
           ║   {% if grafana_dir.stat.exists %}✅{% else %}⏹️{% endif %} Grafana dashboards                             ║
           ║   {% if sqlite_dbs.files | length > 0 %}✅{% else %}⏹️{% endif %} SQLite databases ({{ sqlite_dbs.files | length }})             ║
-          ║   {% if redis_dir.stat.exists %}✅{% else %}⏹️{% endif %} Redis data dumps                                ║
+          ║   {% if redis_dirs.results | selectattr('stat.exists') | list %}✅{% else %}⏹️{% endif %} Redis data dumps                                ║
           ║   {% if chromadb_dir.stat.exists %}✅{% else %}⏹️{% endif %} ChromaDB collections                            ║
           ║   {% if llm_models_dir.stat.exists and include_models %}✅{% else %}⏹️{% endif %} LLM models                                  ║
           ║   ✅ Configuration files                                    ║

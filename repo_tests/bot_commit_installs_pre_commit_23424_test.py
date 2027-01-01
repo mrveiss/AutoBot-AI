@@ -16,9 +16,13 @@ step. The second is only safe in an overlay over the shared suite venv; that is 
 
 A commit inside a fresh clone under ``$RUNNER_TEMP`` (the wiki job) has no repo hooks and is
 exempt, because its run step ``cd``s out of the checkout before committing.
+
+A job that commits on ``release`` is different (#24167): there the hook runs and refuses, as it should. Such a job
+belongs on a GitHub-hosted machine, whose workspace is new and holds no hook.
 """
 
 import re
+from fnmatch import fnmatchcase
 
 import pytest
 from repo_tests._paths import repo_root
@@ -34,6 +38,8 @@ _INTO_RUNNER_TEMP = re.compile(r'^cd\s+"?\$\{?RUNNER_TEMP')
 _PIP_PRE_COMMIT = re.compile(r"pip\s+install\b.*(?<![\w-])pre-commit(?![\w-])")
 _COMMAND_SEPARATOR = re.compile(r"&&|\|\||;|\n")
 _SETUP_PYTHON_CI = "./.github/actions/setup-python-ci"
+_RELEASE = "release"
+_HOSTED_MACHINE = re.compile(r"ubuntu-(latest|\d+\.\d+)")
 
 
 def _commands(run: str) -> list:
@@ -118,3 +124,70 @@ def test_the_matcher_reads_each_run_block_in_command_order():
     assert jobs_committing_without_pre_commit(cd_after_commit) == ["bot"], "a later cd exempts nothing before it"
     assert jobs_committing_without_pre_commit(cd_back) == ["bot"], "back in the checkout before the commit"
     assert jobs_committing_without_pre_commit(temp_one_line) == []
+
+
+def _starts_on_release(workflow: dict) -> bool:
+    """Whether a push to ``release`` starts *workflow*, which then has that branch checked out."""
+    triggers = workflow.get("on", workflow.get(True))  # YAML 1.1 reads a bare `on` as true
+    if not isinstance(triggers, dict):
+        return "push" in ([triggers] if isinstance(triggers, str) else triggers or [])
+    if "push" not in triggers:
+        return False
+    push = triggers["push"] or {}
+    if "branches" not in push:
+        return "tags" not in push  # no filter at all: every branch
+    patterns = push["branches"]
+    return any(fnmatchcase(_RELEASE, pattern) for pattern in ([patterns] if isinstance(patterns, str) else patterns))
+
+
+def _checks_out_release(job: dict) -> bool:
+    refs = (str((step.get("with") or {}).get("ref", "")) for step in job.get("steps") or [])
+    return any(ref.removeprefix("refs/heads/") == _RELEASE for ref in refs)
+
+
+def _commits_on_release(workflow: dict) -> dict:
+    """The jobs that make a commit in a checkout of ``release``, by id."""
+    started = _starts_on_release(workflow)
+    return {
+        job_id: job
+        for job_id, job in (workflow.get("jobs") or {}).items()
+        if (started or _checks_out_release(job))
+        and any("commit" in _step_events(step) for step in job.get("steps") or [])
+    }
+
+
+def release_commits_on_a_kept_workspace(workflow: dict) -> list:
+    """Job ids that commit on ``release`` and are not on a literal GitHub-hosted machine."""
+    jobs = _commits_on_release(workflow).items()
+    return [job_id for job_id, job in jobs if not _HOSTED_MACHINE.fullmatch(str(job.get("runs-on", "")).strip())]
+
+
+def test_a_job_that_commits_on_release_starts_from_an_empty_workspace():
+    seen, offenders = [], {}
+    for path in sorted(repo_root().glob(_WORKFLOW_GLOB)):
+        doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        seen += [path.name] if _commits_on_release(doc) else []
+        if bad := release_commits_on_a_kept_workspace(doc):
+            offenders[path.name] = bad
+    assert "release.yml" in seen, "the release job is not recognised - the matcher measured nothing"
+    assert not offenders, f"the branch guard refuses these commits on a self-hosted runner (#24167): {offenders}"
+
+
+@pytest.mark.parametrize(
+    ("trigger", "ref", "runs_on", "refused"),
+    [
+        ({"push": {"branches": ["release"]}}, "", "ubuntu-latest", False),
+        ({"push": {"branches": ["release"]}}, "", ["self-hosted", "autobot-heavy"], True),
+        ({"push": {"branches": ["release"]}}, "", "${{ vars.HEAVY_RUNNER == 'on' && 'x' || 'ubuntu-latest' }}", True),
+        ({"push": {"branches": ["main", "rel*"]}}, "", "self-hosted", True),
+        ({"push": None}, "", "self-hosted", True),  # no filter: every branch
+        ("push", "", "self-hosted", True),
+        ({"push": {"tags": ["v*"]}}, "", "self-hosted", False),
+        ({"push": {"branches": ["main"]}}, "", "self-hosted", False),
+        ({"schedule": [{"cron": "1 1 * * *"}]}, "release", "self-hosted", True),
+    ],
+)
+def test_the_release_matcher_reads_trigger_checkout_and_runner(trigger, ref, runs_on, refused):
+    steps = [{"uses": "actions/checkout@v7", "with": {"ref": ref}}, {"run": "git commit -m x"}]
+    job = {"runs-on": runs_on, "steps": steps}
+    assert release_commits_on_a_kept_workspace({True: trigger, "jobs": {"bot": job}}) == (["bot"] if refused else [])

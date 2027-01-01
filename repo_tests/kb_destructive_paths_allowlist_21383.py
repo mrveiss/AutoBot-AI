@@ -47,7 +47,11 @@ ALLOWLIST: dict[str, str] = {
         "NOT_KNOWLEDGE: deletes cache keys (knowledge query/embedding caches)"
     ),
     "autobot-backend/api/knowledge_rag.py": _BENCH,
-    "autobot-backend/knowledge/rag_benchmarks.py": _BENCH,
+    "autobot-backend/api/codebase_analytics/collection_retirement.py": (
+        "NOT_KNOWLEDGE: code-index collections derived from a repository (#24434): a run removes its own source's "
+        "superseded ones, a person's source delete removes that source's, and the old shared one goes only after a "
+        "#17038 approval"
+    ),
     "autobot-infrastructure/shared/scripts/utilities/migrate_redis_to_chromadb.py": (
         "NOT_KNOWLEDGE: deletes only the <collection>_migration_test collection of a dry run"
     ),

@@ -25,6 +25,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
 
+from .base_strategy import complexity_candidates
 from .complexity_scorer import TaskComplexityScorer
 from .tier_config import ComplexityResult, TierConfig, TierMetrics, disabled_route
 
@@ -162,13 +163,8 @@ class LatencyRouter:
     # ------------------------------------------------------------------ #
 
     def _candidates(self, complexity: ComplexityResult) -> List[str]:
-        # GH#9050 added a "trivial" tier below "simple"; requests scoring
-        # below the simple floor must remain eligible for the cheap model —
-        # before this check they fell through to the complex-only branch
-        # (issue #11834).
-        if complexity.is_trivial or complexity.is_simple:
-            return [self.config.models.simple, self.config.models.complex]
-        return [self.config.models.complex]
+        """Return eligible candidates given complexity floor."""
+        return complexity_candidates(self.config.models, complexity)
 
     def _lowest_latency(self, candidates: List[str]) -> str:
         if len(candidates) == 1:

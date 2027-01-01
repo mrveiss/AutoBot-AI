@@ -258,7 +258,7 @@ function cancel() {
 
 .pair-confirm-override-note {
   font-size: var(--text-xs);
-  color: var(--color-warning);
+  color: var(--warn-fg);
   margin: 0;
 }
 </style>

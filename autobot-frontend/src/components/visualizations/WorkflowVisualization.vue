@@ -21,7 +21,7 @@
           {{ statusText }}
         </div>
         <button @click="toggleLayout" class="layout-btn" :title="t('visualizations.workflowViz.toggleLayout')">
-          <i :class="layoutMode === 'horizontal' ? 'arrows-alt-v' : 'arrows-alt-h'"></i>
+          <Icon :name="layoutMode === 'horizontal' ? 'arrows-alt-v' : 'arrows-alt-h'" />
         </button>
         <button @click="fitToView" class="fit-btn" :title="t('visualizations.workflowViz.fitToView')">
           <Icon name="expand" />
@@ -267,6 +267,7 @@ import { formatDuration, createDateFormatter } from '@/utils/formatHelpers'
 import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getCssVar } from '@/composables/useCssVars'
+import { ownValue } from '@autobot/ui'
 
 const { t } = useI18n()
 
@@ -380,9 +381,7 @@ const statusText = computed(() => {
   }
 })
 
-const completedSteps = computed(() => {
-  return nodes.value.filter(n => n.status === 'completed').length
-})
+const completedSteps = computed(() => nodes.value.filter(n => n.status === 'completed').length)
 
 const totalSteps = computed(() => {
   return nodes.value.filter(n => n.type !== 'start' && n.type !== 'end').length
@@ -494,7 +493,7 @@ function formatStatus(status?: string): string {
     completed: t('visualizations.workflowViz.completed'),
     failed: t('visualizations.workflowViz.failed')
   }
-  return statusMap[status] || status.charAt(0).toUpperCase() + status.slice(1)
+  return ownValue(statusMap, status, status.charAt(0).toUpperCase() + status.slice(1))
 }
 
 const formatTime = createDateFormatter({ kind: 'time' })
@@ -576,7 +575,7 @@ defineExpose({
  */
 
 .workflow-visualization {
-  background: var(--bg-secondary-alpha);
+  background: var(--bg-card);
   border-radius: var(--radius-xl);
   padding: var(--spacing-5);
   border: 1px solid var(--border-subtle);
@@ -623,23 +622,23 @@ defineExpose({
 }
 
 .status-badge.pending {
-  background: var(--color-secondary-bg, rgba(100, 116, 139, 0.2));
-  color: var(--text-primary);
+  background: var(--idle-bg);
+  color: var(--idle-fg);
 }
 
 .status-badge.running {
-  background: var(--color-info-bg);
-  color: var(--color-info-light);
+  background: var(--info-bg);
+  color: var(--info-fg);
 }
 
 .status-badge.completed {
-  background: var(--color-success-bg);
-  color: var(--color-success-light);
+  background: var(--ok-bg);
+  color: var(--ok-fg);
 }
 
 .status-badge.failed {
-  background: var(--color-error-bg);
-  color: var(--color-error-light);
+  background: var(--bad-bg);
+  color: var(--bad-fg);
 }
 
 .layout-btn,
@@ -655,14 +654,14 @@ defineExpose({
 
 .layout-btn:hover,
 .fit-btn:hover {
-  background: var(--color-info-bg);
-  border-color: var(--chart-blue);
-  color: var(--chart-blue);
+  background: var(--bg-tertiary);
+  border-color: var(--border-default);
+  color: var(--text-primary);
 }
 
 .workflow-container {
   position: relative;
-  background: rgba(15, 23, 42, 0.5);
+  background: var(--bg-tertiary);
   border-radius: var(--radius-lg);
   overflow: hidden;
   min-height: 400px;
@@ -799,7 +798,7 @@ defineExpose({
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
-  background: rgba(30, 41, 59, 0.9);
+  background: var(--bg-card);
   padding: var(--spacing-2);
   border-radius: var(--radius-lg);
   border: 1px solid var(--border-subtle);
@@ -820,8 +819,8 @@ defineExpose({
 }
 
 .zoom-controls button:hover {
-  background: var(--color-info-bg);
-  color: var(--chart-blue);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
 }
 
 .zoom-level {
@@ -838,15 +837,15 @@ defineExpose({
   left: var(--spacing-4);
   width: 200px;
   height: var(--spacing-6);
-  background: rgba(30, 41, 59, 0.9);
+  background: var(--bar-track);
   border-radius: var(--radius-xl);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-default);
   overflow: hidden;
 }
 
 .progress-fill {
   height: 100%;
-  background: var(--chart-blue);
+  background: var(--bar);
   transition: width var(--duration-300) var(--ease-out);
 }
 
@@ -855,10 +854,13 @@ defineExpose({
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
+  padding: 0 var(--spacing-2);
+  border-radius: var(--radius-full);
+  background: var(--bg-card);
   font-size: var(--text-xs);
   color: var(--text-primary);
+  white-space: nowrap;
   font-weight: 500;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
 }
 
 /* Node details panel */
@@ -879,7 +881,7 @@ defineExpose({
   align-items: center;
   gap: var(--spacing-3);
   padding: var(--spacing-4);
-  background: var(--bg-tertiary-alpha);
+  background: var(--bg-tertiary);
   border-bottom: 1px solid var(--border-subtle);
 }
 
@@ -891,20 +893,14 @@ defineExpose({
   align-items: center;
   justify-content: center;
   font-size: var(--text-lg);
-  background: var(--color-info-bg);
+  border: var(--pill-b);
+  background: var(--info-bg);
+  color: var(--info-fg);
 }
 
-.details-icon.running {
-  background: var(--color-info-bg);
-}
+.details-icon.completed { background: var(--ok-bg); color: var(--ok-fg); }
 
-.details-icon.completed {
-  background: var(--color-success-bg);
-}
-
-.details-icon.failed {
-  background: var(--color-error-bg);
-}
+.details-icon.failed { background: var(--bad-bg); color: var(--bad-fg); }
 
 .details-title {
   flex: 1;
@@ -933,8 +929,8 @@ defineExpose({
 }
 
 .close-btn:hover {
-  background: var(--color-error-bg);
-  color: var(--color-error-light);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
 }
 
 .details-content {
@@ -946,7 +942,7 @@ defineExpose({
   justify-content: space-between;
   align-items: flex-start;
   padding: var(--spacing-2) var(--spacing-0);
-  border-bottom: 1px solid rgba(71, 85, 105, 0.3);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .detail-row:last-child {
@@ -965,12 +961,12 @@ defineExpose({
 }
 
 .detail-row .value.error {
-  color: var(--color-error-light);
+  color: var(--alert-text);
 }
 
 .detail-row .output {
   font-size: var(--text-xs);
-  background: rgba(15, 23, 42, 0.5);
+  background: var(--bg-tertiary);
   padding: var(--spacing-2);
   border-radius: var(--radius-default);
   margin-top: var(--spacing-1);

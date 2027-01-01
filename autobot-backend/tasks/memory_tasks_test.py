@@ -28,6 +28,13 @@ from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 import pytest
 
+
+@pytest.fixture(autouse=True)
+def _no_tombstone_lookup(monkeypatch):
+    """#23894: the writers ask Redis whether the chat was deleted; no test here is about that."""
+    monkeypatch.setattr("chat_history.conversation_tombstone.chat_was_deleted", AsyncMock(return_value=False))
+
+
 # ---------------------------------------------------------------------------
 # _async_write_verbatim
 # ---------------------------------------------------------------------------

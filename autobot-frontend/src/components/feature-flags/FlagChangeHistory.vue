@@ -33,11 +33,11 @@
         <Icon :name="getModeIcon(item.mode)" />
       </template>
       <template #title="{ item }">
-        <BaseBadge :variant="MODE_VARIANT[item.mode] ?? 'neutral'" size="sm" :label="getModeLabel(item.mode)" />
+        <BaseBadge :variant="ownValue(MODE_VARIANT, item.mode, 'neutral')" size="sm" :label="getModeLabel(item.mode)" />
       </template>
       <template #body="{ item }">
         <p class="m-0 mb-2 text-sm">{{ getActionText(item.mode) }}</p>
-        <div class="flex gap-5 text-xs text-tertiary">
+        <div class="flex gap-5 text-xs text-autobot-text-tertiary">
           <span class="flex items-center gap-1">
             <Icon name="user" />
             {{ item.changed_by || t('featureFlags.changeHistory.system') }}
@@ -70,7 +70,7 @@ import { useI18n } from 'vue-i18n';
 import type { EnforcementMode } from '@/utils/FeatureFlagsApiClient';
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue';
 import { createDateFormatter } from '@/utils/formatHelpers'
-import { BaseBadge, BaseTimeline, createRecencyFormatter } from '@autobot/ui'
+import { BaseBadge, BaseTimeline, createRecencyFormatter, ownValue } from '@autobot/ui'
 import type { TimelineStatus } from '@autobot/ui'
 import { computed } from 'vue'
 
@@ -110,7 +110,7 @@ const getModeLabel = (mode: EnforcementMode) => {
     log_only: t('featureFlags.changeHistory.modeLogOnly'),
     enforced: t('featureFlags.changeHistory.modeEnforced'),
   };
-  return labels[mode] || mode;
+  return ownValue(labels, mode, mode);
 };
 
 const getModeIcon = (mode: EnforcementMode): IconName => {
@@ -119,7 +119,7 @@ const getModeIcon = (mode: EnforcementMode): IconName => {
     log_only: 'clipboard-list',
     enforced: 'shield-alt',
   };
-  return icons[mode] || 'question';
+  return ownValue(icons, mode, 'question');
 };
 
 const getActionText = (mode: EnforcementMode) => {
@@ -128,7 +128,7 @@ const getActionText = (mode: EnforcementMode) => {
     log_only: t('featureFlags.changeHistory.actionLogOnly'),
     enforced: t('featureFlags.changeHistory.actionEnforced'),
   };
-  return texts[mode] || t('featureFlags.changeHistory.actionUpdated');
+  return ownValue(texts, mode, t('featureFlags.changeHistory.actionUpdated'));
 };
 
 const formatTimestamp = createDateFormatter({ locale: () => locale.value, intl: { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' } });

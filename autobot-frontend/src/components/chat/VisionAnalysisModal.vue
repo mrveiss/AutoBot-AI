@@ -204,7 +204,7 @@ onUnmounted(() => {
           @click="analyzeImage"
           :disabled="!selectedFile || processing"
         >
-          <i :class="processing ? 'fas fa-spinner fa-spin' : 'search'"></i>
+          <Icon :name="processing ? 'spinner' : 'search'" :spin="processing" />
           {{ processing ? $t('chat.vision.analyzing') : $t('chat.vision.analyzeImage') }}
         </BaseButton>
 
@@ -353,12 +353,12 @@ onUnmounted(() => {
   flex-direction: column;
   align-items: center;
   gap: var(--spacing-2);
-  color: var(--text-tertiary);
+  color: var(--text-muted);
 }
 
-.drop-placeholder i {
-  font-size: var(--text-4xl);
-  color: var(--text-muted);
+.drop-placeholder .icon {
+  width: var(--text-4xl);
+  height: var(--text-4xl);
 }
 
 .drop-placeholder p {
@@ -418,7 +418,7 @@ onUnmounted(() => {
 
 .btn-clear:hover {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* Options */
@@ -471,7 +471,7 @@ onUnmounted(() => {
   background: var(--color-error-bg);
   border: 1px solid var(--color-error-border, var(--color-error));
   border-radius: var(--radius-lg);
-  color: var(--color-error);
+  color: var(--alert-text);
   font-size: var(--text-sm);
 }
 
@@ -502,7 +502,7 @@ onUnmounted(() => {
   margin: var(--spacing-0);
   font-size: var(--text-sm);
   font-weight: 600;
-  color: var(--color-success);
+  color: var(--ok-fg);
   display: flex;
   align-items: center;
   gap: var(--spacing-1-5);

@@ -3,7 +3,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseModal, isHttpError } from '@autobot/ui'
+import { BaseButton, BaseModal, isHttpError } from '@autobot/ui'
 import { useTranscriberApi, type Recording } from '@/composables/transcriber/useTranscriberApi'
 import { createLogger } from '@/utils/debugUtils'
 
@@ -83,9 +83,9 @@ async function run() {
       <p v-if="message" role="alert">{{ message }}</p>
     </div>
     <template #actions>
-      <button type="button" class="btn btn-primary" :disabled="busy" @click="run">
+      <BaseButton class="rerun-run" :disabled="busy" @click="run">
         {{ t(needsConfirm ? 'transcriber.rerun.confirm' : 'transcriber.rerun.action') }}
-      </button>
+      </BaseButton>
     </template>
   </BaseModal>
 </template>

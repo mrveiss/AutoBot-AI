@@ -1422,7 +1422,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
           # The interpreter floor is not a test failure. Below Python 3.11 a
           # conftest that reaches one of these takes the whole group down at
           # COLLECT time -- before a single assertion runs:
-          #   - llc/scheduler/base.py refuses to import (asyncio.Task.cancelling)
+          #   - autobot_shared/poll_loop_scheduler.py refuses to import (asyncio.Task.cancelling)
           #   - enum.StrEnum does not exist (3.11+), which any module importing
           #     it propagates to every co-located test (#18058)
           # Each is matched as its own specific string, never as a bare
@@ -1431,7 +1431,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
           # pattern.
           floor_symptom=""
           if grep -q 'requires asyncio.Task.cancelling()' <<<"$group_output"; then
-            floor_symptom="llc/scheduler/base.py requires asyncio.Task.cancelling()"
+            floor_symptom="autobot_shared/poll_loop_scheduler.py requires asyncio.Task.cancelling()"
           elif grep -q "cannot import name 'StrEnum' from 'enum'" <<<"$group_output"; then
             floor_symptom="enum.StrEnum is 3.11+"
           fi

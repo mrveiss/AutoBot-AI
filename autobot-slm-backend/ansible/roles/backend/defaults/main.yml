@@ -16,9 +16,15 @@ backend_install_dir: "{{ autobot.base_dir }}/autobot-backend"
 # to catch (#15162). Defined here once, tasks reference the bare variable.
 code_source_dir: "{{ autobot.base_dir }}/code_source"
 backend_code_dir: "{{ backend_install_dir }}"  # Actual code location (can be overridden by playbook)
+# #23815: the folder of the installed config.yaml, <project root>/config, where ConfigManager reads.
+backend_config_home: "{{ autobot.base_dir }}/config"
 backend_shared_standalone_dir: "{{ autobot.base_dir }}/autobot_shared"  # Standalone PYTHONPATH copy used by workers (#3649)
 backend_log_dir: /var/log/autobot
 backend_data_dir: /var/lib/autobot
+
+# #19866: the files that declare components' run-time system packages, on the controller's checkout.
+backend_system_package_lists:
+  - "{{ role_path }}/../../../../autobot-backend/media/audio/system-packages.txt"
 
 # Deployment
 backend_repo_url: "https://github.com/mrveiss/AutoBot-AI.git"
@@ -85,7 +91,7 @@ celery_max_tasks_per_child: 1000  # Restart worker after N tasks (prevents memor
 
 # Redis connection
 backend_redis_host: "{{ redis_host | default('127.0.0.1') }}"
-backend_redis_port: "{{ redis_port | default(6379) }}"  # follows the server's (#17854)
+backend_redis_port: "{{ redis_port }}"  # follows the server's (#17854)
 backend_redis_password: ""
 # #16626: ACL username sent with backend_redis_password; "" renders `default` (#16668)
 backend_redis_username: ""
@@ -147,7 +153,7 @@ backend_slm_auth_tok: ""
 
 # LLM Configuration (Issue #858)
 backend_llm_provider: "ollama"  # Default LLM provider for all agents
-backend_llm_endpoint: "http://{{ backend_ollama_host | default('127.0.0.1') }}:{{ backend_ollama_port | default(11434) }}"  # #19861: backend_ollama_host from the wizard
+backend_llm_endpoint: "http://{{ backend_ollama_host | default(ollama_default_host) }}:{{ backend_ollama_port | default(ollama_default_port) }}"  # #19861: backend_ollama_host from the wizard
 backend_llm_model: "qwen3.5:9b"  # Default LLM model
 
 # Browser Worker connection (Playwright VM — leave empty for single-host deploys)
@@ -235,3 +241,5 @@ backend_model_prefetch_retry_delay: 30
 # #20082: how many times a failed CUDA torch install is retried, and the seconds between tries.
 backend_torch_install_retries: 2
 backend_torch_install_retry_delay: 30
+# #23757: true when the builtin update runs tasks/gpu_torch.yml, which then reports a failure and goes on.
+gpu_torch_update: false

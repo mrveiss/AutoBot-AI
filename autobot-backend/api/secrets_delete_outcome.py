@@ -133,6 +133,19 @@ def error_for(exc: BaseException) -> HTTPException | None:
     return None if code is None else fixed_refusal(code)
 
 
+def public_reason(exc: BaseException) -> str | None:
+    """The fixed text a chat reply may show for *exc*, or None when only the log may say more (#21900).
+
+    An ``HTTPException`` counts only with a coded detail (``{"code", "message"}``, such as the missing fields of an
+    infrastructure host): its message is fixed, while a plain detail could be any text.
+    """
+    if isinstance(exc, HTTPException):
+        coded = exc.detail if isinstance(exc.detail, dict) else {}
+        return coded.get("message") if "code" in coded else None
+    known = error_for(exc)
+    return known.detail if known else None
+
+
 def fixed_secret_error_for(exc: BaseException) -> HTTPException | None:
     """The fixed-text 403 / 404 for a refused or missing secret on an envelope route, or None (#21559).
 

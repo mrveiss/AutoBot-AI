@@ -7,9 +7,6 @@ frontend:autobot-frontend/src/components/chat/MCPPromptTemplatePicker.vue
 frontend:autobot-frontend/src/components/collaboration/index.ts
 frontend:autobot-frontend/src/components/examples/ThemingPatternExample.vue
 frontend:autobot-frontend/src/components/manpage/index.ts
-frontend:autobot-frontend/src/components/transcriber/ExportMenu.vue
-frontend:autobot-frontend/src/components/transcriber/KbPushButton.vue
-frontend:autobot-frontend/src/components/transcriber/SpeakerLabel.vue
 frontend:autobot-frontend/src/components/visualizations/index.ts
 frontend:autobot-frontend/src/composables/useAgentEvents.ts
 frontend:autobot-frontend/src/composables/useAnalyticsFetch.ts

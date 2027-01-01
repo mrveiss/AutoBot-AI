@@ -305,8 +305,6 @@ EXEMPT: dict[str, str] = {
 BASELINE: dict[str, int] = {
     "CHANGELOG.md": 11,
     "autobot-backend/README.md": 1,
-    "autobot-backend/resources/prompts/chat/installation_help.md": 1,
-    "autobot-backend/resources/prompts/chat/troubleshooting.md": 3,
     "autobot-backend/skills/builtin/bugfix/SKILL.md": 3,
     "autobot-backend/tests/test_prompt_manager.py": 1,
     "autobot-browser-worker/README.md": 1,
@@ -340,11 +338,7 @@ BASELINE: dict[str, int] = {
     "autobot-infrastructure/shared/config/grafana/dashboards/autobot-multi-machine.json": 44,
     "autobot-infrastructure/shared/config/grafana/grafana.ini": 1,
     "autobot-infrastructure/shared/mcp/tools/mcp-autobot-tracker/README.md": 3,
-    "autobot-infrastructure/shared/mcp/tools/mcp-autobot-tracker/correlate-unfinished-tasks.cjs": 1,
-    "autobot-infrastructure/shared/mcp/tools/mcp-autobot-tracker/generate-insights.cjs": 2,
-    "autobot-infrastructure/shared/mcp/tools/mcp-autobot-tracker/ingest-conversation.cjs": 1,
     "autobot-infrastructure/shared/mcp/tools/mcp-autobot-tracker/test_conversation.json": 1,
-    "autobot-infrastructure/shared/mcp/tools/mcp-autobot-tracker/validate-fixes.cjs": 7,
     "autobot-infrastructure/shared/scripts/bulletproof-frontend/README.md": 2,
     "autobot-infrastructure/shared/scripts/systemd/slm-admin-ui.service": 1,
     "autobot-infrastructure/shared/scripts/utilities/README-SECURITY.md": 4,
@@ -388,10 +382,32 @@ BASELINE: dict[str, int] = {
 }
 
 
+#: #16258: the web client's source names no build variable that holds a server address.
+CLIENT_SOURCE_DIRS = ("autobot-frontend/src/", "libs/autobot-ui/src/")
+_CLIENT_HOST_VAR = re.compile(r"\bVITE_[A-Z0-9_]*_(?:HOSTS?|HOSTNAMES?|IPS?|IPV[46])(?:_[A-Z0-9_]+)?\b")
+_CLIENT_TEST_PATH = re.compile(r"(?:/__tests__/|^autobot-frontend/src/test/|\.(?:test|spec|stories)\.[jt]s$)")
+
+
+def client_host_reads(base: pathlib.Path | None = None) -> list[str]:
+    """One problem per shipped client source file naming a ``VITE_*_HOST*``, ``*_HOSTNAME*`` or ``*_IP*`` variable."""
+    root = base or repo_root()
+    problems = []
+    for rel in tracked_files(root):
+        if not rel.startswith(CLIENT_SOURCE_DIRS) or not rel.endswith((".ts", ".js", ".vue")):
+            continue
+        if _CLIENT_TEST_PATH.search(rel):
+            continue
+        text = scannable_text(root / rel) or ""
+        names = sorted(set(_CLIENT_HOST_VAR.findall(text)))
+        if names:
+            problems.append(f"{rel}: names {', '.join(names)}; server addresses come from the backend (#16258)")
+    return problems
+
+
 def audit(base: pathlib.Path | None = None) -> tuple[list[str], int]:
     """(problems, files reached)."""
     counts, reached, unreadable = uncovered_counts(base)
-    problems: list[str] = []
+    problems: list[str] = client_host_reads(base)
 
     for entry in unreadable:
         problems.append(

@@ -31,8 +31,6 @@ Usage:
     else:
         # Skip this source
         ...
-
-Related: Issue #206
 """
 
 import asyncio
@@ -44,6 +42,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Dict
 
+from autobot_shared.log_url import url_without_query
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from autobot_shared.time_utils import utc_timestamp
@@ -440,6 +439,7 @@ class CaptchaHumanLoop:
         """
         captcha_id = str(uuid.uuid4())
         start_time = time.monotonic()
+        url = url_without_query(url)  # published to every client and stored; the person solves it on the page
         logger.info("Handling CAPTCHA at %s (type: %s)", url, captcha_type)
 
         try:
@@ -513,7 +513,7 @@ class CaptchaHumanLoop:
                 "timestamp": utc_timestamp(),
                 "message": f"CAPTCHA detected at {url}. Please solve manually via VNC.",
             },
-            persist=PersistStrategy.NONE,
+            persist=PersistStrategy.BOTH,
         )
 
     async def _notify_captcha_timeout(self, captcha_id: str, url: str) -> None:
@@ -527,7 +527,7 @@ class CaptchaHumanLoop:
                 "timestamp": utc_timestamp(),
                 "message": f"CAPTCHA resolution timed out for {url}. Source will be skipped.",
             },
-            persist=PersistStrategy.NONE,
+            persist=PersistStrategy.BOTH,
         )
 
     async def _notify_captcha_resolved(self, captcha_id: str, url: str, status: CaptchaResolutionStatus) -> None:
@@ -541,7 +541,7 @@ class CaptchaHumanLoop:
                 "status": status.value,
                 "timestamp": utc_timestamp(),
             },
-            persist=PersistStrategy.NONE,
+            persist=PersistStrategy.BOTH,
         )
 
     def get_pending_captchas(self) -> Dict[str, Any]:

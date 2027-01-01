@@ -25,6 +25,7 @@ from autobot_shared.ai_lines import VERIFIED_COMPANY_KEY
 from autobot_shared.env_utils import env_int
 from autobot_shared.error_boundaries import error_boundary, get_error_boundary_manager
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.prompt_rules import framed_tool_output
 from browser_tool_prompt import render_tool_name_reminder_lines
 from chat_history.conversation_tombstone import get_chat_async_redis
 from chat_workflow.generation_timing import log_generation_timing
@@ -58,7 +59,7 @@ from chat_workflow.tool_call_grammar import (
     normalize_tool_call_text,
     strip_unparsed_tool_tags,
 )
-from chat_workflow.tool_call_loop import framed_tool_output
+from chat_workflow.typed_values import mask_replies
 from constants.api_constants import PATH_OLLAMA_GENERATE
 from constants.ttl_constants import TTL_24_HOURS
 from llm_shared.run_credentials import llm_principal_scope_for
@@ -88,7 +89,7 @@ from .session_handler import SessionHandlerMixin
 from .session_role import resolve_auth_role, stamp_verified_identity
 from .thought_markers import detect_content_type, find_last_tag_positions, find_new_segment_start, may_change_segment
 from .tool_handler import ToolHandlerMixin
-from .turn_control import LlmCallTimeout, capped_llm_post, stream_graph_turn, stream_legacy_turn
+from .turn_control import TURN_ENDS, LlmCallTimeout, capped_llm_post, failed_turn, stream_graph_turn, stream_legacy_turn
 from .turn_identity import start_pre_compact_hook, start_stop_hook
 from .vision_capability import image_fits_budget, model_name_suggests_vision, resolve_model_supports_vision
 
@@ -1962,7 +1963,6 @@ before summarizing.
         """
         from chat_workflow.llm_handler import _emit_before_tool_parse
 
-        # Emit BEFORE_TOOL_PARSE hook to allow extensions to inspect/modify response
         modified_response = await _emit_before_tool_parse(llm_response, session_id, context or {})
 
         has_tool_call_tag = "<TOOL_CALL" in modified_response or "<tool_call" in modified_response
@@ -1970,7 +1970,7 @@ before summarizing.
             "[Issue #651] Iteration %d: Response has TOOL_CALL tag: %s, snippet: %s",
             iteration,
             has_tool_call_tag,
-            modified_response[:500].replace("\n", " "),
+            mask_replies([modified_response])[0][:500].replace("\n", " "),  # #24000
         )
 
         # Issue #716: On first iteration, defer tool execution for plan-first
@@ -2858,7 +2858,7 @@ before summarizing.
             async for item in self._run_llm_iterations(http_client, ctx):
                 yield item
 
-        except LlmCallTimeout:
+        except TURN_ENDS:
             raise  # turn control classifies it (timeout log + TIMEOUT_MESSAGE), #23508
 
         except Exception as error:
@@ -3618,7 +3618,7 @@ before summarizing.
         except LlmCallTimeout:
             raise  # turn control classifies it (timeout log + TIMEOUT_MESSAGE), #23508
         except Exception as e:
-            yield self._create_processing_error_message(session_id, e, workflow_messages)
+            yield await failed_turn(self, session_id, e, workflow_messages)
 
     async def resume_graph(
         self,

@@ -294,7 +294,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { createRecencyFormatter } from '@autobot/ui'
+import { createRecencyFormatter, ownValue } from '@autobot/ui'
 import { useNotificationBus } from '@/composables/useNotificationBus'
 import { useExpansion } from '@/composables/useExpansion'
 import apiClient from '@/utils/ApiClient'
@@ -438,7 +438,7 @@ function getSeverityIcon(severity: string): string {
     warn: '🟡',
     info: '🔵'
   }
-  return icons[severity] || '⚪'
+  return ownValue(icons, severity, '⚪')
 }
 
 function getCategoryIcon(category: string): string {
@@ -449,7 +449,7 @@ function getCategoryIcon(category: string): string {
     debug: '🐛',
     docs: '📝'
   }
-  return icons[category] || '📋'
+  return ownValue(icons, category, '📋')
 }
 
 function getCategoryName(category: string): string {
@@ -793,7 +793,7 @@ onMounted(() => {
   align-items: center;
   gap: var(--spacing-2);
   font-size: var(--text-xs);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 /* Config Panel */
@@ -919,17 +919,17 @@ onMounted(() => {
 
 .severity-indicator.block {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .severity-indicator.warn {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .severity-indicator.info {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 /* History Panel */
@@ -991,7 +991,7 @@ onMounted(() => {
 
 .stat.failed {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .stat.duration {

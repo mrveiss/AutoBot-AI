@@ -46,21 +46,22 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, ClassVar, Dict, FrozenSet, List
 
-from pydantic import AliasChoices, BeforeValidator, Field, field_validator
+from pydantic import AliasChoices, BeforeValidator, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from autobot_shared import deployment_profile as _profile  # #19315/#19316: environment/mode/debug home
 from autobot_shared import postgres_identity as _pg
-from autobot_shared.env_utils import env_int_clamped
+from autobot_shared.env_utils import env_flag, env_int_clamped
 from autobot_shared.log_dir import DEFAULT_LOG_LEVEL, LOGS_DIR_DEFAULT, resolve_logs_dir
 from autobot_shared.paths import install_base_dir, project_root
 from autobot_shared.secret_redaction import RedactedReprMixin
 from autobot_shared.ssot_chat_graph_settings import ChatGraphSettings
-from autobot_shared.ssot_checked_values import LowerCase, PositiveSecondsSettings
+from autobot_shared.ssot_checked_values import LowerCase, PortNumberSettings, PositiveSecondsSettings
 from autobot_shared.ssot_claude_cli import ClaudeCliSettings
 from autobot_shared.ssot_company_os_flags import CompanyOsFeatureFlags
 from autobot_shared.ssot_llm_oauth_config import LlmOAuthConfig
 from autobot_shared.ssot_misc_settings import MiscSplitSettings
+from autobot_shared.ssot_ollama_host import OllamaAddressSettings, apply_ollama_address, without_blank_ollama_host
 from autobot_shared.ssot_paths import ssot_env_file
 from autobot_shared.ssot_reachable_host import HostOrDefault
 from autobot_shared.ssot_role_mirrors import (  # #19319: SSOT defaults an Ansible role mirrors
@@ -99,36 +100,32 @@ INSTRUCTION_MODEL = "mistral:7b-instruct"  # RAG, entity extraction, instruction
 SYSTEM_MODEL = "dolphin-llama3:8b"  # System commands, security (uncensored)
 QUALITY_MODEL = DEFAULT_LLM_MODEL  # User-facing chat, research, code analysis
 
-# Truthy env-var values — shared by every boolean flag below.
-_TRUE_VALUES = {"1", "true", "yes"}
 MIN_LLM_TIMEOUT_SECONDS = 1  # the int views of TimeoutConfig.llm (#17419) never round a sub-second value to 0
 # Best-of-N plan selection (#10583)
 # AUTOBOT_PLAN_BEST_OF_N_ENABLED=true  → opt-in path (default: off)
 # AUTOBOT_PLAN_BEST_OF_N_COUNT=3       → number of candidate plans (default: 3, max: 5)
-PLAN_BEST_OF_N_ENABLED: bool = os.environ.get("AUTOBOT_PLAN_BEST_OF_N_ENABLED", "false").lower() in _TRUE_VALUES
+PLAN_BEST_OF_N_ENABLED: bool = env_flag("AUTOBOT_PLAN_BEST_OF_N_ENABLED")
 # Reuse the shared env_int_clamped helper (safe-parse — no import-time crash on
 # bad input — + clamp); do NOT reimplement it locally (#11022 audit follow-up).
 PLAN_BEST_OF_N_COUNT: int = env_int_clamped("AUTOBOT_PLAN_BEST_OF_N_COUNT", 3, 2, 5)
 
 # #10602: ClaimVerifier wiring — adds KB RAG + optional research-agent LLM call per claim.
 # Default OFF because it adds latency/cost; set AUTOBOT_CLAIM_VERIFICATION_ENABLED=true to opt in.
-CLAIM_VERIFICATION_ENABLED: bool = os.environ.get("AUTOBOT_CLAIM_VERIFICATION_ENABLED", "false").lower() in _TRUE_VALUES
+CLAIM_VERIFICATION_ENABLED: bool = env_flag("AUTOBOT_CLAIM_VERIFICATION_ENABLED")
 
 # #10602: Self-improvement write path — pure plumbing, no extra LLM calls until outcomes exist.
 # Default ON.  Set AUTOBOT_SELF_IMPROVEMENT_ENABLED=false to disable.
-SELF_IMPROVEMENT_ENABLED: bool = os.environ.get("AUTOBOT_SELF_IMPROVEMENT_ENABLED", "true").lower() in _TRUE_VALUES
+SELF_IMPROVEMENT_ENABLED: bool = env_flag("AUTOBOT_SELF_IMPROVEMENT_ENABLED", True)
 
 # #11015: Planning context (learned-strategy + similar-trajectory retrieval) at plan time.
 # Kill-switch for the always-on ChromaDB/Redis I/O added by #10580/#10581 — set
 # AUTOBOT_PLANNING_CONTEXT_ENABLED=false to disable the retrieval entirely (e.g. when
 # the vector store is cold/slow). Default ON to preserve the shipped behaviour.
-PLANNING_CONTEXT_ENABLED: bool = os.environ.get("AUTOBOT_PLANNING_CONTEXT_ENABLED", "true").lower() in _TRUE_VALUES
+PLANNING_CONTEXT_ENABLED: bool = env_flag("AUTOBOT_PLANNING_CONTEXT_ENABLED", True)
 
 # #10602: Subagent reflection pass — adds LLM score + optional revision per task.
 # Default OFF; set AUTOBOT_SUBAGENT_REFLECTION_ENABLED=true to opt in.
-SUBAGENT_REFLECTION_ENABLED: bool = (
-    os.environ.get("AUTOBOT_SUBAGENT_REFLECTION_ENABLED", "false").lower() in _TRUE_VALUES
-)
+SUBAGENT_REFLECTION_ENABLED: bool = env_flag("AUTOBOT_SUBAGENT_REFLECTION_ENABLED")
 
 
 class RedactedSettings(RedactedReprMixin, BaseSettings):
@@ -175,9 +172,10 @@ class VMConfig(RedactedSettings):
     tts: str = Field(default="127.0.0.1", alias="AUTOBOT_TTS_WORKER_HOST")
     slm: str = Field(default="127.0.0.1", alias="AUTOBOT_SLM_HOST")  # Issue #768, #2953
     ollama: HostOrDefault = Field(default="127.0.0.1", alias="AUTOBOT_OLLAMA_HOST")
+    _blank_ollama_host = model_validator(mode="before")(without_blank_ollama_host)  # blank is unset (#18357)
 
 
-class PortConfig(RedactedSettings):
+class PortConfig(RedactedSettings, PortNumberSettings):
     """Service port configuration."""
 
     model_config = SettingsConfigDict(env_file=ssot_env_file(), env_file_encoding="utf-8", extra="ignore")
@@ -911,7 +909,7 @@ class CacheL2Config(RedactedSettings):
         alias="AUTOBOT_KB_DEDUP_THRESHOLD",
         description=(
             "Cosine similarity threshold for KB fact deduplication (0.5-1.0). "
-            "Facts whose nearest ChromaDB neighbour exceeds this score are skipped."
+            "Applies where a caller asks for it: a single fact whose nearest neighbour exceeds this score is skipped."
         ),
     )
 
@@ -1069,7 +1067,7 @@ class PermissionMode(str, Enum):
     - ACCEPT_EDITS: Auto-approve file edit operations for session
     - PLAN: Read-only mode - no modifications allowed
     - DONT_ASK: Auto-approve all commands (ADMIN ONLY - dangerous)
-    - BYPASS: Skip all security checks (ADMIN ONLY - very dangerous)
+    - BYPASS: Skip every question; deny rules still refuse (ADMIN ONLY)
     """
 
     DEFAULT = "default"
@@ -1140,9 +1138,9 @@ class PermissionConfig(RedactedSettings):
 
     # Permission rules file path (relative to project root)
     rules_file: str = Field(
-        default="config/permission_rules.yaml",
+        default="",
         alias="AUTOBOT_PERMISSION_RULES_FILE",
-        description="Path to permission rules YAML file",
+        description="Extra permission rules YAML file, added to the base ruleset",
     )
 
     # Admin-only modes - users without admin role cannot use these
@@ -1642,7 +1640,6 @@ class MiscConfig(RedactedSettings, MiscSplitSettings):
     meta_agent_llm_model: str = Field(default="", alias="AUTOBOT_META_AGENT_LLM_MODEL")
     meta_agent_max_module_lines: int = Field(default=500, alias="AUTOBOT_META_AGENT_MAX_MODULE_LINES")
     meta_agent_test_timeout: int = Field(default=60, alias="AUTOBOT_META_AGENT_TEST_TIMEOUT")
-    ollama_url: str = Field(default="", alias="AUTOBOT_OLLAMA_URL")
     postgres_db: str = Field(default=_pg.USERS_DB_NAME, alias="AUTOBOT_POSTGRES_DB")  # #19320
     postgres_host: str = Field(default=_pg.USERS_DB_HOST, alias="AUTOBOT_POSTGRES_HOST")  # #19320
     postgres_password: str = Field(default="", alias="AUTOBOT_POSTGRES_PASSWORD")
@@ -1791,8 +1788,6 @@ class MiscConfig(RedactedSettings, MiscSplitSettings):
     nous_api_base_url: str = Field(default="", alias="NOUS_API_BASE_URL")
     nous_api_key: str = Field(default="", alias="NOUS_API_KEY")
     nous_default_model: str = Field(default="", alias="NOUS_DEFAULT_MODEL")
-    ollama_host: str = Field(default="127.0.0.1", alias="OLLAMA_HOST")
-    ollama_url: str = Field(default="", alias="OLLAMA_URL")  # type: ignore[no-redef]  # GH#7105
     openai_api_base_url: str = Field(default="", alias="OPENAI_API_BASE_URL")
     openrouter_api_base_url: str = Field(default="", alias="OPENROUTER_API_BASE_URL")
     openrouter_api_key: str = Field(default="", alias="OPENROUTER_API_KEY")
@@ -1817,11 +1812,9 @@ class MiscConfig(RedactedSettings, MiscSplitSettings):
         default=SERVICE_AUTH_ENFORCEMENT_MODE_DEFAULT,
         alias="SERVICE_AUTH_ENFORCEMENT_MODE",
         description=(
-            "Master switch for service-auth enforcement, compared case-insensitively "
-            "against the literal 'true'. ANY other value - including the empty "
-            "string - explicitly DISABLES enforcement and selects LOGGING MODE: "
-            "unauthenticated service calls are logged and allowed through. "
-            "Issue #13335."
+            "Master switch for service-auth enforcement, on by default. 0/false/no/off "
+            "DISABLES it and selects LOGGING MODE: unauthenticated service calls are "
+            "logged and allowed through. Blank or unreadable keeps it on. Issue #13335."
         ),
     )
     service_auth_override_token: str = Field(default="", alias="SERVICE_AUTH_OVERRIDE_TOKEN")
@@ -2160,6 +2153,7 @@ class AutoBotConfig(RedactedSettings):
     vm: VMConfig = Field(default_factory=VMConfig)
     port: PortConfig = Field(default_factory=PortConfig)
     llm: LLMConfig = Field(default_factory=LLMConfig)
+    ollama_inputs: OllamaAddressSettings = Field(default_factory=OllamaAddressSettings)
     timeout: TimeoutConfig = Field(default_factory=TimeoutConfig)
     redis: RedisConfig = Field(default_factory=RedisConfig)
     cache: CacheConfig = Field(default_factory=CacheConfig)
@@ -2278,6 +2272,12 @@ class AutoBotConfig(RedactedSettings):
         ),
     )
 
+    @model_validator(mode="after")
+    def _resolve_ollama_host(self) -> "AutoBotConfig":
+        """``llm.ollama_endpoint`` takes the URL to dial; ``vm.ollama`` and ``port.ollama`` the node (#18357)."""
+        apply_ollama_address(self)
+        return self
+
     # Issue #858: Handle PORT env var from uvicorn without breaking port config
     @field_validator("port", mode="before")
     @classmethod
@@ -2321,17 +2321,8 @@ class AutoBotConfig(RedactedSettings):
 
     @property
     def ollama_url(self) -> str:
-        """
-        Get the full Ollama API URL.
-
-        Uses llm.ollama_endpoint if configured, otherwise constructs from vm.ollama + port.ollama.
-        This allows flexibility: use the configured endpoint or build from host/port.
-        """
-        # If ollama_endpoint is set and not the default, use it directly
-        if self.llm.ollama_endpoint and self.llm.ollama_endpoint != "http://127.0.0.1:11434":
-            return self.llm.ollama_endpoint
-        # Otherwise construct from VM config (allows using different Ollama host)
-        return f"http://{self.vm.ollama}:{self.port.ollama}"
+        """The Ollama URL clients dial, resolved at load by ``ssot_ollama_host`` (#18357)."""
+        return self.llm.ollama_endpoint
 
     def get_ollama_url_for_model(self, model_name: str) -> str:
         """Get Ollama base URL routed by model name (#1070)."""

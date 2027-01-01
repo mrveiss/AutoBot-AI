@@ -33,6 +33,14 @@
     <div v-if="!companyId" class="state-msg">{{ $t('llc.approvals.selectCompany') }}</div>
 
     <template v-else>
+      <BaseAlert v-if="loadFailed" variant="error" :message="$t('llc.approvals.loadFailed')" data-testid="approvals-load-error">
+        <template #actions>
+          <BaseButton variant="secondary" size="sm" :disabled="isLoading" @click="fetchApprovals">{{ $t('llc.board.retry') }}</BaseButton>
+        </template>
+      </BaseAlert>
+
+      <BaseAlert v-if="reloadNeeded" variant="warning" :message="$t('approvals.version.reload')" data-testid="approval-reload" />
+
       <!-- Filters -->
       <div class="inbox-filters">
         <select v-model="filters.type" class="filter-select">
@@ -51,40 +59,50 @@
       <!-- Pending Tab -->
       <div v-if="activeTab === 'pending'" class="approval-list">
         <div v-if="isLoading" class="state-msg">{{ $t('llc.approvals.loading') }}</div>
-        <div v-else-if="filteredPending.length === 0" class="state-msg">{{ $t('llc.approvals.noPending') }}</div>
+        <ListEmptyState
+          v-else-if="pendingCount === 0 && !loadFailed"
+          icon="check-circle"
+          :title="$t('llc.approvals.noPending')"
+          :message="$t('llc.approvals.noPendingHint')"
+          :action-label="$t('llc.approvals.seeActivity')"
+          data-testid="approvals-pending-empty"
+          @action="router.push({ name: 'llc-activity', params: { companyId } })"
+        />
+        <ListEmptyState v-else-if="pendingCount > 0 && filteredPending.length === 0" icon="search" :title="$t('llc.approvals.noMatch')" data-testid="approvals-pending-no-match" />
         <div
           v-for="item in filteredPending"
           :key="item.id"
           class="approval-card"
+          :id="`inbox-card-${item.id}`"
+          data-approval-card
+          tabindex="-1"
         >
+          <ApprovalChangedNotice v-if="versions.changed(item)" :fields="versions.changedFields(item)" @read="details.read(item)" />
           <div class="card-header">
             <span class="type-badge" :class="`type-${item.type}`">{{ formatType(item.type) }}</span>
             <span class="card-meta">{{ $t('llc.approvals.requestedBy', { id: requesterText(item) }) }}</span>
             <span class="card-meta">{{ formatDateTime(item.created_at) || '—' }}</span>
           </div>
 
-          <div class="payload-section">
-            <button class="toggle-payload" @click="togglePayload(item.id)">
-              {{ expandedPayloads.has(item.id) ? $t('llc.approvals.hidePayload') : $t('llc.approvals.showPayload') }}
-            </button>
-            <pre v-if="expandedPayloads.has(item.id)" class="payload-json">{{ formatJson(item.payload) }}</pre>
-          </div>
+          <ApprovalDetails :open="details.isOpen(item)" :content="item.payload" @toggle="details.toggle(item.id)" />
+          <p v-if="approveBlocked(item)" :id="`inbox-reason-${item.id}`" class="card-meta">{{ $t('approvals.details.openToApprove') }}</p>
 
           <div class="card-actions">
             <BaseButton variant="success" size="sm"
-              :disabled="processing.has(item.id)"
+              :disabled="processing.has(item.id) || versions.changed(item) || approveBlocked(item)"
+              :aria-describedby="approveBlocked(item) ? `inbox-reason-${item.id}` : undefined"
               @click="decide(item.id, 'approved')"
             >
               {{ $t('llc.approvals.approve') }}
             </BaseButton>
             <BaseButton variant="error" size="sm"
-              :disabled="processing.has(item.id)"
+              :disabled="processing.has(item.id) || versions.changed(item)"
               @click="openDecisionNote(item.id, 'rejected')"
             >
               {{ $t('llc.approvals.reject') }}
             </BaseButton>
             <BaseButton variant="warning" size="sm"
-              :disabled="processing.has(item.id)"
+              :disabled="processing.has(item.id) || versions.changed(item)"
               @click="openDecisionNote(item.id, 'changes_requested')"
             >
               {{ $t('llc.approvals.requestChanges') }}
@@ -101,7 +119,7 @@
             <div class="note-actions">
               <BaseButton variant="secondary" @click="noteTarget = null">{{ $t('llc.approvals.cancel') }}</BaseButton>
               <BaseButton
-                :disabled="!decisionNote.trim() || processing.has(item.id)"
+                :disabled="!decisionNote.trim() || processing.has(item.id) || versions.changed(item)"
                 @click="submitWithNote(item.id)"
               >
                 {{ $t('llc.approvals.confirm') }}
@@ -114,7 +132,8 @@
       <!-- History Tab -->
       <div v-if="activeTab === 'history'" class="approval-list">
         <div v-if="isLoading" class="state-msg">{{ $t('llc.approvals.loading') }}</div>
-        <div v-else-if="filteredHistory.length === 0" class="state-msg">{{ $t('llc.approvals.noHistory') }}</div>
+        <ListEmptyState v-else-if="historyItems.length === 0 && !loadFailed" icon="history" :title="$t('llc.approvals.noHistory')" data-testid="approvals-history-empty" />
+        <ListEmptyState v-else-if="historyItems.length > 0 && filteredHistory.length === 0" icon="search" :title="$t('llc.approvals.noMatch')" data-testid="approvals-history-no-match" />
         <div
           v-for="item in filteredHistory"
           :key="item.id"
@@ -126,12 +145,7 @@
             <span class="card-meta">{{ $t('llc.approvals.decidedBy', { id: item.decided_by_agent_id ?? '—' }) }}</span>
             <span class="card-meta">{{ formatDateTime(item.decided_at ?? item.updated_at) || '—' }}</span>
           </div>
-          <div class="payload-section">
-            <button class="toggle-payload" @click="togglePayload(item.id)">
-              {{ expandedPayloads.has(item.id) ? $t('llc.approvals.hidePayload') : $t('llc.approvals.showPayload') }}
-            </button>
-            <pre v-if="expandedPayloads.has(item.id)" class="payload-json">{{ formatJson(item.payload) }}</pre>
-          </div>
+          <ApprovalDetails :open="details.isToggledOpen(item.id)" :content="item.payload" @toggle="details.toggle(item.id)" />
         </div>
       </div>
     </template>
@@ -139,12 +153,17 @@
 </template>
 
 <script setup lang="ts">
-import { BaseButton } from '@autobot/ui'
+import { BaseAlert, BaseButton } from '@autobot/ui'
+import ListEmptyState from '@/components/llc/ListEmptyState.vue'
+import ApprovalChangedNotice from '@/components/approvals/ApprovalChangedNotice.vue'
+import ApprovalDetails from '@/components/approvals/ApprovalDetails.vue'
 import StuckFileCleanupPanel from '@/components/llc/StuckFileCleanupPanel.vue'
 import WaitingForYou from '@/components/approvals/WaitingForYou.vue'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useApiClient } from '@/plugins/api'
+import { focusCard, useApprovalDetails, useApprovalVersions, useReloadNotice } from '@/composables/useApprovalVersions'
+import { needsDetails, readDecisionFailure, versionBody, type Versioned } from '@/utils/approvalVersion'
 import { createLogger } from '@/utils/debugUtils'
 import { formatDateTime } from '@/utils/formatHelpers'
 import { useI18n } from 'vue-i18n'
@@ -154,6 +173,7 @@ import type { components } from '@/types/generated/api'
 const logger = createLogger('ApprovalsInbox')
 const api = useApiClient()
 const route = useRoute()
+const router = useRouter()
 const { t } = useI18n()
 const { showToast } = useNotificationBus()
 
@@ -166,13 +186,13 @@ const APPROVAL_TYPES = [
 ]
 
 // #11367: derive from the generated OpenAPI schema.
-type Approval = components['schemas']['ApprovalResponse']
+type Approval = Versioned<components['schemas']['ApprovalResponse']>
 
 const approvals = ref<Approval[]>([])
 const isLoading = ref(false)
 const activeTab = ref<'pending' | 'history'>('pending')
-const expandedPayloads = ref<Set<string>>(new Set())
 const processing = ref<Set<string>>(new Set())
+const loadFailed = ref(false)
 const filters = ref({ type: '', status: '', search: '' })
 const noteTarget = ref<{ id: string; decision: string } | null>(null)
 const decisionNote = ref('')
@@ -180,6 +200,12 @@ const decisionNote = ref('')
 const pendingItems = computed(() => approvals.value.filter(a => a.status === 'pending'))
 const historyItems = computed(() => approvals.value.filter(a => a.status !== 'pending'))
 const pendingCount = computed(() => pendingItems.value.length)
+
+// #23882: a poll or a refused decision can replace a card; it then waits to be read again.
+const versions = useApprovalVersions(() => pendingItems.value)
+const { needReload, reloadNeeded } = useReloadNotice(() => pendingItems.value)
+const details = useApprovalDetails(versions)
+const approveBlocked = (a: Approval) => needsDetails(a.type, a.payload) && !details.wasOpened(a.id)
 
 const filteredPending = computed(() => {
   return pendingItems.value.filter(a => {
@@ -208,25 +234,11 @@ function formatType(val: string) {
   return val.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
 }
 
-// A request may carry a display label for its requester (#20521); the requester id itself is the verified `user:<id>`.
+// The id is the verified requester (`user:<id>`); a label is only what the request called itself (#20521).
 function requesterText(a: Approval): string {
-  const label = a.payload?.requested_label
-  return typeof label === 'string' && label ? label : a.requested_by_agent_id
-}
-
-function formatJson(payload: Record<string, unknown>) {
-  try {
-    return JSON.stringify(payload, null, 2)
-  } catch {
-    return String(payload)
-  }
-}
-
-function togglePayload(id: string) {
-  const next = new Set(expandedPayloads.value)
-  if (next.has(id)) next.delete(id)
-  else next.add(id)
-  expandedPayloads.value = next
+  const id = a.requested_by_agent_id
+  const name = a.payload?.requested_label
+  return typeof name === 'string' && name ? t('approvals.requester.named', { id, name }) : id
 }
 
 function openDecisionNote(id: string, decision: string) {
@@ -234,7 +246,8 @@ function openDecisionNote(id: string, decision: string) {
   decisionNote.value = ''
 }
 
-async function decide(id: string, decision: string, note?: string) {
+/** False when nothing was decided and the request may still be there; the typed note is then kept. */
+async function decide(id: string, decision: string, note?: string): Promise<boolean> {
   const next = new Set(processing.value)
   next.add(id)
   processing.value = next
@@ -242,11 +255,13 @@ async function decide(id: string, decision: string, note?: string) {
     await api.post<unknown>(`/api/llc/approvals/${id}/decide`, {
       decision,
       ...(note ? { note } : {}),
+      ...versionBody(versions.versionOf(id)),
     })
     await fetchApprovals()
+    return true
   } catch (err) {
     logger.error('Decision failed', err)
-    showToast(t('llcBrowser.approvals.decideError'), 'error')
+    return await onRefusal(id, err)
   } finally {
     const s = new Set(processing.value)
     s.delete(id)
@@ -254,12 +269,36 @@ async function decide(id: string, decision: string, note?: string) {
   }
 }
 
+async function onRefusal(id: string, err: unknown): Promise<boolean> {
+  const failure = readDecisionFailure<Approval>(err)
+  if (failure.outcome === 'changed') {
+    approvals.value = approvals.value.map((a) => (a.id === id ? failure.current : a))
+    await focusCard(`inbox-card-${id}`)
+    return false
+  }
+  if (failure.outcome === 'reload') {
+    needReload(id)
+    return false
+  }
+  if (failure.outcome === 'settled') {
+    showToast(t('approvals.version.settled'), 'warning')
+    await fetchApprovals()
+    return true
+  }
+  showToast(t('llcBrowser.approvals.decideError'), 'error')
+  return false
+}
+
 async function submitWithNote(id: string) {
   if (!noteTarget.value || !decisionNote.value.trim()) return
-  const { decision } = noteTarget.value
+  const target = noteTarget.value
+  const note = decisionNote.value
   noteTarget.value = null
-  await decide(id, decision, decisionNote.value.trim())
-  decisionNote.value = ''
+  const sent = await decide(id, target.decision, note.trim())
+  // A form opened on another card meanwhile holds its own note; leave it alone.
+  if (noteTarget.value) return
+  decisionNote.value = sent ? '' : note
+  if (!sent) noteTarget.value = target
 }
 
 async function fetchApprovals() {
@@ -270,8 +309,10 @@ async function fetchApprovals() {
       `/api/llc/approvals?company_id=${companyId.value}`
     )
     approvals.value = Array.isArray(data) ? data : (data as { items: Approval[] }).items ?? []
+    loadFailed.value = false
   } catch (err) {
     logger.error('Failed to fetch approvals', err)
+    loadFailed.value = true
   } finally {
     isLoading.value = false
   }
@@ -439,27 +480,6 @@ onUnmounted(() => {
 .status-approved { background: var(--badge-approval-approved-bg); color: var(--badge-approval-approved-fg); }
 .status-rejected { background: var(--badge-approval-rejected-bg); color: var(--badge-approval-rejected-fg); }
 .status-changes_requested { background: var(--badge-approval-changes_requested-bg); color: var(--badge-approval-changes_requested-fg); }
-
-.toggle-payload {
-  font-size: 0.8rem;
-  padding: 0.2rem 0.5rem;
-  border: 1px solid var(--border-default);
-  border-radius: 0.25rem;
-  background: var(--bg-elevated);
-  cursor: pointer;
-}
-
-.payload-json {
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-default);
-  border-radius: 0.375rem;
-  padding: 0.75rem;
-  font-size: 0.8rem;
-  overflow-x: auto;
-  margin: 0;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
 
 .card-actions {
   display: flex;

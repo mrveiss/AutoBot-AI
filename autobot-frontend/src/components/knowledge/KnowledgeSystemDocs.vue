@@ -15,16 +15,15 @@
  * - Copy to clipboard
  */
 
-import type { IconName } from '@/components/ui/Icon.vue'
-import Icon from '@/components/ui/Icon.vue'
+import Icon, { type IconName } from '@/components/ui/Icon.vue'
 import { ref, computed, onMounted, watch } from 'vue'
+import { asIconName } from '@/utils/iconMappings'
 import { useExpansion } from '@/composables/useExpansion'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import { useLoadingState } from '@/composables/useLoadingState'
-import { fetchDocCategories, fetchCategoryDocs, fetchDocContent } from '@/composables/knowledge/useKnowledgeSystemDocs'
-import type { SystemDoc, DocCategory } from '@/composables/knowledge/useKnowledgeSystemDocs'
-import { BaseButton, saveTextFile } from '@autobot/ui'
+import { fetchDocCategories, fetchCategoryDocs, fetchDocContent, type SystemDoc, type DocCategory } from '@/composables/knowledge/useKnowledgeSystemDocs'
+import { BaseButton, saveTextFile, ownValue } from '@autobot/ui'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import { createLogger } from '@/utils/debugUtils'
 
@@ -237,7 +236,7 @@ function getDocIcon(type: string): IconName {
     'tutorial': 'graduation-cap',
     'default': 'file'
   }
-  return icons[type] || icons.default
+  return ownValue(icons, type, icons.default)
 }
 
 // Handle deep-link from route query
@@ -335,7 +334,7 @@ onMounted(() => {
               >
                 <Icon :name="isCategoryExpanded(category.id) ? 'chevron-down' : 'chevron-right'" />
               </button>
-              <i :class="category.icon || 'folder'" class="category-icon"></i>
+              <Icon :name="asIconName(category.icon, 'folder')" class="category-icon" />
               <span class="category-name">{{ category.name }}</span>
               <span class="doc-count">{{ category.docCount || 0 }}</span>
             </div>
@@ -352,7 +351,7 @@ onMounted(() => {
                 :class="{ selected: selectedCategory?.id === child.id }"
                 @click="selectCategory(child)"
               >
-                <i :class="child.icon || 'folder'" class="category-icon"></i>
+                <Icon :name="asIconName(child.icon, 'folder')" class="category-icon" />
                 <span class="category-name">{{ child.name }}</span>
                 <span class="doc-count">{{ child.docCount || 0 }}</span>
               </div>
@@ -490,7 +489,7 @@ onMounted(() => {
   width: 280px;
 }
 
-.search-box i {
+.search-box .icon {
   position: absolute;
   left: 0.875rem;
   top: 50%;
@@ -565,7 +564,7 @@ onMounted(() => {
   gap: var(--spacing-3);
   padding: var(--spacing-3) var(--spacing-4);
   background: var(--color-error-bg);
-  color: var(--color-error-dark);
+  color: var(--alert-text);
   border-bottom: 1px solid var(--color-error-border);
 }
 
@@ -617,7 +616,7 @@ onMounted(() => {
 
 .category-header.selected {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .category-header.child {
@@ -703,7 +702,7 @@ onMounted(() => {
   justify-content: center;
   background: var(--bg-secondary);
   border-radius: var(--radius-md);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .doc-info {
@@ -746,8 +745,9 @@ onMounted(() => {
   gap: var(--spacing-4);
 }
 
-.preview-empty i {
-  font-size: var(--text-5xl);
+.preview-empty .icon {
+  width: var(--text-5xl);
+  height: var(--text-5xl);
   opacity: 0.5;
 }
 
@@ -778,7 +778,7 @@ onMounted(() => {
 }
 
 .preview-actions .success {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .preview-meta {

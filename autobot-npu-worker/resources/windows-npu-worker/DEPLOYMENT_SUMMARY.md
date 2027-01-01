@@ -248,25 +248,17 @@ Get-Service AutoBotNPUWorker
 - **POST** `/search/semantic` - Semantic search
 
 ### Management
-- **POST** `/model/optimize` - Optimize model for NPU
+- **POST** `/model/optimize` - Optimize model for NPU (signed by the main host only)
 - **GET** `/performance/benchmark` - Performance benchmark
 
 ## Dependencies
 
 ### Python Packages
-```
-fastapi>=0.104.0
-uvicorn[standard]>=0.24.0
-pydantic>=2.5.0
-aiohttp>=3.9.0
-redis>=5.0.0
-openvino  # floor in constraints/shared.txt (#18047); no openvino-dev: deprecated meta-package, incompatible with openvino 2026.x (#14447)
-numpy>=1.24.0
-scikit-learn>=1.3.0
-structlog>=23.2.0
-pyyaml>=6.0.1
-python-dotenv>=1.0.0
-```
+`requirements.txt` in this folder is the list. The versions it shares with the rest of AutoBot are in
+`constraints/shared.txt` at the root of the repository; the installer puts that file beside the installed
+`requirements.txt`, as `constraints-shared.txt`. The main packages are fastapi, uvicorn, pydantic, aiohttp, redis,
+openvino (without `openvino-dev`, a deprecated package that does not fit openvino 2026.x, #14447), numpy,
+scikit-learn, structlog, pyyaml and python-dotenv.
 
 ### External Tools
 - **NSSM**: Auto-downloaded during installation (2.24)
@@ -310,16 +302,22 @@ Test-NetConnection -ComputerName 172.16.168.23 -Port 6379
   "stats": {
     "tasks_completed": 0,
     "tasks_failed": 0,
-    "average_response_time_ms": 0
+    "average_response_time_ms": null
   },
-  "npu_metrics": {
-    "npu_available": true,
-    "utilization_percent": 0,
-    "temperature_c": 35,
-    "power_usage_w": 1.5
+  "device": "NPU",
+  "measured": {
+    "inference_count": 0,
+    "failed_count": 0,
+    "queue_depth": 0,
+    "cache_hits": 0,
+    "cache_misses": 0,
+    "uptime_seconds": 42.0
   }
 }
 ```
+
+`measured` holds only what the worker counted or timed. `average_inference_time_ms` appears after the first request.
+Utilization, temperature and power are not in the answer, because the worker cannot measure them.
 
 ## Troubleshooting
 

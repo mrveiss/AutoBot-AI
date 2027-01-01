@@ -1,6 +1,7 @@
 <!-- AutoBot - AI-Powered Automation Platform -->
 <!-- Copyright (c) 2026 mrveiss -->
 <script setup lang="ts">
+import { BaseButton } from '@autobot/ui'
 import { onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useNameDrafts } from '@/composables/transcriber/useNameDrafts'
@@ -67,23 +68,24 @@ onMounted(load)
           @input="typeName(person.id, $event)"
           @change="rename(person, $event)"
         />
-        <button
-          type="button"
-          class="btn btn-sm remove-person"
+        <BaseButton
+          variant="outline"
+          size="sm"
+          class="remove-person"
           :aria-label="`${t('transcriber.people.remove')}: ${person.name}`"
           @click="remove(person)"
         >
           {{ t('transcriber.people.remove') }}
-        </button>
+        </BaseButton>
       </li>
     </ul>
     <label>
       {{ t('transcriber.people.addList') }}
       <textarea v-model="list" rows="3" />
     </label>
-    <button type="button" class="btn btn-sm" :disabled="!list.trim()" @click="add">
+    <BaseButton variant="outline" size="sm" class="add-people" :disabled="!list.trim()" @click="add">
       {{ t('transcriber.people.add') }}
-    </button>
+    </BaseButton>
     <p v-if="error" role="alert">{{ error }}</p>
   </section>
 </template>

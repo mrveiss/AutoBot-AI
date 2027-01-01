@@ -16,7 +16,12 @@ from typing import Any
 
 @dataclass(frozen=True)
 class EnvVarSpec:
-    """Specification for a single AUTOBOT_* environment variable."""
+    """Specification for a single AUTOBOT_* environment variable.
+
+    ``env()`` enforces ``type``, ``range`` and ``choices``: a value that breaks one is refused with a warning and the
+    default applies. A name the settings classes read instead is checked there, a port by ``PortNumberSettings``.
+    The other fields describe and enforce nothing (#15576).
+    """
 
     name: str  # e.g. "AUTOBOT_REDIS_HOST"
     type: type  # int, float, str, bool
@@ -26,6 +31,7 @@ class EnvVarSpec:
     range: tuple | None = None  # (min, max) for numeric vars
     deprecated_since: str | None = None
     replaces: list = field(default_factory=list)
+    choices: tuple[str, ...] | None = None  # the only valid values, when the set is closed
 
 
 REGISTRY: dict[str, EnvVarSpec] = {}

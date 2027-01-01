@@ -25,7 +25,7 @@ _RAW_KB_ROW = {
     "content": "AutoBot is an AI platform",
     "node_id": "node-abc",
     "score": 0.92,
-    "metadata": {"source": "readme"},
+    "metadata": {"source": "readme", "visibility": "public"},
 }
 
 _EMPTY_SHAPE = {

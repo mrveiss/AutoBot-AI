@@ -478,12 +478,12 @@ class PrometheusMetricsManager:
         """Record a GPU throttling event."""
         self._performance.record_gpu_throttling(gpu_id, throttle_type)
 
-    def update_npu_metrics(self, utilization: float, acceleration_ratio: float) -> None:
-        """Update NPU utilization and acceleration metrics."""
+    def update_npu_metrics(self, utilization: float | None, acceleration_ratio: float | None) -> None:
+        """Update NPU utilization and acceleration metrics; None is unmeasured."""
         self._performance.update_npu_metrics(utilization, acceleration_ratio)
 
-    def set_npu_available(self, available: bool) -> None:
-        """Set NPU availability status."""
+    def set_npu_available(self, available: bool | None) -> None:
+        """Set NPU availability status; None is unknown."""
         self._performance.set_npu_available(available)
 
     def set_npu_wsl_limitation(self, limited: bool) -> None:

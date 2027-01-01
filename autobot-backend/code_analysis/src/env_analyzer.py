@@ -22,6 +22,8 @@ from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_generate_url, ollama_tags_url
 from autobot_shared.paths import project_root
+from autobot_shared.redis_mixin import AsyncRedisAttributeMixin
+from autobot_shared.security.path_validator import stays_in_root
 from autobot_shared.slug import sanitize_token
 from autobot_shared.ssot_config import QUALITY_MODEL, config
 from autobot_shared.ssot_constants import TTL_1_HOUR
@@ -349,7 +351,7 @@ class ConfigRecommendation:
     priority: str  # high, medium, low
 
 
-class EnvironmentAnalyzer:
+class EnvironmentAnalyzer(AsyncRedisAttributeMixin):
     """Analyzes code for hardcoded values that should be configurable"""
 
     def __init__(self, redis_client=None):
@@ -411,13 +413,6 @@ class EnvironmentAnalyzer:
             self._compiled_patterns[category] = re.compile(combined)
 
         logger.info("Environment Analyzer initialized")
-
-    async def _ensure_redis(self):
-        """Lazy-init async Redis client on first use (#2725)."""
-        if self.redis_client is None:
-            from autobot_shared.redis_client import get_async_redis_client
-
-            self.redis_client = await get_async_redis_client()
 
     async def analyze_codebase(self, root_path: str = ".", patterns: list[str] = None) -> dict[str, Any]:
         """Analyze entire codebase for hardcoded values"""
@@ -522,15 +517,12 @@ class EnvironmentAnalyzer:
             if pattern in file_name.lower():
                 return True
 
-        # Skip compiled Python files
-        if file_name.endswith(".pyc"):
+        # Issue #632: Skip compiled Python and markdown documentation files
+        if file_name.endswith((".pyc", ".md")):
             return True
 
-        # Issue #632: Skip markdown documentation files
-        if file_name.endswith(".md"):
-            return True
-
-        return False
+        # A `..` in a glob pattern or a link can lead out of the scan root (#12358).
+        return root is not None and not stays_in_root(file_path, root)
 
     async def _scan_file_for_hardcoded_values(self, file_path: str) -> list[HardcodedValue]:
         """Scan a single file for hardcoded values"""
@@ -1312,9 +1304,7 @@ class EnvironmentAnalyzer:
     ) -> list[HardcodedValue]:
         """Use LLM to filter false positives. Issue #633."""
 
-        ollama_host = config.vm.ollama
-        ollama_port = config.port.ollama
-        ollama_url = ollama_generate_url(f"http://{ollama_host}:{ollama_port}")
+        ollama_url = ollama_generate_url(config.ollama_url)
 
         candidates = self._select_llm_candidates(hardcoded_values, priority_filter)
         if not candidates:
@@ -1323,7 +1313,7 @@ class EnvironmentAnalyzer:
 
         logger.info(f"LLM filtering {len(candidates)} candidates " f"with {model} (batch_size={batch_size})")
 
-        if not await self._check_ollama_health(ollama_host, ollama_port):
+        if not await self._check_ollama_health(config.ollama_url):
             return candidates
 
         filtered = await self._process_llm_batches(candidates, ollama_url, model, batch_size)
@@ -1343,7 +1333,7 @@ class EnvironmentAnalyzer:
             return [v for v in hardcoded_values if v.severity == priority_filter]
         return hardcoded_values
 
-    async def _check_ollama_health(self, host: str, port: str) -> bool:
+    async def _check_ollama_health(self, base_url: str) -> bool:
         """Check if Ollama service is available.
 
         Helper for llm_filter_hardcoded (#633).
@@ -1360,7 +1350,7 @@ class EnvironmentAnalyzer:
         try:
             async with get_http_client().tracked_request(
                 "GET",
-                ollama_tags_url(f"http://{host}:{port}"),
+                ollama_tags_url(base_url),
                 timeout=aiohttp.ClientTimeout(total=5),
                 suppress_error_log=True,
             ) as resp:

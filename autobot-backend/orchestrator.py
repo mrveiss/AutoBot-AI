@@ -39,6 +39,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from autobot_shared.env_utils import env_flag
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.singleton_factory import SHUTDOWN_SETUP_WAIT_SECONDS, async_lazy_singleton
 from autobot_shared.workflow import ExecutionStrategy
 from config.manager import get_config_manager as _get_config_manager
 from constants.threshold_constants import LLMDefaults, TimingConstants
@@ -88,6 +89,7 @@ from orchestration.performance_tracker import PerformanceTracker
 from orchestration.primitives.retry import (  # noqa: F401 — re-exported
     retry_with_backoff,
 )
+from services.llm_default_route import OLLAMA_ONLY
 from services.llm_service import get_llm_service
 
 # Shared agent selection utilities (Issue #292)
@@ -392,6 +394,7 @@ class Orchestrator(_DeprecatedRequestMixin):
                 [{"role": "user", "content": "Test connection"}],
                 model_name=model_name,
                 max_tokens=LLMDefaults.MINIMAL_MAX_TOKENS,
+                provider_name=OLLAMA_ONLY,  # health-checked just before; a switch must not stop startup (#23730)
             )
             return not response.error and bool(response.content)
         except Exception as e:
@@ -400,10 +403,7 @@ class Orchestrator(_DeprecatedRequestMixin):
 
     async def _ensure_working_llm_model(self) -> None:
         if await self._validate_llm_model(self.config.orchestrator_llm_model):
-            logger.info(
-                "✅ Orchestrator model '%s' is working",
-                self.config.orchestrator_llm_model,
-            )
+            logger.info("✅ Orchestrator model '%s' is working", self.config.orchestrator_llm_model)
             return
         logger.warning("⚠️ Orchestrator model '%s' test failed", self.config.orchestrator_llm_model)
         # #13162: was the module-level singleton, which silently ignored an
@@ -959,7 +959,7 @@ class Orchestrator(_DeprecatedRequestMixin):
                     "global",
                     "settings_update",
                     {"phi2_enabled": enabled},
-                    persist=PersistStrategy.NONE,
+                    persist=PersistStrategy.BOTH,
                 )
             )
         except RuntimeError:
@@ -1041,25 +1041,25 @@ async def create_and_execute_workflow(goal: str, context: Dict[str, Any] | None 
 
 
 _orchestrator_instance = None
-_orchestrator_lock = asyncio.Lock()
 
 
-async def get_orchestrator() -> Orchestrator:
-    global _orchestrator_instance
-    if _orchestrator_instance is None:
-        async with _orchestrator_lock:
-            if _orchestrator_instance is None:
-                _orchestrator_instance = Orchestrator()
-                await _orchestrator_instance.initialize()
-    return _orchestrator_instance
+async def _initialized_orchestrator() -> Orchestrator:
+    """The shared instance, initialised; the sync accessor may have built it already (#24257)."""
+    orchestrator = get_orchestrator_sync()
+    await orchestrator.initialize()
+    return orchestrator
+
+
+get_orchestrator = async_lazy_singleton(_initialized_orchestrator)
 
 
 async def shutdown_orchestrator():
     global _orchestrator_instance
-    async with _orchestrator_lock:
-        if _orchestrator_instance:
-            await _orchestrator_instance.shutdown()
-            _orchestrator_instance = None
+    await get_orchestrator.drain(SHUTDOWN_SETUP_WAIT_SECONDS)  # a set-up under way would subscribe after this
+    if _orchestrator_instance:
+        await _orchestrator_instance.shutdown()
+        _orchestrator_instance = None
+    await get_orchestrator.reset()
 
 
 _sync_instance_lock = __import__("threading").Lock()
@@ -1068,8 +1068,7 @@ _sync_instance_lock = __import__("threading").Lock()
 def get_orchestrator_sync() -> Orchestrator:
     """Return the shared Orchestrator singleton (sync-safe).
 
-    Issue #3393: sync accessor.  Use async get_orchestrator() when inside an
-    async context and the fully-initialised instance is needed.
+    Issue #3393: in async code that needs it initialised, use get_orchestrator().
     """
     global _orchestrator_instance
     if _orchestrator_instance is None:

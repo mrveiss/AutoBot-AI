@@ -22,6 +22,7 @@ than a second route list. Every route record names the service that serves it
 """
 
 import asyncio
+import functools
 import hashlib
 import time
 from typing import Any, Dict, List
@@ -35,6 +36,7 @@ from autobot_shared.api_routing.router_routes import effective_route_count
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.service_registry_core import SERVICE_DEFINITIONS
+from autobot_shared.single_flight import SingleFlight
 from constants.ttl_constants import TTL_5_MINUTES
 
 logger = get_logger(__name__)
@@ -56,7 +58,7 @@ _CACHE_TTL: int = TTL_5_MINUTES  # seconds
 _cache: Dict[str, Any] | None = None
 _cache_ts: float = 0.0
 _cache_schema_hash: str = ""
-_cache_lock = asyncio.Lock()
+_rebuilds: SingleFlight[str, Dict[str, Any]] = SingleFlight()  # one per schema hash
 
 
 def _schema_hash(app: Any) -> str:
@@ -203,34 +205,33 @@ async def discover_endpoints(app: Any) -> Dict[str, Any]:
     Returns:
         Dict containing endpoint list, tag groupings, and operation-type groupings.
     """
-    global _cache, _cache_ts, _cache_schema_hash
-
     current_hash = _schema_hash(app)
 
-    # Fast path — no lock needed for read
     if _cache_is_valid(current_hash):
         return _cache  # type: ignore[return-value]
 
-    async with _cache_lock:
-        # Re-check after acquiring lock (another coroutine may have refreshed)
-        if _cache_is_valid(current_hash):
-            return _cache  # type: ignore[return-value]
+    return await _rebuilds.run(current_hash, functools.partial(_rebuild_cache, app, current_hash))
 
-        logger.info("endpoint-discovery: refreshing cache (routes=%d)", effective_route_count(app))
-        paths = await asyncio.to_thread(_openapi_paths, app)
-        endpoints = _collect_endpoints(paths)
-        payload = _build_payload(endpoints)
 
-        _cache = payload
-        _cache_ts = time.monotonic()
-        _cache_schema_hash = current_hash
+async def _rebuild_cache(app: Any, current_hash: str) -> Dict[str, Any]:
+    """Crawl the app's routes and cache the payload under *current_hash*."""
+    global _cache, _cache_ts, _cache_schema_hash
 
-        logger.info(
-            "endpoint-discovery: cached %d endpoints across %d paths",
-            len(endpoints),
-            payload["unique_paths"],
-        )
-        return payload
+    logger.info("endpoint-discovery: refreshing cache (routes=%d)", effective_route_count(app))
+    paths = await asyncio.to_thread(_openapi_paths, app)
+    endpoints = _collect_endpoints(paths)
+    payload = _build_payload(endpoints)
+
+    _cache = payload
+    _cache_ts = time.monotonic()
+    _cache_schema_hash = current_hash
+
+    logger.info(
+        "endpoint-discovery: cached %d endpoints across %d paths",
+        len(endpoints),
+        payload["unique_paths"],
+    )
+    return payload
 
 
 def _route_record(ep: Dict[str, Any]) -> Dict[str, Any]:

@@ -15,7 +15,7 @@ The four ansible shapes, all of which really install:
 
   * an `ansible.builtin.pip` / `pip` task's `name:` (a string or a list);
   * `python_security_updates`, a `package: minimum_version` map that
-    `roles/dependency_patching` renders into a requirements file and pip-installs;
+    `roles/dependency_patching` renders into a requirements file (empty since #23870);
   * `packages.python` lists in `inventory/group_vars/*`;
   * `*_python_packages` list vars (`roles/slm_agent`).
 
@@ -33,7 +33,7 @@ verbatim, the union found it, and the guard stayed silent until #15623 raised
 them by reading rather than by failing.
 
 Each site is now resolved to the manifest(s) it actually provisions, through
-`repo_tests/ansible_manifest_resolution.py`. That resolution is declared per site
+`repo_tests/ansible_manifest_sites.py`. That resolution is declared per site
 and cross-checked against the bindings the ansible tree states about itself, and
 it is exhaustive: a declaration site the walk reaches that the table does not name
 is a finding, not a skipped comparison. The two ai-stack floors are pinned as a
@@ -92,6 +92,7 @@ from repo_tests._paths import repo_root
 yaml = pytest.importorskip("yaml")
 
 from repo_tests import ansible_manifest_resolution as resolution  # noqa: E402
+from repo_tests import ansible_manifest_sites as tables
 
 from tools.lint._comment_syntax import code_lines
 
@@ -132,7 +133,9 @@ _MIN_PIP_SITES = 15  # 17 carried at least one name: entry; 16 after #15684 (rol
 # dependency_patching's mirrored security map, roles/tts-worker's server dependencies) into
 # constraints/shared.txt, using this test's own `ansible_declarations()[0]`. A reduction, the
 # direction this shrink-guard must not mistake for a broken walk; the floor stays 2 under it.
-_MIN_ANSIBLE_DECLARATIONS = 69  # 107 before #15684, 85 after, 71 after #18060
+# 66: #23870 moved the last four floors of dependency_patching's map there as well (keras,
+# marshmallow, urllib3, werkzeug), 72 -> 68. The entries moved, no coverage was lost; again 2 under it.
+_MIN_ANSIBLE_DECLARATIONS = 66  # 107 before #15684, 85 after, 71 after #18060, 68 after #23870
 _MIN_REQUIREMENT_FILES = 30  # 34
 _MIN_REQUIREMENT_PACKAGES = 140  # 162
 # The resolver's own reach (#15629). `_MIN_DERIVED_BINDINGS` counts the venvs the
@@ -326,7 +329,7 @@ def requirement_specifiers() -> dict[str, set[str]]:
 @functools.cache
 def _manifest_specifiers(manifests: tuple[str, ...]) -> dict[str, set[str]]:
     """What one site's OWN manifests state -- the union only where a site declares it."""
-    if resolution.EVERY_MANIFEST in manifests:
+    if tables.EVERY_MANIFEST in manifests:
         return requirement_specifiers()
     return _specifiers([_REPO_ROOT / manifest for manifest in manifests])
 
@@ -353,7 +356,7 @@ def _classified() -> tuple[dict[str, Declaration], dict[tuple[str, str], frozens
     for declaration in ansible_declarations()[0]:
         if not declaration.specifier:
             continue
-        resolved = resolution.SITE_MANIFESTS.get(declaration.site)
+        resolved = tables.SITE_MANIFESTS.get(declaration.site)
         if resolved is None:  # an unresolved site cannot agree with anything
             diverging[declaration.key] = declaration
             continue
@@ -379,8 +382,8 @@ def test_the_walk_reaches_the_manifests_it_claims_to_read() -> None:
     # manifest" and make this floor looser than the population it names.
     bound = [
         entry
-        for entry in resolution.SITE_MANIFESTS.values()
-        if entry.manifests and resolution.EVERY_MANIFEST not in entry.manifests
+        for entry in tables.SITE_MANIFESTS.values()
+        if entry.manifests and tables.EVERY_MANIFEST not in entry.manifests
     ]
     assert documents >= _MIN_ANSIBLE_DOCUMENTS, f"parsed only {documents} ansible documents"
     assert len(sites) >= _MIN_PIP_SITES, f"found only {len(sites)} pip declaration sites"
@@ -451,7 +454,7 @@ def test_no_constrained_package_carries_a_version_in_ansible() -> None:
 
 def _divergence_line(key: str, declaration: Declaration) -> str:
     """One failure line, whether or not the site resolves to a manifest."""
-    entry = resolution.SITE_MANIFESTS.get(declaration.site)
+    entry = tables.SITE_MANIFESTS.get(declaration.site)
     if entry is None:
         return f"{key}: ansible {declaration.specifier}, site does not resolve to a manifest"
     stated = sorted(_manifest_specifiers(entry.manifests).get(declaration.package, ()))
@@ -495,7 +498,7 @@ def test_every_unanchored_floor_is_recorded_at_its_site() -> None:
     """A floor its own manifest does not declare is visible, not silently uncompared."""
     measured = _classified()[1]
     wrong = []
-    for site, entry in sorted(resolution.SITE_MANIFESTS.items()):
+    for site, entry in sorted(tables.SITE_MANIFESTS.items()):
         found = measured.get(site, frozenset())
         recorded = frozenset(entry.unanchored)
         if found != recorded:

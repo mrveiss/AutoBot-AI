@@ -148,6 +148,33 @@ async def test_the_claim_runs_on_sqlite_and_selects_only_what_this_node_may_drai
 
 
 @pytest.mark.asyncio
+async def test_removals_held_back_by_a_detached_volume_are_counted(root, tmp_path_factory):
+    """#20226: they are never attempted, so they never become stuck; the result was all zeros."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from autobot_shared.time_utils import now_utc
+
+    engine = create_async_engine(  # canonical: ignore py-adhoc-db-engine (test-local engine)
+        f"sqlite+aiosqlite:///{tmp_path_factory.mktemp('db') / 'o.db'}"
+    )
+    async with engine.begin() as conn:
+        await conn.run_sync(LLCAttachmentFileDeletion.__table__.create)
+    waiting = [_entry(root / _COMPANY / f"{n}.txt", root, attempts=0) for n in range(2)]
+    stuck = _entry(root / _COMPANY / "s.txt", root, stuck_at=now_utc())
+    made = async_sessionmaker(  # canonical: ignore py-adhoc-db-engine (test-local factory)
+        engine, expire_on_commit=False
+    )
+    async with made() as session:
+        session.add_all([*waiting, stuck, _entry("/x/f", root, root_id="other")])
+        await session.commit()
+        detached = await AttachmentService().drain_removals(session)  # the root is empty: no marker, no content
+        assert detached == {"removed": 0, "held_back": 2, "stuck": 1, "other_root": 1}
+        assert all(e.attempts == 0 and e.stuck_at is None for e in waiting)
+        assert await outbox.held_back_count(session, _mounted(root), outbox.storage_root_id(root)) == 0
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_a_stuck_entry_is_kept_marked_skipped_and_counted(root):
     from llc.storage_root import LLC_ATTACHMENT_REMOVAL_MAX_ATTEMPTS
 
@@ -156,7 +183,7 @@ async def test_a_stuck_entry_is_kept_marked_skipped_and_counted(root):
     session = FakeAsyncSession(results=[FakeResult([entry]), FakeResult([1]), FakeResult([0])])
     result = await AttachmentService().drain_removals(session)
     assert entry.stuck_at is not None and entry not in session.deleted and "ValueError" in entry.last_error
-    assert result == {"removed": 0, "stuck": 1, "other_root": 0}
+    assert result == {"removed": 0, "held_back": 0, "stuck": 1, "other_root": 0}
 
 
 @pytest.mark.asyncio
@@ -251,7 +278,7 @@ async def test_the_sweep_warns_with_a_count_and_no_path_when_entries_belong_to_a
     from llc.scheduler import attachment_file_sweep as sweep
 
     service = AsyncMock()
-    service.drain_removals.return_value = {"removed": 0, "stuck": 0, "other_root": 3}
+    service.drain_removals.return_value = {"removed": 0, "held_back": 4, "stuck": 0, "other_root": 3}
     service.sweep_staging.return_value = {}
     with (
         patch.object(sweep, "get_attachment_service", return_value=service),
@@ -262,6 +289,7 @@ async def test_the_sweep_warns_with_a_count_and_no_path_when_entries_belong_to_a
         await sweep._async_sweep()
     warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
     assert any("3 attachment file removal(s) belong to another node" in m for m in warned)
+    assert any("4 attachment file removal(s) wait for the attachment volume" in m for m in warned)
 
 
 @pytest.mark.asyncio
@@ -271,7 +299,7 @@ async def test_the_outbox_logs_survive_a_failing_orphan_pass(caplog):
     from llc.scheduler import attachment_file_sweep as sweep
 
     service = AsyncMock()
-    service.drain_removals.return_value = {"removed": 0, "stuck": 2, "other_root": 3}
+    service.drain_removals.return_value = {"removed": 0, "held_back": 0, "stuck": 2, "other_root": 3}
     service.sweep_staging.return_value = {}
     with (
         patch.object(sweep, "get_attachment_service", return_value=service),

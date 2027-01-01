@@ -20,9 +20,9 @@ monitoring_install_alertmanager: false
 # inventory/group_vars/all.yml: the slm_agent role renders this role's
 # node_exporter.service.j2 too, and a role default is not in scope there.
 
-# Prometheus settings. prometheus_version is the ONE Prometheus version: CI reads
-# it from this line to pin promtool (.github/workflows/ci.yml, #18556).
-prometheus_version: "2.53.0"
+# Prometheus settings. The tool versions below are read from their ONE home,
+# roles/_shared/files/tool-images.yml (#19329). Do not type a version here.
+prometheus_version: "{{ (lookup('file', role_path ~ '/../_shared/files/tool-images.yml') | from_yaml).services.prometheus.image.split(':')[-1].lstrip('v') }}"
 prometheus_port: 9090
 prometheus_retention_time: "15d"
 prometheus_retention_size: "10GB"
@@ -100,10 +100,10 @@ alertmanager_rules_src: "{{ code_source_dir }}/autobot-infrastructure/shared/con
 alertmanager_health_check_retries: 12
 alertmanager_health_check_delay: 5
 
-# Grafana settings. grafana_version is the ONE Grafana version (#19329): the compose
-# stacks pin the same value, and repo_tests/monitoring_versions_one_home_19329_test.py
-# fails when one differs.
-grafana_version: "11.6.16"
+# Grafana settings. The version comes from the same home as Prometheus (#19329);
+# repo_tests/monitoring_versions_one_home_19329_test.py fails when a reader
+# states its own.
+grafana_version: "{{ (lookup('file', role_path ~ '/../_shared/files/tool-images.yml') | from_yaml).services.grafana.image.split(':')[-1].lstrip('v') }}"
 grafana_apt_host: "apt.grafana.com"
 grafana_port: 3000
 grafana_admin_user: "admin"
@@ -113,7 +113,7 @@ grafana_health_check_retries: 12
 grafana_health_check_delay: 5
 
 # Node exporter settings
-node_exporter_version: "1.7.0"
+node_exporter_version: "{{ (lookup('file', role_path ~ '/../_shared/files/tool-images.yml') | from_yaml).services.node_exporter.image.split(':')[-1].lstrip('v') }}"
 node_exporter_port: 9100
 
 # User/group settings
@@ -129,6 +129,9 @@ prometheus_config_dir: "/etc/prometheus"
 # (`bearer_token_file`). Written by this role from `prometheus_scrape_token`,
 # which the SLM delivers from its secret store; never set a literal token here.
 prometheus_scrape_token_file: "{{ prometheus_config_dir }}/autobot-scrape-token"
+# #23858: the CA Prometheus verifies a backend on another host against (tasks/backend_ca.yml).
+# Verification is never switched off, and without this file the scrape token is not sent.
+prometheus_backend_ca_file: "{{ prometheus_config_dir }}/autobot-ca.pem"
 
 # #12460: fail the play when no alerts-*.yml is found rather than installing
 # zero rules silently. Set false only for a node that intentionally ships none.

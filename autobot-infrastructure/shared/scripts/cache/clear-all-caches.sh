@@ -168,7 +168,7 @@ echo ""
 
 # Frontend cache clearing
 if [ "$FRONTEND_CACHE" = true ]; then
-    if run_cache_script "./autobot-slm-frontend/clear-cache.sh" "Frontend Cache Clearing" ""; then
+    if run_cache_script "${SCRIPT_DIR}/../../../../autobot-frontend/clear-cache.sh" "Frontend Cache Clearing" ""; then
         CLEARED_ITEMS+=("Frontend caches")
     fi
 fi
@@ -298,7 +298,7 @@ echo ""
 
 echo "💡 Prevention tips:"
 echo "   • Use 'Clear Cache' button in AutoBot UI for quick clearing"
-echo "   • Run 'npm run dev:clean' for clean frontend restart"
+echo "   • Run 'bash autobot-frontend/clear-cache.sh' before 'npm run dev' for a clean frontend restart"
 echo "   • Set VITE_DISABLE_CACHE=true to disable caching during development"
 echo "   • Use browser DevTools 'Disable cache' during development"
 echo ""

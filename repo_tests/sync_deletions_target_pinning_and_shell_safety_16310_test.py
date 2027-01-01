@@ -5,11 +5,8 @@
 """#16310/#16322 review round 12/13: gaps the first wiring test
 (repo_tests/sync_deletions_ansible_wiring_16310_test.py) did not catch.
 
-Lives in its OWN file rather than growing that one: it is frozen at its
-#5060 file-size ceiling (674 lines -- see
-scripts/python_file_size_known_large.py) -- "a grandfathered file may not
-grow" (#14236) -- so new coverage for the same subject goes here instead of
-pushing it over. Reuses that file's own YAML-parsing helpers by import
+Lives in its OWN file: the first one was at its file-size ceiling when this was
+written (split since, #20820). Reuses that file's own YAML-parsing helpers by import
 rather than re-deriving them, so the two never quietly disagree about how a
 task list is flattened or a deletion include is recognized.
 
@@ -391,6 +388,71 @@ def test_planted_regression_a_fatal_cleanup_task_is_caught() -> None:
         {"name": "planted fatal cleanup", "ansible.builtin.file": {"path": "/tmp/b", "state": "absent"}},
     ]
     assert _non_fatal_cleanup_task_names(synthetic) == ["planted fatal cleanup"]
+
+
+_LOOPED_RESULT = re.compile(r"\{\{\s*(\w+)\s*(?:\|\s*default\(\{\}\)\s*)?\}\}")
+
+
+def _warned_registers(task: dict) -> set[str]:
+    """The registered results whose `msg` *task* both tests, as its whole condition, and prints in a WARNING.
+
+    A loop hands the results over as `item.result`; any other name is the register itself."""
+    text = str((task.get("ansible.builtin.debug") or {}).get("msg"))
+    tested = re.fullmatch(r"([\w.]+)\.msg is defined", str(task.get("when")))
+    if not tested or "WARNING" not in text or not re.search(rf"(?<![\w.]){re.escape(tested[1])}\.msg\b", text):
+        return set()
+    if tested[1] != "item.result":
+        return {tested[1]}
+    results = [_LOOPED_RESULT.fullmatch(str(item.get("result")).strip()) for item in task.get("loop") or []]
+    return {result[1] for result in results if result}
+
+
+def _cleanups_without_a_warning(always_tasks: list[dict]) -> list[str]:
+    """Names of `always:` cleanup tasks whose failure nobody is told about (#16373).
+
+    `failed_when: false` hides it, so the result must be registered and read by
+    a `debug` task that prints a WARNING when the result carries a `msg` (what
+    a failed module returns; `is failed` is false under `failed_when: false`).
+    That must be the whole condition: one more term could keep it from printing."""
+    warned = set().union(*(_warned_registers(t) for t in always_tasks))
+    return [str(t.get("name")) for t in always_tasks if "ansible.builtin.file" in t and t.get("register") not in warned]
+
+
+def test_a_failed_cleanup_is_reported() -> None:
+    always = _shared_task()["always"]
+    assert sum("ansible.builtin.file" in t for t in always) == 2, "expected the two temp-file cleanups"
+    assert _cleanups_without_a_warning(always) == []
+
+
+def test_planted_regression_a_silent_cleanup_is_caught() -> None:
+    cleanup = {"name": "planted", "ansible.builtin.file": {"path": "/tmp/a", "state": "absent"}}
+    warning = {"ansible.builtin.debug": {"msg": "WARNING: {{ _sd_a.msg }}"}, "when": "_sd_a.msg is defined"}
+    assert _cleanups_without_a_warning([{**cleanup, "register": "_sd_a"}, warning]) == []
+    assert _cleanups_without_a_warning([cleanup, warning]) == ["planted"]
+    assert _cleanups_without_a_warning([{**cleanup, "register": "_sd_b"}, warning]) == ["planted"]
+    never_true = {**warning, "when": "_sd_a is failed"}
+    assert _cleanups_without_a_warning([{**cleanup, "register": "_sd_a"}, never_true]) == ["planted"]
+    switched_off = {**warning, "when": "false and _sd_a.msg is defined"}
+    assert _cleanups_without_a_warning([{**cleanup, "register": "_sd_a"}, switched_off]) == ["planted"]
+
+
+def test_planted_regression_a_warning_that_tests_or_prints_another_result_is_caught() -> None:
+    """Both names stand in the task, so looking for them in its text finds nothing wrong."""
+    cleanups = [
+        {"name": name, "ansible.builtin.file": {"path": "/tmp/a", "state": "absent"}, "register": f"_sd_{name}"}
+        for name in ("a", "b")
+    ]
+    loop = [{"result": "{{ _sd_a | default({}) }}"}, {"result": "{{ _sd_b | default({}) }}"}]
+    warning = {
+        "ansible.builtin.debug": {"msg": "WARNING: {{ item.result.msg }}"},
+        "loop": loop,
+        "when": "item.result.msg is defined",
+    }
+    assert _cleanups_without_a_warning([*cleanups, warning]) == []
+    assert _cleanups_without_a_warning([*cleanups, {**warning, "when": "_sd_a.msg is defined"}]) == ["a", "b"]
+    assert _cleanups_without_a_warning([*cleanups, {**warning, "loop": loop[:1]}]) == ["b"]
+    prints_a = {**warning, "ansible.builtin.debug": {"msg": "WARNING: {{ _sd_a.msg }}"}}
+    assert _cleanups_without_a_warning([*cleanups, prints_a]) == ["a", "b"]
 
 
 # --------------------------------------------------------------------------

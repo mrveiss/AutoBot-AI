@@ -17,7 +17,7 @@ import { useFleetStore } from '@/stores/fleet'
 import { formatFleetDateTime } from '@/composables/useTimezone'
 import { errorText } from '@/utils/errorText'
 import type { Deployment, BlueGreenDeployment, BlueGreenDeploymentCreate, BlueGreenStatus, NodeRole } from '@/types/slm'
-import { BaseAlert, BaseModal, useToast, createLogger } from '@autobot/ui'
+import { BaseAlert, BaseModal, useToast, createLogger, ownValue } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 const { showToast } = useToast()
@@ -186,9 +186,9 @@ const roleCategories = computed(() => {
   }
 
   for (const role of roles) {
-    const cat = role.category || 'core'
-    if (categories[cat]) {
-      categories[cat].roles.push({
+    const category = ownValue(categories, role.category || 'core', null)
+    if (category) {
+      category.roles.push({
         name: role.name,
         description: role.description,
         dependencies: role.dependencies || [],
@@ -572,8 +572,8 @@ function getStatusClass(status: string): string {
     case 'failed': return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
     case 'rolling_back':
     case 'rolled_back': return 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
-    case 'cancelled': return 'bg-autobot-bg-tertiary text-autobot-text-primary'
-    default: return 'bg-autobot-bg-tertiary text-autobot-text-primary'
+    case 'cancelled': return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
+    default: return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
   }
 }
 
@@ -686,7 +686,7 @@ function getNodeHostname(nodeId: string): string {
           ]"
         >
           {{ $t('deploymentsView.standardDeployments') }}
-          <span class="ml-2 px-2 py-0.5 text-xs font-medium rounded-full bg-autobot-bg-tertiary text-autobot-text-secondary">
+          <span class="ml-2 px-2 py-0.5 text-xs font-medium rounded-full bg-autobot-pill-idle-bg text-autobot-pill-idle-fg">
             {{ standardStats.total }}
           </span>
         </button>
@@ -700,7 +700,7 @@ function getNodeHostname(nodeId: string): string {
           ]"
         >
           {{ $t('deploymentsView.blueGreenDeployments') }}
-          <span class="ml-2 px-2 py-0.5 text-xs font-medium rounded-full bg-autobot-bg-tertiary text-autobot-text-secondary">
+          <span class="ml-2 px-2 py-0.5 text-xs font-medium rounded-full bg-autobot-pill-idle-bg text-autobot-pill-idle-fg">
             {{ bgStats.total }}
           </span>
         </button>
@@ -760,7 +760,7 @@ function getNodeHostname(nodeId: string): string {
               <p class="text-2xl font-bold text-autobot-error">{{ standardStats.failed }}</p>
             </div>
             <div class="w-10 h-10 rounded-full bg-autobot-pill-bad-bg flex items-center justify-center">
-              <svg class="w-5 h-5 text-autobot-error" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <svg class="w-5 h-5 text-autobot-pill-bad-fg" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z" />
               </svg>
             </div>
@@ -859,7 +859,7 @@ function getNodeHostname(nodeId: string): string {
                       v-if="deployment.status === 'in_progress'"
                       @click="handleCancel(deployment.deployment_id)"
                       :disabled="isCancelling === deployment.deployment_id"
-                      class="text-autobot-error hover:text-autobot-pill-bad-fg disabled:opacity-50"
+                      class="text-autobot-error hover:underline disabled:opacity-50"
                       :title="$t('deploymentsView.cancelDeployment')"
                     >
                       <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -883,7 +883,7 @@ function getNodeHostname(nodeId: string): string {
                       v-if="deployment.status === 'completed'"
                       @click="handleRollback(deployment.deployment_id)"
                       :disabled="isRollingBack === deployment.deployment_id"
-                      class="text-autobot-warning hover:text-autobot-pill-warn-fg disabled:opacity-50"
+                      class="rounded-sm text-autobot-warning hover:bg-autobot-pill-warn-bg disabled:opacity-50"
                       :title="$t('deploymentsView.rollbackDeployment')"
                     >
                       <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -964,7 +964,7 @@ function getNodeHostname(nodeId: string): string {
               <p class="text-2xl font-bold text-autobot-error">{{ bgStats.failed }}</p>
             </div>
             <div class="w-10 h-10 rounded-full bg-autobot-pill-bad-bg flex items-center justify-center">
-              <svg class="w-5 h-5 text-autobot-error" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <svg class="w-5 h-5 text-autobot-pill-bad-fg" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z" />
               </svg>
             </div>
@@ -1064,7 +1064,7 @@ function getNodeHostname(nodeId: string): string {
                     <button
                       v-if="deployment.status === 'verifying'"
                       @click="handleBgSwitch(deployment.bg_deployment_id)"
-                      class="text-autobot-success hover:text-autobot-pill-ok-fg"
+                      class="rounded-sm text-autobot-success hover:bg-autobot-pill-ok-bg"
                       :title="$t('deploymentsView.switchToGreen2')"
                     >
                       <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1075,7 +1075,7 @@ function getNodeHostname(nodeId: string): string {
                     <button
                       v-if="deployment.status === 'active'"
                       @click="handleBgRollback(deployment.bg_deployment_id)"
-                      class="text-autobot-warning hover:text-autobot-pill-warn-fg"
+                      class="rounded-sm text-autobot-warning hover:bg-autobot-pill-warn-bg"
                       :title="$t('deploymentsView.rollbackToBlue')"
                     >
                       <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1086,7 +1086,7 @@ function getNodeHostname(nodeId: string): string {
                     <button
                       v-if="['pending', 'borrowing', 'deploying'].includes(deployment.status)"
                       @click="handleBgCancel(deployment.bg_deployment_id)"
-                      class="text-autobot-error hover:text-autobot-pill-bad-fg"
+                      class="text-autobot-error hover:underline"
                       :title="$t('deploymentsView.cancel')"
                     >
                       <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1159,7 +1159,7 @@ function getNodeHostname(nodeId: string): string {
             <span
               v-for="role in (nodeOptions.find(n => n.value === newDeployment.node_id)?.roles || [])"
               :key="role"
-              class="px-2 py-0.5 text-xs font-medium bg-autobot-bg-active text-autobot-text-secondary rounded-sm"
+              class="px-2 py-0.5 text-xs font-medium bg-autobot-pill-idle-bg text-autobot-pill-idle-fg rounded-sm"
             >
               {{ role }}
             </span>

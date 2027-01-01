@@ -452,7 +452,7 @@ class TestPanel:
 
         call_count = 0
 
-        async def _side_effect(name):
+        async def _side_effect(*_args):
             nonlocal call_count
             call_count += 1
             return provider

@@ -250,11 +250,11 @@ class CollectionsMixin(CollectionBulkMixin):
         """Remove or delete facts when collection is deleted (Issue #398: extracted)."""
         facts_deleted = 0
         for fid in fact_ids:
-            fid = decode_redis_value(fid)
-            await self.redis().srem(f"{FACT_COLLECTIONS_PREFIX}{fid}", collection_id)
             if delete_facts:
-                await self.redis().delete(f"fact:{fid}")
+                await self._delete_fact_completely(fid)  # raises before the collection record is dropped (#21945)
                 facts_deleted += 1
+            else:
+                await self.redis().srem(f"{FACT_COLLECTIONS_PREFIX}{decode_redis_value(fid)}", collection_id)
         return facts_deleted
 
     async def _delete_collection_records(self, collection_id: str) -> None:

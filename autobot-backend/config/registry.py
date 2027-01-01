@@ -174,6 +174,16 @@ class ConfigRegistry(RegistryRedis):
             return default
 
     @classmethod
+    def peek(cls, key: str, default: Any = None) -> Any:
+        """What :meth:`get` last had for *key*, else env or the registry default (#18357).
+
+        Reads no Redis, requests no background read and stores nothing, so it changes no later answer.
+        """
+        with cls._lock:
+            held = cls._cache.get(key)
+        return held if held is not None else cls._resolve_without_redis(key, default, remember=False)
+
+    @classmethod
     def _lookup_cache(cls, key: str) -> "tuple[bool, Any, bool]":
         """``(hit, cached value, redis recently missed)`` for *key*, from process memory only."""
         with cls._lock:
@@ -355,13 +365,14 @@ class ConfigRegistry(RegistryRedis):
             return fetched
 
     @classmethod
-    def _resolve_without_redis(cls, key: str, default: Any) -> Any:
+    def _resolve_without_redis(cls, key: str, default: Any, remember: bool = True) -> Any:
         """Env var, then registry default, then the caller's default."""
         # AUTOBOT_REDIS_HOST format
         env_key = f"AUTOBOT_{key.upper().replace('.', '_')}"
         env_value = os.getenv(env_key)  # ssot-config-exempt: dynamic config key lookup
         if env_value is not None:
-            cls._update_cache(key, env_value)
+            if remember:
+                cls._update_cache(key, env_value)
             return env_value
 
         from config.registry_defaults import get_default

@@ -22,7 +22,6 @@ Architecture:
     └─ topic_cache:<uuid> → JSON list of serialised chunks
 """
 
-import asyncio
 import json
 import time
 import uuid
@@ -34,6 +33,7 @@ import numpy as np
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.singleton_factory import async_lazy_singleton
 from services.semantic_query_cache import delete_chroma_entry
 from utils.async_initializable import AsyncInitializable
 
@@ -47,7 +47,7 @@ _COLLECTION_NAME = "topic_retrieval_cache"
 _REDIS_KEY_PREFIX = "topic_cache:"
 _REDIS_DATABASE = "cache"
 _SCOPE_FIELD = "scope"  # ChromaDB metadata key holding the visibility scope of a topic (#16664)
-_DEFAULT_SIMILARITY_THRESHOLD = 0.70
+_DEFAULT_TOPIC_SIMILARITY = 0.70
 _DEFAULT_MAX_TOPICS = 500
 _DEFAULT_TTL = 1800  # 30 minutes (shorter than LLM cache)
 
@@ -56,7 +56,7 @@ _DEFAULT_TTL = 1800  # 30 minutes (shorter than LLM cache)
 class TopicCacheConfig:
     """Runtime-tunable knobs for the topic retrieval cache."""
 
-    similarity_threshold: float = _DEFAULT_SIMILARITY_THRESHOLD
+    similarity_threshold: float = _DEFAULT_TOPIC_SIMILARITY
     max_topics: int = _DEFAULT_MAX_TOPICS
     ttl: int = _DEFAULT_TTL
     enabled: bool = True
@@ -392,16 +392,16 @@ class TopicRetrievalCache(AsyncInitializable):
 # Global singleton
 # ---------------------------------------------------------------------------
 
-_instance: TopicRetrievalCache | None = None
-_instance_lock = asyncio.Lock()
+
+async def _build_topic_retrieval_cache() -> TopicRetrievalCache:
+    """The cache once its setup was tried, kept even without its collection (a choice, #24257).
+
+    Without Chroma it is degraded by design: every lookup is a miss, the management routes still
+    answer, and no query repeats a connect that just failed.
+    """
+    cache = TopicRetrievalCache()
+    await cache.initialize()
+    return cache
 
 
-async def get_topic_retrieval_cache() -> TopicRetrievalCache:
-    """Get or create the global TopicRetrievalCache singleton."""
-    global _instance
-    if _instance is None:
-        async with _instance_lock:
-            if _instance is None:
-                _instance = TopicRetrievalCache()
-                await _instance.initialize()
-    return _instance
+get_topic_retrieval_cache = async_lazy_singleton(_build_topic_retrieval_cache)

@@ -20,17 +20,21 @@ from autobot_shared.chat_model_context import (
     note_chat_turn_model,
     session_thinking,
 )
+from autobot_shared.embedding_model import failed_search_note
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_generate_url
 from autobot_shared.ssot_config import config as _ssot_config
+from autobot_shared.ssot_ollama_host import configured_ollama_url
 from chat_history.rolling_summary import prompt_summary
 from dependencies import provide_config_manager
 from intent_classifier import apply_topic_guidance
 from middleware.base import HookContext
 from middleware.hooks import HookPoint
 from middleware.manager import get_extension_manager
+from module_connections import CHAT_TOOL_PROMPT, connections
 from prompt_manager import get_language_instruction, get_prompt, resolve_language
+from services.llm_default_route import ProviderTurnRefused, ollama_turn_model
 
 from .interpretation_empty import log_interpretation_length, response_text, warn_if_empty
 from .interpretation_guard import INTERPRETATION_TIMEOUT_SECONDS, interpretation_never_fails_the_tool
@@ -44,12 +48,13 @@ from .lifecycle_hooks import (  # noqa: F401 -- re-exported: manager, graph and 
     _emit_repairable_error,
 )
 from .models import WorkflowSession
-from .outbound_url import _VALID_URL_SCHEMES, _normalize_outbound_url
+from .outbound_url import _VALID_URL_SCHEMES, _normalize_outbound_url, shown_url
 from .prompt_drift import record_session_prefix
 from .reasoning_kwargs import ollama_think_kwargs
 from .system_prompt_hook import _emit_system_prompt_ready
 from .tool_timing import mark_tool_started, take_tool_elapsed, tool_outcome_fields
 from .turn_identity import turn_identity, turn_kb_principal
+from .typed_values import mask_typed
 
 logger = get_logger(__name__)
 
@@ -243,7 +248,6 @@ async def _emit_before_tool_execute(
     user_role: str | None = None,
 ) -> bool:
     """Emit BEFORE_TOOL_EXECUTE (#4181); False means a hook cancelled the call.
-
     ``tool_permission``/``user_role`` feed ``PermissionEnforcementExtension`` (#14420); a caller that omits
     the permission is refused outright (#14523), so every call site must resolve a real one.
     """
@@ -251,7 +255,7 @@ async def _emit_before_tool_execute(
         session_id=session_id,
         data={
             "tool_name": tool_name,
-            "tool_params": tool_params,
+            "tool_params": mask_typed(tool_name, tool_params).params,  # #24000: hooks only log them
             "tool_permission": tool_permission,
             "user_role": user_role,
         },
@@ -336,7 +340,7 @@ async def _emit_prompt_hooks(
     )
     return await _emit_full_prompt_ready(
         full_prompt,
-        {"endpoint": endpoint, "model": model},
+        {"endpoint": shown_url(endpoint), "model": model},
         {"session_id": session.session_id, "message": message},
     )
 
@@ -383,20 +387,19 @@ class LLMHandlerMixin:
         return _normalize_outbound_url(ollama_generate_url(_ssot_config.ollama_url))
 
     def _get_ollama_endpoint(self) -> str:
-        """Get Ollama endpoint from config with fallbacks.
+        """The ``/api/generate`` URL of the configured Ollama: a typed ``config.yaml`` endpoint, else the SSOT's.
 
-        Returns the Ollama API endpoint URL including /api/generate path.
-        Config may store just the base URL, so we ensure the path is appended.
+        The loopback default that ``config.yaml`` ships counts as unset (#18357).
         """
         try:
-            endpoint = provide_config_manager().get_nested("backend.llm.ollama.endpoint", None)
-            if endpoint and endpoint.startswith(_VALID_URL_SCHEMES):  # Issue #380
-                return _normalize_outbound_url(ollama_generate_url(endpoint))
-            logger.error("Invalid endpoint URL: %s, using config-based default", endpoint)
-            return self._get_ollama_endpoint_fallback()
+            typed = provide_config_manager().get_nested("backend.llm.ollama.endpoint", None)
+            url = configured_ollama_url(_ssot_config, typed, "backend.llm.ollama.endpoint")
         except Exception as e:
             logger.error("Failed to load Ollama endpoint from config: %s", e)
+            url = None
+        if url is None:
             return self._get_ollama_endpoint_fallback()
+        return _normalize_outbound_url(ollama_generate_url(url))
 
     def _get_ollama_endpoint_for_model(self, model_name: str) -> str:
         """Get Ollama endpoint routed by model name (#1070).
@@ -423,7 +426,7 @@ class LLMHandlerMixin:
 
             url = await discover_ollama_url()
             if url and url.startswith(_VALID_URL_SCHEMES):
-                logger.info("Ollama endpoint from SLM discovery: %s", url)
+                logger.info("Ollama endpoint from SLM discovery: %s", shown_url(url))
                 return url
         except Exception as e:
             logger.debug("SLM service discovery unavailable: %s", e)
@@ -486,12 +489,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
     @staticmethod
     def _get_llc_tool_prompt() -> str:
         """Board/company tool teaching for the CEO-chat path (#11501 T2)."""
-        try:
-            from llc.agent_tools import LLC_TOOL_PROMPT
-
-            return LLC_TOOL_PROMPT
-        except Exception:  # noqa: BLE001 — LLC optional; never break general chat
-            return ""
+        return connections.provider(CHAT_TOOL_PROMPT) or ""
 
     @staticmethod
     def _get_compose_tool_prompt() -> str:
@@ -559,7 +557,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         except Exception as e:
             logger.warning("[RAG] Knowledge retrieval failed: %s", e)
             session.metadata["used_knowledge"] = False
-            return "", []
+            return failed_search_note(e), []
 
     def _allocate_prompt_sections(
         self,
@@ -633,14 +631,13 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
     ) -> str:
         """Build full prompt with optional knowledge and trajectory context.
 
-        system_prompt is sent via the Ollama ``system`` field — not embedded here
-        to avoid double-injection and context-window waste. ``trajectory_context``
-        (#11261) is an untrusted reference block of similar past turns, prepended
-        so the model can reuse prior solutions without treating them as commands.
+        system_prompt goes in the Ollama ``system`` field, not here (double injection). ``trajectory_context``
+        (#11261) is an untrusted block of similar past turns, to reuse solutions, not to obey as commands.
 
         #13640: four pieces share one window; overflow sheds the least valuable
         first. #23796: ``session``'s citations then list only what is left.
         """
+        from security.withheld_notices import withheld_status_line
         from services.knowledge.grounding import keep_cited_sources
 
         retrieved = knowledge_context
@@ -648,7 +645,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
             knowledge_context, trajectory_context, conversation_context, message, model_name, system_prompt
         )
         knowledge_context = keep_cited_sources(retrieved, knowledge_context, session and session.metadata)
-        prefix = ""
+        prefix = withheld_status_line()  # #17820: held-back context must not read as nothing found
         if knowledge_context:
             prefix += knowledge_context + "\n"
         if trajectory_context:
@@ -690,7 +687,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         choice) takes priority over the global config default.
         #13687/#13704: L4's goal ancestry comes from the server-side session binding, never from this context.
         """
-        selected_model = self._select_turn_model(session)
+        selected_model = await self._select_turn_model(session)
         ollama_endpoint = await self._resolve_ollama_endpoint(selected_model)
         await note_chat_turn_endpoint(ollama_endpoint)  # local or remote decides num_gpu (#22257)
         # Issue #4265: Emit BEFORE_PROMPT_BUILD hook before building prompts
@@ -713,8 +710,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
             full_prompt, session, message, use_knowledge, ollama_endpoint, selected_model
         )
 
-        logger.info("[ChatWorkflowManager] Making Ollama request to: %s", ollama_endpoint)
-        logger.info("[ChatWorkflowManager] Using model: %s", selected_model)
+        logger.info("[ChatWorkflowManager] Ollama request to %s, model %s", shown_url(ollama_endpoint), selected_model)
 
         return {
             "endpoint": ollama_endpoint,
@@ -725,10 +721,10 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
             "used_knowledge": bool(knowledge_context) and session.metadata.get("used_knowledge") is not False,
         }
 
-    def _select_turn_model(self, session: WorkflowSession) -> str:
+    async def _select_turn_model(self, session: WorkflowSession) -> str:
         """The turn's model, noted before any budgeting so side calls match this model's context (#22016)."""
         override = session.metadata.get("model_override") if session and session.metadata else None
-        selected_model = self._get_selected_model(override)
+        selected_model = await ollama_turn_model(self._get_selected_model(override), named=bool(override))
         note_chat_turn_model(selected_model)
         return selected_model
 
@@ -808,7 +804,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
         import aiohttp
 
         # Issue #4259: Wire BEFORE_LLM_CALL hook
-        llm_params = {"model": selected_model, "endpoint": ollama_endpoint}
+        llm_params = {"model": selected_model, "endpoint": shown_url(ollama_endpoint)}
         should_proceed = await _emit_before_llm_call(interpretation_prompt, llm_params, session_id)
         if not should_proceed:
             logger.info("[Issue #4259] LLM call cancelled by BEFORE_LLM_CALL hook")
@@ -853,7 +849,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
         import aiohttp
 
         # Issue #4259: Wire BEFORE_LLM_CALL hook
-        llm_params = {"model": selected_model, "endpoint": ollama_endpoint}
+        llm_params = {"model": selected_model, "endpoint": shown_url(ollama_endpoint)}
         should_proceed = await _emit_before_llm_call(interpretation_prompt, llm_params, session_id)
         if not should_proceed:
             logger.info("[Issue #4259] LLM call cancelled by BEFORE_LLM_CALL hook")
@@ -887,7 +883,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
                     chunk = data.get("response", "")
                     if chunk:
                         # Issue #4259: Wire DURING_LLM_STREAMING hook
-                        await _emit_during_llm_streaming(chunk, session_id, {"endpoint": ollama_endpoint})
+                        await _emit_during_llm_streaming(chunk, session_id, {"endpoint": shown_url(ollama_endpoint)})
                         full_response += chunk
                         yield WorkflowMessage(
                             type="stream",
@@ -933,6 +929,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
         Yields:
             WorkflowMessage chunks
         """
+        await ollama_turn_model(selected_model, named=True)  # nothing is posted under a switch elsewhere (#23730)
         interpretation_prompt = self._build_interpretation_prompt(command, stdout, stderr, return_code)
         llm_options = self._get_interpretation_llm_options(selected_model)
 
@@ -1074,13 +1071,10 @@ Do NOT conclude the task or provide a final summary - just explain this specific
         session_id: str = "",
     ) -> str:
         """Get LLM interpretation for command results (non-streaming)."""
-        selected_model = provide_config_manager().get_selected_model()
+        selected_model = await ollama_turn_model(provide_config_manager().get_selected_model(), named=False)
         # Issue #1214: Try SLM discovery first, then config-based routing
         slm_base = await self._discover_ollama_from_slm()
-        if slm_base:
-            ollama_endpoint = slm_base
-        else:
-            ollama_endpoint = provide_config_manager().get_ollama_url_for_model(selected_model)
+        ollama_endpoint = slm_base or provide_config_manager().get_ollama_url_for_model(selected_model)
 
         logger.info(f"[interpret_terminal_command] Starting interpretation " f"for command: {command[:50]}...")
 
@@ -1123,9 +1117,10 @@ Do NOT conclude the task or provide a final summary - just explain this specific
                 await self._persist_to_conversation_history(session_id, interpretation, model, user_message)
             return interpretation
 
+        except ProviderTurnRefused as exc:
+            if session_id:  # the chat history is how an interpretation reaches the user
+                await self._save_to_chat_history(session_id, str(exc))
+            return str(exc)
         except Exception as e:
-            logger.error(
-                f"[interpret_terminal_command] Error interpreting command: {e}",
-                exc_info=True,
-            )
+            logger.error("[interpret_terminal_command] Error interpreting command: %s", e, exc_info=True)
             return "Unable to interpret command results. Please check logs for details."

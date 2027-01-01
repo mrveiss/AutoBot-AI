@@ -186,7 +186,7 @@ install_prerequisites() {
         curl wget git \
         build-essential \
         nginx \
-        jq ffmpeg libsndfile1
+        jq ffmpeg libsndfile1 tesseract-ocr
 
     # Python 3.14 via deadsnakes PPA
     if ! command -v "${PYTHON_BIN}" &>/dev/null; then
@@ -775,7 +775,7 @@ verify_installation() {
     fi
 
     # Check Redis
-    if redis_pong=$(redis-cli ping 2>/dev/null) && grep -q PONG <<<"${redis_pong}"; then
+    if redis_pong=$(redis-cli -p "${REDIS_PORT}" ping 2>/dev/null) && grep -q PONG <<<"${redis_pong}"; then
         log_info "Redis: OK"
     else
         log_warn "Redis: not responding"

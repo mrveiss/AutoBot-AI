@@ -1,5 +1,6 @@
 const { createClient } = require('redis');
 const { v4: uuidv4 } = require('uuid');
+const { redisSocket, redisClientOptions, redisDatabase, backendUrl, backendCa } = require('./connection.cjs');
 const http = require('http');
 const https = require('https');
 const { URL } = require('url');
@@ -18,15 +19,9 @@ class FixValidationManager {
   async testRedisConnection() {
     console.log('🔍 Testing Redis connection configuration fixes...');
     try {
-      const redis = createClient({
-        socket: {
-          host: '172.16.168.23',
-          port: 6379,
-          connectTimeout: 5000,
-          lazyConnect: true
-        },
-        database: 0
-      });
+      const redis = createClient(
+        redisClientOptions(redisDatabase('main'), { connectTimeout: 5000, lazyConnect: true })
+      );
 
       await redis.connect();
 
@@ -39,10 +34,9 @@ class FixValidationManager {
       if (testValue === 'connection_test') {
         this.results.redis_connection = {
           status: 'passed',
-          message: 'Redis connection working correctly with remote host 172.16.168.23',
+          message: 'Redis connection working correctly',
           details: {
-            host: '172.16.168.23',
-            port: 6379,
+            ...redisSocket(),
             response_time: 'under 5s',
             operations: 'set/get/del working'
           }
@@ -56,7 +50,7 @@ class FixValidationManager {
       this.results.redis_connection = {
         status: 'failed',
         message: `Redis connection failed: ${error.message}`,
-        details: { error: error.message, host: '172.16.168.23' }
+        details: { error: error.message }
       };
       console.log('❌ Redis connection test FAILED:', error.message);
     }
@@ -65,7 +59,7 @@ class FixValidationManager {
   async testBackendHealth() {
     console.log('🔍 Testing backend health and ChatHistoryManager...');
     try {
-      const response = await this.makeHttpRequest('https://172.16.168.20:8443/api/system/health', {
+      const response = await this.makeHttpRequest(`${backendUrl()}/api/system/health`, {
         method: 'GET',
         timeout: 10000
       });
@@ -119,7 +113,7 @@ class FixValidationManager {
         timestamp: new Date().toISOString()
       });
 
-      const response = await this.makeHttpRequest('https://172.16.168.20:8443/api/chat/chats/new', {
+      const response = await this.makeHttpRequest(`${backendUrl()}/api/chat/chats/new`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -195,7 +189,8 @@ class FixValidationManager {
       const lib = parsedUrl.protocol === 'https:' ? https : http;
 
       const req = lib.request({
-        hostname: parsedUrl.hostname,
+        hostname: parsedUrl.hostname.replace(/^\[|\]$/g, ''), // an IPv6 address is dialled without its brackets
+        ca: backendCa(),
         port: parsedUrl.port,
         path: parsedUrl.pathname + parsedUrl.search,
         method: options.method || 'GET',
@@ -285,10 +280,7 @@ class FixValidationManager {
 
   async storeValidationResults() {
     try {
-      const redis = createClient({
-        socket: { host: '172.16.168.23', port: 6379 },
-        database: 10
-      });
+      const redis = createClient(redisClientOptions(redisDatabase('mcp_tracker')));
       await redis.connect();
 
       const validationId = uuidv4();

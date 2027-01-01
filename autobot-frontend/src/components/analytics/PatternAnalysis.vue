@@ -4,7 +4,7 @@
       <Icon name="puzzle-piece" /> {{ $t('analytics.patterns.title') }}
       <span v-if="totalPatterns > 0" class="total-count">({{ $t('analytics.patterns.patternsCount', { count: totalPatterns }) }})</span>
       <button @click="runAnalysis" :disabled="analyzing || !rootPath" class="section-action-btn">
-        <i :class="analyzing ? 'fas fa-spinner fa-spin' : 'search'"></i>
+        <Icon :name="analyzing ? 'spinner' : 'search'" :spin="analyzing" />
         {{ analyzing ? $t('analytics.patterns.analyzing') : $t('analytics.patterns.analyzePatterns') }}
       </button>
     </h3>
@@ -476,7 +476,7 @@ defineExpose({
   color: var(--text-primary);
 }
 
-.pattern-analysis-section h3 i {
+.pattern-analysis-section h3 .icon {
   color: var(--color-purple);
 }
 
@@ -543,7 +543,7 @@ defineExpose({
 }
 
 .interrupted-state {
-  color: var(--color-info);
+  color: var(--info-fg);
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
@@ -626,10 +626,10 @@ defineExpose({
   margin-top: var(--spacing-1);
 }
 
-.summary-card.grade-a .summary-value { color: var(--color-success); }
-.summary-card.grade-b .summary-value { color: var(--color-success-light); }
-.summary-card.grade-c .summary-value { color: var(--color-warning); }
-.summary-card.grade-d .summary-value { color: var(--color-error); }
+.summary-card.grade-a .summary-value { color: var(--ok-fg); }
+.summary-card.grade-b .summary-value { color: var(--ok-fg); }
+.summary-card.grade-c .summary-value { color: var(--warn-fg); }
+.summary-card.grade-d .summary-value { color: var(--alert-text); }
 
 /* Severity Distribution */
 .severity-distribution {
@@ -646,11 +646,11 @@ defineExpose({
   font-weight: var(--font-medium);
 }
 
-.severity-badge.severity-critical { background: var(--color-error-bg); color: var(--color-error); }
+.severity-badge.severity-critical { background: var(--color-error-bg); color: var(--alert-text); }
 .severity-badge.severity-high { background: var(--color-warning-bg); color: var(--chart-orange); }
-.severity-badge.severity-medium { background: var(--color-warning-bg); color: var(--color-warning); }
-.severity-badge.severity-low { background: var(--color-success-bg); color: var(--color-success); }
-.severity-badge.severity-info { background: var(--color-info-bg); color: var(--color-info); }
+.severity-badge.severity-medium { background: var(--color-warning-bg); color: var(--warn-fg); }
+.severity-badge.severity-low { background: var(--color-success-bg); color: var(--ok-fg); }
+.severity-badge.severity-info { background: var(--color-info-bg); color: var(--info-fg); }
 
 /* Accordion */
 .accordion-group {
@@ -747,17 +747,17 @@ defineExpose({
 }
 
 .location-item code {
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .function-name {
-  color: var(--color-success);
+  color: var(--ok-fg);
   margin-left: var(--spacing-2);
 }
 
 .pattern-suggestion {
   font-size: var(--text-sm);
-  color: var(--color-success);
+  color: var(--ok-fg);
   margin-top: var(--spacing-2);
   padding-top: var(--spacing-2);
   border-top: 1px solid var(--border-default);
@@ -812,7 +812,7 @@ defineExpose({
 }
 
 .location-cell code {
-  color: var(--color-info);
+  color: var(--info-fg);
   font-size: var(--text-xs);
 }
 
@@ -821,10 +821,10 @@ defineExpose({
   font-weight: var(--font-medium);
 }
 
-.metric-good { color: var(--color-success); }
-.metric-moderate { color: var(--color-warning); }
+.metric-good { color: var(--ok-fg); }
+.metric-moderate { color: var(--warn-fg); }
 .metric-warning { color: var(--chart-orange); }
-.metric-critical { color: var(--color-error); }
+.metric-critical { color: var(--alert-text); }
 
 /* Refactoring Items */
 .refactoring-item {
@@ -853,10 +853,10 @@ defineExpose({
   font-size: var(--text-xs);
 }
 
-.effort-low { background: var(--color-success-bg); color: var(--color-success); }
-.effort-medium { background: var(--color-warning-bg); color: var(--color-warning); }
+.effort-low { background: var(--color-success-bg); color: var(--ok-fg); }
+.effort-medium { background: var(--color-warning-bg); color: var(--warn-fg); }
 .effort-high { background: var(--color-warning-bg); color: var(--chart-orange); }
-.effort-very-high { background: var(--color-error-bg); color: var(--color-error); }
+.effort-very-high { background: var(--color-error-bg); color: var(--alert-text); }
 
 .refactoring-description {
   font-size: var(--text-sm);
@@ -874,7 +874,7 @@ defineExpose({
 .benefit-tag {
   padding: var(--spacing-0-5) var(--spacing-2);
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
   border-radius: var(--radius-full);
   font-size: var(--text-xs);
 }
@@ -904,7 +904,7 @@ defineExpose({
   padding: var(--spacing-1) var(--spacing-2);
   background: transparent;
   border: 1px solid var(--color-error);
-  color: var(--color-error);
+  color: var(--alert-text);
   border-radius: var(--radius-default);
   cursor: pointer;
   font-size: var(--text-xs);
@@ -925,7 +925,7 @@ defineExpose({
 
 .analysis-time {
   margin-left: var(--spacing-2);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 /* Responsive */

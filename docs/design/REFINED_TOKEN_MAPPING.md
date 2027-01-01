@@ -130,6 +130,7 @@ All declared once in `design-tokens.css`; none has an existing equivalent except
 ## Known limits
 
 - Ember is an opt-in variant (it was the default for every user before #18161). Its light/no-theme surface rule excludes `contrast` and `mono`, so those win; a cascade test evaluates the selector against a real `<html>`.
+- Ember sets the Refined surface, text and border names (`--surface`, `--surface2`, `--line`, `--muted`, ...) from its own colours. The brand, focus and alert colours stay those of the built-in light and dark themes.
 
 ## SLM frontend
 

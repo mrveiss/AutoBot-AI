@@ -24,6 +24,7 @@ from urllib.parse import quote
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.node_proxy import INTERNAL_KEY_HEADER, internal_api_key, node_client
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.slm_rest_url import rest_url
 from autobot_shared.ssot_config import config
 
@@ -79,7 +80,7 @@ async def verify_backup(reference: str) -> bool:
     try:
         verified = _acceptable(await _fetch(reference))
     except Exception as exc:
-        logger.warning("Secrets backup %r not verified: %s: %s", reference, type(exc).__name__, exc)
+        logger.warning("Secrets backup %r not verified: %s", reference, describe_failure(exc))
         return False
     if not verified:
         logger.warning(

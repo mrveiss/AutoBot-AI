@@ -28,7 +28,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 _BARE_LITERAL = re.compile(r"""["']-i["'],\s*f?["']([^"'\n]*),["']""")
 # One fixed `localhost,` provisioning run of a role that reads neither port (python_interpreter): the file
 # may spell exactly these bare-inventory hosts, so a second one, or one naming another host, is still caught.
-_FIXED_LOCALHOST = {"api/code_sync.py": ["localhost"]}
+_FIXED_LOCALHOST = {"api/code_sync_paths.py": ["localhost"]}
 
 
 def _ports_in(cmd: list[str]) -> dict:
@@ -67,7 +67,11 @@ def _service(deployment):
 
 
 def _expected() -> dict:
-    return {"backend_port": config.port.backend, "backend_nginx_port": config.tls.backend_tls_port}
+    return {
+        "backend_port": config.port.backend,
+        "backend_nginx_port": config.tls.backend_tls_port,
+        "redis_port": config.port.redis,
+    }
 
 
 def test_shared_builder_names_the_host_and_both_ports() -> None:
@@ -77,15 +81,19 @@ def test_shared_builder_names_the_host_and_both_ports() -> None:
 
 
 def test_frontend_role_deploy_command_carries_both_ports_from_the_ssot(deployment) -> None:
-    cmd = _service(deployment)._build_ansible_base_command(Path("deploy.yml"), "node-a", ["frontend"])
+    cmd = _service(deployment)._build_ansible_base_command(
+        Path("deploy.yml"), Path("inventory.yml"), "node-a", ["frontend"]
+    )
+    assert cmd[2:4] == ["-i", "inventory.yml"]
     assert "target_roles=frontend" in cmd
     assert _ports_in(cmd) == _expected()
 
 
 def test_enrollment_command_carries_both_ports_from_the_ssot(deployment) -> None:
     cmd = _service(deployment)._build_enrollment_command(
-        Path("enroll-node.yml"), "node-a", "n1", "autobot", 22, "http://x"
+        Path("enroll-node.yml"), Path("inventory.yml"), "node-a", "n1", "autobot", 22, "http://x"
     )
+    assert cmd[2:4] == ["-i", "inventory.yml"]
     assert _ports_in(cmd) == _expected()
 
 
@@ -139,10 +147,10 @@ def test_no_command_builder_spells_a_bare_inventory_outside_the_shared_builder()
 
 def test_contrast_the_permitted_localhost_run_passes_and_any_other_host_or_a_second_is_rejected() -> None:
     local = 'cmd += ["--tags", "x", "-i", "localhost,", "--connection", "local"]'
-    assert _bare_offenders("api/code_sync.py", local) == []
+    assert _bare_offenders("api/code_sync_paths.py", local) == []
     remote = 'cmd += ["-i", "10.0.0.5,"]'
-    assert _bare_offenders("api/code_sync.py", local + remote) != []
-    assert _bare_offenders("api/code_sync.py", remote) != [], "a remote host takes the place of the permitted one"
-    assert _bare_offenders("api/code_sync.py", local + local) != [], "a second localhost run is still caught"
+    assert _bare_offenders("api/code_sync_paths.py", local + remote) != []
+    assert _bare_offenders("api/code_sync_paths.py", remote) != [], "a remote host takes the place of the permitted one"
+    assert _bare_offenders("api/code_sync_paths.py", local + local) != [], "a second localhost run is still caught"
     assert _bare_offenders("api/other.py", local) != [], "the exemption belongs to the one file"
-    assert _bare_offenders("api/code_sync.py", 'cmd += ["-i", f"{host},"]') != []
+    assert _bare_offenders("api/code_sync_paths.py", 'cmd += ["-i", f"{host},"]') != []

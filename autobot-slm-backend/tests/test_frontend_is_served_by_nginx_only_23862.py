@@ -24,7 +24,6 @@ _SYSTEMCTL = re.compile(rf"systemctl\s+(?:-\S+\s+)*(?:re)?start\s+{_UNIT}(?:\.se
 _WRITERS = ("template", "copy", "ansible.builtin.template", "ansible.builtin.copy")
 #: file -> why it may still name the unit. Only shrinks.
 _ALLOWED = {
-    "playbooks/deploy-full.yml": "#23836 removes the start; that change waits for #23825",
     "roles/dependency_patching/handlers/main.yml": "#23870 corrects the unit names of this role",
     "roles/frontend/handlers/main.yml": "nothing notifies this handler; parked with the unit's template (#12767)",
 }
@@ -189,6 +188,39 @@ def test_the_site_template_has_the_two_lines_the_playbook_changes() -> None:
     template = (_ANSIBLE / "roles/frontend/templates/nginx-frontend.conf.j2").read_text(encoding="utf-8")
     assert len(re.findall(r"^\s*ssl_certificate\s", template, re.M)) == 1
     assert len(re.findall(r"^\s*ssl_certificate_key\s", template, re.M)) == 1
+
+
+def _backend_line_removal() -> dict:
+    """The task that takes the backend address an earlier run wrote back out of the build env (#16258)."""
+    (task,) = [t for t in _tls_tasks()[0] if t.get("ansible.builtin.lineinfile", {}).get("state") == "absent"]
+    return task
+
+
+@pytest.mark.parametrize(
+    ("line", "removed"),
+    [
+        ("VITE_API_BASE_URL=https://backend.example.test:8443", True),
+        ("VITE_API_BASE_URL=https://old-backend:9443", True),  # the address or port has changed since
+        ("VITE_API_BASE_URL=https://2001:db8::10:8443", True),  # as the old template wrote an IPv6 host
+        ("VITE_API_BASE_URL=https://[2001:db8::10]:8443", True),
+        ("VITE_API_BASE_URL=https://backend.example.test:8443/api", False),
+        ("VITE_API_BASE_URL=http://backend.example.test:8443", False),
+        ("VITE_API_BASE_URL=https://backend.example.test", False),
+        ("VITE_API_BASE_URL=", False),
+        ("# VITE_API_BASE_URL=https://backend.example.test:8443", False),
+        ("VITE_API_URL=https://backend.example.test:8443", False),
+    ],
+)
+def test_only_a_line_the_playbook_can_have_written_is_removed(line: str, removed: bool) -> None:
+    pattern = _backend_line_removal()["ansible.builtin.lineinfile"]["regexp"]
+    assert bool(re.search(pattern, f"{line}\n")) is removed  # lineinfile searches the line with its newline
+
+
+def test_the_removal_needs_no_variable_and_rebuilds_only_on_a_change() -> None:
+    task = _backend_line_removal()
+    assert "when" not in task and "changed_when" not in task
+    assert "{{" not in task["ansible.builtin.lineinfile"]["regexp"]
+    assert task["notify"] == "rebuild frontend" and task["become"] is True
 
 
 def _manage() -> dict:

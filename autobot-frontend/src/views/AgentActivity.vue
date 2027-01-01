@@ -115,7 +115,7 @@ onMounted(fetchSummary)
         :disabled="isLoading"
         @click="fetchSummary"
       >
-        {{ isLoading ? 'Refreshing…' : 'Refresh' }}
+        {{ $t(isLoading ? 'agentDiary.refreshing' : 'common.refresh') }}
       </button>
     </div>
 
@@ -127,7 +127,7 @@ onMounted(fetchSummary)
       <div
         v-for="i in 4"
         :key="i"
-        class="h-28 rounded-lg bg-autobot-surface animate-pulse"
+        class="h-28 rounded-lg bg-autobot-bg-surface animate-pulse"
       />
     </div>
 
@@ -136,7 +136,7 @@ onMounted(fetchSummary)
       <div
         v-for="agent in agents"
         :key="agent.agent_name"
-        class="rounded-lg border border-autobot-border bg-autobot-surface p-4"
+        class="rounded-lg border border-autobot-border bg-autobot-bg-surface p-4"
       >
         <!-- Card header -->
         <div class="flex items-center justify-between mb-3">
@@ -145,7 +145,7 @@ onMounted(fetchSummary)
               {{ agent.agent_name }}
             </span>
             <span class="text-xs text-autobot-text-muted">
-              {{ agent.entry_count }} recent {{ agent.entry_count === 1 ? 'entry' : 'entries' }}
+              {{ $t('agentDiary.recentEntries', { count: agent.entry_count }, agent.entry_count) }}
             </span>
           </div>
           <button

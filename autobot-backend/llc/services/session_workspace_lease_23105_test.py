@@ -15,6 +15,7 @@ from llc.models.workspace_lease import LLCWorkspaceLease
 from llc.services import workspace_lease as svc
 from testkit.fake_async_session import FakeAsyncSession
 from testkit.fake_result import FakeResult
+from utils.workspaces_root import session_workspace_path
 
 NOW = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
 COMPANY = uuid.uuid4()
@@ -39,17 +40,17 @@ def _lease(owner, path, **kw) -> LLCWorkspaceLease:
 
 
 def test_the_session_directory_is_under_the_root_and_company_and_differs_per_session():
-    one = svc.session_workspace_path(ROOT, COMPANY, "chat:a")
+    one = session_workspace_path(ROOT, COMPANY, "chat:a")
 
-    assert one == svc.session_workspace_path(ROOT, COMPANY, "chat:a")
-    assert one != svc.session_workspace_path(ROOT, COMPANY, "chat:b")
+    assert one == session_workspace_path(ROOT, COMPANY, "chat:a")
+    assert one != session_workspace_path(ROOT, COMPANY, "chat:b")
     assert Path(one).is_relative_to(ROOT / str(COMPANY))
     assert ".." not in Path(one).parts
 
 
 @pytest.mark.asyncio
 async def test_a_session_takes_its_own_lease_on_its_own_directory(monkeypatch):
-    path = svc.session_workspace_path(ROOT, COMPANY, "chat:a")
+    path = session_workspace_path(ROOT, COMPANY, "chat:a")
     taken = _lease("chat:a", path)
     monkeypatch.setattr(svc, "lease_for_path", AsyncMock(return_value=None))
     acquire = AsyncMock(return_value=taken)
@@ -67,7 +68,7 @@ async def test_a_session_takes_its_own_lease_on_its_own_directory(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_session_renews_the_lease_it_already_holds_instead_of_taking_another(monkeypatch):
-    path = svc.session_workspace_path(ROOT, COMPANY, "chat:a")
+    path = session_workspace_path(ROOT, COMPANY, "chat:a")
     mine = _lease("chat:a", path)
     monkeypatch.setattr(svc, "lease_for_path", AsyncMock(return_value=mine))
     acquire = AsyncMock()
@@ -83,7 +84,7 @@ async def test_a_session_renews_the_lease_it_already_holds_instead_of_taking_ano
 
 @pytest.mark.asyncio
 async def test_another_holders_live_lease_is_never_borrowed(monkeypatch):
-    path = svc.session_workspace_path(ROOT, COMPANY, "chat:a")
+    path = session_workspace_path(ROOT, COMPANY, "chat:a")
     monkeypatch.setattr(svc, "lease_for_path", AsyncMock(return_value=_lease("run:other", path)))
     monkeypatch.setattr(svc, "acquire_lease", AsyncMock(side_effect=svc.WorkspaceLeaseHeld(path)))
 
@@ -98,17 +99,25 @@ async def test_the_lease_is_released_only_when_the_last_holder_on_any_worker_let
     mine = _lease("chat:a", "/ws-root/x", holders=["agent:s-1", "terminal:t-1", "overseer:s-1"])
     db = FakeAsyncSession(results=[FakeResult([mine])] * 3, default_result=FakeResult([]))
 
-    assert await svc.release_holder(db, "chat:a", "agent:s-1", svc.SESSION_RELEASE_REASON, now=NOW) == []
-    assert await svc.release_holder(db, "chat:a", "overseer:s-1", svc.SESSION_RELEASE_REASON, now=NOW) == []
+    assert (
+        await svc.release_holder(db, "chat:a", "agent:s-1", svc.SESSION_RELEASE_REASON, now=NOW, company_id=COMPANY)
+        == []
+    )
+    assert (
+        await svc.release_holder(db, "chat:a", "overseer:s-1", svc.SESSION_RELEASE_REASON, now=NOW, company_id=COMPANY)
+        == []
+    )
     assert mine.released_at is None and mine.holders == ["terminal:t-1"]
 
-    assert await svc.release_holder(db, "chat:a", "terminal:t-1", svc.SESSION_RELEASE_REASON, now=NOW) == [mine]
+    assert await svc.release_holder(
+        db, "chat:a", "terminal:t-1", svc.SESSION_RELEASE_REASON, now=NOW, company_id=COMPANY
+    ) == [mine]
     assert mine.released_at == NOW and mine.release_reason == svc.SESSION_RELEASE_REASON
 
 
 @pytest.mark.asyncio
 async def test_acquiring_records_the_holder_on_the_lease_under_the_row_lock(monkeypatch):
-    path = svc.session_workspace_path(ROOT, COMPANY, "chat:a")
+    path = session_workspace_path(ROOT, COMPANY, "chat:a")
     mine = _lease("chat:a", path, holders=["agent:s-1"])
     lookup = AsyncMock(return_value=mine)
     monkeypatch.setattr(svc, "lease_for_path", lookup)
@@ -128,7 +137,7 @@ async def test_acquiring_records_the_holder_on_the_lease_under_the_row_lock(monk
 def _pool_count(runs, chats):
     """The count for each selector value: the run pool (False), the chat pool (True), and everything (None)."""
 
-    async def count(_session, company_id=None, now=None, session_pool=None):
+    async def count(_session, *, company_id, now=None, session_pool=None):
         return {False: runs, True: chats, None: runs + chats}[session_pool]
 
     return count
@@ -185,7 +194,7 @@ def _renew(db, holder="agent:s-1", owner="chat:a"):
 
 
 def _path():
-    return svc.session_workspace_path(ROOT, COMPANY, "chat:a")
+    return session_workspace_path(ROOT, COMPANY, "chat:a")
 
 
 @pytest.mark.asyncio
@@ -304,13 +313,12 @@ async def test_releasing_for_one_company_never_touches_the_same_owners_lease_in_
 
     await svc.release_holder(db, "user:u", "h-1", svc.SESSION_RELEASE_REASON, now=NOW, company_id=other)
     scoped = db.execute.await_args.args[0].compile()
-    await svc.release_holder(db, "user:u", "h-1", svc.SESSION_RELEASE_REASON, now=NOW)
-    unscoped = db.execute.await_args.args[0].compile()
 
     assert "company_id" in str(scoped.params.keys()) and other in scoped.params.values()
     assert COMPANY not in scoped.params.values()
     assert "llc_workspace_leases.company_id =" in str(scoped)
-    assert "llc_workspace_leases.company_id =" not in str(unscoped)
+    with pytest.raises(TypeError, match="company_id"):
+        await svc.release_holder(db, "user:u", "h-1", svc.SESSION_RELEASE_REASON, now=NOW)
 
 
 @pytest.mark.asyncio
@@ -326,7 +334,7 @@ async def test_the_live_lease_count_filters_each_pool_in_sql():
 
     db = MagicMock(execute=execute)
     for pool in (True, False, None):
-        await svc.live_lease_count(db, now=NOW, session_pool=pool)
+        await svc.live_lease_count(db, now=NOW, session_pool=pool, company_id=None)
 
     chats, runs, everything = statements
     assert "owner LIKE" in chats and "NOT" not in chats

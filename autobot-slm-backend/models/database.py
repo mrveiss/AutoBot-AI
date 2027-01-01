@@ -29,6 +29,7 @@ from sqlalchemy.orm import DeclarativeBase
 
 import blue_green_defaults  # noqa: E402 -- top-level, not under models/: same reason as status_enums (#23540)
 from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT
+from autobot_shared.status_enums import Severity
 
 # Re-exported so ``models.database`` stays the historical import site for
 # these names -- 67 modules import them from here.
@@ -98,14 +99,12 @@ class Node(Base):
 
     @property
     def ansible_target(self) -> str:
-        """Best identifier for Ansible --limit targeting (#1814).
+        """The node's name in the setup wizard's own inventory (#1814), and nowhere else.
 
-        Falls back to node_id, not ip_address: the dynamic registry
-        inventory (services/inventory_builder.py, #10109) keys every host
-        by node_id and registers no IP alias, so `--limit <ip>` matches no
-        hosts and ansible aborts with "no hosts to target" (#11717). node_id
-        is guaranteed to resolve there; ansible_name still wins first for
-        nodes that carry a human-assigned static-inventory name.
+        Any other run uses the inventory made from the node registry (services/inventory_builder.py,
+        #10109), which lists nodes by ``node_id``: limit such a run to that. Most nodes have an
+        ``ansible_name``, from their host name, and it matches no host there (#23972); nor does the
+        IP address (#11717).
         """
         return self.ansible_name or self.node_id
 
@@ -194,15 +193,6 @@ class NodeEventType(str, enum.Enum):
     MANUAL_ACTION = "manual_action"
 
 
-class EventSeverity(str, enum.Enum):
-    """Event severity enumeration."""
-
-    INFO = "info"
-    WARNING = "warning"
-    ERROR = "error"
-    CRITICAL = "critical"
-
-
 class ReplicationStatus(str, enum.Enum):
     """Replication status enumeration."""
 
@@ -234,7 +224,7 @@ class NodeEvent(Base):
     event_id = Column(String(64), unique=True, nullable=False, index=True)
     node_id = Column(String(64), nullable=False, index=True)
     event_type = Column(String(32), nullable=False)
-    severity = Column(String(16), default=EventSeverity.INFO.value)
+    severity = Column(String(16), default=Severity.INFO.value)
     message = Column(Text, nullable=False)
     details = Column(JSON, default=dict)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
@@ -387,7 +377,7 @@ class ComponentSyncJob(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     job_id = Column(String(64), unique=True, nullable=False, index=True)
     component = Column(String(64), nullable=False)
-    status = Column(String(20), default="pending")  # pending|running|completed|failed
+    status = Column(String(20), default="pending")  # pending|queued|running|completed|failed|blocked|not_confirmed
     success = Column(Boolean, nullable=True)
     deps_changed = Column(Boolean, default=False)
     message = Column(Text, nullable=True)
@@ -728,15 +718,6 @@ class SecurityEventType(str, enum.Enum):
     MALWARE_DETECTED = "malware_detected"
 
 
-class SecurityEventSeverity(str, enum.Enum):
-    """Security event severity enumeration."""
-
-    LOW = "low"
-    MEDIUM = "medium"
-    HIGH = "high"
-    CRITICAL = "critical"
-
-
 class PolicyStatus(str, enum.Enum):
     """Security policy status enumeration."""
 
@@ -800,7 +781,7 @@ class SlmSecurityEvent(Base):
 
     # Event classification
     event_type = Column(String(64), nullable=False, index=True)
-    severity = Column(String(16), default=SecurityEventSeverity.LOW.value, index=True)
+    severity = Column(String(16), default=Severity.LOW.value, index=True)
     category = Column(String(32), nullable=True)
 
     # Source information

@@ -14,7 +14,7 @@ import { ref, onMounted, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAgentRegistry, type SpecializedAgent } from '@/composables/useAgentRegistry'
 import { useAvailableModels } from '@/composables/useAvailableModels'
-import { BaseModal } from '@autobot/ui'
+import { BaseModal, ownValue } from '@autobot/ui'
 import AgentSettingsPanel from '@/components/agents/AgentSettingsPanel.vue'
 import { useUserStore } from '@/stores/useUserStore'
 import { createLogger } from '@/utils/debugUtils'
@@ -66,7 +66,7 @@ const categoryList = computed(() => {
 
 const colorMap: Record<string, string> = {
   cyan: 'bg-cyan-100 text-cyan-800 dark:bg-cyan-900 dark:text-cyan-200',
-  red: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200',
+  red: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200', // canonical: ignore ds-error-red-text (a category, not an error)
   blue: 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200',
   green: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200',
   yellow: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200',
@@ -80,7 +80,7 @@ function tierLabel(tier: string): string {
 }
 
 function getColorClasses(color: string): string {
-  return colorMap[color] || colorMap.gray
+  return ownValue(colorMap, color, colorMap.gray)
 }
 
 
@@ -145,7 +145,7 @@ onMounted(async () => {
     </div>
 
     <!-- Tabs -->
-    <div class="border-b border-default">
+    <div class="border-b border-autobot-border">
       <nav class="-mb-px flex gap-8">
         <button
           @click="activeTab = 'backend'"
@@ -153,11 +153,11 @@ onMounted(async () => {
             'py-4 px-1 border-b-2 font-medium text-sm',
             activeTab === 'backend'
               ? 'border-autobot-info text-autobot-info'
-              : 'border-transparent text-secondary hover:text-primary hover:border-default'
+              : 'border-transparent text-secondary hover:text-primary hover:border-autobot-border'
           ]"
         >
           {{ $t('agent.registry.backendAgents') }}
-          <span v-if="summary" class="ml-1 text-xs text-tertiary">({{ summary.total }})</span>
+          <span v-if="summary" class="ml-1 text-xs text-autobot-text-tertiary">({{ summary.total }})</span>
         </button>
         <button
           @click="activeTab = 'specialized'"
@@ -165,11 +165,11 @@ onMounted(async () => {
             'py-4 px-1 border-b-2 font-medium text-sm',
             activeTab === 'specialized'
               ? 'border-autobot-info text-autobot-info'
-              : 'border-transparent text-secondary hover:text-primary hover:border-default'
+              : 'border-transparent text-secondary hover:text-primary hover:border-autobot-border'
           ]"
         >
           {{ $t('agent.registry.specializedAgents') }}
-          <span v-if="summary" class="ml-1 text-xs text-tertiary">({{ summary.total_specialized }})</span>
+          <span v-if="summary" class="ml-1 text-xs text-autobot-text-tertiary">({{ summary.total_specialized }})</span>
         </button>
         <button
           v-if="isAdmin"
@@ -178,7 +178,7 @@ onMounted(async () => {
             'py-4 px-1 border-b-2 font-medium text-sm',
             activeTab === 'settings'
               ? 'border-autobot-info text-autobot-info'
-              : 'border-transparent text-secondary hover:text-primary hover:border-default'
+              : 'border-transparent text-secondary hover:text-primary hover:border-autobot-border'
           ]"
         >
           {{ $t('agent.settings.tabTitle') }}
@@ -191,7 +191,7 @@ onMounted(async () => {
       <!-- Loading State -->
       <div v-if="isLoading && backendAgents.length === 0 && activeTab !== 'settings'" class="flex items-center justify-center py-12">
         <div class="text-center">
-          <div class="animate-spin rounded-sm h-12 w-12 border-b-2 border-primary-600 mx-auto"></div>
+          <div class="animate-spin rounded-sm h-12 w-12 border-b-2 border-autobot-primary mx-auto"></div>
           <p class="text-secondary mt-4">{{ $t('agent.registry.loading') }}</p>
         </div>
       </div>
@@ -205,7 +205,7 @@ onMounted(async () => {
           <div
             v-for="agent in backendAgents"
             :key="agent.id"
-            class="bg-card border border-default rounded-lg p-4 hover:shadow-md transition-shadow"
+            class="bg-autobot-bg-elevated border border-autobot-border rounded-lg p-4 hover:shadow-md transition-shadow"
           >
             <div class="flex items-start justify-between">
               <div class="flex-1 min-w-0">
@@ -217,7 +217,7 @@ onMounted(async () => {
                   'ml-2 shrink-0 inline-flex items-center px-2 py-0.5 rounded-sm text-xs font-medium',
                   agent.status === 'connected'
                     ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200'
-                    : 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200'
+                    : 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
                 ]"
               >
                 {{ agent.status }}
@@ -225,11 +225,11 @@ onMounted(async () => {
             </div>
             <div class="mt-3 space-y-1.5">
               <div class="flex items-center gap-2">
-                <label class="text-xs text-tertiary shrink-0">{{ $t('agent.registry.modelLabel', 'Model') }}</label>
+                <label class="text-xs text-autobot-text-tertiary shrink-0">{{ $t('agent.registry.modelLabel', 'Model') }}</label>
                 <select
                   v-if="availableModelNames.length > 0"
                   :value="agent.model"
-                  class="flex-1 min-w-0 rounded border border-default bg-card px-2 py-0.5 text-xs text-primary focus:border-autobot-info focus:ring-1 focus:ring-autobot-info"
+                  class="flex-1 min-w-0 rounded border border-autobot-border bg-autobot-bg-input px-2 py-0.5 text-xs text-primary focus:border-autobot-info focus:ring-1 focus:ring-autobot-info"
                   @change="(e) => logger.debug('Model changed for %s: %s', agent.id, (e.target as HTMLSelectElement).value)"
                 >
                   <option v-if="agent.model && !availableModelNames.includes(agent.model)" :value="agent.model">
@@ -245,11 +245,11 @@ onMounted(async () => {
                 >
                   {{ agent.model || $t('agent.registry.noModel') }}
                 </span>
-                <span v-if="isLoadingModels" class="text-xs text-tertiary animate-pulse">...</span>
+                <span v-if="isLoadingModels" class="text-xs text-autobot-text-tertiary animate-pulse">...</span>
               </div>
               <div class="flex items-center gap-2">
-                <span class="text-xs text-tertiary">P{{ agent.priority }}</span>
-                <span class="text-xs text-tertiary">{{ agent.config_source }}</span>
+                <span class="text-xs text-autobot-text-tertiary">P{{ agent.priority }}</span>
+                <span class="text-xs text-autobot-text-tertiary">{{ agent.config_source }}</span>
                 <span v-if="modelsHaveErrors" class="text-xs text-autobot-warning" :title="$t('agent.registry.providerErrors', { providers: providersErrored.join(', ') })">
                   {{ $t('agent.registry.someProvidersUnavailable', 'Some providers unavailable') }}
                 </span>
@@ -264,7 +264,7 @@ onMounted(async () => {
                 >
                   {{ task }}
                 </span>
-                <span v-if="agent.tasks.length > 3" class="text-[10px] text-tertiary">
+                <span v-if="agent.tasks.length > 3" class="text-[10px] text-autobot-text-tertiary">
                   {{ $t('agent.registry.moreCount', { count: agent.tasks.length - 3 }) }}
                 </span>
               </div>
@@ -283,7 +283,7 @@ onMounted(async () => {
               'px-3 py-1.5 text-xs font-medium rounded-sm border transition-colors',
               !categoryFilter
                 ? 'bg-autobot-primary text-autobot-text-on-primary border-autobot-primary'
-                : 'bg-card text-secondary border-default hover:border-autobot-info'
+                : 'bg-autobot-bg-elevated text-secondary border-autobot-border hover:border-autobot-info'
             ]"
           >
             {{ $t('common.all') }} ({{ specializedAgents.length }})
@@ -296,7 +296,7 @@ onMounted(async () => {
               'px-3 py-1.5 text-xs font-medium rounded-sm border transition-colors capitalize',
               categoryFilter === cat
                 ? 'bg-autobot-primary text-autobot-text-on-primary border-autobot-primary'
-                : 'bg-card text-secondary border-default hover:border-autobot-info'
+                : 'bg-autobot-bg-elevated text-secondary border-autobot-border hover:border-autobot-info'
             ]"
           >
             {{ cat }} ({{ agentsByCategory[cat]?.length || 0 }})
@@ -312,7 +312,7 @@ onMounted(async () => {
           <div
             v-for="agent in filteredSpecializedAgents"
             :key="agent.id"
-            class="bg-card border border-default rounded-lg p-4 hover:shadow-md transition-shadow cursor-pointer"
+            class="bg-autobot-bg-elevated border border-autobot-border rounded-lg p-4 hover:shadow-md transition-shadow cursor-pointer"
             @click="openAgentDetail(agent)"
           >
             <div class="flex items-start justify-between">
@@ -349,12 +349,12 @@ onMounted(async () => {
                 >
                   {{ tool }}
                 </span>
-                <span v-if="agent.tools.length > 4" class="text-[10px] text-tertiary">
+                <span v-if="agent.tools.length > 4" class="text-[10px] text-autobot-text-tertiary">
                   {{ $t('agent.registry.moreCount', { count: agent.tools.length - 4 }) }}
                 </span>
               </div>
             </div>
-            <div class="mt-2 text-[10px] text-tertiary">
+            <div class="mt-2 text-[10px] text-autobot-text-tertiary">
               {{ agent.source_file }}
             </div>
           </div>
@@ -391,7 +391,7 @@ onMounted(async () => {
         </span>
       </template>
       <div v-if="isLoadingDetail" class="flex items-center justify-center py-12">
-        <div class="animate-spin rounded-sm h-8 w-8 border-b-2 border-primary-600"></div>
+        <div class="animate-spin rounded-sm h-8 w-8 border-b-2 border-autobot-primary"></div>
       </div>
       <div v-else-if="selectedAgent" class="space-y-4">
         <!-- Metadata -->
@@ -408,7 +408,7 @@ onMounted(async () => {
             {{ tool }}
           </span>
         </div>
-        <p class="text-xs text-tertiary">{{ selectedAgent.source_file }}</p>
+        <p class="text-xs text-autobot-text-tertiary">{{ selectedAgent.source_file }}</p>
         <!-- System Prompt -->
         <div class="mt-4">
           <h4 class="text-sm font-medium text-primary mb-2">{{ $t('agent.registry.systemPrompt') }}</h4>

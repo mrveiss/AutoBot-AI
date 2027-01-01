@@ -47,7 +47,7 @@ service_auth_services:
 service_auth_redis_host: >-
   {{ hostvars[groups['database'][0]]['ansible_host']
      | default('127.0.0.1') }}
-service_auth_redis_port: "{{ redis_port | default(6379) }}"
+service_auth_redis_port: "{{ redis_port }}"
 
 # Ansible working directory for rotation playbook invocation
 autobot_ansible_dir: "{{ autobot.base_dir }}/autobot-slm-backend/ansible"

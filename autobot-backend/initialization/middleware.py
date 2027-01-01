@@ -19,6 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from autobot_shared.knowledge_headers import NOT_INDEXED_REASON_HEADER
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.realtime_headers import REALTIME_PROVIDER_HEADER, REALTIME_SESSION_ID_HEADER
 from autobot_shared.settings_version import ETAG_HEADER
@@ -55,7 +56,7 @@ def configure_cors(app: FastAPI, allow_origins: List[str] | None = None):
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=[ETAG_HEADER, REALTIME_SESSION_ID_HEADER, REALTIME_PROVIDER_HEADER],
+        expose_headers=[ETAG_HEADER, REALTIME_SESSION_ID_HEADER, REALTIME_PROVIDER_HEADER, NOT_INDEXED_REASON_HEADER],
     )
 
     logger.info(f"✅ CORS middleware configured with {len(allow_origins)} allowed origins")
@@ -294,8 +295,9 @@ def configure_analytics(app: FastAPI):
     try:
         from api.analytics_controller import analytics_controller
         from middleware.analytics_middleware import AnalyticsMiddleware
+        from project_state_tracker import track_api_request
 
-        app.add_middleware(AnalyticsMiddleware, analytics_controller=analytics_controller)
+        app.add_middleware(AnalyticsMiddleware, analytics_controller=analytics_controller, count_call=track_api_request)
         logger.info("Analytics middleware enabled (honours the telemetry opt-out)")
     except ImportError as e:
         logger.warning("Analytics middleware not available: %s", e)

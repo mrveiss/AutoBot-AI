@@ -23,7 +23,12 @@ def main() -> int:
     with ``INTERNALERROR``, taking every other module in the shard with it.
     Behind a ``main()`` guard the import is inert and the script still runs.
     """
-    sys.path.insert(0, str(Path(__file__).parent.parent))
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import repo_root_bootstrap  # noqa: F401 - puts the repo root on sys.path (#22566)
+
+    from autobot_shared.ssot_config import config
+
+    webhook = f"{config.backend_url}/api/webhook/alertmanager"
     print("=" * 70)
     print("Testing Phase 3 AlertManager Integration (Issue #346)")
     print("=" * 70)
@@ -55,12 +60,12 @@ def main() -> int:
     print("2. Write alertmanager.yml and its secret file: docs/security/WEBHOOK_AUTHENTICATION.md")
     print("3. Mount rules: -v ./config/prometheus/alertmanager_rules.yml:/etc/prometheus/alertmanager_rules.yml")
     print("4. Restart Prometheus to load AlertManager integration")
-    print("5. Verify webhook: curl http://10.0.0.1:8001/api/webhook/alertmanager/health")
+    print(f"5. Verify webhook: curl {webhook}/health")
 
     print("\n📊 Monitoring:")
     print("- AlertManager UI: http://localhost:9093")
     print("- Prometheus UI: http://localhost:9090/alerts")
-    print("- Webhook endpoint: http://10.0.0.1:8001/api/webhook/alertmanager\n")
+    print(f"- Webhook endpoint: {webhook}\n")
 
     return 0
 

@@ -18,6 +18,7 @@ import { useI18n } from 'vue-i18n'
 import { UNGROUPED_TEAM_ID, contactIdOfKey } from '@/composables/llc/orgPeople'
 import type { ContactEditPatch, OrgPeopleGroup, OrgPerson, PersonKind } from '@/composables/llc/orgPeople'
 import { contactErrorList, isValidContact } from './contactValidation'
+import { ownValue } from '@autobot/ui'
 
 const props = defineProps<{
   groups: OrgPeopleGroup[]
@@ -210,7 +211,7 @@ const KIND_BADGE_CLASS: Record<PersonKind, string> = {
 }
 
 const totalPeople = computed(() =>
-  KIND_ORDER.reduce((sum, kind) => sum + (props.counts[kind] ?? 0), 0),
+  KIND_ORDER.reduce((sum, kind) => sum + ownValue(props.counts, kind, 0), 0),
 )
 
 function kindLabel(kind: PersonKind): string {
@@ -243,7 +244,7 @@ function groupLabel(group: OrgPeopleGroup): string {
         <span class="rounded-full border px-2 py-0.5 font-semibold" :class="KIND_BADGE_CLASS[kind]">
           {{ kindLabel(kind) }}
         </span>
-        <span class="text-autobot-text-muted">{{ kindHint(kind) }} · {{ counts[kind] ?? 0 }}</span>
+        <span class="text-autobot-text-muted">{{ kindHint(kind) }} · {{ ownValue(counts, kind, 0) }}</span>
       </span>
     </div>
 
@@ -364,7 +365,7 @@ function groupLabel(group: OrgPeopleGroup): string {
               <p
                 v-for="error in draftErrors"
                 :key="error.field"
-                class="w-full text-xs text-autobot-danger"
+                class="w-full text-xs text-autobot-error"
                 :data-testid="`org-person-edit-field-error-${error.field}-${person.key}`"
               >
                 {{ t(error.messageKey) }}
@@ -534,7 +535,7 @@ function groupLabel(group: OrgPeopleGroup): string {
         <p
           v-for="error in newDraftErrors"
           :key="error.field"
-          class="w-full text-xs text-autobot-danger"
+          class="w-full text-xs text-autobot-error"
           :data-testid="`org-person-add-error-${error.field}`"
         >
           {{ t(error.messageKey) }}

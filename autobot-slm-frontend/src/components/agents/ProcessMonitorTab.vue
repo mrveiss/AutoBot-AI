@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { BaseButton, formatDuration, createDateFormatter } from '@autobot/ui'
+import { BaseButton, formatDuration, createDateFormatter, ownValue } from '@autobot/ui'
 // AutoBot - AI-Powered Automation Platform
 // Copyright (c) 2025 mrveiss
 // Author: mrveiss
@@ -58,6 +58,14 @@ const spawnForm = ref({
   timeout_seconds: 300,
 })
 
+async function loadProcesses() {
+  processes.value = await api.getAgentProcesses(agentId.value, {
+    limit: 50,
+    status: statusFilter.value || undefined,
+  })
+}
+
+/** What a person asks for: a new list, with nothing selected in it. */
 async function fetchProcesses() {
   if (!agentId.value) return
   loading.value = true
@@ -65,15 +73,27 @@ async function fetchProcesses() {
   selectedProcess.value = null
   fullLog.value = null
   try {
-    processes.value = await api.getAgentProcesses(agentId.value, {
-      limit: 50,
-      status: statusFilter.value || undefined,
-    })
+    await loadProcesses()
   } catch (err) {
     error.value = autobotApiErrorMessage(err, t('agents.processMonitorTab.loadFailed'))
     processes.value = []
   } finally {
     loading.value = false
+  }
+}
+
+/**
+ * #24129: after a process ended or was sent a signal. Its log stays open, so that its last lines can be read; the
+ * selected process only gets its new row. One that the status filter leaves out keeps the row it has.
+ */
+async function refreshList() {
+  if (!agentId.value) return
+  try {
+    await loadProcesses()
+    const selected = selectedProcess.value
+    selectedProcess.value = processes.value.find((proc) => proc.id === selected?.id) ?? selected
+  } catch (err) {
+    error.value = autobotApiErrorMessage(err, t('agents.processMonitorTab.loadFailed'))
   }
 }
 
@@ -108,6 +128,19 @@ function buildWsUrl(path: string): string {
 }
 
 /**
+ * #24129: the status in the backend's end message `{done: true, status}`, or null for output.
+ * A process may print JSON too, and all of that belongs in the log.
+ */
+function endStatus(message: string): string | null {
+  try {
+    const data = JSON.parse(message)
+    return data?.done === true && typeof data.status === 'string' ? data.status : null
+  } catch {
+    return null
+  }
+}
+
+/**
  * #16374: a native `new WebSocket()` handshake cannot set an `Authorization`
  * header, so the SLM session token rides in the `Sec-WebSocket-Protocol`
  * subprotocol list instead of the URL — JWT characters (base64url plus the
@@ -128,15 +161,14 @@ function streamLogs(processId: string) {
     : new WebSocket(buildWsUrl(`/processes/${processId}/stream`))
   streamSocket.value = ws
   ws.onmessage = (event) => {
-    try {
-      const data = JSON.parse(event.data)
-      if (data.done) {
-        isStreaming.value = false
-        fetchProcesses()
-      }
-    } catch {
-      fullLog.value = (fullLog.value || '') + event.data
+    const status = endStatus(event.data)
+    if (status !== null) {
+      isStreaming.value = false
+      if (selectedProcess.value?.id === processId) selectedProcess.value = { ...selectedProcess.value, status }
+      refreshList()
+      return
     }
+    fullLog.value = (fullLog.value || '') + event.data
   }
   ws.onclose = () => {
     isStreaming.value = false
@@ -151,7 +183,8 @@ async function signalProcess(processId: string, sig: string) {
   try {
     await api.signalProcess(processId, sig)
     showKillConfirm.value = null
-    await fetchProcesses()
+    error.value = null
+    await refreshList()
   } catch (err) {
     error.value = autobotApiErrorMessage(err, t('agents.processMonitorTab.signalFailed'))
   }
@@ -197,7 +230,7 @@ function statusBadgeClass(status: string): string {
     timed_out: 'badge-orange',
     cancelled: 'badge-gray',
   }
-  return map[status] || 'badge-gray'
+  return ownValue(map, status, 'badge-gray')
 }
 
 const DURATION_OPTIONS = computed(() => ({
@@ -365,15 +398,15 @@ const formatTime = createDateFormatter({ emptyText: '—' })
 </template>
 
 <style scoped>
-.controls-bar { display: flex; align-items: flex-end; gap: var(--spacing-3); margin-bottom: var(--spacing-5); background: white; padding: var(--spacing-4) var(--spacing-5); border-radius: var(--radius-xl); box-shadow: 0 1px 3px rgba(0,0,0,0.1); flex-wrap: wrap; }
+.controls-bar { display: flex; align-items: flex-end; gap: var(--spacing-3); margin-bottom: var(--spacing-5); background: var(--bg-secondary); padding: var(--spacing-4) var(--spacing-5); border-radius: var(--radius-xl); box-shadow: 0 1px 3px rgba(0,0,0,0.1); flex-wrap: wrap; }
 .control-group { display: flex; flex-direction: column; gap: var(--spacing-1); }
 .control-group label { font-size: 13px; font-weight: 500; color: var(--text-secondary); }
 .control-group input, .control-group select { padding: var(--spacing-2) var(--spacing-3); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); font-size: var(--text-sm); min-width: 160px; }
-.spawn-form-panel { background: white; border-radius: var(--radius-xl); box-shadow: 0 1px 3px rgba(0,0,0,0.1); padding: var(--spacing-5); margin-bottom: var(--spacing-5); }
+.spawn-form-panel { background: var(--bg-secondary); border-radius: var(--radius-xl); box-shadow: 0 1px 3px rgba(0,0,0,0.1); padding: var(--spacing-5); margin-bottom: var(--spacing-5); }
 .spawn-form-panel h4 { font-size: var(--text-base); font-weight: 600; margin: 0 0 var(--spacing-4) 0; color: var(--text-primary); }
 .spawn-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: var(--spacing-3); margin-bottom: var(--spacing-4); }
 .spawn-actions { display: flex; gap: var(--spacing-2); }
-.process-table-wrapper { background: white; border-radius: var(--radius-xl); box-shadow: 0 1px 3px rgba(0,0,0,0.1); overflow: hidden; }
+.process-table-wrapper { background: var(--bg-secondary); border-radius: var(--radius-xl); box-shadow: 0 1px 3px rgba(0,0,0,0.1); overflow: hidden; }
 .process-table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
 .process-table th { text-align: left; padding: var(--spacing-3) var(--spacing-4); background: var(--surface2); color: var(--text-secondary); font-weight: 600; font-size: var(--text-xs); text-transform: uppercase; border-bottom: 1px solid var(--border); }
 .process-table td { padding: var(--spacing-3) var(--spacing-4); border-bottom: 1px solid var(--bg-tertiary); color: var(--text-primary); }
@@ -385,19 +418,19 @@ const formatTime = createDateFormatter({ emptyText: '—' })
 .status-badge { font-size: 10px; padding: 2px var(--spacing-2); border-radius: var(--radius-default); font-weight: 600; text-transform: uppercase; }
 .badge-gray { background: var(--bg-tertiary); color: var(--muted); }
 .badge-blue { background: var(--info-bg); color: var(--info-fg); }
-.badge-green { background: var(--color-success-bg); color: var(--color-success-hover); }
-.badge-red { background: var(--color-error-bg); color: var(--color-error-hover); }
-.badge-orange { background: var(--color-warning-bg); color: var(--color-warning-hover); }
+.badge-green { background: var(--color-success-bg); color: var(--ok-fg); }
+.badge-red { background: var(--color-error-bg); color: var(--alert-text); }
+.badge-orange { background: var(--color-warning-bg); color: var(--warn-fg); }
 .badge-pulse { animation: pulse 2s ease-in-out infinite; }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
 .kill-confirm { display: flex; gap: var(--spacing-1); align-items: center; }
-.log-panel { background: white; border-radius: var(--radius-xl); box-shadow: 0 1px 3px rgba(0,0,0,0.1); padding: var(--spacing-5); margin-top: var(--spacing-5); }
+.log-panel { background: var(--bg-secondary); border-radius: var(--radius-xl); box-shadow: 0 1px 3px rgba(0,0,0,0.1); padding: var(--spacing-5); margin-top: var(--spacing-5); }
 .log-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: var(--spacing-3); }
 .log-header h4 { font-size: var(--text-base); font-weight: 600; margin: 0; color: var(--text-primary); display: flex; align-items: center; gap: var(--spacing-2); }
 .log-actions { display: flex; gap: var(--spacing-2); }
 .streaming-badge { font-size: 10px; padding: 2px var(--spacing-2); border-radius: var(--radius-default); font-weight: 600; background: var(--color-error-hover); color: white; animation: pulse 1.5s ease-in-out infinite; }
 .log-content { background: var(--terminal-chrome-bg-alt); color: var(--terminal-text-output); border-radius: var(--radius-lg); padding: var(--spacing-4); font-family: 'IBM Plex Mono', monospace; font-size: var(--text-xs); line-height: 1.6; overflow-x: auto; max-height: 400px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; }
-.error-banner { background: var(--color-error-bg); border: 1px solid var(--color-error); color: var(--color-error-dark); padding: var(--spacing-3) var(--spacing-4); border-radius: var(--radius-lg); margin-bottom: var(--spacing-4); display: flex; justify-content: space-between; align-items: center; }
+.error-banner { background: var(--color-error-bg); border: 1px solid var(--color-error); color: var(--alert-text); padding: var(--spacing-3) var(--spacing-4); border-radius: var(--radius-lg); margin-bottom: var(--spacing-4); display: flex; justify-content: space-between; align-items: center; }
 .loading { text-align: center; color: var(--text-secondary); padding: 60px; }
 .empty-state { text-align: center; color: var(--text-secondary); padding: 60px; }
 </style>

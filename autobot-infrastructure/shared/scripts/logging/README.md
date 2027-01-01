@@ -146,7 +146,11 @@ rate({job="autobot-performance"} |= "API" [5m])
 
 ### Grafana Dashboard
 - **URL**: http://<backend-ip>:3001
-- **Credentials**: admin / autobot123
+- **Credentials**: user `admin`, password `GRAFANA_ADMIN_PASSWORD` from `docker/.env.secrets`.
+  Grafana reads it only when it first creates its data; an older installation keeps its earlier password until
+  someone changes it in Grafana
+- **Reachable from**: the logging host only, unless `AUTOBOT_LOKI_BIND_ADDRESS` opens it. This is the logging
+  stack's own Grafana; the monitoring Grafana listens on port 3000
 - **Features**: Pre-configured AutoBot dashboards, GPU regression visualization
 
 ## 📁 Log Organization
@@ -284,7 +288,7 @@ find logs/autobot-centralized/ -name "*.log" -printf "%s %p\n" | sort -rn | head
 ## 📈 Benefits Over Existing System
 
 ### Before Enhancement
-- ❌ Manual log collection across 5 VMs
+- ❌ Manual log collection on each machine
 - ❌ No real-time GPU regression detection
 - ❌ Scattered logs with no correlation
 - ❌ Limited performance analysis capabilities
@@ -305,7 +309,7 @@ find logs/autobot-centralized/ -name "*.log" -printf "%s %p\n" | sort -rn | head
 This enhanced centralized logging system is specifically designed to address:
 
 1. **Current GPU Performance Issues** (17% → 4-21% fluctuations)
-2. **Distributed VM Log Management** (5 VMs + main machine)
+2. **Distributed VM Log Management** (every machine that carries a role)
 3. **Real-Time Performance Monitoring**
 4. **Cross-System Correlation Analysis**
 5. **Automated Alert Generation**

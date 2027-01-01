@@ -14,6 +14,7 @@ On sprint close:
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
@@ -350,7 +351,7 @@ class SprintKbSummarizer:
 
         from services.llm_service import get_llm_service  # lazy
 
-        llm = get_llm_service()
+        llm = await asyncio.to_thread(get_llm_service)  # #18998: building it reads the config registry
         try:
             response = await llm.chat(
                 [{"role": "user", "content": prompt}],

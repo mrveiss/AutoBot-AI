@@ -29,6 +29,7 @@ from typing import Any, Dict, List
 from langchain_core.runnables import RunnableConfig
 
 import chat_workflow.limits as limits
+from autobot_shared.embedding_model import failed_search_note
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config as _ssot_config
 from chat_workflow.approval_binding import approval_card, bind_decision, decision_fingerprints
@@ -37,7 +38,7 @@ from chat_workflow.checkpointer_connection import describe_connection, describe_
 from chat_workflow.graph_hooks import (
     _emit_agent_execute_hook,
     _emit_planned_agent_complete_hook,
-    _emit_planned_agent_error_hooks,
+    fail_model_pass,
 )
 from chat_workflow.graph_parse_feedback import apply_parse_feedback
 from chat_workflow.graph_planner import advance_after_tools, create_plan, with_plan_step
@@ -46,17 +47,14 @@ from chat_workflow.graph_tool_dispatch import (
     dispatch_approved_calls,
     emit_tool_call_hook,
     emit_tool_complete_hook,
+    nothing_approved,
     send_denied_message,
     split_refused,
 )
 from chat_workflow.invalid_call_abort import abort_invalid_tools, should_abort
 from chat_workflow.manual_lookup import with_command_manuals
 from chat_workflow.models import filter_internal_prompts
-from chat_workflow.reflection_gate import (
-    evaluate_with_one_retry,
-    reflection_update,
-    wants_another_pass,
-)
+from chat_workflow.reflection_gate import evaluate_with_one_retry, reflection_update, wants_another_pass
 from chat_workflow.session_init_guard import missing_turn_state
 from chat_workflow.stall_escalation import add_stall_nodes, stall_mode
 from chat_workflow.state_messages import workflow_message_from_state
@@ -68,7 +66,9 @@ from chat_workflow.tool_call_loop import (
 )
 from chat_workflow.turn_identity import turn_kb_principal
 from chat_workflow.turn_reset import fresh_turn_state
+from chat_workflow.typed_values import mask_replies
 from chat_workflow.verifier_flag import needs_card
+from services.llm_default_route import ProviderTurnRefused, refused_turn
 
 try:
     from langgraph.checkpoint.redis.aio import AsyncRedisSaver
@@ -263,7 +263,10 @@ async def prepare_llm(state: ChatState, config: RunnableConfig) -> dict:
 
     session = await manager.get_or_create_session(state["session_id"])
     updated_context = dict(state.get("context", {}) or {})  # #20195: the seam stamps INTO this; the node returns it
-    llm_params = await manager._prepare_llm_workflow_params(session, state["user_message"], updated_context)
+    try:
+        llm_params = await manager._prepare_llm_workflow_params(session, state["user_message"], updated_context)
+    except ProviderTurnRefused as exc:
+        return refused_turn(exc, config["configurable"].get("stream_callback"))
     await deliver_notices(state["session_id"], llm_params, config["configurable"].get("stream_callback"))  # #21006
     ctx = manager._create_llm_iteration_context(
         llm_params,
@@ -485,15 +488,9 @@ async def _generate_response_planned(
         messages, llm_response, tool_calls, _should_stop = await _run_llm_iteration_plan(
             manager, ctx, iteration, messages, stream_cb
         )
-    except aiohttp.ClientError as exc:
+    except (aiohttp.ClientError, ProviderTurnRefused) as exc:
         logger.error("LLM call failed (plan-only): %s", exc)
-        error_msg = {"type": "error", "content": "LLM error: Request failed"}
-        messages.append(error_msg)
-        if stream_cb:
-            stream_cb(error_msg)
-        emit_step_complete(step_name, cot_start, output_summary="LLM error: Request failed", session_id=session_id)
-        await _emit_planned_agent_error_hooks(session_id, iteration, exc)
-        return {"error": str(exc), "workflow_messages": messages}
+        return await fail_model_pass(exc, messages, stream_cb, (step_name, cot_start), session_id, iteration)
 
     await _emit_planned_agent_complete_hook(session_id, iteration, llm_response or "")
 
@@ -755,17 +752,7 @@ async def execute_tools(state: ChatState, config: RunnableConfig) -> dict:
         send_denied_message(decision, iteration, messages, stream_cb)
         tool_calls, refusals = split_refused(tool_calls, decision)
         if not tool_calls:
-            emit_step_complete(
-                "execute_tools", _cot_exec_start, output_summary="approval denied", session_id=session_id
-            )
-            return {
-                "should_continue": True,
-                "execution_history": [*state.get("execution_history", []), *refusals],
-                "workflow_messages": messages,
-                "tool_calls": [],
-                "approval_decision": None,
-                **await advance_after_tools(manager, state, refusals),  # the refused step must not stay current
-            }
+            return await nothing_approved(manager, state, refusals, messages, _cot_exec_start)
 
     loop_state = planned_loop_update(state, tool_calls)  # #3254: before execution
     tool_loop_count = loop_state["tool_loop_count"]
@@ -773,9 +760,14 @@ async def execute_tools(state: ChatState, config: RunnableConfig) -> dict:
     await emit_tool_call_hook(state.get("session_id"), tool_calls)
 
     exec_ctx = _build_llm_iteration_context(state)
-    exec_history, break_loop = await dispatch_approved_calls(
-        manager, exec_ctx, state, tool_calls, iteration, messages, stream_cb
-    )
+    try:
+        exec_history, break_loop = await dispatch_approved_calls(
+            manager, exec_ctx, state, tool_calls, iteration, messages, stream_cb
+        )
+    except ProviderTurnRefused as exc:  # a refused delegate ends the turn, so the reason is said once (#23730)
+        return await fail_model_pass(
+            exc, messages, stream_cb, ("execute_tools", _cot_exec_start), session_id, iteration
+        )
 
     # Issue #3254: tell the user why the assistant stopped.
     if tool_loop_count >= _LOOP_ABORT_THRESHOLD and stall_mode(state) == "stop":  # "ask" says it at ask_human (#21022)
@@ -862,11 +854,7 @@ async def perform_knowledge_search(state: ChatState, config: RunnableConfig) -> 
         user_query = state["user_message"]
         try:
             # Allow extensions to inspect/modify the query
-            user_query = await _emit_before_rag_query(
-                user_query,
-                state.get("session_id") or "",
-                {},
-            )
+            user_query = await _emit_before_rag_query(user_query, state.get("session_id") or "", {})
         except Exception as hook_exc:  # noqa: BLE001
             logger.debug("BEFORE_RAG_QUERY hook failed (non-fatal): %s", hook_exc)
 
@@ -894,7 +882,7 @@ async def perform_knowledge_search(state: ChatState, config: RunnableConfig) -> 
         }
     except Exception as exc:
         logger.warning("Agentic search failed (non-fatal): %s", exc)
-        return {"agentic_context": "", "agentic_search_queries": []}
+        return {"agentic_context": failed_search_note(exc), "agentic_search_queries": []}
 
 
 async def _persist_error_turn(manager, state: ChatState) -> None:
@@ -979,9 +967,8 @@ async def persist_conversation(state: ChatState, config: RunnableConfig) -> dict
 
     manager = config["configurable"]["manager"]
     session_id = state.get("session_id", "")
-    all_llm_responses = [filter_internal_prompts(r) for r in state.get("all_llm_responses", [])]  # #23893
-    # Review B3: ``all_llm_responses`` carries "" for an iteration with no prose; drop the blanks here or a stray
-    # "\n\n" reaches conversation_history (the NEXT turn's LLM context), the transcript and the response hooks.
+    all_llm_responses = mask_replies([filter_internal_prompts(r) for r in state.get("all_llm_responses", [])])  # #24000
+    # Review B3: blanks from iterations with no prose are dropped, or a stray "\n\n" reaches history and hooks.
     combined_response = "\n\n".join(r for r in all_llm_responses if r)
 
     await _emit_loop_complete(state.get("iteration_count", 0), combined_response, session_id)
@@ -1222,21 +1209,20 @@ async def get_redis_checkpointer() -> "AsyncRedisSaver":  # type: ignore[return]
     return saver
 
 
-async def delete_thread_checkpoints(thread_id: str) -> None:
-    """Delete all LangGraph checkpoints for a session thread.
+async def delete_thread_checkpoints(thread_id: str) -> bool:
+    """Delete all LangGraph checkpoints for a session thread; False when that failed (logged, never raised).
 
     Issue #1475: Called after unrecoverable graph errors to prevent corrupted
     checkpoints from blocking future invocations on the same chat session.
-
-    Args:
-        thread_id: The session ID whose checkpoints should be deleted.
     """
     try:
         checkpointer = await get_redis_checkpointer()
         await checkpointer.adelete_thread(thread_id)
         logger.info("Cleared LangGraph checkpoints for thread: %s", thread_id)
+        return True
     except Exception as exc:
         logger.warning("Failed to clear checkpoints for thread %s: %s", thread_id, describe_error(exc))
+        return False
 
 
 async def get_compiled_graph(manager):

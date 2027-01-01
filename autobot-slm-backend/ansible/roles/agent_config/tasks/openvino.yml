@@ -77,13 +77,16 @@
 # manifest (autobot-backend/requirements.txt:66), so adding openvino there
 # would pull Intel's NPU runtime into the backend's venv too, which nothing
 # in autobot-backend imports. See MULTI_SOURCE_VENVS in
-# repo_tests/ansible_manifest_resolution.py for the recorded reason.
+# repo_tests/ansible_manifest_sites.py for the recorded reason.
 # #17246: `code_source` is the controller's git checkout and no task syncs it
 # to a node, so this constraints path did not exist here -- the #17242 class,
 # caught by the widened detector rather than by another failed provision. The
 # file is staged onto the node first and read from there.
 - name: "Stage the manifests this node's pip step reads (#17246, #17331)"
   ansible.builtin.include_tasks: ../../_shared/tasks/stage_shared_manifests.yml
+  args:
+    apply:
+      tags: [always]
   when: not (autobot_shared_manifests_staged | default(false))
   # Tagged `always` for the reason update-all-nodes.yml gives at its own
   # staging task: the staged file is a precondition of the pip step below,

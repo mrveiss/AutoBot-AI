@@ -144,7 +144,10 @@ async def test_the_internal_child_carries_the_parents_work_item_and_gates():
     import chat_workflow
 
     inherited = Inheritance(authority=Authority(approval_gates=frozenset({"writing files"})), work_item_id="wi-7")
-    manager = SimpleNamespace(_execute_llm_continuation_loop=_fake_loop)
+    manager = SimpleNamespace(
+        _execute_llm_continuation_loop=_fake_loop,
+        _resolve_ollama_endpoint=AsyncMock(return_value="http://llm.example.test/api/generate"),
+    )
     with patch.object(chat_workflow, "get_chat_workflow_manager", return_value=manager):
         await delegation._run_internal_subagent("t", "documentation_agent", 0, "user", inherited)
 

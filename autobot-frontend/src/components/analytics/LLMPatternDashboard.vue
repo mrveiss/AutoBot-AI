@@ -548,8 +548,8 @@ onMounted(() => {
   height: 1.25rem;
 }
 
-.stat-icon.requests { background: var(--color-info-bg); color: var(--color-info); }
-.stat-icon.cost { background: var(--color-error-bg); color: var(--color-error); }
+.stat-icon.requests { background: var(--color-info-bg); color: var(--info-fg); }
+.stat-icon.cost { background: var(--color-error-bg); color: var(--alert-text); }
 .stat-icon.avg { background: rgba(168, 85, 247, 0.2); color: var(--color-purple-light); }
 .stat-icon.savings { background: var(--color-success-bg); color: var(--chart-green); }
 
@@ -724,12 +724,12 @@ onMounted(() => {
 
 .tokens-badge {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .cost-badge {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .issues-list,
@@ -746,12 +746,12 @@ onMounted(() => {
 
 .issue-item.warning {
   background: var(--color-warning-alpha-10);
-  color: var(--color-warning-light);
+  color: var(--warn-fg);
 }
 
 .issue-item.info {
   background: var(--color-info-bg);
-  color: var(--color-info-light);
+  color: var(--info-fg);
 }
 
 .recommendation-item {
@@ -886,7 +886,7 @@ onMounted(() => {
 }
 
 .model-cost {
-  color: var(--color-warning);
+  color: var(--warn-fg);
   font-size: var(--text-sm);
 }
 

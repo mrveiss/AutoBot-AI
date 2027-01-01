@@ -16,11 +16,27 @@ parameter list shadowing the import and tripping pyflakes' F811
 a second file uses it as a fixture parameter.
 """
 
+from contextlib import contextmanager
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from advanced_rag_optimizer import RankedResult
+
+
+@pytest.fixture(autouse=True)
+def chroma_delete_leases(monkeypatch):
+    """An approved delete takes the Chroma delete lease (#21945); here it is granted without a Redis registry."""
+    taken: list[str] = []
+
+    @contextmanager
+    def _granted(name):
+        taken.append(name)
+        yield SimpleNamespace(name=name, still_held=lambda: True)
+
+    monkeypatch.setattr("utils.leased_chroma.delete_lease", _granted)
+    return taken
 
 
 @pytest.fixture

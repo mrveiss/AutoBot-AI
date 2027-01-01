@@ -35,6 +35,19 @@ from autobot_shared.llm_provider_order import DEFAULT_ORDER
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_LLM_SWITCH_TIMEOUT_SECONDS",
+        type=float,
+        default=5.0,
+        description=(
+            "How long a default LLM request waits for the shared provider switch before it counts as "
+            "unreadable and the request fails (services/llm_provider_switch.py)."
+        ),
+        component="ai",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_LLM_MAX_RETRY_AFTER_SECONDS",
         type=float,
         default=30.0,

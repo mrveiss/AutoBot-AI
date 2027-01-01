@@ -36,6 +36,35 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_REMEDIATION_PASS_BUDGET_S",
+        type=int,
+        default=120,
+        description=(
+            "Seconds after which one reconciler pass starts no further node restarts; the same "
+            "budget applies on its own to failed services. The rest wait for the next pass, longest "
+            "waiting first. Each of the two can hold up the health, rollback and role checks for this "
+            "long plus one restart, whatever the number of failed nodes or services "
+            "(services/remediation_pass.py, #14383)."
+        ),
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_NODE_PING_CONCURRENCY",
+        type=int,
+        default=20,
+        description=(
+            "How many nodes with a missing heartbeat the reconciler pings at the same time, "
+            "100 at most (services/node_reachability.py, #23943)."
+        ),
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_RESTART_CHURN_WINDOW_S",
         type=int,
         default=600,
@@ -116,16 +145,14 @@ register_env_var(
     EnvVarSpec(
         name="AUTOBOT_SERVICE_RESTART_PLAYBOOK_TIMEOUT_S",
         type=int,
-        default=2100,
+        default=180,
         description=(
             "Wall-clock ceiling on _restart_service_via_ansible when it restarts an arbitrary "
-            "ServiceCategory.AUTOBOT unit (_remediate_failed_service), as opposed to the "
-            "lightweight slm-agent restart (AUTOBOT_REMEDIATION_PLAYBOOK_TIMEOUT_S). That "
-            "category is populated by unit-name pattern match (postgresql*, redis*, docker*, "
-            "...), an open-ended set that includes Type=oneshot units with a multi-minute "
-            "TimeoutStartSec (autobot-pg-backup.service.j2 declares 1800s) -- reusing the "
-            "slm-agent budget here would SIGKILL a legitimate long-running restart "
-            "(services/reconciler.py, #14524)."
+            "ServiceCategory.AUTOBOT unit (_remediate_failed_service). Unset, it follows "
+            "AUTOBOT_REMEDIATION_PLAYBOOK_TIMEOUT_S. A Type=oneshot unit that legitimately runs for "
+            "minutes (autobot-pg-backup.service.j2 declares TimeoutStartSec=1800) is stopped by it; "
+            "a longer value lengthens the pass for every other node "
+            "(services/reconciler.py, #14524, #14570)."
         ),
         component="backend",
     )

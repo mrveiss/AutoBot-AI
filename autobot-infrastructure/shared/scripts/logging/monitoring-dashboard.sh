@@ -65,7 +65,7 @@ get_service_status() {
             ssh -i "$SSH_KEY" "${AUTOBOT_SSH_USER:-autobot}"@"$vm_ip" "ps aux | grep -c 'npm run dev\|node.*vite'" 2>/dev/null || echo "0"
             ;;
         "vm3-redis")
-            ssh -i "$SSH_KEY" "${AUTOBOT_SSH_USER:-autobot}"@"$vm_ip" "redis-cli ping 2>/dev/null | grep -c PONG" 2>/dev/null || echo "0"
+            ssh -i "$SSH_KEY" "${AUTOBOT_SSH_USER:-autobot}"@"$vm_ip" "redis-cli -p '${AUTOBOT_REDIS_PORT}' ping 2>/dev/null | grep -c PONG" 2>/dev/null || echo "0"
             ;;
         "vm5-browser")
             ssh -i "$SSH_KEY" "${AUTOBOT_SSH_USER:-autobot}"@"$vm_ip" "docker ps | grep -c autobot-playwright" 2>/dev/null || echo "0"

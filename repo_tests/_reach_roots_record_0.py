@@ -5,8 +5,10 @@
 REACH_ROOTS = {
     "repo_tests/ai_line_single_policy_18430_test.py": ("autobot-backend", "autobot_shared"),
     "repo_tests/analytics_callers_scope_to_source_20513_test.py": ("autobot-frontend/src",),
+    "repo_tests/ansible_collections_file_loads_24034_test.py": ("autobot-slm-backend/ansible",),
     "repo_tests/ansible_concept_forks_17856_test.py": ("autobot-slm-backend/ansible",),
     "repo_tests/ansible_credentials_never_logged_19764_test.py": ("autobot-slm-backend/ansible",),
+    "repo_tests/ansible_include_passes_its_tags_20782_test.py": ("autobot-slm-backend/ansible",),
     "repo_tests/ansible_secret_renders_diff_and_root_key_20941_test.py": ("autobot-slm-backend/ansible",),
     "repo_tests/ansible_status_queries_run_in_check_mode_19663_test.py": ("autobot-slm-backend/ansible",),
     "repo_tests/anti_pattern_type_emitted_18189_test.py": (
@@ -122,6 +124,7 @@ REACH_ROOTS = {
     ),
     "repo_tests/concept_forks_17856_test.py": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "repo_tests/config_manager_dotted_get_23767_test.py": ("autobot-backend",),
+    "repo_tests/config_writers_gate_23908_test.py": ("autobot-backend",),
     "repo_tests/conftest_stubset_primitives_13596_test.py": (
         "autobot-backend",
         "autobot-infrastructure",
@@ -201,6 +204,7 @@ REACH_ROOTS = {
         "autobot_shared",
     ),
     "repo_tests/embedding_model_preserved_15502_test.py": ("autobot-slm-backend/ansible",),
+    "repo_tests/empty_icon_bare_name_23714_test.py": ("autobot-frontend/src", "autobot-slm-frontend/src"),
     "repo_tests/endpoint_getsource_assertion_ratchet_test.py": ("autobot-backend", "autobot-slm-backend"),
     "repo_tests/env_aliases_are_registered_17419_test.py": ("autobot_shared",),
     "repo_tests/env_file_family_18555_test.py": (".env", "autobot-frontend/", "autobot-slm-backend/", "docker/"),
@@ -400,16 +404,5 @@ REACH_ROOTS = {
         "autobot-backend",
         "autobot-slm-backend",
         "autobot_shared",
-    ),
-    "repo_tests/model_tier_single_definition_15502_test.py": (
-        "autobot-backend",
-        "autobot-frontend/src",
-        "autobot-slm-backend",
-        "autobot_shared",
-    ),
-    "repo_tests/monitoring_versions_one_home_19329_test.py": (
-        "autobot-infrastructure",
-        "autobot-slm-backend/ansible",
-        "docker-compose.yml",
     ),
 }

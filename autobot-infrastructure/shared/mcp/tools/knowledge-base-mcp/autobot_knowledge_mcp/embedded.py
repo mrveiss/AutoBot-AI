@@ -33,7 +33,6 @@ Usage:
         # All committed at end of batch
 """
 
-import asyncio
 import logging
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -209,31 +208,36 @@ class EmbeddedKnowledgeClient:
         self._lazy_init = lazy_init
         self._initialized = knowledge_base is not None
         # One canonical lookup even when the first calls race (#19205 review).
-        self._init_lock = asyncio.Lock()
+        self._init_flight: Any = None  # made on first use: autobot_shared comes with the platform only
 
     async def _ensure_initialized(self) -> "KnowledgeBase":
         """Ensure knowledge base is initialized."""
         if self._kb is not None:
             return self._kb
-        async with self._init_lock:
-            if self._kb is None and self._lazy_init:
-                # Lazy import to avoid circular dependencies
-                from knowledge_factory import get_knowledge_base_async
+        if not self._lazy_init:
+            raise RuntimeError("Knowledge base not initialized")
+        # Lazy: the platform is needed only on this path; the package also installs without it.
+        from autobot_shared.single_flight import SingleFlight
 
-                # The canonical, initialized instance (#18122 D2): None means
-                # creation failed or is cooling down -- surface it, never fall
-                # back to a private KnowledgeBase().
-                kb = await get_knowledge_base_async()
-                if kb is None:
-                    raise RuntimeError(
-                        "Knowledge base unavailable: knowledge_factory returned "
-                        "None (initialization failed or retry cooldown active)"
-                    )
-                self._kb = kb
-                self._initialized = True
-            elif self._kb is None:
-                raise RuntimeError("Knowledge base not initialized")
-        return self._kb
+        if self._init_flight is None:
+            self._init_flight = SingleFlight()
+        return await self._init_flight.run(None, self._adopt_canonical_kb)
+
+    async def _adopt_canonical_kb(self) -> "KnowledgeBase":
+        # Lazy import to avoid circular dependencies
+        from knowledge_factory import get_knowledge_base_async
+
+        # The canonical, initialized instance (#18122 D2): None means creation failed or
+        # is cooling down -- surface it, never fall back to a private KnowledgeBase().
+        kb = await get_knowledge_base_async()
+        if kb is None:
+            raise RuntimeError(
+                "Knowledge base unavailable: knowledge_factory returned "
+                "None (initialization failed or retry cooldown active)"
+            )
+        self._kb = kb
+        self._initialized = True
+        return kb
 
     # =========================================================================
     # Search Operations
@@ -317,14 +321,15 @@ class EmbeddedKnowledgeClient:
         self, kb: "KnowledgeBase", content: str, source: str, metadata: Optional[dict[str, Any]]
     ) -> str:
         """Write one document as this client's principal; return its fact id, raise when it was not stored."""
+        from api.knowledge_mcp_add import add_answer
         from knowledge.write_scope import add_document_as
 
         # The caller's metadata is theirs: the principal's ownership, never the payload's (#20183).
         result = await add_document_as(kb, self._user, content=content, metadata=metadata or {}, source=source)
-        # ``duplicate`` is a stored fact (kb_ingest_result contract); ``partial`` is incomplete, so a failure.
-        if result.get("status") not in ("success", "duplicate"):
-            raise RuntimeError(result.get("message") or "Knowledge base write failed: %s" % result.get("status"))
-        return result.get("fact_id", "")
+        answer = add_answer(result)  # the one mapping the MCP add route answers with (#18122)
+        if not answer["success"]:
+            raise RuntimeError(answer["error"])
+        return answer["document_id"]
 
     async def add(
         self,

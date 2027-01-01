@@ -70,16 +70,14 @@
               v-for="metric in availableMetrics"
               :key="metric"
               class="metric-toggle"
-              :class="{ active: selectedMetrics.includes(metric) }"
             >
               <input
                 type="checkbox"
                 :value="metric"
                 v-model="selectedMetrics"
+                :style="{ accentColor: getMetricColor(metric) }"
               >
-              <span :style="{ color: getMetricColor(metric) }">
-                {{ formatMetricName(metric) }}
-              </span>
+              <span>{{ formatMetricName(metric) }}</span>
             </label>
           </div>
         </div>
@@ -212,7 +210,7 @@ import type { IconName } from '@/components/ui/Icon.vue'
 import Icon from '@/components/ui/Icon.vue'
 import { ref, computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseButton, saveBlob } from '@autobot/ui'
+import { BaseButton, saveBlob, ownValue } from '@autobot/ui'
 import { useNotificationBus } from '@/composables/useNotificationBus'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import { useCodeEvolutionData } from '@/composables/analytics/useCodeEvolutionData'
@@ -364,7 +362,7 @@ function getLinePath(metric: string): string {
 }
 
 function getMetricColor(metric: string): string {
-  return metricColors[metric] || 'var(--text-tertiary, #6b7280)'
+  return ownValue(metricColors, metric, 'var(--text-tertiary, #6b7280)')
 }
 
 // Tooltip
@@ -560,11 +558,11 @@ watch([selectedGranularity, selectedDays, sourceId], () => {
 }
 
 .trend-change .improving {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .trend-change .declining {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .trend-change .percent {
@@ -573,11 +571,11 @@ watch([selectedGranularity, selectedDays, sourceId], () => {
 }
 
 .trend-up {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .trend-down {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .chart-container {
@@ -609,18 +607,9 @@ watch([selectedGranularity, selectedDays, sourceId], () => {
   display: flex;
   align-items: center;
   gap: var(--spacing-1);
+  color: var(--text-secondary);
   font-size: var(--text-xs);
   cursor: pointer;
-  opacity: 0.6;
-  transition: opacity var(--duration-200);
-}
-
-.metric-toggle.active {
-  opacity: 1;
-}
-
-.metric-toggle input {
-  display: none;
 }
 
 .chart-wrapper {
@@ -732,11 +721,11 @@ watch([selectedGranularity, selectedDays, sourceId], () => {
 }
 
 .pattern-count.declining {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .pattern-count.increasing {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .pattern-sparkline {

@@ -29,6 +29,7 @@ from autobot_shared.status_enums import Severity
 # Import existing monitoring infrastructure
 from constants.api_constants import PATH_API_HEALTH
 from utils.performance_monitoring.decorator import monitor_performance  # noqa: F401 - re-export
+from utils.performance_monitoring.hardware import HardwareDetector
 from utils.performance_monitoring.metrics import (
     GPUMetrics,
     MultiModalMetrics,
@@ -36,6 +37,7 @@ from utils.performance_monitoring.metrics import (
     ServicePerformanceMetrics,
     SystemPerformanceMetrics,
 )
+from utils.performance_monitoring.npu_worker_stats import npu_metric_fields
 
 logger = get_logger(__name__)
 
@@ -75,8 +77,8 @@ class HardwarePerformanceMonitor:
         self.performance_alerts = deque(maxlen=100)
 
         # Hardware acceleration tracking
-        self.gpu_available = self._check_gpu_availability()
-        self.npu_available = self._check_npu_availability()
+        self.gpu_available = HardwareDetector.check_gpu_availability()
+        self.npu_available = HardwareDetector.check_npu_availability()
 
         # Redis client for persistent storage
         self.redis_client = None
@@ -100,34 +102,6 @@ class HardwarePerformanceMonitor:
         except Exception as e:
             self.logger.warning(f"Could not initialize Redis for performance metrics: {e}")
             self.redis_client = None
-
-    def _check_gpu_availability(self) -> bool:
-        """Whether nvidia-smi reports any NVIDIA GPU (#16289).
-
-        It used to answer True only when the name contained "RTX 4070", so GPU
-        metrics were off on every other NVIDIA card.
-        """
-        return bool(query_nvidia_gpus(("name",)))
-
-    def _check_npu_availability(self) -> bool:
-        """Check if Intel NPU is available"""
-        try:
-            # Check CPU model for Intel Ultra series
-            with open("/proc/cpuinfo", "r", encoding="utf-8") as f:
-                cpuinfo = f.read()
-                if "Intel(R) Core(TM) Ultra" in cpuinfo:
-                    # Check for OpenVINO NPU support
-                    try:
-                        from openvino.runtime import Core
-
-                        core = Core()
-                        npu_devices = [d for d in core.available_devices if "NPU" in d]
-                        return len(npu_devices) > 0
-                    except ImportError:
-                        return False
-            return False
-        except Exception:
-            return False
 
     def _gpu_metrics_from_row(self, row: Dict[str, str]) -> GPUMetrics | None:
         """One GPU's metrics from a METRICS_QUERY_FIELDS row; the mapping is gpu_telemetry's (#16289)."""
@@ -155,15 +129,8 @@ class HardwarePerformanceMonitor:
                 hardware_detected=self.npu_available,
                 driver_available=True,
                 openvino_support=True,
-                utilization_percent=npu_stats.get("utilization_percent", 0),
-                inference_count=npu_stats.get("inference_count", 0),
-                average_inference_time_ms=npu_stats.get("avg_inference_time_ms", 0),
-                model_cache_hits=npu_stats.get("cache_hits", 0),
-                model_cache_misses=npu_stats.get("cache_misses", 0),
-                thermal_state=npu_stats.get("thermal_state", "normal"),
-                power_efficiency_rating=npu_stats.get("power_efficiency", 90.0),
-                acceleration_ratio=npu_stats.get("acceleration_ratio", 5.42),  # From existing metrics
-                wsl_limitation=self._check_wsl_environment(),
+                **npu_metric_fields(npu_stats),
+                wsl_limitation=HardwareDetector.check_wsl_environment(),
             )
 
         except Exception as e:
@@ -183,7 +150,7 @@ class HardwarePerformanceMonitor:
             # into an empty result.
             async with get_http_client().tracked_request(
                 "GET",
-                f"http://{ssot_config.vm.npu}:8081/stats",
+                f"http://{ssot_config.vm.npu}:{ssot_config.port.npu}/health",
                 timeout=timeout,
                 suppress_error_log=True,
             ) as response:
@@ -193,15 +160,6 @@ class HardwarePerformanceMonitor:
             return {}
         except Exception:
             return {}
-
-    def _check_wsl_environment(self) -> bool:
-        """Check if running in WSL environment"""
-        try:
-            with open("/proc/version", "r", encoding="utf-8") as f:
-                version_info = f.read()
-                return "WSL" in version_info or "Microsoft" in version_info
-        except Exception:
-            return False
 
     async def collect_multimodal_metrics(self) -> MultiModalMetrics | None:
         """Collect multi-modal AI processing performance metrics"""
@@ -230,34 +188,6 @@ class HardwarePerformanceMonitor:
         except Exception as e:
             self.logger.error(f"Error collecting multimodal metrics: {e}")
             return None
-
-    def _create_empty_system_metrics(self) -> SystemPerformanceMetrics:
-        """Create empty system metrics for error fallback. Issue #620."""
-        return SystemPerformanceMetrics(
-            timestamp=time.time(),
-            cpu_usage_percent=0,
-            cpu_cores_physical=0,
-            cpu_cores_logical=0,
-            cpu_frequency_mhz=0,
-            cpu_load_1m=0,
-            cpu_load_5m=0,
-            cpu_load_15m=0,
-            memory_total_gb=0,
-            memory_used_gb=0,
-            memory_available_gb=0,
-            memory_usage_percent=0,
-            swap_usage_percent=0,
-            disk_read_mb_s=0,
-            disk_write_mb_s=0,
-            disk_usage_percent=0,
-            disk_queue_depth=0,
-            network_upload_mb_s=0,
-            network_download_mb_s=0,
-            network_latency_ms=0,
-            network_packet_loss_percent=0,
-            autobot_memory_usage_mb=0,
-            autobot_cpu_usage_percent=0,
-        )
 
     def _collect_cpu_metrics(self) -> Dict[str, Any]:
         """
@@ -342,7 +272,7 @@ class HardwarePerformanceMonitor:
 
         except Exception as e:
             self.logger.error(f"Error collecting system performance metrics: {e}")
-            return self._create_empty_system_metrics()
+            return SystemPerformanceMetrics.empty()
 
     def _is_autobot_process(self, cmdline: str) -> bool:
         """
@@ -457,32 +387,32 @@ class HardwarePerformanceMonitor:
             {
                 "name": "Backend API",
                 "host": ssot_config.vm.main,
-                "port": 8001,
+                "port": ssot_config.port.backend,
                 "path": PATH_API_HEALTH,
             },
             {
                 "name": "Frontend",
                 "host": ssot_config.vm.frontend,
-                "port": 5173,
+                "port": ssot_config.port.frontend,
                 "path": "/",
             },
-            {"name": "Redis", "host": ssot_config.vm.redis, "port": 6379, "path": None},
+            {"name": "Redis", "host": ssot_config.vm.redis, "port": ssot_config.port.redis, "path": None},
             {
                 "name": "AI Stack",
                 "host": ssot_config.vm.aistack,
-                "port": 8080,
+                "port": ssot_config.port.aistack,
                 "path": "/health",
             },
             {
                 "name": "NPU Worker",
                 "host": ssot_config.vm.npu,
-                "port": 8081,
+                "port": ssot_config.port.npu,
                 "path": "/health",
             },
             {
                 "name": "Browser Service",
                 "host": ssot_config.vm.browser,
-                "port": 3000,
+                "port": ssot_config.port.browser,
                 "path": "/health",
             },
         ]
@@ -863,13 +793,14 @@ class HardwarePerformanceMonitor:
         """Analyze NPU metrics and append alerts. Issue #620."""
         if not npu:
             return
-        if npu["acceleration_ratio"] < self.performance_baselines["npu_acceleration_target"]:
+        ratio = npu.get("acceleration_ratio")
+        if ratio is not None and ratio < self.performance_baselines["npu_acceleration_target"]:
             alerts.append(
                 {
                     "category": "npu",
                     "severity": Severity.WARNING.value,
                     "message": (
-                        f"NPU acceleration ratio below target: {npu['acceleration_ratio']:.1f}x "
+                        f"NPU acceleration ratio below target: {ratio:.1f}x "
                         f"< {self.performance_baselines['npu_acceleration_target']}x"
                     ),
                     "recommendation": "Optimize NPU utilization or check driver status",
@@ -952,9 +883,9 @@ class HardwarePerformanceMonitor:
                 summary_parts.append(f"GPU: {gpu['utilization_percent']:.0f}% util, {gpu['temperature_celsius']}°C")
 
             # NPU summary
-            if metrics.get("npu"):
-                npu = metrics["npu"]
-                summary_parts.append(f"NPU: {npu['acceleration_ratio']:.1f}x speedup")
+            ratio = (metrics.get("npu") or {}).get("acceleration_ratio")
+            if ratio is not None:
+                summary_parts.append(f"NPU: {ratio:.1f}x speedup")
 
             # System summary
             if metrics.get("system"):
@@ -1147,7 +1078,7 @@ class HardwarePerformanceMonitor:
 
         latest_npu = self.npu_metrics_buffer[-1]
 
-        if latest_npu.acceleration_ratio < 3.0:
+        if latest_npu.acceleration_ratio is not None and latest_npu.acceleration_ratio < 3.0:
             recommendations.append(
                 {
                     "category": "npu",

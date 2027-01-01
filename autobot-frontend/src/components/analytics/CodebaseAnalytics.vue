@@ -32,7 +32,7 @@
     <div v-if="selectedSource" class="project-header-card">
       <div class="project-header-info">
         <div class="project-header-name">
-          <i :class="selectedSource.source_type === 'github' ? 'github' : 'folder'"></i>
+          <Icon :name="selectedSource.source_type === 'github' ? 'code-branch' : 'folder'" />
           {{ selectedSource.name }}
           <!-- GH#11129: LLC project label when this source is linked to a project -->
           <span v-if="selectedSourceProject" class="project-header-llc-label">
@@ -50,7 +50,7 @@
           </span>
           <span class="project-meta-item" :class="'status-' + (selectedSource.status || 'unknown')">
             <Icon name="circle" />
-            {{ selectedSource.status || 'unknown' }}
+            {{ selectedSource.status || $t('analytics.codebase.shared.statusUnknown') }}
           </span>
         </div>
       </div>
@@ -927,7 +927,7 @@ onUnmounted(() => {
 <style scoped>
 /* Issue #704: Uses CSS design tokens via getCssVar() helper */
 .codebase-analytics {
-  padding: var(--spacing-5);
+  padding: clamp(var(--spacing-3), 2.6vw, var(--spacing-5));
   background: var(--bg-primary);
   color: var(--text-primary);
   /* #10750 C2: fill scrolling parent; drop inner overflow to avoid double scroll */
@@ -969,15 +969,15 @@ onUnmounted(() => {
   gap: var(--spacing-1);
 }
 
-.project-meta-item.status-ready { color: var(--color-success); }
-.project-meta-item.status-syncing { color: var(--color-warning); }
-.project-meta-item.status-error { color: var(--color-error); }
+.project-meta-item.status-ready { color: var(--ok-fg); }
+.project-meta-item.status-syncing { color: var(--warn-fg); }
+.project-meta-item.status-error { color: var(--alert-text); }
 
 /* GH#11129: LLC project label displayed next to source name */
 .project-header-llc-label {
   font-size: 0.75em;
   font-weight: 500;
-  color: var(--color-accent-text, var(--color-accent));
+  color: var(--text-secondary);
   background: var(--bg-hover);
   padding: 0.125rem 0.5rem;
   border-radius: 999px;
@@ -1102,13 +1102,13 @@ onUnmounted(() => {
 }
 
 .project-sub-tab-active {
-  color: var(--color-info);
+  color: var(--info-fg);
   border-bottom-color: var(--color-info);
   background-color: transparent;
 }
 
 .project-sub-tab-active:hover {
-  color: var(--color-info);
+  color: var(--info-fg);
   background-color: var(--color-info-bg);
 }
 

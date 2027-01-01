@@ -31,34 +31,20 @@ from typing import AsyncIterator
 
 import numpy as np
 
-from autobot_shared.audio_params import STT_CHANNELS, STT_SAMPLE_RATE, AudioFormat, describe_wav
+from autobot_shared.audio_params import STT_CHANNELS, STT_SAMPLE_RATE
 from autobot_shared.audio_wav import wav_duration_seconds
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
+from media.audio.container import identify_bytes
 from media.audio.disk_reserve import DecodingStalledError, MediaLimitError, require_disk_reserve
 from media.audio.ffmpeg_service import get_ffmpeg_service
+from media.audio.wav_reader import open_wav
 from media.audio.work_dir import decode_work_dir
 
 logger = get_logger(__name__)
 
 #: What the caller is told when bytes cannot be decoded -- never a raw library message.
 UNDECODABLE_MESSAGE = "Unsupported or unreadable audio format"
-
-#: Container magic -> temp-file suffix (must be in the ffmpeg service's allowlist).
-_MAGIC = (
-    (b"\x1a\x45\xdf\xa3", 0, ".webm"),
-    (b"OggS", 0, ".ogg"),
-    (b"fLaC", 0, ".flac"),
-    (b"ID3", 0, ".mp3"),
-    (b"\xff\xfb", 0, ".mp3"),
-    (b"\xff\xfa", 0, ".mp3"),
-    (b"\xff\xf3", 0, ".mp3"),
-    (b"\xff\xf2", 0, ".mp3"),
-    (b"ftyp", 4, ".m4a"),
-)
-
-#: RIFF form type at offset 8 -> suffix.
-_RIFF_FORMS = {b"WAVE": ".wav", b"AVI ": ".avi"}
 
 #: Opus' lowest rate: a container is only taken for a short clip when it would be one even at this rate. Decoding a
 #: clip once too often is cheap. A rarer codec, or long silence, can go lower; such a small file is taken whole.
@@ -70,6 +56,11 @@ _HIGHEST_USUAL_BITS_PER_SECOND = 320_000
 _INT_DTYPES = {1: (np.uint8, 128.0, 128.0), 2: (np.int16, 0.0, 32768.0), 4: (np.int32, 0.0, 2147483648.0)}
 
 
+#: The rates a WAV is read at directly; a WAV with an unusual rate is left to the decoder.
+MIN_WAV_RATE = 4000
+MAX_WAV_RATE = 384_000
+
+
 class UndecodableAudioError(ValueError):
     """The bytes are not audio that can be decoded."""
 
@@ -79,29 +70,43 @@ class NotPcmWavError(ValueError):
 
 
 def decode_audio_bytes(data: bytes, target_rate: int = STT_SAMPLE_RATE) -> np.ndarray:
-    """Decode PCM WAV *data* to mono float32 at *target_rate* (synchronous).
+    """Decode PCM WAV *data*, RIFF or RF64, to mono float32 at *target_rate* (synchronous).
 
     Raises :class:`NotPcmWavError` for anything else; use
     :func:`decoded_audio` to accept any container.
     """
     try:
-        fmt = describe_wav(data)
-    except ValueError as exc:
+        with open_wav(io.BytesIO(data)) as wav:
+            channels, width, rate = wav.getnchannels(), wav.getsampwidth(), wav.getframerate()
+            raw = wav.readframes(wav.getnframes())
+    except (wave.Error, EOFError) as exc:
         raise NotPcmWavError(UNDECODABLE_MESSAGE) from exc
-    if fmt.sample_rate <= 0 or fmt.channels <= 0 or fmt.sample_width not in (1, 2, 3, 4):
+    if not 0 < rate <= MAX_WAV_RATE or channels <= 0 or width not in (1, 2, 3, 4):
         raise NotPcmWavError(UNDECODABLE_MESSAGE)
-    return _decode_pcm_wav(data, fmt, target_rate)
+    samples = _to_float(raw[: len(raw) - len(raw) % (width * channels)], width)
+    return _resample(samples.reshape(-1, channels).mean(axis=1), rate, target_rate).astype(np.float32)
 
 
 def _pcm_wav_seconds(data: bytes) -> float | None:
     """Seconds a PCM WAV header states and the bytes really hold; None when not one, or it states none."""
     try:
-        with wave.open(io.BytesIO(data), "rb") as wav:
-            if wav.getsampwidth() not in (1, 2, 3, 4):
+        with open_wav(io.BytesIO(data)) as wav:
+            if wav.getsampwidth() not in (1, 2, 3, 4) or wav.getframerate() > MAX_WAV_RATE:
                 return None
             return wav_duration_seconds(wav, file_bytes=len(data)) or None
     except (wave.Error, EOFError):
         return None
+
+
+def refuse_low_rate(data: bytes) -> None:
+    """Raise :class:`UndecodableAudioError` for a WAV below ``MIN_WAV_RATE``, before any sample of it is converted."""
+    try:
+        with open_wav(io.BytesIO(data)) as wav:
+            rate = wav.getframerate()
+    except (wave.Error, EOFError):
+        return  # unreadable: decoding it raises, with the reason
+    if rate < MIN_WAV_RATE:
+        raise UndecodableAudioError(f"WAV sample rate {rate} Hz is below the lowest supported one, {MIN_WAV_RATE} Hz")
 
 
 def may_exceed_clip_limit(data: bytes) -> bool:
@@ -132,7 +137,7 @@ async def decoded_audio(data: bytes, target_rate: int = STT_SAMPLE_RATE) -> Asyn
         return
     with decode_work_dir() as work_dir:
         wav_path = await _decode_to_wav(data, work_dir, target_rate)
-        with wave.open(wav_path, "rb") as wav:
+        with open_wav(wav_path) as wav:
             seconds = wav_duration_seconds(wav, file_bytes=os.path.getsize(wav_path))
         if seconds > limit:
             yield wav_path
@@ -173,12 +178,11 @@ async def _decode_to_wav(data: bytes, work_dir: str, target_rate: int) -> str:
 
 def sniff_suffix(data: bytes) -> str:
     """Temp-file suffix for the container *data* appears to be; ``ValueError`` if unknown."""
-    if data[:4] == b"RIFF" and data[8:12] in _RIFF_FORMS:
-        return _RIFF_FORMS[data[8:12]]
-    for magic, offset, suffix in _MAGIC:
-        if data[offset : offset + len(magic)] == magic:
-            return suffix
-    raise UndecodableAudioError(UNDECODABLE_MESSAGE)
+    found = identify_bytes(data, lenient=True)  # an upload was judged where it came in, an MP3 also by its name
+    found = found or identify_bytes(data, "upload.mp3")
+    if found is None:
+        raise UndecodableAudioError(UNDECODABLE_MESSAGE)
+    return found
 
 
 def _to_float(raw: bytes, width: int) -> np.ndarray:
@@ -189,16 +193,6 @@ def _to_float(raw: bytes, width: int) -> np.ndarray:
         return ((value ^ 0x800000) - 0x800000) / 8388608.0
     dtype, offset, scale = _INT_DTYPES[width]
     return (np.frombuffer(raw, dtype=dtype).astype(np.float64) - offset) / scale
-
-
-def _decode_pcm_wav(data: bytes, fmt: AudioFormat, target_rate: int) -> np.ndarray:
-    """PCM WAV -> mono float32 in [-1, 1], resampled to *target_rate*."""
-    with wave.open(io.BytesIO(data), "rb") as wav:
-        raw = wav.readframes(wav.getnframes())
-    frame_bytes = fmt.sample_width * fmt.channels
-    samples = _to_float(raw[: len(raw) - len(raw) % frame_bytes], fmt.sample_width)
-    mono = samples.reshape(-1, fmt.channels).mean(axis=1)
-    return _resample(mono, fmt.sample_rate, target_rate).astype(np.float32)
 
 
 def _resample(samples: np.ndarray, source_rate: int, target_rate: int) -> np.ndarray:

@@ -12,12 +12,14 @@ for stateful services (Redis, PostgreSQL, etc).
 from __future__ import annotations
 
 import asyncio
-import hashlib
+import functools
 import logging
 import os
+import re
+import shlex
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Dict, Tuple
+from typing import Dict, Iterable, Tuple
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,11 +28,38 @@ from autobot_shared.security.path_validator import require_path_string
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from config import settings
 from models.database import Backup, BackupServiceType, BackupStatus, Node
-from services.backup_ssh import run_command, scp_download_command, scp_upload_command, ssh_base_command, systemctl_redis
-from services.redis_cli_auth import RedisCliAuth, redis_cli_auth
-from services.role_units import REDIS_UNIT
+from services.backup_checksum import backup_file_checksum
+from services.backup_file import (
+    check_stored_backup,
+    fail_backup,
+    file_on_server,
+    record_copied_backup,
+    shown_output,
+)
+from services.backup_jobs import may_still_start, node_has_restore, restore_running
+from services.backup_ssh import run_command, scp_download_command, ssh_base_command
+from services.redis_cli_auth import RedisCliAuth, config_get_values, redis_cli_auth
+from services.redis_restore import restore_redis_backup
+from services.redis_save import save_redis_data
 
 logger = logging.getLogger(__name__)
+
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+_NODE_STAGING_DIR = "/tmp"  # where a dump lies on the node until it is copied
+
+
+def _pg_dump_command(remote_path: str) -> str:
+    """The shell line that dumps the cluster to *remote_path* on the node, and fails when the dump does (#24395).
+
+    Without ``pipefail`` a pipe ends the way ``gzip`` does. Not every login shell knows it, so bash is named.
+    The dump is readable by its owner only, who is the SSH user that fetches it: that user's shell creates it.
+    """
+    script = (
+        'set -o pipefail; umask 077; sudo su - postgres -c "pg_dumpall --clean --if-exists" '
+        f"| gzip > {remote_path}.partial && mv {remote_path}.partial {remote_path}"
+    )
+    return f"bash -c {shlex.quote(script)}"
+
 
 # Last-resort value if settings.backup_dir turns out to be unusable
 # (#14217). Kept textually identical to config.py's Settings.backup_dir
@@ -121,41 +150,20 @@ class BackupService:
         backup = await self._mark_backup_in_progress(db, backup_id)
         if not backup:
             return False, "Backup not found"
+        if node_has_restore(backup.node_id):  # none can start from here on: this job holds the node
+            return await self._fail_backup(db, backup, "A restore is running on this node; try again when it has ended")
 
         try:
-            # Step 1: Discover Redis configuration (data dir, auth)
             auth, rdb_path = await self._discover_redis_config(host, ssh_user, ssh_port)
+            if rdb_path is None:
+                return await self._fail_backup(db, backup, "Redis did not say where it keeps its data")
 
-            # Step 2: Trigger BGSAVE
             logger.info("Starting Redis BGSAVE on %s", host)
-            bgsave_cmd = self._build_ssh_command(host, ssh_user, ssh_port, auth.remote("BGSAVE"))
-            success, output = await self._run_command(bgsave_cmd, timeout=30, stdin=auth.stdin)
-            if not success:
-                return await self._fail_backup(db, backup, f"BGSAVE failed: {output}")
+            ask = functools.partial(self._ask_redis, (host, ssh_user, ssh_port), auth)
+            if reason := await save_redis_data(ask):
+                return await self._fail_backup(db, backup, reason)
 
-            # Step 3: Wait for BGSAVE to complete
-            logger.info("Waiting for BGSAVE to complete...")
-            await self._wait_for_bgsave(host, ssh_user, ssh_port, auth)
-
-            # Step 4: Get RDB file size and checksum
-            size_bytes, checksum = await self._get_remote_file_info(host, ssh_user, ssh_port, rdb_path)
-
-            # Step 5: Copy backup to SLM storage
-            copy_success, backup_path, copy_error = await self._copy_backup_to_storage(
-                host, ssh_user, ssh_port, rdb_path, backup_id
-            )
-
-            # Step 6: Complete backup and update record
-            return await self._complete_backup(
-                db,
-                backup,
-                copy_success,
-                backup_path,
-                size_bytes,
-                checksum,
-                host,
-                copy_error,
-            )
+            return await self._store_backup(db, backup, (host, ssh_user, ssh_port), rdb_path)
 
         except asyncio.TimeoutError:
             return await self._fail_backup(db, backup, "Backup timed out")
@@ -190,43 +198,19 @@ class BackupService:
         if not backup:
             return False, "Backup not found"
 
-        remote_path = f"/tmp/slm-pg-{backup_id}.sql.gz"
+        remote_path = f"{_NODE_STAGING_DIR}/slm-pg-{backup_id}.sql.gz"
 
         try:
             # Dump to a .partial first and rename, so an interrupted run never
             # leaves a half-written dump that the copy step could pick up —
             # same guarantee the scheduled script gives.
             logger.info("Starting pg_dumpall on %s", host)
-            dump_cmd = self._build_ssh_command(
-                host,
-                ssh_user,
-                ssh_port,
-                f'sudo su - postgres -c "pg_dumpall --clean --if-exists" | gzip > {remote_path}.partial '
-                f"&& mv {remote_path}.partial {remote_path}",
-            )
+            dump_cmd = self._build_ssh_command(host, ssh_user, ssh_port, _pg_dump_command(remote_path))
             success, output = await self._run_command(dump_cmd, timeout=1800)
             if not success:
-                return await self._fail_backup(db, backup, f"pg_dumpall failed: {output}")
+                return await self._fail_backup(db, backup, f"pg_dumpall failed: {shown_output(output)}")
 
-            size_bytes, checksum = await self._get_remote_file_info(host, ssh_user, ssh_port, remote_path)
-            if size_bytes == 0:
-                return await self._fail_backup(db, backup, "pg_dumpall produced an empty dump")
-
-            copy_success, backup_path, copy_error = await self._copy_backup_to_storage(
-                host, ssh_user, ssh_port, remote_path, backup_id, suffix=".sql.gz"
-            )
-
-            return await self._complete_backup(
-                db,
-                backup,
-                copy_success,
-                backup_path,
-                size_bytes,
-                checksum,
-                host,
-                copy_error,
-                remote_path=remote_path,
-            )
+            return await self._store_backup(db, backup, (host, ssh_user, ssh_port), remote_path, suffix=".sql.gz")
 
         except asyncio.TimeoutError:
             return await self._fail_backup(db, backup, "Backup timed out")
@@ -247,86 +231,10 @@ class BackupService:
         except Exception as exc:  # noqa: BLE001
             logger.warning("Could not remove staged file %s on %s: %s", path, host, exc)
 
-    async def _stop_redis_for_restore(self, host: str, ssh_user: str, ssh_port: int) -> None:
-        """Stop Redis on the target node; raise if it will not stop (#665, #16060)."""
-        logger.info("Stopping %s on %s for restore", REDIS_UNIT, host)
-        ok, out = await systemctl_redis(ssh_base_command(host, ssh_user, ssh_port), "stop")
-        if not ok:  # #16060: discarded before -- see services/role_units.py
-            raise RuntimeError(f"cannot restore: stop {REDIS_UNIT} on {host}: {out.strip()}")
-
-    async def _copy_local_backup_to_target(
-        self, backup: Backup, host: str, ssh_user: str, ssh_port: int
-    ) -> Tuple[bool, str]:
-        """Copy local backup file to target node and move to Redis directory.
-
-        Helper for execute_restore (Issue #665).
-
-        Returns (success, error_message).
-        """
-        backup_path = backup.backup_path
-
-        # Copy from SLM storage to temporary location
-        scp_cmd = scp_upload_command(host, ssh_user, ssh_port, backup_path, "/tmp/restore.rdb")
-        success, _ = await self._run_command(scp_cmd, timeout=300)
-        if not success:
-            return False, "Failed to copy backup to target"
-
-        # Move file to Redis data directory
-        mv_cmd = self._build_ssh_command(
-            host,
-            ssh_user,
-            ssh_port,
-            "sudo mv /tmp/restore.rdb /var/lib/redis/dump.rdb && " "sudo chown redis:redis /var/lib/redis/dump.rdb",
-        )
-        success, output = await self._run_command(mv_cmd, timeout=30)
-        if not success:
-            return False, f"Failed to move backup file: {output}"
-
-        return True, ""
-
-    async def _verify_remote_backup_exists(
-        self, backup_path: str, host: str, ssh_user: str, ssh_port: int
-    ) -> Tuple[bool, str]:
-        """Verify that a remote backup file exists on the target node.
-
-        Helper for execute_restore (Issue #665).
-
-        Returns (success, error_message).
-        """
-        verify_cmd = self._build_ssh_command(host, ssh_user, ssh_port, f"test -f {backup_path} && echo 'exists'")
-        success, output = await self._run_command(verify_cmd, timeout=10)
-        if not success or "exists" not in output:
-            return False, "Backup file not found on target"
-
-        return True, ""
-
-    async def _start_and_verify_redis(self, host: str, ssh_user: str, ssh_port: int) -> Tuple[bool, str]:
-        """Start Redis service and verify it's healthy.
-
-        Helper for execute_restore (Issue #665).
-
-        Returns (success, status_output).
-        """
-        # Start Redis
-        logger.info("Starting Redis on %s after restore", host)
-        success, output = await systemctl_redis(ssh_base_command(host, ssh_user, ssh_port), "start")
-        if not success:
-            return False, f"Failed to start Redis: {output}"
-
-        # Wait for Redis to be ready and verify data
-        await asyncio.sleep(3)  # Give Redis time to load data
-
-        verify_cmd = self._build_ssh_command(host, ssh_user, ssh_port, "redis-cli PING && redis-cli DBSIZE")
-        success, verify_output = await self._run_command(verify_cmd, timeout=15)
-        if not success or "PONG" not in verify_output:
-            return False, f"Redis not healthy after restore: {verify_output}"
-
-        return True, verify_output
-
     async def execute_restore(self, db: AsyncSession, backup_id: str, target_node: Node) -> Tuple[bool, str]:
         """Restore a Redis backup to a target node; any other type is refused before Redis is touched (#19455).
 
-        Returns (success, message).
+        Returns (success, message). The work is in services/redis_restore.py.
         """
         result = await db.execute(select(Backup).where(Backup.backup_id == backup_id))
         backup = result.scalar_one_or_none()
@@ -337,37 +245,7 @@ class BackupService:
             return False, f"Cannot restore backup in status: {backup.status}"
         if not BackupServiceType.is_restorable(backup.service_type):
             return False, f"A {backup.service_type} backup cannot be restored over Redis"
-
-        host = target_node.ip_address
-        ssh_user = effective_ssh_user(target_node.ssh_user)
-        ssh_port = effective_ssh_port(target_node.ssh_port)
-
-        try:
-            # Step 1: Stop Redis
-            await self._stop_redis_for_restore(host, ssh_user, ssh_port)
-
-            # Step 2: Copy backup file to target
-            backup_path = backup.backup_path
-            if backup.extra_data and backup.extra_data.get("location") == "local":
-                success, error = await self._copy_local_backup_to_target(backup, host, ssh_user, ssh_port)
-                if not success:
-                    return False, error
-            else:
-                success, error = await self._verify_remote_backup_exists(backup_path, host, ssh_user, ssh_port)
-                if not success:
-                    return False, error
-
-            # Step 3: Start Redis and verify
-            success, verify_output = await self._start_and_verify_redis(host, ssh_user, ssh_port)
-            if not success:
-                return False, verify_output
-
-            logger.info("Restore completed successfully to %s", host)
-            return True, f"Restore completed. Redis status: {verify_output}"
-
-        except Exception as e:
-            logger.exception("Restore error: %s", e)
-            return False, "Restore operation failed"
+        return await restore_redis_backup(backup, target_node, BACKUP_STORAGE_DIR)
 
     async def verify_backup_integrity(
         self,
@@ -385,76 +263,17 @@ class BackupService:
             if not backup:
                 return {"valid": False, "error": "Backup not found"}
 
-            if not backup.backup_path or not Path(backup.backup_path).exists():
-                return {"valid": False, "error": "Backup file not found"}
+            return await check_stored_backup(backup, BACKUP_STORAGE_DIR)
 
-            # Calculate current checksum
-            current_checksum = await self._calculate_checksum(Path(backup.backup_path))
-
-            # Compare with stored checksum
-            if backup.checksum and current_checksum == backup.checksum:
-                return {
-                    "valid": True,
-                    "backup_id": backup_id,
-                    "checksum": current_checksum,
-                    "size_bytes": backup.size_bytes,
-                    "message": "Backup integrity verified",
-                }
-            elif backup.checksum:
-                return {
-                    "valid": False,
-                    "backup_id": backup_id,
-                    "expected_checksum": backup.checksum,
-                    "actual_checksum": current_checksum,
-                    "error": "Checksum mismatch - backup may be corrupted",
-                }
-            else:
-                return {
-                    "valid": True,
-                    "backup_id": backup_id,
-                    "checksum": current_checksum,
-                    "warning": "No stored checksum to verify against",
-                }
-
-    async def _wait_for_bgsave(
-        self,
-        host: str,
-        ssh_user: str,
-        ssh_port: int,
-        auth: RedisCliAuth,
-        max_wait: int = 120,
-    ) -> bool:
-        """Wait for BGSAVE to complete by monitoring LASTSAVE."""
-        start_time = datetime.now(timezone.utc)
-        initial_lastsave = None
-
-        while (datetime.now(timezone.utc) - start_time).seconds < max_wait:
-            cmd = self._build_ssh_command(host, ssh_user, ssh_port, auth.remote("LASTSAVE"))
-            success, output = await self._run_command(cmd, timeout=10, stdin=auth.stdin)
-
-            if success:
-                try:
-                    lastsave = int(output.strip())
-                    if initial_lastsave is None:
-                        initial_lastsave = lastsave
-                    elif lastsave > initial_lastsave:
-                        logger.info("BGSAVE completed (LASTSAVE: %d)", lastsave)
-                        return True
-                except (ValueError, TypeError):
-                    pass
-
-            await asyncio.sleep(2)
-
-        return False
+    async def _ask_redis(self, ssh: Tuple[str, str, int], auth: RedisCliAuth, *commands: str) -> Tuple[bool, str]:
+        """Run Redis *commands* on the node (*ssh*: host, user, port); (success, output)."""
+        return await self._run_command(
+            self._build_ssh_command(*ssh, auth.remote(*commands)), timeout=30, stdin=auth.stdin
+        )
 
     async def _fail_backup(self, db: AsyncSession, backup: Backup, error: str) -> Tuple[bool, str]:
         """Mark backup as failed and return error."""
-        backup.status = BackupStatus.FAILED.value
-        backup.error = error[:500]
-        backup.completed_at = datetime.now(timezone.utc)
-        await db.commit()
-        logger.error("Backup %s failed: %s", backup.backup_id, error)
-        return False, error
+        return await fail_backup(db, backup, error)
 
     def _build_ssh_command(self, host: str, user: str, port: int, command: str) -> list:
         """Build SSH command list."""
@@ -466,27 +285,17 @@ class BackupService:
 
     async def _calculate_checksum(self, path: Path) -> str | None:
         """Calculate SHA256 checksum of a file."""
-        if not path.exists():
-            return None
+        return await backup_file_checksum(path)
 
-        try:
-            sha256 = hashlib.sha256()
-            with open(path, "rb") as f:
-                while chunk := f.read(8192):
-                    sha256.update(chunk)
-            return sha256.hexdigest()
-        except Exception as e:
-            logger.warning("Checksum calculation failed: %s", e)
-            return None
-
-    async def _discover_redis_config(self, host: str, ssh_user: str, ssh_port: int) -> Tuple[RedisCliAuth, str]:
+    async def _discover_redis_config(self, host: str, ssh_user: str, ssh_port: int) -> Tuple[RedisCliAuth, str | None]:
         """Resolve Redis authentication and discover the RDB file path.
 
         Helper for execute_redis_backup (Issue #665). The credential comes from its
         canonical source via redis_cli_auth(), not from grepping the node's
         redis.conf, which roles/redis never renders (#16625 names the path).
 
-        Returns (auth, rdb_path).
+        Returns (auth, rdb_path). The path is None when Redis did not give it: a guessed one may hold an old
+        dump, which would be taken for the new backup (#24395).
         """
         auth = redis_cli_auth()
 
@@ -496,17 +305,10 @@ class BackupService:
         )
         success, config_output = await self._run_command(config_cmd, timeout=15, stdin=auth.stdin)
 
-        redis_dir = "/var/lib/redis"
-        redis_dbfilename = "dump.rdb"
-        if success:
-            lines = [ln.strip() for ln in config_output.strip().split("\n") if ln.strip()]
-            for i, line in enumerate(lines):
-                if line == "dir" and i + 1 < len(lines):
-                    redis_dir = lines[i + 1]
-                elif line == "dbfilename" and i + 1 < len(lines):
-                    redis_dbfilename = lines[i + 1]
-
-        rdb_path = f"{redis_dir}/{redis_dbfilename}"
+        values = config_get_values(config_output, "dir", "dbfilename") if success else {}
+        if not (values.get("dir") and values.get("dbfilename")):
+            return auth, None
+        rdb_path = f"{values['dir']}/{values['dbfilename']}"
         logger.info("Redis RDB path discovered: %s", rdb_path)
         return auth, rdb_path
 
@@ -518,14 +320,17 @@ class BackupService:
         Helper for execute_redis_backup (Issue #665); also used by the Postgres
         path (#13307), which is why it is no longer named for RDB files.
 
-        Returns (size_bytes, checksum).
+        Returns (size_bytes, checksum). Both are the last line of the output: on a first connection ssh writes a
+        warning above it. Anything there that is no sha256 gives no checksum.
         """
+        quoted = shlex.quote(rdb_path)
+
         # Get file size
         size_cmd = self._build_ssh_command(
             host,
             ssh_user,
             ssh_port,
-            f"stat -c '%s' {rdb_path} 2>/dev/null || echo '0'",
+            f"stat -c '%s' {quoted} 2>/dev/null || echo '0'",
         )
         success, size_output = await self._run_command(size_cmd, timeout=15)
         size_bytes = 0
@@ -539,12 +344,12 @@ class BackupService:
             host,
             ssh_user,
             ssh_port,
-            f"sha256sum {rdb_path} 2>/dev/null | cut -d' ' -f1",
+            f"sha256sum {quoted} 2>/dev/null | cut -d' ' -f1",
         )
         success, checksum = await self._run_command(checksum_cmd, timeout=60)
-        checksum = checksum.strip() if success else None
+        checksum = checksum.strip().split("\n")[-1].strip()
 
-        return size_bytes, checksum
+        return size_bytes, checksum if success and _SHA256.fullmatch(checksum) else None
 
     async def _copy_backup_to_storage(
         self,
@@ -579,68 +384,21 @@ class BackupService:
         success, scp_output = await self._run_command(scp_cmd, timeout=300)
         return success, backup_path, scp_output
 
-    async def _complete_backup(
-        self,
-        db: AsyncSession,
-        backup: Backup,
-        copy_success: bool,
-        backup_path: Path,
-        size_bytes: int,
-        remote_checksum: str | None,
-        host: str,
-        copy_error: str = "",
-        remote_path: str = "/var/lib/redis/dump.rdb",
+    async def _store_backup(
+        self, db: AsyncSession, backup: Backup, ssh: Tuple[str, str, int], remote_path: str, suffix: str = ".rdb"
     ) -> Tuple[bool, str]:
-        """Update backup record with results and complete the backup.
-
-        Helper for execute_redis_backup (Issue #665).
+        """Copy *remote_path* from the node (*ssh*: host, user, port) and record what came of it (#24375).
 
         Returns (success, message).
         """
-        if not copy_success:
-            # Backup exists on remote but copy failed - still record it
-            backup.status = BackupStatus.COMPLETED.value
-            # #13307: was hardcoded to the Redis data path, so a Postgres backup
-            # whose copy failed would have pointed at Redis's live dump.rdb.
-            backup.backup_path = remote_path
-            backup.size_bytes = size_bytes
-            backup.checksum = remote_checksum
-            backup.extra_data = {
-                "location": "remote",
-                "host": host,
-                "copy_error": copy_error,
-            }
-        else:
-            # Verify local checksum matches
-            local_checksum = await self._calculate_checksum(backup_path)
-            if remote_checksum and local_checksum != remote_checksum:
-                logger.warning(
-                    "Checksum mismatch: remote=%s, local=%s",
-                    remote_checksum,
-                    local_checksum,
-                )
-                backup.extra_data = {"checksum_warning": "mismatch detected"}
-
-            backup.status = BackupStatus.COMPLETED.value
-            backup.backup_path = str(backup_path)
-            backup.size_bytes = backup_path.stat().st_size if backup_path.exists() else size_bytes
-            backup.checksum = local_checksum or remote_checksum
-            backup.extra_data = {
-                "location": "local",
-                "remote_checksum": remote_checksum,
-                "local_checksum": local_checksum,
-            }
-
-        backup.completed_at = datetime.now(timezone.utc)
-        await db.commit()
-
-        logger.info(
-            "Backup %s completed: %s bytes, checksum=%s",
-            backup.backup_id,
-            backup.size_bytes,
-            backup.checksum,
-        )
-        return True, "Backup completed successfully"
+        ask_node = functools.partial(self._get_remote_file_info, *ssh, remote_path)
+        size_bytes, original = await ask_node()
+        if size_bytes == 0:
+            return await self._fail_backup(
+                db, backup, "The file to back up is missing, empty or not readable on the node"
+            )
+        copied = await self._copy_backup_to_storage(*ssh, remote_path, backup.backup_id, suffix=suffix)
+        return await record_copied_backup(db, backup, copied, original, ask_node)
 
     # ------------------------------------------------------------------
     # Deletion and retention (#13307)
@@ -659,6 +417,7 @@ class BackupService:
         and refusing to delete it would make the state unrecoverable through the
         API — which is the situation #13307 is about.
         """
+        job_held = may_still_start(backup_id)  # before the read, see services/backup_jobs.py
         result = await db.execute(select(Backup).where(Backup.backup_id == backup_id))
         backup = result.scalar_one_or_none()
         if not backup:
@@ -666,6 +425,10 @@ class BackupService:
 
         if backup.status == BackupStatus.IN_PROGRESS.value:
             return False, "Backup is in progress"
+        if job_held and backup.status == BackupStatus.PENDING.value:  # #24267
+            return False, "Backup is about to start"
+        if restore_running(backup_id):  # #24367; asked last, nothing else runs between this and the unlink
+            return False, "Backup is being restored"
 
         self._unlink_backup_file(backup)
 
@@ -675,26 +438,20 @@ class BackupService:
         return True, "Backup deleted"
 
     def _unlink_backup_file(self, backup: Backup) -> None:
-        """Remove a backup's local file, if it has one inside our storage dir.
+        """Remove a backup's file on the server, if the path it records is one of ours (``file_on_server``).
 
-        Scoped to BACKUP_STORAGE_DIR on purpose. `_complete_backup` records the
-        REMOTE path when the copy to SLM storage failed — for Redis that is the
-        live ``/var/lib/redis/dump.rdb`` on the target node, and deleting it
-        would destroy the data the backup exists to protect.
+        Entries from before #24375 hold the REMOTE path when the copy to SLM storage failed — for Redis that
+        is the live ``/var/lib/redis/dump.rdb`` on the target node, and deleting it would destroy the data the
+        backup exists to protect.
         """
-        path_str = backup.backup_path
-        if not path_str:
+        if not backup.backup_path:
             return
-
-        path = Path(path_str)
-        try:
-            path.relative_to(BACKUP_STORAGE_DIR)
-        except ValueError:
+        path = file_on_server(backup, BACKUP_STORAGE_DIR)
+        if path is None:
             logger.info(
-                "Backup %s points outside %s (%s) — record removed, file left alone",
+                "Backup %s holds a path on its node (%s) — record removed, file left alone",
                 backup.backup_id,
-                BACKUP_STORAGE_DIR,
-                path_str,
+                backup.backup_path,
             )
             return
 
@@ -702,6 +459,16 @@ class BackupService:
             path.unlink(missing_ok=True)
         except OSError as exc:
             logger.warning("Could not remove backup file %s: %s", path, exc)
+
+    @staticmethod
+    def _with_stored_file(backups: Iterable[Backup]) -> list[Backup]:
+        """Those of *backups* whose file lies in today's storage directory (#24375).
+
+        One without a file counts as little as a failed one and is not pruned. A file the server keeps elsewhere
+        is from before the storage directory changed: it is neither counted nor removed without being asked.
+        """
+        paths = ((backup, Path(backup.backup_path or "")) for backup in backups)
+        return [backup for backup, path in paths if path.is_relative_to(BACKUP_STORAGE_DIR) and path.is_file()]
 
     async def apply_retention(
         self,
@@ -733,7 +500,7 @@ class BackupService:
             )
             .order_by(Backup.created_at.desc())
         )
-        completed = list(result.scalars().all())
+        completed = await asyncio.to_thread(self._with_stored_file, result.scalars().all())
 
         doomed = {b.backup_id: b for b in completed[keep_count:]} if keep_count > 0 else {}
 
@@ -748,21 +515,25 @@ class BackupService:
                 if created < cutoff:
                     doomed[backup.backup_id] = backup
 
+        removed = []
         for backup in doomed.values():
+            if restore_running(backup.backup_id):  # #24367: the next run takes it, if it is still due
+                continue
             self._unlink_backup_file(backup)
             await db.delete(backup)
+            removed.append(backup.backup_id)
 
-        if doomed:
+        if removed:
             await db.commit()
             logger.info(
                 "Retention pruned %d backup(s) for node=%s service=%s (keep=%d, max_age_days=%d)",
-                len(doomed),
+                len(removed),
                 node_id,
                 service_type,
                 keep_count,
                 max_age_days,
             )
-        return sorted(doomed)
+        return sorted(removed)
 
 
 # Global service instance

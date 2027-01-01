@@ -36,6 +36,14 @@ chromadb>=1.5.9,<2.0.0
 # Was also a stale 3.20.1 floor in ansible dependency_patching; that restatement is removed.
 filelock>=4.7.0
 
+# Security floors of packages that arrive only through others (#544). No manifest names them. They were stated in the
+# ansible dependency_patching role, which the updater does not run (#23870). pip applies them only to a package that
+# the manifest it installs pulls in.
+keras>=3.12.0
+marshmallow>=3.26.2
+urllib3>=2.6.0
+werkzeug>=3.1.4
+
 # starlette: the security floor for the O(n^2) Range-header DoS. fastapi itself only requires
 # starlette>=0.46.0, so its floor does not imply this one and it is declared here for every manifest.
 # EXACT pin (#22726): starlette, fastapi, pydantic, pydantic-core and python-multipart shape the generated
@@ -68,7 +76,7 @@ pydantic-settings>=2.16.4
 # One floor (the highest any declaring file asked for, with any #20649 patch bump) plus the
 # tightest cap any file carried. Component files list these BARE and carry `-c <rel>/constraints/shared.txt`;
 # scripts/check_constraint_drift.py fails any PR that re-declares one or adds a second declaration outside here.
-# Exempt (a real, recorded conflict between planes -- see EXEMPT in the guard): huggingface-hub,
+# Exempt (declared per file on purpose -- the reason for each is EXEMPT in the guard): huggingface-hub,
 # transformers, tokenizers, redis.
 aiofiles>=25.1.0
 aiohttp>=3.14.5
@@ -130,10 +138,15 @@ opencv-python>=5.1.0.95
 # (DeprecationWarning under -W error); lift past 1.45 when instrumentation-fastapi stops importing
 # opentelemetry._logs (fastapi>=0.168 uses opentelemetry.logs).
 opentelemetry-api==1.45.2
+# The OTLP exporters require each other and -proto at exactly their own version; propagator-b3 below is released with
+# them. All move together (#18060).
+opentelemetry-exporter-otlp==1.45.2
 opentelemetry-exporter-otlp-proto-grpc==1.45.2
+opentelemetry-exporter-otlp-proto-http==1.45.2
 # Declared by requirements.txt (production) and requirements-ci/storage.txt (CI: the instrumentation test
 # needs it, #21685). Paired with opentelemetry-api/sdk 1.45.x (0.N pairs with 1.(N-21)); bump together.
 opentelemetry-instrumentation-fastapi>=0.66b2,<0.67
+opentelemetry-propagator-b3==1.45.2
 opentelemetry-proto==1.45.2
 opentelemetry-sdk==1.45.2
 pandas>=3.1.2
@@ -167,6 +180,8 @@ rich>=15.0.0
 scikit-learn>=1.10.0
 scipy>=1.18.1
 sentence-transformers>=6.3.0
+# Server-side speech detection; the model ships in the package, so this pin is the model's version too (#16807).
+silero-vad==6.3
 sqlalchemy>=2.0.59,<2.1
 structlog>=26.1.0
 tenacity>=9.2.1

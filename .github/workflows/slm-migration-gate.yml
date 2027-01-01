@@ -149,20 +149,17 @@ jobs:
         # autobot_shared.auth.permissions. Importing any submodule of
         # autobot_shared.auth runs autobot_shared/auth/__init__.py, which
         # eagerly imports jwt_core (bcrypt + PyJWT) regardless of which
-        # submodule was actually requested. Same versions as
-        # autobot-slm-backend/requirements.txt.
+        # submodule was actually requested.
         run: |
           python -m pip install --upgrade pip
-          # The sqlalchemy spec mirrors autobot-slm-backend/requirements.txt:43
-          # INCLUDING its <2.1 cap, which this line lacked (#17490). The comment
-          # above already claimed parity with that file; this makes it true.
-          python -m pip install \
+          # -c gives every name here the version the SLM installs, the sqlalchemy <2.1 cap included (#17490, #18060).
+          python -m pip install -c constraints/shared.txt \
             psycopg2-binary \
-            "sqlalchemy>=2.0.54,<2.1" \
+            sqlalchemy \
             pydantic pydantic-settings \
             pyyaml \
-            "bcrypt>=5.0.0" "PyJWT[crypto]>=2.13.0" \
-            pytest "pytest-asyncio>=0.24"
+            bcrypt "PyJWT[crypto]" \
+            pytest pytest-asyncio
 
       - name: Create slm and slm_users databases
         # runner.py targets the 'slm' database (DATABASE_URL).
@@ -322,6 +319,76 @@ jobs:
             exit 1
           fi
 
+      - name: (c) An installation that recorded the timestamps migration without having run it (#14654)
+        # Until #14300 the runner looked for these tables in the wrong database, changed nothing and recorded the
+        # migration as applied. This puts the database of (b) back into that state: the columns are gone, the old
+        # record is there, the entry that repairs it is still unknown. The step below checks that the columns are
+        # back; this one checks that the stored rows are the same as before.
+        env:
+          DATABASE_URL: postgresql://slmtest:slmtest@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/slm
+          SLM_POSTGRES_HOST: 127.0.0.1
+          SLM_POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
+          SLM_POSTGRES_DB: slm_users
+          SLM_POSTGRES_USER: slmtest
+          SLM_POSTGRES_PASSWORD: slmtest
+          PYTHONPATH: ${{ github.workspace }}
+        working-directory: autobot-slm-backend
+        run: |
+          python3 - <<'PY'
+          import os
+          import subprocess
+          import sys
+
+          import psycopg2
+          from sqlalchemy import create_engine
+
+          import user_management.models as um_models
+          from user_management.config import get_slm_db_config
+
+          REPAIR = "repair_role_permission_audit_log_timestamps"
+          OLD = "add_role_permission_audit_log_timestamps"
+          # Every column a row had before, so all but the ones that the repair adds.
+          ROWS = (
+              "SELECT to_jsonb(a) - 'updated_at' FROM audit_logs a",
+              "SELECT to_jsonb(r) - 'created_at' - 'updated_at' FROM role_permissions r",
+          )
+          main, users = os.environ["DATABASE_URL"], get_slm_db_config().sync_url
+
+
+          def run(url, sql, params=()):
+              conn = psycopg2.connect(url)
+              try:
+                  with conn, conn.cursor() as cur:
+                      cur.execute(sql, params)
+                      return cur.fetchall() if cur.description else cur.rowcount
+              finally:
+                  conn.close()
+
+
+          tables = um_models.Base.metadata.tables
+          roles, rights, links, logs = (
+              tables[name].insert() for name in ("roles", "permissions", "role_permissions", "audit_logs")
+          )
+          engine = create_engine(users)
+          with engine.begin() as conn:
+              role = conn.execute(roles.values(name="gate")).inserted_primary_key[0]
+              right = conn.execute(rights.values(name="gate:read", resource="gate", action="read")).inserted_primary_key[0]
+              conn.execute(links.values(role_id=role, permission_id=right))
+              conn.execute(logs.values(action="gate", resource_type="gate", details={"n": 1}, actor="a"))
+          engine.dispose()
+
+          run(users, "ALTER TABLE audit_logs DROP COLUMN updated_at")
+          run(users, "ALTER TABLE role_permissions DROP COLUMN created_at, DROP COLUMN updated_at")
+          assert run(main, "DELETE FROM migrations_applied WHERE name = %s", (REPAIR,)) == 1, "(b) did not record it"
+          assert run(main, "SELECT 1 FROM migrations_applied WHERE name = %s", (OLD,)), "(a) did not record the old one"
+          before = [run(users, sql) for sql in ROWS]
+          assert all(before), f"no row to compare: {before}"
+          subprocess.run([sys.executable, "-m", "migrations.runner"], check=True)
+          assert [run(users, sql) for sql in ROWS] == before, "the repair changed a stored row"
+          for table in ("audit_logs", "role_permissions", "roles", "permissions"):
+              run(users, f"DELETE FROM {table}")
+          PY
+
       - name: Verify audit_logs.updated_at and role_permissions timestamps actually exist (#14300)
         # #14321's lesson: a migration recorded as applied while doing
         # nothing is the exact defect class this repo keeps hitting.
@@ -456,6 +523,85 @@ jobs:
               failed = True
 
           sys.exit(1 if failed else 0)
+          PY
+
+      - name: Verify the audit_logs guard refuses changes once it is on (#22004)
+        # The same triggers as the backend's revision 141, whose own test covers every hashed column. This shows
+        # that they work on the SLM's tables: off after the migration, on once the guard row is there. Rows go in
+        # through table inserts because the ORM listener that chains a row needs the secrets root key.
+        env:
+          SLM_POSTGRES_HOST: 127.0.0.1
+          SLM_POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
+          SLM_POSTGRES_DB: slm_users
+          SLM_POSTGRES_USER: slmtest
+          SLM_POSTGRES_PASSWORD: slmtest
+          PYTHONPATH: ${{ github.workspace }}
+        working-directory: autobot-slm-backend
+        run: |
+          python3 - <<'PY'
+          from sqlalchemy import create_engine, func, select, text
+          from sqlalchemy.exc import DBAPIError
+
+          import user_management.models as um_models
+          from user_management.config import get_slm_db_config
+
+          tables = um_models.Base.metadata.tables
+          users, orgs, logs = tables["users"], tables["organizations"], tables["audit_logs"]
+          anchors = tables["audit_chain_anchors"]
+          engine = create_engine(get_slm_db_config().sync_url)
+
+
+          def run(statement):
+              with engine.begin() as conn:
+                  return conn.execute(statement)
+
+
+          def number(statement) -> int:
+              with engine.connect() as conn:
+                  return conn.execute(statement).scalar_one()
+
+
+          def refused(statement) -> bool:
+              try:
+                  run(statement)
+              except DBAPIError as exc:
+                  return "is refused" in str(exc.orig)
+              return False
+
+
+          row = {"action": "gate", "resource_type": "gate"}
+          org_id = run(orgs.insert().values(name="Gate", slug="gate")).inserted_primary_key[0]
+          user_id = run(users.insert().values(email="g@example.test", username="gate")).inserted_primary_key[0]
+          run(logs.insert().values(**row, chain_seq=1, user_id=user_id, org_id=org_id))
+          run(logs.insert().values(**row, chain_seq=2))
+          run(logs.insert().values(**row))
+          run(text("UPDATE audit_logs SET actor = 'before' WHERE chain_seq = 1"))
+          run(text("DELETE FROM audit_logs WHERE chain_seq IS NULL"))
+          for kind, seq in (("genesis", 0), ("guard", 2)):  # a guard without a genesis is refused
+              run(anchors.insert().values(kind=kind, seq=seq, hash="0", mac="0", key_id="0", pre_chain_count=0))
+
+          statements = [
+              text("UPDATE audit_logs SET actor = 'after'"),
+              text("UPDATE audit_logs SET details = jsonb_build_object('n', 1)"),
+              text("DELETE FROM audit_logs"),
+              text("TRUNCATE audit_logs"),
+              logs.insert().values(**row),
+              logs.insert().values(**row, chain_seq=3),
+              text("DELETE FROM audit_chain_anchors"),
+              text("UPDATE audit_chain_anchors SET kind = 'off'"),
+              text("TRUNCATE audit_chain_anchors"),
+          ]
+          allowed = [str(s) for s in statements if not refused(s)]
+          assert not allowed, f"::error::the guard let these through: {allowed}"
+
+          run(logs.insert().values(**row, chain_seq=3, row_hash="0" * 64, row_mac="0" * 64))
+          run(users.delete().where(users.c.id == user_id))
+          run(orgs.delete().where(orgs.c.id == org_id))
+          linked = select(func.count()).where(logs.c.user_id.is_not(None) | logs.c.org_id.is_not(None))
+          assert number(linked) == 0, "::error::a deleted user or organisation is still referenced"
+          assert number(select(func.count()).select_from(logs)) == 3, "::error::audit rows were lost"
+          engine.dispose()
+          print(f"{len(statements)} statements refused; deleting a user and an organisation still works")
           PY
 
       - name: Verify seed_agents actually seeded the canonical agent roster (#14321)

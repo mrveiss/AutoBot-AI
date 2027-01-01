@@ -111,7 +111,7 @@ test_vm_services() {
         [5173]="Vue Frontend"
         [8001]="FastAPI Backend"
         [8080]="AI Stack"
-        [8081]="NPU Worker"
+        [${AUTOBOT_NPU_WORKER_PORT}]="NPU Worker"
         [6379]="Redis"
     )
 
@@ -165,7 +165,7 @@ scan_network() {
     echo -e "${CYAN}🔍 Scanning AutoBot internal network: $network${NC}"
     echo -e "${YELLOW}This may take 30-60 seconds...${NC}"
 
-    # Extract network base (e.g., 10.0.1 from 10.0.1.0/24)
+    # Extract network base (the first three numbers of the range)
     local network_base=$(echo $network | cut -d'.' -f1-3)
 
     # Use nmap to quickly find live hosts

@@ -3,12 +3,16 @@
 /**
  * VoiceSettingsPanel, #23316: a voice is created only with the speaker's consent attested, the
  * attestation reaches `createVoice`, and a custom voice without a consent record says so.
+ * #24385: adding, deleting and the consent mark are shown to an administrator only.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
 import { ref } from 'vue'
 import { createI18n } from 'vue-i18n'
 import en from '@/i18n/locales/en.json'
+import { browserSpeechChosen } from '@/composables/browserSpeech'
+import { useUserStore, type UserProfile } from '@/stores/useUserStore'
 import type { VoiceProfile } from '@/composables/useVoiceProfiles'
 
 const createVoice = vi.fn(async () => true)
@@ -36,6 +40,15 @@ vi.mock('@/composables/micCapture', () => ({
   openMicStream: vi.fn(),
   setMicAudioProcessing: vi.fn(),
 }))
+
+function signIn(role: string) {
+  useUserStore().currentUser = { id: 'u1', username: 'u1', role } as UserProfile
+}
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  signIn('admin')
+})
 
 async function mountPanel() {
   const { default: VoiceSettingsPanel } = await import('../VoiceSettingsPanel.vue')
@@ -105,5 +118,41 @@ describe('VoiceSettingsPanel consent (#23316)', () => {
       .filter((item) => item.text().includes(en.voice.consent.notRecorded))
       .map((item) => item.find('.voice-name').text())
     expect(marked).toEqual(['Old clone'])
+  })
+})
+
+describe('VoiceSettingsPanel for each kind of user (#24385)', () => {
+  beforeEach(() => {
+    voices.value = [{ id: 'old', name: 'Old clone', builtin: false, consent: null }]
+  })
+
+  it.each(['admin', 'superadmin'])('offers an %s to add and delete voices', async (role) => {
+    signIn(role)
+    const wrapper = await mountPanel()
+    expect(wrapper.find('.add-voice-btn').exists()).toBe(true)
+    expect(wrapper.find('.delete-btn').exists()).toBe(true)
+  })
+
+  it.each(['user', 'editor'])('offers an %s the voice to choose, and nothing to add or delete', async (role) => {
+    signIn(role)
+    const wrapper = await mountPanel()
+    expect(wrapper.text()).toContain('Old clone')
+    expect(wrapper.find('.add-voice-btn').exists()).toBe(false)
+    expect(wrapper.find('.delete-btn').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(en.voice.consent.notRecorded)
+  })
+})
+
+describe('VoiceSettingsPanel speech engine (#20094)', () => {
+  it('shows the browser\'s recogniser as off, says what it does, and takes the user\'s choice', async () => {
+    const wrapper = await mountPanel()
+    const box = wrapper.find<HTMLInputElement>('[data-testid="browser-speech"]')
+    expect(box.element.checked).toBe(false)
+    expect(wrapper.get(`#${box.attributes('aria-describedby')}`).text()).toBe(en.voice.browserSpeech.hint)
+
+    await box.setValue(true)
+    expect(browserSpeechChosen.value).toBe(true)
+    await box.setValue(false)
+    expect(browserSpeechChosen.value).toBe(false)
   })
 })

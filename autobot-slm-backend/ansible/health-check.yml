@@ -12,11 +12,12 @@
 
   vars:
     # TLS settings from environment
-    # redis_host and redis_port come from inventory (production.yml all.vars)
-    # Override via: ansible-playbook health-check.yml -e "redis_host=x.x.x.x"
-    redis_tls_enabled: "{{ lookup('env', 'AUTOBOT_REDIS_TLS_ENABLED') | default('false', true) | lower == 'true' }}"
+    # redis_host comes from inventory (production.yml all.vars), redis_port from inventory/group_vars/all.yml;
+    # inventory.yml loads neither, so with it pass both
+    # Override via: ansible-playbook health-check.yml -e "redis_host=x.x.x.x redis_port=N"
+    redis_tls_enabled: "{{ lookup('env', 'AUTOBOT_REDIS_TLS_ENABLED') | default('false', true) | bool }}"
     redis_tls_port: "{{ lookup('env', 'AUTOBOT_REDIS_TLS_PORT') | default(6380, true) }}"
-    tls_cert_dir: "{{ lookup('env', 'AUTOBOT_TLS_REMOTE_CERT_DIR') | default('/etc/autobot/certs', true) }}"
+    tls_cert_dir: "{{ autobot_tls_remote_cert_dir | default('/etc/autobot/certs') }}"
 
     # Services to check
     check_redis: true
@@ -25,14 +26,26 @@
 
   tasks:
     # ===== System Info =====
+    # #24498: not Ansible's hardware facts -- they are all missing when one mount entry cannot be parsed.
+    - name: Read host memory
+      ansible.builtin.include_tasks: _shared/tasks/host_memory_mb.yml
+
+    - name: Count logical CPUs
+      ansible.builtin.command:
+        cmd: nproc
+      register: cpu_count
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
     - name: Gather system information
       ansible.builtin.debug:
         msg: |
           Host: {{ inventory_hostname }}
           OS: {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}
           Kernel: {{ ansible_facts['kernel'] }}
-          Memory: {{ (ansible_facts['memtotal_mb'] / 1024) | round(1) }} GB
-          CPU: {{ ansible_facts['processor_count'] }} cores
+          Memory: {{ ((host_memtotal_mb | int / 1024) | round(1) ~ ' GB') if host_memtotal_mb | int > 0 else 'unknown' }}
+          CPU: {{ cpu_count.stdout | default('unknown', true) }} logical CPUs
 
     # ===== SLM Agent Check =====
     - name: Check SLM agent service status

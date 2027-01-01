@@ -60,5 +60,9 @@ rewrite_root="${3:-${code_source_dir}}"
 # needs four. A rewrite that only handles the depth it was written against does
 # not transfer to the next caller, and the failure is a provisioning abort:
 #   ERROR: Could not open constraint file: '/constraints/shared.txt'
+# pip splits an option line as a shell would, so a path that holds a space has to be quoted.
+quote=""
+[[ ! "${rewrite_root}" =~ [[:space:]] ]] || quote='"'
+
 grep -Ev '^-e.*autobot[-_]shared' "${requirements_file}" \
-  | sed -E "s|^-c (\\.\\./)*constraints/|-c ${rewrite_root}/constraints/|; s|^-r (\\.\\./)+requirements\\.txt|-r ${rewrite_root}/requirements.txt|"
+  | sed -E "s|^-c (\\.\\./)*constraints/([^[:space:]]*)|-c ${quote}${rewrite_root}/constraints/\\2${quote}|; s|^-r (\\.\\./)+requirements\\.txt|-r ${quote}${rewrite_root}/requirements.txt${quote}|"

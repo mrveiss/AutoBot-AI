@@ -23,7 +23,8 @@ from sqlalchemy import select
 
 from autobot_shared.env_utils import env_int
 from autobot_shared.ssot_config import config
-from models.database import Node, SecurityEventSeverity, SlmSecurityEvent
+from autobot_shared.status_enums import Severity
+from models.database import Node, SlmSecurityEvent
 
 logger = logging.getLogger(__name__)
 
@@ -48,19 +49,20 @@ _AUDIT_INTERVAL_SECONDS: int = env_int("SLM_SECURITY_AUDIT_INTERVAL_SECONDS", 36
 # dashboards are exposure-worthy but lower (MEDIUM). Expected-public ports
 # (80/443/22) are intentionally absent.
 SENSITIVE_PORTS: "dict[int, tuple[str, str]]" = {
-    5432: ("postgresql", SecurityEventSeverity.HIGH.value),
-    6379: ("redis", SecurityEventSeverity.HIGH.value),
-    3306: ("mysql", SecurityEventSeverity.HIGH.value),
-    27017: ("mongodb", SecurityEventSeverity.HIGH.value),
-    9200: ("elasticsearch", SecurityEventSeverity.HIGH.value),
-    5672: ("rabbitmq", SecurityEventSeverity.HIGH.value),
-    config.port.chromadb: ("chromadb", SecurityEventSeverity.HIGH.value),  # #19321: the SSOT port
-    11434: ("ollama", SecurityEventSeverity.HIGH.value),
-    2375: ("docker-api", SecurityEventSeverity.CRITICAL.value),
-    2376: ("docker-api-tls", SecurityEventSeverity.HIGH.value),
-    9090: ("prometheus", SecurityEventSeverity.MEDIUM.value),
-    9120: ("slm-dashboard", SecurityEventSeverity.MEDIUM.value),
-    9123: ("agent-dashboard", SecurityEventSeverity.MEDIUM.value),
+    5432: ("postgresql", Severity.HIGH.value),
+    6379: ("redis", Severity.HIGH.value),  # Redis's own default: watched whatever port is configured
+    config.port.redis: ("redis", Severity.HIGH.value),
+    3306: ("mysql", Severity.HIGH.value),
+    27017: ("mongodb", Severity.HIGH.value),
+    9200: ("elasticsearch", Severity.HIGH.value),
+    5672: ("rabbitmq", Severity.HIGH.value),
+    config.port.chromadb: ("chromadb", Severity.HIGH.value),  # #19321: the SSOT port
+    11434: ("ollama", Severity.HIGH.value),
+    2375: ("docker-api", Severity.CRITICAL.value),
+    2376: ("docker-api-tls", Severity.HIGH.value),
+    9090: ("prometheus", Severity.MEDIUM.value),
+    9120: ("slm-dashboard", Severity.MEDIUM.value),
+    9123: ("agent-dashboard", Severity.MEDIUM.value),
     # NB: grafana:3000 intentionally excluded — collides with common app/dev
     # servers (Node, frontends) and would be a false-positive source.
 }
@@ -190,18 +192,26 @@ async def _open_exposure_ports(db, node_id: str) -> "set[int]":
     return {e.raw_data.get("port") for e in result.scalars().all() if isinstance(e.raw_data, dict)}
 
 
+async def audit_open_redis() -> int:
+    """Record every Redis that answers other machines without a password (#17551)."""
+    from services.open_redis_check import record_open_redis  # lazy, as in _get_session
+
+    return await record_open_redis(_get_session, _is_public_address)
+
+
 async def _auditor_loop() -> None:
     """Background loop that runs the fleet audit every interval."""
     global _auditor_running
     logger.info("Security-posture auditor started (interval=%ss)", _AUDIT_INTERVAL_SECONDS)
     _auditor_running = True
     while _auditor_running:
-        try:
-            created = await audit_fleet_security_posture()
-            if created > 0:
-                logger.info("Security-posture audit raised %d new finding(s)", created)
-        except Exception as e:  # never let a bad cycle kill the loop
-            logger.error("Security-posture audit cycle failed: %s", e)
+        for audit in (audit_fleet_security_posture, audit_open_redis):
+            try:
+                created = await audit()
+                if created > 0:
+                    logger.info("%s raised %d new finding(s)", audit.__name__, created)
+            except Exception as e:  # never let a bad cycle kill the loop
+                logger.error("%s failed: %s", audit.__name__, e)
         await asyncio.sleep(_AUDIT_INTERVAL_SECONDS)
     logger.info("Security-posture auditor stopped")
 

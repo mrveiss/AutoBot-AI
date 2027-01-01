@@ -21,7 +21,7 @@ for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):
         sys.path.insert(0, str(_root))
 
 from chat_workflow import ChatWorkflowManager  # noqa: E402
-from knowledge_base import KnowledgeBase  # noqa: E402
+from knowledge_factory import get_knowledge_base_async, skip_legacy_adoption_in_this_process  # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -35,8 +35,10 @@ async def test_kb_search():
     # Test 1: Initialize Knowledge Base directly
     try:
         logger.info("\n1. Testing Knowledge Base initialization...")
-        kb = KnowledgeBase()
-        await kb.ainit()
+        skip_legacy_adoption_in_this_process()
+        kb = await get_knowledge_base_async()
+        if kb is None:
+            raise RuntimeError("Knowledge base unavailable: initialization failed or retry cooldown active")
 
         # Get stats
         stats = await kb.get_stats()

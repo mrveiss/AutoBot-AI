@@ -131,7 +131,11 @@ class TestCreate:
         explicit_goal_id = str(uuid.uuid4())
         parent_item = _make_item(goal_id=uuid.uuid4())
         with patch.object(service, "_next_identifier", new=AsyncMock(return_value="PRJ-4")):
-            with patch.object(service, "get", new=AsyncMock(return_value=parent_item)):
+            with (
+                patch.object(service, "get", new=AsyncMock(return_value=parent_item)),
+                # whether it is the company's goal: test_company_references_23960.py
+                patch("llc.services.work_item_references.load_in_org", new=AsyncMock()),
+            ):
                 item = await service.create(
                     mock_session,
                     company_id=str(uuid.uuid4()),
@@ -209,14 +213,18 @@ class TestStatusTransitions:
     async def test_valid_backlog_to_ready(self, service, mock_session):
         item = _make_item(status=WorkItemStatus.BACKLOG)
         mock_session._db_result.scalar_one_or_none.return_value = item
-        result = await service.transition_status(mock_session, str(item.id), WorkItemStatus.READY)
+        result = await service.transition_status(
+            mock_session, str(item.id), WorkItemStatus.READY, company_id=str(item.company_id)
+        )
         assert result.status == WorkItemStatus.READY
 
     async def test_valid_in_progress_to_done(self, service, mock_session):
         item = _make_item(status=WorkItemStatus.IN_PROGRESS)
         mock_session._db_result.scalar_one_or_none.return_value = item
         ungated = DoneGate(review_gate_svc=AsyncMock(requires_review=AsyncMock(return_value=(False, None))))
-        result = await service.transition_status(mock_session, str(item.id), WorkItemStatus.DONE, done_gate=ungated)
+        result = await service.transition_status(
+            mock_session, str(item.id), WorkItemStatus.DONE, done_gate=ungated, company_id=str(item.company_id)
+        )
         assert result.status == WorkItemStatus.DONE
         assert result.completed_at is not None
 
@@ -224,29 +232,39 @@ class TestStatusTransitions:
         item = _make_item(status=WorkItemStatus.DONE)
         mock_session._db_result.scalar_one_or_none.return_value = item
         with pytest.raises(InvalidTransition):
-            await service.transition_status(mock_session, str(item.id), WorkItemStatus.BACKLOG)
+            await service.transition_status(
+                mock_session, str(item.id), WorkItemStatus.BACKLOG, company_id=str(item.company_id)
+            )
 
     async def test_invalid_cancelled_to_in_progress_raises(self, service, mock_session):
         item = _make_item(status=WorkItemStatus.CANCELLED)
         mock_session._db_result.scalar_one_or_none.return_value = item
         with pytest.raises(InvalidTransition):
-            await service.transition_status(mock_session, str(item.id), WorkItemStatus.IN_PROGRESS)
+            await service.transition_status(
+                mock_session, str(item.id), WorkItemStatus.IN_PROGRESS, company_id=str(item.company_id)
+            )
 
     async def test_not_found_raises_value_error(self, service, mock_session):
         mock_session.execute.return_value.scalar_one_or_none.return_value = None
         with pytest.raises(ValueError, match="not found"):
-            await service.transition_status(mock_session, str(uuid.uuid4()), WorkItemStatus.READY)
+            await service.transition_status(
+                mock_session, str(uuid.uuid4()), WorkItemStatus.READY, company_id=str(uuid.uuid4())
+            )
 
     async def test_transition_to_cancelled_sets_cancelled_at(self, service, mock_session):
         item = _make_item(status=WorkItemStatus.IN_PROGRESS)
         mock_session._db_result.scalar_one_or_none.return_value = item
-        result = await service.transition_status(mock_session, str(item.id), WorkItemStatus.CANCELLED)
+        result = await service.transition_status(
+            mock_session, str(item.id), WorkItemStatus.CANCELLED, company_id=str(item.company_id)
+        )
         assert result.cancelled_at is not None
 
     async def test_version_bumped_on_every_transition(self, service, mock_session):
         item = _make_item(status=WorkItemStatus.BACKLOG, version=3)
         mock_session._db_result.scalar_one_or_none.return_value = item
-        await service.transition_status(mock_session, str(item.id), WorkItemStatus.READY)
+        await service.transition_status(
+            mock_session, str(item.id), WorkItemStatus.READY, company_id=str(item.company_id)
+        )
         assert item.version == 4
 
 
@@ -258,7 +276,9 @@ class TestUpdateAssigneeType:
     async def test_valid_assignee_type_is_stored(self, service, mock_session):
         item = _make_item()
         mock_session._db_result.scalar_one_or_none.return_value = item
-        result = await service.update(mock_session, str(item.id), assignee_type="agent")
+        result = await service.update(
+            mock_session, str(item.id), assignee_type="agent", company_id=str(item.company_id)
+        )
         assert result.assignee_type == AssigneeType.AGENT.value
 
     async def test_invalid_assignee_type_is_rejected(self, service, mock_session):
@@ -266,7 +286,7 @@ class TestUpdateAssigneeType:
         item = _make_item()
         mock_session._db_result.scalar_one_or_none.return_value = item
         with pytest.raises(ValueError, match="not a valid AssigneeType"):
-            await service.update(mock_session, str(item.id), assignee_type="bogus")
+            await service.update(mock_session, str(item.id), assignee_type="bogus", company_id=str(item.company_id))
         # The bad value must never have reached the model instance.
         assert item.assignee_type is None
 
@@ -274,14 +294,18 @@ class TestUpdateAssigneeType:
         item = _make_item()
         mock_session._db_result.scalar_one_or_none.return_value = item
         user_id = str(uuid.uuid4())
-        result = await service.update(mock_session, str(item.id), assignee_user_id=user_id)
+        result = await service.update(
+            mock_session, str(item.id), assignee_user_id=user_id, company_id=str(item.company_id)
+        )
         assert result.assignee_type == AssigneeType.USER.value
 
     async def test_assignee_type_derived_from_assignee_agent_id(self, service, mock_session):
         item = _make_item()
         mock_session._db_result.scalar_one_or_none.return_value = item
         agent_id = str(uuid.uuid4())
-        result = await service.update(mock_session, str(item.id), assignee_agent_id=agent_id)
+        result = await service.update(
+            mock_session, str(item.id), assignee_agent_id=agent_id, company_id=str(item.company_id)
+        )
         assert result.assignee_type == AssigneeType.AGENT.value
 
 
@@ -309,13 +333,13 @@ async def test_get_accepts_uuid_work_item_id() -> None:
     result.scalar_one_or_none.return_value = item
     session.execute.return_value = result
 
-    fetched = await WorkItemService().get(session, item.id)
+    fetched = await WorkItemService().get(session, item.id, company_id=str(item.company_id))
 
     assert fetched is item
 
 
 @pytest.mark.asyncio
-async def test_get_scopes_by_company_when_given() -> None:
+async def test_get_scopes_by_company() -> None:
     """The company filter reaches the query, not just the signature."""
     item = _make_item()
     session = AsyncMock()
@@ -326,4 +350,4 @@ async def test_get_scopes_by_company_when_given() -> None:
     await WorkItemService().get(session, item.id, company_id=str(item.company_id))
 
     rendered = str(session.execute.await_args.args[0])
-    assert "company_id" in rendered
+    assert "llc_work_items.company_id =" in rendered
