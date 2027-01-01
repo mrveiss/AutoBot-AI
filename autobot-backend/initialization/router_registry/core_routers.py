@@ -112,6 +112,7 @@ from api.memory import router as memory_router
 from api.mobile_devices import router as mobile_devices_router  # GH#4463
 from api.models import router as models_router
 from api.overseer_handlers import router as overseer_router
+from api.plugins import router as plugin_manager_router
 from api.process_management import router as process_management_router  # Issue #1406
 from api.prometheus_mcp import router as prometheus_mcp_router
 from api.prompts import router as prompts_router
@@ -140,7 +141,6 @@ from api.voice_bundle_user import router as voice_bundle_user_router
 from api.voice_stream import router as voice_stream_router
 from api.wake_word import router as wake_word_router
 from api.websockets import router as websockets_router  # Issue #6229
-from plugin_manager import router as plugin_manager_router
 from services.knowledge_sync_service import router as knowledge_sync_router
 
 # Issue #729: infrastructure_hosts removed - now served by slm-server
@@ -530,7 +530,7 @@ def _get_agent_routers() -> list:
 def _get_plugin_routers() -> list:
     """Get plugin management routers (Issue #730).
 
-    plugin_manager.py routes already include /plugins in their paths,
+    api/plugins.py routes already include /plugins in their paths,
     so registration prefix must be empty to avoid double-prefix (#1105).
     themes_router carries a /themes prefix; the loop adds /api → /api/themes
     (a /api/themes prefix here would wrongly yield /api/api/themes) (#10472).

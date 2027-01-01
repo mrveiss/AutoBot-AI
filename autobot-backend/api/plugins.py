@@ -11,11 +11,20 @@ Issue #730 - Plugin SDK for extensible tool architecture.
 """
 
 import threading
-from typing import Dict, List
+from typing import Dict
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
-from pydantic import BaseModel, Field
 
+from api.schemas_plugins import (
+    ApproveCapabilitiesRequest,
+    PluginCapabilitiesResponse,
+    PluginConfigUpdate,
+    PluginEnvStatusEntry,
+    PluginEnvStatusResponse,
+    PluginInstallGitRequest,
+    PluginInstallResponse,
+    PluginListResponse,
+)
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import with_error_handling
 from autobot_shared.error_utils import safe_http_detail
@@ -64,80 +73,6 @@ def get_plugin_loader() -> PluginLoader:
                     plugin_search_dirs(), plugin_credential_resolvers(), trusted_plugin_roots()
                 )
     return _plugin_loader
-
-
-class PluginConfigUpdate(BaseModel):
-    """Plugin configuration update request."""
-
-    config: Dict = Field(..., description="Plugin configuration")
-
-
-class PluginListResponse(BaseModel):
-    """List of plugins response."""
-
-    plugins: List[Dict] = Field(..., description="Plugin information list")
-    total: int = Field(..., description="Total plugin count")
-
-
-class PluginInstallGitRequest(BaseModel):
-    """Install a plugin from a Git URL."""
-
-    url: str = Field(..., description="HTTP(S) Git repository URL")
-    ref: str | None = Field(default=None, description="Branch or tag to clone (default: HEAD)")
-
-
-class PluginInstallResponse(BaseModel):
-    """Result of a plugin install operation."""
-
-    name: str = Field(..., description="Installed plugin name")
-    version: str = Field(..., description="Plugin version from manifest")
-    path: str = Field(..., description="Filesystem path where the plugin was installed")
-    source: str = Field(..., description="Install source: 'zip' or 'git'")
-    message: str = Field(..., description="Human-readable status message")
-
-
-class PluginEnvStatusEntry(BaseModel):
-    """Per-env-var status (never contains the actual value)."""
-
-    configured: bool
-    secret: bool
-    required: bool
-    description: str
-    docs_url: str | None = None
-    obtain_steps: List[str] = []
-
-
-class PluginEnvStatusResponse(BaseModel):
-    """Response for GET /plugins/{plugin_name}/env-status."""
-
-    plugin_name: str
-    env_vars: Dict[str, PluginEnvStatusEntry]
-
-
-class PluginCapabilitiesResponse(BaseModel):
-    """Response for GET /plugins/{plugin_name}/capabilities.
-
-    Shows required capabilities and current approval status.
-    Issue #9049.
-    """
-
-    plugin_name: str
-    trust_tier: str
-    required_capabilities: List[str]
-    granted_capabilities: List[str]
-    pending_approval: List[str]
-
-
-class ApproveCapabilitiesRequest(BaseModel):
-    """Request to approve plugin capabilities.
-
-    Issue #9049.
-    """
-
-    capabilities: List[str] = Field(
-        ...,
-        description="List of capability strings to approve (e.g. ['kb:read', 'llm:call'])",
-    )
 
 
 @router.post(

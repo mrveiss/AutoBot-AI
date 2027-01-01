@@ -214,8 +214,8 @@
         },
         {
           "kind": "endpoint",
-          "file": "autobot-backend/plugin_manager.py",
-          "line": 143,
+          "file": "autobot-backend/api/plugins.py",
+          "line": 120,
           "url": "GET /plugins"
         },
         {

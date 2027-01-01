@@ -18,7 +18,7 @@ from fastapi import FastAPI, HTTPException, UploadFile
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import plugin_enable_state as pes
-import plugin_manager as routes
+from api import plugins as routes
 from autobot_shared.plugin_sdk import BasePlugin, PluginLoader
 from autobot_shared.plugin_sdk.base import PluginManifest, PluginRegistry, PluginStatus
 from autobot_shared.plugin_sdk.package_order import switch_off, switch_off_orphans
