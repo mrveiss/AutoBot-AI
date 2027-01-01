@@ -21,23 +21,18 @@ logger = logging.getLogger(__name__)
 # Add backend to path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-# #14518: the first-party imports below carried a stale ``backend.`` package
-# prefix -- no ``backend`` package exists -- and autobot-backend was never on
-# sys.path, so this script raised ModuleNotFoundError on its own import block
-# before doing any work. Add the directory the way the other operator entry
-# points in this tree do (#14129).
-_BACKEND_DIR = Path(__file__).resolve().parents[3] / "autobot-backend"
-if str(_BACKEND_DIR) not in sys.path:
-    sys.path.insert(0, str(_BACKEND_DIR))
+# #14518: the first-party imports below need autobot-backend on sys.path.
+import repo_root_bootstrap  # noqa: E402 - puts the repo root on sys.path (#22566)
 
-import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
-import structlog
+repo_root_bootstrap.add_backend_to_path()
+
+import structlog  # noqa: E402
+
+from autobot_shared.network_constants import NetworkConstants  # noqa: E402
+from autobot_shared.redis_client import get_async_redis_client  # noqa: E402
+from autobot_shared.redis_management.endpoint import resolve_redis_endpoint  # noqa: E402
+from autobot_shared.ssot_config import config  # noqa: E402
 from security.service_auth import ServiceAuthManager  # noqa: E402
-
-from autobot_shared.network_constants import NetworkConstants
-from autobot_shared.redis_client import get_async_redis_client
-from autobot_shared.redis_management.endpoint import resolve_redis_endpoint
-from autobot_shared.ssot_config import config
 
 logger = structlog.get_logger()
 

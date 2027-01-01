@@ -26,7 +26,7 @@ from typing import AsyncIterator
 import pytest
 import pytest_asyncio
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from llc.models.enums import MembershipRole, RoleHolderType
 from llc.models.membership import LLCCompanyMembership
@@ -37,25 +37,16 @@ from llc.services.role_assignment import RoleAssignmentService
 
 # Registers the SQLite compile shims for postgresql.JSONB / postgresql.UUID.
 from llc.tests import _e2e_harness as harness
-from user_management.models.base import Base
+from llc.tests._shared_fixtures import table_session_factory
 from user_management.models.role import Role
 
 
 @pytest_asyncio.fixture
 async def session_factory() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    engine = create_async_engine(  # canonical: ignore py-adhoc-db-engine (test-local engine)
-        "sqlite+aiosqlite:///:memory:"
-    )
-    tables = [m.__table__ for m in (harness.LLCActivityLog, Role, LLCRoleAssignment, LLCCompanyMembership)]
-    for table in tables:
-        harness._scrub_pg_server_defaults(table)
-        harness._clientside_timestamps(table)
-    async with engine.begin() as conn:
-        await conn.run_sync(lambda c: Base.metadata.create_all(c, tables=tables))
-    yield async_sessionmaker(  # canonical: ignore py-adhoc-db-engine (test-local factory)
-        engine, expire_on_commit=False, class_=AsyncSession
-    )
-    await engine.dispose()
+    async with table_session_factory(
+        [m.__table__ for m in (harness.LLCActivityLog, Role, LLCRoleAssignment, LLCCompanyMembership)]
+    ) as factory:
+        yield factory
 
 
 #: Every mutation is admin-gated, so the suite acts as one admin throughout.

@@ -42,40 +42,30 @@ import httpx
 import pytest
 import pytest_asyncio
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from llc.models.contact import LLCContact
 from llc.models.enums import MembershipRole, RoleHolderType
 from llc.models.membership import LLCCompanyMembership
 from llc.models.role_assignment import LLCRoleAssignment
+from llc.tests._shared_fixtures import table_session_factory
 
 # Registers the SQLite compile shims for postgresql.JSONB / postgresql.UUID —
 # must import before any of the model classes above are used against SQLite.
-from llc.tests import _e2e_harness as harness
-from user_management.models.base import Base
 
 pytestmark = pytest.mark.asyncio
 
 
 @pytest_asyncio.fixture
 async def session_factory() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    engine = create_async_engine(  # canonical: ignore py-adhoc-db-engine (test-local engine)
-        "sqlite+aiosqlite:///:memory:"
-    )
-    tables = [
-        LLCContact.__table__,
-        LLCRoleAssignment.__table__,
-        LLCCompanyMembership.__table__,
-    ]
-    for table in tables:
-        harness._scrub_pg_server_defaults(table)
-        harness._clientside_timestamps(table)
-    async with engine.begin() as conn:
-        await conn.run_sync(lambda c: Base.metadata.create_all(c, tables=tables))
-    yield async_sessionmaker(  # canonical: ignore py-adhoc-db-engine (test-local factory)
-        engine, expire_on_commit=False, class_=AsyncSession
-    )
-    await engine.dispose()
+    async with table_session_factory(
+        [
+            LLCContact.__table__,
+            LLCRoleAssignment.__table__,
+            LLCCompanyMembership.__table__,
+        ]
+    ) as factory:
+        yield factory
 
 
 async def _seed_contact(session_factory, company_id: uuid.UUID, name: str) -> uuid.UUID:  # noqa: ANN001

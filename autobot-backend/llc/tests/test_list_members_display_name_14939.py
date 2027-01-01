@@ -22,36 +22,24 @@ from typing import AsyncIterator
 
 import pytest
 import pytest_asyncio
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from autobot_shared.user_management.models.role import Role, UserRole
 from llc.api.companies import list_members
 from llc.models.enums import MembershipRole
 from llc.models.membership import LLCCompanyMembership
 from llc.services.membership_service import MembershipService
-from llc.tests import _e2e_harness as harness
-from user_management.models.base import Base
+from llc.tests._shared_fixtures import table_session_factory
 from user_management.models.user import User
 from user_management.services import TenantContext
-
-# canonical: ignore py-adhoc-db-engine (test-local engine, in-memory only)
-_SQLITE_MEMORY_URL = "sqlite+aiosqlite:///:memory:"
 
 
 @pytest_asyncio.fixture
 async def session_factory() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    engine = create_async_engine(_SQLITE_MEMORY_URL)  # canonical: ignore py-adhoc-db-engine (test-local engine)
-    tables = [User.__table__, UserRole.__table__, Role.__table__, LLCCompanyMembership.__table__]
-    for table in tables:
-        harness._scrub_pg_server_defaults(table)
-        harness._rebind_enums_by_value(table)
-        harness._clientside_timestamps(table)
-    async with engine.begin() as conn:
-        await conn.run_sync(lambda c: Base.metadata.create_all(c, tables=tables))
-    yield async_sessionmaker(  # canonical: ignore py-adhoc-db-engine (test-local factory)
-        engine, expire_on_commit=False, class_=AsyncSession
-    )
-    await engine.dispose()
+    async with table_session_factory(
+        [User.__table__, UserRole.__table__, Role.__table__, LLCCompanyMembership.__table__], rebind_enums=True
+    ) as factory:
+        yield factory
 
 
 async def _seed(

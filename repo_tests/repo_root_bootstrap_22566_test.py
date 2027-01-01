@@ -5,7 +5,7 @@
 """The infrastructure scripts share one repo-root ``sys.path`` bootstrap (#22566).
 
 ``repo_root_bootstrap`` is the one copy; a script in the directory that re-adds its own
-``sys.path.insert(0, <repo root>)`` block fails here. The three scripts that carried the copy are
+``sys.path.insert(0, <repo root>)`` block fails here. The scripts that carried the copy are
 pinned by name, and the directory sweep catches the same shape in any other top-level script.
 """
 
@@ -38,7 +38,17 @@ SCRIPTS = declare(
     what="scripts swept for a private repo-root bootstrap (#22566)",
     roots=("autobot-infrastructure/shared/scripts",),
 )
-_USERS = ("deployment_registry.py", "deployment_rollback.py", "secrets_manager.py")
+_USERS = (
+    "deployment_registry.py",
+    "deployment_rollback.py",
+    "export_service_keys.py",
+    "gen_frontend_types.py",
+    "generate_service_keys.py",
+    "monitor_services.py",
+    "secrets_manager.py",
+    "validation_dashboard_generator.py",
+    "verify-service-auth.py",
+)
 
 
 # Directories from this directory up to the repo root: ``Path(__file__).parents[3]`` / four ``.parent``.
@@ -96,18 +106,8 @@ def _own_root_bootstraps(source: str) -> list[int]:
     return sorted(set(hits))
 
 
-# Scripts that still carry their own copy: what an open PR owns (one file, one PR) or what the
-# sys.path-insert detector found after it was widened (#22566 tracks converting them). Shrink-only: convert it and delete its line; a new name is refused.
-_FROZEN_COPIES = frozenset(
-    {
-        "export_service_keys.py",
-        "gen_frontend_types.py",
-        "generate_service_keys.py",
-        "monitor_services.py",
-        "validation_dashboard_generator.py",
-        "verify-service-auth.py",
-    }
-)
+# Scripts that still carry their own copy. Empty since #22566 converted the last six; a new name is refused.
+_FROZEN_COPIES: frozenset[str] = frozenset()
 # What this file may declare when it is introduced (no base copy to compare with): at most this set.
 _INTRODUCTION_SET = frozenset(
     {

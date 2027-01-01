@@ -31,12 +31,8 @@ from typing import AsyncIterator
 import pytest
 import pytest_asyncio
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-# Fully-qualified, matching the service (#14373): the bare ``tool_sdk`` path
-# resolves to a different singleton than the one under test, so patching it
-# there would be a no-op against production behaviour.
-from autobot_shared.tool_sdk.registry import get_tool_registry
 from llc.models.activity import LLCActivityLog
 from llc.models.company_tool import LLCCompanyTool
 from llc.models.membership import LLCCompanyMembership
@@ -49,7 +45,7 @@ from llc.services.role_tool import RoleToolService
 
 # Registers the SQLite compile shims for postgresql.JSONB / postgresql.UUID.
 from llc.tests import _e2e_harness as harness
-from user_management.models.base import Base
+from llc.tests._shared_fixtures import ToolMeta, list_tools_as, table_session_factory
 from user_management.models.role import Role
 
 _ADMIN_USER = uuid.uuid4()
@@ -58,55 +54,31 @@ _TOOL = "llc.company_tool_fixture"
 _OTHER_TOOL = "llc.company_tool_other"
 
 
-class _FakeMeta:
-    """Carries the three fields the catalogue reads, unlike the name-only fake
-    in ``test_role_tools`` — that one exercises validation, which deliberately
-    reads ``name`` and nothing else."""
-
-    def __init__(self, name: str, description: str = "", tags: tuple = ()) -> None:
-        self.name = name
-        self.description = description
-        self.tags = list(tags)
-
-
 @pytest.fixture
 def registry(monkeypatch):  # noqa: ANN001, ANN201
-    """Control what the registry reports, without registering real tools.
-
-    Patches ``list_tools`` on the live singleton rather than swapping the
-    accessor, so the service exercises the same object it uses in production.
-    """
-    live = get_tool_registry()
-    metas = [
-        _FakeMeta(_TOOL, "The fixture tool", ("crm", "sales")),
-        _FakeMeta(_OTHER_TOOL, "Another fixture tool", ()),
-    ]
-    monkeypatch.setattr(live, "list_tools", lambda **_: list(metas))
-    return metas
+    """Control what the registry reports, without registering real tools."""
+    return list_tools_as(
+        monkeypatch,
+        [
+            ToolMeta(_TOOL, "The fixture tool", ("crm", "sales")),
+            ToolMeta(_OTHER_TOOL, "Another fixture tool", ()),
+        ],
+    )
 
 
 @pytest_asyncio.fixture
 async def session_factory() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    engine = create_async_engine(  # canonical: ignore py-adhoc-db-engine (test-local engine)
-        "sqlite+aiosqlite:///:memory:"
-    )
-    tables = [
-        LLCActivityLog.__table__,
-        Role.__table__,
-        LLCCompanyMembership.__table__,
-        LLCRoleTool.__table__,
-        LLCRoleWorkflow.__table__,
-        LLCCompanyTool.__table__,
-    ]
-    for table in tables:
-        harness._scrub_pg_server_defaults(table)
-        harness._clientside_timestamps(table)
-    async with engine.begin() as conn:
-        await conn.run_sync(lambda c: Base.metadata.create_all(c, tables=tables))
-    yield async_sessionmaker(  # canonical: ignore py-adhoc-db-engine (test-local factory)
-        engine, expire_on_commit=False, class_=AsyncSession
-    )
-    await engine.dispose()
+    async with table_session_factory(
+        [
+            LLCActivityLog.__table__,
+            Role.__table__,
+            LLCCompanyMembership.__table__,
+            LLCRoleTool.__table__,
+            LLCRoleWorkflow.__table__,
+            LLCCompanyTool.__table__,
+        ]
+    ) as factory:
+        yield factory
 
 
 async def _seed_role(session_factory, company_id: uuid.UUID, name: str) -> uuid.UUID:  # noqa: ANN001

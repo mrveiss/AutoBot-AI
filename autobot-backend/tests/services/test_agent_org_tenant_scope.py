@@ -25,31 +25,20 @@ from typing import AsyncIterator
 
 import pytest
 import pytest_asyncio
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 # Imported for its side effect: it registers the SQLite compile shims for
 # postgresql JSONB / UUID, which agent_org_nodes.adapter_config needs to render
 # on the in-memory database. Without it the table cannot be created at all.
-from llc.tests import _e2e_harness as harness  # noqa: F401
+from llc.tests._shared_fixtures import table_session_factory
 from models.agent_org import AgentOrgNode
 from services.agent_org_service import AgentOrgService
-from user_management.models.base import Base
 
 
 @pytest_asyncio.fixture
 async def session_factory() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    engine = create_async_engine(  # canonical: ignore py-adhoc-db-engine (test-local engine)
-        "sqlite+aiosqlite:///:memory:"
-    )
-    table = AgentOrgNode.__table__
-    harness._scrub_pg_server_defaults(table)
-    harness._clientside_timestamps(table)
-    async with engine.begin() as conn:
-        await conn.run_sync(lambda c: Base.metadata.create_all(c, tables=[table]))
-    yield async_sessionmaker(  # canonical: ignore py-adhoc-db-engine (test-local factory)
-        engine, expire_on_commit=False, class_=AsyncSession
-    )
-    await engine.dispose()
+    async with table_session_factory([AgentOrgNode.__table__]) as factory:
+        yield factory
 
 
 async def _seed(session_factory, company: uuid.UUID, agent_id: str) -> None:  # noqa: ANN001

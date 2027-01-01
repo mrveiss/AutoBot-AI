@@ -197,15 +197,11 @@ ROOTS_ALLOWLIST: dict[str, str] = {
     "autobot-infrastructure/shared/scripts/analysis/npu_performance_measurement.py::_REPO_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/debug/frontend_analysis_lib.py::_REPO_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/demo/demo_codebase_indexing.py::_REPO_ROOT": _BOOT_ROOT,
-    "autobot-infrastructure/shared/scripts/export_service_keys.py::_BACKEND_DIR": _BOOT_ROOT,
-    "autobot-infrastructure/shared/scripts/gen_frontend_types.py::_BOOTSTRAP_ROOT": _BOOT_ROOT,
-    "autobot-infrastructure/shared/scripts/generate_service_keys.py::PROJECT_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/hooks/function_length_checker.py::sys.path.insert#1": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/logging/log_forwarder.py::_REPO_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/migrations/migrate_category_indexes.py::_REPO_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/migrations/migrate_config_users.py::_REPO_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/migrations/migrate_sessions_608.py::_REPO_ROOT": _BOOT_ROOT,
-    "autobot-infrastructure/shared/scripts/monitor_services.py::_REPO_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/monitoring/monitoring_backends.py::_REPO_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/monitoring/start_monitoring.py::_REPO_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/security/backfill_session_ownership.py::_REPO_ROOT": _BOOT_ROOT,
@@ -235,12 +231,10 @@ ROOTS_ALLOWLIST: dict[str, str] = {
     "autobot-infrastructure/shared/scripts/utilities/vectorize_existing_docs.py::_REPO_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/utilities/verify_backend_config.py::_REPO_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/utilities/verify_ssh_manager.py::_REPO_ROOT": _BOOT_ROOT,
-    "autobot-infrastructure/shared/scripts/validation_dashboard_generator.py::_REPO_ROOT": _BOOT_ROOT,
-    "autobot-infrastructure/shared/scripts/verify-service-auth.py::PROJECT_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/tests/fixtures/mocks.py::_BACKEND": _BOOT_ROOT,
     "autobot-infrastructure/shared/tools/index_documentation.py::_ENTRY_POINT": _BARE,
     "debug/capture_output.py::sys.path.insert#1": _BOOT_ROOT,
 }
 
 #: Frozen size of `ROOTS_ALLOWLIST`, exactly. Lower it when an entry goes; never raise it.
-ROOTS_CEILING = 64
+ROOTS_CEILING = 58

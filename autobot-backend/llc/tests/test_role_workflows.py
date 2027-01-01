@@ -28,7 +28,7 @@ from typing import AsyncIterator
 import pytest
 import pytest_asyncio
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from llc.models.activity import LLCActivityLog
 from llc.models.enums import MembershipRole, RoleHolderType
@@ -42,33 +42,24 @@ from llc.services.role_workflow import RoleWorkflowService
 
 # Registers the SQLite compile shims for postgresql.JSONB / postgresql.UUID.
 from llc.tests import _e2e_harness as harness
+from llc.tests._shared_fixtures import table_session_factory
 from models.workflow import Workflow
-from user_management.models.base import Base
 from user_management.models.role import Role
 
 
 @pytest_asyncio.fixture
 async def session_factory() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    engine = create_async_engine(  # canonical: ignore py-adhoc-db-engine (test-local engine)
-        "sqlite+aiosqlite:///:memory:"
-    )
-    tables = [
-        LLCActivityLog.__table__,
-        Role.__table__,
-        LLCRoleAssignment.__table__,
-        LLCRoleWorkflow.__table__,
-        Workflow.__table__,
-        LLCCompanyMembership.__table__,
-    ]
-    for table in tables:
-        harness._scrub_pg_server_defaults(table)
-        harness._clientside_timestamps(table)
-    async with engine.begin() as conn:
-        await conn.run_sync(lambda c: Base.metadata.create_all(c, tables=tables))
-    yield async_sessionmaker(  # canonical: ignore py-adhoc-db-engine (test-local factory)
-        engine, expire_on_commit=False, class_=AsyncSession
-    )
-    await engine.dispose()
+    async with table_session_factory(
+        [
+            LLCActivityLog.__table__,
+            Role.__table__,
+            LLCRoleAssignment.__table__,
+            LLCRoleWorkflow.__table__,
+            Workflow.__table__,
+            LLCCompanyMembership.__table__,
+        ]
+    ) as factory:
+        yield factory
 
 
 #: Attach/detach are admin-gated; this suite acts as one admin throughout.

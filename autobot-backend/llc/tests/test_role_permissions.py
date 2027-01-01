@@ -22,7 +22,7 @@ from typing import AsyncIterator
 
 import pytest
 import pytest_asyncio
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from llc.models.activity import LLCActivityLog
 from llc.models.enums import MembershipRole, RoleHolderType
@@ -35,7 +35,7 @@ from llc.services.role_permission import RolePermissionService
 
 # Registers the SQLite compile shims for postgresql.JSONB / postgresql.UUID.
 from llc.tests import _e2e_harness as harness
-from user_management.models.base import Base
+from llc.tests._shared_fixtures import table_session_factory
 from user_management.models.role import Permission, Role, RolePermission
 
 _PERM_READ = "knowledge.read"
@@ -44,35 +44,25 @@ _PERM_WRITE = "knowledge.write"
 
 @pytest_asyncio.fixture
 async def session_factory() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    engine = create_async_engine(  # canonical: ignore py-adhoc-db-engine (test-local engine)
-        "sqlite+aiosqlite:///:memory:"
-    )
-    tables = [
-        LLCActivityLog.__table__,
-        Role.__table__,
-        Permission.__table__,
-        RolePermission.__table__,
-        LLCRoleAssignment.__table__,
-        LLCCompanyMembership.__table__,
-    ]
-    for table in tables:
-        harness._scrub_pg_server_defaults(table)
-        harness._clientside_timestamps(table)
-    async with engine.begin() as conn:
-        await conn.run_sync(lambda c: Base.metadata.create_all(c, tables=tables))
-    factory = async_sessionmaker(  # canonical: ignore py-adhoc-db-engine (test-local factory)
-        engine, expire_on_commit=False, class_=AsyncSession
-    )
-    async with factory() as session:
-        # resource/action are NOT NULL and are split out of the dot-style name,
-        # matching how SYSTEM_PERMISSIONS seeds real rows: (name, resource,
-        # action, description).
-        for name in (_PERM_READ, _PERM_WRITE):
-            resource, action = name.split(".", 1)
-            session.add(Permission(name=name, resource=resource, action=action, description=f"{action} {resource}"))
-        await session.commit()
-    yield factory
-    await engine.dispose()
+    async with table_session_factory(
+        [
+            LLCActivityLog.__table__,
+            Role.__table__,
+            Permission.__table__,
+            RolePermission.__table__,
+            LLCRoleAssignment.__table__,
+            LLCCompanyMembership.__table__,
+        ]
+    ) as factory:
+        async with factory() as session:
+            # resource/action are NOT NULL and are split out of the dot-style name,
+            # matching how SYSTEM_PERMISSIONS seeds real rows: (name, resource,
+            # action, description).
+            for name in (_PERM_READ, _PERM_WRITE):
+                resource, action = name.split(".", 1)
+                session.add(Permission(name=name, resource=resource, action=action, description=f"{action} {resource}"))
+            await session.commit()
+        yield factory
 
 
 async def _seed_admin(session_factory, company_id: uuid.UUID, role=MembershipRole.ADMIN) -> uuid.UUID:  # noqa: ANN001

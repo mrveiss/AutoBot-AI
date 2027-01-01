@@ -77,9 +77,7 @@ def _is_optional(annotation: object) -> bool:
 
 
 # A bare script: the repository root goes on sys.path once, then every path comes from the canonical resolver.
-_BOOTSTRAP_ROOT = Path(__file__).resolve().parents[3]
-if str(_BOOTSTRAP_ROOT) not in sys.path:
-    sys.path.insert(0, str(_BOOTSTRAP_ROOT))
+import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
 
 from autobot_shared.paths import project_root  # noqa: E402
 

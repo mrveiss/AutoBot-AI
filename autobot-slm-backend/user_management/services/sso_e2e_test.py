@@ -20,7 +20,6 @@ sqlalchemy + product modules at import time, bind what the tests need,
 restore the stubs, and re-activate the swap per-test via ``async_session``.
 """
 
-import contextlib
 import importlib
 import importlib.util
 import os
@@ -30,6 +29,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from _service_stubs import real_orm_import
 
 _SLM_ROOT = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(_SLM_ROOT / "tests"))
@@ -72,6 +72,8 @@ def _load_real_module(name: str, path: Path):
         spec.loader.exec_module(module)  # type: ignore[union-attr]
     return module
 
+
+real_modules_swapped = real_orm_import().real_modules_swapped
 
 # Snapshot and clear EVERY swapped key — one cached MagicMock child poisons
 # the real package import (see code_version_test.py, #11737).
@@ -121,34 +123,19 @@ finally:
         sys.modules[_name] = _mod
 
 
-@contextlib.contextmanager
-def _real_modules_swapped():
-    """Temporarily put the real sqlalchemy/product modules back into sys.modules."""
-    saved = {name: sys.modules.get(name) for name in _REAL_MODULES}
-    sys.modules.update(_REAL_MODULES)
-    try:
-        yield
-    finally:
-        for name, mod in saved.items():
-            if mod is not None:
-                sys.modules[name] = mod
-            else:
-                sys.modules.pop(name, None)
-
-
 # Test fixtures
 @pytest.fixture(autouse=True)
 def slm(monkeypatch):
     """The SLM vault over in-memory rows (#22630); saves write it, reads fall back to legacy rows until then."""
     monkeypatch.delenv("AUTOBOT_INTERNAL_API_KEY", raising=False)
-    with _real_modules_swapped():
+    with real_modules_swapped(_REAL_MODULES):
         yield _slm_double.install(monkeypatch)
 
 
 @pytest.fixture
 async def async_session():
     """Create an async test database session (real modules swapped in)."""
-    with _real_modules_swapped():
+    with real_modules_swapped(_REAL_MODULES):
         engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)  # canonical: ignore py-adhoc-db-engine
 
         async with engine.begin() as conn:

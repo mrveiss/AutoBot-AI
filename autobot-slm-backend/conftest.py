@@ -126,6 +126,9 @@ import os  # noqa: E402
 for _top in ("status_enums", "service_status"):
     _STUBS.real_load(_top, Path(__file__).parent / f"{_top}.py")
 
+# #22193: lets a test outside ``tests/`` import the shared stub helpers, and through them the real-ORM swap.
+_STUBS.real_load("_service_stubs", Path(__file__).parent / "tests" / "_service_stubs.py")
+
 # #16025: the manifests of this checkout, not the production default, which a dev or CI host does not have.
 os.environ.setdefault("SLM_INFRA_BASE_DIR", str(_SLM_ROOT.parent / "autobot-infrastructure"))
 

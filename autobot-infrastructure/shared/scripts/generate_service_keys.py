@@ -70,9 +70,7 @@ SERVICE_KEYS_KEEP_COUNT = _resolve_keep_count()
 # backend's and made the ServiceAuthManager import fail. The backend path and
 # its imports load only when keys are generated (_load_backend), so importing
 # this module to test its path helpers pulls in no backend code.
-PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
+import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
 
 from autobot_shared.paths import project_root  # noqa: E402
 from autobot_shared.ssot_config import config  # noqa: E402

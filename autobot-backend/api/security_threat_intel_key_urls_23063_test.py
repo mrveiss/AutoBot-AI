@@ -8,7 +8,12 @@ from urllib.parse import urlparse
 import pytest
 
 import api.security as security_api
-from constants.threat_intel_constants import KEY_URLS, URLVOID, VIRUSTOTAL
+from constants.threat_intel_constants import KEY_URLS, URLVOID, VIRUSTOTAL, VIRUSTOTAL_API_URL
+from security.threat_intelligence import VirusTotalClient
+
+
+def test_the_virustotal_client_uses_the_provider_module_api_url():
+    assert VirusTotalClient.BASE_URL is VIRUSTOTAL_API_URL
 
 
 def test_key_urls_name_the_current_providers():

@@ -363,7 +363,6 @@
 1|other|autobot-backend/security/threat_intelligence.py|http://example-malware-test.com
 1|other|autobot-backend/security/threat_intelligence.py|https://github.com
 1|other|autobot-backend/security/threat_intelligence.py|https://google.com
-1|other|autobot-backend/security/threat_intelligence.py|https://www.virustotal.com/api/v3
 1|other|autobot-backend/security_layer.py|300
 1|other|autobot-backend/services/advanced_workflow/intent_analyzer.py|"user"
 1|other|autobot-backend/services/agent_registry_service.py|100

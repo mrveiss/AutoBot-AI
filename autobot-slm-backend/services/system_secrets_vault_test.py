@@ -23,7 +23,6 @@ actual name-lookup / create / read / delete logic in
 ``system_secrets_vault.py`` without any live HTTP dependency.
 """
 
-import contextlib
 import importlib
 import importlib.util
 import os
@@ -32,6 +31,7 @@ import uuid
 from pathlib import Path
 
 import pytest
+from _service_stubs import real_orm_import
 
 _SLM_ROOT = Path(__file__).parent.parent
 for _p in (str(_SLM_ROOT), str(_SLM_ROOT.parent)):  # slm root + repo root (autobot_shared)
@@ -67,6 +67,8 @@ def _load_real_module(name: str, path: Path):
         spec.loader.exec_module(module)  # type: ignore[union-attr]
     return module
 
+
+real_modules_swapped = real_orm_import().real_modules_swapped
 
 _orig_modules = {name: mod for name, mod in sys.modules.items() if _is_swap_key(name)}
 for _name in list(_orig_modules):
@@ -108,20 +110,6 @@ finally:
         sys.modules[_name] = _mod
 
 
-@contextlib.contextmanager
-def _real_modules_swapped():
-    saved = {name: sys.modules.get(name) for name in _REAL_MODULES}
-    sys.modules.update(_REAL_MODULES)
-    try:
-        yield
-    finally:
-        for name, mod in saved.items():
-            if mod is not None:
-                sys.modules[name] = mod
-            else:
-                sys.modules.pop(name, None)
-
-
 class _FakeVault:
     """In-memory double for the System vault's HTTP surface (name -> plaintext)."""
 
@@ -160,7 +148,7 @@ class _FakeVault:
 @pytest.fixture
 def fake_vault(monkeypatch):
     """Patch the real, loaded vault_client's module-level functions with a fake."""
-    with _real_modules_swapped():
+    with real_modules_swapped(_REAL_MODULES):
         fv = _FakeVault()
         monkeypatch.setattr(_real_vc, "is_configured", fv.is_configured)
         monkeypatch.setattr(_real_vc, "vault_create", fv.vault_create)
@@ -174,7 +162,7 @@ def fake_vault(monkeypatch):
 
 @pytest.fixture
 async def async_session():
-    with _real_modules_swapped():
+    with real_modules_swapped(_REAL_MODULES):
         engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)  # canonical: ignore py-adhoc-db-engine
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
@@ -187,29 +175,29 @@ async def async_session():
 
 
 async def _add_legacy(session, key: str, value: str) -> None:
-    with _real_modules_swapped():
+    with real_modules_swapped(_REAL_MODULES):
         session.add(SystemSecret(key=key, encrypted_value=encrypt_data(value), category="system"))
         await session.commit()
 
 
 class TestIsMigratable:
     def test_irreducible_key_rejected(self):
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             assert ssv.is_migratable("autobot_internal_api_key") is False
 
     def test_sso_prefixed_key_accepted_it_moves_through_the_same_approved_migration(self):
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             assert ssv.is_migratable(f"sso:provider:{uuid.uuid4()}:client_secret") is True
 
     def test_ordinary_key_accepted(self):
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             assert ssv.is_migratable("hf_token") is True
 
 
 class TestRetrieveSecret:
     @pytest.mark.asyncio
     async def test_slm_vault_first_when_present(self, async_session, fake_vault):
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             await _add_legacy(async_session, "hf_token", "legacy-value")
             await fake_vault.vault_create("hf_token", "system-secret", "stale-main-vault-value")
             await fake_vault.slm.module.set_secret(
@@ -220,7 +208,7 @@ class TestRetrieveSecret:
 
     @pytest.mark.asyncio
     async def test_a_rotation_in_the_slm_vault_is_served_on_the_next_read(self, async_session, fake_vault):
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             slm = fake_vault.slm.module
             await slm.set_secret(None, "hf_token", "before", secret_type=_TYPE_SYSTEM)
             assert await ssv.retrieve_secret(async_session, "hf_token") == "before"
@@ -229,7 +217,7 @@ class TestRetrieveSecret:
 
     @pytest.mark.asyncio
     async def test_legacy_row_is_read_until_the_key_is_migrated(self, async_session, fake_vault):
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             await _add_legacy(async_session, "hf_token", "legacy-value")
             await fake_vault.vault_create("hf_token", "system-secret", "stale-main-vault-value")
 
@@ -239,7 +227,7 @@ class TestRetrieveSecret:
     async def test_an_unreadable_vault_entry_refuses_instead_of_serving_the_legacy_row(
         self, async_session, fake_vault, monkeypatch
     ):
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             slm = fake_vault.slm.module
             await _add_legacy(async_session, "hf_token", "superseded-legacy")
             await slm.set_secret(None, "hf_token", "current", secret_type=_TYPE_SYSTEM)
@@ -252,7 +240,7 @@ class TestRetrieveSecret:
     async def test_an_unmigrated_key_still_falls_back_when_the_root_key_is_unusable(
         self, async_session, fake_vault, monkeypatch
     ):
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             await _add_legacy(async_session, "hf_token", "legacy-value")
             monkeypatch.delenv("AUTOBOT_SECRETS_ROOT_KEY")
 
@@ -260,26 +248,26 @@ class TestRetrieveSecret:
 
     @pytest.mark.asyncio
     async def test_falls_back_to_vault_when_legacy_absent(self, async_session, fake_vault):
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             await fake_vault.vault_create("hf_token", "system-secret", "vault-only-value")
             value = await ssv.retrieve_secret(async_session, "hf_token")
             assert value == "vault-only-value"
 
     @pytest.mark.asyncio
     async def test_returns_none_when_absent_everywhere(self, async_session, fake_vault):
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             assert await ssv.retrieve_secret(async_session, "nonexistent_key") is None
 
     @pytest.mark.asyncio
     async def test_irreducible_key_never_reads_vault(self, async_session, fake_vault):
         """Even if a vault entry somehow exists under this name, it must never be read."""
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             await fake_vault.vault_create("autobot_internal_api_key", "system-secret", "should-never-surface")
             assert await ssv.retrieve_secret(async_session, "autobot_internal_api_key") is None
 
     @pytest.mark.asyncio
     async def test_not_configured_returns_none_without_legacy(self, async_session, fake_vault):
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             fake_vault.configured = False
             assert await ssv.retrieve_secret(async_session, "hf_token") is None
 
@@ -287,7 +275,7 @@ class TestRetrieveSecret:
 class TestMigrateKeyToVault:
     @pytest.mark.asyncio
     async def test_migrates_eligible_key_into_the_slm_vault(self, async_session, fake_vault):
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             await _add_legacy(async_session, "hf_token", "the-hf-token")
             migrated = await ssv.migrate_key_to_vault(async_session, "hf_token", actor="admin-1")
             assert migrated is True
@@ -300,14 +288,14 @@ class TestMigrateKeyToVault:
 
     @pytest.mark.asyncio
     async def test_the_legacy_row_is_kept(self, async_session, fake_vault):
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             await _add_legacy(async_session, "hf_token", "the-hf-token")
             await ssv.migrate_key_to_vault(async_session, "hf_token")
             assert await ssv._legacy_get(async_session, "hf_token") == "the-hf-token"
 
     @pytest.mark.asyncio
     async def test_second_run_is_a_noop(self, async_session, fake_vault):
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             await _add_legacy(async_session, "hf_token", "the-hf-token")
             first = await ssv.migrate_key_to_vault(async_session, "hf_token")
             second = await ssv.migrate_key_to_vault(async_session, "hf_token")
@@ -318,7 +306,7 @@ class TestMigrateKeyToVault:
     @pytest.mark.asyncio
     async def test_a_value_written_after_the_absence_check_is_never_replaced(self, async_session, fake_vault):
         """The vault already holds a newer value when the copy writes: create-only leaves it alone."""
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             await _add_legacy(async_session, "hf_token", "the-hf-token")
             await fake_vault.slm.module.set_secret(
                 None, "hf_token", "newer", secret_type="system-secret"  # pragma: allowlist secret
@@ -328,7 +316,7 @@ class TestMigrateKeyToVault:
 
     @pytest.mark.asyncio
     async def test_skips_irreducible_key(self, async_session, fake_vault):
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             await _add_legacy(async_session, "autobot_internal_api_key", "the-internal-key")
             migrated = await ssv.migrate_key_to_vault(async_session, "autobot_internal_api_key")
             assert migrated is False
@@ -338,7 +326,7 @@ class TestMigrateKeyToVault:
     async def test_an_sso_prefixed_key_migrates_under_the_sso_type_and_category(self, async_session, fake_vault):
         provider_id = uuid.uuid4()
         key = f"sso:provider:{provider_id}:client_secret"
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             await _add_legacy(async_session, key, "sso-secret-value")
             migrated = await ssv.migrate_key_to_vault(async_session, key)
             assert migrated is True
@@ -350,13 +338,13 @@ class TestMigrateKeyToVault:
 
     @pytest.mark.asyncio
     async def test_absent_legacy_key_not_migrated(self, async_session, fake_vault):
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             migrated = await ssv.migrate_key_to_vault(async_session, "hf_token")
             assert migrated is False
 
     @pytest.mark.asyncio
     async def test_vault_not_configured_skips(self, async_session, fake_vault, monkeypatch):
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             await _add_legacy(async_session, "hf_token", "the-hf-token")
             monkeypatch.delenv(_slm_double.ROOT_KEY_ENV)
             migrated = await ssv.migrate_key_to_vault(async_session, "hf_token")
@@ -367,7 +355,7 @@ class TestDeleteVaultCopy:
     @pytest.mark.asyncio
     async def test_revoked_secret_cannot_resurrect(self, async_session, fake_vault):
         """Delete the main-vault copy an earlier version left => retrieve_secret finds it nowhere."""
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             await fake_vault.vault_create("hf_token", "system-secret", "the-hf-token")
             assert await ssv.retrieve_secret(async_session, "hf_token") == "the-hf-token"
 
@@ -378,7 +366,7 @@ class TestDeleteVaultCopy:
     @pytest.mark.asyncio
     async def test_a_copy_that_cannot_be_removed_fails_the_delete(self, fake_vault, monkeypatch):
         """A backend failure other than 404 must not read as "deleted": the caller keeps its references."""
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             await fake_vault.vault_create("hf_token", "system-secret", "the-hf-token")
 
             async def refused(secret_id):
@@ -391,13 +379,13 @@ class TestDeleteVaultCopy:
 
     @pytest.mark.asyncio
     async def test_delete_vault_copy_is_idempotent(self, fake_vault):
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             await ssv.delete_vault_copy("never_existed")  # must not raise
             await ssv.delete_vault_copy("never_existed")
 
     @pytest.mark.asyncio
     async def test_delete_vault_copy_never_touches_irreducible_key(self, fake_vault):
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             await fake_vault.vault_create("autobot_internal_api_key", "system-secret", "value")
             await ssv.delete_vault_copy("autobot_internal_api_key")
             # Entry untouched (guard returns before ever calling vault_delete).
@@ -408,7 +396,7 @@ class TestDeleteVaultCopy:
 class TestNoSecretValueLogged:
     @pytest.mark.asyncio
     async def test_migrate_logging_never_includes_secret_value(self, async_session, fake_vault, caplog):
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             secret_value = "super-secret-plaintext-marker-xyz"
             await _add_legacy(async_session, "hf_token", secret_value)
             with caplog.at_level("INFO"):
@@ -418,7 +406,7 @@ class TestNoSecretValueLogged:
 
     @pytest.mark.asyncio
     async def test_retrieve_logging_never_includes_secret_value(self, async_session, fake_vault, caplog):
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             secret_value = "another-secret-plaintext-marker-abc"
             await fake_vault.vault_create("hf_token", "system-secret", secret_value)
             with caplog.at_level("INFO"):
@@ -433,7 +421,7 @@ class TestMirrorSecretToVault:
 
     @pytest.mark.asyncio
     async def test_create_writes_the_slm_vault_entry_and_nothing_to_the_main_vault(self, fake_vault):
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             assert await ssv.mirror_secret_to_vault("hf_token", "v1", actor="slm-generated") is True
             assert fake_vault.slm.names() == ["hf_token"]
             assert await fake_vault.slm.module.get_secret(None, "hf_token") == "v1"
@@ -441,7 +429,7 @@ class TestMirrorSecretToVault:
 
     @pytest.mark.asyncio
     async def test_an_existing_entry_is_never_replaced_by_the_generated_value(self, fake_vault):
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             assert await ssv.mirror_secret_to_vault("hf_token", "v1") is True
             assert await ssv.mirror_secret_to_vault("hf_token", "v2") is False  # create-only: the first value stands
             assert fake_vault.slm.names() == ["hf_token"]
@@ -450,26 +438,26 @@ class TestMirrorSecretToVault:
 
     @pytest.mark.asyncio
     async def test_no_op_when_the_vault_is_not_configured(self, fake_vault, monkeypatch):
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             monkeypatch.delenv(_slm_double.ROOT_KEY_ENV)
             assert await ssv.mirror_secret_to_vault("hf_token", "v1") is False
             assert fake_vault.slm.names() == []
 
     @pytest.mark.asyncio
     async def test_a_failed_write_is_reported_not_raised(self, fake_vault):
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             fake_vault.slm.audit_fails = True
             assert await ssv.mirror_secret_to_vault("hf_token", "v1") is False
 
     @pytest.mark.asyncio
     async def test_irreducible_key_is_never_mirrored(self, fake_vault):
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             assert await ssv.mirror_secret_to_vault("autobot_internal_api_key", "v1") is False
             assert fake_vault.slm.names() == []
 
     @pytest.mark.asyncio
     async def test_sso_prefixed_key_is_never_mirrored(self, fake_vault):
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             assert await ssv.mirror_secret_to_vault(f"sso:provider:{uuid.uuid4()}:client_secret", "v1") is False
             assert fake_vault.slm.names() == []
 
@@ -480,7 +468,7 @@ class TestMainVaultFallbackLookup:
     @pytest.mark.asyncio
     async def test_delete_never_removes_a_foreign_entry_sharing_the_name(self, fake_vault):
         """Deleting an SLM secret must not delete another subsystem's credential."""
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             await _real_vc.vault_create("OPENAI_API_KEY", "api_key", "the-real-provider-key")
 
             await ssv.delete_vault_copy("OPENAI_API_KEY")
@@ -491,7 +479,7 @@ class TestMainVaultFallbackLookup:
     @pytest.mark.asyncio
     async def test_a_malformed_or_non_string_vault_id_does_not_raise(self, async_session, fake_vault):
         """uuid.UUID raises AttributeError on an int and TypeError on None; the lookup is best-effort."""
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             for bad in ("not-a-uuid", None, 12345, ["a", "b"]):
                 fake_vault.entries.clear()
                 fake_vault.entries[uuid.uuid4()] = {"id": bad, "name": "hf_token", "type": "system-secret"}
@@ -501,7 +489,7 @@ class TestMainVaultFallbackLookup:
     @pytest.mark.asyncio
     async def test_a_404_on_the_listing_is_a_failed_lookup_never_a_miss(self, async_session, fake_vault, monkeypatch):
         """The collection 404 never established whether a copy exists: the read and the delete both refuse."""
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
 
             async def no_collection():
                 raise _real_vc.VaultSecretNotFound("secret not found at the listing")
@@ -514,7 +502,7 @@ class TestMainVaultFallbackLookup:
 
     @pytest.mark.asyncio
     async def test_an_empty_listing_and_an_item_404_stay_misses(self, async_session, fake_vault, monkeypatch):
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             assert await ssv.retrieve_secret(async_session, "hf_token") is None  # an empty listing
 
             await fake_vault.vault_create("hf_token", "system-secret", "gone-between-list-and-read")
@@ -531,19 +519,19 @@ class TestDeleteVaultCopyWithoutCredentials:
 
     @pytest.mark.asyncio
     async def test_unconfigured_node_reports_a_possible_copy(self, monkeypatch):
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             monkeypatch.setattr(_real_vc, "is_configured", lambda: False)
             assert await ssv.delete_vault_copy("hf_token") is True
 
     @pytest.mark.asyncio
     async def test_the_auth_bootstrap_key_never_has_a_copy(self, monkeypatch):
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             monkeypatch.setattr(_real_vc, "is_configured", lambda: False)
             assert await ssv.delete_vault_copy("autobot_internal_api_key") is False
 
     @pytest.mark.asyncio
     async def test_a_consulted_backend_reports_no_possible_copy(self, fake_vault):
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             assert await ssv.delete_vault_copy("never_existed") is False
 
     @pytest.mark.asyncio
@@ -557,7 +545,7 @@ class TestDeleteVaultCopyWithoutCredentials:
         client.ApprovalRefused, client.post_to_queue = type("ApprovalRefused", (Exception,), {}), post
         monkeypatch.setitem(sys.modules, "services.slm_approval_client", client)
         _slm_double._make_packages_importable(monkeypatch)  # the local import needs the real autobot_shared package
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             await ssv.propose_remote_copy_removal("hf_token")
 
         path, body = post.await_args.args
@@ -572,7 +560,7 @@ class TestBackendCopyTombstone:
     async def test_a_committed_tombstone_blocks_the_copy_read_and_a_rolled_back_one_does_not(
         self, async_session, fake_vault
     ):
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             await fake_vault.vault_create("hf_token", "system-secret", "main-copy")
             await ssv.record_backend_copy_tombstone(async_session, "hf_token", "admin-1")
             await ssv.record_backend_copy_tombstone(async_session, "hf_token", "admin-2")  # found: no second row

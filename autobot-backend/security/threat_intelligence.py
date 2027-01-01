@@ -33,6 +33,7 @@ from autobot_shared.monotonic_clock import Clock, monotonic_now
 from autobot_shared.network_constants import NetworkConstants
 from autobot_shared.rate_limiter import RateLimiter as _SharedRateLimiter
 from autobot_shared.ssot_config import config
+from constants.threat_intel_constants import VIRUSTOTAL_API_URL
 from constants.ttl_constants import THREAT_INTEL_CACHE_TTL
 from security.threat_intel_quota import (
     RATE_WINDOW_SECONDS,
@@ -128,7 +129,7 @@ def _guarded(client: Any, method: str, url: str, **kwargs: Any):
 class VirusTotalClient:
     """VirusTotal API v3 client for URL/domain reputation checking"""
 
-    BASE_URL = "https://www.virustotal.com/api/v3"
+    BASE_URL = VIRUSTOTAL_API_URL
     _api_key = LazyProviderKey("VIRUSTOTAL_API_KEY", "virustotal_api_key")  # vault-first, read per call (#22614)
 
     def __init__(
@@ -559,7 +560,6 @@ class ThreatIntelligenceService:
         # Collect results from configured services
         results, scores, sources_checked = await self._collect_threat_scores(url)
 
-        # Build result
         threat_score = self._build_threat_score(results, scores, sources_checked)
 
         # Cache the result

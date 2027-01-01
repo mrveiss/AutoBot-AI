@@ -30,13 +30,13 @@ from typing import Any, Dict, List, Optional
 # A deployment script must not import backend internals (autobot-backend/utils is not on
 # its path): the scripts' own registry is a sibling, and autobot_shared hangs off the repo root.
 _SCRIPTS_DIR = Path(__file__).resolve().parent
-_REPO_ROOT = _SCRIPTS_DIR.parents[2]
-for _p in (_SCRIPTS_DIR, _REPO_ROOT):
-    if str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
+if str(_SCRIPTS_DIR) not in sys.path:  # also when loaded by path, not run
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+
+import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
+from deployment_registry import ServiceRegistry  # noqa: E402
 
 from autobot_shared.status_enums import HealthStatus  # noqa: E402
-from deployment_registry import ServiceRegistry  # noqa: E402
 
 # Optional web dependencies
 try:

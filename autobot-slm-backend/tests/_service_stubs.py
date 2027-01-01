@@ -18,6 +18,7 @@ import sys
 import types
 
 from autobot_shared.paths import project_root
+from testkit.module_stubs import StubSet
 
 _BACKEND = project_root() / "autobot-slm-backend"
 
@@ -50,14 +51,9 @@ def real_orm_import() -> types.ModuleType:
     The harness stubs ``sqlalchemy`` and ``models.database`` as MagicMocks, so a test that needs a real ``Setting``
     row builds the module under test through ``import_modules_with_real_orm`` (#23461) instead of a copy of it.
     """
-    loaded = sys.modules.get("_real_orm_import")
-    if loaded is not None:
-        return loaded
-    spec = importlib.util.spec_from_file_location("_real_orm_import", _BACKEND / "tests/api/_real_orm_import.py")
-    module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
-    sys.modules["_real_orm_import"] = module
-    spec.loader.exec_module(module)  # type: ignore[union-attr]
-    return module
+    return sys.modules.get("_real_orm_import") or StubSet().real_load(  # type: ignore[return-value]  # never None
+        "_real_orm_import", _BACKEND / "tests/api/_real_orm_import.py"
+    )
 
 
 def _union_roles(node) -> list:
