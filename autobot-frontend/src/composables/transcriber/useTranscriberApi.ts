@@ -259,6 +259,7 @@ export function useTranscriberApi() {
 
     // Cloud ASR provider selection (#10147)
     listAsrProviders: () => api.get<AsrProvidersResponse>(`${base}/providers`),
-    setAsrProvider: (id: string | null) => api.patch<AsrProvidersResponse>(`${base}/providers`, { provider: id }),
+    setAsrProvider: (id: string | null): Promise<AsrProvidersResponse> =>
+      api.patch(`${base}/providers`, { provider: id }),
   }
 }
