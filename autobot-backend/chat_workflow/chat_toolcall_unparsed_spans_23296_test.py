@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -15,6 +16,7 @@ from chat_workflow.graph_parse_feedback import apply_parse_feedback
 from chat_workflow.reflection_gate import NO_ANSWER_FALLBACK
 from chat_workflow.reply_persistence import reply_prose_text
 from chat_workflow.tool_call_args import clean_reply_text, lacks_answer, visible_answer
+from testkit.awaitable_recorder import awaiting
 
 PARSED = "<tool_call name=\"x\" params='{}'>x</tool_call>"
 UNMATCHED = '<TOOL_CALL tool="web_search">Search for weather</TOOL_CALL>'
@@ -56,7 +58,7 @@ def test_a_think_example_in_code_is_kept_and_is_an_answer(text):
         "workflow_messages": [],
         "tool_calls": [],
     }
-    out = apply_parse_feedback({}, update)
+    out = asyncio.run(apply_parse_feedback({}, update))
     assert out["llm_response"] == text and not out["workflow_messages"]
 
 
@@ -191,6 +193,6 @@ async def test_a_call_cut_off_after_an_element_gets_one_fallback():
         patch.object(final_pass, "_run_held", held),
         patch("chat_workflow.graph_hooks._emit_planned_agent_complete_hook", AsyncMock()),
     ):
-        out = await final_pass.run_final_pass({}, {"configurable": {"stream_callback": streamed.append}})
+        out = await final_pass.run_final_pass({}, {"configurable": {"stream_callback": awaiting(streamed)}})
     assert [m["content"] for m in out["workflow_messages"]] == [NO_ANSWER_FALLBACK]
     assert [m["content"] for m in streamed if m.get("content") == NO_ANSWER_FALLBACK] == [NO_ANSWER_FALLBACK]

@@ -56,7 +56,7 @@ async def enqueue_pubsub_data(queue: BoundedEventQueue, data: str, task_id: str)
         return False
     await queue.put(data)
     if terminal:
-        queue.put_overbound(None)  # sentinel — stop the loop
+        queue.put_terminal(None)  # sentinel — stop the loop
     return terminal
 
 
@@ -66,5 +66,5 @@ STREAM_INTERRUPTED_EVENT = json.dumps({"event": "error", "message": "Event strea
 
 def enqueue_stream_failure(queue: BoundedEventQueue) -> None:
     """End the stream after a pub/sub failure: an error event, then the sentinel (both admitted past the bound)."""
-    queue.put_overbound(STREAM_INTERRUPTED_EVENT)
-    queue.put_overbound(None)
+    queue.put_terminal(STREAM_INTERRUPTED_EVENT)
+    queue.put_terminal(None)

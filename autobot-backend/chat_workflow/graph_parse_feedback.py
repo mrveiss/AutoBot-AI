@@ -22,10 +22,10 @@ from chat_workflow.tool_call_args import clean_reply_text, is_deferred_plan, lac
 INITIAL_PARSE_STATE: Dict[str, Any] = {"parse_retries": 0, "parse_retry_pending": False}
 
 
-def _fallback(state: Mapping[str, Any], update: Dict[str, Any], stream_cb) -> Dict[str, Any]:
+async def _fallback(state: Mapping[str, Any], update: Dict[str, Any], stream_cb) -> Dict[str, Any]:
     message = {"type": "response", "content": NO_ANSWER_FALLBACK, "metadata": {"parse_fallback": True}}
     if stream_cb:
-        stream_cb(message)
+        await stream_cb(message)
     responses = [*update["all_llm_responses"][:-1], ""]
     return {
         **update,
@@ -36,7 +36,7 @@ def _fallback(state: Mapping[str, Any], update: Dict[str, Any], stream_cb) -> Di
     }
 
 
-def apply_parse_feedback(
+async def apply_parse_feedback(
     state: Mapping[str, Any], update: Dict[str, Any], stream_cb=None, *, answered: bool = True
 ) -> Dict[str, Any]:
     """*update* (one generation's state update) with the parse failure fed back, or the fallback once spent.
@@ -54,11 +54,11 @@ def apply_parse_feedback(
     step = None if settled else parse_failure_step(response, iteration)
     if step is None:
         if not settled and lacks_answer(response, iteration):
-            return _fallback(state, update, stream_cb)  # #23296: no answer to show, whatever the evaluator says
+            return await _fallback(state, update, stream_cb)  # #23296: no answer to show, whatever the evaluator says
         return {**update, "parse_retry_pending": False}
     retries = state.get("parse_retries", 0)
     if retries >= limits.INVALID_CALL_LIMIT or iteration >= limits.MAX_CONTINUATION_ITERATIONS:
-        return _fallback(state, update, stream_cb)
+        return await _fallback(state, update, stream_cb)
     responses = [*update["all_llm_responses"][:-1], clean_reply_text(update["llm_response"])]
     history = [*(update.get("execution_history") or state.get("execution_history") or []), step]
     return {

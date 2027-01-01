@@ -41,6 +41,7 @@ from constants.ttl_constants import TIMEOUT_HTTP_DEFAULT
 from services.llm_default_route import ProviderTurnRefused, ollama_turn_model
 
 from . import ollama_egress_origins, turn_cancel_bus  # noqa: F401  (registers the chat Ollama origins, #23502)
+from .persisted_metadata import TURN_FINAL_KEY
 from .withheld_notice_delivery import delivering_withheld_notices
 
 logger = get_logger(__name__)
@@ -119,9 +120,11 @@ async def capped_llm_post(http_client: Any, endpoint: str, payload: Any):
 
 #: #23256: messages buffered between a turn and its SSE consumer. Full-queue policy per message class:
 #: progress (:data:`PROGRESS_TYPES`) drops the oldest progress message, counted; content is never dropped --
-#: ``await emit_turn_message_async`` blocks the producer, and a synchronous ``emit_turn_message`` (the graph's
-#: ``stream_callback`` cannot await) admits it past the bound with a warning (#23269 tracks making it block).
-#: Terminal messages and the end sentinel are always admitted. Streaming chunks are content, whatever their type.
+#: ``await emit_turn_message_async`` blocks the producer. Both the legacy generator and the graph's awaitable
+#: ``stream_callback`` (#23269) emit through it, so graph content waits for room too.
+#: Terminal and closing messages and the end sentinel are always admitted, and so are the #17820 withheld-content
+#: notices, whose synchronous listener cannot wait: one per source kind and reason in a turn.
+#: Streaming chunks are content, whatever their type.
 TURN_QUEUE_MAX = env_int_clamped("AUTOBOT_CHAT_TURN_QUEUE_MAX", 2000, 1, 1_000_000)
 PROGRESS_TYPES = frozenset({"thought", "planning", "debug", "utility", "progress"})
 REASON_DISCONNECT = "client_disconnect"
@@ -206,7 +209,7 @@ async def _finish_cancelled(turn: _Turn, queue: BoundedEventQueue) -> None:
     logger.info("Chat turn cancelled: session=%s reason=%s", turn.session_id, turn.reason)
     await _record_unfinished(turn, turn.reason)
     await _drop_checkpoint(turn.session_id)
-    queue.put_overbound({"type": "cancelled", "content": CANCELLED_MESSAGE, "metadata": {"reason": turn.reason}})
+    queue.put_terminal({"type": "cancelled", "content": CANCELLED_MESSAGE, "metadata": {"reason": turn.reason}})
 
 
 def _failure_outcome(session_id: str, exc: Exception, deadline_expired: bool) -> tuple[str, str]:
@@ -227,7 +230,22 @@ async def _finish_failed(turn: _Turn, queue: BoundedEventQueue, exc: Exception, 
     await _record_unfinished(turn, reason)
     await _drop_checkpoint(turn.session_id)
     # Issue #9410: never leak exception details in SSE streams.
-    queue.put_overbound({"type": "error", "content": message})
+    queue.put_terminal({"type": "error", "content": message})
+
+
+def final_error_message(content: str) -> dict:
+    """The graph path's turn-ending ``error`` item. A tool failure, or any error the turn continues past, is not one."""
+    return {"type": "error", "content": content, "metadata": {TURN_FINAL_KEY: True}}
+
+
+def closing_message(message: WorkflowMessage) -> WorkflowMessage:
+    """Mark *message* as the turn's last, sent after its record is stored (#23269).
+
+    Waiting for room there would let a cancel or the deadline interrupt ``persist_conversation``, and
+    ``record_unfinished_turn`` would then store the whole turn a second time.
+    """
+    message.metadata = {**(message.metadata or {}), TURN_FINAL_KEY: True}
+    return message
 
 
 def _is_progress(data: Any) -> bool:
@@ -239,30 +257,25 @@ def _is_progress(data: Any) -> bool:
     return get("type", None) in PROGRESS_TYPES and not streaming
 
 
-def _is_terminal_error(data: Any) -> bool:
-    """True for the legacy generator's ``error`` message that ends the turn (``manager.py`` yields it on failure)."""
-    return (data.get("type") if isinstance(data, dict) else getattr(data, "type", None)) == "error"
+def _closes_turn(data: Any) -> bool:
+    """True only for an item explicitly marked ``metadata[TURN_FINAL_KEY]``.
 
-
-def emit_turn_message(queue: BoundedEventQueue, data: Any) -> None:
-    """Queue *data* from a synchronous producer: progress drops oldest, content is never dropped (#23256).
-
-    A synchronous producer (the graph's ``stream_callback``) cannot block, so content is admitted PAST the
-    bound by ``put_overbound``; making graph content block is #23269.
+    ``type == "error"`` alone does not close a turn: tool-dispatch and tool-handler failures stream ``error`` items
+    repeatedly inside one turn, so they take the bounded ``put`` and wait for room (#23269).
     """
-    if _is_progress(data):
-        queue.put_droppable(data)
-    else:
-        queue.put_overbound(data)
+    get = data.get if isinstance(data, dict) else lambda key, default=None: getattr(data, key, default)
+    metadata = get("metadata", None)
+    return isinstance(metadata, dict) and metadata.get(TURN_FINAL_KEY, False) is True
 
 
 async def emit_turn_message_async(queue: BoundedEventQueue, data: Any) -> None:
-    """Queue *data* from an async producer: progress drops oldest, content blocks the producer, a terminal
-    error is admitted past the bound so it is never replaced by the timeout message (#23256)."""
+    """Queue *data*: progress drops oldest, content blocks the producer (the legacy generator and the graph's
+    awaitable ``stream_callback`` both come through here), an item that closes the turn is admitted past the bound,
+    so a final error is never replaced by the timeout message (#23256)."""
     if _is_progress(data):
         queue.put_droppable(data)
-    elif _is_terminal_error(data):
-        queue.put_overbound(data)
+    elif _closes_turn(data):
+        queue.put_terminal(data)
     else:
         await queue.put(data)
 
@@ -282,7 +295,7 @@ async def _run_turn(body: TurnBody, queue: BoundedEventQueue, turn: _Turn) -> No
     except Exception as exc:  # noqa: BLE001 - reported to the client, never raised into the consumer
         await _finish_failed(turn, queue, exc, deadline.expired())
     finally:
-        queue.put_overbound(None)
+        queue.put_terminal(None)
 
 
 async def _settle(task: "asyncio.Task[None]") -> None:
@@ -354,12 +367,12 @@ def stream_graph_turn(manager, graph, session_id: str, graph_input: Any) -> Asyn
     async def body(queue: BoundedEventQueue) -> None:
         if new_turn:
             await previous_turn_id(graph, session_id, prior)
-        callback = partial(emit_turn_message, queue)
+        callback = partial(emit_turn_message_async, queue)  # awaitable: graph content blocks like legacy (#23269)
         config = {"configurable": {"thread_id": session_id, "manager": manager, "stream_callback": callback}}
         result = await graph.ainvoke(graph_input, config=config)
         # An interrupt (command approval needed) is the turn's last output.
         for intr in result.get("__interrupt__") or []:
-            emit_turn_message(queue, intr.value)
+            await emit_turn_message_async(queue, intr.value)
 
     def unfinished(reason: str) -> Awaitable[None]:
         return record_unfinished_turn(manager, graph, session_id, reason, prior if new_turn else None)
@@ -371,7 +384,7 @@ async def failed_turn(manager, session_id: str, error: Exception, collected: lis
     """The older path's error message for the turn. A provider refusal is stored after what it *collected* (#23730)."""
     if not isinstance(error, ProviderTurnRefused):
         return manager._create_processing_error_message(session_id, error, collected)
-    message = WorkflowMessage(type="error", content=str(error), metadata={"error": True})
+    message = WorkflowMessage(type="error", content=str(error), metadata={"error": True, TURN_FINAL_KEY: True})
     kept = [item for item in collected if item.content]  # not the empty stream markers
     try:
         await manager._persist_workflow_messages(session_id, [*kept, message], [], selected_model="")

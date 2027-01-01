@@ -78,5 +78,5 @@ async def abort_invalid_tools(state: ChatState, config: RunnableConfig) -> dict:
     message = (await abort_message(ctx, iteration)).to_dict()
     stream_cb = config["configurable"].get("stream_callback")
     if stream_cb:
-        stream_cb(message)
+        await stream_cb(message)
     return {"workflow_messages": [*state.get("workflow_messages", []), message], "should_continue": False}

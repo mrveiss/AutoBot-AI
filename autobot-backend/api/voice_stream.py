@@ -277,6 +277,18 @@ async def _drain_sentence_queue(queue: BoundedEventQueue) -> None:
             break
 
 
+def _queue_flush(queue: BoundedEventQueue) -> None:
+    """Queue the flush sentinel without blocking the receive loop, and without ever growing the queue.
+
+    ``flush`` is client-repeatable, so it takes no over-bound admission: a full queue already holds work that wakes
+    the worker, and the sentinel is a no-op there, so a flush on a full queue adds nothing and is skipped. A flush
+    right behind a pending sentinel is skipped too, so a flood of flushes cannot fill the slots that
+    ``speak_sentence`` needs (#23269).
+    """
+    if not queue.full() and not queue.ends_with(None):
+        queue.put_terminal(None)
+
+
 async def _handle_barge_in(ws: WebSocket, ctx: dict, tts_task: "asyncio.Task | None") -> None:
     """Handle barge-in: cancel active TTS, drain queue, restart worker. Ref: #2735."""
     logger.debug("Barge-in received")
@@ -363,7 +375,7 @@ async def _handle_ws_message(
         await _queue_sentence(msg, ws, ctx["sentence_queue"])
 
     elif msg_type == "flush":
-        ctx["sentence_queue"].put_overbound(None)  # sentinel: never blocks the receive loop
+        _queue_flush(ctx["sentence_queue"])
 
     elif msg_type == "ping":
         await _send_json(ws, {"type": "pong"})

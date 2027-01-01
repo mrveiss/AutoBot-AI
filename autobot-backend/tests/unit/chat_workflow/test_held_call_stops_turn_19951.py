@@ -22,6 +22,7 @@ from langgraph.types import Command
 from async_chat_workflow import WorkflowMessage
 from chat_workflow import graph, tool_handler
 from chat_workflow.manager import ChatWorkflowManager
+from testkit.awaitable_recorder import awaiting
 from tests.unit.chat_workflow.test_ai_line_support import VERIFIED_COMPANY, ai_line_world, arun_guard
 
 pytestmark = pytest.mark.asyncio
@@ -78,7 +79,7 @@ class Turn:
         monkeypatch.setattr("chat_workflow.session_role.CHAT_APPROVAL_GATE_ENABLED", gate)
         self.compiled = graph.build_chat_graph().compile(checkpointer=MemorySaver())
         self.cfg = {
-            "configurable": {"thread_id": "s1", "stream_callback": self.streamed.append, "manager": self._manager()}
+            "configurable": {"thread_id": "s1", "stream_callback": awaiting(self.streamed), "manager": self._manager()}
         }
 
     def _manager(self):

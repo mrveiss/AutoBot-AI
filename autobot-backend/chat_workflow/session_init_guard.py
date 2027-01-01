@@ -6,9 +6,10 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, Mapping
+from typing import Any, Awaitable, Callable, Dict, Mapping
 
 from autobot_shared.logging_manager import get_logger
+from chat_workflow.turn_control import final_error_message
 
 logger = get_logger(__name__)
 
@@ -16,7 +17,9 @@ REQUIRED_TURN_KEYS = ("session_id", "user_message")
 NO_TURN_MESSAGE = "Nothing to run: the chat state carries no turn input"
 
 
-def missing_turn_state(state: Mapping[str, Any], stream_cb: Callable | None) -> Dict[str, Any] | None:
+async def missing_turn_state(
+    state: Mapping[str, Any], stream_cb: Callable[[Any], Awaitable[None]] | None
+) -> Dict[str, Any] | None:
     """The error update for a state lacking the turn's input, or ``None`` when it is complete.
 
     A resume reaches the entry node with an empty state when nothing was waiting to resume; the route refuses that
@@ -29,7 +32,7 @@ def missing_turn_state(state: Mapping[str, Any], stream_cb: Callable | None) -> 
         "initialize_session entered without %s; the graph has no turn to start",
         ", ".join(missing),
     )
-    error_msg = {"type": "error", "content": NO_TURN_MESSAGE}
+    error_msg = final_error_message(NO_TURN_MESSAGE)
     if stream_cb:
-        stream_cb(error_msg)
+        await stream_cb(error_msg)
     return {"error": NO_TURN_MESSAGE, "workflow_messages": [error_msg]}

@@ -15,6 +15,7 @@ from chat_history.messages import MessagesMixin
 from chat_workflow.answer_sources import build_answer_sources, check_quoted_values, proof_message
 from chat_workflow.manager import ChatWorkflowManager
 from chat_workflow.step_evidence import begin_step, safe_args, value_digest, value_literals
+from testkit.awaitable_recorder import awaiting
 
 ANSWER = "It is overcast, 34°F (1°C)."
 SEARCH_OUTPUT = "[1] Riga weather https://weather.example/riga\nOvercast, 1°C"
@@ -191,7 +192,7 @@ async def test_the_graph_path_streams_the_proof_it_persisted(monkeypatch):
     )
     manager._persist_turn = ConversationHandlerMixin._persist_turn.__get__(manager)  # the real ordering (#23287)
     sent = []
-    config = {"configurable": {"manager": manager, "stream_callback": sent.append}}
+    config = {"configurable": {"manager": manager, "stream_callback": awaiting(sent)}}
     state = {"session_id": "s", "user_message": "weather?", "all_llm_responses": ["a"], "execution_history": _search()}
     await graph_mod.persist_conversation(state, config)
     assert sent == [proof]

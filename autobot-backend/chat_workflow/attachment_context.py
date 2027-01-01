@@ -456,7 +456,7 @@ async def deliver_notices(session_id: str, llm_params: Dict[str, Any], stream_ca
     """Store the turn's attachment notices, then stream them, once (#20195, #21006)."""
     for notice in await take_notices(session_id, llm_params):
         if stream_callback:
-            stream_callback(notice.to_dict())
+            await stream_callback(notice.to_dict())
 
 
 async def persist_notices(session_id: str, notices: list) -> None:

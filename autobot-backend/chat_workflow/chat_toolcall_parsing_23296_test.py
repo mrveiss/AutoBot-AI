@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -35,6 +36,7 @@ from chat_workflow.tool_call_args import (
     visible_answer,
 )
 from rlm.types import ReflectionResult, ReflectionVerdict, RLMConfig
+from testkit.awaitable_recorder import awaiting
 from testkit.fake_http_client import FakeStreamBody
 
 CALL = '<TOOL_CALL name="execute_command" params=\'{"command":"echo hi"}\'>say hi</TOOL_CALL>'
@@ -127,9 +129,9 @@ def _update(text: str) -> dict:
 
 
 def test_graph_thought_only_final_iteration_gets_the_fallback_whatever_the_verdict():  # #23296
-    out = apply_parse_feedback({}, _update("[THOUGHT] I will ask the user for their location[/THOUGHT]"))
+    out = asyncio.run(apply_parse_feedback({}, _update("[THOUGHT] I will ask the user for their location[/THOUGHT]")))
     assert out["workflow_messages"][-1]["content"] == NO_ANSWER_FALLBACK and out["llm_response"] == ""
-    kept = apply_parse_feedback({}, _update("Which city are you in?"))
+    kept = asyncio.run(apply_parse_feedback({}, _update("Which city are you in?")))
     assert kept["llm_response"] == "Which city are you in?" and not kept["workflow_messages"]
 
 
@@ -157,7 +159,7 @@ def test_manager_deferred_plan_first_reply_gets_no_fallback():  # #23626 review
 
 def test_graph_deferred_plan_first_reply_keeps_the_plan_and_stored_response():  # #23626 review
     update = {**_update(PLAN_FIRST), "iteration_count": 1}
-    out = apply_parse_feedback({}, update)
+    out = asyncio.run(apply_parse_feedback({}, update))
     assert out == {**update, "parse_retry_pending": False}
 
 
@@ -192,7 +194,7 @@ UNCLOSED_THEN_ANSWER = "[THOUGHT] the user wants the city\n\nYou are in Riga."
 
 
 def test_an_answer_after_an_unclosed_thought_is_kept_on_both_paths():  # #23626 review
-    out = apply_parse_feedback({}, _update(UNCLOSED_THEN_ANSWER))
+    out = asyncio.run(apply_parse_feedback({}, _update(UNCLOSED_THEN_ANSWER)))
     assert out["llm_response"] == UNCLOSED_THEN_ANSWER and out["all_llm_responses"] == [UNCLOSED_THEN_ANSWER]
     assert not out["workflow_messages"]
     ctx = _Ctx()
@@ -258,7 +260,7 @@ SQUARE_PLAN_FIRST = (
 def test_a_square_bracket_plan_first_reply_is_a_deferred_plan_on_both_paths():  # #23626 review
     assert is_deferred_plan(SQUARE_PLAN_FIRST, 1) and not is_deferred_plan(SQUARE_PLAN_FIRST, 2)
     update = {**_update(SQUARE_PLAN_FIRST), "iteration_count": 1}
-    assert apply_parse_feedback({}, update) == {**update, "parse_retry_pending": False}
+    assert asyncio.run(apply_parse_feedback({}, update)) == {**update, "parse_retry_pending": False}
     ctx = _Ctx()
     ctx.workflow_messages = []
     assert ChatWorkflowManager._parse_exhausted_fallback(ctx, SQUARE_PLAN_FIRST, 1) is None
@@ -417,7 +419,7 @@ async def test_final_pass_stores_and_streams_one_fallback(text):  # #23296
         patch.object(final_pass, "_run_held", held),
         patch("chat_workflow.graph_hooks._emit_planned_agent_complete_hook", AsyncMock()),
     ):
-        out = await final_pass.run_final_pass({}, {"configurable": {"stream_callback": streamed.append}})
+        out = await final_pass.run_final_pass({}, {"configurable": {"stream_callback": awaiting(streamed)}})
     assert [m["content"] for m in out["workflow_messages"]] == [NO_ANSWER_FALLBACK]
     assert _fallbacks(streamed) == 1 and out["all_llm_responses"] == [""]
 
@@ -444,7 +446,7 @@ async def test_an_indeterminate_verdict_never_leaves_the_turn_without_an_answer(
     """A thought-only reply already ends on the fallback; a readable one is kept, unverified (#21845)."""
     verdict = ReflectionResult(ReflectionVerdict.INDETERMINATE, None, evaluator_failed=True)
     evaluator = MagicMock(evaluate=AsyncMock(return_value=verdict))
-    state = {**apply_parse_feedback({}, _update(text)), "user_message": "weather?"}
+    state = {**await apply_parse_feedback({}, _update(text)), "user_message": "weather?"}
     with patch("rlm.ResponseQualityEvaluator", return_value=evaluator):
         out = await graph.reflect_on_response(state, {"configurable": {"rlm_config": RLMConfig(enabled=True)}})
     assert _fallbacks(state["workflow_messages"]) == fallbacks and evaluator.evaluate.await_count == evaluations

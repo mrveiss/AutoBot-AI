@@ -307,14 +307,6 @@ async def ollama_turn_model(chosen: str, *, named: bool) -> str:
     return chosen if named or not switch.model else switch.model
 
 
-def refused_turn(refusal: ProviderTurnRefused, stream_callback: Any) -> dict:
-    """The graph state of a refused turn: its reason is the turn's error message."""
-    message = {"type": "error", "content": str(refusal)}
-    if stream_callback:
-        stream_callback(message)
-    return {"error": str(refusal), "workflow_messages": [message]}
-
-
 def llm_failure_text(exc: BaseException) -> str:
     """What a failed model call of a turn tells the user: a refusal's own reason, else the generic line."""
     return str(exc) if isinstance(exc, ProviderTurnRefused) else "LLM error: Request failed"

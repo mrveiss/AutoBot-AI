@@ -23,6 +23,7 @@ from llm_shared.run_credentials import RunCredentialContext, set_run_credentials
 from services import llm_provider_switch
 from services.llm_default_route import ProviderTurnRefused, ollama_turn_model
 from services.llm_provider_switch import SWITCH_KEY
+from testkit.awaitable_recorder import awaiting
 from testkit.provider_switch_fakes import redis, store
 
 pytestmark = pytest.mark.asyncio
@@ -213,11 +214,11 @@ async def test_a_refused_final_pass_is_the_turn_s_error_after_what_it_had(monkey
         "iteration_count": 3,
     }
     streamed: list = []
-    config = {"configurable": {"manager": manager, "stream_callback": streamed.append}}
+    config = {"configurable": {"manager": manager, "stream_callback": awaiting(streamed)}}
 
     result = await final_pass.run_final_pass(state, config)
 
-    refusal = {"type": "error", "content": result["error"]}
+    refusal = {"type": "error", "content": result["error"], "metadata": {"turn_final": True}}
     assert "switched to openai" in result["error"]
     assert result["workflow_messages"] == [earlier, refusal]
     assert streamed == [refusal]

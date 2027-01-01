@@ -19,6 +19,7 @@ from chat_workflow.tool_call_loop import (
     planned_loop_update,
     stamp_call_fingerprint,
 )
+from testkit.awaitable_recorder import awaiting
 
 
 def _state(**extra):
@@ -224,7 +225,7 @@ async def test_a_tool_call_in_the_final_pass_is_never_shown_or_stored() -> None:
     seen: list = []
     state = _state(execution_history=[_search_summary()], iteration_count=5, should_continue=True)
     config = _config(_final_manager())
-    config["configurable"]["stream_callback"] = seen.append
+    config["configurable"]["stream_callback"] = awaiting(seen)
     plan = AsyncMock(return_value=([{"type": "response", "content": raw}], raw, [], True))
     with patch.object(graph, "_run_llm_iteration_plan", plan):
         result = await graph.force_final_answer(state, config)
@@ -268,7 +269,7 @@ async def test_the_final_pass_stores_the_reply_id_marker_but_never_streams_it() 
     seen: list = []
     state = _state(execution_history=[_search_summary()], iteration_count=5, should_continue=True)
     config = _config(_final_manager())
-    config["configurable"]["stream_callback"] = seen.append
+    config["configurable"]["stream_callback"] = awaiting(seen)
     plan = AsyncMock(return_value=([marker, {"type": "response", "content": "Found it."}], "Found it.", [], True))
     with patch.object(graph, "_run_llm_iteration_plan", plan):
         result = await graph.force_final_answer(state, config)

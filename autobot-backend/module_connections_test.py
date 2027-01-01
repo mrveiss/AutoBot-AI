@@ -338,9 +338,12 @@ _ONE_TURN = textwrap.dedent("""
     from chat_workflow import graph
     from chat_workflow.manager import ChatWorkflowManager
 
+    async def show(message):  # the graph awaits what it streams (#23269)
+        print(message)
+
     async def turn():
         compiled = graph.build_chat_graph().compile(checkpointer=MemorySaver())
-        config = {"configurable": {"thread_id": "t", "manager": ChatWorkflowManager(), "stream_callback": print}}
+        config = {"configurable": {"thread_id": "t", "manager": ChatWorkflowManager(), "stream_callback": show}}
         state = {
             "session_id": str(uuid.uuid4()),
             "user_message": "what system is this?",

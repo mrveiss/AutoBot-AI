@@ -45,7 +45,7 @@ def new_subscriber_queue() -> BoundedEventQueue:
 
 def _end_subscription(subscribers: list[BoundedEventQueue], queue: BoundedEventQueue) -> None:
     """End *queue*'s subscription: terminal sentinel, removal, one counted drop, one warning."""
-    queue.put_overbound(SUBSCRIBER_END)
+    queue.put_terminal(SUBSCRIBER_END)
     discard_subscriber(subscribers, queue)
     record_message_dropped(DROP_NS_QUEUES, DROP_REASON_EVENT_SUBSCRIBER_ENDED)
     logger.warning("Ending an event stream subscription: its queue reached the hard ceiling (%d)", queue.qsize() - 1)

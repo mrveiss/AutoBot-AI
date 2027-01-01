@@ -30,7 +30,7 @@ from browser_tool_prompt import render_tool_name_reminder_lines
 from chat_history.conversation_tombstone import get_chat_async_redis
 from chat_workflow.generation_timing import log_generation_timing
 from chat_workflow.invalid_call_abort import abort_message, should_abort
-from chat_workflow.persisted_metadata import persisted_metadata
+from chat_workflow.persisted_metadata import TURN_FINAL_KEY, persisted_metadata
 from chat_workflow.reflection_gate import NO_ANSWER_FALLBACK
 from chat_workflow.reply_persistence import (
     build_final_response_entry,
@@ -2613,7 +2613,7 @@ before summarizing.
         error_msg = WorkflowMessage(
             type="error",
             content=f"Failed to connect to LLM: {str(error)}",
-            metadata={"error": True},
+            metadata={"error": True, TURN_FINAL_KEY: True},  # the caller returns right after it (#23269)
         )
         workflow_messages.append(error_msg)
         return error_msg
@@ -3505,7 +3505,7 @@ before summarizing.
         error_msg = WorkflowMessage(
             type="error",
             content=f"Error processing message: {str(error)}",
-            metadata={"error": True, "session_id": session_id},
+            metadata={"error": True, "session_id": session_id, TURN_FINAL_KEY: True},
         )
         workflow_messages.append(error_msg)
         return error_msg
@@ -3565,7 +3565,7 @@ before summarizing.
         """Run the LangGraph StateGraph for chat processing.
 
         Issue #1043: Graph nodes delegate to existing manager methods.
-        A stream_callback + asyncio.Queue bridges graph execution to the
+        An awaitable stream_callback + the bounded turn queue bridges graph execution to the
         SSE async generator expected by the API layer.
         """
         from .graph import get_compiled_graph

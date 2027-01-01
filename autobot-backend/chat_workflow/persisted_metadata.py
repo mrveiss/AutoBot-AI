@@ -20,6 +20,12 @@ from type_defs.common import STREAMING_MESSAGE_TYPES
 _SUMMARY_TYPE = "execution_summary"
 _IMAGE_KEY = "base64_image"
 
+#: ``metadata`` key of a stream item the turn queue admits past its bound, without waiting, because it closes the
+#: turn (#23269): the turn-ending ``error`` and the graph's closing proof message, which follows the stored turn.
+#: One or two per turn. Never set it on content, tool errors or progress. It is stored with the message, where
+#: nothing reads it.
+TURN_FINAL_KEY = "turn_final"  # namespaced: "final" alone is a transcript flag in voice_stream
+
 
 def persisted_metadata(message: Any) -> dict[str, Any] | None:
     """The history entry's metadata; a reply is also marked whole, as chunks are only sent live (#24478)."""

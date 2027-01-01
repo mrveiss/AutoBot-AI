@@ -94,7 +94,7 @@ async def announce_stall(state: Dict[str, Any], config: RunnableConfig) -> dict:
     stream_cb = config["configurable"].get("stream_callback")
     if stream_cb:
         metadata = {**question, "session_id": session_id}
-        stream_cb({"type": "human_question", "content": STALL_QUESTION, "metadata": metadata})
+        await stream_cb({"type": "human_question", "content": STALL_QUESTION, "metadata": metadata})
     return {"stall_question": question}
 
 
@@ -118,7 +118,7 @@ async def ask_human(state: Dict[str, Any], config: RunnableConfig) -> dict:
     if not answer:
         messages = list(state.get("workflow_messages", []))
         stream_cb = config["configurable"].get("stream_callback")
-        _append_loop_abort_message(messages, stream_cb, state.get("iteration_count", 0))
+        await _append_loop_abort_message(messages, stream_cb, state.get("iteration_count", 0))
         return {"stall_question": None, "should_continue": False, "workflow_messages": messages}
     logger.info("stall escalation answered (session=%s)", session_id)
     return {

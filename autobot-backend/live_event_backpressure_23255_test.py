@@ -385,11 +385,11 @@ async def test_closing_the_fan_out_finishes_each_model_stream_before_it_returns(
     from autobot_shared.bounded_queue import BoundedEventQueue
 
     order, produced = [], {"n": 0}
-    real_put_overbound = BoundedEventQueue.put_overbound
+    real_put_terminal = BoundedEventQueue.put_terminal
 
-    def recording_put_overbound(self, item):
+    def recording_put_terminal(self, item):
         order.append("sentinel" if item is None else "item")
-        real_put_overbound(self, item)
+        real_put_terminal(self, item)
 
     async def endless(_spec, _messages, _user_id=None):
         try:
@@ -402,7 +402,7 @@ async def test_closing_the_fan_out_finishes_each_model_stream_before_it_returns(
     with (
         patch.object(chat_compare, "COMPARE_QUEUE_MAX", 1),
         patch.object(chat_compare, "_stream_single_model", endless),
-        patch.object(BoundedEventQueue, "put_overbound", recording_put_overbound),
+        patch.object(BoundedEventQueue, "put_terminal", recording_put_terminal),
     ):
         fan_out = chat_compare._fan_out_stream(["a"], [])
         await fan_out.__anext__()

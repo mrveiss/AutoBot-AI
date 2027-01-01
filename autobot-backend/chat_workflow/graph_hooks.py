@@ -13,7 +13,8 @@ hook, so a test patches that one here.
 from typing import Any, Dict, List, Tuple
 
 from autobot_shared.logging_manager import get_logger
-from services.llm_default_route import llm_failure_text
+from chat_workflow.turn_control import final_error_message
+from services.llm_default_route import ProviderTurnRefused, llm_failure_text
 
 logger = get_logger(__name__)
 
@@ -72,10 +73,18 @@ async def fail_model_pass(
     """
     from chat_workflow.cot_events import emit_step_complete
 
-    error_msg = {"type": "error", "content": llm_failure_text(exc)}
+    error_msg = final_error_message(llm_failure_text(exc))
     messages.append(error_msg)
     if stream_cb:
-        stream_cb(error_msg)
+        await stream_cb(error_msg)
     emit_step_complete(step[0], step[1], output_summary=error_msg["content"], session_id=session_id)
     await _emit_planned_agent_error_hooks(session_id, iteration, exc)
     return {"error": error_msg["content"], "workflow_messages": messages}
+
+
+async def refused_turn(refusal: ProviderTurnRefused, stream_cb) -> Dict[str, Any]:
+    """The graph state of a turn refused before its model pass: its reason is the turn's error message."""
+    message = final_error_message(str(refusal))
+    if stream_cb:
+        await stream_cb(message)
+    return {"error": str(refusal), "workflow_messages": [message]}

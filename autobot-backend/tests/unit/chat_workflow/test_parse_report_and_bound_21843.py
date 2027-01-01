@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 from chat_workflow import limits
 from chat_workflow.graph_parse_feedback import apply_parse_feedback
 from chat_workflow.tool_call_args import parse_failure_step, record_parse_failure, tool_call_parse_report
@@ -49,10 +51,13 @@ def test_the_legacy_loop_stops_re_asking_at_the_shared_bound():
     assert len(ctx.execution_history) == limits.INVALID_CALL_LIMIT
 
 
-def test_the_graph_path_stops_at_the_same_bound(monkeypatch):
+@pytest.mark.asyncio
+async def test_the_graph_path_stops_at_the_same_bound(monkeypatch):
     update = {"llm_response": BAD, "iteration_count": 1, "all_llm_responses": [BAD], "workflow_messages": []}
-    assert apply_parse_feedback({"parse_retries": limits.INVALID_CALL_LIMIT - 1}, update)["parse_retry_pending"] is True
-    assert apply_parse_feedback({"parse_retries": limits.INVALID_CALL_LIMIT}, update)["parse_retry_pending"] is False
+    below = await apply_parse_feedback({"parse_retries": limits.INVALID_CALL_LIMIT - 1}, update)
+    spent = await apply_parse_feedback({"parse_retries": limits.INVALID_CALL_LIMIT}, update)
+    assert below["parse_retry_pending"] is True
+    assert spent["parse_retry_pending"] is False
 
 
 def test_there_is_one_definition_of_the_bound():

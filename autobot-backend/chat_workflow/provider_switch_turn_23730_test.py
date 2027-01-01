@@ -18,6 +18,7 @@ from llm_shared.run_credentials import RunCredentialContext, set_run_credentials
 from services import llm_default_route, llm_provider_switch
 from services.llm_default_route import ProviderTurnRefused, ollama_turn_model, user_error_text
 from services.llm_provider_switch import SWITCH_KEY, SWITCH_UNREADABLE
+from testkit.awaitable_recorder import awaiting
 from testkit.provider_switch_fakes import redis, store
 from testkit.stored_chat_fakes import history_over, request_for, stored_message
 
@@ -95,11 +96,11 @@ def test_the_graph_turns_a_refusal_into_the_turn_s_error():
         get_or_create_session=AsyncMock(), _prepare_llm_workflow_params=AsyncMock(side_effect=refusal)
     )
     streamed: list = []
-    config = {"configurable": {"manager": manager, "stream_callback": streamed.append}}
+    config = {"configurable": {"manager": manager, "stream_callback": awaiting(streamed)}}
 
     result = asyncio.run(graph.prepare_llm({"session_id": "s", "user_message": "q"}, config))
 
-    message = {"type": "error", "content": str(refusal)}
+    message = {"type": "error", "content": str(refusal), "metadata": {"turn_final": True}}
     assert result == {"error": str(refusal), "workflow_messages": [message]}
     assert streamed == [message]
 
@@ -172,11 +173,11 @@ def test_a_failed_model_call_is_the_turn_s_error(monkeypatch, failure, told):
     state = {"session_id": "s"}
 
     result = asyncio.run(
-        graph._generate_response_planned(state, MagicMock(), MagicMock(), 1, [], streamed.append, "step", 0.0)
+        graph._generate_response_planned(state, MagicMock(), MagicMock(), 1, [], awaiting(streamed), "step", 0.0)
     )
 
     assert result["error"] == told
-    assert streamed == [{"type": "error", "content": told}]
+    assert streamed == [{"type": "error", "content": told, "metadata": {"turn_final": True}}]
 
 
 def _interpreter(monkeypatch) -> tuple[LLMHandlerMixin, SimpleNamespace]:
