@@ -40,7 +40,9 @@ router = APIRouter(tags=["infrastructure"])
 )
 async def get_infrastructure_hosts(
     capability: str | None = Query(None, description="Filter by capability (ssh, vnc)"),
-    chat_id: str | None = Query(None, description="Associated chat session (unused, for context)"),
+    chat_id: str | None = Query(
+        None, description="Chat whose own hosts are listed too; counts for administrators only"
+    ),
     admin_check: bool = Depends(check_admin_permission),
     viewer: HostViewer = Depends(host_viewer),
 ) -> Dict[str, Any]:
