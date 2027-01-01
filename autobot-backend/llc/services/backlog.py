@@ -6,16 +6,16 @@ Priority ordering is CRITICAL > HIGH > MEDIUM > LOW, implemented via a SQL CASE
 expression so the DB handles sorting rather than Python.  Bulk sprint assignment
 is done in a single UPDATE … WHERE id = ANY(:ids) to avoid N round-trips.
 
-Bulk reorder (GH#9861): assigns ``backlog_position`` values 0..n-1 based on a
-caller-supplied ordered list of work_item_ids.  Items not in the list are left
-unchanged (sparse positions are intentional — callers can supply partial lists).
+Bulk reorder (GH#9861): puts a caller-supplied, possibly partial, list of work
+items in the asked order without moving any other item (#24518); see
+:meth:`BacklogService.bulk_reorder`.
 """
 
 import logging
 import uuid
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from sqlalchemy import func, select, update
+from sqlalchemy import case, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.ssot_constants import QueryDefaults
@@ -28,6 +28,11 @@ from .work_item_queue import backlog_order
 from .work_item_references import require_company_sprint
 
 logger = logging.getLogger(__name__)
+
+#: Namespace of the per-company advisory lock that serialises reorders (#24518).
+_REORDER_LOCK_NAMESPACE = "llc-backlog-reorder"
+#: Rows per position UPDATE; each row takes up to four bind parameters, far below the driver's limit.
+_POSITION_BATCH = 1000
 
 # #15905: the rank and the ordering live in `work_item_queue` because
 # `checkout_next` needs the same ones. Two copies of this rule would drift the
@@ -60,6 +65,68 @@ def _dedupe_ids(ordered_ids: List[str]) -> List[uuid.UUID]:
             seen.add(uid)
             deduped_ids.append(uid)
     return deduped_ids
+
+
+async def _lock_company_order(session: AsyncSession, company_id: uuid.UUID) -> None:
+    """Hold the company's reorder lock until this transaction ends, so two reorders run one after the other.
+
+    A reorder reads the whole order and writes it back; under Read Committed two of them would each read the
+    old order and interleave their writes. PostgreSQL takes an advisory lock, which blocks nothing but other
+    reorders of this company. SQLite (the test store) has none: its writers are serialised by the database.
+    """
+    if session.get_bind().dialect.name != "postgresql":
+        return
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
+        {"lock_key": f"{_REORDER_LOCK_NAMESPACE}:{company_id}"},
+    )
+
+
+async def _company_order(session: AsyncSession, company_id: uuid.UUID) -> Dict[uuid.UUID, int]:
+    """``{id: backlog_position}`` of every work item of the company, in the list's own order."""
+    query = (
+        select(LLCWorkItem.id, LLCWorkItem.backlog_position)
+        .where(LLCWorkItem.company_id == company_id)
+        .order_by(*backlog_order())
+    )
+    return {row.id: row.backlog_position for row in (await session.execute(query)).all()}
+
+
+def _changed_positions(current: Dict[uuid.UUID, int], sent_ids: List[uuid.UUID]) -> List[Tuple[uuid.UUID, int]]:
+    """Refill the slots *sent_ids* hold in *current* in the asked order; return the rows whose number changes."""
+    sent = set(sent_ids)
+    asked = iter(sent_ids)
+    order = [next(asked) if item_id in sent else item_id for item_id in current]
+    return [(item_id, position) for position, item_id in enumerate(order) if current[item_id] != position]
+
+
+def _position_stmt(batch: List[Tuple[uuid.UUID, int]], company_id: uuid.UUID, sent: set):
+    """One UPDATE for *batch*. ``updated_at`` moves only for sent items: renumbering another is not an edit of it."""
+    ids = [item_id for item_id, _ in batch]
+    edited = [item_id for item_id in ids if item_id in sent]
+    return (
+        update(LLCWorkItem)
+        .where(LLCWorkItem.id.in_(ids), LLCWorkItem.company_id == company_id)
+        .values(
+            backlog_position=case(*[(LLCWorkItem.id == item_id, position) for item_id, position in batch]),
+            updated_at=case((LLCWorkItem.id.in_(edited), func.now()), else_=LLCWorkItem.updated_at),
+        )
+        .returning(LLCWorkItem.id)
+        .execution_options(synchronize_session=False)
+    )
+
+
+async def _write_positions(
+    session: AsyncSession, company_id: uuid.UUID, changes: List[Tuple[uuid.UUID, int]], sent_ids: List[uuid.UUID]
+) -> set:
+    """Write *changes* in batches; return the ids that matched no row (deleted since the order was read)."""
+    sent = set(sent_ids)
+    gone: set = set()
+    for start in range(0, len(changes), _POSITION_BATCH):
+        batch = changes[start : start + _POSITION_BATCH]
+        rows = (await session.execute(_position_stmt(batch, company_id, sent))).all()
+        gone |= {item_id for item_id, _ in batch} - {row[0] for row in rows}
+    return gone
 
 
 class BacklogService(LLCServiceBase):
@@ -111,12 +178,12 @@ class BacklogService(LLCServiceBase):
         self,
         session: AsyncSession,
         company_id: str,
-        written_ids: List[uuid.UUID],
+        placed_ids: List[uuid.UUID],
         unknown_count: int,
         actor: tuple[Optional[str], Optional[str]],
     ) -> None:
-        """Backlog-reorder summary row listing the rows written."""
-        after = {"ordered_ids": [str(i) for i in written_ids], "unknown_count": unknown_count}
+        """Backlog-reorder summary row: the sent items, in the order they were put."""
+        after = {"ordered_ids": [str(i) for i in placed_ids], "unknown_count": unknown_count}
         event, entity = ActivityEventType.BACKLOG_REORDERED, ("llc_backlog", company_id)
         await self._audit(session, company_id, event, entity, actor, after)
 
@@ -150,14 +217,14 @@ class BacklogService(LLCServiceBase):
         count_q = select(func.count()).select_from(q.subquery())
         total = (await session.execute(count_q)).scalar_one()
 
-        # Order by explicit backlog_position, then priority rank, then creation
-        # date. This makes bulk_reorder's writes observable in list responses (H3).
+        # Order by explicit backlog_position, then priority rank, creation date
+        # and id. This makes bulk_reorder's writes observable in list responses (H3).
         #
         # #15963: the `nulls_last` in `backlog_order()` is DEAD, and the sentence
         # that used to be here claimed the opposite. The column is
-        # `nullable=False` with `server_default="0"` and `bulk_reorder` assigns
-        # `0..n-1`, so no row is ever NULL: items never reordered sit at 0 and
-        # sort AHEAD of anything reordered to position >= 1. #15964 corrected
+        # `nullable=False` with `server_default="0"` and `bulk_reorder` numbers
+        # the company `0..N-1`, so no row is ever NULL: items added since sit at 0
+        # and sort AHEAD of anything at position >= 1. #15964 corrected
         # half of this comment and left the rest — the same neighbour miss the
         # correction was about.
         q = q.order_by(*backlog_order()).limit(limit).offset(offset)
@@ -207,30 +274,27 @@ class BacklogService(LLCServiceBase):
         actor_user_id: Optional[str] = None,
         actor_agent_id: Optional[str] = None,
     ) -> Dict[str, int]:
-        """Assign ``backlog_position`` 0..n-1 to items in the given order.
+        """Put the sent items in the asked order without moving any other item.
 
-        Validates that every id in *ordered_ids* belongs to *company_id*.
-        Returns ``{"updated": n, "unknown_count": k}`` where ``unknown_count``
-        is the number of ids that were not found / did not belong to this
-        company (those are ignored, not treated as errors, so partial lists
-        are supported by the callers that hold subset drag-and-drop state).
+        The company's full order is every one of its work items (any project, sprint or status), sorted as
+        the list sorts them (:func:`backlog_order`, which also decides between equal positions). The sent
+        items are redistributed over the slots they already hold in that order; every other item keeps its
+        slot, so the same items stay before and after it. The result is numbered 0..N-1, so no two items
+        of the company share a position, and only the rows whose number changes are written.
 
-        The operation is one UPDATE per item but all in a single transaction
-        block (the caller holds the session); N round-trips are acceptable
-        for the expected drag-and-drop payload size (<=500 items).
+        Returns ``{"updated": n, "unknown_count": k}``: ``n`` sent items were placed (whether or not their
+        number had to change), ``k`` ids are not work items of this company and are ignored, so a caller
+        holding a partial list may send it. A repeated id counts once, at its first place.
         """
         if not ordered_ids:
             return {"updated": 0, "unknown_count": 0}
 
         deduped_ids = _dedupe_ids(ordered_ids)
-
-        # Fetch all matching items for this company in one query to validate.
-        ownership_q = select(LLCWorkItem.id).where(
-            LLCWorkItem.id.in_(deduped_ids),
-            LLCWorkItem.company_id == uuid.UUID(company_id),
-        )
-        owned_ids = {row[0] for row in (await session.execute(ownership_q)).all()}
-        unknown_count = len(deduped_ids) - len(owned_ids)
+        company_uuid = uuid.UUID(company_id)
+        await _lock_company_order(session, company_uuid)
+        current = await _company_order(session, company_uuid)
+        sent_ids = [item_id for item_id in deduped_ids if item_id in current]
+        unknown_count = len(deduped_ids) - len(sent_ids)
         if unknown_count:
             logger.warning(
                 "bulk_reorder: %d/%d ids unknown or cross-tenant for company %s",
@@ -239,31 +303,15 @@ class BacklogService(LLCServiceBase):
                 company_id,
             )
 
-        # Assign positions 0..n-1 only to owned items, preserving caller-supplied
-        # order.  Cross-tenant / unknown ids are counted but not written.
-        written_ids: List[uuid.UUID] = []
-        for position, item_id in enumerate(deduped_ids):
-            if item_id not in owned_ids:
-                continue
-            stmt = (
-                update(LLCWorkItem)
-                .where(LLCWorkItem.id == item_id)
-                .values(backlog_position=position)
-                .execution_options(synchronize_session=False)
-            )
-            # A row deleted since the ownership SELECT matches nothing: skip it.
-            if (await session.execute(stmt)).rowcount:
-                written_ids.append(item_id)
-
-        updated = len(written_ids)
-        if updated:
+        placed_ids: List[uuid.UUID] = []
+        if sent_ids:
+            changes = _changed_positions(current, sent_ids)
+            gone = await _write_positions(session, company_uuid, changes, sent_ids)
+            placed_ids = [item_id for item_id in sent_ids if item_id not in gone]
+        if placed_ids:
             await session.flush()
             actor = (actor_user_id, actor_agent_id)
-            await self._audit_reordered(session, company_id, written_ids, unknown_count, actor)
+            await self._audit_reordered(session, company_id, placed_ids, unknown_count, actor)
 
-        logger.info(
-            "bulk_reorder: %d items repositioned for company %s",
-            updated,
-            company_id,
-        )
-        return {"updated": updated, "unknown_count": unknown_count}
+        logger.info("bulk_reorder: %d items placed for company %s", len(placed_ids), company_id)
+        return {"updated": len(placed_ids), "unknown_count": unknown_count}

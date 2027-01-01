@@ -695,8 +695,8 @@ class AgentSearchResult(BaseModel):
 class BacklogReorderRequest(BaseModel):
     """Bulk-reorder request — ordered list of work item UUIDs.
 
-    Positions are assigned 0..n-1 (deduplicated, preserving first occurrence)
-    in the order items appear in the list.  Items belonging to a different
+    The listed items take the places they already hold, in the order given here
+    (a repeated id counts once); other items stay put.  Items of a different
     company are silently skipped (tenant isolation: callers should only submit
     ids they already fetched from this company's backlog).
 
@@ -725,7 +725,7 @@ async def reorder_backlog(
     _current_user: dict = Depends(get_current_user),
     ctx: TenantContext = Depends(require_org_context),
 ) -> BacklogReorderResponse:
-    """Assign ``backlog_position`` 0..n-1 to the supplied ordered work item ids.
+    """Put the supplied work items in the given order; other backlog items keep their places.
 
     Tenant access is enforced the same way as ``get_org_chart``: the caller's
     org must match *company_id* unless they are a platform admin.  Unknown or

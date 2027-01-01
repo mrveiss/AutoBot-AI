@@ -86,6 +86,9 @@ migrations:
   - 'autobot-backend/llc/health/**'
   # #21056: the two-session pause test
   - 'autobot-backend/llc/services/controls_service.py'
+  # #24518: the two-session backlog reorder test
+  - 'autobot-backend/llc/services/backlog.py'
+  - 'autobot-backend/llc/services/work_item_queue.py'
   # #19582: the concurrent-claim test
   - 'autobot-backend/llc/scheduler/run_status.py'
   # #20115: the two-session plan convert lock test
