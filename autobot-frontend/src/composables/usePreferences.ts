@@ -13,7 +13,7 @@ import {
   DEFAULT_LAYOUT_DENSITY, PREFERENCES_STORAGE_KEY, applyLayoutDensity, normaliseLayoutDensity,
   type LayoutDensity,
 } from '@autobot/ui'
-import { setLocale } from '@/i18n'
+import { applyLocale, forgetStoredLocale, setLocale, startingLocale } from '@/i18n'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { getApiBase } from '@/config/ssot-config'
@@ -75,13 +75,13 @@ export interface UserPreferences {
   reasoningEffort: ReasoningEffort
 }
 
-// Default preferences (#18223: the `theme` accent, so the theme's own primary stands)
-const DEFAULT_PREFERENCES: UserPreferences = {
+// Default preferences (#18223: the `theme` accent, so the theme's own primary stands).
+// No language: startingLocale() decides it (#24230).
+const DEFAULT_PREFERENCES: Omit<UserPreferences, 'language'> = {
   fontSize: 'medium',
   accentColor: 'theme',
   layoutDensity: DEFAULT_LAYOUT_DENSITY,
   voiceDisplayMode: 'sidepanel',
-  language: 'en',
   contextOverflowMode: 'auto',
   reasoningEffort: 'auto'
 }
@@ -101,10 +101,36 @@ const APPEARANCE_SYNC_DEBOUNCE_MS = 600
 // Module-level initialization flag (#1502)
 let _initialized = false
 
+// #24230: false while the language is only the browser's; it is then never stored.
+const languageChosen = ref(false)
+// What the saved preferences hold. Only a choice or a reset changes it, so an unknown value stays.
+let _preferenceLanguage: string | undefined
+
+/** Take the starting language: `saved` from the preferences, else what i18n starts in. */
+function adoptStartingLanguage(saved?: string): void {
+  const { locale, chosen } = startingLocale(saved)
+  language.value = locale
+  languageChosen.value = chosen
+  _preferenceLanguage = saved
+}
+
+/** Show the language, storing it only when chosen; English, unstored, if its file will not load. */
+async function showLanguage(): Promise<void> {
+  try {
+    await (languageChosen.value ? setLocale : applyLocale)(language.value)
+  } catch (error) {
+    logger.warn('Language could not be loaded, showing English', error)
+    language.value = 'en'
+    languageChosen.value = false
+    await applyLocale('en').catch((fallbackError) => logger.error('English could not be loaded', fallbackError))
+  }
+}
+
 /**
  * Load preferences from localStorage
  */
 function loadPreferences(): void {
+  let savedLanguage: string | undefined
   try {
     const stored = localStorage.getItem(PREFERENCES_STORAGE_KEY)
     if (stored) {
@@ -113,7 +139,7 @@ function loadPreferences(): void {
       accentColor.value = normaliseAccent(parsed.accentColor || DEFAULT_PREFERENCES.accentColor)
       layoutDensity.value = normaliseLayoutDensity(parsed.layoutDensity)
       voiceDisplayMode.value = parsed.voiceDisplayMode || DEFAULT_PREFERENCES.voiceDisplayMode
-      language.value = parsed.language || localStorage.getItem('autobot-language') || DEFAULT_PREFERENCES.language
+      savedLanguage = parsed.language
       contextOverflowMode.value = parsed.contextOverflowMode || DEFAULT_PREFERENCES.contextOverflowMode
       reasoningEffort.value = parsed.reasoningEffort || DEFAULT_PREFERENCES.reasoningEffort
 
@@ -128,6 +154,7 @@ function loadPreferences(): void {
   } catch (error) {
     logger.error('Failed to load preferences from localStorage', error)
   }
+  adoptStartingLanguage(savedLanguage)
 }
 
 /**
@@ -135,12 +162,13 @@ function loadPreferences(): void {
  */
 function savePreferences(): void {
   try {
-    const preferences: UserPreferences = {
+    const preferences: Partial<UserPreferences> = {
       fontSize: fontSize.value,
       accentColor: accentColor.value,
       layoutDensity: layoutDensity.value,
       voiceDisplayMode: voiceDisplayMode.value,
-      language: language.value,
+      // Undefined until saved or chosen, so left out of the JSON (#24230).
+      language: _preferenceLanguage,
       contextOverflowMode: contextOverflowMode.value,
       reasoningEffort: reasoningEffort.value
     }
@@ -312,11 +340,11 @@ export function usePreferences() {
 
     loadPreferences()
 
-    // Apply current preferences (#1331, #1547: always call setLocale for html[lang]; #1337: setLocale also sets html[dir] for RTL)
+    // Apply current preferences (#1331, #1547: always set html[lang]; #1337: and html[dir] for RTL)
     applyFontSize(fontSize.value)
     applyAccentColor(accentColor.value)
     applyLayoutDensity(layoutDensity.value)
-    setLocale(language.value)
+    void showLanguage()
 
     // Debounced account sync so rapid changes coalesce into one request (#8988)
     let _appearanceSyncTimer: ReturnType<typeof setTimeout> | null = null
@@ -399,25 +427,44 @@ export function usePreferences() {
     reasoningEffort.value = effort
   }
 
-  async function setLanguage(code: string): Promise<void> {
+  /**
+   * Choose a language. Nothing changes until its file has loaded (#24230): resolves false
+   * when a newer request or a reset overtook this one, throws when the file will not load.
+   */
+  async function setLanguage(code: string): Promise<boolean> {
+    let applied: boolean
+    try {
+      applied = await setLocale(code)
+    } catch (error) {
+      // This request may have overtaken one still loading: ask for the current language again.
+      void showLanguage()
+      throw error
+    }
+    if (!applied) return false
     language.value = code
-    await setLocale(code)
+    languageChosen.value = true
+    _preferenceLanguage = code
     savePreferences()
     syncLanguageToBackend(code)
+    return true
   }
 
   /**
-   * Reset all preferences to defaults
+   * Reset all preferences to defaults. The language default is the browser's (#24230):
+   * the stored choice is dropped, as for a visitor who never made one.
    */
   function resetPreferences(): void {
     fontSize.value = DEFAULT_PREFERENCES.fontSize
     accentColor.value = DEFAULT_PREFERENCES.accentColor
     layoutDensity.value = DEFAULT_PREFERENCES.layoutDensity
     voiceDisplayMode.value = DEFAULT_PREFERENCES.voiceDisplayMode
-    language.value = DEFAULT_PREFERENCES.language
     contextOverflowMode.value = DEFAULT_PREFERENCES.contextOverflowMode
     reasoningEffort.value = DEFAULT_PREFERENCES.reasoningEffort
-    setLocale(DEFAULT_PREFERENCES.language)
+    forgetStoredLocale()
+    adoptStartingLanguage()
+    void showLanguage()
+    // The watchers fire only for values that changed; the language must go regardless.
+    savePreferences()
     logger.debug('Preferences reset to defaults')
   }
 
@@ -429,6 +476,7 @@ export function usePreferences() {
     layoutDensity,
     voiceDisplayMode,
     language,
+    languageChosen,
     contextOverflowMode,
     reasoningEffort,
 

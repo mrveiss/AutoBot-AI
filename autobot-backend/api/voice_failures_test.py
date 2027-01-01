@@ -24,13 +24,17 @@ _ERROR_TEXT = "connect to a-worker-address refused"
 _DOWN = [aiohttp.ClientConnectionError(_ERROR_TEXT), TimeoutError(_ERROR_TEXT), TTSWorkerUnavailable(_ERROR_TEXT)]
 
 
-def _post(route: str, error: Exception, data: dict | None = None, files: dict | None = None):
+def _app() -> FastAPI:
+    """The voice routes, with the caller let in."""
     app = FastAPI()
     app.include_router(voice_router, prefix="/api/voice")
     app.dependency_overrides[voice_router.dependencies[0].dependency] = lambda: True
     app.dependency_overrides[get_current_user] = lambda: {"role": "admin"}
     app.state.security_layer = types.SimpleNamespace(check_permission=lambda *_a: True, audit_log=lambda *_a: None)
+    return app
 
+
+def _post(route: str, error: Exception, data: dict | None = None, files: dict | None = None):
     async def _stream(text, voice_id="", language=""):
         raise error
         yield b""  # makes this an async generator
@@ -40,7 +44,7 @@ def _post(route: str, error: Exception, data: dict | None = None, files: dict | 
     tts.stream_or_synthesize.side_effect = _stream
     tts.create_voice.side_effect = error
     with patch("api.voice.resolve_tts_provider", return_value=tts):
-        client = TestClient(app, raise_server_exceptions=False)
+        client = TestClient(_app(), raise_server_exceptions=False)
         return client.post(f"/api/voice/{route}", data={"text": "hi", "voice_id": "alba", **(data or {})}, files=files)
 
 
@@ -116,6 +120,32 @@ async def test_a_worker_that_fails_while_creating_a_voice_is_unavailable(status)
     with patch("services.tts_client.get_http_client", return_value=_worker_answering(status, "boom")):
         with pytest.raises(TTSWorkerUnavailable):
             await TTSClient().create_voice("n", b"RIFF")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", [{"error": "unavailable"}, None, ["name"]], ids=["object", "null", "items"])
+async def test_a_voice_list_that_is_no_list_is_the_service_unavailable(answer):
+    worker = _worker_answering(200, "")
+    worker.tracked_request.return_value.__aenter__.return_value.json = AsyncMock(return_value=answer)
+    with patch("services.tts_client.get_http_client", return_value=worker):
+        with pytest.raises(TTSWorkerUnavailable):
+            await TTSClient().list_voices()
+
+
+@pytest.mark.parametrize("failure", ["unreachable", "server-error"])
+def test_the_voice_list_route_is_the_coded_503_while_the_service_is_unavailable(failure):
+    worker = _worker_answering(500, "boom")
+    if failure == "unreachable":
+        worker.tracked_request.side_effect = aiohttp.ClientConnectionError(_ERROR_TEXT)
+    with (
+        patch("services.tts_client.get_http_client", return_value=worker),
+        patch("api.voice.resolve_tts_provider", return_value=TTSClient()),
+    ):
+        response = TestClient(_app(), raise_server_exceptions=False).get("/api/voice/voices")
+
+    assert response.status_code == 503
+    assert SPEECH_UNAVAILABLE_CODE in response.text
+    assert _ERROR_TEXT not in response.text
 
 
 @pytest.mark.asyncio
@@ -197,16 +227,11 @@ async def test_an_empty_clip_is_not_framed_as_audio(clips, framed):
 
 @pytest.mark.parametrize("stream", ["false", "true"], ids=["whole", "streamed"])
 def test_an_address_that_serves_no_speech_routes_is_the_coded_503(stream):
-    app = FastAPI()
-    app.include_router(voice_router, prefix="/api/voice")
-    app.dependency_overrides[voice_router.dependencies[0].dependency] = lambda: True
-    app.dependency_overrides[get_current_user] = lambda: {"role": "admin"}
-    app.state.security_layer = types.SimpleNamespace(check_permission=lambda *_a: True, audit_log=lambda *_a: None)
     with (
         patch("services.tts_client.get_http_client", return_value=_worker_answering(404, "Not Found")),
         patch("api.voice.resolve_tts_provider", return_value=TTSClient()),
     ):
-        client = TestClient(app, raise_server_exceptions=False)
+        client = TestClient(_app(), raise_server_exceptions=False)
         response = client.post("/api/voice/synthesize", data={"text": "hi", "voice_id": "alba", "stream": stream})
 
     assert response.status_code == 503
