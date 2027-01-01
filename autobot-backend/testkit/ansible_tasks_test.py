@@ -9,10 +9,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import yaml
 
-yaml = pytest.importorskip("yaml")
-
-from testkit.ansible_tasks import (  # noqa: E402
+from testkit.ansible_tasks import (
     included_file,
     leaf_tasks,
     role_tasks,
@@ -35,6 +34,23 @@ def test_included_file_reads_string_and_mapping_forms() -> None:
     assert included_file({"include_tasks": "a.yml"}) == "a.yml"
     assert included_file({"ansible.builtin.import_tasks": {"file": "b.yml"}}) == "b.yml"
     assert included_file({"name": "plain", "command": "id"}) is None
+
+
+@pytest.mark.parametrize("value", [["a.yml"], {"apply": {"tags": "x"}}], ids=["list", "mapping-without-file"])
+def test_an_include_that_names_no_file_is_an_error(value) -> None:
+    with pytest.raises(ValueError, match="names no task file"):
+        included_file({"include_tasks": value})
+
+
+def test_role_tasks_refuses_a_missing_file(tmp_path: Path) -> None:
+    with pytest.raises(AssertionError, match="file under test is missing"):
+        role_tasks(tmp_path / "absent.yml", tmp_path)
+
+
+def test_a_templated_mapping_include_is_reported_not_followed(tmp_path: Path) -> None:
+    role = tmp_path / "role" / "tasks"
+    _write(role / "main.yml", '- include_tasks:\n    file: "{{ item }}.yml"\n')
+    assert templated_includes(role_tasks(role / "main.yml", role)) == ["{{ item }}.yml"]
 
 
 def test_walk_tasks_descends_blocks_and_play_sections() -> None:

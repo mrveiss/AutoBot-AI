@@ -122,8 +122,8 @@ LimitNOFILE={{ backend_nofile_limit | default(65536) }}
 # healthy one. A host with no limits still needs to be able to say so.
 MemoryAccounting=yes
 {% set _mem_total_mb = host_memtotal_mb | default(0) | int %}
-{% set _high_mb = ((_mem_total_mb * (backend_memory_high_pct | default(50) | int)) / 100) | round | int %}
-{% set _max_mb = ((_mem_total_mb * (backend_memory_max_pct | default(75) | int)) / 100) | round | int %}
+{% set _high_mb = ((_mem_total_mb * (backend_memory_high_pct | int)) / 100) | round | int %}
+{% set _max_mb = ((_mem_total_mb * (backend_memory_max_pct | int)) / 100) | round | int %}
 {% if _high_mb >= (backend_memory_floor_mb | default(6144) | int) %}
 MemoryHigh={{ _high_mb }}M
 MemoryMax={{ _max_mb }}M

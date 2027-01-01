@@ -137,19 +137,12 @@
         PIP_NO_BINARY: ":none:"
         PIP_USE_DEPRECATED: "legacy-resolver"
 
-    - name: Read host memory for the unit's limits (#24498)
-      ansible.builtin.include_tasks: ../_shared/tasks/host_memory_mb.yml
-
-    - name: Stop when host memory cannot be read, or the unit renders no limits (#24498)
-      ansible.builtin.assert:
-        that: (host_memtotal_mb | default(0) | int) > 0
-        fail_msg: Cannot detect host memory (no MemTotal could be read from /proc/meminfo)
-
-    - name: Deploy backend systemd service
-      ansible.builtin.template:
-        src: ../roles/backend/templates/autobot-backend.service.j2
-        dest: /etc/systemd/system/autobot-backend.service
-        mode: "0644"
+    # #24502: the role renders the unit, with its own defaults, memory read and limit checks.
+    # This play's vars files outrank those defaults.
+    - name: Deploy backend systemd units
+      ansible.builtin.include_role:
+        name: backend
+        tasks_from: unit_only
 
     - name: Remove inner backend symlink if it exists (Issue #891)
       ansible.builtin.file:

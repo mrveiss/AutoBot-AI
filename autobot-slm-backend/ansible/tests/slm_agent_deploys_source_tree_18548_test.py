@@ -40,6 +40,7 @@ import pytest
 import yaml
 
 from autobot_shared.testfile_names import is_test_filename
+from testkit.ansible_tasks import walk_tasks
 
 AGENT_REL = "autobot-slm-backend/slm/agent"
 ROLE_REL = "autobot-slm-backend/ansible/roles/slm_agent"
@@ -69,14 +70,6 @@ def expected_modules(root: Path) -> set[str]:
     if not found:
         raise AssertionError(f"no non-test .py module found under {agent} -- an empty set must not read as clean")
     return found
-
-
-def _flatten(tasks: list) -> list[dict]:
-    out: list[dict] = []
-    for task in tasks or []:
-        out.append(task)
-        out.extend(_flatten(task.get("block", [])))
-    return out
 
 
 def _resolve_list(value, defaults: dict) -> list[str]:
@@ -110,7 +103,7 @@ def deployed_modules(root: Path) -> set[str]:
     """What the role's find task selects from slm/agent/ (non-recursive, like find)."""
     role = root / ROLE_REL
     defaults = _yaml(role / "defaults/main.yml")
-    tasks = _flatten(_yaml(role / "tasks/main.yml"))
+    tasks = list(walk_tasks(_yaml(role / "tasks/main.yml")))
     params = _find_task(tasks)["ansible.builtin.find"]
     if _source_subpath(params, defaults) != AGENT_REL:
         raise AssertionError(f"the role enumerates {_source_subpath(params, defaults)!r}, not {AGENT_REL!r}")
@@ -139,7 +132,7 @@ def deploy_set_problems(root: Path) -> list[str]:
 def wiring_problems(root: Path) -> list[str]:
     """The copy and the deletion sweep read the same source dir the find does."""
     role = root / ROLE_REL
-    tasks = _flatten(_yaml(role / "tasks/main.yml"))
+    tasks = list(walk_tasks(_yaml(role / "tasks/main.yml")))
     problems = []
     find = _find_task(tasks)
     register = find["register"]

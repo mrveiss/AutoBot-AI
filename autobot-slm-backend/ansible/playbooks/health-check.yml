@@ -9,9 +9,13 @@
 #   inventory/hosts.yml: frontend, backend, npu_workers, database, ai_stack
 # inventory.yml has no group_vars beside it, so with it pass the ports that live there:
 #   -e redis_port=<port> -e ai_stack_port=<port>
+#
+# One host only: -e target_host=<host or group>. The cross-service checks are then left out.
+# TLS certificates and the fleet Redis (#725) are reported, and do not fail the run.
+# redis_host comes from inventory; without one the fleet Redis check is left out.
 
 - name: "AutoBot Health Check and Validation"
-  hosts: all
+  hosts: "{{ target_host | default('all') }}"
   gather_facts: true
   serial: "{{ ansible_facts['serial'] | default(0) }}"  # Check all VMs in parallel
 
@@ -32,6 +36,13 @@
     is_browser: "{{ 'browser' in group_names }}"
     is_vnc: "{{ role_vnc_active | default(false) | bool }}"  # the desktop has a node of its own (#22211)
     is_slm: "{{ 'slm' in group_names }}"
+    # TLS settings from environment
+    redis_tls_enabled: "{{ lookup('env', 'AUTOBOT_REDIS_TLS_ENABLED') | default('false', true) | bool }}"
+    redis_tls_port: "{{ lookup('env', 'AUTOBOT_REDIS_TLS_PORT') | default(6380, true) }}"
+    tls_cert_dir: "{{ autobot_tls_remote_cert_dir | default('/etc/autobot/certs') }}"
+    check_redis: true
+    check_slm_agent: true
+    check_tls_certs: true
 
   pre_tasks:
     - name: Display health check information
@@ -86,6 +97,143 @@
       register: cpu_processes
       changed_when: false
       tags: [system]
+
+    # #24498: not Ansible's hardware facts -- they are all missing when one mount entry cannot be parsed.
+    - name: Read host memory
+      ansible.builtin.include_tasks:
+        file: ../_shared/tasks/host_memory_mb.yml
+        apply:
+          tags: [system, always]
+      tags: [system, always]
+
+    - name: Count logical CPUs
+      command: nproc
+      register: cpu_count
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      tags: [system, always]
+
+    - name: Display system information
+      debug:
+        msg: >-
+          Kernel: {{ ansible_facts['kernel'] }};
+          Memory: {{ ((host_memtotal_mb | int / 1024) | round(1) ~ ' GB') if host_memtotal_mb | int > 0 else 'unknown' }};
+          CPU: {{ cpu_count.stdout | default('unknown', true) }} logical CPUs
+      tags: [system, always]
+
+    # ==========================================
+    # SLM AGENT, TLS CERTIFICATES AND FLEET REDIS (reported only)
+    # ==========================================
+
+    - name: Check SLM agent service status
+      systemd:
+        name: slm-agent
+      register: slm_agent_status
+      failed_when: false
+      when: check_slm_agent | bool
+      tags: [slm_agent, services]
+
+    - name: Report SLM agent status
+      debug:
+        msg: "SLM Agent: {{ 'RUNNING' if slm_agent_status.status.ActiveState | default('unknown') == 'active' else 'NOT RUNNING' }}"
+      when: check_slm_agent | bool
+      tags: [slm_agent, services]
+
+    - name: Check TLS certificates
+      when: check_tls_certs | bool
+      become: true
+      tags: [tls]
+      block:
+        - name: Check TLS certificate directory exists
+          stat:
+            path: "{{ tls_cert_dir }}"
+          register: cert_dir_stat
+
+        - name: Check CA certificate exists
+          stat:
+            path: "{{ tls_cert_dir }}/ca-cert.pem"
+          register: ca_cert_stat
+          when: cert_dir_stat.stat.exists | default(false)
+
+        - name: Check server certificate exists
+          stat:
+            path: "{{ tls_cert_dir }}/server-cert.pem"
+          register: server_cert_stat
+          when: cert_dir_stat.stat.exists | default(false)
+
+        - name: Check server key exists
+          stat:
+            path: "{{ tls_cert_dir }}/server-key.pem"
+          register: server_key_stat
+          when: cert_dir_stat.stat.exists | default(false)
+
+        - name: Get certificate expiration date
+          shell: |
+            openssl x509 -in {{ tls_cert_dir }}/server-cert.pem -noout -enddate 2>/dev/null | cut -d= -f2
+          register: cert_expiry
+          changed_when: false
+          failed_when: false
+          when: server_cert_stat.stat.exists | default(false)
+
+        - name: Report TLS certificate status
+          debug:
+            msg: |
+              TLS Certificate Directory: {{ tls_cert_dir }}
+              Directory exists: {{ cert_dir_stat.stat.exists | default(false) }}
+              CA certificate: {{ 'PRESENT' if ca_cert_stat.stat.exists | default(false) else 'MISSING' }}
+              Server certificate: {{ 'PRESENT' if server_cert_stat.stat.exists | default(false) else 'MISSING' }}
+              Server key: {{ 'PRESENT' if server_key_stat.stat.exists | default(false) else 'MISSING' }}
+              Certificate expires: {{ cert_expiry.stdout | default('N/A') }}
+
+    - name: Check the fleet Redis from this host
+      when: check_redis | bool and redis_host is defined
+      tags: [redis]
+      block:
+        - name: Check Redis connectivity (plain port)
+          command: redis-cli -h {{ redis_host }} -p {{ redis_port }} ping
+          register: redis_plain_ping
+          changed_when: false
+          failed_when: false
+          when: not (redis_tls_enabled | bool)
+
+        - name: Check Redis connectivity (TLS port)
+          command: >-
+            redis-cli --tls -h {{ redis_host }} -p {{ redis_tls_port }}
+            --cert {{ tls_cert_dir }}/server-cert.pem
+            --key {{ tls_cert_dir }}/server-key.pem
+            --cacert {{ tls_cert_dir }}/ca-cert.pem
+            ping
+          register: redis_tls_ping
+          changed_when: false
+          failed_when: false
+          become: true
+          when: redis_tls_enabled | bool
+
+        - name: Verify TLS connection with openssl
+          shell: |
+            echo | openssl s_client -connect {{ redis_host }}:{{ redis_tls_port }} \
+              -cert {{ tls_cert_dir }}/server-cert.pem \
+              -key {{ tls_cert_dir }}/server-key.pem \
+              -CAfile {{ tls_cert_dir }}/ca-cert.pem 2>&1 | grep -E "(Verify return code|subject|issuer)"
+          register: tls_verify
+          changed_when: false
+          failed_when: false
+          become: true
+          when: redis_tls_enabled | bool
+
+        - name: Report Redis status (plain)
+          debug:
+            msg: "Redis (port {{ redis_port }}): {{ 'PONG - OK' if redis_plain_ping.stdout | default('') == 'PONG' else 'FAILED - ' + redis_plain_ping.stderr | default('unknown error') }}"
+          when: not (redis_tls_enabled | bool)
+
+        - name: Report Redis TLS status
+          debug:
+            msg: |
+              Redis TLS (port {{ redis_tls_port }}): {{ 'PONG - OK' if redis_tls_ping.stdout | default('') == 'PONG' else 'FAILED' }}
+              TLS Verification:
+              {{ tls_verify.stdout | default('Could not verify TLS') }}
+          when: redis_tls_enabled | bool
 
     # ==========================================
     # NETWORK CONNECTIVITY CHECKS
@@ -569,6 +717,9 @@
           - "Disk: {{ vm_health_summary.disk_usage }}"
           - "Memory: {{ vm_health_summary.memory_usage }}"
           - "Services: {{ vm_health_summary.services_status }}"
+          - "SLM Agent: {{ 'OK' if (slm_agent_status | default({})).get('status', {}).get('ActiveState') == 'active' else 'WARN' }}"
+          - "TLS Certs: {{ 'OK' if (ca_cert_stat | default({})).get('stat', {}).get('exists') and (server_cert_stat | default({})).get('stat', {}).get('exists') else 'MISSING' }}"
+          - "Fleet Redis: {{ 'NOT CHECKED' if redis_host is not defined else 'OK' if 'PONG' in [(redis_tls_ping | default({})).get('stdout'), (redis_plain_ping | default({})).get('stdout')] else 'FAILED' }}"
       tags: always
 
     # ==========================================
@@ -631,6 +782,10 @@
     _browser_host: "{{ groups['browser'] | default([]) }}"
 
   tasks:
+    - name: Leave the cross-service checks out of a one-host run
+      meta: end_play
+      when: target_host is defined
+
     - name: Test frontend to backend connectivity
       uri:
         url: "http://{{ hostvars[_frontend_host[0]]['ansible_host'] | default('127.0.0.1') }}/api/health"
@@ -717,6 +872,10 @@
     _browser_host: "{{ groups['browser'] | default([]) }}"
 
   tasks:
+    - name: Leave the cross-service checks out of a one-host run
+      meta: end_play
+      when: target_host is defined
+
     - name: Collect VM health data
       set_fact:
         overall_health:

@@ -39,15 +39,15 @@
 - name: "Backend | Refuse memory limits that would kill before they throttle (#13765)"
   ansible.builtin.assert:
     that:
-      - (backend_memory_max_pct | default(75) | int) > (backend_memory_high_pct | default(50) | int)
-      - (backend_memory_high_pct | default(50) | int) > 0
-      - (backend_memory_max_pct | default(75) | int) <= 100
+      - (backend_memory_max_pct | int) > (backend_memory_high_pct | int)
+      - (backend_memory_high_pct | int) > 0
+      - (backend_memory_max_pct | int) <= 100
     fail_msg: >-
-      backend_memory_max_pct ({{ backend_memory_max_pct | default(75) }}) must be
-      greater than backend_memory_high_pct ({{ backend_memory_high_pct | default(50) }})
+      backend_memory_max_pct ({{ backend_memory_max_pct }}) must be
+      greater than backend_memory_high_pct ({{ backend_memory_high_pct }})
       and at most 100. MemoryHigh throttles and MemoryMax kills, so an inverted
       pair kills the backend before it is ever throttled (#13765).
     success_msg: >-
-      Memory limits {{ backend_memory_high_pct | default(50) }}%/{{ backend_memory_max_pct | default(75) }}%
+      Memory limits {{ backend_memory_high_pct }}%/{{ backend_memory_max_pct }}%
       are correctly ordered
   tags: [backend, systemd, unit, config]

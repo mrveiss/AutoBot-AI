@@ -13,7 +13,7 @@ the include helpers landed in ``test_service_units_self_sufficient_14693.py`` an
 Placed beside the other test doubles because ``testkit`` resolves to this package for both
 backends (the SLM backend's own ``testkit/`` has no ``__init__``, so it is only reachable by path).
 
-Remaining walker copies are tracked in #23024; migrate them here rather than adding new ones.
+Other walker copies are still in the tree (#23024); migrate them here rather than adding new ones.
 """
 
 from __future__ import annotations
@@ -35,13 +35,17 @@ def included_file(task: dict) -> str | None:
     """The task file this task includes, or None if it is not an include.
 
     Ansible accepts both the bare-string form and the mapping form (``{file: f.yml}``). A guard
-    that reads only the first treats the second as an ordinary task.
+    that reads only the first treats the second as an ordinary task. Any other shape raises:
+    read as "not an include", it would hide the file it names from every guard (#23024).
     """
     for key in INCLUDE_KEYS:
         value = task.get(key)
         if not value:
             continue
-        return value if isinstance(value, str) else value.get("file")
+        target = value.get("file") if isinstance(value, dict) else value
+        if not isinstance(target, str):
+            raise ValueError(f"{key} names no task file: {value!r}")
+        return target
     return None
 
 

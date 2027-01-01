@@ -34,9 +34,6 @@ _HOSTS = re.compile(r"^\s*(?:-\s+)?hosts\s*:", re.MULTILINE)
 _TASKS = re.compile(r"^\s*tasks\s*:", re.MULTILINE)
 _AGENT_CLASS = "class SLMAgent"
 
-#: Known remaining embedders, to be emptied, never extended. #18610: the blue/green purge play.
-_KNOWN = {"autobot-slm-backend/services/purge_playbook.py": ("playbook",)}
-
 
 def _embedded(source: str) -> list[str]:
     """What a module embeds in string literals: `playbook` and/or `agent`."""
@@ -107,16 +104,9 @@ def test_the_real_agent_is_a_control_the_matcher_does_not_flag() -> None:
 
 
 def test_no_slm_backend_module_embeds_a_playbook_or_agent_source() -> None:
-    new = {rel: kinds for rel, kinds in _offenders() if _KNOWN.get(rel) != kinds}
-    assert not new, (
-        f"#18606: {new} embed a playbook body or agent source in a string. Put the play in a tracked file "
-        "under ansible/playbooks/ and pass variables with --extra-vars; deploy the agent through the "
-        "slm_agent role. Do not add to _KNOWN."
-    )
-
-
-def test_a_known_embedder_that_was_fixed_leaves_the_allowance() -> None:
-    """A stale allowance would hide a regression in the file it names."""
     found = dict(_offenders())
-    stale = sorted(rel for rel in _KNOWN if rel not in found)
-    assert not stale, f"#18610: {stale} no longer embed a playbook; delete them from _KNOWN."
+    assert not found, (
+        f"#18606: {found} embed a playbook body or agent source in a string. Put the play in a tracked file "
+        "under ansible/playbooks/ and pass variables with --extra-vars; deploy the agent through the "
+        "slm_agent role."
+    )

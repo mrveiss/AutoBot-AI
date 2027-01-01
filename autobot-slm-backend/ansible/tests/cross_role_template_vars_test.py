@@ -26,6 +26,8 @@ import jinja2.meta
 import pytest
 import yaml
 
+from testkit.ansible_tasks import walk_tasks
+
 _ANSIBLE = Path(__file__).resolve().parents[1]
 _ROLES = _ANSIBLE / "roles"
 _GROUP_VARS_ALL = _ANSIBLE / "inventory" / "group_vars" / "all.yml"
@@ -38,20 +40,6 @@ def _yaml(path: Path) -> dict:
     return (yaml.safe_load(path.read_text(encoding="utf-8")) or {}) if path.is_file() else {}
 
 
-#: Keys whose value is a nested task list (#18951): a template inside them is still a task.
-_NESTED_TASK_KEYS = ("block", "rescue", "always")
-
-
-def _walk_tasks(tasks: list | None):
-    """Every task in *tasks*, descending into block/rescue/always at any depth."""
-    for task in tasks or []:
-        if not isinstance(task, dict):
-            continue
-        yield task
-        for key in _NESTED_TASK_KEYS:
-            yield from _walk_tasks(task.get(key))
-
-
 def _template_src(task: dict) -> str:
     spec = task.get("ansible.builtin.template") or task.get("template")
     return str(spec.get("src", "")) if isinstance(spec, dict) else ""
@@ -62,7 +50,7 @@ def _cross_role_templates() -> list[tuple[str, str, Path]]:
     found = []
     for task_file in sorted(_ROLES.glob("*/tasks/*.yml")):
         role = task_file.parent.parent.name
-        for task in _walk_tasks(yaml.safe_load(task_file.read_text(encoding="utf-8"))):
+        for task in walk_tasks(yaml.safe_load(task_file.read_text(encoding="utf-8"))):
             match = _CROSS_ROLE_SRC.match(_template_src(task))
             if match and match["role"] != role:
                 found.append((role, task_file.name, _ROLES / match["role"] / "templates" / match["name"]))
@@ -112,4 +100,4 @@ def test_contrast_a_template_nested_in_block_rescue_always_is_found() -> None:
         {"name": "outer", "block": [{"template": {"src": src}}], "rescue": [{"block": [{"template": {"src": src}}]}]},
         {"always": [{"ansible.builtin.template": {"src": src}}]},
     ]
-    assert [_template_src(t) for t in _walk_tasks(tasks) if _template_src(t)] == [src, src, src]
+    assert [_template_src(t) for t in walk_tasks(tasks) if _template_src(t)] == [src, src, src]

@@ -14,6 +14,7 @@ Implements the blue-green deployment pattern where:
 """
 
 import asyncio
+import json
 import logging
 import re
 import shlex
@@ -27,7 +28,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.async_compat import retain_until_done
-from autobot_shared.generated_file_output import write_atomically
+from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT
 from autobot_shared.ssot_config import config as _ssot_config
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from autobot_shared.time_utils import utc_timestamp
@@ -38,7 +39,6 @@ from services.ansible_utils import run_single_host_playbook
 from services.deploy_inventory import role_deploy_inventory
 from services.manifest_units import released_role_units, released_units_by_role
 from services.node_run import change_declared_roles, move_declared_roles, move_turn, node_turn, read_anew, roles_to_undo
-from services.purge_playbook import purge_playbook_text
 from services.service_restart import run_systemctl_over_ssh
 from services.ssh_utils import ssh_destination_args, ssh_options
 
@@ -1167,11 +1167,12 @@ class BlueGreenService:
     ) -> bool:
         """Execute Ansible playbook to purge roles."""
         try:
-            playbook_path = self.ansible_dir / "purge.yml"
+            playbook_path = self.ansible_dir / "playbooks" / "purge-roles.yml"
 
             self._validate_roles(roles)
-            await self._write_purge_playbook(playbook_path)
             roles_str = ",".join(roles)
+            units = await asyncio.to_thread(released_units_by_role, VALID_ROLES)
+            play_vars = {"purge_role_service_map": units, "purge_install_root": FLEET_INSTALL_ROOT}
 
             failure = await run_single_host_playbook(
                 self.ansible_dir,
@@ -1179,7 +1180,7 @@ class BlueGreenService:
                 ip_address,
                 ssh_user,
                 ssh_port,
-                extra_vars=(f"purge_roles={shlex.quote(roles_str)}",),
+                extra_vars=(f"purge_roles={shlex.quote(roles_str)}", json.dumps(play_vars, sort_keys=True)),
                 timeout=300.0,
             )
             if failure:
@@ -1191,18 +1192,6 @@ class BlueGreenService:
         except Exception as e:
             logger.error("Purge error: %s", e)
             return False
-
-    async def _write_purge_playbook(self, path: Path) -> None:
-        """Write the role purge playbook unless the file already says the same (#16025).
-
-        A copy an earlier release wrote names that release's units. It lists every role, so two purges at the same
-        time write the same text.
-        """
-        text = purge_playbook_text(await asyncio.to_thread(released_units_by_role, VALID_ROLES))
-        if path.exists() and await asyncio.to_thread(path.read_text, encoding="utf-8") == text:
-            return
-        await asyncio.to_thread(write_atomically, path, text)  # a purge that starts now reads the old or the new one
-        logger.info("Wrote purge playbook: %s", path)
 
     async def _broadcast_deployment_event(self, bg_deployment_id: str, event_type: str, message: str) -> None:
         """Broadcast deployment event via WebSocket."""

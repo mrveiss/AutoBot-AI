@@ -27,23 +27,18 @@ from pathlib import Path
 import pytest
 import yaml
 
+from testkit.ansible_tasks import walk_tasks
+
 _ANSIBLE = Path(__file__).resolve().parents[2] / "ansible"
 _UNIT_DEST = "/etc/systemd/system/autobot-chromadb.service"
 _ROLES = ("ai-stack", "redis")
 
 
 def _iter_tasks(doc):
-    """Yield every task mapping in a playbook or task file."""
-    if isinstance(doc, list):
-        for item in doc:
-            if isinstance(item, dict):
-                if any(k in item for k in ("tasks", "pre_tasks", "post_tasks", "handlers")):
-                    for key in ("tasks", "pre_tasks", "post_tasks", "handlers"):
-                        for task in item.get(key) or []:
-                            if isinstance(task, dict):
-                                yield task
-                else:
-                    yield item
+    """Every task mapping in a playbook or task file, blocks and handlers included."""
+    for task in walk_tasks(doc):
+        yield task
+        yield from walk_tasks(task.get("handlers"))
 
 
 def _template(role: str) -> Path:
@@ -167,6 +162,12 @@ def test_every_unit_writer_in_the_tree_is_gated():
                 if "chromadb_service_owner" not in str(task.get("when", "")):
                     ungated.append(f"{task_file.relative_to(_ANSIBLE)}: {task.get('name')}")
     assert not ungated, "tasks writing the chromadb unit without an ownership gate: " + "; ".join(ungated)
+
+
+def test_a_writer_nested_in_a_block_or_a_handler_is_found() -> None:
+    """The planted negative for the walk above (#23024)."""
+    play = yaml.safe_load("- tasks:\n    - block:\n        - name: nested\n  handlers:\n    - name: handler\n")
+    assert {"nested", "handler"} <= {task.get("name") for task in _iter_tasks(play)}
 
 
 def test_the_combined_host_owner_is_derived_where_both_roles_can_run():

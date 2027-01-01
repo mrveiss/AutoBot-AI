@@ -5,7 +5,6 @@
 """Restart, operate and stop take a role's units from its manifest, not from tables of their own (#16025)."""
 
 import ast
-import json
 from collections import Counter
 from pathlib import Path
 
@@ -13,7 +12,6 @@ import pytest
 import yaml
 
 from services import manifest_units as mu
-from services.purge_playbook import purge_playbook_text
 
 _SLM = Path(__file__).resolve().parents[1]
 
@@ -173,18 +171,11 @@ def test_the_tts_port_is_the_same_in_its_three_places():
     assert [p.port for p in manifest.ports] == [manifest.role_health["tts-worker"].port] == [role["tts_port"]]
 
 
-def test_the_purge_playbook_carries_the_units_it_is_given():
-    units = {"redis": ["redis-stack-server"], "vnc": ["vnc-server", "vnc-websockify"]}
-    play = yaml.safe_load(purge_playbook_text(units))[0]
-    assert play["vars"]["role_service_map"] == units
-    assert json.dumps(units, sort_keys=True) in purge_playbook_text(units)
-
-
-def test_the_purge_template_holds_no_table_of_its_own():
-    """It is YAML inside a string, so the walk over dict literals below does not see one."""
-    play = yaml.safe_load(purge_playbook_text({}))[0]
+def test_the_purge_playbook_holds_no_table_of_units_of_its_own():
+    """blue_green passes the units in; the tracked play names none (#18610)."""
+    (play,) = yaml.safe_load((_SLM / "ansible/playbooks/purge-roles.yml").read_text(encoding="utf-8"))
     assert set(play["vars"]) == {"purge_roles", "role_service_map", "role_data_dirs"}
-    assert play["vars"]["role_service_map"] == {}
+    assert play["vars"]["role_service_map"] == "{{ purge_role_service_map }}"
 
 
 def _tree(rel: str) -> ast.Module:
@@ -202,9 +193,7 @@ def test_the_orchestrator_names_no_unit_a_manifest_could():
     assert literals == set(_NO_MANIFEST_UNIT)
 
 
-@pytest.mark.parametrize(
-    "rel", ["api/code_sync.py", "services/blue_green.py", "services/purge_playbook.py", "services/reconciler.py"]
-)
+@pytest.mark.parametrize("rel", ["api/code_sync.py", "services/blue_green.py", "services/reconciler.py"])
 def test_no_other_table_of_units_per_role(rel):
     """A dict that maps a name to a list with a manifest's unit in it is a second source, wherever it stands."""
     units = {

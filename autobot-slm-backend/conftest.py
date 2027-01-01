@@ -228,7 +228,6 @@ _REAL_SERVICE_MODULES = (
     "node_health_status",  # #24073: role_removal_dir reads a report's time with it
     "role_removal_dir",  # #24073: a mock here would call every report fresh
     "deploy_inventory",  # #24073: deployment and blue_green import it
-    "purge_playbook",
 )
 
 # The placeholder a failed real-load falls back to (#15563). Loaded by path for

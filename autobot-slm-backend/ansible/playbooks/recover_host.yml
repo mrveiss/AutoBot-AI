@@ -136,5 +136,5 @@
           - "Next Steps:"
           - "1. Sync application code: ./scripts/utilities/sync-to-vm.sh {{ vm_role }}"
           - "2. Start services: ansible-playbook manage_services.yml -e 'target_host={{ inventory_hostname }} action=start'"
-          - "3. Verify: ansible-playbook health-check.yml -e 'target_host={{ inventory_hostname }}'"
+          - "3. Verify: ansible-playbook playbooks/health-check.yml -e 'target_host={{ inventory_hostname }}'"
       tags: ['always']

@@ -79,7 +79,6 @@ def test_a_no_hosts_run_is_reported_as_failure_by_each_caller(modules, monkeypat
     (tmp_path / "inventory" / "group_vars").mkdir(parents=True)  # the role deploy links it (#15348)
     (tmp_path / "inventory" / "group_vars" / "all.yml").write_text("---\n", encoding="utf-8")
     (tmp_path / "deploy.yml").write_text("---\n", encoding="utf-8")
-    (tmp_path / "purge.yml").write_text("---\n", encoding="utf-8")
     _svc, module, call = _calls(modules, tmp_path)[site]
     _fake_exec(monkeypatch, module, _NO_HOSTS)
     assert asyncio.run(call()) is False
@@ -90,7 +89,6 @@ def test_a_run_whose_recap_lists_the_target_succeeds_in_each_caller(modules, mon
     (tmp_path / "inventory" / "group_vars").mkdir(parents=True)  # the role deploy links it (#15348)
     (tmp_path / "inventory" / "group_vars" / "all.yml").write_text("---\n", encoding="utf-8")
     (tmp_path / "deploy.yml").write_text("---\n", encoding="utf-8")
-    (tmp_path / "purge.yml").write_text("---\n", encoding="utf-8")
     _svc, module, call = _calls(modules, tmp_path)[site]
     _fake_exec(monkeypatch, module, _GOOD)
     assert asyncio.run(call()) is True

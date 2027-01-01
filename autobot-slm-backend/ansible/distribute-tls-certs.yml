@@ -147,4 +147,4 @@
           TLS certificate distribution complete.
 
           To verify connectivity, run:
-            ansible-playbook -i inventory.yml health-check.yml -e "check_tls_certs=true"
+            ansible-playbook -i inventory.yml playbooks/health-check.yml -e redis_port=<port> -e ai_stack_port=<port>

@@ -38,6 +38,9 @@ _CTX = {
     "backend_workers": 1,
     "backend_user": "autobot",
     "backend_group": "autobot",
+    # The role defaults: the template restates neither (#24502).
+    "backend_memory_high_pct": 50,
+    "backend_memory_max_pct": 75,
 }
 
 

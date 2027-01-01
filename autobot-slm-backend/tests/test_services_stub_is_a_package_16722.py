@@ -41,10 +41,10 @@ def test_services_is_a_hollow_package_over_the_real_directory():
 
 def test_from_services_import_loads_the_real_submodule():
     """A MagicMock parent answered this with an invented attribute, not the module."""
-    from services import purge_playbook
+    from services import role_removal_dir
 
-    assert isinstance(purge_playbook, types.ModuleType) and not isinstance(purge_playbook, MagicMock)
-    assert Path(purge_playbook.__file__).resolve() == (_SLM_ROOT / "services" / "purge_playbook.py").resolve()
+    assert isinstance(role_removal_dir, types.ModuleType) and not isinstance(role_removal_dir, MagicMock)
+    assert Path(role_removal_dir.__file__).resolve() == (_SLM_ROOT / "services" / "role_removal_dir.py").resolve()
 
 
 def test_pytest_sets_up_the_services_package(pytestconfig):

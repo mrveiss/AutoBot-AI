@@ -36,6 +36,8 @@ from repo_tests._paths import repo_root
 
 yaml = pytest.importorskip("yaml")
 
+from testkit.ansible_tasks import walk_tasks  # noqa: E402
+
 _REPO_ROOT = repo_root()
 _PLAYBOOK = _REPO_ROOT / "autobot-slm-backend" / "ansible" / "playbooks" / "update-all-nodes.yml"
 
@@ -180,18 +182,7 @@ def _staged_publish_tasks() -> tuple[Path, list[dict]]:
     shared = next(iter(resolved_targets))
     assert shared.is_file(), f"the shared staged-publish task file is missing: {shared}"
     document = yaml.safe_load(shared.read_text(encoding="utf-8"))
-    return shared, list(_flatten_blocks(document))
-
-
-def _flatten_blocks(tasks):
-    """Yield every task, descending into block/rescue/always (the publish runs inside a lock block, #22819)."""
-    for task in tasks:
-        if not isinstance(task, dict):
-            continue
-        yield task
-        for key in ("block", "rescue", "always"):
-            if isinstance(task.get(key), list):
-                yield from _flatten_blocks(task[key])
+    return shared, list(walk_tasks(document))
 
 
 def test_a_failed_frontend_build_cannot_publish_an_empty_bundle() -> None:

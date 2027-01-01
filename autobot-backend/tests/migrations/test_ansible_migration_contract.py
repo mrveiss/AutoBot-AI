@@ -40,6 +40,8 @@ from pathlib import Path
 
 import yaml
 
+from testkit.ansible_tasks import BLOCK_KEYS, included_file, walk_tasks
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 ANSIBLE_ROOT = REPO_ROOT / "autobot-slm-backend" / "ansible"
 SETUP_PLAYBOOK = ANSIBLE_ROOT / "setup-user-backend.yml"
@@ -50,39 +52,18 @@ MIGRATE_TASKS = ANSIBLE_ROOT / "_shared" / "tasks" / "migrate_backend_db.yml"
 BACKUP_TASKS = ANSIBLE_ROOT / "_shared" / "tasks" / "pre_migration_backup.yml"
 
 
-def _flatten_tasks(items):
-    """Yield tasks in document order, descending into blocks."""
-    for item in items or []:
-        if not isinstance(item, dict):
-            continue
-        if "block" in item:
-            yield from _flatten_tasks(item["block"])
-            yield from _flatten_tasks(item.get("rescue"))
-            yield from _flatten_tasks(item.get("always"))
-        else:
-            yield item
-
-
-def _include_target(task, base_dir: Path):
-    """Resolve an ``include_tasks``/``import_tasks`` target to an absolute path."""
-    for key in ("ansible.builtin.include_tasks", "include_tasks", "ansible.builtin.import_tasks", "import_tasks"):
-        ref = task.get(key)
-        if isinstance(ref, str):
-            return (base_dir / ref).resolve()
-        if isinstance(ref, dict) and isinstance(ref.get("file"), str):
-            return (base_dir / ref["file"]).resolve()
-    return None
-
-
 def _expand_with_includes(items, base_dir: Path):
-    """Yield tasks descending into blocks AND included task files (recursively).
+    """Yield leaf tasks in document order, following included task files (recursively).
 
     Included paths resolve relative to the including FILE's directory, so each
     nested include carries its own base_dir down. (#10046: the backup now lives
     two include levels below the playbook.)
     """
-    for task in _flatten_tasks(items):
-        target = _include_target(task, base_dir)
+    for task in walk_tasks(items):
+        if any(key in task for key in BLOCK_KEYS):
+            continue
+        ref = included_file(task)
+        target = (base_dir / ref).resolve() if ref else None
         if target is not None and target.exists():
             included = yaml.safe_load(target.read_text(encoding="utf-8"))
             yield from _expand_with_includes(included, target.parent)
@@ -251,7 +232,7 @@ def test_backup_is_fail_closed_no_skip_path():
     )
 
     # No backup task may swallow failures.
-    for task in _flatten_tasks(backup):
+    for task in walk_tasks(backup):
         ttext = _task_text(task)
         if "pg_dump" in ttext:
             assert task.get("failed_when") is not False, (

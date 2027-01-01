@@ -22,6 +22,8 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from testkit.ansible_tasks import walk_tasks
+
 _BACKEND = Path(__file__).resolve().parents[2]
 
 
@@ -64,15 +66,11 @@ def _role_order(tasks: list[dict]) -> list[str]:
 
 
 def _notified(tasks: list) -> set[str]:
-    """Every handler name notified by `tasks`, recursing into blocks."""
+    """Every handler name notified by `tasks`, blocks included."""
     names: set[str] = set()
-    for task in tasks:
-        if not isinstance(task, dict):
-            continue
+    for task in walk_tasks(tasks):
         notify = task.get("notify", [])
         names.update([notify] if isinstance(notify, str) else notify)
-        for key in ("block", "rescue", "always"):
-            names.update(_notified(task.get(key, [])))
     return names
 
 
@@ -148,18 +146,12 @@ def test_autobot_shared_is_installed_before_the_agent_without_a_handler() -> Non
 
 
 def test_no_per_file_loop_remains() -> None:
-    def walk(tasks):
-        for t in tasks:
-            yield t
-            for k in ("block", "rescue", "always"):
-                yield from walk(t.get(k, []))
-
-    for t in walk(_tasks() + [_shared_block()]):
+    for t in walk_tasks(_tasks() + [_shared_block()]):
         assert not {"loop", "with_items", "with_fileglob", "with_filetree"} & set(t), t["name"]
         assert "ansible.builtin.find" not in t, t["name"]
         if t["name"].startswith(("Install autobot_shared", "Ship autobot_shared")):
             assert "ansible.builtin.copy" not in t
-    assert sum("ansible.builtin.unarchive" in t for t in walk(_tasks() + [_shared_block()])) == 1
+    assert sum("ansible.builtin.unarchive" in t for t in walk_tasks(_tasks() + [_shared_block()])) == 1
 
 
 def _role_rsync_excludes() -> set[str]:
@@ -226,15 +218,8 @@ def test_the_archive_holds_only_sources_with_fixed_modes(tmp_path) -> None:
 
 
 def _module_names(tasks: list) -> list[str]:
-    """Every task's module keys, recursing into block/rescue/always."""
-    names: list[str] = []
-    for task in tasks:
-        if not isinstance(task, dict):
-            continue
-        names.extend(k for k in task if k.rpartition(".")[2] == "synchronize")
-        for key in ("block", "rescue", "always"):
-            names.extend(_module_names(task.get(key) or []))
-    return names
+    """Every task's `synchronize` module keys, blocks included."""
+    return [k for task in walk_tasks(tasks) for k in task if k.rpartition(".")[2] == "synchronize"]
 
 
 def _enrollment_path_tasks() -> list:

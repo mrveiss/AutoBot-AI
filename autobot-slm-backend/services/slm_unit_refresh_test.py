@@ -31,6 +31,8 @@ import pytest
 
 yaml = pytest.importorskip("yaml")
 
+from testkit.ansible_tasks import walk_tasks  # noqa: E402
+
 _ANSIBLE = Path(__file__).resolve().parent.parent / "ansible"
 _ROLE_TASKS = _ANSIBLE / "roles" / "slm_manager" / "tasks"
 _SHARED_UNIT_TASKS = _ROLE_TASKS / "service_units.yml"
@@ -39,21 +41,8 @@ _PLAYBOOK = _ANSIBLE / "playbooks" / "update-all-nodes.yml"
 
 def _tasks(path: Path):
     """Every task in a file, including those nested in block/rescue/always."""
-
-    def walk(items):
-        for item in items or []:
-            if not isinstance(item, dict):
-                continue
-            yield item
-            for key in ("block", "rescue", "always", "tasks", "pre_tasks", "post_tasks"):
-                if isinstance(item.get(key), list):
-                    yield from walk(item[key])
-
     for document in yaml.safe_load_all(path.read_text(encoding="utf-8")):
-        if isinstance(document, list):
-            yield from walk(document)
-        elif isinstance(document, dict):
-            yield from walk([document])
+        yield from walk_tasks(document)
 
 
 def test_the_shared_unit_task_file_exists_and_renders_the_template():

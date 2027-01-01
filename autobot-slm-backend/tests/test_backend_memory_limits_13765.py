@@ -53,13 +53,19 @@ _CTX = {
 }
 
 
+def _role_memory_defaults() -> dict:
+    """The memory settings as the role states them: the template restates none (#24502)."""
+    defaults = yaml.safe_load((_ROLE_DIR / "defaults" / "main.yml").read_text(encoding="utf-8"))
+    return {name: defaults[name] for name in ("backend_memory_high_pct", "backend_memory_max_pct")}
+
+
 def _render(**overrides) -> str:
     env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(_TEMPLATE_DIR)))
     # Ansible filters the real template uses; not Jinja2 builtins.
     env.filters["dirname"] = os.path.dirname
     env.filters["basename"] = os.path.basename
     env.filters["bool"] = lambda v: str(v).strip().lower() in ("true", "yes", "1", "on")
-    return env.get_template(_TEMPLATE).render(**{**_CTX, **overrides})
+    return env.get_template(_TEMPLATE).render(**{**_CTX, **_role_memory_defaults(), **overrides})
 
 
 def _limits(rendered: str) -> tuple[int | None, int | None]:
@@ -273,7 +279,7 @@ def test_the_meminfo_expression_gives_megabytes_or_zero(meminfo, expected):
 @pytest.mark.parametrize(
     "relative",
     [
-        "health-check.yml",
+        "playbooks/health-check.yml",
         "playbooks/setup-vm-names-and-lvm.yml",
         "roles/backend/tasks/memory_limits.yml",
         "roles/backend/templates/autobot-backend.service.j2",
@@ -295,11 +301,11 @@ def test_the_disk_playbook_stops_with_a_message_when_the_size_cannot_be_read():
     assert "Cannot read the size of the root filesystem" in stop["ansible.builtin.assert"]["fail_msg"]
 
 
-def test_the_playbook_that_renders_the_unit_outside_the_role_reads_memory_first():
-    (play,) = yaml.safe_load((_ANSIBLE_DIR / "playbooks" / "deploy-backend-env.yml").read_text(encoding="utf-8"))
-    tasks = play["tasks"]
-    read = next(i for i, t in enumerate(tasks) if "host_memory_mb.yml" in str(t.get("ansible.builtin.include_tasks")))
-    render = next(i for i, t in enumerate(tasks) if _TEMPLATE in str(t.get("ansible.builtin.template")))
+def test_the_two_memory_shares_are_stated_only_in_the_role_defaults():
+    """#24502: a second statement can drift from the first without any run noticing."""
+    restated = re.compile(r"backend_memory_(?:high|max)_pct\s*\|\s*default\(")
+    files = [*_ANSIBLE_DIR.rglob("*.yml"), *_ANSIBLE_DIR.rglob("*.j2")]
 
-    assert read < render
-    assert any("host_memtotal_mb" in str(t.get("ansible.builtin.assert")) for t in tasks[read + 1 : render])
+    assert _TEMPLATE_DIR / _TEMPLATE in files
+    assert [str(p.relative_to(_ANSIBLE_DIR)) for p in files if restated.search(p.read_text(encoding="utf-8"))] == []
+    assert _role_memory_defaults() == {"backend_memory_high_pct": 50, "backend_memory_max_pct": 75}
