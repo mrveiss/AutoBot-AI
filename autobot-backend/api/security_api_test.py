@@ -310,61 +310,9 @@ class TestSecurityAPI:
         assert "History error" not in response.text
         assert "History error" in caplog.text
 
-    def test_get_audit_log_success(self):
-        """The endpoint returns the layer's entries from the canonical audit trail (#17225 D6)."""
-        audit_entries = [
-            {
-                "timestamp": "2023-01-01T10:01:00",
-                "user": "test_user",
-                "action": "command_execution",
-                "outcome": "success",
-            },
-            {"timestamp": "2023-01-01T10:00:00", "user": "test_user", "action": "login", "outcome": "success"},
-        ]
-        self.mock_security_layer.get_audit_entries = AsyncMock(return_value=audit_entries)
-
-        response = self.client.get("/api/security/audit-log")
-
-        assert response.status_code == 200
-        data = response.json()
-        assert data["success"] is True
-        assert data["count"] == 2
-        assert data["audit_entries"] == audit_entries
-
-    def test_get_audit_log_with_limit(self):
-        """The limit is passed to the store, which returns the most recent entries."""
-        self.mock_security_layer.get_audit_entries = AsyncMock(return_value=[])
-
-        response = self.client.get("/api/security/audit-log?limit=2")
-
-        assert response.status_code == 200
-        self.mock_security_layer.get_audit_entries.assert_awaited_once_with(limit=2)
-
-    def test_get_audit_log_empty(self):
-        """A trail with nothing recorded is an empty list, not an error."""
-        self.mock_security_layer.get_audit_entries = AsyncMock(return_value=[])
-
-        response = self.client.get("/api/security/audit-log")
-
-        assert response.status_code == 200
-        assert response.json()["audit_entries"] == []
-
-    def test_get_audit_log_error(self, caplog):
-        """An unreadable audit trail is a 500, never a silent empty log (#13258).
-
-        The exception text stays in the log, out of the response.
-        """
-        from services.audit.audit import AuditStoreUnavailable
-
-        self.mock_security_layer.get_audit_entries = AsyncMock(side_effect=AuditStoreUnavailable("store down"))
-
-        with caplog.at_level(logging.ERROR, logger=SECURITY_LOGGER):
-            response = self.client.get("/api/security/audit-log")
-
-        assert response.status_code == 500
-        assert response.json()["detail"] == GENERIC_ERROR_DETAIL
-        assert "store down" not in response.text
-        assert "store down" in caplog.text
+    def test_the_duplicate_audit_log_route_is_retired(self):
+        """#22213: the layer's records are read through /api/audit/logs, under the same admin gate."""
+        assert self.client.get("/api/security/audit-log").status_code == 404
 
 
 class TestSecurityAPIModels:

@@ -146,12 +146,13 @@ async def query_audit_logs(
     session_id: str | None = Query(None, description="Session filter"),
     vm_name: str | None = Query(None, description="VM filter"),
     result: AuditResult | None = Query(None, description="Result filter"),
+    resource_type: str | None = Query(None, description="Resource type filter; security_layer is that layer's log"),
     pagination: PaginationParams = Depends(),
     admin_check: bool = Depends(check_admin_permission),
 ):
     """Query audit logs with filters. Issue #665: Refactored with helper.
 
-    Requires admin permission. Filters: operation, user_id, session_id, vm_name, result.
+    Requires admin permission. Filters: operation, user_id, session_id, vm_name, result, resource_type.
     Time format: ISO 8601. Pagination: limit (1-1000), offset.
     """
     try:
@@ -167,6 +168,7 @@ async def query_audit_logs(
             session_id=session_id,
             vm_name=vm_name,
             result=result,
+            resource_type=resource_type,
             limit=pagination.limit + 1,
             offset=pagination.offset,
         )

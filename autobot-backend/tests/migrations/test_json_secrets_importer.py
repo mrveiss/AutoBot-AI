@@ -181,3 +181,22 @@ async def test_dual_read_never_logs_secret_value(session, tmp_path, caplog):
 
     assert result["value"] == plaintext
     assert plaintext not in caplog.text
+
+
+async def test_a_name_already_held_with_another_value_is_not_overwritten(session, tmp_path):
+    """#21899: the row already there keeps its value; the legacy row is reported by id."""
+    svc = EnvelopeSecretsService(root_key=_ROOT)
+    vault = VaultRef(VaultKind.SYSTEM)
+    held = await svc.create(
+        session, owner_vault=vault, name="zq-name", secret_type="api_key", plaintext=b"kept", created_by=uuid.uuid4()
+    )
+    clash_id, ok_id = str(uuid.uuid4()), str(uuid.uuid4())
+    path = _write_store(tmp_path, {clash_id: _row(clash_id, "zq-name", "new"), ok_id: _row(ok_id, "ok", "v")})
+
+    report = await import_json_secrets(session, secrets_path=path, fernet=_FERNET, root_key=_ROOT)
+    await session.commit()
+
+    assert report.imported == 1 and report.failed == []
+    assert [(c.source_ids, c.secret_ids) for c in report.clashes] == [((clash_id,), (str(held.id),))]
+    assert await svc.read(session, secret_id=held.id, accessible_vaults={vault}) == b"kept"
+    assert "zq-name" not in repr(report)

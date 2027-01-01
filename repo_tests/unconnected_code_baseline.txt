@@ -886,10 +886,7 @@ route:autobot-backend/api/anti_pattern.py:POST /dead-code	#20973
 route:autobot-backend/api/anti_pattern.py:POST /feature-envy	#20973
 route:autobot-backend/api/anti_pattern.py:POST /god-classes	#20973
 route:autobot-backend/api/anti_pattern.py:POST /health-score	#20973
-route:autobot-backend/api/auth.py:GET /all-permissions	#20971
 route:autobot-backend/api/auth.py:GET /permissions/{operation}	#20971
-route:autobot-backend/api/auth.py:GET /roles	#20971
-route:autobot-backend/api/auth.py:GET /roles/{role}/permissions	#20971
 route:autobot-backend/api/auth.py:POST /revoke-rs256-token	#20971
 route:autobot-backend/api/auth.py:POST /validate	#20971
 route:autobot-backend/api/cache_management.py:GET /advanced-stats	#20974
@@ -1124,7 +1121,6 @@ route:autobot-backend/api/scheduler.py:POST /stop	#20974
 route:autobot-backend/api/search.py:POST /benchmark	#20975
 route:autobot-backend/api/search.py:POST /optimize	#20975
 route:autobot-backend/api/search.py:POST /semantic	#20975
-route:autobot-backend/api/security.py:GET /audit-log	#20971
 route:autobot-backend/api/security.py:GET /pending-approvals	#20971
 route:autobot-backend/api/security.py:POST /approve-command	#20971
 route:autobot-backend/api/security_assessment.py:GET /phases	#20971

@@ -43,7 +43,7 @@ _PERF_ENDPOINTS = [
     "/api/security/status",
     "/api/security/pending-approvals",
     "/api/security/command-history",
-    "/api/security/audit-log",
+    "/api/audit/logs?resource_type=security_layer",
 ]
 
 
@@ -232,11 +232,11 @@ class TestDataFlowIntegration:
     def test_audit_data_flow(self):
         """Test audit data flow through security system"""
         # Get initial audit log state
-        audit_response = self.client.get("/api/security/audit-log")
+        audit_response = self.client.get("/api/audit/logs?resource_type=security_layer")
         assert audit_response.status_code == 200
         initial_data = audit_response.json()
 
-        initial_count = initial_data.get("count", 0)
+        initial_count = initial_data.get("total_returned", 0)
 
         # Trigger some activity that should create audit entries
         # (Just accessing security endpoints should create some audit entries)
@@ -244,12 +244,12 @@ class TestDataFlowIntegration:
         self.client.get("/api/security/pending-approvals")
 
         # Check if audit log has grown
-        audit_response = self.client.get("/api/security/audit-log")
+        audit_response = self.client.get("/api/audit/logs?resource_type=security_layer")
         assert audit_response.status_code == 200
         final_data = audit_response.json()
 
         # Should have same or more entries (system might log access)
-        final_count = final_data.get("count", 0)
+        final_count = final_data.get("total_returned", 0)
         assert final_count >= initial_count
 
     def test_security_status_consistency(self):
@@ -447,7 +447,7 @@ class TestSystemCompatibility:
             "/api/security/status",
             "/api/security/pending-approvals",
             "/api/security/command-history",
-            "/api/security/audit-log",
+            "/api/audit/logs?resource_type=security_layer",
         ]
 
         for endpoint in endpoints:

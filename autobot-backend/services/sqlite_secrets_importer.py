@@ -26,32 +26,21 @@ from __future__ import annotations
 
 import sqlite3
 import uuid
-from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.secrets_envelope import derive_vault_key, seal, wrap_dek
 from autobot_shared.secrets_vault import VaultKind, VaultRef
 from models.secret import Secret
 from models.secret_grant import SecretGrant
+from services.legacy_secret_names import PendingSecret, SecretImportReport, persist_by_name
 from services.legacy_secrets_migrator import existing_markers
 
 if TYPE_CHECKING:  # typing only — avoid a hard cryptography import at module load
     from cryptography.fernet import Fernet, MultiFernet
 
 _MARKER = "imported_from_sqlite"
-
-
-@dataclass
-class ImportReport:
-    """Reconciliation counts for one import run."""
-
-    total: int = 0
-    imported: int = 0
-    skipped_existing: int = 0
-    failed: list[str] = field(default_factory=list)
 
 
 def _read_active_rows(sqlite_path: str) -> list[dict]:
@@ -98,7 +87,7 @@ def _build_secret_grant(row: dict, plaintext: bytes, owner: uuid.UUID, root_key:
 
 async def import_sqlite_secrets(
     session: AsyncSession, *, sqlite_path: str, fernet: "Fernet | MultiFernet", root_key: bytes
-) -> ImportReport:
+) -> SecretImportReport:
     """Import the legacy SQLite secrets store into the unified store. Returns a reconciliation report.
 
     ``fernet`` is a ``cryptography.fernet.Fernet`` built from the legacy ``AUTOBOT_SECRETS_KEY``;
@@ -106,7 +95,8 @@ async def import_sqlite_secrets(
     """
     from cryptography.fernet import InvalidToken
 
-    report = ImportReport()
+    report = SecretImportReport()
+    pending: list[PendingSecret] = []
     rows = _read_active_rows(sqlite_path)
     report.total = len(rows)
     already = await _existing_markers(session)
@@ -134,16 +124,8 @@ async def import_sqlite_secrets(
         except (InvalidToken, ValueError, TypeError) as exc:
             report.failed.append(f"{src}: decrypt failed ({exc})")
             continue
-        try:
-            # Per-row SAVEPOINT so one bad row (FK/unique violation, or dirty data
-            # that overflows a PG column → DataError) is reported without aborting the batch.
-            async with session.begin_nested():
-                secret, grant = _build_secret_grant(row, plaintext, owner, root_key)
-                session.add(secret)
-                session.add(grant)
-                await session.flush()
-            report.imported += 1
-        except SQLAlchemyError as exc:
-            report.failed.append(f"{src}: persist failed ({exc})")
+        secret, grant = _build_secret_grant(row, plaintext, owner, root_key)
+        pending.append(PendingSecret(src, secret, grant, plaintext))
 
+    await persist_by_name(session, pending, root_key=root_key, report=report)
     return report

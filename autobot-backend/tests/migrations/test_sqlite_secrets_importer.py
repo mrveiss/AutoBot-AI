@@ -167,3 +167,47 @@ async def test_null_ciphertext_skipped(session, tmp_path):
     conn.close()
     report = await import_sqlite_secrets(session, sqlite_path=db, fernet=_FERNET, root_key=_ROOT)
     assert report.total == 1 and report.imported == 0 and len(report.failed) == 1
+
+
+def _twins(first: bytes, second: bytes) -> list[dict]:
+    """Two legacy rows of one user under one name, as two chats could save them."""
+    return [
+        {"id": "t1", "name": "zq-shared-name", "value": first, "created_by": str(_ALICE)},
+        {"id": "t2", "name": "zq-shared-name", "value": second, "created_by": str(_ALICE)},
+        {"id": "t3", "name": "other", "value": b"o-val", "created_by": str(_ALICE)},
+    ]
+
+
+async def _alices(session):
+    svc = EnvelopeSecretsService(root_key=_ROOT)
+    return await svc.list_for_vaults(session, accessible_vaults={VaultRef(VaultKind.USER, str(_ALICE))})
+
+
+async def test_different_values_under_one_name_are_left_for_a_person(session, tmp_path, caplog):
+    """#21899: neither row is chosen by order, the rest of the batch imports, and only ids are reported."""
+    db = str(tmp_path / "secrets.db")
+    _make_db(db, _twins(b"zq-value-1", b"zq-value-2"))
+
+    with caplog.at_level("DEBUG"):
+        report = await import_sqlite_secrets(session, sqlite_path=db, fernet=_FERNET, root_key=_ROOT)
+        await session.commit()
+
+    assert report.imported == 1 and report.failed == [] and report.clashed == 2
+    assert [(c.source_ids, c.secret_ids) for c in report.clashes] == [(("t1", "t2"), ())]
+    assert [s.name for s in await _alices(session)] == ["other"]
+    for secret_text in ("zq-shared-name", "zq-value-1", "zq-value-2"):
+        assert secret_text not in repr(report) and secret_text not in caplog.text
+
+
+async def test_one_value_under_one_name_becomes_one_row_and_the_other_is_reported(session, tmp_path):
+    db = str(tmp_path / "secrets.db")
+    _make_db(db, _twins(b"same", b"same"))
+
+    report = await import_sqlite_secrets(session, sqlite_path=db, fernet=_FERNET, root_key=_ROOT)
+    await session.commit()
+    again = await import_sqlite_secrets(session, sqlite_path=db, fernet=_FERNET, root_key=_ROOT)
+
+    shared = [s for s in await _alices(session) if s.name == "zq-shared-name"]
+    assert report.imported == 2 and report.failed == [] and report.clashes == []
+    assert report.held_already == {"t2": str(shared[0].id)} and len(shared) == 1
+    assert again.imported == 0 and again.held_already == {"t2": str(shared[0].id)}

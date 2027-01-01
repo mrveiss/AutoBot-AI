@@ -118,7 +118,7 @@ class EnvelopeSecretsService:
         """
         vault = owner_vault.to_str()
         if (existing := await self.find_by_name(session, owner_vault=vault, name=name)) is not None:
-            return await self._settle_existing(session, existing, owner_vault, plaintext)
+            return await self.settle_existing(session, existing, owner_vault, plaintext)
         secret, grant = self._seal_new(owner_vault, name, secret_type, plaintext, created_by, extra_data, expires_at)
         try:
             return await self._insert(session, secret, grant)
@@ -126,7 +126,7 @@ class EnvelopeSecretsService:
             winner = await self.find_by_name(session, owner_vault=vault, name=name)
             if winner is None:
                 raise
-            return await self._settle_existing(session, winner, owner_vault, plaintext)
+            return await self.settle_existing(session, winner, owner_vault, plaintext)
 
     def _seal_new(
         self, owner_vault: VaultRef, name, secret_type, plaintext, created_by, extra_data, expires_at
@@ -152,7 +152,7 @@ class EnvelopeSecretsService:
             await session.flush()
         return secret
 
-    async def _settle_existing(
+    async def settle_existing(
         self, session: AsyncSession, existing: Secret, owner_vault: VaultRef, plaintext: bytes
     ) -> Secret:
         """Reuse *existing* only when it is active and already holds *plaintext*; the value is never logged."""

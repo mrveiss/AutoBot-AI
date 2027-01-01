@@ -11,9 +11,7 @@ Coverage:
   - tampered/garbage token → valid=False, no 500
   - invalidated session (logged-out) → revoked=True, valid=False
   - missing service auth → dependency raises 401/403 (check_admin_permission)
-- GET /api/auth/roles → all Role entries with correct permissions
-- GET /api/auth/all-permissions → all Permission values
-- GET /api/auth/roles/{role}/permissions → per-role list + 404 for unknown role
+- The role and permission listing routes are retired (#22213)
 """
 
 from unittest.mock import MagicMock, patch
@@ -23,14 +21,12 @@ import pytest
 from api.auth import (
     _extract_token_from_request,
     _is_session_revoked,
-    get_role_permissions,
-    list_permissions,
-    list_roles,
+    router,
     validate_token,
 )
 from api.schemas_agent import AuthValidateRequest
+from autobot_shared.api_routing.router_routes import route_method_paths
 from autobot_shared.auth.jwt_core import JWTDecodeError
-from autobot_shared.auth.permissions import ROLE_PERMISSIONS, Permission, Role
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -278,83 +274,16 @@ class TestValidateRequiresServiceAuth:
 
 
 # ---------------------------------------------------------------------------
-# GET /api/auth/roles
+# The retired role and permission listings (#22213)
 # ---------------------------------------------------------------------------
 
 
-class TestListRoles:
-    @pytest.mark.asyncio
-    async def test_returns_all_roles(self):
-        result = await list_roles(_={"username": "u", "role": "admin"})
-        role_names = {entry.name for entry in result}
-        expected = {r.value for r in Role}
-        assert role_names == expected
-
-    @pytest.mark.asyncio
-    async def test_admin_role_has_expected_permissions(self):
-        result = await list_roles(_={"username": "u", "role": "admin"})
-        admin_entry = next(e for e in result if e.name == Role.ADMIN.value)
-        # Admin must have API_ADMIN
-        assert Permission.API_ADMIN.value in admin_entry.permissions
-
-    @pytest.mark.asyncio
-    async def test_role_permissions_match_canonical_mapping(self):
-        result = await list_roles(_={"username": "u", "role": "admin"})
-        for entry in result:
-            role_enum = Role(entry.name)
-            expected = {p.value for p in ROLE_PERMISSIONS[role_enum]}
-            assert set(entry.permissions) == expected, f"Mismatch for role {entry.name}"
+@pytest.mark.parametrize("path", ["/roles", "/all-permissions", "/roles/{role}/permissions"])
+def test_a_retired_listing_route_is_gone(path):
+    """The role map reaches the app as generated code, and a caller's own permissions through /auth/me."""
+    assert path not in {served for _method, served in route_method_paths(router)}
 
 
-# ---------------------------------------------------------------------------
-# GET /api/auth/all-permissions
-# ---------------------------------------------------------------------------
-
-
-class TestListPermissions:
-    @pytest.mark.asyncio
-    async def test_returns_all_permission_values(self):
-        result = await list_permissions(_={"username": "u", "role": "user"})
-        expected = {p.value for p in Permission}
-        assert set(result) == expected
-
-    @pytest.mark.asyncio
-    async def test_includes_shell_execute(self):
-        result = await list_permissions(_={"username": "u", "role": "user"})
-        assert Permission.SHELL_EXECUTE.value in result
-
-
-# ---------------------------------------------------------------------------
-# GET /api/auth/roles/{role}/permissions
-# ---------------------------------------------------------------------------
-
-
-class TestGetRolePermissions:
-    @pytest.mark.asyncio
-    async def test_known_role_returns_permissions(self):
-        result = await get_role_permissions(role="admin", _={"username": "u", "role": "admin"})
-        expected = [p.value for p in ROLE_PERMISSIONS[Role.ADMIN]]
-        assert result == expected
-
-    @pytest.mark.asyncio
-    async def test_readonly_role_returns_subset(self):
-        result = await get_role_permissions(role="readonly", _={"username": "u", "role": "admin"})
-        # readonly must not have SHELL_EXECUTE
-        assert Permission.SHELL_EXECUTE.value not in result
-        # but must have API_READ
-        assert Permission.API_READ.value in result
-
-    @pytest.mark.asyncio
-    async def test_case_insensitive_role_lookup(self):
-        result_lower = await get_role_permissions(role="admin", _={"username": "u", "role": "admin"})
-        result_upper = await get_role_permissions(role="ADMIN", _={"username": "u", "role": "admin"})
-        assert result_lower == result_upper
-
-    @pytest.mark.asyncio
-    async def test_unknown_role_raises_404(self):
-        from fastapi import HTTPException
-
-        with pytest.raises(HTTPException) as exc_info:
-            await get_role_permissions(role="superuser", _={"username": "u", "role": "admin"})
-        assert exc_info.value.status_code == 404
-        assert "superuser" in exc_info.value.detail
+@pytest.mark.parametrize("path", ["/me", "/permissions/{operation}"])
+def test_the_live_identity_routes_stay(path):
+    assert path in {served for _method, served in route_method_paths(router)}

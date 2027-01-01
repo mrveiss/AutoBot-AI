@@ -175,6 +175,7 @@ def _entry_filter(start: datetime, end: datetime, **filters: Any) -> AuditFilter
         action=filters.get("operation"),
         session_id=filters.get("session_id"),
         outcome=filters.get("result"),
+        resource_type=filters.get("resource_type"),
         metadata=(("vm_name", vm_name),) if vm_name else (),
         from_ts=start.timestamp(),
         to_ts=end.timestamp(),
@@ -270,7 +271,8 @@ class AuditLogger:
         offset: int = 0,
         **filters: Any,
     ) -> List[AuditEntry]:
-        """Entries matching ``operation``/``user_id`` (or any of ``user_ids``)/``session_id``/``vm_name``/``result``.
+        """Entries matching ``operation``/``user_id`` (or any of ``user_ids``)/``session_id``/``vm_name``/``result``/
+        ``resource_type``.
 
         Newest first.
         """

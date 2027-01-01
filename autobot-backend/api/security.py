@@ -18,7 +18,6 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import Field
 
 from api.schemas_system import (
-    AuditLogData,
     CommandApprovalRequest,
     CommandApprovalResponse,
     CommandHistoryData,
@@ -148,34 +147,6 @@ async def get_command_history(request: Request, user: str = None, limit: int = 5
         return {"success": True, "command_history": history, "count": len(history)}
     except Exception as e:
         logger.error("Error getting command history: %s", e)
-        raise HTTPException(status_code=500, detail="Internal server error")
-
-
-@router.get("/audit-log", response_model=AuditLogData)
-@with_error_handling(
-    category=ErrorCategory.SERVER_ERROR,
-    operation="get_audit_log",
-    error_code_prefix="SECURITY",
-)
-async def get_audit_log(request: Request, limit: int = 100):
-    """Get recent audit log entries"""
-    try:
-        # Get or initialize security layer
-        security_layer = getattr(request.app.state, "security_layer", None)
-        if not security_layer:
-            security_layer = SecurityLayer()
-            request.app.state.security_layer = security_layer
-
-        # #17225 D6: the layer's records live in the canonical audit trail.
-        audit_entries = await security_layer.get_audit_entries(limit=limit)
-
-        return {
-            "success": True,
-            "audit_entries": audit_entries,
-            "count": len(audit_entries),
-        }
-    except Exception as e:
-        logger.error("Error getting audit log: %s", e)
         raise HTTPException(status_code=500, detail="Internal server error")
 
 

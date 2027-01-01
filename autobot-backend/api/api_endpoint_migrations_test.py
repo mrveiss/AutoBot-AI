@@ -15722,13 +15722,6 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
         self.assertIn("limit: int = 50", source)
         self.assertIn("await security_layer.get_command_history(user=user, limit=limit)", source)
 
-    def test_batch_137_migration_preserves_audit_log_reading(self):
-        """Verify the audit log is read from the canonical audit trail (#17225 D6)"""
-        from api import security
-
-        source = inspect.getsource(security.get_audit_log)
-        self.assertIn("get_audit_entries(limit=limit)", source)
-
     # ==============================================
     # BATCH 138: voice.py - COMPLETE (100%)
     # ==============================================

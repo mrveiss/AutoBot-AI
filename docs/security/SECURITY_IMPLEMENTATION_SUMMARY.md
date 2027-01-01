@@ -40,7 +40,7 @@ Successfully implemented comprehensive security sandboxing and command execution
 - `POST /api/security/approve-command` - Approve/deny pending commands
 - `GET /api/security/pending-approvals` - List commands awaiting approval
 - `GET /api/security/command-history` - Get command execution history
-- `GET /api/security/audit-log` - Get audit log entries
+- `GET /api/audit/logs?resource_type=security_layer` - Get the security layer's audit entries
 
 ### 5. Secure Terminal WebSocket (`autobot-backend/api/secure_terminal_websocket.py`)
 - **PTY Terminal with Auditing**: Full terminal functionality with command logging

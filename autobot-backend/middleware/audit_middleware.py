@@ -84,8 +84,8 @@ _SENSITIVE_PATH_PREFIXES = (
     "/api/elevation/",
     "/api/files/",
     "/api/settings/",
+    "/api/audit/logs",  # a read of the audit log is itself recorded (#22213)
 )
-
 
 # Operations that should be automatically audited
 AUTO_AUDIT_OPERATIONS = {

@@ -16,7 +16,6 @@ from api.auth_me import router as me_router
 from api.schemas_agent import (
     AuthCheckResponse,
     AuthPermissionResponse,
-    AuthRoleEntry,
     AuthValidateRequest,
     AuthValidateResponse,
     ChangePasswordRequest,
@@ -36,7 +35,7 @@ from auth_refresh import decode_refresh_token as _decode_refresh_token  # tests 
 from auth_refresh import reject_if_account_not_live
 from auth_revocation import reject_if_revoked_by_password_change, revoked_by_password_change_for_introspection
 from autobot_shared.auth.jwt_core import JWTDecodeError, _peek_alg, decode_jwt_no_verify_exp
-from autobot_shared.auth.permissions import ROLE_PERMISSIONS, Role, is_admin_role, role_value
+from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.error_boundaries import ErrorCategory, PassThroughError, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.failure_description import describe_failure
@@ -559,50 +558,3 @@ async def validate_token(
         # Signature verification failed — tampered or garbage token
         logger.debug("validate_token: token failed signature check (tampered or malformed)")
         return AuthValidateResponse(valid=False, expired=False, revoked=False)
-
-
-@router.get("/roles", response_model=List[AuthRoleEntry])
-async def list_roles(
-    _: Dict = Depends(get_current_user),
-) -> List[AuthRoleEntry]:
-    """Return all roles with their associated permissions (#10195).
-
-    Serialised directly from the canonical ``ROLE_PERMISSIONS`` mapping in
-    ``autobot_shared.auth.permissions`` — no database access required.
-    Gated by ``get_current_user`` (any authenticated caller).
-    """
-    return [
-        AuthRoleEntry(name=role.value, permissions=[p.value for p in perms]) for role, perms in ROLE_PERMISSIONS.items()
-    ]
-
-
-@router.get("/all-permissions", response_model=List[str])
-async def list_permissions(
-    _: Dict = Depends(get_current_user),
-) -> List[str]:
-    """Return all defined Permission values (#10195).
-
-    No database access — data is read directly from the ``Permission`` enum.
-    Gated by ``get_current_user`` (any authenticated caller).
-    """
-    from autobot_shared.auth.permissions import Permission
-
-    return [p.value for p in Permission]
-
-
-@router.get("/roles/{role}/permissions", response_model=List[str])
-async def get_role_permissions(
-    role: str,
-    _: Dict = Depends(get_current_user),
-) -> List[str]:
-    """Return the permissions assigned to a single role (#10195).
-
-    Returns 404 when *role* does not match any known ``Role`` enum value.
-    Gated by ``get_current_user`` (any authenticated caller).
-    """
-    try:
-        role_enum = Role(role_value(role).lower())
-    except ValueError:
-        raise HTTPException(status_code=404, detail=f"Unknown role: {role!r}")
-    perms = ROLE_PERMISSIONS.get(role_enum, [])
-    return [p.value for p in perms]

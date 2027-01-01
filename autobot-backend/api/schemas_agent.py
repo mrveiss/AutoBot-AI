@@ -721,13 +721,6 @@ class AuthValidateResponse(BaseModel):
     revoked: bool = False
 
 
-class AuthRoleEntry(BaseModel):
-    """Single role entry for GET /auth/roles (#10195)."""
-
-    name: str
-    permissions: List[str]
-
-
 # ---------------------------------------------------------------------------
 # agent_terminal.py schemas  (Issue #5985)
 # ---------------------------------------------------------------------------

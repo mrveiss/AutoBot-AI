@@ -242,7 +242,7 @@ keeps an `audit_log.json` outside the guard's roots.
 * Every audit record now costs one Postgres insert. If the insert fails, the projection is still
   written and the loss of the durable copy is logged and counted
   (`autobot_audit_write_failures_total`).
-* `GET /api/security/audit-log` returns newest-first.
+* `GET /api/audit/logs?resource_type=security_layer` returns the security layer's records, newest-first (#22213).
 
 ## Action vocabulary (#18716)
 

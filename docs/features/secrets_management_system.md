@@ -442,7 +442,8 @@ Only the SQLite importer has a product caller: the approval action `connector_va
 ([`connector_vault_import_action.py`](../../autobot-backend/services/connector_vault_import_action.py)), proposed from
 `api/admin_connector_credentials.py` and run only after an admin approves it. That action loads the root key with
 `secrets_envelope.load_root_key()`, awaits `import_sqlite_secrets`, commits the session itself and records counts only
-(never the per-row failure text) on the approval. The other three have no caller outside the migration tests, which is
+(never the per-row failure text) and the ids of rows waiting on a name, on the approval.
+The other three have no caller outside the migration tests, which is
 why a sweep sees them as unwired. None of the four has a CLI, a `__main__` block or an API route, and no builtin
 maintenance or updater step calls the other three yet. Their supported invocation is therefore the entry function
 itself, awaited once inside a maintenance step that owns one database session and commits it after the call. Wiring
@@ -452,6 +453,12 @@ Common rules for all four:
 
 - **Additive and idempotent.** A re-run skips rows already imported (a marker in `extra_data`, or a populated
   `sealed_value`), so running twice is safe. No source row is deleted; the legacy store stays intact for rollback.
+- **One name per vault.** The unified store holds one row per name in a vault, and no legacy row is chosen over
+  another by age or order. The JSON, SQLite and LLC importers do this
+  ([`legacy_secret_names.py`](../../autobot-backend/services/legacy_secret_names.py)): legacy rows with one name and
+  the same value, type and expiry become one row, and the others are listed in `held_already` (legacy id to unified
+  id), as is a row whose value the unified store already holds under that name. Anything else is written for none of
+  them and listed in `clashes` for a person to decide. Both lists hold ids only, and the legacy rows stay as they are.
 - **Report, then commit.** Each returns a report with counts and a `failed` list of row ids with the reason (never a
   value). Read the report, then commit the session once. A row that fails to decrypt, or whose insert raises a
   SQLAlchemy error, is reported and skipped in its own savepoint. The PostgreSQL migrator is the exception to that
@@ -488,17 +495,18 @@ reconcile the counts against the rows each tool actually reads; the reports do n
 
 - **JSON:** a `secrets_path` that does not exist is read as an empty source, not as an error (`_read_rows` returns
   `{}`), so a mistyped path yields `total` 0 and no `failed` rows. Verify that the file exists before importing.
-  `total` is every entry of the file; reconcile it against `imported`, `skipped_existing` and `failed`.
+  `total` is every entry of the file; reconcile it against `imported`, `skipped_existing`, `failed`, `held_already` and `clashed`.
 - **SQLite:** only active rows (`is_active = 1`) are read, so `total` counts those; reconcile `total` against
-  `imported`, `skipped_existing` and `failed`. Inactive rows are outside the report. After an approved run
-  (`connector_vault_import`) the approval carries only the three counts ("added", "already in the vault", "failed"),
-  not `total` and not the failed row ids or reasons (the latter can carry decrypt errors). Their sum is `total`, since
-  every active row lands in exactly one of them. To see which rows still fail, call `import_sqlite_secrets` yourself in a
+  `imported`, `skipped_existing`, `failed`, `held_already` and `clashed`. Inactive rows are outside the report. After an approved run
+  (`connector_vault_import`) the approval carries the counts ("added", "already in the vault", "failed", and, when
+  there are any, held and waiting rows, the latter with their legacy ids), not `total` and not the failed row ids or
+  reasons (the latter can carry decrypt errors). The counts add up to `total`, since every active row lands in exactly
+  one of them. To see which rows still fail, call `import_sqlite_secrets` yourself in a
   maintenance step and read `report.failed`; the import is additive and idempotent, so that second run is safe. This
   list shows only rows that fail again: a row that fails during the approved run and imports on the second call
   appears in no report, and the approval keeps only its count.
-- **LLC:** only rows with `revoked_at IS NULL` are read; reconcile `total` against `imported`, `skipped_existing` and
-  `failed`. Revoked rows are outside the report.
+- **LLC:** only rows with `revoked_at IS NULL` are read; reconcile `total` against `imported`, `skipped_existing`,
+  `failed`, `held_already` and `clashed`. Revoked rows are outside the report.
 - **PostgreSQL migrator:** the report has `total_legacy`, `migrated`, `failed` and `warnings`, and no skipped count.
   Capture the candidate set (rows with `encrypted_value` and no `sealed_value`) before the run: a committed run gives
   those rows a `sealed_value`, so a count taken afterwards is zero. Reconcile that snapshot against `total_legacy`,

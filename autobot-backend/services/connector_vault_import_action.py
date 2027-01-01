@@ -46,9 +46,18 @@ async def import_legacy_credentials(session: "AsyncSession") -> tuple[bool, str]
         session, sqlite_path=legacy.db_path, fernet=legacy.cipher, root_key=root_key
     )
     await session.commit()
-    # Counts only: the importer's per-row failure text can carry decrypt errors, so it is never copied out.
+    # Counts and legacy row ids only: the per-row failure text can carry decrypt errors, so it is never copied out.
     reason = f"{report.imported} added, {report.skipped_existing} already in the vault, {len(report.failed)} failed"
-    return not report.failed, reason
+    return not report.failed, reason + _left_out(report)
+
+
+def _left_out(report) -> str:
+    """The legacy rows not copied because their name is taken, by id only (#21899); empty when there are none."""
+    note = f"; {len(report.held_already)} held already under the same name" if report.held_already else ""
+    if report.clashes:
+        ids = " | ".join(", ".join(clash.source_ids) for clash in report.clashes)
+        note += f"; {report.clashed} share a name and wait for a person (legacy ids: {ids})"
+    return note
 
 
 async def execute_connector_vault_import(approval: "Approval", session: "AsyncSession") -> None:

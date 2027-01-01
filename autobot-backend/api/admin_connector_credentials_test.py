@@ -392,7 +392,13 @@ async def test_the_import_reports_counts_only_and_never_a_failure_detail(monkeyp
         committed.append(True)
 
     async def _importer(session, **kwargs):
-        return SimpleNamespace(imported=1, skipped_existing=2, failed=["row-9: decrypt failed (secret-detail)"])
+        return SimpleNamespace(
+            imported=1,
+            skipped_existing=2,
+            failed=["row-9: decrypt failed (secret-detail)"],
+            held_already={},
+            clashes=[],
+        )
 
     monkeypatch.setattr("autobot_shared.secrets_envelope.load_root_key", lambda: b"k")
     monkeypatch.setattr("services.sqlite_secrets_importer.import_sqlite_secrets", _importer)
@@ -401,6 +407,29 @@ async def test_the_import_reports_counts_only_and_never_a_failure_detail(monkeyp
     )
     done, reason = await vault_import.import_legacy_credentials(SimpleNamespace(commit=_commit))
     assert done is False and reason == "1 added, 2 already in the vault, 1 failed" and committed == [True]
+
+
+@pytest.mark.asyncio
+async def test_rows_that_share_a_name_are_named_by_id_and_do_not_fail_the_import(monkeypatch):
+    """#21899: a clash is recorded for a person on the approval; the run itself is done."""
+    from types import SimpleNamespace
+
+    from services.legacy_secret_names import NameClash, SecretImportReport
+
+    async def _commit():
+        return None
+
+    async def _importer(session, **kwargs):
+        return SecretImportReport(total=3, imported=1, clashes=[NameClash(("row-1", "row-2"))])
+
+    monkeypatch.setattr("autobot_shared.secrets_envelope.load_root_key", lambda: b"k")
+    monkeypatch.setattr("services.sqlite_secrets_importer.import_sqlite_secrets", _importer)
+    monkeypatch.setattr(
+        "services.secrets_service.get_secrets_service", lambda: SimpleNamespace(db_path="legacy.db", cipher=object())
+    )
+    done, reason = await vault_import.import_legacy_credentials(SimpleNamespace(commit=_commit))
+    assert done is True
+    assert reason.endswith("2 share a name and wait for a person (legacy ids: row-1, row-2)")
 
 
 @pytest.mark.asyncio

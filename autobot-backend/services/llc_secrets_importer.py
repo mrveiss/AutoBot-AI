@@ -40,10 +40,8 @@ from it while ``llc_secrets`` stays authoritative for writes.
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass, field
 
 from sqlalchemy import select
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.legacy_secret_keys import derive_llc_company_fernet
@@ -53,6 +51,7 @@ from autobot_shared.status_enums import SecretType
 from llc.models.secret import LLCSecret
 from models.secret import Secret
 from models.secret_grant import SecretGrant
+from services.legacy_secret_names import PendingSecret, SecretImportReport, persist_by_name
 from services.legacy_secrets_migrator import existing_markers
 
 _MARKER = "imported_from_llc_secrets"
@@ -62,16 +61,6 @@ _MARKER = "imported_from_llc_secrets"
 #: ``json_secrets_importer.py`` (``_SYSTEM_OWNER_ID``); ``Secret.owner_id`` is
 #: NOT NULL and an LLC company secret has no single per-user owner.
 _COMPANY_OWNER_ID = uuid.UUID("00000000-0000-0000-0000-000000000000")
-
-
-@dataclass
-class LlcImportReport:
-    """Reconciliation counts for one import run."""
-
-    total: int = 0
-    imported: int = 0
-    skipped_existing: int = 0
-    failed: list[str] = field(default_factory=list)
 
 
 async def _read_active_rows(session: AsyncSession) -> list[LLCSecret]:
@@ -114,7 +103,7 @@ def _build_secret_grant(row: LLCSecret, plaintext: bytes, root_key: bytes) -> tu
     return secret, grant
 
 
-async def import_llc_secrets(session: AsyncSession, *, master_key: bytes, root_key: bytes) -> LlcImportReport:
+async def import_llc_secrets(session: AsyncSession, *, master_key: bytes, root_key: bytes) -> SecretImportReport:
     """Import every active ``llc_secrets`` row into the unified store, owned by its Company vault.
 
     ``master_key`` is the raw ``LLC_SECRET_MASTER_KEY`` bytes (the same input
@@ -125,7 +114,8 @@ async def import_llc_secrets(session: AsyncSession, *, master_key: bytes, root_k
     """
     from cryptography.fernet import InvalidToken
 
-    report = LlcImportReport()
+    report = SecretImportReport()
+    pending: list[PendingSecret] = []
     rows = await _read_active_rows(session)
     report.total = len(rows)
     already = await _existing_markers(session)
@@ -140,17 +130,8 @@ async def import_llc_secrets(session: AsyncSession, *, master_key: bytes, root_k
         except (InvalidToken, ValueError, TypeError) as exc:
             report.failed.append(f"{src}: decrypt failed ({exc})")
             continue
-        try:
-            # Per-row SAVEPOINT so one bad row (a UNIQUE grant collision, dirty
-            # data that overflows a PG column, etc.) is reported and skipped
-            # without aborting the whole batch.
-            async with session.begin_nested():
-                secret, grant = _build_secret_grant(row, plaintext, root_key)
-                session.add(secret)
-                session.add(grant)
-                await session.flush()
-            report.imported += 1
-        except SQLAlchemyError as exc:
-            report.failed.append(f"{src}: persist failed ({exc})")
+        secret, grant = _build_secret_grant(row, plaintext, root_key)
+        pending.append(PendingSecret(src, secret, grant, plaintext))
 
+    await persist_by_name(session, pending, root_key=root_key, report=report)
     return report

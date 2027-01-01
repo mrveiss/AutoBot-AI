@@ -612,54 +612,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/auth/roles": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["list_roles_api_auth_roles_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/auth/all-permissions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["list_permissions_api_auth_all_permissions_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/auth/roles/{role}/permissions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["get_role_permissions_api_auth_roles__role__permissions_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/auth/jwks": {
         parameters: {
             query?: never;
@@ -25684,22 +25636,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/security/audit-log": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["get_audit_log_api_security_audit_log_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/security/threat-intel/status": {
         parameters: {
             query?: never;
@@ -42284,24 +42220,6 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** AuditLogData */
-        AuditLogData: {
-            /**
-             * Success
-             * @default true
-             */
-            success: boolean;
-            /** Audit Entries */
-            audit_entries: {
-                [key: string]: unknown;
-            }[];
-            /** Count */
-            count: number;
-            /** Preset Name */
-            preset_name?: string | null;
-        } & {
-            [key: string]: unknown;
-        };
         /** AuditOperationsData */
         AuditOperationsData: {
             /**
@@ -42436,15 +42354,6 @@ export interface components {
              * @default 0
              */
             expiresIn: number;
-        } & {
-            [key: string]: unknown;
-        };
-        /** AuthRoleEntry */
-        AuthRoleEntry: {
-            /** Name */
-            name: string;
-            /** Permissions */
-            permissions: string[];
         } & {
             [key: string]: unknown;
         };
@@ -82959,6 +82868,7 @@ export interface operations {
                 session_id?: string | null;
                 vm_name?: string | null;
                 result?: ("success" | "denied" | "failed" | "error" | "attempted") | null;
+                resource_type?: string | null;
                 limit?: number;
                 offset?: number;
             };
@@ -83457,73 +83367,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuthValidateResponse"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_roles_api_auth_roles_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AuthRoleEntry"][];
-                };
-            };
-        };
-    };
-    list_permissions_api_auth_all_permissions_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": string[];
-                };
-            };
-        };
-    };
-    get_role_permissions_api_auth_roles__role__permissions_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                role: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": string[];
                 };
             };
             422: {
@@ -131298,35 +131141,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CommandHistoryData"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_audit_log_api_security_audit_log_get: {
-        parameters: {
-            query?: {
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AuditLogData"];
                 };
             };
             422: {

@@ -190,3 +190,25 @@ async def test_legacy_fernet_still_readable(session):
     # in-place or retired.
     plaintext = derive_llc_company_fernet(_MASTER_KEY, _COMPANY_A).decrypt(row.value)
     assert plaintext == b"still-here"
+
+
+async def test_a_name_already_held_in_the_company_vault_is_reported_not_duplicated(session):
+    """#21899: the same value is held already; another value is a clash. Neither writes a second row."""
+    svc = EnvelopeSecretsService(root_key=_ROOT)
+    vault = VaultRef(VaultKind.COMPANY, _COMPANY_A)
+    held = {}
+    for name in ("same-name", "other-name"):
+        held[name] = await svc.create(
+            session, owner_vault=vault, name=name, secret_type="other", plaintext=b"kept", created_by=uuid.uuid4()
+        )
+    same, other = _make_row(_COMPANY_A, "same-name", "kept"), _make_row(_COMPANY_A, "other-name", "new")
+    session.add_all([same, other])
+    await session.flush()
+
+    report = await import_llc_secrets(session, master_key=_MASTER_KEY, root_key=_ROOT)
+    await session.commit()
+
+    assert report.imported == 0 and report.failed == []
+    assert report.held_already == {str(same.id): str(held["same-name"].id)}
+    assert [(c.source_ids, c.secret_ids) for c in report.clashes] == [((str(other.id),), (str(held["other-name"].id),))]
+    assert len(await svc.list_for_vaults(session, accessible_vaults={vault})) == 2

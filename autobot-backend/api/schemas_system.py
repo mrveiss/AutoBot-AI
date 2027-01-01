@@ -3713,15 +3713,6 @@ class CommandHistoryData(BaseModel):
     count: int
 
 
-class AuditLogData(BaseModel):
-    """Response data for get_audit_log."""
-
-    success: bool = True
-    audit_entries: List[Dict[str, Any]]
-    count: int
-    preset_name: str | None = None
-
-
 # ---------------------------------------------------------------------------
 # project_state.py schemas (GH #6509 Batch D)
 # ---------------------------------------------------------------------------
