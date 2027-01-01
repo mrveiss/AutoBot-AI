@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""Pre-commit hook: verify all AUTOBOT_* os.getenv() calls are registered.
+"""Pre-commit hook: verify all AUTOBOT_* environment reads are registered.
 
 Also checks that the env-var doc generator renders the current registry
 cleanly and that no table is committed into docs/developer/ENV_VARS.md (#19674).
@@ -20,6 +20,7 @@ import functools
 import re
 import sys
 from pathlib import Path
+from typing import Iterator
 
 # ---------------------------------------------------------------------------
 # Bootstrap path so the registry module is importable from the repo root.
@@ -33,6 +34,7 @@ from autobot_shared.env_registry import REGISTRY  # noqa: E402
 # than growing a third copy of `git ls-files` + a reach floor (#15807).
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "lint"))
 
+from _env_fork_scan import _os_imports  # noqa: E402
 from _scan_helpers import enforce_reach, project_root, tracked_paths  # noqa: E402
 
 # The expected table comes from the generator itself, so the check and the file
@@ -97,7 +99,35 @@ def _env_reader_names() -> frozenset[str]:
     return frozenset(readers)
 
 
-def _self_provided_names(tree: ast.AST) -> set[str]:
+def _string_bindings(target: ast.AST, value: ast.AST) -> Iterator[tuple[str, str]]:
+    """``(name, text)`` pairs one assignment binds, through tuple and list targets."""
+    if isinstance(target, ast.Name) and isinstance(value, ast.Constant) and isinstance(value.value, str):
+        yield target.id, value.value
+    elif isinstance(target, (ast.Tuple, ast.List)) and isinstance(value, (ast.Tuple, ast.List)):
+        for inner_target, inner_value in zip(target.elts, value.elts):
+            yield from _string_bindings(inner_target, inner_value)
+
+
+def _module_constants(tree: ast.Module) -> dict[str, str]:
+    """Module-level ``NAME = "text"`` bindings, so ``os.getenv(NAME)`` is read like the literal (#15719)."""
+    constants: dict[str, str] = {}
+    for node in tree.body:
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                constants.update(_string_bindings(target, node.value))
+    return constants
+
+
+def _variable_name(node: ast.AST, constants: dict[str, str]) -> str | None:
+    """The variable name *node* spells: a string literal, or a module constant of this file."""
+    if isinstance(node, ast.Name):
+        return constants.get(node.id)
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    return None
+
+
+def _self_provided_names(tree: ast.AST, constants: dict[str, str]) -> set[str]:
     """Names this file sets for itself before reading them (#14265).
 
     `env_utils_blank_test.py` does `monkeypatch.setenv("AUTOBOT_TEST_BLANK", …)`
@@ -112,67 +142,109 @@ def _self_provided_names(tree: ast.AST) -> set[str]:
     """
     provided: set[str] = set()
     for node in ast.walk(tree):
+        supplied = None
         if isinstance(node, ast.Call):
             func = node.func
             name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
             if name in {"setenv", "setdefault"} and node.args:
-                first = node.args[0]
-                if isinstance(first, ast.Constant) and isinstance(first.value, str):
-                    provided.add(first.value)
-        elif isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant):
-            value = node.slice.value
-            if isinstance(value, str):
-                provided.add(value)
+                supplied = _variable_name(node.args[0], constants)
+        elif isinstance(node, ast.Subscript):
+            supplied = _variable_name(node.slice, constants)
+        if supplied is not None:
+            provided.add(supplied)
     return provided
+
+
+def _environ_get_spellings(tree: ast.Module) -> frozenset[str]:
+    """``os.environ.get`` as this file can write it: ``os`` or ``environ`` under another name (#15719)."""
+    spellings = {"os.environ.get"}
+    spellings.update(f"{name}.get" for name in _os_imports(tree)[1])
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            spellings.update(f"{a.asname}.environ.get" for a in node.names if a.name == "os" and a.asname)
+    return frozenset(spellings)
+
+
+def _dotted(node: ast.AST) -> str:
+    """``a.b.c`` for a plain attribute chain, else an empty string."""
+    parts: list[str] = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    return ".".join([node.id, *reversed(parts)]) if isinstance(node, ast.Name) else ""
+
+
+def _called_name(call: ast.Call) -> str | None:
+    func = call.func
+    return func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
+
+
+def _is_env_read(call: ast.Call, readers: frozenset[str], spellings: frozenset[str]) -> bool:
+    name = _called_name(call)
+    return name == "getenv" or name in readers or _dotted(call.func) in spellings
+
+
+def _calls_local_wrapper(call: ast.Call, wrappers: set[str]) -> bool:
+    """A wrapper is called by name, or on ``self``/``cls``; ``other.get(...)`` is not a wrapper named ``get``."""
+    func = call.func
+    on_self = isinstance(func, ast.Attribute) and _dotted(func.value) in ("self", "cls")
+    return (isinstance(func, ast.Name) or on_self) and _called_name(call) in wrappers
+
+
+def _local_wrappers(tree: ast.AST, readers: frozenset[str], spellings: frozenset[str]) -> set[str]:
+    """Functions of this file that hand their first parameter to an env read (#15719)."""
+    wrappers: set[str] = set()
+    for func in ast.walk(tree):
+        if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        params = [a.arg for a in [*func.args.posonlyargs, *func.args.args] if a.arg not in ("self", "cls")]
+        for node in ast.walk(func) if params else ():
+            if isinstance(node, ast.Call) and node.args and _is_env_read(node, readers, spellings):
+                if isinstance(node.args[0], ast.Name) and node.args[0].id == params[0]:
+                    wrappers.add(func.name)
+    return wrappers
 
 
 def _extract_autobot_getenv_names(path: Path) -> list[tuple[int, str]]:
     """Return (lineno, var_name) pairs for every AUTOBOT_* env read in *path*.
 
-    Covers ``os.getenv``/``getenv`` and the ``env_utils`` helpers alike.
+    Seen (#15719): ``os.getenv``, ``os.environ.get`` (``os`` or ``environ`` imported under any name), the
+    ``env_utils`` helpers, and a function of the same file that passes its first parameter to one of
+    these; the name may be a literal or a module constant of the file, tuple-unpacked ones included.
+
+    Not seen, on purpose:
+
+    * ``os.environ["X"]`` -- the issue's near miss. It has no default and fails loudly; the names
+      read only this way are set by the test or harness that reads them.
+    * ``setdefault`` -- a name the file supplies itself (see ``_self_provided_names``).
+    * ``environ.pop`` and ``"X" in os.environ`` -- removal and presence, not a setting with a default.
+    * ``.get`` on a mapping handed in by a caller -- cannot be told from any other dict.
+    * a loop over a table of names -- the table may be built from other tables or another file.
+    * a name held in a local variable, an argument or an attribute -- needs data flow, not one node.
+    * a computed name (f-string) -- one spelling stands for an open set of variables.
+    * a constant or wrapper imported from another file -- one file is read at a time.
+    * ``alias="AUTOBOT_*"`` on a settings model -- ``env_aliases_are_registered_17419_test.py``.
     """
     try:
-        source = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    except (OSError, UnicodeDecodeError, SyntaxError):
         return []
 
-    try:
-        tree = ast.parse(source, filename=str(path))
-    except SyntaxError:
-        return []
+    constants = _module_constants(tree)
+    self_provided = _self_provided_names(tree, constants)
+    readers = _env_reader_names()
+    spellings = _environ_get_spellings(tree)
+    wrappers = _local_wrappers(tree, readers, spellings)
 
     results: list[tuple[int, str]] = []
-    self_provided = _self_provided_names(tree)
-    readers = _env_reader_names()
-
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
+        if not isinstance(node, ast.Call) or not node.args:
             continue
-
-        func = node.func
-
-        # os.getenv("AUTOBOT_...") / getenv("AUTOBOT_...") and the env_utils
-        # helpers, all of which take the variable name as their first argument.
-        name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
-        if name != "getenv" and name not in readers:
+        if not (_is_env_read(node, readers, spellings) or _calls_local_wrapper(node, wrappers)):
             continue
-
-        if not node.args:
-            continue
-
-        first_arg = node.args[0]
-        if not isinstance(first_arg, ast.Constant):
-            continue
-        if not isinstance(first_arg.value, str):
-            continue
-        if not first_arg.value.startswith("AUTOBOT_"):
-            continue
-
-        if first_arg.value in self_provided:
-            continue
-
-        results.append((node.lineno, first_arg.value))
-
+        name = _variable_name(node.args[0], constants)
+        if name and name.startswith("AUTOBOT_") and name not in self_provided:
+            results.append((node.lineno, name))
     return results
 
 
@@ -271,7 +343,9 @@ HOOK_ID = "env-vars-documented"
 #: What this hook looks at, stated wherever it reports so a green run is not read as wider (#17419).
 #: Variables bound by an ``alias="AUTOBOT_*"`` on an SSOT settings model are outside it; they are
 #: reconciled with the registry by ``repo_tests/env_planes_agree_on_defaults_17419_test.py``.
-POPULATION = "AUTOBOT_* os.getenv()/env-helper call sites only, not every AUTOBOT_* variable the SSOT models declare"
+POPULATION = (
+    "AUTOBOT_* os.getenv()/os.environ.get()/env-helper call sites, not every AUTOBOT_* variable the SSOT models declare"
+)
 
 
 def _discover_python_files(repo_root: Path) -> list[str]:

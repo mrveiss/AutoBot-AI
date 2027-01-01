@@ -6,201 +6,76 @@
 /**
  * RTL Startup Tests for usePreferences
  *
- * Verifies that the locale initialization path correctly propagates the
- * persisted language preference to the document dir and lang attributes
- * via setLocale().
- *
- * Issue #1510: Add automated RTL layout tests
- * Fix #2641: Vitest config sets mockReset:true which strips mockImplementation
- *   between tests.  The mock factory creates bare vi.fn() stubs that lose their
- *   implementation.  Fix: use a plain function (not vi.fn) inside the mock
- *   factory so mockReset does not affect it, or re-apply implementation in
- *   beforeEach.  We use the plain-function approach for simplicity.
+ * The stored language must reach html[dir] and html[lang] through the real
+ * usePreferences() and the real i18n module (#1510, #24230).
  */
-
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-
-// ── Constants ────────────────────────────────────────────────────────────────
-
-// RTL locales (must match src/i18n/locales/*.json _meta.dir values)
-const RTL_LOCALES = new Set(['ar', 'he', 'fa', 'ur'])
-const STORAGE_KEY = 'autobot-preferences'
-const DEFAULT_LANGUAGE = 'en'
-
-// ── Shared state ─────────────────────────────────────────────────────────────
-
-let lastSetLocaleCall: string | null = null
-
-// ── setLocale implementation (survives Vitest mockReset) ─────────────────────
-
-/**
- * Plain function that replicates what the real setLocale does for DOM
- * attributes.  Because this is NOT a vi.fn(), Vitest's mockReset:true
- * config cannot strip its implementation between tests (#2641).
- */
-function setLocaleImpl(locale: string): Promise<void> {
-  lastSetLocaleCall = locale
-  const dir = RTL_LOCALES.has(locale) ? 'rtl' : 'ltr'
-  document.documentElement.setAttribute('dir', dir)
-  document.documentElement.setAttribute('lang', locale)
-  return Promise.resolve()
-}
-
-// ── Module-level mocks ────────────────────────────────────────────────────────
+import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest'
+import {
+  COLD_IMPORT_MS, LOCALE_LOAD, htmlAttr, restoreBrowserLanguages, setBrowserLanguages, visit,
+} from './preferencesVisit'
 
 vi.mock('@/utils/ApiClient', () => ({
   default: {
-    get: vi.fn().mockResolvedValue({ data: null }),
-    put: vi.fn().mockResolvedValue({}),
+    get: () => Promise.resolve({}),
+    put: () => Promise.resolve({}),
+    patch: () => Promise.resolve({}),
   },
 }))
+vi.mock('../useThemeRegistry', () => ({ fetchInstalledThemes: () => Promise.resolve([]) }))
 
-vi.mock('@/utils/debugUtils', () => ({
-  createLogger: () => ({
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-  }),
-}))
-
-/**
- * Mock @/i18n.  The setLocale export delegates to setLocaleImpl (a plain
- * function) so that Vitest's automatic mockReset between tests does not
- * strip the DOM-mutation behavior.
- */
-vi.mock('@/i18n', () => ({
-  setLocale: (locale: string) => setLocaleImpl(locale),
-  loadLocaleMessages: vi.fn().mockResolvedValue(true),
-  getLocaleDir: (locale: string) =>
-    RTL_LOCALES.has(locale) ? 'rtl' : 'ltr',
-  default: {
-    global: {
-      locale: { value: 'en' },
-      availableLocales: ['en'],
-      setLocaleMessage: vi.fn(),
-    },
-  },
-}))
-
-// ── Helpers ────────────────────────────────────────────────────────────────────
-
-/**
- * Replicate the usePreferences initialization logic:
- * Read language from localStorage, then call the mocked setLocale.
- * Matches loadPreferences() + setLocale(language.value) in usePreferences.ts.
- */
-async function simulatePreferencesInit(): Promise<void> {
-  const { setLocale } = await import('@/i18n')
-
-  let lang = DEFAULT_LANGUAGE
-  const stored = localStorage.getItem(STORAGE_KEY)
-  if (stored) {
-    try {
-      const parsed = JSON.parse(stored)
-      lang = parsed.language
-        || localStorage.getItem('autobot-language')
-        || DEFAULT_LANGUAGE
-    } catch {
-      lang = DEFAULT_LANGUAGE
-    }
-  } else {
-    lang = localStorage.getItem('autobot-language') || DEFAULT_LANGUAGE
-  }
-
-  setLocale(lang)
+/** Load the page with `language` in the saved preferences and wait until it is shown. */
+async function visitWithPreference(language: string): Promise<void> {
+  localStorage.setItem('autobot-preferences', JSON.stringify({ language }))
+  await visit()
+  await vi.waitFor(() => expect(htmlAttr('lang')).toBe(language), LOCALE_LOAD)
 }
 
-/**
- * Seed localStorage and simulate the usePreferences initialization path.
- */
-async function freshUsePreferences(
-  storedPrefs: Record<string, string> | null,
-  languageKey: string | null,
-): Promise<void> {
+beforeAll(async () => {
+  await Promise.all([
+    import('../usePreferences'),
+    import('@/i18n/locales/en.json'),
+    import('@/i18n/locales/ar.json'),
+    import('@/i18n/locales/he.json'),
+    import('@/i18n/locales/fa.json'),
+    import('@/i18n/locales/ur.json'),
+    import('@/i18n/locales/de.json'),
+  ])
+}, COLD_IMPORT_MS)
+
+beforeEach(() => {
   localStorage.clear()
-  if (storedPrefs !== null) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(storedPrefs))
-  }
-  if (languageKey !== null) {
-    localStorage.setItem('autobot-language', languageKey)
-  }
+  document.documentElement.removeAttribute('dir')
+  document.documentElement.removeAttribute('lang')
+  setBrowserLanguages('en')
+})
 
-  await simulatePreferencesInit()
-}
-
-// ── Test suite ────────────────────────────────────────────────────────────────
+afterAll(restoreBrowserLanguages)
 
 describe('usePreferences startup RTL behavior', () => {
-  beforeEach(() => {
-    lastSetLocaleCall = null
-    document.documentElement.removeAttribute('dir')
-    document.documentElement.removeAttribute('lang')
-    localStorage.clear()
+  it.each(['ar', 'he', 'fa', 'ur'])('sets dir=rtl and lang when the stored language is %s', async (language) => {
+    await visitWithPreference(language)
+    expect(htmlAttr('dir')).toBe('rtl')
   })
 
-  // ── RTL startup ────────────────────────────────────────────────────────────
-
-  it('sets dir=rtl when stored language is ar', async () => {
-    await freshUsePreferences({ language: 'ar' }, null)
-    expect(document.documentElement.getAttribute('dir')).toBe('rtl')
+  it.each(['en', 'de'])('sets dir=ltr and lang when the stored language is %s', async (language) => {
+    await visitWithPreference(language)
+    expect(htmlAttr('dir')).toBe('ltr')
   })
 
-  it('sets dir=rtl when stored language is he', async () => {
-    await freshUsePreferences({ language: 'he' }, null)
-    expect(document.documentElement.getAttribute('dir')).toBe('rtl')
+  it('reads the autobot-language key when autobot-preferences is absent', async () => {
+    localStorage.setItem('autobot-language', 'ar')
+    await visit()
+    expect(htmlAttr('dir')).toBe('rtl')
+    expect(htmlAttr('lang')).toBe('ar')
   })
 
-  it('sets dir=rtl when stored language is fa', async () => {
-    await freshUsePreferences({ language: 'fa' }, null)
-    expect(document.documentElement.getAttribute('dir')).toBe('rtl')
+  it('defaults to ltr when nothing is stored and the browser reads left to right', async () => {
+    await visit()
+    expect(htmlAttr('dir')).toBe('ltr')
   })
 
-  it('sets dir=rtl when stored language is ur', async () => {
-    await freshUsePreferences({ language: 'ur' }, null)
-    expect(document.documentElement.getAttribute('dir')).toBe('rtl')
-  })
-
-  // ── LTR startup ────────────────────────────────────────────────────────────
-
-  it('sets dir=ltr when stored language is en', async () => {
-    await freshUsePreferences({ language: 'en' }, null)
-    expect(document.documentElement.getAttribute('dir')).toBe('ltr')
-  })
-
-  it('sets dir=ltr when stored language is de', async () => {
-    await freshUsePreferences({ language: 'de' }, null)
-    expect(document.documentElement.getAttribute('dir')).toBe('ltr')
-  })
-
-  // ── Fallback path: autobot-language key only ───────────────────────────────
-
-  it('reads autobot-language key as fallback when autobot-preferences is absent', async () => {
-    await freshUsePreferences(null, 'ar')
-    expect(document.documentElement.getAttribute('dir')).toBe('rtl')
-  })
-
-  it('defaults to ltr when no stored preferences exist', async () => {
-    await freshUsePreferences(null, null)
-    expect(document.documentElement.getAttribute('dir')).toBe('ltr')
-  })
-
-  // ── lang attribute ────────────────────────────────────────────────────────
-
-  it('sets lang=ar on html element when stored language is ar', async () => {
-    await freshUsePreferences({ language: 'ar' }, null)
-    expect(document.documentElement.getAttribute('lang')).toBe('ar')
-  })
-
-  it('sets lang=en on html element when stored language is en', async () => {
-    await freshUsePreferences({ language: 'en' }, null)
-    expect(document.documentElement.getAttribute('lang')).toBe('en')
-  })
-
-  // ── setLocale() called on init ─────────────────────────────────────────────
-
-  it('calls setLocale() during initialization', async () => {
-    await freshUsePreferences({ language: 'ar' }, null)
-    expect(lastSetLocaleCall).toBe('ar')
+  it('stores the saved-preference language as the choice during initialization', async () => {
+    await visitWithPreference('ar')
+    expect(localStorage.getItem('autobot-language')).toBe('ar')
   })
 })
