@@ -13,7 +13,7 @@ import structlog
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from npu_model_manager import NPUModelManager
+from npu_model_manager import ModelPathRefused, NPUModelManager
 from pydantic import BaseModel, Field
 
 # Configure structured logging
@@ -163,7 +163,11 @@ async def load_model(request: ModelLoadRequest):
     if not model_manager:
         raise HTTPException(status_code=503, detail="Model manager not initialized")
 
-    success = await model_manager.load_model(request.model_id, request.load_config)
+    try:
+        success = await model_manager.load_model(request.model_id, request.load_config)
+    except ModelPathRefused as e:
+        logger.warning("Refused a model load", model_id=request.model_id, reason=str(e))
+        raise HTTPException(status_code=400, detail="A model file is loaded from the model folder only") from e
 
     if success:
         return {"status": "success", "model_id": request.model_id}

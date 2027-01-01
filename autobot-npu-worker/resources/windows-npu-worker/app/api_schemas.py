@@ -43,11 +43,9 @@ class NPUTaskResponse(BaseModel):
 
 
 class WorkerModelSettings(BaseModel):
-    """What of a model's configuration this worker can apply; anything else is refused, not dropped (#24440)."""
+    """A model's configuration on this worker: it can apply none, so any is refused and not dropped (#24440)."""
 
     model_config = ConfigDict(extra="forbid")
-
-    optimization_level: str = "balanced"
 
 
 class WorkerModelLoadRequest(BaseModel):

@@ -224,3 +224,25 @@ async def test_a_removed_worker_leaves_no_note_and_no_count(monkeypatch):
     await manager.remove_worker(_ID)
 
     assert await probe_record(manager) == {}
+
+
+async def test_a_container_worker_is_asked_about_its_text_model_only(monkeypatch, tmp_path):
+    manager, http = await _container(monkeypatch, tmp_path, "llama3", None)
+    await manager._worker_clients[_ID].load_model(_MODEL)
+
+    for _ in range(8):  # the model is picked at random
+        await manager._pulse_check_worker(_ID)
+
+    assert [body["model_id"] for body in http.bodies[1:]] == ["llama3"] * 8
+
+
+async def test_an_unsent_canary_leaves_a_run_of_failures_alone(monkeypatch, tmp_path):
+    manager, http = await _container(monkeypatch, tmp_path, "llama3", None)
+    manager._pulse_canaries["default"]["probe_mode"] = "embedding"  # a vector is asked, which it does not make
+    await manager.redis_client.hset(f"npu:worker:{_ID}:probe", "failures", 2)
+
+    await manager._pulse_check_worker(_ID)
+
+    assert [method for method, _, _ in http.calls] == ["GET", "GET"]
+    assert (await _shown(manager))[1] == "Not probed: the worker returns no vectors for llama3"
+    assert await _failures(manager) == "2"

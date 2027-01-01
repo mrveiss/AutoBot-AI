@@ -339,7 +339,7 @@ class WorkerRoutesMixin:
         @self.app.post("/models/load", dependencies=MAIN_HOST_ONLY)
         async def load(request: WorkerModelLoadRequest):
             try:
-                await self.load_and_optimize_model(request.model_id, request.settings.optimization_level)
+                await self.load_and_optimize_model(request.model_id)
             except Exception as e:
                 logger.error("Model load failed for %s: %s", request.model_id, e)
                 raise HTTPException(status_code=500, detail="Model load failed") from e

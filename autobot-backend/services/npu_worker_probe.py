@@ -29,6 +29,7 @@ from typing import Any, Mapping, NamedTuple
 from uuid import uuid4
 
 from autobot_shared.embedding_model import is_embedding_model_id
+from autobot_shared.npu.worker_requests import EMBED, GENERATE, takes_in
 from autobot_shared.npu_worker_report import reported_loaded_models
 
 #: How long the worker has to say which models are loaded.
@@ -56,11 +57,14 @@ async def model_to_probe(client: Any) -> tuple[str | None, str | None]:
     models = reported_loaded_models(health)
     if not models:
         return None, "the worker reports no loaded model"
-    if health.get("platform") == "windows":  # it makes vectors and generates no text, whatever it lists
-        models = [model for model in models if is_embedding_model_id(model)]
-        if not models:
-            return None, "the worker generates no text and has no embedding model loaded"
-    return random.choice(models), None  # nosec B311  # which model a health check asks, not security
+    if health.get("platform") == "windows" and "task_types" not in health:
+        health = {**health, "task_types": [EMBED]}  # an older installed worker: vectors, and no text
+    able = [model for model in models if takes_in(health, EMBED if is_embedding_model_id(model) else GENERATE)]
+    if not able:
+        if takes_in(health, GENERATE):
+            return None, f"the worker returns no vectors for {models[0]}"
+        return None, "the worker generates no text and has no embedding model loaded"
+    return random.choice(able), None  # nosec B311  # which model a health check asks, not security
 
 
 async def canary_failure(client: Any, model_id: str, canary: Mapping[str, Any], timeout_s: float) -> CanaryOutcome:

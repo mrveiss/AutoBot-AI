@@ -4,14 +4,16 @@
 # Author: mrveiss
 """The backend and the two NPU workers agree on loading a model and on who takes which task (#24440)."""
 
-from unittest.mock import AsyncMock, patch
+import asyncio
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 import npu_integration  # registers how a request to a worker is signed
 from autobot_shared.npu import NPUWorkerPool, worker_requests
 from autobot_shared.npu.integration import WorkerState
-from services import npu_worker_pairing, npu_worker_routing
+from models.npu_models import WorkerStatus
+from services import load_balancer, npu_worker_pairing, npu_worker_routing
 from services.npu_client import NPUClient
 from testkit.npu_worker_http import (
     LetterManager,
@@ -54,24 +56,24 @@ def _in_the_windows_worker(monkeypatch):
         yield
 
 
-async def test_the_windows_worker_takes_a_signed_load_with_its_setting(_in_the_windows_worker):
+async def test_the_windows_worker_takes_a_signed_load(_in_the_windows_worker):
     worker = windows_worker(LetterManager())
     client, _ = _client(worker.app)
 
-    answer = await client.load_model(_MODEL, model_settings={"optimization_level": "speed"})
-
-    assert answer == {"status": "success", "model_id": _MODEL, "mock": False}
-    assert worker.loaded_models[_MODEL]["optimization_level"] == "speed"
+    assert await client.load_model(_MODEL) == {"status": "success", "model_id": _MODEL, "mock": False}
+    assert _MODEL in worker.loaded_models
 
 
-async def test_the_windows_worker_refuses_a_setting_it_cannot_apply(_in_the_windows_worker):
+@pytest.mark.parametrize("setting", ["optimization_level", "model_path"])
+async def test_the_windows_worker_applies_no_setting_and_says_so(_in_the_windows_worker, setting):
     worker = windows_worker(LetterManager())
-    client, _ = _client(worker.app)
+    client, http = _client(worker.app)
 
-    answer = await client.load_model(_MODEL, model_settings={"model_path": "somewhere"})
+    answer = await client.load_model(_MODEL, model_settings={setting: "speed"})
 
-    assert answer["success"] is False
-    assert worker.loaded_models == {}
+    assert answer == {"success": False, "error": f"body.model_config.{setting}: Extra inputs are not permitted"}
+    assert http.calls[-1] == ("POST", "/models/load", 422)
+    assert worker.loaded_models == {}  # the code that loads was not reached
 
 
 async def test_a_load_signed_with_another_key_is_refused(monkeypatch, _in_the_windows_worker):
@@ -86,11 +88,48 @@ async def test_a_load_signed_with_another_key_is_refused(monkeypatch, _in_the_wi
 async def test_the_container_worker_hands_the_settings_to_the_code_that_loads(monkeypatch, tmp_path):
     server, _ = container_worker(monkeypatch, tmp_path)
     client, _ = _client(server.app)
+    settings = {"model_path": str(tmp_path / "own" / "model.xml"), "precision": "FP16"}
 
-    answer = await client.load_model(_MODEL, model_settings={"model_path": "somewhere"})
+    answer = await client.load_model(_MODEL, model_settings=settings)
 
     assert answer == {"status": "success", "model_id": _MODEL}
-    assert server.model_manager.loaded_models[_MODEL]["config"] == {"model_path": "somewhere"}
+    assert server.model_manager.loaded_models[_MODEL]["config"] == settings
+
+
+@pytest.mark.parametrize("way", ["absolute", "dots", "symlink", "model-id"])
+async def test_the_container_worker_loads_a_file_from_the_model_folder_only(monkeypatch, tmp_path, way):
+    folder, outside = tmp_path / "models", tmp_path / "outside.xml"
+    await asyncio.to_thread(folder.mkdir)
+    await asyncio.to_thread(outside.write_text, "<xml/>", encoding="utf-8")
+    server, module = container_worker(monkeypatch, folder)
+    monkeypatch.setattr(module, "OPENVINO_AVAILABLE", way == "model-id")  # that one is found by looking for files
+    server.model_manager.core = MagicMock(available_devices=[])
+    await asyncio.to_thread((folder / "link.xml").symlink_to, outside)
+    path = {"absolute": outside, "dots": folder / ".." / "outside.xml", "symlink": folder / "link.xml"}.get(way)
+    client, http = _client(server.app)
+
+    model_id = "../outside" if way == "model-id" else _MODEL
+    answer = await client.load_model(model_id, model_settings={"model_path": str(path)} if path else None)
+
+    assert answer == {"success": False, "error": "A model file is loaded from the model folder only"}
+    assert http.calls[-1] == ("POST", "/models/load", 400)
+    assert server.model_manager.loaded_models == {}
+    server.model_manager.core.compile_model.assert_not_called()
+
+
+async def test_a_load_follows_no_redirect(monkeypatch):
+    monkeypatch.setattr(worker_requests, "_sign", AsyncMock(return_value={}))
+    health = MagicMock(status=200, json=AsyncMock(return_value={"pairing_instance": "i"}))
+    moved = MagicMock(status=307, json=AsyncMock(side_effect=ValueError("no body")))
+    for response in (health, moved):
+        response.__aenter__.return_value = response
+    http = MagicMock(get=AsyncMock(return_value=health), post=AsyncMock(return_value=moved))
+
+    answer = await worker_requests.post_model_load(http, _URL, {"model_id": _MODEL})
+
+    assert answer == {"success": False, "error": "The worker answered with a redirect"}
+    assert http.get.await_args.kwargs["allow_redirects"] is False
+    assert http.post.await_args.kwargs["allow_redirects"] is False
 
 
 @pytest.mark.parametrize("task", ["text_analysis", "knowledge_processing"])
@@ -136,6 +175,41 @@ async def test_the_pool_picks_a_worker_that_takes_the_task(tmp_path):
 
     assert (await pool.execute_task("text_analysis", {}))["url"] == _WRITES
     assert (await pool.execute_task("embedding_batch", {}))["url"] == _SEARCHES
+
+
+async def test_a_worker_the_pool_learns_takes_no_such_task_is_charged_nothing(tmp_path):
+    pool = _pool(tmp_path, _SEARCHES, _WRITES)  # nothing is listed yet: the client learns it when it asks
+    pool.workers[_SEARCHES].client.offload_heavy_processing.return_value = worker_requests.not_taken("text_analysis")
+    excluded: set[str] = set()
+
+    result = await pool._execute_on_worker(pool.workers[_SEARCHES], "text_analysis", {}, 0, excluded)
+
+    assert result is None and excluded == {_SEARCHES}
+    assert pool.workers[_SEARCHES].failures == 0
+    assert (await pool.execute_task("text_analysis", {}))["url"] == _WRITES
+
+
+@pytest.mark.parametrize("takers", [1, 0], ids=["another-takes-it", "none-takes-it"])
+async def test_the_load_balancer_goes_on_past_a_worker_that_takes_no_such_task(monkeypatch, takers):
+    answers = {_SEARCHES: worker_requests.not_taken("text_analysis"), _WRITES: {"success": True}}
+    if not takers:
+        answers[_WRITES] = answers[_SEARCHES]
+    monkeypatch.setattr(load_balancer, "publish_event", AsyncMock())
+    monkeypatch.setattr(
+        load_balancer,
+        "NPUWorkerClient",
+        lambda npu_endpoint: AsyncMock(offload_heavy_processing=AsyncMock(return_value=answers[npu_endpoint])),
+    )
+    balancer = load_balancer.NPULoadBalancer()
+    for url in (_SEARCHES, _WRITES):
+        balancer._workers[url] = load_balancer.Worker(worker_id=url, endpoint=url, status=WorkerStatus.ONLINE)
+    balancer._workers[_SEARCHES].current_load = 1  # the place it was selected into
+
+    result = await balancer.submit_task(_SEARCHES, "text_analysis", {})
+
+    assert result == ({"success": True} if takers else answers[_SEARCHES])
+    workers = balancer._workers.values()
+    assert [(w.current_load, w.total_tasks_failed) for w in workers] == [(0, 0), (0, 0)]
 
 
 async def test_the_pool_says_when_no_worker_takes_the_task(tmp_path):

@@ -423,13 +423,8 @@ class NPULoadBalancer:
         with self._workers_lock:
             return list(self._workers.values())
 
-    async def select_worker(self) -> Worker | None:
-        """
-        Select best worker for new task using configured strategy.
-
-        Returns:
-            Selected worker or None if no worker available
-        """
+    async def select_worker(self, exclude: frozenset[str] = frozenset()) -> Worker | None:
+        """The configured strategy's worker for a new task, none of *exclude*; None when none is available."""
         async with self._selection_lock:
             # CRITICAL: Snapshot workers under lock to prevent race conditions
             with self._workers_lock:
@@ -444,7 +439,7 @@ class NPULoadBalancer:
                 worker.check_circuit_breaker_recovery()
 
             # Use strategy to select worker
-            selected = self._strategy.select_worker(workers)
+            selected = self._strategy.select_worker([w for w in workers if w.worker_id not in exclude])
 
             if selected:
                 selected.current_load += 1
@@ -463,6 +458,7 @@ class NPULoadBalancer:
         task_type: str,
         task_data: Metadata,
         max_retries: int = RetryConfig.MIN_RETRIES,
+        tried: frozenset[str] = frozenset(),
     ) -> Metadata:
         """Submit task to specific worker with retry logic. Ref: #1088."""
         worker = self.get_worker(worker_id)
@@ -486,16 +482,19 @@ class NPULoadBalancer:
             if result.get("success"):
                 worker.record_success()
                 await self._emit_worker_status_change(worker, "task_completed")
-            elif not result.get("not_sent"):  # a task the worker takes none of is no fault of it (#24440)
+            elif result.get("not_sent"):  # a task the worker takes none of is no fault of it (#24440)
+                return await self._submit_elsewhere(worker, task_type, task_data, max_retries, tried) or result
+            else:
                 worker.record_failure(self._circuit_breaker_threshold, self._circuit_breaker_timeout)
                 await self._emit_worker_status_change(worker, "task_failed")
 
                 # Retry on different worker if configured
                 if max_retries > 0 and result.get("fallback"):
                     logger.info(f"Retrying task on different worker (retries left: {max_retries})"),
-                    alternative = await self.select_worker()
+                    alternative = await self.select_worker(tried)
                     if alternative and alternative.worker_id != worker_id:
-                        return await self.submit_task(alternative.worker_id, task_type, task_data, max_retries - 1)
+                        again = (alternative.worker_id, task_type, task_data, max_retries - 1, tried)
+                        return await self.submit_task(*again)
 
             return result
 
@@ -507,26 +506,22 @@ class NPULoadBalancer:
         finally:
             await client.close()
 
+    async def _submit_elsewhere(
+        self, worker: Worker, task_type: str, task_data: Metadata, max_retries: int, tried: frozenset[str]
+    ) -> Metadata | None:
+        """Give back the place on a worker that was sent nothing, and try one not tried yet; None when none is left."""
+        worker.current_load = max(0, worker.current_load - 1)
+        tried = tried | {worker.worker_id}
+        other = await self.select_worker(tried)
+        return await self.submit_task(other.worker_id, task_type, task_data, max_retries, tried) if other else None
+
     async def get_worker_status(self, worker_id: str) -> Metadata | None:
-        """
-        Get status of specific worker.
-
-        Args:
-            worker_id: Worker ID
-
-        Returns:
-            Worker status dictionary or None if not found
-        """
+        """One worker's status; None when there is no such worker."""
         worker = self.get_worker(worker_id)
         return worker.to_dict() if worker else None
 
     async def get_all_workers_status(self) -> List[Metadata]:
-        """
-        Get status of all workers.
-
-        Returns:
-            List of worker status dictionaries
-        """
+        """The status of every registered worker."""
         # CRITICAL: Snapshot workers under lock to prevent race conditions
         with self._workers_lock:
             workers = list(self._workers.values())

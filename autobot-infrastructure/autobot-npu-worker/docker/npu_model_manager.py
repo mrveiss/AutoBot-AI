@@ -35,6 +35,10 @@ logger = logging.getLogger(__name__)
 _PREFETCH_THREAD_COUNT = 1
 
 
+class ModelPathRefused(ValueError):
+    """A load that names a file outside the model folder (#24440)."""
+
+
 class NPUModelManager:
     """
     Manages models optimized for Intel NPU.
@@ -146,6 +150,9 @@ class NPUModelManager:
         _compile_model_for_device when an IR file is found; returns a stub
         entry otherwise so callers always get a usable dict.
         """
+        if model_config.get("model_path"):  # refused with or without OpenVINO
+            self._in_model_dir(model_config["model_path"])
+
         if not OPENVINO_AVAILABLE or self.core is None:
             return self._make_stub_model_entry(model_id, model_config)
 
@@ -167,7 +174,7 @@ class NPUModelManager:
         """
         explicit = model_config.get("model_path")
         if explicit:
-            p = Path(explicit)
+            p = self._in_model_dir(explicit)
             if p.exists():
                 return p
             logger.warning("Explicit model_path not found: %s", p)
@@ -178,9 +185,20 @@ class NPUModelManager:
         ]
         for candidate in candidates:
             if candidate.exists():
-                return candidate
+                return self._in_model_dir(candidate)  # the model ID comes from the request too
 
         return None
+
+    def _in_model_dir(self, path: Any) -> Path:
+        """*path* resolved, symlinks and ``..`` included, when it lies in the model folder."""
+        try:
+            resolved = Path(path).resolve()
+            inside = resolved.is_relative_to(self.model_cache_dir.resolve())
+        except (TypeError, ValueError, OSError) as e:
+            raise ModelPathRefused("not a path") from e
+        if not inside:
+            raise ModelPathRefused("outside the model folder")
+        return resolved
 
     def _make_stub_model_entry(self, model_id: str, model_config: Dict[str, Any]) -> Dict[str, Any]:
         """
@@ -236,6 +254,8 @@ class NPUModelManager:
             self.loaded_models[model_id] = entry
             logger.info("Loaded model %s on device %s", model_id, entry["device"])
             return True
+        except ModelPathRefused:
+            raise  # the request's fault, which the server answers as one
         except Exception as e:
             logger.error("Failed to load model %s: %s", model_id, e)
             return False

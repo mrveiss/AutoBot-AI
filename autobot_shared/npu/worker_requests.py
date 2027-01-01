@@ -88,17 +88,39 @@ async def post_model_load(http_client: Any, endpoint: str, payload: Dict[str, An
 
     The Windows worker accepts it only so; the container worker gives none and checks nobody.
     """
-    async with await http_client.get(f"{endpoint}/health") as health:
+    # No redirect is followed: the signed body would go to a host that was not asked for
+    async with await http_client.get(f"{endpoint}/health", allow_redirects=False) as health:
+        if 300 <= health.status < 400:
+            return _load_failed("The worker answered with a redirect")
         instance = (await health.json()).get("pairing_instance") or ""  # also given while it answers 503
     body = json.dumps(payload).encode("utf-8")
     headers = {"Content-Type": "application/json"}
     if instance and _sign:
         headers = await _sign("/models/load", body, instance)
-    async with await http_client.post(f"{endpoint}/models/load", data=body, headers=headers) as response:
+    url = f"{endpoint}/models/load"
+    async with await http_client.post(url, data=body, headers=headers, allow_redirects=False) as response:
+        if 300 <= response.status < 400:
+            return _load_failed("The worker answered with a redirect")
         answer = await response.json()
         if response.status == 200:
             return answer
-        return {"success": False, "error": answer.get("detail", "Model loading failed")}
+        return _load_failed(_detail_text(answer.get("detail")))
+
+
+def _load_failed(why: str) -> Dict[str, Any]:
+    return {"success": False, "error": why}
+
+
+def _detail_text(detail: Any) -> str:
+    """A worker's ``detail`` as one line: text as it is, a validation error's list by field and message."""
+    if isinstance(detail, list):
+        parts = [
+            f"{'.'.join(str(step) for step in item.get('loc', []))}: {item.get('msg', '')}"
+            for item in detail
+            if isinstance(item, dict)
+        ]
+        detail = "; ".join(parts)
+    return detail if isinstance(detail, str) and detail else "Model loading failed"
 
 
 #: What asks a worker for one answer: ``NPUWorkerClient.run_inference``.
