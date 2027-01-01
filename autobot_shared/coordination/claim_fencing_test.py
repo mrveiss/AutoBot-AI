@@ -15,6 +15,7 @@ FAMILY = fencing.FencedClaims("analytics", "t:run:", "t:last:", "t:inflight:", "
 SCOPE = "source:atlas"
 CLAIM, LAST = "t:run:source:atlas", "t:last:source:atlas"
 TTL_S, LAST_TTL_S, MARK_TTL_MS = 30, 3000, 60_000
+SHORT_MARK_TTL_MS = 1000
 WRITE = "return redis.call('set', K[1], A[1])"
 
 
@@ -123,6 +124,35 @@ async def test_a_marked_write_holds_the_scope_until_it_is_dropped(redis):
     await fencing.drop_inflight(redis, FAMILY, SCOPE, "a:1")
     assert await _acquire(redis, "b") == 1
     assert await fencing.mark_inflight(redis, FAMILY, SCOPE, "a", "a:2", MARK_TTL_MS) is None
+
+
+@pytest.mark.asyncio
+async def test_a_shorter_mark_does_not_shorten_the_life_of_a_longer_one(redis):
+    await _acquire(redis, "a")
+    await fencing.mark_inflight(redis, FAMILY, SCOPE, "a", "a:long", MARK_TTL_MS)
+    await fencing.mark_inflight(redis, FAMILY, SCOPE, "a", "a:short", SHORT_MARK_TTL_MS)
+    assert await redis.pttl(FAMILY.inflight_key(SCOPE)) > SHORT_MARK_TTL_MS
+    await fencing.drop_inflight(redis, FAMILY, SCOPE, "a:short")
+    await redis.delete(CLAIM)
+    assert await _acquire(redis, "b") == -1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ttl_s, last_ttl_s", [(0, LAST_TTL_S), (-1, LAST_TTL_S), (TTL_S, 0), (TTL_S, TTL_S - 1)])
+async def test_a_lifetime_that_would_fail_part_way_is_refused_and_writes_nothing(redis, ttl_s, last_ttl_s):
+    with pytest.raises(ValueError):
+        await fencing.acquire_fenced(redis, FAMILY, SCOPE, "a", ttl_s=ttl_s, last_ttl_s=last_ttl_s)
+    assert not await redis.exists(CLAIM) and not await redis.exists(LAST)
+    await redis.set(LAST, "a")
+    with pytest.raises(ValueError):
+        await fencing.renew_or_revive(redis, FAMILY, SCOPE, "a", ttl_s=ttl_s, last_ttl_s=last_ttl_s)
+    assert not await redis.exists(CLAIM) and await redis.ttl(LAST) == -1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("holder", ["", "   ", None])
+async def test_a_blank_holder_owns_nothing(redis, holder):
+    assert await fencing.owns(redis, FAMILY, SCOPE, holder) is False
 
 
 @pytest.mark.asyncio

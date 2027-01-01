@@ -71,11 +71,11 @@ local K, A = {unpack(KEYS, 3)}, {unpack(ARGV, 2)}
 """
 _UNGUARDED_LUA = "local K, A = KEYS, ARGV\n"
 # K = the scope's in-flight set; A = member, TTL in ms. Scores are expiry times on Redis's own clock, so workers
-# need no shared clock.
+# need no shared clock. The set's own lifetime is only ever extended: a shorter mark must not end a longer one.
 _MARK_BODY = """
 local t = redis.call('time')
 redis.call('zadd', K[1], t[1] * 1000 + math.floor(t[2] / 1000) + A[2], A[1])
-redis.call('pexpire', K[1], A[2])
+if redis.call('pttl', K[1]) < tonumber(A[2]) then redis.call('pexpire', K[1], A[2]) end
 return 1
 """
 
@@ -102,6 +102,12 @@ class FencedClaims:
         return f"{self.mark_prefix}{scope}"
 
 
+def _require_ttls(ttl_s: int, last_ttl_s: int) -> None:
+    """Refuse lifetimes that would fail a script part-way: Redis does not undo the writes made before."""
+    if ttl_s < 1 or last_ttl_s < ttl_s:
+        raise ValueError(f"need 1 <= ttl_s <= last_ttl_s; got ttl_s={ttl_s}, last_ttl_s={last_ttl_s}")
+
+
 async def acquire_fenced(
     redis: Any, family: FencedClaims, scope: str, holder: str, *, ttl_s: int, last_ttl_s: int
 ) -> int:
@@ -110,6 +116,7 @@ async def acquire_fenced(
     1 = claimed, 0 = held, -1 = free but a former holder's write is in flight.
     """
     require_holder(family.claim_prefix, holder)
+    _require_ttls(ttl_s, last_ttl_s)
     keys = (*family.owner_keys(scope), family.inflight_key(scope))
     return await redis.eval(_ACQUIRE_FENCED_LUA, len(keys), *keys, holder, ttl_s, last_ttl_s)
 
@@ -118,11 +125,14 @@ async def renew_or_revive(
     redis: Any, family: FencedClaims, scope: str, holder: str, *, ttl_s: int, last_ttl_s: int
 ) -> int:
     """Extend a held claim, or take a lapsed one again if nobody claimed since. 1 renewed, 2 revived, 0 superseded."""
+    _require_ttls(ttl_s, last_ttl_s)
     return await redis.eval(_REVIVE_LUA, 2, *family.owner_keys(scope), holder, ttl_s, last_ttl_s)
 
 
 async def owns(redis: Any, family: FencedClaims, scope: str, holder: str) -> bool:
     """Whether *holder* holds the claim, or it lapsed and *holder* is still its last owner. Read-only."""
+    if not isinstance(holder, str) or not holder.strip():
+        return False  # no claim and no record read as None, which must not match a holder of None
     claim, last_owner = family.owner_keys(scope)
     current = decode_redis_value(await redis.get(claim))
     if current is not None:
