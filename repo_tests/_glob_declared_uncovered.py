@@ -349,6 +349,7 @@ GLOB_RUN_BY_A_DEDICATED_WORKFLOW: dict[str, tuple[set[str], str, str]] = {
             "repo_tests/autobot_shared_one_route_23161_test.py",
             "repo_tests/frontend_url_served_by_19326_test.py",
             "repo_tests/one_static_data_copy_18556_test.py",
+            "repo_tests/service_port_homes_test.py",
             "repo_tests/service_units_set_logs_dir_20894_test.py",
         },
         _BUILT_GLOB_WORKFLOW,
