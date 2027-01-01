@@ -18,7 +18,7 @@ from media.audio import long_upload
 from media.embedding_input import RefusedMediaError, embedding_image, embedding_samples
 
 
-def _tone_wav(rate: int, seconds: float) -> bytes:
+def _mono_wav_bytes(rate: int, seconds: float) -> bytes:
     buffer = io.BytesIO()
     with wave.open(buffer, "wb") as out:
         out.setnchannels(1)
@@ -44,7 +44,7 @@ def limits(monkeypatch) -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("as_text", [False, True])
 async def test_a_wav_becomes_samples_at_the_model_rate(as_text) -> None:
-    data = _tone_wav(8000, 1.0)
+    data = _mono_wav_bytes(8000, 1.0)
 
     samples = await embedding_samples(base64.b64encode(data).decode() if as_text else data)
 
@@ -58,9 +58,9 @@ async def test_a_wav_becomes_samples_at_the_model_rate(as_text) -> None:
         b"",
         b"RIFF-corrupt",
         b"not audio at all",
-        _tone_wav(16000, 0.0),
-        _tone_wav(2000, 1.0),
-        _tone_wav(16000, 3.0),
+        _mono_wav_bytes(16000, 0.0),
+        _mono_wav_bytes(2000, 1.0),
+        _mono_wav_bytes(16000, 3.0),
         None,
     ],
     ids=["empty", "corrupt", "not-audio", "no-samples", "rate-too-low", "too-long", "none"],
