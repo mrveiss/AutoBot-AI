@@ -173,12 +173,13 @@ def test_the_matcher_discriminates():
 
 
 _CHROMA_RESOLVER = "autobot_shared/runtime_data_paths.py"
-#: Files allowed to spell it: held by another open branch (the entry goes when that lands), or a test's sample.
+#: Files allowed to spell it: held by another open branch (the entry goes when that lands), a test's sample, or a diagnostic.
 _CHROMA_ALLOWED = {
     "autobot-backend/code_intelligence/cross_language_patterns/detector.py": "#24570",
     "autobot-backend/config/defaults.py": "#24564",
     "autobot-backend/services/config_service.py": "#24564",
     "autobot-backend/utils/async_chromadb_client.py": "#24364",
+    "autobot-infrastructure/shared/scripts/analysis/analyze_chromadb_data.py": "reads the folder it is run in",
     "autobot-backend/services/knowledge/test_doc_indexer_populated_20886.py": "a test, named test_*",
 }
 _CHROMA_SPELLING = re.compile(r"(^|/)data/chromadb(/|$)")
