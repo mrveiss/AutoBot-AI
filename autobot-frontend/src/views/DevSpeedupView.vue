@@ -63,20 +63,36 @@ const statusLine = computed(() => {
   return t('views.devSpeedup.status.filesIndexed', { count: index.total_files_indexed })
 })
 
+/** Sources whose build gave no answer in time: it may still run, so another is not offered before a status read. */
+const maybeBuilding = ref<string[]>([])
+const awaitingStatus = computed(() => maybeBuilding.value.includes(statusSourceId.value))
+
 const buildLine = computed(() => {
+  if (awaitingStatus.value) return t('views.devSpeedup.status.buildTimedOut')
   const build = indexBuild.value
   if (build.status === 'idle') return ''
   if (build.status === 'running') return t('views.devSpeedup.status.building')
-  if (build.status === 'timeout') return t('views.devSpeedup.status.buildTimedOut')
   if (build.status === 'failed') return `${t('views.devSpeedup.status.buildFailed')} ${build.message}`.trim()
+  if (build.status !== 'done') return ''
+  if (!build.indexed && build.failed) return t('views.devSpeedup.status.buildAllFailed', { failed: build.failed })
   return t('views.devSpeedup.status.built', { indexed: build.indexed, skipped: build.skipped, failed: build.failed })
 })
+
+/** A status that was read lets a build be offered again. */
+async function handleCheck() {
+  const source = statusSourceId.value
+  await fetchStatus(source)
+  if (!indexStatus.value || !maybeBuilding.value.includes(source)) return
+  maybeBuilding.value = maybeBuilding.value.filter((id) => id !== source)
+  resetBuild()
+}
 
 /** Build, then read the status again so the page shows what is there now. */
 async function handleBuild() {
   const source = statusSourceId.value
   await buildIndex(source)
-  await fetchStatus(source)
+  if (indexBuild.value.status === 'timeout') maybeBuilding.value = [...maybeBuilding.value, source]
+  else await fetchStatus(source)
 }
 
 const indexedLanguages = computed(() => Object.entries(indexStatus.value?.search_index.languages ?? {}))
@@ -136,8 +152,8 @@ const templateCategories = computed(() => {
                 <option value="">{{ $t('views.devSpeedup.status.chooseSource') }}</option>
                 <option v-for="source in sources" :key="source.id" :value="source.id">{{ source.name }}</option>
               </select>
-              <BaseButton size="sm" class="status-check" :disabled="!statusSourceId || isStatusLoading || building" @click="fetchStatus(statusSourceId)">{{ $t('views.devSpeedup.status.check') }}</BaseButton>
-              <BaseButton size="sm" variant="ghost" class="index-build" :disabled="!statusSourceId || isStatusLoading || building" @click="handleBuild">
+              <BaseButton size="sm" class="status-check" :disabled="!statusSourceId || isStatusLoading || building" @click="handleCheck">{{ $t('views.devSpeedup.status.check') }}</BaseButton>
+              <BaseButton v-if="!awaitingStatus" size="sm" variant="ghost" class="index-build" :disabled="!statusSourceId || isStatusLoading || building" @click="handleBuild">
                 {{ hasIndex ? $t('views.devSpeedup.status.buildAgain') : $t('views.devSpeedup.status.build') }}
               </BaseButton>
             </div>

@@ -560,9 +560,9 @@ async def get_refactor_suggestions(request: CodeAnalyticsRequest, user=Depends(g
     specific refactoring opportunities for improved maintainability.
     """
     await authorize_source_access(request.source_id, user)  # outside the try: a 404 must stay a 404
-    root = await bind_root_to_source(request.source_id, request.root_path)  # the root must belong to the source
+    await bind_root_to_source(request.source_id, request.root_path)  # the root must belong to the source
     try:
-        logger.info("Generating refactor suggestions for: %s", root)
+        logger.info("Generating refactor suggestions for: %s", request.root_path)
 
         # Get declaration analysis (for future integration)
         await analyze_declarations(request, user)
@@ -571,7 +571,7 @@ async def get_refactor_suggestions(request: CodeAnalyticsRequest, user=Depends(g
         await find_code_duplicates(request, user)
 
         # Issue #665: module-level suggestions constant + response helper
-        content = build_refactor_response(root, list(REFACTOR_SUGGESTIONS))
+        content = build_refactor_response(request.root_path, list(REFACTOR_SUGGESTIONS))
         return JSONResponse(status_code=200, content=content)
 
     except HTTPException:

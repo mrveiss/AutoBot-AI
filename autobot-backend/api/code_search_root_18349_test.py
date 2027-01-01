@@ -60,3 +60,11 @@ def test_a_root_outside_the_source_is_refused(client, source, route) -> None:
 def test_a_root_inside_the_source_is_accepted(client, source, route) -> None:
     for root_path in (str(source), "pkg"):
         assert _post(client, route, root_path).status_code == 200
+
+
+@pytest.mark.parametrize("route", _ROUTES)
+def test_the_answer_does_not_hold_the_servers_path_of_the_checkout(client, source, route) -> None:
+    response = _post(client, route, "pkg")  # access to the source does not show where the server keeps it
+
+    assert response.status_code == 200
+    assert str(source) not in response.text

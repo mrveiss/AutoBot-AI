@@ -7239,7 +7239,8 @@
         "building": "Building the index...",
         "built": "Index built. Files indexed: {indexed}, skipped: {skipped}, failed: {failed}.",
         "buildFailed": "The index build failed.",
-        "buildTimedOut": "The build did not answer in time. The server may still be working; check the status later."
+        "buildTimedOut": "The build did not answer in time and may still be running. Check the status before building again.",
+        "buildAllFailed": "The index build failed: no file could be indexed. Files that failed: {failed}"
       }
     },
     "plugins": {

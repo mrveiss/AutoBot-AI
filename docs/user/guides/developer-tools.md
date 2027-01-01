@@ -56,6 +56,6 @@ The answer is one of:
 
 Each answer also says whether NPU acceleration is available.
 
-**Build the index** (or **Build it again**) indexes the whole chosen source, then reads the status again. The page says how many files were indexed, skipped and failed, or that the build failed. It replaces the stored index of that source only.
+**Build the index** (or **Build it again**) indexes the whole chosen source, then reads the status again. The page says how many files were indexed, skipped and failed, or that the build failed (also when no file could be indexed). When no answer comes in time, the build may still be running: press **Check status**, and the build button returns after that. It replaces the stored index of that source only.
 
 This is the index of the code search. It is not the index of Codebase Analytics and not the one the folder analyses use.

@@ -6,6 +6,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { ref } from 'vue'
+import { HttpError } from '@autobot/ui'
 import i18n from '@/i18n'
 
 const get = vi.hoisted(() => vi.fn())
@@ -95,6 +96,39 @@ describe('DevSpeedupView search index status', () => {
     )
     expect(wrapper.text()).toContain('Files indexed: 3, skipped: 1, failed: 2.')
     expect(wrapper.find('.status-line').text()).toBe('Files indexed: 3')
+  })
+
+  it('offers no second build after a time limit until the status was read', async () => {
+    answerWith(0)
+    const wrapper = await mountAndCheck()
+    post.mockRejectedValue(HttpError.withDetail(504, 'Gateway Timeout', 'timeout'))
+    const statusReads = () => get.mock.calls.filter(([url]) => String(url).includes('/dev-speedup/status')).length
+
+    await wrapper.find('.index-build').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.build-line').text()).toContain('may still be running')
+    expect(wrapper.find('.index-build').exists()).toBe(false)
+    expect(statusReads()).toBe(1)
+
+    await wrapper.find('.status-check').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.index-build').exists()).toBe(true)
+    expect(wrapper.find('.build-line').text()).toBe('')
+    expect(post).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not call a build that indexed no file built', async () => {
+    answerWith(0)
+    const wrapper = await mountAndCheck()
+    post.mockResolvedValue({ indexed_files: 0, skipped_files: 0, failed_files: 4 })
+
+    await wrapper.find('.index-build').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.build-line').text()).toContain('no file could be indexed. Files that failed: 4')
+    expect(wrapper.text()).not.toContain('Index built')
   })
 
   it('says that a build failed, without calling the server fault a reason', async () => {
