@@ -763,7 +763,7 @@ async def get_loop_runner(
         promotion_threshold=promotion_threshold,
         max_no_improvement_rounds=max_no_improvement_rounds,
     )
-    if replacing := _loop_flight.live(None):  # joined first: the old runner's pending variant is about to be replaced
+    while replacing := _loop_flight.live(None):  # joined first: the old runner is about to be replaced
         await _loop_flight.wait(replacing)
     while _needs_new_runner(llm_service):  # again when the build this call joined had no model
         await _loop_flight.run(None, build)
