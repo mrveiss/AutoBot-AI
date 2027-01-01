@@ -30,6 +30,11 @@ from each guarded file's own ``transformers`` requirement, and the tokenizers
 range that version declares comes from ``_TOKENIZERS_BY_TRANSFORMERS``. A
 transformers bump therefore moves the guard with it; only a *new* transformers
 series whose ``requires_dist`` changes needs a row added to that table.
+
+The same rule holds ``huggingface-hub`` (#24497): the ai-stack and npu-worker
+images asked for ``transformers>=5.26.0`` and ``huggingface-hub<2.0``, which
+exclude each other. Its files are not listed here; every tracked requirements
+file that names both packages is checked.
 """
 
 from __future__ import annotations
@@ -38,6 +43,8 @@ import re
 from pathlib import Path
 
 import pytest
+
+from tools.lint._scan_helpers import tracked_paths
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -53,6 +60,14 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 _TOKENIZERS_BY_TRANSFORMERS = (
     ((5, 2, 0), "<=0.23.0,>=0.22.0"),
     ((5, 16, 0), "<0.24.0,>=0.23.1"),
+)
+# The same for `huggingface-hub` (#24497), read from PyPI on 2027-01-01 over every
+# 5.x release: a row starts at each release that changes the requirement.
+_HUB_BY_TRANSFORMERS = (
+    ((5, 0, 0), "<2.0,>=1.3.0"),
+    ((5, 4, 0), "<2.0,>=1.5.0"),
+    ((5, 18, 0), "<3.0,>=1.31.0"),
+    ((5, 25, 0), "<3.0,>=2.4.0"),
 )
 # The highest transformers release whose `requires_dist` was checked (PyPI
 # newest 5.x, re-read 2026-12-14: 5.27.1). A floor above it has no row, so the
@@ -114,15 +129,15 @@ def _transformers_floor(text: str) -> tuple[int, ...]:
     return max(bounds)
 
 
-def _declared_by_transformers(text: str) -> list[tuple[str, tuple[int, ...]]]:
-    """The tokenizers range transformers declares for the version `text` resolves to."""
+def _declared_by_transformers(text: str, table=_TOKENIZERS_BY_TRANSFORMERS) -> list[tuple[str, tuple[int, ...]]]:
+    """The range in `table` transformers declares for the version `text` resolves to."""
     floor = _transformers_floor(text)
-    rows = [spec for start, spec in _TOKENIZERS_BY_TRANSFORMERS if start <= floor]
+    rows = [spec for start, spec in table if start <= floor]
     assert floor <= _VERIFIED_THROUGH, (
         f"transformers {'.'.join(map(str, floor))} is newer than the verified table — "
         "add its requires_dist row and bump _VERIFIED_THROUGH"
     )
-    assert rows, f"transformers {floor} predates _TOKENIZERS_BY_TRANSFORMERS — add its requires_dist row"
+    assert rows, f"transformers {floor} predates the requires_dist table — add its row"
     return _parse_specs(rows[-1])
 
 
@@ -332,3 +347,74 @@ def test_a_checkout_under_worktrees_is_still_scanned(tmp_path):
 
     assert _outside_excluded_dirs(root / "requirements.txt", root)
     assert not _outside_excluded_dirs(root / "venv" / "requirements.txt", root)
+
+
+_HUB_LINE = re.compile(r"^huggingface[-_.]hub(?![\w.-])(?:\[[^\]]*\])?(?P<spec>[^#;\n]*)", re.M | re.I)
+_TRANSFORMERS_LINE = re.compile(r"^transformers(?![\w.-])(?:\[[^\]]*\])?(?P<spec>[^#;\n]*)", re.M | re.I)
+_SHARED_INCLUDE_LINE = re.compile(r"^-c\s+\S*constraints/shared\.txt", re.M)
+
+
+def _requirement_texts() -> dict[str, str]:
+    """Every tracked requirements file outside the test fixtures, by repo-relative path."""
+    patterns = (":(glob)**/requirements*.txt", ":(glob)**/requirements*/*.txt")
+    paths = tracked_paths(_REPO_ROOT, *patterns, exclude=("repo_tests",))
+    return {path: (_REPO_ROOT / path).read_text(encoding="utf-8") for path in paths}
+
+
+def _hub_specs(text: str, shared: str) -> list[tuple[str, tuple[int, ...]]]:
+    """The hub bounds pip applies to `text`: its own, and the shared constraint's when it includes that."""
+    lines = [match.group("spec") for match in _HUB_LINE.finditer(text)]
+    if _SHARED_INCLUDE_LINE.search(text):
+        lines += [match.group("spec") for match in _HUB_LINE.finditer(shared)]
+    assert not any("~=" in line for line in lines), "this guard cannot read `~=`: write the range as >= and <"
+    return _parse_specs(",".join(lines))
+
+
+def _hub_is_excluded(text: str, shared: str) -> bool:
+    """Whether no hub version satisfies both the file and what its transformers declares."""
+    wanted = _hub_specs(text, shared)
+    specs = _parse_specs(",".join(m.group("spec") for m in _TRANSFORMERS_LINE.finditer(text)))
+    if any(op in (">=", "==", ">") for op, _ in specs):
+        ranges = [_declared_by_transformers(text.lower(), _HUB_BY_TRANSFORMERS)]
+    else:  # no floor: pip may pick any transformers, so any row will do
+        ranges = [_parse_specs(spec) for _, spec in _HUB_BY_TRANSFORMERS]
+    return bool(wanted) and not any(_intersects(wanted, declared) for declared in ranges)
+
+
+def _check_hub_ranges(texts: dict[str, str], shared: str) -> list[str]:
+    """The files naming both packages whose ranges exclude each other; fails if no file names both."""
+    both = {p: t for p, t in texts.items() if _HUB_LINE.search(t) and _TRANSFORMERS_LINE.search(t)}
+    assert both, "no requirements file names both huggingface-hub and transformers — FIX THE SWEEP"
+    return sorted(path for path, text in both.items() if _hub_is_excluded(text, shared))
+
+
+def test_no_manifest_asks_for_a_hub_range_its_transformers_excludes():
+    shared = (_REPO_ROOT / "constraints" / "shared.txt").read_text(encoding="utf-8")
+
+    excluded = _check_hub_ranges(_requirement_texts(), shared)
+
+    assert not excluded, (
+        f"huggingface-hub and transformers exclude each other in {excluded}: "
+        "pip installs nothing from such a file (#24497)"
+    )
+
+
+@pytest.mark.parametrize(
+    "hub_line,shared,excluded",
+    [
+        ("huggingface-hub>=1.33.0,<2.0", "", True),  # the #24497 pair
+        ("huggingface_hub>=2.6.0,<3.0", "", False),
+        ("huggingface-hub>=3.0", "", True),
+        ("huggingface-hub", "", False),
+        ("-c ../constraints/shared.txt\nhuggingface-hub", "huggingface-hub<2.0\n", True),
+    ],
+)
+def test_the_hub_rule_tells_an_excluding_range_from_an_admitted_one(hub_line, shared, excluded):
+    texts = {"requirements.txt": f"transformers>=5.26.0\n{hub_line}\n"}
+
+    assert _check_hub_ranges(texts, shared) == (["requirements.txt"] if excluded else [])
+
+
+def test_the_hub_rule_fails_when_it_examined_no_file():
+    with pytest.raises(AssertionError, match="FIX THE SWEEP"):
+        _check_hub_ranges({"requirements.txt": "transformers>=5.26.0\n"}, "")
