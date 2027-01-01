@@ -75,9 +75,13 @@ async def _chat_list_org(role):
 
 async def _chat_clear_checkpoints(role):
     redis = MagicMock(hgetall=AsyncMock(return_value={"org_id": "org-1"}))
-    with patch.object(session_posture, "authenticated_user", new=AsyncMock(return_value=_user(role))):
-        with patch("autobot_shared.redis_client.get_redis_client", new=AsyncMock(return_value=redis)):
-            return await _outcome(session_posture.validate_session_recovery("s1", MagicMock()))
+    gate = patch.multiple(
+        session_posture,
+        resolve_human_user=AsyncMock(return_value=_user(role)),
+        enforce_session_company=AsyncMock(),
+    )
+    with gate, patch("autobot_shared.redis_client.get_redis_client", new=AsyncMock(return_value=redis)):
+        return await _outcome(session_posture.validate_session_recovery("s1", MagicMock()))
 
 
 _SITES = [

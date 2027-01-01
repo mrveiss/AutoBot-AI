@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 import api.chat_sessions as chat_sessions
 import security.session_posture as session_posture
+from security.session_owner_errors import SessionOwnerUnreadable
 
 SID = "6a1d0b6f-2c3d-4e4f-9a01-1b2c3d4e5f60"
 OTHER_SID = "0b9e8d7c-6a5b-4c3d-8e2f-1a0b9c8d7e6f"
@@ -25,19 +26,27 @@ def _user(role: str, org: str | None = ORG, **extra) -> dict:
 
 @pytest.fixture
 def clear(monkeypatch):
-    """DELETE the checkpoints as *user*; *recorded* is the organisation on record for ``SID`` only."""
+    """DELETE the checkpoints as *user*; *recorded*, *company* and *damaged* describe ``SID`` only."""
     delete = AsyncMock(return_value=True)
     monkeypatch.setattr("chat_workflow.graph.delete_thread_checkpoints", delete)
     manager = MagicMock(get_session_company=AsyncMock(return_value=None))
     monkeypatch.setattr("utils.chat_utils.get_chat_history_manager", lambda _r: manager)
 
-    def _call(user, recorded: str | None = ORG, session_id: str = SID, company: str | None = None):
+    def _call(
+        user, recorded: str | None = ORG, session_id: str = SID, company: str | None = None, damaged=False, store=None
+    ):
         async def _context(key):
             return {"org_id": recorded} if recorded and key.endswith(SID) else {}
 
-        manager.get_session_company.return_value = company
+        async def _company(asked):
+            if damaged and asked == SID:
+                raise SessionOwnerUnreadable("unreadable")
+            return company if asked == SID else None
+
+        manager.get_session_company.side_effect = _company
         redis = MagicMock(hgetall=_context)
-        monkeypatch.setattr("autobot_shared.redis_client.get_redis_client", AsyncMock(return_value=redis))
+        factory = store or AsyncMock(return_value=redis)
+        monkeypatch.setattr("autobot_shared.redis_client.get_redis_client", factory)
         monkeypatch.setattr(session_posture, "resolve_human_user", AsyncMock(return_value=user))
         app = FastAPI()
         app.include_router(chat_sessions.router, prefix="/api")
@@ -92,9 +101,30 @@ def test_the_refusal_does_not_depend_on_the_session_existing(clear, role):
     assert (recorded.status_code, recorded.json()) == (unknown.status_code, unknown.json())
 
 
-@pytest.mark.parametrize("role", ["admin", "org_admin"])
-def test_a_chat_of_another_company_is_refused(clear, role):
-    assert clear(_user(role), company=OTHER_ORG).status_code == 403
+@pytest.mark.parametrize("state", [{"damaged": True}, {"company": OTHER_ORG}], ids=["damaged-chat", "other-company"])
+@pytest.mark.parametrize("role", ["admin", "superadmin"])
+def test_a_platform_admin_recovers_any_chat(clear, role, state):
+    assert clear(_user(role), **state).status_code == 200
+    clear.delete.assert_awaited_once_with(SID)
+
+
+@pytest.mark.parametrize("role", ["user", "org_admin"])
+def test_a_damaged_chat_is_refused_like_an_unknown_one(clear, role):
+    damaged = clear(_user(role), recorded=OTHER_ORG, damaged=True)
+    unknown = clear(_user(role), recorded=OTHER_ORG, session_id=OTHER_SID)
+    assert damaged.status_code == 403
+    assert (damaged.status_code, damaged.json()) == (unknown.status_code, unknown.json())
+    clear.delete.assert_not_awaited()
+
+
+def test_an_org_admin_is_refused_a_chat_of_another_company(clear):
+    assert clear(_user("org_admin"), company=OTHER_ORG).status_code == 403
+    clear.delete.assert_not_awaited()
+
+
+def test_an_unreachable_record_store_is_a_403(clear):
+    failing = AsyncMock(side_effect=ConnectionError("down"))
+    assert clear(_user("org_admin"), store=failing).status_code == 403
     clear.delete.assert_not_awaited()
 
 
