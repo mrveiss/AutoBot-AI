@@ -24,8 +24,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from autobot_shared.user_management.base_service import TenantContext
 from user_management.models import User
-from user_management.services.base_service import TenantContext
 from user_management.services.user_service import UserService
 
 

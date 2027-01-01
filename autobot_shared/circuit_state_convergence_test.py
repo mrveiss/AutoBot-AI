@@ -85,10 +85,18 @@ class TestForksConverged:
 
 def test_cross_module_identity_now_holds():
     """The bug the fork could cause: same member, different class, never equal."""
-    import sys
-
-    sys.path.insert(0, str(_REPO / "autobot-backend"))
-    from circuit_breaker import CircuitState as FromBreaker
+    from autobot_shared.circuit_breaker import CircuitState as FromBreaker
 
     assert FromBreaker is CircuitState
     assert FromBreaker.OPEN == CircuitState.OPEN
+
+
+def test_the_shared_breaker_imports_nothing_from_the_backend():
+    tree = ast.parse((_REPO / "autobot_shared" / "circuit_breaker.py").read_text(encoding="utf-8"))
+    roots = {
+        (n.module or "").split(".")[0] if isinstance(n, ast.ImportFrom) else a.name.split(".")[0]
+        for n in ast.walk(tree)
+        if isinstance(n, (ast.Import, ast.ImportFrom))
+        for a in (n.names if isinstance(n, ast.Import) else [n])
+    }
+    assert not roots & {"constants", "utils", "config", "services"}, roots

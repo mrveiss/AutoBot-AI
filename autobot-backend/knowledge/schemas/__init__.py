@@ -33,19 +33,19 @@ from knowledge.schemas.documents import (
     DocsWatcherControlResponse,
     DocsWatcherStatusResponse,
 )
-from knowledge.schemas.facts import (
-    AddFactResponse,
-    AddTextResponse,
-    AddUrlResponse,
-    AudioIngestResponse,
-    ClearAllResponse,
+from knowledge.schemas.entries import (
     FactByCategoryEntry,
     FactByKeyResponse,
     FactsByCategoryResponse,
     KnowledgeEntriesResponse,
     KnowledgeEntry,
-    ManPageSearchResponse,
-    QueryKnowledgeResponse,
+)
+from knowledge.schemas.ingestion import (
+    AddFactResponse,
+    AddTextResponse,
+    AddUrlResponse,
+    AudioIngestResponse,
+    ClearAllResponse,
     UploadFileResponse,
 )
 from knowledge.schemas.maintenance import (
@@ -114,6 +114,10 @@ from knowledge.schemas.population import (
     ScanManPagesResponse,
     TaskQueuedResponse,
     TaskStatusResponse,
+)
+from knowledge.schemas.query import (
+    ManPageSearchResponse,
+    QueryKnowledgeResponse,
 )
 from knowledge.schemas.rag import (
     AdvancedSearchRequest,

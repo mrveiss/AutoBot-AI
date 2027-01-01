@@ -47,7 +47,7 @@ except ImportError:
     PLAYWRIGHT_AVAILABLE = False
 from agents.browser.captcha_solve_first import cancel_escalation, solve_or_escalate
 from autobot_shared.logging_manager import get_logger
-from constants.security_constants import SecurityConstants
+from autobot_shared.ssot_constants import SecurityConstants
 from constants.threshold_constants import TimingConstants
 from research_browser_interaction import JS_INTERACTION_DETECTION, is_captcha_interaction
 from source_attribution import SourceKind, track_source

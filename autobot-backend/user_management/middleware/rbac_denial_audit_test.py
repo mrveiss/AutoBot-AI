@@ -65,33 +65,6 @@ class TestAuditVocabulary:
 
         assert AuditResourceType.ENDPOINT == "endpoint"
 
-    def test_values_match_the_slm_backend(self):
-        """Both backends must write the same strings into a shared vocabulary.
-
-        A mismatch would silently split the audit trail in two, which is worse
-        than the gap this closes: queries would look complete and be partial.
-        Since #12647 both backends re-export one shared module, so this pins
-        object *identity* — same-named twins are not interchangeable (#12913).
-        """
-        slm = Path(__file__).resolve().parents[3] / "autobot-slm-backend/user_management/models/audit.py"
-        if not slm.exists():
-            pytest.skip("autobot-slm-backend not present in this checkout")
-
-        import importlib.util
-        import sys
-
-        from autobot_shared.user_management.models import audit as shared_audit
-
-        spec = importlib.util.spec_from_file_location("slm_audit_shim", slm)
-        module = importlib.util.module_from_spec(spec)
-        sys.modules["slm_audit_shim"] = module
-        spec.loader.exec_module(module)
-
-        assert module.IdentityAuditAction is shared_audit.IdentityAuditAction
-        assert module.AuditResourceType is shared_audit.AuditResourceType
-        assert shared_audit.IdentityAuditAction.PERMISSION_DENIED == "permission_denied"
-        assert shared_audit.AuditResourceType.ENDPOINT == "endpoint"
-
 
 class TestEveryDenialIsAudited:
     """The decorator here must emit — one missed path is a blind spot.

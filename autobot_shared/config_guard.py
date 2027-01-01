@@ -11,7 +11,7 @@ quality gate instead of silently weakening the gate (e.g. adding an ``ignore``
 rule to ``.eslintrc`` or ``ruff.toml``).
 
 Lives in ``autobot_shared`` (not ``agent_loop``) so BOTH the agent loop
-(``agent_loop.config_protection``) and the production tool-dispatch seam
+(``agent_loop.loop``) and the production tool-dispatch seam
 (``chat_workflow.tool_handler``) can reuse it without importing the heavy
 ``agent_loop`` package. Mixed-purpose manifests (``pyproject.toml``,
 ``setup.cfg``) are intentionally NOT protected — they carry legitimate non-lint

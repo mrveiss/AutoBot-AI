@@ -22,7 +22,7 @@ BACKEND_ROOT = Path(__file__).parent.parent
 CONFIG_ROOT = Path(__file__).parent
 
 INIT_PATH_MODULES: list[Path] = [
-    BACKEND_ROOT / "retry_mechanism.py",
+    BACKEND_ROOT.parent / "autobot_shared" / "retry_mechanism.py",
     CONFIG_ROOT / "manager.py",
     CONFIG_ROOT / "__init__.py",
     CONFIG_ROOT / "manager_stub.py",

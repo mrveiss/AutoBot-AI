@@ -31,9 +31,9 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.ext.compiler import compiles
 
+from autobot_shared.user_management.base_service import TenantContext
 from user_management.models import Role, User, UserRole
 from user_management.models.base import Base
-from user_management.services.base_service import TenantContext
 from user_management.services.user_service import UserService
 
 _SQLITE_URL = "sqlite+aiosqlite://"

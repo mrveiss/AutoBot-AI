@@ -21,7 +21,7 @@ from PIL import Image
 sys.path.append(str(Path(__file__).parent))
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from computer_vision_system import computer_vision_system  # noqa: E402
+from computer_vision import computer_vision_system  # noqa: E402
 from context_aware_decision import (  # noqa: E402
     DecisionType,
     context_aware_decision_system,

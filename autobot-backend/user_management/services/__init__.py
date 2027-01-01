@@ -8,7 +8,7 @@ User Management Services
 Business logic layer for user management operations.
 """
 
-from user_management.services.base_service import BaseService, TenantContext
+from autobot_shared.user_management.base_service import BaseService, TenantContext
 from user_management.services.organization_service import OrganizationService
 from user_management.services.session_service import SessionService
 from user_management.services.team_service import TeamService

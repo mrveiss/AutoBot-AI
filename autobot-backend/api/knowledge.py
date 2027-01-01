@@ -90,17 +90,7 @@ from knowledge.fact_stream import fact_keys_only, get_facts_page
 from knowledge.kb_ingest_result import ingest_upload, ingest_whole_in_kb, partial_note, stored_or_refused
 from knowledge.organization_write import CROSS_ORG_KB_ROLES, require_writable_ownership
 from knowledge.query_sanitizer import sanitize_document as _sanitize_document
-from knowledge.schemas.documents import (
-    DocsBrowseResponse,
-    DocsCategoriesResponse,
-    DocsStatsResponse,
-    DocsWatcherControlResponse,
-    DocsWatcherStatusResponse,
-    SystemDocContentResponse,
-    SystemDocsCategoriesResponse,
-    SystemDocsCategoryResponse,
-)
-from knowledge.schemas.facts import (
+from knowledge.schemas import (
     AddFactResponse,
     AddTextResponse,
     AddUrlResponse,
@@ -112,6 +102,16 @@ from knowledge.schemas.facts import (
     ManPageSearchResponse,
     QueryKnowledgeResponse,
     UploadFileResponse,
+)
+from knowledge.schemas.documents import (
+    DocsBrowseResponse,
+    DocsCategoriesResponse,
+    DocsStatsResponse,
+    DocsWatcherControlResponse,
+    DocsWatcherStatusResponse,
+    SystemDocContentResponse,
+    SystemDocsCategoriesResponse,
+    SystemDocsCategoryResponse,
 )
 from knowledge.schemas.operations import (
     ImportStatisticsResponse,

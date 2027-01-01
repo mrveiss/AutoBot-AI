@@ -215,7 +215,7 @@ def test_the_detector_tells_a_breaker_from_a_lookalike(
 
 def test_the_canonical_module_is_exempt_and_nothing_else_is() -> None:
     assert not _is_scanned(CANONICAL)
-    assert _is_scanned("autobot-backend/circuit_breaker.py")
+    assert _is_scanned("autobot-backend/utils/service_registry.py")
     assert not _is_scanned("autobot-backend/circuit_breaker_test.py")
     assert not _is_scanned("autobot-backend/tests/resilience/test_circuit_breaker.py")
 

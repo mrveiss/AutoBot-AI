@@ -42,8 +42,8 @@ from autobot_shared.time_utils import now_utc
 from autobot_shared.user_management.models.base import Base
 
 if TYPE_CHECKING:
+    from autobot_shared.user_management.models.sso import SSOProvider
     from user_management.models.role import Role
-    from user_management.models.sso import SSOProvider
     from user_management.models.team import Team
     from user_management.models.user import User
 

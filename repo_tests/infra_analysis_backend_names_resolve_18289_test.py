@@ -147,7 +147,7 @@ def test_every_backend_name_a_tool_imports_exists(tool: str) -> None:
 def test_contrast_a_removed_name_is_reported() -> None:
     """The pre-#18289 shape: a name the backend no longer has is named, not silently accepted."""
     wanted = backend_from_imports(
-        "from circuit_breaker import circuit_breaker_manager, get_circuit_breaker_manager\n",
+        "from constants.network_constants import NetworkConstants, circuit_breaker_manager\n",
         backend_only_names(),
     )
-    assert unresolved({"x": wanted}, repo_root()) == {"x": ["circuit_breaker.circuit_breaker_manager"]}
+    assert unresolved({"x": wanted}, repo_root()) == {"x": ["constants.network_constants.circuit_breaker_manager"]}

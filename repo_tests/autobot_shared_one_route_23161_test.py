@@ -81,14 +81,7 @@ _PATTERNS = tuple(f"*{suffix}" for suffix in _SUFFIXES) + ("**/Dockerfile*", "*.
 #: package, so it is one module object, not two. Only plugins and the SDK's own tests may spell it bare.
 _SDK_NAME = "plugin_sdk"
 _SDK_SHIM_TEST = "autobot-backend/tests/test_plugin_sdk_shim.py"
-_IMPORTS_ALLOWED = {
-    ("autobot_shared/circuit_breaker_shim_identity_18554_test.py", "circuit_breaker"): (
-        "imports the backend shim to prove it is the shared objects"
-    ),
-    ("autobot_shared/circuit_state_convergence_test.py", "circuit_breaker"): (
-        "imports the backend shim to prove one CircuitState class"
-    ),
-}
+_IMPORTS_ALLOWED: dict[tuple[str, str], str] = {}
 
 
 def _sdk_name_allowed(rel: str, name: str) -> bool:
@@ -307,18 +300,13 @@ def test_a_parent_addition_is_not_found(source: str) -> None:
 
 #: Runs under pytest.ini's own path entries, in a clean interpreter, so no earlier test's imports answer for it.
 _PROBE = """
-import importlib, importlib.util
-for name in ("retry_mechanism", "circuit_breaker"):
-    bare, shared = importlib.import_module(name), importlib.import_module("autobot_shared." + name)
-    public = [n for n, v in vars(bare).items() if getattr(v, "__module__", None) == shared.__name__]
-    assert public, name + ": the bare route re-exports nothing"
-    assert all(getattr(bare, n) is getattr(shared, n) for n in public), name
-for name in ("after_commit", "upload_filename_policy", "redis_client"):
+import importlib.util
+for name in ("retry_mechanism", "circuit_breaker", "after_commit", "upload_filename_policy", "redis_client"):
     assert importlib.util.find_spec(name) is None, name + " still has a bare route"
 """
 
 
-def test_each_listed_module_is_one_object_or_has_no_bare_route() -> None:
+def test_no_listed_module_has_a_bare_route() -> None:
     ini = configparser.ConfigParser(interpolation=None)
     ini.read(_REPO_ROOT / "pytest.ini", encoding="utf-8")
     entries = [str(_REPO_ROOT / p) for p in ini["pytest"]["pythonpath"].split()]

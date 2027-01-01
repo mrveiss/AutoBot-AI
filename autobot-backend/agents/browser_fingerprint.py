@@ -11,7 +11,7 @@ apply without growing past its size ceiling.
 import random
 from typing import Any, Dict
 
-from constants.security_constants import SecurityConstants
+from autobot_shared.ssot_constants import SecurityConstants
 
 
 class BrowserFingerprint:

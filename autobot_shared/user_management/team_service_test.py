@@ -5,8 +5,8 @@
 `team_service.py` was byte-identical across both backends — 701 duplicated
 lines, so a fix reached one service or the other but never both by accident.
 
-These pin the property that matters: both backends resolve to the SAME class
-objects, not merely equivalent ones. Two same-named classes are not
+The SLM imports it directly (#24197); the backend still has a forwarding module.
+That module must give the SAME class objects, not equivalent ones: two same-named classes are not
 interchangeable (the trap #12913 fixed for CircuitState), so identity is the
 assertion, not behaviour.
 """
@@ -29,7 +29,6 @@ from autobot_shared.user_management.team_service import (
 _ROOT = pathlib.Path(__file__).resolve().parents[2]
 _SHIMS = {
     "backend": _ROOT / "autobot-backend/user_management/services/team_service.py",
-    "slm": _ROOT / "autobot-slm-backend/user_management/services/team_service.py",
 }
 _EXPORTS = (
     "TeamService",
@@ -63,14 +62,6 @@ def test_shim_resolves_to_the_shared_classes(backend):
     assert module.TeamNotFoundError is TeamNotFoundError
     assert module.DuplicateTeamError is DuplicateTeamError
     assert module.MembershipError is MembershipError
-
-
-def test_both_backends_share_one_implementation():
-    a = _load(_SHIMS["backend"], "team_shim_a")
-    b = _load(_SHIMS["slm"], "team_shim_b")
-
-    for name in _EXPORTS:
-        assert getattr(a, name) is getattr(b, name), f"{name} diverged"
 
 
 @pytest.mark.parametrize("backend", sorted(_SHIMS))

@@ -23,8 +23,7 @@ from autobot_shared.config_file_loading import load_config_file
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
-from autobot_shared.ssot_constants import PATH
-from constants.security_constants import SecurityConstants
+from autobot_shared.ssot_constants import PATH, SecurityConstants
 from security.threat_intelligence import ThreatIntelligenceService, get_threat_intelligence_service
 
 logger = get_logger(__name__)

@@ -176,7 +176,7 @@ def test_manifest_with_required_env_parses() -> None:
 
 
 def test_check_required_env_returns_empty_when_no_required_env(monkeypatch) -> None:
-    from plugin_sdk.loader import PluginLoader
+    from autobot_shared.plugin_sdk.loader import PluginLoader
 
     loader = PluginLoader([])
     manifest = _make_manifest()
@@ -186,7 +186,7 @@ def test_check_required_env_returns_empty_when_no_required_env(monkeypatch) -> N
 
 
 def test_check_required_env_finds_missing_required(monkeypatch) -> None:
-    from plugin_sdk.loader import PluginLoader
+    from autobot_shared.plugin_sdk.loader import PluginLoader
 
     monkeypatch.delenv("TEST_REQUIRED_VAR", raising=False)
     loader = PluginLoader([])
@@ -205,7 +205,7 @@ def test_check_required_env_finds_missing_required(monkeypatch) -> None:
 
 
 def test_check_required_env_finds_missing_optional(monkeypatch) -> None:
-    from plugin_sdk.loader import PluginLoader
+    from autobot_shared.plugin_sdk.loader import PluginLoader
 
     monkeypatch.delenv("TEST_OPTIONAL_VAR", raising=False)
     loader = PluginLoader([])
@@ -224,7 +224,7 @@ def test_check_required_env_finds_missing_optional(monkeypatch) -> None:
 
 
 def test_check_required_env_separates_required_and_optional(monkeypatch) -> None:
-    from plugin_sdk.loader import PluginLoader
+    from autobot_shared.plugin_sdk.loader import PluginLoader
 
     monkeypatch.delenv("TEST_REQ_A", raising=False)
     monkeypatch.delenv("TEST_OPT_B", raising=False)
@@ -244,7 +244,7 @@ def test_check_required_env_separates_required_and_optional(monkeypatch) -> None
 
 def test_check_required_env_treats_empty_string_as_missing(monkeypatch) -> None:
     """An env var set to empty string is treated as not configured."""
-    from plugin_sdk.loader import PluginLoader
+    from autobot_shared.plugin_sdk.loader import PluginLoader
 
     monkeypatch.setenv("TEST_EMPTY_VAR", "")
     loader = PluginLoader([])
@@ -454,7 +454,7 @@ async def test_plugin_manager_is_enabled_false_for_unknown() -> None:
 @pytest.mark.asyncio
 async def test_load_plugin_returns_none_when_required_env_missing(monkeypatch, caplog) -> None:
     """Plugin with a missing required env var fails to load with an error log."""
-    from plugin_sdk.loader import PluginLoader
+    from autobot_shared.plugin_sdk.loader import PluginLoader
 
     monkeypatch.delenv("TEST_REQ_LOAD_FAIL", raising=False)
 
@@ -482,7 +482,7 @@ async def test_load_plugin_returns_none_when_required_env_missing(monkeypatch, c
 @pytest.mark.asyncio
 async def test_load_plugin_succeeds_with_optional_env_missing(monkeypatch, caplog) -> None:
     """Plugin with missing optional env var loads, with info log."""
-    from plugin_sdk.loader import PluginLoader
+    from autobot_shared.plugin_sdk.loader import PluginLoader
 
     PluginRegistry().clear()
     monkeypatch.delenv("TEST_OPT_LOAD_OK", raising=False)
@@ -511,7 +511,7 @@ async def test_load_plugin_succeeds_with_optional_env_missing(monkeypatch, caplo
 @pytest.mark.asyncio
 async def test_load_plugin_succeeds_when_all_required_env_set(monkeypatch) -> None:
     """Plugin loads normally when all required env vars are configured."""
-    from plugin_sdk.loader import PluginLoader
+    from autobot_shared.plugin_sdk.loader import PluginLoader
 
     PluginRegistry().clear()
     monkeypatch.setenv("TEST_REQ_LOAD_PRESENT", "value")
@@ -542,7 +542,7 @@ async def test_load_plugin_succeeds_when_all_required_env_set(monkeypatch) -> No
 
 @pytest.mark.asyncio
 async def test_get_env_status_returns_correct_shape(monkeypatch) -> None:
-    from plugin_sdk.loader import PluginLoader
+    from autobot_shared.plugin_sdk.loader import PluginLoader
 
     PluginRegistry().clear()
     monkeypatch.setenv("TEST_STATUS_PRESENT", "actual_secret_value")
@@ -593,7 +593,7 @@ async def test_get_env_status_returns_correct_shape(monkeypatch) -> None:
 
 
 def test_get_env_status_returns_none_for_unknown_plugin() -> None:
-    from plugin_sdk.loader import PluginLoader
+    from autobot_shared.plugin_sdk.loader import PluginLoader
 
     PluginRegistry().clear()
     loader = PluginLoader([])
@@ -603,7 +603,7 @@ def test_get_env_status_returns_none_for_unknown_plugin() -> None:
 @pytest.mark.asyncio
 async def test_get_env_status_never_returns_value(monkeypatch) -> None:
     """Critical privacy test: env-var values must NEVER be in the response."""
-    from plugin_sdk.loader import PluginLoader
+    from autobot_shared.plugin_sdk.loader import PluginLoader
 
     PluginRegistry().clear()
     secret_value = openai_api_key(body="supersecret-do-not-leak-1234")
@@ -687,7 +687,7 @@ def test_validate_hook_names_empty_list_is_noop() -> None:
 @pytest.mark.asyncio
 async def test_load_plugin_validates_hook_names(monkeypatch) -> None:
     """Unknown hook in manifest triggers a DeprecationWarning during load."""
-    from plugin_sdk.loader import PluginLoader
+    from autobot_shared.plugin_sdk.loader import PluginLoader
 
     PluginRegistry().clear()
     loader = PluginLoader([])
@@ -705,7 +705,7 @@ async def test_load_plugin_validates_hook_names(monkeypatch) -> None:
 @pytest.mark.asyncio
 async def test_load_plugin_no_warning_for_known_hooks(monkeypatch) -> None:
     """Known hook names produce no DeprecationWarning during load."""
-    from plugin_sdk.loader import PluginLoader
+    from autobot_shared.plugin_sdk.loader import PluginLoader
 
     PluginRegistry().clear()
     loader = PluginLoader([])
@@ -733,7 +733,7 @@ def test_plugin_load_error_is_runtime_error() -> None:
 @pytest.mark.asyncio
 async def test_load_plugin_raises_plugin_load_error_when_required_env_missing(monkeypatch) -> None:
     """PluginLoadError propagates when load_plugin is called without exception swallowing."""
-    from plugin_sdk.loader import PluginLoader
+    from autobot_shared.plugin_sdk.loader import PluginLoader
 
     monkeypatch.delenv("TEST_PLE_VAR", raising=False)
     PluginRegistry().clear()
@@ -757,7 +757,7 @@ async def test_load_plugin_raises_plugin_load_error_when_required_env_missing(mo
 @pytest.mark.asyncio
 async def test_load_plugin_returns_none_and_logs_when_required_env_missing(monkeypatch, caplog) -> None:
     """Via the outer exception handler, load_plugin still returns None (backward compat)."""
-    from plugin_sdk.loader import PluginLoader
+    from autobot_shared.plugin_sdk.loader import PluginLoader
 
     monkeypatch.delenv("TEST_REQ_LOAD_FAIL_V2", raising=False)
     PluginRegistry().clear()
@@ -782,26 +782,26 @@ async def test_load_plugin_returns_none_and_logs_when_required_env_missing(monke
 
 
 def test_validate_config_schema_accepts_valid_draft202012() -> None:
-    from plugin_sdk.loader import _validate_config_schema
+    from autobot_shared.plugin_sdk.loader import _validate_config_schema
 
     _validate_config_schema("p", {"type": "object", "properties": {"host": {"type": "string"}}})
 
 
 def test_validate_config_schema_accepts_empty_schema() -> None:
-    from plugin_sdk.loader import _validate_config_schema
+    from autobot_shared.plugin_sdk.loader import _validate_config_schema
 
     _validate_config_schema("p", {})
 
 
 def test_validate_config_schema_rejects_invalid_type() -> None:
-    from plugin_sdk.loader import _validate_config_schema
+    from autobot_shared.plugin_sdk.loader import _validate_config_schema
 
     with pytest.raises(PluginLoadError, match="not valid JSON Schema"):
         _validate_config_schema("p", {"type": "totally_invalid_type"})
 
 
 def test_validate_config_against_schema_accepts_conforming() -> None:
-    from plugin_sdk.loader import _validate_config_against_schema
+    from autobot_shared.plugin_sdk.loader import _validate_config_against_schema
 
     schema = {
         "type": "object",
@@ -812,7 +812,7 @@ def test_validate_config_against_schema_accepts_conforming() -> None:
 
 
 def test_validate_config_against_schema_rejects_wrong_type() -> None:
-    from plugin_sdk.loader import _validate_config_against_schema
+    from autobot_shared.plugin_sdk.loader import _validate_config_against_schema
 
     schema = {"type": "object", "properties": {"port": {"type": "integer"}}}
     with pytest.raises(PluginLoadError, match="does not conform to config_schema"):
@@ -821,7 +821,7 @@ def test_validate_config_against_schema_rejects_wrong_type() -> None:
 
 def test_validate_config_against_schema_field_level_detail() -> None:
     """Error message must name the offending field."""
-    from plugin_sdk.loader import _validate_config_against_schema
+    from autobot_shared.plugin_sdk.loader import _validate_config_against_schema
 
     schema = {
         "type": "object",
@@ -833,7 +833,7 @@ def test_validate_config_against_schema_field_level_detail() -> None:
 
 
 def test_validate_config_against_schema_missing_required() -> None:
-    from plugin_sdk.loader import _validate_config_against_schema
+    from autobot_shared.plugin_sdk.loader import _validate_config_against_schema
 
     schema = {
         "type": "object",
@@ -852,7 +852,7 @@ def test_validate_config_against_schema_missing_required() -> None:
 @pytest.mark.asyncio
 async def test_load_plugin_invalid_schema_returns_none_and_logs(monkeypatch, caplog) -> None:
     """A manifest with an invalid config_schema returns None (outer handler swallows PluginLoadError)."""
-    from plugin_sdk.loader import PluginLoader
+    from autobot_shared.plugin_sdk.loader import PluginLoader
 
     PluginRegistry().clear()
     loader = PluginLoader([])
@@ -872,7 +872,7 @@ async def test_load_plugin_invalid_schema_returns_none_and_logs(monkeypatch, cap
 @pytest.mark.asyncio
 async def test_load_plugin_nonconforming_config_returns_none_and_logs(monkeypatch, caplog) -> None:
     """A non-conforming config returns None and logs the field-level error."""
-    from plugin_sdk.loader import PluginLoader
+    from autobot_shared.plugin_sdk.loader import PluginLoader
 
     PluginRegistry().clear()
     loader = PluginLoader([])
@@ -890,7 +890,7 @@ async def test_load_plugin_nonconforming_config_returns_none_and_logs(monkeypatc
 @pytest.mark.asyncio
 async def test_load_plugin_conforming_config_loads(monkeypatch) -> None:
     """A valid schema + conforming config loads successfully."""
-    from plugin_sdk.loader import PluginLoader
+    from autobot_shared.plugin_sdk.loader import PluginLoader
 
     PluginRegistry().clear()
     schema = {"type": "object", "properties": {"host": {"type": "string"}}, "required": ["host"]}
@@ -905,7 +905,7 @@ async def test_load_plugin_conforming_config_loads(monkeypatch) -> None:
 @pytest.mark.asyncio
 async def test_load_plugin_empty_schema_any_config_loads(monkeypatch) -> None:
     """An absent config_schema keeps today's behaviour (no validation)."""
-    from plugin_sdk.loader import PluginLoader
+    from autobot_shared.plugin_sdk.loader import PluginLoader
 
     PluginRegistry().clear()
     loader = PluginLoader([])
@@ -920,7 +920,7 @@ def test_validate_config_valid_schema_with_unrenderable_properties() -> None:
     """A valid schema whose properties are nested objects (unrenderable by the
     UI form) must still pass load-time validation — renderability is a
     frontend concern, not a load gate (#11522 review m-6)."""
-    from plugin_sdk.loader import _validate_config_against_schema, _validate_config_schema
+    from autobot_shared.plugin_sdk.loader import _validate_config_against_schema, _validate_config_schema
 
     schema = {
         "type": "object",
@@ -932,7 +932,7 @@ def test_validate_config_valid_schema_with_unrenderable_properties() -> None:
 
 def test_validate_plugin_config_public_wrapper() -> None:
     """Public wrapper validates config and skips cleanly on empty schema."""
-    from plugin_sdk.loader import validate_plugin_config
+    from autobot_shared.plugin_sdk.loader import validate_plugin_config
 
     validate_plugin_config("p", {"anything": 1}, {})  # empty schema → no-op
     schema = {"type": "object", "properties": {"timeout": {"type": "integer"}}}

@@ -12,7 +12,7 @@ retry proceeds. Creating a NEW file is never blocked (keys on ``exists_fn`` and
 fails open on ambiguity, so it never wrongly blocks a create).
 
 Lives in ``autobot_shared`` (not ``agent_loop``) so BOTH the agent loop
-(``agent_loop.fact_forcing``) and the production tool-dispatch seam
+(``agent_loop.loop``) and the production tool-dispatch seam
 (``chat_workflow.tool_handler``) reuse it without importing the heavy
 ``agent_loop`` package. Off by default; enable via ``AUTOBOT_FACT_FORCING=1``.
 """

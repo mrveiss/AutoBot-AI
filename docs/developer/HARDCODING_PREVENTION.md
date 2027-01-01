@@ -61,7 +61,7 @@ GITHUB_BASE_REF=main bash pipeline-scripts/check-hardcoded-values-pr.sh
 **What it allows** (intentional, see `pre-commit-hardcoded-values_test.py` for the locked-in rules):
 
 - `ssot_config.py` / `ssot-config.ts` (these IS the SSOT — IPs ARE the source of truth there)
-- `network_constants.py`, `path_constants.py`, `security_constants.py`, `threshold_constants.py`
+- `network_constants.py`, `path_constants.py`, `threshold_constants.py`
 - Anything under `constants/`, `config.py`, or `.env*`
 - Test files (`test_*.py`, `*_test.py`, `*.test.ts`, `*.spec.ts`) — fixtures legitimately use literal IPs
 - Any file under `repo_tests/` (#15273) — that directory is test-support code by construction, so a non-test-named helper module living there (e.g. one holding fixture constants shared by several `*_test.py` siblings) gets the same exemption on the strength of its DIRECTORY rather than its filename. The same file outside `repo_tests/` is still scanned.

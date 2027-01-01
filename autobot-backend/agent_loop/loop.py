@@ -1556,7 +1556,7 @@ Duration: {self._current_context.get_duration_ms():.0f}ms{belief_summary}
         Returns a denial result dict for the first protected-config write, or
         ``{}`` when none are protected or ``AUTOBOT_ALLOW_CONFIG_EDITS`` opts out.
         """
-        from agent_loop.config_protection import config_edits_allowed, protected_config_write
+        from autobot_shared.config_guard import config_edits_allowed, protected_config_write
 
         if config_edits_allowed():
             return {}
@@ -1588,7 +1588,7 @@ Duration: {self._current_context.get_duration_ms():.0f}ms{belief_summary}
         task. New files are never blocked. Self-clearing: the agent reads the file
         and retries. Returns ``{}`` when disabled or nothing is gated.
         """
-        from agent_loop.fact_forcing import (
+        from autobot_shared.fact_forcing_guard import (
             fact_forcing_env_enabled,
             first_uninvestigated_edit,
             record_investigations,

@@ -6,8 +6,8 @@
 files. `base_service` was byte-identical in both, which made it the safe first
 move: nothing to reconcile.
 
-These pin the property that matters — both backends resolve to the SAME class
-objects, not merely equivalent ones. Two same-named classes are not
+The backend imports it directly (#24197); the SLM still has a forwarding module.
+That module must give the SAME class objects, not equivalent ones: two same-named classes are not
 interchangeable (the trap #12913 fixed for CircuitState), so identity is the
 assertion, not behaviour.
 """
@@ -24,7 +24,6 @@ from autobot_shared.user_management.base_service import BaseService, TenantConte
 
 _ROOT = pathlib.Path(__file__).resolve().parents[2]
 _SHIMS = {
-    "backend": _ROOT / "autobot-backend/user_management/services/base_service.py",
     "slm": _ROOT / "autobot-slm-backend/user_management/services/base_service.py",
 }
 
@@ -51,13 +50,6 @@ def test_shim_resolves_to_the_shared_class(backend):
     assert module.TenantContext is TenantContext
 
 
-def test_both_backends_share_one_implementation():
-    a = _load(_SHIMS["backend"], "shim_a")
-    b = _load(_SHIMS["slm"], "shim_b")
-
-    assert a.BaseService is b.BaseService
-
-
 def test_package_reexports_the_public_surface():
     import autobot_shared.user_management as pkg
 
@@ -70,11 +62,11 @@ def test_package_reexports_the_public_surface():
 _REPO = pathlib.Path(__file__).resolve().parents[2]
 _SHARED = _REPO / "autobot_shared" / "user_management"
 _SERVICES = ("autobot-backend", "autobot-slm-backend")
-# Instrument floor: the backend has 18 modules with a shared counterpart and the SLM 17
-# (#22559 added config.py and database.py to both). The floor only catches an empty or missing scan (a guard that passes
-# vacuously). A deliberate consolidation that deletes a service module with a shared
-# counterpart is a legitimate de-fork step (#22559) and lowers this floor in the same PR.
-_MIN_SCANNED_PER_SERVICE = 17
+# Instrument floor: each service has 13 modules with a shared counterpart (#24197 removed four forwarding
+# modules from each). The floor only catches an empty or missing scan (a guard that passes vacuously). A
+# deliberate consolidation that deletes a service module with a shared counterpart is a legitimate de-fork
+# step (#22559) and lowers this floor in the same PR.
+_MIN_SCANNED_PER_SERVICE = 13
 
 
 def _shared_counterpart(rel: pathlib.Path) -> pathlib.Path:

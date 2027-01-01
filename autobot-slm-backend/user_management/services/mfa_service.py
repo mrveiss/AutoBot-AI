@@ -16,8 +16,8 @@ import uuid
 import bcrypt
 from sqlalchemy import select
 
+from autobot_shared.user_management.models.mfa import UserMFA
 from services.encryption import decrypt_data, encrypt_data
-from user_management.models.mfa import UserMFA
 from user_management.models.user import User
 from user_management.services.base_service import BaseService
 

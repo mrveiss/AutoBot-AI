@@ -12,7 +12,7 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
-from computer_vision_system import (
+from computer_vision import (
     ElementType,
     InteractionType,
     ScreenContextAnalyzer,

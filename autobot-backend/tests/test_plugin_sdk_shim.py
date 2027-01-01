@@ -11,9 +11,7 @@ there is exactly ONE PluginRegistry singleton at runtime.
 """
 
 from autobot_shared.plugin_sdk import base as shared_base
-from autobot_shared.plugin_sdk import loader as shared_loader
 from plugin_sdk import base as shim_base
-from plugin_sdk import loader as shim_loader
 
 
 def test_base_classes_are_identical():
@@ -21,11 +19,6 @@ def test_base_classes_are_identical():
     assert shim_base.PluginManifest is shared_base.PluginManifest
     assert shim_base.BasePlugin is shared_base.BasePlugin
     assert shim_base.PluginLoadError is shared_base.PluginLoadError
-
-
-def test_loader_is_identical():
-    assert shim_loader.PluginLoader is shared_loader.PluginLoader
-    assert shim_loader.validate_plugin_config is shared_loader.validate_plugin_config
 
 
 def test_registry_singleton_shared_across_import_paths():
