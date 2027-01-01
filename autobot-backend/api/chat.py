@@ -42,6 +42,7 @@ from api.chat_streaming import (
     resume_decision,
     stream_chat_response,
 )
+from api.chat_turn_access import check_turn_session, record_new_chat_owner
 from api.schemas_chat import (
     ChatCapabilitiesData,
     ChatData,
@@ -836,15 +837,10 @@ async def send_message(
 
     # Validate message content
     if not message.content or not message.content.strip():
-        (
-            AutoBotError,
-            InternalError,
-            ResourceNotFoundError,
-            ValidationError,
-            get_error_code,
-        ) = get_exceptions_lazy()
+        *_, ValidationError, _ = get_exceptions_lazy()
         raise ValidationError("Message content cannot be empty", client_message="Message content cannot be empty")
 
+    await check_turn_session(message.session_id, request)  # SECURITY: before the id is used
     # Get dependencies from request state
     chat_history_manager = get_chat_history_manager(request)
     llm_service = get_llm_service()
@@ -928,6 +924,7 @@ async def stream_message(
             },
         )
 
+    await check_turn_session(message.session_id, request)  # SECURITY: before the id is used
     # Get dependencies from request state
     chat_history_manager = get_chat_history_manager(request)
     llm_service, message.content = get_llm_service(), scan_chat_message(message.content, message.session_id)
@@ -1330,6 +1327,7 @@ async def send_chat_message_by_id(
     chat_history_manager = get_chat_history_manager(request)
     chat_workflow_manager = await get_chat_workflow_manager(request)
     _validate_chat_services(chat_history_manager, chat_workflow_manager)
+    await record_new_chat_owner(chat_id, request, ownership)  # before the workflow stores anything
 
     # Issue #1325: Inject language into context for system prompt resolution
     # Issue #8993: Inject thinking mode parameters into context
@@ -1349,9 +1347,8 @@ async def send_chat_message_by_id(
     if reasoning_effort is not None:
         context["reasoning_effort"] = reasoning_effort
 
-    # #11585: per-request model/provider override — validate the provider (422 on
-    # unknown) and pin it to this conversation; the model rides in context so the
-    # workflow's request-scoped model resolution picks it up.
+    # #11585: per-request model/provider override — validate the provider (422 on unknown) and pin it to this
+    # conversation; the model rides in context so the workflow's request-scoped model resolution picks it up.
     model_override = request_data.get("model") or context.get("model")
     provider_override = request_data.get("provider") or context.get("provider")
     _validate_and_pin_provider(provider_override, chat_id)
@@ -1642,11 +1639,11 @@ async def send_direct_chat_response(
     # command approval — and with remember_choice, persist that decision for
     # future turns in a chat they do not own.
     #
-    # `Depends(validate_chat_ownership)` cannot be reused here: it resolves
-    # `chat_id` as a path parameter and this endpoint takes it from the body, so
-    # the dependency would validate a different value than the one used. The
-    # explicit call is the same pattern the session endpoints above use.
-    _, message = await validate_chat_ownership(chat_id, request), scan_chat_message(message, chat_id)  # #16529/#16530
+    # `Depends(validate_chat_ownership)` cannot be reused here: it resolves `chat_id` as a path parameter and
+    # this endpoint takes it from the body, so the dependency would validate a different value than the one
+    # used. The explicit call is the same pattern the session endpoints above use.
+    ownership, message = await validate_chat_ownership(chat_id, request), scan_chat_message(message, chat_id)  # #16529
+    await record_new_chat_owner(chat_id, request, ownership)
 
     chat_workflow_manager = await get_chat_workflow_manager(request)
     _validate_workflow_manager(chat_workflow_manager)
@@ -2113,6 +2110,7 @@ async def chat_ai_stack(
 
     Issue #744: Requires authenticated user.
     """
+    await check_turn_session(message.session_id, request)  # SECURITY: before the id is used
     request_id, message.content = generate_request_id(), scan_chat_message(message.content, message.session_id)
 
     try:
@@ -2177,6 +2175,7 @@ async def stream_ai_stack_chat(
 
     Issue #744: Requires authenticated user.
     """
+    await check_turn_session(message.session_id, request)  # SECURITY: before the id is used
     request_id, message.content = generate_request_id(), scan_chat_message(message.content, message.session_id)
 
     return StreamingResponse(
