@@ -96,6 +96,7 @@ import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { createLogger } from '@/utils/debugUtils'
 import { CATEGORY_DEFAULTS } from '@/config/ssot-config'
+import { ownValue } from '@autobot/ui'
 
 const { t } = useI18n()
 
@@ -149,7 +150,7 @@ const categoryIconMap: Record<string, IconName> = {
 }
 
 const categoryIcon = computed(() => {
-  return categoryIconMap[props.category] || categoryIconMap.general
+  return ownValue(categoryIconMap, props.category, categoryIconMap.general)
 })
 
 const categoryLabel = computed(() => {
