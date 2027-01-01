@@ -3,4 +3,4 @@ type: fix
 scope: code-analysis
 issue: 24381
 ---
-The plain-language code explanation uses the language model; before, it imported a module that does not exist and answered with a description made from the code's text. When no model answers, `/explain` answers 503 with that reason, and search results say that no explanation was made.
+The plain-language code explanation uses the language model; before, it imported a module that does not exist and answered with a description made from the code's text. When there is no explanation, `/explain` answers 503 with the reason and a search result says why. A search now asks for explanations only when the request says so (`include_explanations` is off by default), because the code text and file path go to the configured model provider; it explains the first 3 results within 20 seconds (both adjustable), and `max_results` is at most 100.

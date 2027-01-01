@@ -9,7 +9,11 @@ prompt listing (``api/prompts.py``), so a reload in the worker that got the requ
 Every worker therefore listens on :data:`RELOAD_CHANNEL`; the worker asked to reload does its own first,
 publishes, and waits for one answer from each listener ``PUBLISH`` counted.
 
-A reload is all or nothing: if any prompt file does not load, the worker keeps the prompts it had.
+A reload is all or nothing: if any prompt file does not load, the worker keeps the prompts it had. A YAML
+file that is empty or not a mapping is no prompt, here as in the normal load.
+
+Redis pub/sub is not scoped by database or installation: backends that share one Redis server hear each
+other's requests.
 Every other caller of the prompt manager reads it at call time, so nothing else holds a copy.
 """
 
@@ -19,14 +23,15 @@ import asyncio
 import contextlib
 import copy
 import json
-import logging
 import uuid
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
+
+import yaml
 
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.logging_once import log_once
 from autobot_shared.prompt_files import YAML_PROMPT_EXTENSIONS, is_prompt_file
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
@@ -61,6 +66,16 @@ _UNCONFIRMED = ReloadOutcome(
 )
 
 
+def _holds_no_prompt(path: Path) -> bool:
+    """A YAML file that parses to something other than a mapping: the normal load skips it with a warning."""
+    if path.suffix not in YAML_PROMPT_EXTENSIONS:
+        return False
+    if isinstance(yaml.safe_load(path.read_text(encoding="utf-8")), dict):
+        return False
+    logger.warning("Prompt reload: %s is not a YAML mapping; skipped", path)
+    return True
+
+
 def _read_all(manager: Any) -> tuple[dict, dict, dict] | None:
     """(prompts, templates, yaml_sections) read from *manager*'s directory, or None if any file fails."""
     if not manager.prompts_dir.is_dir():
@@ -68,7 +83,7 @@ def _read_all(manager: Any) -> tuple[dict, dict, dict] | None:
         return None
     merged: tuple[dict, dict, dict] = ({}, {}, {})
     for path in manager.prompts_dir.rglob("*"):
-        if not path.is_file() or not is_prompt_file(path.name):
+        if not path.is_file() or not is_prompt_file(path.name) or _holds_no_prompt(path):
             continue
         one = copy.copy(manager)
         one.prompts, one.templates, one.yaml_sections = {}, {}, {}
@@ -149,30 +164,45 @@ async def reload_in_all_workers() -> ReloadOutcome:
     return ReloadOutcome(True, 200, "Prompts reloaded successfully") if confirmed else _UNCONFIRMED
 
 
-async def _listen(redis: Any) -> None:
-    """Answer reload requests until the subscription ends."""
+async def _answer(redis: Any, data: Any) -> None:
+    """Reload for one request, unless it is our own, and publish the result."""
+    request = json.loads(decode_redis_value(data))
+    ok = True if request["origin"] == WORKER_ID else await reload_this_process()
+    await redis.publish(ACK_PREFIX + request["request_id"], json.dumps({"ok": ok}))
+
+
+async def _listen(redis: Any, again: bool) -> None:
+    """Answer reload requests until the subscription ends; one bad request does not end it."""
     pubsub = redis.pubsub()
     try:
         await pubsub.subscribe(RELOAD_CHANNEL)
+        if again:
+            logger.warning("Prompt reload listener subscribed again; a reload sent meanwhile did not reach it")
         async for message in pubsub.listen():
             if message.get("type") != "message":
                 continue
-            request = json.loads(decode_redis_value(message["data"]))
-            ok = True if request["origin"] == WORKER_ID else await reload_this_process()
-            await redis.publish(ACK_PREFIX + request["request_id"], json.dumps({"ok": ok}))
+            try:
+                await _answer(redis, message["data"])
+            except Exception:
+                logger.warning("A prompt reload request could not be answered", exc_info=True)
     finally:
         await pubsub.aclose()
 
 
 async def serve_reload_requests() -> None:
-    """The per-worker listener; it subscribes again after any failure."""
+    """The per-worker listener; it subscribes again after any failure, and logs each one."""
+    again = False
     while True:
         try:
             redis = await get_async_redis_client(database="main")
-            if redis is not None:
-                await _listen(redis)
+            if redis is None:
+                logger.warning("Prompt reload listener has no Redis connection; retrying")
+            else:
+                await _listen(redis, again)
+                logger.warning("Prompt reload subscription ended; subscribing again")
         except Exception:
-            log_once(logger, logging.WARNING, "listener", "Prompt reload listener failed; retrying", exc_info=True)
+            logger.warning("Prompt reload listener failed; subscribing again", exc_info=True)
+        again = True
         await asyncio.sleep(PROMPT_RELOAD_ACK_TIMEOUT_SECONDS)
 
 

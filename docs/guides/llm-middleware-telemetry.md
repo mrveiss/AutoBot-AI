@@ -995,6 +995,13 @@ gets the request reloads and then asks the others over Redis.
 Only backend web workers listen. Another process that loaded prompts (a task worker, for example) keeps its
 copy until it restarts. The wait is `AUTOBOT_PROMPT_RELOAD_ACK_TIMEOUT_SECONDS` (default 10).
 
+Limits of the confirmation:
+
+- Only workers that are subscribed at that moment are counted. During an update, a worker still running a
+  version without the listener is not asked, and keeps its old prompts until it is restarted.
+- Redis pub/sub is not scoped by database or installation: backends that share one Redis server hear each
+  other's reload requests, and each waits for the others' answers.
+
 ### Usage
 
 ```python
