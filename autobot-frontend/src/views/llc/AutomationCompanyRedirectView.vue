@@ -15,6 +15,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useLlcCompanyContext } from '@/composables/llc/useLlcCompanyContext'
 import { createLogger } from '@/utils/debugUtils'
+import { taskIdFromQuery } from '@/composables/workflow/workflowDeepLink'
 
 const logger = createLogger('AutomationCompanyRedirect')
 const route = useRoute()
@@ -38,6 +39,11 @@ onMounted(async () => {
     needsCompany.value = true
     logger.warn('No company to scope automation to — routing to the company selector')
     await router.replace({ name: 'llc-company-select', query: { redirect: route.fullPath } })
+    return
+  }
+  // #14007: a chat task anchor is a Company OS work item, which the backlog opens; the builder has no tasks.
+  if (taskIdFromQuery(route.query)) {
+    await router.replace({ path: `/llc/companies/${companyId}/backlog`, query: route.query, hash: route.hash })
     return
   }
   // #13996: carry the query and hash across — `resolveEntityRoute` deep-links

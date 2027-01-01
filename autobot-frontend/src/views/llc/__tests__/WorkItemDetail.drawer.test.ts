@@ -14,7 +14,7 @@ import en from '@/i18n/locales/en.json'
 vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ get: vi.fn(async () => []), post: vi.fn(), patch: vi.fn() }) }))
 vi.mock('@/utils/debugUtils', () => ({ createLogger: () => ({ warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() }) }))
 vi.mock('@/composables/llc/useCompanyPeople', () => ({
-  useCompanyPeople: () => ({ agents: { value: [] }, humans: { value: [] }, isLoading: { value: false }, load: vi.fn() }),
+  useCompanyPeople: () => ({ agents: { value: [] }, humans: { value: [] }, isLoading: { value: false }, loadFailed: { value: false }, load: vi.fn() }),
 }))
 
 import WorkItemDetail from '../WorkItemDetail.vue'
