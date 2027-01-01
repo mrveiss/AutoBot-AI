@@ -39,6 +39,9 @@ _RESTORE_ASKED = "restore-asked"
 #: Backup ids, the two holds of each restore (:func:`_restore_holds`), one per backup being removed,
 #: (``_BACKUP_ON``, node, backup id), and (``_RESTORE_ASKED``, backup id, one object per question).
 _held: set[str | tuple] = set()
+_REMOVAL_OF = "removal-of:"
+#: How many removals have begun in this process; it tells whether one began during a look at the rows.
+_removals_begun = 0
 
 
 def _restore_holds(backup_id: str, node_id: str) -> tuple[str, str]:
@@ -62,7 +65,16 @@ def restore_running(backup_id: str) -> bool:
 
 def removal_running(backup_id: str) -> bool:
     """Whether *backup_id* is being removed, by a delete or by retention."""
-    return f"removal-of:{backup_id}" in _held
+    return f"{_REMOVAL_OF}{backup_id}" in _held
+
+
+def removals() -> tuple[int, set[str]]:
+    """(how many removals have begun, the ids being removed now).
+
+    A look at the rows that awaits reads this before, and holds only if the count is the same after it.
+    """
+    leaving = (hold for hold in _held if isinstance(hold, str) and hold.startswith(_REMOVAL_OF))
+    return _removals_begun, {hold.removeprefix(_REMOVAL_OF) for hold in leaving}
 
 
 def _restore_asked_for(backup_id: str) -> bool:
@@ -75,11 +87,13 @@ def removing(backup_id: str) -> Iterator[bool]:
 
     No await between the question and the hold. Leave the block only when file and row are gone, or will stay.
     """
+    global _removals_begun
     if removal_running(backup_id) or restore_running(backup_id) or _restore_asked_for(backup_id):
         yield False
         return
-    hold = f"removal-of:{backup_id}"
+    hold = f"{_REMOVAL_OF}{backup_id}"
     _held.add(hold)
+    _removals_begun += 1
     try:
         yield True
     finally:

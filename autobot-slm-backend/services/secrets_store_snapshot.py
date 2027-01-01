@@ -196,12 +196,15 @@ async def _fetch_verified(service: "BackupService", node: "Node", backup_id: str
     try:
         if not ok:  # the scp output names user@host:path; keep it out of the row and the logs
             raise RuntimeError("scp failed")
-        path.chmod(0o600)  # before anything else can fail: ciphertext is owner-only from the moment it lands
+        # Before anything else can fail: ciphertext is owner-only from the moment it lands.
+        await asyncio.to_thread(path.chmod, 0o600)
         local_sum = await service._calculate_checksum(path)
         if not local_sum or local_sum != remote_sum:
             raise RuntimeError("checksum mismatch")
     except BaseException:
-        path.unlink(missing_ok=True)  # an unverified file with no row would never be pruned by retention
+        from services.backup_file import remove_server_file  # the test harness loads this module first
+
+        await remove_server_file(path)  # an unverified file with no row would never be pruned by retention
         raise
     return path, local_sum
 
@@ -253,7 +256,7 @@ async def _record_completed(db: "AsyncSession", backup: "Backup", path: Path, ch
     """Fill the row for a verified snapshot."""
     backup.status = BackupStatus.COMPLETED.value
     backup.backup_path = str(path)
-    backup.size_bytes = path.stat().st_size
+    backup.size_bytes = (await asyncio.to_thread(path.stat)).st_size
     backup.checksum = checksum
     backup.error = None
     backup.completed_at = datetime.now(timezone.utc)

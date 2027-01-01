@@ -37,7 +37,7 @@ from services.backup_file import (
     remove_server_file,
     shown_output,
 )
-from services.backup_jobs import may_still_start, node_has_restore, removal_running, removing
+from services.backup_jobs import may_still_start, node_has_restore, removal_running, removals, removing
 from services.backup_ssh import run_command, scp_download_command, ssh_base_command
 from services.redis_cli_auth import RedisCliAuth, config_get_values, redis_cli_auth
 from services.redis_restore import restore_redis_backup
@@ -455,19 +455,47 @@ class BackupService:
 
         await remove_server_file(path)
 
-    async def _prune(self, db: AsyncSession, backup: Backup) -> bool:
-        """Remove one backup that retention selected; False when it is in use or already gone.
+    async def _prune(self, db: AsyncSession, backup: Backup, keep: int) -> bool:
+        """Remove one backup that retention selected; False when it is in use, gone, or no longer due.
 
-        Each has its own commit: one that fails leaves only this row without its file, and the rest untouched.
+        *keep* is how many newer backups must stay for this one to go. Each has its own commit: one that fails
+        leaves only this row without its file, and the rest untouched.
         """
         backup_id = backup.backup_id
         with removing(backup_id) as held:  # refused while restored (#24367) or deleted: the next run takes it
-            if not held or await db.scalar(select(Backup).where(Backup.backup_id == backup_id)) is None:
+            if not held or not await self._still_due(db, backup, keep):
                 return False
             await self._unlink_backup_file(backup)
             await db.delete(backup)
             await db.commit()
         return True
+
+    async def _still_due(self, db: AsyncSession, backup: Backup, keep: int) -> bool:
+        """Whether *backup* is still there, with *keep* newer ones that are there and not being removed (#24427)."""
+        while True:  # again when a removal began during the look: what it saw may be gone
+            begun, leaving = removals()
+            listed = await self._completed_stored(db, backup.node_id, backup.service_type)
+            if removals()[0] == begun:
+                break
+        ids = [row.backup_id for row in listed]
+        if backup.backup_id not in ids:
+            return False
+        return sum(newer not in leaving for newer in ids[: ids.index(backup.backup_id)]) >= keep
+
+    async def _completed_stored(self, db: AsyncSession, node_id: str, service_type: str) -> list[Backup]:
+        """The completed backups of (node, service_type) that have a stored file, newest first."""
+        result = await db.execute(
+            select(Backup)
+            .where(
+                Backup.node_id == node_id,
+                Backup.service_type == service_type,
+                Backup.status == BackupStatus.COMPLETED.value,
+            )
+            .order_by(Backup.created_at.desc())
+        )
+        rows = result.scalars().all()
+        stored = await asyncio.to_thread(self._stored_here, [row.backup_path for row in rows])
+        return [row for row, here in zip(rows, stored) if here]
 
     @staticmethod
     def _stored_here(recorded: list[str | None]) -> list[bool]:
@@ -500,20 +528,10 @@ class BackupService:
         keep_count = settings.backup_retention_count if keep_count is None else keep_count
         max_age_days = settings.backup_retention_days if max_age_days is None else max_age_days
 
-        result = await db.execute(
-            select(Backup)
-            .where(
-                Backup.node_id == node_id,
-                Backup.service_type == service_type,
-                Backup.status == BackupStatus.COMPLETED.value,
-            )
-            .order_by(Backup.created_at.desc())
-        )
-        rows = result.scalars().all()
-        stored = await asyncio.to_thread(self._stored_here, [row.backup_path for row in rows])
-        completed = [row for row, here in zip(rows, stored) if here]
+        completed = await self._completed_stored(db, node_id, service_type)
 
-        doomed = {b.backup_id: b for b in completed[keep_count:]} if keep_count > 0 else {}
+        # With each, how many newer ones must still be there when it goes: none for one that is too old.
+        doomed = {b.backup_id: (b, keep_count) for b in completed[keep_count:]} if keep_count > 0 else {}
 
         if max_age_days > 0:
             cutoff = datetime.now(timezone.utc) - timedelta(days=max_age_days)
@@ -524,9 +542,9 @@ class BackupService:
                 if created.tzinfo is None:
                     created = created.replace(tzinfo=timezone.utc)
                 if created < cutoff:
-                    doomed[backup.backup_id] = backup
+                    doomed[backup.backup_id] = (backup, 0)
 
-        removed = [backup_id for backup_id, backup in doomed.items() if await self._prune(db, backup)]
+        removed = [backup_id for backup_id, due in doomed.items() if await self._prune(db, *due)]
 
         if removed:
             logger.info(

@@ -146,11 +146,9 @@ def test_storage_dir_is_a_real_path_even_when_settings_is_mocked(backup_module):
 
 
 def test_import_survives_an_unwritable_destination(backup_module):
-    """The destination moved to a root-owned path; import must not die on it.
+    """The destination is root's until the ansible role has run; neither the import nor the check may die on it.
 
-    `backup_service` is constructed at module import. An unguarded mkdir there
-    raises PermissionError on any host where the ansible role has not run yet —
-    and in CI — taking the whole API down. Found by running it.
+    Importing makes nothing there. The copy makes the directory, and is told whether that worked (#13307).
     """
     assert backup_module.backup_service is not None
     assert backup_module.BackupService._ensure_storage_dir() in (True, False)
@@ -555,12 +553,12 @@ async def test_failed_backups_never_count_toward_the_keep_budget(backup_module):
 
     If failed rows counted, three bad nights would evict the last good backup —
     precisely when it is the only thing standing between you and data loss.
-    `apply_retention` only ever selects `completed` rows, so the fixture returns
+    Retention only ever selects `completed` rows, so the fixture returns
     only those; this pins that the query stays that way.
     """
     import inspect
 
-    source = inspect.getsource(backup_module.BackupService.apply_retention)
+    source = inspect.getsource(backup_module.BackupService._completed_stored)
     assert "BackupStatus.COMPLETED.value" in source, (
-        "apply_retention no longer filters to completed backups — a run of " "failures can now evict the last good one"
+        "retention no longer filters to completed backups — a run of " "failures can now evict the last good one"
     )

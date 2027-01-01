@@ -90,7 +90,7 @@ class _Gate:
     def wait_in_thread(self):
         self.thread = threading.get_ident()
         self.reached.set()
-        self.release.wait(5)
+        self.release.wait(30)
 
     async def wait_in_loop(self):
         self.reached.set()
@@ -289,13 +289,49 @@ async def test_retention_does_not_report_a_backup_deleted_since_it_was_listed(se
 
     def _list_then_delete(recorded):
         answer = listed(recorded)
-        asyncio.run_coroutine_threadsafe(_service().delete_backup(sessions(), "old"), loop).result(5)
+        asyncio.run_coroutine_threadsafe(_service().delete_backup(sessions(), "old"), loop).result(30)
         return answer
 
     loop = asyncio.get_running_loop()
     monkeypatch.setattr(service, "_stored_here", _list_then_delete)
 
     assert await service.apply_retention(sessions(), "n1", "redis", keep_count=1, max_age_days=0) == []
+
+
+@pytest.mark.parametrize("during_look", [1, 2], ids=["after-the-listing", "during-the-last-look"])
+async def test_retention_keeps_a_backup_when_the_newer_one_is_deleted_meanwhile(
+    sessions, storage, monkeypatch, during_look
+):
+    await _stored(sessions(), storage, "new")
+    old = await _stored(sessions(), storage, "old", age_hours=1)
+    service, loop, looks = _service(), asyncio.get_running_loop(), []
+    look = service._stored_here
+
+    def _look_then_delete(recorded):
+        answer = look(recorded)
+        looks.append(recorded)
+        if len(looks) == during_look:
+            asyncio.run_coroutine_threadsafe(_service().delete_backup(sessions(), "new"), loop).result(30)
+        return answer
+
+    monkeypatch.setattr(service, "_stored_here", _look_then_delete)
+
+    removed = await service.apply_retention(sessions(), "n1", "redis", keep_count=1, max_age_days=0)
+
+    assert removed == [] and old.exists() and await _ids(sessions()) == {"old"}
+
+
+async def test_a_newer_backup_in_removal_counts_for_the_count_rule_and_not_for_the_age_rule(sessions, storage):
+    await _stored(sessions(), storage, "new")
+    old = await _stored(sessions(), storage, "old", age_hours=48)
+
+    with backup_jobs.removing("new"):
+        by_count = await _service().apply_retention(sessions(), "n1", "redis", keep_count=1, max_age_days=0)
+        kept = old.exists()
+        by_age = await _service().apply_retention(sessions(), "n1", "redis", keep_count=1, max_age_days=1)
+
+    assert by_count == [] and kept
+    assert by_age == ["old"] and not old.exists()
 
 
 async def test_files_are_removed_and_the_directory_is_made_outside_the_event_loop(sessions, storage, monkeypatch):

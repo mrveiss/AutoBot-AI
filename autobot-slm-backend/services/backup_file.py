@@ -78,7 +78,7 @@ async def record_copied_backup(
     reason, checksum = await _judge_copy(copied, original, ask_node)
     if await asyncio.to_thread(os.path.isfile, path):
         backup.backup_path = str(path)
-        backup.size_bytes = path.stat().st_size
+        backup.size_bytes = (await asyncio.to_thread(path.stat)).st_size
     if reason:
         return await fail_backup(db, backup, reason)
 
