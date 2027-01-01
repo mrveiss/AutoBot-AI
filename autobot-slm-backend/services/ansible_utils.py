@@ -380,8 +380,7 @@ def failed_tasks(output: str) -> list[FailedTask]:
     ]
 
 
-def failure_text(failed: FailedTask) -> str:
-    """Host, task and message of one failure as a sentence."""
+def _failure_text(failed: FailedTask) -> str:
     record = failed.detail.split("\n")
     # #14298: the message is on the failure line under the JSON callback, and on a line of its own otherwise.
     msg = _msg_from_result_json(record[0]) or _msg_from_following_lines(record[1:10])
@@ -389,6 +388,12 @@ def failure_text(failed: FailedTask) -> str:
     task_part = f' at "{failed.task}"' if failed.task else ""
     msg_part = f": {msg}" if msg else ""
     return f"{failed.host} {verdict}{task_part}{msg_part}"
+
+
+def failure_line(failed: FailedTask) -> str:
+    """The failure's own line, or its sentence when the record spans several lines and the line ends in a brace."""
+    line = failed.line.strip()
+    return _failure_text(failed) if line.endswith("{") else line
 
 
 def _extract_failure_summary(output: str) -> str:
@@ -410,7 +415,7 @@ def _extract_failure_summary(output: str) -> str:
     else:
         f_noun = "failure" if failure_count == 1 else "failures"
         headline = f"{failure_count} {f_noun} on {host_count} {h_noun}"
-    return f"{headline} \u2014 " + "; ".join(failure_text(failure) for failure in failed)
+    return f"{headline} \u2014 " + "; ".join(_failure_text(failure) for failure in failed)
 
 
 def parse_unreachable_hosts(output: str) -> list[str]:

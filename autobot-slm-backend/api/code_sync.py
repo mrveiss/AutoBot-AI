@@ -127,7 +127,7 @@ from models.schemas_code_sync import MarkSyncedRequest, MarkSyncedResponse
 from services.ansible_utils import (
     ansible_run_failure,
     failed_tasks,
-    failure_text,
+    failure_line,
     parse_unreachable_hosts,
     summarize_playbook_failure,
 )
@@ -4896,8 +4896,7 @@ def _node_was_unreachable(node: Node, playbook_result: dict) -> bool:
 def _extract_ansible_fatal(output: str) -> str:
     """The first unhandled failure (#24416), else another error line, else the tail; warnings are noise (#11511)."""
     if failed := failed_tasks(output):
-        line = failed[0].line.strip()  # a record over several lines opens with a bare brace: name its message
-        return (failure_text(failed[0]) if line.endswith("{") else line)[:300]
+        return failure_line(failed[0])[:300]
     fatal_keywords = ("fatal:", "FAILED!", "msg:", "ERROR!")  # a plain "fatal:" is git or another tool
     skip_prefixes = ("[DEPRECATION WARNING]", "[WARNING]", "DEPRECATION WARNING", "fatal: [", "failed: [")
     for line in output.splitlines():
