@@ -84,6 +84,7 @@ from api.knowledge_connector_oauth import router as knowledge_connector_oauth_ro
 from api.knowledge_connectors import router as knowledge_connectors_router
 from api.knowledge_debug import router as knowledge_debug_router
 from api.knowledge_grounding import router as knowledge_grounding_router
+from api.knowledge_maintenance import router as knowledge_maintenance_router
 from api.knowledge_mcp import router as knowledge_mcp_router
 from api.knowledge_metadata import router as knowledge_metadata_router
 from api.knowledge_organization import router as knowledge_organization_router
@@ -198,6 +199,7 @@ def _get_core_knowledge_routers() -> list:
     """
     return [
         (knowledge_router, "/knowledge_base", ["knowledge"], "knowledge"),
+        (knowledge_maintenance_router, "/knowledge-maintenance", ["knowledge-maintenance"], "knowledge_maintenance"),
         (knowledge_audit_router, "", ["knowledge-audit"], "knowledge_audit"),
         (knowledge_source_liveness_router, "", ["knowledge"], "knowledge_source_liveness"),  # #17545
         (
@@ -376,11 +378,8 @@ def _get_knowledge_feature_routers() -> list:
             ["knowledge-multi-source"],
             "knowledge_search_documentation",
         ),
-        # #11072: knowledge_vectorization is NOT registered here — api/knowledge.py
-        # already includes it into knowledge_router (mounted at /knowledge_base),
-        # so a second standalone mount at the same prefix produced duplicate
-        # OpenAPI operation IDs (get_/clear_failed_vectorization_jobs) and api.ts
-        # drift. The knowledge_router include is the single source.
+        # #11072: knowledge_vectorization is NOT registered here: api/knowledge.py includes it into
+        # knowledge_router, and a second mount duplicated its OpenAPI operation IDs and drifted api.ts.
         # Issue #4453: document sync queue admin endpoints
         (
             knowledge_sync_queue_router,

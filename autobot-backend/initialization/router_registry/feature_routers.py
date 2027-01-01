@@ -475,12 +475,6 @@ FEATURE_ROUTER_CONFIGS: List[Tuple[str, str, List[str], str]] = [
         ["knowledge-test"],
         "knowledge_eval",
     ),
-    (
-        "api.knowledge_maintenance",
-        "/knowledge-maintenance",
-        ["knowledge-maintenance"],
-        "knowledge_maintenance",
-    ),
     # Issue #1279: Fact-to-fact graph relations + hybrid search
     (
         "api.knowledge_relations",

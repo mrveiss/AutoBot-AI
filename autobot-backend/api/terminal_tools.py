@@ -15,12 +15,11 @@ Endpoints:
 - POST /validate-command - Validate command safety
 - GET /package-managers - Get available package managers
 
-These endpoints are imported into terminal.py via router inclusion, and are
-also registered as a standalone top-level router
-(``initialization/router_registry/terminal_routers.py``). Gating must not
-depend on which parent mounts this router (#15084): install/check/validate
-run system commands and package installs, so the dependency lives here,
-on the router itself.
+The router has one mount, the terminal registry's
+(``initialization/router_registry/terminal_routers.py``, #24397). Gating must
+not depend on who mounts it (#15084): install/check/validate run system
+commands and package installs, so the dependency lives here, on the router
+itself.
 """
 
 from typing import Any, Dict

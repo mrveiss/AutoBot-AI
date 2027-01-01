@@ -71,7 +71,8 @@ it must not appear in any other registry file.
 also listed in a registry (#24382: `api.analytics` includes the code, agents, behavior, cost and
 export analytics routers). `repo_tests/router_mounted_once_24382_test.py` fails on a second mount.
 The knowledge maintenance, AI Stack and debug routers are mounted by a registry only, and so is the
-terminal tools router (#24397): api.knowledge and api.terminal do not include them.
+terminal tools router (#24397): api.knowledge and api.terminal do not include them. Knowledge maintenance
+is in `core_routers.py`, so a failed import stops the start.
 
 Known previous duplicates fixed by #4203:
 - `api.knowledge_search_aggregator`, `api.knowledge_ai_stack`, `api.knowledge_debug`,

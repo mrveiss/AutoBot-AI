@@ -90,6 +90,14 @@ def test_every_mount_was_read_24382(app: str) -> None:
     assert sum(mounts_per_router(edges).values()) >= _FLOORS[app]
 
 
+def test_knowledge_maintenance_is_mounted_by_the_core_registry_24397() -> None:
+    """A feature registry swallows a failed import; the core registry stops the start, as api.knowledge's
+    unguarded import of this router did."""
+    registry = "initialization.router_registry.core_routers:"
+    sites = [edge.site for edge in _read(_BACKEND)[0].edges if edge.child == "api.knowledge_maintenance:router"]
+    assert len(sites) == 1 and sites[0].startswith(registry), sites
+
+
 def test_a_nested_and_a_registry_mount_are_two_24382() -> None:
     edges = [(APP_ROOT, "p", ""), ("p", "c", ""), (APP_ROOT, "c", "")]
     assert mounts_per_router(edges) == {"p": 1, "c": 2}
