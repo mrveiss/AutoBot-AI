@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.failure_description import describe_failure
+from models.agent_org import AgentOrgNode
 from models.heartbeat import AgentRuntimeState, AgentWakeupRequest, HeartbeatStatus
 from services.heartbeat_scheduler import NOT_ACTIVE, HeartbeatScheduler, _find_state, _next_wakeup
 
@@ -70,14 +71,19 @@ class DelegatedHeartbeat(HeartbeatScheduler):
         return await self._start_run_for(agent_id)
 
     async def start_pending(self) -> None:
-        """Start a run for the next pending request of each ACTIVE agent; the runner awaits this after each poll."""
+        """Start a run for the next pending request of each ACTIVE agent; the runner awaits this after each poll.
+
+        An agent that is not in the organisation has no runner, so its requests are not asked for again.
+        """
         pending = (
             select(AgentWakeupRequest.id)
             .where(AgentWakeupRequest.agent_id == AgentRuntimeState.agent_id, AgentWakeupRequest.consumed_at.is_(None))
             .exists()
         )
-        waiting = select(AgentRuntimeState.agent_id).where(
-            AgentRuntimeState.status == HeartbeatStatus.ACTIVE.value, pending
+        waiting = (
+            select(AgentRuntimeState.agent_id)
+            .join(AgentOrgNode, AgentOrgNode.agent_id == AgentRuntimeState.agent_id)
+            .where(AgentRuntimeState.status == HeartbeatStatus.ACTIVE.value, pending)
         )
         async with self._session_factory() as session:
             agent_ids = (await session.execute(waiting)).scalars().all()

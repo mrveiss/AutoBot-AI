@@ -420,3 +420,16 @@ async def test_each_poll_awaits_the_step_even_when_the_poll_or_the_step_fails(mo
     company_os._running = True
     await company_os._poll_loop()
     assert steps == [1, 1]
+
+
+async def test_the_poll_does_not_ask_for_an_agent_outside_the_organisation(factory) -> None:  # noqa: ANN001
+    async with factory() as session:
+        session.add(AgentRuntimeState(id=uuid.uuid4(), agent_id="stranger", status=ACTIVE))
+        await session.commit()
+    await _ask(factory, "stranger", "task-1")
+    company_os = LLCHeartbeatScheduler()
+    company_os.trigger_manual = AsyncMock()
+    await DelegatedHeartbeat(factory, company_os).start_pending()
+    company_os.trigger_manual.assert_not_awaited()
+    (request,) = await _requests(factory, "stranger")
+    assert request.consumed_at is None

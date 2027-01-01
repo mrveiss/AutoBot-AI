@@ -13,6 +13,8 @@ The untested fleet state (#10026 case 2): a database where an **old** ``create_a
 those tables in pre-#9989 **naive** shape and the DB is stamped **before** 018. Here 018
 must run the conversion against the legacy naive columns, and a tz-aware datetime must then
 round-trip with its offset intact. This asserts that data-correctness directly.
+
+Migration 143 does the same for the heartbeat tables of 007, 043b and 046 (#24504).
 """
 
 from datetime import datetime, timezone
@@ -106,3 +108,48 @@ async def test_018_tz_aware_datetime_round_trips_on_converted_column(fresh_db_ur
 
     assert got.tzinfo is not None  # converted column preserves the offset
     assert got == stamped
+
+
+# -- 143: the heartbeat tables (#24504) ----------------------------------------------------------
+
+_PRE_143 = "20261228_142"  # 143.down_revision
+_REV_143 = "20270101_143"
+_HEARTBEAT_TIMES = "SELECT paused_at, created_at FROM agent_runtime_state"
+
+
+async def _heartbeat_times(url: str) -> tuple:
+    engine = create_async_engine(url)
+    try:
+        async with engine.connect() as conn:
+            return tuple((await conn.execute(text(_HEARTBEAT_TIMES))).one())
+    finally:
+        await engine.dispose()
+
+
+async def test_143_keeps_the_instant_of_every_heartbeat_time(fresh_db_url):
+    """In a database whose own time zone is not UTC: the code wrote UTC, ``now()`` the time of that zone."""
+    assert run_alembic(["upgrade", _PRE_143], fresh_db_url).returncode == 0
+    name = fresh_db_url.rsplit("/", 1)[1]
+    engine = create_async_engine(fresh_db_url)
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(text(f"ALTER DATABASE \"{name}\" SET timezone TO 'Europe/Riga'"))
+            await conn.execute(
+                text(
+                    "INSERT INTO agent_runtime_state (id, agent_id, paused_at, created_at) "
+                    "VALUES (gen_random_uuid(), 'a1', '2026-01-02 03:04:05', '2026-01-02 05:04:05')"
+                )
+            )
+    finally:
+        await engine.dispose()
+
+    upgraded = run_alembic(["upgrade", _REV_143], fresh_db_url)
+    assert upgraded.returncode == 0, upgraded.stderr
+    instant = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+    assert await _heartbeat_times(fresh_db_url) == (instant, instant)
+    for column in ("last_heartbeat_at", "error_at", "updated_at"):
+        assert await _column_type(fresh_db_url, "agent_runtime_state", column) == "timestamp with time zone"
+
+    downgraded = run_alembic(["downgrade", _PRE_143], fresh_db_url)
+    assert downgraded.returncode == 0, downgraded.stderr
+    assert await _heartbeat_times(fresh_db_url) == (datetime(2026, 1, 2, 3, 4, 5), datetime(2026, 1, 2, 5, 4, 5))

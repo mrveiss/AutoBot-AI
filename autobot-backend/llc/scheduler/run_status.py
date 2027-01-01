@@ -189,8 +189,7 @@ async def mark_running(factory: Any, run_id: UUID) -> Optional[int]:
 def _consume_wakeup(run_id: UUID, agent_id: str) -> Any:
     """UPDATE that marks the wakeup request *run_id* was started for, if any, as consumed (#24484).
 
-    In the transaction of the claim: the request of a run that never holds RUNNING stays pending. The column has no
-    time zone and the driver refuses a value that has one, so the UTC time is written without it.
+    In the transaction of the claim: the request of a run that never holds RUNNING stays pending.
     """
     return (
         update(AgentWakeupRequest)
@@ -199,7 +198,7 @@ def _consume_wakeup(run_id: UUID, agent_id: str) -> Any:
             AgentWakeupRequest.consumed_by_run_id == run_id,
             AgentWakeupRequest.consumed_at.is_(None),
         )
-        .values(consumed_at=now_utc().replace(tzinfo=None))
+        .values(consumed_at=now_utc())
         .execution_options(synchronize_session=False)
     )
 
