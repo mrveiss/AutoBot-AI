@@ -37,6 +37,11 @@ tts_gpu_retry_seconds: 300
 tts_torch_cuda_free_mb: 10240
 tts_torch_cpu_free_mb: 2048
 
+# False once a failed install kept a torch of another version than the pin: a pip step that depends on torch would
+# then replace it from pip's default index, so it is left out.
+tts_torch_pin_held: >-
+  {{ _tts_torch_kept is not defined or _tts_torch_kept.stdout.split('+')[0] == _tts_torch_pin.split('==')[1] }}
+
 # What the worker imports, as one statement the venv's python can run: a venv is only called working when it does.
 tts_worker_import_check: >-
   import torch, pocket_tts, fastapi, uvicorn, numpy, multipart, soundfile, huggingface_hub{{

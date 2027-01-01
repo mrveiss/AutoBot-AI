@@ -460,13 +460,13 @@ function _scheduleBuffer(ctx: AudioContext, audioBuffer: AudioBuffer): void {
 
   source.onended = () => {
     const idx = _scheduledSources.indexOf(source)
-    if (idx >= 0) _scheduledSources.splice(idx, 1)
+    if (idx < 0) return // stopped: the count is now the next reply's
+    _scheduledSources.splice(idx, 1)
     _activeChunkCount--
     if (_activeChunkCount <= 0) {
       _activeChunkCount = 0
-      // Not idle if the NEXT sentence is already buffering: clearing here fires
-      // watch(isSpeaking) in useVoiceConversation, which reopens the mic in the
-      // gap between sentences (#12460).
+      // Not idle if the NEXT sentence is already buffering: clearing here fires watch(isSpeaking)
+      // in useVoiceConversation, which reopens the mic in the gap between sentences (#12460).
       if (!_preroll.holding) isSpeaking.value = false
     }
   }
@@ -768,8 +768,8 @@ function _connectTtsWs(): Promise<WebSocket> {
         handleSentenceError(msg, _enqueueFallbackSpeak) // #13299
         _drainWhenFree() // a refused sentence has no tts_end
       }
-      // #13299: a failed sentence is dealt with above; no "server error" banner beside its retry or notice.
-      if (msg.type === 'error' && msg.code === SPEECH_UNAVAILABLE_CODE) return
+      // #13299: a failed or refused sentence is dealt with above; no "server error" banner beside its retry or notice.
+      if (msg.type === 'error' && [SPEECH_UNAVAILABLE_CODE, 'sentence_queue_full'].includes(msg.code)) return
       // Fan-out to external subscribers (state machine, transcripts, etc.)
       for (const handler of _voiceSubscribers) {
         try { handler(msg) } catch (e) { logger.warn('voice subscriber error:', e) }

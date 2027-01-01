@@ -102,19 +102,23 @@ export function socketAudioScheduled(signal: AbortSignal): Promise<void> {
   return Promise.race([_audioScheduled, aborted])
 }
 
-/** One not heard at all is said again; one that broke off is reported; one from before the last stop is neither. */
+/** One not heard at all, refused ones included, is said again; one that broke off is reported; one from before the last stop is neither. */
 export function handleSentenceError(
   msg: { code?: unknown; sentence_id?: unknown; audio_sent?: unknown },
   sayAgain: (sentence: Sentence) => void,
 ): void {
   if (msg.sentence_id === undefined && msg.code === 'sentence_queue_full') {
-    _awaited.pop() // an older server's refusal: of the newest one, and no end follows it
+    // An older server's refusal: of the newest queued one (a "speak" is never queued), and no end follows it.
+    const newest = _awaited.map((sentence) => sentence.reply).lastIndexOf(false)
+    if (newest >= 0) sayAgain(_awaited.splice(newest, 1)[0]) // none of it was heard
     return
   }
   const at = _at(msg.sentence_id)
   if (at < 0) return
+  // A "speak" that a newer one replaces: neither said again nor reported, also before the newer one starts.
+  if (_awaited[at].reply && _awaited.slice(at + 1).some((later) => later.reply)) return
   if (msg.code === 'sentence_queue_full') {
-    _awaited.splice(at, 1) // refused: nothing will end it
+    sayAgain(_awaited.splice(at, 1)[0]) // refused: nothing will end it, and none of it was heard
     return
   }
   if (msg.audio_sent === false) sayAgain(_awaited[at])

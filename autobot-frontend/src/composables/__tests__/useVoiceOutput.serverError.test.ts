@@ -49,6 +49,7 @@ import {
   sentenceEnded,
   sentenceSent,
   sentencesAwaited,
+  wantsAudio,
 } from '../voiceSocketSentences'
 
 class FakeWebSocket {
@@ -197,15 +198,19 @@ describe('useVoiceOutput — a sentence the server could not speak (#13299)', ()
     expect(mockUnavailable).not.toHaveBeenCalled()
   })
 
-  it('drops the sentence that was refused, not the newest one', async () => {
+  it('says the refused sentence over HTTP, and no banner stands beside it', async () => {
+    const heard: unknown[] = []
+    const stop = useVoiceOutput().subscribeVoiceMessages((msg: { type?: string }) => heard.push(msg.type))
     const { speakStreaming } = useVoiceOutput()
     await speakStreaming('refused')
     await speakStreaming('kept')
 
     serverSend({ type: 'error', code: 'sentence_queue_full', sentence_id: idOf('refused') })
     fails('kept', false)
+    stop()
 
-    await vi.waitFor(() => expect(saidOverHttp()).toEqual(['kept']))
+    await vi.waitFor(() => expect(saidOverHttp()).toEqual(['refused', 'kept']))
+    expect(heard).not.toContain('error')
   })
 
   it.each([
@@ -337,10 +342,14 @@ describe('useVoiceOutput — what a stop, a late answer and a slow decode leave 
 
   it('settles the oldest sentence on an end without an id, and the newest on such a refusal', () => {
     forgetSentences()
-    sentenceSent(nextSentenceId(), { text: 'one', voiceId: '', language: '' })
-    sentenceSent(nextSentenceId(), { text: 'two', voiceId: '', language: '' })
+    const [first, second] = [nextSentenceId(), nextSentenceId()]
+    sentenceSent(first, { text: 'one', voiceId: '', language: '' })
+    sentenceSent(second, { text: 'two', voiceId: '', language: '' })
+    const sayAgain = vi.fn()
 
-    handleSentenceError({ code: 'sentence_queue_full' }, vi.fn())
+    handleSentenceError({ code: 'sentence_queue_full' }, sayAgain)
+    expect(sayAgain.mock.calls.map(([sentence]) => sentence.text)).toEqual(['two'])
+    expect([wantsAudio(first), wantsAudio(second)]).toEqual([true, false])
     sentenceEnded(undefined)
 
     expect(sentencesAwaited()).toBe(false)

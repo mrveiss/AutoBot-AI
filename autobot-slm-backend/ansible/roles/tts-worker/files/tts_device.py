@@ -165,7 +165,8 @@ class Placement:
     def __init__(self, min_free_mb: int, retry_seconds: int, clock: Callable[[], float] = time.monotonic) -> None:
         self.device: str = CPU
         self.note: Optional[str] = None  # why the card is not used
-        self.fault: Optional[str] = None  # a fault of the program, for the health answer
+        # A fault of the program, for the health answer. Kept until a restart: no move of the model repairs it.
+        self.fault: Optional[str] = None
         self.generation = 0  # changes with every move, so a render can tell that the model moved under it
         self._min_free_mb = min_free_mb
         self._retry_seconds = retry_seconds
