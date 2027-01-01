@@ -126,3 +126,14 @@ def test_the_native_playbook_takes_the_npu_worker_from_its_role() -> None:
     assert role["vars"]["host_roles_known"] is False, "the role's wrong-node clean-up must remove nothing here"
     assert role["vars"]["npu_retire_legacy_dirs"] is False, "nor may its legacy clean-up"
     assert "autobot-npu-worker.service" not in text and "autobot-ai-stack.service" not in text
+
+
+def test_a_tagged_run_prepares_only_the_hosts_of_that_group() -> None:
+    """The preparation play covers every host and gives folders a new owner: never fleet-wide for one tag."""
+    text = (_ROOT / _ANSIBLE / "playbooks" / "deploy-native-services.yml").read_text(encoding="utf-8")
+    tagged = [play for play in yaml.safe_load(text) if play.get("tags")]
+    (prepare,) = [play for play in tagged if play["hosts"] == "all"]
+    assert all("group_names" in task.get("when", "") for task in prepare["tasks"]), "a task runs on every host"
+    others = [play for play in tagged if play is not prepare]
+    assert sorted(play["hosts"] for play in others) == sorted(prepare["tags"]), "a tag names no host group"
+    assert all(play["tags"] == [play["hosts"]] for play in others)

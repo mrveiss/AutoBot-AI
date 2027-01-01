@@ -20,45 +20,49 @@
     deployed_src_root: "{{ autobot.base_dir }}/src"
 
   tasks:
-    - name: Install common packages
-      apt:
-        name:
-          - curl
-          - wget
-          - git
-          - vim
-          - htop
-          - python3
-          - python3-pip
-          - python3-venv
-          - systemd
-          - nginx
-          - supervisor
-        state: present
-        update_cache: true
-        cache_valid_time: 3600
+    # #24343: a tagged run (`--tags npu`) prepares the hosts of that group only, never every node.
+    - name: Prepare the hosts this run installs on
+      when: "'all' in ansible_run_tags or group_names | intersect(ansible_run_tags) | length > 0"
+      block:
+        - name: Install common packages
+          apt:
+            name:
+              - curl
+              - wget
+              - git
+              - vim
+              - htop
+              - python3
+              - python3-pip
+              - python3-venv
+              - systemd
+              - nginx
+              - supervisor
+            state: present
+            update_cache: true
+            cache_valid_time: 3600
 
-    - name: Create autobot service user
-      user:
-        name: autobot-service
-        system: true
-        shell: /bin/bash
-        home: "{{ autobot.base_dir }}"
-        create_home: true
+        - name: Create autobot service user
+          user:
+            name: autobot-service
+            system: true
+            shell: /bin/bash
+            home: "{{ autobot.base_dir }}"
+            create_home: true
 
-    - name: Create service directories
-      file:
-        path: "{{ item }}"
-        state: directory
-        owner: autobot-service
-        group: autobot-service
-        mode: '0755'
-      loop:
-        - "{{ autobot.base_dir }}"
-        - "{{ autobot.base_dir }}/logs"
-        - "{{ autobot.base_dir }}/data"
-        - "{{ autobot.base_dir }}/config"
-        - /var/log/autobot
+        - name: Create service directories
+          file:
+            path: "{{ item }}"
+            state: directory
+            owner: autobot-service
+            group: autobot-service
+            mode: '0755'
+          loop:
+            - "{{ autobot.base_dir }}"
+            - "{{ autobot.base_dir }}/logs"
+            - "{{ autobot.base_dir }}/data"
+            - "{{ autobot.base_dir }}/config"
+            - /var/log/autobot
 
 # Deploy Redis Stack natively on VM3 (Database VM)
 - name: Deploy Redis Stack Natively
@@ -658,7 +662,7 @@
         autobot_shared_manifests_staged: true
         browser_constraints_file: "{{ deployed_src_root }}/constraints/shared.txt"
 
-    # #24343: systemd knows no `&`, and ExecStartPre blocks, so the browser service never got past it.
+    # #24343: systemd hands `&` to Xvfb as an argument, so the old ExecStartPre line never gave a display.
     - name: Create the virtual display service
       copy:
         content: |
