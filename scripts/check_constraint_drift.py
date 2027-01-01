@@ -288,8 +288,16 @@ def _is_platform_pin(pkg: str, f: pathlib.Path, raw: str) -> bool:
 
 
 def stale_platform_pins(decls) -> list[str]:
-    """PLATFORM_PINS entries with no exact pin, or no marker on the shared line, left to permit."""
-    return [
+    """PLATFORM_PINS entries with nothing left to permit, and shared lines that leave Windows out with no such entry.
+
+    The second would give a Windows file that lists the name bare no version at all.
+    """
+    recorded = {pkg for _path, pkg in PLATFORM_PINS}
+    unbound = [
+        f"{CONSTRAINTS}: {pkg} leaves out win32 with no PLATFORM_PINS entry that pins it there"
+        for pkg in sorted(_left_out_of_windows() - recorded)
+    ]
+    return unbound + [
         f"{path}: stale PLATFORM_PINS entry for {pkg} -- remove it"
         for path, pkg in sorted(PLATFORM_PINS)
         if not any(f.as_posix() == path and _is_platform_pin(pkg, f, raw) for f, _, raw, _ in decls.get(pkg, []))

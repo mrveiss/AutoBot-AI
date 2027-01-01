@@ -31,11 +31,13 @@ def get_checkpointer_connection() -> tuple[str, dict[str, Any]]:
     """Return ``(redis_url, connection_args)`` for ``AsyncRedisSaver``.
 
     The URL is built only by ``get_redis_url_for_db``; ``connection_args`` holds
-    the reply protocol of the shared pools, and the TLS material when Redis TLS is enabled.
+    the reply protocol of the shared pools, no timeouts, and the TLS material when Redis TLS is enabled.
     """
     url = ssot.get_redis_url_for_db(DATABASE_MAPPING[CHECKPOINTER_DB_NAME])
     tls_args = redis_ssl_connection_kwargs() if ssot.tls.redis_tls_enabled else {}
-    return url, {"protocol": RESP_PROTOCOL, **tls_args}
+    # No read or connect timeout, as before: redis-py 8 would otherwise apply its own 5 seconds (#21282).
+    timeouts = {"socket_timeout": None, "socket_connect_timeout": None}
+    return url, {"protocol": RESP_PROTOCOL, **timeouts, **tls_args}
 
 
 def describe_connection(url: str) -> str:

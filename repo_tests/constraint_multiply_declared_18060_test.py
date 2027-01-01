@@ -413,3 +413,9 @@ def test_a_platform_pin_outside_its_record_is_named(guard, tmp_path, monkeypatch
     found = _platform_case(guard, tmp_path, monkeypatch, shared, name, line)
     assert any("re-pins a constrained package" in v for v in found), found
     assert any("stale PLATFORM_PINS" in v for v in found), found
+
+
+def test_a_shared_line_that_leaves_windows_out_needs_a_recorded_pin(guard, tmp_path, monkeypatch):
+    shared = _MARKED + _MARKED.replace("planted-pkg", "other-pkg")
+    found = _platform_case(guard, tmp_path, monkeypatch, shared, _WINDOWS, "planted-pkg==1.0")
+    assert len(found) == 1 and "other-pkg leaves out win32" in found[0], found
