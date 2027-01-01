@@ -13,27 +13,36 @@ These answers to a canary are a failure of the worker, and no others:
 - ``canary_token_missing``: an answer with generated text (``output`` or ``text``) that lacks the expected token.
 
 The manager adds ``throttling`` for a passed canary that took far longer than the pool's, and counts a silent
-heartbeat before any canary.
+heartbeat before any canary. The failures counted are those in a row.
 
-Everything else is "not probed": the health could not be asked; no loaded model the worker can answer for; vectors
-that are simulated or come from the cache; a worker that returns no vectors; an answer without generated text. A
-worker that was not probed keeps its failure count: "not probed" neither adds to it nor clears it.
+Everything else is "not probed", of two kinds (#24441):
+
+- The worker answered the request without an error, but the answer cannot show whether the model works: it returns
+  no vectors, or its answer holds no generated text. This ends the run of failures.
+- The answer is simulated or comes from the cache, or nothing was asked (the health could not be asked; no loaded
+  model the worker can answer for). This neither adds to the run nor ends it.
 """
 
 import asyncio
 import random
-from typing import Any, Mapping
+from typing import Any, Mapping, NamedTuple
 from uuid import uuid4
 
 from autobot_shared.embedding_model import is_embedding_model_id
 from autobot_shared.npu_worker_report import reported_loaded_models
-from models.npu_models import NPUWorkerStatus, WorkerStatus
 
 #: How long the worker has to say which models are loaded.
 _HEALTH_TIMEOUT_S = 10
 
-#: A failure class, or why the answer tells nothing; both None for a pass.
-_Outcome = tuple[str | None, str | None]
+
+class CanaryOutcome(NamedTuple):
+    """What a canary showed: a pass when both texts are None."""
+
+    failure: str | None = None
+    #: Why the answer cannot judge the worker.
+    not_probed: str | None = None
+    #: The worker answered the request without an error, whatever the answer can show.
+    answered: bool = False
 
 
 async def model_to_probe(client: Any) -> tuple[str | None, str | None]:
@@ -54,7 +63,7 @@ async def model_to_probe(client: Any) -> tuple[str | None, str | None]:
     return random.choice(models), None  # nosec B311  # which model a health check asks, not security
 
 
-async def canary_failure(client: Any, model_id: str, canary: Mapping[str, Any], timeout_s: float) -> _Outcome:
+async def canary_failure(client: Any, model_id: str, canary: Mapping[str, Any], timeout_s: float) -> CanaryOutcome:
     """What one canary request shows about the worker."""
     prompt = canary.get("canary_prompt", "Reply with exactly: PULSE_OK")
     if canary.get("probe_mode") == "embedding" or is_embedding_model_id(model_id):
@@ -64,31 +73,27 @@ async def canary_failure(client: Any, model_id: str, canary: Mapping[str, Any], 
         client.run_inference(model_id=model_id, input_text=prompt, max_tokens=16), timeout=timeout_s
     )
     if result.get("error"):
-        return "inference_error", None
+        return CanaryOutcome(failure="inference_error")
     text = result.get("output", result.get("text"))
     if text is None:
-        return None, f"the answer of {model_id} holds no generated text"
-    return (None if canary.get("expected_token", "PULSE_OK") in text else "canary_token_missing"), None
+        return CanaryOutcome(not_probed=f"the answer of {model_id} holds no generated text", answered=True)
+    if canary.get("expected_token", "PULSE_OK") not in text:
+        return CanaryOutcome(failure="canary_token_missing")
+    return CanaryOutcome()
 
 
-async def _embedding_canary(client: Any, model_id: str, prompt: str, timeout_s: float) -> _Outcome:
+async def _embedding_canary(client: Any, model_id: str, prompt: str, timeout_s: float) -> CanaryOutcome:
     """A vector for a text no cache holds."""
     data = {"texts": [f"{prompt} {uuid4().hex}"], "model_id": model_id}
     result = await asyncio.wait_for(client.offload_heavy_processing("embedding_batch", data), timeout=timeout_s)
     if result.get("unsupported"):
-        return None, f"the worker returns no vectors for {model_id}"
+        return CanaryOutcome(not_probed=f"the worker returns no vectors for {model_id}", answered=True)
     if result.get("error"):
-        return "inference_error", None
+        return CanaryOutcome(failure="inference_error")
     if not result.get("embeddings"):
-        return "malformed_response", None
+        return CanaryOutcome(failure="malformed_response")
     if result.get("mock"):
-        return None, f"the answers of {model_id} are not confirmed as real"
+        return CanaryOutcome(not_probed=f"the answers of {model_id} are not confirmed as real")
     if result.get("cache_hit"):
-        return None, f"the answer of {model_id} came from the worker's cache"
-    return None, None
-
-
-def not_probed_status(worker_id: str, status: NPUWorkerStatus | None, why: str) -> NPUWorkerStatus:
-    """*status* with a message that its inference was not checked, and why; an unknown status when there is none."""
-    current = status or NPUWorkerStatus(id=worker_id, status=WorkerStatus.UNKNOWN)
-    return current.model_copy(update={"error_message": f"Not probed: {why}"})
+        return CanaryOutcome(not_probed=f"the answer of {model_id} came from the worker's cache")
+    return CanaryOutcome()

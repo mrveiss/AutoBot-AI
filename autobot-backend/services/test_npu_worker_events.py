@@ -83,7 +83,6 @@ def _make_manager(redis_client=None) -> NPUWorkerManager:
     mgr._load_balancing_config.timeout_seconds = 10
     mgr._worker_failure_counts = {}
     mgr._worker_next_check = {}
-    mgr._pulse_failure_counts = {}
     mgr._pulse_canaries = {}
     mgr._pulse_defaults = {"latency_window": 20}
     mgr.redis_client = redis_client
