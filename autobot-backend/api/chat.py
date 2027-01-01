@@ -42,6 +42,7 @@ from api.chat_streaming import (
     resume_decision,
     stream_chat_response,
 )
+from api.chat_turn_access import check_turn_session
 from api.schemas_chat import (
     ChatCapabilitiesData,
     ChatData,
@@ -836,15 +837,10 @@ async def send_message(
 
     # Validate message content
     if not message.content or not message.content.strip():
-        (
-            AutoBotError,
-            InternalError,
-            ResourceNotFoundError,
-            ValidationError,
-            get_error_code,
-        ) = get_exceptions_lazy()
+        *_, ValidationError, _ = get_exceptions_lazy()
         raise ValidationError("Message content cannot be empty", client_message="Message content cannot be empty")
 
+    await check_turn_session(message.session_id, request)  # SECURITY: before the id is used
     # Get dependencies from request state
     chat_history_manager = get_chat_history_manager(request)
     llm_service = get_llm_service()
@@ -928,6 +924,7 @@ async def stream_message(
             },
         )
 
+    await check_turn_session(message.session_id, request)  # SECURITY: before the id is used
     # Get dependencies from request state
     chat_history_manager = get_chat_history_manager(request)
     llm_service, message.content = get_llm_service(), scan_chat_message(message.content, message.session_id)
@@ -2113,6 +2110,7 @@ async def chat_ai_stack(
 
     Issue #744: Requires authenticated user.
     """
+    await check_turn_session(message.session_id, request)  # SECURITY: before the id is used
     request_id, message.content = generate_request_id(), scan_chat_message(message.content, message.session_id)
 
     try:
@@ -2177,6 +2175,7 @@ async def stream_ai_stack_chat(
 
     Issue #744: Requires authenticated user.
     """
+    await check_turn_session(message.session_id, request)  # SECURITY: before the id is used
     request_id, message.content = generate_request_id(), scan_chat_message(message.content, message.session_id)
 
     return StreamingResponse(
