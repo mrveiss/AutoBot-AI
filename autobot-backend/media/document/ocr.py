@@ -22,14 +22,16 @@ report what was not done rather than return an empty success.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import subprocess  # nosec B404  # one fixed query to the configured program
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Dict, List, Sequence, Tuple
 
 from autobot_shared.env_utils import blank_to_none, parse_flag_or_default
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
+from media.document.extraction import ExtractedDocument, PageText, render_pages
 
 logger = get_logger(__name__)
 
@@ -225,6 +227,20 @@ class OcrResult:
         """Whether any page yielded non-whitespace text."""
         return any(text.strip() for text in self.pages.values())
 
+    def report_fields(self) -> Dict[str, object]:
+        """Say what OCR did, including when it did nothing and why (#13896)."""
+        if not self.attempted and not self.skipped_pages:
+            return {}
+
+        fields: Dict[str, object] = {"ocr_attempted": self.attempted}
+        if self.attempted:
+            fields["ocr_pages"] = sorted(n for n, text in self.pages.items() if text.strip())
+        if self.reason:
+            fields["ocr_reason"] = self.reason
+        if self.skipped_pages:
+            fields["ocr_skipped_pages"] = list(self.skipped_pages)
+        return fields
+
 
 #: The language tesseract reads when a call names none, as every call here does.
 _DEFAULT_LANGUAGE = "eng"
@@ -340,9 +356,83 @@ def _run_ocr(raw: bytes, wanted: List[int], skipped: Tuple[int, ...]) -> OcrResu
             document.close()
     except Exception as exc:
         logger.warning("OCR failed while rasterizing: %s", exc)
-        return OcrResult(attempted=False, reason=f"rasterization failed: {exc}", skipped_pages=tuple(wanted) + skipped)
+        return OcrResult(
+            attempted=False,
+            reason=f"rasterization failed ({type(exc).__name__})",
+            skipped_pages=tuple(wanted) + skipped,
+        )
 
     return OcrResult(attempted=True, pages=recovered, skipped_pages=skipped)
+
+
+async def recover_scanned_pages(extracted: ExtractedDocument, raw: bytes) -> Tuple[ExtractedDocument, OcrResult]:
+    """OCR the pages of a PDF that produced no text, and merge what was read (#13896).
+
+    Only empty pages are rendered, so a born-digital document rasterizes nothing. The
+    outcome is returned either way: an attempt that recovered nothing and an attempt
+    that never happened are different answers.
+    """
+    if extracted.format != "pdf":
+        return extracted, OcrResult(attempted=False, reason="not a paginated PDF")
+
+    if not extracted.empty_page_numbers:
+        # #14751: "unreadable" here is strictly `page.text.strip() == ""`, while
+        # `has_usable_text_layer` uses a ratio and a per-page floor. A stamp on every
+        # page makes them disagree, so the reason states that. The trigger stays as it
+        # is: widening it would OCR far more than intended.
+        reason = (
+            "no page is empty, but the text layer is not usable — OCR reads only "
+            "wholly empty pages, so a page with a stamp or number is skipped"
+            if not extracted.has_usable_text_layer
+            else "no unreadable pages"
+        )
+        return extracted, OcrResult(attempted=False, reason=reason)
+
+    result = await _ocr_within_deadline(raw, extracted.empty_page_numbers)
+    if not result.recovered_any:
+        return extracted, result
+    return _merge_ocr_text(extracted, result), result
+
+
+async def _ocr_within_deadline(raw: bytes, page_numbers: Tuple[int, ...]) -> OcrResult:
+    """Run OCR off the event loop, bounded by the whole-document deadline (#13896).
+
+    A breach degrades rather than fails: the text-layer extraction is kept. `wait_for`
+    abandons the await but does not kill the thread; `ocr_page_timeout` bounds the page
+    tesseract is on.
+    """
+    deadline = ocr_timeout()
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(ocr_pdf_pages, raw, page_numbers), timeout=deadline)
+    except asyncio.TimeoutError:
+        logger.warning(
+            "OCR exceeded the %ss document deadline for %d unreadable page(s) — "
+            "returning the text-layer extraction without OCR augmentation",
+            deadline,
+            len(page_numbers),
+        )
+        return OcrResult(
+            attempted=True,
+            reason=f"OCR exceeded the {deadline}s document deadline",
+            skipped_pages=tuple(page_numbers),
+        )
+
+
+def _merge_ocr_text(extracted: ExtractedDocument, result: OcrResult) -> ExtractedDocument:
+    """Fold recovered page text back into the extraction.
+
+    Rebuilt through the canonical renderer, so OCR text carries the same page markers
+    and span arithmetic as text-layer content (#13894).
+    """
+    pages = tuple(
+        (
+            PageText(number=page.number, text=result.pages.get(page.number, "") or page.text)
+            if not page.text.strip()
+            else page
+        )
+        for page in extracted.pages
+    )
+    return replace(extracted, pages=pages, text=render_pages(pages))
 
 
 def _bounded_scale(page, dpi: int, number: int) -> float:

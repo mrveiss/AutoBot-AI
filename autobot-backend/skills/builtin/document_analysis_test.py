@@ -41,7 +41,7 @@ def _write_pdf(tmp_path, pages: list, name: str = "doc.pdf"):
     pdf = canvas.Canvas(buffer)
     for entry in pages:
         if entry is None:
-            from PIL import Image
+            Image = pytest.importorskip("PIL.Image", reason="Pillow needed for image-only pages")
             from reportlab.lib.utils import ImageReader
 
             pdf.drawImage(ImageReader(Image.new("RGB", (600, 800), "white")), 0, 0, width=400, height=500)
@@ -195,7 +195,6 @@ async def test_json_output_format_returns_structured_pages(skill, tmp_path):
 
 @pytest.mark.asyncio
 async def test_scanned_document_fails_rather_than_returning_empty_success(skill, tmp_path):
-    pytest.importorskip("PIL", reason="Pillow needed for image-only pages")
     path = _write_pdf(tmp_path, [None])
     result = await skill.execute("extract_text", {"file_path": str(path)})
 
@@ -204,26 +203,100 @@ async def test_scanned_document_fails_rather_than_returning_empty_success(skill,
     assert result["empty_pages"] == [1]
 
 
+def _fake_ocr(monkeypatch, *, text="", reason=""):
+    """Replace the tesseract step with a real ``OcrResult``; record which pages were asked for."""
+    from media.document.ocr import OcrResult  # nosemgrep: extension-no-core-internals  # the real type
+
+    asked = []
+
+    def _run(raw, page_numbers):
+        asked.append(list(page_numbers))
+        if reason:
+            return OcrResult(attempted=False, reason=reason, skipped_pages=tuple(page_numbers))
+        return OcrResult(attempted=True, pages={number: text for number in page_numbers})
+
+    monkeypatch.setattr("media.document.ocr.ocr_pdf_pages", _run)
+    return asked
+
+
 @pytest.mark.asyncio
-async def test_ocr_enabled_changes_the_reported_reason(skill, tmp_path):
-    """The flag defaulted True while no OCR existed; now it must mean something."""
-    pytest.importorskip("PIL", reason="Pillow needed for image-only pages")
-    path = _write_pdf(tmp_path, [None])
-
+@pytest.mark.parametrize("action", ["analyze_document", "extract_text", "summarize_document"])
+async def test_ocr_off_runs_no_ocr(skill, tmp_path, monkeypatch, action):
+    asked = _fake_ocr(monkeypatch, text="never read")
     skill.apply_config({"ocr_enabled": False})
-    without = await skill.execute("extract_text", {"file_path": str(path)})
 
+    result = await skill.execute(action, {"file_path": str(_write_pdf(tmp_path, [None]))})
+
+    assert asked == []
+    assert result["success"] is False
+    assert "turned off" in result["error"]
+
+
+@pytest.mark.asyncio
+async def test_ocr_on_returns_what_ocr_read(skill, tmp_path, monkeypatch):
+    read = "Scanned invoice number 42, total due thirty days after the date of issue."
+    asked = _fake_ocr(monkeypatch, text=read)
     skill.apply_config({"ocr_enabled": True})
-    with_ocr = await skill.execute("extract_text", {"file_path": str(path)})
 
-    assert without["error"] != with_ocr["error"]
-    assert "not available" in with_ocr["error"]
+    result = await skill.execute("extract_text", {"file_path": str(_write_pdf(tmp_path, [None]))})
+
+    assert asked == [[1]]
+    assert result["success"] is True
+    assert read in result["content"]
+    assert result["ocr_pages"] == [1]
 
 
-def test_ocr_enabled_no_longer_defaults_to_true():
-    """Advertising OCR-on while no OCR backend exists is the false claim."""
-    manifest = DocumentAnalysisSkill.get_manifest()
-    assert manifest.config["ocr_enabled"].default is False
+@pytest.mark.asyncio
+async def test_unavailable_ocr_is_said_and_nothing_is_invented(skill, tmp_path, monkeypatch):
+    _fake_ocr(monkeypatch, reason="the tesseract binary is not usable")
+    skill.apply_config({"ocr_enabled": True})
+
+    result = await skill.execute("extract_text", {"file_path": str(_write_pdf(tmp_path, [None]))})
+
+    assert result["success"] is False
+    assert "the tesseract binary is not usable" in result["error"]
+    assert result["ocr_attempted"] is False
+    assert "content" not in result
+
+
+def test_ocr_is_off_unless_asked_for():
+    assert DocumentAnalysisSkill.get_manifest().config["ocr_enabled"].default is False
+
+
+@pytest.mark.asyncio
+async def test_max_pages_limits_the_analysis(skill, tmp_path):
+    path = _write_pdf(tmp_path, ["page one", "page two", "page three"])
+    full = await skill.execute("analyze_document", {"file_path": str(path)})
+    skill.apply_config({"max_pages": 1})
+    limited = await skill.execute("analyze_document", {"file_path": str(path)})
+
+    assert (limited["pages_read"], limited["truncated"], limited["page_count"]) == (1, True, 3)
+    assert limited["char_count"] < full["char_count"]
+
+
+@pytest.mark.asyncio
+async def test_max_pages_limits_what_is_summarized(skill, tmp_path, monkeypatch):
+    seen = _stub_summarizer(monkeypatch)
+    path = _write_pdf(tmp_path, ["page one", "page two"])
+    skill.apply_config({"max_pages": 1})
+
+    result = await skill.execute("summarize_document", {"file_path": str(path)})
+
+    assert "page one" in seen["payload"]["text"]
+    assert "page two" not in seen["payload"]["text"]
+    assert result["truncated"] is True
+
+
+@pytest.mark.asyncio
+async def test_output_format_applies_to_the_text_a_failed_summary_returns(skill, tmp_path, monkeypatch):
+    _stub_summarizer(monkeypatch, raises=RuntimeError("down"))
+    path = _write_pdf(tmp_path, ["body text"])
+    skill.apply_config({"output_format": "plain"})
+
+    result = await skill.execute("summarize_document", {"file_path": str(path)})
+
+    assert "body text" in result["extracted_text"]
+    assert "## Page" not in result["extracted_text"]
 
 
 # ---------------------------------------------------------------------------

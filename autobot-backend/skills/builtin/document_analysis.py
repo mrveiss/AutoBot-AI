@@ -16,7 +16,8 @@ never did (#13897).
 
 Extraction now goes through the canonical document extractor
 (``media/document/extraction.py``, #13893), so this skill inherits its text-layer
-detection and page structure rather than reimplementing either.
+detection and page structure rather than reimplementing either. Scanned pages are
+read by the same OCR step the media pipeline uses (``media/document/ocr.py``).
 
 ``_resolve_path`` validates against ``PROJECT_ALLOWED_ROOTS`` **and** the
 configured data root (#15293). ``_emit_document_uploaded``
@@ -34,6 +35,7 @@ every real upload there.
 
 import asyncio
 import uuid
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Dict, Tuple
 
@@ -46,6 +48,9 @@ logger = get_logger(__name__)
 
 # Formats this skill can read, mirroring the canonical extractor's coverage.
 SUPPORTED_SUFFIXES = {".pdf", ".docx", ".txt", ".md", ".csv"}
+
+DEFAULT_MAX_PAGES = 100
+OUTPUT_FORMATS = ("markdown", "plain", "json")
 
 
 class DocumentAnalysisSkill(BaseSkill):
@@ -66,22 +71,20 @@ class DocumentAnalysisSkill(BaseSkill):
                     type="bool",
                     default=False,
                     description=(
-                        "Attempt OCR on documents with no text layer. No OCR backend is "
-                        "wired yet (#13896); while that is true, enabling this makes the "
-                        "skill report that OCR is required and unavailable rather than "
-                        "silently returning an empty extraction."
+                        "Read PDF pages that have no text layer with OCR. When OCR cannot run "
+                        "(switched off for the installation, or not installed) the result says so."
                     ),
                 ),
                 "max_pages": SkillConfigField(
                     type="int",
-                    default=100,
+                    default=DEFAULT_MAX_PAGES,
                     description="Maximum pages to read from a paginated document",
                 ),
                 "output_format": SkillConfigField(
                     type="string",
                     default="markdown",
                     description="Output format for extracted content",
-                    choices=["markdown", "plain", "json"],
+                    choices=list(OUTPUT_FORMATS),
                 ),
             },
             tools=[
@@ -116,7 +119,8 @@ class DocumentAnalysisSkill(BaseSkill):
     async def _load(self, params: Dict[str, Any]) -> Tuple[Any, Dict[str, Any] | None]:
         """Read and extract a document, or return the failure to report.
 
-        Returns ``(extracted, None)`` on success and ``(None, error_dict)``
+        ``max_pages`` and ``ocr_enabled`` apply here, so every handler obeys them.
+        Returns ``((extracted, ocr), None)`` on success and ``(None, error_dict)``
         otherwise. Callers return the error verbatim — no handler may convert a
         failure here into a success.
         """
@@ -138,10 +142,54 @@ class DocumentAnalysisSkill(BaseSkill):
             logger.warning("Extraction failed for %s: %s", path.name, exc)
             return None, {"success": False, "error": str(exc)}
 
-        unreadable = self._unreadable_error(extracted)
+        extracted = self._within_page_limit(extracted)
+        ocr = None
+        if self._config.get("ocr_enabled", False):
+            from media.document.ocr import recover_scanned_pages
+
+            extracted, ocr = await recover_scanned_pages(extracted, raw)
+
+        unreadable = self._unreadable_error(extracted, ocr)
         if unreadable:
             logger.warning("Nothing to read in %s: %s", path.name, unreadable["error"])
-        return (None, unreadable) if unreadable else (extracted, None)
+            return None, unreadable
+        return (extracted, ocr), None
+
+    def _max_pages(self) -> int:
+        """The configured page limit; a value that is not a positive number is reported and replaced."""
+        value = self._config.get("max_pages", DEFAULT_MAX_PAGES)
+        if isinstance(value, int) and value > 0:
+            return value
+        logger.warning("max_pages=%r is not a positive integer; using %d", value, DEFAULT_MAX_PAGES)
+        return DEFAULT_MAX_PAGES
+
+    def _within_page_limit(self, extracted: Any) -> Any:
+        """*extracted* cut to ``max_pages``; ``page_count`` keeps the size of the whole document."""
+        limit = self._max_pages()
+        if len(extracted.pages) <= limit:
+            return extracted
+
+        from media.document.extraction import render_pages
+
+        pages = extracted.pages[:limit]
+        kept = [(number, table) for number, table in zip(extracted.table_pages, extracted.tables) if number <= limit]
+        return replace(
+            extracted,
+            pages=pages,
+            text=render_pages(pages),
+            tables=tuple(table for _number, table in kept),
+            table_pages=tuple(number for number, _table in kept),
+        )
+
+    @staticmethod
+    def _read_fields(extracted: Any, ocr: Any) -> Dict[str, Any]:
+        """How much of the document was read, and what OCR did."""
+        paged = bool(extracted.pages)
+        return {
+            "pages_read": len(extracted.pages) if paged else None,
+            "truncated": paged and len(extracted.pages) < extracted.page_count,
+            **(ocr.report_fields() if ocr else {}),
+        }
 
     def _resolve_path(self, raw_path: Any) -> Tuple[Path | None, Dict[str, Any] | None]:
         """Validate the requested path before any filesystem access."""
@@ -176,21 +224,27 @@ class DocumentAnalysisSkill(BaseSkill):
             }
         return path, None
 
-    def _unreadable_error(self, extracted: Any) -> Dict[str, Any] | None:
+    def _unreadable_error(self, extracted: Any, ocr: Any) -> Dict[str, Any] | None:
         """Report a document that parsed but yielded nothing usable (#13884)."""
         if extracted.has_usable_content:
             return None
 
-        if self._config.get("ocr_enabled", False):
-            reason = "The document has no text layer and OCR is not available yet (#13896)."
+        reason = "The document has no extractable text. It is most likely scanned or image-only."
+        if not extracted.pages:
+            reason = "The document has no extractable text."
+        elif ocr is None:
+            reason += " OCR is turned off for this skill (ocr_enabled)."
+        elif ocr.reason:
+            reason += f" OCR did not read it: {ocr.reason}."
         else:
-            reason = "The document has no extractable text. It is most likely scanned or image-only."
+            reason += " OCR ran and did not find enough text."
 
         return {
             "success": False,
             "error": reason,
             "page_count": extracted.page_count,
             "empty_pages": list(extracted.empty_page_numbers),
+            **self._read_fields(extracted, ocr),
         }
 
     # ------------------------------------------------------------------
@@ -199,12 +253,14 @@ class DocumentAnalysisSkill(BaseSkill):
 
     async def _analyze(self, params: Dict[str, Any]) -> Dict[str, Any]:
         """Analyze a document's structure and content."""
-        extracted, error = await self._load(params)
+        loaded, error = await self._load(params)
         if error:
             return error
+        extracted, ocr = loaded
 
         return {
             "success": True,
+            **self._read_fields(extracted, ocr),
             "file_path": params["file_path"],
             "format": extracted.format,
             "page_count": extracted.page_count,
@@ -216,34 +272,34 @@ class DocumentAnalysisSkill(BaseSkill):
 
     async def _extract_text(self, params: Dict[str, Any]) -> Dict[str, Any]:
         """Extract text content from a document."""
-        extracted, error = await self._load(params)
+        loaded, error = await self._load(params)
         if error:
             return error
-
-        output_format = self._config.get("output_format", "markdown")
-        pages = self._pages_within_limit(extracted)
+        extracted, ocr = loaded
+        output_format = self._output_format()
 
         return {
             "success": True,
             "file_path": params["file_path"],
             "format": output_format,
-            "pages_read": len(pages) if extracted.pages else None,
-            "truncated": bool(extracted.pages) and len(pages) < len(extracted.pages),
-            **self._render(extracted, pages, output_format),
+            **self._read_fields(extracted, ocr),
+            **self._render(extracted, output_format),
         }
 
-    def _pages_within_limit(self, extracted: Any) -> Tuple[Any, ...]:
-        """Apply ``max_pages``, which previously changed nothing at all."""
-        max_pages = self._config.get("max_pages", 100)
-        if not extracted.pages or not isinstance(max_pages, int) or max_pages <= 0:
-            return extracted.pages
-        return extracted.pages[:max_pages]
+    def _output_format(self) -> str:
+        """The configured output format; an unknown one is reported and replaced by markdown."""
+        value = self._config.get("output_format", "markdown")
+        if value in OUTPUT_FORMATS:
+            return value
+        logger.warning("output_format=%r is not one of %s; using markdown", value, ", ".join(OUTPUT_FORMATS))
+        return "markdown"
 
-    def _render(self, extracted: Any, pages: Tuple[Any, ...], output_format: str) -> Dict[str, Any]:
+    def _render(self, extracted: Any, output_format: str) -> Dict[str, Any]:
         """Render extracted content in the configured output format."""
         from media.document.extraction import render_pages
         from media.document.ingest_text import strip_page_markers
 
+        pages = extracted.pages
         if not pages:
             # Unpaginated formats carry their whole body in ``text``.
             body = extracted.text
@@ -271,9 +327,10 @@ class DocumentAnalysisSkill(BaseSkill):
         #13897 invariant holds: no handler reports success for work that did not
         happen.
         """
-        extracted, error = await self._load(params)
+        loaded, error = await self._load(params)
         if error:
             return error
+        extracted, ocr = loaded
 
         max_length = params.get("max_length", "medium")
         summary, failure = await self._summarize_text(extracted.text, max_length, params.get("style", "concise"))
@@ -283,8 +340,9 @@ class DocumentAnalysisSkill(BaseSkill):
                 "error": failure,
                 "file_path": params["file_path"],
                 "max_length": max_length,
-                "extracted_text": extracted.text,
+                "extracted_text": self._render(extracted, self._output_format())["content"],
                 "char_count": extracted.char_count,
+                **self._read_fields(extracted, ocr),
             }
 
         return {
@@ -293,6 +351,7 @@ class DocumentAnalysisSkill(BaseSkill):
             "max_length": max_length,
             "summary": summary,
             "char_count": extracted.char_count,
+            **self._read_fields(extracted, ocr),
         }
 
     async def _summarize_text(self, text: str, max_length: Any, style: str):
