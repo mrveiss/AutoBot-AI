@@ -6,6 +6,7 @@
 
 CI starts pytest at the repository root. The SLM directory has no ini file of its own, so a start inside it
 finds the root ``pytest.ini``; this runs that start, which CI does not otherwise do.
+It lives in the SLM test tree so CI runs it, and the child it starts, with the SLM's own environment (#16394).
 """
 
 from __future__ import annotations

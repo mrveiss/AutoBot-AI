@@ -170,21 +170,25 @@ def _collect_only_session(paths: list[str]) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_each_group_the_hook_makes_collects_its_api_cleanly() -> None:
-    """#18475: a backend test and an SLM test that both import ``api``, split by the hook's own filters."""
+def test_the_backend_group_the_hook_makes_collects_its_api_cleanly() -> None:
+    """#18475: of a backend test and an SLM test that both import ``api``, the backend's group collects alone.
+
+    The SLM's group needs the SLM's environment (#16394), so it is collected in the SLM tree:
+    ``autobot-slm-backend/tests/prepush_slm_group_collects_18475_test.py``.
+    """
     groups = _split([_BACKEND_API_TEST, _SLM_API_TEST])
     assert groups == {"other_py_tests": [_BACKEND_API_TEST], "slm_py_tests": [_SLM_API_TEST]}
 
-    for paths in groups.values():
-        done = _collect_only_session(paths)
-        assert done.returncode == 0, f"{paths} did not collect:\n{done.stdout}\n{done.stderr}"
+    done = _collect_only_session(groups["other_py_tests"])
+    assert done.returncode == 0, f"the backend group did not collect:\n{done.stdout}\n{done.stderr}"
 
 
 def test_the_same_two_in_one_session_still_collide() -> None:
     """The contrast: the SLM conftest refuses to share a session that already holds a backend package.
 
     It stops at start-up, before anything is collected, and pytest reports that on stderr. Which name it
-    claims first is not fixed here. The single-group sessions above never load both conftests.
+    claims first is not fixed here. A single-group session never loads both conftests. No test file is
+    imported, so the SLM's packages are not needed to run this in the backend's environment.
     """
     done = _collect_only_session([_BACKEND_API_TEST, _SLM_API_TEST])
     output = done.stdout + done.stderr
