@@ -483,27 +483,6 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
-        name="AUTOBOT_KNOWLEDGE_ORPHAN_MAX_SHARE",
-        type=float,
-        default=0.25,
-        description="Orphaned share of documentation entries above which the nightly clean-up removes none (#24433).",
-        component="knowledge",
-        range=(0.0, 1.0),
-    )
-)
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_KNOWLEDGE_ORPHAN_ALWAYS_REMOVE_FILES",
-        type=int,
-        default=3,
-        description="Orphaned files up to this count are removed whatever their share of the index (#24433).",
-        component="knowledge",
-        range=(0, 100),
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
         name="AUTOBOT_CODE_INDEX_CACHE_SAVE_FILES",
         type=int,
         default=50,
