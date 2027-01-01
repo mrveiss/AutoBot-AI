@@ -41,11 +41,18 @@ class WorkerReplies:
 
 
 async def close_subscription(pubsub: Any, channel: str, what: str) -> None:
-    """Unsubscribe and close; a failure here must not replace the outcome already reached."""
-    for step in (pubsub.unsubscribe(channel), pubsub.aclose()):
+    """Unsubscribe and close; a failure here must not replace the outcome already reached.
+
+    ``aclose`` releases the connection, so it also runs when ``unsubscribe`` is cancelled.
+    """
+    try:
+        await pubsub.unsubscribe(channel)
+    except Exception as exc:  # noqa: BLE001 - teardown must not mask the real outcome
+        logger.debug("%s: unsubscribing failed: %s", what, exc)
+    finally:
         try:
-            await step
-        except Exception as exc:  # noqa: BLE001 - teardown must not mask the real outcome
+            await pubsub.aclose()
+        except Exception as exc:  # noqa: BLE001 - as above
             logger.debug("%s: closing the subscription failed: %s", what, exc)
 
 
