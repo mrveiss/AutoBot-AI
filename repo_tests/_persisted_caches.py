@@ -29,9 +29,6 @@ TRUE_CACHES: dict[str, str] = {
     "process autobot-backend/api/voice_access.py:_builtin_ids": (
         "the built-in voice ids each speech service reported, with a time limit; the next check asks the service again"
     ),
-    "process autobot-backend/dependency_container.py:AsyncServiceContainer._retiring": (
-        "the services the running shutdown has begun to close; it ends with the process, and a start has none"
-    ),
     "process autobot-backend/hardware_acceleration.py:HardwareAccelerationManager.detection_failed": (
         "the detector kinds that failed at the last detection; detection at the next start writes it again"
     ),
@@ -41,8 +38,5 @@ TRUE_CACHES: dict[str, str] = {
     "redis ?autobot-backend/tools/description_compressor.py": (
         "compressed tool descriptions under a hash of the tool spec, with a TTL; a miss compresses it again. "
         "The entry covers every unreadable key of this module, so a new one here has to be a cache too"
-    ),
-    "process autobot_shared/llm_provider_names.py:_KNOWN_NAMES": (
-        "provider names safe to repeat in a message; registering the providers at the next start adds them again"
     ),
 }
