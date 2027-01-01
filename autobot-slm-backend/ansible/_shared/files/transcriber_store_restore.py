@@ -78,9 +78,8 @@ def _existing_parent(path: Path) -> Path:
 
 def check_restore(places: dict, backup_path: Path, min_free_gb: float, buffer_percent: float) -> tuple:
     """Everything that can refuse a fresh restore, before anything is written or stopped."""
-    archive.verify_store_backup(
-        backup_path, min_free_gb, buffer_percent, allow_missing=True
-    )  # the missing ones are reported
+    # The missing recordings are reported, so a backup that lacks some is still verified.
+    archive.verify_store_backup(backup_path, min_free_gb, buffer_percent, allow_missing=True)
     targets, kept = _refuse_restore(archive.read_manifest(backup_path), places)
     needed: dict[int, tuple[Path, int]] = {}
     for unit, destination in targets:
