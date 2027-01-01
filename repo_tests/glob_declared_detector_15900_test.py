@@ -262,3 +262,9 @@ def test_a_name_rebound_out_of_sight_is_not_read_as_its_literal(source: str) -> 
 def test_what_python_evaluates_outside_a_scope_reads_the_outer_name(source: str) -> None:
     assert glob_declarations_in(source) == {"*.md"}
     assert unresolved_patterns_in(source) == set()
+
+
+def test_a_name_assigned_inside_a_comprehension_belongs_to_the_scope_around_it() -> None:
+    source = 'ext = "md"\nchanges = [(ext := "txt") for _ in (0,)]\nPATTERN = f"*.{ext}"\n'
+    assert glob_declarations_in(source) == {"*.md", "*.txt"}
+    assert unresolved_patterns_in(source) == set()

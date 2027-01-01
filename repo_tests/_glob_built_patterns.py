@@ -110,6 +110,14 @@ class _Resolver:
                     return node
                 skip = False
 
+    def _bound_scope(self, name: ast.Name) -> ast.AST:
+        """Where a stored *name* lives: ``:=`` inside a comprehension binds in the scope around it."""
+        scope = self._scope(name)
+        if isinstance(self.parent[name], ast.NamedExpr):
+            while isinstance(scope, _Comprehensions):
+                scope = self._scope(scope)
+        return scope
+
     def _add(self, scope: ast.AST, name: str, kind: str, value: ast.AST | None = None) -> None:
         self.bindings.setdefault(scope, {}).setdefault(name, []).append((kind, value))
 
@@ -123,7 +131,7 @@ class _Resolver:
             for alias in node.names:
                 self._add(self._scope(node), (alias.asname or alias.name).split(".")[0], "opaque")
         elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
-            self._add(self._scope(node), node.id, *self._binding_of(node))
+            self._add(self._bound_scope(node), node.id, *self._binding_of(node))
         elif isinstance(node, _NamedByText) and node.name:
             self._add(self._scope(node), node.name, "opaque")
         elif isinstance(node, ast.MatchMapping) and node.rest:
