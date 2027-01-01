@@ -40,7 +40,7 @@ class _Turn:
     reason: str = REASON_DISCONNECT
     #: Stores what the turn ran when it ends unfinished (#22018); takes the ending's reason.
     on_unfinished: "Callable[[str], Awaitable[None]] | None" = None
-    #: Who sent the request and when it was accepted (``turn_marks.Claim``); 0 and "" without a claim.
+    #: Who sent the request and when it was accepted (``turn_marks.TurnClaim``); 0 and "" without a claim.
     order: int = 0
     user: str = ""
     started: bool = False  # the body ran, so there may be a checkpoint of this turn to drop

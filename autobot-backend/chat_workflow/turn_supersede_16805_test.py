@@ -24,8 +24,8 @@ from chat_workflow import graph as graph_module
 from chat_workflow import thread_slot, turn_cancel_bus, turn_control, turn_marks
 from chat_workflow.approval_messages import runs_command
 from testkit import turn_stand_ins
-from testkit.turn_stand_ins import Graph as _Graph
 from testkit.turn_stand_ins import Manager as _Manager
+from testkit.turn_stand_ins import StandInGraph as _Graph
 from testkit.turn_stand_ins import end as _end
 from testkit.turn_stand_ins import hang as _hang
 from testkit.turn_stand_ins import send as _send
