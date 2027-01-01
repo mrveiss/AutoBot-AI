@@ -16,15 +16,19 @@ Config keys (under ``ConnectorConfig.config``):
     database_ids (list[str]): Database IDs to sync. Required.
     page_size (int): Rows per query batch. Default 100.
     notion_api_base (str): Override API base URL (optional; for testing).
+
+A page's blocks are read with the blocks nested under them, down to ``AUTOBOT_NOTION_BLOCK_DEPTH`` levels.
 """
 
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 import aiohttp
 
 from autobot_shared.auth import BearerAuth
 from autobot_shared.content_digest import content_digest
+from autobot_shared.env_registry_knowledge import NOTION_BLOCK_DEPTH_BOUNDS, NOTION_BLOCK_DEPTH_DEFAULT
+from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.notion_utils import extract_title as _extract_title
@@ -44,6 +48,14 @@ logger = get_logger(__name__)
 _NOTION_API_BASE = "https://api.notion.com/v1"
 _NOTION_VERSION = "2022-06-28"
 _REDIS_HASH_KEY_PREFIX = "connector:notion:hash:"
+#: Levels of blocks read under a page (#24390): 1 is only the blocks directly under it.
+NOTION_BLOCK_DEPTH = env_int_clamped(
+    "AUTOBOT_NOTION_BLOCK_DEPTH", NOTION_BLOCK_DEPTH_DEFAULT, *NOTION_BLOCK_DEPTH_BOUNDS
+)
+#: Blocks whose children are a page or a database of their own, not a part of this page's text.
+_OWN_PAGES = ("child_page", "child_database")
+#: Faults of a nested level that asking again does not change: it is not shared with the integration, or is gone.
+_CLOSED = ("HTTP 403", "HTTP 404")
 
 
 @ConnectorRegistry.register("notion")
@@ -107,7 +119,8 @@ class NotionConnector(AbstractConnector):
             )
             return None
 
-        blocks = await self._read_blocks(source_id)
+        unread: List[str] = []
+        blocks = await self._read_blocks(source_id, unread=unread)
         if blocks is None:  # the title, or a part, would replace the page's whole text (#24189, #24245)
             return None
 
@@ -128,6 +141,7 @@ class NotionConnector(AbstractConnector):
             source_id=source_id,
             content=text,
             content_type="text/plain",
+            unread=unread,
             metadata={
                 "notion_page_id": source_id,
                 "notion_page_url": page_body.get("url", ""),
@@ -169,19 +183,45 @@ class NotionConnector(AbstractConnector):
 
         return await list_by_cursor(self.logger, "Notion database %s" % database_id, _ask, "results", _next_cursor)
 
-    async def _read_blocks(self, page_id: str) -> List[Dict[str, Any]] | None:
-        """Every block directly under the page; None when one page of them could not be read."""
+    async def _read_blocks(
+        self, block_id: str, level: int = 1, unread: List[str] | None = None
+    ) -> List[Dict[str, Any]] | None:
+        """The blocks under a page or block, each followed by what is nested in it: the order of the page (#24390).
+
+        None when a level could not be read, so that a part never replaces the page's text. A nested level that is
+        refused for good is left out instead and named in *unread*, else the page could never be stored. Blocks
+        below ``NOTION_BLOCK_DEPTH`` levels are left out, which the log says.
+        """
+        children, fault = await self._read_children(block_id)
+        if fault:
+            self.logger.error("Failed to read every block under Notion block %s: %s", block_id, fault)
+            if level == 1 or fault not in _CLOSED:
+                return None
+            if unread is not None:
+                unread.append("the blocks under Notion block %s (%s)" % (block_id, fault))
+        blocks: List[Dict[str, Any]] = []
+        for block in children:
+            blocks.append(block)
+            if not block.get("has_children") or block.get("type") in _OWN_PAGES:
+                continue
+            if level >= NOTION_BLOCK_DEPTH:
+                self.logger.warning("Notion block %s holds blocks below the depth limit: not read", block.get("id"))
+                continue
+            nested = await self._read_blocks(block["id"], level + 1, unread)
+            if nested is None:
+                return None
+            blocks.extend(nested)
+        return blocks
+
+    async def _read_children(self, block_id: str) -> Tuple[List[Dict[str, Any]], str]:
+        """The blocks directly under *block_id*, and why they are not all; that is empty when they are."""
 
         async def _ask(cursor: Any) -> Dict[str, Any]:
             suffix = "&start_cursor=%s" % cursor if cursor else ""
-            url = "/blocks/%s/children?page_size=100%s" % (page_id, suffix)
+            url = "/blocks/%s/children?page_size=100%s" % (block_id, suffix)
             return await self.fetch_with_retry(lambda: self._blocks_answer(url))
 
-        blocks, fault = await read_by_cursor(_ask, "results", _next_cursor)
-        if fault:
-            self.logger.error("Failed to read every block of Notion page %s: %s", page_id, fault)
-            return None
-        return blocks
+        return await read_by_cursor(_ask, "results", _next_cursor)
 
     async def _blocks_answer(self, endpoint: str) -> Dict[str, Any]:
         """One answer for a page's blocks; a rate limit or a server error is raised, to be tried again."""
@@ -304,9 +344,11 @@ def _blocks_to_text(blocks: List[Dict[str, Any]]) -> str:
     for block in blocks:
         block_type = block.get("type", "")
         block_data = block.get(block_type, {})
-        rich_text = block_data.get("rich_text", [])
-        if rich_text:
-            parts.append("".join(rt.get("plain_text", "") for rt in rich_text))
+        # A table row, nested under its table, holds a list of cells instead of one rich text (#24390).
+        cells = block_data.get("cells") or [block_data.get("rich_text", [])]
+        texts = ["".join(rt.get("plain_text", "") for rt in cell) for cell in cells]
+        if any(texts):
+            parts.append(" | ".join(texts))
     return "\n".join(parts)
 
 

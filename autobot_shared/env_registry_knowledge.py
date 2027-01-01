@@ -18,6 +18,9 @@ DOC_SYNC_LEASE_BOUNDS_S = (30, 86400)
 #: The ONE default for ``AUTOBOT_SLACK_LOOKBACK_DAYS`` and what the Slack connector accepts of it (#24246).
 SLACK_LOOKBACK_DEFAULT_DAYS = 7
 SLACK_LOOKBACK_BOUNDS_DAYS = (0, 365)
+#: The ONE default for ``AUTOBOT_NOTION_BLOCK_DEPTH`` and what the Notion connector accepts of it (#24390).
+NOTION_BLOCK_DEPTH_DEFAULT = 5
+NOTION_BLOCK_DEPTH_BOUNDS = (1, 20)
 
 register_env_var(
     EnvVarSpec(
@@ -551,5 +554,19 @@ register_env_var(
         ),
         component="knowledge",
         range=SLACK_LOOKBACK_BOUNDS_DAYS,
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_NOTION_BLOCK_DEPTH",
+        type=int,
+        default=NOTION_BLOCK_DEPTH_DEFAULT,
+        description=(
+            "Levels of blocks the Notion connector reads under a page; 1 is only the blocks directly under it "
+            "(knowledge/connectors/notion.py, #24390)."
+        ),
+        component="knowledge",
+        range=NOTION_BLOCK_DEPTH_BOUNDS,
     )
 )

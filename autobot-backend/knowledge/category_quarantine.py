@@ -74,12 +74,8 @@ if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
 redis.call('HSET', KEYS[1], 'category_id', ARGV[1])
 return 1
 """
-#: Delete a fact hash and return the ``category_id`` it held at that moment, atomically (#21984).
-_TAKE_HASH_LUA = """
-local category = redis.call('HGET', KEYS[1], 'category_id')
-return {redis.call('DEL', KEYS[1]), category}
-"""
-#: ``_TAKE_HASH_LUA`` for a hash that must still be the one read before; -1 leaves a later write's hash alone.
+#: Delete a fact hash and return the ``category_id`` it held at that moment, atomically (#21984), only while it
+#: is still the one read before; -1 leaves a later write's hash alone.
 _TAKE_HASH_AS_READ_LUA = """
 if redis.call('EXISTS', KEYS[1]) == 0 then return {0, false} end
 if redis.call('HGET', KEYS[1], 'content') ~= ARGV[1] or (redis.call('HGET', KEYS[1], 'timestamp') or '') ~= ARGV[2] then
@@ -216,19 +212,12 @@ async def fact_category_id(redis: Any, fact_id: str) -> str | None:
     return decode_redis_value(raw) if raw else None
 
 
-async def take_fact_hash(redis_client: Any, fact_id: str) -> tuple[int, str | None]:
-    """Delete ``fact:{id}`` (sync client) and return ``(keys removed, the category_id it held at that moment)``.
-
-    One script, so no assign can move the fact between the category read and the delete (#21984).
-    """
-    removed, category = await asyncio.to_thread(redis_client.eval, _TAKE_HASH_LUA, 1, f"fact:{fact_id}")
-    return int(removed), (decode_redis_value(category) if category else None)
-
-
 async def take_fact_hash_as_read(redis_client: Any, fact_id: str, read: dict) -> tuple[int, str | None]:
-    """:func:`take_fact_hash`, only while the hash holds the ``content`` and ``timestamp`` of *read*.
+    """Delete ``fact:{id}`` (sync client) while it holds the ``content`` and ``timestamp`` of *read*.
 
-    The first item is -1 when the hash was written again since *read*; it is left as it is then.
+    The answer is ``(keys removed, the category_id it held at that moment)``: one script, so no assign can move
+    the fact between the category read and the delete (#21984). The first item is -1 when
+    the hash was written again since *read*; it is left as it is then.
     """
     removed, category = await asyncio.to_thread(
         redis_client.eval,

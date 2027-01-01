@@ -159,8 +159,9 @@ async def test_a_deleted_fact_takes_no_entry_from_one_stored_again_in_the_catego
 
 
 async def test_take_hash_returns_the_category_it_deleted(real):
-    """``_TAKE_HASH_LUA`` is not mirrored by the fake; its real behaviour is pinned here."""
+    """``_TAKE_HASH_AS_READ_LUA`` is not mirrored by the fake; its real behaviour is pinned here."""
     await real.hset(FACT, mapping={"category_id": "c1", "content": "x"})
-    assert await real.eval(cq._TAKE_HASH_LUA, 1, FACT) == [1, "c1"]
+    assert await real.eval(cq._TAKE_HASH_AS_READ_LUA, 1, FACT, "other", "") == [-1, None]
+    assert await real.eval(cq._TAKE_HASH_AS_READ_LUA, 1, FACT, "x", "") == [1, "c1"]
     assert await real.exists(FACT) == 0
-    assert await real.eval(cq._TAKE_HASH_LUA, 1, FACT) == [0, None]
+    assert await real.eval(cq._TAKE_HASH_AS_READ_LUA, 1, FACT, "x", "") == [0, None]

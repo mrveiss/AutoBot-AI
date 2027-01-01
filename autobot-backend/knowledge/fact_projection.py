@@ -43,7 +43,7 @@ from autobot_shared.content_digest import fact_dedup_key
 from autobot_shared.fact_key_families import fact_keys_only
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
-from knowledge.category_quarantine import take_fact_hash
+from knowledge.fact_content_hash import drop_fact_mapping
 from knowledge.fact_stream import FACT_KEY_PATTERN, FACT_SCAN_BATCH_SIZE
 from knowledge.ingestion_visibility import is_unowned
 from knowledge.ownership import VisibilityLevel
@@ -133,13 +133,9 @@ class FactProjectionMixin:
         decoded, metadata = replaced
         await self._delete_fact_from_vector_store(fact_id)
         if old_content := decoded.get("content"):
-            key = "content_hash:%s" % fact_dedup_key(old_content)
-            if decode_redis_value(await asyncio.to_thread(self.redis_client.get, key)) == fact_id:
-                await asyncio.to_thread(self.redis_client.delete, key)
+            await drop_fact_mapping(self.redis_client, "content_hash:%s" % fact_dedup_key(old_content), fact_id)
         if (old_key := metadata.get("unique_key")) and old_key != new_metadata.get("unique_key"):
-            key = "unique_key:man_page:%s" % old_key
-            if decode_redis_value(await asyncio.to_thread(self.redis_client.get, key)) == fact_id:
-                await asyncio.to_thread(self.redis_client.delete, key)
+            await drop_fact_mapping(self.redis_client, "unique_key:man_page:%s" % old_key, fact_id)
         manager = getattr(self, "ownership_manager", None)
         if manager and ownership_changed(metadata, new_metadata):  # the write files it under its new owner
             await manager.cleanup_ownership_indexes(fact_id, {**metadata, "visibility": VisibilityLevel.SYSTEM})
@@ -382,24 +378,6 @@ class FactProjectionMixin:
             return False
         await fact_store.persist_fact(fact_id, content, metadata, hash_content=hash_content)
         return True
-
-    async def _durable_delete(self, fact_id: str) -> tuple[bool, str | None]:
-        """Remove the row and the hash. ``(False, ...)`` when neither held the fact.
-
-        The second item is the ``category_id`` the hash held at the moment it was removed (``None`` if
-        none), read in the same script as the DEL so a concurrent reassignment cannot slip between (#21984).
-
-        Both returns matter. Redis DEL reports how many keys it removed and the
-        durable delete whether a row was affected; if neither removed anything, a
-        concurrent delete won the race and has already decremented the counters.
-        Proceeding would decrement them a second time for one fact.
-        """
-        # Lazy: see the module docstring on why fact_store is not imported at module scope.
-        from knowledge import fact_store
-
-        durable_removed = await fact_store.delete_fact(fact_id)
-        projection_removed, category_id = await take_fact_hash(self.redis_client, fact_id)
-        return bool(durable_removed or projection_removed), category_id
 
     async def _record_vector_observation(self, fact_id: str) -> None:
         """Note on the durable row that ChromaDB was seen holding this vector.

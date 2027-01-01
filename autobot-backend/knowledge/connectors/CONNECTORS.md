@@ -61,6 +61,16 @@ belongs to that category.  The lookup is case-insensitive.
 - A record (an issue, a page, a file's details) that comes without the fields it must have, or a text of which
   a part cannot be read (Notion blocks, Slack replies, Jira comments), is not stored: the source counts as
   failed, and the text that is stored stays.
+- The **Notion** connector reads the blocks of a page together with those nested in them (toggles, nested lists,
+  columns, table rows), in the order of the page, down to `AUTOBOT_NOTION_BLOCK_DEPTH` levels (default 5, `1` to
+  `20`; level 1 is the blocks directly under the page). Deeper blocks are left out and the log names the block
+  they are in. Sub-pages and child databases are pages of their own and are not read as part of the page. Each
+  block that holds others costs one more request; Notion limits an integration to about three requests a second
+  on average, and a request refused for the rate is tried again. A nested block that Notion answers with HTTP 403
+  or 404 (not shared with the integration, or gone) is left out: the page is stored without it and `warnings`
+  names the block, so a run with nothing else is a `success`. The page's text is then shorter than an earlier
+  copy that had it. A rate limit, a server error, a timeout or a missing answer at any level stores nothing. A page stored before nested blocks were read keeps its old
+  text until it is edited in Notion or a full refresh runs.
 - `errors` names what was not read or not stored. `warnings` names sources that were stored although
   their metadata did not match the connector's declared schema; such a source gets its checkpoint (#24294).
   It also names the folders a listing passed over (next point). A run with warnings only is a `success`.

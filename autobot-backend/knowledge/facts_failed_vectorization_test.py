@@ -168,6 +168,8 @@ class _DeleteKB(FactsMixin):
         self._row_error = row_error
         self._cleanup_error = cleanup_error
         self.redis = MagicMock()
+        self.redis_client = MagicMock()
+        self.redis_client.eval.return_value = [1, None]  # the hash is taken
 
     def ensure_initialized(self):
         return None
@@ -175,11 +177,12 @@ class _DeleteKB(FactsMixin):
     async def _read_fact_for_write(self, fact_id):
         return ({"content": "c"}, {})
 
-    async def _durable_delete(self, fact_id):
+    async def delete_row(self, fact_id):
+        """``fact_store.delete_fact``, as :func:`_delete` puts it in."""
         if self._row_error:
             raise self._row_error
         self.row_deleted = True
-        return True, None
+        return True
 
     async def _cleanup_fact_mappings(self, fact_id, content, metadata):
         if self._cleanup_error:
@@ -199,6 +202,9 @@ async def _delete(kb):
     with (
         patch.object(delete_mod, "invalidate_fact_rows") as invalidate,
         patch.object(delete_mod, "unindex_deleted_fact", AsyncMock()),
+        patch("knowledge.fact_store.delete_fact", new=kb.delete_row),
+        patch("knowledge.fact_store.load_fact", new=AsyncMock(return_value=None)),
+        patch("knowledge.fact_store.while_stored", new=AsyncMock(return_value=False)),
     ):
         return await kb.delete_fact("f1"), invalidate
 
