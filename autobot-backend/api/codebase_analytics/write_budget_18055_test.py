@@ -14,7 +14,7 @@ import asyncio
 import json
 import threading
 from datetime import datetime, timedelta, timezone
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -28,6 +28,7 @@ from api.codebase_analytics import (
     subprocess_runner,
     write_budget,
 )
+from autobot_shared.eventually import eventually
 from tests.fixtures.paged_collection import PagedCollection
 
 #: Items a second of the slowest write observed on an installation.
@@ -98,18 +99,35 @@ def test_parallel_writes_share_the_window():
 
 
 @pytest.mark.asyncio
-async def test_embedding_reports_inside_the_window(monkeypatch):
-    sizes = []
+async def test_embedding_reports_between_chunks(monkeypatch):
+    size = write_budget.chunk_within_watchdog(1000)
+    events = []
 
     async def embed(chunk):
-        sizes.append(len(chunk))
+        events.append(("embedded", len(chunk)))
         return [[0.0]] * len(chunk)
+
+    async def report(**kwargs):
+        events.append(("reported", kwargs["current"]))
 
     monkeypatch.setattr(chromadb_storage, "_generate_batch_embeddings", embed)
 
-    await chromadb_storage._generate_embeddings_with_progress(["d"] * 2000, 2000, AsyncMock())
+    await chromadb_storage._generate_embeddings_with_progress(["d"] * (2 * size), 2 * size, report)
 
-    assert max(sizes) <= write_budget.chunk_within_watchdog(1000) < 1000
+    assert size < 1000
+    assert events == [("embedded", size), ("reported", size), ("embedded", size), ("reported", 2 * size)]
+
+
+@pytest.mark.asyncio
+async def test_batches_finishing_out_of_order_never_move_progress_back():
+    tasks = {"t": {"batches": {"completed_batches": 0}}}
+    progress, lock = AsyncMock(), asyncio.Lock()
+
+    for batch_num in (2, 1):
+        await chromadb_storage._record_batch_progress("t", batch_num, 2, 250, 500, progress, MagicMock(), lock, tasks)
+
+    assert [call.kwargs["current"] for call in progress.await_args_list] == [250, 500]
+    assert tasks["t"]["batches"]["completed_batches"] == 2
 
 
 class _SilentWorker:
@@ -125,6 +143,10 @@ class _SilentWorker:
 
     def kill(self):
         self.returncode = -9
+        self._exited.set()
+
+    def finish(self):
+        self.returncode = 0
         self._exited.set()
 
 
@@ -144,15 +166,18 @@ async def test_a_record_that_can_no_longer_be_read_counts_as_no_progress(monkeyp
 
 
 class _FakeRedis:
-    """The task records as Redis holds them; the first save is slow to land."""
+    """The task records as Redis holds them; a test may hold the first save back until ``release`` is set."""
 
     def __init__(self):
         self.records, self.calls = {}, 0
+        self.first_begun, self.release = asyncio.Event(), asyncio.Event()
+        self.release.set()
 
     async def eval(self, _script, _keys, key, record, *_args):
         self.calls += 1
         if self.calls == 1:
-            await asyncio.sleep(0.02)
+            self.first_begun.set()
+            await self.release.wait()
         self.records[key] = record
         return 1
 
@@ -174,7 +199,7 @@ async def test_a_phase_change_reaches_what_the_supervisor_reads(redis, monkeypat
     monkeypatch.setitem(scanner.indexing_tasks, "t-phase", task)
 
     scanner._update_task_phase_bound("t-phase", "scan", "running")
-    await asyncio.sleep(0.05)
+    await eventually(lambda: redis.records)
 
     seen = await progress_tracker.load_task_from_redis("t-phase")
     assert subprocess_runner._progress_snapshot(seen)[3] == "scan"
@@ -183,11 +208,15 @@ async def test_a_phase_change_reaches_what_the_supervisor_reads(redis, monkeypat
 @pytest.mark.asyncio
 async def test_a_slow_older_save_does_not_overwrite_a_newer_one(redis):
     tasks = {"t": {"status": "running", "step": 1}}
+    redis.release.clear()
     older = asyncio.create_task(progress_tracker._save_task_to_redis("t", tasks))
-    await asyncio.sleep(0.005)
+    await redis.first_begun.wait()
     tasks["t"] = {"status": "running", "step": 2}
+    newer = asyncio.create_task(progress_tracker._save_task_to_redis("t", tasks))
+    await asyncio.sleep(0)  # the newer save runs as far as it can: done, or waiting for the older one
 
-    await asyncio.gather(older, progress_tracker._save_task_to_redis("t", tasks))
+    redis.release.set()
+    await asyncio.gather(older, newer)
 
     assert [json.loads(record)["step"] for record in redis.records.values()] == [2]
 
@@ -251,3 +280,67 @@ async def test_a_run_that_stopped_reporting_is_gone_for_readers_and_writers(monk
 
     assert (await run_status.describe_run_state("src", now=now))["status"] == "abandoned"
     assert await run_status.record_run_finished("src", "other", "completed") is True
+
+
+@pytest.mark.asyncio
+async def test_a_missing_task_record_means_gone_only_after_the_progress_window(monkeypatch):
+    """An outage leaves it to the run's age; Redis answering "no record" does not."""
+    now = datetime.now(tz=timezone.utc)
+    _running_record(monkeypatch, now, saved_ago=timedelta(seconds=1))
+    missing = AsyncMock(return_value={})
+    monkeypatch.setattr(progress_tracker, "load_task_from_redis", missing)
+
+    just_started = now - timedelta(minutes=59)
+    assert (await run_status.describe_run_state("src", now=just_started))["status"] == "running"
+    assert (await run_status.describe_run_state("src", now=now))["status"] == "abandoned"
+
+    missing.return_value = None
+    assert (await run_status.describe_run_state("src", now=now))["status"] == "running"
+
+
+@pytest.mark.asyncio
+async def test_a_run_that_keeps_reporting_outlasts_the_old_30_minute_limit(monkeypatch):
+    """The real default limit scaled so 10 hours are a second: the old 30 minutes would be 0.05 s."""
+    scaled = subprocess_runner._SUBPROCESS_HARD_TIMEOUT / 36000
+    monkeypatch.setattr(subprocess_runner, "_SUBPROCESS_HARD_TIMEOUT", scaled)
+    monkeypatch.setattr(subprocess_runner, "_SUBPROCESS_PROGRESS_TIMEOUT", 5)
+    monkeypatch.setattr(subprocess_runner, "_SUBPROCESS_WATCHDOG_INTERVAL", 0.01)
+    worker, ticks = _SilentWorker(), iter(range(20))  # 20 checks take at least 0.2 s
+
+    async def load(_task_id):
+        current = next(ticks, None)
+        if current is None:
+            worker.finish()
+            return {"status": "completed"}
+        return {"status": "running", "progress": {"current": current, "total": 20}}
+
+    monkeypatch.setattr(subprocess_runner, "load_task_from_redis", load)
+    reasons: list[str] = []
+
+    rc = await asyncio.wait_for(subprocess_runner._wait_for_exit(worker, "t", None, reasons), 10)
+
+    assert (rc, reasons) == (0, [])
+
+
+@pytest.mark.asyncio
+async def test_a_worker_that_saved_its_outcome_and_hangs_is_ended_and_the_outcome_stands(monkeypatch):
+    monkeypatch.setattr(subprocess_runner, "_SUBPROCESS_PROGRESS_TIMEOUT", 0.05)
+    monkeypatch.setattr(subprocess_runner, "_SUBPROCESS_WATCHDOG_INTERVAL", 0.01)
+    monkeypatch.setattr(subprocess_runner, "load_task_from_redis", AsyncMock(return_value={"status": "completed"}))
+    mark_failed = MagicMock()
+
+    rc = await asyncio.wait_for(subprocess_runner._wait_with_watchdog(_SilentWorker(), "t"), 5)
+    await subprocess_runner._handle_subprocess_crash("t", rc, mark_failed, AsyncMock())
+
+    assert rc == -9
+    mark_failed.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("record", [{"status": "running", "progress": "invalid"}, ["not", "a", "record"]])
+async def test_a_damaged_record_counts_as_no_progress(monkeypatch, record):
+    monkeypatch.setattr(subprocess_runner, "_SUBPROCESS_PROGRESS_TIMEOUT", 0.05)
+    monkeypatch.setattr(subprocess_runner, "_SUBPROCESS_WATCHDOG_INTERVAL", 0.01)
+    monkeypatch.setattr(subprocess_runner, "load_task_from_redis", AsyncMock(return_value=record))
+
+    assert await asyncio.wait_for(subprocess_runner._wait_with_watchdog(_SilentWorker(), "t"), 5) == -9

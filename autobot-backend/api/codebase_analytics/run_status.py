@@ -27,8 +27,8 @@ stored and are served marked partial (:func:`run_response_fields`).  Nothing
 here deletes or rewrites findings.
 
 ``abandoned`` is never stored.  A record still ``running`` whose run is gone
-(:func:`_is_gone`: its task record stopped being saved, or it is older than the hard
-timeout) is *presented* as ``abandoned`` when read; a read does not write.
+(:func:`_is_gone`: its task record stopped being saved or no longer exists, or it is
+older than the hard timeout) is *presented* as ``abandoned`` when read; a read does not write.
 
 Terminal precedence (:func:`record_run_finished`).  A report names a run id and
 meets a record whose newest run is the same id, or another one:
@@ -295,15 +295,19 @@ def _is_overdue(meta: dict, hard_timeout: float, now: datetime) -> bool:
     return now - begun > timedelta(seconds=hard_timeout + ABANDON_GRACE_SECONDS)
 
 
-async def _stopped_reporting(run_id: str, now: datetime) -> bool:
-    """Whether the run's task record can be read and was last saved longer ago than the progress window allows."""
+async def _stopped_reporting(run_id: str, started: str, now: datetime) -> bool:
+    """Whether the run has given no sign of life for longer than the progress window allows.
+
+    The sign is its task record's last save; when Redis answers and holds no record, the run's start.
+    A record that cannot be read (an outage, damaged content) says nothing, and the run's age decides.
+    """
     from .progress_tracker import load_task_from_redis  # noqa: PLC0415 - progress_tracker imports this module
 
-    task = await load_task_from_redis(run_id) or {}
+    task = await load_task_from_redis(run_id, absent={})
     try:
-        age = now - parse_utc_iso(task["updated_at"])
+        age = now - parse_utc_iso(started if task == {} else task["updated_at"])
     except (KeyError, ValueError, TypeError):
-        return False  # an unreadable record says nothing; the run's age decides
+        return False
     return age > timedelta(seconds=_SUBPROCESS_PROGRESS_TIMEOUT + ABANDON_GRACE_SECONDS)
 
 
@@ -311,7 +315,9 @@ async def _is_gone(meta: dict, hard_timeout: float, now: datetime) -> bool:
     """Whether a ``running`` record's run ended without a report: the one rule for readers and writers (#18055)."""
     if meta.get("latest_status") != STATUS_RUNNING:
         return False
-    return _is_overdue(meta, hard_timeout, now) or await _stopped_reporting(meta.get("latest_run_id", ""), now)
+    if _is_overdue(meta, hard_timeout, now):
+        return True
+    return await _stopped_reporting(meta.get("latest_run_id", ""), meta.get("latest_started_at", ""), now)
 
 
 #: Orders a record none of whose timestamps can be read: older than every real run.

@@ -226,14 +226,13 @@ def _record_save_failure(task_id: str, error: Exception, state: Dict | None) -> 
         _forget_save_failure(task_id)  # nothing will save again, so nothing would ever clear it
 
 
-async def load_task_from_redis(task_id: str) -> Dict | None:
-    """Load task state from Redis (#1179: cross-worker visibility)."""
+async def load_task_from_redis(task_id: str, absent: Dict | None = None) -> Dict | None:
+    """Task state from Redis (#1179). ``None``: it could not be read; ``absent``: Redis holds no record (#18055)."""
     try:
         redis = await get_async_redis_client(database="analytics")
         if redis:
             data = await redis.get(f"{_TASK_REDIS_PREFIX}{task_id}")
-            if data:
-                return json.loads(data)
+            return json.loads(data) if data else absent
     except Exception as e:
         logger.debug("[Task %s] Redis task state load failed (non-fatal): %s", task_id, e)
     return None

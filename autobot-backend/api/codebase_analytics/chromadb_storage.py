@@ -686,7 +686,6 @@ async def _record_batch_progress(
     batch_num: int,
     total_batches: int,
     items_in_batch: int,
-    end_idx: int,
     total_items: int,
     update_progress,
     update_stats,
@@ -694,19 +693,21 @@ async def _record_batch_progress(
     indexing_tasks: Dict,
 ) -> None:
     """Update progress counters and emit a progress event after storing a batch (#2735; #539 thread-safe)."""
-    async with tasks_lock:
-        indexing_tasks[task_id]["batches"]["completed_batches"] = batch_num
+    async with tasks_lock:  # #18055: counted, so batches finishing in any order never move progress back
+        batches = indexing_tasks[task_id]["batches"]
+        batches["completed_batches"] += 1
+        done = batches["items_stored"] = batches.get("items_stored", 0) + items_in_batch
     batch_info = {"current": batch_num, "total": total_batches, "items": items_in_batch}
     extra = {"current_file": f"Batch {batch_num}/{total_batches}", "phase": "store", "batch_info": batch_info}
-    await update_progress(operation="Writing to ChromaDB", current=end_idx, total=total_items, **extra)
-    update_stats(items_stored=end_idx)
+    await update_progress(operation="Writing to ChromaDB", current=done, total=total_items, **extra)
+    update_stats(items_stored=done)
     logger.info(
         "[Task %s] Stored batch %d/%d: %d items (%d/%d)",
         task_id,
         batch_num,
         total_batches,
         items_in_batch,
-        end_idx,
+        done,
         total_items,
     )
 
@@ -730,13 +731,13 @@ async def _store_single_batch(
 ) -> int:
     """Store a single batch to ChromaDB (Issue #398, #660); retries once on a stale collection (#1249)."""
     sliced = _slice_batch(batch_ids, batch_documents, batch_metadatas, batch_embeddings, start_idx, batch_size)
-    slice_ids, slice_docs, slice_metas, slice_embeddings, end_idx = sliced
+    slice_ids, slice_docs, slice_metas, slice_embeddings, _ = sliced
     # upsert, so the preserved codebase_stats entry (#540) is refreshed instead of skipped by add()
     await _upsert_with_stale_retry(
         code_collection, slice_ids, slice_docs, slice_metas, slice_embeddings, task_id, batch_num
     )
     progress = (update_progress, update_stats, tasks_lock, indexing_tasks)
-    await _record_batch_progress(task_id, batch_num, total_batches, len(slice_ids), end_idx, total_items, *progress)
+    await _record_batch_progress(task_id, batch_num, total_batches, len(slice_ids), total_items, *progress)
     return len(slice_ids)
 
 
