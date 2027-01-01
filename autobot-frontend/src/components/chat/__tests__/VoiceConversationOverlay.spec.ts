@@ -14,6 +14,7 @@ vi.mock('vue-i18n', async (importOriginal) => ({
   useI18n: () => ({ t: (k: string) => k, locale: { value: 'en' } }),
 }))
 
+import VoiceConversationNotices from '../VoiceConversationNotices.vue'
 import VoiceConversationOverlay from '../VoiceConversationOverlay.vue'
 
 const find = (sel: string) => document.body.querySelector(sel) as HTMLElement | null
@@ -64,6 +65,14 @@ describe('VoiceConversationOverlay (#22349)', () => {
     find('#chat-overlay-voice')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     expect(fake.deactivate).toHaveBeenCalledTimes(2)
     expect(wrapper.emitted('close')).toHaveLength(2)
+    wrapper.unmount()
+  })
+
+  it('following a link in a notice closes the overlay, so the page it leads to can be seen (#16326)', () => {
+    const wrapper = mountOverlay()
+    wrapper.findComponent(VoiceConversationNotices).vm.$emit('follow-link')
+    expect(fake.deactivate).toHaveBeenCalledTimes(1)
+    expect(wrapper.emitted('close')).toHaveLength(1)
     wrapper.unmount()
   })
 
