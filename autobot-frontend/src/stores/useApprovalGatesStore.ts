@@ -15,11 +15,11 @@ import { useApiClient } from '@/plugins/api'
 import liveEventService, { type LiveEvent } from '@/services/LiveEventService'
 import { createLogger } from '@/utils/debugUtils'
 import type { components } from '@/types/generated/api'
-import { readDecisionFailure, versionBody, type DecisionOutcome, type Versioned } from '@/utils/approvalVersion'
+import { readDecisionFailure, versionBody, type DecisionOutcome } from '@/utils/approvalVersion'
 
 const logger = createLogger('useApprovalGatesStore')
 
-export type PendingApproval = Versioned<components['schemas']['ApprovalGateResponse']>
+export type PendingApproval = components['schemas']['ApprovalGateResponse']
 export type ApprovalVerb = 'approve' | 'reject'
 
 const PENDING_ENDPOINT = '/api/approval-gates/pending'

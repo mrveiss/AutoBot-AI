@@ -5,7 +5,6 @@
  * Shared by CompanyDashboard (fetch, live events) and CompanyDashboardWidget (render).
  */
 import type { components } from '@/types/generated/api'
-import type { Versioned } from '@/utils/approvalVersion'
 import {
   runStatusToAgentStatus,
   runStatusToRunDisplayStatus,
@@ -40,7 +39,7 @@ export interface PendingApproval {
 }
 
 /** The list sends `ApprovalResponse`, which has no title; name the row from what it does carry. */
-export function mapApproval(row: Versioned<components['schemas']['ApprovalResponse']>): PendingApproval {
+export function mapApproval(row: components['schemas']['ApprovalResponse']): PendingApproval {
   const { title, requested_label: label } = row.payload ?? {}
   return {
     id: row.id,

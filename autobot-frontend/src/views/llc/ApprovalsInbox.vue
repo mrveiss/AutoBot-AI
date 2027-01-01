@@ -163,7 +163,7 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useApiClient } from '@/plugins/api'
 import { focusCard, useApprovalDetails, useApprovalVersions, useReloadNotice } from '@/composables/useApprovalVersions'
-import { needsDetails, readDecisionFailure, versionBody, type Versioned } from '@/utils/approvalVersion'
+import { needsDetails, readDecisionFailure, versionBody } from '@/utils/approvalVersion'
 import { createLogger } from '@/utils/debugUtils'
 import { formatDateTime } from '@/utils/formatHelpers'
 import { useI18n } from 'vue-i18n'
@@ -186,7 +186,7 @@ const APPROVAL_TYPES = [
 ]
 
 // #11367: derive from the generated OpenAPI schema.
-type Approval = Versioned<components['schemas']['ApprovalResponse']>
+type Approval = components['schemas']['ApprovalResponse']
 
 const approvals = ref<Approval[]>([])
 const isLoading = ref(false)

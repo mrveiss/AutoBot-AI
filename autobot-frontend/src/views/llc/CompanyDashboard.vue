@@ -37,9 +37,9 @@ import {
   type RawRunRow,
 } from './companyDashboardTypes'
 import type { components } from '@/types/generated/api'
-import { readDecisionFailure, versionBody, type Versioned } from '@/utils/approvalVersion'
+import { readDecisionFailure, versionBody } from '@/utils/approvalVersion'
 
-type ApprovalRow = Versioned<components['schemas']['ApprovalResponse']>
+type ApprovalRow = components['schemas']['ApprovalResponse']
 
 const logger = createLogger('CompanyDashboard')
 const api = useApiClient()
