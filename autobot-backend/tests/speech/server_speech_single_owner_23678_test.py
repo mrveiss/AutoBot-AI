@@ -36,6 +36,7 @@ from voice_processing.providers.generic_provider import GenericProvider
 from voice_processing.providers.sphinx_provider import SphinxProvider
 from voice_processing.providers.vosk_provider import VoskProvider
 from voice_processing.registry_recognition import RegistryRecognitionEngine, write_wav
+from voice_processing.speech_detection import RAN, SpeechDetection
 from voice_processing.speech_recognition import SpeechRecognitionEngine
 from voice_processing.system import VoiceProcessingSystem
 from voice_processing.tts_engine import TextToSpeechEngine
@@ -216,6 +217,25 @@ def test_a_host_without_the_offline_engine_says_so():
             engine.synthesize_wav("hi")
 
 
+@pytest.mark.parametrize("failure", [RuntimeError("eSpeak is not installed"), OSError("no library")])
+def test_a_host_without_a_speech_driver_answers_not_available(failure):
+    """#24150: pyttsx3 installs on any host; a missing driver shows only when the engine is first asked for."""
+    library = MagicMock(init=MagicMock(side_effect=failure))
+    with patch.dict("sys.modules", {"pyttsx3": library}):
+        engine = OfflineSpeechEngine()
+        library.init.assert_not_called()  # nothing loads the driver at startup
+        assert not engine.available
+        with pytest.raises(OfflineSpeechUnavailable):
+            engine.synthesize_wav("hi")
+    library.init.assert_called_once_with()
+
+
+def test_the_media_requirements_declare_the_offline_engine():
+    """#24150: the driver tests stand pyttsx3 in, so only this one reads that an install brings it."""
+    declared = (Path(__file__).resolve().parents[2] / "requirements-media.txt").read_text(encoding="utf-8")
+    assert [line for line in declared.splitlines() if line.split("#")[0].strip().startswith("pyttsx3")]
+
+
 def test_the_voice_processing_engine_uses_the_shared_offline_engine():
     shared = MagicMock()
     with patch("voice_processing.tts_engine.get_offline_speech_engine", return_value=shared):
@@ -297,6 +317,13 @@ def test_float_samples_are_written_as_sixteen_bit_pcm(tmp_path):
         assert (wav.getframerate(), wav.getsampwidth(), wav.getnframes()) == (16000, 2, 100)
 
 
+def test_refused_samples_leave_no_file(tmp_path):
+    path = tmp_path / "a.wav"
+    with pytest.raises(ValueError):
+        write_wav(_input(np.array([1, 2], dtype=np.int16)), str(path))
+    assert not path.exists()
+
+
 def test_without_the_speech_library_the_registry_text_is_still_filtered_and_reported():
     engine = RegistryRecognitionEngine()
     engine.recognizer = None
@@ -304,7 +331,7 @@ def test_without_the_speech_library_the_registry_text_is_still_filtered_and_repo
     filtered = engine._discard_silence_artifacts(heard, _input(np.full(1600, 0.5, dtype=np.float32)))
     assert filtered["transcription"] == "" and filtered["silence_artifact_discarded"] is True
     result = engine._build_recognition_result(
-        _input(b""), {**filtered, "alternatives": []}, [], SpeechQuality.GOOD, 0.0, 0.0
+        _input(b""), {**filtered, "alternatives": []}, SpeechDetection(RAN), SpeechQuality.GOOD, 0.0, 0.0
     )
     assert engine.has_recognition and result.metadata["engine"] == "speech_provider_registry"
 

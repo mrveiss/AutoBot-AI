@@ -34,7 +34,7 @@ def _make_app() -> FastAPI:
 
     The router is gated (#16375), so the gate is overridden here: these tests are
     about SDP proxying and provider selection, not about who may call them. What
-    the gate actually is gets asserted directly in TestRouterIsGated below, which
+    the gate actually is gets asserted directly in realtime_session_router_gate_test.py, which
     reads the router's declared dependencies instead of round-tripping HTTP --
     a request-level assertion would depend on whichever auth singleton a sibling
     test left installed.
@@ -63,6 +63,9 @@ def client() -> TestClient:
 @pytest.fixture(autouse=True)
 def _operator_chose_openai(monkeypatch):
     """There is no default provider (#17736): these tests run as a deployment that chose OpenAI."""
+    from tests.helpers._voice_realtime_fakes import calls_over_fake_redis
+
+    calls_over_fake_redis(monkeypatch)
     monkeypatch.setattr("voice_processing.realtime.registry._config_selected", lambda: "openai")
     saved_switch_in_memory(monkeypatch)
     monkeypatch.setattr("api.realtime_session.complete_price", AsyncMock(return_value=realtime_price()))
@@ -92,6 +95,7 @@ def _mock_upstream(status: int = 200, body: bytes = _SDP_ANSWER):
     resp = MagicMock()
     resp.status = status
     resp.read = AsyncMock(return_value=body)
+    resp.headers = {"Location": "/v1/realtime/calls/rtc_test"}
 
     cm = MagicMock()
     cm.__aenter__ = AsyncMock(return_value=resp)
@@ -354,60 +358,6 @@ class TestProvidersEndpoint:
         assert resp.json()["detail"] == "Unknown realtime provider"
 
 
-class TestRouterIsGated:
-    """#16375 -- these routes spend money and invoke tools; none of them is open.
-
-    Asserted against the router's declared dependencies rather than a response
-    code, because ``get_auth_middleware`` is a process-global singleton that
-    sibling tests stub: a 200 here would say more about test order than about
-    the gate.
-    """
-
-    @staticmethod
-    def _deps(deps) -> set:
-        """The dependency callables themselves, not their names.
-
-        The repo's conftest installs an ``auth_middleware`` stub, so under pytest
-        ``check_admin_permission.__name__`` is ``_check_admin_permission_stub``. A
-        name assertion would therefore be checking the test double. Identity holds
-        under the stub and in production alike, because the router and this test
-        import the same symbol either way.
-        """
-        return {d.dependency for d in (deps or [])}
-
-    def test_router_requires_authentication(self):
-        from api.realtime_session import router
-        from api.user_management.dependencies import get_current_user
-
-        assert get_current_user in self._deps(router.dependencies)
-
-    def test_patch_providers_requires_admin(self):
-        """set_active_provider changes the provider for every session, not the caller's."""
-        from api.realtime_session import router
-        from auth_middleware import check_admin_permission
-
-        patch_routes = [
-            r
-            for r in router.routes
-            if getattr(r, "path", "") == "/providers" and "PATCH" in getattr(r, "methods", set())
-        ]
-        assert len(patch_routes) == 1, f"expected exactly one PATCH /providers, found {len(patch_routes)}"
-        assert check_admin_permission in self._deps(patch_routes[0].dependencies)
-
-    def test_tool_dispatch_is_not_reachable_anonymously(self):
-        """POST /tools/call dispatches an arbitrary named MCP tool (#16375).
-
-        It carries no gate of its own, so what protects it is the router-level
-        dependency -- this asserts the route exists and that the gate reaches it.
-        """
-        from api.realtime_session import router
-        from api.user_management.dependencies import get_current_user
-
-        tool_routes = [r for r in router.routes if getattr(r, "path", "") == "/tools/call"]
-        assert len(tool_routes) == 1
-        assert get_current_user in self._deps(tool_routes[0].dependencies)
-
-
 class TestToolCallIsTheOneScopedHandler:
     """POST /api/voice/realtime/tools/call has one handler, and it is this one (#18721, #18430)."""
 
@@ -458,7 +408,7 @@ class TestToolCallIsTheOneScopedHandler:
         """The handler's own parameters (not only the router) carry the auth dependency (#17851).
 
         Resolved through the route's own dependency list rather than a fabricated token, so it holds under
-        whichever auth singleton a sibling test installed (see ``TestRouterIsGated``).
+        whichever auth singleton a sibling test installed (see ``realtime_session_router_gate_test.py``).
         """
         from api.realtime_session import router
         from api.user_management.dependencies import get_current_user

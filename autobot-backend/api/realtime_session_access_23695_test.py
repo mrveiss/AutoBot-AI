@@ -20,7 +20,13 @@ from api.realtime_session import router
 from api.user_management.dependencies import get_current_user
 from services.voice_realtime_access import may_write_session
 from services.voice_realtime_usage import EndedSession, UsageDelta
-from tests.helpers._voice_realtime_fakes import FakeRedis, bare_telemetry, make_record, realtime_price
+from tests.helpers._voice_realtime_fakes import (
+    FakeRedis,
+    bare_telemetry,
+    calls_over_fake_redis,
+    make_record,
+    realtime_price,
+)
 
 _BASE = "/api/voice/realtime"
 _ALICE = {"user_id": "alice", "role": "user", "org_id": "org"}
@@ -54,6 +60,7 @@ def redis(monkeypatch):
     telemetry = bare_telemetry(fake)
     monkeypatch.setattr("services.voice_realtime_telemetry.get_telemetry_settings", lambda: {"enabled": True})
     monkeypatch.setattr("services.voice_realtime_telemetry.get_voice_realtime_telemetry", lambda: telemetry)
+    calls_over_fake_redis(monkeypatch)
     return fake
 
 
@@ -110,7 +117,7 @@ def test_the_newest_of_the_caller_are_returned_from_beyond_the_first_keys(redis,
 
 
 def test_a_session_start_records_the_caller_as_owner(redis):
-    negotiation = MagicMock(answer=b"answer", media_type="application/sdp", headers={})
+    negotiation = MagicMock(answer=b"answer", media_type="application/sdp", headers={}, call_id="rtc_1")
     provider = MagicMock(provider_id="openai", negotiate=AsyncMock(return_value=negotiation))
     listing = patch("api.realtime_session._session_tools", AsyncMock(return_value=[]))
     priced = patch("api.realtime_session.complete_price", AsyncMock(return_value=realtime_price()))

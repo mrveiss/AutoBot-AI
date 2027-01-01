@@ -5,26 +5,30 @@
 //
 // #13299: the server's error frame for one sentence used to be logged only, so the sentence was silent.
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { ref } from 'vue'
 
-const { mockUnavailable } = vi.hoisted(() => ({ mockUnavailable: vi.fn() }))
+const { mockUnavailable, chosen } = vi.hoisted(() => ({
+  mockUnavailable: vi.fn(),
+  chosen: { voice: 'v1', language: 'en' },
+}))
 
+// mockReset (vitest.config.ts) wipes mockResolvedValue() between tests; vi.fn(impl) keeps its implementation.
 vi.mock('@/composables/voiceOutputNotices', () => ({
   NOTICE_COOLDOWN: 30_000,
-  hasVoicesAvailable: vi.fn().mockResolvedValue(true),
+  hasVoicesAvailable: vi.fn(() => Promise.resolve(true)),
   notifyNoVoices: vi.fn(),
   notifySpeechUnavailable: mockUnavailable,
   notifyTapToEnableAudio: vi.fn(),
 }))
 vi.mock('@/composables/useVoiceProfiles', () => ({
-  useVoiceProfiles: () => ({ voices: ref([{ id: 'v1' }]), effectiveVoiceId: ref('v1') }),
+  useVoiceProfiles: () => ({ voices: ref([{ id: 'v1' }]), effectiveVoiceId: ref(chosen.voice) }),
 }))
 vi.mock('@/composables/usePreferences', () => ({
-  usePreferences: () => ({ language: ref('en') }),
+  usePreferences: () => ({ language: ref(chosen.language) }),
 }))
 vi.mock('@/utils/fetchWithAuth', () => ({
-  fetchWithAuth: vi.fn().mockResolvedValue({ ok: false, status: 503 }),
+  fetchWithAuth: vi.fn(() => Promise.resolve({ ok: false, status: 503 })),
 }))
 vi.mock('@/utils/buildAuthenticatedWsUrl', () => ({
   buildAuthenticatedWsSubprotocols: () => ['bearer', 'test-token'],
@@ -46,6 +50,7 @@ import {
   sentenceEnded,
   sentenceSent,
   sentencesAwaited,
+  wantsAudio,
 } from '../voiceSocketSentences'
 
 class FakeWebSocket {
@@ -59,6 +64,7 @@ class FakeWebSocket {
     setTimeout(() => this.onopen?.(), 0)
   }
   onclose: (() => void) | null = null
+  onerror: ((e: unknown) => void) | null = null
   sent: { text?: string; sentence_id?: string }[] = []
   send(frame: string) {
     this.sent.push(JSON.parse(frame))
@@ -73,6 +79,14 @@ function serverSend(msg: Record<string, unknown>): void {
 /** The texts asked for over HTTP, in order. */
 function saidOverHttp(): unknown[] {
   return vi.mocked(fetchWithAuth).mock.calls.map(([, init]) => (init!.body as FormData).get('text'))
+}
+
+/** The voice and language of each request made over HTTP. */
+function askedOverHttpAs(): unknown[] {
+  return vi.mocked(fetchWithAuth).mock.calls.map(([, init]) => {
+    const form = init!.body as FormData
+    return [form.get('voice_id'), form.get('language')]
+  })
 }
 
 /** The id the latest frame for *text* was sent with, as the server echoes it. */
@@ -185,15 +199,19 @@ describe('useVoiceOutput — a sentence the server could not speak (#13299)', ()
     expect(mockUnavailable).not.toHaveBeenCalled()
   })
 
-  it('drops the sentence that was refused, not the newest one', async () => {
+  it('says the refused sentence over HTTP, and no banner stands beside it', async () => {
+    const heard: unknown[] = []
+    const stop = useVoiceOutput().subscribeVoiceMessages((msg: { type?: string }) => heard.push(msg.type))
     const { speakStreaming } = useVoiceOutput()
     await speakStreaming('refused')
     await speakStreaming('kept')
 
     serverSend({ type: 'error', code: 'sentence_queue_full', sentence_id: idOf('refused') })
     fails('kept', false)
+    stop()
 
-    await vi.waitFor(() => expect(saidOverHttp()).toEqual(['kept']))
+    await vi.waitFor(() => expect(saidOverHttp()).toEqual(['refused', 'kept']))
+    expect(heard).not.toContain('error')
   })
 
   it.each([
@@ -325,10 +343,14 @@ describe('useVoiceOutput — what a stop, a late answer and a slow decode leave 
 
   it('settles the oldest sentence on an end without an id, and the newest on such a refusal', () => {
     forgetSentences()
-    sentenceSent(nextSentenceId(), 'one')
-    sentenceSent(nextSentenceId(), 'two')
+    const [first, second] = [nextSentenceId(), nextSentenceId()]
+    sentenceSent(first, { text: 'one', voiceId: '', language: '' })
+    sentenceSent(second, { text: 'two', voiceId: '', language: '' })
+    const sayAgain = vi.fn()
 
-    handleSentenceError({ code: 'sentence_queue_full' }, vi.fn())
+    handleSentenceError({ code: 'sentence_queue_full' }, sayAgain)
+    expect(sayAgain.mock.calls.map(([sentence]) => sentence.text)).toEqual(['two'])
+    expect([wantsAudio(first), wantsAudio(second)]).toEqual([true, false])
     sentenceEnded(undefined)
 
     expect(sentencesAwaited()).toBe(false)
@@ -373,5 +395,195 @@ describe('useVoiceOutput — a speak beside the sentence queue, and a socket tha
 
     expect(mockUnavailable).toHaveBeenCalledTimes(1)
     expect(saidOverHttp()).toEqual([])
+  })
+})
+
+describe('useVoiceOutput — a sentence is said again in the voice it was asked in (#13299)', () => {
+  beforeEach(() => {
+    vi.stubGlobal('WebSocket', FakeWebSocket)
+    vi.stubGlobal('AudioContext', FakeAudioContext)
+    useVoiceOutput().stopSpeaking()
+    vi.clearAllMocks()
+    audio.state = 'running'
+    audio.decode = () => Promise.resolve({ duration: 1 })
+  })
+
+  afterEach(() => {
+    Object.assign(chosen, { voice: 'v1', language: 'en' })
+  })
+
+  function changeTheChoice(): void {
+    Object.assign(chosen, { voice: 'v2', language: 'de' })
+  }
+
+  it('keeps the voice and language of a queued sentence, and of one that waits behind it', async () => {
+    const { speakStreaming } = useVoiceOutput()
+    await speakStreaming('asked first')
+    await speakStreaming('asked second')
+    fails('asked first', false)
+    await speakStreaming('falls back at once')
+    changeTheChoice()
+
+    spoken('asked second')
+
+    await vi.waitFor(() => expect(askedOverHttpAs()).toEqual([['v1', 'en'], ['v1', 'en']]))
+  })
+
+  it('keeps the voice and language a frame named', async () => {
+    await useVoiceOutput().sendVoiceFrame({ type: 'speak', text: 'named', voice_id: 'x', language: 'lv' })
+
+    fails('named', false)
+
+    await vi.waitFor(() => expect(askedOverHttpAs()).toEqual([['x', 'lv']]))
+  })
+})
+
+describe('useVoiceOutput — a socket that was replaced reports late (#13766)', () => {
+  beforeEach(() => {
+    vi.stubGlobal('WebSocket', FakeWebSocket)
+    vi.stubGlobal('AudioContext', FakeAudioContext)
+    useVoiceOutput().stopSpeaking()
+    vi.clearAllMocks()
+    audio.state = 'running'
+    audio.decode = () => Promise.resolve({ duration: 1 })
+  })
+
+  it('says the loss once, at the replacement, and leaves the new socket and its sentences alone', async () => {
+    const { speakStreaming, wsConnected } = useVoiceOutput()
+    await speakStreaming('on the old one')
+    const old = FakeWebSocket.last!
+    old.readyState = 2 // closing, its close event not yet delivered
+
+    await speakStreaming('on the new one')
+    expect(FakeWebSocket.last).not.toBe(old)
+    expect(mockUnavailable).toHaveBeenCalledTimes(1)
+    const id = idOf('on the new one')
+    old.onopen?.()
+    old.onmessage?.({ data: JSON.stringify({ type: 'tts_end', sentence_id: id }) })
+    old.onerror?.(new Event('error'))
+    old.onclose?.()
+
+    expect(wsConnected.value).toBe(true)
+    expect(mockUnavailable).toHaveBeenCalledTimes(1)
+    fails('on the new one', false)
+    await vi.waitFor(() => expect(saidOverHttp()).toEqual(['on the new one']))
+  })
+
+  it('goes over HTTP when the socket closes before it opened, without an error event', async () => {
+    class ClosesFirst {
+      static OPEN = 1
+      onclose: (() => void) | null = null
+      constructor() {
+        setTimeout(() => this.onclose?.(), 0)
+      }
+      close() {}
+    }
+    FakeWebSocket.last?.onclose?.() // none is open from before
+    vi.stubGlobal('WebSocket', ClosesFirst)
+
+    await useVoiceOutput().speakStreaming('never on the socket')
+
+    await vi.waitFor(() => expect(saidOverHttp()).toEqual(['never on the socket']))
+  })
+
+  it('tries again after a socket that could not even be made', async () => {
+    const { flushStreaming, wsConnected } = useVoiceOutput()
+    class Refused {
+      static OPEN = 1
+      constructor() {
+        throw new Error('refused')
+      }
+    }
+    FakeWebSocket.last?.onclose?.() // none is open from before
+    vi.stubGlobal('WebSocket', Refused)
+    await flushStreaming()
+    expect(wsConnected.value).toBe(false)
+
+    vi.stubGlobal('WebSocket', FakeWebSocket)
+    await flushStreaming()
+
+    expect(wsConnected.value).toBe(true)
+  })
+})
+
+describe('useVoiceOutput — audio that is lost on an open socket (#13299)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.stubGlobal('WebSocket', FakeWebSocket)
+    vi.stubGlobal('AudioContext', FakeAudioContext)
+    useVoiceOutput().stopSpeaking()
+    FakeWebSocket.last?.onclose?.() // a new socket, whose idle timer runs on the fake clock
+    vi.clearAllMocks()
+    audio.state = 'running'
+    audio.decode = () => Promise.resolve({ duration: 1 })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  async function ask(text: string): Promise<void> {
+    const asked = useVoiceOutput().speakStreaming(text)
+    await vi.advanceTimersByTimeAsync(1)
+    await asked
+  }
+
+  it('does not drop an awaited sentence silently when the socket stays quiet', async () => {
+    await ask('hung')
+
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(sentencesAwaited()).toBe(true)
+    expect(mockUnavailable).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect(mockUnavailable).toHaveBeenCalledTimes(1)
+    expect(sentencesAwaited()).toBe(false)
+  })
+
+  it("is still there for the server's error after the server's synthesis limit, and asks again", async () => {
+    await ask('slow')
+    await vi.advanceTimersByTimeAsync(61_000)
+
+    fails('slow', false)
+
+    await vi.waitFor(() => expect(saidOverHttp()).toEqual(['slow']))
+  })
+
+  it('says nothing when a socket with nothing awaited is closed for being idle', async () => {
+    await ask('answered')
+    spoken('answered')
+
+    await vi.advanceTimersByTimeAsync(120_000)
+
+    expect(mockUnavailable).not.toHaveBeenCalled()
+  })
+
+  it('keeps what the next socket was asked when the one closed for being idle reports late', async () => {
+    await ask('answered')
+    spoken('answered')
+    await vi.advanceTimersByTimeAsync(31_000)
+    const idle = FakeWebSocket.last!
+    await ask('next')
+
+    idle.onclose?.()
+
+    expect(FakeWebSocket.last).not.toBe(idle)
+    expect(sentencesAwaited()).toBe(true)
+    expect(mockUnavailable).not.toHaveBeenCalled()
+  })
+
+  it('says so when a chunk from the socket cannot be decoded, unless it was stopped', async () => {
+    audio.decode = () => Promise.reject(new Error('bad chunk'))
+    await ask('stopped')
+    const chunk = (text: string) => serverSend({ type: 'tts_audio', data: btoa('wav'), sentence_id: idOf(text) })
+    chunk('stopped')
+    useVoiceOutput().stopSpeaking()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(mockUnavailable).not.toHaveBeenCalled()
+
+    await ask('garbled')
+    chunk('garbled')
+
+    await vi.waitFor(() => expect(mockUnavailable).toHaveBeenCalledTimes(1))
   })
 })
