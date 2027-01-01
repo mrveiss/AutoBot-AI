@@ -163,7 +163,7 @@ vi.mock('@/composables/useVoiceOutput', () => ({
     isSpeaking: { value: false },
     toggleVoiceOutput: vi.fn(),
     speak: vi.fn(),
-    speakStreaming: vi.fn(),
+    speakStreaming: vi.fn(), prepareSpeech: vi.fn(),
     flushStreaming: vi.fn(),
     unlockAudio: vi.fn(),
     playAudioChunk: vi.fn(),

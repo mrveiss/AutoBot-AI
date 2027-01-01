@@ -20,6 +20,7 @@ import { closeReplyOnAudio, preparingReply, reportIfUnheard } from '@/composable
 import { SPEECH_NOT_PERMITTED_CLOSE, refuseSpeech, requestSpeech, speechRefused } from '@/composables/voiceSpeechRequest'
 import { FRAMING_HEADER, FRAMING_VALUE, playFramedAudio } from '@/composables/voiceFramedAudio'
 import { speechTextLimit } from '@/composables/voiceTextLimit'
+import { firstChunk, firstSample, replyStopped, requestSent, textBoundary } from '@/composables/voiceTiming'
 import { splitForSpeech } from '@/utils/ttsSentences'
 import {
   SPEECH_UNAVAILABLE_CODE,
@@ -365,6 +366,7 @@ function _stopCurrentAudio(): void {
   // otherwise reach.
   _stopSeq++
   _resetPreroll()
+  replyStopped()
   if (_currentSource) {
     try { _currentSource.stop() } catch { /* already stopped */ }
     _currentSource = null
@@ -381,6 +383,7 @@ function _stopCurrentAudio(): void {
 }
 
 async function _playAudioBuffer(arrayBuffer: ArrayBuffer): Promise<void> {
+  firstChunk()
   const stopSeq = _stopSeq
   const ctx = _getOrCreateContext()
   if (ctx.state === 'suspended') {
@@ -410,6 +413,7 @@ async function _playAudioBuffer(arrayBuffer: ArrayBuffer): Promise<void> {
   // Behind whatever is already on the timeline, never over it
   const startTime = Math.max(ctx.currentTime, _nextStartTime)
   _nextStartTime = startTime + audioBuffer.duration
+  firstSample((startTime - ctx.currentTime) * 1000)
 
   return new Promise<void>((resolve) => {
     source.onended = () => {
@@ -471,6 +475,7 @@ function _scheduleBuffer(ctx: AudioContext, audioBuffer: AudioBuffer): void {
   }
 
   source.start(startTime)
+  firstSample((startTime - now) * 1000)
   // #12503: flag "speaking" only once a buffer is actually scheduled on a
   // RUNNING context — never before decode/resume — so the indicator reflects
   // real audio and a suspended/failed chunk cannot leave it stuck on.
@@ -603,6 +608,7 @@ async function _decodeForTimeline(ctx: AudioContext, arrayBuffer: ArrayBuffer): 
  * utterance at the observed production rate.
  */
 async function _scheduleGaplessChunk(arrayBuffer: ArrayBuffer): Promise<void> {
+  firstChunk()
   const seq = _utteranceSeq
   const stopSeq = _stopSeq
   const ctx = _getOrCreateContext()
@@ -881,6 +887,7 @@ function _sayOnSocket(ws: WebSocket, sentence: Sentence): void {
     language: sentence.language,
     sentence_id: id,
   }))
+  requestSent()
   sentenceSent(id, sentence)
 }
 
@@ -947,6 +954,7 @@ export function useVoiceOutput() {
   }
 
   function speakStreaming(text: string): Promise<void> {
+    if (text.trim()) textBoundary()
     return preparingReply(_sendSentence(text), _drainWhenFree)
   }
 
@@ -967,6 +975,13 @@ export function useVoiceOutput() {
       logger.warn('TTS WS unavailable, falling back to queued HTTP synthesis')
       sentences.forEach(_enqueueFallbackSpeak)
     }
+  }
+
+  /** #21365: the connection and the voice list are readied before the first sentence of a reply needs them. */
+  function prepareSpeech(): void {
+    if (speechRefused()) return
+    void _readyToSpeak()
+    _connectTtsWs().catch(() => { /* the sentence that needs it falls back and says so */ })
   }
 
   async function flushStreaming(): Promise<void> {
@@ -993,6 +1008,7 @@ export function useVoiceOutput() {
   function sendVoiceFrame(payload: VoiceMessage): Promise<void> {
     const reply = payload.type === 'speak' && typeof payload.text === 'string' ? payload.text.trim() : ''
     const sending = _sendFrame(payload, reply)
+    if (reply) textBoundary()
     return reply ? preparingReply(sending, _drainWhenFree) : sending
   }
 
@@ -1005,7 +1021,9 @@ export function useVoiceOutput() {
       const id = nextSentenceId()
       ws.send(JSON.stringify(reply ? { ...payload, sentence_id: id } : payload))
       const { voice_id: voiceId = '', language = '' } = payload // what the server was asked to use
-      if (reply) sentenceSent(id, { text: reply, voiceId, language }, true)
+      if (!reply) return
+      requestSent()
+      sentenceSent(id, { text: reply, voiceId, language }, true)
     } catch {
       logger.warn('sendVoiceFrame: WS unavailable')
       // #24406: a reply goes once over HTTP, as a failed sentence does, with its notice when that fails too.
@@ -1020,6 +1038,7 @@ export function useVoiceOutput() {
     toggleVoiceOutput,
     speak,
     speakStreaming,
+    prepareSpeech,
     flushStreaming,
     unlockAudio,
     playAudioChunk,

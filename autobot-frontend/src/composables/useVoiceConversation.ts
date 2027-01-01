@@ -27,6 +27,7 @@ import { browserLanguageTag, browserRecogniser, browserSpeechChosen, browserSpee
 import { canRecord, isMicRefusal, maxUtteranceMinutes, recordUtterance, transcribeSpeech, type UtteranceRecording } from '@/composables/localSpeech'
 import { type TranscriptionNotice, linked, withNotice } from '@/composables/transcriber/queuedTranscription'
 import { replyForSpeech } from '@/composables/voiceReplyText'
+import { speechEnded, transcriptReady } from '@/composables/voiceTiming'
 import i18n from '@/i18n'
 import { float32ToWav } from '@/utils/float32ToWav'
 
@@ -466,6 +467,7 @@ function _dispatchTranscript(text: string): void {
   const controller = useChatController()
   const { speakStreaming, flushStreaming } = useVoiceOutput()
 
+  transcriptReady()
   state.value = 'processing'
   _sendWs({ type: 'transcript', text, final: true })
 
@@ -554,6 +556,7 @@ async function _transcribe(audio: Blob, turn: number): Promise<string> {
 
 /** Transcribe one utterance and send it, unless the conversation was closed or changed mode meanwhile. */
 function _recogniseTurn(audio: Blob): void {
+  speechEnded()
   const turn = ++_turn
   state.value = 'processing'
   _transcribe(audio, turn)

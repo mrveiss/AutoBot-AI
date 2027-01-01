@@ -9,6 +9,7 @@
 import { notifyNoVoices, notifySpeechNotPermitted, notifySpeechUnavailable } from '@/composables/voiceOutputNotices'
 import { VOICE_NOT_OFFERED_CODE, dropRefusedVoice, forgetSentences, type Sentence } from '@/composables/voiceSocketSentences'
 import { textRefused } from '@/composables/voiceTextLimit'
+import { requestSent } from '@/composables/voiceTiming'
 import { getApiBase } from '@/config/ssot-config'
 import { buildAuthenticatedWsSubprotocols } from '@/utils/buildAuthenticatedWsUrl'
 import { createLogger } from '@/utils/debugUtils'
@@ -47,6 +48,7 @@ export async function requestSpeech(sentence: Sentence, signal: AbortSignal): Pr
     formData.append('language', language)
   }
   formData.append('stream', 'true')
+  requestSent()
   const response = await fetchWithAuth(`${getApiBase()}/voice/synthesize`, { // fetchWithAuth retained: binary audio blob + FormData body — exempt (#6256)
     method: 'POST',
     body: formData,

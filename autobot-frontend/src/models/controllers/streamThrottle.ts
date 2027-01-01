@@ -3,10 +3,14 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 
+import { replyText } from '@/composables/voiceTiming'
 import type { ChatMessage, ChatMessageDisplayType } from '@/types/api'
 import { extractStreamingPreview } from './streamFormat'
 
 type Timer = ReturnType<typeof setTimeout>
+
+/** The message types a reply is spoken from; the others are thoughts, plans and tool output. */
+const SPOKEN_TYPES = new Set([undefined, 'response', 'message'])
 
 interface PendingUpdate {
   sessionId?: string
@@ -40,6 +44,7 @@ export class StreamThrottle {
   constructor(private readonly sink: StreamThrottleSink) {}
 
   schedule(update: PendingUpdate): void {
+    if (update.content && SPOKEN_TYPES.has(update.type)) replyText(update.messageId) // #21365
     this.pending.set(`${update.sessionId ?? ''}:${update.messageId}`, update)
     if (this.flushTimer) return
     this.flushTimer = setTimeout(() => {

@@ -457,7 +457,7 @@ const onToolDenied = async (comment?: string): Promise<void> => {
 // Voice output (#928)
 const {
   voiceOutputEnabled, isSpeaking, toggleVoiceOutput,
-  speak: _speak, speakStreaming, flushStreaming, stopSpeaking,
+  speak: _speak, speakStreaming, flushStreaming, stopSpeaking, prepareSpeech,
 } = useVoiceOutput()
 
 // Voice conversation (#1029)
@@ -1278,6 +1278,11 @@ function _primeTtsCursor(): void {
 // so already-accumulated text is not re-spoken (#1491).
 watch(voiceOutputEnabled, (enabled) => {
   if (enabled) _primeTtsCursor()
+})
+
+// #21365: a reply that is to be read aloud has its connection before its first sentence
+watch(() => store.isTyping, (typing) => {
+  if (typing && voiceOutputEnabled.value && !voiceConversation.isActive.value) prepareSpeech()
 })
 
 watch(
