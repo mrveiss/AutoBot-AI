@@ -30,12 +30,24 @@ def _client() -> httpx.AsyncClient:
     return httpx.AsyncClient(timeout=_TIMEOUT_S)
 
 
+def _own_message(response: httpx.Response) -> str:
+    """The message the worker itself put in its answer, as ``detail``; empty when it put none there."""
+    try:
+        payload = response.json()
+    except ValueError:
+        return ""
+    detail = payload.get("detail") if isinstance(payload, dict) else None
+    return detail[:_MAX_WORKER_REASON] if isinstance(detail, str) else ""
+
+
 def _answer(response: httpx.Response) -> Dict[str, Any]:
     """The worker's answer; 400 with its reason when it refused, 500 for any other failure."""
     if response.status_code == 404:
         raise_invalid_input("worker", "it is too old to read or set its log level: update it")
     if response.status_code == 200:
         return response.json()
+    if response.status_code == 503 and (reason := _own_message(response)):  # it has no key, and says what to do
+        raise_invalid_input("worker", f"it refused the request: {reason}")
     if 400 <= response.status_code < 500:
         raise_invalid_input("worker", f"it refused the request: {response.text[:_MAX_WORKER_REASON]}")
     raise_internal_error(f"Worker returned error: {response.status_code}")

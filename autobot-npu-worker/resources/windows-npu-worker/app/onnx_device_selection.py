@@ -19,6 +19,7 @@ here may import ``autobot_shared`` — it is not on the worker's disk.
 import logging
 from typing import List
 
+from device_kind import listed_device
 from worker_settings import DEFAULT_NPU_THREADS, get_device_priority, get_parallel_device_config
 
 logger = logging.getLogger(__name__)
@@ -103,8 +104,9 @@ class OpenVINODeviceSelectionMixin:
             logger.info(f"Device priority from config: {device_priority}")
 
             selected = False
-            for preferred_device in device_priority:
-                if preferred_device in available_devices:
+            for wanted in device_priority:
+                preferred_device = listed_device(wanted, available_devices)
+                if preferred_device:
                     self._selected_device = preferred_device
                     self._openvino_device = preferred_device
                     device_name = self._device_full_names.get(preferred_device, preferred_device)
@@ -178,14 +180,16 @@ class OpenVINODeviceSelectionMixin:
             preferred = None
 
         # Check if preferred device is available
-        if preferred and preferred in available_devices:
-            logger.info(f"Using {preferred} for {model_type} workload (parallel mode)")
-            return preferred
+        chosen = listed_device(preferred, available_devices)
+        if chosen:
+            logger.info(f"Using {chosen} for {model_type} workload (parallel mode)")
+            return chosen
 
         # Fallback to default device
         fallback = parallel_config.get("fallback_device", "CPU")
-        if fallback in available_devices:
-            return fallback
+        chosen = listed_device(fallback, available_devices)
+        if chosen:
+            return chosen
 
         return self._openvino_device
 

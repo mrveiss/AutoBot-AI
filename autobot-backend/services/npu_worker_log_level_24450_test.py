@@ -111,3 +111,13 @@ async def test_a_worker_without_the_route_is_said_to_be_too_old(monkeypatch, cal
             await npu_workers.set_worker_log_level(admin_check=True, worker_id="w1", level="DEBUG")
 
     assert refused.value.status_code == 400 and "too old" in str(refused.value.detail)
+
+
+async def test_a_worker_without_its_key_has_its_reason_passed_on(monkeypatch):
+    _keys(monkeypatch, _KEY)
+    caller_auth = windows_worker_modules()["worker_caller_auth"]
+    monkeypatch.setattr(caller_auth, "load_service_credentials", lambda _config: (None, None))
+    with _reached(windows_worker().app), pytest.raises(HTTPException) as refused:
+        await npu_workers.set_worker_log_level(admin_check=True, worker_id="w1", level="DEBUG")
+
+    assert refused.value.status_code == 400 and "Copy the backend's npu-worker.env" in str(refused.value.detail)

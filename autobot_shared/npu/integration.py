@@ -742,7 +742,8 @@ class NPUWorkerPool:
             - success_rate: Task success rate (0.0-1.0)
         """
         total_workers = len(self.workers)
-        healthy_workers = sum(1 for w in self.workers.values() if w.healthy and self._is_circuit_available(w))
+        healthy = [w for w in self.workers.values() if w.healthy and self._is_circuit_available(w)]
+        healthy_workers = sum(1 for w in healthy if not wire.takes_nothing(w.client.npu_endpoint))  # (#24449)
         total_tasks = sum(w.total_requests for w in self.workers.values())
         active_tasks = sum(w.active_tasks for w in self.workers.values())
         total_failures = sum(w.failures for w in self.workers.values())

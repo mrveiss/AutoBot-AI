@@ -278,3 +278,13 @@ async def test_the_load_balancer_tries_each_failing_worker_once(monkeypatch):
     result = await balancer.submit_task(_SEARCHES, "text_analysis", {}, max_retries=3)
 
     assert result["success"] is False and asked == [_SEARCHES, _WRITES]
+
+
+async def test_the_pool_stats_do_not_count_a_worker_that_takes_nothing(tmp_path):
+    _listed()
+    worker_requests.remember_task_types(_WRITES, {"task_types": []})
+    pool = _pool(tmp_path, _SEARCHES, _WRITES)
+
+    stats = await pool.get_pool_stats()
+
+    assert (stats["total_workers"], stats["healthy_workers"]) == (2, 1)
