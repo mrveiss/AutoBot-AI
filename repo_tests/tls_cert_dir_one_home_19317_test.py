@@ -320,8 +320,9 @@ def test_a_drifted_pinned_copy_and_a_stale_pin_are_flagged() -> None:
 
 def test_each_tls_play_refuses_a_certificate_folder_passed_as_tls_cert_dir() -> None:
     """#24268: ``-e tls_cert_dir`` moved the folder for one play and for nothing that reads it later."""
-    plays = yaml.safe_load(_live_texts()[f"{_ANSIBLE}/enable-tls.yml"])
-    assert len(plays) == 3
+    every = yaml.safe_load(_live_texts()[f"{_ANSIBLE}/enable-tls.yml"])
+    plays = [play for play in every if "tls_cert_dir" in str(play)]  # the summary play reads no folder
+    assert [play["hosts"] for play in plays] == ["frontend", "backend", "redis"]
     for play in plays:
         refusals = [
             task["ansible.builtin.assert"]
