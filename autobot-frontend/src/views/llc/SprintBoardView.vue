@@ -3,6 +3,10 @@
 <!-- Author: mrveiss -->
 <template>
   <div class="sprint-board-view">
+    <div v-if="moveError" class="board-load-error" role="alert">
+      <span class="board-load-error-text">{{ $t('llc.board.moveFailed') }}</span>
+      <span class="board-load-error-detail">{{ moveError }}</span>
+    </div>
 
     <!-- #14064: a load failure used to be logged only, so the board rendered
          empty — indistinguishable from a board with no cards. -->
@@ -68,7 +72,8 @@
               v-for="item in itemsByColumn(col.id)"
               :key="item.id"
               class="work-card"
-              draggable="true"
+              :draggable="!isMoving(item.id)"
+              :aria-busy="isMoving(item.id)"
               @dragstart="onDragStart(item)"
               @click="openDetail(item)"
             >
@@ -82,6 +87,7 @@
                 <span v-if="item.story_points" class="card-points">{{ item.story_points }}</span>
                 <BaseAvatar v-if="item.assignee_name" class="card-assignee" :name="item.assignee_name" size="xs" variant="primary" />
               </div>
+              <span v-if="isMoving(item.id)" class="board-card-moving" role="status">{{ $t('llc.kanban.moving') }}</span>
             </div>
             <div v-if="itemsByColumn(col.id).length === 0" class="column-empty">
               {{ $t('llc.sprint.dropHere') }}
@@ -142,23 +148,19 @@
 
 <script setup lang="ts">
 import { BaseAvatar } from '@autobot/ui'
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useApiClient } from '@/plugins/api'
-import { createLogger } from '@/utils/debugUtils'
 import { useWorkItemLabels } from '@/composables/useWorkItemLabels'
 import WorkItemDetail from './WorkItemDetail.vue'
-import { useReviewDrop, type BoardColumn } from '@/composables/llc/useReviewDrop'
+import { useWorkBoard, type BoardResponse } from '@/composables/llc/useWorkBoard'
 import HandoffModal from '@/components/llc/HandoffModal.vue'
 import WorkItemBadge from '@/components/llc/WorkItemBadge.vue'
-import { useLiveEvents } from '@/composables/useLiveEvents'
 import { createDateFormatter } from '@/utils/formatHelpers'
 
-const logger = createLogger('SprintBoardView')
 const api = useApiClient()
 const route = useRoute()
 const router = useRouter()
-const live = useLiveEvents()
 const { sprintStatusLabel } = useWorkItemLabels()
 
 const companyId = computed(() => route.params.companyId as string)
@@ -166,9 +168,6 @@ const boardId = computed(() => route.params.boardId as string)
 
 const CHART_W = 200
 const CHART_H = 100
-
-import type { BoardCard, WorkItem, WorkItemSummary } from './workItemTypes'
-
 
 interface Sprint {
   id: string
@@ -196,18 +195,28 @@ interface BurndownPoint {
   remaining: number
 }
 
-const columns = ref<BoardColumn[]>([])
-const items = ref<BoardCard[]>([])
-// #14064: a load failure was only logged, so it rendered as an empty board.
-const loadError = ref<string | null>(null)
 const sprint = ref<Sprint | null>(null)
 const burndown = ref<BurndownPoint[]>([])
-const isLoading = ref(false)
-const detailItem = ref<WorkItem | null>(null)
-const detailLoading = ref(false)
-const detailError = ref<string | null>(null)
-const draggedItem = ref<BoardCard | null>(null)
-const { reviewDialog, takeReviewDrop } = useReviewDrop(companyId, fetchBoard)
+
+// #14074: the board response carries only `sprint_id`; the sprint and its burndown have endpoints of their own.
+async function loadSprint({ sprint_id: sprintId }: BoardResponse) {
+  const [detail, series] = await Promise.all([
+    sprintId ? api.get<Sprint>(`/api/llc/sprints/${sprintId}`) : Promise.resolve(null),
+    sprintId
+      ? api.get<{ series: BurndownPoint[] }>(`/api/llc/sprints/${sprintId}/burndown`)
+      : Promise.resolve(null),
+  ])
+  return () => {
+    sprint.value = detail
+    burndown.value = series?.series ?? []
+  }
+}
+
+const {
+  columns, itemsByColumn, items, loadError, moveError, isLoading, fetchBoard,
+  detailItem, detailLoading, detailError, openDetail, onItemUpdated,
+  reviewDialog, isMoving, onDragStart, onDrop,
+} = useWorkBoard(companyId, boardId, loadSprint)
 
 const burndownPoints = computed(() => {
   if (!burndown.value.length) return ''
@@ -221,10 +230,6 @@ const burndownPoints = computed(() => {
     .join(' ')
 })
 
-function itemsByColumn(colId: string) {
-  return items.value.filter(i => i.column_id === colId)
-}
-
 const formatDate = createDateFormatter({ kind: 'date', intl: { month: 'short', day: 'numeric' }, invalidText: '' })
 
 function switchToTimeline() {
@@ -237,130 +242,6 @@ function switchToTimeline() {
   })
 }
 
-/**
- * #14044: the board only has an 11-field summary, so opening a card must
- * fetch the item. Previously this assigned the summary straight into
- * `detailItem`, and every detail-only field — description, labels,
- * acceptance criteria, reviewers, linked PRs — read as undefined and rendered
- * blank. The panel looked like a work item with nothing written in it.
- */
-async function openDetail(summary: BoardCard) {
-  detailItem.value = null
-  detailError.value = null
-  detailLoading.value = true
-  try {
-    detailItem.value = await api.get<WorkItem>(`/api/llc/work-items/${summary.id}`)
-  } catch (err) {
-    logger.error('Failed to load work item', err)
-    detailError.value = err instanceof Error ? err.message : String(err)
-  } finally {
-    detailLoading.value = false
-  }
-}
-
-/**
- * The detail panel emits a full item; the board list holds summaries. Copy
- * across only the fields the summary declares, so a board card cannot start
- * carrying detail fields that `WorkItemSummary` says are not there (#14075).
- */
-function onItemUpdated(updated: WorkItem) {
-  const idx = items.value.findIndex(i => i.id === updated.id)
-  if (idx === -1) return
-  const current = items.value[idx]
-  items.value[idx] = {
-    ...current,
-    title: updated.title,
-    type: updated.type,
-    status: updated.status,
-    priority: updated.priority,
-    story_points: updated.story_points,
-    assignee_agent_id: updated.assignee_agent_id ?? null,
-    assignee_user_id: updated.assignee_user_id ?? null,
-    assignee_type: updated.assignee_type ?? null,
-  }
-  if (detailItem.value?.id === updated.id) detailItem.value = updated
-}
-
-function onDragStart(item: BoardCard) {
-  draggedItem.value = item
-}
-
-async function onDrop(colId: string) {
-  if (!draggedItem.value || draggedItem.value.column_id === colId) return
-  const item = draggedItem.value
-  draggedItem.value = null
-  const target = columns.value.find(c => c.id === colId)
-  if (takeReviewDrop(target, item.id, itemsByColumn(colId).length)) return // #21645
-  const prevCol = item.column_id
-  item.column_id = colId
-  try {
-    await api.post<unknown>(`/api/llc/boards/${boardId.value}/move`, {
-      work_item_id: item.id,
-      column_id: colId,
-    })
-  } catch (err) {
-    logger.error('Move failed', err)
-    item.column_id = prevCol
-  }
-}
-
-// Live board updates via the canonical /ws/live event bus (channel board:{id}).
-// Backend publishes board moves through LiveEventManager (llc/services/board.py).
-function subscribeBoard() {
-  live.subscribe(`board:${boardId.value}`, (ev) => {
-    const wid = ev.payload?.work_item_id as string | undefined
-    const col = ev.payload?.column_id as string | undefined
-    if (!wid || !col) return
-    const item = items.value.find(i => i.id === wid)
-    if (item) item.column_id = col
-  })
-}
-
-async function fetchBoard() {
-  isLoading.value = true
-  loadError.value = null
-  try {
-    // #14074: the board endpoint returns id/company_id/project_id/sprint_id/
-    // type/name/created_at/updated_at/columns — it has never carried `sprint`
-    // or `burndown`, so both reads always fell to their null/[] branch and the
-    // panels rendered permanently empty. Fetch them from the endpoints that do
-    // serve them: sprints.py:850 and sprints.py:1082.
-    const board = await api.get<{ columns: BoardColumn[]; sprint_id: string | null }>(
-      `/api/llc/boards/${boardId.value}`,
-    )
-    columns.value = board.columns ?? []
-
-    // #14075: the endpoint sends an 11-field summary, not a WorkItem.
-    const itemsPromise = api.get<{ columns: Array<{ id: string; items: BoardCard[] }> }>(
-      `/api/llc/boards/${boardId.value}/items`,
-    )
-
-    const sprintId = board.sprint_id
-    const [itemsData, sprintDetail, burndownData] = await Promise.all([
-      itemsPromise,
-      sprintId ? api.get<Sprint>(`/api/llc/sprints/${sprintId}`) : Promise.resolve(null),
-      sprintId
-        ? api.get<{ series: BurndownPoint[] }>(`/api/llc/sprints/${sprintId}/burndown`)
-        : Promise.resolve(null),
-    ])
-
-    sprint.value = sprintDetail
-    burndown.value = burndownData?.series ?? []
-    items.value = (itemsData.columns ?? []).flatMap(col => col.items ?? [])
-  } catch (err) {
-    // #14064: see KanbanBoardView — an empty board must not be how a failure looks.
-    logger.error('Failed to load board', err)
-    loadError.value = err instanceof Error ? err.message : String(err)
-  } finally {
-    isLoading.value = false
-  }
-}
-
-onMounted(async () => {
-  await fetchBoard()
-  subscribeBoard()
-})
-// useLiveEvents auto-unsubscribes on unmount — no manual teardown needed.
 </script>
 
 <style scoped>

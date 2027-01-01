@@ -5,7 +5,6 @@
 // and the handoff moves the item. Shared by the Kanban and sprint boards.
 import { computed, ref, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useNotificationBus } from '@/composables/useNotificationBus'
 import { entersReview } from '@/views/llc/boardMoveRefusal'
 
 // GH#13993: the board endpoint (`_board_response` in llc/api/boards.py) emits
@@ -20,10 +19,9 @@ export interface BoardColumn {
 export function useReviewDrop(
   companyId: Ref<string>,
   reload: () => Promise<void>,
-  onFull?: (message: string) => void,
+  onFull: (message: string) => void,
 ) {
   const { t } = useI18n()
-  const { showToast } = useNotificationBus()
   const reviewItemId = ref<string | null>(null)
 
   /** Takes over a drop into review and returns true; any other column is left to the board's own move. */
@@ -31,9 +29,7 @@ export function useReviewDrop(
     if (!entersReview(column)) return false
     // The handoff skips the move route, so the column's WIP limit is checked here.
     if (column?.wip_limit && count >= column.wip_limit) {
-      const message = t('llc.board.moveRefusedWipFull')
-      if (onFull) onFull(message)
-      else showToast(message, 'warning')
+      onFull(t('llc.board.moveRefusedWipFull'))
     } else {
       reviewItemId.value = itemId
     }

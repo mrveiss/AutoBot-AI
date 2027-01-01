@@ -7,7 +7,7 @@
  * Unified Orchestration Management Composable (Issue #850 Phase 3)
  *
  * Combines:
- * - useOrchestration (service definitions, fleet status, bulk actions)
+ * - Service definitions, fleet status and bulk actions (#838)
  * - Fleet services API (per-node service control from Phase 1)
  * - Fleet store integration
  * - WebSocket management for real-time updates
@@ -29,7 +29,7 @@ import type {
   FleetStatusResponse,
   BulkActionRequest,
   BulkActionResponse,
-} from '@/composables/useOrchestration'
+} from '@/types/orchestration'
 import type { components } from '@/types/generated/api'
 import type {
   RestartAllServicesRequest,
@@ -99,7 +99,7 @@ export function useOrchestrationManagement() {
   // Reactive State
   // ===========================================================================
 
-  // Service definitions and fleet status (from useOrchestration)
+  // Service definitions and fleet status
   const serviceDefinitions = ref<ServiceDefinition[]>([])
   const fleetStatus = ref<FleetStatusResponse | null>(null)
 
@@ -156,7 +156,7 @@ export function useOrchestrationManagement() {
   }
 
   // ===========================================================================
-  // Service Definitions API (from useOrchestration)
+  // Service Definitions API
   // ===========================================================================
 
   async function fetchServiceDefinitions(): Promise<ServiceDefinition[] | null> {
@@ -193,7 +193,7 @@ export function useOrchestrationManagement() {
   }
 
   // ===========================================================================
-  // Fleet Status API (from useOrchestration)
+  // Fleet Status API
   // ===========================================================================
 
   async function fetchFleetStatus(): Promise<FleetStatusResponse | null> {
@@ -323,7 +323,7 @@ export function useOrchestrationManagement() {
   }
 
   // ===========================================================================
-  // Individual Service Control (from useOrchestration)
+  // Individual Service Control
   // ===========================================================================
 
   async function startService(
@@ -414,7 +414,7 @@ export function useOrchestrationManagement() {
   }
 
   // ===========================================================================
-  // Service Migration (from useOrchestration)
+  // Service Migration
   // ===========================================================================
 
   async function migrateService(
@@ -438,7 +438,7 @@ export function useOrchestrationManagement() {
   }
 
   // ===========================================================================
-  // Bulk Actions (from useOrchestration)
+  // Bulk Actions
   // ===========================================================================
 
   async function startAllServices(

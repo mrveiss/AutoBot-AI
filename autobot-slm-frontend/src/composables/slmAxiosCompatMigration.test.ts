@@ -7,9 +7,9 @@
  * #13079 / #13140 — the three SLM-backend composables migrated off their
  * private `axios.create` instances onto `slmApiClient` (via `slmApiCompat`).
  *
- *   * `useOrchestration.ts:115` — `axios.create({ baseURL: getSlmApiBase() })`,
- *     **no timeout at all**.
- *   * `useOrchestrationManagement.ts:86` — same, plus a 30s timeout.
+ *   * the first orchestration composable — `axios.create({ baseURL: getSlmApiBase() })`,
+ *     **no timeout at all** (since merged into the next one, #24526).
+ *   * `useOrchestrationManagement` — same, plus a 30s timeout.
  *   * `useExternalAgents.ts:23` — a bare `axios.create()`: **no baseURL** (every
  *     call site pasted `getSlmApiBase()` in) and **no timeout**.
  *
@@ -47,7 +47,6 @@ vi.mock('@/composables/useSlmWebSocket', () => ({
   }),
 }))
 
-import { useOrchestration } from './useOrchestration'
 import { useOrchestrationManagement } from './useOrchestrationManagement'
 import { useExternalAgents } from './useExternalAgents'
 
@@ -130,14 +129,6 @@ describe('the localStorage token fallback the private interceptors lacked (#1307
     expect(authHeader()).toBe('Bearer local-only-token')
   })
 
-  it('useOrchestration sends the bearer held only in localStorage', async () => {
-    localStorage.setItem(TOKEN_KEY, 'local-only-token')
-
-    await useOrchestration().fetchServices()
-
-    expect(authHeader()).toBe('Bearer local-only-token')
-  })
-
   it('useOrchestrationManagement sends the bearer held only in localStorage', async () => {
     localStorage.setItem(TOKEN_KEY, 'local-only-token')
 
@@ -166,8 +157,8 @@ describe('the request timeout the private instances lacked (#13079)', () => {
     expect(lastInit().signal).toBeInstanceOf(AbortSignal)
   })
 
-  it('useOrchestration bounds a request that previously had no timeout', async () => {
-    await useOrchestration().fetchFleetStatus()
+  it('useOrchestrationManagement bounds a fleet status read', async () => {
+    await useOrchestrationManagement().fetchFleetStatus()
 
     expect(lastInit().signal).toBeInstanceOf(AbortSignal)
   })
@@ -195,16 +186,16 @@ describe('the 401 session teardown the private instances lacked (#13079)', () =>
 })
 
 describe('FastAPI detail survives the axios.isAxiosError seam change (#13079)', () => {
-  it('useOrchestration surfaces the backend detail, not "HTTP 500"', async () => {
+  it('useOrchestrationManagement surfaces the backend detail, not "HTTP 500"', async () => {
     // `slmApiCompat` rejects with an axios-SHAPED error that is NOT an axios
     // instance, so the composable's original `axios.isAxiosError(e)` guard
     // would have skipped the detail branch and shown "HTTP 500" instead.
     fetchMock.mockResolvedValue(jsonResponse({ detail: 'orchestrator offline' }, 500))
 
-    const o = useOrchestration()
-    await o.fetchServices()
+    const o = useOrchestrationManagement()
+    await o.fetchServiceDefinitions()
 
-    expect(o.error.value).toBe('orchestrator offline')
+    expect(o.error).toBe('orchestrator offline')
   })
 
   it('useOrchestrationManagement surfaces the backend detail on a refused action', async () => {
@@ -265,13 +256,13 @@ describe('endpoints stay relative to the API base (regression guard)', () => {
     expect(lastUrl()).toBe('/api/external-agents/cards')
   })
 
-  it('useOrchestration service + fleet reads keep their paths', async () => {
-    const o = useOrchestration()
+  it('useOrchestrationManagement service + fleet reads keep their paths', async () => {
+    const o = useOrchestrationManagement()
 
-    await o.fetchServices()
+    await o.fetchServiceDefinitions()
     expect(lastUrl()).toBe('/api/orchestration/services')
 
-    await o.fetchService('autobot-backend')
+    await o.fetchServiceDefinition('autobot-backend')
     expect(lastUrl()).toBe('/api/orchestration/services/autobot-backend')
 
     await o.fetchFleetStatus()

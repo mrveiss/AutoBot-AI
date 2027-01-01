@@ -20,7 +20,7 @@ const tsRuleOverrides = {
 //
 // Unblocked once the last private transports were retired: the 53 SLM-backend
 // and 17 autobot-backend raw `fetch` sites, and the five private `axios.create`
-// instances in useSkills, useOrchestration, useOrchestrationManagement and
+// instances in useSkills, the two orchestration composables and
 // useExternalAgents. Every one of them had diverged from its canonical client —
 // missing token fallbacks, missing timeouts, swallowed 401s — so this rule
 // exists to stop the next one appearing.
