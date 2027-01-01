@@ -17,7 +17,10 @@ added broke exactly the same way.  These tests encode the invariant the allowlis
 was standing in for: *the block nginx actually selects for a WebSocket path sets
 the upgrade headers*, whichever block that turns out to be.
 
-The tests are static — they read the Jinja templates and the route decorators.
+The Docker configs (#24442) are plain nginx files that share blocks through
+``include``; those are resolved before the same parser reads them.
+
+The tests are static — they read the templates, the Docker configs and the route decorators.
 No nginx and no running backend is involved, so they hold in CI.
 """
 
@@ -31,6 +34,7 @@ import pytest
 from repo_tests._paths import repo_root
 
 from tools.lint import _parse_cache as parse_cache
+from tools.lint._comment_syntax import code_text
 
 REPO_ROOT = repo_root()
 BACKEND = REPO_ROOT / "autobot-backend"
@@ -50,6 +54,23 @@ TEMPLATES = (
 # these upgrade, a new WebSocket route works without touching nginx at all —
 # which is the entire point of #13604.
 CATCH_ALL_PREFIXES = ("/api/", "/slm/api/", "/")
+
+DOCKER_DIR = "docker/nginx"
+# Each Docker top-level config and the general API locations it must serve.
+DOCKER_GENERAL = {
+    "nginx.conf": ("/api/", "/slm/api/"),
+    "nginx-ssl.conf": ("/api/", "/slm/api/"),
+    "nginx-slm.conf": ("/slm/api/",),
+    "nginx-slm-ssl.conf": ("/slm/api/",),
+}
+DOCKER_FULL_STACK = tuple(name for name, prefixes in DOCKER_GENERAL.items() if "/api/" in prefixes)
+# Included from outside docker/nginx: nginx's own types and the one-line upload cap.
+EXTERNAL_INCLUDES = ("mime.types", "upload-cap.conf")
+VOICE_SOCKET = "/api/voice/stream"
+
+# What a location must declare to pass a WebSocket handshake on.
+MAPPED_CONNECTION = r"\$connection_upgrade"
+ANY_CONNECTION = r'(?:\$connection_upgrade|"upgrade")'
 
 
 def _declares_upgrade(body: str) -> bool:
@@ -116,9 +137,18 @@ def _parse_locations(text: str) -> list[Location]:
     out: list[Location] = []
     for server in re.finditer(r"\bserver\s*\{", text):
         body = text[server.end() : _block_end(text, server.end()) - 1]
-        server_level = re.sub(r"location\s+[=~^*]*\s*[^\s{]+\s*\{.*?\n    \}", "", body, flags=re.DOTALL)
-        out.extend(_locations_in(body, _declares_upgrade(server_level)))
+        out.extend(_locations_in(body, _declares_upgrade(_server_level(body))))
     return out
+
+
+def _server_level(body: str) -> str:
+    """*body* without its location blocks, at whatever indentation they are written."""
+    kept, done = [], 0
+    for match in re.finditer(r"location\s+[=~^*]*\s*[^\s{]+\s*\{", body):
+        if match.start() >= done:
+            kept.append(body[done : match.start()])
+            done = _block_end(body, match.end())
+    return "".join(kept) + body[done:]
 
 
 def _locations_in(body: str, server_sets_upgrade: bool) -> list[Location]:
@@ -253,3 +283,118 @@ def test_the_route_parser_finds_the_route_from_the_original_report() -> None:
         "expected /api/quality/ws (api/analytics_quality.py, mounted at /quality) — "
         f"parser returned {len(paths)} routes"
     )
+
+
+def _docker_file(name: str) -> str:
+    text = (REPO_ROOT / DOCKER_DIR / name).read_text(encoding="utf-8")
+    return code_text(text, name=name, strip_trailing=True)
+
+
+def _expand(name: str, read=_docker_file) -> str:
+    """*name* with every ``include /etc/nginx/...`` replaced by that file, as nginx reads it."""
+
+    def _included(match: re.Match[str]) -> str:
+        target = match.group(1)
+        return "" if target in EXTERNAL_INCLUDES else _expand(target, read)
+
+    return re.sub(r"include\s+/etc/nginx/([\w.-]+)\s*;", _included, read(name))
+
+
+def _absent(loc: Location, connection: str) -> list[str]:
+    """The handshake directives *loc* does not declare itself (no Docker server block sets any)."""
+    wanted = {
+        "proxy_http_version 1.1": r"proxy_http_version\s+1\.1\s*;",
+        "Upgrade": r"proxy_set_header\s+Upgrade\s+\$http_upgrade\s*;",
+        "Connection": rf"proxy_set_header\s+Connection\s+{connection}\s*;",
+    }
+    return [label for label, pattern in wanted.items() if not re.search(pattern, loc.body)]
+
+
+def _general_gaps(text: str, prefixes: tuple[str, ...]) -> list[str]:
+    """Why a general API location in *text* would not upgrade; empty when every one does."""
+    general = [loc for loc in _parse_locations(text) if loc.modifier == "" and loc.proxies]
+    gaps = [f"{p}: no general proxy location" for p in prefixes if p not in {loc.pattern for loc in general}]
+    for loc in general:
+        if loc.pattern in prefixes:
+            gaps += [f"{loc.pattern}: {label}" for label in _absent(loc, MAPPED_CONNECTION)]
+    return gaps
+
+
+def _read_timeout(loc: Location | None) -> int:
+    assert loc is not None, "no location serves the path"
+    match = re.search(r"proxy_read_timeout\s+(\d+)s?\s*;", loc.body)
+    assert match, f"{loc!r} sets no proxy_read_timeout in seconds"
+    return int(match.group(1))
+
+
+def test_every_docker_top_level_config_is_checked() -> None:
+    names = [path.name for path in (REPO_ROOT / DOCKER_DIR).glob("*.conf")]
+    tops = {name for name in names if re.search(r"^http\s*\{", _docker_file(name), re.MULTILINE)}
+    assert tops == set(DOCKER_GENERAL)
+
+
+@pytest.mark.parametrize("config", DOCKER_GENERAL)
+def test_docker_general_api_locations_pass_the_handshake(config: str) -> None:
+    gaps = _general_gaps(_expand(config), DOCKER_GENERAL[config])
+    assert not gaps, f"{config}: a WebSocket route without a location of its own cannot be opened: {gaps}"
+
+
+@pytest.mark.parametrize("config", DOCKER_GENERAL)
+def test_docker_defines_the_connection_map_once_at_http_level(config: str) -> None:
+    text = _expand(config)
+    maps = list(re.finditer(r"map\s+\$http_upgrade\s+\$connection_upgrade\s*\{([^}]*)\}", text))
+    assert len(maps) == 1 and len(re.findall(r"\$connection_upgrade\s*\{", text)) == 1
+    assert re.search(r"default\s+upgrade;", maps[0].group(1)) and re.search(r"''\s+close;", maps[0].group(1))
+    assert maps[0].end() < re.search(r"\bserver\s*\{", text).start()
+
+
+@pytest.mark.parametrize("config", DOCKER_FULL_STACK)
+def test_every_websocket_route_can_be_opened_through_docker(config: str) -> None:
+    locations = _parse_locations(_expand(config))
+    routes = _websocket_routes()
+    assert routes, "no @router.websocket routes discovered — the parser is broken"
+    broken = []
+    for ref, path in routes:
+        chosen = _select(locations, path)
+        if chosen is None or not chosen.proxies or _absent(chosen, ANY_CONNECTION):
+            broken.append(f"{path} -> {chosen!r} (declared at {ref})")
+    assert not broken, f"{config}: these WebSocket routes cannot be opened: {broken}"
+
+
+@pytest.mark.parametrize("config", DOCKER_FULL_STACK)
+def test_docker_keeps_a_quiet_voice_socket_as_long_as_the_fleet_does(config: str) -> None:
+    fleet = _read_timeout(_select(_locations_for(TEMPLATES[0]), VOICE_SOCKET))
+    assert _read_timeout(_select(_parse_locations(_expand(config)), VOICE_SOCKET)) == fleet
+
+
+_PLANTED_ROUTES = """location /api/ {
+    proxy_pass http://backend/api/;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+}
+"""
+
+
+def _planted_gaps(routes: str) -> list[str]:
+    files = {"top.conf": "server {\n    include /etc/nginx/routes.conf;\n}\n", "routes.conf": routes}
+    return _general_gaps(_expand("top.conf", files.__getitem__), ("/api/",))
+
+
+@pytest.mark.parametrize(
+    ("line", "label"),
+    [
+        ("    proxy_http_version 1.1;\n", "proxy_http_version 1.1"),
+        ("    proxy_set_header Upgrade $http_upgrade;\n", "Upgrade"),
+        ("    proxy_set_header Connection $connection_upgrade;\n", "Connection"),
+    ],
+)
+def test_contrast_a_planted_location_without_a_directive_is_reported(line: str, label: str) -> None:
+    assert _planted_gaps(_PLANTED_ROUTES) == []
+    assert _planted_gaps(_PLANTED_ROUTES.replace(line, "")) == [f"/api/: {label}"]
+
+
+def test_contrast_no_general_location_is_a_failure_not_a_pass() -> None:
+    assert _planted_gaps("location /ws {\n    proxy_pass http://backend/ws;\n}\n") == [
+        "/api/: no general proxy location"
+    ]
