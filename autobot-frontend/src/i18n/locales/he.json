@@ -761,9 +761,22 @@
         "speakingInterrupt": "מדבר — אפשר לקטוע בכל רגע",
         "speaking": "AutoBot מדבר...",
         "serverError": "שירות הקול דיווח על שגיאה. נסו שוב.",
-        "sessionLimit": "שיחת הקול הגיעה למגבלה והסתיימה."
+        "sessionLimit": "שיחת הקול הגיעה למגבלה והסתיימה.",
+        "costUnknown": "שיחת הקול הסתיימה כי לא ניתן לחשב את עלותה, ולכן לא ניתן היה לבדוק את מגבלת העלות."
       },
       "realtimeWebrtc": "WebRTC בזמן אמת",
+      "realtimeProviderChanged": "ספק הקול הוחלף ל-{name}. התחילו מחדש כדי להשתמש בו.",
+      "realtimeProviderNamed": "הקול בזמן אמת משתמש ב-{name}. התחילו מחדש כדי להשתמש בו.",
+      "realtimeNotShown": "קול בזמן אמת לא הוגדר.",
+      "realtimeListUnavailable": "לא ניתן היה לטעון את רשימת ספקי הקול. נסו שוב בעוד רגע.",
+      "realtimeUnavailableFor": "קול בזמן אמת עם {name} אינו זמין.",
+      "realtimeUnavailable": "קול בזמן אמת אינו זמין. לשיחה קולית רגילה, בחרו מצב קול אחר; הוא משתמש במנוע הדיבור שהוגדר לו.",
+      "realtimeNotConfigured": "{label} · לא הוגדר; מנהל המערכת מגדיר את AUTOBOT_VOICE_REALTIME_PROVIDER",
+      "realtimeProviderOff": "{label} · {name} · לא זמין",
+      "realtimePriceUnknown": "המחיר של דגם הקול בזמן אמת אינו ידוע, ולכן השיחה לא התחילה.",
+      "realtimePriceSet": "הגדירו אותו בדף תמחור הדגמים; מחיר חדש נכנס לתוקף תוך כמה דקות.",
+      "realtimePriceAsk": "בקשו ממנהל המערכת להגדיר אותו.",
+      "realtimePriceListUnavailable": "מחירון אינו זמין כרגע. נסו שוב בעוד רגע.",
       "hintTapToSpeak": "הקישו כדי לדבר",
       "hintProcessing": "מעבד...",
       "languageUnclear": "השפה אינה ברורה: התשובה תהיה ב{language}.",
@@ -1134,6 +1147,14 @@
     "micProcessing": {
       "label": "ניקוי שמע המיקרופון",
       "hint": "ביטול הד, דיכוי רעשים ובקרת עוצמה אוטומטית, כדי שקול העוזר מהרמקולים לא יישמע כקולך. כבו אם אתם משתמשים באוזניות או במיקרופון אולפן."
+    },
+    "costUnknown": "לא ידוע",
+    "costUnknownSessions": "לא נספרו: {count} בעלות לא ידועה",
+    "tryOut": {
+      "label": "טקסט לניסיון",
+      "button": "נסו את הקול הזה",
+      "running": "מייצר…",
+      "failed": "לא ניתן היה לנסות את הקול. נסו שוב."
     },
     "consent": {
       "title": "הסכמת הדובר",
@@ -1842,6 +1863,10 @@
       "fieldInputPrice": "מחיר קלט (לכל 1M אסימונים)",
       "fieldOutputPrice": "מחיר פלט (לכל 1M אסימונים)",
       "fieldCacheReadPrice": "מחיר קריאת מטמון (לכל 1M אסימונים)",
+      "fieldAudioInputPrice": "מחיר קלט שמע (לכל 1M אסימונים)",
+      "fieldAudioOutputPrice": "מחיר פלט שמע (לכל 1M אסימונים)",
+      "fieldAudioCachePrice": "מחיר קלט שמע מהמטמון (לכל 1M אסימונים)",
+      "realtimeRates": "קול בזמן אמת דורש את מחירי הקלט, הפלט, קריאת המטמון, קלט השמע ופלט השמע. מחיר מטמון או שמע שנשאר ריק נלקח מהמחירון.",
       "fieldCacheWritePrice": "מחיר כתיבת מטמון (לכל 1M אסימונים)"
     },
     "mcpServers": {

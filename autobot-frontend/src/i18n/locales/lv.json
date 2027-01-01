@@ -605,11 +605,24 @@
         "speakingInterrupt": "Runā — varat pārtraukt jebkurā brīdī",
         "speaking": "AutoBot runā...",
         "serverError": "Balss pakalpojums ziņoja par kļūdu. Mēģiniet vēlreiz.",
-        "sessionLimit": "Balss sesija sasniedza ierobežojumu un tika pārtraukta."
+        "sessionLimit": "Balss sesija sasniedza ierobežojumu un tika pārtraukta.",
+        "costUnknown": "Balss sesija tika pārtraukta, jo tās izmaksas nevar aprēķināt, tāpēc izmaksu ierobežojumu nevarēja pārbaudīt."
       },
       "realtimeWebrtc": "Reāllaika WebRTC",
       "languageUnclear": "Valoda nav skaidra: atbilde būs šajā valodā: {language}.",
-      "browserLanguage": "Klausās šajā valodā: {language}. Pārlūka runas atpazīšana valodu nenosaka; lai to mainītu, vajadzīga AutoBot paša atpazīšana."
+      "browserLanguage": "Klausās šajā valodā: {language}. Pārlūka runas atpazīšana valodu nenosaka; lai to mainītu, vajadzīga AutoBot paša atpazīšana.",
+      "realtimeProviderChanged": "Balss nodrošinātājs nomainīts uz {name}. Lai to lietotu, sāciet vēlreiz.",
+      "realtimeProviderNamed": "Reāllaika balss izmanto {name}. Lai to lietotu, sāciet vēlreiz.",
+      "realtimeNotShown": "Reāllaika balss nav konfigurēta.",
+      "realtimeListUnavailable": "Balss nodrošinātāju sarakstu neizdevās ielādēt. Mēģiniet vēlreiz pēc brīža.",
+      "realtimeUnavailableFor": "Reāllaika balss ar {name} nav pieejama.",
+      "realtimeUnavailable": "Reāllaika balss nav pieejama. Parastai balss sarunai izvēlieties citu balss režīmu; tas izmanto tam konfigurēto runas dzinēju.",
+      "realtimeNotConfigured": "{label} · nav konfigurēts; administrators iestata AUTOBOT_VOICE_REALTIME_PROVIDER",
+      "realtimeProviderOff": "{label} · {name} · nav pieejams",
+      "realtimePriceUnknown": "Reāllaika balss modeļa cena nav zināma, tāpēc zvans netika sākts.",
+      "realtimePriceSet": "Iestatiet to lapā „Modeļu cenas”; jauna cena stājas spēkā dažu minūšu laikā.",
+      "realtimePriceAsk": "Lūdziet administratoram to iestatīt.",
+      "realtimePriceListUnavailable": "Cenu saraksts pašlaik nav pieejams. Mēģiniet vēlreiz pēc brīža."
     },
     "typing": {
       "aiAssistant": "AI palīgs",
@@ -854,6 +867,14 @@
       "speakerLabel": "Runātāja vārds, kurš piekrita balss klonēšanai",
       "hint": "Balsi klonē tikai ar runātāja piekrišanu. Jūsu apliecinājums tiek saglabāts kopā ar balsi.",
       "notRecorded": "Piekrišana nav reģistrēta"
+    },
+    "costUnknown": "Nezināmas",
+    "costUnknownSessions": "Nav ieskaitītas: {count} ar nezināmām izmaksām",
+    "tryOut": {
+      "label": "Teksts izmēģināšanai",
+      "button": "Izmēģināt šo balsi",
+      "running": "Notiek ģenerēšana…",
+      "failed": "Balsi neizdevās izmēģināt. Mēģiniet vēlreiz."
     }
   },
   "analytics": {
@@ -4556,7 +4577,11 @@
       "fieldInputPrice": "Ieejas cena (par 1M žetoniem)",
       "fieldOutputPrice": "Izejas cena (par 1M žetoniem)",
       "fieldCacheReadPrice": "Kešatmiņas lasīšanas cena (par 1M žetoniem)",
-      "fieldCacheWritePrice": "Kešatmiņas rakstīšanas cena (par 1M žetoniem)"
+      "fieldCacheWritePrice": "Kešatmiņas rakstīšanas cena (par 1M žetoniem)",
+      "fieldAudioInputPrice": "Audio ieejas cena (par 1M žetoniem)",
+      "fieldAudioOutputPrice": "Audio izejas cena (par 1M žetoniem)",
+      "fieldAudioCachePrice": "Kešotas audio ieejas cena (par 1M žetoniem)",
+      "realtimeRates": "Reāllaika balsij vajadzīgas ieejas, izejas, kešatmiņas lasīšanas, audio ieejas un audio izejas cenas. Tukša atstāta kešatmiņas vai audio cena tiek ņemta no cenu saraksta."
     },
     "mcpServers": {
       "title": "MCP serveri",

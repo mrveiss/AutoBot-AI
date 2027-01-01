@@ -64,8 +64,12 @@ async def complete_price(model: str) -> ModelPricing | None:
 
 
 def refresh_cost(record: Any) -> None:
-    """Write the cost of the usage now on *record*; unknown while a reply in it was not measured."""
-    record.estimated_cost_usd = None if record.unmeasured_replies else estimate_cost(record)
+    """Write the cost of the usage now on *record*. Unknown while a reply in it was not measured, and for a
+    call that has neither ended nor reported any usage.
+    """
+    used = (record.input_tokens, record.output_tokens, record.cached_input_tokens)
+    silent = not (record.ended_at or any(used) or record.audio_in_s or record.audio_out_s)
+    record.estimated_cost_usd = None if record.unmeasured_replies or silent else estimate_cost(record)
 
 
 def _lacks_a_split(record: Any) -> bool:
