@@ -517,4 +517,52 @@ describe('useVoiceOutput — adaptive pre-roll for a below-real-time worker (#12
 
     expect(scheduledStarts).toBe(scheduledAfterCalibration)
   })
+
+  /** Ask for *text* over the socket and return the id it was sent with. */
+  async function askFor(text: string): Promise<string> {
+    const send = vi.fn()
+    lastSocket!.send = send
+    await useVoiceOutput().speakStreaming(text)
+    return JSON.parse(send.mock.calls[0][0]).sentence_id
+  }
+
+  it.each(['tts_start', 'tts_end'])('ignores a late %s of a stopped sentence while the next is held', async (type) => {
+    await calibrate(0.25)
+    ctxTime = 1000
+    const stopped = await askFor('stopped')
+    useVoiceOutput().stopSpeaking()
+    const next = await askFor('twenty chars exactly')
+    serverSend({ type: 'tts_start', text: 'twenty chars exactly', sentence_id: next })
+    await sendChunk(0)
+    const before = scheduledStarts
+    const heard = vi.fn()
+    useVoiceOutput().subscribeVoiceMessages(heard)
+
+    serverSend({ type, text: 'stopped', sentence_id: stopped })
+
+    expect(scheduledStarts).toBe(before) // still held: neither flushed nor started over
+    expect(heard).not.toHaveBeenCalled()
+  })
+
+  it('stays speaking when the last socket chunk ends with a whole WAV behind it', async () => {
+    const { fetchWithAuth } = await import('@/utils/fetchWithAuth')
+    vi.mocked(fetchWithAuth).mockResolvedValue({
+      ok: true,
+      headers: { get: () => null },
+      blob: async () => ({ arrayBuffer: async () => new ArrayBuffer(8) }),
+    } as unknown as Response)
+    const { isSpeaking } = useVoiceOutput()
+    const id = await askFor('failed')
+    await sendChunk(0)
+    serverSend({ type: 'error', code: 'voice.speech_unavailable', audio_sent: false, sentence_id: id })
+    serverSend({ type: 'tts_end', sentence_id: id })
+    await vi.waitFor(() => expect(scheduledStarts).toBe(2))
+    const [chunk, whole] = liveSources
+
+    chunk.onended?.()
+    expect(isSpeaking.value).toBe(true)
+
+    whole.onended?.()
+    await vi.waitFor(() => expect(isSpeaking.value).toBe(false))
+  })
 })
