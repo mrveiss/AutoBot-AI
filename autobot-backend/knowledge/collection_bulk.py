@@ -9,13 +9,11 @@ of ``CollectionsMixin``, so these methods stay reachable on the knowledge base.
 """
 
 import json
-from typing import Any, Dict
+from collections.abc import Mapping
+from typing import Any, Dict, List
 
-from autobot_shared.fact_key_families import FACT_COLLECTIONS_PREFIX
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
-from knowledge.fact_aggregate import invalidates_fact_rows
-from knowledge.fact_delete import FACT_NOT_FOUND
 
 logger = get_logger(__name__)
 
@@ -26,14 +24,15 @@ def _not_found(collection_id: str) -> Dict[str, Any]:
     return {"success": False, "code": NOT_FOUND, "message": f"Collection not found: {collection_id}"}
 
 
-def _unapproved(approved: dict | None, collection: Dict[str, Any], found: int, deletes_facts: bool = True):
-    """The refusal of a delete that is not the approved one (#21383): another collection, or more facts; else None."""
-    if approved is None:
-        return None
-    if collection.get("created_at") != approved.get("created_at"):
+def _unapproved(approved: dict | None, collection: Dict[str, Any], deletes_facts: bool) -> Dict[str, Any] | None:
+    """The refusal of a delete that is not the approved one (#21383), else None.
+
+    *approved* carries ``created_at``, the identity of the collection, and ``listed``, the facts that may go.
+    """
+    if deletes_facts and not isinstance((approved or {}).get("listed"), Mapping):
+        return {"success": False, "message": "no approved list of facts; nothing deleted"}
+    if approved is not None and collection.get("created_at") != approved.get("created_at"):
         return {"success": False, "message": "the collection changed since it was approved; nothing deleted"}
-    if deletes_facts and found > (approved.get("facts") or 0):
-        return {"success": False, "message": f"{found} facts exceed the approved count; nothing deleted"}
     return None
 
 
@@ -93,16 +92,29 @@ class CollectionBulkMixin:
             "message": f"Set confirm=True to delete {fact_count} facts",
         }
 
-    @invalidates_fact_rows
-    async def _delete_fact_completely(self, fid: str) -> None:
-        """Delete a fact (vector, row, mappings) and take it out of every collection (Issue #398, #21945).
+    async def _collection_members(self, collection_id: str) -> List[str]:
+        """The ids the collection lists, sorted; some may belong to facts that are gone."""
+        return sorted(decode_redis_value(m) for m in await self.redis().smembers(f"collection:facts:{collection_id}"))
 
-        Raises when the fact was not deleted: its memberships stay, so it is still listed and a retry finds it.
+    async def collection_fact_fingerprints(self, collection_id: str) -> Dict[str, str]:
+        """The facts in the collection that exist now, each with its fingerprint, for a proposal to list."""
+        return await self.fact_fingerprints(await self._collection_members(collection_id))
+
+    async def _delete_listed_members(self, collection_id: str, listed: Mapping[str, str]) -> Dict[str, Any]:
+        """Delete the listed facts that are still in the collection; ``facts_staying`` is how many it then holds.
+
+        A listed fact that left the collection is not deleted, and one that joined it since is not touched. An id
+        whose fact is gone is taken off the list, so it does not keep the collection.
         """
-        fid = decode_redis_value(fid)
-        result = await self.delete_fact(fid)
-        if result.get("status") != "success" and result.get("message") != FACT_NOT_FOUND:
-            raise RuntimeError(f"fact {fid} was not deleted: {result.get('message')}")
-        for cid in await self.redis().smembers(f"{FACT_COLLECTIONS_PREFIX}{fid}"):
-            await self.redis().srem(f"collection:facts:{decode_redis_value(cid)}", fid)
-        await self.redis().delete(f"{FACT_COLLECTIONS_PREFIX}{fid}")
+        members = await self._collection_members(collection_id)
+        result = await self.delete_selected_facts({fid: listed[fid] for fid in members if fid in listed})
+        result["left_ids"] = [*result["left_ids"], *(fid for fid in listed if fid not in set(members))]
+        try:
+            gone, unfinished = await self._unlink_gone(members)
+            if gone:
+                await self.redis().srem(f"collection:facts:{collection_id}", *gone)
+            staying = await self._update_collection_fact_count(collection_id)
+        except Exception as exc:  # the ids just deleted must still be reported, and the collection stays
+            logger.error("Collection %s was not settled after a delete: %s", collection_id, type(exc).__name__)
+            unfinished, staying = members, len(members)
+        return {**result, "not_unlinked_ids": unfinished, "facts_staying": staying}

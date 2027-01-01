@@ -271,7 +271,7 @@ async def test_a_failed_read_is_an_error_never_nothing_to_remove(world, operatio
 
 @pytest.mark.asyncio
 async def test_one_proposal_lists_at_most_the_cap_and_says_what_remains(world, monkeypatch):
-    monkeypatch.setattr(action, "PROPOSAL_MAX", 1)
+    monkeypatch.setattr("services.kb_listed_entries.PROPOSAL_MAX", 1)
     world.kb.facts["lost2"] = stored_fact(title="z", file_path=str(world.tmp_path / "also-gone.txt"))
 
     reply = await ROUTES["orphans"]()

@@ -2,37 +2,28 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Delete exactly the facts a human selected, whatever collections they belong to (#21886, #17038).
+"""Delete exactly the facts a proposal listed, and keep the collections true to what is left (#21886, #21383).
 
 Most facts belong to no collection (upload and ingest never write membership), so the selection is by fact id and
-not by collection. Each existing selected fact is unlinked from every collection it is in, then deleted completely (row,
-vectors, mappings, through ``delete_fact``, which also invalidates the retrieval caches). ``approved`` {facts,
-created_at} is checked with the same ``_unapproved`` the collection deletes use; there is no collection identity
-here, so ``created_at`` is absent on both sides.
+not by collection. The delete is the one maintenance uses: ``bulk_delete``, which removes a fact only while it is
+still as it was listed. Only a fact that is gone afterwards is taken out of its collections, so one that stays
+keeps every one of them.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from typing import Any, Dict, List
 
 from autobot_shared.fact_key_families import FACT_COLLECTIONS_PREFIX
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
-from knowledge.collection_bulk import _unapproved
 
 logger = get_logger(__name__)
 
 
 class SelectedFactsDeleteMixin:
     """The selected-facts delete of the knowledge base (membership-agnostic)."""
-
-    async def _existing_selected(self, fact_ids: List[str]) -> List[str]:
-        """The selected ids that exist now, de-duplicated and sorted.
-
-        Existence is settled the way ``delete_fact`` settles it: the Redis hash is only a projection, so a fact
-        whose hash is missing but whose durable row exists still counts (and is deleted).
-        """
-        return [fid for fid in sorted(set(fact_ids)) if await self._read_fact_for_write(fid) is not None]
 
     async def _unlink_from_collections(self, fid: str) -> None:
         """Take the fact out of every collection it is in and refresh their counts. Idempotent; the row is untouched."""
@@ -45,46 +36,31 @@ class SelectedFactsDeleteMixin:
             f"{FACT_COLLECTIONS_PREFIX}{fid}"
         )  # last: until it is gone a retry redoes the whole unlink
 
-    async def _delete_selected_one(self, fid: str) -> bool:
-        """One fact unlinked from its collections, THEN deleted; False when it was not deleted.
+    async def _unlink_gone(self, fact_ids: Iterable[str]) -> tuple[List[str], List[str]]:
+        """Unlink those of the facts that do not exist any more; returns them, and the ids it could not finish."""
+        gone: List[str] = []
+        unfinished: List[str] = []
+        for fid in fact_ids:
+            try:
+                if await self._read_fact_for_write(fid) is None:
+                    await self._unlink_from_collections(fid)
+                    gone.append(fid)
+            except Exception as exc:
+                logger.error("Fact %s: its collections were not settled: %s", fid, type(exc).__name__)
+                unfinished.append(fid)
+        return gone, unfinished
 
-        The cleanup runs first and is idempotent while the durable row still exists, so a failure in it leaves a fact
-        a retry still finds and finishes; after ``delete_fact`` there is nothing left to repair.
+    async def delete_selected_facts(self, listed: Mapping[str, str]) -> Dict[str, Any]:
+        """Delete each fact of *listed* (id to fingerprint) that is still as listed.
+
+        Answers ``deleted_ids``, ``left_ids`` (changed, or gone before), ``failed_ids`` and ``not_unlinked_ids``
+        (facts whose collections could not be settled).
         """
-        await self._unlink_from_collections(fid)
-        return (await self.delete_fact(fid, _skip_bm25_refresh=True)).get("status") == "success"
-
-    async def _delete_each(self, existing: List[str]) -> List[str]:
-        """Delete each fact in turn; the one BM25 refresh (``delete_fact`` skips it) runs even if one raises."""
-        done: List[str] = []
-        try:
-            for fid in existing:
-                if await self._delete_selected_one(fid):
-                    done.append(fid)
-        finally:
-            if done:
-                self._schedule_bm25_refresh()
-        return done
-
-    async def delete_selected_facts(
-        self, fact_ids: List[str], confirm: bool = False, approved: dict | None = None
-    ) -> Dict[str, Any]:
-        """Delete the selected facts that exist; without ``confirm`` only count them (read only)."""
-        try:
-            existing = await self._existing_selected(fact_ids)
-            if not confirm:
-                return {"success": True, "facts_to_delete": len(existing), "confirm_required": True}
-            if refused := _unapproved(approved, {}, len(existing)):
-                return refused
-            done = await self._delete_each(existing)
-            logger.info("Deleted %d of %d selected facts", len(done), len(existing))
-            return self._selected_outcome(len(done), len(existing))
-        except Exception as e:
-            logger.error("Failed to delete the selected facts: %s", e)
-            return {"success": False, "message": "Knowledge operation failed"}
-
-    @staticmethod
-    def _selected_outcome(deleted: int, wanted: int) -> Dict[str, Any]:
-        if deleted < wanted:
-            return {"success": False, "deleted_count": deleted, "message": f"only {deleted} of {wanted} facts deleted"}
-        return {"success": True, "deleted_count": deleted, "message": f"Deleted {deleted} facts"}
+        result = await self.bulk_delete(listed)
+        _, unfinished = await self._unlink_gone(listed)
+        return {
+            "deleted_ids": result.get("deleted_ids", []),
+            "left_ids": result.get("left_ids", []),
+            "failed_ids": result.get("failed_ids", list(listed)),
+            "not_unlinked_ids": unfinished,
+        }

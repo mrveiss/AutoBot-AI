@@ -65,6 +65,12 @@ def require_human_admin_requester(current_user: dict) -> str:
     return require_human_requester(current_user)
 
 
+def _proposed(plan: dict) -> str:
+    """What the requester reads: the deletion waits, and how many facts are left for a later request."""
+    more = f". {plan['remaining']} more facts are not in this request" if plan.get("remaining") else ""
+    return f"Deletion proposed; nothing is deleted until a human approves it in the Approvals inbox{more}"
+
+
 async def _propose(
     op: CollectionOp,
     kb,
@@ -81,11 +87,11 @@ async def _propose(
     return {
         "status": "pending_approval",
         "collection_id": cid,
-        "facts_in_collection": plan["facts"],
+        "facts_in_collection": plan["facts"] + plan.get("remaining", 0),
         "approval_id": str(approval.id),
         "approval_status": approval.status,
         "action": op.action,
-        "message": "Deletion proposed; nothing is deleted until a human approves it in the Approvals inbox",
+        "message": _proposed(plan),
     }
 
 
@@ -122,7 +128,7 @@ async def request_selected_facts_delete(kb, current_user: dict, session: "AsyncS
         "approval_id": str(approval.id),
         "approval_status": approval.status,
         "action": DOCUMENTS_DELETE.action,
-        "message": "Deletion proposed; nothing is deleted until a human approves it in the Approvals inbox",
+        "message": _proposed(plan),
     }
 
 

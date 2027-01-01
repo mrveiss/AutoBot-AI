@@ -19,8 +19,9 @@ from utils.leased_chroma import LeasedChromaCollection
 world = base.world
 
 
-def _selected(ids):
-    return action.DOCUMENTS_DELETE, base._selected(ids)
+async def _run_selected(world, ids):
+    """Ask for the delete of these facts and run it as approved."""
+    await base._run(action.DOCUMENTS_DELETE, await base._selected(world, ids))
 
 
 class _Raw:
@@ -38,21 +39,16 @@ class _Raw:
 
 
 def _real_delete_path(world, monkeypatch, raw):
-    """``delete_selected_facts`` runs the real per-fact delete over a leased collection; only the stores are fake."""
-    kb = world.kb
-    store = MagicMock(_collection=LeasedChromaCollection(raw))
-    host = _DeleteHost(store)
+    """Each fact the approved delete reaches goes through the real per-fact delete over a leased collection."""
+    host = _DeleteHost(MagicMock(_collection=LeasedChromaCollection(raw)))
 
-    async def delete_selected(fact_ids, confirm=False, approved=None):
-        if not confirm:
-            return {"success": True, "facts_to_delete": len(fact_ids)}
-        for fid in fact_ids:
-            result = await host.delete_fact(fid)
-            if result["status"] != "success":
-                return {"success": False, "message": result["message"]}
-        return {"success": True, "deleted_count": len(fact_ids)}
+    async def delete_checked(fact_id, checked, *, _skip_bm25_refresh=False):
+        result = await host.delete_fact(fact_id, _skip_bm25_refresh=_skip_bm25_refresh)
+        if result["status"] == "success":
+            world.kb.forget(fact_id)
+        return result
 
-    monkeypatch.setattr(kb, "delete_selected_facts", delete_selected)
+    monkeypatch.setattr(world.kb, "delete_fact_if_unchanged", delete_checked)
     return host
 
 
@@ -94,8 +90,8 @@ async def test_a_chroma_delete_failure_in_an_approved_delete_is_audited_as_faile
 ):
     host = _real_delete_path(world, monkeypatch, _Raw(error=ConnectionError("chroma is down")))
 
-    with pytest.raises(RuntimeError, match="refused the deletion"):
-        await base._run(*_selected(["f1"]))
+    with pytest.raises(RuntimeError, match="only 0 of 1"):
+        await _run_selected(world, ["f1"])
 
     last = world.audit.await_args.kwargs
     assert last["result"] == "failed" and last["details"]["phase"] == "failure"
@@ -108,7 +104,7 @@ async def test_an_approved_delete_removes_the_vector_by_id_under_its_delete_leas
     raw = _Raw()
     host = _real_delete_path(world, monkeypatch, raw)
 
-    await base._run(*_selected(["f1"]))
+    await _run_selected(world, ["f1"])
 
     assert raw.deleted == [{"ids": ["f1"]}] and host.rows == set()
 
@@ -124,7 +120,7 @@ async def test_a_refused_delete_lease_deletes_nothing_and_is_audited_as_failed(w
     monkeypatch.setattr("utils.leased_chroma.delete_lease", _refused)
 
     with pytest.raises(CollectionLeaseUnavailable):
-        await base._run(*_selected(["f1"]))
+        await _run_selected(world, ["f1"])
 
     assert raw.deleted == [] and host.rows == {"f1"}
     assert world.audit.await_args.kwargs["result"] == "failed"

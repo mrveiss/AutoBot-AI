@@ -16,7 +16,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.risk_tier import RiskTier
 from models.approval import Approval, ApprovalComment, ApprovalSource, ApprovalType
@@ -32,10 +31,10 @@ from services.kb_approved_delete import (
     the_only_proposer,
     write_audit,
 )
+from services.kb_listed_entries import FACT, are_entries, audit_lists, first_entries, left_text, named, prints_of
 from services.kb_maintenance_candidates import (
     CLEANUP,
     EMPTY_FACT,
-    FACT,
     MALFORMED,
     SELECTOR_OPTIONS,
     TAG,
@@ -54,13 +53,6 @@ ACTION = "kb_maintenance_delete"
 #: The production module that PROPOSES this action (#17315).
 PROPOSED_BY = "services.kb_maintenance_delete_action"
 _WHAT = "the knowledge maintenance deletion"
-#: How many ids the approver's description and the outcome comment name; the plan and the audit carry all.
-PREVIEW_IDS = 5
-#: Most entries one proposal lists; the answer and the description say how many more there are.
-PROPOSAL_MAX: int = env_int_clamped("AUTOBOT_KB_MAINTENANCE_PROPOSAL_MAX", 500, 1, 10_000)
-#: Ids per list in an audit entry.
-_AUDIT_CHUNK = 100
-
 _TITLES = {
     "orphans": "Delete facts whose source file is gone",
     "session_orphans": "Delete facts of deleted chats",
@@ -79,13 +71,9 @@ _NOTES = {
 
 
 def build_maintenance_plan(selector: dict, entries: list[list[str]]) -> dict:
-    """What the approver sees and the executor is bound to: at most :data:`PROPOSAL_MAX` entries."""
-    listed = entries[:PROPOSAL_MAX]
-    return {"selector": selector, "entries": listed, "total": len(listed), "remaining": len(entries) - len(listed)}
-
-
-def _named(ids: list[str]) -> str:
-    return ", ".join(ids[:PREVIEW_IDS]) + (", ..." if len(ids) > PREVIEW_IDS else "")
+    """What the approver sees and the executor is bound to: at most ``PROPOSAL_MAX`` entries."""
+    listed, remaining = first_entries(entries)
+    return {"selector": selector, "entries": listed, "total": len(listed), "remaining": remaining}
 
 
 def _description(plan: dict) -> str:
@@ -93,7 +81,7 @@ def _description(plan: dict) -> str:
     more = plan["remaining"]
     rest = f" {more} more are not in this proposal; they can be proposed once it is decided." if more else ""
     return (
-        f"{_TITLES[plan['selector']['operation']]}: {plan['total']} entries ({_named(ids)}). Each is checked again "
+        f"{_TITLES[plan['selector']['operation']]}: {plan['total']} entries ({named(ids)}). Each is checked again "
         f"when the approval runs; one that changed or no longer qualifies is left.{rest}"
         f"{_NOTES.get(plan['selector']['operation'], '')}"
     )
@@ -126,10 +114,6 @@ async def propose_maintenance_delete(session: "AsyncSession", requested_by: str,
     )
 
 
-def _is_entry(entry: Any) -> bool:
-    return isinstance(entry, list) and len(entry) == 3 and all(isinstance(part, str) for part in entry)
-
-
 def _check_plan(approval: "Approval") -> tuple[dict, list[list[str]]]:
     """The approved selector and entries, refused unless this module could have written them."""
     context: Any = approval.context or {}
@@ -145,7 +129,7 @@ def _check_plan(approval: "Approval") -> tuple[dict, list[list[str]]]:
         or selector != maintenance_selector(operation, **{name: selector[name] for name in options})
     ):
         raise ActionRefused(f"approval {approval.id} names a different selector; the deletion is refused")
-    if not (isinstance(entries, list) and all(_is_entry(entry) for entry in entries)):
+    if not are_entries(entries):
         raise ActionRefused(f"approval {approval.id} carries no list of entries; the deletion is refused")
     return selector, entries
 
@@ -163,17 +147,8 @@ def _ids(entries: list[list[str]], kind: str) -> list[str]:
     return [ident for k, ident, _ in entries if k == kind]
 
 
-def _prints(entries: list[list[str]], kind: str) -> dict[str, str]:
-    """The ids of one kind, each with the fingerprint it was approved with."""
-    return {ident: fingerprint for k, ident, fingerprint in entries if k == kind}
-
-
 def _label(kind: str, ident: str) -> str:
     return f"tag:{ident}" if kind == TAG else ident
-
-
-def _chunked(items: list) -> list[list]:
-    return [items[start : start + _AUDIT_CHUNK] for start in range(0, len(items), _AUDIT_CHUNK)]
 
 
 _CLEANUP_ENTRIES = {"empty_facts": EMPTY_FACT, "malformed_metadata": MALFORMED, "orphaned_tags": TAG}
@@ -185,7 +160,7 @@ async def _apply_cleanup(kb: Any, selector: dict, eligible: list[list[str]], out
     What went through lands in *outcome* even when the clean-up raises part way.
     """
     approved: dict[str, Any] = {name: _ids(eligible, kind) for name, kind in _CLEANUP_ENTRIES.items()}
-    approved["empty_facts"] = _prints(eligible, EMPTY_FACT)
+    approved["empty_facts"] = prints_of(eligible, EMPTY_FACT)
     options = {name: selector[name] for name in SELECTOR_OPTIONS[CLEANUP]}
     done: dict[str, list[str]] = {}
     try:
@@ -208,7 +183,7 @@ async def _apply(kb: Any, selector: dict, eligible: list[list[str]], outcome: di
     if selector["operation"] == CLEANUP:
         failed = await _apply_cleanup(kb, selector, eligible, outcome)
     else:
-        result = await kb.bulk_delete(_prints(eligible, FACT))
+        result = await kb.bulk_delete(prints_of(eligible, FACT))
         outcome["done"], failed = result.get("deleted_ids", []), result.get("failed_ids", wanted)
     done = outcome["done"]
     accounted = {*done, *failed}
@@ -218,8 +193,7 @@ async def _apply(kb: Any, selector: dict, eligible: list[list[str]], outcome: di
 
 
 def _report(outcome: dict, skipped: list[dict], self_approval: bool) -> str:
-    named = [s["id"] for s in skipped] + outcome["left"]
-    left = f" Left as they are: {len(named)} ({_named(named)})." if named else ""
+    left = left_text([s["id"] for s in skipped] + outcome["left"])
     suffix = " (self-approved by the only admin)" if self_approval else ""
     return f"Knowledge maintenance: {len(outcome['done'])} entries removed or repaired{suffix}.{left}"
 
@@ -230,9 +204,9 @@ def _audit_fields(approved: list[list[str]], skipped: list[dict], outcome: dict)
     left = [_label(kind, ident) for kind, ident, _ in approved if _label(kind, ident) not in done]
     return {
         "applied": len(done),
-        "done_ids": _chunked(outcome["done"]),
-        "left_ids": _chunked(left),
-        "skipped": _chunked(skipped),
+        "done_ids": audit_lists(outcome["done"]),
+        "left_ids": audit_lists(left),
+        "skipped": audit_lists(skipped),
     }
 
 
@@ -276,7 +250,7 @@ async def _delete_judged(
     def _fields(exc: BaseException) -> dict:
         return {"error": type(exc).__name__, **_audit_fields(approved, skipped, outcome)}
 
-    ids = _chunked([_label(kind, ident) for kind, ident, _ in eligible])
+    ids = audit_lists([_label(kind, ident) for kind, ident, _ in eligible])
     await run_audited_delete(
         approval,
         AuditAction.KNOWLEDGE_MAINTENANCE_DELETE,

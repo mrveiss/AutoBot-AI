@@ -371,7 +371,7 @@ _VECTOR_WRITES: dict[tuple[str, str], str] = {
     (
         "knowledge/fact_delete.py",
         "delete_fact_vector",
-    ): "KnowledgeBase.delete_fact / delete_facts_by_session / update_fact",
+    ): "KnowledgeBase.delete_fact / delete_fact_if_unchanged / delete_facts_by_session / update_fact",
     ("knowledge/facts.py", "_write_vector"): "KnowledgeBase.store_fact / update_fact (+ write_buffer flush)",
     ("knowledge/index.py", "_prepare_target_collection"): "HNSW rebuild copies the same vectors: content is unchanged",
     ("knowledge/pipeline/loaders/chromadb_loader.py", "_upsert_chunk_batch"): _NOT_RAG,

@@ -100,10 +100,6 @@ class FakeKB(BulkOperationsMixin):
         self.rebuilt.extend([fact_id] if mapping else [])
         self.facts.setdefault(fact_id, {}).update(mapping or {field: value})
 
-    async def delete_selected_facts(self, fact_ids, confirm=False, approved=None):
-        assert confirm is False, "a route must not delete"
-        return {"success": True, "facts_to_delete": len(set(fact_ids) & set(self.facts))}
-
     def _schedule_bm25_refresh(self):
         pass
 

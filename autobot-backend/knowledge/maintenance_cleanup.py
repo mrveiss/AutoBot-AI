@@ -63,6 +63,11 @@ def fact_fingerprint(stored: Sequence[Any]) -> str:
     return content_digest(repr(list(stored)))
 
 
+def row_fingerprint(row: Dict[str, Any]) -> str:
+    """The digest of a fact whose hash is missing: its durable record is all there is of it."""
+    return content_digest(repr(["row", row["content"], json.dumps(row["metadata"], sort_keys=True, default=str)]))
+
+
 def _row_agrees(row: Dict[str, Any] | None, stored: Sequence[Any]) -> bool:
     """Whether the durable *row* says the same as the hash in what decides about a removal; also without a row."""
     if row is None:
@@ -108,11 +113,32 @@ class MaintenanceCleanupMixin:
 
         row = await fact_store.load_fact(fact_id)
         stored = await asyncio.to_thread(self.redis_client.hmget, f"fact:{fact_id}", ["content", "metadata"])
-        if all(value is None for value in stored):
+        if any(value is not None for value in stored):
+            unchanged = fact_fingerprint(stored) == fingerprint and _row_agrees(row, stored)
+        elif row is not None:
+            unchanged = row_fingerprint(row) == fingerprint
+        else:
             return {"status": "error", "message": FACT_NOT_FOUND, "fact_id": fact_id}
-        if fact_fingerprint(stored) != fingerprint or not _row_agrees(row, stored):
+        if not unchanged:
             return {"status": "changed", "fact_id": fact_id}
         return await self.delete_fact_if_unchanged(fact_id, row, _skip_bm25_refresh=True)
+
+    async def fact_fingerprints(self, fact_ids: Sequence[str]) -> Dict[str, str]:
+        """The fingerprint of each of these facts that exists now, for a proposal to list; a failed read raises."""
+        # Lazy: fact_store brings the database layer with it.
+        from knowledge import fact_store
+
+        ids = list(dict.fromkeys(fact_ids))
+        pairs = await read_in_batches(
+            self.redis_client, ids, lambda pipe, fact_id: pipe.hmget(f"fact:{fact_id}", "content", "metadata")
+        )
+        found: Dict[str, str] = {}
+        for fact_id, pair in zip(ids, pairs):
+            if any(value is not None for value in pair):
+                found[fact_id] = fact_fingerprint(pair)
+            elif (row := await fact_store.load_fact(fact_id)) is not None:
+                found[fact_id] = row_fingerprint(row)
+        return found
 
     async def _strict_keys(self, pattern: str) -> list[str]:
         """Every key matching *pattern*, once. Unlike ``_scan_redis_keys_async``, a Redis failure raises."""

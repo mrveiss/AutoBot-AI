@@ -1,10 +1,12 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""The two collection delete routes only propose; approval deletes exactly the scoped set (#21383, #17038).
+"""The collection and selected-facts routes only propose; approval deletes what is still as listed (#21383, #17038).
 
-Fakes only: no real Redis, knowledge base or database is touched.
+The proposals are filed by the real request functions and run by the real action, over the knowledge base of
+``knowledge.selected_delete_support_test``: its deletes are the real ones, its stores are in memory.
 """
 
+import json
 import types
 import uuid
 from datetime import datetime, timezone
@@ -14,7 +16,7 @@ import pytest
 from fastapi import HTTPException
 
 from api import knowledge_collections as routes
-from knowledge.collection_bulk import _unapproved
+from knowledge.selected_delete_support_test import KnowledgeBase
 from services import kb_collection_delete_action as action
 from services import kb_collection_delete_request as request
 from services.approval_execution import (
@@ -28,94 +30,15 @@ from tests.helpers._audit_double import audit_log_shim
 ADMIN = {"id": str(uuid.uuid4()), "role": "admin"}
 
 
-class FakeKB:
-    """Collections of fact ids. ``mutations`` records every delete, in order; reads are not recorded."""
-
-    chromadb_collection = "kb_facts"
-
-    def __init__(self, events: list):
-        self.collections = {"c1": {"f1", "f2", "f3"}, "c2": {"g1"}}
-        self.created = {"c1": "t1", "c2": "t2"}
-        self.facts = {"f1", "f2", "f3", "g1", "loose"}
-        self.mutations: list = []
-        self.events = events
-
-    def _refusal(self, collection_id, approved, found, deletes_facts):
-        """The real knowledge base's own check (``knowledge.collection_bulk._unapproved``), not a copy of it."""
-        return _unapproved(approved, {"created_at": self.created[collection_id]}, found, deletes_facts)
-
-    async def get_collection(self, collection_id):
-        if collection_id not in self.collections:
-            return {"success": False, "code": "not_found", "message": f"Collection not found: {collection_id}"}
-        return {
-            "success": True,
-            "collection": {"name": f"Name {collection_id}", "created_at": self.created[collection_id]},
-        }
-
-    async def bulk_delete_collection_facts(self, collection_id, confirm=False, approved=None):
-        if collection_id not in self.collections:
-            return {
-                "success": False,
-                "message": f"Collection not found: {collection_id}",
-            }
-        ids = self.collections[collection_id]
-        if not confirm:
-            return {
-                "success": True,
-                "facts_to_delete": len(ids),
-                "confirm_required": True,
-            }
-        if refused := self._refusal(collection_id, approved, len(ids), True):
-            return refused
-        self.mutations.append(("bulk", collection_id))
-        self.events.append("delete")
-        deleted = len(ids)
-        self.facts -= ids
-        self.collections[collection_id] = set()
-        return {
-            "success": True,
-            "collection_id": collection_id,
-            "deleted_count": deleted,
-        }
-
-    async def delete_selected_facts(self, fact_ids, confirm=False, approved=None):
-        """Facts by id, in no collection in particular; the real knowledge base's own ``_unapproved`` bound."""
-        existing = sorted(set(fact_ids) & self.facts)
-        if not confirm:
-            return {"success": True, "facts_to_delete": len(existing)}
-        if refused := _unapproved(approved, {}, len(existing)):
-            return refused
-        self.mutations.append(("selected", tuple(existing)))
-        self.events.append("delete")
-        self.facts -= set(existing)
-        for members in self.collections.values():
-            members -= set(existing)
-        return {"success": True, "deleted_count": len(existing)}
-
-    async def delete_collection(self, collection_id, delete_facts=False, approved=None):
-        if collection_id not in self.collections:
-            return {
-                "success": False,
-                "message": f"Collection not found: {collection_id}",
-            }
-        if refused := self._refusal(collection_id, approved, len(self.collections[collection_id]), delete_facts):
-            return refused
-        self.mutations.append(("delete", collection_id, delete_facts))
-        self.events.append("delete")
-        ids = self.collections.pop(collection_id)
-        if delete_facts:
-            self.facts -= ids
-        return {
-            "success": True,
-            "facts_in_collection": len(ids),
-            "facts_deleted": len(ids) if delete_facts else 0,
-        }
+ALL_FACTS = {"f1", "f2", "f3", "g1", "loose"}
+COLLECTIONS = {"c1": {"f1", "f2", "f3"}, "c2": {"g1"}}
 
 
 @pytest.fixture
 def world(monkeypatch):
     events: list = []
-    kb = FakeKB(events)
+    kb = KnowledgeBase(sorted(ALL_FACTS), COLLECTIONS, events)
+    monkeypatch.setattr("knowledge.fact_store.load_fact", kb.load_fact)
     audit = AsyncMock(side_effect=lambda *a, **k: (events.append(f"audit:{k['details'].get('phase')}") or True))
     created: dict = {}
 
@@ -148,32 +71,62 @@ def _req():
     return types.SimpleNamespace(app=object())
 
 
-_FAKE_CREATED_AT = {"c1": "t1", "c2": "t2"}  # the identity FakeKB gives each collection
-_FROM_THE_FAKE = object()
-
-
-def _approval(op, selector, facts, status="approved", created_at=_FROM_THE_FAKE):
-    """An approved proposal with the plan shape the real proposer writes: selector, count, identity, display name."""
-    if created_at is _FROM_THE_FAKE:
-        created_at = _FAKE_CREATED_AT.get(selector["collection_id"])
+def _approval(op, plan, status="approved"):
+    """A decided proposal whose context went through the database, as JSON."""
+    context = {"action": op.action, "channel": "api", "plan": plan}
     approval = types.SimpleNamespace(
         id=uuid.uuid4(),
         status=status,
         decided_by_user="alice",
         decided_at=datetime(2026, 11, 19, 9, 0, tzinfo=timezone.utc),
         requested_by_agent="kb-collection-delete:operator",
-        context={
-            "action": op.action,
-            "channel": "api",
-            "plan": {"selector": selector, "facts": facts, "created_at": created_at, "name": "Name"},
-        },
+        context=json.loads(json.dumps(context)),
     )
     set_verified_decider(approval, uuid.uuid4())
     return approval
 
 
-async def _run(op, approval):
-    await action.execute(op, approval, _session())
+async def _asked(world, op, cid="c1", delete_facts=True):
+    """The approval of a proposal that the real request function filed for a collection."""
+    if op is action.DELETE:
+        await request.request_collection_delete(world.kb, ADMIN, _session(), cid, delete_facts)
+    else:
+        await request.request_collection_bulk_delete(world.kb, ADMIN, _session(), cid)
+    return _approval(op, world.created["context"]["plan"])
+
+
+async def _selected(world, ids):
+    """The approval of a proposal that the real request function filed for these facts."""
+    await request.request_selected_facts_delete(world.kb, ADMIN, _session(), ids)
+    return _approval(action.DOCUMENTS_DELETE, world.created["context"]["plan"])
+
+
+def _comment(session) -> str:
+    """What the action wrote on the approval."""
+    return " ".join(call.args[0].body for call in session.add.call_args_list)
+
+
+def _nothing_deleted(world) -> bool:
+    return world.kb.deleted == [] and world.kb.facts == ALL_FACTS and world.kb.collections == COLLECTIONS
+
+
+def _during_the_intent_entry(world, change) -> None:
+    """Run *change* after the action's checks and before its delete."""
+    real = world.audit.side_effect
+
+    def audit(*args, **kwargs):
+        if kwargs["details"].get("phase") == "intent":
+            change()
+        return real(*args, **kwargs)
+
+    world.audit.side_effect = audit
+
+
+async def _run(op, approval) -> str:
+    """Run the approved action; returns what it wrote on the approval."""
+    session = _session()
+    await action.execute(op, approval, session)
+    return _comment(session)
 
 
 # -- the routes only propose -------------------------------------------------------------------------------
@@ -183,31 +136,27 @@ async def _run(op, approval):
 async def test_delete_route_files_a_proposal_and_deletes_nothing(world):
     reply = await routes.delete_collection("c1", True, _req(), ADMIN, _session())
     assert reply["status"] == "pending_approval" and reply["approval_id"] and reply["facts_in_collection"] == 3
-    assert (
-        world.kb.mutations == []
-        and world.kb.facts == {"f1", "f2", "f3", "g1", "loose"}
-        and "c1" in world.kb.collections
-    )
+    assert _nothing_deleted(world)
     assert (
         world.created["approval_type"] == "destructive_action"
         and world.created["context"]["action"] == "kb_collection_delete"
     )
     plan = world.created["context"]["plan"]
-    assert (
-        plan["selector"] == action.selector_for(action.DELETE, "c1", True)
-        and "ids" not in plan
-        and "fact_ids" not in plan
-    )
+    assert plan["selector"] == action.selector_for(action.DELETE, "c1", True)
+    assert [entry[:2] for entry in plan["entries"]] == [["fact", "f1"], ["fact", "f2"], ["fact", "f3"]]
 
 
 @pytest.mark.asyncio
 async def test_bulk_delete_route_files_a_proposal_and_deletes_nothing(world):
     reply = await routes.bulk_delete_collection_facts("c1", True, _req(), ADMIN, _session())
     assert reply["status"] == "pending_approval" and reply["action"] == "kb_collection_bulk_delete"
-    assert world.kb.mutations == [] and world.kb.collections["c1"] == {"f1", "f2", "f3"}
+    assert _nothing_deleted(world)
+    prints = await world.kb.fact_fingerprints(["f1", "f2", "f3"])
     assert world.created["context"]["plan"] == {
         "selector": action.selector_for(action.BULK_DELETE, "c1"),
         "facts": 3,
+        "remaining": 0,
+        "entries": [["fact", ident, prints[ident]] for ident in ("f1", "f2", "f3")],
         "created_at": "t1",
         "name": "Name c1",
     }
@@ -217,14 +166,14 @@ async def test_bulk_delete_route_files_a_proposal_and_deletes_nothing(world):
 async def test_bulk_delete_without_confirm_is_a_preview_and_files_nothing(world):
     reply = await routes.bulk_delete_collection_facts("c1", False, _req(), ADMIN, _session())
     assert reply["status"] == "preview" and reply["facts_in_collection"] == 3 and reply["confirm_required"] is True
-    assert world.kb.mutations == [] and world.created == {}
+    assert _nothing_deleted(world) and world.created == {}
 
 
 @pytest.mark.asyncio
 async def test_an_unknown_collection_is_a_404_and_files_nothing(world):
     with pytest.raises(HTTPException) as refused:
         await routes.delete_collection("nope", False, _req(), ADMIN, _session())
-    assert refused.value.status_code == 404 and world.created == {} and world.kb.mutations == []
+    assert refused.value.status_code == 404 and world.created == {} and _nothing_deleted(world)
 
 
 @pytest.mark.asyncio
@@ -239,51 +188,130 @@ async def test_an_unknown_collection_is_a_404_and_files_nothing(world):
 async def test_a_caller_that_is_not_an_admin_user_files_nothing(world, caller):
     with pytest.raises(HTTPException) as refused:
         await request.request_collection_bulk_delete(world.kb, caller, _session(), "c1")
-    assert refused.value.status_code == 403 and world.created == {} and world.kb.mutations == []
+    assert refused.value.status_code == 403 and world.created == {} and _nothing_deleted(world)
 
 
-# -- approval deletes exactly the scoped set --------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_approved_collection_delete_with_facts_removes_only_that_collection_and_its_facts(
-    world,
-):
-    await _run(
-        action.DELETE,
-        _approval(action.DELETE, action.selector_for(action.DELETE, "c1", True), 3),
-    )
-    assert world.kb.mutations == [("delete", "c1", True)]
-    assert world.kb.facts == {"g1", "loose"} and "c2" in world.kb.collections and "c1" not in world.kb.collections
+# -- approval deletes what is listed and still the same -----------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_approved_collection_delete_without_facts_keeps_the_facts(world):
-    await _run(
-        action.DELETE,
-        _approval(action.DELETE, action.selector_for(action.DELETE, "c1", False), 3),
-    )
-    assert world.kb.mutations == [("delete", "c1", False)] and {"f1", "f2", "f3"} <= world.kb.facts
+async def test_an_approved_collection_delete_removes_the_collection_and_its_facts_only(world):
+    said = await _run(action.DELETE, await _asked(world, action.DELETE))
+    assert sorted(world.kb.deleted) == ["f1", "f2", "f3"] and world.kb.facts == {"g1", "loose"}
+    assert world.kb.collections == {"c2": {"g1"}} and "collection:facts:c1" not in world.kb.sets
+    assert said == "Ran delete_collection: 3 facts deleted."
 
 
 @pytest.mark.asyncio
-async def test_approved_bulk_delete_removes_exactly_the_collections_facts(world):
-    await _run(
-        action.BULK_DELETE,
-        _approval(action.BULK_DELETE, action.selector_for(action.BULK_DELETE, "c1"), 3),
-    )
-    assert world.kb.mutations == [("bulk", "c1")] and world.kb.facts == {"g1", "loose"}
-    assert world.kb.collections == {"c1": set(), "c2": {"g1"}}
+async def test_an_approved_collection_delete_without_facts_keeps_the_facts(world):
+    approval = await _asked(world, action.DELETE, delete_facts=False)
+    assert "entries" not in approval.context["plan"] and approval.context["plan"]["facts"] == 3
+    world.kb.write("f4", "f4")
+    world.kb.add("c1", "f4")  # a fact that joined later does not matter: none is deleted
+    await _run(action.DELETE, approval)
+    assert world.kb.deleted == [] and world.kb.facts == ALL_FACTS | {"f4"} and world.kb.collections == {"c2": {"g1"}}
+
+
+@pytest.mark.asyncio
+async def test_an_approved_bulk_delete_removes_the_facts_and_keeps_the_collection(world):
+    await _run(action.BULK_DELETE, await _asked(world, action.BULK_DELETE))
+    assert world.kb.facts == {"g1", "loose"} and world.kb.collections == {"c1": set(), "c2": {"g1"}}
+    assert world.kb.hashes["collection:c1"]["fact_count"] == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("op", (action.DELETE, action.BULK_DELETE))
+async def test_a_fact_that_changed_stays_with_its_collection_and_is_named_on_the_approval(world, op):
+    approval = await _asked(world, op)
+    world.kb.write("f2", "edited after the request")
+    said = await _run(op, approval)
+    assert sorted(world.kb.deleted) == ["f1", "f3"] and world.kb.collections["c1"] == {"f2"}
+    assert world.kb.sets["fact:collections:f2"] == {"c1"}
+    assert "2 facts deleted" in said and "Left as they are: 1 (f2)" in said
+    assert ("The collection stays: 1 facts are in it" in said) is (op is action.DELETE)
+    assert world.audit.await_args.kwargs["details"]["left_ids"] == [["f2"]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("op", (action.DELETE, action.BULK_DELETE))
+async def test_a_fact_that_joined_after_the_checks_is_not_touched(world, op):
+    approval = await _asked(world, op)
+
+    def join():
+        world.kb.write("f4", "f4")
+        world.kb.add("c1", "f4")
+
+    _during_the_intent_entry(world, join)
+    await _run(op, approval)
+    assert sorted(world.kb.deleted) == ["f1", "f2", "f3"] and "f4" in world.kb.facts
+    assert world.kb.collections["c1"] == {"f4"} and world.kb.sets["fact:collections:f4"] == {"c1"}
+
+
+@pytest.mark.asyncio
+async def test_a_listed_fact_that_left_the_collection_is_not_deleted(world):
+    approval = await _asked(world, action.DELETE)
+    world.kb.sets["collection:facts:c1"].discard("f3")
+    said = await _run(action.DELETE, approval)
+    assert "f3" in world.kb.facts and "f3" not in world.kb.deleted and "Left as they are: 1 (f3)" in said
+    assert "c1" not in world.kb.collections, "no fact is left in it"
+
+
+@pytest.mark.asyncio
+async def test_an_id_whose_fact_is_gone_does_not_keep_the_collection(world):
+    world.kb.add("c1", "ghost")
+    approval = await _asked(world, action.DELETE)
+    assert approval.context["plan"]["facts"] == 3
+    await _run(action.DELETE, approval)
+    assert world.kb.collections == {"c2": {"g1"}}
+
+
+@pytest.mark.asyncio
+async def test_a_proposal_lists_up_to_the_limit_and_says_how_many_more_there_are(world, monkeypatch):
+    monkeypatch.setattr("services.kb_listed_entries.PROPOSAL_MAX", 2)
+    reply = await request.request_collection_delete(world.kb, ADMIN, _session(), "c1", True)
+    plan = world.created["context"]["plan"]
+    assert (plan["facts"], plan["remaining"], reply["facts_in_collection"]) == (2, 1, 3)
+    assert "1 more facts" in reply["message"] and "1 more facts" in world.created["description"]
+    said = await _run(action.DELETE, _approval(action.DELETE, plan))
+    assert sorted(world.kb.deleted) == ["f1", "f2"] and world.kb.collections["c1"] == {"f3"}
+    assert "The collection stays" in said
+
+
+# -- a proposal without the list, or with another one ---------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("op", (action.DELETE, action.BULK_DELETE, action.DOCUMENTS_DELETE))
+async def test_a_request_filed_before_requests_listed_their_facts_has_to_be_asked_for_again(world, op):
+    approval = await (_selected(world, ["f1"]) if op is action.DOCUMENTS_DELETE else _asked(world, op))
+    del approval.context["plan"]["entries"]  # what was filed before: ids or a collection, and a count
+    session = _session()
+    with pytest.raises(ActionRefused, match="Re-propose"):
+        await action.execute(op, approval, session)
+    assert _nothing_deleted(world) and world.events == ["audit:refused"]
+    assert "Nothing was deleted" in _comment(session) and "Ask for the deletion again" in _comment(session)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "entries",
+    [
+        "f1",
+        [["fact", "f1"]],
+        [["tag", "f1", "x"]],
+        [["fact", "f1", "x"], ["fact", "f1", "y"]],
+        [["fact", "g1", "x"]],  # a fact that was not selected
+    ],
+)
+async def test_a_list_this_module_does_not_build_is_refused(world, entries):
+    approval = await _selected(world, ["f1"])
+    approval.context["plan"]["entries"] = entries
+    with pytest.raises(ActionRefused, match="does not build"):
+        await _run(action.DOCUMENTS_DELETE, approval)
+    assert _nothing_deleted(world)
 
 
 # -- the selected-facts delete (#21886): by fact id, in no collection in particular ---------------------------
-
-
-def _selected(ids, facts=None, **approval_kwargs):
-    selector = action.documents_selector(ids)
-    return _approval(
-        action.DOCUMENTS_DELETE, selector, len(ids) if facts is None else facts, created_at=None, **approval_kwargs
-    )
 
 
 @pytest.mark.asyncio
@@ -322,10 +350,10 @@ async def test_facts_in_no_collection_produce_a_proposal_scoped_to_exactly_those
     assert reply["facts_selected"] == 2
     plan = world.created["context"]["plan"]
     assert plan["selector"] == {"operation": "delete_selected_facts", "fact_ids": ["g1", "loose"]}
-    assert "collection_id" not in plan["selector"] and plan["facts"] == 2
+    assert plan["facts"] == 2 and [entry[1] for entry in plan["entries"]] == ["g1", "loose"]
     desc = world.created["description"]
     assert "from every collection it belongs to" in desc and "g1, loose" in desc
-    assert world.kb.mutations == [] and world.kb.facts == {"f1", "f2", "f3", "g1", "loose"}
+    assert _nothing_deleted(world)
 
 
 @pytest.mark.asyncio
@@ -348,27 +376,33 @@ async def test_a_malformed_fact_id_is_400_and_a_service_key_or_non_admin_is_403(
 
 
 @pytest.mark.asyncio
-async def test_an_unapproved_selected_delete_deletes_nothing(world):
-    with pytest.raises(ActionRefused):
-        await _run(action.DOCUMENTS_DELETE, _selected(["f1", "loose"], status="pending"))
-    assert world.kb.mutations == [] and world.kb.facts == {"f1", "f2", "f3", "g1", "loose"}
-
-
-@pytest.mark.asyncio
 async def test_an_approved_selected_delete_removes_exactly_the_selected_facts_from_every_collection(world):
-    await _run(action.DOCUMENTS_DELETE, _selected(["f1", "loose"]))
-    assert world.kb.mutations == [("selected", ("f1", "loose"))]
+    await _run(action.DOCUMENTS_DELETE, await _selected(world, ["f1", "loose"]))
+    assert sorted(world.kb.deleted) == ["f1", "loose"]
     assert world.kb.facts == {"f2", "f3", "g1"} and world.kb.collections == {"c1": {"f2", "f3"}, "c2": {"g1"}}
-    assert world.events == ["audit:intent", "delete", "audit:completion"]
+    assert world.events == ["audit:intent", "delete", "delete", "audit:completion"]
 
 
 @pytest.mark.asyncio
-async def test_a_selected_delete_refuses_a_count_above_the_approved_one_and_facts_that_are_all_gone(world):
-    with pytest.raises(ActionRefused, match="are in scope now"):
-        await _run(action.DOCUMENTS_DELETE, _selected(["f1", "loose"], facts=1))
-    with pytest.raises(ActionRefused, match="none of the selected facts exist"):
-        await _run(action.DOCUMENTS_DELETE, _selected(["nope"], facts=1))
-    assert world.kb.mutations == []
+async def test_a_selected_fact_that_changed_or_is_gone_is_left_and_named(world):
+    approval = await _selected(world, ["f1", "f2", "loose"])
+    world.kb.write("f1", "edited after the request")
+    del world.kb.rows["loose"], world.kb.hashes["fact:loose"]
+    said = await _run(action.DOCUMENTS_DELETE, approval)
+    assert world.kb.deleted == ["f2"] and "f1" in world.kb.facts
+    assert world.kb.collections["c1"] == {"f1", "f3"} and world.kb.sets["fact:collections:f1"] == {"c1"}
+    assert "1 facts deleted" in said and "Left as they are: 2 (f1, loose)" in said
+
+
+@pytest.mark.asyncio
+async def test_a_failed_delete_is_reported_by_id_and_keeps_the_membership(world):
+    approval = await _selected(world, ["f1", "loose"])
+    world.kb.failing.add("f1")
+    with pytest.raises(RuntimeError, match="only 1 of 2"):
+        await _run(action.DOCUMENTS_DELETE, approval)
+    last = world.audit.await_args.kwargs
+    assert last["result"] == "failed" and last["details"]["failed_ids"] == [["f1"]]
+    assert last["details"]["deleted_ids"] == [["loose"]] and "f1" in world.kb.collections["c1"]
 
 
 @pytest.mark.asyncio
@@ -384,8 +418,8 @@ async def test_a_selected_delete_refuses_a_count_above_the_approved_one_and_fact
 )
 async def test_a_selected_delete_refuses_a_selector_this_module_does_not_build(world, selector):
     with pytest.raises(ActionRefused, match="different selector"):
-        await _run(action.DOCUMENTS_DELETE, _approval(action.DOCUMENTS_DELETE, selector, 1, created_at=None))
-    assert world.kb.mutations == []
+        await _run(action.DOCUMENTS_DELETE, _approval(action.DOCUMENTS_DELETE, {"selector": selector, "entries": []}))
+    assert _nothing_deleted(world)
 
 
 # -- the audit is durable, intent first ----------------------------------------------------------------------
@@ -393,73 +427,46 @@ async def test_a_selected_delete_refuses_a_selector_this_module_does_not_build(w
 
 @pytest.mark.asyncio
 async def test_the_audit_is_durable_and_the_intent_entry_precedes_the_delete(world):
-    await _run(
-        action.BULK_DELETE,
-        _approval(action.BULK_DELETE, action.selector_for(action.BULK_DELETE, "c1"), 3),
-    )
+    await _run(action.BULK_DELETE, await _asked(world, action.BULK_DELETE, "c2"))
     assert world.events == ["audit:intent", "delete", "audit:completion"]
     assert all(call.kwargs["durable"] is True for call in world.audit.await_args_list)
-    assert world.audit.await_args_list[0].kwargs["details"]["selector"]["collection_id"] == "c1"
+    intent = world.audit.await_args_list[0].kwargs["details"]
+    assert intent["selector"]["collection_id"] == "c2" and intent["ids"] == [["g1"]]
 
 
 @pytest.mark.asyncio
 async def test_no_committed_intent_entry_means_nothing_is_deleted(world):
+    approval = await _asked(world, action.DELETE)
     world.audit.side_effect = None
     world.audit.return_value = False
     with pytest.raises(RuntimeError, match="nothing was deleted"):
-        await _run(
-            action.DELETE,
-            _approval(action.DELETE, action.selector_for(action.DELETE, "c1", True), 3),
-        )
-    assert world.kb.mutations == []
+        await _run(action.DELETE, approval)
+    assert _nothing_deleted(world)
 
 
 @pytest.mark.asyncio
 async def test_a_failed_delete_is_audited_as_failed(world, monkeypatch):
-    monkeypatch.setattr(
-        world.kb,
-        "delete_collection",
-        AsyncMock(return_value={"success": False, "message": "boom"}),
-    )
+    approval = await _asked(world, action.DELETE)
+    refused = AsyncMock(return_value={"success": False, "message": "boom"})
+    monkeypatch.setattr(world.kb, "delete_collection", refused)
     with pytest.raises(RuntimeError, match="refused the deletion"):
-        await _run(
-            action.DELETE,
-            _approval(action.DELETE, action.selector_for(action.DELETE, "c1", True), 3),
-        )
+        await _run(action.DELETE, approval)
     last = world.audit.await_args.kwargs
     assert last["result"] == "failed" and last["details"]["phase"] == "failure"
 
 
-# -- the executor does not trust the proposal's numbers or scope --------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_more_facts_than_approved_is_refused_audited_and_deletes_nothing(world):
-    approval = _approval(action.BULK_DELETE, action.selector_for(action.BULK_DELETE, "c1"), 2)
-    with pytest.raises(ActionRefused, match="nothing was deleted"):
-        await _run(action.BULK_DELETE, approval)
-    refusal = world.audit.await_args.kwargs
-    assert world.kb.mutations == [] and refusal["details"]["phase"] == "refused"
-    assert refusal["details"]["approved"] == 2 and refusal["details"]["found"] == 3
-
-
-@pytest.mark.asyncio
-async def test_fewer_facts_than_approved_still_deletes(world):
-    await _run(
-        action.BULK_DELETE,
-        _approval(action.BULK_DELETE, action.selector_for(action.BULK_DELETE, "c2"), 9),
-    )
-    assert world.kb.mutations == [("bulk", "c2")]
+# -- the executor does not trust the proposal's scope ---------------------------------------------------------
 
 
 @pytest.mark.asyncio
 async def test_a_pending_or_other_action_approval_is_refused(world):
-    selector = action.selector_for(action.DELETE, "c1", True)
+    approval = await _asked(world, action.DELETE)
     with pytest.raises(ValueError, match="refused"):
-        await _run(action.DELETE, _approval(action.DELETE, selector, 3, status="pending"))
+        await _run(action.BULK_DELETE, approval)
+    approval.status = "pending"
     with pytest.raises(ValueError, match="refused"):
-        await _run(action.BULK_DELETE, _approval(action.DELETE, selector, 3))
-    assert world.kb.mutations == []
+        await _run(action.DELETE, approval)
+    assert _nothing_deleted(world)
 
 
 @pytest.mark.asyncio
@@ -488,93 +495,55 @@ async def test_a_pending_or_other_action_approval_is_refused(world):
 )
 async def test_a_selector_the_code_does_not_build_is_refused(world, selector):
     with pytest.raises(ActionRefused, match="different selector"):
-        await _run(action.DELETE, _approval(action.DELETE, selector, 3))
-    assert world.kb.mutations == []
+        await _run(action.DELETE, _approval(action.DELETE, {"selector": selector, "entries": []}))
+    assert _nothing_deleted(world)
 
 
-# -- the count check applies only where facts go; identity; the display name -------------------------------
-
-
-@pytest.mark.asyncio
-async def test_a_collection_delete_without_facts_ignores_the_fact_count(world):
-    selector = action.selector_for(action.DELETE, "c1", False)
-    await _run(action.DELETE, _approval(action.DELETE, selector, 0))  # 3 facts now, 0 approved: none are deleted
-    assert world.kb.mutations == [("delete", "c1", False)] and {"f1", "f2", "f3"} <= world.kb.facts
-
-
-@pytest.mark.asyncio
-async def test_a_collection_delete_with_facts_still_refuses_a_higher_count(world):
-    with pytest.raises(ActionRefused, match="nothing was deleted"):
-        await _run(action.DELETE, _approval(action.DELETE, action.selector_for(action.DELETE, "c1", True), 2))
-    assert world.kb.mutations == []
+# -- identity; the display name -------------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("op", (action.DELETE, action.BULK_DELETE))  # the selected-facts op has no collection identity
 async def test_a_collection_recreated_under_the_same_id_is_refused(world, op):
-    approval = _approval(op, action.selector_for(op, "c1", True), 3)
-    world.kb.created["c1"] = "t-later"  # deleted and re-created after the approval
+    approval = await _asked(world, op)
+    world.kb.hashes["collection:c1"]["created_at"] = "t-later"  # deleted and re-created after the approval
     with pytest.raises(ActionRefused, match="changed since it was approved"):
         await _run(op, approval)
     refusal = world.audit.await_args.kwargs["details"]
-    assert world.kb.mutations == [] and refusal["phase"] == "refused" and refusal["found_created_at"] == "t-later"
+    assert _nothing_deleted(world) and refusal["phase"] == "refused" and refusal["found_created_at"] == "t-later"
 
 
 @pytest.mark.asyncio
 async def test_a_plan_without_the_identity_marker_is_refused(world):
-    approval = _approval(action.BULK_DELETE, action.selector_for(action.BULK_DELETE, "c1"), 3, created_at=None)
+    approval = await _asked(world, action.BULK_DELETE)
+    approval.context["plan"]["created_at"] = None
     with pytest.raises(ActionRefused, match="changed since it was approved"):
         await _run(action.BULK_DELETE, approval)
-    assert world.kb.mutations == []
-
-
-@pytest.mark.asyncio
-async def test_the_name_is_display_only_and_never_part_of_the_scope(world):
-    reply = await routes.delete_collection("c1", False, _req(), ADMIN, _session())
-    plan = world.created["context"]["plan"]
-    assert plan["name"] == "Name c1" and "name" not in plan["selector"] and reply["facts_in_collection"] == 3
-    approval = _approval(action.DELETE, action.selector_for(action.DELETE, "c1", False), 3)
-    approval.context["plan"]["name"] = "Another name"  # a different display name changes nothing
-    await _run(action.DELETE, approval)
-    assert world.kb.mutations == [("delete", "c1", False)]
-
-
-# -- the count is bound to the snapshot that is deleted; a store failure is not "not found" ------------------
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("op", (action.DELETE, action.BULK_DELETE))  # selected-facts: see selected_delete_21886_test
-async def test_a_fact_added_after_the_count_check_is_not_deleted_with_the_approved_ones(world, op):
-    approval = _approval(op, action.selector_for(op, "c1", True), 3)
-    real = world.audit.side_effect
-
-    def grow_during_the_intent_audit(*args, **kwargs):
-        if kwargs["details"].get("phase") == "intent":
-            world.kb.collections["c1"].add("f4")  # a member joins after the count check, before the delete
-        return real(*args, **kwargs)
-
-    world.audit.side_effect = grow_during_the_intent_audit
-    with pytest.raises(RuntimeError, match="refused the deletion"):
-        await _run(op, approval)
-    assert world.kb.mutations == [] and "f4" in world.kb.collections["c1"]
-    assert world.audit.await_args.kwargs["result"] == "failed"
+    assert _nothing_deleted(world)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("op", (action.DELETE, action.BULK_DELETE))  # the selected-facts op has no collection identity
 async def test_a_collection_recreated_during_the_intent_audit_is_not_deleted(world, op):
-    approval = _approval(op, action.selector_for(op, "c1", True), 3)
-    real = world.audit.side_effect
-
-    def recreate_during_the_intent_audit(*args, **kwargs):
-        if kwargs["details"].get("phase") == "intent":
-            world.kb.created["c1"] = "t-later"  # the same id, a new collection, after the identity check
-        return real(*args, **kwargs)
-
-    world.audit.side_effect = recreate_during_the_intent_audit
+    approval = await _asked(world, op)
+    record = world.kb.hashes["collection:c1"]
+    _during_the_intent_entry(world, lambda: record.update(created_at="t-later"))  # after the identity check
     with pytest.raises(RuntimeError, match="refused the deletion"):
         await _run(op, approval)
-    assert world.kb.mutations == [] and world.kb.collections["c1"] == {"f1", "f2", "f3"}
+    assert _nothing_deleted(world)
+
+
+@pytest.mark.asyncio
+async def test_the_name_is_display_only_and_never_part_of_the_scope(world):
+    approval = await _asked(world, action.DELETE, delete_facts=False)
+    plan = approval.context["plan"]
+    assert plan["name"] == "Name c1" and "name" not in plan["selector"]
+    plan["name"] = "Another name"  # a different display name changes nothing
+    await _run(action.DELETE, approval)
+    assert world.kb.collections == {"c2": {"g1"}}
+
+
+# -- a store failure is not "not found" -------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -586,7 +555,7 @@ async def test_a_store_failure_is_raised_and_only_a_missing_collection_is_none(w
     with pytest.raises(Exception):
         await routes.delete_collection("c1", False, _req(), ADMIN, _session())
     assert world.created == {}
-    assert await action.collection_state(FakeKB([]), "nope") is None
+    assert await action.collection_state(KnowledgeBase([], {}), "nope") is None
 
 
 @pytest.mark.asyncio

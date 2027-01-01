@@ -4,8 +4,9 @@
 # Author: mrveiss
 """What knowledge maintenance may remove, judged the same way when proposed and when approved (#21383).
 
-A candidate is ``[kind, id, fingerprint]``. The fingerprint is a digest of the fact's stored content and metadata,
-so a fact that changed between the proposal and the approval is told apart from the one the approver saw.
+A candidate is ``[kind, id, fingerprint]`` (``services.kb_listed_entries``). The fingerprint is a digest of the
+fact's stored content and metadata, so a fact that changed between the proposal and the approval is told apart from
+the one the approver saw.
 Everything here is read only.
 """
 
@@ -15,7 +16,7 @@ import asyncio
 from typing import Any
 
 from chat_history.gone_chats import readable_chats
-from knowledge.maintenance_cleanup import fact_fingerprint, read_in_batches
+from services.kb_listed_entries import FACT
 from services.knowledge.maintenance_scans import (
     NOT_CHECKED,
     find_duplicates_in_groups,
@@ -29,8 +30,7 @@ SESSION_ORPHANS = "session_orphans"
 DUPLICATES = "duplicates"
 CLEANUP = "cleanup"
 
-#: The entry kinds. All but the last two delete a fact.
-FACT = "fact"
+#: The entry kinds beside ``FACT``. Only the first of them deletes a fact.
 EMPTY_FACT = "empty_fact"
 MALFORMED = "malformed_metadata"
 TAG = "orphaned_tag"
@@ -49,16 +49,8 @@ def maintenance_selector(operation: str, **options: bool) -> dict:
     return {"operation": operation, **{name: bool(options[name]) for name in SELECTOR_OPTIONS[operation]}}
 
 
-async def _fingerprints(kb: Any, fact_ids: list[str]) -> dict[str, str]:
-    """A digest per fact that still has a stored hash; a missing fact has none."""
-    pairs = await read_in_batches(
-        kb.redis_client, fact_ids, lambda pipe, fact_id: pipe.hmget(f"fact:{fact_id}", "content", "metadata")
-    )
-    return {i: fact_fingerprint(pair) for i, pair in zip(fact_ids, pairs) if any(v is not None for v in pair)}
-
-
 async def _fact_entries(kb: Any, kind: str, fact_ids: list[str]) -> list[list[str]]:
-    prints = await _fingerprints(kb, fact_ids)
+    prints = await kb.fact_fingerprints(fact_ids)
     return [[kind, i, prints[i]] for i in fact_ids if i in prints]
 
 

@@ -26,8 +26,7 @@ _ADAPTER = "ADAPTER: the vector-store's own delete method"
 
 FACT_DELETE_SITES: dict[str, str] = {
     # approved
-    _B + "services/kb_collection_delete_action.py::_run_selected_delete": "GATED: approved selected facts",
-    _B + "services/kb_collection_delete_action.py::selected_facts_count": "GATED: a count only (confirm=False)",
+    _B + "services/kb_collection_delete_action.py::_run_delete": "GATED: the facts an approved request lists",
     _B + "services/kb_maintenance_delete_action.py::_apply": "GATED: approved maintenance entries",
     _B + "services/kb_wipe_chroma.py::_empty": "GATED: the approved knowledge-base wipe",
     _B + "knowledge_sync_removal_proposals.py::_remove_one": "GATED: a fact named by an approved sync removal",
@@ -45,8 +44,8 @@ FACT_DELETE_SITES: dict[str, str] = {
     + "knowledge/maintenance_cleanup.py::MaintenanceCleanupMixin._apply_cleanup": (
         "PRIMITIVE: cleanup() applies only an approved list; a new cleanup() caller is not detected"
     ),
-    _B + "knowledge/collection_bulk.py::CollectionBulkMixin._delete_fact_completely": _PRIMITIVE,
-    _B + "knowledge/selected_delete.py::SelectedFactsDeleteMixin._delete_selected_one": _PRIMITIVE,
+    _B + "knowledge/collection_bulk.py::CollectionBulkMixin._delete_listed_members": _PRIMITIVE,
+    _B + "knowledge/selected_delete.py::SelectedFactsDeleteMixin.delete_selected_facts": _PRIMITIVE,
     _B + "knowledge/maintenance_cleanup.py::MaintenanceCleanupMixin.delete_fact_as_listed": _PRIMITIVE,
     _B + "knowledge/fact_delete.py::delete_fact_vector": _PRIMITIVE,
     _B + "knowledge/fact_delete.py::FactDeleteMixin.delete_fact_if_unchanged": _PRIMITIVE,

@@ -246,16 +246,10 @@ class CollectionsMixin(CollectionBulkMixin):
             return {"success": False, "message": "Collection operation failed"}
 
     @invalidates_fact_rows
-    async def _remove_facts_from_deleted_collection(self, collection_id: str, fact_ids: set, delete_facts: bool) -> int:
-        """Remove or delete facts when collection is deleted (Issue #398: extracted)."""
-        facts_deleted = 0
+    async def _remove_facts_from_deleted_collection(self, collection_id: str, fact_ids: set) -> None:
+        """Take the facts out of a collection that is deleted without them (Issue #398: extracted)."""
         for fid in fact_ids:
-            if delete_facts:
-                await self._delete_fact_completely(fid)  # raises before the collection record is dropped (#21945)
-                facts_deleted += 1
-            else:
-                await self.redis().srem(f"{FACT_COLLECTIONS_PREFIX}{decode_redis_value(fid)}", collection_id)
-        return facts_deleted
+            await self.redis().srem(f"{FACT_COLLECTIONS_PREFIX}{decode_redis_value(fid)}", collection_id)
 
     async def _delete_collection_records(self, collection_id: str) -> None:
         """Delete collection records from Redis (Issue #398: extracted)."""
@@ -266,10 +260,14 @@ class CollectionsMixin(CollectionBulkMixin):
     async def delete_collection(
         self, collection_id: str, delete_facts: bool = False, approved: dict | None = None
     ) -> Dict[str, Any]:
-        """Delete a collection (Issue #398); ``approved`` {facts, created_at} (#21383) refuses any other one."""
+        """Delete a collection (Issue #398), only the one ``approved`` {listed, created_at} names (#21383).
+
+        With *delete_facts* the listed facts go first, and the collection stays while it still holds one.
+        """
         if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
+        facts: Dict[str, Any] = {}
         try:
             collection = await self._get_collection_data(collection_id)
             if not collection:
@@ -277,9 +275,14 @@ class CollectionsMixin(CollectionBulkMixin):
 
             fact_ids = await self.redis().smembers(f"collection:facts:{collection_id}")
             facts_count = len(fact_ids)
-            if refused := _unapproved(approved, collection, facts_count, delete_facts):
+            if refused := _unapproved(approved, collection, delete_facts):
                 return refused
-            facts_deleted = await self._remove_facts_from_deleted_collection(collection_id, fact_ids, delete_facts)
+            if delete_facts:
+                facts = await self._delete_listed_members(collection_id, approved["listed"])
+                if facts["facts_staying"]:
+                    return {"success": True, "collection_id": collection_id, **facts}
+            else:
+                await self._remove_facts_from_deleted_collection(collection_id, fact_ids)
             await self._delete_collection_records(collection_id)
 
             logger.info(
@@ -292,13 +295,13 @@ class CollectionsMixin(CollectionBulkMixin):
                 "success": True,
                 "collection_id": collection_id,
                 "facts_in_collection": facts_count,
-                "facts_deleted": facts_deleted,
+                **facts,
                 "message": "Collection deleted successfully",
             }
 
         except Exception as e:
             logger.error("Failed to delete collection '%s': %s", collection_id, e)
-            return {"success": False, "message": "Collection operation failed"}
+            return {"success": False, "message": "Collection operation failed", **facts}
 
     # =========================================================================
     # COLLECTION MEMBERSHIP OPERATIONS (Issue #412)
@@ -567,7 +570,7 @@ class CollectionsMixin(CollectionBulkMixin):
     async def bulk_delete_collection_facts(
         self, collection_id: str, confirm: bool = False, approved: dict | None = None
     ) -> Dict[str, Any]:
-        """Delete all facts in a collection (Issue #398); ``approved`` {facts, created_at} (#21383) refuses others."""
+        """Delete the facts ``approved`` {listed, created_at} names from a collection (Issue #398, #21383)."""
         if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
@@ -579,27 +582,11 @@ class CollectionsMixin(CollectionBulkMixin):
             if not collection:
                 return _not_found(collection_id)
 
-            fact_ids = await self.redis().smembers(f"collection:facts:{collection_id}")
-            if refused := _unapproved(approved, collection, len(fact_ids)):
+            if refused := _unapproved(approved, collection, deletes_facts=True):
                 return refused
-            deleted_count = 0
-            for fid in fact_ids:
-                await self._delete_fact_completely(fid)
-                deleted_count += 1
-
-            await self.redis().hset(f"collection:{collection_id}", "fact_count", 0)
-            logger.info(
-                "Bulk deleted %d facts from collection '%s'",
-                deleted_count,
-                collection_id,
-            )
-
-            return {
-                "success": True,
-                "collection_id": collection_id,
-                "deleted_count": deleted_count,
-                "message": f"Deleted {deleted_count} facts from collection",
-            }
+            result = await self._delete_listed_members(collection_id, approved["listed"])
+            logger.info("Deleted %d facts from collection '%s'", len(result["deleted_ids"]), collection_id)
+            return {"success": True, "collection_id": collection_id, **result}
 
         except Exception as e:
             logger.error("Failed to bulk delete facts in collection '%s': %s", collection_id, e)

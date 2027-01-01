@@ -59,6 +59,7 @@ COMMANDS = frozenset(
         "hgetall",
         "hincrby",
         "hincrbyfloat",
+        "hmget",
         "hset",
         "hstrlen",
         "incrby",

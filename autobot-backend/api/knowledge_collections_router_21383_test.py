@@ -51,12 +51,17 @@ class _KB:
     async def bulk_delete_collection_facts(self, collection_id, confirm=False, approved=None):
         if confirm:
             self.mutations.append(("bulk", collection_id))
-        return {"success": True, "facts_to_delete": 3, "deleted_count": 3 if confirm else 0}
+        return {"success": True, "facts_to_delete": 3}
 
-    async def delete_selected_facts(self, fact_ids, confirm=False, approved=None):
-        if confirm:
-            self.mutations.append(("selected", tuple(fact_ids)))
-        return {"success": True, "facts_to_delete": len(fact_ids), "deleted_count": len(fact_ids) if confirm else 0}
+    async def fact_fingerprints(self, fact_ids):
+        return {fact_id: f"print of {fact_id}" for fact_id in fact_ids}
+
+    async def collection_fact_fingerprints(self, collection_id):
+        return await self.fact_fingerprints(["f1", "f2", "f3"])
+
+    async def delete_selected_facts(self, listed):
+        self.mutations.append(("selected", tuple(listed)))
+        return {"deleted_ids": list(listed)}
 
     async def delete_collection(self, collection_id, delete_facts=False, approved=None):
         self.mutations.append(("delete", collection_id))
