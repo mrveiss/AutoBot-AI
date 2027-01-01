@@ -31,7 +31,6 @@ from autobot_shared.plugin_sdk.file_load_guard import is_failed_file_load
 from autobot_shared.plugin_sdk.lifecycle import RestartRequired
 from autobot_shared.plugin_sdk.loader import validate_plugin_config
 from autobot_shared.redis_client import get_async_redis_client
-from autobot_shared.redis_utils import decode_redis_value
 from plugin_approvals import APPROVAL_REMAINS, actor_of, forget_approval, save_approval
 from plugin_capability_audit_models import CapabilityAuditEntry, CapabilityAuditLogResponse
 from plugin_config_store import load_plugin_config as _load_plugin_config
@@ -40,6 +39,7 @@ from plugin_enable_state import PluginEnableStore, decide_plugin_enabled, plugin
 from plugin_install import install_from_git, install_from_zip
 from plugin_paths import plugin_search_dirs, trusted_plugin_roots
 from plugin_refusals import (
+    SHUTDOWN_FAILED,
     PluginDiscoverResponse,
     declaring_manifest,
     discovery_listing,
@@ -286,7 +286,10 @@ async def unload_plugin(
     user: dict = Depends(get_current_user),
 ) -> Dict[str, str]:
     """
-    Unload a plugin.
+    Unload a plugin from this worker and withdraw its approval everywhere.
+
+    A plugin this worker does not hold answers 404 and keeps its approval: another worker may still run it. One
+    whose own ``shutdown()`` failed is unloaded all the same, so its approval goes too and the answer says so.
 
     Args:
         plugin_name: Plugin name
@@ -296,20 +299,19 @@ async def unload_plugin(
     """
     loader = get_plugin_loader()
 
-    success = await loader.unload_plugin(plugin_name)  # its shutdown() still has its grants
-    CapabilityChecker().revoke_capabilities(plugin_name)  # in memory first, whatever the store says (#17459)
-    forgotten = await forget_approval(plugin_name, actor_of(user))
+    held = PluginRegistry().get_plugin(plugin_name) is not None
+    clean = await loader.unload_plugin(plugin_name)  # its shutdown() still has its grants
 
-    if not success:
+    if not (clean or held):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Plugin not found: {plugin_name}",
         )
 
-    return {
-        "status": "success",
-        "message": f"Plugin {plugin_name} unloaded successfully" + ("" if forgotten else APPROVAL_REMAINS),
-    }
+    CapabilityChecker().revoke_capabilities(plugin_name)  # in memory first, whatever the store says (#17459)
+    forgotten = await forget_approval(plugin_name, actor_of(user))
+    notes = ("" if clean else SHUTDOWN_FAILED) + ("" if forgotten else APPROVAL_REMAINS)
+    return {"status": "success", "message": f"Plugin {plugin_name} unloaded successfully{notes}"}
 
 
 @router.post("/plugins/{plugin_name}/reload")
@@ -416,21 +418,7 @@ async def get_capability_audit_log(
         count=min(limit, 1000),  # Cap at 1000
     )
 
-    audit_entries = []
-    for entry_id, data in entries:
-        audit_entries.append(
-            CapabilityAuditEntry(
-                timestamp=_audit_field(data, "timestamp"),
-                plugin_name=_audit_field(data, "plugin_name"),
-                capability=_audit_field(data, "capability"),
-                # CapabilityChecker._log_capability_use writes str(context.granted),
-                # i.e. "True"/"False" -- casefold before comparing (#13274).
-                granted=_audit_field(data, "granted", "false").lower() == "true",
-                operation=_audit_field(data, "operation"),
-                metadata=_audit_field(data, "metadata"),
-            )
-        )
-
+    audit_entries = [CapabilityAuditEntry.from_stream(data) for _entry_id, data in entries]
     return CapabilityAuditLogResponse(entries=audit_entries, total=len(audit_entries))
 
 
@@ -633,15 +621,3 @@ async def approve_plugin_capabilities(
         "message": f"Granted {len(capabilities)} capabilities to plugin {plugin_name}",
         "granted": [cap.value for cap in capabilities],
     }
-
-
-def _audit_field(data: Dict, name: str, default: str = "") -> str:
-    """Read one field from a ``plugin:capability:audit`` stream entry (#13274).
-
-    The shared client is ``decode_responses=True``, so ``xrevrange`` yields ``str``
-    field names. Looking the field up with a ``bytes`` literal never matched, so
-    every entry rendered blank with ``granted`` pinned to ``False``. Indexing by
-    ``str`` fixes that; ``decode_redis_value`` keeps a non-decoding client working.
-    """
-    value = decode_redis_value(data.get(name))
-    return default if value is None else value

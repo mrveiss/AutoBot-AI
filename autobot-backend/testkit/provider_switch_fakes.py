@@ -76,6 +76,8 @@ def registry(*, down=(), errors=None, default_models=None) -> SimpleNamespace:
         health_check_all=health_check_all,
         list_providers=lambda: [{"name": n} for n in providers],
         get_conversation_provider_name=pins.get,
+        set_conversation_provider=pins.__setitem__,
+        clear_conversation_provider=lambda conversation_id: pins.pop(conversation_id, None),
         get_provider_by_name=providers.get,
     )
 

@@ -43,7 +43,7 @@ from autobot_shared.principal import resolve_audit_actor_id
 from autobot_shared.store_authority import system_of_record
 from plugin_approvals import approved_capabilities
 from plugin_content_checksum import checksum_async
-from plugin_refusals import enable_claim_fault, raise_missing, refuse_enable, refuse_load
+from plugin_refusals import SHUTDOWN_FAILED, enable_claim_fault, raise_missing, refuse_enable, refuse_load
 from services.audit.taxonomy import AuditAction
 from services.audit_logger import audit_log
 from user_management.database import get_async_session_factory
@@ -468,6 +468,4 @@ def plugin_decision_message(plugin_name: str, enabled: bool, loaded: bool, clean
         parent = running[plugin_name].manifest.extends
         return f"Plugin {plugin_name} enabled; it stays off here until its parent '{parent}' is loaded and enabled"
     message = f"Plugin {plugin_name} {verb}; other workers apply it within {PLUGIN_ENABLE_CACHE_TTL_S:g} seconds"
-    if clean:
-        return message
-    return f"{message}; its own shutdown step failed; restart the backend to release what it holds"
+    return message if clean else message + SHUTDOWN_FAILED

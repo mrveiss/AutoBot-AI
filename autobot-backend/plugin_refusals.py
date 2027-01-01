@@ -24,6 +24,8 @@ from module_connections import connections
 logger = get_logger(__name__)
 
 _CLAIM_UNCHECKED = "the claim cannot be checked right now, try again"
+#: Added to an answer when the plugin is off but its own ``disable()`` or ``shutdown()`` raised.
+SHUTDOWN_FAILED = "; its own shutdown step failed; restart the backend to release what it holds"
 
 
 class RefusedPlugin(BaseModel):
