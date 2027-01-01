@@ -864,7 +864,7 @@ async def _auto_index_documentation():
             return
 
         # Fire-and-forget: run indexing in background so startup continues
-        logger.info("✅ [ 85%] Doc Index: Collection empty, " "scheduling background indexing...")
+        logger.info("✅ [ 85%] Doc Index: Documentation missing, " "scheduling background indexing...")
         asyncio.create_task(_run_background_doc_indexing())
 
     except Exception as index_error:

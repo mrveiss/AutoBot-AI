@@ -4,6 +4,7 @@
 
 import json
 import logging
+from types import SimpleNamespace
 
 import pytest
 
@@ -41,3 +42,19 @@ def test_session_orphan_parse_skips_the_bad_fact(bad):
     ]
     assert parsed[0]["source_session_id"] == "s"
     assert parsed[1] is None
+
+
+@pytest.mark.parametrize(
+    ("path", "file_based", "orphan"),
+    [("docs/kept.md", True, False), ("docs/gone.md", True, True), ("web/example.com/a", False, False)],
+)
+def test_a_relative_fact_path_is_read_below_the_project_root(tmp_path, monkeypatch, path, file_based, orphan):
+    """#24433: the answer does not depend on the folder the server process stands in."""
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "kept.md").write_text("x", encoding="utf-8")
+    monkeypatch.setattr(mod, "PATH", SimpleNamespace(PROJECT_ROOT=tmp_path))
+    monkeypatch.chdir(tmp_path / "docs")
+
+    result = mod._check_orphaned_fact("fact:a", json.dumps({"file_path": path}))
+
+    assert result[:2] == (file_based, orphan)
