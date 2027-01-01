@@ -31,6 +31,7 @@ from skills.sync.mcp_client import (
     definition_passes,
     screened_value,
 )
+from type_defs.mcp import CheckedListing
 
 logger = get_logger(__name__)
 
@@ -147,7 +148,8 @@ class MCPProcessManager:
     async def list_tools(self, name: str) -> List[Dict[str, Any]]:
         """Call tools/list on the skill server and return its tool descriptors.
 
-        Each is checked on its own, as the MCP client does; one that does not pass is left out and logged (#23752).
+        Each is checked on its own, as the MCP client does; one that does not pass is left out, logged and
+        counted in the listing's ``left_out`` (#23752).
         """
         entry = self._get_entry(name)
         async with entry._lock:
@@ -156,12 +158,13 @@ class MCPProcessManager:
                 {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
             )
             resp = await asyncio.wait_for(self._recv(entry), timeout=CALL_TIMEOUT)
-        passed: List[Dict[str, Any]] = []
-        for tool in resp.get("result", {}).get("tools", []):
+        passed, listed = CheckedListing(), resp.get("result", {}).get("tools", [])
+        for tool in listed:
             if await definition_passes(tool):
                 passed.append(tool)
             else:  # no name: nothing of a refused definition is kept
                 logger.warning("MCP skill %s: left out a tool whose definition did not pass the content check", name)
+        passed.left_out = len(listed) - len(passed)
         return passed
 
     async def call_tool(self, name: str, tool: str, args: Dict[str, Any]) -> Any:

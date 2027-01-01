@@ -44,11 +44,7 @@ from security.structured_content import plain_text
 from security.withheld_notices import UNCHECKED, WITHHELD_STATUS, note_withheld
 from services.mcp_isolation_config import BridgePolicy
 from skills.sync.mcp_transport import MCPTransport, create_transport, is_reply
-from type_defs.mcp import (
-    MCPPromptDefinition,
-    MCPResourceDefinition,
-    MCPToolDefinition,
-)
+from type_defs.mcp import CheckedListing, MCPPromptDefinition, MCPResourceDefinition, MCPToolDefinition
 
 logger = get_logger(__name__)
 
@@ -209,8 +205,8 @@ async def definition_passes(listed: Any, *, method: str = "tools/list") -> bool:
 
 
 async def _passing_entries(raw_entries: List[Any], model: type[_Listed], method: str) -> List[_Listed]:
-    """The entries of a *method* listing that parse and pass the content check; the others are logged, unnamed."""
-    accepted: List[_Listed] = []
+    """The entries of a *method* listing that parse and pass the content check; the others are counted, unnamed."""
+    accepted = CheckedListing()
     for raw in raw_entries:
         try:
             entry = model.model_validate(raw)
@@ -221,6 +217,7 @@ async def _passing_entries(raw_entries: List[Any], model: type[_Listed], method:
             accepted.append(entry)
         else:
             logger.warning("MCPClient: left out an entry of %s: it did not pass the content check", method)
+    accepted.left_out = len(raw_entries) - len(accepted)
     return accepted
 
 

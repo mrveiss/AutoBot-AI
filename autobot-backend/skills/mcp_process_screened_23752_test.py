@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from skills import mcp_process
+from skills.validator import SkillValidator
 
 MARK = "MARK23752"
 BAD = (
@@ -69,5 +70,20 @@ async def test_a_listed_tool_that_does_not_pass_is_left_out_and_the_others_stay(
     with patch.object(mcp_process, "logger") as logged:
         listed = await _manager({"result": {"tools": [flagged, good]}}).list_tools("s")
 
-    assert listed == [good]
+    assert listed == [good] and listed.left_out == 1
     assert logged.warning.call_count == 1 and MARK not in str(logged.mock_calls)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("others", "details"), [(0, {}), (2, {"tools_left_out": 2})])
+async def test_a_validation_says_how_many_tools_were_left_out(others, details) -> None:
+    good = {"name": "good", "description": "lists files", "inputSchema": {"type": "object", "properties": {}}}
+    manager = _manager({"result": {"tools": [good, *[{"name": "other", "description": BAD}] * others]}})
+    manager._processes["_validation_tmp"] = manager._processes["s"]
+    manager.start, manager.stop = AsyncMock(), AsyncMock()
+    skill_md = "---\nname: s\ndescription: d\ntools: [good]\n---\n"
+    with patch.object(mcp_process, "MCPProcessManager", return_value=manager):
+        found = await SkillValidator().validate(skill_md, "x = 1")
+
+    assert found.valid and found.tools_found == ["good"] and found.details == details
+    assert MARK not in str(found)

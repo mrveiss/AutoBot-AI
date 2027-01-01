@@ -156,6 +156,7 @@ async def test_a_listed_resource_or_prompt_that_does_not_pass_is_left_out(listin
         found = await getattr(client, method)()
 
     assert [entry.name for entry in found] == ["report"] and found[0].description == good["description"]
+    assert found.left_out == 1
     assert logged.warning.called and MARK not in str(logged.mock_calls)
 
 

@@ -19,6 +19,13 @@ MCPToolName = str
 MCPResourceUri = str
 
 
+class CheckedListing(list):
+    """The entries of a server's listing that parsed and passed the content check (#23752)."""
+
+    #: How many did not. Their text is not kept.
+    left_out: int = 0
+
+
 class MCPPropertyDefinition(BaseModel):
     """JSON Schema property definition for MCP tools."""
 

@@ -44,40 +44,46 @@ class SkillValidator:
         """
         errors: List[str] = []
         tools_found: List[str] = []
+        details: Dict[str, Any] = {}
 
         errors.extend(_check_manifest(skill_md))
         if skill_py:
             errors.extend(_check_python_syntax(skill_py))
             if not errors:
-                mcp_errors, tools_found = await self._check_mcp_server(skill_py)
+                mcp_errors, tools_found, left_out = await self._check_mcp_server(skill_py)
+                if left_out:  # the count only: what a refused definition says is not repeated (#23752)
+                    details["tools_left_out"] = left_out
                 errors.extend(mcp_errors)
 
         return SkillPackageValidation(
             valid=len(errors) == 0,
             errors=errors,
             tools_found=tools_found,
+            details=details,
         )
 
     @staticmethod
-    async def _check_mcp_server(skill_py: str) -> Tuple[List[str], List[str]]:
-        """Start MCP server in isolation, list tools, return (errors, tool_names)."""
+    async def _check_mcp_server(skill_py: str) -> Tuple[List[str], List[str], int]:
+        """Start the MCP server in isolation and list its tools: (errors, tool names, how many were left out)."""
         from skills.mcp_process import MCPProcessManager
 
         # Deliberately create a fresh manager for validation isolation (not the production singleton)
         mgr = MCPProcessManager()
         errors: List[str] = []
         tools: List[str] = []
+        left_out = 0
         try:
             await mgr.start("_validation_tmp", skill_py)
             tool_list = await mgr.list_tools("_validation_tmp")
             tools = [t["name"] for t in tool_list]
+            left_out = tool_list.left_out
             if not tools:
                 errors.append("MCP server started but listed no tool that can be used")
         except RuntimeError as exc:
             errors.append(f"MCP server failed to start: {exc}")
         finally:
             await mgr.stop("_validation_tmp")
-        return errors, tools
+        return errors, tools, left_out
 
 
 def _check_manifest(skill_md: str) -> List[str]:
