@@ -198,6 +198,17 @@ def opens_as_named(path: str | Path) -> bool:
     return all(canonicalize_path(name) == name for name in (str(path), os.path.realpath(path)))
 
 
+def opens_within(path: str | Path, root: str | Path | None) -> bool:
+    """True when the file at *path* is still the one its name says, inside *root* (#12358).
+
+    *root* is the real directory the file was found in. With no root to hand (``None``), *path* must be its own
+    real path.
+    """
+    if root is None:
+        return os.path.realpath(path) == str(path)
+    return os.path.realpath(root) == str(root) and opens_as_named(path) and stays_in_root(path, root)
+
+
 def validate_source_path(user_path: str, root: str | Path, *, opened_as_sent: bool = False) -> Path:
     """:func:`validate_path` under one source's *root*, without the checkouts of other sources (#12358).
 

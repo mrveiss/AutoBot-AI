@@ -27,10 +27,11 @@ from autobot_shared.redis_client import get_async_redis_client, get_redis_client
 from autobot_shared.security.path_validator import (
     PROJECT_ALLOWED_ROOTS,
     opens_as_named,
-    stays_in_root,
+    opens_within,
     validate_path,
     validate_project_path,
 )
+from autobot_shared.security.redaction import sanitize_log_value
 from autobot_shared.singleton_factory import lazy_singleton
 from code_embedding_generator import get_code_embedding_generator
 from constants.ttl_constants import TTL_1_HOUR, TTL_24_HOURS
@@ -336,8 +337,10 @@ class NPUCodeSearchAgent(StandardizedAgent):
         skipped = 0
         for file in files:
             path = os.path.join(root, file)
-            if not (self._is_supported_file(file) and opens_as_named(path) and stays_in_root(path, root_path)):
+            if not (self._is_supported_file(file) and opens_within(path, root_path)):
                 skipped += 1
+                if self._is_supported_file(file) and not opens_as_named(path):
+                    self.logger.debug("Skipped, read under another spelling: %s", sanitize_log_value(path))
                 continue
             relative_path = os.path.relpath(path, root_path)
             try:
@@ -825,7 +828,8 @@ class NPUCodeSearchAgent(StandardizedAgent):
         file_path = os.path.join(element.get("root_path", ""), element["file_path"])
         if language and not self._file_matches_language(file_path, language):
             return None
-        content_lines = await self._get_file_context(file_path, element["line_number"])
+        root_path = element.get("root_path") or ""
+        content_lines = await self._get_file_context(file_path, element["line_number"], root_path=root_path)
         return NpuCodeSearchResult(
             file_path=file_path,
             content=element.get("context", ""),
@@ -866,13 +870,9 @@ class NPUCodeSearchAgent(StandardizedAgent):
             return []
 
         try:
-            file_path = str(validate_path(file_path, allowed_roots=PROJECT_ALLOWED_ROOTS))
-            async with aiofiles.open(file_path, "r", encoding="utf-8", errors="ignore") as f:
-                content = await f.read()
+            file_path, content = await self._read_indexed(file_path, file_data.get("root_path") or "")
             lines = content.splitlines()
             return self._search_lines_for_query(lines, query, file_path, file_language)
-        except OSError as e:
-            self.logger.error("Failed to read file %s: %s", file_path, e)
         except Exception as e:
             self.logger.error("Error processing file %s: %s", file_path, e)
         return []
@@ -939,13 +939,9 @@ class NPUCodeSearchAgent(StandardizedAgent):
             return []
 
         try:
-            file_path = str(validate_path(file_path, allowed_roots=PROJECT_ALLOWED_ROOTS))
-            async with aiofiles.open(file_path, "r", encoding="utf-8", errors="ignore") as f:
-                content = await f.read()
+            file_path, content = await self._read_indexed(file_path, file_data.get("root_path") or "")
             lines = content.splitlines()
             return self._search_lines_regex(lines, pattern, query, file_path, file_language)
-        except OSError as e:
-            self.logger.error("Failed to read file %s: %s", file_path, e)
         except Exception as e:
             self.logger.error("Error processing file %s: %s", file_path, e)
         return []
@@ -1037,13 +1033,9 @@ class NPUCodeSearchAgent(StandardizedAgent):
             return []
 
         try:
-            file_path = str(validate_path(file_path, allowed_roots=PROJECT_ALLOWED_ROOTS))
-            async with aiofiles.open(file_path, "r", encoding="utf-8", errors="ignore") as f:
-                content = await f.read()
+            file_path, content = await self._read_indexed(file_path, file_data.get("root_path") or "")
             lines = content.splitlines()
             return self._search_lines_semantic(lines, query, query_words, file_path, file_language)
-        except OSError as e:
-            self.logger.error("Failed to read file %s: %s", file_path, e)
         except Exception as e:
             self.logger.error("Error processing file %s: %s", file_path, e)
         return []
@@ -1235,14 +1227,21 @@ class NPUCodeSearchAgent(StandardizedAgent):
         detected_language = language_name_for_extension(file_ext)
         return detected_language == language
 
-    async def _get_file_context(self, file_path: str, line_number: int, context_size: int = 3) -> List[str]:
+    async def _read_indexed(self, file_path: str, root_path: str | None) -> tuple[str, str]:
+        """Read the file an index entry names, if it still opens within *root_path* (#12358); else ``ValueError``."""
+        if not opens_within(file_path, root_path):
+            raise ValueError("The file no longer opens as it was indexed")
+        file_path = str(validate_path(file_path, allowed_roots=PROJECT_ALLOWED_ROOTS))
+        async with aiofiles.open(file_path, "r", encoding="utf-8", errors="ignore") as f:
+            return file_path, await f.read()
+
+    async def _get_file_context(
+        self, file_path: str, line_number: int, context_size: int = 3, root_path: str | None = None
+    ) -> List[str]:
         """Get context lines around a specific line number"""
         try:
-            file_path = str(validate_path(file_path, allowed_roots=PROJECT_ALLOWED_ROOTS))
-            async with aiofiles.open(file_path, "r", encoding="utf-8", errors="ignore") as f:
-                content = await f.read()
-                lines = content.splitlines(keepends=True)
-
+            _, content = await self._read_indexed(file_path, root_path)
+            lines = content.splitlines(keepends=True)
             return self._get_context_lines(lines, line_number - 1, context_size)
 
         except OSError as e:

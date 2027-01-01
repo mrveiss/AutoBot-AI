@@ -163,3 +163,26 @@ def test_resolve_returns_nothing_of_a_secret_file(tree, client):
 
     assert (response.status_code, response.json()["detail"]) == (400, PATH_REFUSED_DETAIL)
     assert "x = 1" not in response.text and "x = 2" not in response.text
+
+
+@pytest.mark.parametrize("route", ["/resolve", "/apply"])
+def test_merge_routes_refuse_a_file_in_a_secret_directory(tree, client, route):
+    secret = tree.project / ".kube" / "config"
+    secret.parent.mkdir()
+    secret.write_text(CONFLICT, encoding="utf-8")
+    body = {"file_path": str(secret), "resolved_content": RESOLVED, "create_backup": False}
+
+    response = client.post(route, json=body)
+
+    assert (response.status_code, response.json()["detail"]) == (400, PATH_REFUSED_DETAIL)
+    assert secret.read_text(encoding="utf-8") == CONFLICT
+
+
+def test_analyze_judges_the_file_a_link_leads_to(tree, client):
+    (tree.project / "src" / ".env").write_text(CONFLICT, encoding="utf-8")
+    link = tree.project / "src" / "x.py"
+    link.symlink_to(tree.project / "src" / ".env")
+
+    response = client.post("/analyze", json={"file_path": str(link)})
+
+    assert (response.status_code, response.json()["detail"]) == (400, PATH_REFUSED_DETAIL)

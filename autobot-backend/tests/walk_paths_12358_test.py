@@ -4,6 +4,7 @@
 # Author: mrveiss
 """The architecture and development-speedup routes stay inside the project and out of source checkouts (#12358)."""
 
+import re
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -175,3 +176,39 @@ def test_source_analysis_checks_the_path_it_opens(tree, validate):
 
     assert validate(str(inside), str(tree.checkout)) is None
     assert validate(str(tree.checkout / "a%2Fb"), str(tree.checkout)).status_code == 400
+
+
+async def _read_back(agent, root, name):
+    """What each search reader, and the context reader with no root, returns for one indexed file."""
+    entry = agent._build_file_index_data(name, "python", "", {}, str(root))
+    element = {"file_path": name, "root_path": str(root), "line_number": 2}
+    result = await agent._element_result(element, "functions", "f", None)
+    return [
+        await agent._search_file_exact(entry, "return", None),
+        await agent._search_file_regex(entry, re.compile("return"), "return", None),
+        await agent._search_file_semantic(entry, "return", ["return"], None),
+        result.context_lines,
+        await agent._get_file_context(str(root / name), 2),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_search_reads_an_indexed_file_only_while_it_is_still_that_file(tree, indexer):
+    source = tree.project / "src"
+    assert all(await _read_back(indexer, source, "allowed.py"))
+
+    tree.allowed.unlink()
+    tree.allowed.symlink_to(tree.private)
+
+    assert not any(await _read_back(indexer, source, "allowed.py"))
+
+
+@pytest.mark.asyncio
+async def test_search_follows_a_link_inside_the_root_and_trusts_no_entry_without_one(tree, indexer):
+    source = tree.project / "src"
+    (source / "alias.py").symlink_to(tree.allowed)
+    entry = indexer._build_file_index_data("alias.py", "python", "", {}, str(source))
+    rootless = {"file_path": str(tree.allowed), "language": "python"}
+
+    assert await indexer._search_file_exact(entry, "return", None)
+    assert await indexer._search_file_exact(rootless, "return", None) == []

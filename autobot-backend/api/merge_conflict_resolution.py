@@ -16,6 +16,7 @@ Parent Epic: #217 - Advanced Code Intelligence
 """
 
 import asyncio
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -167,8 +168,13 @@ def _assert_safe_path(user_path: str) -> Path:
 
 
 def _require_usable_conflict_file(user_path: str, safe: Path) -> None:
-    """Refuse a secret file, and a name that would not be read back as it is written (#12358)."""
-    names = (safe.name, Path(canonicalize_path(user_path)).name)
+    """Refuse a secret file, and a name that would not be read back as it is written (#12358).
+
+    Every part below the project root is judged, as asked for and as resolved: ``.kube`` or ``.ssh`` is a directory.
+    """
+    root = os.path.realpath(PROJECT_ALLOWED_ROOTS[0])
+    asked = os.path.abspath(canonicalize_path(user_path))
+    names = (part for path in (asked, safe) for part in Path(os.path.relpath(path, root)).parts if part != "..")
     if any(map(is_secret_file_name, names)) or not opens_as_named(safe):
         raise HTTPException(status_code=PATH_REFUSED_STATUS, detail=PATH_REFUSED_DETAIL)
 
@@ -179,6 +185,7 @@ async def _validate_conflict_file(file_path: str) -> Path:
     Helper for analyze_conflicts. Ref: #1088, #2848.
     """
     safe = _assert_safe_path(file_path)
+    _require_usable_conflict_file(file_path, safe)
     file_exists = await asyncio.to_thread(safe.exists)
     if not file_exists:
         raise HTTPException(
