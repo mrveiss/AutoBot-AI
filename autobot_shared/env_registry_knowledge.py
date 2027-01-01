@@ -15,9 +15,6 @@ from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 #: The ONE default for ``AUTOBOT_DOC_SYNC_LEASE_S`` and what the queue accepts of it (#24148).
 DOC_SYNC_LEASE_DEFAULT_S = 300
 DOC_SYNC_LEASE_BOUNDS_S = (30, 86400)
-#: The ONE default for ``AUTOBOT_SLACK_LOOKBACK_DAYS`` and what the Slack connector accepts of it (#24246).
-SLACK_LOOKBACK_DEFAULT_DAYS = 7
-SLACK_LOOKBACK_BOUNDS_DAYS = (0, 365)
 
 register_env_var(
     EnvVarSpec(
@@ -573,19 +570,5 @@ register_env_var(
             "is being changed. At most 5 (#23093)."
         ),
         component="knowledge",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_SLACK_LOOKBACK_DAYS",
-        type=int,
-        default=SLACK_LOOKBACK_DEFAULT_DAYS,
-        description=(
-            "Days before the last sync from which an incremental Slack connector run lists messages, so that an "
-            "older message that was edited or newly answered is read again (knowledge/connectors/slack.py, #24246)."
-        ),
-        component="knowledge",
-        range=SLACK_LOOKBACK_BOUNDS_DAYS,
     )
 )

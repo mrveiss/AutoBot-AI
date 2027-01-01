@@ -12,19 +12,19 @@ synced from the stored metadata, and a rebuild batch never overwrites a concurre
 """
 
 import json
+from unittest.mock import AsyncMock
 
 import pytest
 
+from autobot_shared.redis_utils import HSET_IF_EXISTS_LUA
 from autobot_shared.ssot_config import config
 from knowledge import category_quarantine
 from knowledge.category_keys import FACTS_KEY, QUARANTINED_KEY, REBUILT_MARKER
 from knowledge.category_quarantine import (
-    _SET_CATEGORY_LUA,
     INDEX_VERSION,
     add_to_category,
     rebuild_category_quarantine_index,
     sync_fact_quarantine,
-    take_fact_hash,
 )
 from knowledge.facts import FactsMixin
 from services.kb_wipe_redis import KB_KEY_PREFIXES
@@ -340,8 +340,8 @@ class _TakeClient:
     def __init__(self, store):
         self.store = store
 
-    def eval(self, script, numkeys, key):
-        assert script == category_quarantine._TAKE_HASH_LUA
+    def eval(self, script, numkeys, key, content, timestamp):
+        assert script == category_quarantine._TAKE_HASH_AS_READ_LUA
         row = self.store.hashes.pop(key, None)
         return [0 if row is None else 1, None if row is None else row.get(b"category_id")]
 
@@ -355,6 +355,7 @@ class _DeleteKB(FactsMixin, CategoryKB):
         CategoryKB.__init__(self)
         self.session_facts: list = []
         self.cleanup_calls: list = []  # what ran after the durable delete
+        self.redis_client = _TakeClient(self.redis())
 
     def ensure_initialized(self):
         return None
@@ -362,10 +363,6 @@ class _DeleteKB(FactsMixin, CategoryKB):
     async def _read_fact_for_write(self, fact_id):
         exists = f"fact:{fact_id}" in self.redis().hashes
         return ({"content": f"fact {fact_id}"}, {}) if exists else None
-
-    async def _durable_delete(self, fact_id):
-        removed, category_id = await take_fact_hash(_TakeClient(self.redis()), fact_id)
-        return bool(removed), category_id
 
     async def _cleanup_fact_mappings(self, fact_id, content, metadata):
         return None
@@ -387,6 +384,14 @@ class _DeleteKB(FactsMixin, CategoryKB):
 
     async def _cleanup_session_tracking(self, session_id, fact_ids):
         return None
+
+
+@pytest.fixture(autouse=True)
+def _no_durable_rows(monkeypatch):
+    """The facts here are hashes only: no row is removed, and none is stored again."""
+    monkeypatch.setattr("knowledge.fact_store.delete_fact", AsyncMock(return_value=False))
+    monkeypatch.setattr("knowledge.fact_store.load_fact", AsyncMock(return_value=None))
+    monkeypatch.setattr("knowledge.fact_store.while_stored", AsyncMock(return_value=False))
 
 
 async def _delete_kb() -> _DeleteKB:
@@ -571,7 +576,7 @@ async def test_an_assign_that_resumes_after_the_delete_took_the_hash_leaves_the_
 
     async def eval_then_delete(script, numkeys, *args):
         result = await run(script, numkeys, *args)
-        if script == _SET_CATEGORY_LUA and not hooks:  # right after the assign's first step
+        if script == HSET_IF_EXISTS_LUA and not hooks:  # right after the assign's first step
             hooks.append(await kb.delete_fact("x"))
         return result
 

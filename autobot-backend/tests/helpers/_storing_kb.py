@@ -7,6 +7,7 @@
 from contextlib import contextmanager
 from unittest.mock import AsyncMock, patch
 
+from autobot_shared.redis_utils import COMPARE_AND_DELETE_LUA
 from knowledge import fact_store
 from knowledge.facts import FactsMixin
 from knowledge.ownership import KnowledgeOwnership
@@ -36,6 +37,11 @@ class _DictRedis:
     def delete(self, key):
         self.strings.pop(key, None)
         self.hashes.pop(key, None)
+
+    def eval(self, script, _numkeys, key, expected):
+        assert script == COMPARE_AND_DELETE_LUA, "the fake models only the compare-and-delete of a mapping"
+        if self.strings.get(key) == expected:
+            del self.strings[key]
 
     def exists(self, key):
         return key in self.hashes or key in self.strings

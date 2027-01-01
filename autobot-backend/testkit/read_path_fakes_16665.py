@@ -209,17 +209,18 @@ class SetRedis:
 
     async def eval(self, script, numkeys, *args):
         """The scripts the category code runs (#21984, #22239), each applied atomically (no await inside)."""
-        from knowledge.category_quarantine import _FLOOR_DECR_LUA, _LEAVE_LUA, _MEMBERSHIP_LUA, _SET_CATEGORY_LUA
+        from autobot_shared.redis_utils import HSET_IF_EXISTS_LUA
+        from knowledge.category_quarantine import _FLOOR_DECR_LUA, _LEAVE_LUA, _MEMBERSHIP_LUA
 
         keys, argv = args[:numkeys], args[numkeys:]
         if script == _MEMBERSHIP_LUA:
             return self._membership(keys, argv)
         if script == _LEAVE_LUA:
             return self._leave(keys, argv)
-        if script == _SET_CATEGORY_LUA:  # only while the hash exists (#22239)
+        if script == HSET_IF_EXISTS_LUA:  # a category, only while the hash exists (#22239)
             if keys[0] not in self.hashes:
                 return 0
-            self.hashes[keys[0]][b"category_id"] = self._b(argv[0])
+            self.hashes[keys[0]][self._b(argv[0])] = self._b(argv[1])
             return 1
         assert script == _FLOOR_DECR_LUA, "the fake models only the category scripts"
         field = argv[0]

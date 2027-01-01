@@ -195,6 +195,8 @@ async def test_a_concurrent_delete_is_not_counted_twice():
     with (
         patch("knowledge.fact_projection.asyncio.to_thread", side_effect=_passthrough),
         patch("knowledge.fact_store.delete_fact", new=AsyncMock(return_value=False)),
+        patch("knowledge.fact_store.load_fact", new=AsyncMock(return_value=None)),
+        patch("knowledge.fact_store.while_stored", new=AsyncMock(return_value=False)),
         patch.object(
             facts_module.FactsMixin,
             "_read_fact_for_write",

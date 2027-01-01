@@ -63,6 +63,15 @@ async def delete_if_value(redis: Any, key: str, expected: str) -> bool:
     return bool(await redis.eval(COMPARE_AND_DELETE_LUA, 1, key, expected))
 
 
+#: Set hash fields only while the hash exists, in one step, so a writer that comes after a delete does not bring the
+#: key back with its own fields alone. ``ARGV = field, value[, field, value ...]``; 1 when written, else 0.
+HSET_IF_EXISTS_LUA = """
+if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
+redis.call('HSET', KEYS[1], unpack(ARGV))
+return 1
+"""
+
+
 #: Delete a fence while it names a holder, whether bare or tagged ``<holder>#<generation>``: the release of a
 #: holder that does not know the generation (a person's work-item claim, a chat session's ownership claim).
 COMPARE_HOLDER_AND_DELETE_LUA = """

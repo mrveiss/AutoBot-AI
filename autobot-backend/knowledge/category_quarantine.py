@@ -45,7 +45,7 @@ from typing import Any, Iterable
 
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.redis_utils import HSET_IF_EXISTS_LUA, decode_redis_value
 from knowledge.category_keys import FACTS_KEY, QUARANTINED_KEY, REBUILT_MARKER
 from knowledge.fact_redis_codec import _decode_redis_hash
 from knowledge.quarantine import is_quarantined
@@ -67,22 +67,12 @@ if redis.call('SADD', KEYS[2], ARGV[2]) == 1 then redis.call('HINCRBY', KEYS[4],
 if ARGV[3] == '1' then redis.call('SADD', KEYS[3], ARGV[2]) else redis.call('SREM', KEYS[3], ARGV[2]) end
 return 1
 """
-#: Write ``category_id`` on a fact hash only while that hash exists, so an assign landing after a delete's
-#: hash-take cannot recreate a stub hash (#22239); ``ARGV = category_id``. Same gate as ``_MEMBERSHIP_LUA``.
-_SET_CATEGORY_LUA = """
-if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
-redis.call('HSET', KEYS[1], 'category_id', ARGV[1])
-return 1
-"""
-#: Delete a fact hash and return the ``category_id`` it held at that moment, atomically (#21984).
-_TAKE_HASH_LUA = """
-local category = redis.call('HGET', KEYS[1], 'category_id')
-return {redis.call('DEL', KEYS[1]), category}
-"""
-#: ``_TAKE_HASH_LUA`` for a hash that must still be the one read before; -1 leaves a later write's hash alone.
+#: Delete a fact hash and return the ``category_id`` it held at that moment, atomically (#21984), only while it
+#: is still the one read before; -1 leaves a later write's hash alone.
 _TAKE_HASH_AS_READ_LUA = """
 if redis.call('EXISTS', KEYS[1]) == 0 then return {0, false} end
-if redis.call('HGET', KEYS[1], 'content') ~= ARGV[1] or (redis.call('HGET', KEYS[1], 'timestamp') or '') ~= ARGV[2] then
+if (redis.call('HGET', KEYS[1], 'content') or '') ~= ARGV[1]
+  or (redis.call('HGET', KEYS[1], 'timestamp') or '') ~= ARGV[2] then
   return {-1, false}
 end
 local category = redis.call('HGET', KEYS[1], 'category_id')
@@ -99,6 +89,11 @@ if redis.call('SREM', KEYS[2], ARGV[2]) == 1 then
   if c and c > 0 then redis.call('HSET', KEYS[4], 'fact_count', c - 1) end
 end
 return 1
+"""
+#: Name a category on a fact hash that names none, only while the fact and the category exist (#24338).
+_RESTORE_CATEGORY_LUA = """
+if redis.call('EXISTS', KEYS[1]) == 0 or redis.call('EXISTS', KEYS[2]) == 0 then return 0 end
+return redis.call('HSETNX', KEYS[1], 'category_id', ARGV[1])
 """
 #: Floor-at-zero ``HINCRBY -1`` on one hash field, atomic (#21984).
 _FLOOR_DECR_LUA = """
@@ -143,7 +138,7 @@ async def set_fact_category(redis: Any, fact_id: str, category_id: str) -> bool:
 
     Returns False, writing nothing, if the fact is gone.
     """
-    return bool(await redis.eval(_SET_CATEGORY_LUA, 1, f"fact:{fact_id}", category_id))
+    return bool(await redis.eval(HSET_IF_EXISTS_LUA, 1, f"fact:{fact_id}", "category_id", category_id))
 
 
 async def _settle_index(read: Any, write: Any, count: int, what: str) -> bool:
@@ -216,19 +211,12 @@ async def fact_category_id(redis: Any, fact_id: str) -> str | None:
     return decode_redis_value(raw) if raw else None
 
 
-async def take_fact_hash(redis_client: Any, fact_id: str) -> tuple[int, str | None]:
-    """Delete ``fact:{id}`` (sync client) and return ``(keys removed, the category_id it held at that moment)``.
-
-    One script, so no assign can move the fact between the category read and the delete (#21984).
-    """
-    removed, category = await asyncio.to_thread(redis_client.eval, _TAKE_HASH_LUA, 1, f"fact:{fact_id}")
-    return int(removed), (decode_redis_value(category) if category else None)
-
-
 async def take_fact_hash_as_read(redis_client: Any, fact_id: str, read: dict) -> tuple[int, str | None]:
-    """:func:`take_fact_hash`, only while the hash holds the ``content`` and ``timestamp`` of *read*.
+    """Delete ``fact:{id}`` (sync client) while it holds the ``content`` and ``timestamp`` of *read*.
 
-    The first item is -1 when the hash was written again since *read*; it is left as it is then.
+    The answer is ``(keys removed, the category_id it held at that moment)``: one script, so no assign can move
+    the fact between the category read and the delete (#21984). The first item is -1 when
+    the hash was written again since *read*; it is left as it is then.
     """
     removed, category = await asyncio.to_thread(
         redis_client.eval,
@@ -356,3 +344,13 @@ async def assign_to_category(redis: Any, fact_id: str, category_id: str) -> bool
         return False
     await add_to_category(redis, fact_id, category_id)
     return True
+
+
+async def restore_category(redis: Any, fact_id: str, category_id: str) -> None:
+    """Put a fact stored again during its delete back into the category the deleted hash named (#24338).
+
+    Nothing happens when the fact or the category is gone, or the fact was put in one meanwhile.
+    """
+    keys = (f"fact:{fact_id}", f"category:{category_id}")
+    if await redis.eval(_RESTORE_CATEGORY_LUA, len(keys), *keys, category_id):
+        await add_to_category(redis, fact_id, category_id)

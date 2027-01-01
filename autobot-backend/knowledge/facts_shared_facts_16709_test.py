@@ -17,6 +17,7 @@ import json
 
 import pytest
 
+from autobot_shared.redis_utils import HSET_IF_EXISTS_LUA
 from knowledge.facts import FactsMixin
 from knowledge.ownership import KnowledgeOwnership
 
@@ -36,6 +37,13 @@ class _FakeRedis:
 
     def hset(self, key, field, value):
         self._hashes.setdefault(key, {})[field] = value
+
+    def eval(self, script, _numkeys, key, field, value):
+        assert script == HSET_IF_EXISTS_LUA, "the fake models only the write to an existing hash"
+        if key not in self._hashes:
+            return 0
+        self.hset(key, field, value)
+        return 1
 
     def sadd(self, key, *values):
         self._sets.setdefault(key, set()).update(values)
