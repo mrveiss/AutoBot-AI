@@ -22,7 +22,7 @@ def manager_of(client, url: str, redis=None) -> NPUWorkerManager:
     manager._workers = {WORKER_ID: definition}
     manager._worker_clients = {WORKER_ID: client}
     manager._worker_failure_counts, manager._worker_next_check = {}, {}
-    manager._probe_turns = ProbeTurns()
+    manager._probe_turns, manager._unreachable = ProbeTurns(), {}
     manager._pulse_canaries = {"default": {"match_prefixes": []}}
     manager._pulse_defaults = {"pulse_interval_seconds": 300}
     manager._load_balancing_config = MagicMock(timeout_seconds=10, health_check_interval=30)

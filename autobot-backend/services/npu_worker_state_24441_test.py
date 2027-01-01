@@ -114,7 +114,7 @@ async def test_a_probe_that_shows_nothing_keeps_the_state(health):
 
 @pytest.mark.parametrize(
     ("answer", "state"),
-    [({"status": "unavailable"}, WorkerStatus.ERROR), (TimeoutError(), WorkerStatus.OFFLINE)],
+    [({"status": "unavailable"}, WorkerStatus.OFFLINE), (TimeoutError(), WorkerStatus.OFFLINE)],
     ids=["refused", "timeout"],
 )
 async def test_an_unreachable_worker_shows_that_and_comes_back_online(answer, state):
@@ -230,12 +230,18 @@ async def test_an_added_worker_starts_without_the_record_of_an_earlier_one():
     assert await probe_record(manager) == {}
 
 
-async def test_a_worker_removed_by_failover_leaves_no_record():
-    manager = await seen_online(manager_of(_client(), WORKER_URL))
+# #24446: a failover removed the worker and its record; it keeps both now, and the health check that finds the
+# worker unreachable is what ends the record.
+async def test_a_failover_keeps_the_worker_and_the_health_check_ends_its_record():
+    client = _client()
+    manager = await seen_online(manager_of(client, WORKER_URL))
     await _probes(manager, 3)
 
     await manager._failover_dead_worker(WORKER_ID, "tasks", 1)
+    assert WORKER_ID in manager._workers and await probe_record(manager) != {}
 
+    client.check_health.return_value = {"status": "unavailable"}
+    await manager._check_worker_health(WORKER_ID)
     assert await probe_record(manager) == {}
 
 

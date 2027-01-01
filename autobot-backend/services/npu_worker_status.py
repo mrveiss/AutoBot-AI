@@ -15,9 +15,11 @@ def status_of_an_answer(worker_id: str, health_data: dict[str, Any]) -> NPUWorke
     """The status of a worker that answered. The counters of the model start at 0, also for a worker that sends none."""
     figures = measured_figures(health_data)
     healthy = health_data.get("status") == "healthy"
+    # "unavailable" is the client's word for a worker it could not connect to (#24446)
+    down = WorkerStatus.OFFLINE if health_data.get("status") == "unavailable" else WorkerStatus.ERROR
     return NPUWorkerStatus(
         id=worker_id,
-        status=WorkerStatus.ONLINE if healthy else WorkerStatus.ERROR,
+        status=WorkerStatus.ONLINE if healthy else down,
         current_load=int(figures["queue_depth"] or 0),
         total_tasks_completed=int(figures["inference_count"] or 0),
         total_tasks_failed=int(figures["failed_count"] or 0),
