@@ -3,6 +3,8 @@
 // Phase scoring and status/class derivation for PhaseProgressionIndicator.vue (#20658).
 // completion_percentage is absent when a phase is unscored; null here, never a measured 0.
 
+import { ownValue } from '@autobot/ui'
+
 export interface ScoredPhase {
   completion_percentage: number | null
   status: string
@@ -32,7 +34,7 @@ const PHASE_CARD_CLASS: Record<string, string> = {
 
 /** An unscored phase gets no status modifier, so it never reads as the lowest tier. */
 export function getPhaseCardClass(phase: ScoredPhase): string[] {
-  return ['phase-card-status', PHASE_CARD_CLASS[phase.status] ?? ''].filter(Boolean)
+  return ['phase-card-status', ownValue(PHASE_CARD_CLASS, phase.status, '')].filter(Boolean)
 }
 
 export function getStatusClass(status: string): string {
@@ -45,7 +47,7 @@ export function getStatusClass(status: string): string {
     eligible: 'status-in-progress',
     blocked: 'status-incomplete',
   }
-  return map[status] ?? 'status-unknown'
+  return ownValue(map, status, 'status-unknown')
 }
 
 export function getProgressClass(pct: number): string {

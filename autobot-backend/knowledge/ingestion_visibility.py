@@ -31,6 +31,11 @@ INGESTED_DOCUMENT_VISIBILITY = "system"
 #: What the backfill merges into a fact: the visibility, and a tag to find and reverse it by.
 BACKFILL_MARK = {"visibility": INGESTED_DOCUMENT_VISIBILITY, "visibility_backfill": "16693"}
 
+#: What the backfill did with a candidate. ``updated`` and ``failed`` count by ingestion
+#: class. ``kept_private`` counts by ``source_type/category``, as the owner asked on #16693.
+#: ``skipped`` is a fact that vanished, or whose Redis copy no longer qualifies.
+BACKFILL_OUTCOMES = ("updated", "failed", "skipped", "kept_private")
+
 #: ``source`` values written only by the admin-only population router and the man-page parser.
 _SOURCE_CLASSES = {
     "manual_pages_population": "man_page",
@@ -64,6 +69,11 @@ def ingested_document_class(metadata: Dict[str, Any]) -> Optional[str]:
     if source == "project-documentation":
         return "documentation" if isinstance(category, str) and category in _REPO_SYNC_DOCUMENT_CATEGORIES else None
     return _SOURCE_CLASSES.get(source) if isinstance(source, str) else None
+
+
+def provenance_label(metadata: Dict[str, Any]) -> str:
+    """``source_type/category`` for the backfill report."""
+    return f"{metadata.get('source_type') or '-'}/{metadata.get('category') or '-'}"
 
 
 def is_unowned(metadata: Dict[str, Any]) -> bool:
