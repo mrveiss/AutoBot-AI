@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 from pathlib import Path
+from typing import NamedTuple
 
 from autobot_shared.env_utils import env_int
 from autobot_shared.regex_whitespace import HSPACE, NOT_WS, WS
@@ -256,129 +257,165 @@ def _msg_from_result_json(line: str) -> str:
     return str(msg).strip() if msg else ""
 
 
-def _msg_from_following_lines(lines: list[str], index: int) -> str:
-    """``msg`` from the lines after a ``fatal:``, for the yaml/verbose callback.
-
-    There the dict is pretty-printed, so ``"msg": "..."`` sits alone on its own
-    line and ending the capture at ``$`` is correct.
-    """
-    for j in range(index + 1, min(index + 10, len(lines))):
-        # Greedy to end-of-line, with the trimming done in Python.
-        #
-        # CodeQL flags the previous pattern as py/polynomial-redos: it ended
-        # `(.+?)["\',]?\s*$`, a lazy group followed by an optional class and
-        # `\s*$`, which can retry the lazy group at every split point.
-        #
-        # NOT claimed as an exploitable fix. The attack CodeQL describes needs a
-        # line ending in many spaces, and the call above applies `.strip()` first,
-        # which removes them before the regex runs — `"msg:a" + " "*4000` is five
-        # characters by the time it arrives. Timed both patterns at 1k-8k spaces,
-        # stripped and unstripped: no blowup in either.
-        #
-        # The rewrite stands on being simpler and provably non-backtracking —
-        # `(.*)` matches once — not on closing a live hole. Output is identical
-        # on the realistic shapes (quoted, unquoted, trailing comma, embedded
-        # comma, single quotes, padded), with the trailing comma now stripped in
-        # Python where the old pattern excluded it inside the regex.
-        msg_match = re.search(r'"?msg"?\s*[:=]\s*(.*)', lines[j].strip())
+def _msg_from_following_lines(lines: list[str]) -> str:
+    """``msg`` from the lines under a ``fatal:``, where a callback pretty-prints the result over several."""
+    for line in lines:
+        # Greedy to end-of-line, trimmed in Python, so the match never backtracks (CodeQL py/polynomial-redos).
+        msg_match = re.search(r'"?msg"?\s*[:=]\s*(.*)', line.strip())
         if msg_match:
             return msg_match.group(1).strip().strip(",").strip("'\"")
     return ""
 
 
-# Lines that end a single task's output block. Scanning for ``...ignoring`` stops
-# here so one task's ignored failure is never attributed to another's.
-_RESULT_BOUNDARY = ("TASK [", "RUNNING HANDLER [", "fatal:", "ok:", "changed:", "skipping:", "PLAY")
+# The one reader of "which task failed" (#24416). It reads the callback's own lines, which start at column 0.
+_TASK_HEADERS = ("TASK [", "RUNNING HANDLER [")
+_NEXT_RESULT = ("ok:", "changed:", "skipping:", "PLAY")  # a later "...ignoring" is not about the failure above
+_FAILED_LINE = re.compile(r"(?P<kind>fatal|failed): \[(?P<host>[^\]]+)\](?P<rest>.*)")
 
 
-def _failure_was_ignored(lines: list[str], index: int) -> bool:
-    """True when ansible printed ``...ignoring`` for the ``fatal:`` at *index*.
+class FailedTask(NamedTuple):
+    """A failure that nothing handled: of one task, or of one loop with its first failed item."""
 
-    A task with ``ignore_errors: true`` still prints a full ``fatal:`` line and
-    only then ``...ignoring``. Keying on ``fatal:`` alone therefore reports a task
-    that succeeded by design.
+    task: str  # "" when the output names no task before it
+    host: str  # as printed, so a delegated task reads "host -> delegate"
+    unreachable: bool
+    line: str
+    detail: str  # the result record, over several lines when the callback printed it so
 
-    That is the normal first-provision path, not an edge case: both marker reads in
-    ``roles/_shared/tasks/sync_deletions.yml`` are ``ignore_errors: true`` because a
-    host with nothing deployed yet has no marker to read, so every first run emits
-    two ignored failures. Counting them buries the one real failure among them.
-    """
-    # Scan to the next result boundary, not to a fixed line count. Under the
-    # yaml callback one task result can run to hundreds of lines -- a numeric
-    # cap would stop inside the result and report an ignored failure as a real
-    # one, which is the bug this helper exists to prevent. The boundary list is
-    # what bounds the scan; end-of-input bounds the last result.
-    for j in range(index + 1, len(lines)):
-        stripped = lines[j].strip()
-        if not stripped:
+
+def _header_name(line: str) -> str:
+    end = line.rfind("]")  # a task name may hold brackets of its own
+    return line[line.index("[") + 1 : end if end >= 0 else None].strip()
+
+
+def _record_detail(lines: list[str], index: int, is_item: bool) -> str:
+    """The result record of the failure at *index*: the rest of its line and the indented lines under it."""
+    mark = ") => " if is_item else " => "
+    at = lines[index].find(mark)
+    first = lines[index][at + len(mark) :].rstrip() if at >= 0 else ""
+    if first.endswith("}"):
+        return first
+    record = [first]
+    for position in range(index + 1, len(lines)):
+        line = lines[position]
+        if line.startswith(" "):
+            record.append(line)
             continue
-        if stripped.startswith("...ignoring"):
-            return True
-        if stripped.startswith(_RESULT_BOUNDARY):
-            return False
-    return False
+        if line == "}":
+            record.append(line)
+        break
+    return "\n".join(record)
+
+
+class _FailureScan:
+    """The state of one pass over the output of a run, or of several runs one after another."""
+
+    def __init__(self) -> None:
+        self.task = ""
+        self.number = 0
+        self.open: dict[str, dict[tuple[int, int], tuple]] = {}  # host -> failures its recap has not counted yet
+        self.counted: list[tuple] = []  # (line index, task, host, unreachable, is a loop item)
+        self.fatal: tuple[str, tuple[int, int]] | None = None  # may still be followed by "...ignoring"
+        self.items: set[tuple[str, tuple[int, int]]] = set()  # loops say "...ignoring" once, after all items
+
+    def header(self, line: str) -> None:
+        self.task, self.number = _header_name(line), self.number + 1
+        self.fatal, self.items = None, set()
+
+    def failure(self, index: int, line: str) -> None:
+        found = _FAILED_LINE.match(line)
+        if found is None:
+            return
+        rest = found["rest"]
+        is_item = found["kind"] == "failed" and rest.startswith(" (item=")
+        if found["kind"] == "failed" and not is_item and not rest.startswith(": FAILED!"):
+            return
+        host = found["host"].split(" -> ")[0]
+        key = (self.number, -1 if is_item else index)  # the items of one loop are one failed task
+        record = (index, self.task, found["host"], rest.startswith(": UNREACHABLE!"), is_item)
+        self.open.setdefault(host, {}).setdefault(key, record)
+        if is_item:
+            self.items.add((host, key))
+        else:
+            self.fatal = (host, key)
+
+    def ignored(self) -> None:
+        for host, key in self.items | ({self.fatal} if self.fatal else set()):
+            self.open.get(host, {}).pop(key, None)
+        self.fatal, self.items = None, set()
+
+    def recap(self, host: str, unreachable: int, failed: int) -> None:
+        """Keep only as many failures as the recap counts: a rescued one is not counted, and came first."""
+        records = list(self.open.pop(host, {}).values())
+        for kind, count in ((False, failed), (True, unreachable)):
+            of_kind = [record for record in records if record[3] is kind]
+            self.counted += of_kind[max(0, len(of_kind) - count) :]
+
+
+def failed_tasks(output: str) -> list[FailedTask]:
+    """Every failure of *output* that nothing handled, in the order it happened.
+
+    Ignored and rescued failures are left out; a failed loop counts once; a handler is a task like any other.
+    A log cut before its recap cannot show a rescue yet, so every failure not marked ignored counts until the
+    recap arrives: naming a rescued one for a while is better than hiding a real one.
+    """
+    lines = output.splitlines()
+    scan = _FailureScan()
+    for index, line in enumerate(lines):
+        if line.startswith(_TASK_HEADERS):
+            scan.header(line)
+        elif line.startswith(("fatal: [", "failed: [")):
+            scan.failure(index, line)
+        elif line.startswith("...ignoring"):
+            scan.ignored()
+        elif line.startswith(_NEXT_RESULT):
+            scan.fatal = None
+        elif " ok=" in line and (recap := _RECAP_LINE_RE.match(line)):
+            scan.recap(recap[1], int(recap[3]), int(recap[4]))
+    for records in scan.open.values():
+        scan.counted += records.values()
+    return [
+        FailedTask(task, host, unreachable, lines[index], _record_detail(lines, index, is_item))
+        for index, task, host, unreachable, is_item in sorted(scan.counted)
+    ]
+
+
+def _failure_text(failed: FailedTask) -> str:
+    record = failed.detail.split("\n")
+    # #14298: the message is on the failure line under the JSON callback, and on a line of its own otherwise.
+    msg = _msg_from_result_json(record[0]) or _msg_from_following_lines(record[1:10])
+    verdict = "unreachable" if failed.unreachable else "failed"
+    task_part = f' at "{failed.task}"' if failed.task else ""
+    msg_part = f": {msg}" if msg else ""
+    return f"{failed.host} {verdict}{task_part}{msg_part}"
+
+
+def failure_line(failed: FailedTask) -> str:
+    """The failure's own line, or its sentence when the record spans several lines and the line ends in a brace."""
+    line = failed.line.strip()
+    return _failure_text(failed) if line.endswith("{") else line
 
 
 def _extract_failure_summary(output: str) -> str:
-    """Parse Ansible stdout and return a human-readable failure summary.
+    """The failed hosts, tasks and messages of *output* as one sentence, or "" when nothing failed.
 
-    Extracts failed hosts, the task that failed, and the error message so
-    users see e.g. '<host-ip> failed at "Common | Update apt cache":
+    Users see e.g. '<host-ip> failed at "Common | Update apt cache":
     Failed to update apt cache: unknown reason' instead of 'exit code 2'.
     """
-    lines = output.splitlines()
-    failures: list[str] = []
-    failed_hosts: list[str] = []
-    current_task = ""
-
-    i = 0
-    while i < len(lines):
-        line = lines[i].strip()
-
-        # Track both TASK and RUNNING HANDLER lines (#9286)
-        if line.startswith("TASK [") or line.startswith("RUNNING HANDLER ["):
-            task_match = re.search(r"(?:TASK|RUNNING HANDLER) \[(.+?)\]", line)
-            if task_match:
-                current_task = task_match.group(1).strip()
-        elif line.startswith("RUNNING HANDLER ["):
-            # Issue #9286: Track handlers so failure is attributed correctly
-            handler_match = re.search(r"RUNNING HANDLER \[(.+?)\]", line)
-            if handler_match:
-                current_task = handler_match.group(1).strip()
-
-        if line.startswith("fatal:") and not _failure_was_ignored(lines, i):
-            host_match = re.search(r"fatal: \[([^\]]+)\]", line)
-            host = host_match.group(1) if host_match else "unknown host"
-            failed_hosts.append(host)
-            failure_type = "UNREACHABLE" if "UNREACHABLE" in line else "FAILED"
-
-            # #14298: the message lives on the fatal line itself under the
-            # default callback, and on its own line under the yaml/verbose one.
-            # Parse the JSON first, fall back to the line scan.
-            msg = _msg_from_result_json(line) or _msg_from_following_lines(lines, i)
-
-            task_part = f' at "{current_task}"' if current_task else ""
-            msg_part = f": {msg}" if msg else ""
-            failures.append(f"{host} {failure_type.lower()}{task_part}{msg_part}")
-
-        i += 1
-
-    if not failures:
+    failed = failed_tasks(output)
+    if not failed:
         return ""
 
-    # Count hosts and failures separately. `failures` holds one entry per `fatal:`
-    # line, so reporting its length as a host count made one host failing three
-    # tasks read as "3 hosts failed" -- on a two-host run, more hosts than exist.
-    host_count = len(dict.fromkeys(failed_hosts))
-    failure_count = len(failures)
+    # Count hosts and failures separately: one host failing three tasks must not read as "3 hosts failed".
+    host_count = len({failure.host for failure in failed})
+    failure_count = len(failed)
+    h_noun = "host" if host_count == 1 else "hosts"
     if failure_count == host_count:
-        noun = "host" if host_count == 1 else "hosts"
-        headline = f"{host_count} {noun} failed"
+        headline = f"{host_count} {h_noun} failed"
     else:
         f_noun = "failure" if failure_count == 1 else "failures"
-        h_noun = "host" if host_count == 1 else "hosts"
         headline = f"{failure_count} {f_noun} on {host_count} {h_noun}"
-    return f"{headline} \u2014 " + "; ".join(failures)
+    return f"{headline} \u2014 " + "; ".join(_failure_text(failure) for failure in failed)
 
 
 def parse_unreachable_hosts(output: str) -> list[str]:
@@ -392,8 +429,7 @@ def parse_unreachable_hosts(output: str) -> list[str]:
     Moved here from ``api/updates.py`` (#1816) so ``api/code_sync.py`` can use
     it without importing another api module.
     """
-    pattern = re.compile(r"^fatal:\s+\[([^\]]+)\]:\s+UNREACHABLE!", re.MULTILINE)
-    return list(dict.fromkeys(m.group(1) for m in pattern.finditer(output or "")))
+    return list(dict.fromkeys(failed.host for failed in failed_tasks(output or "") if failed.unreachable))
 
 
 # How much raw output to fall back to when nothing parseable is found. From the
