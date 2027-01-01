@@ -5613,7 +5613,7 @@
         "error": "Consultez les journaux du serveur pour connaître la cause."
       },
       "failedTurns": "Prises de parole non transcrites : {count}.",
-      "noiseTurns": "Prises de parole écartées comme bruit : {count}.",
+      "noiseTurns": "Prises de parole dont du bruit a été écarté : {count}.",
       "separatedInWindows": "La mémoire disponible ne suffisait pas pour séparer les locuteurs en une seule passe : la séparation a été faite en {parts} parties, puis les voix ont été rapprochées. Vérifiez les noms des locuteurs.",
       "fewerSpeakersThanRequested": "Moins de locuteurs ont été trouvés que les {requested} demandés.",
       "smallerModel": "Le modèle plus petit {model} a été utilisé car le modèle configuré ne pouvait pas l’être."

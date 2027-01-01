@@ -71,7 +71,9 @@ async def test_a_refused_run_leaves_a_complete_transcript_and_says_why(monkeypat
     said = TranscriptSegment(text="all of it", start_time=0.0, end_time=1.0, confidence=1.0)
     orchestrator = TranscriberOrchestrator.__new__(TranscriberOrchestrator)
     whole = AsyncMock(return_value=SimpleNamespace(provider=None, segments=[said]))
-    orchestrator.provider_registry = SimpleNamespace(transcribe_with_fallback=whole)
+    orchestrator.provider_registry = SimpleNamespace(
+        transcribe_with_fallback=whole, external_provider_chosen=lambda: False
+    )
     monkeypatch.setattr(orchestrator, "_provider_separates", AsyncMock(return_value=False))
     monkeypatch.setattr(orchestrator, "_diarize", AsyncMock(return_value=result))
     draft = await orchestrator._build_draft({"id": 1}, "a.wav", "auto", None)

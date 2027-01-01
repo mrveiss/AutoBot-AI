@@ -4976,7 +4976,7 @@
         "error": "Cēloni skatiet servera žurnālos."
       },
       "failedTurns": "Netranskribēti runas posmi: {count}.",
-      "noiseTurns": "Posmi, kas atmesti kā troksnis: {count}.",
+      "noiseTurns": "Posmi, no kuriem atmests troksnis: {count}.",
       "separatedInWindows": "Brīvās atmiņas nepietika, lai runātājus nošķirtu vienā piegājienā, tāpēc tas paveikts {parts} daļās un balsis pēc tam saskaņotas. Pārbaudiet runātāju vārdus.",
       "fewerSpeakersThanRequested": "Atrasts mazāk runātāju, nekā prasīts ({requested}).",
       "smallerModel": "Izmantots mazākais modelis {model}, jo konfigurēto nevarēja izmantot."

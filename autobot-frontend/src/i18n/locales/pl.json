@@ -4957,7 +4957,7 @@
         "error": "Przyczynę sprawdź w dziennikach serwera."
       },
       "failedTurns": "Nieprzepisane wypowiedzi: {count}.",
-      "noiseTurns": "Wypowiedzi pominięte jako sam szum: {count}.",
+      "noiseTurns": "Wypowiedzi, z których pominięto szum: {count}.",
       "separatedInWindows": "Zabrakło pamięci, aby rozdzielić mówców za jednym razem, więc zrobiono to w {parts} częściach, a następnie dopasowano głosy. Sprawdź nazwy mówców.",
       "fewerSpeakersThanRequested": "Znaleziono mniej mówców niż żądana liczba ({requested}).",
       "smallerModel": "Użyto mniejszego modelu {model}, ponieważ skonfigurowanego nie można było użyć."

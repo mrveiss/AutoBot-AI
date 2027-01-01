@@ -23,7 +23,7 @@ Signals, cheapest first:
 
 NOTHING IS DISCARDED SILENTLY
 -----------------------------
-Every gate logs at INFO with the discarded text and the reason. A swallowed
+Every gate logs at INFO with the reason, and with the discarded text except for stored recordings. A swallowed
 turn that leaves no trace is indistinguishable from a broken microphone, and
 the whole point of this module is to make that class of failure diagnosable.
 
@@ -260,17 +260,19 @@ def is_silence_hallucination(
     *,
     rms: Optional[float] = None,
     no_speech_prob: Optional[float] = None,
+    log_text: bool = True,
 ) -> bool:
     """Return True when *transcript* must be discarded instead of becoming a turn.
 
-    Logs at INFO with the discarded text whenever it returns True — no transcript
-    is ever dropped without a diagnosable trace.
+    Logs at INFO whenever it returns True — no transcript is ever dropped without a
+    diagnosable trace. The trace holds the discarded text unless *log_text* is False.
 
     Args:
         transcript: Text returned by the STT backend.
         language: BCP-47 code for the denylist; None leaves only the structural tier.
         rms: Peak short-window energy of the source audio, if measured.
         no_speech_prob: Decoder no-speech probability, if the backend exposes it.
+        log_text: False for a stored recording, whose words must not reach the log (#23663).
     """
     if not transcript or not transcript.strip():
         return False
@@ -280,8 +282,8 @@ def is_silence_hallucination(
         return False
 
     logger.info(
-        "STT silence filter discarded transcript %r (language=%s): %s",
-        transcript,
+        "STT silence filter discarded transcript %s (language=%s): %s",
+        repr(transcript) if log_text else "(text not logged)",
         language or "unknown",
         reason,
     )

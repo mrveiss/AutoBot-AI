@@ -6,13 +6,15 @@
 
 import asyncio
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
+from media.audio.diarization_service import SpeakerSegment
+from media.audio.input_length import wav_seconds
 from media.audio.pipeline import TranscriptionEngineHung, whisper_engine_hung
 from media.audio.wav_slices import turn_slice
-from transcriber.draft import Draft, DraftSegment, SeparationResult
+from transcriber.draft import SINGLE_SPEAKER_LABEL, Draft, DraftSegment, SeparationResult
 from transcriber.turn_language import transcribe_turn_in
 from transcriber.turns import is_overlapping, join_turns, overlap_regions
 from voice_processing import hallucination_filter
@@ -91,6 +93,11 @@ async def _slice_off_loop(wav_path: str, turn):
         await asyncio.to_thread(piece.__exit__, None, None, None)
 
 
+def _is_noise(text: str, language: str | None, rms: float) -> bool:
+    """The recording's words never reach the log."""
+    return hallucination_filter.is_silence_hallucination(text, language, rms=rms, log_text=False)
+
+
 async def _transcribe_turn(registry, wav_path: str, turn, route, session: ExternalSession, tally: _Tally) -> None:
     """One turn: transcribed, dropped as noise with a reason, or counted as failed. Never silently lost.
 
@@ -111,14 +118,13 @@ async def _transcribe_turn(registry, wav_path: str, turn, route, session: Extern
             tally.unrecognised.append([round(turn.start_time, 2), round(turn.end_time, 2), exc.code])
             return
     language = route.language_of(turn)
-    kept = [
-        s
-        for s in outcome.segments
-        if s.text.strip() and not hallucination_filter.is_silence_hallucination(s.text, language, rms=rms)
-    ]
+    worded = [s for s in outcome.segments if s.text.strip()]
+    kept = [s for s in worded if not _is_noise(s.text, language, rms)]
     if not kept:
         tally.drop_as_noise(turn, "no speech recognised")
         return
+    if len(kept) < len(worded):
+        tally.drop_as_noise(turn, f"{len(worded) - len(kept)} piece(s) of it are known noise artifacts")
     tally.heard += 1
     name = getattr(outcome.provider, "provider_name", None)
     if name and name not in tally.engines:
@@ -132,6 +138,21 @@ def readable_turns(separation: SeparationResult) -> list:
         max_gap=env("AUTOBOT_TRANSCRIBER_TURN_JOIN_GAP_SECONDS"),
         max_seconds=env("AUTOBOT_TRANSCRIBER_TURN_MAX_SECONDS"),
     )
+
+
+def with_stretches(wav_path: str, separation: SeparationResult) -> SeparationResult:
+    """*separation*, with equal stretches of the audio as its turns when it has none (#23663). BLOCKING.
+
+    What the languages of a recording are judged on, and what is transcribed one by one when it holds several.
+    """
+    if separation.turns:
+        return separation
+    total, step = wav_seconds(wav_path), env("AUTOBOT_TRANSCRIBER_TURN_MAX_SECONDS")
+    if total is None:  # no stretches would read as a recording with nothing in it
+        raise ValueError(f"Cannot read the length of the extracted audio: {wav_path}")
+    starts = [index * step for index in range(int(total // step) + 1) if index * step < total]
+    turns = [SpeakerSegment(SINGLE_SPEAKER_LABEL, start, min(start + step, total)) for start in starts]
+    return replace(separation, turns=turns)
 
 
 async def draft_per_turn(

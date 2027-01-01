@@ -179,7 +179,7 @@ class WhisperProvider(SpeechProvider):
         with open(audio_path, "rb") as fh:
             samples = decode_audio_bytes(fh.read())
         rms = peak_window_rms(samples, STT_SAMPLE_RATE)
-        return is_silence_hallucination(text, language or None, rms=rms)
+        return is_silence_hallucination(text, language or None, rms=rms, log_text=not for_recording())
 
     @property
     def provider_name(self) -> str:

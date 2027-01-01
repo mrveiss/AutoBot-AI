@@ -115,6 +115,8 @@ class Draft:
     noise_turns: int = 0
     #: ``[start, end, code]`` of the turns that were not recognised.
     unrecognised: list[list] = field(default_factory=list)
+    #: The one language this run's turns were judged to be in; None: the run's language stands.
+    language: str | None = None
 
     def labels(self) -> list[str]:
         """Every speaker the run knows of: those with text, and those separation heard."""

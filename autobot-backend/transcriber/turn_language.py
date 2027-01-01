@@ -6,10 +6,11 @@
 
 A long turn decides its own language from the audio. A short one never does: it takes its speaker's
 language from that speaker's longer turns, else the recording's. A doubtful long turn is tried in the
-likeliest languages and the better-scoring one is kept; that turn is not sent to another party
-(a provider that names speakers has had the whole file before any turn is judged). Neither is a long turn
+likeliest languages and the better-scoring one is kept; that turn is not sent to another party. Neither is a long turn
 the model could not judge at all: the language it inherits is a hint for this host, not a decision. While an
 external provider is chosen such a turn is not recognised: it may not be sent, and this server does not take over.
+A silent turn decides no language and puts none in doubt. With an external provider chosen, a whole recording goes
+to it only when every turn with sound is of one decided language (:meth:`TurnLanguageRoute.only_language`).
 No decoder prompt is used anywhere, so no prompt text can be transcribed as speech.
 """
 
@@ -29,6 +30,7 @@ from media.audio.pipeline import (
 )
 from media.audio.recorded_model import recorded_pipeline
 from media.audio.wav_slices import turn_slice
+from voice_processing.hallucination_filter import SILENCE_RMS_THRESHOLD
 
 logger = get_logger(__name__)
 
@@ -37,6 +39,7 @@ logger = get_logger(__name__)
 class TurnLanguage:
     code: str | None
     decided: bool  # False: nothing decided it, so the turn is never sent to a provider
+    silent: bool = False  # no sound: the turn is dropped as noise, and says nothing about languages
 
 
 class WhisperEar:
@@ -86,17 +89,30 @@ def speaker_majorities(turns: list, heard: dict[int, TurnLanguage], decided: boo
     return {label: max(totals, key=totals.get) for label, totals in seconds.items()}
 
 
+def _is_silent(wav_path: str, turn) -> bool:
+    with turn_slice(wav_path, turn.start_time, turn.end_time) as (_path, rms):
+        return rms < SILENCE_RMS_THRESHOLD
+
+
+def _hear_long_turns(ear, wav_path: str, turns: list, silent: set[int]) -> tuple[dict, dict]:
+    """``(language per turn heard, speaker per turn nobody could judge)``, by turn index. BLOCKING."""
+    heard, unheard = {}, {}
+    for index, turn in enumerate(turns):
+        if index in silent or _is_short(turn):
+            continue
+        language = _hear_turn(ear, wav_path, turn)
+        if language is None:
+            unheard[index] = turn.speaker_label
+        else:
+            heard[index] = language
+    return heard, unheard
+
+
 def plan_languages(ear, wav_path: str, turns: list, recording_language: str | None) -> tuple[list, dict]:
     """``(language per turn, language per speaker)``. BLOCKING."""
     started = time.monotonic()
-    heard, unheard = {}, {}
-    for index, turn in enumerate(turns):
-        if not _is_short(turn):
-            language = _hear_turn(ear, wav_path, turn)
-            if language is None:
-                unheard[index] = turn.speaker_label
-            else:
-                heard[index] = language
+    silent = {index for index, turn in enumerate(turns) if _is_silent(wav_path, turn)}
+    heard, unheard = _hear_long_turns(ear, wav_path, turns, silent)
     sure = speaker_majorities(turns, heard)
     doubtful = speaker_majorities(turns, heard, decided=False)
     speakers, in_doubt = {**doubtful, **sure}, {*doubtful, *unheard.values()}
@@ -105,7 +121,8 @@ def plan_languages(ear, wav_path: str, turns: list, recording_language: str | No
         label = turn.speaker_label
         inherited = speakers.get(label) or recording_language
         is_decided = inherited is not None and index not in unheard and (label in sure or label not in in_doubt)
-        plan.append(heard.get(index) or TurnLanguage(inherited, is_decided))
+        own = heard.get(index)
+        plan.append(own or TurnLanguage(inherited, is_decided, silent=index in silent))
     logger.info("Turn languages: %d turns planned in %.1fs", len(turns), time.monotonic() - started)
     return plan, speakers
 
@@ -130,10 +147,21 @@ class TurnLanguageRoute:
         self._speakers: dict[str, str] = {}
 
     async def prepare(self, turns: list) -> None:
+        if all((t.start_time, t.end_time) in self._plan for t in turns):
+            return  # heard already, when the whole recording was judged
         plan, self._speakers = await run_inference(
             plan_languages, self._ear, self._wav_path, turns, self._recording_language
         )
         self._plan = {(t.start_time, t.end_time): language for t, language in zip(turns, plan)}
+
+    async def only_language(self, turns: list) -> str | None:
+        """The one decided language of every turn with sound in *turns*; None when there is no such one."""
+        await self.prepare(turns)
+        spoken = [language for language in self._plan.values() if not language.silent]
+        codes = {language.code for language in spoken}
+        if len(codes) == 1 and all(language.decided for language in spoken):
+            return codes.pop()
+        return None
 
     async def transcribe(self, registry, path: str, turn, session):
         language = self._plan[(turn.start_time, turn.end_time)]

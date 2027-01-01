@@ -11653,7 +11653,7 @@
         "error": "See the server logs for the cause."
       },
       "failedTurns": "Speaker turns that could not be transcribed: {count}.",
-      "noiseTurns": "Turns dropped as noise only: {count}.",
+      "noiseTurns": "Speaker turns with noise dropped from them: {count}.",
       "unrecognisedTurns": "Not recognised: {turns}. {reason}",
       "unrecognisedReason": {
         "not_configured": "Speech recognition was not configured.",

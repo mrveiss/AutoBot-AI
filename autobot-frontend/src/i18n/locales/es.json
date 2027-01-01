@@ -6121,7 +6121,7 @@
         "error": "Consulte los registros del servidor para conocer la causa."
       },
       "failedTurns": "Intervenciones no transcritas: {count}.",
-      "noiseTurns": "Intervenciones descartadas por ser solo ruido: {count}.",
+      "noiseTurns": "Intervenciones de las que se descartó ruido: {count}.",
       "separatedInWindows": "No había memoria suficiente para separar a los hablantes de una vez, así que se hizo en {parts} partes y después se emparejaron las voces. Revise los nombres de los hablantes.",
       "fewerSpeakersThanRequested": "Se encontraron menos hablantes que los {requested} solicitados.",
       "smallerModel": "Se usó el modelo más pequeño {model} porque no se pudo usar el configurado."

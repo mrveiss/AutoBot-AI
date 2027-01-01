@@ -6113,7 +6113,7 @@
         "error": "Die Ursache steht in den Serverprotokollen."
       },
       "failedTurns": "Nicht transkribierte Redebeiträge: {count}.",
-      "noiseTurns": "Als reines Geräusch verworfene Beiträge: {count}.",
+      "noiseTurns": "Sprecherbeiträge, aus denen Geräusche verworfen wurden: {count}.",
       "separatedInWindows": "Der verfügbare Speicher reichte nicht, um die Sprecher in einem Durchgang zu trennen. Dies geschah in {parts} Teilen, die Stimmen wurden danach abgeglichen. Bitte die Sprechernamen prüfen.",
       "fewerSpeakersThanRequested": "Es wurden weniger Sprecher gefunden als die verlangten {requested}.",
       "smallerModel": "Das kleinere Modell {model} wurde verwendet, weil das konfigurierte nicht nutzbar war."

@@ -201,7 +201,10 @@ register_env_var(
         name="AUTOBOT_TRANSCRIBER_TURN_MAX_SECONDS",
         type=float,
         default=30.0,
-        description=("Joining turns never makes a block longer than this (#23662)."),
+        description=(
+            "Joining turns never makes a block longer than this (#23662). Also the length of the stretches whose "
+            "language is judged when there are no speaker turns (#23663)."
+        ),
         component="voice",
         range=(5.0, 600.0),
     )
