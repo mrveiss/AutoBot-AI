@@ -34,7 +34,8 @@ describe('voiceTiming', () => {
   it('writes one record per reply, in the order of the marks and without content', () => {
     timing.speechEnded()
     timing.transcriptReady()
-    timing.replyText('m1')
+    timing.turnSent()
+    timing.replyText()
     heard()
     heard() // a later sentence of the same reply
 
@@ -43,15 +44,54 @@ describe('voiceTiming', () => {
     ])
   })
 
+  it('keeps one record for a turn whose reply has several messages', () => {
+    timing.speechEnded()
+    timing.transcriptReady()
+    timing.turnSent()
+    timing.replyText() // a preamble
+    timing.textBoundary()
+    timing.replyText() // the answer, after a tool
+    timing.requestSent()
+    timing.firstChunk()
+    timing.firstSample(0)
+
+    expect(records()).toHaveLength(1)
+    expect(Object.keys(records()[0])).toEqual([
+      'speechEnd', 'transcript', 'firstToken', 'boundary', 'requestSent', 'firstChunk', 'firstSample',
+    ])
+    expect(records()[0].firstToken).toBe(20) // the preamble's, not the answer's
+  })
+
+  it('starts no second record for a message that follows the first one heard', () => {
+    timing.turnSent()
+    timing.replyText()
+    heard()
+    timing.replyText()
+    heard()
+
+    expect(records()).toHaveLength(1)
+  })
+
+  it('gives a typed turn nothing of a spoken turn that had no transcript', () => {
+    timing.speechEnded()
+    timing.turnSent()
+    timing.replyText()
+    heard()
+
+    expect(records()[0]).not.toHaveProperty('speechEnd')
+  })
+
   it('begins a typed reply at its first text', () => {
-    timing.replyText('m2')
+    timing.turnSent()
+    timing.replyText()
     heard()
 
     expect(Object.keys(records()[0])).toEqual(['firstToken', 'boundary', 'requestSent', 'firstChunk', 'firstSample'])
   })
 
   it('writes nothing for a reply stopped before it was heard', () => {
-    timing.replyText('m3')
+    timing.turnSent()
+    timing.replyText()
     timing.textBoundary()
     timing.replyStopped()
     timing.requestSent()

@@ -1247,7 +1247,7 @@ watch(
 
 // Streaming sentence-level TTS (#1319)
 // During LLM streaming: extract completed sentences and send each to TTS immediately.
-// After streaming: flush remainder. Falls back to HTTP speak() if WS unavailable.
+// After streaming: flush remainder. speakStreaming() queues for HTTP if the WS is unavailable.
 const _SPEAKABLE_TYPES = new Set(['response', 'message'])
 let _lastSpokenIdx = 0
 let _lastStreamingMsgId: string | null = null

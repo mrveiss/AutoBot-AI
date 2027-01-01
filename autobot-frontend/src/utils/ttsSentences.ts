@@ -69,28 +69,34 @@ function cutToFit(piece: string, limit: number): string[] {
     // No space to cut at: cut at the limit, not between the two halves of one character.
     const end = gap > 0 ? gap : limit > 1 && /[\uD800-\uDBFF]/.test(rest[limit - 1]) ? limit - 1 : limit
     cut.push(rest.slice(0, end))
-    rest = rest.slice(end)
+    rest = rest.slice(end).trimStart()
   }
   return rest ? [...cut, rest] : cut
 }
 
 /**
  * `text` in parts of at most `limit` characters, as many whole sentences in each as fit; sentences end where
- * `extractCompleteSentences` says. With no `limit` (the server's is not known) the text is one part.
+ * `extractCompleteSentences` says. A sentence longer than `limit` fills the room left in its part and is cut at a
+ * space. With no `limit` (the server's is not known) the text is one part.
  */
 export function splitForSpeech(text: string, limit: number | null): string[] {
   if (!limit || text.length <= limit) return [text]
   const { spans, consumed } = extractCompleteSentences(text, 0)
   const parts: string[] = []
   let part = ''
-  for (const unit of [...spans, text.slice(consumed)].flatMap((span) => cutToFit(span, limit))) {
-    if (part && (part + unit).trim().length > limit) {
-      parts.push(part.trim())
-      part = ''
+  for (const span of [...spans, text.slice(consumed)]) {
+    const joined = part + span
+    if (joined.trim().length <= limit) part = joined
+    else if (span.trim().length <= limit) {
+      parts.push(part)
+      part = span
+    } else {
+      const cut = cutToFit(joined.trim(), limit)
+      part = (cut.pop() ?? '') + span.slice(span.trimEnd().length)
+      parts.push(...cut)
     }
-    part += unit
   }
-  return [...parts, part.trim()].filter(Boolean)
+  return [...parts, part].map((done) => done.trim()).filter(Boolean)
 }
 
 // ─── Speech shaping (#13102) ─────────────────────────────────────────────

@@ -44,7 +44,7 @@ export class StreamThrottle {
   constructor(private readonly sink: StreamThrottleSink) {}
 
   schedule(update: PendingUpdate): void {
-    if (update.content && SPOKEN_TYPES.has(update.type)) replyText(update.messageId) // #21365
+    if (update.content && SPOKEN_TYPES.has(update.type)) replyText() // #21365
     this.pending.set(`${update.sessionId ?? ''}:${update.messageId}`, update)
     if (this.flushTimer) return
     this.flushTimer = setTimeout(() => {

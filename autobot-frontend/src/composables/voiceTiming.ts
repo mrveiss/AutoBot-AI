@@ -25,7 +25,7 @@ export type ReplyMark =
   | 'firstSample'
 
 let _marks: Partial<Record<ReplyMark, number>> | null = null
-let _reply = ''
+let _sent = false // the turn of this record has gone to the chat
 
 function _mark(mark: ReplyMark, at = performance.now()): void {
   if (_marks && _marks[mark] === undefined) _marks[mark] = at
@@ -34,20 +34,27 @@ function _mark(mark: ReplyMark, at = performance.now()): void {
 /** A voice turn begins: its record replaces one that was never heard. */
 export function speechEnded(): void {
   _marks = {}
+  _sent = false
   _mark('speechEnd')
 }
 
 /** Without an end of speech (the browser's recogniser) the record of the turn begins here. */
 export function transcriptReady(): void {
-  if (!_marks || _marks.transcript !== undefined || _marks.firstToken !== undefined) _marks = {}
+  if (!_marks || _marks.transcript !== undefined || _marks.firstToken !== undefined) {
+    _marks = {}
+    _sent = false
+  }
   _mark('transcript')
 }
 
-/** Text of the reply *replyId* reached the page; a typed message's record begins here. */
-export function replyText(replyId: string): void {
-  if (replyId === _reply) return
-  _reply = replyId
-  if (!_marks || _marks.firstToken !== undefined) _marks = {}
+/** A turn goes to the chat: a transcribed one keeps its record, a typed one begins its own. */
+export function turnSent(): void {
+  if (!_marks || _sent || _marks.transcript === undefined) _marks = {}
+  _sent = true
+}
+
+/** Reply text reached the page. The turn's first is kept; further messages of its reply change nothing. */
+export function replyText(): void {
   _mark('firstToken')
 }
 

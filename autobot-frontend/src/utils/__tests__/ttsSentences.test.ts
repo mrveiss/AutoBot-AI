@@ -106,6 +106,13 @@ describe('splitForSpeech (#24405)', () => {
     expect(splitForSpeech('abcdefghij', 4)).toEqual(['abcd', 'efgh', 'ij'])
   })
 
+  it('fills the room left after a sentence with the beginning of one longer than the limit', () => {
+    expect(splitForSpeech('Here it is. Alpha beta gamma delta epsilon', 24)).toEqual([
+      'Here it is. Alpha beta',
+      'gamma delta epsilon',
+    ])
+  })
+
   it('does not cut between the two halves of one character', () => {
     expect(splitForSpeech('abc😀d', 4)).toEqual(['abc', '😀d'])
   })

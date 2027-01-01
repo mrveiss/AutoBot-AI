@@ -939,7 +939,8 @@ export function useVoiceOutput() {
     _speakController = new AbortController()
     const { signal } = _speakController
     for (const part of splitForSpeech(text, limit)) { // #24405: a long text is read in parts
-      if (signal.aborted || !(await _sayOverHttp(asChosen(part), signal))) return
+      // The queue can take over the controller, so a stop is known by its number as well.
+      if (stopSeq !== _stopSeq || signal.aborted || !(await _sayOverHttp(asChosen(part), signal))) return
     }
   }
 

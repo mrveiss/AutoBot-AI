@@ -19,6 +19,7 @@ import { currentSurfaceKey } from '@/stores/chatSurfaceSession'
 import { ActiveStreams } from './activeStreams'
 import { confirmDeletionPersisted } from './deletionCheck'
 import { StreamThrottle } from './streamThrottle'
+import { turnSent } from '@/composables/voiceTiming'
 import { mapMessageType, streamMetadata } from './streamFormat'
 import { DeltaAssembler } from './deltaFrames'
 import { readSseLines } from '@/utils/sseReader'
@@ -112,10 +113,9 @@ export class ChatController {
     let originSessionId: string | undefined // #21357: the chat this send started in
     let registered = false
     try {
-      // #6693: don't toggle the global appStore.isLoading flag here. App.vue
-      // wraps the entire <router-view> in a UnifiedLoadingView bound to it,
-      // so flipping it on a per-message send blanks the chat history for the
-      // duration of the request. chatStore.setTyping is the per-message UX.
+      // #6693: don't toggle the global appStore.isLoading flag here. App.vue wraps the
+      // entire <router-view> in a UnifiedLoadingView bound to it, so flipping it on a send
+      // blanks the chat history during the request. chatStore.setTyping is the per-message UX.
       this.chatStore.setTyping(true)
 
       // #11690: merge any active request-context (e.g. { company_id } for the
@@ -140,6 +140,7 @@ export class ChatController {
       originSessionId = this.chatStore.currentSession?.id ?? (await this._activeStreams.making(() => this.createNewSession()))
       this._activeStreams.begin(originSessionId) // before the POST: a switch away and back mid-request keeps the indicator
       registered = true
+      turnSent() // #21365: one timing record per turn
       if (this.isOpenChat(originSessionId)) this.chatStore.setTyping(true) // #24051: making its chat ended it
       const userMessageId = this.chatStore.addMessage({
         content,

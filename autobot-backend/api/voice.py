@@ -114,7 +114,7 @@ async def voice_listen_api(request: Request, current_user: dict = Depends(get_cu
         )
 
 
-# Synthesis and the voices (api/voice_synthesis.py), here so that the routes keep their order in the schema.
+# Synthesis and the voices (api/voice_synthesis.py). /clone-voice stays in this file, so it now follows them.
 router.include_router(synthesis_router)
 
 

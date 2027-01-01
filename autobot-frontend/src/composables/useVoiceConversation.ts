@@ -508,7 +508,9 @@ function _dispatchTranscript(text: string): void {
       timestamp: Date.now(),
     })
 
+    const turn = _turn
     const speechText = await replyForSpeech(response)
+    if (turn !== _turn || _recording || _recognition) return // the person has begun another turn
     if (!speechText || !isActive.value) {
       _resumeAutoListening()
       return
