@@ -165,7 +165,9 @@ def test_issue_22918_the_mypy_cache_also_hits_on_the_self_hosted_pool() -> None:
     }, "the same key and prefix the hosted cache uses"
     assert 'host_venv_cache.sh mypy-restore "$MYPY_KEY" "$MYPY_PREFIX" .mypy_cache' in restore["run"]
     assert 'host_venv_cache.sh mypy-save "$MYPY_KEY" .mypy_cache' in save["run"]
-    assert save["if"] == "${{ !cancelled() && runner.environment == 'self-hosted' }}"
+    assert "steps.mypy-slm.outcome == 'success'" in save["if"], "a partial cache never replaces a full one"
+    assert "steps.mypy-key.outputs.key != ''" in save["if"] and "inputs.trusted" in save["if"]
+    assert restore["continue-on-error"] is True and save["continue-on-error"] is True
     first_mypy = names.index("Type-check autobot_shared (required)")
     assert names.index(restore["name"]) < first_mypy < names.index(save["name"]), "restore, then mypy, then save"
 
@@ -198,7 +200,9 @@ def test_issue_22918_every_tool_venv_comes_from_the_one_action_on_hosted_and_sel
     hosted = by_name["Restore the tool virtualenv (hosted)"]
     assert hosted["if"] == "inputs.mode == 'restore' && runner.environment != 'self-hosted'"
     publish = by_name["Publish the built virtualenv to the host cache (self-hosted miss)"]
-    assert publish["if"] == "inputs.mode == 'publish' && runner.environment == 'self-hosted'"
+    assert (
+        publish["if"] == "inputs.mode == 'publish' && inputs.trusted == 'true' && runner.environment == 'self-hosted'"
+    )
     assert publish["env"]["NEEDED"] == "${{ inputs.hit != 'true' }}", "a hit publishes nothing"
     users = 0
     for leg in ("format-lint", "type-check", "audits"):

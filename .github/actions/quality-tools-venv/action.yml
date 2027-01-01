@@ -21,6 +21,10 @@ inputs:
   pins-hash:
     description: "hashFiles of the workflow file that carries the pins and the install commands."
     required: true
+  trusted:
+    description: "ci.yml's `changes` verdict; only 'true' takes the host build lock and publishes (#23660)."
+    required: false
+    default: 'false'
   mode:
     description: "'restore' (default) or 'publish' (after the caller's install step)."
     required: false
@@ -70,7 +74,7 @@ runs:
         HOST_CACHE: ${{ github.action_path }}/../../../scripts/ci/host_venv_cache.sh
         KEY: ${{ steps.key.outputs.key }}
         # A miss here is published by the second call, so it holds the key's build lock (#23660).
-        CI_HOST_CACHE_PUBLISH: 'true'
+        CI_HOST_CACHE_PUBLISH: ${{ inputs.trusted }}
       run: bash "$HOST_CACHE" lookup quality-tools "$KEY"
 
     - name: Restore the tool virtualenv (hosted)
@@ -98,7 +102,7 @@ runs:
         echo "$venv/bin" >> "$GITHUB_PATH"
 
     - name: Publish the built virtualenv to the host cache (self-hosted miss)
-      if: inputs.mode == 'publish' && runner.environment == 'self-hosted'
+      if: inputs.mode == 'publish' && inputs.trusted == 'true' && runner.environment == 'self-hosted'
       shell: bash
       env:
         HOST_CACHE: ${{ github.action_path }}/../../../scripts/ci/host_venv_cache.sh

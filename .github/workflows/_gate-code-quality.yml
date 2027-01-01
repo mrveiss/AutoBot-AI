@@ -14,6 +14,10 @@ name: Code Quality (reusable body)
 on:
   workflow_call:
     inputs:
+      trusted:
+        description: "ci.yml's `changes` verdict; true lets a miss take the host build lock and publish (#23660)"
+        type: boolean
+        default: false
       runner:
         description: "JSON runner label(s) ci.yml passes: the self-hosted pool on a trusted run (#22975)"
         type: string
@@ -83,9 +87,10 @@ jobs:
       id: tools
       uses: ./.github/actions/quality-tools-venv
       with:
+        trusted: ${{ inputs.trusted }}
         flavor: lint
         python-version: ${{ steps.py.outputs.python-version }}
-        pins-hash: ${{ hashFiles('.github/workflows/_gate-code-quality.yml', '.github/actions/quality-tools-venv/action.yml', 'scripts/ci/host_venv_cache.sh') }}
+        pins-hash: ${{ hashFiles('.github/workflows/_gate-code-quality.yml', '.github/actions/quality-tools-venv/action.yml', 'scripts/ci/host_venv_cache.sh', 'constraints/shared.txt') }}
 
     - name: Install the lint tools (cache miss only)
       if: steps.tools.outputs.hit != 'true'
@@ -110,9 +115,10 @@ jobs:
       uses: ./.github/actions/quality-tools-venv
       with:
         mode: publish
+        trusted: ${{ inputs.trusted }}
         flavor: lint
         python-version: ${{ steps.py.outputs.python-version }}
-        pins-hash: ${{ hashFiles('.github/workflows/_gate-code-quality.yml', '.github/actions/quality-tools-venv/action.yml', 'scripts/ci/host_venv_cache.sh') }}
+        pins-hash: ${{ hashFiles('.github/workflows/_gate-code-quality.yml', '.github/actions/quality-tools-venv/action.yml', 'scripts/ci/host_venv_cache.sh', 'constraints/shared.txt') }}
         venv: ${{ steps.tools.outputs.venv }}
         key: ${{ steps.tools.outputs.key }}
         hit: ${{ steps.tools.outputs.hit }}
@@ -216,9 +222,10 @@ jobs:
       id: tools
       uses: ./.github/actions/quality-tools-venv
       with:
+        trusted: ${{ inputs.trusted }}
         flavor: mypy
         python-version: ${{ steps.py.outputs.python-version }}
-        pins-hash: ${{ hashFiles('.github/workflows/_gate-code-quality.yml', '.github/actions/quality-tools-venv/action.yml', 'scripts/ci/host_venv_cache.sh') }}
+        pins-hash: ${{ hashFiles('.github/workflows/_gate-code-quality.yml', '.github/actions/quality-tools-venv/action.yml', 'scripts/ci/host_venv_cache.sh', 'constraints/shared.txt') }}
 
     - name: Install the mypy tools (cache miss only)
       if: steps.tools.outputs.hit != 'true'
@@ -256,9 +263,10 @@ jobs:
       uses: ./.github/actions/quality-tools-venv
       with:
         mode: publish
+        trusted: ${{ inputs.trusted }}
         flavor: mypy
         python-version: ${{ steps.py.outputs.python-version }}
-        pins-hash: ${{ hashFiles('.github/workflows/_gate-code-quality.yml', '.github/actions/quality-tools-venv/action.yml', 'scripts/ci/host_venv_cache.sh') }}
+        pins-hash: ${{ hashFiles('.github/workflows/_gate-code-quality.yml', '.github/actions/quality-tools-venv/action.yml', 'scripts/ci/host_venv_cache.sh', 'constraints/shared.txt') }}
         venv: ${{ steps.tools.outputs.venv }}
         key: ${{ steps.tools.outputs.key }}
         hit: ${{ steps.tools.outputs.hit }}
@@ -291,6 +299,7 @@ jobs:
     - name: Restore the mypy incremental cache (host)
       id: mypy-host
       if: runner.environment == 'self-hosted'
+      continue-on-error: true  # a cache: without it mypy runs cold
       env:
         MYPY_KEY: ${{ steps.mypy-key.outputs.key }}
         MYPY_PREFIX: ${{ steps.mypy-key.outputs.prefix }}
@@ -314,12 +323,17 @@ jobs:
         python3 -m mypy autobot-backend/ 2>&1 | tail -5 || true
 
     - name: Type-check autobot-slm-backend (informational)
+      id: mypy-slm
       run: |
         # Non-blocking: 1281 SQLAlchemy Column[T] errors tracked in GH#15345 (#7105 is closed).
         python3 -m mypy autobot-slm-backend/ 2>&1 | tail -5 || true
 
+    # Only after the last mypy step ran: a save replaces the key, so a partial cache must not overwrite a full one.
     - name: Keep the mypy incremental cache on the host
-      if: ${{ !cancelled() && runner.environment == 'self-hosted' }}
+      if: >-
+        ${{ !cancelled() && runner.environment == 'self-hosted' && inputs.trusted
+        && steps.mypy-slm.outcome == 'success' && steps.mypy-key.outputs.key != '' }}
+      continue-on-error: true
       env:
         MYPY_KEY: ${{ steps.mypy-key.outputs.key }}
       run: bash scripts/ci/host_venv_cache.sh mypy-save "$MYPY_KEY" .mypy_cache
@@ -355,9 +369,10 @@ jobs:
       id: tools
       uses: ./.github/actions/quality-tools-venv
       with:
+        trusted: ${{ inputs.trusted }}
         flavor: lint
         python-version: ${{ steps.py.outputs.python-version }}
-        pins-hash: ${{ hashFiles('.github/workflows/_gate-code-quality.yml', '.github/actions/quality-tools-venv/action.yml', 'scripts/ci/host_venv_cache.sh') }}
+        pins-hash: ${{ hashFiles('.github/workflows/_gate-code-quality.yml', '.github/actions/quality-tools-venv/action.yml', 'scripts/ci/host_venv_cache.sh', 'constraints/shared.txt') }}
 
     - name: Install the lint tools (cache miss only)
       if: steps.tools.outputs.hit != 'true'
@@ -382,9 +397,10 @@ jobs:
       uses: ./.github/actions/quality-tools-venv
       with:
         mode: publish
+        trusted: ${{ inputs.trusted }}
         flavor: lint
         python-version: ${{ steps.py.outputs.python-version }}
-        pins-hash: ${{ hashFiles('.github/workflows/_gate-code-quality.yml', '.github/actions/quality-tools-venv/action.yml', 'scripts/ci/host_venv_cache.sh') }}
+        pins-hash: ${{ hashFiles('.github/workflows/_gate-code-quality.yml', '.github/actions/quality-tools-venv/action.yml', 'scripts/ci/host_venv_cache.sh', 'constraints/shared.txt') }}
         venv: ${{ steps.tools.outputs.venv }}
         key: ${{ steps.tools.outputs.key }}
         hit: ${{ steps.tools.outputs.hit }}

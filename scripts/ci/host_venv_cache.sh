@@ -14,7 +14,7 @@
 #        host_venv_cache.sh tool-dir NAME VERSION   GITHUB_OUTPUT gets dir and hit; dir joins PATH
 #        host_venv_cache.sh mypy-restore KEY PREFIX DEST   copy the host's mypy cache KEY (else the newest key
 #                                                   starting PREFIX) into DEST; GITHUB_OUTPUT gets hit=exact|partial|miss
-#        host_venv_cache.sh mypy-save KEY SRC       keep SRC as the host's mypy cache KEY, evict old keys (#22918)
+#        host_venv_cache.sh mypy-save KEY SRC       replace the host's mypy cache KEY with SRC, evict old keys (#22918)
 #
 # Layout under $CI_HOST_CACHE_ROOT/venvs/KIND: KEY is a symlink to KEY.d-<build id>, the venv itself.
 # A venv records absolute paths (console-script shebangs), so it is built at its final path and never
@@ -159,9 +159,9 @@ tool_dir() {
 # --- mypy incremental cache (#22918) -----------------------------------------------------------------------------
 # The self-hosted counterpart of the hosted `.mypy_cache` actions/cache: KEY is a directory under $CACHE_ROOT/mypy.
 # A job never runs mypy ON the shared copy (two runner services share the host and mypy does not promise concurrent
-# writers): restore copies a key into the workspace, save copies the job's cache back under the lock as a new
-# directory renamed onto KEY, so a reader sees no key or a complete one. The restore-keys behaviour is PREFIX: the
-# newest key beginning with it seeds a miss, which is safe because mypy re-checks any file whose own hash changed.
+# writers): restore copies a key into the workspace and save replaces KEY with the job's cache, both under the lock.
+# KEY hashes the workflow and requirements, not the sources, so every save replaces it. The restore-keys behaviour is
+# PREFIX: the newest key beginning with it seeds a miss; mypy re-checks any file whose own hash changed.
 mypy_dir() { echo "$CACHE_ROOT/mypy"; }
 
 # newest_mypy_key DIR PREFIX: the most recently used key under DIR whose name starts with PREFIX, or nothing.
@@ -173,10 +173,9 @@ newest_mypy_key() {
   return 0
 }
 
-mypy_restore() {
-  local key=$1 prefix=$2 dest=$3 dir src verdict=miss
-  dir=$(mypy_dir)
-  mkdir -p "$dir"
+# mypy_seed DIR KEY PREFIX DEST: under the lock, so a save or an eviction cannot remove the source while it is copied.
+mypy_seed() {
+  local dir=$1 key=$2 prefix=$3 dest=$4 src verdict=miss
   if [ -d "$dir/$key" ]; then
     src="$dir/$key" verdict=exact
   else
@@ -192,30 +191,38 @@ mypy_restore() {
   emit hit "$verdict"
 }
 
-# mypy_keep DIR: keep the KEEP most recently used keys; drop older ones not used within MIN_AGE_S, and stale temps.
+mypy_restore() {
+  local dir
+  dir=$(mypy_dir)
+  mkdir -p "$dir"
+  locked "$dir" mypy_seed "$dir" "$1" "$2" "$3"
+}
+
+# mypy_keep DIR: keep the KEEP most recently used keys; drop older ones not used within MIN_AGE_S, and the
+# temporary directories a killed save left behind.
 mypy_keep() {
-  local dir=$1 key n=0
+  local dir=$1 key tmp n=0
   while IFS= read -r key; do
     n=$((n + 1))
     [ "$n" -gt "$KEEP" ] && [ "$(age_s "$key")" -ge "$MIN_AGE_S" ] || continue
     rm -rf "$key"
     echo "mypy cache: evicted key=$(basename "$key")"
   done < <(ls -1dt "$dir"/*/ 2>/dev/null | sed 's|/$||' || true)
+  for tmp in "$dir"/.tmp-*; do
+    if [ -d "$tmp" ] && [ "$(age_s "$tmp")" -ge "$MIN_AGE_S" ]; then rm -rf "$tmp"; fi
+  done
 }
 
+# mypy_publish DIR KEY SRC: copy SRC beside KEY, then swap it in by two renames.
 mypy_publish() {
-  local dir=$1 key=$2 src=$3 tmp
-  if [ -d "$dir/$key" ]; then
-    echo "mypy cache: key=$key was published by a concurrent job; this job's copy is dropped"
-    touch "$dir/$key"
-  else
-    tmp="$dir/.tmp-$key-$$"
-    rm -rf "$tmp"
-    cp -a "$src" "$tmp"
-    mv -T "$tmp" "$dir/$key"
-    touch "$dir/$key"
-    echo "mypy cache: published (host) key=$key"
-  fi
+  local dir=$1 key=$2 src=$3 tmp="$1/.tmp-$2-$$" old="$1/.tmp-old-$2-$$"
+  rm -rf "$tmp" "$old"
+  cp -a "$src" "$tmp"
+  if [ -d "$dir/$key" ]; then mv -T "$dir/$key" "$old"; fi
+  mv -T "$tmp" "$dir/$key"
+  touch "$dir/$key"
+  rm -rf "$old"
+  echo "mypy cache: published (host) key=$key"
   mypy_keep "$dir"
 }
 

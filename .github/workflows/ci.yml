@@ -1736,6 +1736,7 @@ jobs:
       contents: read
       security-events: read
     with:
+      trusted: ${{ needs.changes.outputs.trusted == 'true' }}
       runner: ${{ needs.changes.outputs.runner }}
       base_sha: ${{ needs.changes.outputs.base_sha }}
       head_sha: ${{ needs.changes.outputs.head_sha }}

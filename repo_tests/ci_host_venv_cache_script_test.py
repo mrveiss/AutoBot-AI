@@ -404,11 +404,21 @@ def test_a_changed_key_seeds_from_the_newest_key_with_the_prefix_only(tmp_path: 
     assert miss["hit"] == "miss"
 
 
-def test_a_second_save_of_one_key_keeps_the_first_publication(tmp_path: Path) -> None:
+def test_a_second_save_of_one_key_replaces_the_first(tmp_path: Path) -> None:
     _run(tmp_path, "mypy-save", "mypy-k1", str(_mypy_cache(tmp_path, "j1", "first")))
     result, _, _ = _run(tmp_path, "mypy-save", "mypy-k1", str(_mypy_cache(tmp_path, "j2", "second")))
-    assert "published by a concurrent job" in result.stdout
-    assert (tmp_path / "cache/mypy/mypy-k1/meta.json").read_text(encoding="utf-8") == "first"
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "cache/mypy/mypy-k1/meta.json").read_text(encoding="utf-8") == "second"
+    assert [p.name for p in (tmp_path / "cache/mypy").iterdir() if p.is_dir()] == ["mypy-k1"]
+
+
+def test_a_save_sweeps_the_temporary_directory_a_killed_save_left(tmp_path: Path) -> None:
+    stale = tmp_path / "cache/mypy/.tmp-mypy-k0-1"
+    stale.mkdir(parents=True)
+    os.utime(stale, (1_000_000, 1_000_000))
+    result, _, _ = _run(tmp_path, "mypy-save", "mypy-k1", str(_mypy_cache(tmp_path, "j1", "first")))
+    assert result.returncode == 0, result.stderr
+    assert not stale.exists()
 
 
 def test_saving_a_missing_cache_directory_fails_loudly(tmp_path: Path) -> None:

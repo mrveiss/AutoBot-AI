@@ -221,3 +221,26 @@ def test_the_script_header_states_the_publish_boundary_the_action_enforces() -> 
     header = "".join(_SCRIPT.read_text(encoding="utf-8").splitlines(keepends=True)[:40])
     assert "publishes only from push-to-main and merge_group" not in header
     assert "same-repo workflow_dispatch" in header and "never a pull_request" in header.replace("\n# ", " ")
+
+
+def test_the_quality_tools_venv_is_published_only_by_a_trusted_run() -> None:
+    action = yaml.safe_load((_ROOT / ".github/actions/quality-tools-venv/action.yml").read_text(encoding="utf-8"))
+    assert action["inputs"]["trusted"]["default"] == "false"
+    steps = action["runs"]["steps"]
+    publishing = [s for s in steps if '" publish ' in str(s.get("run", ""))]
+    assert publishing, "the population (publish steps) must not read as empty"
+    assert [s["name"] for s in publishing if "inputs.trusted == 'true'" not in s["if"]] == []
+    gate = yaml.safe_load((_ROOT / ".github/workflows/_gate-code-quality.yml").read_text(encoding="utf-8"))
+    uses = [
+        s
+        for job in gate["jobs"].values()
+        for s in job.get("steps") or []
+        if str(s.get("uses", "")).endswith("quality-tools-venv")
+    ]
+    assert uses and {str(s["with"].get("trusted")) for s in uses} == {_INPUT}
+    (call,) = [
+        j
+        for j in yaml.safe_load(_CI.read_text(encoding="utf-8"))["jobs"].values()
+        if str(j.get("uses", "")).endswith("_gate-code-quality.yml")
+    ]
+    assert call["with"]["trusted"] == _VERDICT
