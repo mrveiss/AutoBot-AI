@@ -2290,6 +2290,16 @@
       "empty": "هنوز ضبطی وجود ندارد.",
       "emptyHint": "برای آغاز رونویسی یک فایل صوتی یا ویدیویی بارگذاری کنید.",
       "viewTranscript": "دیدن رونوشت",
+      "progress": {
+        "label": "پیشرفت پردازش",
+        "percent": "{percent}٪",
+        "stage": {
+          "reading": "در حال خواندن صدا",
+          "separating": "در حال جداسازی گویندگان",
+          "transcribing": "در حال رونویسی",
+          "saving": "در حال ذخیره"
+        }
+      },
       "status": {
         "pending": "در انتظار",
         "processing": "در حال پردازش",

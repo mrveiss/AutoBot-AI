@@ -195,13 +195,15 @@ async def db(tmp_path):
     await store.close()
 
 
-async def _run_of_two_turns(db, tmp_path):
+async def _run_of_two_turns(db, tmp_path, turns=None, diarizes=False):
     project = await db.create_project("p", "", "u")
     rid = await db.create_recording(project, "a.wav", str(tmp_path / "a.wav"), "u", requested_language="en")
     provider = create_autospec(SpeechProvider, instance=True, spec_set=True)
     type(provider).provider_name = "local"
     provider.is_available.return_value = True
     provider.is_external = False
+    if diarizes:
+        type(provider).diarizes = True
     provider.transcribe = AsyncMock(return_value=[TranscriptSegment("words", 0.0, 0.0, 0.9)])
     orchestrator = TranscriberOrchestrator(db=db)
     orchestrator.provider_registry = SpeechProviderRegistry()
@@ -213,7 +215,8 @@ async def _run_of_two_turns(db, tmp_path):
     orchestrator.ffmpeg_service.get_audio_duration = AsyncMock(return_value=4.0)
     orchestrator.ffmpeg_service.has_video_stream = AsyncMock(return_value=False)
     orchestrator.diarization_service = MagicMock()
-    turns = [SpeakerSegment("A", 0.0, 2.0), SpeakerSegment("B", 2.0, 4.0)]
+    if turns is None:
+        turns = [SpeakerSegment("A", 0.0, 2.0), SpeakerSegment("B", 2.0, 4.0)]
     orchestrator.diarization_service.diarize = AsyncMock(return_value=turns)
     with (
         patch("transcriber.orchestrator.is_diarization_available", return_value=True),
@@ -240,3 +243,10 @@ async def test_a_whole_file_call_reports_no_number(db, tmp_path, monkeypatch, st
     monkeypatch.setenv("AUTOBOT_TRANSCRIBER_SEGMENTATION", "whole_file")
     await _run_of_two_turns(db, tmp_path)
     assert states == [("reading", None), ("separating", None), ("transcribing", None), ("saving", None)]
+
+
+@pytest.mark.asyncio
+async def test_a_result_already_in_hand_is_not_reported_as_transcribed_again(db, tmp_path, states):
+    """The provider returned the whole file without speakers and separation found no turns: nothing runs twice."""
+    await _run_of_two_turns(db, tmp_path, turns=[], diarizes=True)
+    assert states == [("reading", None), ("transcribing", None), ("separating", None), ("saving", None)]

@@ -6269,6 +6269,16 @@
       "empty": "Aún no hay grabaciones.",
       "emptyHint": "Suba un archivo de audio o vídeo para empezar a transcribir.",
       "viewTranscript": "Ver transcripción",
+      "progress": {
+        "label": "Progreso del procesamiento",
+        "percent": "{percent} %",
+        "stage": {
+          "reading": "Leyendo el audio",
+          "separating": "Separando hablantes",
+          "transcribing": "Transcribiendo",
+          "saving": "Guardando"
+        }
+      },
       "status": {
         "pending": "Pendiente",
         "processing": "Procesando",

@@ -267,12 +267,17 @@ class TranscriberOrchestrator:
             return await draft_per_turn(self.provider_registry, wav_path, separation, route, session)
         if failure is not None:
             raise failure  # no turns to try instead
-        only = session if local_only else None
-        with transcribing_whole_file():
-            whole = whole or await self.provider_registry.transcribe_with_fallback(wav_path, routing, only)
+        whole = await self._whole_file(wav_path, routing, session if local_only else None, whole)
         if provider_diarizes(whole.provider, whole.segments):
             return draft_from_provider(whole.provider, whole.segments)
         return draft_from_whole_file(whole.provider, whole.segments, separation)
+
+    async def _whole_file(self, wav_path: str, routing: str, only: ExternalSession | None, whole):
+        """The whole-file result: *whole* when a provider already returned one, else transcribed now (#18746)."""
+        if whole is None:
+            with transcribing_whole_file():
+                whole = await self.provider_registry.transcribe_with_fallback(wav_path, routing, only)
+        return whole
 
     def _turn_route(self, recording: dict, wav_path: str, routing: str, language: str | None):
         """A language the user asked for holds for every turn; otherwise each turn is heard (#23663)."""

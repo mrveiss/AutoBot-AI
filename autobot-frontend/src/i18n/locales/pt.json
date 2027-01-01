@@ -5470,6 +5470,15 @@
       "empty": "Ainda não há gravações.",
       "emptyHint": "Carregue um ficheiro de áudio ou vídeo para começar a transcrever.",
       "viewTranscript": "Ver transcrição",
+      "progress": {
+        "label": "Progresso do processamento",
+        "stage": {
+          "reading": "A ler o áudio",
+          "separating": "A separar os oradores",
+          "transcribing": "A transcrever",
+          "saving": "A guardar"
+        }
+      },
       "status": {
         "pending": "Pendente",
         "processing": "A processar",
