@@ -652,7 +652,7 @@ function getNodeColor(type: string): string {
     implementation: getCssVar('--chart-cyan', '#06b6d4'),
     chat_session: getCssVar('--chart-blue', '#3b82f6')
   }
-  return ownValue(colorMap, type, getCssVar('--text-tertiary', '#6b7280'))
+  return ownValue(colorMap, type, '') || getCssVar('--text-tertiary', '#6b7280')
 }
 
 /**

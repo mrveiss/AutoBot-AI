@@ -24,7 +24,14 @@ from api.source_scope import require_source_id, source_scoped_prefix
 from autobot_shared.embedding_model import EmbeddingUnavailableError, raise_if_embedding_refused
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client, get_redis_client
-from autobot_shared.security.path_validator import PROJECT_ALLOWED_ROOTS, validate_path
+from autobot_shared.security.path_validator import (
+    PROJECT_ALLOWED_ROOTS,
+    opens_as_named,
+    opens_within,
+    validate_path,
+    validate_project_path,
+)
+from autobot_shared.security.redaction import sanitize_log_value
 from autobot_shared.singleton_factory import lazy_singleton
 from code_embedding_generator import get_code_embedding_generator
 from constants.ttl_constants import TTL_1_HOUR, TTL_24_HOURS
@@ -277,9 +284,8 @@ class NPUCodeSearchAgent(StandardizedAgent):
 
     async def handle_index_directory(self, request: AgentRequest) -> Dict[str, Any]:
         """Handle directory indexing action"""
-        directory = request.payload["directory"]
+        directory = str(validate_project_path(request.payload["directory"]))
         force_reindex = request.payload.get("force_reindex", False)
-
         stats = await self.index_codebase(directory, force_reindex, source_id=request.payload.get("source_id"))
         return {"indexing_stats": stats}
 
@@ -317,9 +323,7 @@ class NPUCodeSearchAgent(StandardizedAgent):
 
     def _is_ignored_dir(self, dirname: str) -> bool:
         """Check if directory should be ignored (Issue #334 - extracted helper)."""
-        if dirname.startswith("."):
-            return True
-        return dirname in _IGNORED_DIRS  # Issue #380: use module constant
+        return dirname.startswith(".") or dirname in _IGNORED_DIRS  # Issue #380: use module constant
 
     def _is_supported_file(self, filename: str) -> bool:
         """Check if file has supported extension (Issue #334 - extracted helper)."""
@@ -332,19 +336,21 @@ class NPUCodeSearchAgent(StandardizedAgent):
         indexed = 0
         skipped = 0
         for file in files:
-            if not self._is_supported_file(file):
+            path = os.path.join(root, file)
+            if not (self._is_supported_file(file) and opens_within(path, root_path)):
                 skipped += 1
+                if self._is_supported_file(file) and not opens_as_named(path):
+                    self.logger.debug("Skipped, read under another spelling: %s", sanitize_log_value(path))
                 continue
-            file_path = os.path.join(root, file)
-            relative_path = os.path.relpath(file_path, root_path)
+            relative_path = os.path.relpath(path, root_path)
             try:
-                await self._index_file(file_path, relative_path, root_path, source_id)
+                await self._index_file(path, relative_path, root_path, source_id)
                 indexed += 1
                 if indexed % 100 == 0:
                     self.logger.info("Indexed %s files...", indexed)
             except Exception as e:
                 errors.append(f"{relative_path}: {str(e)}")
-                self.logger.error("Failed to index %s: %s", file_path, e)
+                self.logger.error("Failed to index %s: %s", path, e)
         return indexed, skipped
 
     def _scope(self, source_id: str | None) -> str:
@@ -370,12 +376,7 @@ class NPUCodeSearchAgent(StandardizedAgent):
         await asyncio.to_thread(self.redis_client.setex, index_key, TTL_24_HOURS, json.dumps(metadata))
 
     def _build_index_result(
-        self,
-        indexed_files: int,
-        skipped_files: int,
-        errors: list,
-        execution_time: float,
-        index_key: str,
+        self, indexed_files: int, skipped_files: int, errors: list, execution_time: float, index_key: str
     ) -> Dict[str, Any]:
         """Build indexing result dict (Issue #398: extracted)."""
         return {
@@ -414,6 +415,8 @@ class NPUCodeSearchAgent(StandardizedAgent):
         errors: list = []
 
         try:
+            if not opens_as_named(root_path):
+                raise ValueError("Path is outside allowed directories")
             root_path = str(validate_path(root_path, allowed_roots=PROJECT_ALLOWED_ROOTS))
             self.logger.info("Starting codebase indexing: %s", root_path)
             index_key = self._get_index_key(root_path, source_id)
@@ -776,7 +779,7 @@ class NPUCodeSearchAgent(StandardizedAgent):
         start_time = time.time()
 
         try:
-            reader = await cache_reader(search_type, principal)
+            principal, reader = await cache_reader(search_type, principal)
             args = (query, search_type, language, source_id, reader)
             cache_key = None if reader is None else self._get_search_cache_key(*args)
             cached = await self._cached_results(cache_key, start_time)
@@ -825,7 +828,8 @@ class NPUCodeSearchAgent(StandardizedAgent):
         file_path = os.path.join(element.get("root_path", ""), element["file_path"])
         if language and not self._file_matches_language(file_path, language):
             return None
-        content_lines = await self._get_file_context(file_path, element["line_number"])
+        root_path = element.get("root_path") or ""
+        content_lines = await self._get_file_context(file_path, element["line_number"], root_path=root_path)
         return NpuCodeSearchResult(
             file_path=file_path,
             content=element.get("context", ""),
@@ -866,13 +870,9 @@ class NPUCodeSearchAgent(StandardizedAgent):
             return []
 
         try:
-            file_path = str(validate_path(file_path, allowed_roots=PROJECT_ALLOWED_ROOTS))
-            async with aiofiles.open(file_path, "r", encoding="utf-8", errors="ignore") as f:
-                content = await f.read()
+            file_path, content = await self._read_indexed(file_path, file_data.get("root_path") or "")
             lines = content.splitlines()
             return self._search_lines_for_query(lines, query, file_path, file_language)
-        except OSError as e:
-            self.logger.error("Failed to read file %s: %s", file_path, e)
         except Exception as e:
             self.logger.error("Error processing file %s: %s", file_path, e)
         return []
@@ -939,13 +939,9 @@ class NPUCodeSearchAgent(StandardizedAgent):
             return []
 
         try:
-            file_path = str(validate_path(file_path, allowed_roots=PROJECT_ALLOWED_ROOTS))
-            async with aiofiles.open(file_path, "r", encoding="utf-8", errors="ignore") as f:
-                content = await f.read()
+            file_path, content = await self._read_indexed(file_path, file_data.get("root_path") or "")
             lines = content.splitlines()
             return self._search_lines_regex(lines, pattern, query, file_path, file_language)
-        except OSError as e:
-            self.logger.error("Failed to read file %s: %s", file_path, e)
         except Exception as e:
             self.logger.error("Error processing file %s: %s", file_path, e)
         return []
@@ -1037,13 +1033,9 @@ class NPUCodeSearchAgent(StandardizedAgent):
             return []
 
         try:
-            file_path = str(validate_path(file_path, allowed_roots=PROJECT_ALLOWED_ROOTS))
-            async with aiofiles.open(file_path, "r", encoding="utf-8", errors="ignore") as f:
-                content = await f.read()
+            file_path, content = await self._read_indexed(file_path, file_data.get("root_path") or "")
             lines = content.splitlines()
             return self._search_lines_semantic(lines, query, query_words, file_path, file_language)
-        except OSError as e:
-            self.logger.error("Failed to read file %s: %s", file_path, e)
         except Exception as e:
             self.logger.error("Error processing file %s: %s", file_path, e)
         return []
@@ -1235,14 +1227,21 @@ class NPUCodeSearchAgent(StandardizedAgent):
         detected_language = language_name_for_extension(file_ext)
         return detected_language == language
 
-    async def _get_file_context(self, file_path: str, line_number: int, context_size: int = 3) -> List[str]:
+    async def _read_indexed(self, file_path: str, root_path: str | None) -> tuple[str, str]:
+        """Read the file an index entry names, if it still opens within *root_path* (#12358); else ``ValueError``."""
+        if not opens_within(file_path, root_path):
+            raise ValueError("The file no longer opens as it was indexed")
+        file_path = str(validate_path(file_path, allowed_roots=PROJECT_ALLOWED_ROOTS))
+        async with aiofiles.open(file_path, "r", encoding="utf-8", errors="ignore") as f:
+            return file_path, await f.read()
+
+    async def _get_file_context(
+        self, file_path: str, line_number: int, context_size: int = 3, root_path: str | None = None
+    ) -> List[str]:
         """Get context lines around a specific line number"""
         try:
-            file_path = str(validate_path(file_path, allowed_roots=PROJECT_ALLOWED_ROOTS))
-            async with aiofiles.open(file_path, "r", encoding="utf-8", errors="ignore") as f:
-                content = await f.read()
-                lines = content.splitlines(keepends=True)
-
+            _, content = await self._read_indexed(file_path, root_path)
+            lines = content.splitlines(keepends=True)
             return self._get_context_lines(lines, line_number - 1, context_size)
 
         except OSError as e:

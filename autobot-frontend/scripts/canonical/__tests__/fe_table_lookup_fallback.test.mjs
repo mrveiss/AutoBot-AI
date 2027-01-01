@@ -29,6 +29,8 @@ describe("fe-table-lookup-fallback (#24005)", () => {
     ["a ref", "const m = ref<Record<string, string[]>>({})\nm.value[id] || []"],
     ["a computed table", "const m = computed(() => ({\n  a: t('a'),\n}))\nm.value[k] ?? k"],
     ["a table from another file, by its name", "ICONS[kind] ?? 'x'"],
+    ["a table reduced from a list", "const ICONS = ['a', 'b'].reduce((t, k) => ({ ...t, [k]: k }), {})\nICONS[kind] ?? 'x'"],
+    ["a table reduced behind a comment", "const ICONS = ['a'] /* labels */ .reduce(build, {})\nICONS[kind] ?? 'x'"],
     ["the operator on the next line", "const m = { a: 1 }\nm[k]\n  ?? 0"],
     ["a key with a call or an index", "const m = { a: 1 }\nm[k.toLowerCase()] ?? 0\nm[ks[0]] ?? 0", 2],
     ["a cast", "const m = { a: 1 }\n(m as Record<string, number>)[k] ?? 0"],
@@ -41,6 +43,8 @@ describe("fe-table-lookup-fallback (#24005)", () => {
   it.each([
     ["the helper", "const m = { a: 1 }\nownValue(m, k, 0)"],
     ["an array", "const list = [1, 2]\nlist[i] ?? 0"],
+    ["a list with an upper-case name", "const ROWS: readonly Row[] = [first]\nROWS[i] ?? 0"],
+    ["a nested list over several lines", "const ROWS = Object.freeze([\n  ['a]', b[0]], // ]\n])\nROWS[row] ?? null"],
     ["a list from a computed body", "const rows = computed(() => {\n  return items.value\n})\nrows.value[i] ?? null"],
     ["a list of records", "const rows: Record<string, unknown>[] = []\nrows[i] ?? null"],
     ["a list of nested records", "const rows = ref<Record<string, Array<string>>[]>([])\nrows.value[i] ?? null"],

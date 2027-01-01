@@ -107,6 +107,10 @@ describe('the words of an alert and a badge are readable on their own tint (#240
     expect(rule('BaseBadge', `.aui-badge--${status}`)).toContain(`--aui-badge-text: var(--aui-color-${status}-text);`)
   })
 
+  it('names the error alert in the rule that it shares with the critical one', () => {
+    expect(SOURCES['../BaseAlert.vue']).toMatch(/\.aui-alert--error,\s*\.aui-alert--critical\s*\{\s*--aui-alert-color:/)
+  })
+
   it('uses them for the words', () => {
     expect(rule('BaseAlert', '.aui-alert')).toContain('\n  color: var(--aui-alert-text);')
     expect(rule('BaseBadge', '.aui-badge--subtle')).toContain('\n  color: var(--aui-badge-text);')

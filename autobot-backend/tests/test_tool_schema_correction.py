@@ -17,150 +17,19 @@ Covers:
 
 from __future__ import annotations
 
-import dataclasses
-import importlib.util
-import sys
-import time
-import types
-import uuid
 from collections import deque
-from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-# ---------------------------------------------------------------------------
-# Minimal stubs required so tool_handler.py can be loaded in isolation.
-#
-# tool_handler imports at module level:
-#   from async_chat_workflow import WorkflowMessage
-#   from utils.errors import RepairableException
-#   from chat_workflow.llm_handler import _emit_*
-#   from chat_workflow.session_handler import _emit_*
-#
-# We load tool_handler via importlib (bypassing chat_workflow/__init__.py,
-# which triggers a metaclass conflict in the test environment) and stub its
-# direct imports before executing the module.
-# ---------------------------------------------------------------------------
-
-_BACKEND_ROOT = Path(__file__).parent.parent  # autobot-backend/
-
-
-def _simple_stub(name: str, **attrs: object) -> MagicMock:
-    """Register a plain MagicMock as *name* if not already present.
-
-    ``attrs`` are applied ONLY to a stub this call creates.  When *name* is
-    already in ``sys.modules`` it is very likely the real module — imported by
-    an earlier test on the same xdist worker — and rebinding attributes on it
-    would leak permanently into every test that runs afterwards (#13223).
-    Such a module is therefore returned untouched.
-    """
-    existing = sys.modules.get(name)
-    if existing is not None:
-        return existing  # type: ignore[return-value]
-    mod = MagicMock()
-    for attr, value in attrs.items():
-        setattr(mod, attr, value)
-    sys.modules[name] = mod
-    return mod
-
-
-def _pkg_stub(name: str) -> types.ModuleType:
-    """Register a lightweight package stub (needs __path__ for dotted imports)."""
-    if name in sys.modules:
-        return sys.modules[name]  # type: ignore[return-value]
-    mod = types.ModuleType(name)
-    mod.__path__ = []  # type: ignore[attr-defined]
-    mod.__package__ = name
-    _attr = MagicMock()
-    mod.__getattr__ = lambda attr: _attr  # type: ignore[attr-defined]
-    sys.modules[name] = mod
-    return mod
-
-
-# Build WorkflowMessage as a real dataclass (not a MagicMock) so tests can
-# inspect .type and .metadata attributes.
-if "async_chat_workflow" not in sys.modules:
-
-    @dataclasses.dataclass
-    class _WM:
-        type: str
-        content: str
-        id: str = dataclasses.field(default_factory=lambda: str(uuid.uuid4()))
-        timestamp: float = dataclasses.field(default_factory=time.time)
-        metadata: dict = dataclasses.field(default_factory=dict)
-
-    _wf_mod = types.ModuleType("async_chat_workflow")
-    _wf_mod.WorkflowMessage = _WM  # type: ignore[attr-defined]
-    _wf_mod.AsyncChatWorkflow = MagicMock  # type: ignore[attr-defined]
-    sys.modules["async_chat_workflow"] = _wf_mod
-
-# utils.errors is deliberately NOT stubbed (#13223).  utils/errors.py has no
-# imports of its own and utils/__init__.py is a bare docstring, so the real
-# module always loads — there is no import cost or cycle to avoid.  The former
-# stub rebound RepairableException to builtin Exception on the *real* module
-# object and never restored it, which broke every later test on the same worker
-# that constructed RepairableException with keyword arguments.
-
-# chat_workflow package stub — must exist before chat_workflow.llm_handler /
-# chat_workflow.session_handler sub-stubs are registered.  We use a real
-# ModuleType with __path__ so Python treats it as a package.
-_cw_pkg = _pkg_stub("chat_workflow")
-if not _cw_pkg.__dict__.get("__path__"):
-    # Only a stub we just created has an empty __path__; if the real package is
-    # already imported its __path__ is correct and must not be overwritten.
-    _cw_pkg.__path__ = [str(_BACKEND_ROOT / "chat_workflow")]  # type: ignore[attr-defined]
-
-# Sub-module stubs for the two imports tool_handler pulls in at module level.
-# The emitter mocks are attached by _simple_stub only when it creates the stub —
-# if the real handler modules are already imported they keep their real emitters,
-# which the tests that exercise them patch on chat_workflow.tool_handler anyway.
-_simple_stub(
-    "chat_workflow.llm_handler",
-    _emit_before_tool_execute=AsyncMock(return_value=True),
-    _emit_after_tool_execute=AsyncMock(side_effect=lambda t, r, s, m, **_kw: r),
-    _emit_tool_error=AsyncMock(return_value=None),
+# The real modules: nothing here replaces a sys.modules entry or a package attribute (#13224).
+import services.mcp_dispatch  # noqa: F401 -- binds the attribute patch() resolves below
+from chat_workflow.tool_handler import (
+    _DEFAULT_SCHEMA_RETRIES,
+    _format_schema_validation_errors,
+    _try_mcp_dispatch,
+    validate_tool_arguments,
 )
-_simple_stub(
-    "chat_workflow.session_handler",
-    _emit_approval_received=AsyncMock(return_value=None),
-    _emit_approval_required=AsyncMock(return_value=None),
-)
-
-# services.mcp_dispatch is imported lazily (local import) inside
-# _try_mcp_dispatch.  Pre-register a stub package + module so patch() can
-# resolve "services.mcp_dispatch.get_mcp_dispatcher" correctly.
-_svc_pkg = _pkg_stub("services")
-_mcp_stub = _simple_stub("services.mcp_dispatch", get_mcp_dispatcher=MagicMock())
-if not _svc_pkg.__dict__.get("__path__"):
-    # Only a stub we just created has an empty __path__; if the real "services"
-    # package is already imported its __path__ is populated and must not be
-    # overwritten — mirrors the chat_workflow guard above (#13224). The write
-    # is load-bearing only in the fresh-stub case: without it, getattr() falls
-    # through to the stub's catch-all __getattr__, which hands mock.patch() an
-    # unrelated MagicMock instead of the module tool_handler's lazy import
-    # actually reads from sys.modules.
-    _svc_pkg.mcp_dispatch = _mcp_stub  # type: ignore[attr-defined]
-
-# Load tool_handler directly from its source file, bypassing __init__.py.
-_th_path = _BACKEND_ROOT / "chat_workflow" / "tool_handler.py"
-_spec = importlib.util.spec_from_file_location("chat_workflow.tool_handler", str(_th_path))
-assert _spec and _spec.loader, f"Could not locate tool_handler at {_th_path}"
-_th_mod = importlib.util.module_from_spec(_spec)
-_th_mod.__package__ = "chat_workflow"
-sys.modules["chat_workflow.tool_handler"] = _th_mod
-_spec.loader.exec_module(_th_mod)  # type: ignore[union-attr]
-
-# Expose tool_handler as an attribute of the chat_workflow package stub so
-# patch("chat_workflow.tool_handler.X") can resolve the dotted path correctly.
-_cw_pkg.tool_handler = _th_mod  # type: ignore[attr-defined]
-
-# Re-export the symbols under test.
-_DEFAULT_SCHEMA_RETRIES = _th_mod._DEFAULT_SCHEMA_RETRIES
-_format_schema_validation_errors = _th_mod._format_schema_validation_errors
-_try_mcp_dispatch = _th_mod._try_mcp_dispatch
-validate_tool_arguments = _th_mod.validate_tool_arguments
-
 
 # ---------------------------------------------------------------------------
 # Test helpers
@@ -302,8 +171,6 @@ _MCP_DISPATCH_MODULE = "services.mcp_dispatch"
 @pytest.fixture(autouse=True)
 def _line_one_for_schema_tests():
     """These tests are about schema retry; the AI-line decision has its own suite (#18430)."""
-    from chat_workflow.tool_handler import _try_mcp_dispatch
-
     with patch.dict(_try_mcp_dispatch.__globals__, {"enforce_ai_line": AsyncMock(return_value=None)}):
         yield
 

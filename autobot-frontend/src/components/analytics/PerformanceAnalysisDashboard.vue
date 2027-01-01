@@ -457,7 +457,7 @@ const categoryStats = computed(() => {
     if (!stats[issue.category]) {
       stats[issue.category] = { critical: 0, high: 0, medium: 0, low: 0, total: 0 }
     }
-    stats[issue.category][issue.impact]++
+    if (['critical', 'high', 'medium', 'low'].includes(issue.impact)) stats[issue.category][issue.impact]++
     stats[issue.category].total++
   })
 

@@ -19,6 +19,10 @@ All configuration is done via environment variables. Set these in your `.env` fi
 ### 1. Batch Size Configuration
 
 **Environment Variable**: `CODEBASE_INDEX_BATCH_SIZE`
+
+The size in use is lowered so that one write reports progress inside the watchdog window: at most
+`AUTOBOT_INDEXING_PROGRESS_TIMEOUT` x `AUTOBOT_INDEXING_MIN_WRITE_RATE` / 3, divided by the number of parallel
+batches (500 items with the defaults).
 **Default**: `5000`
 **Range**: `1000` - `10000` (recommended)
 

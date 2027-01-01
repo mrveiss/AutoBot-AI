@@ -352,7 +352,7 @@ ASSET_EXTENSIONS: Set[str] = {
 # =============================================================================
 
 # Directories to completely skip (no analysis value)
-SKIP_DIRS: Set[str] = {
+SKIP_DIRS: Set[str] = {"code-sources"} | {  # managed checkouts: each is scanned only as its own root
     "node_modules",
     ".git",
     "__pycache__",

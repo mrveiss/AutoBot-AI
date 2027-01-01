@@ -127,3 +127,21 @@ def test_the_parents_import_path_cannot_break_the_child(monkeypatch: pytest.Monk
         )
         assert done.returncode == 0, done.stderr
     assert str(poison) not in done.stdout
+
+
+@pytest.mark.parametrize("failure", [subprocess.TimeoutExpired("child", 1), KeyboardInterrupt()])
+def test_a_surviving_group_does_not_replace_what_is_already_raised(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, failure: BaseException
+) -> None:
+    def wait(self, timeout=None):
+        raise failure
+
+    def survives(proc):
+        proc.kill()
+        raise stub_table.ProcessGroupSurvivedError(proc.pid)
+
+    monkeypatch.setattr(stub_table.subprocess.Popen, "wait", wait)
+    monkeypatch.setattr(stub_table, "stop_process_group", survives)
+
+    with pytest.raises(type(failure)):
+        stub_table._run_in_own_group([sys.executable, "-c", "pass"], tmp_path, dict(os.environ))

@@ -79,9 +79,9 @@
                   <span class="source-name-text">{{ source.name }}</span>
                   <!-- GH#11129: LLC project label per source row -->
                   <span
-                    v-if="projectLabels?.[source.id]"
+                    v-if="ownValue(projectLabels ?? {}, source.id, '')"
                     class="source-project-label"
-                  >{{ projectLabels![source.id] }}</span>
+                  >{{ ownValue(projectLabels ?? {}, source.id, '') }}</span>
                 </div>
                 <div class="source-meta">
                   <span v-if="source.repo" class="source-repo">{{ source.repo }}</span>

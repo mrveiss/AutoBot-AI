@@ -5,7 +5,7 @@ description: Verify documented capabilities against codebase — extract claims 
 
 # Claims Audit
 
-Regenerates `docs/verification.md` and `docs/verification-inventory.json` by walking the repo's documented capabilities and verifying each has a wired endpoint, test, or service definition.
+Brings `docs/verification-inventory.json` up to date and regenerates `docs/verification.md` from it, by walking the repo's documented capabilities and verifying each has a wired endpoint, test, or service definition.
 
 Run this after any significant feature addition, deletion, or docs change to keep the verification artifact current.
 
@@ -42,7 +42,7 @@ For each claim, record:
 }
 ```
 
-Load existing inventory from `docs/verification-inventory.json` as a baseline. Merge new claims; preserve IDs of existing entries.
+Load existing inventory from `docs/verification-inventory.json` as a baseline. `verify_claims.py` corrects the source lines of existing entries and lists the rest in `claims-review.json`: new claims, statuses the search disagrees with, and text it no longer finds. It never adds a claim or changes a status. Decide on each, then edit the inventory; preserve IDs of existing entries.
 
 ### Phase 2 — Verify each claim
 
@@ -107,7 +107,7 @@ python3 file_issues.py --repo OWNER/NAME --inventory-path ../../../docs/verifica
 - **Title:** `"discovery(docs): <claim text> not verified"`
 - **Labels:** `tech-debt`, `docs`
 - **Body:** Finding, evidence, impact, suggested fix, related links
-- **Duplicate detection:** Searches GitHub before filing to avoid duplicates
+- **Duplicate detection:** Looks through open and closed issues for one with exactly this title
 
 ## Output format
 
