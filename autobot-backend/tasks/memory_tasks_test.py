@@ -174,7 +174,10 @@ class TestAsyncUpdateGraph:
     async def test_existing_entity_gets_observations_not_a_duplicate(self):
         graph = self._graph(created=False)
         result = await self._run(graph, [{"name": "Redis", "type": "service", "properties": {"v": 7}}], [])
-        graph.add_observations.assert_awaited_once_with(entity_name="Redis", observations=["v: 7"])
+        graph.add_observations.assert_awaited_once_with(
+            entity_name="Redis", observations=["v: 7"], chat_id="sess-1", entity_id="e1"
+        )
+        graph.record_chat_writer.assert_awaited_once_with({"id": "e1", "name": "Redis"}, "sess-1")
         graph.create_entity.assert_not_awaited()
         assert result["entities_written"] == 1
 

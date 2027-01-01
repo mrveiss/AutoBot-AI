@@ -90,6 +90,7 @@ def _make_graph():
     class FakeGraph(EntityOperationsMixin, RelationOperationsMixin, QueryOperationsMixin):
         def __init__(self):
             self.redis_client = MagicMock()
+            self.record_chat_writer = AsyncMock(return_value=True)  # #23904: a hand write notes its writer
             self.knowledge_base = None
             self.search_cache = {}
             self.embedding_cache = {}

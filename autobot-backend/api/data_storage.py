@@ -20,6 +20,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from api.chat_memory_cleanup import CHAT_KEPT, kept_facts_notice
 from api.conversation_delete_audit import audited_conversation_delete
 from api.data_storage_categories import (
     LEGACY_TRANSCRIPTS_CATEGORY,
@@ -482,6 +483,9 @@ async def delete_conversation(
         )
         if not files_deleted and not errors and not attachments:
             raise HTTPException(status_code=404, detail=f"Conversation not found: {conversation_id}")
+        notice = kept_facts_notice(memory_cleanup)
+        if notice and CHAT_KEPT not in errors:  # the notice says the chat was deleted; not a plain success
+            errors.append(notice)
 
         return {
             "conversation_id": conversation_id,

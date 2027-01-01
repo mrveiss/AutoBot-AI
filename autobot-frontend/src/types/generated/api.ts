@@ -64510,6 +64510,18 @@ export interface components {
             past_questions_deleted: number;
             /** Past Questions Error */
             past_questions_error?: string | null;
+            /**
+             * Graph Facts Deleted
+             * @default 0
+             */
+            graph_facts_deleted: number;
+            /**
+             * Graph Facts Kept
+             * @default 0
+             */
+            graph_facts_kept: number;
+            /** Graph Facts Error */
+            graph_facts_error?: string | null;
         } & {
             [key: string]: unknown;
         };

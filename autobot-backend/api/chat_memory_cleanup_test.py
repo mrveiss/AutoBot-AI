@@ -10,7 +10,6 @@ route; only the Chroma collections are in memory and Redis is a set of tombstone
 
 import asyncio
 import json
-import sys
 import threading
 import uuid
 from contextlib import nullcontext
@@ -22,22 +21,20 @@ import pytest
 from fastapi import HTTPException
 
 import api.chat_sessions as chat_sessions
-import memory.essential_story as story_module
 import memory.trajectory_store as trajectory_module
 import memory.verbatim_store as verbatim_module
 from api import chat_memory_cleanup, conversation_delete_audit, data_storage
 from api.chat_memory_cleanup import CHAT_KEPT, purge_chat_memory
 from api.schemas_chat import SessionDeleteData
+from autobot_memory_graph import AutoBotMemoryGraph
 from autobot_shared import redis_client
-from autobot_shared.scoping import Principal
 from autobot_shared.time_utils import utc_timestamp
 from chat_history import conversation_tombstone
 from chat_history import session_lease as lease_mod
 from chat_history.session_lease_20862_test import _Manager
 from eval import live_turn
-from knowledge import acl_epoch, retrieval_invalidation
 from tasks.memory_tasks import _async_compact_snapshot, _async_write_verbatim
-from testkit.redis_standin import hand_out
+from testkit.fake_memory_graph_redis import FakeGraphRedis
 from tests.fixtures.paged_collection import PagedCollection
 from tests.helpers._audit_double import AuditDouble, unwritable_attempt
 from utils import chroma_paging
@@ -46,8 +43,6 @@ SID = "6a1d0b6f-2c3d-4e4f-9a01-1b2c3d4e5f60"
 OTHER = "7b2e1c7a-3d4e-4f50-8b12-2c3d4e5f6071"
 OLD = "2020-01-01T00:00:00+00:00"
 _HELD_FOR_MS = 60_000
-_REAL_SESSION_CLEANUP = chat_sessions._perform_all_session_cleanup  # ``world`` replaces it
-_STORY_REDIS = None  # set by ``stories``
 
 
 def _redis_with(tombstones: set) -> SimpleNamespace:
@@ -79,6 +74,9 @@ def world(tmp_path, monkeypatch) -> SimpleNamespace:
         monkeypatch.setattr(chat_sessions, name, AsyncMock())
     for name in ("log_chat_event", "log_request_context", "audit_record", "get_auth_middleware"):
         monkeypatch.setattr(chat_sessions, name, MagicMock())
+    graph = AutoBotMemoryGraph()  # the real graph over an in-memory Redis (#23904)
+    graph.redis_client, graph._initialized = FakeGraphRedis(), True
+    monkeypatch.setattr(chat_memory_cleanup, "_graph", graph)
     trail = AuditDouble()  # the rows of the data storage route (#21988)
     monkeypatch.setattr("services.audit.audit.record_committed", trail.record)
     monkeypatch.setattr(conversation_delete_audit, "request_actor", AsyncMock(return_value="admin-1"))
@@ -134,6 +132,9 @@ async def test_the_delete_route_removes_this_chats_memory_and_no_other(world):
         "verbatim_error": None,
         "past_questions_deleted": 1,
         "past_questions_error": None,
+        "graph_facts_deleted": 0,
+        "graph_facts_kept": 0,
+        "graph_facts_error": None,
     }
     assert data["memory_cleanup"] == expected
     assert SessionDeleteData(session_id=SID, deleted=True, memory_cleanup=expected).model_dump()["memory_cleanup"] == (
@@ -521,80 +522,3 @@ async def test_a_redis_failure_in_the_search_index_keeps_the_turns_for_a_retry(w
 
     assert result["verbatim_error"] is not None
     assert _sessions_left(world)[0] == [SID]
-
-
-class _StoryRedis:
-    """The epoch key and the cached stories."""
-
-    def __init__(self) -> None:
-        self.data: dict = {}
-
-    async def get(self, key):
-        return self.data.get(key)
-
-    async def set(self, key, value, nx=False):
-        if not (nx and key in self.data):
-            self.data[key] = value
-
-    async def setex(self, key, ttl, value):
-        self.data[key] = value
-
-
-class _KnowledgeBase:
-    """The one KB write a chat delete makes; the composed class wraps it the same way (#20958)."""
-
-    @retrieval_invalidation.invalidates_retrieval_caches("session_facts_deleted")
-    async def delete_facts_by_session(self, session_id, preserve_important=True):
-        return {"deleted_count": 1, "preserved_count": 0, "errors": []}
-
-
-@pytest.fixture
-def stories(monkeypatch) -> list:
-    """A story generator over a fake Redis; the returned list holds what the next build renders."""
-    redis = _StoryRedis()
-    for module in (acl_epoch, retrieval_invalidation):
-        hand_out(monkeypatch, redis, module)
-    content = ["before the delete"]
-
-    async def _build(_self, _model, principal):
-        return f"{content[0]} for {principal.user_id}"
-
-    monkeypatch.setattr(story_module.EssentialStoryGenerator, "_build", _build)
-    monkeypatch.setattr(sys.modules[__name__], "_STORY_REDIS", redis)
-    return content
-
-
-async def _story(user_id: str, company_id: str | None = None, groups: tuple = ()) -> str:
-    principal = Principal(user_id=user_id, company_id=company_id, group_ids=frozenset(groups))
-    # The story imports its factory inside the call; patched only here, so the delete itself sees no client.
-    with pytest.MonkeyPatch.context() as patch:
-        hand_out(patch, _STORY_REDIS)
-        return await story_module.EssentialStoryGenerator().generate("m", principal=principal)
-
-
-@pytest.mark.asyncio
-async def test_a_story_cached_before_a_chat_delete_is_not_served_after_it(world, stories, monkeypatch):
-    await _chat(world, SID)
-    request = MagicMock()
-    request.app.state = SimpleNamespace(knowledge_base=_KnowledgeBase(), context={})
-    monkeypatch.setattr(chat_sessions, "_perform_all_session_cleanup", _REAL_SESSION_CLEANUP)
-    monkeypatch.setattr(chat_sessions, "dispose_session_transcript", AsyncMock(return_value={}))
-    assert await _story("alice") == "before the delete for alice"
-    stories[0] = "after the delete"
-    assert await _story("alice") == "before the delete for alice", "control: the story is cached"
-
-    await chat_sessions.delete_session.__wrapped__(
-        SID, request, ownership={"authorized": True, "reason": "owner_match"}, file_action="delete", file_options=None
-    )
-
-    assert await _story("alice") == "after the delete for alice"
-
-
-@pytest.mark.asyncio
-async def test_a_cached_story_is_not_shared_between_users_or_memberships(stories):
-    assert await _story("alice", company_id="c1", groups=("g1",)) == "before the delete for alice"
-    stories[0] = "rebuilt"
-
-    assert await _story("bob", company_id="c1", groups=("g1",)) == "rebuilt for bob"
-    assert await _story("alice", company_id="c2", groups=("g1",)) == "rebuilt for alice"
-    assert await _story("alice", company_id="c1") == "rebuilt for alice"

@@ -54,7 +54,10 @@ CLAIM_AND_WRITE_LUA = """
 local existing = redis.call('GET', KEYS[1])
 -- ARGV[3] .. existing builds a key inside the script: not Redis-Cluster-safe; no cluster is used.
 if existing and redis.call('EXISTS', ARGV[3] .. existing) == 1 then
-    return existing
+    -- one claimed for deletion no longer owns the name (#23904)
+    if redis.call('JSON.GET', ARGV[3] .. existing, '$.metadata.deleting') == '[]' then
+        return existing
+    end
 end
 redis.call('SET', KEYS[1], ARGV[1])
 redis.call('JSON.SET', KEYS[2], '$', ARGV[2])
@@ -68,19 +71,25 @@ def name_index_key(name: str) -> str:
     return f"memory:entity_name:{digest}"
 
 
+def entity_is_claimed(entity: Dict[str, Any]) -> bool:
+    """True when a chat delete has claimed *entity*: it is going, and no name may lead to it (#23904)."""
+    return isinstance((entity.get("metadata") or {}).get("deleting"), str)
+
+
 async def indexed_entity(graph: AutoBotMemoryGraphCore, name: str) -> Dict[str, Any] | None:
-    """The entity the name index points at, or None. Redis errors raise."""
+    """The entity the name index points at, or None (also when it is claimed). Redis errors raise."""
     claimed = await graph.redis_client.get(name_index_key(name))
     if not claimed:
         return None
-    return await graph.redis_client.json().get(f"{ENTITY_KEY_PREFIX}{decode_redis_value(claimed)}")
+    entity = await graph.redis_client.json().get(f"{ENTITY_KEY_PREFIX}{decode_redis_value(claimed)}")
+    return None if entity and entity_is_claimed(entity) else entity
 
 
 async def adopt_legacy_entity(graph: AutoBotMemoryGraphCore, name: str) -> Dict[str, Any] | None:
     """Index an exact-name entity that predates the index. The lookup is strict: it raises."""
     # Name-index maintenance, not a read for a caller: the owner check happens in get_or_create.
     legacy = await graph.get_entity(entity_name=name, strict=True, owner=UNSCOPED_ALL_USERS)
-    if not legacy or legacy.get("_resolution") != "exact":
+    if not legacy or legacy.get("_resolution") != "exact" or entity_is_claimed(legacy):
         return None
     await graph.redis_client.set(name_index_key(name), legacy["id"], nx=True)
     return await indexed_entity(graph, name) or legacy

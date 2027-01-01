@@ -14,3 +14,6 @@ class MemoryCleanupResult(BaseModel):
     verbatim_error: str | None = None
     past_questions_deleted: int = 0
     past_questions_error: str | None = None
+    graph_facts_deleted: int = 0
+    graph_facts_kept: int = 0
+    graph_facts_error: str | None = None

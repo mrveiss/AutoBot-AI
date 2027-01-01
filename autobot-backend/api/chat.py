@@ -24,7 +24,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from api.chat_citations import retrieve_citations
-from api.chat_memory_cleanup import memory_cleanup_of
+from api.chat_memory_cleanup import kept_facts_notice, memory_cleanup_of
 from api.chat_response_metadata import ai_stack_reply_metadata, reply_metadata_of, thinking_metadata_of
 from api.chat_sessions import delete_session as _canonical_delete_session
 from api.chat_sessions import list_user_sessions, log_request_context, resolve_company_scope
@@ -1593,8 +1593,7 @@ async def delete_chat_by_id(
     request_id = generate_request_id()
     log_request_context(request, "delete_chat_by_id", request_id)
 
-    # One delete implementation: the canonical route owns ordering, cleanup and audit
-    # (#18316), and a missing session surfaces as its not-found error.
+    # One delete implementation (#18316): the canonical route owns ordering, cleanup, audit and "not found".
     canonical = await _canonical_delete_session(
         session_id=chat_id,
         request=request,
@@ -1609,7 +1608,8 @@ async def delete_chat_by_id(
         content={
             "success": True,
             "data": {"session_id": chat_id, "deleted": True, **memory_cleanup_of(canonical)},
-            "message": "Chat deleted successfully",
+            "message": kept_facts_notice(memory_cleanup_of(canonical).get("memory_cleanup"))
+            or "Chat deleted successfully",
             "request_id": request_id,
         },
     )

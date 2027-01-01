@@ -97,15 +97,26 @@ async def _upsert_graph_entity(graph, entity: dict, session_id: str, owner) -> N
     """
     name = entity.get("name", "")
     observations = [f"{k}: {v}" for k, v in (entity.get("properties") or {}).items()]
-    _, created = await graph.get_or_create_entity(
-        entity_type=entity.get("type", "unknown"),
-        name=name,
-        observations=observations,
-        metadata={"session_id": session_id},
-        owner=owner,  # #18825: the session owner, so scoped reads can see what this task wrote
-    )
-    if not created and observations:
-        await graph.add_observations(entity_name=name, observations=observations)
+    from autobot_memory_graph.chat_provenance import chat_metadata
+
+    for _attempt in range(2):  # an entity claimed by a chat delete refuses the write; the next one is new
+        stored, created = await graph.get_or_create_entity(
+            entity_type=entity.get("type", "unknown"),
+            name=name,
+            observations=observations,
+            metadata=chat_metadata(session_id),
+            owner=owner,  # #18825: the session owner, so scoped reads can see what this task wrote
+        )
+        if created:
+            return
+        if await graph.record_chat_writer(stored, session_id):  # #23904: this chat wrote it too
+            break
+    else:
+        raise RuntimeError("the entity is being deleted")
+    if observations:  # by id: the entity the claim returned
+        await graph.add_observations(
+            entity_name=name, observations=observations, chat_id=session_id, entity_id=stored["id"]
+        )
 
 
 MAX_REPORTED_GRAPH_FAILURES = 20
@@ -139,7 +150,8 @@ async def _write_graph_relations(graph, relations: list, session_id: str, failur
                 from_entity=relation.get("source", ""),
                 to_entity=relation.get("target", ""),
                 relation_type=relation.get("relation_type", "related_to"),
-                metadata={**(relation.get("properties") or {}), "session_id": session_id},
+                metadata=relation.get("properties") or {},
+                chat_id=session_id,
             )
             written += 1
         except Exception as rel_exc:
@@ -162,14 +174,21 @@ async def _async_update_graph(
     """
     from autobot_memory_graph import AutoBotMemoryGraph
     from autobot_memory_graph.owner_scope import OwnerScope
+    from chat_history.conversation_tombstone import chat_was_deleted
 
     owner = OwnerScope.for_user(user_id, org_id)  # fails closed before any connection is opened
+    deleted = await chat_was_deleted(session_id)  # #23904
     graph = AutoBotMemoryGraph()
     await graph.initialize()
+    if deleted:  # a retry after a failed take-back ends up here, and finishes it
+        await graph.forget_chat(session_id, [owner.user_id])
+        return {"status": "skipped", "entities_written": 0, "relations_written": 0}
 
     failures: list = []
     entities_written = await _write_graph_entities(graph, entities, session_id, failures, owner)
     relations_written = await _write_graph_relations(graph, relations, session_id, failures)
+    if await chat_was_deleted(session_id):  # deleted meanwhile; a failure raises, and the task retries
+        await graph.forget_chat(session_id, [owner.user_id])
     entities_failed = len(entities) - entities_written
     relations_failed = len(relations) - relations_written
 

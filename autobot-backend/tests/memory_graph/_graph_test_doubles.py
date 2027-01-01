@@ -18,6 +18,7 @@ from typing import Dict, List
 from autobot_memory_graph.owner_scope import OwnerScope, entity_visible, require_scope
 from autobot_memory_graph.property_graph import PropertyGraph
 from autobot_memory_graph.property_graph_mixin import PropertyGraphMixin
+from testkit.fake_redis_pipeline import FakeAsyncPipeline
 
 #: Owner id stamped on the harness entities (#18825); the wiring test's tenant uses the same id.
 HARNESS_OWNER_ID = "11111111-1111-1111-1111-111111111111"
@@ -109,6 +110,11 @@ class FakeRedis:
         else:
             stop += 1
         return [m.encode("utf-8") if isinstance(m, str) else m for m in sorted_members[start:stop]]
+
+    # ---- transaction ----
+
+    def pipeline(self, transaction: bool = True) -> FakeAsyncPipeline:
+        return FakeAsyncPipeline(self, transaction=transaction)
 
     # ---- generic ----
 

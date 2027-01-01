@@ -8,6 +8,7 @@ from typing import Any, Dict, List
 
 from autobot_memory_graph.owner_scope import OwnerScope, OwnerScopeRequired
 from autobot_shared.logging_manager import get_logger
+from chat_history.conversation_tombstone import chat_was_deleted
 from chat_history.owner_keys import graph_owner_from_metadata
 
 logger = get_logger(__name__)
@@ -42,8 +43,11 @@ async def create_entity_on_missing(
 ) -> None:
     """Create the conversation entity for a session that has none, stamped with its owner.
 
-    The create-on-missing path used to drop the owner metadata (#18825).
+    The create-on-missing path used to drop the owner metadata (#18825). A deleted chat gets
+    no new entity (#23904): an update still running for it would bring one back.
     """
+    if await chat_was_deleted(session_id):
+        return
     entity_metadata = {
         "session_id": session_id,
         "title": name or session_id,

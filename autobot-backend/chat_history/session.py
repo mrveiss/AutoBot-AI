@@ -608,7 +608,7 @@ class SessionMixin(SessionLockMixin):
             observations = self._build_memory_graph_observations(metadata, current_time)
 
             try:
-                await self.memory_graph.add_observations(entity_name=entity_name, observations=observations)
+                await self.memory_graph.add_observations(entity_name, observations, chat_id=session_id)
                 logger.debug("Updated Memory Graph entity for session: %s", session_id)
 
             except (ValueError, RuntimeError) as e:

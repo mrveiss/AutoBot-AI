@@ -186,6 +186,8 @@ class PropertyGraphMixin:
         bidirectional: bool = False,
         strength: float = 1.0,
         metadata: Dict[str, Any] | None = None,
+        *,
+        chat_id: str | None = None,
     ) -> Dict[str, Any]:
         """Create relation in the standard store AND mirror into PropertyGraph."""
         relation = await super().create_relation(  # type: ignore[misc]
@@ -195,6 +197,7 @@ class PropertyGraphMixin:
             bidirectional=bidirectional,
             strength=strength,
             metadata=metadata,
+            chat_id=chat_id,
         )
         if relation:
             # #13452: label the property-graph edge with the type that was
@@ -205,8 +208,9 @@ class PropertyGraphMixin:
             # canonicalises the index later.
             edge_label = relation.get("type", relation_type).upper()
             edge_props: Dict[str, Any] = {"strength": str(strength)}
-            if metadata:
-                for k, v in metadata.items():
+            stored_metadata = relation.get("metadata") or {}
+            if stored_metadata:
+                for k, v in stored_metadata.items():
                     if isinstance(v, (str, int, float, bool)):
                         edge_props[k] = v
             try:

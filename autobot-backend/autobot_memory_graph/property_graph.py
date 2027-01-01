@@ -222,6 +222,20 @@ class PropertyGraph:
             return None
         return _deserialize_props(raw)
 
+    async def _unlink_edge(self, edge_id: str, relation: str, node_id: str) -> None:
+        """Remove one edge of *node_id*, both ends and its hash, in one MULTI: all of it or none."""
+        raw = await self._redis.hgetall(_edge_key(edge_id))
+        edge = _deserialize_props(raw) if raw else {}
+        from_id, to_id = edge.get("from") or node_id, edge.get("to") or node_id
+        member = f"{relation}\x00{edge_id}"
+        pipe = self._redis.pipeline(transaction=True)
+        pipe.zrem(_adj_out_key(from_id, relation), edge_id)
+        pipe.srem(_adj_out_all_key(from_id), member)
+        pipe.zrem(_adj_in_key(to_id, relation), edge_id)
+        pipe.srem(_adj_in_all_key(to_id), member)
+        pipe.delete(_edge_key(edge_id))
+        await pipe.execute()
+
     async def delete_node(self, node_id: str) -> bool:
         """
         Delete a node and all its edges (both directions).
@@ -236,34 +250,14 @@ class PropertyGraph:
         if not raw:
             return False
 
-        existing = _deserialize_props(raw)
-        await self._deindex_properties(node_id, existing)
+        await self._deindex_properties(node_id, _deserialize_props(raw))
+        for adjacency in (_adj_out_all_key(node_id), _adj_in_all_key(node_id)):
+            for member in await self._redis.smembers(adjacency):
+                relation, edge_id = decode_redis_value(member).split("\x00", 1)
+                await self._unlink_edge(edge_id, relation, node_id)
+            await self._redis.delete(adjacency)
+        # The node goes last: a retry after a failure finds it and finishes its edges (#23904).
         await self._redis.delete(_node_key(node_id))
-
-        # Remove all outgoing edges
-        all_out_key = _adj_out_all_key(node_id)
-        out_members = await self._redis.smembers(all_out_key)
-        for member in out_members:
-            relation, edge_id = decode_redis_value(member).split("\x00", 1)
-            await self._delete_edge_by_id(edge_id, node_id, relation)
-
-        await self._redis.delete(all_out_key)
-
-        # Remove all incoming edges
-        all_in_key = _adj_in_all_key(node_id)
-        in_members = await self._redis.smembers(all_in_key)
-        for member in in_members:
-            relation, edge_id = decode_redis_value(member).split("\x00", 1)
-            edge_raw = await self._redis.hgetall(_edge_key(edge_id))
-            if edge_raw:
-                edge = _deserialize_props(edge_raw)
-                from_id = edge.get("from", "")
-                if from_id:
-                    await self._redis.zrem(_adj_out_key(from_id, relation), edge_id)
-                    await self._redis.srem(_adj_out_all_key(from_id), f"{relation}\x00{edge_id}")
-            await self._redis.delete(_edge_key(edge_id))
-
-        await self._redis.delete(all_in_key)
         logger.debug("delete_node: %s (and its edges)", node_id)
         return True
 

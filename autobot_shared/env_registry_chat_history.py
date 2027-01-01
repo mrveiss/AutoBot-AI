@@ -391,3 +391,16 @@ register_env_var(
         component="chat",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CHAT_KEPT_FACTS_TTL",
+        type=int,
+        default=86400,
+        description=(
+            "Seconds the memory graph remembers which entries a deleted chat gave up and that stay (#23904), so a "
+            "repeated delete still counts them. Removed earlier once the delete is answered. Clamped to 60-604800."
+        ),
+        component="chat",
+    )
+)

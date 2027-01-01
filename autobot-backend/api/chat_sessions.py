@@ -893,7 +893,7 @@ async def _cleanup_terminal_sessions(request: Request, session_id: str) -> dict:
 # api/chat_sessions_delete_cleanup.py -- split out, not added here, because
 # this file was already at scripts/check_python_file_size.py's recorded
 # ceiling. See that module's docstring for why.
-from api.chat_memory_cleanup import memory_purged_for_delete, purge_memory_after_delete
+from api.chat_memory_cleanup import kept_facts_notice, memory_purged_for_delete, purge_memory_after_delete
 from api.chat_sessions_delete_cleanup import _cleanup_chat_knowledge_context, _cleanup_knowledge_base_facts
 from api.chat_sessions_delete_files import _handle_conversation_files, files_transferred_for_delete
 from api.legacy_transcript_disposal import (  # #18293: delete first, owner-verified transcript removal
@@ -992,7 +992,7 @@ def _build_delete_session_response(
             "knowledge_context_cleanup": knowledge_context_cleanup_result,
             "memory_cleanup": memory_cleanup_result,
         },
-        message="Session deleted successfully",
+        message=kept_facts_notice(memory_cleanup_result) or "Session deleted successfully",
         request_id=request_id,
     )
 

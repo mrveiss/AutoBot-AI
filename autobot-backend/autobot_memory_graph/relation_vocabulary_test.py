@@ -183,6 +183,7 @@ class TestMemoryGraphRoundTrip:
         json_ops.set = AsyncMock()
         graph.redis_client = Mock()
         graph.redis_client.json = Mock(return_value=json_ops)
+        graph.record_chat_writer = AsyncMock(return_value=True)  # #23904: a relation write notes its writer
         return graph, json_ops
 
     async def test_write_stores_the_canonical_spelling(self):
@@ -272,6 +273,7 @@ class TestPropertyGraphMirrorLabel:
         graph = AutoBotMemoryGraph()
         graph._initialized = True
         graph.redis_client = Mock()
+        graph.record_chat_writer = AsyncMock(return_value=True)  # #23904
         graph._resolve_entity_ids = AsyncMock(return_value=("id-a", "id-b"))
         graph._store_outgoing_relation = AsyncMock()
         graph._store_incoming_relation = AsyncMock()
