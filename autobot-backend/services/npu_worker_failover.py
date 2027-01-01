@@ -16,41 +16,60 @@ from autobot_shared.logging_manager import get_logger
 logger = get_logger(__name__)
 
 
+#: One step, so a task is never in no set and no queue: a process that stops before it leaves the task in the worker's
+#: SET for the next round. The SET is emptied last and asked first, so of several processes one moves the task. A
+#: script is not rolled back, hence the queue first: when that write fails, nothing has changed.
+#: KEYS: worker SET, task hash, queue to move to, running ZSET. ARGV: task ID, score, task data ("" leaves it).
+_MOVE_TASK = """
+if redis.call('SISMEMBER', KEYS[1], ARGV[1]) == 0 then
+    return 0
+end
+redis.call('ZADD', KEYS[3], ARGV[2], ARGV[1])
+if ARGV[3] ~= '' then
+    redis.call('HSET', KEYS[2], ARGV[1], ARGV[3])
+end
+redis.call('ZREM', KEYS[4], ARGV[1])
+redis.call('SREM', KEYS[1], ARGV[1])
+return 1
+"""
+
+
 async def move_tasks_of_worker(redis: Any, tasks_key: str, queue_name: str, worker_id: str, max_retries: int) -> int:
     """Move each task in the worker's SET once, over all backend processes; how many this call moved.
 
-    Only that SET is read: the global running ZSET holds the tasks of live workers too (#2985). Taking a task out of
-    the SET is what claims it, so of several processes that see the worker dead, one moves it.
+    Only that SET is read: the global running ZSET holds the tasks of live workers too (#2985). A task that could not
+    be moved stays in the SET, and the next round tries it again.
     """
     moved = 0
     for task_id in await redis.smembers(tasks_key):
-        if await redis.srem(tasks_key, task_id):
-            await _migrate_running_task(redis, task_id, queue_name, max_retries)
-            moved += 1
+        try:
+            moved += await _move_running_task(redis, tasks_key, task_id, queue_name, max_retries)
+        except Exception as e:
+            logger.error("Failed to migrate task %s during failover: %s", task_id, e)
     if moved:
         logger.info("Failover: moved %d tasks of worker %s", moved, worker_id)
     return moved
 
 
-async def _migrate_running_task(redis: Any, task_id: str, queue_name: str, max_retries: int) -> None:
-    """Move one task from running back to pending, or to failed once its retries are used up (#1769)."""
+async def _move_running_task(redis: Any, tasks_key: str, task_id: str, queue_name: str, max_retries: int) -> int:
+    """Move one task from running back to pending, or to failed once its retries are used up (#1769); 1 if moved."""
     tasks_hash = f"{queue_name}:tasks"
-    try:
-        raw = await redis.hget(tasks_hash, task_id)
-        task_data = json.loads(raw) if raw else {}
-        metadata = task_data.get("metadata") or {}
-        retry_count = metadata.get("retry_count", 0) + 1
-
-        await redis.zrem(f"{queue_name}:running", task_id)
-
-        if retry_count <= max_retries:
-            metadata["retry_count"] = retry_count
-            task_data["metadata"] = metadata
-            await redis.hset(tasks_hash, task_id, json.dumps(task_data))
-            await redis.zadd(f"{queue_name}:pending", {task_id: int(time.time())})
-            logger.info("Failover: re-queued task %s (retry %d/%d)", task_id, retry_count, max_retries)
-        else:
-            await redis.zadd(f"{queue_name}:failed", {task_id: int(time.time())})
-            logger.warning("Failover: task %s exceeded max_retries (%d), moved to failed", task_id, max_retries)
-    except Exception as e:
-        logger.error("Failed to migrate task %s during failover: %s", task_id, e)
+    raw = await redis.hget(tasks_hash, task_id)
+    task_data = json.loads(raw) if raw else {}
+    metadata = task_data.get("metadata") or {}
+    retry_count = metadata.get("retry_count", 0) + 1
+    retried = retry_count <= max_retries
+    updated = ""
+    if retried:
+        metadata["retry_count"] = retry_count
+        task_data["metadata"] = metadata
+        updated = json.dumps(task_data)
+    target = f"{queue_name}:pending" if retried else f"{queue_name}:failed"
+    keys = (tasks_key, tasks_hash, target, f"{queue_name}:running")
+    if not await redis.eval(_MOVE_TASK, len(keys), *keys, task_id, int(time.time()), updated):
+        return 0  # another process moved it
+    if retried:
+        logger.info("Failover: re-queued task %s (retry %d/%d)", task_id, retry_count, max_retries)
+    else:
+        logger.warning("Failover: task %s exceeded max_retries (%d), moved to failed", task_id, max_retries)
+    return 1

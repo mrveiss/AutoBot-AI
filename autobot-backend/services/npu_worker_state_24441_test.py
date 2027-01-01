@@ -6,12 +6,14 @@
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
+import fakeredis
 import pytest
 
 from models.npu_models import WorkerStatus
 from services import npu_worker_manager
+from services.npu_worker_probe_record import ProbeTurns
 from testkit.npu_worker_manager_state import WORKER_ID, manager_of, probe_record, seen_online
 
 WORKER_URL = "http://worker"
@@ -163,6 +165,16 @@ async def test_one_process_probes_a_worker_and_the_others_see_its_run():
     assert (await probe_record(second))["failures"] == "3"  # not six
     assert (await _shown(second))[0] is WorkerStatus.DEGRADED
     second._worker_clients[WORKER_ID].run_inference.assert_not_called()
+
+
+async def test_a_turn_stays_held_over_a_refresh_that_redis_did_not_answer():
+    turns, redis = ProbeTurns(), fakeredis.FakeAsyncRedis()
+    assert await turns.take(redis, WORKER_ID, {}) is True
+
+    with patch.object(redis, "eval", AsyncMock(side_effect=ConnectionError())):
+        assert await turns.take(redis, WORKER_ID, {}) is False  # not known to be held: no probe now
+
+    assert await turns.take(redis, WORKER_ID, {}) is True  # the key names this process, which kept the turn
 
 
 async def test_a_released_turn_goes_to_another_process_which_counts_on():

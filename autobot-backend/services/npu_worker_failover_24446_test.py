@@ -13,6 +13,7 @@ import pytest
 
 from models.npu_models import LoadBalancingConfig, WorkerStatus
 from services import npu_worker_manager
+from services.npu_worker_failover import move_tasks_of_worker
 from testkit.npu_worker_manager_state import WORKER_ID, manager_of, seen_online
 
 WORKER_URL = "http://worker"
@@ -121,3 +122,19 @@ async def test_the_tasks_move_once_however_many_processes_and_rounds():
     await _round(first)
 
     assert await _queued(first) == (0, 1, 1)
+
+
+@pytest.mark.parametrize("max_retries", [3, 0])
+async def test_a_move_that_fails_in_the_middle_keeps_the_task_and_is_not_counted(max_retries):
+    manager = await _with_a_task(manager_of(_client(), WORKER_URL))
+    redis = manager.redis_client
+    target = f"{_QUEUE}:{'pending' if max_retries else 'failed'}"
+    await redis.set(target, "not a queue")  # the write to the queue fails inside the move
+
+    assert await move_tasks_of_worker(redis, _TASKS, _QUEUE, WORKER_ID, max_retries) == 0
+    assert await redis.scard(_TASKS) == 1 and await redis.zcard(f"{_QUEUE}:running") == 1
+
+    await redis.delete(target)
+    assert await move_tasks_of_worker(redis, _TASKS, _QUEUE, WORKER_ID, max_retries) == 1
+    assert await redis.scard(_TASKS) == 0 and await redis.zcard(f"{_QUEUE}:running") == 0
+    assert await redis.zcard(target) == 1

@@ -144,7 +144,8 @@ class ProbeTurns:
             return True
         if worker_id not in self._leases:
             self._leases[worker_id] = _turn_lease(redis, worker_id, defaults)
-        return await self._leases[worker_id].update_leadership()
+        # a Redis call that fails leaves a held turn held: the key still names this process, which could not retake it
+        return await self._leases[worker_id].hold_or_refresh() is True
 
     async def release(self, worker_id: str | None = None) -> None:
         """Give up one worker's turn, or all of them."""
