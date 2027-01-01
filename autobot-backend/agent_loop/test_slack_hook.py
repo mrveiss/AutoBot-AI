@@ -126,7 +126,8 @@ class TestGetSlackHookWithToken:
     @contextmanager
     def _slack_env(self, *, token: str = slack_bot_token(), notifications: str = "", approvals: str = ""):
         """Patch the SSOT config values get_slack_hook reads and the integration
-        classes _SlackHook builds.
+        class _SlackHook builds. The config classes stay real: a module first imported
+        while one is replaced would be built on the replacement and stay cached.
 
         The config object is instantiated once at import, so patching os.environ does
         NOT propagate to config.slack_* — the values must be patched on config directly.
@@ -136,7 +137,6 @@ class TestGetSlackHookWithToken:
             patch.object(slack_hook_module.config, "slack_bot_token", token),
             patch.object(slack_hook_module.config, "slack_notifications_channel", notifications),
             patch.object(slack_hook_module.config, "slack_approvals_channel", approvals),
-            patch("integrations.base.IntegrationConfig", MagicMock()),
             patch("integrations.slack_integration.SlackNotificationIntegration", fake_integration_cls),
         ):
             yield fake_integration_cls
