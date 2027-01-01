@@ -31,6 +31,8 @@ from redis.exceptions import RedisError, WatchError
 from autobot_shared.content_digest import content_digest
 from autobot_shared.redis_utils import decode_redis_value
 
+#: The scope whose tools check the person who minted the token (#22437).
+CODE_SCOPE = "code"
 _INDEX_KEY = "mcp:tokens:index"
 #: Marks the value under a token id as a digest. An older value is a bare secret, which never holds a colon.
 _DIGEST_MARK = "sha256:"
