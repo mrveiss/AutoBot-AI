@@ -264,6 +264,35 @@ class AsyncServiceContainer:
         """Add shutdown hook"""
         self._shutdown_hooks.append(hook)
 
+    async def _shutdown_service(self, service_name: str) -> None:
+        """Run one service's shutdown hook and close it; a failure is logged, not raised."""
+        try:
+            descriptor = self._services.get(service_name)
+            if not descriptor or not descriptor.instance:
+                return
+
+            instance = descriptor.instance
+
+            # Run shutdown hook if exists
+            if "on_shutdown" in descriptor.lifecycle_hooks:
+                hook = descriptor.lifecycle_hooks["on_shutdown"]
+                if inspect.iscoroutinefunction(hook):
+                    await hook(instance)
+                else:
+                    hook(instance)
+
+            # Call close method if exists
+            if hasattr(instance, "close") and callable(instance.close):
+                if inspect.iscoroutinefunction(instance.close):
+                    await instance.close()
+                else:
+                    instance.close()
+
+            logger.info("Shutdown service: %s", service_name)
+
+        except Exception as e:
+            logger.error("Error shutting down service %s: %s", service_name, e)
+
     async def shutdown_all_services(self) -> None:
         """Shutdown all services in reverse order"""
         # Run shutdown hooks first
@@ -276,40 +305,16 @@ class AsyncServiceContainer:
             except Exception as e:
                 logger.warning("Shutdown hook error: %s", e)
 
-        # A build still under way is waited for: it must not store its instance after the clear below.
-        for name in list(self._services):
-            pending = self._init_flight.live(name)
-            if pending:
-                await self._init_flight.wait(pending)
-
-        # Shutdown services in reverse initialization order
-        for service_name in reversed(list(self._initialized_services)):
-            try:
-                descriptor = self._services.get(service_name)
-                if not descriptor or not descriptor.instance:
-                    continue
-
-                instance = descriptor.instance
-
-                # Run shutdown hook if exists
-                if "on_shutdown" in descriptor.lifecycle_hooks:
-                    hook = descriptor.lifecycle_hooks["on_shutdown"]
-                    if inspect.iscoroutinefunction(hook):
-                        await hook(instance)
-                    else:
-                        hook(instance)
-
-                # Call close method if exists
-                if hasattr(instance, "close") and callable(instance.close):
-                    if inspect.iscoroutinefunction(instance.close):
-                        await instance.close()
-                    else:
-                        instance.close()
-
-                logger.info("Shutdown service: %s", service_name)
-
-            except Exception as e:
-                logger.error("Error shutting down service %s: %s", service_name, e)
+        # A build under way is waited for, and what it stores is shut down too: nothing may store after the clear.
+        done: set = set()
+        while True:
+            await self._init_flight.drain()
+            waiting = [name for name in reversed(list(self._initialized_services)) if name not in done]
+            if not waiting:  # no await between here and the clear
+                break
+            for service_name in waiting:
+                done.add(service_name)
+                await self._shutdown_service(service_name)
 
         # Clear all caches
         self._instances.clear()

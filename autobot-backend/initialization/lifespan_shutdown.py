@@ -487,6 +487,7 @@ async def stop_redis_dependent_loops(report: "_ShutdownReport") -> None:
     try:
         import services.npu_worker_manager as _npu_wm
 
+        await _npu_wm.get_worker_manager.drain()  # a set-up under way starts the loops when it ends
         manager = _npu_wm.get_worker_manager.peek()
         if manager is not None:
             await manager.stop_health_monitoring()

@@ -86,13 +86,17 @@ async def _build_agent() -> "IntelligentAgent":
 _agent = async_lazy_singleton(_build_agent)
 
 
-async def get_agent() -> "IntelligentAgent":
-    """The shared intelligent agent, built on first use; 503 while it cannot be built."""
+async def _agent_or_503(obtain) -> "IntelligentAgent":
     try:
-        return await _agent()
+        return await obtain()
     except Exception as e:
         logger.error("Failed to initialize intelligent agent: %s", e)
         raise HTTPException(status_code=503, detail="Intelligent agent initialization failed")
+
+
+async def get_agent() -> "IntelligentAgent":
+    """The shared intelligent agent, built on first use; 503 while it cannot be built."""
+    return await _agent_or_503(_agent)
 
 
 # Router - no prefix needed as it's added when mounting
@@ -235,8 +239,7 @@ async def reload_agent(
 
     Issue #744: Requires admin authentication.
     """
-    await _agent.reset()
-    await get_agent()
+    await _agent_or_503(_agent.reload)
 
     return {"status": "reloaded", "message": "Agent reloaded successfully"}
 

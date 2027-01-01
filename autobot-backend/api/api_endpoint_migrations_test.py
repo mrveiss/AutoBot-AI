@@ -7265,8 +7265,7 @@ class TestBatch79IntelligentAgentMigrations(unittest.TestCase):
         from api.intelligent_agent import reload_agent
 
         source = inspect.getsource(reload_agent)
-        self.assertIn("await _agent.reset()", source)
-        self.assertIn("await get_agent()", source)
+        self.assertIn("await _agent_or_503(_agent.reload)", source)
 
     # Endpoint 5: websocket_stream (Mixed Pattern)
     def test_websocket_stream_decorator_present(self):

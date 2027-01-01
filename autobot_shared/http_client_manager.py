@@ -135,8 +135,8 @@ class HTTPClientManager:
 
         if self._session is None or self._session.closed:
             await self._session_flight.run(None, self._open_session)
-
-        assert self._session is not None  # _create_session() always sets it
+        if self._session is None:  # close() ran after the setup and before this caller resumed
+            raise RuntimeError("HTTPClientManager has been closed")
         return self._session
 
     async def _open_session(self) -> None:

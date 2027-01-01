@@ -439,6 +439,7 @@ get_agent_client = async_lazy_singleton(_build_agent_client)
 
 async def cleanup_agent_client():
     """Clean up the client if one was built; never builds one."""
+    await get_agent_client.drain()  # a client still being set up is cleaned up too
     client = get_agent_client.peek()
     if client:
         await client.cleanup()

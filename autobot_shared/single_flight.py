@@ -16,6 +16,7 @@ is the caller's job.
 * Every unfinished task is strongly held, also after :meth:`SingleFlight.forget`, so it cannot be collected
   mid-run.
 * :meth:`SingleFlight.forget` makes later callers start fresh (after a write); current waiters are not touched.
+* :meth:`SingleFlight.drain` waits until nothing runs (before a close), the forgotten tasks too.
 * A task that is finished, or belongs to another event loop (tests, Celery), is replaced, never awaited.
 * Threads: an instance is meant for one event loop at a time. Loops on several threads never share a task and
   never raise from the bookkeeping, but they take the slot from each other, which costs extra rebuilds.
@@ -82,6 +83,19 @@ class SingleFlight(Generic[K, T]):
         if task is None or task.done() or task.get_loop() is not asyncio.get_running_loop():
             return None
         return task
+
+    def unfinished(self) -> list[asyncio.Task[T]]:
+        """Every task of this loop still running, the forgotten ones too."""
+        loop = asyncio.get_running_loop()
+        return [task for task in self._waiters if not task.done() and task.get_loop() is loop]
+
+    async def drain(self) -> None:
+        """Return once nothing runs, what started meanwhile included. Cancels nothing and counts as no waiter.
+
+        With nothing running it returns without yielding, so the caller may close or clear right after it.
+        """
+        while tasks := self.unfinished():
+            await asyncio.wait(tasks)
 
     def forget(self, key: K) -> None:
         """Empty *key*'s slot: later callers start a new task. The old one still finishes for its waiters."""

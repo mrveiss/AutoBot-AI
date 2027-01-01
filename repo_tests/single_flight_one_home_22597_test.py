@@ -306,14 +306,15 @@ def _publishes_early(fn: ast.FunctionDef | ast.AsyncFunctionDef, module_names: s
     assigns = [n for n in nodes if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None]
     for node in sorted(assigns, key=lambda n: n.lineno):
         targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-        if not (isinstance(node.value, ast.Call) or getattr(node.value, "id", None) in built):
+        value = node.value.value if isinstance(node.value, ast.Await) else node.value  # an awaited constructor
+        if not (isinstance(value, ast.Call) or getattr(value, "id", None) in built):
             continue
         names = {t.id for t in targets if isinstance(t, ast.Name)}
         built |= names
         for target in targets:
             slot = _shared_slot(target, global_names, module_names, not _SETUP.match(fn.name))
             if slot and slot in tested:
-                published.append((names | {slot, getattr(node.value, "id", slot)}, node.lineno))
+                published.append((names | {slot, getattr(value, "id", slot)}, node.lineno))
     calls = [c for n in nodes if isinstance(n, ast.Await) for c in ast.walk(n) if isinstance(c, ast.Call)]
     for call in calls:
         if not (isinstance(call.func, ast.Attribute) and _SETUP.match(call.func.attr)):
@@ -406,8 +407,14 @@ _EARLY_MEMBER = (
 )
 
 
+_EARLY_AWAITED = (
+    "class C:\n    async def get(self):\n        if self._client is None:\n            self._client = await make()\n"
+    "            await self._client.initialize()\n        return self._client\n"
+)
+
+
 def test_the_early_publish_detector_flags_each_planted_getter() -> None:
-    for source in (_EARLY_GLOBAL, _EARLY_ALIAS, _EARLY_DICT, _EARLY_CLASS, _EARLY_MEMBER):
+    for source in (_EARLY_GLOBAL, _EARLY_ALIAS, _EARLY_DICT, _EARLY_CLASS, _EARLY_MEMBER, _EARLY_AWAITED):
         assert early_publishers_in(source) == ["get"], source
 
 

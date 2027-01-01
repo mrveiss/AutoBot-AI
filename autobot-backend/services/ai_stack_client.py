@@ -745,6 +745,7 @@ get_ai_stack_client = async_lazy_singleton(_connect_ai_stack_client)
 
 async def close_ai_stack_client() -> None:
     """Close global AI Stack client."""
+    await get_ai_stack_client.drain()  # a client still connecting is closed too
     client = get_ai_stack_client.peek()
     if client:
         await client.close()

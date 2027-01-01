@@ -365,8 +365,8 @@ async def test_an_orchestrator_the_sync_accessor_built_is_initialised_before_it_
 
 
 @pytest.mark.asyncio
-async def test_a_new_sqlite_pool_serves_its_first_callers_without_deadlocking(tmp_path):
-    """The first use held the pool lock while each new connection took it again."""
+async def test_a_new_sqlite_pool_serves_its_first_callers(tmp_path):
+    """One pool for concurrent first callers, and two connections from it without waiting on the pool lock."""
     from utils import async_database_pool as module
 
     path = str(tmp_path / "pool.db")

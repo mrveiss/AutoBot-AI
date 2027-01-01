@@ -234,6 +234,17 @@ class _AsyncSlot:
             return self.instance
         return await self._flight.run(None, functools.partial(self._build, args, kwargs))
 
+    async def drain(self) -> None:
+        """Return once no build is under way; what it published stays."""
+        await self._flight.drain()
+
+    async def reload(self) -> Any:
+        """A fresh instance. The builds under way end first, so two never run at once."""
+        if pending := self._flight.unfinished():
+            await asyncio.wait(pending)
+        self.instance = None  # no await up to the join: reloads that waited together share one build
+        return await self.get((), {})
+
     def drop(self, instance: Any = None) -> None:
         """Forget any in-flight build and set the cached instance (``None`` clears it)."""
         self.instance = instance
@@ -248,6 +259,10 @@ class AsyncSingleton(Protocol[T_co]):
     def peek(self) -> T_co | None: ...
 
     async def reset(self) -> None: ...
+
+    async def drain(self) -> None: ...
+
+    async def reload(self) -> T_co: ...
 
     def set_for_test(self, instance: Any) -> None: ...
 
@@ -272,6 +287,9 @@ def async_lazy_singleton(factory: Callable[..., Any]) -> AsyncSingleton[Any]:
     Arguments of ``get()`` go to the factory of the build that call starts; once an instance exists they are
     ignored. A factory function's parameters are the getter's signature.
 
+    To close or shut down, ``await get.drain()`` first and then act on ``get.peek()``: a build under way would
+    otherwise publish after the close. To replace the instance in production, ``await get.reload()``.
+
     Exposes ``peek()`` (cached instance or ``None``; never builds), ``await reset()`` (a coroutine: MUST be
     awaited; drops the instance and any in-flight build) and ``set_for_test(instance)``. Test seams only.
     """
@@ -290,5 +308,7 @@ def async_lazy_singleton(factory: Callable[..., Any]) -> AsyncSingleton[Any]:
     get.__signature__ = signature  # type: ignore[attr-defined]
     get.reset = _reset  # type: ignore[attr-defined]
     get.set_for_test = flight.drop  # type: ignore[attr-defined]
+    get.drain = flight.drain  # type: ignore[attr-defined]
+    get.reload = flight.reload  # type: ignore[attr-defined]
     get.peek = _mark_peek(lambda: flight.instance, errors)  # type: ignore[attr-defined]
     return cast("AsyncSingleton[Any]", get)

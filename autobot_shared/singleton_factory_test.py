@@ -420,3 +420,55 @@ class TestAsyncLazySingletonArguments:
 
         assert list(inspect.signature(async_lazy_singleton(with_args)).parameters) == ["client"]
         assert list(inspect.signature(async_lazy_singleton(Service)).parameters) == []
+
+
+class TestAsyncLazySingletonDrainAndReload:
+    """Closing and replacing an instance while a build is under way (#22597)."""
+
+    @staticmethod
+    def _held_factory():
+        """A factory that waits for ``release``; ``builds`` lists what it made, ``running`` the peak at once."""
+        release, builds, running = asyncio.Event(), [], {"now": 0, "most": 0}
+
+        async def factory():
+            running["now"] += 1
+            running["most"] = max(running["most"], running["now"])
+            await release.wait()
+            running["now"] -= 1
+            builds.append(object())
+            return builds[-1]
+
+        return factory, release, builds, running
+
+    @pytest.mark.asyncio
+    async def test_drain_returns_only_after_a_build_whose_caller_left(self):
+        factory, release, builds, _running = self._held_factory()
+        get = async_lazy_singleton(factory)
+        caller = asyncio.create_task(get())
+        await asyncio.sleep(0)
+        caller.cancel()
+        drain = asyncio.create_task(get.drain())
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert not drain.done()
+
+        release.set()
+        await asyncio.wait_for(drain, timeout=10)
+
+        assert get.peek() is builds[0]
+
+    @pytest.mark.asyncio
+    async def test_reloads_during_a_build_wait_for_it_and_share_one_new_build(self):
+        factory, release, builds, running = self._held_factory()
+        get = async_lazy_singleton(factory)
+        first = asyncio.create_task(get())
+        await asyncio.sleep(0)
+        reloads = [asyncio.create_task(get.reload()) for _ in range(5)]
+        await asyncio.sleep(0)
+        release.set()
+        results = await asyncio.wait_for(asyncio.gather(*reloads), timeout=10)
+
+        assert await first is builds[0]
+        assert len(builds) == 2 and running["most"] == 1
+        assert all(result is builds[1] for result in results)
+        assert get.peek() is builds[1]

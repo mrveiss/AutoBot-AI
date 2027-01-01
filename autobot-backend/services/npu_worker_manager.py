@@ -111,6 +111,7 @@ class NPUWorkerManager(AsyncInitializable):
         self._health_check_task: asyncio.Task | None = None
         self._running = False
         self._load_balancing_config = LoadBalancingConfig()
+        self._config_unread = False  # True: the file holds more than was loaded, so it is never overwritten
         self._failover_monitor_task: asyncio.Task | None = None
 
         # Issue #699: Track consecutive failures for exponential backoff
@@ -159,7 +160,9 @@ class NPUWorkerManager(AsyncInitializable):
         coroutine. Blocking file I/O is offloaded via `asyncio.to_thread`.
         """
         try:
+            self._config_unread = True
             if not await asyncio.to_thread(self.config_file.exists):
+                self._config_unread = False
                 logger.warning("Worker config file not found: %s", self.config_file)
                 await self._save_workers_to_config()
                 return
@@ -167,15 +170,14 @@ class NPUWorkerManager(AsyncInitializable):
             data = await asyncio.to_thread(self._read_config_file)
 
             # Load workers using helper (Issue #315: reduced nesting)
-            workers_data = data.get("workers", [])
-            for worker_data in workers_data:
-                self._parse_single_worker(worker_data)
+            parsed = [self._parse_single_worker(worker) for worker in data.get("workers") or []]
 
             # Load load balancing config
             lb_config = data.get("load_balancing", {})
             if lb_config:
                 self._load_balancing_config = LoadBalancingConfig(**lb_config)
 
+            self._config_unread = not all(parsed)
             logger.info("Loaded %s worker configurations", len(self._workers))
 
         except Exception as e:
@@ -183,6 +185,8 @@ class NPUWorkerManager(AsyncInitializable):
 
     async def _save_workers_to_config(self) -> None:
         """Save worker configurations to YAML file"""
+        if self._config_unread:
+            raise RuntimeError("Worker configuration was not read in full; fix the file and restart first")
         try:
             # Ensure config directory exists
             # Issue #358 - avoid blocking

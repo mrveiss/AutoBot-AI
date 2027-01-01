@@ -1055,6 +1055,7 @@ get_orchestrator = async_lazy_singleton(_initialized_orchestrator)
 
 async def shutdown_orchestrator():
     global _orchestrator_instance
+    await get_orchestrator.drain()  # a set-up under way would subscribe after this
     if _orchestrator_instance:
         await _orchestrator_instance.shutdown()
         _orchestrator_instance = None
@@ -1067,8 +1068,7 @@ _sync_instance_lock = __import__("threading").Lock()
 def get_orchestrator_sync() -> Orchestrator:
     """Return the shared Orchestrator singleton (sync-safe).
 
-    Issue #3393: sync accessor.  Use async get_orchestrator() when inside an
-    async context and the fully-initialised instance is needed.
+    Issue #3393: in async code that needs it initialised, use get_orchestrator().
     """
     global _orchestrator_instance
     if _orchestrator_instance is None:

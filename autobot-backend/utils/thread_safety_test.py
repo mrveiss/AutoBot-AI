@@ -60,14 +60,21 @@ class TestIntelligentAgentReloadThreadSafety:
 
     @pytest.mark.asyncio
     async def test_concurrent_reload_safety(self, monkeypatch):
-        """Concurrent reloads of the real endpoint leave one finished agent behind."""
+        """Concurrent reloads of the real endpoint never set up two agents at once, and share the set-up."""
         from api import intelligent_agent
+
+        running, most, built = 0, 0, []
 
         class _Agent:
             ready = False
 
             async def initialize(self):
+                nonlocal running, most
+                running += 1
+                most = max(most, running)
+                built.append(self)
                 await asyncio.sleep(0)
+                running -= 1
                 self.ready = True
                 return {"status": "success"}
 
@@ -80,8 +87,10 @@ class TestIntelligentAgentReloadThreadSafety:
         try:
             await asyncio.gather(*[intelligent_agent.reload_agent(admin_check=True) for _ in range(10)])
             first, second = await asyncio.gather(intelligent_agent.get_agent(), intelligent_agent.get_agent())
-            assert first is second
+            assert first is second is built[-1]
             assert first.ready
+            assert most == 1
+            assert len(built) == 2  # the first reload's set-up, then one shared by the nine that arrived during it
         finally:
             intelligent_agent._agent.set_for_test(None)
 
