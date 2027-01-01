@@ -124,3 +124,16 @@ async def test_a_permission_to_remove_one_word_does_not_remove_another(app):
 
     assert answer.status_code == 403, answer.text
     assert "ok autobot" in (await _call(app, "GET", "/words")).json()["wake_words"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "body", [b'{"confidence_threshold": 1.5}', b'{"confidence_threshold": -0.1}', b'{"cooldown_seconds": -1}']
+)
+async def test_a_number_out_of_range_is_refused_and_not_saved(app, body):
+    before = (await _call(app, "GET", "/config")).json()
+
+    answer = await _call(app, "PUT", "/config", body, _permission(slm_action.WAKE_WORD_CONFIG, body))
+
+    assert answer.status_code == 422, answer.text
+    assert (await _call(app, "GET", "/config")).json() == before
