@@ -45,7 +45,7 @@
   roles:
     - nodejs
     - nginx
-    - frontend_app
+    - frontend
   tags: ['frontend']
 
 # Backend VMs
