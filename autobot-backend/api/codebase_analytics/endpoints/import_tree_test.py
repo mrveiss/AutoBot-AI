@@ -297,6 +297,14 @@ class TestSubmodulesAndLocalNames:
         paths = ["pkg/__init__.py", "other/pkg/sub.py", "a.py"]
         assert self._targets(["pkg:sub"], "a.py", paths) == ["pkg/__init__.py"]
 
+    def test_in_a_source_with_two_roots_the_submodule_of_the_resolved_package_is_credited(self):
+        """``from utils import config`` under a service folder was credited to the package."""
+        own = ["backend/utils/__init__.py", "backend/utils/config.py", "backend/app.py"]
+        paths = ["tools/other/utils/config.py", *own]  # the unrelated file is listed first
+        assert self._targets(["utils:config"], "backend/app.py", paths) == ["backend/utils/config.py"]
+        without = ["tools/other/utils/config.py", "backend/utils/__init__.py", "backend/app.py"]
+        assert self._targets(["utils:config"], "backend/app.py", without) == ["backend/utils/__init__.py"]
+
     def test_a_relative_import_is_never_a_library(self):
         """``from . import types`` was read as the standard library's module."""
         mapping = import_tree._build_module_to_file_mapping_from_paths(["a.py", "types.py"])

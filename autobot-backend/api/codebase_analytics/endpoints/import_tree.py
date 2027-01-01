@@ -110,6 +110,19 @@ def _is_library(name: str, module_to_file: Dict[str, str]) -> bool:
     return name in COMMON_THIRD_PARTY and module_to_file.get(name) not in (f"{name}.py", f"{name}/__init__.py")
 
 
+def _in_package(package_file: str, name: str, module_to_file: Dict[str, str]) -> str | None:
+    """The full dotted name of *name* when it lies directly in the folder of *package_file* (#24541).
+
+    A source with several roots imports a package by a short name, so the submodule's file does not sit
+    at the imported path itself.
+    """
+    if not package_file.endswith("/__init__.py"):
+        return None
+    folder = package_file.removesuffix("/__init__.py")
+    full = f"{folder.replace('/', '.')}.{name}"
+    return full if module_to_file.get(full) in (f"{folder}/{name}.py", f"{folder}/{name}/__init__.py") else None
+
+
 def _from_target(level: int, module: str, name: str, rel_path: str, module_to_file: Dict[str, str]) -> str | None:
     """The module ``from <level dots><module> import name`` loads in *rel_path*.
 
@@ -124,10 +137,14 @@ def _from_target(level: int, module: str, name: str, rel_path: str, module_to_fi
         base = ".".join(parts[: len(parts) - level] + ([module] if module else []))
     dotted = f"{base}.{name}" if base else name
     library = not level and _is_library(base.split(".")[0], module_to_file)
-    # #24541: the file itself, not one elsewhere that only ends in the same names.
-    path = dotted.replace(".", "/")
-    if name != "*" and not library and module_to_file.get(dotted) in (f"{path}.py", f"{path}/__init__.py"):
-        return dotted
+    # #24541: the file itself, or one inside the package *base* resolves to; never one elsewhere that only
+    # ends in the same names.
+    if name != "*" and not library:
+        path = dotted.replace(".", "/")
+        if module_to_file.get(dotted) in (f"{path}.py", f"{path}/__init__.py"):
+            return dotted
+        if inside := _in_package(module_to_file.get(base, ""), name, module_to_file):
+            return inside
     if base:
         return base
     return "__init__" if module_to_file.get("__init__") == "__init__.py" else None
