@@ -190,7 +190,7 @@ describe('SprintBoardView items wiring (GH#13993)', () => {
     // carried either, so both reads fell to their null/[] branch and these
     // panels were permanently empty. They now come from the endpoints that
     // serve them.
-    expect(wrapper.find('.sprint-title').exists()).toBe(true)
+    expect(wrapper.find('[data-slot="page-header-title"]').exists()).toBe(true)
     expect(wrapper.find('.burndown-chart').exists()).toBe(true)
     expect(wrapper.find('.chart-empty').exists()).toBe(false)
   })

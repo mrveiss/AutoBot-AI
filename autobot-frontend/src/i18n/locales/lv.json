@@ -4085,6 +4085,7 @@
     "board": {
       "addCardTo": "Pievienot kartīti kolonnā {column}",
       "addCardHint": "Kartīte tiek izveidota uzkrājumā un pēc tam pārvietota uz „{column}”. Ja pārvietošana tiek atteikta, tā paliek uzkrājumā.",
+      "addedNotShown": "„{title}” ir izveidota un atrodas uzkrājumā, taču dēlis to nevarēja parādīt. Pārlādējiet lapu, lai to redzētu.",
       "loadFailed": "Neizdevās ielādēt šo tāfeli",
       "retry": "Mēģināt vēlreiz",
       "loadingItem": "Ielādē darba vienumu…",

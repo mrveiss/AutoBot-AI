@@ -5278,6 +5278,7 @@
     "board": {
       "addCardTo": "Karte zu {column} hinzufügen",
       "addCardHint": "Die Karte wird im Backlog angelegt und dann nach „{column}“ verschoben. Wird das Verschieben abgelehnt, bleibt sie im Backlog.",
+      "addedNotShown": "„{title}“ wurde angelegt und liegt im Backlog, konnte aber auf dem Board nicht angezeigt werden. Laden Sie die Seite neu, um die Karte zu sehen.",
       "loadFailed": "Dieses Board konnte nicht geladen werden",
       "retry": "Erneut versuchen",
       "loadingItem": "Arbeitselement wird geladen…",

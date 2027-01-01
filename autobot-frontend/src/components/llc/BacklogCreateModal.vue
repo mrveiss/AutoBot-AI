@@ -6,6 +6,7 @@
     :title="title || t('llc.backlog.createTitle')"
     :close-label="t('ui.modal.closeDialog')"
     :width="560"
+    :locked="isCreating"
     @close="emit('close')"
   >
     <div class="flex flex-col gap-4">
@@ -97,7 +98,7 @@
     </div>
 
     <template #actions>
-      <BaseButton variant="secondary" @click="emit('close')">{{ t('common.cancel') }}</BaseButton>
+      <BaseButton variant="secondary" :disabled="isCreating" @click="emit('close')">{{ t('common.cancel') }}</BaseButton>
       <BaseButton variant="primary" :disabled="!canCreate" @click="createItem">
         {{ isCreating ? t('llc.backlog.creating') : t('common.create') }}
       </BaseButton>

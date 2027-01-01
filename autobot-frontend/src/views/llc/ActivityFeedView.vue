@@ -14,8 +14,9 @@
 -->
 <template>
   <div class="activity-feed">
-    <PageHeader class="feed-header" :class="PAGE_HEADER_CLASS" :level="2" size="xl" :title="$t('llc.activity.title')">
-      <template #actions>
+    <div class="feed-header">
+      <h2 class="view-title">{{ $t('llc.activity.title') }}</h2>
+      <div class="feed-header-actions">
         <label class="poll-toggle">
           <input type="checkbox" :checked="autoRefresh" @change="toggleAutoRefresh" />
           {{ $t('llc.activity.autoRefresh') }}
@@ -23,8 +24,8 @@
         <BaseButton variant="secondary" size="sm" :disabled="isLoading" @click="reload">
           {{ isLoading ? $t('llc.activity.refreshing') : $t('llc.activity.refresh') }}
         </BaseButton>
-      </template>
-    </PageHeader>
+      </div>
+    </div>
 
     <div class="feed-filters">
       <label class="filter">
@@ -91,8 +92,7 @@
 </template>
 
 <script setup lang="ts">
-import { BaseButton, PageHeader, formatRelativeTime } from '@autobot/ui'
-import { PAGE_HEADER_CLASS } from '@/components/llc/controlClass'
+import { BaseButton, formatRelativeTime } from '@autobot/ui'
 import ListEmptyState from '@/components/llc/ListEmptyState.vue'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useApiClient } from '@/plugins/api'
@@ -215,7 +215,22 @@ onUnmounted(() => {
 }
 
 .feed-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   margin-bottom: 0.75rem;
+}
+
+.view-title {
+  font-size: var(--text-xl);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.feed-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
 }
 
 .poll-toggle {

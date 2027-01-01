@@ -4765,6 +4765,7 @@
     "board": {
       "addCardTo": "Ajouter une carte à {column}",
       "addCardHint": "La carte est créée dans le backlog, puis déplacée vers « {column} ». Si le déplacement est refusé, elle reste dans le backlog.",
+      "addedNotShown": "« {title} » a été créée et se trouve dans le backlog, mais le tableau n’a pas pu l’afficher. Rechargez la page pour la voir.",
       "loadFailed": "Impossible de charger ce tableau",
       "retry": "Réessayer",
       "loadingItem": "Chargement de l'élément…",

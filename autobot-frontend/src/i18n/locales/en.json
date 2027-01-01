@@ -10181,6 +10181,7 @@
     "board": {
       "addCardTo": "Add card to {column}",
       "addCardHint": "The card is created in the backlog, then moved to “{column}”. If the move is refused, it stays in the backlog.",
+      "addedNotShown": "“{title}” was created and is in the backlog, but the board could not show it. Reload the page to see it.",
       "loadFailed": "Could not load this board",
       "moveFailed": "Could not move this task",
       "moveRefusedStatus": "This task cannot move to that column from its current status.",

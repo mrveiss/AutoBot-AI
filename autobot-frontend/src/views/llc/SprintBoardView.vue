@@ -13,6 +13,7 @@
         {{ $t('llc.board.retry') }}
       </BaseButton>
     </div>
+    <BaseAlert v-if="addNotice" variant="warning" :message="addNotice" data-testid="add-card-notice" />
     <div v-if="moveError" class="board-load-error" role="alert">
       <span class="board-load-error-text">{{ $t('llc.board.moveFailed') }}</span>
       <span class="board-load-error-detail">{{ moveError }}</span>
@@ -70,8 +71,10 @@
         >
           <div class="column-header">
             <span class="column-title">{{ col.name }}</span>
-            <span class="column-count">{{ itemsByColumn(col.id).length }}</span>
-            <BoardAddCardButton v-if="sprint?.project_id && (col.status_filter?.length ?? 1) > 0" :column="col" @click="openAdd(col.id)" />
+            <div class="flex items-center gap-1">
+              <span class="column-count">{{ itemsByColumn(col.id).length }}</span>
+              <BoardAddCardButton v-if="sprint?.project_id && (col.status_filter?.length ?? 1) > 0" :column="col" @click="openAdd(col.id)" />
+            </div>
           </div>
           <div class="column-cards">
             <BoardWorkCard
@@ -154,7 +157,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { BaseButton, PageHeader } from '@autobot/ui'
+import { BaseAlert, BaseButton, PageHeader } from '@autobot/ui'
 import { useApiClient } from '@/plugins/api'
 import BoardAddCardButton from '@/components/llc/BoardAddCardButton.vue'
 import BoardAddCardModal from '@/components/llc/BoardAddCardModal.vue'
@@ -226,8 +229,8 @@ const {
 const {
   moveError, reviewDialog, isMoving, onLiveMove, onDragStart, onDrop, moveTargets, moveFromMenu, onMenuToggle,
 } = useBoardCardMove({ companyId, boardId, items, columns, reload: fetchBoard, focusMoveControl, keepFocus })
-const { addColumn, openAdd, closeAdd, onCardCreated } =
-  useBoardAddCard({ columns, reload: fetchBoard, moveFromMenu, focusControl })
+const { addColumn, addNotice, openAdd, closeAdd, onCardCreated } =
+  useBoardAddCard({ columns, items, moveError, reload: fetchBoard, moveFromMenu, focusControl })
 
 const burndownPoints = computed(() => {
   if (!burndown.value.length) return ''

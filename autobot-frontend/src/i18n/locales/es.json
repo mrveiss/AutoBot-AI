@@ -5250,6 +5250,7 @@
     "board": {
       "addCardTo": "Añadir tarjeta a {column}",
       "addCardHint": "La tarjeta se crea en el backlog y después se mueve a «{column}». Si se rechaza el movimiento, se queda en el backlog.",
+      "addedNotShown": "«{title}» se creó y está en el backlog, pero el tablero no pudo mostrarla. Recarga la página para verla.",
       "loadFailed": "No se pudo cargar este tablero",
       "retry": "Reintentar",
       "loadingItem": "Cargando elemento de trabajo…",

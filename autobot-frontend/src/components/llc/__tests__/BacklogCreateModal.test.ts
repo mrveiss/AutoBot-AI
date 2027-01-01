@@ -40,8 +40,8 @@ vi.mock('@autobot/ui', () => ({
     setup: (p) => () => h('p', { role: 'alert' }, p.message),
   }),
   BaseModal: defineComponent({
-    props: { modelValue: Boolean, title: String },
-    setup: (_p, { slots }) => () => h('div', [slots.default?.(), slots.actions?.()]),
+    props: { modelValue: Boolean, title: String, locked: Boolean },
+    setup: (p, { slots }) => () => h('div', { 'data-locked': String(p.locked) }, [slots.default?.(), slots.actions?.()]),
   }),
 }))
 
@@ -129,6 +129,24 @@ describe('BacklogCreateModal (#18978)', () => {
     expect(w.text()).toContain('llc.backlog.noProjectsHint')
     expect(createButton(w).attributes('disabled')).toBeDefined()
     expect(post).not.toHaveBeenCalled()
+  })
+
+  it('cannot be closed while the create is under way, so its answer is not lost (#12695)', async () => {
+    let answer: (item: unknown) => void = () => {}
+    post.mockReturnValue(new Promise(resolve => { answer = resolve }))
+    const w = mountForm({ defaultProjectId: 'p-1' })
+    const cancel = () => w.findAll('button').find((b) => b.text() === 'common.cancel')!
+    await w.find('input[type="text"]').setValue('A title')
+    expect(w.find('[data-locked]').attributes('data-locked')).toBe('false')
+
+    await createButton(w).trigger('click')
+    expect(w.find('[data-locked]').attributes('data-locked')).toBe('true')
+    expect(cancel().attributes('disabled')).toBeDefined()
+
+    answer({ id: 'wi-1', title: 'A title' })
+    await flushPromises()
+    expect(w.emitted('created')).toHaveLength(1)
+    expect(cancel().attributes('disabled')).toBeUndefined()
   })
 
   it('reopening after Cancel takes the current filter, not the earlier choice', async () => {

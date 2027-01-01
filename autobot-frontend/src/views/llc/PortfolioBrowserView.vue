@@ -12,6 +12,7 @@
     <LlcBreadcrumb :items="breadcrumb" />
 
     <PageHeader
+      class="mb-4"
       :class="PAGE_HEADER_CLASS"
       :level="2"
       size="xl"
