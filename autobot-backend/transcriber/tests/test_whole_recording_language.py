@@ -7,6 +7,7 @@
 Invented speech, generated tones; no model runs.
 """
 
+import asyncio
 import math
 import struct
 import wave
@@ -117,13 +118,14 @@ async def test_an_undecided_turn_keeps_the_whole_recording_from_the_provider(tmp
 
 
 @pytest.mark.asyncio
-async def test_without_speaker_turns_equal_stretches_are_judged(tmp_path, monkeypatch):
+async def test_without_speaker_turns_stretches_cut_at_pauses_are_judged(tmp_path, monkeypatch):
     monkeypatch.setenv("AUTOBOT_TRANSCRIBER_TURN_MAX_SECONDS", "5")
+    monkeypatch.setenv("AUTOBOT_KB_AUDIO_CUT_SEARCH_SECONDS", "5")
     orchestrator, cloud, _ = _orchestrator(monkeypatch, _Ear([("lv", 0.9)], [("ru", 0.9)]), [])
-    wav = _audio(tmp_path / "a.wav", [(10, 9000)])
+    wav = await asyncio.to_thread(_audio, tmp_path / "a.wav", [(4.5, 9000), (0.5, 0), (4.5, 9000)])
     draft = await orchestrator._build_draft({"id": 1}, wav, "lv", "lv")
     assert cloud.told == ["lv", "ru"]
-    assert [s.start_time for s in draft.segments] == [0.0, 5.0]
+    assert [s.start_time for s in draft.segments] == [0.0, 4.5]
 
 
 @pytest.mark.asyncio

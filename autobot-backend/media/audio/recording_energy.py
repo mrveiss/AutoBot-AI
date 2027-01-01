@@ -68,16 +68,25 @@ def _with_matching_suffix(path: str, work_dir: str) -> str:
     return copy
 
 
-def measure_wav_levels(wav_path: str) -> AudioEnergy:
-    """Window RMS levels of a mono 16-bit WAV, read in bounded blocks. BLOCKING."""
+def measure_wav_levels(wav_path: str, start: float = 0.0, end: float | None = None) -> AudioEnergy:
+    """Window RMS levels of a mono 16-bit WAV, read in bounded blocks. BLOCKING.
+
+    *start* and *end*, in seconds, measure that stretch alone, without copying it anywhere.
+    """
     from voice_processing.hallucination_filter import PEAK_WINDOW_MS, window_rms
 
     with open_wav(wav_path) as wav:
         rate = wav.getframerate()
         seconds = wav_duration_seconds(wav)
         window = max(1, int(rate * PEAK_WINDOW_MS / 1000))
+        first = min(int(start * rate), wav.getnframes())
+        left = wav.getnframes() - first if end is None else max(0, int(end * rate) - first)
+        if end is not None:
+            seconds = left / rate
+        wav.setpos(first)
         levels = [np.zeros(0)]
-        while frames := wav.readframes(window * _WINDOWS_PER_BLOCK):
+        while left > 0 and (frames := wav.readframes(min(window * _WINDOWS_PER_BLOCK, left))):
+            left -= len(frames) // (wav.getnchannels() * wav.getsampwidth())
             samples = np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32768.0
             levels.append(window_rms(samples, rate, PEAK_WINDOW_MS))
     return AudioEnergy(levels=np.concatenate(levels), window_seconds=window / rate, seconds=seconds)

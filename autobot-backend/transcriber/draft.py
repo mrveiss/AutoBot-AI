@@ -34,6 +34,9 @@ SEPARATION_BY_PROVIDER = "provider"
 
 _FAILURE_REASONS = frozenset({REASON_ERROR, REASON_INTEGRITY})
 
+#: A run that left more than this share of the speech time unrecognised does not replace an earlier transcript.
+MOST_UNRECOGNISED_SHARE = 0.5
+
 
 @dataclass(frozen=True)
 class SeparationResult:
@@ -117,6 +120,14 @@ class Draft:
     unrecognised: list[list] = field(default_factory=list)
     #: The one language this run's turns were judged to be in; None: the run's language stands.
     language: str | None = None
+    #: Seconds of the stretches that gave text, when the run went turn by turn.
+    recognised_seconds: float = 0.0
+    #: Why the ``unrecognised`` turns were not.
+    reasons: list[str] = field(default_factory=list)
+
+    def mostly_unrecognised(self) -> bool:
+        missed = sum(end - start for start, end, _code in self.unrecognised)
+        return missed > MOST_UNRECOGNISED_SHARE * (missed + self.recognised_seconds)
 
     def labels(self) -> list[str]:
         """Every speaker the run knows of: those with text, and those separation heard."""

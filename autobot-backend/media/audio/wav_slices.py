@@ -42,9 +42,12 @@ def _copy_stretch(wav_path: str, start: float, end: float, target: str) -> float
 
 
 @contextlib.contextmanager
-def turn_slice(wav_path: str, start: float, end: float) -> Iterator[tuple[str, float]]:
-    """``(path, peak_rms)`` of the audio between *start* and *end*, as a temporary WAV removed on exit."""
-    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as handle:
+def turn_slice(wav_path: str, start: float, end: float, directory: str | None = None) -> Iterator[tuple[str, float]]:
+    """``(path, peak_rms)`` of the audio between *start* and *end*, as a temporary WAV removed on exit.
+
+    *directory* holds it; None is the system's temporary directory.
+    """
+    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False, dir=directory) as handle:
         path = handle.name
     try:
         yield path, _copy_stretch(wav_path, start, end, path)

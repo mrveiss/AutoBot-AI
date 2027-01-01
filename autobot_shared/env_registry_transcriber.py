@@ -203,8 +203,8 @@ register_env_var(
         default=30.0,
         description=(
             "Joining turns never makes a block longer than this (#23662). A longer turn is transcribed in pieces "
-            "of at most about this length, cut at quiet points (#23731). Also the length of the stretches whose "
-            "language is judged when there are no speaker turns (#23663)."
+            "of at most about this length, cut at quiet points (#23731), and so is a recording without speaker "
+            "turns. Where languages are judged, a stretch is never longer than the model's 30 s window (#23663)."
         ),
         component="voice",
         range=(5.0, 600.0),

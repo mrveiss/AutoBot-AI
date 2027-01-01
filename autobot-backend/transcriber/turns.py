@@ -2,11 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Speaker turns: join neighbours, find overlap, split a segment at speaker changes (#23662)."""
+"""Speaker turns: join neighbours, cut long ones, find overlap, split a segment at speaker changes (#23662)."""
 
+import os
 from dataclasses import replace
 
+from media.audio.chunked_transcription import plan_pieces
 from media.audio.diarization_service import SpeakerSegment
+from media.audio.recording_energy import measure_wav_levels
+from media.audio.wav_slices import turn_slice
 from voice_processing.providers import TranscriptSegment
 
 
@@ -22,6 +26,26 @@ def join_turns(turns: list[SpeakerSegment], *, max_gap: float, max_seconds: floa
                 continue
         joined.append(turn)
     return joined
+
+
+def cut_turn(wav_path: str, turn: SpeakerSegment, longest: float) -> list[SpeakerSegment]:
+    """*turn* as stretches of at most about *longest* seconds, cut at quiet points. BLOCKING.
+
+    The stretches touch and never overlap, so no audio is heard twice or left out; a short tail joins the one before.
+    """
+    if turn.end_time - turn.start_time <= longest:
+        return [turn]
+    energy = measure_wav_levels(wav_path, turn.start_time, turn.end_time)
+    step, start = energy.window_seconds, turn.start_time
+    return [
+        SpeakerSegment(turn.speaker_label, start + first * step, min(start + last * step, turn.end_time))
+        for first, last in plan_pieces(energy, longest)
+    ]
+
+
+def work_slice(wav_path: str, turn: SpeakerSegment):
+    """:func:`turn_slice` of *turn*, kept beside *wav_path*: the run's own work folder (#23731)."""
+    return turn_slice(wav_path, turn.start_time, turn.end_time, os.path.dirname(os.path.abspath(wav_path)))
 
 
 def _shared_seconds(start: float, end: float, other_start: float, other_end: float) -> float:

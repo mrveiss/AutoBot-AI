@@ -4,6 +4,8 @@
 # Author: mrveiss
 """Which language each speaker turn is in (#23663).
 
+A turn longer than the model's window is judged piece by piece, and each piece counts as a turn of its own here,
+so a turn whose language changes is never one decided language.
 A long turn decides its own language from the audio. A short one never does: it takes its speaker's
 language from that speaker's longer turns, else the recording's. A doubtful long turn is tried in the
 likeliest languages and the better-scoring one is kept; that turn is not sent to another party. Neither is a long turn
@@ -22,6 +24,7 @@ from dataclasses import dataclass
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from media.audio.pipeline import (
+    SHORT_FORM_SECONDS,
     LanguageGuess,
     get_whisper_pipeline,
     language_ranking_path,
@@ -29,7 +32,8 @@ from media.audio.pipeline import (
     transcription_score,
 )
 from media.audio.recorded_model import recorded_pipeline
-from media.audio.wav_slices import turn_slice
+from media.audio.recording_energy import measure_wav_levels
+from transcriber.turns import cut_turn, work_slice
 from voice_processing.hallucination_filter import SILENCE_RMS_THRESHOLD
 
 logger = get_logger(__name__)
@@ -66,7 +70,7 @@ def _is_short(turn) -> bool:
 def _hear_turn(ear, wav_path: str, turn) -> TurnLanguage | None:
     """What the turn's own audio says; ``None`` when the model cannot tell anything at all. BLOCKING."""
     allowed = configured_languages()
-    with turn_slice(wav_path, turn.start_time, turn.end_time) as (path, _rms):
+    with work_slice(wav_path, turn) as (path, _rms):
         guesses = [g for g in ear.rank(path) if not allowed or g.code in allowed]
         if not guesses:
             return None
@@ -90,8 +94,7 @@ def speaker_majorities(turns: list, heard: dict[int, TurnLanguage], decided: boo
 
 
 def _is_silent(wav_path: str, turn) -> bool:
-    with turn_slice(wav_path, turn.start_time, turn.end_time) as (_path, rms):
-        return rms < SILENCE_RMS_THRESHOLD
+    return measure_wav_levels(wav_path, turn.start_time, turn.end_time).peak_rms < SILENCE_RMS_THRESHOLD
 
 
 def _hear_long_turns(ear, wav_path: str, turns: list, silent: set[int]) -> tuple[dict, dict]:
@@ -127,6 +130,22 @@ def plan_languages(ear, wav_path: str, turns: list, recording_language: str | No
     return plan, speakers
 
 
+def longest_judged() -> float:
+    """The longest stretch judged as one: never more than the model hears of it."""
+    return min(env("AUTOBOT_TRANSCRIBER_TURN_MAX_SECONDS"), SHORT_FORM_SECONDS)
+
+
+def _span(turn) -> tuple[float, float]:
+    return turn.start_time, turn.end_time
+
+
+def plan_piece_languages(ear, wav_path: str, turns: list, recording_language: str | None) -> tuple[dict, dict]:
+    """``(language per stretch of *turns*, language per speaker)``; a long turn is several stretches. BLOCKING."""
+    pieces = [piece for turn in turns for piece in cut_turn(wav_path, turn, longest_judged())]
+    plan, speakers = plan_languages(ear, wav_path, pieces, recording_language)
+    return {_span(piece): language for piece, language in zip(pieces, plan)}, speakers
+
+
 async def transcribe_turn_in(registry, path: str, code: str, session):
     """Transcribe in *code* with what was chosen. What that cannot do is not recognised, never taken over (#24187)."""
     chain = await asyncio.to_thread(registry.get_all_providers, code)
@@ -145,14 +164,18 @@ class TurnLanguageRoute:
         self._ear = ear or WhisperEar()
         self._plan: dict[tuple[float, float], TurnLanguage] = {}
         self._speakers: dict[str, str] = {}
+        self._judged: set[tuple[float, float]] = set()
+
+    def longest_piece(self) -> float:
+        return longest_judged()
 
     async def prepare(self, turns: list) -> None:
-        if all((t.start_time, t.end_time) in self._plan for t in turns):
+        if all(_span(t) in self._judged for t in turns):
             return  # heard already, when the whole recording was judged
-        plan, self._speakers = await run_inference(
-            plan_languages, self._ear, self._wav_path, turns, self._recording_language
+        self._plan, self._speakers = await run_inference(
+            plan_piece_languages, self._ear, self._wav_path, turns, self._recording_language
         )
-        self._plan = {(t.start_time, t.end_time): language for t, language in zip(turns, plan)}
+        self._judged = {_span(t) for t in turns}
 
     async def only_language(self, turns: list) -> str | None:
         """The one decided language of every turn with sound in *turns*; None when there is no such one."""
@@ -164,13 +187,13 @@ class TurnLanguageRoute:
         return None
 
     async def transcribe(self, registry, path: str, turn, session):
-        language = self._plan[(turn.start_time, turn.end_time)]
+        language = self._plan[_span(turn)]
         if not language.decided:
             return await registry.transcribe_local(path, language.code or self.recording_route)
         return await transcribe_turn_in(registry, path, language.code, session)
 
     def language_of(self, turn) -> str | None:
-        return self._plan[(turn.start_time, turn.end_time)].code
+        return self._plan[_span(turn)].code
 
     def speaker_languages(self) -> dict[str, str]:
         return self._speakers

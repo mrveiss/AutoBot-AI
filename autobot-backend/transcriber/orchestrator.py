@@ -40,7 +40,14 @@ from transcriber.draft import (
 )
 from transcriber.handover_run import fetch_source, handover_of
 from transcriber.models import RecordingStatus
-from transcriber.per_turn import RecordingRoute, draft_per_turn, engine_hung_in, readable_turns, with_stretches
+from transcriber.per_turn import (
+    RecordingRoute,
+    draft_per_turn,
+    engine_hung_in,
+    readable_turns,
+    unrecognised_error,
+    with_stretches,
+)
 from transcriber.turn_language import TurnLanguageRoute
 from transcriber.turns import speaker_of
 from voice_processing.language_detection import SOURCE_DEFAULT, detect_audio_language
@@ -154,6 +161,7 @@ class TranscriberOrchestrator:
         routing, language = await self._language_for(recording, wav_path)
         with tracking_models() as models:
             draft = await self._build_draft(recording, wav_path, routing, language)
+        await self._keep_a_better_transcript(recording_id, routing, draft)
         language = draft.language or language
         if not await self._publish(recording_id, run_id, draft, models, language, start_ts):
             return {"recording_id": recording_id, "status": RUN_SUPERSEDED, "duration": duration}
@@ -164,6 +172,12 @@ class TranscriberOrchestrator:
             "language": language,
             "duration": duration,
         }
+
+    async def _keep_a_better_transcript(self, recording_id: int, routing: str, draft: Draft) -> None:
+        """Fail a run that recognised little of the speech, so the transcript already shown stays."""
+        if draft.mostly_unrecognised() and await self.db.list_segments(recording_id, limit=1):
+            reasons = [*draft.reasons, "most of the speech was not recognised; the earlier transcript is kept"]
+            raise unrecognised_error(routing, reasons, draft.unrecognised)
 
     async def _record_cancelled(self, recording_id: int, run_id: int, seconds: float) -> None:
         await self.db.fail_run(recording_id, run_id, "Cancelled", "Processing was cancelled; run it again.", seconds)
@@ -310,6 +324,8 @@ class TranscriberOrchestrator:
         """
         session = ExternalSession()
         whole, failure = await self._whole_from_provider(recording, wav_path, routing, session)
+        if failure is not None and session.given_up:
+            raise failure  # the provider may have taken the audio: it is not sent a second time
         if whole and provider_diarizes(whole.provider, whole.segments):
             return draft_from_provider(whole.provider, whole.segments)
         separation = separation or await self._separation(recording, wav_path)
