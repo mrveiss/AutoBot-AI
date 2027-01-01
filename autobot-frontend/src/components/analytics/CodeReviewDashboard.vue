@@ -448,23 +448,16 @@ const categories = [
 // Issue #4036: Memoized aggregation - avoid recalculating severity counts on every render
 const summary = useAggregationMemo(
   () => {
-    const result = {
-      critical: 0,
-      high: 0,
-      medium: 0,
-      low: 0,
-      filesAnalyzed: new Set<string>()
-    }
+    const counts = { critical: 0, high: 0, medium: 0, low: 0 }
+    const files = new Set<string>()
 
     issues.value.forEach(issue => {
-      result[issue.severity]++
-      result.filesAnalyzed.add(issue.file)
+      // Only the four known severities count: the word comes from the server.
+      if (Object.keys(counts).includes(issue.severity)) counts[issue.severity]++
+      files.add(issue.file)
     })
 
-    return {
-      ...result,
-      filesAnalyzed: result.filesAnalyzed.size
-    }
+    return { ...counts, filesAnalyzed: files.size }
   },
   () => [issues.value],
   { ttl: 60000 } // 1 minute TTL for summary aggregation

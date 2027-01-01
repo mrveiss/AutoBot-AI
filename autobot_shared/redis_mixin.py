@@ -24,10 +24,10 @@ Usage::
 ``AsyncRedisAttributeMixin`` for one that keeps it in an attribute filled by ``_ensure_redis()``.
 """
 
-import asyncio
 from typing import Any
 
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.single_flight import SingleFlight
 
 
 class AsyncRedisClientMixin:
@@ -48,21 +48,19 @@ class AsyncRedisClientMixin:
 
 
 class AsyncRedisClientLockedMixin(AsyncRedisClientMixin):
-    """Thread-safe variant with asyncio.Lock for concurrent initialization.
+    """Variant whose concurrent first calls share one client setup.
 
     Use when multiple concurrent callers could race to initialize the same
     Redis connection — avoids creating duplicate clients under load.
     """
 
-    _redis_lock: asyncio.Lock | None = None
+    _redis_flight: SingleFlight[None, Any] | None = None
 
     async def _get_redis(self) -> Any | None:
         if self._redis is None:
-            if self._redis_lock is None:
-                self._redis_lock = asyncio.Lock()
-            async with self._redis_lock:
-                if self._redis is None:
-                    self._redis = await get_async_redis_client(database=self._redis_database)
+            if self._redis_flight is None:
+                self._redis_flight = SingleFlight()
+            return await self._redis_flight.run(None, super()._get_redis)
         return self._redis
 
 

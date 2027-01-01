@@ -54,6 +54,9 @@ main() {
         exit 1
     }
 
+    # Asked once, not per worktree (#24335).
+    main_wt=$(git rev-parse --show-toplevel 2>/dev/null)
+
     conflict=""
     while IFS= read -r line; do
         # git worktree list --porcelain outputs:
@@ -67,7 +70,6 @@ main() {
         if [[ "$line" == branch\ * ]]; then
             wt_branch="${line#branch refs/heads/}"
             # Skip the main working directory (current worktree)
-            main_wt=$(git rev-parse --show-toplevel 2>/dev/null)
             if [[ "$wt_branch" == "$current_branch" && "$wt_path" != "$main_wt" ]]; then
                 conflict="$wt_path"
                 break

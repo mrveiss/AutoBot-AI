@@ -220,6 +220,16 @@ async def test_a_status_trace_is_no_error_and_the_cursor_is_saved(adapter):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("exit_code, status", [(0, "success"), (1, "partial"), (-9, "partial")])
+async def test_a_process_that_stopped_before_its_end_is_no_success(adapter, exit_code, status):
+    """#24245: its stream ends the same way as one that was read to the end; only the exit code tells."""
+    proc = _make_process_mock([])
+    proc.wait.return_value = exit_code
+    with patch("asyncio.create_subprocess_exec", return_value=proc):
+        assert (await adapter.sync(incremental=False)).status == status
+
+
+@pytest.mark.asyncio
 async def test_sync_trace_messages_recorded_as_errors(adapter):
     trace_msg = json.dumps(
         {

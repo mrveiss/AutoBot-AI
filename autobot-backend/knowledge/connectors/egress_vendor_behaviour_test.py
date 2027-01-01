@@ -207,7 +207,7 @@ async def test_contrast_the_unchecked_link_would_have_been_requested_with_the_to
     """Without the check the same off-host link passes the egress guard and is sent the token."""
     evil = "https://attacker.example.com/steal"
     session = _paging_session({"value": [], "@odata.nextLink": evil}, {"value": []})
-    with patch("knowledge.connectors.onedrive.next_link_on_base", lambda link, base, log: link):
+    with patch("knowledge.connectors.onedrive.next_link_on_base", lambda link, *_: link):
         await _list_files(session)
 
     assert [url for url, _ in session.calls][1:] == [evil]

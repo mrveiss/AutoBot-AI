@@ -20,15 +20,15 @@ from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.runtime_data_paths import chromadb_data_dir
 from autobot_shared.ssot_codebase_index import DEFAULT_CODEBASE_INDEX_DELETE_BATCH_SIZE
 from autobot_shared.ssot_config import config
+from knowledge.code_generations import CODE_COLLECTION_DESCRIPTION, generation_name, set_run_generation
 from utils.chroma_paging import gather_pages
 from utils.file_categorization import FILE_CATEGORY_CODE
 
 from .index_fence import IndexLeaseLost, ensure_lease, fenced_delete, fenced_set, fenced_write
 from .progress_tracker import FILE_HASH_REDIS_PREFIX
-from .storage import (
-    get_code_collection_async,
-    get_redis_connection,
-)
+from .storage import get_code_collection_async, get_redis_connection
+from .write_budget import REMOVING_OPERATION, chunk_within_watchdog, reporting_read
+from .write_tally import tallied_write
 
 logger = get_logger(__name__)
 
@@ -36,9 +36,7 @@ logger = get_logger(__name__)
 # Configuration Constants (Issue #539: Configurable via environment variables)
 # =============================================================================
 
-# Batch size for ChromaDB storage operations
-# Higher values = fewer batches but more memory usage
-# Default: DEFAULT_CODEBASE_INDEX_BATCH_SIZE (ssot_codebase_index), Range: 100-50000
+# Items per ChromaDB write: the configured size (100-50000), lowered below to fit the watchdog window.
 CHROMADB_BATCH_SIZE = max(100, min(config.codebase_index_batch_size, 50000))
 
 # Number of parallel batches to process concurrently
@@ -50,6 +48,7 @@ try:
 except ValueError:
     logger.warning("Invalid CODEBASE_INDEX_PARALLEL_BATCHES, using default 1")
     PARALLEL_BATCH_COUNT = 1
+CHROMADB_BATCH_SIZE = chunk_within_watchdog(CHROMADB_BATCH_SIZE, PARALLEL_BATCH_COUNT)  # #18055
 
 # Issue #660: Embedding mode for ChromaDB storage
 # Options: "precompute" (5-10x faster), "auto" (let ChromaDB handle), "skip" (no embeddings)
@@ -264,51 +263,48 @@ async def _clear_redis_codebase_cache(task_id: str, source_id: str | None = None
         )
 
 
-async def _delete_source_documents(collection, task_id: str, source_id: str):
+async def _delete_source_documents(collection, task_id: str, source_id: str, progress=None):
     """Delete all ChromaDB documents belonging to a source (#1710).
 
     Deletes in batches to avoid SQLite C-extension limits. A failure raises (#22642): the source
     delete keeps its record, and a reindex does not write over documents that were not deleted.
     """
-    # #6695: collection is an AsyncChromaDBCollection — its .get/.delete are async def and must be awaited
-    # directly; asyncio.to_thread produced an unawaited coroutine, silently masking source-doc deletion.
-    existing = await gather_pages(collection.get, where={"source_id": source_id}, include=[])
+    # #6695: .get/.delete are async def and are awaited directly, never through asyncio.to_thread.
+    existing = await gather_pages(reporting_read(collection.get, progress), where={"source_id": source_id}, include=[])
     if not (existing and existing.get("ids")):
         logger.info("[Task %s] No existing documents for source %s", task_id, source_id)
         return
     ids_to_delete = existing["ids"]
-    batch_size = DEFAULT_CODEBASE_INDEX_DELETE_BATCH_SIZE
+    batch_size = min(DEFAULT_CODEBASE_INDEX_DELETE_BATCH_SIZE, CHROMADB_BATCH_SIZE)
     for i in range(0, len(ids_to_delete), batch_size):
         batch = ids_to_delete[i : i + batch_size]
         await fenced_write(lambda: collection.delete(ids=batch))  # marked in flight (#22435)
+        if progress:  # #18055: each batch is a sign of life
+            done, total = i + len(batch), len(ids_to_delete)
+            await progress(operation=REMOVING_OPERATION, current=done, total=total, current_file="", phase="init")
     logger.info("[Task %s] Deleted %d documents for source %s", task_id, len(ids_to_delete), source_id)
 
 
 async def _recreate_chromadb_collection(task_id: str, source_id: str | None = None):
-    """Prepare the ChromaDB collection for re-indexing (#1710: per-source deletion).
+    """A new, empty collection for a full run of one source (#24434); the run reads and writes it from here on.
 
-    #23166: a run with no source is refused. The collection is shared by every source, and the global
-    drop-and-recreate this used to do for such a run deleted all of them (and the run could not write
-    its own rows afterwards: every document id requires a source). A ``root_path`` dev-mode run is
-    indexed under its own ``analysis_scope`` id, so it always arrives here with one.
-
-    Returns the AsyncChromaCollection, or None on failure. Raises ValueError when *source_id* is
-    missing or malformed -- before anything is deleted.
+    Nothing is deleted: readers keep the last complete result until the run completes and switches the pointer.
+    Raises ValueError for a source id no collection can be named after (#23166), before anything is touched.
+    Returns the AsyncChromaCollection, or None on failure.
     """
-    require_source_id(source_id, "collection recreate")
+    name = generation_name(source_id)
+    await ensure_lease()
     from knowledge.backends import get_async_default_client
 
     db_path = str(chromadb_data_dir())
     try:
         client = await get_async_default_client(db_path=db_path, allow_reset=False, anonymized_telemetry=False)
-        description = "Codebase analytics: functions, classes, problems, duplicates"
-        collection = await client.get_or_create_collection(name="autobot_code", metadata={"description": description})
-        await _delete_source_documents(collection, task_id, source_id)
+        collection_metadata = {"description": CODE_COLLECTION_DESCRIPTION}
+        collection = await client.get_or_create_collection(name=name, metadata=collection_metadata)
+        set_run_generation(source_id, name)
         return collection
-    except IndexLeaseLost:
-        raise  # a lost claim ends the run superseded, never as a failed init to retry (#22435)
     except Exception as e:
-        logger.error("[Task %s] Failed to recreate collection: %s", task_id, e, exc_info=True)
+        logger.error("[Task %s] Failed to create the code collection: %s", task_id, e, exc_info=True)
         return None
 
 
@@ -325,6 +321,8 @@ async def _initialize_chromadb_collection(
     Issue #1710: Cleanup is scoped to the run's source; a run without one is refused (#23166).
     """
     require_source_id(source_id, "index run")  # #23166: refuse before any cache or collection is touched
+    if not INCREMENTAL_INDEXING_ENABLED:
+        generation_name(source_id)  # #24434: an id that cannot have a generation is refused here too
     update_phase("init", "running")
     await update_progress(
         operation="Preparing storage",
@@ -340,7 +338,7 @@ async def _initialize_chromadb_collection(
 
 
 async def _open_collection(task_id: str, update_progress, source_id: str | None):
-    """Keep the existing collection (incremental mode, #1220) or drop and recreate it (#1710 scoped)."""
+    """Write into the live collection (incremental mode, #1220) or into a new one (#24434)."""
     if INCREMENTAL_INDEXING_ENABLED:
         # Keep existing collection — upsert will update changed files
         await update_progress(
@@ -350,7 +348,7 @@ async def _open_collection(task_id: str, update_progress, source_id: str | None)
             current_file="Incremental mode — keeping existing data...",
             phase="init",
         )
-        code_collection = await get_code_collection_async()
+        code_collection = await get_code_collection_async(source_id)
         logger.info(
             "[Task %s] Incremental mode: reusing existing collection",
             task_id,
@@ -360,12 +358,11 @@ async def _open_collection(task_id: str, update_progress, source_id: str | None)
             operation="Recreating ChromaDB collection",
             current=1,
             total=2,
-            current_file="Dropping and recreating collection...",
+            current_file="Creating a new collection...",
             phase="init",
         )
-        # #22642: no fallback on None. It can mean the old documents were not deleted, so the run
-        # must not write; _init_chromadb_with_retry retries once, then fails the run.
-        code_collection = await _recreate_chromadb_collection(task_id, source_id=source_id)
+        # No fallback on None: _init_chromadb_with_retry retries once, then fails the run.
+        code_collection = await _recreate_chromadb_collection(task_id, source_id)
 
     return code_collection
 
@@ -653,7 +650,8 @@ async def _upsert_with_stale_retry(
         if not is_stale_collection_error(e):
             raise
         logger.warning("[Task %s] Collection stale on batch %d, recreating (#1249): %s", task_id, batch_num, e)
-        if (new_collection := await get_code_collection_async()) is None:
+        source_id = metadatas[0].get("source_id")
+        if (new_collection := await get_code_collection_async(source_id)) is None:
             raise
         await upsert(new_collection)
 
@@ -687,7 +685,6 @@ async def _record_batch_progress(
     batch_num: int,
     total_batches: int,
     items_in_batch: int,
-    end_idx: int,
     total_items: int,
     update_progress,
     update_stats,
@@ -695,19 +692,21 @@ async def _record_batch_progress(
     indexing_tasks: Dict,
 ) -> None:
     """Update progress counters and emit a progress event after storing a batch (#2735; #539 thread-safe)."""
-    async with tasks_lock:
-        indexing_tasks[task_id]["batches"]["completed_batches"] = batch_num
+    async with tasks_lock:  # #18055: counted, so batches finishing in any order never move progress back
+        batches = indexing_tasks[task_id]["batches"]
+        batches["completed_batches"] += 1
+        done = batches["items_stored"] = batches.get("items_stored", 0) + items_in_batch
     batch_info = {"current": batch_num, "total": total_batches, "items": items_in_batch}
     extra = {"current_file": f"Batch {batch_num}/{total_batches}", "phase": "store", "batch_info": batch_info}
-    await update_progress(operation="Writing to ChromaDB", current=end_idx, total=total_items, **extra)
-    update_stats(items_stored=end_idx)
+    await update_progress(operation="Writing to ChromaDB", current=done, total=total_items, **extra)
+    update_stats(items_stored=done)
     logger.info(
         "[Task %s] Stored batch %d/%d: %d items (%d/%d)",
         task_id,
         batch_num,
         total_batches,
         items_in_batch,
-        end_idx,
+        done,
         total_items,
     )
 
@@ -731,13 +730,14 @@ async def _store_single_batch(
 ) -> int:
     """Store a single batch to ChromaDB (Issue #398, #660); retries once on a stale collection (#1249)."""
     sliced = _slice_batch(batch_ids, batch_documents, batch_metadatas, batch_embeddings, start_idx, batch_size)
-    slice_ids, slice_docs, slice_metas, slice_embeddings, end_idx = sliced
+    slice_ids, slice_docs, slice_metas, slice_embeddings, _ = sliced
     # upsert, so the preserved codebase_stats entry (#540) is refreshed instead of skipped by add()
-    await _upsert_with_stale_retry(
+    write = _upsert_with_stale_retry(
         code_collection, slice_ids, slice_docs, slice_metas, slice_embeddings, task_id, batch_num
     )
+    await tallied_write(len(slice_ids), write)  # #24432
     progress = (update_progress, update_stats, tasks_lock, indexing_tasks)
-    await _record_batch_progress(task_id, batch_num, total_batches, len(slice_ids), end_idx, total_items, *progress)
+    await _record_batch_progress(task_id, batch_num, total_batches, len(slice_ids), total_items, *progress)
     return len(slice_ids)
 
 
@@ -746,10 +746,10 @@ async def _generate_embeddings_with_progress(
 ) -> List[List[float]]:
     """Generate embeddings in super-batches, reporting progress (#1303).
 
-    Splits the full document list into chunks of 1000 and updates
+    Splits the full document list into chunks that fit the watchdog window and updates
     Redis progress after each chunk so the UI shows real progress.
     """
-    super_batch_size = 1000
+    super_batch_size = chunk_within_watchdog(1000)  # #18055
     all_embeddings: List[List[float]] = []
 
     for offset in range(0, total_docs, super_batch_size):
@@ -878,9 +878,8 @@ async def _process_batches_sequential(
     items_stored = 0
     for i in range(0, total_items, batch_size):
         batch_num = i // batch_size + 1
-        items_stored += await _store_single_batch(
-            *common, i, batch_size, batch_num, *tail, batch_embeddings=batch_embeddings
-        )
+        one = _store_single_batch(*common, i, batch_size, batch_num, *tail, batch_embeddings=batch_embeddings)
+        items_stored += _count_stored_batches(await asyncio.gather(one, return_exceptions=True), task_id)
     return items_stored
 
 
@@ -1059,14 +1058,14 @@ def _log_verify_counts(task_id: str, total_count: int, analysis_results: Dict) -
         )
 
 
-async def _verify_chromadb_storage(task_id: str, analysis_results: Dict) -> None:
+async def _verify_chromadb_storage(task_id: str, analysis_results: Dict, source_id: str | None = None) -> None:
     """Verify ChromaDB actually contains the indexed data (#1712).
 
     Queries ChromaDB after indexing to compare expected vs actual
     item counts. Logs WARNING if data appears to be missing.
     """
     try:
-        collection = await get_code_collection_async()
+        collection = await get_code_collection_async(source_id)
         if not collection:
             logger.warning(
                 "[Task %s] #1712 verify: ChromaDB collection unavailable",

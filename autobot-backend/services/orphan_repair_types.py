@@ -90,11 +90,13 @@ class KnowledgeFactRepairer:
 
     @staticmethod
     async def _share_held(session: AsyncSession, metadata: Dict[str, Any]) -> bool:
-        """The fact's own grant source: SHARED scope and a listed user who is not proven dead."""
+        """The fact's own grants under SHARED: a listed team, or a listed user not proven dead."""
         from knowledge.utils import decode_id_list
 
         if metadata.get("visibility") != ScopeLevel.SHARED.value:
             return False
+        if decode_id_list(metadata.get("group_ids")):  # #24137: a listed team reads a shared fact
+            return True
         states = [await user_state(session, uid) for uid in decode_id_list(metadata.get("shared_with"))]
         return any(state in ("live", "unresolvable") for state in states)
 

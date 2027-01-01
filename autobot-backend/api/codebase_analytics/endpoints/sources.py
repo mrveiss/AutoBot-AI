@@ -39,7 +39,7 @@ from ..source_models import (
     SourceStatus,
     SourceSyncResponse,
 )
-from ..source_paths import CODE_SOURCES_BASE, make_clone_path
+from ..source_paths import CODE_SOURCES_BASE, holds_foreign_clone, make_clone_path
 from ..source_storage import get_source, list_sources, save_source
 from .shared import caller_owner_id
 
@@ -213,6 +213,13 @@ async def _trigger_indexing(source: CodeSource) -> bool:
     return resolved
 
 
+async def _caller_id(http_request: Request) -> str | None:
+    """The identity a source's ``owner_id`` is compared with; None only for the internal service key (#12358)."""
+    from auth_middleware import get_current_user  # noqa: PLC0415
+
+    return caller_owner_id(await get_current_user(http_request))
+
+
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
@@ -225,9 +232,9 @@ async def _trigger_indexing(source: CodeSource) -> bool:
     operation="list_sources",
     error_code_prefix="CODEBASE",
 )
-async def list_code_sources():
-    """List all registered code sources."""
-    sources = await list_sources()
+async def list_code_sources(http_request: Request):
+    """List the registered code sources the caller may access."""
+    sources = await list_sources(await _caller_id(http_request))
     return JSONResponse({"sources": [s.model_dump() for s in sources]})
 
 
@@ -248,10 +255,7 @@ async def create_code_source(request: CodeSourceCreateRequest, http_request: Req
     require_source_access dependency authorizes reads against, so create and
     read agree on what "owned by the caller" means.
     """
-    from auth_middleware import get_current_user  # noqa: PLC0415
-
-    user = await get_current_user(http_request)
-    owner_id = caller_owner_id(user)
+    owner_id = await _caller_id(http_request)
 
     if request.source_type == "github" and request.repo:
         source = await source_service.create_github_source(
@@ -275,6 +279,8 @@ async def create_code_source(request: CodeSourceCreateRequest, http_request: Req
         )
         if source.source_type == "local" and source.repo:
             source.clone_path = source.repo
+            if holds_foreign_clone(source):
+                raise HTTPException(status_code=400, detail="This path cannot be registered as a local source")
         await save_source(source)
         logger.info("Created code source %s (%s)", source.id, source.name)
         await _auto_index_local_source(source)
@@ -308,14 +314,14 @@ async def _auto_index_local_source(source: CodeSource) -> None:
     operation="batch_source_summary",
     error_code_prefix="CODEBASE",
 )
-async def get_all_source_summaries():
-    """Return summaries for all sources in one request (#1468).
+async def get_all_source_summaries(http_request: Request):
+    """Return summaries for every source the caller may access in one request (#1468).
 
     Replaces N+1 per-source /summary calls from the landing page.
     Registered before /sources/{source_id} to avoid the literal
     string "summary" being captured by the {source_id} path parameter (#2654, #3107).
     """
-    sources = await list_sources()
+    sources = await list_sources(await _caller_id(http_request))
     results = await asyncio.gather(*[_build_summary(s) for s in sources])
     summaries = {r["source_id"]: r for r in results}
     return JSONResponse({"summaries": summaries})
@@ -398,7 +404,7 @@ async def sync_code_source(source_id: str):
         raise HTTPException(status_code=404, detail=f"Source {source_id} not found")
     if source.source_type == "local":
         # Local sources skip git ops — validate path and trigger indexing
-        if not source.clone_path or not Path(source.clone_path).is_dir():
+        if not source.clone_path or holds_foreign_clone(source) or not Path(source.clone_path).is_dir():
             raise HTTPException(
                 status_code=400,
                 detail=f"Local path not found: {source.clone_path}",
@@ -459,7 +465,7 @@ async def _get_last_indexed(source_id: str) -> str | None:
     try:
         from ..storage import get_code_collection_async
 
-        collection = await get_code_collection_async()
+        collection = await get_code_collection_async(source_id)
         if collection:
             stats_id = f"codebase_stats_{source_id}"
             results = await collection.get(
@@ -527,7 +533,7 @@ async def _build_summary(source: CodeSource) -> dict:
     """Build summary dict for a single source (#1468)."""
     last_indexed = None
     last_commit = None
-    if source.clone_path:
+    if source.clone_path and not holds_foreign_clone(source):
         last_indexed = await _get_last_indexed(source.id)
         last_commit = await _get_last_commit(
             source.clone_path,
@@ -562,7 +568,7 @@ async def get_source_summary(source_id: str):
 
     last_indexed = None
     last_commit = None
-    if source.clone_path:
+    if source.clone_path and not holds_foreign_clone(source):
         last_indexed = await _get_last_indexed(source_id)
         last_commit = await _get_last_commit(
             source.clone_path,
