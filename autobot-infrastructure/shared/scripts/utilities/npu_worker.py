@@ -34,6 +34,11 @@ from autobot_shared.ssot_config import config
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
 
+PENDING_QUEUE = "npu_tasks_pending"
+PROCESSING_QUEUE = "npu_tasks_processing"
+COMPLETED_QUEUE = "npu_tasks_completed"
+FAILED_QUEUE = "npu_tasks_failed"
+
 
 class NPUTaskRequest(BaseModel):
     """NPU task request model."""
@@ -206,6 +211,7 @@ class NPUWorker:
 
         # Start task processing loop
         if self.redis_client:
+            await self._report_unfinished_tasks()
             fire_and_forget(self.task_processing_loop(), name="npu-worker-task-loop")
 
         logger.info("🎯 NPU Worker initialized - NPU Available: %s", self.npu_available)
@@ -313,71 +319,104 @@ class NPUWorker:
         else:
             return 1000
 
+    async def _report_unfinished_tasks(self):
+        """Say how many taken tasks have no outcome yet; they stay where they are (#24370).
+
+        Another worker on the same queues may be working on one of them, so none is moved back on its own:
+        that could run it twice and publish two outcomes.
+        """
+        try:
+            left = await self.redis_client.llen(PROCESSING_QUEUE)
+        except Exception as e:
+            logger.warning("Could not read %s: %s", PROCESSING_QUEUE, e)
+            return
+        if left:
+            logger.warning(
+                "%s task(s) in %s have no outcome. If no other worker runs, move each back with: "
+                "LMOVE %s %s RIGHT LEFT",
+                left,
+                PROCESSING_QUEUE,
+                PROCESSING_QUEUE,
+                PENDING_QUEUE,
+            )
+
     async def task_processing_loop(self):
         """Main task processing loop from Redis queue."""
         logger.info("🔄 Starting task processing loop")
 
         while True:
             try:
-                # Check for pending NPU tasks
-                task_data = await self.redis_client.blpop("npu_tasks_pending", timeout=5)
-
-                if task_data:
-                    _, task_json = task_data
-                    task = json.loads(task_json)
-                    await self.handle_queued_task(task)
-
+                await self.take_next_task()
             except Exception as e:
                 logger.error("❌ Task processing error: %s", e)
                 await asyncio.sleep(1)
 
-    async def handle_queued_task(self, task: Dict[str, Any]):
-        """Handle a task from the Redis queue."""
-        task_id = task.get("task_id")
+    async def take_next_task(self):
+        """Move the oldest pending task to the processing queue in one step (Redis 6.2+), and handle it."""
+        raw = await self.redis_client.blmove(PENDING_QUEUE, PROCESSING_QUEUE, 5, src="LEFT", dest="RIGHT")
+        if raw is not None:
+            await self.handle_queued_task(raw)
 
+    async def handle_queued_task(self, raw):
+        """Run a taken task and publish its one outcome. ``raw`` is its entry in the processing queue."""
+        queue, outcome = await self._outcome_of(raw)
+        await self._publish_outcome(raw, queue, outcome)
+        if queue == FAILED_QUEUE:
+            self.failed_count += 1
+
+    async def _outcome_of(self, raw) -> tuple[str, str]:
+        """The queue the outcome belongs to, and the outcome as it is published."""
+        try:
+            task = json.loads(raw)
+        except ValueError:
+            task = None
+        if not isinstance(task, dict):
+            logger.error("❌ A queued task is not a JSON object")
+            text = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else raw
+            # The entry leaves the processing queue with this answer, so the answer keeps what it held
+            return self._failure(None, "Task is not a JSON object", raw_task=text)
+
+        task_id = task.get("task_id")
         try:
             logger.info("🔄 Processing task %s", task_id)
-
-            # Move task to processing queue
-            await self.redis_client.lpush("npu_tasks_processing", json.dumps(task))
-
-            # Process the task
             start_time = time.time()
             result = await self.process_task(task_id, task)
-            end_time = time.time()
-
-            # Create response
+            processing_time = (time.time() - start_time) * 1000
             response = {
                 "task_id": task_id,
                 "status": "completed",
                 "result": result,
-                "processing_time_ms": (end_time - start_time) * 1000,
+                "processing_time_ms": processing_time,
                 "worker_id": self.worker_id,
                 "completed_at": datetime.now().isoformat(),
             }
-
-            # Move to completed queue
-            await self.redis_client.lpush("npu_tasks_completed", json.dumps(response))
-            await self.redis_client.lrem("npu_tasks_processing", 1, json.dumps(task))
-
-            logger.info(f"✅ Task {task_id} completed in {(end_time - start_time)*1000:.2f}ms")
-
+            return COMPLETED_QUEUE, json.dumps(response)
         except Exception as e:
             logger.error("❌ Task %s failed: %s", task_id, e)
+            return self._failure(task_id, str(e))
 
-            # Move to failed queue
-            error_response = {
-                "task_id": task_id,
-                "status": "failed",
-                "error": str(e),
-                "worker_id": self.worker_id,
-                "failed_at": datetime.now().isoformat(),
-            }
+    def _failure(self, task_id: Optional[str], error: str, **extra: str) -> tuple[str, str]:
+        """A failed outcome, for the failed queue."""
+        response = {
+            "task_id": task_id,
+            "status": "failed",
+            "error": error,
+            "worker_id": self.worker_id,
+            "failed_at": datetime.now().isoformat(),
+            **extra,
+        }
+        return FAILED_QUEUE, json.dumps(response)
 
-            await self.redis_client.lpush("npu_tasks_failed", json.dumps(error_response))
-            await self.redis_client.lrem("npu_tasks_processing", 1, json.dumps(task))
+    async def _publish_outcome(self, raw, queue: str, outcome: str):
+        """Publish and remove the processing entry in one transaction.
 
-            self.failed_count += 1
+        When it fails, no second outcome is made up: the entry stays in the processing queue.
+        """
+        async with self.redis_client.pipeline(transaction=True) as pipe:
+            pipe.lpush(queue, outcome)
+            pipe.lrem(PROCESSING_QUEUE, 1, raw)
+            await pipe.execute()
+        logger.info("Outcome published to %s", queue)
 
     async def process_task(self, task_id: str, task_data: Dict[str, Any]) -> Dict[str, Any]:
         """Process a specific task."""

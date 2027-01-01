@@ -23,13 +23,44 @@ from datetime import datetime
 from typing import Any, Dict, List
 
 import numpy as np
-from worker_settings import DEFAULT_NPU_BATCH_SIZE, EMBEDDING_DIM_DEFAULT, EMBEDDING_DIM_NOMIC
+from inference_threads import InferenceThreads
+from worker_settings import (
+    DEFAULT_NPU_BATCH_SIZE,
+    EMBEDDING_DIM_DEFAULT,
+    EMBEDDING_DIM_NOMIC,
+    get_max_concurrent_tasks,
+)
 
 logger = logging.getLogger(__name__)
 
 
 class WorkerInferenceMixin:
     """Task dispatch, embedding generation and search for :class:`WindowsNPUWorker`."""
+
+    _inference_threads: InferenceThreads | None = None
+
+    @property
+    def inference_threads(self) -> InferenceThreads:
+        """Made at the first real model call."""
+        if self._inference_threads is None:
+            self._inference_threads = InferenceThreads(get_max_concurrent_tasks())
+        return self._inference_threads
+
+    def _is_simulated(self, model_name: str) -> bool:
+        """Whether this model's output is made up (#24384): as its load was recorded, else as the worker is set up.
+
+        A real load that failed, with simulated loads allowed, is recorded as simulated, and answers as one.
+        """
+        record = self.loaded_models.get(model_name, {})
+        if "real_inference" in record:
+            return not record["real_inference"]
+        return not (self._use_real_inference and self._model_manager is not None)
+
+    async def _embed_with_origin(self, text: str, model_name: str) -> tuple[List[float], bool, str | None]:
+        """:meth:`_generate_embedding_with_origin`, a real model's call in a thread (#24371)."""
+        if self._is_simulated(model_name):
+            return self._generate_embedding_with_origin(text, model_name)
+        return await self.inference_threads.run(model_name, self._generate_embedding_with_origin, text, model_name)
 
     async def process_task(self, task_id: str, task_data: Dict[str, Any]) -> Dict[str, Any]:
         """Process task"""
@@ -69,13 +100,14 @@ class WorkerInferenceMixin:
 
         await self.task_stats.increment("cache_misses")
         start_time = time.time()
-        embedding, mock, device = self._generate_embedding_with_origin(text, model_name)
+        embedding, mock, device = await self._embed_with_origin(text, model_name)
         processing_time = (time.time() - start_time) * 1000
 
         # Store in cache (LRU cache handles eviction automatically)
         await self.embedding_cache.set(cache_key, (embedding, mock, device))
 
-        await self.task_stats.increment("embedding_generations")
+        if not mock:
+            await self.task_stats.increment("embedding_generations")
 
         return {
             "embedding": embedding,
@@ -126,7 +158,7 @@ class WorkerInferenceMixin:
                         continue
                     await self.task_stats.increment("cache_misses")
 
-                embedding, mock, device = self._generate_embedding_with_origin(text, model_name)
+                embedding, mock, device = await self._embed_with_origin(text, model_name)
                 batch_embeddings.append(embedding)
                 any_mock = any_mock or mock
                 devices.add(device)
@@ -177,7 +209,8 @@ class WorkerInferenceMixin:
                 )
 
         results.sort(key=lambda x: x["similarity"], reverse=True)
-        await self.task_stats.increment("semantic_searches")
+        if not mock:
+            await self.task_stats.increment("semantic_searches")
 
         return results[:top_k], mock, device
 
@@ -195,7 +228,7 @@ class WorkerInferenceMixin:
 
     def _generate_embedding_with_origin(self, text: str, model_name: str) -> tuple[List[float], bool, str | None]:
         """Return the vector, whether the mock backend made it, and the device that ran (None for a mock)."""
-        if self._use_real_inference and self._model_manager is not None:
+        if not self._is_simulated(model_name):
             try:
                 embedding = self._model_manager.generate_embedding(text, model_name)
                 return embedding, False, self.device_in_use(model_name)

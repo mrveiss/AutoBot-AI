@@ -180,6 +180,14 @@ share one. `optimized_for_npu` is true only for a model whose session is on the 
 `mock: true` when the query's vector was made up. In `/device-info`, `default_openvino_device` is the default of the
 device selection; a session can be on another one, which `selected_device` and the model entries name.
 
+Tokenizing and inference run in threads, so `/health` answers while a model works. One call runs per model at a time,
+and at most `performance.max_concurrent_tasks` (`config/npu_worker.yaml`, 3 when unset) in all. OpenVINO devices are
+listed once, at start: restart the worker to see a device that appeared or went.
+
+Where simulated inference is allowed (`NPU_WORKER_ALLOW_MOCK_INFERENCE`), a model whose real load failed is listed and
+answers with a stand-in vector. Its answers say `mock: true`, are not counted as inferences, and `/stats` shows
+`real_inference: false` for it. Where it is not allowed, the load fails.
+
 ### Performance Benchmark
 ```powershell
 curl http://localhost:8082/performance/benchmark

@@ -115,6 +115,7 @@ class WorkerRoutesMixin:
                 "loaded_models": {
                     name: {
                         "device": info.get("device"),
+                        "real_inference": info.get("real_inference", False),
                         "estimated_size_mb": info.get("size_mb", 0),
                         "load_time": info.get("load_time", "unknown"),
                         "last_used": info.get("last_used", "never"),
@@ -229,8 +230,9 @@ class WorkerRoutesMixin:
         task_id = str(uuid.uuid4())
         try:
             start_time = time.time()
-            async with self.task_stats.task():
+            async with self.task_stats.task() as counted:
                 result = await self.process_task(task_id, request.dict())
+                counted.simulated = result.get("mock", False)
             processing_time = (time.time() - start_time) * 1000
 
             return NPUTaskResponse(
@@ -257,10 +259,11 @@ class WorkerRoutesMixin:
         """
         try:
             start_time = time.time()
-            async with self.task_stats.task():
+            async with self.task_stats.task() as counted:
                 embeddings, mock, device = await self._generate_npu_embeddings_with_origin(
                     texts, model_name, use_cache, optimization_level
                 )
+                counted.simulated = mock
             processing_time = (time.time() - start_time) * 1000
 
             model_info = self.loaded_models.get(model_name, {})
@@ -291,7 +294,7 @@ class WorkerRoutesMixin:
         """Handle POST /search/semantic — perform semantic similarity search."""
         try:
             start_time = time.time()
-            async with self.task_stats.task():
+            async with self.task_stats.task() as counted:
                 results, mock, device = await self.perform_semantic_search(
                     query_text,
                     document_embeddings,
@@ -299,6 +302,7 @@ class WorkerRoutesMixin:
                     top_k,
                     similarity_threshold,
                 )
+                counted.simulated = mock
             processing_time = (time.time() - start_time) * 1000
 
             return {

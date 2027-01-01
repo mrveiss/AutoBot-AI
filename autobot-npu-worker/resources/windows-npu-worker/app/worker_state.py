@@ -20,6 +20,7 @@ import asyncio
 import time
 from collections import OrderedDict
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Any, AsyncIterator, Dict, List
 
 from worker_settings import DEFAULT_EMBEDDING_CACHE_SIZE, DEFAULT_EMBEDDING_CACHE_TTL
@@ -94,6 +95,13 @@ class LRUCache:
 # =============================================================================
 
 
+@dataclass
+class CountedRequest:
+    """What a request says about itself before :meth:`ThreadSafeStats.task` counts it."""
+
+    simulated: bool = False  # answered by a simulated model: nothing was inferred (#24384)
+
+
 class ThreadSafeStats:
     """
     Thread-safe statistics counter.
@@ -122,21 +130,23 @@ class ThreadSafeStats:
                 self._stats[stat_name] += amount
 
     @asynccontextmanager
-    async def task(self) -> AsyncIterator[None]:
+    async def task(self) -> AsyncIterator[CountedRequest]:
         """One request: in work until it ends, then completed with its time, or failed (#24126).
 
-        A request that was cancelled counts as neither.
+        A request that was cancelled counts as neither, and so does one a simulated model answered.
         """
+        request = CountedRequest()
         started = time.monotonic()
         await self.increment("tasks_in_work")
         try:
-            yield
+            yield request
         except Exception:
             await self.increment("tasks_failed")
             raise
         else:
-            await self.increment("tasks_completed")
-            await self.record_response_time((time.monotonic() - started) * 1000)
+            if not request.simulated:
+                await self.increment("tasks_completed")
+                await self.record_response_time((time.monotonic() - started) * 1000)
         finally:
             await self.increment("tasks_in_work", -1)
 

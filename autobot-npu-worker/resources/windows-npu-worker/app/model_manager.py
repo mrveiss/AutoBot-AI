@@ -257,14 +257,8 @@ class ONNXModelManager(OpenVINODeviceSelectionMixin, ModelConversionMixin):
                 info["openvino_available"] = True
                 info["device_name"] = selected_full_name
 
-                # Try to get detailed device info
-                try:
-                    from openvino import Core
-
-                    core = Core()
-                    info["openvino_devices"] = core.available_devices
-                except Exception:
-                    info["openvino_devices"] = ["Unknown"]
+                # As listed at detection: no request lists devices on the event loop (#24371)
+                info["openvino_devices"] = ["Unknown"] if self._listed_devices is None else self._listed_devices
             else:
                 info["openvino_available"] = False
                 info["device_name"] = selected

@@ -53,6 +53,9 @@ DEFAULT_NPU_BATCH_SIZE = 32
 DEFAULT_NPU_STREAMS = 2
 DEFAULT_NPU_THREADS = 4
 
+# Model calls at once, over all models (#24371): performance.max_concurrent_tasks
+DEFAULT_MAX_CONCURRENT_TASKS = 3
+
 # Cache settings
 DEFAULT_EMBEDDING_CACHE_SIZE = 1000
 DEFAULT_EMBEDDING_CACHE_TTL = 3600  # seconds
@@ -167,6 +170,12 @@ def get_parallel_device_config() -> Dict[str, Any]:
     except Exception:
         logger.debug("Suppressed exception in try block", exc_info=True)
     return default_config
+
+
+def get_max_concurrent_tasks() -> int:
+    """How many model calls may run at once: ``performance.max_concurrent_tasks``, if it is a positive number."""
+    value = (config.get("performance") or {}).get("max_concurrent_tasks")
+    return value if isinstance(value, int) and value > 0 else DEFAULT_MAX_CONCURRENT_TASKS
 
 
 def load_config() -> Dict[str, Any]:
