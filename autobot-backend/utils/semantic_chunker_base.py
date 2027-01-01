@@ -378,15 +378,11 @@ class SemanticChunkerBase(ABC):
             current_length += sentence_len
 
         if current_sentences:
-            chunks.append(
-                self._create_fallback_chunk(
-                    current_sentences,
-                    len(sentences) - len(current_sentences),
-                    len(sentences),
-                    metadata,
-                )
-            )
+            tail_start = len(sentences) - len(current_sentences)
+            chunks.append(self._create_fallback_chunk(current_sentences, tail_start, len(sentences), metadata))
 
+        # #14480: the same enrichment point as the primary path in chunk_text().
+        self._enrich_chunks_with_metadata(chunks, metadata)
         return chunks
 
     # ---- Public entry points ------------------------------------------
