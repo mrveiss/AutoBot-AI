@@ -23,20 +23,20 @@ class BestPlanSelection:
     _generate_single_plan: Any
     _strategy_planner: Any
 
-    async def _score_plan(self, plan: WorkflowPlan, goal: str) -> float | None:
+    async def _score_plan(self, plan: WorkflowPlan, goal: str, tenant_id: str) -> float | None:
         """Score a candidate plan with TaskOutcomeJudge; None when it could not be scored."""
         try:
             from judges import ERROR_MODEL_SENTINEL
             from judges.task_outcome_judge import TaskOutcomeJudge
 
-            # GH#11071: scope planning-outcome persistence to the plan's tenant; the
-            # score is returned regardless, but the write stays tenant-isolated.
+            # GH#11071: the outcome is stored for this tenant only, and not at all
+            # without one; the score is returned either way.
             result = await TaskOutcomeJudge().evaluate_task_outcome(
                 task_type="planning",
                 goal=goal,
                 output=str(plan.tasks),
                 strategy_used=plan.strategy.value,
-                tenant_id=str((plan.metadata or {}).get("tenant_id") or ""),
+                tenant_id=tenant_id,
             )
             if result.llm_model_used != ERROR_MODEL_SENTINEL:
                 return result.overall_score
@@ -68,7 +68,9 @@ class BestPlanSelection:
         if not candidates:
             return self._strategy_planner.create_simple_workflow_plan(goal)
 
-        scored = [(await self._score_plan(plan, goal), plan) for plan in candidates]
+        # From the verified context: the plans are stamped with it only after this choice.
+        tenant_id = str((context or {}).get("tenant_id") or "")
+        scored = [(await self._score_plan(plan, goal, tenant_id), plan) for plan in candidates]
         # Highest first, unscored after every scored one; ties keep the order they came in.
         scored.sort(key=lambda t: (t[0] is None, -(t[0] or 0.0)))
         best_score, best = scored[0]

@@ -7,11 +7,12 @@
 The planner picks tasks and strategy together. A request may name another one,
 and it is followed only where every task still waits for what it depends on:
 
-- sequential, pipeline and collaborative honour ``dependencies_graph`` and each
-  task's own list, and refuse a plan no order can satisfy (#24531);
+- pipeline and collaborative honour ``dependencies_graph`` and each task's own
+  list, and refuse a plan no order can satisfy (#24531);
+- sequential orders by both, and holds a task back for its own list;
 - parallel and adaptive read each task's own list only.
 
-None of them starts a task whose prerequisite did not complete.
+None of them starts a task whose listed prerequisite did not complete.
 """
 
 from typing import Any, Dict
@@ -101,10 +102,20 @@ class StrategyRequestJudge:
     def judge_requested_strategy(self, plan: WorkflowPlan, requested: str | None) -> Dict[str, Any]:
         """Apply the rule execution applies and return its report; the request stays on the plan.
 
-        Only a blocked plan can still run, by resume, so no other shown plan stays active.
+        A preview promises to execute nothing, so the shown plan is dropped, a blocked one
+        too: the resumer runs whatever stays active once a missing skill is promoted.
         """
         plan.metadata["requested_strategy"] = requested
         apply_requested_strategy(plan)
-        if plan.status != "blocked":
-            self.active_workflows.pop(plan.plan_id, None)
+        self._forget_plan(plan)
         return with_strategy_report({}, plan)
+
+    def _forget_plan(self, plan: WorkflowPlan) -> None:
+        """Leave nothing behind that could resume *plan*: its entry and its pending-skill bindings."""
+        from skills.pending_skills import get_pending_skills_registry  # noqa: PLC0415
+
+        self.active_workflows.pop(plan.plan_id, None)
+        registry = get_pending_skills_registry()
+        for task in plan.tasks:
+            if task.pending_skill_id:
+                registry.clear(task.pending_skill_id)

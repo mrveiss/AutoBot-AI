@@ -858,6 +858,7 @@ class WorkflowExecutor:
             plan_summary=f"Execute {len(workflow.steps)} steps: {workflow.description}",
             total_steps=len(workflow.steps),
             steps_preview=workflow.steps,
+            order_warnings=workflow.order_warnings,
             approval_mode=approval_mode,
             status=PlanApprovalStatus.PENDING,
             risk_assessment=risk_assessment,

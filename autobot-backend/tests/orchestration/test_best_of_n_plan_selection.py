@@ -61,8 +61,8 @@ def _judged(score: float, model: str = "judge-model"):
     return SimpleNamespace(overall_score=score, llm_model_used=model, reasoning="why")
 
 
-async def _select(plans, verdicts):
-    context: dict = {}
+async def _select(plans, verdicts, **verified):
+    context: dict = dict(verified)
     with patch("judges.task_outcome_judge.TaskOutcomeJudge") as judge:
         judge.return_value.evaluate_task_outcome = AsyncMock(side_effect=verdicts)
         best = await _Selecting(plans)._select_best_plan("deploy", context, {}, len(plans))
@@ -83,6 +83,15 @@ async def test_each_candidate_is_scored_with_its_own_strategy_and_the_highest_wi
     assert best is plans[1] and selection["best_score"] == 0.9
     assert [c.kwargs["strategy_used"] for c in judge.await_args_list] == ["sequential", "parallel", "pipeline"]
     assert Orchestrator._score_plan is BestPlanSelection._score_plan
+
+
+@pytest.mark.asyncio
+async def test_the_judge_gets_the_tenant_of_the_verified_context():
+    plans = await _built_plans("sequential", "parallel")
+
+    _, _, judge = await _select(plans, [_judged(0.5), _judged(0.6)], tenant_id="org1")
+
+    assert [c.kwargs["tenant_id"] for c in judge.await_args_list] == ["org1", "org1"]
 
 
 @pytest.mark.asyncio

@@ -54,7 +54,10 @@ class PipelineStrategy(BaseExecutionStrategy):
                 results[task.task_id] = result
                 if result.get("status") == "completed" and "output" in result:
                     pipeline_data.update(result["output"])
-                if self._is_required_failure(task, result):
+                # A required task that ran and failed stops the run. One that was not run
+                # stays failed in the results, and the other chains go on: what it waited
+                # for was optional, or the run would have stopped there.
+                if self._is_required_failure(task, result) and not self._unmet(needs[task.task_id], results):
                     stage_failed = True
 
             if stage_failed:

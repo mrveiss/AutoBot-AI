@@ -60,6 +60,32 @@ def _planned_command(task: object) -> str | None:
     return command
 
 
+def _planned_steps(tasks) -> tuple[list, Dict[str, str]]:
+    """The tasks that become steps, a prerequisite before its dependents, and each one's step id."""
+    # The executor runs steps as listed and skips one whose prerequisite has not run (#17979)
+    runnable = [t for t in in_listed_dependency_order(tasks) if _planned_command(t) is not None]
+    return runnable, {task.task_id: f"step_{i + 1}" for i, task in enumerate(runnable)}
+
+
+def _order_warnings(plan) -> List[Metadata]:
+    """What the plan's approver is to know about the order of its steps (#17979).
+
+    A step offered although a task it directly waits for has no command, so is no
+    step; and dependencies of the planner that could not be understood.
+    """
+    runnable, step_ids = _planned_steps(plan.tasks)
+    actions = {task.task_id: task.action for task in plan.tasks}
+    warnings: List[Metadata] = [
+        {"code": "prerequisite_not_offered", "step_id": step_ids[task.task_id], "prerequisite": actions[dep]}
+        for task in runnable
+        for dep in task.dependencies or []
+        if dep in actions and dep not in step_ids
+    ]
+    if unreadable := plan.metadata.get(UNREADABLE_DEPENDENCIES):
+        warnings.append({"code": "dependencies_not_understood", "details": unreadable})
+    return warnings
+
+
 class WorkflowAutomationManager:
     """Manages automated workflow execution with user intervention points"""
 
@@ -119,13 +145,16 @@ class WorkflowAutomationManager:
                 # issue was about; refusing it keeps the failure visible.
                 logger.warning("Chat plan for session %s carried no executable command", session_id)
                 return None
-            return await self.create_automated_workflow(
+            workflow_id = await self.create_automated_workflow(
                 name=f"Chat Request: {user_request[:50]}...",
                 description=user_request,
                 steps=workflow_steps,
                 session_id=session_id,
                 owner_id=owner_id,
             )
+            if workflow := self.active_workflows.get(workflow_id):
+                workflow.order_warnings = _order_warnings(plan)
+            return workflow_id
         except Exception as e:
             # #13730: this handler is what made the un-awaited planning calls
             # invisible — a TypeError became a plain `return None`, so both HTTP
@@ -143,9 +172,7 @@ class WorkflowAutomationManager:
         is an agent action this terminal executor cannot run; it is named in the
         log and dropped rather than replaced by a placeholder echo.
         """
-        # The executor runs steps as listed and skips one whose prerequisite has not run (#17979)
-        runnable = [t for t in in_listed_dependency_order(tasks) if _planned_command(t) is not None]
-        step_ids = {task.task_id: f"step_{i + 1}" for i, task in enumerate(runnable)}
+        runnable, step_ids = _planned_steps(tasks)
         dropped = [t.action for t in tasks if t.task_id not in step_ids]
         needs = carried_dependencies(tasks, set(step_ids))
         if dropped:

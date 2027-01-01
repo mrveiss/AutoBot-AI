@@ -6,6 +6,7 @@
 
 import json
 from dataclasses import replace
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -15,6 +16,8 @@ from api.schemas_workflows import WorkflowRequest
 from orchestration.execution_strategies import StrategyRequestJudge, with_strategy_report
 from orchestration.workflow_planning import StrategyPlanner
 from orchestration.workflow_runner import WorkflowRunner
+from orchestrator import Orchestrator
+from skills.pending_skills import get_pending_skills_registry
 
 
 class _Conductor(StrategyRequestJudge):
@@ -117,3 +120,31 @@ async def test_a_finished_run_leaves_the_active_plans_and_a_blocked_one_stays(mo
     await runner.execute_workflow(plan)
 
     assert (plan.plan_id in active) is stays
+
+
+async def test_a_blocked_preview_cannot_be_resumed(monkeypatch):
+    conductor, plan = await _conductor(monkeypatch)
+    registry = get_pending_skills_registry()
+    pending = registry.register("intent", plan.plan_id, plan.tasks[0].task_id).pending_skill_id
+    plan.tasks[0].pending_skill_id, plan.status = pending, "blocked"
+
+    await orchestration.create_workflow_plan(WorkflowRequest(goal="g"), MagicMock(), {"user_id": "alice"})
+
+    runner = WorkflowRunner(MagicMock(), MagicMock(), conductor.active_workflows, AsyncMock(), AsyncMock())
+    assert await runner.try_resume_blocked_plan(plan.plan_id) == {"resumed": False, "reason": "plan_not_found"}
+    assert registry.get(pending) is None
+
+
+async def test_the_created_plan_records_who_asked_for_it(monkeypatch):
+    _, plan = await _conductor(monkeypatch)
+    plan.metadata.pop("user_id")
+    host = SimpleNamespace(
+        _fetch_planning_context=AsyncMock(return_value={}),
+        _generate_single_plan=AsyncMock(return_value=plan),
+        _select_best_plan=AsyncMock(return_value=plan),
+        active_workflows={},
+    )
+
+    await Orchestrator.create_workflow_plan(host, "g", {"user_id": "alice"})
+
+    assert plan.metadata["user_id"] == "alice" and host.active_workflows == {plan.plan_id: plan}

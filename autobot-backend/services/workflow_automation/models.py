@@ -100,6 +100,7 @@ class PlanApprovalRequest:
     presented_at: datetime | None = None
     resolved_at: datetime | None = None
     user_response: str | None = None
+    order_warnings: List[Metadata] = field(default_factory=list)  # #17979
 
     def __post_init__(self) -> None:
         """Set default created_at timestamp."""
@@ -131,6 +132,7 @@ class PlanApprovalRequest:
             "estimated_total_duration": self.estimated_total_duration,
             "timeout_seconds": self.timeout_seconds,
             "created_at": self.created_at.isoformat() if self.created_at else None,
+            "order_warnings": self.order_warnings,
         }
 
 
@@ -220,6 +222,8 @@ class ActiveWorkflow:
     notification_config: NotificationConfig | None = None
     # Issue #3178: Trigger payload from the event that fired this workflow.
     trigger_payload: Dict[str, Any] | None = None
+    # #17979: what the approver is to know about the order of the steps, as codes with names.
+    order_warnings: List[Metadata] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         """Set default values for created_at and user_interventions."""

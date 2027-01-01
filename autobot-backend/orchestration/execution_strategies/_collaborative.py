@@ -64,12 +64,15 @@ class CollaborativeStrategy(BaseExecutionStrategy):
         """Start every task whose dependencies have a result; those that are ready together run together."""
         pending = list(plan.tasks)
         running: Dict[asyncio.Task, str] = {}
-        while pending or running:
-            for task in [t for t in pending if all(dep in results for dep in needs[t.task_id])]:
-                pending.remove(task)
-                enhanced_task = self._enhance_task_for_collaboration(task, channel)
-                run = self._execute_if_due(enhanced_task, needs[task.task_id], results, results)
-                running[asyncio.create_task(run)] = task.task_id
-            done, _ = await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
-            for future in done:
-                results[running.pop(future)] = await future
+        try:
+            while pending or running:
+                for task in [t for t in pending if all(dep in results for dep in needs[t.task_id])]:
+                    pending.remove(task)
+                    enhanced_task = self._enhance_task_for_collaboration(task, channel)
+                    run = self._execute_if_due(enhanced_task, needs[task.task_id], results, results)
+                    running[asyncio.create_task(run)] = task.task_id
+                done, _ = await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
+                for future in done:
+                    results[running.pop(future)] = await future
+        finally:
+            await self._cancel_and_collect(running)

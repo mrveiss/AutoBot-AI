@@ -10,7 +10,7 @@ orchestration.execution_strategies._base (issue #10666 B3).
 
 import asyncio
 from abc import ABC, abstractmethod
-from typing import Any, Callable, Dict, List
+from typing import Any, Callable, Dict, Iterable, List
 
 from autobot_shared.logging_manager import get_logger
 from exceptions import WorkflowValidationError
@@ -61,10 +61,22 @@ class BaseExecutionStrategy(ABC):
         self, task: AgentTask, needs: List[str], results: Dict[str, Any], ctx: Dict[str, Any]
     ) -> dict:
         """Run *task*, unless a task it needs did not complete: then the result says so (#24531)."""
-        for dep in needs:
-            if results.get(dep, {}).get("status") != "completed":
-                return task.to_failed_result(f"Not run: dependency {dep} did not complete")
+        if dep := self._unmet(needs, results):
+            return task.to_failed_result(f"Not run: dependency {dep} did not complete")
         return await self._safe_execute(task, ctx)
+
+    @staticmethod
+    async def _cancel_and_collect(running: Iterable[asyncio.Task]) -> None:
+        """Cancel what is still running and wait for it: a cancelled or failing run leaves no agent working."""
+        left = list(running)
+        for future in left:
+            future.cancel()
+        await asyncio.gather(*left, return_exceptions=True)
+
+    @staticmethod
+    def _unmet(needs: List[str], results: Dict[str, Any]) -> str | None:
+        """The first of *needs* that did not complete; None when all did."""
+        return next((dep for dep in needs if results.get(dep, {}).get("status") != "completed"), None)
 
     @staticmethod
     def _resolvable_needs(plan: WorkflowPlan) -> Dict[str, List[str]]:

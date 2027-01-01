@@ -52,9 +52,19 @@ class ParallelStrategy(BaseExecutionStrategy):
         pass after execution (#10602).  The existing asyncio.create_task path is
         used when the flag is off (default) — zero overhead.
         """
-        results = {}
+        results: Dict[str, Any] = {}
+        running_tasks: list = []
+        try:
+            await self._run_as_tasks_become_ready(plan, results, running_tasks)
+        finally:
+            await self._cancel_and_collect([future for _, future in running_tasks])
+        return results
+
+    async def _run_as_tasks_become_ready(
+        self, plan: WorkflowPlan, results: Dict[str, Any], running_tasks: list
+    ) -> None:
+        """Start ready tasks up to the limit; *running_tasks* holds those not yet collected."""
         pending_tasks = list(plan.tasks)
-        running_tasks = []
 
         while pending_tasks or running_tasks:
             # Start as many ready tasks as the limit has room for; the rest stay pending (#24510)
@@ -95,8 +105,6 @@ class ParallelStrategy(BaseExecutionStrategy):
                 for task in pending_tasks:
                     results[task.task_id] = task.to_failed_result("Dependency deadlock")
                 break
-
-        return results
 
     async def _execute_batch_with_reflection(self, tasks: list, ctx: Dict[str, Any]) -> Dict[str, Any]:
         """Run a batch of tasks through SubagentDispatcher with reflection (#10602).

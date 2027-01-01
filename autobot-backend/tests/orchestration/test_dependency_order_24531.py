@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The collaborative and pipeline strategies start a task only after what it depends on (#24531)."""
+"""Strategies start a task only after what it depends on, and leave no task behind (#24531)."""
 
 import asyncio
 from unittest.mock import AsyncMock
@@ -20,16 +20,7 @@ _BOTH = [ExecutionStrategy.COLLABORATIVE, ExecutionStrategy.PIPELINE]
 _DIAMOND = {"a": [], "b": ["a"], "c": ["a"], "d": ["b", "c"]}
 
 
-async def _run(strategy, needs, failing=(), graph_only=False):
-    events = []
-
-    async def execute(task, _context):
-        events.append(("start", task.task_id))
-        for _ in range(5):
-            await asyncio.sleep(0)
-        events.append(("end", task.task_id))
-        return {"status": "failed" if task.task_id in failing else "completed", "output": {}}
-
+def _handler(execute):
     deps = WorkflowDependencies(
         execute_single_task=execute,
         topological_sort_tasks=_PLANNER.topological_sort_tasks,
@@ -38,13 +29,19 @@ async def _run(strategy, needs, failing=(), graph_only=False):
         enhance_task_for_collaboration=lambda task, _channel: task,
         coordinate_collaboration=AsyncMock(),
     )
+    return ExecutionStrategyHandler(5, asyncio.Semaphore(5), deps)
+
+
+def _plan(strategy, needs, graph_only=False, optional=()):
     tasks = [
         AgentTask(
             task_id=name, agent_type="a", action="act", inputs={}, dependencies=[] if graph_only else list(wanted)
         )
         for name, wanted in needs.items()
     ]
-    plan = WorkflowPlan(
+    for task in tasks:
+        task.metadata["optional"] = task.task_id in optional
+    return WorkflowPlan(
         plan_id="p",
         goal="g",
         strategy=strategy,
@@ -54,9 +51,21 @@ async def _run(strategy, needs, failing=(), graph_only=False):
         resource_requirements={},
         success_criteria=[],
     )
-    handler = ExecutionStrategyHandler(5, asyncio.Semaphore(5), deps)
+
+
+async def _run(strategy, needs, failing=(), graph_only=False, optional=()):
+    events = []
+
+    async def execute(task, _context):
+        events.append(("start", task.task_id))
+        for _ in range(5):
+            await asyncio.sleep(0)
+        events.append(("end", task.task_id))
+        return {"status": "failed" if task.task_id in failing else "completed", "output": {}}
+
+    plan = _plan(strategy, needs, graph_only, optional)
     try:
-        return events, await handler.execute_by_strategy(plan)
+        return events, await _handler(execute).execute_by_strategy(plan)
     except WorkflowValidationError as exc:
         return events, exc
 
@@ -105,3 +114,37 @@ def test_the_stages_are_never_completed_by_lumping_the_rest_together():
 
     with pytest.raises(WorkflowValidationError):
         _PLANNER.group_pipeline_stages(tasks, {})
+
+
+@pytest.mark.parametrize("strategy", [ExecutionStrategy.COLLABORATIVE, ExecutionStrategy.PARALLEL])
+async def test_a_cancelled_run_leaves_no_agent_working(strategy):
+    started, stopped, both = [], [], asyncio.Event()
+
+    async def execute(task, _context):
+        started.append(task.task_id)
+        if len(started) == 2:
+            both.set()
+        try:
+            await asyncio.Event().wait()  # works until it is cancelled
+        finally:
+            stopped.append(task.task_id)
+
+    plan = _plan(strategy, {"a": [], "b": []})
+    run = asyncio.create_task(_handler(execute).execute_by_strategy(plan))
+    await asyncio.wait_for(both.wait(), timeout=5)
+    run.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await run
+
+    assert sorted(stopped) == ["a", "b"]
+
+
+@pytest.mark.parametrize("strategy", [ExecutionStrategy.PIPELINE, ExecutionStrategy.SEQUENTIAL])
+async def test_an_optional_failure_does_not_stop_the_other_chains(strategy):
+    needs = {"a": [], "b": ["a"], "c": [], "d": ["c"], "e": ["d"]}
+
+    events, results = await _run(strategy, needs, failing={"a"}, optional={"a"})
+
+    assert ("start", "e") in events and results["e"]["status"] == "completed"
+    assert results["b"]["status"] == "failed" and ("start", "b") not in events
+    assert not _PLANNER.check_success_criteria(_plan(strategy, needs, optional={"a"}), results)

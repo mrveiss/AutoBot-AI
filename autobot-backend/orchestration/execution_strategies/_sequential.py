@@ -53,11 +53,9 @@ class SequentialStrategy(BaseExecutionStrategy):
             try:
                 await self._wait_for_dependencies(task, results)
             except RuntimeError as exc:
-                result = task.to_failed_result(str(exc))
-                results[task.task_id] = result
-                if self._is_required_failure(task, result):
-                    logger.error("Required task %s blocked by failed dep, stopping", task.task_id)
-                    break
+                # Not run, so failed, and the run goes on: what it waited for was
+                # optional, or the run would have stopped there.
+                results[task.task_id] = task.to_failed_result(str(exc))
                 continue
 
             result = await self._safe_execute(task, results)
