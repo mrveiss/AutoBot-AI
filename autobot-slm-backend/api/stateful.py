@@ -184,9 +184,10 @@ async def restore_backup(
         detail = f"A {backup.service_type} backup is restored by the operator, not by this action"
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
 
-    # Start async restore job
     job_id = str(uuid.uuid4())[:16]
-    fire_and_forget(_run_restore(job_id, backup.backup_id, backup.node_id), name=f"restore:{job_id}")
+    job = functools.partial(_run_restore, job_id, backup_id, backup.node_id)
+    if not backup_jobs.start_restore(backup_id, backup.node_id, job, fire_and_forget, job_id):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A restore is already running on this node")
 
     logger.info("Restore started: %s from backup %s", job_id, backup_id)
     return BackupRestoreResponse(
@@ -577,14 +578,12 @@ async def _run_restore(job_id: str, backup_id: str, node_id: str) -> None:
     logger.info("Running restore %s from backup %s to node %s", job_id, backup_id, node_id)
 
     async with db_service.session() as db:
-        # Get the target node
         node_result = await db.execute(select(Node).where(Node.node_id == node_id))
         node = node_result.scalar_one_or_none()
         if not node:
             logger.error("Target node %s not found for restore", node_id)
             return
 
-        # Execute restore
         success, message = await backup_service.execute_restore(db, backup_id, node)
         if success:
             logger.info("Restore %s completed: %s", job_id, message)

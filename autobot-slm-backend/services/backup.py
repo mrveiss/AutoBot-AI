@@ -26,10 +26,10 @@ from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from config import settings
 from models.database import Backup, BackupServiceType, BackupStatus, Node
 from services.backup_checksum import backup_file_checksum
-from services.backup_jobs import may_still_start
-from services.backup_ssh import run_command, scp_download_command, scp_upload_command, ssh_base_command, systemctl_redis
-from services.redis_cli_auth import RedisCliAuth, redis_cli_auth
-from services.role_units import REDIS_UNIT
+from services.backup_jobs import may_still_start, restore_running
+from services.backup_ssh import run_command, scp_download_command, ssh_base_command
+from services.redis_cli_auth import RedisCliAuth, config_get_values, redis_cli_auth
+from services.redis_restore import restore_redis_backup
 
 logger = logging.getLogger(__name__)
 
@@ -248,86 +248,10 @@ class BackupService:
         except Exception as exc:  # noqa: BLE001
             logger.warning("Could not remove staged file %s on %s: %s", path, host, exc)
 
-    async def _stop_redis_for_restore(self, host: str, ssh_user: str, ssh_port: int) -> None:
-        """Stop Redis on the target node; raise if it will not stop (#665, #16060)."""
-        logger.info("Stopping %s on %s for restore", REDIS_UNIT, host)
-        ok, out = await systemctl_redis(ssh_base_command(host, ssh_user, ssh_port), "stop")
-        if not ok:  # #16060: discarded before -- see services/role_units.py
-            raise RuntimeError(f"cannot restore: stop {REDIS_UNIT} on {host}: {out.strip()}")
-
-    async def _copy_local_backup_to_target(
-        self, backup: Backup, host: str, ssh_user: str, ssh_port: int
-    ) -> Tuple[bool, str]:
-        """Copy local backup file to target node and move to Redis directory.
-
-        Helper for execute_restore (Issue #665).
-
-        Returns (success, error_message).
-        """
-        backup_path = backup.backup_path
-
-        # Copy from SLM storage to temporary location
-        scp_cmd = scp_upload_command(host, ssh_user, ssh_port, backup_path, "/tmp/restore.rdb")
-        success, _ = await self._run_command(scp_cmd, timeout=300)
-        if not success:
-            return False, "Failed to copy backup to target"
-
-        # Move file to Redis data directory
-        mv_cmd = self._build_ssh_command(
-            host,
-            ssh_user,
-            ssh_port,
-            "sudo mv /tmp/restore.rdb /var/lib/redis/dump.rdb && " "sudo chown redis:redis /var/lib/redis/dump.rdb",
-        )
-        success, output = await self._run_command(mv_cmd, timeout=30)
-        if not success:
-            return False, f"Failed to move backup file: {output}"
-
-        return True, ""
-
-    async def _verify_remote_backup_exists(
-        self, backup_path: str, host: str, ssh_user: str, ssh_port: int
-    ) -> Tuple[bool, str]:
-        """Verify that a remote backup file exists on the target node.
-
-        Helper for execute_restore (Issue #665).
-
-        Returns (success, error_message).
-        """
-        verify_cmd = self._build_ssh_command(host, ssh_user, ssh_port, f"test -f {backup_path} && echo 'exists'")
-        success, output = await self._run_command(verify_cmd, timeout=10)
-        if not success or "exists" not in output:
-            return False, "Backup file not found on target"
-
-        return True, ""
-
-    async def _start_and_verify_redis(self, host: str, ssh_user: str, ssh_port: int) -> Tuple[bool, str]:
-        """Start Redis service and verify it's healthy.
-
-        Helper for execute_restore (Issue #665).
-
-        Returns (success, status_output).
-        """
-        logger.info("Starting Redis on %s after restore", host)
-        success, output = await systemctl_redis(ssh_base_command(host, ssh_user, ssh_port), "start")
-        if not success:
-            return False, f"Failed to start Redis: {output}"
-
-        # Wait for Redis to be ready and verify data
-        await asyncio.sleep(3)  # Give Redis time to load data
-
-        auth = redis_cli_auth()
-        verify_cmd = self._build_ssh_command(host, ssh_user, ssh_port, auth.remote("PING", "DBSIZE"))
-        success, verify_output = await self._run_command(verify_cmd, timeout=15, stdin=auth.stdin)
-        if not success or "PONG" not in verify_output:
-            return False, f"Redis not healthy after restore: {verify_output}"
-
-        return True, verify_output
-
     async def execute_restore(self, db: AsyncSession, backup_id: str, target_node: Node) -> Tuple[bool, str]:
         """Restore a Redis backup to a target node; any other type is refused before Redis is touched (#19455).
 
-        Returns (success, message).
+        Returns (success, message). The work is in services/redis_restore.py.
         """
         result = await db.execute(select(Backup).where(Backup.backup_id == backup_id))
         backup = result.scalar_one_or_none()
@@ -338,37 +262,7 @@ class BackupService:
             return False, f"Cannot restore backup in status: {backup.status}"
         if not BackupServiceType.is_restorable(backup.service_type):
             return False, f"A {backup.service_type} backup cannot be restored over Redis"
-
-        host = target_node.ip_address
-        ssh_user = effective_ssh_user(target_node.ssh_user)
-        ssh_port = effective_ssh_port(target_node.ssh_port)
-
-        try:
-            # Step 1: Stop Redis
-            await self._stop_redis_for_restore(host, ssh_user, ssh_port)
-
-            # Step 2: Copy backup file to target
-            backup_path = backup.backup_path
-            if backup.extra_data and backup.extra_data.get("location") == "local":
-                success, error = await self._copy_local_backup_to_target(backup, host, ssh_user, ssh_port)
-                if not success:
-                    return False, error
-            else:
-                success, error = await self._verify_remote_backup_exists(backup_path, host, ssh_user, ssh_port)
-                if not success:
-                    return False, error
-
-            # Step 3: Start Redis and verify
-            success, verify_output = await self._start_and_verify_redis(host, ssh_user, ssh_port)
-            if not success:
-                return False, verify_output
-
-            logger.info("Restore completed successfully to %s", host)
-            return True, f"Restore completed. Redis status: {verify_output}"
-
-        except Exception as e:
-            logger.exception("Restore error: %s", e)
-            return False, "Restore operation failed"
+        return await restore_redis_backup(backup, target_node, BACKUP_STORAGE_DIR)
 
     async def verify_backup_integrity(
         self,
@@ -486,17 +380,8 @@ class BackupService:
         )
         success, config_output = await self._run_command(config_cmd, timeout=15, stdin=auth.stdin)
 
-        redis_dir = "/var/lib/redis"
-        redis_dbfilename = "dump.rdb"
-        if success:
-            lines = [ln.strip() for ln in config_output.strip().split("\n") if ln.strip()]
-            for i, line in enumerate(lines):
-                if line == "dir" and i + 1 < len(lines):
-                    redis_dir = lines[i + 1]
-                elif line == "dbfilename" and i + 1 < len(lines):
-                    redis_dbfilename = lines[i + 1]
-
-        rdb_path = f"{redis_dir}/{redis_dbfilename}"
+        values = config_get_values(config_output, "dir", "dbfilename") if success else {}
+        rdb_path = f"{values.get('dir', '/var/lib/redis')}/{values.get('dbfilename', 'dump.rdb')}"
         logger.info("Redis RDB path discovered: %s", rdb_path)
         return auth, rdb_path
 
@@ -659,6 +544,8 @@ class BackupService:
             return False, "Backup is in progress"
         if job_held and backup.status == BackupStatus.PENDING.value:  # #24267
             return False, "Backup is about to start"
+        if restore_running(backup_id):  # #24367; asked last, nothing else runs between this and the unlink
+            return False, "Backup is being restored"
 
         self._unlink_backup_file(backup)
 
@@ -741,21 +628,25 @@ class BackupService:
                 if created < cutoff:
                     doomed[backup.backup_id] = backup
 
+        removed = []
         for backup in doomed.values():
+            if restore_running(backup.backup_id):  # #24367: the next run takes it, if it is still due
+                continue
             self._unlink_backup_file(backup)
             await db.delete(backup)
+            removed.append(backup.backup_id)
 
-        if doomed:
+        if removed:
             await db.commit()
             logger.info(
                 "Retention pruned %d backup(s) for node=%s service=%s (keep=%d, max_age_days=%d)",
-                len(doomed),
+                len(removed),
                 node_id,
                 service_type,
                 keep_count,
                 max_age_days,
             )
-        return sorted(doomed)
+        return sorted(removed)
 
 
 # Global service instance

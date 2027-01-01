@@ -25,6 +25,8 @@ from services.ssh_utils import ssh_destination_args, ssh_remote_path
 logger = logging.getLogger(__name__)
 
 _SCP_DOWNLOAD_CONNECT_TIMEOUT_S = 30  # seconds; the ConnectTimeout the backup download always used
+#: What a command that took too long reports as its output.
+COMMAND_TIMED_OUT = "Command timed out"
 _REDIS_UNIT_TIMEOUT_S = 30  # seconds; the value `_run_command(..., timeout=30)` used for stop/start
 
 
@@ -68,7 +70,7 @@ async def _reported(call) -> Tuple[bool, str]:
         returncode, stdout = await call
         return returncode == 0, stdout.decode("utf-8", errors="replace")
     except asyncio.TimeoutError:
-        return False, "Command timed out"
+        return False, COMMAND_TIMED_OUT
     except Exception as e:
         logger.error("SSH command execution error: %s", e)
         return False, "Command execution failed"

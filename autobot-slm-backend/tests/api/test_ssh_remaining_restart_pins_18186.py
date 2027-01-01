@@ -31,12 +31,12 @@ _LOADED = import_modules_with_real_orm(
     (),
     path_loaded={
         "services.service_restart": _SVC / "service_restart.py",
-        "services.backup": _SVC / "backup.py",
+        "services.redis_restore": _SVC / "redis_restore.py",
         "services.blue_green": _SVC / "blue_green.py",
         "services.service_orchestrator": _SVC / "service_orchestrator.py",
     },
 )
-_, backup, blue_green, service_orchestrator = _LOADED
+_, redis_restore, blue_green, service_orchestrator = _LOADED
 
 
 _REAL = (asyncio.create_subprocess_exec, asyncio.wait_for, asyncio.sleep)  # captured before any fake replaces them
@@ -117,14 +117,15 @@ _BACKUP_PREFIX = [
 ]
 
 
-def _backup():
-    return backup.BackupService.__new__(backup.BackupService)
+def _ssh(host="h", port=22):
+    """The restore's own view of the node (#24367: it moved out of BackupService)."""
+    return redis_restore._SshTarget(host, "svc", port)
 
 
 async def test_backup_stop_redis_argv_no_dash_n_merged_stderr_timeout_30(monkeypatch):
     run = _Runner(monkeypatch)
-    await _backup()._stop_redis_for_restore("node.example.test", "svc", 2222)
-    assert run.argv == [*_BACKUP_PREFIX, f"sudo systemctl stop -- {backup.REDIS_UNIT}"]
+    await redis_restore._stop_redis_for_restore(_ssh("node.example.test", 2222))
+    assert run.argv == [*_BACKUP_PREFIX, f"sudo systemctl stop -- {redis_restore.REDIS_UNIT}"]
     assert run.kwargs.get("stdin") is None
     assert (run.kwargs["stdout"], run.kwargs["stderr"]) == (asyncio.subprocess.PIPE, asyncio.subprocess.STDOUT)
     assert run.timeouts == [30]
@@ -133,8 +134,8 @@ async def test_backup_stop_redis_argv_no_dash_n_merged_stderr_timeout_30(monkeyp
 async def test_backup_stop_redis_raises_with_the_output_on_failure(monkeypatch):
     _Runner(monkeypatch, script=((1, b" nope \n", b""),))
     with pytest.raises(RuntimeError) as exc:
-        await _backup()._stop_redis_for_restore("h", "svc", 22)
-    assert str(exc.value) == f"cannot restore: stop {backup.REDIS_UNIT} on h: nope"
+        await redis_restore._stop_redis_for_restore(_ssh())
+    assert str(exc.value) == f"cannot restore: stop {redis_restore.REDIS_UNIT} on h: nope"
 
 
 @pytest.mark.parametrize(
@@ -143,20 +144,21 @@ async def test_backup_stop_redis_raises_with_the_output_on_failure(monkeypatch):
 async def test_backup_stop_redis_timeout_and_error_text(monkeypatch, failure, text):
     _Runner(monkeypatch, **failure)
     with pytest.raises(RuntimeError) as exc:
-        await _backup()._stop_redis_for_restore("h", "svc", 22)
+        await redis_restore._stop_redis_for_restore(_ssh())
     assert str(exc.value).endswith(f"on h: {text}")
 
 
 async def test_backup_start_redis_argv_then_verify_and_failure_text(monkeypatch):
     run = _Runner(monkeypatch, script=((0, b"", b""), (0, b"PONG\n7", b"")))
-    assert await _backup()._start_and_verify_redis("node.example.test", "svc", 2222) == (True, "PONG\n7")
+    assert await redis_restore._start_and_verify_redis(_ssh("node.example.test", 2222)) == (True, "PONG\n7")
     assert run.spawns[0][0] == [
         *_BACKUP_PREFIX,
-        f"sudo systemctl reset-failed -- {backup.REDIS_UNIT} 2>/dev/null; sudo systemctl start -- {backup.REDIS_UNIT}",
+        f"sudo systemctl reset-failed -- {redis_restore.REDIS_UNIT} 2>/dev/null; "
+        f"sudo systemctl start -- {redis_restore.REDIS_UNIT}",
     ]
     assert run.timeouts == [30, 15]
     _Runner(monkeypatch, script=((1, b"bad", b""),))
-    assert await _backup()._start_and_verify_redis("h", "svc", 22) == (False, "Failed to start Redis: bad")
+    assert await redis_restore._start_and_verify_redis(_ssh()) == (False, "Failed to start Redis: bad")
 
 
 # ---- blue_green: stop -------------------------------------------------------------------------

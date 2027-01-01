@@ -1003,8 +1003,8 @@
 1|ssot|autobot-slm-backend/models/manifest.py|:8443
 1|other|autobot-slm-backend/monitoring/performance_benchmark.py|"/tmp/autobot_disk_benchmark.tmp
 1|ssot|autobot-slm-backend/scripts/verify_endpoints.py|:8080
-3|other|autobot-slm-backend/services/backup.py|30
-2|other|autobot-slm-backend/services/backup.py|300
+2|other|autobot-slm-backend/services/backup.py|30
+1|other|autobot-slm-backend/services/backup.py|300
 1|other|autobot-slm-backend/services/backup.py|60
 1|other|autobot-slm-backend/services/blue_green.py|300
 1|other|autobot-slm-backend/services/hf_token_validator.py|https://huggingface.co/api/whoami-v2

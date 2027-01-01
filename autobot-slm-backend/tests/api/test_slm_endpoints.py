@@ -393,6 +393,24 @@ class TestStatefulBackups:
         assert result.success is True
         assert result.job_id
 
+    async def test_a_second_restore_to_the_same_node_409(self, db, no_bg_tasks):
+        """#24367: two restores at once would swap each other's data files."""
+        for backup_id in ("bk-first", "bk-second"):
+            db.add(
+                Backup(
+                    backup_id=backup_id,
+                    node_id="n-one-at-a-time",
+                    service_type="redis",
+                    status=BackupStatus.COMPLETED.value,
+                )
+            )
+        await db.commit()
+        first = await _stateful.restore_backup(backup_id="bk-first", db=db, _=_PRINCIPAL)
+        with pytest.raises(HTTPException) as exc:
+            await _stateful.restore_backup(backup_id="bk-second", db=db, _=_PRINCIPAL)
+        assert first.success is True
+        assert exc.value.status_code == 409
+
     async def test_restore_missing_backup_404(self, db, no_bg_tasks):
         with pytest.raises(HTTPException) as exc:
             await _stateful.restore_backup(backup_id="ghost", db=db, _=_PRINCIPAL)

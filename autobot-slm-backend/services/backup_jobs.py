@@ -2,16 +2,20 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Which pending backups still have a job that may start them (#24267).
+"""Which backups and nodes a job of this process is working on (#24267, #24367).
 
 A ``pending`` row looks the same whether its job is about to run or was lost with
 the process that scheduled it. The job is an asyncio task of this process, so the
 set below answers exactly that question: after a restart it is empty, and so is
 the set of tasks. The SLM runs as one uvicorn process (no ``--workers``).
+
+A restore is held in the same set, by the backup it reads and by the node it writes to: the one keeps the file
+from being removed, the other keeps a second restore away.
 """
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
@@ -20,7 +24,14 @@ if TYPE_CHECKING:
 
     from models.database import Backup
 
+#: How the task of a restore is named; its job id follows.
+_RESTORE_TASK = "restore:"
+#: Backup ids, and the two holds of each restore (:func:`_restore_holds`).
 _held: set[str] = set()
+
+
+def _restore_holds(backup_id: str, node_id: str) -> tuple[str, str]:
+    return f"restore-of:{backup_id}", f"restore-on:{node_id}"
 
 
 def may_still_start(backup_id: str) -> bool:
@@ -33,12 +44,45 @@ def may_still_start(backup_id: str) -> bool:
     return backup_id in _held
 
 
-async def _run_held(backup_id: str, job: Callable[[], Awaitable[None]]) -> None:
-    """Run *job* and give the id up however it ends."""
+def restore_running(backup_id: str) -> bool:
+    """Whether a restore of *backup_id* is under way, or about to start."""
+    return f"restore-of:{backup_id}" in _held
+
+
+async def _run_held(holds: tuple[str, ...], job: Callable[[], Awaitable[None]]) -> None:
+    """Run *job* and give *holds* up however it ends."""
     try:
         await job()
     finally:
-        _held.discard(backup_id)
+        _held.difference_update(holds)
+
+
+def start_restore(
+    backup_id: str, node_id: str, job: Callable[[], Awaitable[None]], start: Callable[..., object], job_id: str
+) -> bool:
+    """Hand a restore to *start*; False, and nothing started, while the node has one already.
+
+    Not a coroutine on purpose: nothing else runs between the question and the hold.
+    """
+    holds = _restore_holds(backup_id, node_id)
+    if not _held.isdisjoint(holds):
+        return False
+    _held.update(holds)
+    try:
+        start(_run_held(holds, job), name=f"{_RESTORE_TASK}{job_id}")
+    except BaseException:
+        _held.difference_update(holds)
+        raise
+    return True
+
+
+def running_restores() -> list[tuple[asyncio.Task, str]]:
+    """Each restore's task with the line to log once it has stopped, for ``cancel_and_wait`` at shutdown.
+
+    A cancelled restore starts Redis again before it ends, so the shutdown has to wait for it.
+    """
+    tasks = (task for task in asyncio.all_tasks() if task.get_name().startswith(_RESTORE_TASK))
+    return [(task, f"Restore stopped with the server: {task.get_name()}") for task in tasks]
 
 
 async def commit_and_start(
@@ -51,7 +95,7 @@ async def commit_and_start(
         db.add(backup)
         await db.commit()
         await db.refresh(backup)
-        start(_run_held(backup_id, job), name=f"backup:{backup_id}")
+        start(_run_held((backup_id,), job), name=f"backup:{backup_id}")
     except BaseException:
         _held.discard(backup_id)
         raise

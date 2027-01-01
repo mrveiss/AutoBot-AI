@@ -26,6 +26,7 @@ from pathlib import Path
 import pytest
 
 from services import backup_jobs
+from services.background_tasks import cancel_and_wait
 from testkit.fake_async_session import FakeAsyncSession
 
 pytestmark = pytest.mark.asyncio
@@ -306,6 +307,110 @@ async def test_a_row_that_could_not_be_stored_holds_nothing(backup_module, monke
         await backup_jobs.commit_and_start(db, _FakeBackup("unsaved"), asyncio.Event().wait, pytest.fail)
 
     assert not backup_jobs.may_still_start("unsaved")
+
+
+# --- a backup that is being restored (#24367) -------------------------------
+
+
+def _restoring(backup_id, node_id):
+    """Start a restore the way the route does; return (the event that ends it, its task)."""
+    release, tasks = asyncio.Event(), []
+
+    def _start(coro, name):
+        tasks.append(asyncio.create_task(coro, name=name))
+
+    assert backup_jobs.start_restore(backup_id, node_id, release.wait, _start, f"job-{backup_id}")
+    return release, tasks[0]
+
+
+async def test_a_backup_being_restored_is_not_deletable_until_the_restore_ends(service, tmp_path):
+    stored = tmp_path / "restoring.rdb"
+    await asyncio.to_thread(stored.write_bytes, b"rdb")
+    db = _fake_db([_FakeBackup("restoring", path=str(stored))])
+    release, task = _restoring("restoring", "node-delete")
+
+    ok, message = await service.delete_backup(db, "restoring")
+
+    assert not ok and message == "Backup is being restored"
+    assert stored.exists() and not db.deleted
+    release.set()
+    await task
+    ok, message = await service.delete_backup(db, "restoring")
+    assert ok, message
+
+
+async def test_retention_leaves_a_backup_that_is_being_restored(service, tmp_path):
+    now = datetime.now(timezone.utc)
+    rows = [
+        _FakeBackup(name, path=str(tmp_path / f"{name}.rdb"), created=now - timedelta(hours=hours))
+        for hours, name in enumerate(("newest", "in-use", "oldest"))
+    ]
+    for row in rows:
+        await asyncio.to_thread(Path(row.backup_path).write_bytes, b"x")
+    release, task = _restoring("in-use", "node-retention")
+    db = _fake_db(rows)
+
+    removed = await service.apply_retention(db, "n1", "redis", keep_count=1, max_age_days=0)
+
+    assert removed == ["oldest"], removed
+    assert (tmp_path / "in-use.rdb").exists() and not (tmp_path / "oldest.rdb").exists()
+    assert [row.backup_id for row in db.deleted] == ["oldest"]
+    release.set()
+    await task
+
+
+async def test_a_second_restore_to_the_same_node_is_refused_and_one_to_another_node_is_not():
+    release, task = _restoring("first", "node-busy")
+
+    assert not backup_jobs.start_restore("second", "node-busy", release.wait, pytest.fail, "job-second")
+    assert not backup_jobs.restore_running("second"), "a refused restore must hold nothing"
+    other_release, other = _restoring("second", "node-free")
+
+    release.set()
+    other_release.set()
+    await asyncio.gather(task, other)
+    again_release, again = _restoring("second", "node-busy")
+    again_release.set()
+    await again
+
+
+async def test_the_shutdown_waits_until_a_running_restore_has_cleaned_up():
+    """uvicorn ends the process without cancelling tasks: Redis stays off unless the shutdown does it."""
+    started, ended = asyncio.Event(), []
+
+    async def _restore():
+        try:
+            started.set()
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0)
+            ended.append("Redis runs again")
+
+    backup_jobs.start_restore(
+        "shut", "node-shut", _restore, lambda coro, name: asyncio.create_task(coro, name=name), "j"
+    )
+    await started.wait()
+
+    await cancel_and_wait(*backup_jobs.running_restores())
+
+    assert ended == ["Redis runs again"]
+    assert backup_jobs.running_restores() == [] and not backup_jobs.restore_running("shut")
+
+
+async def test_a_restore_that_fails_gives_its_backup_and_node_up():
+    async def _fails():
+        raise RuntimeError("no such node")
+
+    tasks = []
+    backup_jobs.start_restore(
+        "failing", "node-failing", _fails, lambda coro, name: tasks.append(asyncio.create_task(coro)), "job-failing"
+    )
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+    assert not backup_jobs.restore_running("failing")
+    release, task = _restoring("failing", "node-failing")
+    release.set()
+    await task
 
 
 # --- retention -------------------------------------------------------------
