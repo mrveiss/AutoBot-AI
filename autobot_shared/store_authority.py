@@ -526,7 +526,8 @@ STORE_AUTHORITY: dict[str, Concept] = {
         "ends the call. If it is lost the server can no longer end that call.",
         note="The realtime voice calls in progress and the time each has to end by. Operational state shared by "
         "every worker, kept whatever the telemetry consent; it holds ids and a deadline, nothing said in the call, "
-        "and expires a day after the deadline.",
+        "and expires a day after the deadline. A call the time limit ended keeps that reason for "
+        "AUTOBOT_VOICE_REALTIME_END_REASON_SECONDS, for its owner's page (#24418).",
     ),
     "task_events": Concept(
         name="task_events",

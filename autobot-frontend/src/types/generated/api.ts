@@ -37636,6 +37636,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/voice/realtime/session/{session_id}/end_reason": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["realtime_session_end_reason_api_voice_realtime_session__session_id__end_reason_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/voice/realtime/session/{session_id}/response_done": {
         parameters: {
             query?: never;
@@ -74244,6 +74260,13 @@ export interface components {
             transcript_cleanup?: components["schemas"]["TranscriptCleanupResult"] | null;
             knowledge_context_cleanup?: components["schemas"]["KnowledgeContextCleanupResult"] | null;
             memory_cleanup?: components["schemas"]["MemoryCleanupResult"] | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SessionEndReasonResponse */
+        SessionEndReasonResponse: {
+            /** Reason */
+            reason?: "duration_cap" | null;
         } & {
             [key: string]: unknown;
         };
@@ -156866,6 +156889,35 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    realtime_session_end_reason_api_voice_realtime_session__session_id__end_reason_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionEndReasonResponse"];
                 };
             };
             422: {

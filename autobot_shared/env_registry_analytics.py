@@ -256,6 +256,20 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_VOICE_REALTIME_END_REASON_SECONDS",
+        type=int,
+        default=600,
+        description=(
+            "How long the server keeps that the time limit ended a realtime voice call, for the caller's page "
+            "to ask (voice_realtime_calls.py, #24418)."
+        ),
+        component="voice",
+        range=(60, 86400),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_CODE_INTEL_ANALYSIS_TTL_SECONDS",
         type=int,
         default=2592000,

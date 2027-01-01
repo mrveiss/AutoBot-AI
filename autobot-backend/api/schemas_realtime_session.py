@@ -4,7 +4,15 @@
 # Author: mrveiss
 """Response schema for the realtime voice session list (#18451)."""
 
+from typing import Literal
+
 from pydantic import BaseModel
+
+
+class SessionEndReasonResponse(BaseModel):
+    """Why the server ended the caller's own call (#24418); None when that is not known."""
+
+    reason: Literal["duration_cap"] | None = None
 
 
 class RealtimeSessionSummary(BaseModel):

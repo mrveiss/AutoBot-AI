@@ -73,6 +73,8 @@ let _localStream: MediaStream | null = null
 let _sessionId: string | null = null
 // Bumped by every connect() and teardown: an attempt that no longer matches is stale (#23697)
 let _attempt = 0
+// The session of a call that closed on its own, until the next call or teardown (#24418)
+let _closedSessionId: string | null = null
 // Per response with tool calls: how many still owe their output, and its final status once known
 const _toolTurns = new Map<string, { open: number; status?: string }>()
 // In-flight tool calls keyed by call_id — aborted on disconnect
@@ -90,6 +92,7 @@ function _endSession(sessionId: string, reason: string): void {
 
 function _cleanup(reason = 'normal'): void {
   _attempt++
+  _closedSessionId = null
   releaseRemoteAudio()
   _pendingToolCalls.forEach((ctrl) => ctrl.abort())
   _pendingToolCalls.clear()
@@ -112,6 +115,34 @@ function _cleanup(reason = 'normal'): void {
   if (_localStream) {
     _localStream.getTracks().forEach((t) => t.stop())
     _localStream = null
+  }
+}
+
+// The call closed and nobody here ended it. It is shown as lost at once, and the server is asked how it
+// ended: only its word makes this a reached limit (#24418).
+function _callClosed(): void {
+  const sid = _sessionId
+  errorMessage.value = _connectionFailedText()
+  connectionState.value = 'failed'
+  _cleanup('error')
+  _closedSessionId = sid
+  if (sid) void _showHowItEnded(sid, _attempt)
+}
+
+// Nothing waits for this. `attempt` is the teardown it belongs to: after another call, the answer is dropped.
+async function _showHowItEnded(sid: string, attempt: number): Promise<void> {
+  try {
+    const res = await apiClient.callRaw('get', '/api/voice/realtime/session/{session_id}/end_reason', {
+      path: { session_id: sid },
+    })
+    if (!res.ok) return
+    const data = await res.json() as { reason?: string | null }
+    if (attempt !== _attempt || data.reason !== 'duration_cap') return
+    disconnectReason.value = i18n.global.t('chat.voice.session.sessionLimit')
+    errorMessage.value = ''
+    connectionState.value = 'disconnected'
+  } catch (e) {
+    logger.debug('end reason request failed:', e)
   }
 }
 
@@ -303,8 +334,9 @@ function _handleDataChannelMessage(raw: string): void {
         }).then(async (res) => {
           if (res.ok) {
             const data = await res.json() as { status?: string; reason?: string; message?: string }
-            // A late answer about an earlier call must not end the current one.
-            if (data.status === 'cap_breach' && sid === _sessionId) {
+            // A late answer about an earlier call must not end the current one. The call this answers may
+            // already have closed, as the server hangs up before it answers (#24418).
+            if (data.status === 'cap_breach' && (sid === _sessionId || sid === _closedSessionId)) {
               // Backend has ended the session — surface reason to user
               disconnectReason.value = data.reason === 'cost_unknown'
                 ? i18n.global.t('chat.voice.session.costUnknown')
@@ -456,19 +488,19 @@ export function useRealtimeVoice() {
         void _checkTools()
       }
       _dataChannel.onmessage = (ev) => _handleDataChannelMessage(ev.data as string)
-      _dataChannel.onclose = () => logger.debug('oai-events data channel closed')
+      _dataChannel.onclose = () => {
+        logger.debug('oai-events data channel closed')
+        if (!stale()) _callClosed()
+      }
 
       _peerConnection.onconnectionstatechange = () => {
+        if (stale()) return
         const s = _peerConnection?.connectionState
         logger.debug('PeerConnection state:', s)
         if (s === 'connected') {
           connectionState.value = 'connected'
-        } else if (s === 'failed') {
-          errorMessage.value = _connectionFailedText()
-          connectionState.value = 'failed'
-          _cleanup('error')
-        } else if (s === 'closed') {
-          connectionState.value = 'disconnected'
+        } else if (s === 'failed' || s === 'closed') {
+          _callClosed()
         }
       }
 

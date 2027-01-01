@@ -7,6 +7,7 @@
 A call is recorded before its answer is handed out, with the time it has to end by. Every backend worker sweeps
 the shared deadlines and ends what is due; a short claim keeps two workers off one call and lapses by itself, so a
 call claimed by a worker that died is taken up again. A hang-up that fails is tried again with a growing delay.
+A call the time limit ended keeps that reason for a while, so its owner's page can say why it closed (#24418).
 
 This is operational state, kept whatever the telemetry consent: it holds the session id, the provider's name and
 call id, the owner's id and the deadline, and nothing about what was said.
@@ -21,7 +22,7 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, replace
 from typing import Any, AsyncIterator, Callable
 
-from autobot_shared.env_utils import env_float_clamped
+from autobot_shared.env_utils import env_float_clamped, env_int_clamped
 from autobot_shared.leader_lease import worker_identity
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
@@ -50,6 +51,10 @@ _RETRY_MAX_SECONDS = 300.0
 #: How long an entry is kept past its deadline, so a failing hang-up has that long to succeed.
 _KEEP_PAST_DEADLINE_SECONDS = 86400
 _SWEEP_BATCH = 50
+#: The one reason a call entry carries: the code of ``DisconnectReason.DURATION_CAP``.
+TIME_LIMIT_REASON = "duration_cap"
+#: How long an ended call's entry is kept, for its page to ask how it ended.
+_REASON_KEEP_SECONDS = env_int_clamped("AUTOBOT_VOICE_REALTIME_END_REASON_SECONDS", 600, 60, 86400)
 
 
 class CallNotRecorded(Exception):
@@ -64,6 +69,7 @@ class CallInProgress:
     owner_id: str | None
     deadline: float
     attempts: int = 0
+    ended_reason: str | None = None  # set while and after the time limit ends the call
 
 
 def _record_key(session_id: str) -> str:
@@ -114,6 +120,20 @@ class VoiceRealtimeCalls:
             await self._process(redis, session_id)
         except Exception as exc:
             logger.warning("voice_realtime: the call was not ended yet session_id=%s: %s", session_id, exc)
+
+    async def ended_reason(self, session_id: str, caller: str | None) -> str | None:
+        """The reason the server ended *caller*'s own call for.
+
+        None, and nothing more, when there is none, the call is another user's or unknown, or Redis cannot be read.
+        """
+        try:
+            call = await self._load(await self._redis(), session_id)
+        except Exception as exc:
+            logger.warning("voice_realtime: the end reason could not be read session_id=%s: %s", session_id, exc)
+            return None
+        if call is None or not caller or call.owner_id != caller:
+            return None
+        return TIME_LIMIT_REASON if call.ended_reason == TIME_LIMIT_REASON else None
 
     async def sweep(self) -> None:
         """End every call that is due."""
@@ -173,7 +193,7 @@ class VoiceRealtimeCalls:
                 await delete_if_value(redis, key, self._worker)
 
     async def _process(self, redis: Any, session_id: str) -> None:
-        """Hang up one due call under a claim; forget it once ended, else set the next attempt."""
+        """Hang up one due call under a claim; drop it once ended, else set the next attempt."""
         async with self._claim(redis, session_id) as held:
             if not held:
                 return
@@ -185,12 +205,22 @@ class VoiceRealtimeCalls:
                 logger.error("voice_realtime: no entry left to end the call by session_id=%s", session_id)
                 await redis.zrem(_DUE_KEY, session_id)
                 return
+            reason = TIME_LIMIT_REASON if self._clock() >= call.deadline else None
+            if reason:  # before the hang-up: the page may see the call close before the provider answers here
+                await self._mark(redis, replace(call, ended_reason=reason))
             if not await self._hang_up(call):
                 await self._retry_later(redis, call)
                 return
-            await self._forget(redis, session_id)
-            if self._clock() >= call.deadline:
+            await self._forget(redis, call, reason)
+            if reason:
                 await _record_time_limit_end(session_id)
+
+    async def _mark(self, redis: Any, call: CallInProgress) -> None:
+        """Rewrite a call's entry in place. Never raises: the hang-up matters more than its reason."""
+        try:
+            await redis.set(_record_key(call.session_id), json.dumps(asdict(call)), xx=True, keepttl=True)
+        except Exception as exc:
+            logger.warning("voice_realtime: the end reason was not kept session_id=%s: %s", call.session_id, exc)
 
     async def _hang_up(self, call: CallInProgress) -> bool:
         """Whether the provider confirmed the call is over; a failure is logged, never raised."""
@@ -207,7 +237,8 @@ class VoiceRealtimeCalls:
     async def _retry_later(self, redis: Any, call: CallInProgress) -> None:
         attempts = call.attempts + 1
         delay = min(_RETRY_FIRST_SECONDS * 2 ** min(attempts - 1, 16), _RETRY_MAX_SECONDS)
-        entry = json.dumps(asdict(replace(call, attempts=attempts)))
+        # The call is not over, so no reason stays on it.
+        entry = json.dumps(asdict(replace(call, attempts=attempts, ended_reason=None)))
         async with redis.pipeline(transaction=True) as pipe:
             pipe.set(_record_key(call.session_id), entry, xx=True, keepttl=True)
             pipe.zadd(_DUE_KEY, {call.session_id: self._clock() + delay}, xx=True)
@@ -216,10 +247,15 @@ class VoiceRealtimeCalls:
             "voice_realtime: hang-up attempt %d failed, next in %.0fs session_id=%s", attempts, delay, call.session_id
         )
 
-    async def _forget(self, redis: Any, session_id: str) -> None:
+    async def _forget(self, redis: Any, call: CallInProgress, reason: str | None) -> None:
+        """Take an ended call off the deadlines; its entry goes too, unless there is a reason to keep."""
         async with redis.pipeline(transaction=True) as pipe:
-            pipe.delete(_record_key(session_id))
-            pipe.zrem(_DUE_KEY, session_id)
+            if reason:
+                entry = json.dumps(asdict(replace(call, ended_reason=reason)))
+                pipe.set(_record_key(call.session_id), entry, ex=_REASON_KEEP_SECONDS)
+            else:
+                pipe.delete(_record_key(call.session_id))
+            pipe.zrem(_DUE_KEY, call.session_id)
             await pipe.execute()
 
 

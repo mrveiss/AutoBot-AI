@@ -25,7 +25,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
-from api.schemas_realtime_session import RealtimeSessionSummary
+from api.schemas_realtime_session import RealtimeSessionSummary, SessionEndReasonResponse
 from api.user_management.dependencies import get_current_user
 from api.voice_bundle_helpers import voice_bundle_user_id
 from auth_middleware import check_admin_permission
@@ -345,11 +345,24 @@ async def end_realtime_session(
         reason = DisconnectReason.NORMAL
     caller = voice_bundle_user_id(current_user)
     if await may_write_session(session_id, caller):
+        # A page that saw the call close reports an error; where the time limit closed it, the record says so.
+        if await get_voice_realtime_calls().ended_reason(session_id, caller):
+            reason = DisconnectReason.DURATION_CAP
         await _telemetry_call(
             "end", session_id, get_voice_realtime_telemetry().session_end(session_id=session_id, reason=reason)
         )
         await get_voice_realtime_calls().end_for(session_id, caller)
     return {"status": "ok", "session_id": session_id}
+
+
+@router.get("/session/{session_id}/end_reason", response_model=SessionEndReasonResponse)
+async def realtime_session_end_reason(session_id: str, current_user: dict = Depends(get_current_user)) -> dict:
+    """How the server ended the caller's own call (#24418).
+
+    Another user's session and an unknown one get the same answer, ``{"reason": null}``.
+    """
+    caller = voice_bundle_user_id(current_user)
+    return {"reason": await get_voice_realtime_calls().ended_reason(session_id, caller)}
 
 
 async def _telemetry_call(what: str, session_id: str, call) -> None:

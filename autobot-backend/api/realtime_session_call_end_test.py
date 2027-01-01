@@ -40,11 +40,21 @@ def usage_redis(monkeypatch):
     return redis
 
 
-def _post(user_id: str, path: str, **kwargs):
+def _client(user_id: str) -> TestClient:
     app = FastAPI()
     app.include_router(router, prefix=_BASE)
     app.dependency_overrides[get_current_user] = lambda: {"user_id": user_id, "role": "user"}
-    return TestClient(app).post(f"{_BASE}{path}", **kwargs)
+    return TestClient(app)
+
+
+def _post(user_id: str, path: str, **kwargs):
+    return _client(user_id).post(f"{_BASE}{path}", **kwargs)
+
+
+def _end_reason(user_id: str, session_id: str) -> dict:
+    response = _client(user_id).get(f"{_BASE}/session/{session_id}/end_reason")
+    assert response.status_code == 200
+    return response.json()
 
 
 def _start():
@@ -109,3 +119,38 @@ def test_a_cap_breach_hangs_up(monkeypatch, provider, usage_redis):
     assert response.json()["status"] == "cap_breach"
     provider.end_call.assert_awaited_once_with("rtc_1")
     assert not redis.due
+
+
+def _ended_at_the_limit(monkeypatch) -> str:
+    """Alice's call, ended by her own request once its time limit has passed."""
+    calls_over_fake_redis(monkeypatch, max_seconds=0)
+    session_id = _start().headers["x-realtime-session-id"]
+    _post("alice", f"/session/{session_id}/end", json={"reason": "error"})
+    return session_id
+
+
+def test_only_the_owner_reads_that_the_time_limit_ended_the_call(monkeypatch, provider, usage_redis):
+    session_id = _ended_at_the_limit(monkeypatch)
+
+    assert _end_reason("alice", session_id) == {"reason": "duration_cap"}
+    assert _end_reason("bob", session_id) == {"reason": None}
+    assert _end_reason("bob", "no-such-session") == {"reason": None}
+
+
+def test_a_call_still_within_its_limit_has_no_end_reason(monkeypatch, provider, usage_redis):
+    calls_over_fake_redis(monkeypatch)
+    session_id = _start().headers["x-realtime-session-id"]
+
+    assert _end_reason("alice", session_id) == {"reason": None}
+
+
+def test_a_later_error_report_does_not_replace_the_time_limit_in_the_usage_record(monkeypatch, provider, usage_redis):
+    calls, redis = calls_over_fake_redis(monkeypatch)
+    session_id = _start().headers["x-realtime-session-id"]
+    key = f"voice_realtime_call:{session_id}"
+    redis.stored[key] = json.dumps(json.loads(redis.stored[key]) | {"ended_reason": "duration_cap"})
+
+    _post("alice", f"/session/{session_id}/end", json={"reason": "error"})
+
+    record = json.loads(usage_redis.stored[f"voice_realtime_session:{session_id}"])
+    assert record["disconnect_reason"] == "duration_cap"
