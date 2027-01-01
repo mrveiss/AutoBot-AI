@@ -33,12 +33,13 @@ installBrowserFakes()
 const LIMIT = 'chat.voice.session.sessionLimit'
 const LOST = 'chat.voice.realtimeUnavailable'
 
-// `ending` answers the question how the session ended; `usage` answers a usage report
-function serve(ending: () => Promise<Response>, usage?: Promise<Response>): void {
+// `ending` answers the question how the session ended; `usage` answers a usage report; a call opened now
+// gets the session id `opens`
+function serve(ending: () => Promise<Response>, usage?: Promise<Response>, opens = 'sess-1'): void {
   mockCallRaw.mockImplementation(async (url: string) => {
     if (url.endsWith('/end_reason')) return ending()
     if (url.endsWith('/response_done') && usage) return usage
-    if (url.endsWith('/voice/realtime/session')) return sdpResponse()
+    if (url.endsWith('/voice/realtime/session')) return sdpResponse(opens)
     return makeJsonResponse({ tools: [] })
   })
 }
@@ -117,6 +118,23 @@ describe('a realtime call that closed on its own', () => {
     expect(rtv.disconnectReason.value).toBeNull()
     expect(rtv.errorMessage.value).toBe('')
     expect(rtv.connectionState.value).not.toBe('disconnected')
+  })
+
+  it('does not let a late usage answer about the old call end the new one', async () => {
+    const report = held()
+    serve(says(null), report.promise)
+    await rtv.connect()
+    mockDC.onmessage?.({ data: JSON.stringify({ type: 'response.done', response: {} }) })
+    closings['the data channel closes']()
+    serve(says(null), report.promise, 'sess-2')
+    await rtv.connect()
+    report.answer(makeJsonResponse({ status: 'cap_breach', reason: 'duration_cap' }))
+    await flushPromises()
+
+    expect(rtv.disconnectReason.value).toBeNull()
+    expect(rtv.errorMessage.value).toBe('')
+    expect(rtv.connectionState.value).not.toBe('disconnected')
+    expect(postsTo('/sess-2/end')).toBe(0)
   })
 
   it('asks nothing when the person ends the call', async () => {

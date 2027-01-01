@@ -456,6 +456,7 @@ export function useRealtimeVoice() {
     errorMessage.value = ''
     disconnectReason.value = null
     const attempt = ++_attempt
+    _closedSessionId = null // a late answer about the call before must not end this one (#24418)
     const shown = shownRealtimeProvider() // before anything is awaited (#23708)
     const stale = (): boolean => attempt !== _attempt
 
