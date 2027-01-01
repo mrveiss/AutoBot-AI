@@ -66,7 +66,7 @@ ollama_url="$(autobot_ollama_url)" || ollama_url=""
 echo -n "Checking Ollama... "
 if [ -z "$ollama_url" ]; then
     echo "Unknown (address could not be determined)"
-elif curl -gs --max-time 5 "${ollama_url}/api/tags" >/dev/null 2>&1; then
+elif curl -gsf --max-time 5 "${ollama_url}/api/tags" >/dev/null 2>&1; then
     echo "OK"
 else
     echo "Failed"
