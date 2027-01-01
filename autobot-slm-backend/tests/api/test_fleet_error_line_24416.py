@@ -30,3 +30,8 @@ def test_an_ignored_failure_is_not_named_when_nothing_else_failed() -> None:
 def test_a_fatal_line_of_another_tool_is_still_named() -> None:
     line = "fatal: could not read from the remote repository"
     assert _extract_ansible_fatal(_IGNORED + line + "\nmore output\n") == line
+
+
+def test_a_failure_printed_over_several_lines_is_named_with_its_message() -> None:
+    record = 'fatal: [vnc]: FAILED! => {\n    "changed": false,\n    "msg": "no space"\n}\n'
+    assert _extract_ansible_fatal(_IGNORED + "TASK [install] **\n" + record) == 'vnc failed at "install": no space'
