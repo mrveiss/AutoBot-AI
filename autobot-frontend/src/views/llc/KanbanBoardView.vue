@@ -211,7 +211,7 @@ function isWipExceeded(col: BoardColumn) {
 }
 
 /**
- * #14044: the board only has an 11-field summary, so opening a card must
+ * #14044: the board only has a summary, so opening a card must
  * fetch the item. Previously this assigned the summary straight into
  * `detailItem`, and every detail-only field — description, labels,
  * acceptance criteria, reviewers, linked PRs — read as undefined and rendered
@@ -310,7 +310,7 @@ async function fetchBoard() {
       api.get<{ columns: BoardColumn[] }>(`/api/llc/boards/${boardId.value}`),
       // GH#13993: the board-items endpoint nests items inside each column —
       // there is no top-level `items` key. Flatten before storing.
-      // #14075: the endpoint sends an 11-field summary, not a WorkItem.
+      // #14075: the endpoint sends a summary, not a WorkItem.
       api.get<{ columns: Array<{ id: string; items: BoardCard[] }> }>(`/api/llc/boards/${boardId.value}/items`),
     ])
     columns.value = boardData.columns ?? []

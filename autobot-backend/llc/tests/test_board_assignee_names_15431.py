@@ -32,6 +32,7 @@ from llc.deps import get_session
 from llc.models.enums import MembershipRole, WorkItemPriority, WorkItemStatus, WorkItemType
 from llc.models.membership import LLCCompanyMembership
 from llc.models.work_item import LLCWorkItem
+from llc.services.assignee_names import assignee_names
 from llc.tests import _e2e_harness as harness
 from models.agent_org import AgentOrgNode
 from user_management.models.user import User
@@ -240,3 +241,13 @@ async def test_an_id_still_held_as_the_request_string_is_named(factory) -> None:
     async with factory() as session:
         item = _card(user=str(_PERSON), company_id=_COMPANY)
         assert (await work_items_api._assignee_display(item, session))["name"] == "Pat Person"
+
+
+@pytest.mark.parametrize("company_id", [None, "not-a-company"])
+async def test_nobody_is_named_when_the_company_cannot_be_read(factory, company_id) -> None:  # noqa: ANN001
+    async with factory() as session:
+        session.add(AgentOrgNode(id=_DELETED_AGENT, agent_id="agent-no-company", name="Stray", company_id=None))
+        await session.commit()
+        items = [_card(user=_PERSON), _card(agent=_DELETED_AGENT)]
+
+        assert await assignee_names(session, company_id, items) == {}

@@ -55,6 +55,8 @@ async def assignee_names(session: AsyncSession, company_id: Any, items: Sequence
     if not refs:
         return {}
     company = as_uuid(company_id)
+    if company is None:  # no company to scope by, so nobody is named
+        return {}
     person_ids = [ref for kind, ref in set(refs.values()) if kind == _PERSON]
     people, _may_act = await member_people(session, person_ids, company_id=company)
     agents = await _agent_names(session, company, {ref for kind, ref in refs.values() if kind == _AGENT})

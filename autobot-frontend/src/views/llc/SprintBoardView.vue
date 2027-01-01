@@ -238,7 +238,7 @@ function switchToTimeline() {
 }
 
 /**
- * #14044: the board only has an 11-field summary, so opening a card must
+ * #14044: the board only has a summary, so opening a card must
  * fetch the item. Previously this assigned the summary straight into
  * `detailItem`, and every detail-only field — description, labels,
  * acceptance criteria, reviewers, linked PRs — read as undefined and rendered
@@ -315,7 +315,7 @@ async function fetchBoard() {
     )
     columns.value = board.columns ?? []
 
-    // #14075: the endpoint sends an 11-field summary, not a WorkItem.
+    // #14075: the endpoint sends a summary, not a WorkItem.
     const itemsPromise = api.get<{ columns: Array<{ id: string; items: BoardCard[] }> }>(
       `/api/llc/boards/${boardId.value}/items`,
     )
