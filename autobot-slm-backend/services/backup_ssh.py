@@ -25,7 +25,9 @@ from services.ssh_utils import ssh_destination_args, ssh_remote_path
 logger = logging.getLogger(__name__)
 
 _SCP_DOWNLOAD_CONNECT_TIMEOUT_S = 30  # seconds; the ConnectTimeout the backup download always used
-_REDIS_UNIT_TIMEOUT_S = 30  # seconds; the value `_run_command(..., timeout=30)` used for stop/start
+#: What a command that took too long reports as its output.
+COMMAND_TIMED_OUT = "Command timed out"
+_REDIS_UNIT_TIMEOUT_S = 30  # seconds; enough for a start, whose loading is waited for separately
 
 
 def ssh_base_command(host: str, user: str, port: int) -> list:
@@ -68,7 +70,7 @@ async def _reported(call) -> Tuple[bool, str]:
         returncode, stdout = await call
         return returncode == 0, stdout.decode("utf-8", errors="replace")
     except asyncio.TimeoutError:
-        return False, "Command timed out"
+        return False, COMMAND_TIMED_OUT
     except Exception as e:
         logger.error("SSH command execution error: %s", e)
         return False, "Command execution failed"
@@ -90,18 +92,21 @@ async def run_command(cmd: list, timeout: int = 60, stdin: bytes | None = None) 
     return await _reported(_spawn(cmd, timeout, stdin))
 
 
-async def systemctl_redis(ssh_base_cmd: list, action: str) -> Tuple[bool, str]:
-    """`sudo systemctl <action>` of the Redis unit, reported like `run_command` (no `-n`, 30 s)."""
-    return await _reported(_redis_unit_call(ssh_base_cmd, action))
+async def systemctl_redis(ssh_base_cmd: list, action: str, timeout: int = _REDIS_UNIT_TIMEOUT_S) -> Tuple[bool, str]:
+    """`sudo systemctl <action>` of the Redis unit, reported like `run_command` (no `-n`).
+
+    A stop needs a *timeout* of its own: Redis may write all its data first, and `systemctl` waits for that.
+    """
+    return await _reported(_redis_unit_call(ssh_base_cmd, action, timeout))
 
 
-async def _redis_unit_call(ssh_base_cmd: list, action: str) -> Tuple[int | None, bytes]:
+async def _redis_unit_call(ssh_base_cmd: list, action: str, timeout: int) -> Tuple[int | None, bytes]:
     done = await run_systemctl_over_ssh(
         ssh_base_cmd,
         action,
         [REDIS_UNIT],
         use_noninteractive_sudo=False,
-        timeout=_REDIS_UNIT_TIMEOUT_S,
+        timeout=timeout,
         merge_stderr=True,
     )
     return done.returncode, done.stdout
