@@ -226,7 +226,7 @@ async def _get_problems_from_chromadb(
     try:
         from api.codebase_analytics.storage import get_code_collection_async
 
-        collection = await get_code_collection_async()
+        collection = await get_code_collection_async(source_id)
         if not collection:
             return problems, stats
 
