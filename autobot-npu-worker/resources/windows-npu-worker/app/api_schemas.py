@@ -16,7 +16,7 @@ here may import ``autobot_shared`` — it is not on the worker's disk.
 
 from typing import Any, Dict
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 
 # Pydantic models
@@ -42,10 +42,20 @@ class NPUTaskResponse(BaseModel):
     optimization_metrics: Dict[str, Any] | None = None
 
 
+class WorkerModelSettings(BaseModel):
+    """What of a model's configuration this worker can apply; anything else is refused, not dropped (#24440)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    optimization_level: str = "balanced"
+
+
 class WorkerModelLoadRequest(BaseModel):
     """Body of ``POST /models/load``, as the main host's client sends it (#24342)."""
 
     model_id: str
+    # Sent as ``model_config``, a name pydantic keeps for itself
+    settings: WorkerModelSettings = Field(default_factory=WorkerModelSettings, alias="model_config")
 
 
 class PairRequest(BaseModel):

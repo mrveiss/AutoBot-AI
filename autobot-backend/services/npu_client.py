@@ -35,6 +35,7 @@ from autobot_shared.env_utils import env_float_clamped, env_int_clamped
 from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY, assert_egress_policy
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.npu.worker_requests import EMBED, remember_task_types, taking
 from autobot_shared.ollama_urls import ollama_api_url
 from autobot_shared.ssot_config import config, get_config
 from autobot_shared.ssot_constants import PATH_OLLAMA_EMBEDDINGS
@@ -213,7 +214,7 @@ class NPUClient:
                 allow_redirects=False,
             ) as response:
                 if response.status == 200:
-                    return (await response.json()).get("status") == "healthy"
+                    return remember_task_types(base_url, await response.json()).get("status") == "healthy"
         except Exception as e:
             logger.debug(f"NPU worker not available: {e}")
         return False
@@ -268,7 +269,7 @@ class NPUClient:
             return None
         model_name = model_name or active_embedding_model()
 
-        for base_url, left in worker_attempts(await self._worker_urls(), BATCH_TIMEOUT):
+        for base_url, left in worker_attempts(taking(await self._worker_urls(), EMBED), BATCH_TIMEOUT):
             result = await self._embed_on_worker(base_url, texts, model_name, use_cache, left)
             if result is not None:
                 return result
@@ -314,8 +315,7 @@ class NPUClient:
         return None
 
     async def generate_embedding(self, text: str, model_name: str | None = None) -> List[float] | None:
-        """
-        Generate single embedding using NPU worker.
+        """Generate single embedding using NPU worker.
 
         Args:
             text: Text to embed

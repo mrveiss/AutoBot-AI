@@ -22,6 +22,7 @@ from autobot_shared.egress_allowlist import register_internal_origin_provider
 from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.npu.worker_requests import taking
 
 logger = get_logger(__name__)
 
@@ -105,9 +106,16 @@ def worker_attempts(urls: List[str], total_seconds: float) -> Iterator[Tuple[str
 async def post_inference_with_failover(
     configured_url: str, request_data: Dict[str, Any], timeout_seconds: float
 ) -> Dict[str, Any]:
-    """Run an inference on the first worker that completes it; raise the last error if none does."""
+    """Run an inference on the first worker that completes it; raise the last error if none does.
+
+    A worker that said it does not take the task type is not sent it (#24440).
+    """
+    task_type = str(request_data.get("task_type"))
+    urls = taking(await npu_worker_urls(configured_url), task_type)
     last_error: Exception = TimeoutError("NPU inference ran out of time")
-    for url, left in worker_attempts(await npu_worker_urls(configured_url), timeout_seconds):
+    if not urls:
+        last_error = RuntimeError(f"No NPU worker takes {task_type} tasks")
+    for url, left in worker_attempts(urls, timeout_seconds):
         try:
             result = await _post_inference(url, request_data, left)
             if (

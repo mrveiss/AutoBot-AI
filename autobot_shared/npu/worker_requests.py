@@ -9,13 +9,97 @@ The Windows worker reads ``task_type``, ``model_name`` and ``input_data``; the c
 """
 
 import json
-from typing import Any, Awaitable, Callable, Dict, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Tuple
 
 from autobot_shared.ssot_constants import LLMDefaults
 
 #: The task type of a request for generated text, and of one for a vector.
 GENERATE = "chat_inference"
 EMBED = "embedding_generation"
+
+#: The task type of a search over sent documents.
+SEARCH = "semantic_search"
+
+#: The client's task names that go over the wire under another task type.
+_WIRE_TASK_TYPES = {"embedding_batch": EMBED, "text_analysis": GENERATE, "knowledge_processing": GENERATE}
+
+#: What each worker said it takes, by URL; a worker that says nothing is not here (#24440).
+_task_types: Dict[str, Tuple[str, ...]] = {}
+
+#: ``(path, body, pairing_instance) -> headers``: how this process signs a request to a worker.
+SignRequest = Callable[[str, bytes, str], Awaitable[Dict[str, str]]]
+_sign: SignRequest | None = None
+
+
+def wire_task_type(task_type: str) -> str:
+    """The task type that goes over the wire for *task_type*."""
+    return _WIRE_TASK_TYPES.get(task_type, task_type)
+
+
+def takes_in(health: Dict[str, Any], task_type: str) -> bool:
+    """Whether the worker of this ``/health`` answer takes *task_type*.
+
+    A worker lists them as ``task_types``. One that lists none is older than the list, and is sent what it was sent.
+    """
+    listed = health.get("task_types")
+    return not isinstance(listed, list) or wire_task_type(task_type) in listed
+
+
+def remember_task_types(url: str, health: Dict[str, Any]) -> Dict[str, Any]:
+    """Keep what the worker at *url* listed, for a caller that picks a worker without asking it; returns *health*."""
+    listed = health.get("task_types")
+    if isinstance(listed, list):
+        _task_types[url.rstrip("/")] = tuple(str(name) for name in listed)
+    else:
+        _task_types.pop(url.rstrip("/"), None)
+    return health
+
+
+def worker_takes(url: str, task_type: str) -> bool:
+    """Whether the worker at *url* takes *task_type*, as far as it has said."""
+    listed = _task_types.get(url.rstrip("/"))
+    return listed is None or wire_task_type(task_type) in listed
+
+
+def taking(urls: List[str], task_type: str) -> List[str]:
+    """Those of *urls* whose workers take *task_type*."""
+    return [url for url in urls if worker_takes(url, task_type)]
+
+
+def not_taken(task_type: str) -> Dict[str, Any]:
+    """The answer for a task that no request was sent for, as no worker asked takes it."""
+    return {
+        "success": False,
+        "error": f"No NPU worker asked here takes {task_type} tasks",
+        "unsupported": True,
+        "not_sent": True,
+        "fallback": True,
+    }
+
+
+def register_worker_signer(sign: SignRequest) -> None:
+    """The backend holds the workers' key; it says here how a request that changes a worker is signed."""
+    global _sign
+    _sign = sign
+
+
+async def post_model_load(http_client: Any, endpoint: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    """``POST /models/load``, signed over the bytes sent for a worker that gives a ``pairing_instance``.
+
+    The Windows worker accepts it only so; the container worker gives none and checks nobody.
+    """
+    async with await http_client.get(f"{endpoint}/health") as health:
+        instance = (await health.json()).get("pairing_instance") or ""  # also given while it answers 503
+    body = json.dumps(payload).encode("utf-8")
+    headers = {"Content-Type": "application/json"}
+    if instance and _sign:
+        headers = await _sign("/models/load", body, instance)
+    async with await http_client.post(f"{endpoint}/models/load", data=body, headers=headers) as response:
+        answer = await response.json()
+        if response.status == 200:
+            return answer
+        return {"success": False, "error": answer.get("detail", "Model loading failed")}
+
 
 #: What asks a worker for one answer: ``NPUWorkerClient.run_inference``.
 RunInference = Callable[..., Awaitable[Dict[str, Any]]]

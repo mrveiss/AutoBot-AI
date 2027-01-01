@@ -63,8 +63,8 @@ async def pairing_headers(path: str, body: bytes, instance: str) -> Dict[str, st
         raise_invalid_input(
             "service_key",
             f"the backend has no service key for '{NPU_WORKER_SERVICE_ID}' (keys expire after 90 days), and this "
-            "worker accepts only a signed pairing. Renew the service keys, copy npu-worker.env to the worker and "
-            "pair again.",
+            "worker accepts only a signed request. Renew the service keys, copy npu-worker.env to the worker and "
+            "try again.",
         )
     timestamp, nonce = int(time.time()), secrets.token_hex(16)
     signature = request_signature(NPU_WORKER_SERVICE_ID, "POST", instance, path, "", timestamp, nonce, body, key)

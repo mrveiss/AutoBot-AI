@@ -87,7 +87,8 @@ async def _embedding_canary(client: Any, model_id: str, prompt: str, timeout_s: 
     data = {"texts": [f"{prompt} {uuid4().hex}"], "model_id": model_id}
     result = await asyncio.wait_for(client.offload_heavy_processing("embedding_batch", data), timeout=timeout_s)
     if result.get("unsupported"):
-        return CanaryOutcome(not_probed=f"the worker returns no vectors for {model_id}", answered=True)
+        why = f"the worker returns no vectors for {model_id}"
+        return CanaryOutcome(not_probed=why, answered=not result.get("not_sent"))
     if result.get("error"):
         return CanaryOutcome(failure="inference_error")
     if not result.get("embeddings"):

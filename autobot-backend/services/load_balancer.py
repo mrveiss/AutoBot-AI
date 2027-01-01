@@ -486,7 +486,7 @@ class NPULoadBalancer:
             if result.get("success"):
                 worker.record_success()
                 await self._emit_worker_status_change(worker, "task_completed")
-            else:
+            elif not result.get("not_sent"):  # a task the worker takes none of is no fault of it (#24440)
                 worker.record_failure(self._circuit_breaker_threshold, self._circuit_breaker_timeout)
                 await self._emit_worker_status_change(worker, "task_failed")
 

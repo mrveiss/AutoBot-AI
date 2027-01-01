@@ -33,7 +33,7 @@ if TYPE_CHECKING:  # backend-only type, annotation-only usage
 
 from autobot_shared.http_client import HTTPClientManager, get_http_client
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.npu.worker_requests import GENERATE, embed_texts, inference_body, prompt_for
+from autobot_shared.npu import worker_requests as wire
 from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_constants import PATH, CircuitState, LLMDefaults, TimingConstants
 
@@ -217,7 +217,7 @@ class NPUWorkerClient:
             http_client = await self._get_http_client()
             async with await http_client.get(f"{self.npu_endpoint}/health") as response:
                 if response.status == 200:
-                    health_data = await response.json()
+                    health_data = wire.remember_task_types(self.npu_endpoint, await response.json())
                     self.available = True
                     return health_data
                 else:
@@ -250,6 +250,7 @@ class NPUWorkerClient:
         model_id: str,
         device: str = "CPU",
         architecture_family: str | None = None,
+        model_settings: Dict[str, Any] | None = None,
     ) -> Dict[str, Any]:
         """Load a model on the NPU worker.
 
@@ -259,6 +260,7 @@ class NPUWorkerClient:
             architecture_family: Architecture family for dispatch (GH#7352).
                 One of "transformer", "state_space", "linear_attention", "hybrid".
                 Defaults to "transformer" on the worker side when omitted.
+            model_settings: The model's configuration, sent as ``model_config`` (#24440).
         """
         dispatch = _load_dispatch()
         if architecture_family is not None and dispatch is not None:
@@ -282,8 +284,9 @@ class NPUWorkerClient:
             payload: Dict[str, Any] = {"model_id": model_id, "device": device}
             if architecture_family is not None:
                 payload["architecture_family"] = architecture_family
-            async with await http_client.post(f"{self.npu_endpoint}/models/load", json=payload) as response:
-                return await response.json()
+            if model_settings:
+                payload["model_config"] = model_settings
+            return await wire.post_model_load(http_client, self.npu_endpoint, payload)
         except Exception as e:
             logger.error("Failed to load model %s: %s", model_id, e)
             return {"success": False, "error": "Model loading failed"}
@@ -295,12 +298,12 @@ class NPUWorkerClient:
         max_tokens: int = LLMDefaults.BRIEF_ANSWER_MAX_TOKENS,
         temperature: float = LLMDefaults.DEFAULT_TEMPERATURE,
         top_p: float = LLMDefaults.DEFAULT_TOP_P,
-        task_type: str = GENERATE,
+        task_type: str = wire.GENERATE,
     ) -> Dict[str, Any]:
         """Run inference on NPU worker"""
         try:
             http_client = await self._get_http_client()
-            payload = inference_body(model_id, input_text, max_tokens, temperature, top_p, task_type)
+            payload = wire.inference_body(model_id, input_text, max_tokens, temperature, top_p, task_type)
 
             async with await http_client.post(f"{self.npu_endpoint}/inference", json=payload) as response:
                 result = await response.json()
@@ -326,7 +329,7 @@ class NPUWorkerClient:
         """
         try:
             # Check if NPU worker is available
-            await self.check_health()
+            health = await self.check_health()
             if not self.available:
                 return {
                     "success": False,
@@ -334,11 +337,14 @@ class NPUWorkerClient:
                     "fallback": True,
                 }
 
+            if not wire.takes_in(health, task_type):  # it said what it takes (#24440)
+                return wire.not_taken(task_type)
+
             if task_type == "embedding_batch":
-                return await embed_texts(self.run_inference, data)
+                return await wire.embed_texts(self.run_inference, data)
 
             # For now, use standard inference endpoint with task-specific prompts
-            asked = prompt_for(task_type, data)
+            asked = wire.prompt_for(task_type, data)
             if asked is None:
                 return {"success": False, "error": f"Unsupported task type: {task_type}"}
             prompt, max_tokens = asked
@@ -653,6 +659,9 @@ class NPUWorkerPool:
         try:
             result = await worker.client.offload_heavy_processing(task_type, data)
             worker.active_tasks -= 1
+            if result.get("not_sent"):  # no fault of the worker: it takes no such task
+                excluded_workers.add(worker.worker_id)
+                return None
             if result.get("success") or not result.get("error"):
                 self._record_success(worker)
                 return result
@@ -682,7 +691,13 @@ class NPUWorkerPool:
         Returns:
             Task result dict with 'success' key
         """
-        excluded_workers: Set[str] = set()
+        excluded_workers: Set[str] = {
+            name
+            for name, state in self.workers.items()
+            if not wire.worker_takes(str(getattr(state.client, "npu_endpoint", "")), task_type)
+        }
+        if self.workers and len(excluded_workers) == len(self.workers):
+            return wire.not_taken(task_type)
         last_error = None
 
         for attempt in range(self.MAX_RETRY_ATTEMPTS):

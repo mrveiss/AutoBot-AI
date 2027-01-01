@@ -26,7 +26,7 @@ from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from inference_threads import STOPPING, WorkerStopping
 from worker_caller_auth import INSTANCE, MAIN_HOST_ONLY
-from worker_settings import DEFAULT_PORT, DEFAULT_SEMANTIC_SEARCH_TOP_K, SUPPORTED_MODELS, config
+from worker_settings import DEFAULT_PORT, DEFAULT_SEMANTIC_SEARCH_TOP_K, SUPPORTED_MODELS, TASK_TYPES, config
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +88,7 @@ class WorkerRoutesMixin:
                 "npu_available": self.npu_available,
                 "npu_present": self.npu_present,
                 "loaded_models": list(self.loaded_models.keys()),
+                "task_types": list(TASK_TYPES),  # the main host sends no other (#24440)
                 "device": self.device_in_use(),
                 "measured": await self.measured(),
                 "stats": stats,
@@ -338,7 +339,7 @@ class WorkerRoutesMixin:
         @self.app.post("/models/load", dependencies=MAIN_HOST_ONLY)
         async def load(request: WorkerModelLoadRequest):
             try:
-                await self.load_and_optimize_model(request.model_id)
+                await self.load_and_optimize_model(request.model_id, request.settings.optimization_level)
             except Exception as e:
                 logger.error("Model load failed for %s: %s", request.model_id, e)
                 raise HTTPException(status_code=500, detail="Model load failed") from e

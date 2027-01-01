@@ -23,6 +23,7 @@ import numpy as np
 
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_llm_logger
+from autobot_shared.npu.worker_requests import remember_task_types
 from autobot_shared.npu_worker_report import measured_figures
 from autobot_shared.pinned_model_registry import ModelIntegrityError, load_verified
 from autobot_shared.redis_client import get_redis_client
@@ -286,7 +287,7 @@ class AIHardwareAccelerator:
                 suppress_error_log=True,
             ) as response:
                 if response.status == 200:
-                    health_data = await response.json()
+                    health_data = remember_task_types(url, await response.json())
                     npu_available = health_data.get("npu_available", False)
 
                     # Log availability transitions only — this poll runs on a timer, so logging every cycle floods

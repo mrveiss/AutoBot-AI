@@ -199,12 +199,14 @@ async def test_an_answering_container_worker_is_not_probed(monkeypatch, tmp_path
 
     await manager._pulse_check_worker(_ID)
 
-    assert http.calls[-1] == ("POST", "/inference", 200)
+    # no vectors, says the container worker, so an embedding model's canary is not sent to it (#24440)
+    asked = ("GET", "/health", 200) if model_id == _MODEL else ("POST", "/inference", 200)
+    assert http.calls[-1] == asked
     assert (await _shown(manager))[1] == f"Not probed: {why}"
     assert await _failures(manager) is None
 
 
-@pytest.mark.parametrize("model_id", [_MODEL, "llama3"])
+@pytest.mark.parametrize("model_id", ["llama3"])  # an embedding model is not asked of this worker (#24440)
 async def test_a_container_model_that_cannot_run_counts_as_a_failure(monkeypatch, tmp_path, model_id):
     manager, _ = await _container(monkeypatch, tmp_path, model_id, _Failing())
 

@@ -14,7 +14,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from npu_model_manager import NPUModelManager
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 # Configure structured logging
 structlog.configure(
@@ -36,6 +36,9 @@ structlog.configure(
 )
 
 logger = structlog.get_logger()
+
+# The task types /inference takes: text from a prompt. This worker makes no vectors (#24440).
+TASK_TYPES = ["chat_inference"]
 
 # Global model manager
 model_manager: Optional[NPUModelManager] = None
@@ -108,13 +111,15 @@ class InferenceResponse(BaseModel):
 
 class ModelLoadRequest(BaseModel):
     model_id: str
-    model_config: Dict[str, Any] = {}
+    # Sent as "model_config", a name pydantic keeps for itself: a field of that name is dropped without a word
+    load_config: Dict[str, Any] = Field(default_factory=dict, alias="model_config")
 
 
 class HealthResponse(BaseModel):
     status: str
     npu_available: bool
     loaded_models: List[str]
+    task_types: List[str]
     optimal_device: str
     # The names are those of autobot_shared/npu_worker_report.py, which is not on this image.
     npu_present: Optional[bool]
@@ -135,6 +140,7 @@ async def health_check():
         status="healthy",
         npu_available=status["npu_available"],
         loaded_models=list(status["loaded_models"]),
+        task_types=TASK_TYPES,
         optimal_device=status["optimal_device"],
         npu_present=model_manager.npu_present,
         device=model_manager.device_in_use(),
@@ -157,7 +163,7 @@ async def load_model(request: ModelLoadRequest):
     if not model_manager:
         raise HTTPException(status_code=503, detail="Model manager not initialized")
 
-    success = await model_manager.load_model(request.model_id, request.model_config)
+    success = await model_manager.load_model(request.model_id, request.load_config)
 
     if success:
         return {"status": "success", "model_id": request.model_id}

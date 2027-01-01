@@ -9,6 +9,7 @@ No socket is opened: requests go into the app in this process.
 
 import asyncio
 import importlib.util
+import json as jsonlib
 import sys
 import time
 from functools import cache
@@ -51,14 +52,14 @@ class WorkerHttp:
     async def get(self, url: str, **_options) -> _Answer:
         return await self._send("GET", url, None)
 
-    async def post(self, url: str, json=None, **_options) -> _Answer:
-        self.bodies.append(json)
-        return await self._send("POST", url, json)
+    async def post(self, url: str, json=None, data: bytes | None = None, headers=None, **_options) -> _Answer:
+        self.bodies.append(json if data is None else jsonlib.loads(data))
+        return await self._send("POST", url, json, data, headers)
 
-    async def _send(self, method: str, url: str, body) -> _Answer:
+    async def _send(self, method: str, url: str, body, data: bytes | None = None, headers=None) -> _Answer:
         transport = httpx.ASGITransport(app=self.app, raise_app_exceptions=False)
         async with httpx.AsyncClient(transport=transport) as client:
-            response = await client.request(method, url, json=body)
+            response = await client.request(method, url, json=body, content=data, headers=headers)
         self.calls.append((method, urlsplit(url).path, response.status_code))
         return _Answer(response)
 
