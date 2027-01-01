@@ -16,11 +16,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from autobot_shared.redis_utils import HSET_IF_EXISTS_LUA
 from autobot_shared.ssot_config import config
 from knowledge import category_quarantine
 from knowledge.category_keys import FACTS_KEY, QUARANTINED_KEY, REBUILT_MARKER
 from knowledge.category_quarantine import (
-    _SET_CATEGORY_LUA,
     INDEX_VERSION,
     add_to_category,
     rebuild_category_quarantine_index,
@@ -576,7 +576,7 @@ async def test_an_assign_that_resumes_after_the_delete_took_the_hash_leaves_the_
 
     async def eval_then_delete(script, numkeys, *args):
         result = await run(script, numkeys, *args)
-        if script == _SET_CATEGORY_LUA and not hooks:  # right after the assign's first step
+        if script == HSET_IF_EXISTS_LUA and not hooks:  # right after the assign's first step
             hooks.append(await kb.delete_fact("x"))
         return result
 

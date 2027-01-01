@@ -67,8 +67,8 @@ belongs to that category.  The lookup is case-insensitive.
   they are in. Sub-pages and child databases are pages of their own and are not read as part of the page. Each
   block that holds others costs one more request; Notion limits an integration to about three requests a second
   on average, and a request refused for the rate is tried again. A nested block that Notion answers with HTTP 403
-  or 404 (not shared with the integration, or gone) is left out: the page is stored without it and `warnings`
-  names the block, so a run with nothing else is a `success`. The page's text is then shorter than an earlier
+  or 404 (not shared with the integration, or gone) is left out, wholly or from the refused page of results on:
+  the rest of the page is stored and `warnings` says that part of what is under that block was not read, so a run with nothing else is a `success`. The page's text is then shorter than an earlier
   copy that had it. A rate limit, a server error, a timeout or a missing answer at any level stores nothing. A page stored before nested blocks were read keeps its old
   text until it is edited in Notion or a full refresh runs.
 - `errors` names what was not read or not stored. `warnings` names sources that were stored although

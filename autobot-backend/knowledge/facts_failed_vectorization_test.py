@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared.redis_utils import HSET_IF_EXISTS_LUA
 from background_vectorization import PENDING_SET_KEY
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.facts import FactsMixin
@@ -38,6 +39,12 @@ class _KB(FactsMixin):
         self._write_buffer.write = AsyncMock(return_value=True)
 
 
+def _written(kb) -> dict:
+    """The fields of the last write to a fact hash that exists."""
+    fields = kb.redis_client.eval.call_args.args[3:]
+    return dict(zip(fields[::2], fields[1::2]))
+
+
 @pytest.mark.asyncio
 async def test_record_failed_vectorization_marks_and_queues(caplog):
     kb = _KB()
@@ -46,9 +53,8 @@ async def test_record_failed_vectorization_marks_and_queues(caplog):
         await kb._record_failed_vectorization("fact-1", "embedding generation returned an empty result")
 
     # Queryable failed-state written to the fact hash.
-    hset_call = kb.redis_client.hset.call_args
-    assert hset_call.args[0] == "fact:fact-1"
-    mapping = hset_call.kwargs["mapping"]
+    assert kb.redis_client.eval.call_args.args[:3] == (HSET_IF_EXISTS_LUA, 1, "fact:fact-1")
+    mapping = _written(kb)
     assert mapping["vectorization_status"] == "failed"
     assert "empty" in mapping["vectorization_error"]
     assert mapping["vectorization_failed_at"]
@@ -72,7 +78,7 @@ async def test_empty_embedding_records_failure_and_skips_write(caplog):
     kb._write_buffer.write.assert_not_called()
     # Failure was recorded as retriable/queryable state.
     kb.redis_client.sadd.assert_called_once_with(PENDING_SET_KEY, "fact-2")
-    assert kb.redis_client.hset.call_args.kwargs["mapping"]["vectorization_status"] == "failed"
+    assert _written(kb)["vectorization_status"] == "failed"
 
 
 @pytest.mark.asyncio
@@ -86,7 +92,7 @@ async def test_valid_embedding_writes_marks_completed_and_srem():
     kb._write_buffer.write.assert_awaited_once()
     kb.redis_client.sadd.assert_not_called()
     # nit #3: success clears stale failed/pending state (KB-health accuracy).
-    assert kb.redis_client.hset.call_args.kwargs["mapping"]["vectorization_status"] == "completed"
+    assert _written(kb)["vectorization_status"] == "completed"
     kb.redis_client.srem.assert_called_once_with(PENDING_SET_KEY, "fact-3")
 
 
@@ -125,7 +131,7 @@ async def test_write_buffer_rejection_records_failure(caplog):
             await kb._vectorize_fact_in_chromadb("fact-6", "some content", {})
 
     kb.redis_client.sadd.assert_called_once_with(PENDING_SET_KEY, "fact-6")
-    assert kb.redis_client.hset.call_args.kwargs["mapping"]["vectorization_status"] == "failed"
+    assert _written(kb)["vectorization_status"] == "failed"
     # No success marker written.
     kb.redis_client.srem.assert_not_called()
 

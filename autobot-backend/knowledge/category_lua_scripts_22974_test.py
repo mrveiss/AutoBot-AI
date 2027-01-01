@@ -12,7 +12,7 @@ lupa) over the same scenarios as the fake, and both must return the same value a
 import fakeredis.aioredis as fakeredis_async
 import pytest
 
-from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.redis_utils import HSET_IF_EXISTS_LUA, decode_redis_value
 from knowledge import category_quarantine as cq
 from testkit.read_path_fakes_16665 import SetRedis
 
@@ -24,8 +24,8 @@ MEMBERSHIP_ARGS = (FACT, FACTS, HELD, COUNT)
 
 #: (id, script, keys, argv, seed hashes, seed sets, expected reply)
 SCENARIOS = [
-    ("set-missing-hash", cq._SET_CATEGORY_LUA, [FACT], ["c1"], {}, {}, 0),
-    ("set-existing-hash", cq._SET_CATEGORY_LUA, [FACT], ["c1"], {FACT: {"content": "x"}}, {}, 1),
+    ("set-missing-hash", HSET_IF_EXISTS_LUA, [FACT], ["category_id", "c1"], {}, {}, 0),
+    ("set-existing-hash", HSET_IF_EXISTS_LUA, [FACT], ["category_id", "c1"], {FACT: {"content": "x"}}, {}, 1),
     ("member-moved", cq._MEMBERSHIP_LUA, MEMBERSHIP_ARGS, ["c1", "f1", "1"], {FACT: {"category_id": "c2"}}, {}, 0),
     ("member-no-hash", cq._MEMBERSHIP_LUA, MEMBERSHIP_ARGS, ["c1", "f1", "1"], {}, {}, 0),
     ("member-join-held", cq._MEMBERSHIP_LUA, MEMBERSHIP_ARGS, ["c1", "f1", "1"], {FACT: {"category_id": "c1"}}, {}, 1),
@@ -139,7 +139,7 @@ async def test_real_script_and_fake_agree(real, scenario):
 
 async def test_set_category_never_recreates_a_deleted_hash(real):
     """Without the EXISTS guard, an assign after a delete would leave a stub hash holding only category_id."""
-    assert await real.eval(cq._SET_CATEGORY_LUA, 1, FACT, "c1") == 0
+    assert await real.eval(HSET_IF_EXISTS_LUA, 1, FACT, "category_id", "c1") == 0
     assert await real.exists(FACT) == 0
 
 

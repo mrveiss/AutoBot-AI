@@ -139,13 +139,14 @@ class FactDeleteMixin:
         return (newer if newer is not None else {} if taken < 0 else None), taken, category_id
 
     async def _drop_left_projections(
-        self, fact_id: str, decoded: Dict[str, Any], metadata: Dict[str, Any], row_removed: bool
+        self, fact_id: str, decoded: Dict[str, Any], metadata: Dict[str, Any], row_removed: bool, had_row: bool
     ) -> bool:
         """The projections of a fact whose row was seen to before. No row is deleted here (#24249, #24389).
 
         A write may have stored the id again since: the hash, the vectors and the mappings its row owns stay,
         and nothing is uncounted, since that write found the hash and counted nothing. ``False`` when there was
-        neither a row nor a hash.
+        neither a row nor a hash. Of two deletes of one id, one counts it: the one that removed the row, and
+        when there was no row, the one that took the hash. The other cleans up without counting.
         """
         content = decoded.get("content", "")
         try:
@@ -157,7 +158,7 @@ class FactDeleteMixin:
             raise _ProjectionCleanupFailed(str(exc)) from exc
         if not (taken or row_removed):
             return False
-        await self._drop_projections(fact_id, content, metadata, category_id)
+        await self._drop_projections(fact_id, content, metadata, category_id, row_removed or not had_row)
         return True
 
     async def _serve_if_stored_again(self, fact_id: str) -> None:
@@ -182,11 +183,12 @@ class FactDeleteMixin:
             logger.error("Fact %s: could not look for a newer row after its delete: %s", fact_id, type(exc).__name__)
 
     async def _drop_projections(
-        self, fact_id: str, content: str, metadata: Dict[str, Any], category_id: str | None
+        self, fact_id: str, content: str, metadata: Dict[str, Any], category_id: str | None, count: bool
     ) -> None:
         try:
             await self._cleanup_fact_mappings(fact_id, content, metadata)
-            await asyncio.gather(self._decrement_stat("total_facts"), self._decrement_stat("total_vectors"))
+            if count:
+                await asyncio.gather(self._decrement_stat("total_facts"), self._decrement_stat("total_vectors"))
         except Exception as exc:
             raise _ProjectionCleanupFailed(str(exc)) from exc
         await unindex_deleted_fact(self.redis(), fact_id, category_id)  # #21984: last; logs, never fails the delete
@@ -198,17 +200,20 @@ class FactDeleteMixin:
         Returns ``{"status": "success", ...}`` or ``{"status": "error", "message": ...}``;
         a vector failure keeps the fact.
         """
+        from knowledge import fact_store  # lazy, as in fact_projection.py
+
         self.ensure_initialized()
         try:
             current = await self._read_fact_for_write(fact_id)
             if current is None:
                 return {"status": "error", "message": FACT_NOT_FOUND, "fact_id": fact_id}
+            had_row = await fact_store.load_fact(fact_id) is not None  # before the row goes: who counts the delete
             if (failed := await self._vector_delete_or_none(fact_id)) is not None:
                 return failed  # nothing changed: no invalidation
         except Exception as e:
             logger.error("Failed to delete fact %s: %s", fact_id, e)
             return {"status": "error", "message": "Knowledge operation failed"}
-        return await self._finish_delete(fact_id, current, _skip_bm25_refresh)
+        return await self._finish_delete(fact_id, current, _skip_bm25_refresh, had_row=had_row)
 
     async def delete_fact_if_unchanged(
         self, fact_id: str, checked: Dict[str, Any] | None, *, _skip_bm25_refresh: bool = False
@@ -249,7 +254,7 @@ class FactDeleteMixin:
         return await self._finish_delete(fact_id, current, _skip_bm25_refresh, handled=checked is not None)
 
     async def _finish_delete(
-        self, fact_id: str, current: tuple, skip_bm25_refresh: bool, handled: bool | None = None
+        self, fact_id: str, current: tuple, skip_bm25_refresh: bool, handled: bool | None = None, had_row: bool = False
     ) -> dict:
         """The row and projections after the vector is gone; invalidates the cached rows since a store changed.
 
@@ -263,7 +268,7 @@ class FactDeleteMixin:
         try:
             if handled is None:
                 handled = await fact_store.delete_fact(fact_id)
-            found = await self._drop_left_projections(fact_id, decoded, metadata, handled)
+            found = await self._drop_left_projections(fact_id, decoded, metadata, handled, had_row)
             if not found:
                 return {"status": "error", "message": FACT_NOT_FOUND, "fact_id": fact_id}
             if not skip_bm25_refresh:

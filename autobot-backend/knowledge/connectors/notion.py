@@ -189,8 +189,8 @@ class NotionConnector(AbstractConnector):
         """The blocks under a page or block, each followed by what is nested in it: the order of the page (#24390).
 
         None when a level could not be read, so that a part never replaces the page's text. A nested level that is
-        refused for good is left out instead and named in *unread*, else the page could never be stored. Blocks
-        below ``NOTION_BLOCK_DEPTH`` levels are left out, which the log says.
+        refused for good is kept as far as it was read, and named in *unread*, else the page could never be stored.
+        Blocks below ``NOTION_BLOCK_DEPTH`` levels are left out, which the log says.
         """
         children, fault = await self._read_children(block_id)
         if fault:
@@ -198,7 +198,7 @@ class NotionConnector(AbstractConnector):
             if level == 1 or fault not in _CLOSED:
                 return None
             if unread is not None:
-                unread.append("the blocks under Notion block %s (%s)" % (block_id, fault))
+                unread.append("part of what is under Notion block %s (%s)" % (block_id, fault))
         blocks: List[Dict[str, Any]] = []
         for block in children:
             blocks.append(block)

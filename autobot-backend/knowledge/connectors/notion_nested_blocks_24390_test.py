@@ -95,7 +95,7 @@ async def test_a_nested_level_that_is_closed_is_named_and_the_rest_is_stored(mon
 
     assert (result.status, result.errors, result.added) == ("success", [], 1)
     assert store.await_args.args[0] == "intro\ntoggle\ninside\nafter inside\nend"
-    assert result.warnings == ["source_id=p1: not read: the blocks under Notion block t2 (HTTP %d)" % status]
+    assert result.warnings == ["source_id=p1: not read: part of what is under Notion block t2 (HTTP %d)" % status]
 
 
 @pytest.mark.parametrize("status", [429, 500, 0, None], ids=["rate-limit", "server-error", "no-answer", "timeout"])

@@ -45,7 +45,7 @@ from typing import Any, Iterable
 
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.redis_utils import HSET_IF_EXISTS_LUA, decode_redis_value
 from knowledge.category_keys import FACTS_KEY, QUARANTINED_KEY, REBUILT_MARKER
 from knowledge.fact_redis_codec import _decode_redis_hash
 from knowledge.quarantine import is_quarantined
@@ -67,18 +67,12 @@ if redis.call('SADD', KEYS[2], ARGV[2]) == 1 then redis.call('HINCRBY', KEYS[4],
 if ARGV[3] == '1' then redis.call('SADD', KEYS[3], ARGV[2]) else redis.call('SREM', KEYS[3], ARGV[2]) end
 return 1
 """
-#: Write ``category_id`` on a fact hash only while that hash exists, so an assign landing after a delete's
-#: hash-take cannot recreate a stub hash (#22239); ``ARGV = category_id``. Same gate as ``_MEMBERSHIP_LUA``.
-_SET_CATEGORY_LUA = """
-if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
-redis.call('HSET', KEYS[1], 'category_id', ARGV[1])
-return 1
-"""
 #: Delete a fact hash and return the ``category_id`` it held at that moment, atomically (#21984), only while it
 #: is still the one read before; -1 leaves a later write's hash alone.
 _TAKE_HASH_AS_READ_LUA = """
 if redis.call('EXISTS', KEYS[1]) == 0 then return {0, false} end
-if redis.call('HGET', KEYS[1], 'content') ~= ARGV[1] or (redis.call('HGET', KEYS[1], 'timestamp') or '') ~= ARGV[2] then
+if (redis.call('HGET', KEYS[1], 'content') or '') ~= ARGV[1]
+  or (redis.call('HGET', KEYS[1], 'timestamp') or '') ~= ARGV[2] then
   return {-1, false}
 end
 local category = redis.call('HGET', KEYS[1], 'category_id')
@@ -139,7 +133,7 @@ async def set_fact_category(redis: Any, fact_id: str, category_id: str) -> bool:
 
     Returns False, writing nothing, if the fact is gone.
     """
-    return bool(await redis.eval(_SET_CATEGORY_LUA, 1, f"fact:{fact_id}", category_id))
+    return bool(await redis.eval(HSET_IF_EXISTS_LUA, 1, f"fact:{fact_id}", "category_id", category_id))
 
 
 async def _settle_index(read: Any, write: Any, count: int, what: str) -> bool:

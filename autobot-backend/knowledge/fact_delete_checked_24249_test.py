@@ -10,6 +10,7 @@ over stays.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from unittest.mock import AsyncMock, MagicMock
 
@@ -19,15 +20,17 @@ import pytest
 
 import knowledge.fact_delete as delete_mod
 from autobot_shared.content_digest import fact_dedup_key
+from autobot_shared.eventually import eventually
 from autobot_shared.fact_key_families import FACT_ORIGIN_SESSION_PREFIX
 from background_vectorization import PENDING_SET_KEY
 from knowledge import category_quarantine as cq
+from knowledge import fact_store
 from knowledge.fact_delete import FactDeleteMixin
 from knowledge.fact_projection import FactProjectionMixin
 from knowledge.facts import FactsMixin
 from knowledge.ownership import KnowledgeOwnership
 from models.knowledge_fact import KnowledgeFact
-from testkit.fake_async_session import FakeAsyncSession
+from testkit.fake_async_session import FakeAsyncSession, FakeResult
 
 _CHECKED = {"content": "old", "metadata": {"source_type": "connector"}, "content_hash": "h1"}
 
@@ -58,7 +61,13 @@ class _KB(FactDeleteMixin):
 @pytest.fixture
 def stored(monkeypatch) -> FakeAsyncSession:
     row = KnowledgeFact(id="f1", content="old", metadata_json={"source_type": "connector"}, content_hash="h1")
-    session = FakeAsyncSession(rows={(KnowledgeFact, "f1"): row})
+
+    def _remove(statement) -> FakeResult:
+        """The row delete by id: the fake session runs no SQL, so it is done here, with the count of rows."""
+        assert statement.is_delete
+        return FakeResult(rowcount=int(session.rows.pop((KnowledgeFact, "f1"), None) is not None))
+
+    session = FakeAsyncSession(rows={(KnowledgeFact, "f1"): row}, default_result=_remove)
     monkeypatch.setattr("knowledge.fact_store.get_async_session_factory", lambda: lambda: session)
     monkeypatch.setattr("knowledge.fact_store._note_for_embedding_switch", AsyncMock())
     monkeypatch.setattr(delete_mod, "unindex_deleted_fact", AsyncMock())
@@ -287,3 +296,44 @@ async def test_a_replaced_facts_mapping_goes_only_while_it_leads_to_it(held_by) 
 
     left = [b"f2", b"f2"] if held_by == "f2" else [None, None]
     assert [kb.redis_client.get(key) for key in _mappings()] == left
+
+
+async def test_the_fixture_removes_a_row_by_id(stored) -> None:
+    """Without this the by-id cases would take every fact for one stored again."""
+    assert await fact_store.delete_fact("f1") is True
+    assert await fact_store.delete_fact("f1") is False and stored.rows == {}
+
+
+async def test_two_deletes_of_one_id_count_it_once(stored, monkeypatch) -> None:
+    """The second begins while the row is there, and takes the hash before the first, which removed the row."""
+    kb, begun, go = _KB(), [], asyncio.Event()
+
+    async def _vector(fact_id: str) -> None:
+        begun.append(fact_id)
+        if len(begun) == 1:
+            await go.wait()
+
+    async def _row_gone(_fact_id: str) -> None:
+        if not go.is_set():
+            go.set()
+            assert (await second)["status"] == "success"
+
+    kb._delete_fact_from_vector_store = _vector
+    monkeypatch.setattr("knowledge.fact_store._note_for_embedding_switch", _row_gone)
+    second = asyncio.create_task(kb.delete_fact("f1"))
+    await eventually(lambda: begun, watch=second)
+
+    assert (await kb.delete_fact("f1"))["status"] == "success"
+    assert kb._decrement_stat.await_count == 2
+    assert not kb.redis_client.exists("fact:f1")
+
+
+@_BOTH_DELETES
+async def test_a_hash_without_content_is_removed(stored, by) -> None:
+    """A hash of status fields only, as a late writer once left it: the delete takes it."""
+    kb = _KB()
+    kb.redis_client.delete("fact:f1")
+    kb.redis_client.hset("fact:f1", mapping={"vectorization_status": "failed"})
+
+    assert (await _deleted(kb, by))["status"] == "success"
+    assert not kb.redis_client.exists("fact:f1")

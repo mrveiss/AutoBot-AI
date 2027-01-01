@@ -20,7 +20,7 @@ from autobot_shared.content_digest import fact_dedup_key
 from autobot_shared.env_utils import env_float, env_int
 from autobot_shared.fact_key_families import FACT_ORIGIN_SESSION_PREFIX, reserved_fact_id_error
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.redis_utils import HSET_IF_EXISTS_LUA, decode_redis_value
 from knowledge.category_quarantine import sync_fact_quarantine
 from knowledge.embedding_space_binding import current_space
 from knowledge.fact_aggregate import invalidates_fact_rows
@@ -546,14 +546,10 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         )
         try:
             fact_key = "fact:%s" % fact_id
-            await asyncio.to_thread(
-                self.redis_client.hset,
-                fact_key,
-                mapping={
-                    "vectorization_status": "failed",
-                    "vectorization_error": reason,
-                    "vectorization_failed_at": datetime.now(tz=timezone.utc).isoformat(),
-                },
+            failed_at = datetime.now(tz=timezone.utc).isoformat()
+            fields = ("vectorization_status", "failed", "vectorization_error", reason)
+            await asyncio.to_thread(  # not on a fact deleted meanwhile: that would bring its hash back
+                self.redis_client.eval, HSET_IF_EXISTS_LUA, 1, fact_key, *fields, "vectorization_failed_at", failed_at
             )
             await asyncio.to_thread(self.redis_client.sadd, PENDING_SET_KEY, fact_id)
         except Exception as exc:
@@ -577,14 +573,9 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         await self._record_vector_observation(fact_id)
         try:
             fact_key = "fact:%s" % fact_id
-            await asyncio.to_thread(
-                self.redis_client.hset,
-                fact_key,
-                mapping={
-                    "vectorization_status": "completed",
-                    "vectorized_at": datetime.now(tz=timezone.utc).isoformat(),
-                },
-            )
+            done_at = datetime.now(tz=timezone.utc).isoformat()
+            fields = ("vectorization_status", "completed", "vectorized_at", done_at)
+            await asyncio.to_thread(self.redis_client.eval, HSET_IF_EXISTS_LUA, 1, fact_key, *fields)
             await asyncio.to_thread(self.redis_client.srem, PENDING_SET_KEY, fact_id)
         except Exception as exc:
             logger.debug("Could not mark vectorization success for fact %s (non-critical): %s", fact_id, exc)

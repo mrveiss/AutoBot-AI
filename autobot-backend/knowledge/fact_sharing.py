@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.redis_utils import HSET_IF_EXISTS_LUA, decode_redis_value
 
 logger = get_logger(__name__)
 
@@ -82,7 +82,9 @@ class FactSharingMixin:
         metadata["shared_by"] = shared_by
         metadata["shared_at"] = datetime.now(tz=timezone.utc).isoformat()
 
-        await asyncio.to_thread(self.redis_client.hset, fact_key, "metadata", json.dumps(metadata))
+        written = (HSET_IF_EXISTS_LUA, 1, fact_key, "metadata", json.dumps(metadata))
+        if not await asyncio.to_thread(self.redis_client.eval, *written):  # deleted while it was shared
+            raise ValueError("Fact %s not found" % fact_id)
 
     async def get_shared_facts(self, user_id: str) -> List[Dict[str, Any]]:
         """Get all facts shared with a user (#689).
