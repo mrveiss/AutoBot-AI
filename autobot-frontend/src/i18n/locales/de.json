@@ -3990,6 +3990,11 @@
         "builtin": "integriert"
       },
       "manageSources": "Quellen verwalten"
+    },
+    "onboarding": {
+      "applying": "Wird angewendet…",
+      "applyPreset": "Voreinstellung anwenden",
+      "skillsRefused": "Ihre Voreinstellung wurde angewendet, aber diese Skills wurden nicht aktiviert:"
     }
   },
   "auth": {
@@ -4443,7 +4448,11 @@
   },
   "fileBrowser": {
     "browser": {
-      "uploadFailedHint": "Bitte prüfen Sie die Dateigrößenbeschränkungen und Formatanforderungen"
+      "uploadFailedHint": "Bitte prüfen Sie die Dateigrößenbeschränkungen und Formatanforderungen",
+      "deleteNotEmptyConfirm": "„{name}“ ist nicht leer ({count} Eintrag). Mit dem gesamten Inhalt löschen? | „{name}“ ist nicht leer ({count} Einträge). Mit dem gesamten Inhalt löschen?",
+      "deleteUncommittedConfirm": "„{name}“ hat {count} Änderung, die nicht in git committet ist. Sie geht verloren. Trotzdem löschen? | „{name}“ hat {count} Änderungen, die nicht in git committet sind. Sie gehen verloren. Trotzdem löschen?",
+      "deleteUnknownWorkConfirm": "Es konnte nicht geprüft werden, ob „{name}“ Änderungen hat, die nicht in git committet sind. Trotzdem löschen?",
+      "errorRootProtected": "Der Stammordner kann nicht gelöscht oder umbenannt werden."
     }
   },
   "audit": {

@@ -3134,6 +3134,11 @@
         "builtin": "integrado"
       },
       "manageSources": "Gerenciar fontes"
+    },
+    "onboarding": {
+      "applying": "A aplicar…",
+      "applyPreset": "Aplicar predefinição",
+      "skillsRefused": "A predefinição foi aplicada, mas estas competências não foram ativadas:"
     }
   },
   "auth": {
@@ -3599,7 +3604,11 @@
   },
   "fileBrowser": {
     "browser": {
-      "uploadFailedHint": "Verifique os limites de tamanho de arquivo e os requisitos de formato"
+      "uploadFailedHint": "Verifique os limites de tamanho de arquivo e os requisitos de formato",
+      "deleteNotEmptyConfirm": "“{name}” não está vazio ({count} entrada). Excluir com todo o conteúdo? | “{name}” não está vazio ({count} entradas). Excluir com todo o conteúdo?",
+      "deleteUncommittedConfirm": "“{name}” tem {count} alteração não confirmada no git. Ela será perdida. Excluir mesmo assim? | “{name}” tem {count} alterações não confirmadas no git. Elas serão perdidas. Excluir mesmo assim?",
+      "deleteUnknownWorkConfirm": "Não foi possível verificar se “{name}” tem alterações não confirmadas no git. Excluir mesmo assim?",
+      "errorRootProtected": "A pasta raiz não pode ser excluída nem renomeada."
     }
   },
   "audit": {
