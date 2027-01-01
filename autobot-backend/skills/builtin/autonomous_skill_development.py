@@ -150,6 +150,15 @@ async def _run_development_pipeline(capability: str, requested_by: str, mode: st
             ),
         }
 
+    if not approval_id:
+        return {
+            "success": False,
+            "state": "approval_failed",
+            "skill_name": pkg["name"],
+            "skill_id": skill_id,
+            "message": f"Skill '{pkg['name']}' generated but its approval request could not be stored.",
+        }
+
     return {
         "success": True,
         "state": "pending_approval",
@@ -231,7 +240,7 @@ async def _request_governance(
     """Ask the GovernanceEngine to approve/queue the activation.
 
     Helper for _run_development_pipeline (Issue #951).
-    Returns the approval_id (empty string for FULL_AUTO).
+    Returns the approval_id (empty string for FULL_AUTO, or when the request failed).
     """
     try:
         from skills.governance import GovernanceEngine

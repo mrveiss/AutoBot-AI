@@ -17,6 +17,7 @@ and CRUD operations for tasks/issues/cards.
 import base64
 import time
 from typing import Any, Dict, List
+from urllib.parse import urlencode
 
 import aiohttp
 
@@ -238,21 +239,19 @@ class JiraIntegration(BaseIntegration):
         return {"error": f"HTTP {result.get('status_code')}"}
 
     async def _search_jql(self, params: Dict[str, Any]) -> Dict[str, Any]:
-        """Search issues using JQL."""
+        """Search issues using JQL; the first page only."""
         jql = params.get("jql")
         if not jql:
             return {"error": "jql required"}
 
         max_results = params.get("max_results", 50)
-        endpoint = f"/rest/api/3/search?jql={jql}&maxResults={max_results}"
-        result = await self._jira_request("GET", endpoint)
+        # Jira Cloud's search (#24333): no total, and only ids unless the fields are named.
+        query = urlencode({"jql": jql, "maxResults": max_results, "fields": "*navigable"})
+        result = await self._jira_request("GET", f"/rest/api/3/search/jql?{query}")
 
         if result.get("status_code") == 200:
             body = result.get("body", {})
-            return {
-                "total": body.get("total", 0),
-                "issues": body.get("issues", []),
-            }
+            return {"issues": body.get("issues", [])}
         return {"error": f"HTTP {result.get('status_code')}"}
 
     async def _jira_request(

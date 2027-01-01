@@ -55,7 +55,7 @@
 
 import { computed } from 'vue'
 import type { OverseerPlan, OverseerStep } from '@/composables/useOverseerAgent'
-import { BaseProgress } from '@autobot/ui'
+import { BaseProgress, ownValue } from '@autobot/ui'
 import Icon, { type IconName } from '@/components/ui/Icon.vue'
 
 
@@ -103,7 +103,7 @@ const STEP_ICONS: Record<string, IconName> = {
   failed: 'times-circle'
 }
 
-const getStepIcon = (step: { step_number: number }): IconName => STEP_ICONS[getStepStatus(step)] || STEP_ICONS.pending
+const getStepIcon = (step: { step_number: number }): IconName => ownValue(STEP_ICONS, getStepStatus(step), STEP_ICONS.pending)
 </script>
 
 <style scoped>
