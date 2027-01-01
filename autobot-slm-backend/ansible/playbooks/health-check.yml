@@ -347,7 +347,7 @@
 
     - name: Test NPU Worker health endpoint (NPU)
       uri:
-        url: "http://127.0.0.1:8081/health"
+        url: "http://127.0.0.1:{{ npu_port | default(8081) }}/health"
         method: GET
         timeout: 20
       register: npu_worker_health_test
@@ -677,7 +677,7 @@
 
     - name: Test NPU Worker connectivity
       uri:
-        url: "http://{{ hostvars[_npu_host[0]]['ansible_host'] | default('127.0.0.1') }}:8081/health"
+        url: "http://{{ hostvars[_npu_host[0]]['ansible_host'] | default('127.0.0.1') }}:{{ hostvars[_npu_host[0]]['npu_port'] | default(8081) }}/health"
         method: GET
         timeout: 15
       register: npu_connectivity_test

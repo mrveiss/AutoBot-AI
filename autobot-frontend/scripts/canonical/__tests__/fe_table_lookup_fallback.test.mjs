@@ -30,6 +30,7 @@ describe("fe-table-lookup-fallback (#24005)", () => {
     ["a computed table", "const m = computed(() => ({\n  a: t('a'),\n}))\nm.value[k] ?? k"],
     ["a table from another file, by its name", "ICONS[kind] ?? 'x'"],
     ["a table reduced from a list", "const ICONS = ['a', 'b'].reduce((t, k) => ({ ...t, [k]: k }), {})\nICONS[kind] ?? 'x'"],
+    ["a table reduced behind a comment", "const ICONS = ['a'] /* labels */ .reduce(build, {})\nICONS[kind] ?? 'x'"],
     ["the operator on the next line", "const m = { a: 1 }\nm[k]\n  ?? 0"],
     ["a key with a call or an index", "const m = { a: 1 }\nm[k.toLowerCase()] ?? 0\nm[ks[0]] ?? 0", 2],
     ["a lookup behind a comment", "const m = { a: 1 }\n/* the icon */ m[k] ?? 0"],

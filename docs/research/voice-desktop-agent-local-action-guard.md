@@ -113,7 +113,7 @@ Scope (user focus): (1) the approval rules against AutoBot's approval gates, (2)
 3. **A1**: a 1-hour approval window with no re-check before desktop input. Moderate.
 4. **A3**: a relaxed browser category is blind to consequence. Moderate.
 5. **D2**: unwired voice-command pipeline and a silent broken import. Trivial for the import.
-6. **D3 (needs decision): local voice fast path.** The reference work's exact-command fast path (local STT, exact match, act with no model call) conflicts with the owner's voice "shape B": every turn cascades through the AutoBot agent (#22988). An agent-side short-circuit that keeps the AI line and the trail would be compatible. Visible: sub-300 ms for "scroll down". Hidden: a second command grammar to maintain next to the agent's tools, and per-language patterns. **Not proposed without an owner decision.**
+6. **D3 (decided): local voice fast path.** The reference work's exact-command fast path (local STT, exact match, act with no model call) conflicts with the owner's voice "shape B": every turn cascades through the AutoBot agent (#22988). An agent-side short-circuit that keeps the AI line and the trail would be compatible. Visible: sub-300 ms for "scroll down". Hidden: a second command grammar to maintain next to the agent's tools, and per-language patterns. **Decided by the owner on 18.12.2026 (#23352): option 2, the agent-side short-circuit.** An exact built-in voice command skips the model call but is dispatched as an ordinary tool call, so the AI line, the approval trail and the control lock still apply. Implementation: #23354.
 
 ### Not adopted
 

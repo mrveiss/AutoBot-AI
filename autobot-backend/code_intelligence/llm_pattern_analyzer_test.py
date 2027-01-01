@@ -1093,13 +1093,6 @@ class TestModuleImports:
     """Tests for module import structure."""
 
     def test_all_exports_importable(self):
-        """Test that all exports are importable."""
-        from code_intelligence import (
-            LLMPatternAnalyzer,
-            PatternAnalysisResult,
-            analyze_llm_patterns,
-        )
-
-        assert PatternAnalysisResult is not None
-        assert LLMPatternAnalyzer is not None
-        assert analyze_llm_patterns is not None
+        """A conftest stand-in would report another module here (#13181)."""
+        for export in (LLMPatternAnalyzer, PatternAnalysisResult, analyze_llm_patterns):
+            assert export.__module__.startswith("code_intelligence.llm_pattern_analy"), export

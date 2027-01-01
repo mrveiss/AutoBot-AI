@@ -1,6 +1,6 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
-import { ApiClientBase, httpErrorFrom, type RawRequestOptions, type TransportRequestOptions } from '@autobot/ui'
+import { ApiClientBase, httpErrorFrom, requireOk, type RawRequestOptions, type TransportRequestOptions } from '@autobot/ui'
 import type { paths } from '@/types/generated/api';
 import appConfig from '@/config/AppConfig.js';
 import { createLogger } from '@/utils/debugUtils';
@@ -16,14 +16,7 @@ const logger = createLogger('ApiClient');
 
 // Type definitions for API client
 
-export interface UploadProgressEvent {
-  loaded: number;
-  total?: number;
-  lengthComputable?: boolean;
-}
-
 export interface ApiRequestOptions extends TransportRequestOptions {
-  onUploadProgress?: (progressEvent: UploadProgressEvent) => void;
   /** Opt in to fail-fast circuit breaking, keyed by the dependency name (#11682). */
   circuitBreaker?: string;
 }
@@ -382,7 +375,7 @@ export class ApiClient extends ApiClientBase<RequestOptions, paths> {
       `${getApiBase()}/chat/sessions/${sessionId}/export?format=${format}`,
       { method: 'GET' }
     );
-    return response.blob();
+    return (await requireOk(response)).blob();
   }
 
   async getChatStats(): Promise<Record<string, unknown>> {

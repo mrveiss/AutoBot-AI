@@ -15,7 +15,8 @@ export const ISSUE = "#24005";
 //: `table[key] ? a : b`); filling a table by such keys (`if (!groups[key]) groups[key] = []`, which
 //: `Object.create(null)` makes safe); a lookup in parentheses of its own (`(table[key]) ?? x`); a key whose name
 //: ends in `Index`, which is taken for a number; a table typed by the name of a type (`const m: NameMap = x`,
-//: `ref<NameMap>(x)`) or returned by a function (`labels = labelMap(t)`).
+//: `ref<NameMap>(x)`) or returned by a function (`labels = labelMap(t)`); an imported table whose name a function of
+//: the same file declares as a list.
 export const SEVERITY = "block";
 export const TARGETS = ["autobot-frontend/src", "autobot-slm-frontend/src", "libs/autobot-ui/src"];
 export const EXTENSIONS = [".vue", ".ts", ".js"];
@@ -53,8 +54,15 @@ const NOT_SHIPPED = /\.(?:test|spec|stories|examples)\.m?[jt]s$|\/__tests__\/|\/
 const LIST = /\b(?:const|let)\s+([\w$]+)\s*(?::[^=;]*)?=\s*(?:Object\.freeze\(\s*)?\[/g;
 //: What may hold a bracket that closes nothing (a string, a comment, an escape), or else a bracket.
 const BRACKET = /'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?\*\/|\\.|[[\]]/g;
-//: A member after the literal, also past the `)` of a wrapper: `[...].reduce(`, `Object.freeze([...]).map(`.
-const MEMBER_AFTER = /^[\s)]*\??\./;
+//: One step past what may stand between a literal and its member: spaces and the `)` of a wrapper, or a comment.
+const GAP = /[\s)]+|\/\*[\s\S]*?\*\/|\/\/[^\n]*/y;
+
+/** Whether a member follows at `at`: `[...].reduce(`, `Object.freeze([...]).map(`, also past a comment. */
+function isMemberNext(text, at) {
+  GAP.lastIndex = at;
+  for (let gap = GAP.exec(text); gap; gap = GAP.exec(text)) at = GAP.lastIndex;
+  return text[at] === "." || text.startsWith("?.", at);
+}
 
 /** Whether the literal whose `[` is at `open` closes with nothing called on it. */
 function isWholeValue(text, open) {
@@ -62,7 +70,7 @@ function isWholeValue(text, open) {
   BRACKET.lastIndex = open;
   for (let m = BRACKET.exec(text); m; m = BRACKET.exec(text)) {
     depth += m[0] === "[" ? 1 : m[0] === "]" ? -1 : 0;
-    if (depth === 0) return !MEMBER_AFTER.test(text.slice(BRACKET.lastIndex));
+    if (depth === 0) return !isMemberNext(text, BRACKET.lastIndex);
   }
   return false;
 }

@@ -11,17 +11,22 @@ characters, and at least one id across ``user_ids`` and ``group_ids``. Re-export
 
 from typing import Annotated, List
 
-from pydantic import BaseModel, Field, StringConstraints, model_validator
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints, model_validator
+
+from knowledge.utils import compared_team_id
 
 MAX_SHARE_IDS = 50
 ShareId = Annotated[str, StringConstraints(min_length=1, max_length=100)]
+
+
+TeamId = Annotated[ShareId, AfterValidator(compared_team_id)]
 
 
 class ShareKnowledgeRequest(BaseModel):
     """Request to share knowledge with users or groups."""
 
     user_ids: List[ShareId] | None = Field(default=None, max_length=MAX_SHARE_IDS, description="User IDs to share with")
-    group_ids: List[ShareId] | None = Field(
+    group_ids: List[TeamId] | None = Field(
         default=None, max_length=MAX_SHARE_IDS, description="Group IDs to share with"
     )
 

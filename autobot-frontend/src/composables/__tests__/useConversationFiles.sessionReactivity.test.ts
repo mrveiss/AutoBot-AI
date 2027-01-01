@@ -30,7 +30,7 @@ describe('useConversationFiles session reactivity (#21159)', () => {
     get.mockResolvedValue(listed)
     post.mockResolvedValue({ success: true })
     del.mockResolvedValue({ success: true })
-    rawRequest.mockResolvedValue({ blob: async () => new Blob(['x']) })
+    rawRequest.mockResolvedValue({ ok: true, blob: async () => new Blob(['x']) })
     window.URL.createObjectURL = vi.fn(() => 'blob:x')
     window.URL.revokeObjectURL = vi.fn()
     vi.spyOn(window, 'open').mockReturnValue({ location: { href: '' }, close: vi.fn() } as unknown as Window)
