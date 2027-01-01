@@ -104,6 +104,13 @@ describe('UpdateReportPanel', () => {
     expect(wrapper.text()).not.toContain(text.succeeded)
   })
 
+  it('says nothing after an update that found the SLM server current and left nothing undone', async () => {
+    get.mockResolvedValue(report({ run_started_at: '2025-12-31T00:00:00+00:00' }))
+    const wrapper = await shownFor(job('current'))
+
+    expect(wrapper.find('[data-testid="update-report"]').exists()).toBe(false)
+  })
+
   it('without a job, tells what the last run left undone and says it is the last run', async () => {
     get.mockResolvedValue(report({ warnings: [WARNING] }))
     const wrapper = await shownFor(null)

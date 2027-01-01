@@ -38,6 +38,12 @@ function ranSelfUpdate(job: UpdateAllJob): boolean {
   return status === 'success' || status === 'failed' || status === 'running'
 }
 
+/** The SLM server needed no update and no other run left anything undone: there is nothing to report. */
+function nothingToTell(job: UpdateAllJob): boolean {
+  const current = job.stages.some((stage) => stage.name === 'slm_self_update' && stage.status === 'current')
+  return current && !job.stages.some((stage) => stage.warnings?.length)
+}
+
 function startedAfterJob(job: UpdateAllJob, report: UpdateReport | null): boolean {
   if (!report?.run_started_at || !job.completed_at) return false
   return Date.parse(report.run_started_at) > Date.parse(job.completed_at)
@@ -46,7 +52,7 @@ function startedAfterJob(job: UpdateAllJob, report: UpdateReport | null): boolea
 function viewForEndedJob(job: UpdateAllJob, report: UpdateReport | null, readFailed: boolean): ReportView {
   const later = startedAfterJob(job, report) ? lastRun(report) : null
   if (later) return later
-  if (!ranSelfUpdate(job)) return { kind: 'noOwnRun' }
+  if (!ranSelfUpdate(job)) return { kind: nothingToTell(job) ? 'none' : 'noOwnRun' }
   if (readFailed) return { kind: 'unreadable' }
   if (!report) return { kind: 'none' } // not asked yet
   if (!report.log_present) return { kind: 'unreadable' }
