@@ -458,6 +458,42 @@ describe('useVoiceOutput — a socket that was replaced reports late (#13766)', 
     fails('on the new one', false)
     await vi.waitFor(() => expect(saidOverHttp()).toEqual(['on the new one']))
   })
+
+  it('goes over HTTP when the socket closes before it opened, without an error event', async () => {
+    class ClosesFirst {
+      static OPEN = 1
+      onclose: (() => void) | null = null
+      constructor() {
+        setTimeout(() => this.onclose?.(), 0)
+      }
+      close() {}
+    }
+    FakeWebSocket.last?.onclose?.() // none is open from before
+    vi.stubGlobal('WebSocket', ClosesFirst)
+
+    await useVoiceOutput().speakStreaming('never on the socket')
+
+    await vi.waitFor(() => expect(saidOverHttp()).toEqual(['never on the socket']))
+  })
+
+  it('tries again after a socket that could not even be made', async () => {
+    const { flushStreaming, wsConnected } = useVoiceOutput()
+    class Refused {
+      static OPEN = 1
+      constructor() {
+        throw new Error('refused')
+      }
+    }
+    FakeWebSocket.last?.onclose?.() // none is open from before
+    vi.stubGlobal('WebSocket', Refused)
+    await flushStreaming()
+    expect(wsConnected.value).toBe(false)
+
+    vi.stubGlobal('WebSocket', FakeWebSocket)
+    await flushStreaming()
+
+    expect(wsConnected.value).toBe(true)
+  })
 })
 
 describe('useVoiceOutput — audio that is lost on an open socket (#13299)', () => {

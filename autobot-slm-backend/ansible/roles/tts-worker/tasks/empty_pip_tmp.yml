@@ -10,5 +10,6 @@
   ansible.builtin.command:
     argv: [flock, -n, -E, "0", "{{ tts_install_dir }}", find, "{{ tts_pip_tmp_dir }}", -mindepth, "1", -delete]
   changed_when: false
+  when: not ansible_check_mode  # the service account may not exist yet on a first check run
   become_user: "{{ tts_user }}"
   tags: ['tts', 'packages', 'deps']

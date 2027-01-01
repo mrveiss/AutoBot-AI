@@ -244,6 +244,34 @@ def test_cloning_is_refused_by_the_model_that_would_render_it():
     model.generate_audio.assert_not_called()
 
 
+def test_a_voice_is_not_created_by_a_model_without_the_cloning_weights():
+    model = MagicMock(has_voice_cloning=False)
+    worker = load_tts_worker_template(
+        {"_run_create_voice", "CloningUnavailable"}, provide={"_read_reference": lambda path: None, "_model": model}
+    )
+
+    with patch.dict("sys.modules", {"pocket_tts": MagicMock()}), pytest.raises(worker["CloningUnavailable"]):
+        worker["_run_create_voice"]("Mine", "ref.wav")
+
+    model.get_state_for_audio_prompt.assert_not_called()
+
+
+def test_create_voice_says_not_available_without_the_cloning_weights():
+    app = types.SimpleNamespace(post=lambda *_a, **_k: lambda route: route)
+
+    def create(*_args):
+        raise worker["CloningUnavailable"]()
+
+    provide = {"app": app, "_model_loaded": True, "_parse_consent": lambda raw: None, "_run_create_voice": create}
+    worker = load_tts_worker_template({"create_voice", "CloningUnavailable"}, provide=provide)
+    upload = types.SimpleNamespace(read=AsyncMock(return_value=b"reference"), filename="ref.wav")
+
+    with pytest.raises(worker["HTTPException"]) as refused:
+        asyncio.run(worker["create_voice"]("Mine", upload, ""))
+
+    assert refused.value.status_code == 503 and refused.value.detail == worker["CLONING_UNAVAILABLE_MESSAGE"]
+
+
 def test_a_card_that_is_switched_off_is_not_used_at_start_nor_on_a_retry(monkeypatch):
     monkeypatch.setenv("TTS_FORCE_CPU", "true")
     device, now, model = _device(), [1000.0], MagicMock()

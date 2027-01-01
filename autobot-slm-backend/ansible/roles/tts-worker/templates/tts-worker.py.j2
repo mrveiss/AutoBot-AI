@@ -521,6 +521,10 @@ def _unsupported_audio() -> HTTPException:
     return HTTPException(422, detail={"code": UNSUPPORTED_AUDIO_CODE, "message": UNSUPPORTED_AUDIO_MESSAGE})
 
 
+class CloningUnavailable(Exception):
+    """The model in use has only the public weights: it would answer in another voice."""
+
+
 def _run_create_voice(name: str, audio_path: str, consent: "dict | None" = None) -> str:
     """Extract voice embedding and save as .safetensors, with the speaker's consent record (#23316)."""
     from pocket_tts import export_model_state
@@ -530,6 +534,8 @@ def _run_create_voice(name: str, audio_path: str, consent: "dict | None" = None)
 
     def encode():
         model = _model
+        if not getattr(model, "has_voice_cloning", False):  # without the weights the profile is another voice's
+            raise CloningUnavailable()
         return model, model.get_state_for_audio_prompt(audio_path)
 
     model, voice_state = _on_card_or_cpu(encode)
@@ -549,10 +555,6 @@ def _run_create_voice(name: str, audio_path: str, consent: "dict | None" = None)
         _keep_state(vid, model, voice_state)
     logger.info("Voice profile created: %s (%s)", name, vid)
     return vid
-
-
-class CloningUnavailable(Exception):
-    """The model about to render has only the public weights: it would answer in another voice."""
 
 
 def _run_clone_synthesis(text: str, audio_path: str) -> bytes:
@@ -810,6 +812,8 @@ async def create_voice(
     except UndecodableReference as e:
         logger.warning("Voice creation: the reference audio could not be decoded: %s", e.__cause__)
         raise _unsupported_audio() from e
+    except CloningUnavailable as e:
+        raise HTTPException(503, detail=CLONING_UNAVAILABLE_MESSAGE) from e
     except Exception as e:
         logger.error("Voice creation error: %s", e)
         # The detail names the failure's type only: its text can carry the worker's temp-file path (#18477).

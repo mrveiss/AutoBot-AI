@@ -447,6 +447,20 @@ def test_the_temporary_folder_is_emptied_however_the_run_ends(name: str) -> None
     assert not removals  # removed only under the lock, by that file
 
 
+def test_what_a_stopped_pip_left_is_emptied_before_the_packages_are_installed() -> None:
+    tasks = _task_file("packages.yml")
+    emptied = {"file": "empty_pip_tmp.yml", "apply": {"tags": ["tts", "packages", "deps"]}}
+    before = tasks[: next(i for i, task in enumerate(tasks) if "always" in task)]
+
+    assert emptied in [task.get("ansible.builtin.include_tasks") for task in before]
+
+
+def test_a_check_run_does_not_become_the_service_account_to_empty_the_folder() -> None:
+    (task,) = _task_file("empty_pip_tmp.yml")
+
+    assert task["when"] == "not ansible_check_mode"  # the account may not exist on a first check run
+
+
 def test_the_temporary_folder_is_emptied_only_while_no_pip_holds_the_lock(tmp_path: Path) -> None:
     (task,) = _task_file("empty_pip_tmp.yml")
     left = tmp_path / "pip-tmp" / "unpack" / "wheel"

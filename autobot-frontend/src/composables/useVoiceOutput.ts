@@ -713,7 +713,7 @@ function _connectTtsWs(): Promise<WebSocket> {
   }
   _retireTtsWs() // one that is closing: nothing it reports later may touch the new one
 
-  _ttsWsConnecting = new Promise<WebSocket>((resolve, reject) => {
+  const connecting = new Promise<WebSocket>((resolve, reject) => {
     const url = `${getBackendWsUrl()}/api/voice/stream`
     // The route authenticates; the bearer subprotocol carries the token (#17004)
     const ws = new WebSocket(url, buildAuthenticatedWsSubprotocols() ?? undefined)
@@ -738,6 +738,7 @@ function _connectTtsWs(): Promise<WebSocket> {
       if (ws !== _ttsWsLive) return
       logger.debug('Voice WS closed')
       _retireTtsWs()
+      reject(new Error('Voice WS closed before it opened')) // without effect once it has opened
     }
     ws.onmessage = (event) => {
       if (ws !== _ttsWsLive) return
@@ -775,7 +776,9 @@ function _connectTtsWs(): Promise<WebSocket> {
       }
     }
   })
-  return _ttsWsConnecting
+  _ttsWsConnecting = connecting
+  connecting.catch(() => { if (_ttsWsConnecting === connecting) _ttsWsConnecting = null }) // the next one starts anew
+  return connecting
 }
 
 /**
