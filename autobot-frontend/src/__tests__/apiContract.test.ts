@@ -114,7 +114,8 @@ const FROZEN: FrozenEntry[] = [
 // 174: the permission store reads the mode and checks a command by typed calls, and its three writes are gone (#23919).
 // 165: nine requests of the chat's files panel name their routes in typed calls (#21226).
 // 164: the panel's preview request names its route in a typed call (#20906).
-const UNRESOLVED_COUNT = 164
+// 163: the clean-up panel decides through the approvals store instead of its own request (#20988).
+const UNRESOLVED_COUNT = 163
 
 function only(modules: Record<string, string>, what: string): string {
   const text = Object.values(modules)[0]
