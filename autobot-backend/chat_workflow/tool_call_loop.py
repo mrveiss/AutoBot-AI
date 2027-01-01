@@ -14,9 +14,6 @@ from typing import Any, Dict, List, Mapping, Tuple
 
 from autobot_shared.logging_manager import get_logger
 
-# manager.py imports framed_tool_output from here; #23387 points it at prompt_rules and drops this name.
-from autobot_shared.prompt_rules import framed_tool_output  # noqa: F401
-
 logger = get_logger(__name__)
 
 #: Number of identical-fingerprint iterations required to declare a loop.

@@ -67,6 +67,10 @@ _KNOWLEDGE_ENDPOINTS = {  # llm field -> its environment name
     "llamaindex_llm_endpoint": "AUTOBOT_LLAMAINDEX_LLM_ENDPOINT",
     "llamaindex_embedding_endpoint": "AUTOBOT_LLAMAINDEX_EMBEDDING_ENDPOINT",
 }
+#: The GPU route's ``config.yaml`` setting, read by :func:`route_ollama_url`.
+GPU_ENDPOINT_SETTING = "backend.llm.ollama.gpu_endpoint"
+#: Settings dialed as written, any credentials included.
+_KEPT_AS_WRITTEN = (*_KNOWLEDGE_ENDPOINTS.values(), GPU_ENDPOINT_SETTING)
 
 
 class OllamaAddressSettings(RedactedReprMixin, BaseSettings):
@@ -165,7 +169,7 @@ def _accepted(name: str, value: str) -> OllamaAddress | None:
         _ignored(name, "only http and https are accepted")
     else:
         if parsed.has_userinfo:
-            kept = name in _KNOWLEDGE_ENDPOINTS.values()  # those are sent as written, not rebuilt
+            kept = name in _KEPT_AS_WRITTEN  # those are sent as written, not rebuilt
             fate = "a kept endpoint is sent as written" if kept else "which are not supported; they are dropped"
             _say_once(name, "userinfo", f"carries credentials, {fate}")
         return parsed
@@ -245,6 +249,29 @@ def configured_ollama_url(config: AutoBotConfig, value: object, name: str, port:
     default_port = int(type(config.port).model_fields["ollama"].default)
     named = _named_address(name, value, port or config.port.ollama, default_port)
     return named[0] if named else None
+
+
+def route_ollama_url(config: AutoBotConfig, value: object, name: str) -> str | None:
+    """The URL the per-route setting *name* (``gpu_endpoint``) dials; ``None`` when blank or unusable, with a warning.
+
+    A route's value is never "only the default": someone wrote it for that route. One written with a scheme is
+    dialed as written, credentials included. Without a scheme it is ``http``, on the node's port if it names none.
+    """
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    parsed = _accepted(name, text)
+    if parsed is None:
+        return None
+    if parsed.host is None:  # a bind-all address, or only a port
+        _ignored(name, "it names no dialable host")
+        return None
+    if "://" in text:
+        return ollama_base_url(text)
+    if parsed.port:
+        return ollama_base_url(f"http://{text}")
+    userinfo, at, _ = urlsplit(f"//{text}").netloc.rpartition("@")  # kept as written, as with a port
+    return _render("http", f"{userinfo}{at}{parsed.host}", config.port.ollama, parsed.path)
 
 
 def dial_address(url: str) -> tuple[str, int]:

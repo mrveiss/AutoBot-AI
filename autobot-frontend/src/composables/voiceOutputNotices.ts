@@ -14,11 +14,6 @@ import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('voiceOutputNotices')
 
-// #9999: surfaced when there are zero voices to synthesize with (e.g. no tts-worker provisioned in small
-// topologies). Without this, TTS no-ops silently and the operator gets no feedback.
-const NO_VOICES_MESSAGE =
-  'Text-to-speech is not available on this deployment — no speech voices are installed.'
-
 /** Each notice is shown at most once in this window, so a burst of per-sentence calls says it once. */
 export const NOTICE_COOLDOWN = 30_000
 /** A voice list that fails again within this time of its last failure counts as failing repeatedly. */
@@ -34,12 +29,13 @@ let _tapHintNotifiedAt = 0
 // concurrent voice checks must await ONE fetch instead of racing and cancelling each other.
 let _voicesFetchInFlight: Promise<ApiResourceOutcome> | null = null
 
+/** #9999: zero voices to synthesize with (e.g. no tts-worker in a small topology); without this, TTS is silent. */
 export function notifyNoVoices(): void {
   const now = Date.now()
   if (now - _noVoicesNotifiedAt < NOTICE_COOLDOWN) return
   _noVoicesNotifiedAt = now
   logger.warn('TTS attempted with zero available voices')
-  useToast().showToast(NO_VOICES_MESSAGE, 'warning')
+  useToast().showToast(i18n.global.t('voice.noVoicesInstalled'), 'warning')
 }
 
 export function notifySpeechUnavailable(): void {
