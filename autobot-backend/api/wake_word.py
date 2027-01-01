@@ -14,6 +14,8 @@ predates #16247, which records what an anonymous ``/check`` can do to the
 shared detector -- see it before relying on this exception.
 """
 
+from typing import Any, Callable
+
 from fastapi import APIRouter, Depends, HTTPException
 
 from api.schemas_system import (
@@ -36,11 +38,41 @@ from api.schemas_system import (
 from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
-from services.wake_word_service import WakeWordDetector, get_wake_word_detector
+from services.wake_word_matching import (
+    WakeWordNotFound,
+    WakeWordRefused,
+    add_word,
+    checked_wake_words,
+    remove_word,
+)
+from services.wake_word_service import WakeWordConfig, WakeWordDetector, get_wake_word_detector
+from services.wake_word_store import WakeWordStoreUnavailable, wake_word_store
 from type_defs.common import Metadata
 
 logger = get_logger(__name__)
 router = APIRouter(tags=["wake_word", "voice"])
+
+
+async def _saved_detector() -> WakeWordDetector:
+    """This worker's detector with the saved settings applied; 503 when they cannot be read (#20976)."""
+    try:
+        return await wake_word_store().refresh(get_wake_word_detector())
+    except WakeWordStoreUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+async def _save_settings(change: Callable[[WakeWordConfig], Any]) -> tuple[WakeWordDetector, Any]:
+    """Save one change for every worker: 400 or 404 when it is refused, 503 when it cannot be saved."""
+    detector = get_wake_word_detector()
+    try:
+        result = await wake_word_store().update(detector, change)
+    except WakeWordNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except WakeWordRefused as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except WakeWordStoreUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return detector, result
 
 
 @router.post("/check", response_model=WakeWordCheckResponse)
@@ -56,7 +88,7 @@ async def check_wake_word(request: WakeWordCheckRequest) -> WakeWordCheckRespons
     This endpoint analyzes the provided text to detect wake words with
     confidence scoring and false positive reduction.
     """
-    detector = get_wake_word_detector()
+    detector = await _saved_detector()
     # Evaluate only: /check must never change the shared detector's cooldown,
     # history or stats, since anyone may call it (#16247).
     event = detector.match_text(request.text, request.confidence)
@@ -79,7 +111,7 @@ async def check_wake_word(request: WakeWordCheckRequest) -> WakeWordCheckRespons
 )
 async def get_wake_words() -> Metadata:
     """Get list of configured wake words"""
-    detector = get_wake_word_detector()
+    detector = await _saved_detector()
     return {
         "wake_words": detector.get_wake_words(),
         "total": len(detector.get_wake_words()),
@@ -94,8 +126,7 @@ async def get_wake_words() -> Metadata:
 )
 async def add_wake_word(request: AddWakeWordRequest) -> Metadata:
     """Add a new wake word to the detection list"""
-    detector = get_wake_word_detector()
-    success = detector.add_wake_word(request.wake_word)
+    detector, success = await _save_settings(lambda config: add_word(config.wake_words, request.wake_word))
 
     if success:
         return {
@@ -121,25 +152,21 @@ async def add_wake_word(request: AddWakeWordRequest) -> Metadata:
 )
 async def remove_wake_word(wake_word: str) -> Metadata:
     """Remove a wake word from the detection list"""
-    detector = get_wake_word_detector()
 
-    # Ensure at least one wake word remains
-    if len(detector.get_wake_words()) <= 1:
-        raise HTTPException(
-            status_code=400,
-            detail="Cannot remove the last wake word. At least one must remain.",
-        )
+    def _remove(config: WakeWordConfig) -> None:
+        # Ensure at least one wake word remains
+        if len(config.wake_words) <= 1:
+            raise WakeWordRefused("Cannot remove the last wake word. At least one must remain.")
+        if not remove_word(config.wake_words, wake_word):
+            raise WakeWordNotFound(f"Wake word '{wake_word}' not found")
 
-    success = detector.remove_wake_word(wake_word)
+    detector, _ = await _save_settings(_remove)
 
-    if success:
-        return {
-            "success": True,
-            "message": f"Wake word '{wake_word}' removed successfully",
-            "wake_words": detector.get_wake_words(),
-        }
-
-    raise HTTPException(status_code=404, detail=f"Wake word '{wake_word}' not found")
+    return {
+        "success": True,
+        "message": f"Wake word '{wake_word}' removed successfully",
+        "wake_words": detector.get_wake_words(),
+    }
 
 
 @router.get("/config", response_model=WakeWordGetConfigResponse, dependencies=[Depends(check_admin_permission)])
@@ -150,7 +177,7 @@ async def remove_wake_word(wake_word: str) -> Metadata:
 )
 async def get_wake_word_config() -> Metadata:
     """Get current wake word detection configuration"""
-    detector = get_wake_word_detector()
+    detector = await _saved_detector()
     return detector.get_config()
 
 
@@ -162,8 +189,6 @@ async def get_wake_word_config() -> Metadata:
 )
 async def update_wake_word_config(request: WakeWordConfigRequest) -> Metadata:
     """Update wake word detection configuration"""
-    detector = get_wake_word_detector()
-
     updates = {}
     if request.enabled is not None:
         updates["enabled"] = request.enabled
@@ -180,8 +205,12 @@ async def update_wake_word_config(request: WakeWordConfigRequest) -> Metadata:
     if request.max_cpu_percent is not None:
         updates["max_cpu_percent"] = request.max_cpu_percent
 
-    if updates:
-        detector.update_config(updates)
+    def _update(config: WakeWordConfig) -> None:
+        for name, value in updates.items():
+            # The word list passes the same checks as POST and DELETE /words.
+            setattr(config, name, checked_wake_words(value) if name == "wake_words" else value)
+
+    detector = (await _save_settings(_update))[0] if updates else await _saved_detector()
 
     return {
         "success": True,
@@ -198,7 +227,7 @@ async def update_wake_word_config(request: WakeWordConfigRequest) -> Metadata:
 )
 async def get_wake_word_stats() -> Metadata:
     """Get wake word detection statistics"""
-    detector = get_wake_word_detector()
+    detector = await _saved_detector()
     return detector.get_stats()
 
 
@@ -210,7 +239,7 @@ async def get_wake_word_stats() -> Metadata:
 )
 async def reset_wake_word_stats() -> Metadata:
     """Reset wake word detection statistics"""
-    detector = get_wake_word_detector()
+    detector = await _saved_detector()
     detector.reset_stats()
     return {
         "success": True,
@@ -231,7 +260,7 @@ async def report_detection_feedback(request: WakeWordReportFeedbackRequest) -> M
 
     This helps the adaptive threshold system improve accuracy over time.
     """
-    detector = get_wake_word_detector()
+    detector = await _saved_detector()
 
     if request.is_correct:
         detector.report_true_positive()
@@ -251,7 +280,7 @@ async def report_detection_feedback(request: WakeWordReportFeedbackRequest) -> M
 )
 async def enable_wake_word() -> Metadata:
     """Enable wake word detection"""
-    detector = get_wake_word_detector()
+    detector, _ = await _save_settings(lambda config: setattr(config, "enabled", True))
     detector.enable()
     return {
         "success": True,
@@ -268,7 +297,7 @@ async def enable_wake_word() -> Metadata:
 )
 async def disable_wake_word() -> Metadata:
     """Disable wake word detection"""
-    detector = get_wake_word_detector()
+    detector, _ = await _save_settings(lambda config: setattr(config, "enabled", False))
     detector.disable()
     return {
         "success": True,
@@ -297,7 +326,7 @@ async def start_listening() -> Metadata:
     The loop runs with CPU-aware duty cycling: it automatically throttles
     polling frequency when CPU usage approaches max_cpu_percent.
     """
-    detector: WakeWordDetector = get_wake_word_detector()
+    detector = await _saved_detector()
     await detector.start_listening()
     return {
         "success": True,
@@ -340,5 +369,5 @@ async def get_listening_status() -> Metadata:
     Returns duty cycle, throttle event count, and current CPU usage
     to help operators tune max_cpu_percent for their hardware.
     """
-    detector: WakeWordDetector = get_wake_word_detector()
+    detector = await _saved_detector()
     return detector.get_listening_status()

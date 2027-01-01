@@ -22,12 +22,10 @@ except ImportError:
     _psutil = None  # psutil optional – CPU monitoring disabled without it
 
 from autobot_shared.logging_manager import get_logger
+from services.wake_word_matching import add_word, contains_wake_word, effective_confidence, normalize_text, remove_word
 from type_defs.common import Metadata
 
 logger = get_logger(__name__)
-
-# Issue #380: Module-level tuple for noise indicators in false positive detection
-_NOISE_INDICATORS = ("said", "mentioned", "talking about", "the word", "called")
 
 
 class WakeWordState(Enum):
@@ -146,25 +144,33 @@ class WakeWordDetector:
         logger.info("Wake words: %s", self.config.wake_words)
 
     def add_wake_word(self, wake_word: str) -> bool:
-        """Add a new wake word to detection list"""
-        wake_word_lower = wake_word.lower().strip()
-        if wake_word_lower not in {w.lower() for w in self.config.wake_words}:
-            self.config.wake_words.append(wake_word_lower)
-            self._adaptive_thresholds[wake_word_lower] = self.config.confidence_threshold
-            logger.info("Added wake word: %s", wake_word)
-            return True
-        return False
+        """Add a new wake word to detection list; raises ``WakeWordRefused`` for one that fails the checks."""
+        if not add_word(self.config.wake_words, wake_word):
+            return False
+        self._adaptive_thresholds[self.config.wake_words[-1]] = self.config.confidence_threshold
+        logger.info("Added wake word: %s", wake_word)
+        return True
 
     def remove_wake_word(self, wake_word: str) -> bool:
         """Remove a wake word from detection list"""
-        wake_word_lower = wake_word.lower().strip()
-        for i, w in enumerate(self.config.wake_words):
-            if w.lower() == wake_word_lower:
-                del self.config.wake_words[i]
-                self._adaptive_thresholds.pop(wake_word_lower, None)
-                logger.info("Removed wake word: %s", wake_word)
-                return True
-        return False
+        if not remove_word(self.config.wake_words, wake_word):
+            return False
+        kept = {word.lower() for word in self.config.wake_words}
+        self._adaptive_thresholds = {w: t for w, t in self._adaptive_thresholds.items() if w in kept}
+        logger.info("Removed wake word: %s", wake_word)
+        return True
+
+    def apply_settings(self, saved: WakeWordConfig) -> None:
+        """Take the saved settings (#20976). Learned thresholds stay unless the base threshold changed."""
+        keep = saved.confidence_threshold == self.config.confidence_threshold
+        was_enabled = self.config.enabled
+        learned = self._adaptive_thresholds if keep else {}
+        self.config = saved
+        self._adaptive_thresholds = {
+            word.lower(): learned.get(word.lower(), saved.confidence_threshold) for word in saved.wake_words
+        }
+        if saved.enabled != was_enabled:
+            self.enable() if saved.enabled else self.disable()
 
     def get_wake_words(self) -> List[str]:
         """Get list of current wake words"""
@@ -199,120 +205,22 @@ class WakeWordDetector:
         """
         if not self.config.enabled:
             return None
-        text_lower = text.lower().strip()
+        spoken = normalize_text(text)
         for wake_word in self.config.wake_words:
-            wake_word_lower = wake_word.lower()
-            if not self._contains_wake_word(text_lower, wake_word_lower):
+            wanted = normalize_text(wake_word)
+            if not contains_wake_word(spoken, wanted):
                 continue
-            threshold = self._adaptive_thresholds.get(wake_word_lower, self.config.confidence_threshold)
-            effective_confidence = self._calculate_effective_confidence(text_lower, wake_word_lower, confidence)
-            if effective_confidence >= threshold:
+            threshold = self._adaptive_thresholds.get(wake_word.lower(), self.config.confidence_threshold)
+            score = effective_confidence(spoken, wanted, confidence)
+            if score >= threshold:
                 return WakeWordEvent(
                     wake_word=wake_word,
-                    confidence=effective_confidence,
+                    confidence=score,
                     timestamp=time.time(),
                     metadata={"original_text": text, "threshold_used": threshold, "detection_method": "text_matching"},
                 )
-            logger.debug(
-                f"Wake word '{wake_word}' found but confidence {effective_confidence:.2f} < threshold {threshold:.2f}"
-            )
+            logger.debug(f"Wake word '{wake_word}' found but confidence {score:.2f} < threshold {threshold:.2f}")
         return None
-
-    def _contains_wake_word(self, text: str, wake_word: str) -> bool:
-        """Check if text contains wake word with fuzzy matching"""
-        # Exact match
-        if wake_word in text:
-            return True
-
-        # Word boundary match (handle "hey autobot" vs "heyautobot")
-        words = text.split()
-        wake_words = wake_word.split()
-
-        if len(wake_words) <= len(words):
-            for i in range(len(words) - len(wake_words) + 1):
-                if words[i : i + len(wake_words)] == wake_words:
-                    return True
-
-        # Check for common mishearings
-        mishearings = self._get_common_mishearings(wake_word)
-        for mishearing in mishearings:
-            if mishearing in text:
-                return True
-
-        return False
-
-    def _get_common_mishearings(self, wake_word: str) -> List[str]:
-        """Get common mishearings for a wake word"""
-        mishearings = []
-
-        # AutoBot variations
-        if "autobot" in wake_word:
-            base = wake_word.replace("autobot", "")
-            mishearings.extend(
-                [
-                    f"{base}auto bot",
-                    f"{base}auto bought",
-                    f"{base}otto bot",
-                    f"{base}auto pot",
-                    f"{base}auto bots",
-                ]
-            )
-
-        # "Hey" variations
-        if wake_word.startswith("hey "):
-            rest = wake_word[4:]
-            mishearings.extend(
-                [
-                    f"hay {rest}",
-                    f"he {rest}",
-                    f"a {rest}",
-                ]
-            )
-
-        # "OK" variations
-        if wake_word.startswith("ok "):
-            rest = wake_word[3:]
-            mishearings.extend(
-                [
-                    f"okay {rest}",
-                    f"o k {rest}",
-                ]
-            )
-
-        return mishearings
-
-    def _calculate_effective_confidence(self, text: str, wake_word: str, base_confidence: float) -> float:
-        """
-        Calculate effective confidence considering multiple factors.
-
-        Factors:
-        - Base recognition confidence
-        - Position of wake word in text
-        - Presence of noise words
-        - Text length relative to wake word
-        """
-        # Start with base confidence
-        confidence = base_confidence
-
-        # Bonus for wake word at start of utterance
-        if text.startswith(wake_word):
-            confidence *= 1.2
-
-        # Penalty for very long text (likely false positive from conversation)
-        text_ratio = len(wake_word) / max(len(text), 1)
-        if text_ratio < 0.3:  # Wake word is small part of text
-            confidence *= 0.7
-        elif text_ratio > 0.8:  # Wake word is most of text (ideal)
-            confidence *= 1.1
-
-        # Penalty for noise words that indicate normal conversation (Issue #380)
-        for noise in _NOISE_INDICATORS:
-            if noise in text:
-                confidence *= 0.5
-                break
-
-        # Cap confidence at 1.0
-        return min(confidence, 1.0)
 
     def _on_detection(self, event: WakeWordEvent) -> None:
         """Handle wake word detection event"""
