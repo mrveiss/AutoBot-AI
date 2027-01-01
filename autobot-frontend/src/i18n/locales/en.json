@@ -10,6 +10,19 @@
     "modelLink": "Download it in the SLM admin pages",
     "modelAskAdministrator": "Ask an administrator to download it."
   },
+  "speechTerms": {
+    "title": "Names and project terms",
+    "hint": "A hint for AutoBot's own Whisper recognition, for your voice input and your transcriber recordings. Nothing is replaced after recognition. A listed term can still be written where something similar was said. Other recognition engines ignore the list, and when it is long, the terms added first are used.",
+    "external": "Speech is currently recognised by a provider outside AutoBot. Your terms are not sent to it and have no effect there.",
+    "newTerm": "New term",
+    "add": "Add",
+    "remove": "Remove",
+    "removeNamed": "Remove {term}",
+    "empty": "No terms yet.",
+    "full": "The list is full ({max} terms).",
+    "loadFailed": "Your terms could not be loaded.",
+    "saveFailed": "Your terms were not saved. Check the term and try again."
+  },
   "common": {
     "appName": "AutoBot",
     "submit": "Submit",

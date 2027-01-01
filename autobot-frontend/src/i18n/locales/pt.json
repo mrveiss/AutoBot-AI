@@ -1,4 +1,17 @@
 {
+  "speechTerms": {
+    "title": "Nomes e termos do projeto",
+    "hint": "Uma pista para o reconhecimento Whisper do próprio AutoBot, para a sua entrada de voz e as suas gravações do transcritor. Nada é substituído após o reconhecimento. Ainda assim, um termo da lista pode aparecer onde foi dito algo parecido. Os outros motores de reconhecimento ignoram a lista e, quando é longa, são usados os termos adicionados primeiro.",
+    "external": "A fala é atualmente reconhecida por um fornecedor externo ao AutoBot. Os seus termos não lhe são enviados e não têm efeito lá.",
+    "newTerm": "Novo termo",
+    "add": "Adicionar",
+    "remove": "Remover",
+    "removeNamed": "Remover {term}",
+    "empty": "Ainda não há termos.",
+    "full": "A lista está cheia ({max} termos).",
+    "loadFailed": "Não foi possível carregar os seus termos.",
+    "saveFailed": "Os seus termos não foram guardados. Verifique o termo e tente novamente."
+  },
   "common": {
     "submit": "Enviar",
     "cancel": "Cancelar",

@@ -23,6 +23,7 @@ from media.audio.ffmpeg_service import get_ffmpeg_service
 from media.audio.pipeline import SpeechModelStalledError, may_load
 from media.audio.recorded_model import tracking_models
 from media.audio.work_dir import decode_work_dir
+from services.user_speech_terms import terms_of
 from transcriber.database import Database, get_transcriber_db
 from transcriber.db_people import seed_placeholders
 from transcriber.draft import (
@@ -113,7 +114,8 @@ class TranscriberOrchestrator:
             raise ValueError(refusal)
         beat = asyncio.create_task(self._heartbeats(recording_id, run_id))
         try:
-            return await self._run(recording, run_id)
+            async with terms_of(recording.get("user_id")):  # the owner's hint, whoever started the run (#20099)
+                return await self._run(recording, run_id)
         finally:
             beat.cancel()
 

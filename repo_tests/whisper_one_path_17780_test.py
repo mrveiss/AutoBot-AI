@@ -206,12 +206,12 @@ def test_the_route_keeps_the_behaviour_the_pipeline_does_not_have() -> None:
     voice = _module(_VOICE)
     sync = _function(voice, "_whisper_sync")
     called = {n.func.id for n in ast.walk(sync) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
-    assert "_drop_silence_hallucination" in called, (
+    assert "drop_silence_hallucination" in called, (
         "the voice route no longer applies the silence-hallucination filter (#13104) -- the "
         "consolidation was supposed to share the inference, not the result shaping"
     )
     source = (repo_root() / _PIPELINE).read_text(encoding="utf-8")
-    assert "_drop_silence_hallucination" not in source, (
+    assert "drop_silence_hallucination" not in source, (
         "the media pipeline has acquired the voice route's hallucination filter; it had no such "
         "filter before #17780 and gaining one is a behaviour change, not a consolidation"
     )

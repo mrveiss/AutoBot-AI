@@ -43,7 +43,7 @@ async function mountPanel() {
   const { default: VoiceSettingsPanel } = await import('../VoiceSettingsPanel.vue')
   const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
   return mount(VoiceSettingsPanel, {
-    global: { plugins: [i18n], stubs: { Icon: true, VoiceBundleInfo: true, SpeechRecognitionNotice: true } },
+    global: { plugins: [i18n], stubs: { Icon: true, VoiceBundleInfo: true, SpeechRecognitionNotice: true, SpeechTermsPanel: true } },
   })
 }
 

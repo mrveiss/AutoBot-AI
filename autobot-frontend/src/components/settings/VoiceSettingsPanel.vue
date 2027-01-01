@@ -27,6 +27,9 @@ VoiceSettingsPanel.vue - Voice profile selection and management (#1054)
 
     <SpeechRecognitionNotice v-if="modeUsesRecognitionChoice()" show-state />
 
+    <!-- Names and project terms, a hint to speech recognition (#20099) -->
+    <SpeechTermsPanel />
+
     <!-- The browser's own recogniser may send speech to its vendor: only on the user's choice (#20094) -->
     <label class="voice-item">
       <input
@@ -194,6 +197,7 @@ import Icon from '@/components/ui/Icon.vue'
 import VoiceBundleInfo from '@/views/voice/VoiceBundleInfo.vue'
 import VoiceCloneTryOut from '@/components/settings/VoiceCloneTryOut.vue'
 import SpeechRecognitionNotice from '@/components/speech/SpeechRecognitionNotice.vue'
+import SpeechTermsPanel from '@/components/settings/SpeechTermsPanel.vue'
 import { modeUsesRecognitionChoice } from '@/composables/browserSpeech'
 import { ref, computed, onMounted, useId } from 'vue'
 import { useI18n } from 'vue-i18n'

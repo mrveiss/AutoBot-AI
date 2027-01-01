@@ -24,6 +24,7 @@ from api.schemas_users_dashboard_layouts import (
     DashboardLayout,
     DashboardLayoutData,
 )
+from api.users_speech_terms import router as speech_terms_router
 from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import with_error_handling
 from autobot_shared.logging_manager import get_logger
@@ -33,6 +34,7 @@ from autobot_shared.redis_utils import decode_redis_value
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/users", tags=["users"])
+router.include_router(speech_terms_router)  # /users/me/speech-terms (#20099)
 
 
 class UserPreferences(BaseModel):

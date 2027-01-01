@@ -1,4 +1,17 @@
 {
+  "speechTerms": {
+    "title": "Vārdi un projekta termini",
+    "hint": "Norāde AutoBot paša Whisper atpazīšanai — jūsu balss ievadei un transkriptora ierakstiem. Pēc atpazīšanas nekas netiek aizstāts. Tomēr termins no saraksta var parādīties vietā, kur pateikts kas līdzīgs. Citi atpazīšanas dzinēji sarakstu neņem vērā, un, ja tas ir garš, tiek izmantoti pirmie pievienotie termini.",
+    "external": "Pašlaik runu atpazīst pakalpojuma sniedzējs ārpus AutoBot. Jūsu termini tam netiek sūtīti un tur neko neietekmē.",
+    "newTerm": "Jauns termins",
+    "add": "Pievienot",
+    "remove": "Noņemt",
+    "removeNamed": "Noņemt: {term}",
+    "empty": "Terminu vēl nav.",
+    "full": "Saraksts ir pilns ({max} termini).",
+    "loadFailed": "Neizdevās ielādēt jūsu terminus.",
+    "saveFailed": "Jūsu termini netika saglabāti. Pārbaudiet terminu un mēģiniet vēlreiz."
+  },
   "common": {
     "submit": "Iesniegt",
     "cancel": "Atcelt",

@@ -1,4 +1,17 @@
 {
+  "speechTerms": {
+    "title": "Nazwy i terminy projektowe",
+    "hint": "Wskazówka dla własnego rozpoznawania Whisper w AutoBot — dla wprowadzania głosowego i nagrań w transkryptorze. Po rozpoznaniu nic nie jest podmieniane. Termin z listy może jednak pojawić się tam, gdzie powiedziano coś podobnego. Inne silniki rozpoznawania pomijają listę, a gdy jest długa, używane są terminy dodane jako pierwsze.",
+    "external": "Mowę rozpoznaje obecnie dostawca spoza AutoBot. Twoje terminy nie są do niego wysyłane i nie mają tam wpływu.",
+    "newTerm": "Nowy termin",
+    "add": "Dodaj",
+    "remove": "Usuń",
+    "removeNamed": "Usuń: {term}",
+    "empty": "Nie ma jeszcze terminów.",
+    "full": "Lista jest pełna ({max} terminów).",
+    "loadFailed": "Nie udało się wczytać terminów.",
+    "saveFailed": "Terminy nie zostały zapisane. Sprawdź termin i spróbuj ponownie."
+  },
   "common": {
     "submit": "Złóż",
     "cancel": "Anulować",

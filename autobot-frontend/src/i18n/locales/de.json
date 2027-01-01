@@ -1,4 +1,17 @@
 {
+  "speechTerms": {
+    "title": "Namen und Projektbegriffe",
+    "hint": "Ein Hinweis für die eigene Whisper-Erkennung von AutoBot, für Ihre Spracheingabe und Ihre Transkriptionsaufnahmen. Nach der Erkennung wird nichts ersetzt. Ein Begriff aus der Liste kann dennoch dort erscheinen, wo etwas Ähnliches gesagt wurde. Andere Erkennungs-Engines ignorieren die Liste; ist sie lang, werden die zuerst hinzugefügten Begriffe verwendet.",
+    "external": "Sprache wird derzeit von einem Anbieter außerhalb von AutoBot erkannt. Ihre Begriffe werden nicht an ihn gesendet und haben dort keine Wirkung.",
+    "newTerm": "Neuer Begriff",
+    "add": "Hinzufügen",
+    "remove": "Entfernen",
+    "removeNamed": "{term} entfernen",
+    "empty": "Noch keine Begriffe.",
+    "full": "Die Liste ist voll ({max} Begriffe).",
+    "loadFailed": "Ihre Begriffe konnten nicht geladen werden.",
+    "saveFailed": "Ihre Begriffe wurden nicht gespeichert. Prüfen Sie den Begriff und versuchen Sie es erneut."
+  },
   "common": {
     "submit": "Einreichen",
     "cancel": "Stornieren",

@@ -2564,6 +2564,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/users/me/speech-terms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_speech_terms_api_users_me_speech_terms_get"];
+        put: operations["put_speech_terms_api_users_me_speech_terms_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/users/me/preferences": {
         parameters: {
             query?: never;
@@ -75584,6 +75600,24 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** SpeechTermsResponse */
+        SpeechTermsResponse: {
+            /** Terms */
+            terms: string[];
+            /** Max Terms */
+            max_terms: number;
+            /** Max Chars */
+            max_chars: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SpeechTermsUpdate */
+        SpeechTermsUpdate: {
+            /** Terms */
+            terms: string[];
+        } & {
+            [key: string]: unknown;
+        };
         /** SprintBoardRequest */
         SprintBoardRequest: {
             /** Company Id */
@@ -87993,6 +88027,56 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_speech_terms_api_users_me_speech_terms_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpeechTermsResponse"];
+                };
+            };
+        };
+    };
+    put_speech_terms_api_users_me_speech_terms_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpeechTermsUpdate"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpeechTermsResponse"];
+                };
             };
             422: {
                 headers: {

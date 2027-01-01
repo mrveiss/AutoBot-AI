@@ -27,6 +27,7 @@ from api.schemas_code import (
 from api.voice_bundle_helpers import voice_bundle_user_id
 from api.voice_consent import attested_reference
 from api.voice_failures import reference_rejected, speech_failures, with_first_chunk
+from api.voice_silence import drop_silence_hallucination
 from auth_middleware import check_admin_permission, get_current_user
 from auth_service_opt_in import service_opt_in
 from autobot_shared.auth.permissions import Role, is_admin_role, role_value
@@ -38,6 +39,7 @@ from services.realtime_mcp_bridge import get_realtime_bridge
 from services.synthetic_audio import mark_synthetic, mark_wav_synthetic
 from services.tts_client import VOICE_IN_USE_CODE, TTSReferenceAudioRejected, TTSVoiceInUse
 from services.tts_client import get_tts_client as _canonical_tts_client
+from services.user_speech_terms import terms_of
 
 
 def resolve_tts_provider():
@@ -432,31 +434,6 @@ async def voice_delete_api(voice_id: str):
 # Audio transcription via Whisper (#1030)
 # ------------------------------------------------------------------
 
-from voice_processing.hallucination_filter import is_silence_hallucination  # noqa: E402
-
-
-def _drop_silence_hallucination(text: str, detected_lang: str, requested_lang: str) -> str:
-    """Return "" when Whisper hallucinated *text* from silence. Issue #13104.
-
-    This is the route behind hands-free and full-duplex conversation, so an
-    unfiltered hallucination here becomes a phantom user turn.
-
-    The transformers ASR pipeline reports neither a language nor a no-speech
-    probability, so ``detected_lang`` is always "unknown" and the caller's
-    requested language is used instead — without that fallback an unknown
-    language disables the phrase tiers and the filter would be dead here.
-    """
-    filter_lang = detected_lang if detected_lang and detected_lang != "unknown" else (requested_lang or None)
-    if not is_silence_hallucination(text, filter_lang):
-        return text
-
-    logger.info(
-        "Discarded silence hallucination from /voice/transcribe: %r (language=%s)",
-        text,
-        filter_lang or "unknown",
-    )
-    return ""
-
 
 class TranscriptionFailed(RuntimeError):
     """Whisper could not produce a transcript; ``status_code`` and the message reach the caller.
@@ -501,7 +478,7 @@ def _whisper_sync(pipe, audio_bytes: bytes, mime: str, language: str = "") -> di
         logger.warning("Whisper transcription failed: %s", exc)
         raise TranscriptionFailed("Speech transcription failed", 500) from exc
 
-    text = _drop_silence_hallucination(result.text, result.language, language)
+    text = drop_silence_hallucination(result.text, result.language, language)
     return {
         "text": text,
         "language": result.language,
@@ -586,8 +563,9 @@ async def voice_transcribe_api(
     if queued := await queued_if_long(request, current_user, audio_bytes, audio.filename, language):
         return queued
     try:
-        result = await by_choice.clip_result(audio_bytes, language, language_hint)  # None: this server is chosen
-        result = result or await _transcribe_with_whisper(audio_bytes, judged_mime(audio), language, language_hint)
+        async with terms_of(current_user.get("user_id") or current_user.get("username")):  # the caller's (#20099)
+            result = await by_choice.clip_result(audio_bytes, language, language_hint)  # None: this server is chosen
+            result = result or await _transcribe_with_whisper(audio_bytes, judged_mime(audio), language, language_hint)
     except TranscriptionFailed as exc:
         security_layer.audit_log("voice_transcribe", user_role, "failure", {"reason": str(exc)})
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc

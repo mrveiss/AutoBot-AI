@@ -36,6 +36,7 @@ from media.audio.input_length import wav_seconds as _wav_seconds  # noqa: F401  
 from media.audio.mime_suffixes import WHISPER_MIME_SUFFIXES, suffix_for_mime  # noqa: F401  (re-exported)
 from media.audio.model_gate import may_load  # re-exported: callers ask the pipeline (#24187)
 from media.audio.speech_input import WhisperTranscription, pcm_for_model
+from media.audio.term_hint import with_hint
 from media.audio.wav_reader import open_wav
 
 # Optional: transformers Whisper pipeline for transcription, resolved on first use. Importing transformers here
@@ -354,7 +355,8 @@ def _call_pipe(
         if before:
             before()
         given = dict(inputs) if isinstance(inputs, dict) else inputs  # the pipeline empties the dict it is handed
-        return model_pipe(given, return_timestamps=timestamps, generate_kwargs=generate_kwargs or {})
+        hinted = with_hint(model_pipe, generate_kwargs) or {}  # the user's terms, if any (#20099)
+        return model_pipe(given, return_timestamps=timestamps, generate_kwargs=hinted)
 
     seconds = len(inputs["raw"]) / inputs["sampling_rate"] if isinstance(inputs, dict) else None  # for its budget
     with model_use.transcribing(pipe):  # its files are not removed under a transcription (#24022)
