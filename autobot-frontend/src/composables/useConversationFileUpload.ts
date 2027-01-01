@@ -7,7 +7,7 @@ import type { UploadProgressEvent } from '@autobot/ui'
 import i18n from '@/i18n'
 import { createLogger } from '@/utils/debugUtils'
 import { failureText, tr, type ConversationFileContext } from './conversationFileContext'
-import { useLatestRequest } from './useLatestRequest'
+import { useLatestRequest } from '@autobot/ui'
 
 const logger = createLogger('useConversationFileUpload')
 

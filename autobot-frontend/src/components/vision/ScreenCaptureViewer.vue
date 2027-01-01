@@ -214,7 +214,7 @@ import Icon from '@/components/ui/Icon.vue';
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { createLogger } from '@/utils/debugUtils';
-import { usePollingJob } from '@/composables/usePollingJob';
+import { usePollingJob } from '@autobot/ui';
 import { analyzeScreen, getElementTypes } from '@/composables/useVisionApi';
 import type { ScreenAnalysisResponse, UIElement, ElementTypeInfo } from '@/types/visionMultimodal';
 import { createDateFormatter } from '@/utils/formatHelpers'

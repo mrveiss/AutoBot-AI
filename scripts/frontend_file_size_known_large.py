@@ -125,7 +125,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/views/MarketplaceView.vue": 680,
     "autobot-frontend/src/views/OnboardingWizard.vue": 836,
     "autobot-frontend/src/views/PluginsView.vue": 1058,
-    "autobot-frontend/src/views/SettingsView.vue": 739,
+    "autobot-frontend/src/views/UserPreferencesView.vue": 739,
     "autobot-frontend/src/views/VisionAutomationView.vue": 848,
     "autobot-frontend/src/views/WorkflowBuilderView.vue": 2120,  # #21520: 2142 -> 2120; #21043; #17677; #13421
     "autobot-frontend/src/views/llc/CompanyCreationWizard.vue": 826,  # #22965: 909 -> 826
@@ -136,7 +136,7 @@ KNOWN_LARGE: dict[str, int] = {
     # #21469: 1435 -> 1362 (the People sources moved to a composable)
     "autobot-frontend/src/views/llc/OrgChart.vue": 1362,  # #14780: 1527 -> 1522 (kit BaseDrawer); #20682: -75
     "autobot-frontend/src/views/llc/ProjectBrowserView.vue": 1369,  # #18819 1379->1374; #18849 -1; #14778 BaseInput -1
-    "autobot-frontend/src/views/llc/RolesView.vue": 1015,  # #18819 1029->1027; #18849 one kit import on the merge (-1)
+    "autobot-frontend/src/views/llc/CompanyRolesView.vue": 1015,  # #18819 1029->1027; #18849 one kit import (-1)
     "autobot-frontend/src/views/llc/RoutinesView.vue": 654,
     "autobot-frontend/src/views/llc/SprintBoardView.vue": 664,
     # #14780: 1046 -> 1013 (kit BaseDrawer); #18750: 994 (comments tab returns)

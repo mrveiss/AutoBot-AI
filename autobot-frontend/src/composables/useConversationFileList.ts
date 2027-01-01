@@ -9,7 +9,7 @@ import { mapFileList } from '@/utils/conversationFileList'
 import {
   failureText, tr, type ConversationFile, type ConversationFileContext, type FileStats,
 } from './conversationFileContext'
-import { useLatestRequest } from './useLatestRequest'
+import { useLatestRequest } from '@autobot/ui'
 
 const logger = createLogger('useConversationFileList')
 

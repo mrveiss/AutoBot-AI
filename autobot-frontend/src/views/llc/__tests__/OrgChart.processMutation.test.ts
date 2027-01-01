@@ -3,7 +3,7 @@
 // #14549: the canvas showed a workflow-to-role attachment but could not
 // change it. These guard the mutation half of that surface: attach (a form
 // on the canvas) and detach (a control on the process node itself), both
-// against the endpoints `RolesView.vue` already uses.
+// against the endpoints `CompanyRolesView.vue` already uses.
 //
 // The one most worth stating up front: `processNodesLoaded` guards the lazy
 // fetch `fetchProcessNodes` runs on canvas-open. A mutation has to clear that

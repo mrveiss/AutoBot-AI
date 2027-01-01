@@ -42,14 +42,15 @@ vi.mock('@/utils/buildAuthenticatedWsUrl', () => ({
   buildAuthenticatedWsSubprotocols: vi.fn(),
 }))
 
-vi.mock('@/composables/usePollingJob', () => ({
+vi.mock('@autobot/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@autobot/ui')>()),
   usePollingJob: vi.fn(),
 }))
 
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { buildAuthenticatedWsSubprotocols } from '@/utils/buildAuthenticatedWsUrl'
-import { usePollingJob } from '@/composables/usePollingJob'
+import { usePollingJob } from '@autobot/ui'
 
 const OPEN_DELAY_MS = 10
 

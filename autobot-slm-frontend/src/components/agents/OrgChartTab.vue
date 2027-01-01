@@ -25,7 +25,7 @@ import {
   type AgentOrgNode,
 } from '@/composables/useAutobotApi'
 import { BaseFormField, BaseButton, BaseBadge, BaseTree, ownValue } from '@autobot/ui'
-import OrgTreeNode, { roleText, roleVariant } from './OrgTreeNode.vue'
+import AgentOrgTreeRow, { roleText, roleVariant } from './AgentOrgTreeRow.vue'
 
 const { t, te } = useI18n()
 const api = useAutobotApi()
@@ -156,7 +156,7 @@ onMounted(fetchTree)
           class="tree-list"
           @activate="selectNode($event)"
         >
-          <template #node="{ item }"><OrgTreeNode :node="item" /></template>
+          <template #node="{ item }"><AgentOrgTreeRow :node="item" /></template>
         </BaseTree>
       </div>
 

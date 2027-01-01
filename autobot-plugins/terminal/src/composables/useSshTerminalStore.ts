@@ -35,7 +35,7 @@ export interface TerminalTab {
 
 const DEFAULT_HOST: HostConfig = { id: 'main', name: 'Main', ip: '127.0.0.1', port: 22, description: 'Default SSH host' }
 
-export const useTerminalStore = defineStore('autobot-terminal', () => {
+export const useSshTerminalStore = defineStore('autobot-terminal', () => {
   const sessions = ref<Map<string, TerminalSession>>(new Map())
   const activeSessionId = ref<string | null>(null)
   const selectedHost = ref<HostConfig>(DEFAULT_HOST)

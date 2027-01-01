@@ -11,7 +11,7 @@
 import { ref, computed } from 'vue'
 import { getEnvPositiveInt } from '@autobot/ui'
 import { useKnowledgeJobs } from './knowledge/useKnowledgeJobs'
-import { usePollingJob } from './usePollingJob'
+import { usePollingJob } from '@autobot/ui'
 import { useBatchSelection } from './useBatchSelection'
 import apiClient from '@/utils/ApiClient'
 import appConfig from '@/config/AppConfig.js'

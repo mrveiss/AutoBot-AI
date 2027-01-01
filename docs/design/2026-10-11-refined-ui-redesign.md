@@ -240,7 +240,7 @@ that exists but does not serve the screen.
 | FailureAnalysis | SLM — **new** (closest today: `/monitoring/errors`); moving from `/analytics/diagnostics` | `views/FailureAnalysisDashboard.vue` |
 | Plugins / Marketplace | SLM — **new**; moving from `/plugins`, `/plugins/marketplace` | `views/PluginsView.vue`, `MarketplaceView.vue` |
 | Secrets / SecretsApiKeys / SecretsAudit | SLM — **new** (closest today: `/settings/admin/secrets`, system secrets only; there is no `/secrets` route in the SLM); moving from `/secrets`, `/secrets/llm-keys`, `/secrets/audit-log` | `components/security/SecretsManager.vue` + child routes |
-| Preferences | `/preferences` | `views/SettingsView.vue` |
+| Preferences | `/preferences` | `views/UserPreferencesView.vue` |
 | LlmConfig | SLM `/settings/admin/llm` | `autobot-slm-frontend` (`/llm-config` in the user frontend redirects) |
 | ThemeManager | SLM — **new** | SLM admin screen for installed themes (#10472) |
 | AdminUsers | SLM `/settings/admin/users`; moving from `/admin/users` | `views/AdminUsersView.vue` → SLM `views/settings/admin/UserManagementSettings.vue` |

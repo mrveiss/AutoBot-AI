@@ -15,7 +15,7 @@ import { useCachedSecurityScore } from '@/composables/analytics/useCachedSecurit
 import type { CachedSecurityScoreRaw } from '@/composables/analytics/codeIntelTypes'
 import { createLogger } from '@/utils/debugUtils'
 import { getApiBase } from '@/config/ssot-config'
-import { useLatestRequest } from '@/composables/useLatestRequest'
+import { useLatestRequest } from '@autobot/ui'
 import { sourceIdInUrl } from '@/utils/sourceIdInUrl'
 
 const logger = createLogger('useCodeIntelligence')

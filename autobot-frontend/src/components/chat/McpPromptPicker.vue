@@ -101,7 +101,7 @@ import { BaseAlert, BaseBadge, BaseButton, BaseInput, BaseModal, BaseSpinner, Em
 import Icon from '@/components/ui/Icon.vue'
 import ChatHeaderIconButton from './ChatHeaderIconButton.vue'
 import { MCP_BRIDGES, useMcpPrompts } from '@/composables/chat/useMcpPrompts'
-import { useLatestRequest } from '@/composables/useLatestRequest'
+import { useLatestRequest } from '@autobot/ui'
 
 defineProps<{ disabled?: boolean }>()
 const emit = defineEmits<{ (e: 'insert', text: string): void }>()

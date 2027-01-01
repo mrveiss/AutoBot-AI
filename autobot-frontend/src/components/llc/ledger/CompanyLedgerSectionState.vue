@@ -2,7 +2,7 @@
   Copyright 2025-2026 mrveiss
   SPDX-License-Identifier: Apache-2.0
 
-  LedgerSectionState (#18391 AC3): the Company OS ledger's wording for the kit's
+  CompanyLedgerSectionState (#18391 AC3): the Company OS ledger's wording for the kit's
   one section-state block (@autobot/ui), which says "couldn't read the ledger"
   (a typed 503, naming the store) apart from "no claims" (an empty list that was
   actually read). The default slot renders only when the section has rows.

@@ -39,7 +39,7 @@ vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn() }),
 }))
 
-import RolesView from '../RolesView.vue'
+import CompanyRolesView from '../CompanyRolesView.vue'
 
 const ROLE = {
   id: 'r1',
@@ -84,14 +84,14 @@ function respond(overrides: Record<string, unknown> = {}): void {
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
 
 async function mountView() {
-  const wrapper = mount(RolesView, {
+  const wrapper = mount(CompanyRolesView, {
     global: { plugins: [i18n], stubs: { BaseModal: true } },
   })
   await flushPromises()
   return wrapper
 }
 
-describe('RolesView (#14221 step 6)', () => {
+describe('CompanyRolesView (#14221 step 6)', () => {
   beforeEach(() => {
     get.mockReset()
     post.mockReset()

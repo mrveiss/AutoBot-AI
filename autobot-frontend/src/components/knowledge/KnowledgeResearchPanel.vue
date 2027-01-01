@@ -22,7 +22,7 @@ import InteractiveScreenshot from '@/components/browser/InteractiveScreenshot.vu
 import { useUserStore } from '@/stores/useUserStore'
 import { useWebSocket } from '@/composables/useWebSocket'
 import { buildAuthenticatedWsSubprotocols } from '@/utils/buildAuthenticatedWsUrl'
-import { usePollingJob } from '@/composables/usePollingJob'
+import { usePollingJob } from '@autobot/ui'
 import type { Board, SourceCard } from './knowledgeResearchTypes'
 
 const logger = createLogger('KnowledgeResearchPanel')

@@ -25,7 +25,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import '@xterm/xterm/css/xterm.css'
 import { createLogger } from '../utils'
-import { useWebSocket } from '../composables/useWebSocket'
+import { useSshWebSocket } from '../composables/useSshWebSocket'
 
 const logger = createLogger('SshTerminal')
 
@@ -71,7 +71,7 @@ const buildWsUrl = (): string => {
   return `${protocol}//${host}${basePath}${props.hostId}${params}`
 }
 
-const { send: wsSend, connect: wsConnect, disconnect: wsDisconnect, isConnected: wsIsConnected } = useWebSocket(wsUrl, {
+const { send: wsSend, connect: wsConnect, disconnect: wsDisconnect, isConnected: wsIsConnected } = useSshWebSocket(wsUrl, {
   autoConnect: false,
   autoReconnect: false,
   parseJSON: false,

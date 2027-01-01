@@ -43,7 +43,7 @@ from tools.lint._comment_syntax import code_text
 _APP = Path("autobot-slm-frontend")
 _LOCALES = _APP / "src" / "locales"
 _I18N = _APP / "src" / "i18n" / "index.ts"
-_SWITCHER = _APP / "src" / "components" / "common" / "LanguageSwitcher.vue"
+_SWITCHER = _APP / "src" / "components" / "common" / "SlmLanguageSwitcher.vue"
 _SHELL = _APP / "src" / "components" / "common" / "Sidebar.vue"
 _KIT_LOCALES = Path("libs") / "autobot-ui" / "src" / "utils" / "locales.ts"
 

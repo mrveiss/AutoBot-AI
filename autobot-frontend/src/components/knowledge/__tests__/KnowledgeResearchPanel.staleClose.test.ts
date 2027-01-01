@@ -45,14 +45,15 @@ vi.mock('@/composables/useWebSocket', () => ({
   useWebSocket: vi.fn(),
 }))
 
-vi.mock('@/composables/usePollingJob', () => ({
+vi.mock('@autobot/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@autobot/ui')>()),
   usePollingJob: vi.fn(),
 }))
 
 import { useI18n } from 'vue-i18n'
 import ApiClient from '@/utils/ApiClient'
 import { useWebSocket, type UseWebSocketOptions } from '@/composables/useWebSocket'
-import { usePollingJob } from '@/composables/usePollingJob'
+import { usePollingJob } from '@autobot/ui'
 import KnowledgeResearchPanel from '../KnowledgeResearchPanel.vue'
 
 const QUERY = 'vector databases'

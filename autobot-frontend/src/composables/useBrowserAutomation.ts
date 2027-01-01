@@ -12,7 +12,7 @@ import { ref, onMounted, getCurrentInstance } from 'vue'
 import ApiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { getApiBase } from '@/config/ssot-config'
-import { usePollingJob } from '@/composables/usePollingJob'
+import { usePollingJob } from '@autobot/ui'
 import { useLoadingState } from '@/composables/useLoadingState'
 import type { components } from '@/types/generated/api'
 

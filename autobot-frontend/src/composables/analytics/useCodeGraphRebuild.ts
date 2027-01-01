@@ -17,7 +17,7 @@ import i18n from '@/i18n'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { sourceIdInUrl } from '@/utils/sourceIdInUrl'
-import { usePollingJob } from '@/composables/usePollingJob'
+import { usePollingJob } from '@autobot/ui'
 
 const logger = createLogger('useCodeGraphRebuild')
 

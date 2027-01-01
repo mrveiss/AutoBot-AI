@@ -92,7 +92,7 @@ import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
-import { usePollingJob } from '@/composables/usePollingJob'
+import { usePollingJob } from '@autobot/ui'
 import { createDateFormatter } from '@/utils/formatHelpers'
 import type { components } from '@/types/generated/api'
 

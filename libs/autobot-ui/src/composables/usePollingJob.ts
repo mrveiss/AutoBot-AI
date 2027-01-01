@@ -7,8 +7,7 @@
  * inconsistent cleanup and error handling (#5191).
  *
  * Promoted from autobot-frontend into the kit (#19482) so the SLM console's
- * hand-rolled setInterval pollers can share one primitive. The app path
- * `@/composables/usePollingJob` stays as a re-export shim.
+ * hand-rolled setInterval pollers can share one primitive.
  *
  * Features:
  * - Auto-cleanup via `onScopeDispose` — no component-unmount leaks

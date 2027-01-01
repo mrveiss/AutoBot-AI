@@ -29,41 +29,41 @@
     </div>
 
     <section v-if="active === 'now'" id="ledger-panel-now" role="tabpanel" aria-labelledby="ledger-tab-now" tabindex="0">
-      <LedgerSectionState :section="ledger.presence.value" :empty="t('llc.ledger.empty.presence')">
+      <CompanyLedgerSectionState :section="ledger.presence.value" :empty="t('llc.ledger.empty.presence')">
         <BaseTable :columns="presenceColumns" :rows="presenceRows" size="compact" :aria-label="t('llc.ledger.col.agent')">
           <template #cell-task="{ row }">
             <span data-testid="ledger-current-task" class="inline-block max-w-xs truncate align-bottom" :title="row.task ? String(row.task) : undefined">{{ row.task }}</span>
           </template>
         </BaseTable>
-      </LedgerSectionState>
+      </CompanyLedgerSectionState>
       <h2 class="mt-3 mb-0 text-base text-autobot-text-primary">{{ t('llc.ledger.peerMessages') }}</h2>
-      <LedgerSectionState :section="ledger.peerMessages.value" :empty="t('llc.ledger.empty.peerMessages')">
+      <CompanyLedgerSectionState :section="ledger.peerMessages.value" :empty="t('llc.ledger.empty.peerMessages')">
         <ul class="m-0 ps-4">
           <li v-for="m in ledger.peerMessages.value.rows" :key="`${m.recipient_kind}:${m.recipient_name}`">
             {{ t('llc.ledger.pendingFor', { name: m.recipient_name, n: m.pending }) }}
             <span class="text-autobot-text-secondary">{{ t('llc.ledger.sentBy', { names: m.senders.join(', ') }) }}</span>
           </li>
         </ul>
-      </LedgerSectionState>
+      </CompanyLedgerSectionState>
       <h2 class="mt-3 mb-0 text-base text-autobot-text-primary">{{ t('llc.ledger.idleSubscribers') }}</h2>
-      <LedgerSectionState :section="ledger.idleSubscribers.value" :empty="t('llc.ledger.empty.idleSubscribers')">
+      <CompanyLedgerSectionState :section="ledger.idleSubscribers.value" :empty="t('llc.ledger.empty.idleSubscribers')">
         <ul class="m-0 ps-4">
           <li v-for="s in ledger.idleSubscribers.value.rows" :key="`${s.subscriber}:${s.target_name}`">
             {{ t('llc.ledger.waitsForIdle', { who: s.subscriber, target: s.target_name }) }}
           </li>
         </ul>
-      </LedgerSectionState>
+      </CompanyLedgerSectionState>
     </section>
 
     <section v-else-if="active === 'claims'" id="ledger-panel-claims" role="tabpanel" aria-labelledby="ledger-tab-claims" tabindex="0">
-      <LedgerSectionState :section="ledger.claims.value" :empty="t('llc.ledger.empty.claims')">
+      <CompanyLedgerSectionState :section="ledger.claims.value" :empty="t('llc.ledger.empty.claims')">
         <BaseTable :columns="claimColumns" :rows="claimRows" size="compact" data-testid="ledger-claims" :aria-label="t('llc.ledger.col.scope')" />
-      </LedgerSectionState>
+      </CompanyLedgerSectionState>
     </section>
 
     <section v-else-if="active === 'contention'" id="ledger-panel-contention" role="tabpanel" aria-labelledby="ledger-tab-contention" tabindex="0">
       <p class="m-0 text-autobot-text-secondary">{{ t('llc.ledger.silenceMeansHold') }}</p>
-      <LedgerSectionState :section="ledger.contention.value" :empty="t('llc.ledger.empty.contention')">
+      <CompanyLedgerSectionState :section="ledger.contention.value" :empty="t('llc.ledger.empty.contention')">
         <article v-for="(s, i) in ledger.contention.value.rows" :key="s.scope" class="p-3 rounded border border-autobot-border" data-testid="ledger-scope">
           <h3 class="m-0 mb-2 text-sm"><code>{{ s.scope }}</code></h3>
           <div v-for="(h, hi) in s.holders" :key="h.task_id" class="flex flex-wrap items-center gap-2">
@@ -81,24 +81,24 @@
             <li v-for="w in s.waiters" :key="w.task_id">{{ w.agent_id }} — {{ w.intent }}</li>
           </ol>
         </article>
-      </LedgerSectionState>
+      </CompanyLedgerSectionState>
     </section>
 
     <section v-else id="ledger-panel-activity" role="tabpanel" aria-labelledby="ledger-tab-activity" tabindex="0">
       <h2 class="mt-3 mb-0 text-base text-autobot-text-primary">{{ t('llc.ledger.conflicts') }}</h2>
-      <LedgerSectionState :section="ledger.conflicts.value" :empty="t('llc.ledger.empty.conflicts')">
+      <CompanyLedgerSectionState :section="ledger.conflicts.value" :empty="t('llc.ledger.empty.conflicts')">
         <ul class="m-0 ps-4">
           <li v-for="c in ledger.conflicts.value.rows" :key="`${c.at}:${c.kind}:${c.scope}`">
             {{ c.at }} — {{ t(`llc.ledger.conflict.${c.kind}`) }} <code v-if="c.scope">{{ c.scope }}</code>
           </li>
         </ul>
-      </LedgerSectionState>
+      </CompanyLedgerSectionState>
       <h2 class="mt-3 mb-0 text-base text-autobot-text-primary">{{ t('llc.ledger.recent') }}</h2>
-      <LedgerSectionState :section="ledger.activity.value" :empty="t('llc.ledger.empty.activity')">
+      <CompanyLedgerSectionState :section="ledger.activity.value" :empty="t('llc.ledger.empty.activity')">
         <ul class="m-0 ps-4">
           <li v-for="(e, i) in ledger.activity.value.rows" :key="i">{{ e.at }} — {{ e.type }} <code v-if="e.scope">{{ e.scope }}</code> {{ e.agent_id ?? '' }}</li>
         </ul>
-      </LedgerSectionState>
+      </CompanyLedgerSectionState>
     </section>
   </div>
 </template>
@@ -109,7 +109,7 @@ import { useI18n } from 'vue-i18n'
 import { BaseTable, ledgerAskKey, readableCount, useLedgerAsk, useRovingTabs, type BaseTableColumn } from '@autobot/ui'
 import { askHolderToRelease, useAgentLedger } from '@/composables/useAgentLedger'
 import { useUiMode } from '@/composables/useUiMode'
-import LedgerSectionState from '@/components/llc/ledger/LedgerSectionState.vue'
+import CompanyLedgerSectionState from '@/components/llc/ledger/CompanyLedgerSectionState.vue'
 
 type TabId = 'now' | 'claims' | 'contention' | 'activity'
 

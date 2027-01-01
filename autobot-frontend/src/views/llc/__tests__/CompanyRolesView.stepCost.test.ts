@@ -27,7 +27,7 @@ vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn() }),
 }))
 
-import RolesView from '../RolesView.vue'
+import CompanyRolesView from '../CompanyRolesView.vue'
 
 const ROLE = { id: 'r1', name: 'Head of Sales', description: '', is_system: false }
 
@@ -85,9 +85,9 @@ function respond(cost: unknown = COSTED, rate: unknown = { hourly_rate: '120.000
 const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages: { en } })
 
 async function mountView() {
-  // The first role is selected automatically on load (RolesView L472), so the
+  // The first role is selected automatically on load (CompanyRolesView L472), so the
   // detail pane is present without an explicit click.
-  const wrapper = mount(RolesView, { global: { plugins: [i18n], stubs: { BaseModal: true } } })
+  const wrapper = mount(CompanyRolesView, { global: { plugins: [i18n], stubs: { BaseModal: true } } })
   await flushPromises()
   await flushPromises()
   return wrapper

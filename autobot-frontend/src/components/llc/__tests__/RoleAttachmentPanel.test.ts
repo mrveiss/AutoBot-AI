@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // #14221: the add/remove control the Roles tab uses four times.
 //
-// RolesView's tests emit `add`/`remove` ON this component to check the parent's
+// CompanyRolesView's tests emit `add`/`remove` ON this component to check the parent's
 // handlers, which never runs the component's own logic — the trim, the guards,
 // the draft reset. This file drives the real DOM instead, so the contract
 // between the two is exercised from both sides rather than assumed at the seam.

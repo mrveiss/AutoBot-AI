@@ -2,7 +2,7 @@
   Copyright 2025-2026 mrveiss
   SPDX-License-Identifier: Apache-2.0
 
-  AuditLogTable — one page of the audit log on the kit table (#14778). The page owns the filter and
+  SecurityAuditLogTable — one page of the audit log on the kit table (#14778). The page owns the filter and
   the paging; its pager goes into the `footer` slot.
 -->
 <template>

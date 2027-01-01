@@ -15,7 +15,7 @@ import { computed, ref, watch, type ComputedRef, type Ref } from 'vue'
 import apiEndpointMapper from '@/utils/ApiEndpointMapper.js'
 import i18n from '@/i18n'
 import { createLogger } from '@/utils/debugUtils'
-import { usePollingJob } from '@/composables/usePollingJob'
+import { usePollingJob } from '@autobot/ui'
 import {
   CLIENT_ROWS,
   DEFAULT_ROWS,

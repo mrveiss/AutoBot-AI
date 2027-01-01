@@ -8,9 +8,9 @@ import SshTerminal from './src/components/SshTerminal.vue'
 import BaseXTerminal from './src/components/BaseXTerminal.vue'
 
 export { SshTerminal, BaseXTerminal }
-export { useTerminalStore } from './src/composables/useTerminalStore'
-export type { HostConfig, TerminalSession, TerminalTab } from './src/composables/useTerminalStore'
-export { useWebSocket } from './src/composables/useWebSocket'
+export { useSshTerminalStore } from './src/composables/useSshTerminalStore'
+export type { HostConfig, TerminalSession, TerminalTab } from './src/composables/useSshTerminalStore'
+export { useSshWebSocket } from './src/composables/useSshWebSocket'
 export { usePollingJob } from '@autobot/ui'
 
 export const TerminalPlugin = {

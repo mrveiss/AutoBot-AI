@@ -56,7 +56,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BaseAlert, BaseButton, BaseInput, BasePagination, BaseSelectMenu, BaseTable } from '@autobot/ui'
 import { useAuditApi, type ComplianceEvent, type EventLogQuery } from '@/composables/useAuditApi'
-import { useLatestRequest } from '@/composables/useLatestRequest'
+import { useLatestRequest } from '@autobot/ui'
 import { formatDateTime } from '@/utils/formatHelpers'
 import { createLogger } from '@/utils/debugUtils'
 

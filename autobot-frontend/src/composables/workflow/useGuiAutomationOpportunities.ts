@@ -5,7 +5,7 @@
 /** GUI automation opportunities for the workflow builder (#1242); `reset` drops them on a company switch (#21520). */
 import { ref } from 'vue'
 import { createLogger } from '@/utils/debugUtils'
-import { useLatestRequest } from '@/composables/useLatestRequest'
+import { useLatestRequest } from '@autobot/ui'
 import { getAutomationOpportunities } from '@/composables/useVisionApi'
 import type { AutomationOpportunity } from '@/types/visionMultimodal'
 

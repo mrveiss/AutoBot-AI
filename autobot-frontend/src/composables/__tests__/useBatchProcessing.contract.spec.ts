@@ -29,7 +29,8 @@ vi.mock('@/composables/useProbeBackedHealth', () => ({
   useProbeBackedHealth: () => vi.fn(),
   probeStatusToLegacy: vi.fn(),
 }))
-vi.mock('@/composables/usePollingJob', () => ({
+vi.mock('@autobot/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@autobot/ui')>()),
   usePollingJob: (tick: () => Promise<void>) => {
     poller.tick = tick
     return { start: vi.fn(), stop: vi.fn() }

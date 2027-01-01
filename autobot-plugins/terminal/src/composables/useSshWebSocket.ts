@@ -5,7 +5,7 @@
 import { ref, computed, onScopeDispose, toValue, unref, type MaybeRefOrGetter, type Ref } from 'vue'
 import { createLogger, redactUrlForLogging, redactErrorForLogging } from '../utils'
 
-const logger = createLogger('useWebSocket')
+const logger = createLogger('useSshWebSocket')
 
 export interface UseWebSocketOptions {
   autoConnect?: boolean
@@ -32,7 +32,7 @@ export interface UseWebSocketOptions {
   onClose?: (event: CloseEvent) => void
 }
 
-export function useWebSocket(url: Ref<string> | string, options: UseWebSocketOptions = {}) {
+export function useSshWebSocket(url: Ref<string> | string, options: UseWebSocketOptions = {}) {
   const opts = {
     autoConnect: true,
     autoReconnect: true,

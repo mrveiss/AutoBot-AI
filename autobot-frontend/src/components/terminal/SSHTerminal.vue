@@ -28,7 +28,7 @@ import '@xterm/xterm/css/xterm.css'
 import { useI18n } from 'vue-i18n'
 import { createLogger } from '@/utils/debugUtils'
 import { buildAuthenticatedWsSubprotocols } from '@/utils/buildAuthenticatedWsUrl'
-import { usePollingJob } from '@/composables/usePollingJob'
+import { usePollingJob } from '@autobot/ui'
 import { useWebSocket } from '@/composables/useWebSocket'
 
 const { t } = useI18n()
