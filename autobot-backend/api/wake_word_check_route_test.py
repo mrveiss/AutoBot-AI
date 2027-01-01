@@ -27,6 +27,7 @@ from api import wake_word
 from api.wake_word import router
 from services import wake_word_store
 from services.wake_word_service import get_wake_word_detector, reset_wake_word_detector
+from testkit.canonical_gate import install_canonical_resolver, no_user_middleware
 
 _MATCHING = "hey autobot"  # one of WakeWordConfig's default wake words
 
@@ -121,14 +122,16 @@ def test_a_signed_in_person_gets_what_follows_the_wake_word(detector, monkeypatc
 
     assert body["detected"] is True
     assert body["command"] == command
-    assert body["enabled"] is True
-    assert set(body) == {"detected", "confidence", "enabled", "command"}
+    assert body["addressed"] is True and body["enabled"] is True
+    assert set(body) == {"detected", "confidence", "enabled", "addressed", "command"}
 
 
 def test_a_signed_in_miss_says_only_that_the_wake_word_is_on(detector, monkeypatch):
     _sign_in(monkeypatch)
 
-    assert _check("good morning").json() == {"detected": False, "confidence": 0.0, "enabled": True}
+    body = _check("good morning").json()
+
+    assert body == {"detected": False, "confidence": 0.0, "enabled": True, "addressed": False}
 
 
 def test_a_signed_in_person_is_told_the_wake_word_is_off(detector, monkeypatch):
@@ -140,7 +143,9 @@ def test_a_signed_in_person_is_told_the_wake_word_is_off(detector, monkeypatch):
 
     monkeypatch.setattr(wake_word, "_saved_detector", lambda: _switched_off(detector))
 
-    assert _check(_MATCHING).json() == {"detected": False, "confidence": 0.0, "enabled": False}
+    body = _check(_MATCHING).json()
+
+    assert body == {"detected": False, "confidence": 0.0, "enabled": False, "addressed": False}
 
 
 def test_a_refused_sign_in_is_answered_as_anonymous(detector, monkeypatch):
@@ -158,3 +163,91 @@ def test_a_long_spoken_turn_is_checked(detector, monkeypatch):
 
     assert response.status_code == 200, response.text
     assert response.json()["detected"] is True
+
+
+def _use_words(detector, *words):
+    """Settings with these wake words, as ``/check`` will read them."""
+
+    async def _found():
+        detector.config.wake_words = list(words)
+        return detector
+
+    return _found
+
+
+@pytest.mark.parametrize("words", [("computer", "hey autobot"), ("hey autobot", "computer")])
+def test_the_cut_follows_the_phrase_that_comes_first_in_the_text(detector, monkeypatch, words):
+    _sign_in(monkeypatch)
+    monkeypatch.setattr(wake_word, "_saved_detector", _use_words(detector, *words))
+
+    body = _check("Hey AutoBot, restart my computer now").json()
+
+    assert body["command"] == "restart my computer now"
+
+
+def test_the_longest_phrase_wins_at_one_place(detector, monkeypatch):
+    _sign_in(monkeypatch)
+    monkeypatch.setattr(wake_word, "_saved_detector", _use_words(detector, "autobot", "autobot please"))
+
+    assert _check("AutoBot please, lights").json()["command"] == "lights"
+
+
+@pytest.mark.parametrize(
+    ("text", "command"),
+    [("コンピュータ電気をつけて", "電気をつけて"), ("はい。コンピュータ、電気をつけて", "電気をつけて")],
+)
+def test_a_script_without_spaces_is_cut_at_the_end_of_the_phrase(detector, monkeypatch, text, command):
+    _sign_in(monkeypatch)
+    monkeypatch.setattr(wake_word, "_saved_detector", _use_words(detector, "コンピュータ"))
+
+    assert _check(text).json()["command"] == command
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["I told him autobot can do it", "What time is it, AutoBot?", "Autobot's status is green", "autobots rule"],
+)
+def test_a_phrase_that_opens_no_sentence_addresses_nobody(detector, monkeypatch, text):
+    _sign_in(monkeypatch)
+
+    body = _check(text).json()
+
+    assert body["addressed"] is False
+    assert "command" not in body
+
+
+@pytest.mark.parametrize(
+    ("text", "command"),
+    [("Um, uh, hey AutoBot, lights", "lights"), ("It is late. AutoBot, lights", "lights"), ("Ok AutoBot!", "")],
+)
+def test_a_sentence_may_open_with_the_phrase_after_hesitation(detector, monkeypatch, text, command):
+    _sign_in(monkeypatch)
+
+    assert _check(text).json()["command"] == command
+
+
+def test_a_misheard_phrase_keeps_noise_words_in_the_message(detector):
+    assert _check("hey auto bot who called me").json()["detected"] is True
+
+
+def test_a_longer_word_does_not_escape_the_noise_penalty(detector):
+    assert _check("Autobots are called").json()["detected"] is False
+
+
+@pytest.mark.parametrize(
+    ("user", "keys"),
+    [
+        (None, {"detected", "confidence"}),
+        (
+            {"username": "someone", "auth_method": "api_key"},
+            {"detected", "confidence", "enabled", "addressed", "command"},
+        ),
+        ({"username": "device", "auth_method": "device_jwt"}, {"detected", "confidence"}),
+    ],
+)
+def test_who_is_asking_is_resolved_by_the_real_resolver(detector, monkeypatch, user, keys):
+    middleware = no_user_middleware()
+    middleware.get_user_from_request.return_value = user
+    install_canonical_resolver(monkeypatch, "api.wake_word.resolve_human_user", middleware)
+
+    assert set(_check(_MATCHING).json()) == keys

@@ -1410,7 +1410,7 @@
     },
     "wakeWord": {
       "label": "Hands-free: answer only after the wake word",
-      "hint": "This is not recognised on your device: every utterance the microphone picks up is still sent to AutoBot's speech recognition, as your administrator set it up (on its own server or through the chosen external provider). The text of one without the wake word is then dropped: it is not sent to the chat or shown. After a reply you can answer for a short time without the wake word."
+      "hint": "The wake word is not recognised on your device: every utterance the microphone picks up is still sent to AutoBot's speech recognition, as your administrator set it up (on its own server or through the chosen external provider). A sentence has to begin with the wake word. The text of an utterance that does not is then dropped: it is not sent to the chat or shown. After a reply you can answer once, for a short time, without the wake word."
     }
   },
   "analytics": {

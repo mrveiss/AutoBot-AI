@@ -873,7 +873,7 @@
     },
     "wakeWord": {
       "label": "Freisprechen: nur nach dem Aktivierungswort antworten",
-      "hint": "Die Erkennung erfolgt nicht auf Ihrem Gerät: Jede Äußerung, die das Mikrofon aufnimmt, geht weiterhin an die Spracherkennung von AutoBot, so wie Ihr Administrator sie eingerichtet hat (auf dem eigenen Server oder beim gewählten externen Anbieter). Der Text einer Äußerung ohne Aktivierungswort wird danach verworfen: Er wird weder an den Chat gesendet noch angezeigt. Nach einer Antwort können Sie kurze Zeit ohne Aktivierungswort weitersprechen."
+      "hint": "Das Aktivierungswort wird nicht auf Ihrem Gerät erkannt: Jede Äußerung, die das Mikrofon aufnimmt, geht weiterhin an die Spracherkennung von AutoBot, so wie Ihr Administrator sie eingerichtet hat (auf dem eigenen Server oder beim gewählten externen Anbieter). Ein Satz muss mit dem Aktivierungswort beginnen. Der Text einer Äußerung, bei der das nicht so ist, wird danach verworfen: Er wird weder an den Chat gesendet noch angezeigt. Nach einer Antwort können Sie kurze Zeit einmal ohne Aktivierungswort antworten."
     }
   },
   "analytics": {

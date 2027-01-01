@@ -887,7 +887,7 @@
     },
     "wakeWord": {
       "label": "Manos libres: responder solo tras la palabra de activación",
-      "hint": "El reconocimiento no se hace en su dispositivo: cada frase que capta el micrófono se envía igualmente al reconocimiento de voz de AutoBot, tal como lo configuró su administrador (en su propio servidor o mediante el proveedor externo elegido). El texto de una frase sin la palabra de activación se descarta después: no se envía al chat ni se muestra. Tras una respuesta puede contestar durante un breve tiempo sin la palabra de activación."
+      "hint": "La palabra de activación no se reconoce en su dispositivo: cada frase que capta el micrófono se envía igualmente al reconocimiento de voz de AutoBot, tal como lo configuró su administrador (en su propio servidor o mediante el proveedor externo elegido). Una oración tiene que empezar con la palabra de activación. El texto de una frase que no lo hace se descarta después: no se envía al chat ni se muestra. Tras una respuesta puede contestar una vez, durante un breve tiempo, sin la palabra de activación."
     }
   },
   "analytics": {

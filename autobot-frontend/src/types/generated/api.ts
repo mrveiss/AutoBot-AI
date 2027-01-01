@@ -80993,6 +80993,8 @@ export interface components {
             confidence: number;
             /** Enabled */
             enabled?: boolean | null;
+            /** Addressed */
+            addressed?: boolean | null;
             /** Command */
             command?: string | null;
         } & {
@@ -97191,7 +97193,9 @@ export interface operations {
     };
     speech_setup_status_api_voice_speech_setup_status_get: {
         parameters: {
-            query?: never;
+            query?: {
+                wake_words?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -97204,6 +97208,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SpeechSetupStatus"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -395,4 +395,32 @@ register_env_var(
     )
 )
 
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WAKE_WORD_STATUS_TIMEOUT_SECONDS",
+        type=float,
+        default=1.0,
+        description=(
+            "How long the signed-in speech status waits for the wake words before it answers without them "
+            "(api/speech_setup.py)."
+        ),
+        component="voice",
+        range=(0.1, 10.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WAKE_WORD_MAX_TEXT_CHARS",
+        type=int,
+        default=10000,
+        description=(
+            "Longest text, in characters, that POST /api/wake_word/check takes: a whole spoken turn of the "
+            "hands-free mode (api/schemas_wake_word.py)."
+        ),
+        component="voice",
+        range=(1000, 100000),
+    )
+)
+
 from autobot_shared import env_registry_voice_channel  # noqa: E402,F401 -- registers #22986 vars; see its docstring

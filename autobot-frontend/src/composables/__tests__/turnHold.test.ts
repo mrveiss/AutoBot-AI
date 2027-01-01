@@ -131,3 +131,17 @@ describe('createTurnHold: words still to come from the server (#22986)', () => {
     expect(send).toHaveBeenCalledWith('ļoti garš')
   })
 })
+
+describe('whether words are held (#20976)', () => {
+  it('is no longer so once their chat has moved on, before anything else is said', () => {
+    let mark = 'chat:0'
+    const hold = createTurnHold({ send: vi.fn(), dropped: vi.fn(), mark: () => mark }, 100, 300)
+    expect(hold.take('remind me to', 'en')).toBe('')
+    expect(hold.holding).toBe(true)
+
+    mark = 'chat:1'
+
+    expect(hold.holding).toBe(false)
+    hold.drop()
+  })
+})

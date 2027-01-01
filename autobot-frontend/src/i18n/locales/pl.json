@@ -884,7 +884,7 @@
     },
     "wakeWord": {
       "label": "Tryb bez użycia rąk: odpowiadaj tylko po słowie aktywującym",
-      "hint": "Rozpoznawanie nie odbywa się na Twoim urządzeniu: każda wypowiedź wychwycona przez mikrofon i tak trafia do rozpoznawania mowy AutoBota w sposób ustawiony przez administratora (na własnym serwerze lub przez wybranego dostawcę zewnętrznego). Tekst wypowiedzi bez słowa aktywującego jest potem odrzucany: nie trafia do czatu i nie jest pokazywany. Po odpowiedzi możesz przez krótki czas mówić bez słowa aktywującego."
+      "hint": "Słowo aktywujące nie jest rozpoznawane na Twoim urządzeniu: każda wypowiedź wychwycona przez mikrofon i tak trafia do rozpoznawania mowy AutoBota w sposób ustawiony przez administratora (na własnym serwerze lub przez wybranego dostawcę zewnętrznego). Zdanie musi zaczynać się od słowa aktywującego. Tekst wypowiedzi, w której tak nie jest, jest potem odrzucany: nie trafia do czatu i nie jest pokazywany. Po odpowiedzi możesz przez krótki czas odezwać się raz bez słowa aktywującego."
     }
   },
   "analytics": {

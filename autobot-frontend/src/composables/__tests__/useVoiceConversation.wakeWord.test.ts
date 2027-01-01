@@ -6,169 +6,57 @@
 // The wake word of hands-free mode (#20976). The conversation, the turn hold, the gate and the channel's client are
 // real; the API, the server's socket, the microphone, the detector, the upload, speech output and the chat are stood
 // in for.
+// The clip path: useVoiceConversation.wakeWordClips.test.ts. Shared fakes: voiceWakeWordHarness.ts.
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { reactive, ref } from 'vue'
+import { describe, it, expect, vi } from 'vitest'
 
-const m = vi.hoisted(() => ({
-  onVoice: (() => undefined) as (speaking: boolean) => void,
-  sink: null as ((frame: ArrayBuffer) => void) | null,
-  open: vi.fn(),
-  close: vi.fn(),
-  detectors: 0,
-  spoken: [] as string[],
-  token: null as { value: string | null } | null,
-  send: vi.fn(),
-  upload: vi.fn(),
-  fallbackNotice: vi.fn(),
-  lost: null as (() => void) | null,
-  loading: null as Promise<void> | null,
-  speechStart: null as (() => void) | null,
-  speechEnd: null as ((audio: Float32Array) => void) | null,
-  language: null as { value: string } | null,
-  call: vi.fn(),
-  frames: vi.fn(),
-}))
-vi.mock('@/utils/ApiClient', () => ({ default: { call: m.call, get: vi.fn(), post: vi.fn(), put: vi.fn() } }))
-vi.mock('@/composables/bargeInMonitor', () => ({
-  openBargeInMonitor: m.open,
-  closeBargeInMonitor: m.close,
-  listenPcm: (sink: ((frame: ArrayBuffer) => void) | null, lost?: () => void) => {
-    m.sink = sink
-    m.lost = lost ?? null
-  },
-}))
-vi.mock('@ricky0123/vad-web', () => ({
-  MicVAD: {
-    new: async (options: { onSpeechStart: () => void; onSpeechEnd: (audio: Float32Array) => void }) => {
-      await m.loading
-      m.speechStart = options.onSpeechStart
-      m.speechEnd = options.onSpeechEnd
-      m.detectors++
-      return { start: () => undefined, destroy: () => undefined }
-    },
-  },
-}))
-vi.mock('@/utils/buildAuthenticatedWsUrl', async () => {
-  const { ref: vueRef } = await import('vue')
-  const token = vueRef<string | null>('t')
-  m.token = token
-  return { buildAuthenticatedWsSubprotocols: () => (token.value ? ['bearer', token.value] : null) }
-})
-vi.mock('@/composables/localSpeech', () => ({
-  canRecord: () => true,
-  isMicRefusal: (error: Error) => error.name === 'NotAllowedError',
-  maxUtteranceMinutes: () => 5,
-  recordUtterance: vi.fn(),
-  transcribeSpeech: m.upload,
-}))
-vi.mock('@/composables/micCapture', () => ({ canOpenMic: () => true, openMicStream: vi.fn() }))
-vi.mock('@/composables/useVoiceOutput', () => {
-  const isSpeaking = ref(false)
-  return {
-    useVoiceOutput: () => ({
-      isSpeaking,
-      wsConnected: ref(false),
-      unlockAudio: () => undefined,
-      stopSpeaking: () => undefined,
-      duckSpeech: () => undefined,
-      speechToCome: () => false,
-      speakStreaming: async (text: string) => { m.spoken.push(text) },
-      flushStreaming: async () => undefined,
-      subscribeVoiceMessages: () => () => undefined,
-      sendVoiceFrame: m.frames,
-    }),
-  }
-})
-vi.mock('@/composables/voiceOutputNotices', () => ({
-  notifyLiveAudioUnavailable: m.fallbackNotice,
-  notifyHeldWordsDropped: vi.fn(),
-  notifyReplyShortened: vi.fn(),
-  notifySpeechUnavailable: vi.fn(),
-  notifyVoiceNotOffered: vi.fn(),
-}))
-vi.mock('@/composables/voiceTextLimit', () => ({ speechTextLimit: async () => null }))
-vi.mock('@/composables/usePreferences', () => {
-  const language = ref('en')
-  m.language = language
-  return { usePreferences: () => ({ language }) }
-})
-vi.mock('@/composables/useRealtimeVoice', () => ({
-  useRealtimeVoice: () => ({
-    connectionState: ref('idle'), errorMessage: ref(''), disconnectReason: ref(''), connect: vi.fn(), disconnect: vi.fn(),
-  }),
-}))
-vi.mock('@/composables/useVoiceProfiles', () => ({ useVoiceProfiles: () => ({ effectiveVoiceId: ref('') }) }))
-vi.mock('@/utils/cancelOwnTurn', () => ({ cancelOwnTurn: vi.fn() }))
-
-const chat = reactive({
-  currentSessionId: 'c1',
-  sessions: [{ id: 'c1', messages: [] as { id: string; sender: string; content: string; timestamp: Date }[] }],
-})
-vi.mock('@/stores/useChatStore', () => ({ useChatStore: () => chat }))
-vi.mock('@/models/controllers', () => ({ useChatController: () => ({ sendMessage: m.send }) }))
-
+import {
+  installWakeWordFakes,
+  m,
+  chatMessages,
+  recognisers,
+  ws,
+  settle,
+  sentTexts,
+  endReply,
+  begin,
+  stop,
+  final,
+  say,
+  STATUS,
+  holdCheck,
+} from './voiceWakeWordHarness'
 import i18n from '@/i18n'
-import { _resetForTests, useVoiceConversation, type ConversationMode } from '../useVoiceConversation'
-import { FakeAudioSocket } from './voiceAudioSocketFake'
+import { _resetForTests, useVoiceConversation } from '../useVoiceConversation'
 import { WAKE_COMMAND_MS, WAKE_FOLLOWUP_MS, wakeView } from '../voiceWakeGate'
 import { setWakeWordOnly, wakeWordFor, wakeWordOnly } from '../voiceWakePreference'
+import { TURN_HOLD_MS } from '../turnHold'
 
-const recognisers = vi.fn()
-const ws = () => FakeAudioSocket.last()
+vi.mock('@/utils/ApiClient', async () => (await import('./voiceWakeWordHarness')).apiClientMock)
+vi.mock('@/composables/bargeInMonitor', async () => (await import('./voiceWakeWordHarness')).bargeInMock)
+vi.mock('@ricky0123/vad-web', async () => (await import('./voiceWakeWordHarness')).vadMock)
+vi.mock('@/utils/buildAuthenticatedWsUrl', async () => (await import('./voiceWakeWordHarness')).wsUrlMock)
+vi.mock('@/composables/localSpeech', async () => (await import('./voiceWakeWordHarness')).localSpeechMock)
+vi.mock('@/composables/micCapture', async () => (await import('./voiceWakeWordHarness')).micCaptureMock)
+vi.mock('@/composables/useVoiceOutput', async () => (await import('./voiceWakeWordHarness')).voiceOutputMock)
+vi.mock('@/composables/voiceOutputNotices', async () => (await import('./voiceWakeWordHarness')).voiceNoticesMock)
+vi.mock('@/composables/voiceTextLimit', async () => (await import('./voiceWakeWordHarness')).textLimitMock)
+vi.mock('@/composables/usePreferences', async () => (await import('./voiceWakeWordHarness')).preferencesMock)
+vi.mock('@/composables/useRealtimeVoice', async () => (await import('./voiceWakeWordHarness')).realtimeVoiceMock)
+vi.mock('@/composables/useVoiceProfiles', async () => (await import('./voiceWakeWordHarness')).voiceProfilesMock)
+vi.mock('@/utils/cancelOwnTurn', async () => (await import('./voiceWakeWordHarness')).cancelTurnMock)
+vi.mock('@/stores/useChatStore', async () => (await import('./voiceWakeWordHarness')).chatStoreMock)
+vi.mock('@/models/controllers', async () => (await import('./voiceWakeWordHarness')).chatControllerMock)
+
+const { listening, nowhere } = installWakeWordFakes({
+  useVoiceConversation, _resetForTests, wakeWordFor, setWakeWordOnly, wakeView,
+})
+
 const session = (key: string) => i18n.global.t(`chat.voice.session.${key}`)
-const settle = () => vi.advanceTimersByTimeAsync(0)
-let endReply: () => void
-
-const begin = (utterance: number) => ws().say({ type: 'speech_start', utterance })
-const stop = (utterance: number) => ws().say({ type: 'speech_end', utterance, cut: false })
-const final = (utterance: number, text: string, extra: Record<string, unknown> = {}) =>
-  ws().say({ type: 'final', utterance, text, pending: 0, ...extra })
-function utter(utterance: number, text: string): void {
-  begin(utterance)
-  stop(utterance)
-  final(utterance, text)
-}
-const sentTexts = () => m.send.mock.calls.map((call) => call[0])
-
-/** A conversation whose channel has been opened and has not answered. */
-async function opening(mode: ConversationMode = 'hands-free') {
-  const voice = useVoiceConversation()
-  voice.micAccessAvailable.value = true
-  voice.mode.value = mode
-  await voice.activate()
-  await settle()
-  return voice
-}
-
-/** A conversation whose channel is ready. */
-async function listening(mode: ConversationMode = 'hands-free') {
-  const voice = await opening(mode)
-  ws().open()
-  ws().say({ type: 'ready' })
-  return voice
-}
-
-/** What the server answers: the installation's words, and for a check what follows "hey autobot". */
-let installed: string[] = []
-const STATUS = '/api/voice/speech-setup/status'
 const CHECK = '/api/wake_word/check'
-function server(method: string, path: string, options?: { body: { text: string } }): Promise<unknown> {
-  if (path === STATUS) return Promise.resolve({ configured: true, external: false, wake_words: installed })
-  const said = options!.body.text
-  const enabled = installed.length > 0
-  const match = enabled ? /^hey autobot\b[\s,.!]*/i.exec(said) : null
-  if (!match) return Promise.resolve({ detected: false, confidence: 0, enabled })
-  return Promise.resolve({ detected: true, confidence: 1, enabled, command: said.slice(match[0].length) })
-}
 const checks = () => m.call.mock.calls.filter((call) => call[1] === CHECK).map((call) => call[2].body.text)
 /** Past the echo cooldown that follows a reply. */
 const quiet = () => vi.advanceTimersByTimeAsync(2000)
-
-async function say(utterance: number, text: string): Promise<void> {
-  utter(utterance, text)
-  await settle()
-}
 
 /** The reply to what was just sent ends. */
 async function replyEnds(): Promise<void> {
@@ -176,48 +64,6 @@ async function replyEnds(): Promise<void> {
   await settle()
   await quiet()
 }
-
-/** Nothing of *text* was sent, shown, or passed on. */
-function nowhere(voice: ReturnType<typeof useVoiceConversation>, text: string): void {
-  expect(sentTexts()).toEqual([])
-  expect(voice.bubbles.value).toEqual([])
-  expect(voice.currentTranscript.value).toBe('')
-  expect(JSON.stringify(m.frames.mock.calls)).not.toContain(text)
-  expect(voice.errorMessage.value).not.toContain(text)
-  expect(JSON.stringify(wakeView.value)).not.toContain(text)
-}
-
-beforeEach(() => {
-  vi.useFakeTimers()
-  useVoiceConversation().cleanup()
-  _resetForTests()
-  vi.clearAllMocks()
-  localStorage.clear()
-  installed = ['hey autobot']
-  m.call.mockImplementation(server)
-  Object.assign(m, { sink: null, lost: null, loading: null, speechEnd: null, detectors: 0, spoken: [] })
-  if (m.language) m.language.value = 'en'
-  m.token!.value = 't'
-  m.open.mockResolvedValue(undefined)
-  m.send.mockImplementation((_text: string, _options: unknown, sent: (id: string, message: unknown) => void) => {
-    sent('c1', { onReplaced: () => undefined })
-    return new Promise<void>((resolve) => { endReply = resolve })
-  })
-  chat.sessions[0].messages.length = 0
-  FakeAudioSocket.made = []
-  vi.stubGlobal('WebSocket', FakeAudioSocket)
-  vi.stubGlobal('AudioWorkletNode', class {})
-  vi.stubGlobal('SpeechRecognition', recognisers)
-  vi.stubGlobal('webkitSpeechRecognition', recognisers)
-  wakeWordFor('someone')
-  setWakeWordOnly(true)
-})
-afterEach(() => {
-  useVoiceConversation().cleanup()
-  wakeWordFor(null)
-  vi.useRealTimers()
-  vi.unstubAllGlobals()
-})
 
 describe('the switch off', () => {
   it('is off until a person turns it on, and is each person\'s own', () => {
@@ -261,6 +107,7 @@ describe('waiting for the wake word', () => {
     await say(1, 'Hey AutoBot, what is the time?')
 
     expect(sentTexts()).toEqual(['what is the time?'])
+    expect(m.call).toHaveBeenCalledWith('get', STATUS, { query: { wake_words: true } })
     expect(recognisers).not.toHaveBeenCalled()
   })
 
@@ -303,14 +150,12 @@ describe('waiting for the wake word', () => {
 
   it('does not lose the message said while the wake word alone is still being checked', async () => {
     await listening()
-    let answer: (value: unknown) => void = () => undefined
-    m.call.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+    const answer = holdCheck('')
 
     await say(1, 'Hey AutoBot.')
     await say(2, 'what is the time')
     expect(sentTexts()).toEqual([])
-    answer({ detected: true, confidence: 1, enabled: true, command: '' })
-    await settle()
+    await answer()
 
     expect(sentTexts()).toEqual(['what is the time'])
   })
@@ -324,6 +169,92 @@ describe('waiting for the wake word', () => {
 
     expect(sentTexts()).toEqual(['turn on the lights and close the door'])
     expect(checks()).toHaveLength(1)
+  })
+})
+
+describe('what counts as being addressed', () => {
+  it('sends nothing for a phrase inside a sentence, and does not open for it', async () => {
+    await listening()
+
+    await say(1, 'I told him hey autobot can do it')
+    expect(wakeView.value).toEqual({ kind: 'waiting', words: ['hey autobot'], ignored: true })
+    await say(2, 'what is next')
+
+    expect(sentTexts()).toEqual([])
+  })
+
+  it('does not send a bystander\'s words once the chat of a held message has moved on', async () => {
+    await listening()
+    await say(1, 'hey autobot hello')
+    await replyEnds()
+    await say(2, 'hey autobot remind me to')
+    chatMessages.push({ id: 'u1', sender: 'user', content: 'typed', timestamp: new Date() })
+
+    await say(3, 'somebody else talking')
+    await vi.advanceTimersByTimeAsync(TURN_HOLD_MS)
+
+    expect(sentTexts()).toEqual(['hello'])
+    expect(checks()).toContain('somebody else talking')
+  })
+
+  it('takes a message begun while the phrase was checked, however long it lasts', async () => {
+    await listening()
+    const answer = holdCheck('')
+    await say(1, 'Hey AutoBot.')
+
+    begin(2)
+    await answer()
+    await vi.advanceTimersByTimeAsync(WAKE_COMMAND_MS + 1)
+    stop(2)
+    final(2, 'what is the time')
+    await settle()
+
+    expect(sentTexts()).toEqual(['what is the time'])
+  })
+})
+
+describe('speech that comes while a check is running', () => {
+  it('joins the second half of a sentence to the first', async () => {
+    await listening()
+    const answer = holdCheck('turn on the lights')
+    await say(1, 'hey autobot turn on the lights')
+    await say(2, 'in the kitchen')
+
+    await answer()
+
+    expect(sentTexts()).toEqual(['turn on the lights in the kitchen'])
+  })
+
+  it('joins the rest of an utterance the server cut', async () => {
+    await listening()
+    const answer = holdCheck('this is a very long')
+    begin(1)
+    ws().say({ type: 'speech_end', utterance: 1, cut: true })
+    final(1, 'hey autobot this is a very long')
+    await settle()
+    await say(2, 'message')
+
+    await answer()
+
+    expect(sentTexts()).toEqual(['this is a very long message'])
+    expect(checks()).toHaveLength(1)
+  })
+
+  it('admits only the first utterance of the time after a reply', async () => {
+    m.language!.value = 'de' // no end words: nothing joins the two
+    await listening()
+    await say(1, 'hey autobot hallo')
+    await replyEnds()
+
+    begin(2)
+    stop(2)
+    begin(3)
+    stop(3)
+    final(2, 'und morgen')
+    final(3, 'jemand anderes')
+    await settle()
+
+    expect(sentTexts()).toEqual(['hallo', 'und morgen'])
   })
 })
 
@@ -352,7 +283,7 @@ describe('around a reply', () => {
   it('can be interrupted by a tap, and needs no wake word right after', async () => {
     const voice = await listening()
     await say(1, 'hey autobot hello')
-    chat.sessions[0].messages.push({ id: 'a1', sender: 'assistant', content: 'A first sentence of the reply is here. ', timestamp: new Date() })
+    chatMessages.push({ id: 'a1', sender: 'assistant', content: 'A first sentence of the reply is here. ', timestamp: new Date() })
     await vi.waitFor(() => expect(voice.state.value).toBe('speaking'))
     await vi.advanceTimersByTimeAsync(WAKE_FOLLOWUP_MS)
 
@@ -379,7 +310,7 @@ describe('when it cannot be used', () => {
   })
 
   it('says no wake word is set up while it is switched off for the installation', async () => {
-    installed = []
+    m.installed = []
     const voice = await listening()
     await settle()
 
@@ -393,7 +324,7 @@ describe('when it cannot be used', () => {
   it('learns from a check that it was switched off meanwhile', async () => {
     await listening()
     await settle()
-    installed = []
+    m.installed = []
 
     await say(1, 'hey autobot hello')
 
@@ -405,16 +336,9 @@ describe('when it cannot be used', () => {
 describe('a change while a check is running', () => {
   async function pending(): Promise<{ voice: ReturnType<typeof useVoiceConversation>; answer: () => Promise<void> }> {
     const voice = await listening()
-    let resolve: (value: unknown) => void = () => undefined
-    m.call.mockImplementationOnce(() => new Promise((done) => { resolve = done }))
+    const answer = holdCheck('hello')
     await say(1, 'hey autobot hello')
-    return {
-      voice,
-      answer: async () => {
-        resolve({ detected: true, confidence: 1, enabled: true, command: 'hello' })
-        await settle()
-      },
-    }
+    return { voice, answer }
   }
 
   it('sends nothing after the mode was changed', async () => {
@@ -446,31 +370,5 @@ describe('a change while a check is running', () => {
     await answer()
 
     expect(sentTexts()).toEqual([])
-  })
-})
-
-describe('over the clip path', () => {
-  async function clips(): Promise<ReturnType<typeof useVoiceConversation>> {
-    vi.stubGlobal('AudioWorkletNode', undefined)
-    const voice = await opening()
-    await vi.waitFor(() => expect(m.speechEnd).not.toBeNull())
-    return voice
-  }
-
-  async function clip(text: string): Promise<void> {
-    m.upload.mockResolvedValueOnce({ text, notice: null })
-    m.speechStart!()
-    m.speechEnd!(new Float32Array(16))
-    await settle()
-  }
-
-  it('sends what follows the wake word, and drops the rest', async () => {
-    const voice = await clips()
-
-    await clip('my private words')
-    nowhere(voice, 'private')
-    await clip('hey autobot hello')
-
-    expect(sentTexts()).toEqual(['hello'])
   })
 })

@@ -52,7 +52,7 @@ from services.wake_word_matching import (
     command_after,
     remove_word,
 )
-from services.wake_word_service import WakeWordConfig, WakeWordDetector, get_wake_word_detector
+from services.wake_word_service import WakeWordConfig, WakeWordDetector, WakeWordEvent, get_wake_word_detector
 from services.wake_word_store import WakeWordStoreUnavailable, wake_word_store
 from type_defs.common import Metadata
 
@@ -126,17 +126,28 @@ async def check_wake_word(request: WakeWordCheckRequest, http_request: Request) 
     # Evaluate only: /check must never change the shared detector's cooldown,
     # history or stats, since anyone may call it (#16247).
     event = detector.match_text(request.text, request.confidence)
+    return _verdict(detector.config, request.text, event, signed_in)
 
-    # Only the verdict and the confidence (owner ruling on #16247). The matched
-    # wake word and the threshold stay server-side: anyone may call /check, and
-    # returning them would let a caller probe the configured word and tune input
-    # against the exact threshold.
-    enabled = detector.config.enabled if signed_in else None
-    if not event:
-        return WakeWordCheckResponse(detected=False, enabled=enabled)
-    # Where the phrase ends is decided here only. It is told to a signed-in person, who is shown the words anyway.
-    command = command_after(request.text, event.wake_word) if signed_in else None
-    return WakeWordCheckResponse(detected=True, confidence=event.confidence, enabled=enabled, command=command)
+
+def _verdict(config: WakeWordConfig, text: str, event: WakeWordEvent | None, signed_in: bool) -> WakeWordCheckResponse:
+    """What the caller is told of *event*.
+
+    Only the verdict and the confidence (owner ruling on #16247). The matched wake word and the threshold stay
+    server-side: anyone may call /check, and returning them would let a caller probe the configured word and tune
+    input against the exact threshold. A signed-in person, who is shown the words anyway, is also told whether a
+    wake word begins a sentence and what follows it: where the phrase ends is decided here only (#20976).
+    """
+    confidence = event.confidence if event else 0.0
+    if not signed_in:
+        return WakeWordCheckResponse(detected=event is not None, confidence=confidence)
+    command = command_after(text, config.wake_words) if event else None
+    return WakeWordCheckResponse(
+        detected=event is not None,
+        confidence=confidence,
+        enabled=config.enabled,
+        addressed=command is not None,
+        command=command,
+    )
 
 
 @router.get("/words", response_model=WakeWordGetWordsResponse, dependencies=[Depends(check_admin_permission)])

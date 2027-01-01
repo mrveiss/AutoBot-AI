@@ -4,9 +4,10 @@
 
   VoiceWakeStatus -- where hands-free mode stands with the wake word (#20976): waiting for it, listening for the
   message, or not set up. It says that something was ignored, never what. Text only, so no state rests on colour.
+  BaseAlert is the live region.
 -->
 <template>
-  <div role="status" data-testid="voice-wake-status">
+  <div data-testid="voice-wake-status">
     <BaseAlert v-if="wakeView" :variant="wakeView.kind === 'notSetUp' ? 'warning' : 'info'" size="compact">
       <p v-if="wakeView.kind === 'notSetUp'" class="m-0">{{ $t('chat.voice.wake.notSetUp') }}</p>
       <p v-else-if="wakeView.kind === 'open'" class="m-0">{{ $t('chat.voice.wake.open') }}</p>

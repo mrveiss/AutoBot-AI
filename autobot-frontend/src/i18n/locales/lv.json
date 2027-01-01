@@ -890,7 +890,7 @@
     },
     "wakeWord": {
       "label": "Brīvroku režīms: atbildēt tikai pēc aktivizācijas vārda",
-      "hint": "Atpazīšana nenotiek jūsu ierīcē: katrs izteikums, ko uztver mikrofons, joprojām tiek nosūtīts AutoBot runas atpazīšanai tā, kā to iestatījis administrators (savā serverī vai pie izvēlētā ārējā pakalpojumu sniedzēja). Izteikuma bez aktivizācijas vārda teksts pēc tam tiek atmests: tas netiek nosūtīts tērzēšanai un netiek parādīts. Pēc atbildes īsu brīdi varat atbildēt bez aktivizācijas vārda."
+      "hint": "Aktivizācijas vārds netiek atpazīts jūsu ierīcē: katrs izteikums, ko uztver mikrofons, joprojām tiek nosūtīts AutoBot runas atpazīšanai tā, kā to iestatījis administrators (savā serverī vai pie izvēlētā ārējā pakalpojumu sniedzēja). Teikumam jāsākas ar aktivizācijas vārdu. Izteikuma, kurā tā nav, teksts pēc tam tiek atmests: tas netiek nosūtīts tērzēšanai un netiek parādīts. Pēc atbildes īsu brīdi varat vienreiz atbildēt bez aktivizācijas vārda."
     }
   },
   "analytics": {

@@ -870,7 +870,7 @@
     },
     "wakeWord": {
       "label": "Mains libres : répondre seulement après le mot d'activation",
-      "hint": "La reconnaissance ne se fait pas sur votre appareil : chaque phrase captée par le microphone est tout de même envoyée à la reconnaissance vocale d'AutoBot, telle que votre administrateur l'a configurée (sur son propre serveur ou via le fournisseur externe choisi). Le texte d'une phrase sans le mot d'activation est ensuite abandonné : il n'est ni envoyé à la conversation ni affiché. Après une réponse, vous pouvez répondre pendant un court moment sans le mot d'activation."
+      "hint": "Le mot d'activation n'est pas reconnu sur votre appareil : chaque phrase captée par le microphone est tout de même envoyée à la reconnaissance vocale d'AutoBot, telle que votre administrateur l'a configurée (sur son propre serveur ou via le fournisseur externe choisi). Une phrase doit commencer par le mot d'activation. Le texte d'un énoncé où ce n'est pas le cas est ensuite abandonné : il n'est ni envoyé à la conversation ni affiché. Après une réponse, vous pouvez répondre une fois, pendant un court moment, sans le mot d'activation."
     }
   },
   "analytics": {

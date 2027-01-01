@@ -15,6 +15,7 @@ from typing import Any, Awaitable, Callable
 
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_once import first_time, rearm_once
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.store_authority import system_of_record
@@ -37,6 +38,7 @@ SAVED_FIELDS = (
 #: ``/check`` must not hang on an unreachable Redis: past this the settings count as unreadable.
 _TIMEOUT_S = env_float_clamped("AUTOBOT_WAKE_WORD_SETTINGS_TIMEOUT_SECONDS", 5.0, min_v=0.5, max_v=60.0)
 
+_UNREADABLE_LOGGED = "settings_unreadable"
 SETTINGS_UNREADABLE = "The wake word settings could not be read."
 SETTINGS_NOT_SAVED = "The wake word settings could not be saved; the previous settings are unchanged."
 
@@ -88,8 +90,10 @@ class WakeWordStore:
         try:
             config = await asyncio.wait_for(self._read(), _TIMEOUT_S)
         except Exception as exc:
-            logger.error("Wake word settings could not be read: %s", exc)
+            if first_time(logger.name, _UNREADABLE_LOGGED):  # once per outage: callers repeat
+                logger.error("Wake word settings could not be read: %s", exc)
             raise WakeWordStoreUnavailable(SETTINGS_UNREADABLE) from exc
+        rearm_once(logger.name, _UNREADABLE_LOGGED)
         detector.apply_settings(config)
         return detector
 

@@ -889,7 +889,7 @@
     },
     "wakeWord": {
       "label": "Mãos livres: responder apenas após a palavra de ativação",
-      "hint": "O reconhecimento não é feito no seu dispositivo: cada frase captada pelo microfone continua a ser enviada para o reconhecimento de voz do AutoBot, tal como o seu administrador o configurou (no próprio servidor ou através do fornecedor externo escolhido). O texto de uma frase sem a palavra de ativação é depois descartado: não é enviado para a conversa nem mostrado. Depois de uma resposta pode responder durante algum tempo sem a palavra de ativação."
+      "hint": "A palavra de ativação não é reconhecida no seu dispositivo: cada frase captada pelo microfone continua a ser enviada para o reconhecimento de voz do AutoBot, tal como o seu administrador o configurou (no próprio servidor ou através do fornecedor externo escolhido). Uma frase tem de começar pela palavra de ativação. O texto de uma fala em que isso não acontece é depois descartado: não é enviado para a conversa nem mostrado. Depois de uma resposta pode responder uma vez, durante algum tempo, sem a palavra de ativação."
     }
   },
   "analytics": {

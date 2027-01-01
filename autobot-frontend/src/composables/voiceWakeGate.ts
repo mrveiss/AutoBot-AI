@@ -6,9 +6,10 @@
 // The wake word of hands-free mode (#20976): which of what was heard is the person's message. The server matches the
 // phrase and cuts it off (`/api/wake_word/check`); this keeps the state around it.
 //
-//   waiting   only an utterance with the wake word passes; the rest is dropped, and its text goes nowhere
-//   open      the next utterance is the message: after the wake word alone, after a reply, or after a tap that
-//             interrupted one. It closes after a time, and when a message is sent.
+//   waiting   only an utterance a sentence of which begins with the wake word passes; the rest is dropped, and
+//             its text goes nowhere
+//   open      one message needs no wake word: after the wake word alone, after a reply, or after a tap that
+//             interrupted one. It is the first that BEGAN in that time, however long it lasts.
 //
 // Words the turn hold keeps are the first part of an admitted message: what follows needs no wake word.
 
@@ -36,6 +37,7 @@ const open = ref(false)
 const ignored = ref(false) // something was heard and dropped; never what
 const words = ref<string[] | null>(null) // null: not read; empty: no wake word is set up
 const running = shallowRef<() => boolean>(() => false) // the conversation listens or answers
+const held = shallowRef<() => boolean>(() => false) // the turn hold keeps words of a message
 
 const applies = (): boolean => wakeWordOnly.value && conversationMode.value === 'hands-free'
 
@@ -43,7 +45,7 @@ const applies = (): boolean => wakeWordOnly.value && conversationMode.value === 
 export const wakeView = computed<WakeView | null>(() => {
   if (!applies() || !running.value()) return null
   if (words.value?.length === 0) return { kind: 'notSetUp' }
-  if (open.value) return { kind: 'open' }
+  if (open.value || held.value()) return { kind: 'open' }
   return { kind: 'waiting', words: words.value ?? [], ignored: ignored.value }
 })
 
@@ -61,19 +63,28 @@ export function createWakeGate(hooks: WakeGateHooks) {
   let checking = 0
   let chain: Promise<unknown> = Promise.resolve() // one check at a time, in the order the words were said
   let timer: ReturnType<typeof setTimeout> | undefined
+  let grant: { since: number; until: number } | null = null // one message that begins in it needs no wake word
   running.value = () => hooks.isActive.value && hooks.state.value !== 'idle'
+  held.value = () => hooks.holding()
 
   function close(): void {
     clearTimeout(timer)
+    grant = null
     open.value = false
   }
 
-  function openFor(ms: number): void {
+  function openFor(ms: number, since: number = Date.now()): void {
     if (!applies()) return
     close()
+    grant = { since, until: Date.now() + ms }
     open.value = true
-    timer = setTimeout(close, ms)
+    timer = setTimeout(() => {
+      open.value = false // the grant stays: speech that began in time may end after it
+    }, ms)
   }
+
+  /** Whether speech that began at *at* needs no wake word. */
+  const admitted = (at: number): boolean => grant !== null && at >= grant.since && at < grant.until
 
   function reset(): void {
     epoch++
@@ -87,7 +98,8 @@ export function createWakeGate(hooks: WakeGateHooks) {
   async function refresh(): Promise<void> {
     if (!applies()) return
     try {
-      words.value = (await apiClient.call('get', '/api/voice/speech-setup/status')).wake_words ?? null
+      const status = await apiClient.call('get', '/api/voice/speech-setup/status', { query: { wake_words: true } })
+      words.value = status.wake_words ?? null
     } catch (error) {
       logger.warn('Could not read the wake words', error)
       words.value = null
@@ -95,12 +107,13 @@ export function createWakeGate(hooks: WakeGateHooks) {
   }
 
   /** The server's answer, or null when there is none a message could be taken from. Nothing of *text* is logged. */
-  async function ask(text: string): Promise<{ detected: boolean; command: string; enabled: boolean } | null> {
+  async function ask(text: string): Promise<{ addressed: boolean; command: string; enabled: boolean } | null> {
     try {
       const answer = await apiClient.call('post', '/api/wake_word/check', { body: { text, confidence: 1 } })
-      const cut = !answer.detected || typeof answer.command === 'string'
-      if (typeof answer.enabled !== 'boolean' || !cut) return null
-      return { detected: answer.detected, command: answer.command ?? '', enabled: answer.enabled }
+      const addressed = answer.detected && answer.addressed === true
+      const whole = typeof answer.enabled === 'boolean' && typeof answer.addressed === 'boolean'
+      if (!whole || (addressed && typeof answer.command !== 'string')) return null
+      return { addressed, command: answer.command ?? '', enabled: answer.enabled === true }
     } catch (error) {
       logger.warn('The wake word check failed', error instanceof Error ? error.name : 'unknown error')
       return null
@@ -113,7 +126,7 @@ export function createWakeGate(hooks: WakeGateHooks) {
     else if (hooks.errorMessage.value === message) hooks.errorMessage.value = ''
   }
 
-  async function decide(text: string, wasOpen: boolean, asked: number): Promise<string | null> {
+  async function decide(text: string, startedAt: number, asked: number): Promise<string | null> {
     if (hooks.holding()) return text // the rest of a message that was admitted
     if (words.value?.length === 0) await refresh() // it may have been set up since
     if (asked !== epoch || words.value?.length === 0) return null
@@ -125,13 +138,17 @@ export function createWakeGate(hooks: WakeGateHooks) {
       words.value = []
       return null
     }
-    if (answer.detected) {
+    if (answer.addressed) {
       ignored.value = false
-      // Alone, the message is still to come. With words, they may be held for the rest; sending them closes it.
-      openFor(WAKE_COMMAND_MS)
+      // Alone, the message is still to come: it may have begun while this was being checked.
+      if (answer.command) close()
+      else openFor(WAKE_COMMAND_MS, startedAt)
       return answer.command
     }
-    if (wasOpen || open.value) return text
+    if (admitted(startedAt)) {
+      close() // one message only
+      return text
+    }
     ignored.value = true
     return null
   }
@@ -146,16 +163,17 @@ export function createWakeGate(hooks: WakeGateHooks) {
     reset,
     refresh,
     close,
+    admitted,
     /** Whether what is being said now needs no wake word. */
     isOpen: (): boolean => !applies() || open.value || hooks.holding(),
     /** A check is in flight. */
     pending: (): boolean => checking > 0,
     /** The words of *text* to send; '' for the wake word alone; null when nothing of it is to be used. */
-    admit(text: string, wasOpen: boolean): Promise<string | null> {
+    admit(text: string, startedAt: number): Promise<string | null> {
       const asked = epoch
       checking++
       const verdict = chain
-        .then(() => (asked === epoch ? decide(text, wasOpen, asked) : null))
+        .then(() => (asked === epoch ? decide(text, startedAt, asked) : null))
         .finally(() => {
           if (asked === epoch) checking--
         })
@@ -166,7 +184,7 @@ export function createWakeGate(hooks: WakeGateHooks) {
     interrupted: (): void => openFor(WAKE_COMMAND_MS),
     /** Waiting for the wake word, for the state's label. */
     get waiting(): boolean {
-      return applies() && !open.value
+      return applies() && !open.value && !hooks.holding()
     },
     /** Test-only: forget what was read as well. */
     forget(): void {

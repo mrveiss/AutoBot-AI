@@ -9,6 +9,7 @@
 // of theirs are still being transcribed or awaited from the server, the shorter wait does not run. Held words that are not sent are handed to
 // `dropped`, never silently forgotten.
 
+import { ref } from 'vue'
 import { getEnvPositiveInt } from '@autobot/ui'
 import { endsUnfinished, hasEndWords } from '@/utils/turnEnd'
 
@@ -26,7 +27,7 @@ export interface TurnHoldHooks {
 }
 
 export function createTurnHold(hooks: TurnHoldHooks, holdMs: number = TURN_HOLD_MS, maxMs: number = TURN_HOLD_MAX_MS) {
-  let pending = ''
+  const pending = ref('') // a ref: what follows from `holding` is shown (#20976)
   let heldAt = ''
   let due = 0
   let latest = 0
@@ -39,24 +40,24 @@ export function createTurnHold(hooks: TurnHoldHooks, holdMs: number = TURN_HOLD_
 
   const clear = (): void => {
     clearTimeout(timer)
-    pending = ''
+    pending.value = ''
   }
   /** Hand the held words to `to`, and hold nothing. */
   const release = (to: (text: string) => void): void => {
-    const text = pending
+    const text = pending.value
     clear()
     if (text) to(text)
   }
   /** Forget words whose chat has moved on, and say so. */
   const expire = (): void => {
-    if (pending && heldAt !== hooks.mark()) release(hooks.dropped)
+    if (pending.value && heldAt !== hooks.mark()) release(hooks.dropped)
   }
   const send = (): void => {
     expire()
     release(hooks.send)
   }
   const arm = (): void => {
-    if (!pending) return
+    if (!pending.value) return
     clearTimeout(timer)
     const until = talking || transcribing || expected || deferred.length > 0 ? latest : due
     timer = setTimeout(send, Math.max(0, until - Date.now()))
@@ -78,7 +79,7 @@ export function createTurnHold(hooks: TurnHoldHooks, holdMs: number = TURN_HOLD_
     /** The words to send now, or '' while the turn waits for the rest. */
     take(text: string, language: string): string {
       expire()
-      const kept = pending
+      const kept = pending.value
       const whole = kept ? `${kept} ${text}` : text
       const unfinished = endsUnfinished(whole, language)
       const cut = cutShort
@@ -90,7 +91,7 @@ export function createTurnHold(hooks: TurnHoldHooks, holdMs: number = TURN_HOLD_
       if (!kept) heldAt = hooks.mark()
       if (!kept || cut) latest = Date.now() + (cut ? TURN_CUT_MAX_MS : maxMs)
       due = unfinished ? Math.min(Date.now() + holdMs, latest) : Date.now()
-      pending = whole
+      pending.value = whole
       arm()
       return ''
     },
@@ -120,9 +121,9 @@ export function createTurnHold(hooks: TurnHoldHooks, holdMs: number = TURN_HOLD_
       now(false, transcribing)
     },
     next: (): Blob | undefined => deferred.shift(),
-    /** Words are kept back for the rest of the sentence. */
+    /** Words are kept back for the rest of the sentence, and their chat has not moved on. */
     get holding(): boolean {
-      return pending !== ''
+      return pending.value !== '' && heldAt === hooks.mark()
     },
     /** Speech is waiting to be transcribed. */
     get waiting(): boolean {

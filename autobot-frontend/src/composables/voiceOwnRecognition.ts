@@ -63,11 +63,17 @@ export interface OwnRecognitionHooks {
   wake?: WakeGate
 }
 
+/** When speech began, and whether it needed no wake word then. */
+interface Spoken {
+  at: number
+  open: boolean
+}
+
 export function createOwnRecognition(hooks: OwnRecognitionHooks) {
   const { state, isActive, errorMessage, hold, replies } = hooks
   const heardOverReply = new WeakSet<Blob>() // clips kept for later that were spoken over a reply
-  const needsWakeWord = new WeakSet<Blob>() // clips begun while the wake word was waited for (#20976)
-  let spokenOpen = true // what the detector hears now needs no wake word
+  const spokenWhen = new WeakMap<Blob, Spoken>() // when each clip's speech began (#20976)
+  let spoken: Spoken = { at: 0, open: true } // of what the detector hears now
   let life = 0 // moved on when what is in hand is given up: a wake word check then changes nothing
   let inSpeech = false // the detector has heard speech begin and not yet end
   let transcribing = false // one utterance is in hand
@@ -82,10 +88,14 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
   let closeMicrophone: () => void = () => undefined // the detector's own, and the watch on it
 
   /** The words in *audio*; a turn without any leaves a notice saying why (#23731). */
-  async function transcribe(audio: Blob, asked: number): Promise<{ text: string; language?: TurnLanguage | null }> {
+  async function transcribe(
+    audio: Blob, asked: number, said: Spoken,
+  ): Promise<{ text: string; language?: TurnLanguage | null }> {
     controller?.abort()
     controller = new AbortController()
     const { text, notice, language } = await transcribeSpeech(audio, shortLanguage(), controller.signal, { previous: previousLanguage() })
+    // #20976: a clip that still needed the wake word has no text to check here: no notice and no link of it is shown.
+    if (notice && !said.open && !hooks.wake?.admitted(said.at)) return { text: '' }
     // A turn that was given up leaves only the link to a recording the server kept.
     if (asked !== turn && !notice?.recordingId) return { text: '' }
     // A transcript that came back clears an earlier refusal, not the link to a queued recording.
@@ -115,6 +125,8 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
 
   /** Send the words of an utterance, or hold them for the rest of the sentence. */
   function accept(text: string, language: TurnLanguage | null, heardAt: number, cut: boolean): void {
+    // #20976: speech still being checked for the wake word is speech still expected, as while it is transcribed.
+    if (hooks.wake?.applies()) hold.expecting(stream.awaiting || hooks.wake.pending())
     speechEnded(heardAt) // #21365: a cough over a reply must not replace the reply's record
     heardTurn(language)
     if (cut) hold.goesOn() // in every language: one long utterance is one message
@@ -125,7 +137,8 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
 
   /** What an utterance was heard to say: sent, held for the rest of it, or nothing. */
   function heard(
-    text: string, language: TurnLanguage | null, overReply: boolean, heardAt: number, cut = false, open = true,
+    text: string, language: TurnLanguage | null, overReply: boolean, heardAt: number, cut = false,
+    startedAt = Date.now(),
   ): Promise<void> | void {
     if (!text || !isActive.value) nothingHeard()
     else if (overReply && hooks.spoken.isEcho(text)) {
@@ -136,10 +149,12 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
     } else {
       // #20976: only what the wake word lets through goes on; what it does not is used nowhere.
       const asked = life
-      return hooks.wake.admit(text, open).then((words) => {
+      return hooks.wake.admit(text, startedAt).then((words) => {
         if (asked !== life) return
         if (words) accept(words, language, heardAt, cut)
         else nothingHeard()
+        // A clip kept while this was checked is next, whichever way the checked words came in.
+        if (!transcribing && !hooks.wake?.pending()) recogniseNext()
       })
     }
   }
@@ -155,18 +170,17 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
     const heardAt = performance.now()
     const asked = ++turn
     const overReply = replies.overheard || heardOverReply.has(audio)
-    const open = !needsWakeWord.has(audio)
+    const said = spokenWhen.get(audio) ?? { at: Date.now(), open: true }
     transcribing = true
     hold.transcribing()
     // Over a reply only words change the state, and so does speech that still needs the wake word (#20976).
-    if (!replies.overheard && open) state.value = 'processing'
-    transcribe(audio, asked)
+    if (!replies.overheard && said.open) state.value = 'processing'
+    transcribe(audio, asked, said)
       .then(({ text, language }) => {
         if (asked !== turn) return
         transcribing = false
-        const checked = heard(text, language ?? null, overReply, heardAt, false, open)
-        if (checked) void checked.then(recogniseNext)
-        else recogniseNext()
+        // A wake word check goes on to the next clip itself, when it settles.
+        if (!heard(text, language ?? null, overReply, heardAt, false, said.at)) recogniseNext()
       })
       .catch((err) => {
         if (asked !== turn) return
@@ -199,7 +213,7 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
   }
 
   function markWake(clip: Blob): Blob {
-    if (!spokenOpen) needsWakeWord.add(clip)
+    spokenWhen.set(clip, spoken)
     return clip
   }
 
@@ -246,7 +260,7 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
       redemptionMs: _silenceMsToRedemptionMs(hooks.silenceThreshold.value),
       onSpeechStart: () => {
         inSpeech = true
-        spokenOpen = hooks.wake?.isOpen() ?? true
+        spoken = { at: Date.now(), open: hooks.wake?.isOpen() ?? true }
         hold.speaking()
       },
       onVADMisfire: () => {
@@ -374,7 +388,7 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
       closeMicrophone()
       inSpeech = false
       transcribing = false
-      spokenOpen = true
+      spoken = { at: 0, open: true }
       life++
       sileroVad = null
       loading = fallingBack = false
