@@ -825,6 +825,7 @@
     "voiceNotOffered": "Ten głos nie jest dla ciebie dostępny, dlatego używany jest głos domyślny.",
     "textTooLong": "Część tekstu jest dłuższa, niż serwer odczytuje w jednym żądaniu, więc nie została odczytana.",
     "replyShortened": "Odpowiedź jest długa, więc odczytywany jest tylko jej początek.",
+    "heldWordsDropped": "Niedokończone zdanie nie zostało wysłane: „{words}”",
     "speechNotPermitted": "Twoje konto nie ma uprawnień do korzystania z mowy.",
     "tapToEnableAudio": "Dotknij dowolnego miejsca, aby włączyć odtwarzanie dźwięku",
     "speech": {

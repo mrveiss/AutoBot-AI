@@ -1,0 +1,76 @@
+// Copyright 2025-2026 mrveiss
+// SPDX-License-Identifier: Apache-2.0
+// AutoBot - AI-Powered Automation Platform
+// Author: mrveiss
+
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { createTurnHold } from '../turnHold'
+
+const send = vi.fn()
+const dropped = vi.fn()
+let chat = 'c1'
+const held = () => createTurnHold({ send, dropped, mark: () => chat }, 100, 300)
+
+describe('createTurnHold (#13105)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.clearAllMocks()
+    chat = 'c1'
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('joins the rest of a sentence to its beginning', () => {
+    const hold = held()
+    expect(hold.take('set it to', 'en')).toBe('')
+    expect(hold.take('250', 'en')).toBe('set it to 250')
+    vi.advanceTimersByTime(1000)
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('sends the words as they are when no more come', () => {
+    held().take('set it to', 'en')
+    vi.advanceTimersByTime(99)
+    expect(send).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(send).toHaveBeenCalledWith('set it to')
+  })
+
+  it('never waits past the limit, however long the person seems to talk', () => {
+    const hold = held()
+    hold.take('and', 'en')
+    hold.speaking()
+    vi.advanceTimersByTime(299)
+    expect(send).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(send).toHaveBeenCalledWith('and')
+  })
+
+  it('holds nothing in a language without a list, and keeps no later speech', () => {
+    const hold = held()
+    hold.speaking()
+    expect(hold.take('set it to', 'lv')).toBe('set it to')
+    hold.defer(new Blob(), 'lv')
+    expect(hold.next()).toBeUndefined()
+  })
+
+  it('hands over the words of a chat that was switched, instead of sending them', () => {
+    held().take('set it to', 'en')
+    chat = 'c2'
+    vi.advanceTimersByTime(100)
+    expect(send).not.toHaveBeenCalled()
+    expect(dropped).toHaveBeenCalledWith('set it to')
+  })
+
+  it('hands over the words when the turn is given up, and sends them when the person ends it', () => {
+    const hold = held()
+    hold.take('set it to', 'en')
+    hold.drop()
+    expect(dropped).toHaveBeenCalledWith('set it to')
+
+    hold.take('open the', 'en')
+    hold.flush()
+    expect(send).toHaveBeenCalledWith('open the')
+    vi.advanceTimersByTime(1000)
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+})

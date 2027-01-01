@@ -811,6 +811,7 @@
     "voiceNotOffered": "Cette voix ne vous est pas proposée, la voix par défaut est donc utilisée.",
     "textTooLong": "Une partie du texte dépasse ce que le serveur lit en une seule requête ; elle n’a donc pas été lue.",
     "replyShortened": "La réponse est longue : seul son début est lu.",
+    "heldWordsDropped": "Votre phrase inachevée n’a pas été envoyée : « {words} »",
     "speechNotPermitted": "Votre compte n'est pas autorisé à utiliser la parole.",
     "tapToEnableAudio": "Touchez n'importe où pour activer la lecture audio",
     "speech": {

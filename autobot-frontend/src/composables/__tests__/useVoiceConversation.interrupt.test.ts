@@ -25,6 +25,7 @@ const m = vi.hoisted(() => ({
   frames: vi.fn(),
   cancel: vi.fn(),
   send: vi.fn(),
+  dropped: vi.fn(),
 }))
 vi.mock('@ricky0123/vad-web', () => ({
   MicVAD: {
@@ -73,6 +74,12 @@ vi.mock('@/composables/browserSpeech', async () => {
   }
 })
 vi.mock('@/composables/micCapture', () => ({ canOpenMic: () => true, openMicStream: vi.fn() }))
+vi.mock('@/composables/voiceOutputNotices', () => ({
+  notifyHeldWordsDropped: m.dropped,
+  notifyReplyShortened: vi.fn(),
+  notifySpeechUnavailable: vi.fn(),
+  notifyVoiceNotOffered: vi.fn(),
+}))
 vi.mock('@/composables/voiceTextLimit', () => ({ speechTextLimit: async () => null }))
 vi.mock('@/composables/usePreferences', () => {
   const language = ref('en')
@@ -294,5 +301,74 @@ describe('useVoiceConversation: speaking over a reply', () => {
     expect(FakeRecognition.made[before].stop).toHaveBeenCalled()
     expect(m.duck).toHaveBeenLastCalledWith(false)
     expect(m.stopSpeaking).not.toHaveBeenCalled()
+  })
+})
+
+describe('useVoiceConversation: a sentence that stops in the middle (#13105)', () => {
+  beforeEach(() => {
+    useVoiceConversation().cleanup()
+    _resetForTests()
+    vi.clearAllMocks()
+    Object.assign(m, { detector: null, detectorsMade: 0, spoken: [], heard: 'set it to', toCome: false, browser: false })
+    chat.sessions[0].messages.length = 0
+    m.send.mockImplementation(async () => undefined)
+  })
+
+  /** Hands-free listening, having heard the first half. */
+  async function halfHeard() {
+    const voice = useVoiceConversation()
+    voice.micAccessAvailable.value = true
+    voice.mode.value = 'hands-free'
+    await voice.activate()
+    await vi.waitFor(() => expect(m.detector).not.toBeNull())
+    m.detector!.onSpeechEnd(new Float32Array(16))
+    await vi.waitFor(() => expect(voice.state.value).toBe('listening'))
+    expect(m.send).not.toHaveBeenCalled()
+    return voice
+  }
+
+  it('is sent once, whole, when the rest arrives', async () => {
+    await halfHeard()
+
+    m.heard = '250'
+    m.detector!.onSpeechStart()
+    m.detector!.onSpeechEnd(new Float32Array(16))
+
+    await vi.waitFor(() => expect(m.send).toHaveBeenCalledTimes(1))
+    expect(m.send.mock.calls[0][0]).toBe('set it to 250')
+  })
+
+  it('is handed back to the person when the conversation is closed', async () => {
+    const voice = await halfHeard()
+
+    voice.deactivate()
+
+    expect(m.dropped).toHaveBeenCalledWith('set it to')
+    expect(m.send).not.toHaveBeenCalled()
+  })
+
+  it('is sent when the person stops listening', async () => {
+    const voice = await halfHeard()
+
+    voice.stopListening()
+
+    expect(m.send.mock.calls[0][0]).toBe('set it to')
+  })
+
+  it('still interrupts the reply it was said over, and cancels the turn nothing has replaced yet', async () => {
+    m.heard = 'hello'
+    m.send.mockImplementation((_text: string, _options: unknown, sent: (id: string, message: unknown) => void) => {
+      sent('c1', { onReplaced: () => undefined })
+      return new Promise<void>(() => undefined)
+    })
+    await speakingReply()
+    m.heard = 'set it to'
+
+    m.voice(true)
+    m.detector!.onSpeechEnd(new Float32Array(16))
+
+    await vi.waitFor(() => expect(m.cancel).toHaveBeenCalledWith('c1'))
+    expect(m.stopSpeaking).toHaveBeenCalled()
+    expect(m.send).toHaveBeenCalledTimes(1)
   })
 })

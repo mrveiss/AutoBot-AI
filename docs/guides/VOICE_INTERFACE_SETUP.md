@@ -96,6 +96,11 @@ If the browser's recognition has no network, AutoBot's own takes over; the other
 AutoBot's own recognition records through the browser's microphone access, which needs a trusted HTTPS certificate.
 One recording is ended after `VITE_VOICE_MAX_UTTERANCE_MS` (300000, five minutes), a build setting of the frontend.
 
+In hands-free and full-duplex, a sentence that stops on a word such as "to" or "and" is not sent at once: it waits for
+the rest. The words are sent as they are `VITE_VOICE_TURN_HOLD_MS` (4000) after the last of them, and never later than
+`VITE_VOICE_TURN_HOLD_MAX_MS` (15000) after they were first held. Both are build settings of the frontend. Only
+languages with a word list (`src/utils/turnEndWords.json`, at present English) hold anything.
+
 ## API routes
 
 - `POST /api/voice/transcribe` - speech to text for an uploaded clip

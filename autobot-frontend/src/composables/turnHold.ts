@@ -1,0 +1,113 @@
+// Copyright 2025-2026 mrveiss
+// SPDX-License-Identifier: Apache-2.0
+// AutoBot - AI-Powered Automation Platform
+// Author: mrveiss
+//
+// Keeps a half-finished sentence back until the rest of it arrives (#13105). The hold starts after the silence
+// tolerance has already passed. The words are sent as they are `holdMs` after the last of them, and never later
+// than `maxMs` after they were first held, however long the person seems to be talking. While they talk, or words
+// of theirs are still being transcribed, the shorter wait does not run. Held words that are not sent are handed to
+// `dropped`, never silently forgotten.
+
+import { getEnvPositiveInt } from '@autobot/ui'
+import { endsUnfinished, hasEndWords } from '@/utils/turnEnd'
+
+export const TURN_HOLD_MS = getEnvPositiveInt(import.meta.env, 'VITE_VOICE_TURN_HOLD_MS', 4000)
+export const TURN_HOLD_MAX_MS = getEnvPositiveInt(import.meta.env, 'VITE_VOICE_TURN_HOLD_MAX_MS', 15000)
+
+export interface TurnHoldHooks {
+  send: (text: string) => void
+  /** Held words that will not be sent: the person is to be told. */
+  dropped: (text: string) => void
+  /** Changes when the chat is switched or gets a message meanwhile: what was held is then out of date. */
+  mark: () => string
+}
+
+export function createTurnHold(hooks: TurnHoldHooks, holdMs: number = TURN_HOLD_MS, maxMs: number = TURN_HOLD_MAX_MS) {
+  let pending = ''
+  let heldAt = ''
+  let due = 0
+  let latest = 0
+  let talking = false
+  let transcribing = false
+  const deferred: Blob[] = [] // speech that ended while earlier speech was being transcribed
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  const clear = (): void => {
+    clearTimeout(timer)
+    pending = ''
+  }
+  /** Hand the held words to `to`, and hold nothing. */
+  const release = (to: (text: string) => void): void => {
+    const text = pending
+    clear()
+    if (text) to(text)
+  }
+  /** Forget words whose chat has moved on, and say so. */
+  const expire = (): void => {
+    if (pending && heldAt !== hooks.mark()) release(hooks.dropped)
+  }
+  const send = (): void => {
+    expire()
+    release(hooks.send)
+  }
+  const arm = (): void => {
+    if (!pending) return
+    clearTimeout(timer)
+    const until = talking || transcribing || deferred.length > 0 ? latest : due
+    timer = setTimeout(send, Math.max(0, until - Date.now()))
+  }
+  const now = (nowTalking: boolean, nowTranscribing: boolean): void => {
+    talking = nowTalking
+    transcribing = nowTranscribing
+    arm()
+  }
+  const reset = (): void => {
+    deferred.length = 0
+    talking = false
+    transcribing = false
+  }
+
+  return {
+    /** The words to send now, or '' while the turn waits for the rest. */
+    take(text: string, language: string): string {
+      expire()
+      const kept = pending
+      const whole = kept ? `${kept} ${text}` : text
+      const unfinished = endsUnfinished(whole, language)
+      const more = (talking || deferred.length > 0) && hasEndWords(language)
+      transcribing = false
+      clear()
+      if (!unfinished && !more) return whole
+      if (!kept) [latest, heldAt] = [Date.now() + maxMs, hooks.mark()]
+      due = unfinished ? Math.min(Date.now() + holdMs, latest) : Date.now()
+      pending = whole
+      arm()
+      return ''
+    },
+    /** The person is talking. */
+    speaking: (): void => now(true, transcribing),
+    /** They stopped, and nothing of it will be transcribed. */
+    quiet: (): void => now(false, transcribing),
+    /** Their speech is being transcribed. */
+    transcribing: (): void => now(false, true),
+    /** The transcription brought no words. */
+    nothing: (): void => now(talking, false),
+    /** Speech to transcribe after the one in hand; a language that holds nothing keeps none. */
+    defer(audio: Blob, language: string): void {
+      if (hasEndWords(language)) deferred.push(audio)
+      now(false, transcribing)
+    },
+    next: (): Blob | undefined => deferred.shift(),
+    /** Send what is held now, because the person ended the turn. */
+    flush(): void {
+      send()
+      reset()
+    },
+    /** Give the turn up: the conversation was closed or changed. */
+    drop(): void {
+      release(hooks.dropped)
+      reset()
+    },
+  }
+}

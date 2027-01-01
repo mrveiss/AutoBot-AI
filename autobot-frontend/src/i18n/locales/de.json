@@ -814,6 +814,7 @@
     "voiceNotOffered": "Diese Stimme steht Ihnen nicht zur Verfügung, daher wird die Standardstimme verwendet.",
     "textTooLong": "Ein Teil des Textes ist länger, als der Server in einer Anfrage vorliest, und wurde deshalb nicht gesprochen.",
     "replyShortened": "Die Antwort ist lang, deshalb wird nur ihr Anfang gesprochen.",
+    "heldWordsDropped": "Ihr unvollendeter Satz wurde nicht gesendet: „{words}“",
     "speechNotPermitted": "Ihr Konto darf die Sprachausgabe nicht verwenden.",
     "tapToEnableAudio": "Tippen Sie irgendwo, um die Audiowiedergabe zu aktivieren",
     "speech": {

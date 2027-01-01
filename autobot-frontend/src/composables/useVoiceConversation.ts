@@ -15,6 +15,8 @@
 import { ref, computed, watch } from 'vue'
 import { useVoiceOutput } from '@/composables/useVoiceOutput'
 import { ReplyFollower, createReplySlot } from '@/composables/voiceReply'
+import { createTurnHold } from '@/composables/turnHold'
+import { notifyHeldWordsDropped } from '@/composables/voiceOutputNotices'
 import { useRealtimeVoice } from '@/composables/useRealtimeVoice'
 import { useChatController } from '@/models/controllers'
 import { useChatStore } from '@/stores/useChatStore'
@@ -198,6 +200,28 @@ const _replies = createReplySlot({
   },
 })
 
+/** A sentence that stops in the middle waits here for the rest of it (#13105). */
+const _hold = createTurnHold({
+  send: (text) => {
+    if (_recognition) _stopRecognition() // not for own recognition: a transcription in hand must survive
+    _dispatchTranscript(text)
+  },
+  dropped: (words) => notifyHeldWordsDropped(words),
+  mark: () => {
+    const { currentSessionId, sessions } = useChatStore()
+    const messages = sessions.find((s) => s.id === currentSessionId)?.messages ?? []
+    return `${currentSessionId}:${messages.filter((m) => m.sender === 'user').length}`
+  },
+})
+
+/** The words to send now; '' while they wait for the rest. Ending a walkie-talkie turn is the person's own act. */
+function _wordsToSend(text: string): string {
+  const whole = mode.value === 'walkie-talkie' ? text : _hold.take(text, prefLanguage.value || '')
+  // Words all the same: they interrupt a reply, and nothing is sent yet that would replace its turn.
+  if (!whole && _replies.overheard) _replies.interrupt(null)
+  return whole
+}
+
 /** Full-duplex's own microphone heard a voice begin or end. It is sound so far: only words interrupt. */
 function _onVoice(speaking: boolean): void {
   if (speaking) {
@@ -316,19 +340,23 @@ function _startBrowserRecognition(recogniser: Recognition): void {
     if (finalText && mode.value === 'full-duplex') {
       currentTranscript.value = ''
       const text = finalText.trim()
-      if (text) {
+      _hold.quiet()
+      const whole = text ? _wordsToSend(text) : ''
+      if (whole) {
         _stopRecognition()
-        _dispatchTranscript(text)
-      }
+        _dispatchTranscript(whole)
+      } else if (text) _awaitNextSpeech()
     } else if (finalText) {
       // Walkie-talkie: accumulate (onend sends)
       currentTranscript.value = finalText
     } else {
       currentTranscript.value = interim
+      if (interim) _hold.speaking()
     }
   }
 
   _recognition.onend = () => {
+    _hold.quiet()
     _replies.noise() // it ended with no words: a reply it was heard over goes on
     _sendWs({ type: 'stop_listening' })
 
@@ -350,6 +378,7 @@ function _startBrowserRecognition(recogniser: Recognition): void {
 
   _recognition.onerror = (event) => {
     logger.error('Voice recognition error:', event.error)
+    _hold.quiet()
     _recognition = null
     if (_replies.overheard && event.error !== 'network' && event.error !== 'not-allowed') return _replies.noise()
     if (event.error === 'not-allowed') {
@@ -503,14 +532,20 @@ function _recogniseTurn(audio: Blob): void {
   const heardAt = performance.now()
   const turn = ++_turn
   _transcribing = true
+  _hold.transcribing()
   if (!_replies.overheard) state.value = 'processing' // over a reply, only words change the state
   _transcribe(audio, turn)
     .then((text) => {
       if (turn !== _turn) return
       _transcribing = false
-      if (!text || !isActive.value) return _nothingHeard()
-      speechEnded(heardAt) // #21365: a cough over a reply must not replace the reply's record
-      _dispatchTranscript(text)
+      if (!text || !isActive.value) _nothingHeard()
+      else {
+        speechEnded(heardAt) // #21365: a cough over a reply must not replace the reply's record
+        const whole = _wordsToSend(text)
+        if (whole) _dispatchTranscript(whole)
+        else _awaitNextSpeech() // held: the rest of the sentence is listened for
+      }
+      _recogniseNext()
     })
     .catch((err) => {
       if (turn !== _turn) return
@@ -518,11 +553,19 @@ function _recogniseTurn(audio: Blob): void {
       logger.error('Transcription error:', err)
       errorMessage.value = _say('transcriptionFailed')
       _nothingHeard()
+      _recogniseNext()
     })
+}
+
+/** Speech that ended while the one before was being transcribed is next (#13105). */
+function _recogniseNext(): void {
+  const next = _hold.next()
+  if (next) _recogniseTurn(next)
 }
 
 /** No words: a reply that was spoken over goes on, else listening does. */
 function _nothingHeard(): void {
+  _hold.nothing()
   if (_replies.overheard) _replies.noise()
   else if (!_replies.following) _awaitNextSpeech()
 }
@@ -559,9 +602,13 @@ async function _startSpeechDetector(): Promise<void> {
       // #12505: derive from the single silence-tolerance knob (was a
       // hardcoded 250ms that cut speech off on a natural pause).
       redemptionMs: _silenceMsToRedemptionMs(silenceThreshold.value),
-      onSpeechStart: () => { _inSpeech = true },
+      onSpeechStart: () => {
+        _inSpeech = true
+        _hold.speaking()
+      },
       onVADMisfire: () => {
         _inSpeech = false
+        _hold.quiet()
         _replies.noise()
       },
       onSpeechEnd: (audio: Float32Array) => {
@@ -610,18 +657,19 @@ function _stopSpeechDetector(): void {
 
 /** A turn that produced nothing to send: with a detector running, listening goes on. */
 function _awaitNextSpeech(): void {
-  state.value = isActive.value && _sileroVad ? 'listening' : 'idle'
+  state.value = isActive.value && (_sileroVad || _recognition) ? 'listening' : 'idle'
 }
 
 /** Called by Silero VAD when speech ends: encode, transcribe, dispatch. */
 function _handleVadSpeechEnd(audio: Float32Array): void {
   _inSpeech = false
-  if (!isActive.value || _transcribing) return
+  if (!isActive.value) return _hold.quiet()
+  if (_transcribing) return _hold.defer(float32ToWav(audio, 16000), prefLanguage.value || '')
   // Speech over a reply is taken whatever the state: its words decide whether it interrupts (#16805).
   // Issue #1371: Ignore VAD events during TTS cooldown to prevent echo loop.
   // Silero VAD captures TTS speaker audio via mic; without this guard the
   // captured audio would be transcribed and sent back to the LLM.
-  if (!_replies.overheard && (state.value !== 'listening' || _ttsCooldownTimer)) return
+  if (!_replies.overheard && (state.value !== 'listening' || _ttsCooldownTimer)) return _hold.quiet()
   _recogniseTurn(float32ToWav(audio, 16000))
 }
 
@@ -641,6 +689,7 @@ export function _resetForTests(): void {
   _voiceUnsubscribe = null
   closeBargeInMonitor()
   _replies.drop()
+  _hold.drop()
   _stoppedByHand = false
   _inSpeech = false
   _transcribing = false
@@ -740,6 +789,7 @@ export function useVoiceConversation() {
   }
 
   function deactivate(): void {
+    _hold.drop()
     _replies.drop()
     _stopRecognition()
     _stopSpeechDetector()
@@ -785,6 +835,7 @@ export function useVoiceConversation() {
       _stoppedByHand = true
       _replies.noise()
       state.value = 'idle'
+      _hold.flush() // the person ended the turn: what was held is sent
     }
   }
 
@@ -805,6 +856,7 @@ export function useVoiceConversation() {
     _stoppedByHand = false
 
     if (wasActive) {
+      _hold.drop()
       _replies.drop()
       _stopRecognition()
       _stopSpeechDetector()

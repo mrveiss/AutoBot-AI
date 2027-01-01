@@ -69,6 +69,11 @@ export function notifyReplyShortened(): void {
   useToast().showToast(i18n.global.t('voice.replyShortened'), 'info')
 }
 
+/** #13105: words held for the rest of a sentence will not be sent; they are shown so that nothing is lost unseen. */
+export function notifyHeldWordsDropped(words: string): void {
+  useToast().showToast(i18n.global.t('voice.heldWordsDropped', { words }), 'warning')
+}
+
 /** #24385: the voice connection refused this person; the caller asks no more, so this is said once. */
 export function notifySpeechNotPermitted(): void {
   useToast().showToast(i18n.global.t('voice.speechNotPermitted'), 'warning')
