@@ -318,3 +318,24 @@ async def test_a_request_during_the_shutdown_is_told_so(monkeypatch, tmp_path, p
         answer = await client.post(path, json=request_body)
 
     assert (answer.status_code, answer.json()["detail"]) == (503, _WORKER["inference_threads"].STOPPING)
+
+
+async def test_device_info_with_no_model_loaded_lists_off_the_loop_and_once(monkeypatch, tmp_path):
+    listings = _runtime(monkeypatch, [])
+    threads: list = []
+    selection = _WORKER["onnx_device_selection"]
+    detect = selection.OpenVINODeviceSelectionMixin._detect_openvino_devices
+
+    def _noted(manager):
+        threads.append(threading.current_thread())
+        detect(manager)
+
+    monkeypatch.setattr(selection.OpenVINODeviceSelectionMixin, "_detect_openvino_devices", _noted)
+    manager = _WORKER["model_manager"].ONNXModelManager(models_dir=tmp_path)
+
+    async with _client(_Worker(manager)) as client:
+        first, second = await asyncio.gather(client.get("/device-info"), client.get("/device-info"))
+
+    assert first.json()["model_manager"]["openvino_devices"] == second.json()["model_manager"]["openvino_devices"]
+    assert len(listings) == len(threads) == 1
+    assert threads[0] is not threading.current_thread()

@@ -18,6 +18,7 @@ WORKER_ID = "w1"
 def manager_of(client, url: str, redis=None) -> NPUWorkerManager:
     """A manager of one worker at *url*, answered by *client*; a shared *redis* stands for a second backend."""
     manager = NPUWorkerManager.__new__(NPUWorkerManager)
+    manager._config_unread = False  # its registry was read: a change is not refused (#22597)
     definition = NPUWorkerDefinition(id=WORKER_ID, name="w", url=url, enabled=True, priority=5)
     manager._workers = {WORKER_ID: definition}
     manager._worker_clients = {WORKER_ID: client}

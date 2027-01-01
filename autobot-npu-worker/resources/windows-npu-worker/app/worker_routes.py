@@ -15,6 +15,7 @@ This module ships inside the standalone Windows package: PyInstaller's
 here may import ``autobot_shared`` — it is not on the worker's disk.
 """
 
+import asyncio
 import logging
 import time
 import uuid
@@ -91,6 +92,8 @@ class WorkerRoutesMixin:
                 "device": self.device_in_use(),
                 "measured": await self.measured(),
                 "stats": stats,
+                # With measured.queue_depth: whether a busy worker gets on with its work
+                "model_calls": getattr(getattr(self, "_inference_threads", None), "finished", 0),
                 "optimization_config": self.npu_optimization,
                 "timestamp": datetime.now().isoformat(),
                 "paired": self.pairing_status.get("paired", False),
@@ -158,7 +161,7 @@ class WorkerRoutesMixin:
 
             if self._model_manager is not None:
                 try:
-                    manager_info = self._model_manager.get_device_info()
+                    manager_info = await asyncio.to_thread(self._model_manager.get_device_info)
                     info["model_manager"] = manager_info
                     info["available_providers"] = manager_info.get("available_providers", [])
                     info["directml_available"] = manager_info.get("directml_available", False)

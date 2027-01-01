@@ -85,6 +85,7 @@ async def test_a_simulating_windows_worker_marks_its_batch_and_its_load(_in_the_
     answers = await _every_call(client)
 
     assert (answers["load"]["mock"], answers["batch"]["mock"]) == (True, True)
+    assert answers["batch"]["success"] is False and "embeddings" not in answers["batch"]
     assert answers["models"]["supported_models"]
 
 

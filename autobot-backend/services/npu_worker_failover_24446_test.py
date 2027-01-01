@@ -138,3 +138,15 @@ async def test_a_move_that_fails_in_the_middle_keeps_the_task_and_is_not_counted
     assert await move_tasks_of_worker(redis, _TASKS, _QUEUE, WORKER_ID, max_retries) == 1
     assert await redis.scard(_TASKS) == 0 and await redis.zcard(f"{_QUEUE}:running") == 0
     assert await redis.zcard(target) == 1
+
+
+@pytest.mark.parametrize(("enabled", "kept"), [(True, 2), (False, 0)], ids=["unchanged", "switched-off"])
+async def test_the_missed_checks_are_forgotten_when_the_worker_is_switched(enabled, kept):
+    manager = await seen_online(manager_of(_client(), WORKER_URL))
+    await _checks(manager)
+    manager.test_worker_connection = AsyncMock(return_value=AsyncMock(success=True))
+    manager._save_workers_to_config = manager._check_worker_health = manager._emit_worker_event = AsyncMock()
+
+    await manager.update_worker(WORKER_ID, manager._workers[WORKER_ID].model_copy(update={"enabled": enabled}))
+
+    assert manager._unreachable.get(WORKER_ID, 0) == kept

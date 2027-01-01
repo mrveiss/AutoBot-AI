@@ -515,22 +515,30 @@ class NPUWorkerManager(AsyncInitializable):
         await self._store_pulse_latency(worker_id, model_id, latency_s)
         if _PULSE_METRICS_AVAILABLE:
             _pulse_latency.labels(worker_id=worker_id, model_id=model_id).observe(latency_s)
-        if failure_class is None and latency_s < pulse_timeout:
-            failure_class = await self._throttling_failure(worker_id, model_id)
+        if failure_class is None:
+            await self._log_if_far_slower(worker_id, model_id)
 
         if failure_class:
             await self._record_canary_failure(worker_id, url, model_id, latency_s, failure_class)
         else:
             await self._record_canary_pass(worker_id, url, model_id, latency_s)
 
-    async def _throttling_failure(self, worker_id: str, model_id: str) -> Optional[str]:
-        """ "throttling" when the worker's p95 latency is over the multiplier times the pool's median."""
+    async def _log_if_far_slower(self, worker_id: str, model_id: str) -> None:
+        """Log a worker whose p95 latency is over the multiplier times the pool's median; it marks nothing.
+
+        It answered correctly, and slowness alone is no fault: a processor beside an accelerator is always slower.
+        """
         throttle_mult = float(self._pulse_defaults.get("latency_throttle_multiplier", 3.0))
         p95 = await self._get_pulse_p95_latency(worker_id, model_id)
         pool_med = await self._get_pool_median_latency(model_id)
         if p95 is not None and pool_med is not None and pool_med > 0 and p95 > throttle_mult * pool_med:
-            return "throttling"
-        return None
+            logger.warning(
+                "Pulse-probe: worker %s answers %s far slower than the pool (p95 %.2fs, median %.2fs)",
+                worker_id,
+                model_id,
+                p95,
+                pool_med,
+            )
 
     async def _record_canary_failure(
         self,
@@ -983,10 +991,12 @@ class NPUWorkerManager(AsyncInitializable):
             raise ValueError(f"Worker connection test failed: {test_result.error_message}")
 
         # Update configuration; what the probe found at another URL says nothing about this one
-        moved = self._workers[worker_id].url != worker_config.url
+        previous = self._workers[worker_id]
+        moved = previous.url != worker_config.url
         self._workers[worker_id] = worker_config
-        if moved:
+        if moved or previous.enabled != worker_config.enabled:  # the checks missed before say nothing now
             self._unreachable.pop(worker_id, None)
+        if moved:
             await forget_probe_record(self.redis_client, worker_id)
 
         # Close existing client if URL changed

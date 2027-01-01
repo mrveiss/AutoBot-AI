@@ -222,3 +222,11 @@ async def test_a_removed_worker_leaves_no_note_and_no_count(monkeypatch):
     await manager.remove_worker(_ID)
 
     assert await probe_record(manager) == {}
+
+
+async def test_a_made_up_vector_is_neither_a_pass_nor_a_failure():
+    client = AsyncMock(offload_heavy_processing=AsyncMock(return_value={"success": False, "error": "x", "mock": True}))
+
+    outcome = await npu_worker_probe.canary_failure(client, _MODEL, {}, 5)
+
+    assert outcome.failure is None and "not confirmed as real" in outcome.not_probed
