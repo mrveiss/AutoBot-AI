@@ -72,6 +72,8 @@ and leans on the platform for memory, inference, and governance.
 
 ## Related
 
+- [Role tools and tool cost](tool-requirements-and-costs.md): what a role lacks, what a tool costs, the operation total
+
 - [The AutoBot Platform Model](../architecture/PLATFORM_MODEL.md) — core → SLM → modules
 - [Capability Catalog](../features/CATALOG.md) — all platform capabilities
 - [Glossary](../GLOSSARY.md) — terminology, including Company OS, SLM, and Module

@@ -20,6 +20,8 @@ class ProcessCreate(BaseModel):
     owner_role_id: uuid.UUID
     description: Optional[str] = None
     required_skills: List[str] = Field(default_factory=list, max_length=100)
+    #: Omitted or null = not declared; [] = needs no tool (#14844).
+    required_tools: Optional[List[str]] = Field(None, max_length=100)
 
 
 class ProcessUpdate(BaseModel):
@@ -27,6 +29,7 @@ class ProcessUpdate(BaseModel):
     owner_role_id: Optional[uuid.UUID] = None
     description: Optional[str] = None
     required_skills: Optional[List[str]] = Field(None, max_length=100)
+    required_tools: Optional[List[str]] = Field(None, max_length=100)
 
 
 class ProcessResponse(BaseModel):
@@ -35,6 +38,7 @@ class ProcessResponse(BaseModel):
     description: Optional[str]
     owner_role_id: uuid.UUID
     required_skills: List[str]
+    required_tools: Optional[List[str]] = None
     created_by: Optional[uuid.UUID]
     created_at: datetime
     updated_at: datetime

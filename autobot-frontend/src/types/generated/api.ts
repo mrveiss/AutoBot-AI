@@ -35220,6 +35220,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/llc/tools/{company_id}/shortfall": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["tool_shortfall_api_llc_tools__company_id__shortfall_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/llc/tools/{company_id}/{tool_name}/usage": {
         parameters: {
             query?: never;
@@ -48891,6 +48907,19 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** CostHalfOut */
+        CostHalfOut: {
+            /** Per Currency */
+            per_currency: components["schemas"]["CurrencyAmountOut"][];
+            /** Costed */
+            costed: number;
+            /** Not Recorded */
+            not_recorded: number;
+            /** Coverage */
+            coverage: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** CostModelEntry */
         CostModelEntry: {
             /** Model */
@@ -48908,6 +48937,11 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /**
+         * CostPeriod
+         * @enum {string}
+         */
+        CostPeriod: "month" | "year" | "seat_month" | "seat_year";
         /** CostSummaryResponse */
         CostSummaryResponse: {
             /** Period */
@@ -66432,6 +66466,14 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** OperationTotalsOut */
+        OperationTotalsOut: {
+            labour: components["schemas"]["CostHalfOut"];
+            tools: components["schemas"]["ToolsHalfOut"];
+            total: components["schemas"]["TotalOut"];
+        } & {
+            [key: string]: unknown;
+        };
         /** OptimizationByTypeResponse */
         OptimizationByTypeResponse: {
             /** Resource Type */
@@ -69055,6 +69097,8 @@ export interface components {
             description?: string | null;
             /** Required Skills */
             required_skills?: string[];
+            /** Required Tools */
+            required_tools?: string[] | null;
         } & {
             [key: string]: unknown;
         };
@@ -69112,6 +69156,8 @@ export interface components {
             owner_role_id: string;
             /** Required Skills */
             required_skills: string[];
+            /** Required Tools */
+            required_tools?: string[] | null;
             /** Created By */
             created_by: string | null;
             /**
@@ -69207,6 +69253,8 @@ export interface components {
             description?: string | null;
             /** Required Skills */
             required_skills?: string[] | null;
+            /** Required Tools */
+            required_tools?: string[] | null;
         } & {
             [key: string]: unknown;
         };
@@ -71834,6 +71882,15 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** RoleWorkflowRef */
+        RoleWorkflowRef: {
+            /** Role Id */
+            role_id: string;
+            /** Workflow Id */
+            workflow_id: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** RollupBucketOut */
         RollupBucketOut: {
             /** Key */
@@ -71856,6 +71913,7 @@ export interface components {
             is_complete: boolean;
             /** Currencies */
             currencies: string[];
+            tool_cost?: components["schemas"]["ToolMonthlyOut"] | null;
         } & {
             [key: string]: unknown;
         };
@@ -74894,6 +74952,11 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /**
+         * ShortfallState
+         * @enum {string}
+         */
+        ShortfallState: "ok" | "missing" | "not_measured";
         /** SignalRequest */
         SignalRequest: {
             /** Signal */
@@ -76229,6 +76292,12 @@ export interface components {
             by_role: components["schemas"]["RollupBucketOut"][];
             /** By Tool */
             by_tool: components["schemas"]["RollupBucketOut"][];
+            /**
+             * Bucket Basis
+             * @default labour
+             */
+            bucket_basis: string;
+            totals: components["schemas"]["OperationTotalsOut"];
         } & {
             [key: string]: unknown;
         };
@@ -78652,6 +78721,9 @@ export interface components {
             logo_url?: string | null;
             /** Role Count */
             role_count: number;
+            cost?: components["schemas"]["ToolPriceBody-Output"] | null;
+            /** Renewal Date */
+            renewal_date?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -78673,6 +78745,19 @@ export interface components {
              * @default true
              */
             update_first: boolean | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** ToolMonthlyOut */
+        ToolMonthlyOut: {
+            /** Name */
+            name: string;
+            /** Role Count */
+            role_count: number;
+            /** Currency */
+            currency: string | null;
+            /** Per Month */
+            per_month: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -78700,6 +78785,56 @@ export interface components {
             url?: string | null;
             /** Logo Url */
             logo_url?: string | null;
+            cost?: components["schemas"]["ToolPriceBody-Input"] | null;
+            /** Renewal Date */
+            renewal_date?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** ToolPriceBody */
+        "ToolPriceBody-Input": {
+            /** Amount */
+            amount: number | string;
+            /** Currency */
+            currency: string;
+            period: components["schemas"]["CostPeriod"];
+            /** Seats */
+            seats?: number | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** ToolPriceBody */
+        "ToolPriceBody-Output": {
+            /** Amount */
+            amount: string;
+            /** Currency */
+            currency: string;
+            period: components["schemas"]["CostPeriod"];
+            /** Seats */
+            seats?: number | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** ToolShortfall */
+        ToolShortfall: {
+            /** Rows */
+            rows: components["schemas"]["ToolShortfallRow"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** ToolShortfallRow */
+        ToolShortfallRow: {
+            /** Role Id */
+            role_id: string;
+            /** Role Name */
+            role_name: string;
+            /** Workflow Id */
+            workflow_id: string;
+            state: components["schemas"]["ShortfallState"];
+            /** Missing */
+            missing: string[];
+            /** Measured */
+            measured: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -78709,6 +78844,25 @@ export interface components {
             role_ids: string[];
             /** Workflow Ids */
             workflow_ids: string[];
+            /** Required By */
+            required_by?: components["schemas"]["RoleWorkflowRef"][];
+            /** Not Measured */
+            not_measured?: components["schemas"]["RoleWorkflowRef"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** ToolsHalfOut */
+        ToolsHalfOut: {
+            /** Per Currency */
+            per_currency: components["schemas"]["CurrencyAmountOut"][];
+            /** Costed */
+            costed: number;
+            /** Not Recorded */
+            not_recorded: number;
+            /** Coverage */
+            coverage: string;
+            /** Items */
+            items: components["schemas"]["ToolMonthlyOut"][];
         } & {
             [key: string]: unknown;
         };
@@ -78722,6 +78876,17 @@ export interface components {
             ttl?: number | null;
             /** Enabled */
             enabled?: boolean | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** TotalOut */
+        TotalOut: {
+            /** Per Currency */
+            per_currency: components["schemas"]["CurrencyAmountOut"][];
+            /** Coverage */
+            coverage: string;
+            /** Missing */
+            missing: string[];
         } & {
             [key: string]: unknown;
         };
@@ -150634,6 +150799,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ToolCatalogueEntry"][];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    tool_shortfall_api_llc_tools__company_id__shortfall_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolShortfall"];
                 };
             };
             422: {

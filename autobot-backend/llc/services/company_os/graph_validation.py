@@ -17,6 +17,7 @@ from collections import defaultdict
 from typing import Dict, List, Set
 
 from llc.models.company_os_enums import MAX_RETRIES, NodeKind, TransitionKind
+from llc.services.tool_registry_ref import tool_of
 
 from .graph_types import GraphContext, GraphReport, GraphSpec, NodeSpec, TransitionSpec
 
@@ -197,7 +198,17 @@ def _warnings(spec: GraphSpec, ctx: GraphContext) -> List[str]:
         for skill in ctx.processes.get(node.process_key or "", []):
             if skill not in ctx.held_skills:
                 out.append(f"node {node.key!r}: the owner role does not hold skill {skill!r}")
+        out.extend(_tool_warnings(node, ctx))
     return out
+
+
+def _tool_warnings(node: NodeSpec, ctx: GraphContext) -> List[str]:
+    """Tools the node's process needs and the workflow's owner role does not carry (#14844)."""
+    if ctx.own_role_id is None:
+        return []
+    needed = {tool_of(key) for key in ctx.process_tools.get(node.process_key or "", [])}
+    missing = sorted(needed - ctx.held_tools)
+    return [f"node {node.key!r}: the owner role does not carry tool {tool!r}" for tool in missing]
 
 
 def validate_graph(spec: GraphSpec, ctx: GraphContext) -> GraphReport:

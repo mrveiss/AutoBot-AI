@@ -24,6 +24,7 @@ from llc.models.company_os_enums import WorkflowTriggerKind
 from llc.models.enums import ActivityEventType
 from llc.services.authz import require_company_admin
 from llc.services.base import LLCServiceBase
+from llc.services.tool_registry_ref import require_action_keys
 from models.workflow import Workflow
 
 from .audit import audit_company_os
@@ -38,6 +39,11 @@ def _clean_skills(skills: Optional[List[str]]) -> List[str]:
     return sorted(set(cleaned))
 
 
+def _clean_tools(tools: Optional[List[str]]) -> Optional[List[str]]:
+    """``None`` stays "not declared"; a list is validated against the tool registry (#14844)."""
+    return None if tools is None else require_action_keys(tools)
+
+
 def _snapshot(row: LLCProcess) -> dict:
     """The audited fields of a process."""
     return {
@@ -45,6 +51,7 @@ def _snapshot(row: LLCProcess) -> dict:
         "name": row.name,
         "owner_role_id": str(row.owner_role_id),
         "required_skills": list(row.required_skills or []),
+        "required_tools": None if row.required_tools is None else list(row.required_tools),
     }
 
 
@@ -60,8 +67,9 @@ class ProcessService(LLCServiceBase):
         actor: Optional[uuid.UUID],
         description: Optional[str] = None,
         required_skills: Optional[List[str]] = None,
+        required_tools: Optional[List[str]] = None,
     ) -> LLCProcess:
-        await require_company_admin(session, company_id, actor)
+        await require_company_admin(session, company_id, actor, for_update=True)
         await require_role_in_company(session, company_id, owner_role_id)
         row = LLCProcess(
             company_id=company_id,
@@ -70,6 +78,7 @@ class ProcessService(LLCServiceBase):
             description=description,
             owner_role_id=owner_role_id,
             required_skills=_clean_skills(required_skills),
+            required_tools=_clean_tools(required_tools),
             created_by=actor,
         )
         await self._add(session, row)
@@ -121,14 +130,16 @@ class ProcessService(LLCServiceBase):
         **fields: Any,
     ) -> LLCProcess:
         """Apply only the keys present in *fields* (``exclude_unset`` semantics)."""
-        await require_company_admin(session, company_id, actor)
+        await require_company_admin(session, company_id, actor, for_update=True)
         row = await get_process_row(session, company_id, process_key)
         before = _snapshot(row)
         if fields.get("owner_role_id") is not None:
             await require_role_in_company(session, company_id, fields["owner_role_id"])
         if "required_skills" in fields:
             fields["required_skills"] = _clean_skills(fields["required_skills"])
-        for key in ("name", "description", "owner_role_id", "required_skills"):
+        if "required_tools" in fields:
+            fields["required_tools"] = _clean_tools(fields["required_tools"])
+        for key in ("name", "description", "owner_role_id", "required_skills", "required_tools"):
             if key in fields and not (fields[key] is None and key in ("name", "owner_role_id", "required_skills")):
                 setattr(row, key, fields[key])
         await session.flush()

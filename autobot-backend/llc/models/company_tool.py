@@ -32,7 +32,8 @@ across companies.
 """
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import UUID
@@ -48,6 +49,10 @@ TOOL_NAME_LENGTH = 255
 #: practice. Stored, never fetched by the backend: rendering these is the
 #: frontend's job, and outbound HTTP would need the guarded fetch (rule 8).
 URL_LENGTH = 2048
+
+#: ``NUMERIC(12, 2)``: the largest recorded price is 9,999,999,999.99.
+COST_PRECISION = 12
+COST_SCALE = 2
 
 
 class LLCCompanyTool(Base):
@@ -66,6 +71,15 @@ class LLCCompanyTool(Base):
     url: Mapped[str | None] = mapped_column(sa.String(URL_LENGTH), nullable=True)
     logo_url: Mapped[str | None] = mapped_column(sa.String(URL_LENGTH), nullable=True)
 
+    # What this company pays for the tool (#14847). Amount, currency and period are
+    # all set or all NULL; NULL means "not recorded", never free. ``seats`` belongs
+    # to the per-seat periods and may be unknown.
+    cost_amount: Mapped[Decimal | None] = mapped_column(sa.Numeric(COST_PRECISION, COST_SCALE), nullable=True)
+    cost_currency: Mapped[str | None] = mapped_column(sa.String(3), nullable=True)
+    cost_period: Mapped[str | None] = mapped_column(sa.String(16), nullable=True)
+    seats: Mapped[int | None] = mapped_column(sa.Integer, nullable=True)
+    renewal_date: Mapped[date | None] = mapped_column(sa.Date, nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
     )
@@ -78,7 +92,14 @@ class LLCCompanyTool(Base):
 
     #: One overlay per tool per company. Without this a second row would shadow
     #: the first and which one won would depend on row order.
-    __table_args__ = (sa.UniqueConstraint("company_id", "tool_name", name="uq_llc_company_tools_company_tool"),)
+    __table_args__ = (
+        sa.UniqueConstraint("company_id", "tool_name", name="uq_llc_company_tools_company_tool"),
+        sa.CheckConstraint(
+            "(cost_amount IS NULL AND cost_currency IS NULL AND cost_period IS NULL) OR "
+            "(cost_amount IS NOT NULL AND cost_currency IS NOT NULL AND cost_period IS NOT NULL)",
+            name="ck_llc_company_tools_cost_complete",
+        ),
+    )
 
     def __repr__(self) -> str:  # pragma: no cover - debug helper
         return f"<LLCCompanyTool company={self.company_id} tool={self.tool_name!r}>"

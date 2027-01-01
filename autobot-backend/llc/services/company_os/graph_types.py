@@ -66,6 +66,8 @@ class GraphContext:
     held_skills: frozenset = frozenset()
     #: meta skill workflow_id -> the meta skills its stored graph calls.
     meta_calls: Dict[str, frozenset] = field(default_factory=dict)
+    process_tools: Dict[str, List[str]] = field(default_factory=dict)  # process_key -> action keys
+    held_tools: frozenset = frozenset()  # tool names the owner role carries
 
 
 @dataclass

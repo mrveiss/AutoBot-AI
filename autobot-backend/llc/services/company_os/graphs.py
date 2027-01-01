@@ -20,6 +20,7 @@ from llc.models.company_os import LLCProcess, LLCWorkflowNode, LLCWorkflowTransi
 from llc.models.enums import ActivityEventType
 from llc.services.authz import require_company_admin
 from llc.services.base import LLCServiceBase
+from llc.services.role_tool import RoleToolService
 from models.workflow import Workflow
 
 from .audit import audit_company_os
@@ -34,7 +35,11 @@ class GraphService(LLCServiceBase):
     async def build_context(
         self, session: AsyncSession, company_id: uuid.UUID, row: Workflow, spec: GraphSpec
     ) -> GraphContext:
-        procs = (await session.execute(select(LLCProcess).where(LLCProcess.company_id == company_id))).scalars()
+        procs = list((await session.execute(select(LLCProcess).where(LLCProcess.company_id == company_id))).scalars())
+        tools = {p.process_key: list(p.required_tools) for p in procs if p.required_tools}
+        carried: list = []
+        if tools and row.owner_role_id is not None:
+            carried = await RoleToolService().list_for_role(session, company_id, row.owner_role_id)
         metas = await load_meta_skills(session, company_id)
         held = frozenset()
         if row.owner_role_id is not None:
@@ -47,6 +52,8 @@ class GraphService(LLCServiceBase):
             handoff_targets=await self._targets(session, company_id, spec),
             held_skills=held,
             meta_calls={k: frozenset(m.calls) for k, m in metas.items()},
+            process_tools=tools,
+            held_tools=frozenset(carried),
         )
 
     async def _targets(self, session: AsyncSession, company_id: uuid.UUID, spec: GraphSpec) -> Dict[str, HandoffTarget]:

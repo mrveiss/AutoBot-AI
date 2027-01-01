@@ -35,6 +35,14 @@ from .company_os.errors import CompanyOsError
 CURRENCY_LENGTH = 3
 
 
+def normalise_currency(currency: Optional[str]) -> str:
+    """The stored ISO 4217 code, or a refusal: money never goes in without its unit."""
+    code = (currency or "").strip().upper()
+    if len(code) != CURRENCY_LENGTH or not code.isalpha():
+        raise CompanyOsError("currency must be a three-letter code")
+    return code
+
+
 class RoleRateService(LLCServiceBase):
     """The hourly cost of a role, in one company."""
 
@@ -89,9 +97,7 @@ class RoleRateService(LLCServiceBase):
         """
         if hourly_rate is None or Decimal(hourly_rate) < 0:
             raise CompanyOsError("hourly_rate must be zero or positive")
-        code = (currency or "").strip().upper()
-        if len(code) != CURRENCY_LENGTH or not code.isalpha():
-            raise CompanyOsError("currency must be a three-letter code")
+        code = normalise_currency(currency)
 
         await require_company_admin(session, company_id, actor_user_id)
 

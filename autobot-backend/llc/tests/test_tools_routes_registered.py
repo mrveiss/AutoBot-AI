@@ -21,6 +21,7 @@ _PREFIX = "/llc/tools"
 
 _EXPECTED = {
     ("GET", f"{_PREFIX}/{{company_id}}"),
+    ("GET", f"{_PREFIX}/{{company_id}}/shortfall"),
     ("GET", f"{_PREFIX}/{{company_id}}/{{tool_name}}/usage"),
     ("PUT", f"{_PREFIX}/{{company_id}}/{{tool_name}}"),
 }

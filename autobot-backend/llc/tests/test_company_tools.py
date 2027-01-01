@@ -46,6 +46,7 @@ from llc.services.authz import NotAuthorisedError
 from llc.services.company_tool import CompanyToolService
 from llc.services.role import RoleService
 from llc.services.role_tool import RoleToolService
+from llc.services.tool_cost import validated_tool_cost
 
 # Registers the SQLite compile shims for postgresql.JSONB / postgresql.UUID.
 from llc.tests import _e2e_harness as harness
@@ -412,3 +413,37 @@ async def test_a_concurrent_insert_is_adopted_not_a_500(session_factory, registr
         assert rows.scalar_one() == 1
         entries = _by_name(await service.catalogue(session, company))
     assert entries[_TOOL].url == "https://loser.invalid"
+
+
+@pytest.mark.asyncio
+async def test_a_field_not_sent_keeps_its_value(session_factory, registry):  # noqa: ANN001
+    """#14847: recording a price must not wipe the URL. Red when an omitted field is written as NULL."""
+    company = uuid.uuid4()
+    await harness.grant_admin(session_factory, company, _ADMIN_USER)
+    service = CompanyToolService()
+    price = validated_tool_cost("9", "EUR", "month")
+
+    for changes in ({"url": "example.invalid/crm"}, {"cost": price}):
+        async with session_factory() as session:
+            await service.upsert(session, company_id=company, tool_name=_TOOL, actor_user_id=_ADMIN_USER, **changes)
+            await session.commit()
+
+    async with session_factory() as session:
+        entry = _by_name(await service.catalogue(session, company))[_TOOL]
+    assert (entry.url, entry.cost.amount) == ("example.invalid/crm", price.amount)
+
+
+@pytest.mark.asyncio
+async def test_a_price_is_read_only_by_its_own_company(session_factory, registry):  # noqa: ANN001
+    """Red when the catalogue's overlay read drops its company filter."""
+    company, other = uuid.uuid4(), uuid.uuid4()
+    await harness.grant_admin(session_factory, company, _ADMIN_USER)
+    service = CompanyToolService()
+
+    async with session_factory() as session:
+        price = validated_tool_cost("9", "EUR", "month")
+        await service.upsert(session, company_id=company, tool_name=_TOOL, actor_user_id=_ADMIN_USER, cost=price)
+        await session.commit()
+
+    async with session_factory() as session:
+        assert _by_name(await service.catalogue(session, other))[_TOOL].cost is None

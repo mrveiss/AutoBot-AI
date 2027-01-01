@@ -154,6 +154,9 @@ EXTERNAL_CALLER_PREFIXES: dict[str, str] = {
     # company may read them; the screen is not built yet.
     "/api/llc/projects/{p}/team": "a company owner or admin, over HTTP (no screen yet; #13935)",
     "/api/llc/projects/{p}/grants": "a company owner or admin, over HTTP (no screen yet; #13935)",
+    # #14844, #14852: any user of a company reads which of its roles lack a tool their workflows need; the
+    # screen is not built yet.
+    "/api/llc/tools/{p}/shortfall": "a user of the company, over HTTP (no screen yet; #14844, #14852)",
     # #24191: a signed-in person checks the VNC connection over HTTP, as documented in
     # docs/developer/VNC_MCP_ARCHITECTURE.md ("Test VNC Proxy") and docs/guides/vision-vnc-ui-testing.md
     # ("Check VNC Accessibility"). The vnc_mcp tools call the same function in-process.

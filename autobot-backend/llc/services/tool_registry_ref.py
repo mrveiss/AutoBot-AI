@@ -29,6 +29,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..exceptions import PublicMessageMixin
+from .ai_lines import normalise_key
 from .company_os.errors import CompanyOsError
 
 
@@ -128,3 +129,22 @@ def require_registered_tool(tool_name: str) -> str:
     if cleaned not in registered_tool_names():
         raise CompanyOsError(f"unknown tool {cleaned!r}")
     return cleaned
+
+
+def tool_of(action_key: str) -> str:
+    """The tool an action key (``<tool>`` or ``<tool>:<action>``) names."""
+    return action_key.split(":", 1)[0]
+
+
+def require_action_keys(action_keys: list[str]) -> list[str]:
+    """Each key names a registered tool, with an optional action. Returns them sorted, once each.
+
+    The tool keeps the registry's spelling, so it matches ``llc_role_tools.tool_name``; the action
+    is spelled as ``llc_ai_lines.action_key`` spells it (#18430).
+    """
+    cleaned = set()
+    for raw in action_keys:
+        tool, separator, action = (raw or "").strip().partition(":")
+        tool = require_registered_tool(tool)
+        cleaned.add(f"{tool}:{normalise_key(action)}" if separator else tool)
+    return sorted(cleaned)

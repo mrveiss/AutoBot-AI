@@ -43,9 +43,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.user_management.dependencies import get_current_user, require_org_context
 from autobot_shared.logging_manager import get_logger
+from llc.api.operation_totals import (
+    CurrencyAmountOut,
+    OperationTotalsOut,
+    ToolMonthlyOut,
+    currency_amounts,
+    operation_totals_out,
+    tool_monthly_out,
+)
 from llc.deps import SESSION_DEP, assert_company_access
 from llc.models.budget import LLCAgentBudget
 from llc.services.model_tiers import get_model_tier_service
+from llc.services.operation_cost import operation_totals
 from llc.services.step_rollup import StepRollupService
 from llm_shared.quota_headroom import QuotaHeadroomEntry, get_quota_headroom_store
 from models.agent_org import AgentOrgNode
@@ -337,13 +346,6 @@ async def quota_windows(
 # ---------------------------------------------------------------------------
 
 
-class CurrencyAmountOut(BaseModel):
-    """A monthly amount in exactly one currency."""
-
-    currency: str
-    per_month: Decimal
-
-
 class RollupBucketOut(BaseModel):
     """One grouping's monthly total, with the coverage behind it.
 
@@ -369,11 +371,16 @@ class RollupBucketOut(BaseModel):
     total_steps: int
     is_complete: bool
     currencies: List[str]
+    #: by_tool only: the tool's own monthly cost (#14847). ``per_month`` above stays labour.
+    tool_cost: Optional[ToolMonthlyOut] = None
 
 
 class StepRollupResponse(BaseModel):
     by_role: List[RollupBucketOut]
     by_tool: List[RollupBucketOut]
+    #: What ``per_month`` of every bucket counts.
+    bucket_basis: str = "labour"
+    totals: OperationTotalsOut
 
 
 def _bucket_out(bucket) -> RollupBucketOut:  # noqa: ANN001
@@ -381,7 +388,7 @@ def _bucket_out(bucket) -> RollupBucketOut:  # noqa: ANN001
         key=bucket.key,
         label=bucket.label,
         per_month=bucket.per_month,
-        per_currency=[CurrencyAmountOut(currency=c, per_month=bucket.amounts[c]) for c in bucket.currencies],
+        per_currency=currency_amounts(bucket.amounts),
         is_mixed_currency=bucket.is_mixed_currency,
         costed=bucket.costed,
         not_costable=bucket.not_costable,
@@ -398,11 +405,11 @@ async def step_rollup(
     _current_user: dict = Depends(get_current_user),
     ctx: TenantContext = Depends(require_org_context),
 ) -> StepRollupResponse:
-    """Monthly cost of the company's process steps, by role and by tool.
+    """Monthly cost of the company's process steps, by role and by tool, and of the operation.
 
-    A sum over what the canvas already shows, from the same
-    ``derive_step_cost`` the per-step panel uses — so the two can never
-    disagree. Read-only; composes existing rows and creates nothing.
+    ``totals`` says labour, tools and what is not recorded (#14847).
+    A sum over what the canvas already shows, from the same ``derive_step_cost`` the per-step panel
+    uses — so the two can never disagree. Read-only; composes existing rows and creates nothing.
 
     A step whose role carries several tools contributes its full cost to each
     of those tools, because "what does this tool cost us to operate" is the
@@ -410,8 +417,15 @@ async def step_rollup(
     totals, by design.
     """
     assert_company_access(ctx, company_id)
-    buckets = await StepRollupService().rollup(session, uuid.UUID(str(company_id)))
+    company = uuid.UUID(str(company_id))
+    buckets = await StepRollupService().rollup(session, company)
+    totals = await operation_totals(session, company, buckets["by_role"])
+    own = {item.name: tool_monthly_out(item) for item in totals.items}
+    by_tool = [_bucket_out(b) for b in buckets["by_tool"]]
+    for bucket in by_tool:
+        bucket.tool_cost = own.get(bucket.key)
     return StepRollupResponse(
         by_role=[_bucket_out(b) for b in buckets["by_role"]],
-        by_tool=[_bucket_out(b) for b in buckets["by_tool"]],
+        by_tool=by_tool,
+        totals=operation_totals_out(totals),
     )

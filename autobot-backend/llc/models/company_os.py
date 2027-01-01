@@ -70,6 +70,9 @@ class LLCProcess(Base):
     owner_role_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
     # Skill names the owner role must hold (directly or through a meta skill).
     required_skills: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, default=list)
+    # Action keys ("<tool>" or "<tool>:<action>") the process needs (#14844). NULL = nobody has
+    # declared them, which is not the same as [] = declared to need none.
+    required_tools: Mapped[list[Any] | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
     created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     created_at: Mapped[datetime] = _now_column()
     updated_at: Mapped[datetime] = mapped_column(

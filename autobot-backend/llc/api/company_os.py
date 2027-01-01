@@ -37,9 +37,10 @@ from llc.services.company_os.graph_types import GraphSpec
 from llc.services.company_os.graphs import GraphService
 from llc.services.company_os.processes import ProcessService
 from llc.services.company_os.workflows import CompanyOsWorkflowService
+from llc.services.tool_registry_ref import ToolRegistryUnavailable
 from user_management.services import TenantContext
 
-from ._common import actor_id
+from ._common import actor_id, registry_unavailable
 from .company_os_schemas import (
     CompanyWorkflowCreate,
     CompanyWorkflowResponse,
@@ -62,6 +63,8 @@ def http_error(exc: Exception) -> HTTPException:
     """Map a service error to its status: 404 / 409 / 422 / 403 / 400; text only via ``public_detail`` (#21579)."""
     if isinstance(exc, NotAuthorisedError):
         return http_refusal(status.HTTP_403_FORBIDDEN, exc, scope="company_os.http_error")
+    if isinstance(exc, ToolRegistryUnavailable):
+        return registry_unavailable(exc)
     if isinstance(exc, CompanyOsNotFound):
         return http_refusal(status.HTTP_404_NOT_FOUND, exc, scope="company_os.http_error")
     if isinstance(exc, CompanyOsConflict):
@@ -96,7 +99,7 @@ async def create_process(
 ) -> ProcessResponse:
     try:
         row = await _processes.create(session, ctx.org_id, actor=actor_id(user), **body.model_dump())
-    except (CompanyOsError, NotAuthorisedError) as exc:
+    except (CompanyOsError, NotAuthorisedError, ToolRegistryUnavailable) as exc:
         raise http_error(exc) from exc
     await session.commit()
     return ProcessResponse.model_validate(row)
@@ -127,7 +130,7 @@ async def update_process(
         row = await _processes.update(
             session, ctx.org_id, process_key, actor=actor_id(user), **body.model_dump(exclude_unset=True)
         )
-    except (CompanyOsError, NotAuthorisedError) as exc:
+    except (CompanyOsError, NotAuthorisedError, ToolRegistryUnavailable) as exc:
         raise http_error(exc) from exc
     await session.commit()
     return ProcessResponse.model_validate(row)
