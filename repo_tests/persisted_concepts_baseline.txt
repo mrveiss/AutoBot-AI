@@ -670,6 +670,7 @@ redis celery:dead_letter
 redis celery:dedup:*
 redis chat:commands:*
 redis chat:presets:org:*
+redis chat:presets:user:*
 redis chat:session:*
 redis chat:session:*:terminal
 redis chat:terminal:active

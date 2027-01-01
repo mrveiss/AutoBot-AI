@@ -16,7 +16,13 @@ import pytest
 from repo_tests import _glob_prefix_reads
 from repo_tests._glob_prefix_reads import prefix_glob_files, reads_uncovered
 from repo_tests._python_filter_match import _filter_patterns
-from repo_tests.glob_declared_reads_15900_test import _NAMED_GLOB, _QUOTED_GLOB, _is_path_like, glob_declarations_in
+from repo_tests.glob_declared_reads_15900_test import (
+    _NAMED_GLOB,
+    _QUOTED_GLOB,
+    _is_path_like,
+    glob_declarations_in,
+    unresolved_patterns_in,
+)
 
 
 @pytest.mark.parametrize(
@@ -230,3 +236,29 @@ def test_the_pattern_still_matches_every_declaration_form() -> None:
         ('x = "*Dockerfile*"', {"*Dockerfile*"}),
     ):
         assert glob_declarations_in(source) == expected, source
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'EXTS = []\nalias = EXTS\nalias.append("md")\nPATTERNS = [f"*.{ext}" for ext in EXTS]\n',
+        'ext = "md"\ndef change():\n    global ext\n    ext = "txt"\nchange()\nPATTERN = f"*.{ext}"\n',
+        'def f():\n    ext = "md"\n    def g():\n        nonlocal ext\n        ext = "txt"\n    g()\n    return f"*.{ext}"\n',
+        'ext = "md"\nmatch value:\n    case ext:\n        ROOT.rglob(f"*.{ext}")\n',
+        'ext = "md"\ntry:\n    run()\nexcept Exception as ext:\n    ROOT.rglob(f"*.{ext}")\n',
+        'def sorted(xs):\n    return ["txt"]\nPATTERNS = [f"*.{ext}" for ext in sorted(["md"])]\n',
+    ],
+    ids=["filled-by-alias", "global-write", "nonlocal-write", "match-capture", "except-name", "shadowed-sorted"],
+)
+def test_a_name_rebound_out_of_sight_is_not_read_as_its_literal(source: str) -> None:
+    assert unresolved_patterns_in(source) == {"f'*.{ext}'"}
+
+
+@pytest.mark.parametrize(
+    "source",
+    ['ext = ["md"]\nPATTERNS = [f"*.{ext}" for ext in ext]\n', 'ext = "md"\ndef f(ext=f"*.{ext}"):\n    pass\n'],
+    ids=["first-iterable", "parameter-default"],
+)
+def test_what_python_evaluates_outside_a_scope_reads_the_outer_name(source: str) -> None:
+    assert glob_declarations_in(source) == {"*.md"}
+    assert unresolved_patterns_in(source) == set()

@@ -27,6 +27,8 @@ from typing import Iterator
 _PATHSPEC_TEXT = re.compile(r"[A-Za-z0-9_.*?\[\]/-]*")
 _Comprehensions = (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
 _Scopes = (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef, *_Comprehensions)
+#: Nodes that bind a name held as text, not as an ``ast.Name``.
+_NamedByText = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.ExceptHandler, ast.MatchAs, ast.MatchStar)
 _SAME_ELEMENTS = frozenset({"sorted", "list", "tuple", "set", "frozenset", "reversed"})
 _CHANGES = frozenset({"append", "extend", "insert", "add", "update"})
 #: More values than this from one pattern is not a declaration anybody can read.
@@ -38,9 +40,24 @@ _MAX_DEPTH = 8
 _Binding = tuple[str, ast.AST | None]
 
 
+def _evaluated_outside(tree: ast.Module) -> set[ast.AST]:
+    """Expressions Python evaluates in the scope around the one they are written in."""
+    outside: set[ast.AST] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, _Comprehensions):
+            outside.add(node.generators[0].iter)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            outside.update(d for d in (*node.args.defaults, *node.args.kw_defaults) if d is not None)
+            outside.update(getattr(node, "decorator_list", []))
+        elif isinstance(node, ast.ClassDef):
+            outside.update([*node.bases, *node.keywords, *node.decorator_list])
+    return outside
+
+
 class _Resolver:
     def __init__(self, tree: ast.Module) -> None:
         self.parent = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+        self.outside = _evaluated_outside(tree)
         self.bindings: dict[ast.AST, dict[str, list[_Binding]]] = {}
         for node in ast.walk(tree):
             self._bind(node)
@@ -54,14 +71,44 @@ class _Resolver:
             holder = node.func.value
         elif isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store):
             holder = node.value
+        elif isinstance(node, ast.AugAssign):
+            holder = node.target
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            self._spoil_outer(node)
         if isinstance(holder, ast.Name):
-            self._add(self._owner(holder), holder.id, "opaque")
+            self._spoil(holder, set())
+
+    def _spoil(self, name: ast.Name, seen: set[tuple[ast.AST, str]]) -> None:
+        """Mark *name* unreadable, and every name it is another name for."""
+        owner = self._owner(name)
+        if (owner, name.id) in seen:
+            return
+        seen.add((owner, name.id))
+        bound = self.bindings.get(owner, {}).get(name.id, [])
+        aliased = [value for kind, value in bound if kind == "value" and isinstance(value, ast.Name)]
+        self._add(owner, name.id, "opaque")
+        for source in aliased:
+            self._spoil(source, seen)
+
+    def _spoil_outer(self, declaration: ast.Global | ast.Nonlocal) -> None:
+        """A ``global`` or ``nonlocal`` name can be written from here into a scope further out."""
+        scope = self._scope(declaration)
+        while not isinstance(scope, ast.Module):
+            scope = self._scope(scope)
+            for name in declaration.names:
+                if isinstance(scope, ast.Module) or name in self.bindings.get(scope, {}):
+                    self._add(scope, name, "opaque")
 
     def _scope(self, node: ast.AST) -> ast.AST:
+        """The scope *node* is evaluated in."""
+        skip = False
         while True:
+            skip = skip or node in self.outside
             node = self.parent[node]
             if isinstance(node, _Scopes):
-                return node
+                if not skip:
+                    return node
+                skip = False
 
     def _add(self, scope: ast.AST, name: str, kind: str, value: ast.AST | None = None) -> None:
         self.bindings.setdefault(scope, {}).setdefault(name, []).append((kind, value))
@@ -77,6 +124,10 @@ class _Resolver:
                 self._add(self._scope(node), (alias.asname or alias.name).split(".")[0], "opaque")
         elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
             self._add(self._scope(node), node.id, *self._binding_of(node))
+        elif isinstance(node, _NamedByText) and node.name:
+            self._add(self._scope(node), node.name, "opaque")
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            self._add(self._scope(node), node.rest, "opaque")
 
     def _binding_of(self, name: ast.Name) -> _Binding:
         statement = self.parent[name]
@@ -128,9 +179,15 @@ class _Resolver:
             return self._named(node, self.elements, depth)
         if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp)):
             return self.values(node.elt, depth + 1)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _SAME_ELEMENTS:
+        if isinstance(node, ast.Call) and self._keeps_elements(node.func):
             return self.elements(node.args[0], depth + 1) if len(node.args) == 1 else None
         return None
+
+    def _keeps_elements(self, func: ast.expr) -> bool:
+        """Whether *func* is a built-in that returns its argument's elements, and nothing here rebinds it."""
+        if not (isinstance(func, ast.Name) and func.id in _SAME_ELEMENTS):
+            return False
+        return func.id not in self.bindings.get(self._owner(func), {})
 
     def _named(self, name: ast.Name, read, depth: int) -> list[str] | None:
         """What *name* holds: *read* reads an assigned value, and a loop target takes its iterable's elements."""
