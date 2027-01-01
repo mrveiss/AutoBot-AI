@@ -21,6 +21,8 @@ _REPO_ROOT = str(Path(__file__).parent)
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
+from repo_tests.backend_trees_apart import refuse_both_backends  # noqa: E402
+
 from autobot_shared.log_flood import get_flood_filter  # noqa: E402  (needs the path entry above)
 
 # The test profile serves the frontend from the Vite dev server (#19326), whatever environment a
@@ -36,6 +38,11 @@ os.environ.setdefault("AUTOBOT_FRONTEND_SERVED_BY", "vite")
 _RUN_LOGS_DIR = None if os.environ.get("AUTOBOT_LOGS_DIR") else tempfile.mkdtemp(prefix="autobot-logs-")
 if _RUN_LOGS_DIR:
     os.environ["AUTOBOT_LOGS_DIR"] = _RUN_LOGS_DIR
+
+
+def pytest_addoption(parser, pluginmanager) -> None:
+    """Stop a run that would collect both backends, before either one's conftest loads (#13358)."""
+    refuse_both_backends(pluginmanager.get_plugin("pytestconfig"))
 
 
 @pytest.fixture(autouse=True)

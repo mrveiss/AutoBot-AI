@@ -21,12 +21,20 @@ Usage:
 
 import argparse
 import asyncio
+import configparser
 import json
+import re
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from autobot_shared.paths import scrubbed_git_env
+# Run as a script, only scripts/ is on the path; repo_tests is reached from the root.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from repo_tests.backend_trees_apart import BACKEND_TREES  # noqa: E402
+
+from autobot_shared.paths import scrubbed_git_env  # noqa: E402
 
 REPO = "mrveiss/AutoBot-AI"
 MAX_FIX_ITERATIONS = 5
@@ -101,37 +109,68 @@ def git_commit(worktree: Path, message: str, files: list[str] | None = None) -> 
 # ---------------------------------------------------------------------------
 
 
+class SuiteDidNotRun(RuntimeError):
+    """A full-suite run that could not collect or finish: its result says nothing about the code."""
+
+
+#: pytest exit codes that are a verdict: passed, tests failed, none collected.
+_VERDICT_EXIT_CODES = (0, 1, 5)
+_OUTPUT_TAIL = 3000
+
+
+def _pytest(worktree: Path, *args: str) -> subprocess.CompletedProcess:
+    cmd = ["python3", "-m", "pytest", "-q", "--no-header", *args]
+    return subprocess.run(cmd, capture_output=True, text=True, cwd=worktree)
+
+
+def _suite_groups(worktree: Path) -> list[list[str]]:
+    """``testpaths`` as one group per backend tree and one for the rest: both backends never share a run (#13358)."""
+    ini = configparser.ConfigParser(interpolation=None)
+    ini.read(worktree / "pytest.ini", encoding="utf-8")
+    rest = [path for path in ini["pytest"]["testpaths"].split() if path not in BACKEND_TREES]
+    return [*([tree] for tree in BACKEND_TREES), rest]
+
+
+def _run_full_suite(worktree: Path, *options: str) -> tuple[bool, str]:
+    """Run every group; (passed, joined output). ``SuiteDidNotRun`` when a group gave no verdict."""
+    passed, outputs = True, []
+    for roots in _suite_groups(worktree):
+        result = _pytest(worktree, *options, *roots)
+        output = result.stdout + result.stderr
+        # Under -x a module that fails to import ends with exit code 1, so the text is read too.
+        if result.returncode not in _VERDICT_EXIT_CODES or "ERROR collecting " in output:
+            raise SuiteDidNotRun(
+                f"pytest {' '.join(roots)} gave no verdict (exit {result.returncode}):\n{output[-_OUTPUT_TAIL:]}"
+            )
+        passed = passed and result.returncode != 1
+        outputs.append(output)
+    return passed, "\n".join(outputs)
+
+
+def _failed_ids(output: str) -> set[str]:
+    """Node IDs of the short summary's FAILED and ERROR lines (a captured log line pads its level, so is not one)."""
+    return set(re.findall(r"^(?:FAILED|ERROR) (\S+)", output, re.MULTILINE))
+
+
 def run_pytest(worktree: Path, test_path: str | None = None) -> tuple[bool, str]:
-    cmd = ["python3", "-m", "pytest", "-x", "--tb=short", "-q", "--no-header"]
-    if test_path:
-        cmd.append(test_path)
-    result = subprocess.run(cmd, capture_output=True, text=True, cwd=worktree)
+    if not test_path:
+        return _run_full_suite(worktree, "-x", "--tb=short")
+    result = _pytest(worktree, "-x", "--tb=short", test_path)
     return result.returncode == 0, result.stdout + result.stderr
 
 
 def run_pytest_baseline(worktree: Path) -> set[str]:
-    """Run full suite without -x; return set of FAILED test node IDs."""
-    cmd = ["python3", "-m", "pytest", "--tb=no", "-q", "--no-header"]
-    result = subprocess.run(cmd, capture_output=True, text=True, cwd=worktree)
-    failures: set[str] = set()
-    for line in (result.stdout + result.stderr).splitlines():
-        if line.startswith("FAILED "):
-            failures.add(line.split()[1])
-    return failures
+    """Run full suite without -x; return set of FAILED and ERROR test node IDs."""
+    _, output = _run_full_suite(worktree, "--tb=no")
+    return _failed_ids(output)
 
 
 def has_new_failures(worktree: Path, baseline: set[str]) -> tuple[bool, str]:
     """Return (has_regressions, output). True only if failures grew beyond baseline."""
-    cmd = ["python3", "-m", "pytest", "--tb=short", "-q", "--no-header"]
-    result = subprocess.run(cmd, capture_output=True, text=True, cwd=worktree)
-    output = result.stdout + result.stderr
-    if result.returncode == 0:
+    passed, output = _run_full_suite(worktree, "--tb=short")
+    if passed:
         return False, output
-    current: set[str] = set()
-    for line in output.splitlines():
-        if line.startswith("FAILED "):
-            current.add(line.split()[1])
-    new = current - baseline
+    new = _failed_ids(output) - baseline
     return bool(new), output if new else f"[baseline failures only, no regressions]\n{output}"
 
 
