@@ -12,6 +12,7 @@ Extracted from voice_processing_system.py as part of Issue #381 god class refact
 import asyncio
 import logging
 import time
+from importlib.util import find_spec
 from typing import Any, Dict, List, Optional
 
 import numpy as np
@@ -41,6 +42,16 @@ logger = get_logger(__name__)
 
 #: The language a voice command is heard in when the caller names none; the status probe asks about it (#23678).
 DEFAULT_COMMAND_LANGUAGE = "en"
+
+
+def local_unavailable_reason() -> str:
+    """Why local Sphinx recognition cannot run: "not installed" only when pocketsphinx really is not (#24379)."""
+    if find_spec("pocketsphinx") is None:
+        return (
+            "Local recognition is not available: pocketsphinx is not installed, and the install does not "
+            "bring it (it has no package for this Python, #24379)"
+        )
+    return "Local recognition is not available: pocketsphinx is installed but could not run"
 
 
 class SpeechRecognitionEngine:
@@ -359,12 +370,9 @@ class SpeechRecognitionEngine:
         except sr.UnknownValueError:
             return []
         except (ImportError, sr.RequestError) as e:
-            if required:
-                raise ProviderUnavailable(
-                    "Local recognition is not available: pocketsphinx is not installed, and the install does not "
-                    "bring it (it has no package for this Python, #24379)"
-                ) from e
             logger.debug("Sphinx backend unavailable: %s", e)
+            if required:
+                raise ProviderUnavailable(local_unavailable_reason()) from e
             return []
         return [
             {

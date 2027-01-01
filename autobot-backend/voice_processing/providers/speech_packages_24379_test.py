@@ -4,6 +4,7 @@
 
 import sys
 from importlib.util import find_spec
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -32,11 +33,20 @@ async def test_without_the_library_a_provider_is_created_and_not_available(monke
         await provider.transcribe(str(tmp_path / "a.wav"), "en")
 
 
-def test_without_pocketsphinx_the_message_says_the_install_does_not_bring_it(monkeypatch):
+@pytest.mark.asyncio
+async def test_without_pocketsphinx_sphinx_says_the_install_does_not_bring_it(monkeypatch, tmp_path):
+    monkeypatch.setitem(sys.modules, "pocketsphinx", None)
+
+    with pytest.raises(ProviderUnavailable, match="pocketsphinx is not installed, and the install does not bring it"):
+        await SphinxProvider().transcribe(str(tmp_path / "a.wav"), "en")
+
+
+def test_a_pocketsphinx_that_is_installed_but_fails_is_not_called_uninstalled(monkeypatch):
     import speech_recognition as sr
 
-    monkeypatch.setitem(sys.modules, "pocketsphinx", None)
-    silence = sr.AudioData(bytes(3200), 16000, 2)
+    monkeypatch.setattr("voice_processing.speech_recognition.find_spec", lambda name: object())
+    engine = SphinxProvider().engine
+    monkeypatch.setattr(engine.recognizer, "recognize_sphinx", MagicMock(side_effect=sr.RequestError("no model")))
 
-    with pytest.raises(ProviderUnavailable, match="the install does not bring it"):
-        SphinxProvider().engine._try_sphinx_recognition(silence, required=True)
+    with pytest.raises(ProviderUnavailable, match="installed but could not run"):
+        engine._try_sphinx_recognition(sr.AudioData(bytes(3200), 16000, 2), required=True)

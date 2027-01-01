@@ -65,6 +65,11 @@ def test_neither_installer_restates_a_declared_package() -> None:
     assert restated == []
 
 
+def test_the_bare_metal_installer_brings_flac() -> None:
+    """#24379: it does not read the list, and on aarch64 the Google recogniser needs an installed flac."""
+    assert "flac" in _words("autobot-infrastructure/shared/scripts/install-bare-metal.sh")
+
+
 def test_the_image_reads_the_list() -> None:
     assert _image_installs_the_list(_read("docker/backend/Dockerfile"))
 
