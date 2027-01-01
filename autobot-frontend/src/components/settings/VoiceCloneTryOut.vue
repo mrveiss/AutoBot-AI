@@ -24,6 +24,8 @@ import appConfig from '@/config/AppConfig.js'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { appendConsent } from '@/composables/voiceConsentForm'
+import { TEXT_TOO_LONG_CODE } from '@/composables/voiceSocketSentences'
+import { textRefused } from '@/composables/voiceTextLimit'
 import { VOICE_CONSENT_REQUIRED_CODE, type ConsentAttestation } from '@/composables/useVoiceProfiles'
 
 const props = defineProps<{ audio: Blob | null; filename: string; consent: ConsentAttestation | null }>()
@@ -69,9 +71,15 @@ async function play(response: Response, asked: number): Promise<void> {
   source.start()
 }
 
+/** What to show under the button; '' when the shared notice has already said why (#24405). */
 async function refusalKey(response: Response): Promise<string> {
   const body = (await response.json().catch(() => null)) as { detail?: { code?: string } } | null
-  return body?.detail?.code === VOICE_CONSENT_REQUIRED_CODE ? 'voice.errors.consentRequired' : 'voice.tryOut.failed'
+  const code = body?.detail?.code
+  if (code === TEXT_TOO_LONG_CODE) {
+    textRefused()
+    return ''
+  }
+  return code === VOICE_CONSENT_REQUIRED_CODE ? 'voice.errors.consentRequired' : 'voice.tryOut.failed'
 }
 
 async function tryVoice(): Promise<void> {

@@ -9,6 +9,9 @@ import VoiceCloneTryOut from '../VoiceCloneTryOut.vue'
 import type { ConsentAttestation } from '@/composables/useVoiceProfiles'
 
 const callRaw = vi.hoisted(() => vi.fn())
+const textRefused = vi.hoisted(() => vi.fn())
+vi.mock('@/composables/voiceTextLimit', () => ({ textRefused }))
+vi.mock('@/composables/voiceSocketSentences', () => ({ TEXT_TOO_LONG_CODE: 'voice.text_too_long' }))
 vi.mock('@/utils/ApiClient', () => ({ default: { callRaw } }))
 vi.mock('@/config/AppConfig.js', () => ({ default: { getTimeout: () => 120000 } }))
 vi.mock('@/composables/useVoiceProfiles', () => ({ VOICE_CONSENT_REQUIRED_CODE: 'voice.consent_required' }))
@@ -88,6 +91,16 @@ describe('VoiceCloneTryOut (#23397)', () => {
     const wrapper = await ask({ self: true })
 
     await vi.waitFor(() => expect(wrapper.get('[role="alert"]').text()).toBe(en.voice.errors.consentRequired))
+    expect(started).not.toHaveBeenCalled()
+  })
+
+  it('says a text over the limit with the shared notice, not as a failed try (#24405)', async () => {
+    callRaw.mockResolvedValue(new Response('{"detail":{"code":"voice.text_too_long"}}', { status: 413 }))
+    const wrapper = await ask({ self: true })
+
+    await vi.waitFor(() => expect(textRefused).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(wrapper.get('[data-testid="try-voice"]').attributes('disabled')).toBeUndefined())
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     expect(started).not.toHaveBeenCalled()
   })
 })
