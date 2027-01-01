@@ -113,6 +113,10 @@ describe('splitForSpeech (#24405)', () => {
     ])
   })
 
+  it('cuts before a markdown link rather than inside it', () => {
+    expect(splitForSpeech('read the [user guide](x.io) now', 22)).toEqual(['read the', '[user guide](x.io) now'])
+  })
+
   it('does not cut between the two halves of one character', () => {
     expect(splitForSpeech('abc😀d', 4)).toEqual(['abc', '😀d'])
   })

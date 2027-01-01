@@ -67,7 +67,10 @@ function cutToFit(piece: string, limit: number): string[] {
   while (rest.length > limit) {
     const gap = /\s(?=\S*$)/.exec(rest.slice(0, limit + 1))?.index ?? 0
     // No space to cut at: cut at the limit, not between the two halves of one character.
-    const end = gap > 0 ? gap : limit > 1 && /[\uD800-\uDBFF]/.test(rest[limit - 1]) ? limit - 1 : limit
+    let end = gap > 0 ? gap : limit > 1 && /[\uD800-\uDBFF]/.test(rest[limit - 1]) ? limit - 1 : limit
+    // A markdown link is not halved where it fits a part of its own: the server could not read either half.
+    const link = rest.lastIndexOf('[', end - 1)
+    if (link > 0 && insideLink(rest.slice(link, end))) end = link
     cut.push(rest.slice(0, end))
     rest = rest.slice(end).trimStart()
   }

@@ -3,9 +3,9 @@
   "cases": [
     {
       "name": "link text, inline code, emphasis, heading, quote and list markers",
-      "text": "## Setup\n> Note: **read** the [guide](https://x.io/g) first.\n- run `make` _now_\n1. done ~~old~~",
-      "page": "## Setup\n> Note: **read** the [guide](https://x.io/g) first.\n- run `make` _now_\n1. done ~~old~~",
-      "spoken": "Setup Note: read the guide first. run make now done old"
+      "text": "## Setup\n> Note: **read** the [guide](https://x.io/g) first.\n- run `make` _now_\n1. done ~~old~~\n2. next",
+      "page": "## Setup\n> Note: **read** the [guide](https://x.io/g) first.\n- run `make` _now_\n1. done ~~old~~\n2. next",
+      "spoken": "Setup Note: read the guide first. run make now done old next"
     },
     {
       "name": "a missing space at a sentence join",
@@ -180,6 +180,72 @@
       "text": "```\nsecret()\n```",
       "page": "",
       "spoken": ""
+    },
+    {
+      "name": "a year in bold keeps its number",
+      "text": "**2024.** gadā",
+      "page": "**2024.** gadā",
+      "spoken": "2024. gadā"
+    },
+    {
+      "name": "an ordinal in bold keeps its number",
+      "text": "**3.** vieta",
+      "page": "**3.** vieta",
+      "spoken": "3. vieta"
+    },
+    {
+      "name": "a year at the start of a sentence",
+      "text": "2024. gadā bija",
+      "page": "2024. gadā bija",
+      "spoken": "2024. gadā bija"
+    },
+    {
+      "name": "another script's digits are not a list number",
+      "text": "۱۳۹۹. سال",
+      "page": "۱۳۹۹. سال",
+      "spoken": "۱۳۹۹. سال"
+    },
+    {
+      "name": "slash-joined words stay: e-pasts/tālrunis/adrese",
+      "text": "e-pasts/tālrunis/adrese",
+      "page": "e-pasts/tālrunis/adrese",
+      "spoken": "e-pasts/tālrunis/adrese"
+    },
+    {
+      "name": "slash-joined words stay: vīrs/sieva/bērns",
+      "text": "vīrs/sieva/bērns",
+      "page": "vīrs/sieva/bērns",
+      "spoken": "vīrs/sieva/bērns"
+    },
+    {
+      "name": "slash-joined words stay: है/था/होगा",
+      "text": "है/था/होगा",
+      "page": "है/था/होगा",
+      "spoken": "है/था/होगा"
+    },
+    {
+      "name": "a Latvian file name is one name",
+      "text": "Skat plāns.md tagad.",
+      "page": "Skat plāns.md tagad.",
+      "spoken": "Skat a file path tagad."
+    },
+    {
+      "name": "a file name against another script",
+      "text": "打开main.py",
+      "page": "打开main.py",
+      "spoken": "打开a file path"
+    },
+    {
+      "name": "an address against another script",
+      "text": "见www.example.org",
+      "page": "见www.example.org",
+      "spoken": "见a link"
+    },
+    {
+      "name": "a link address with brackets",
+      "text": "Read [docs](https://x.io/?f[0]=1) now.",
+      "page": "Read [docs](https://x.io/?f[0]=1) now.",
+      "spoken": "Read docs now."
     }
   ]
 }

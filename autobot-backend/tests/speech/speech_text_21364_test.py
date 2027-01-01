@@ -40,6 +40,12 @@ def test_one_mark_uncovering_another_is_settled(text) -> None:
     assert speech_text.shape(once, _EN) == once
 
 
+def test_an_indented_first_line_is_said_and_a_block_after_a_blank_line_is_not() -> None:
+    assert speech_text.shape("    Hello there.", _EN) == "Hello there."
+    assert speech_text.shape("    Hello there.\n    And again.", _EN) == "Hello there. And again."
+    assert speech_text.shape("\n    secret()", _EN) == ""
+
+
 def test_the_words_are_the_request_language_s() -> None:
     assert speech_text.shape("Skat www.x.io", speech_text.placeholders("lv-LV")) == "Skat saite"
 
