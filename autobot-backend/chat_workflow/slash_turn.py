@@ -13,12 +13,13 @@ message or the request body's ``context`` is read for it.
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
 from typing import List
 
 from async_chat_workflow import WorkflowMessage
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.logging_manager import get_logger
-from slash_command_handler import SlashCommandResult, get_slash_command_handler
+from slash_command_handler import SlashCommandResult, assessment_caller, get_slash_command_handler
 from slash_secrets_command import SecretsCommand, masked_chat_text, secrets_command_args
 
 logger = get_logger(__name__)
@@ -63,6 +64,16 @@ async def handle_slash_command(session_id: str, message: str, workflow_messages:
     result = await get_slash_command_handler().execute(message, chat_id=session_id)
     async for item in _reply(session_id, result, workflow_messages):
         yield item
+
+
+@contextmanager
+def command_caller(auth_scope: dict | None):
+    """For this turn, the assessment commands see the request of the person who sent it."""
+    token = assessment_caller.set((auth_scope or {}).get(HTTP_REQUEST_SCOPE_KEY))
+    try:
+        yield
+    finally:
+        assessment_caller.reset(token)
 
 
 async def secrets_turn(manager, session_id: str, message: str, auth_scope: dict | None):

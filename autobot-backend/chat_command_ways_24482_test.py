@@ -10,6 +10,7 @@ history write is reached. The workflow routes themselves are covered in ``slash_
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 from types import SimpleNamespace
@@ -281,28 +282,39 @@ async def test_the_ai_stack_integration_chat_passes_no_value_on(monkeypatch):
 
 
 async def test_the_shared_turns_take_a_line_that_only_begins_like_a_command(no_turn):
+    # the AI Stack turn words a failure inside it as a 500, so the pipeline's own call is what is asserted
     with pytest.raises(_Reached):
         await chat_api.process_chat_message(_message(_PATH_LINE), MagicMock(), MagicMock(), None, None, {}, "r")
-    with pytest.raises(_Reached):
+    with pytest.raises(HTTPException):
         await chat_api.process_ai_stack_chat_message(_message(_PATH_LINE), MagicMock(), None, {}, "r")
     with pytest.raises(_Reached):
         await chat_streaming.stream_chat_response(_message(_PATH_LINE), MagicMock(), MagicMock(), "r")
 
+    chat_api._execute_ai_stack_chat_pipeline.assert_awaited_once()
 
-async def test_compare_and_the_embed_widget_take_it(monkeypatch):
-    monkeypatch.setattr(chat_compare, "_get_compare_interface", _unreachable())
+
+async def test_compare_takes_it(monkeypatch):
+    interface = _unreachable()
+    monkeypatch.setattr(chat_compare, "_get_compare_interface", interface)
+    body = CompareRequest(prompt=_PATH_LINE, models=["a/m"])
+
+    with contextlib.suppress(HTTPException, _Reached):  # the route words what fails inside it
+        await chat_compare.compare_models(body, MagicMock(), current_user=_ADMIN)
+
+    interface.assert_awaited_once()
+
+
+def test_the_embed_widget_takes_it(monkeypatch):
+    service = _unreachable()
     monkeypatch.setattr(chat_embed, "_check_embed_origin", lambda _request: None)
     monkeypatch.setattr(chat_embed._embed_rate_limiter, "acquire", AsyncMock(return_value=True))
-    monkeypatch.setattr(chat_embed, "_get_llm_service", _unreachable())
+    monkeypatch.setattr(chat_embed, "_get_llm_service", service)
     app = FastAPI()
     app.include_router(chat_embed.router)
 
-    with pytest.raises(_Reached):
-        await chat_compare.compare_models(
-            CompareRequest(prompt=_PATH_LINE, models=["a/m"]), MagicMock(), current_user=_ADMIN
-        )
-    with pytest.raises(_Reached):
-        TestClient(app).post("/chats/embed/message", json={"message": _PATH_LINE})
+    TestClient(app, raise_server_exceptions=False).post("/chats/embed/message", json={"message": _PATH_LINE})
+
+    service.assert_awaited_once()
 
 
 async def test_the_overseer_and_the_event_socket_take_it(monkeypatch):

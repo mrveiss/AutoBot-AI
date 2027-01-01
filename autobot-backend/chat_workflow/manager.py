@@ -88,7 +88,7 @@ from .prompt_window import chat_request_options, note_prompt_eval
 from .reasoning_kwargs import build_reasoning_api_kwargs
 from .session_handler import SessionHandlerMixin
 from .session_role import resolve_auth_role, stamp_verified_identity
-from .slash_turn import handle_slash_command, secrets_turn
+from .slash_turn import command_caller, handle_slash_command, secrets_turn
 from .thought_markers import detect_content_type, find_last_tag_positions, find_new_segment_start, may_change_segment
 from .tool_handler import ToolHandlerMixin
 from .turn_control import TURN_ENDS, LlmCallTimeout, capped_llm_post, failed_turn, stream_graph_turn, stream_legacy_turn
@@ -3513,7 +3513,7 @@ before summarizing.
         context = await self._apply_session_role(session_id, context, auth_role, auth_scope)
         self._active_streams += 1
         try:
-            with llm_principal_scope_for(auth_scope):  # #19241: this turn's signed-in provider tokens, reset after
+            with llm_principal_scope_for(auth_scope), command_caller(auth_scope):  # #19241 tokens, #24482 caller
                 try:
                     async with aclosing(self._process_via_graph(session_id, message, context)) as graph_stream:
                         async for msg in graph_stream:

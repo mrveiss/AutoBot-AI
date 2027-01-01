@@ -24,10 +24,11 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER
 from autobot_shared.security.failure_description import describe_failure
 from slash_command_handler import Command, CommandType, SlashCommandResult
+from slash_command_text import command_text
 
 logger = get_logger(__name__)
 
-_SECRETS_COMMAND = re.compile(r"^\s*/secrets?(?:@\w+)?(?!\S)(?P<args>.*)$", re.IGNORECASE | re.DOTALL)
+_SECRETS_COMMAND = re.compile(r"^/secrets?(?:@\w+)?(?!\S)(?P<args>.*)$", re.IGNORECASE | re.DOTALL)
 _SECRET_TYPES = ("ssh_key", "password", "api_key", "token", "certificate", "database_url", "other")
 _SUBCOMMANDS = ("list", "types", "add", "show", "delete", "transfer")
 _TARGETS = ("to-general", "to-chat")
@@ -51,7 +52,7 @@ _FAILED = {
 
 def secrets_command_args(message: str) -> str | None:
     """What follows ``/secrets`` (or ``/secret``), "" when nothing does; None when *message* is another one."""
-    match = _SECRETS_COMMAND.match(message) if isinstance(message, str) else None
+    match = _SECRETS_COMMAND.match(command_text(message)) if isinstance(message, str) else None
     return None if match is None else match.group("args").strip()
 
 

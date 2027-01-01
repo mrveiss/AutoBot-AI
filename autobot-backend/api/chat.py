@@ -24,6 +24,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from api.chat_admission import admitted_content, require_own_chat
 from api.chat_citations import retrieve_citations
 from api.chat_memory_cleanup import memory_cleanup_of
 from api.chat_response_metadata import ai_stack_reply_metadata, reply_metadata_of, thinking_metadata_of
@@ -951,6 +952,7 @@ async def send_message(
         raise ValidationError("Message content cannot be empty", client_message="Message content cannot be empty")
 
     # Get dependencies from request state
+    await require_own_chat(message, request)  # #24482
     chat_history_manager = get_chat_history_manager(request)
     llm_service = get_llm_service()
     memory_interface = get_memory_interface(request)
@@ -1035,7 +1037,7 @@ async def stream_message(
 
     # Get dependencies from request state
     chat_history_manager = get_chat_history_manager(request)
-    llm_service, message.content = get_llm_service(), scan_chat_message(message.content, message.session_id)
+    llm_service, message.content = get_llm_service(), await admitted_content(message, request, scan_chat_message)
 
     author_id = current_user.get("user_id") if current_user else None
     return await stream_chat_response(message, chat_history_manager, llm_service, request_id, author_id)
@@ -2227,7 +2229,7 @@ async def chat_ai_stack(
 
     Issue #744: Requires authenticated user.
     """
-    request_id, message.content = generate_request_id(), scan_chat_message(message.content, message.session_id)
+    request_id, message.content = generate_request_id(), await admitted_content(message, request, scan_chat_message)
 
     try:
         # Validate message content
@@ -2291,7 +2293,7 @@ async def stream_ai_stack_chat(
 
     Issue #744: Requires authenticated user.
     """
-    request_id, message.content = generate_request_id(), scan_chat_message(message.content, message.session_id)
+    request_id, message.content = generate_request_id(), await admitted_content(message, request, scan_chat_message)
 
     return StreamingResponse(
         _generate_ai_stack_stream(message, request, request_id, preferences),

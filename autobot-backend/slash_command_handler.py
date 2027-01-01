@@ -27,15 +27,25 @@ Updated: 2025-12-06 - Refactored to fix Feature Envy with Command pattern
 import asyncio
 import re
 from abc import ABC, abstractmethod
+from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.singleton_factory import lazy_singleton
+from slash_command_text import command_text
 
 logger = get_logger(__name__)
+
+ASSESSMENT_REFUSED = (
+    "❌ The chat's assessment commands follow the same rules as their page; nothing was read or changed."
+)
+ASSESSMENT_FAILED = "❌ The assessment command failed. The reason is in the server log."
+#: The request of the person whose chat turn is running; None (no signed-in request) is not admitted.
+assessment_caller: ContextVar = ContextVar("slash_assessment_caller", default=None)
 
 # Issue #380: Module-level cached category info to avoid repeated dict creation
 _CATEGORY_INFO: Dict[str, str] = {
@@ -455,7 +465,7 @@ class ScanCommand(Command):
             return SlashCommandResult(
                 success=False,
                 command_type=CommandType.SCAN,
-                content=f"❌ Failed to create assessment: {e}\n\nPlease check the logs for details.",
+                content=ASSESSMENT_FAILED,
             )
 
     def _show_usage(self) -> SlashCommandResult:
@@ -595,7 +605,7 @@ class SecurityCommand(Command):
             return SlashCommandResult(
                 success=False,
                 command_type=CommandType.SECURITY,
-                content=f"❌ Security command failed: {e}",
+                content=ASSESSMENT_FAILED,
             )
 
     def _show_usage(self) -> SlashCommandResult:
@@ -980,9 +990,9 @@ class SlashCommandHandler:
         Returns:
             True if the message starts with '/' and matches command pattern
         """
-        if not message or not message.strip():
+        if not message or not command_text(message):
             return False
-        return bool(self._command_pattern.match(message.strip()))
+        return bool(self._command_pattern.match(command_text(message)))
 
     def parse_command(self, message: str) -> tuple:
         """
@@ -994,7 +1004,7 @@ class SlashCommandHandler:
         Returns:
             Tuple of (CommandType, argument_string or None)
         """
-        match = self._command_pattern.match(message.strip())
+        match = self._command_pattern.match(command_text(message))
         if not match:
             return CommandType.UNKNOWN, None
 
@@ -1052,8 +1062,8 @@ class SlashCommandHandler:
             CommandType.DOCS: lambda args: DocsCommand(args, self.docs_base_path, self.doc_categories),
             CommandType.HELP: lambda args: HelpCommand(),
             CommandType.STATUS: lambda args: StatusCommand(),
-            CommandType.SCAN: lambda args: ScanCommand(args),
-            CommandType.SECURITY: lambda args: SecurityCommand(args),
+            CommandType.SCAN: lambda args: _AssessmentCommand(ScanCommand(args), CommandType.SCAN),
+            CommandType.SECURITY: lambda args: _AssessmentCommand(SecurityCommand(args), CommandType.SECURITY),
             CommandType.SECRETS: lambda args: _secrets_command(args, chat_id),
         }
 
@@ -1073,6 +1083,25 @@ class SlashCommandHandler:
         if cmd_type in factories:
             return factories[cmd_type](args)
         return UnknownCommand()
+
+
+class _AssessmentCommand(Command):
+    """``/scan`` and ``/security`` run for whoever their REST routes admit, and for nobody else."""
+
+    def __init__(self, command: Command, command_type: CommandType):
+        self.command = command
+        self.command_type = command_type
+
+    async def execute(self) -> SlashCommandResult:
+        from auth_middleware import check_admin_permission
+
+        request = assessment_caller.get()
+        try:
+            if request is not None and await check_admin_permission(request):
+                return await self.command.execute()
+        except Exception as exc:  # noqa: BLE001 -- a caller that cannot be established is not admitted
+            logger.warning("Assessment command refused: %s", describe_failure(exc))
+        return SlashCommandResult(success=False, command_type=self.command_type, content=ASSESSMENT_REFUSED)
 
 
 def _secrets_command(args: str | None, chat_id: str | None) -> Command:

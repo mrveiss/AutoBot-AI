@@ -50,6 +50,13 @@ def commands_refused(*texts: Any) -> str | None:
     return COMMANDS_UNAVAILABLE if any(is_known_command(text) for text in texts) else None
 
 
+def refuse_command(*texts: Any) -> None:
+    """400 when one of *texts* is a command AutoBot has."""
+    refused = commands_refused(*texts)
+    if refused:
+        raise HTTPException(status_code=400, detail=refused)
+
+
 def command_reply(shape: type, message: Any) -> Any:
     """The answer to a chat message that is a command, as a *shape* reply; None for an ordinary message."""
     if not is_known_command(message.content):
@@ -96,14 +103,14 @@ def guard_client_turns(turns: Sequence[Any]) -> None:
         raise HTTPException(status_code=400, detail=COMMANDS_UNAVAILABLE)
 
 
-def _masked_input(value: Any) -> Any:
+def masked_model_input(value: Any) -> Any:
     """*value* with every ``/secrets`` command among its strings masked."""
     if isinstance(value, str):
         return masked_chat_text(value)
     if isinstance(value, list):
-        return [_masked_input(item) for item in value]
+        return [masked_model_input(item) for item in value]
     if isinstance(value, dict):
-        return {key: _masked_input(item) for key, item in value.items()}
+        return {key: masked_model_input(item) for key, item in value.items()}
     return value
 
 
@@ -112,11 +119,9 @@ def guard_client_chat(request: Any) -> None:
 
     A ``/secrets`` command in the context or history is masked before either is passed on.
     """
-    refused = commands_refused(request.message)
-    if refused:
-        raise HTTPException(status_code=400, detail=refused)
-    request.context = _masked_input(request.context)
-    request.chat_history = _masked_input(request.chat_history)
+    refuse_command(request.message)
+    request.context = masked_model_input(request.context)
+    request.chat_history = masked_model_input(request.chat_history)
 
 
 def _typed_secret(message: Any) -> bool:
@@ -132,7 +137,9 @@ def _masked(message: Any, kept: set) -> Any:
     """*message* with its command masked, unless the history already holds exactly this text."""
     if not _typed_secret(message) or message_text(message) in kept:
         return message
-    line = masked_chat_text(message_text(message))
+    text = message_text(message)
+    named = masked_chat_text(text, named=True)  # the turn stores this one when the name was a secret's
+    line = named if named in kept else masked_chat_text(text)
     return {**message, **{key: line for key in ("text", "content") if key in message}}
 
 

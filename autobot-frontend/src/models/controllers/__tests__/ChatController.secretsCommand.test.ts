@@ -21,6 +21,10 @@ import { ChatController } from '../ChatController'
 import { useChatStore } from '@/stores/useChatStore'
 import { COMMAND_WORDS, SECRETS_PLACEHOLDER, isChatCommand, isSecretsCommand, shownText } from '@/utils/chatCommand'
 
+const BACKEND = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../../autobot-backend')
+const backendFile = (name: string) => readFileSync(resolve(BACKEND, name), 'utf-8')
+// the table the server's test runs too
+const CASES: { text: string; secrets: boolean; known: boolean }[] = JSON.parse(backendFile('chat_command_cases_24482.json'))
 const VALUE = 'x'.repeat(16)
 const TYPED = `/secrets add db password ${VALUE}`
 const KEPT = '/secrets add db password **********'
@@ -83,15 +87,24 @@ describe('a /secrets message in the browser (#24482)', () => {
     expect(userTexts()).toEqual([SECRETS_PLACEHOLDER])
   })
 
-  it('is told apart from an ordinary message', () => {
-    expect([isSecretsCommand('/SECRET list'), isChatCommand('/Help'), isChatCommand('/etc/hosts')]).toEqual([true, true, false])
-    expect([isChatCommand('/tmp is full'), isChatCommand('/init the project')]).toEqual([false, false])
+  it('updates only the message of this send', async () => {
+    const other = store.addMessage({ content: SECRETS_PLACEHOLDER, sender: 'user', status: 'error' }, store.currentSessionId!)
+    m.sendMessage.mockImplementation(async () => streamed())
+    await chat.sendMessage(TYPED)
+    expect(userTexts()).toEqual([SECRETS_PLACEHOLDER, KEPT])
+    expect(store.currentSession!.messages.find((x) => x.id === other)!.content).toBe(SECRETS_PLACEHOLDER)
+  })
+
+  it.each(CASES)('reads $text as the server does', ({ text, secrets, known }) => {
+    expect([isSecretsCommand(text), isChatCommand(text)]).toEqual([secrets, known])
+  })
+
+  it('shows an ordinary message as typed', () => {
     expect(shownText('about my secrets')).toBe('about my secrets')
   })
 
   it("knows the same command words as the server's parse_command", () => {
-    const here = dirname(fileURLToPath(import.meta.url))
-    const handler = readFileSync(resolve(here, '../../../../../autobot-backend/slash_command_handler.py'), 'utf-8')
+    const handler = backendFile('slash_command_handler.py')
     const words = [...handler.matchAll(/^\s+"(\w+)": CommandType\.\w+,$/gm)].map((found) => found[1])
     expect([...COMMAND_WORDS].sort()).toEqual(words.sort())
   })
