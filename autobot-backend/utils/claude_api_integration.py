@@ -24,13 +24,13 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Dict, List
 
-from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config as _ssot_config
 from constants.threshold_constants import RetryConfig, TimingConstants
 from utils.async_initializable import AsyncInitializable
 
 from .conversation_rate_limiter import ConversationRateLimiter
+from .degradation_cache import NoSenderError, RateLimitedError, Sender
 from .graceful_degradation import GracefulDegradationManager
 from .payload_optimizer import PayloadOptimizer
 from .request_batcher import (
@@ -91,6 +91,7 @@ class ClaudeAPIConfig:
     todowrite_consolidation_window: int = 30
     todowrite_similarity_threshold: float = 0.8
     pattern_analysis_interval: int = 300
+    send: Sender | None = None  # sends one prompt to the model; without it a request is refused (#24527)
 
 
 @dataclass
@@ -272,8 +273,6 @@ class ClaudeAPIBatchManager:
         if can_proceed:
             return True
         await self._increment_metric("rate_limit_hits")
-        async with self._lock:
-            self._metrics.conversation_crashes_prevented += 1
         return False
 
     async def _optimize_payload_if_enabled(self, content: str) -> str:
@@ -344,7 +343,7 @@ class ClaudeAPIBatchManager:
         timeout: float = _ssot_config.timeout.default_request,
         metadata: Dict[str, Any] = None,
     ) -> str:
-        """Submit a request for processing with batching optimization (thread-safe)."""
+        """Submit a request (thread-safe). At the rate limit it raises ``RateLimitedError``."""
         if not self.is_running:
             await self.start()
 
@@ -353,12 +352,8 @@ class ClaudeAPIBatchManager:
 
         try:
             if not await self._check_and_apply_rate_limit():
-                # Attempt graceful degradation before hard-failing
-                if self.degradation_manager:
-                    fallback = await self.degradation_manager.handle_request(content, {"type": context_type})
-                    if fallback.success:
-                        return str(fallback.response)
-                raise Exception("Rate limit exceeded")
+                await self._increment_metric("conversation_crashes_prevented")
+                raise RateLimitedError("Rate limit reached; the request was not sent")
 
             # Issue #10945: route through the structured LLMRequest path so
             # payload-mutation and (below) the batcher operate on the same
@@ -412,7 +407,7 @@ class ClaudeAPIBatchManager:
                 if ok:
                     count += 1
             if count:
-                return {"status": "optimized", "todos_queued": count}
+                return {"status": "queued", "todos_queued": count, "todos_not_queued": len(todos) - count}
 
         # Fallback: submit as plain text
         content = "\n".join(t.get("content", "") for t in todos)
@@ -456,9 +451,10 @@ class ClaudeAPIBatchManager:
         return result
 
     async def _process_individual_request(self, content: str, timeout: float) -> str:
-        """Process request individually (integration point for real Claude API client)."""
-        await asyncio.sleep(TimingConstants.DEBOUNCE_INTERVAL_S)
-        return f"Mock response to: {content[:50]}..."
+        """Send one request with the injected sender; refuses when there is none (#24527)."""
+        if self.config.send is None:
+            raise NoSenderError("No sender is wired, so the request cannot be answered")
+        return await asyncio.wait_for(self.config.send(content), timeout)
 
     async def _update_response_time_metric(self, response_time: float):
         """Update rolling-average response time metric (thread-safe)."""
@@ -723,28 +719,15 @@ class AutoBotClaudeAPIAdapter(AsyncInitializable):
         await self.ensure_initialized()
         return await self.manager.submit_todowrite(todos)
 
-    async def _rate_limit_gate(self, content_for_degradation: str, context_type: str) -> bool:
-        """Return True if the send may proceed; apply degradation + warn when blocked.
+    async def _rate_limit_gate(self, context_type: str) -> bool:
+        """Return True if the send may proceed; record the limit and warn when it is reached.
 
-        Shared by ``optimize_for_send`` and ``optimize_request`` (#10945) so the
-        rate-limit-check + graceful-degradation flow isn't duplicated between
-        the flat-string and structured entrypoints.
+        Shared by ``optimize_for_send`` and ``optimize_request`` (#10945). It asks
+        for no answer: the caller sends the original payload itself (#24527).
         """
         await self.manager._increment_metric("total_requests")
         if await self.manager._check_and_apply_rate_limit():
             return True
-        if self.manager.degradation_manager:
-            try:
-                fallback = await self.manager.degradation_manager.handle_request(
-                    content_for_degradation, {"type": context_type}
-                )
-                if fallback.success:
-                    logger.debug(
-                        "Claude adapter: graceful degradation applied for context=%s",
-                        context_type,
-                    )
-            except Exception as _deg_err:
-                logger.debug("Degradation manager error (ignored): %s", _deg_err)
         logger.warning(
             "Claude adapter: rate limit exceeded for context=%s; " "proceeding with original payload (fail-safe)",
             context_type,
@@ -760,9 +743,9 @@ class AutoBotClaudeAPIAdapter(AsyncInitializable):
 
         Called by provider implementations (e.g. AnthropicProvider) before
         dispatching to the upstream API.  Returns the (possibly optimized)
-        content string.  When rate-limited and graceful degradation is not
-        available, logs a warning and returns the original content so the
-        caller's normal send path proceeds (fail-safe, not fail-closed).
+        content string.  When rate-limited, logs a warning and returns the
+        original content so the caller's normal send path proceeds (fail-safe,
+        not fail-closed).
 
         Issue #10849: wires live outbound Claude requests through the adapter's
         optimization pipeline (rate-limiter, payload optimizer, metric recording).
@@ -773,7 +756,7 @@ class AutoBotClaudeAPIAdapter(AsyncInitializable):
         await self.ensure_initialized()
         if not self.manager or not self.manager.is_running:
             return content
-        if not await self._rate_limit_gate(content, context_type):
+        if not await self._rate_limit_gate(context_type):
             return content
         optimized = await self.manager._optimize_payload_if_enabled(content)
         if self.manager.rate_limiter:
@@ -799,7 +782,7 @@ class AutoBotClaudeAPIAdapter(AsyncInitializable):
         if not self.manager or not self.manager.is_running:
             return request
         combined = " ".join(m.get("content", "") for m in request.messages if isinstance(m, dict))
-        if not await self._rate_limit_gate(combined, context_type):
+        if not await self._rate_limit_gate(context_type):
             return request
         request.messages = await self.manager._optimize_messages_if_enabled(request.messages)
         if self.manager.rate_limiter:
@@ -875,43 +858,3 @@ async def get_autobot_claude_adapter(
 # Backward-compatible module-level name; instance is NOT initialized until first await.
 # Use `await get_autobot_claude_adapter()` for production code.
 autobot_claude_adapter: "AutoBotClaudeAPIAdapter" | None = None
-
-
-# ---------------------------------------------------------------------------
-# Example usage
-# ---------------------------------------------------------------------------
-
-
-async def main():
-    """Example usage of the Claude API integration."""
-    config = ClaudeAPIConfig(
-        max_batch_size=3,
-        time_window=1.0,
-        enable_batching=True,
-        enable_rate_limiting=True,
-        enable_payload_optimization=True,
-    )
-
-    async with ClaudeAPIContextManager(config) as manager:
-        response1 = await manager.submit_request(
-            "Explain Python decorators",
-            priority=RequestPriority.HIGH,
-            context_type="documentation",
-        )
-        logger.debug("Response 1: %s", response1)
-
-        requests = [
-            {"content": "What is a lambda function?", "context_type": "documentation"},
-            {"content": "Explain list comprehensions", "context_type": "documentation"},
-            {"content": "How do generators work?", "context_type": "documentation"},
-        ]
-        responses = await manager.submit_multiple_requests(requests, parallel=True)
-        for i, response in enumerate(responses):
-            logger.debug("Response %s: %s", i + 2, response)
-
-        metrics = await manager.get_metrics()
-        logger.debug("Metrics: %s", metrics)
-
-
-if __name__ == "__main__":
-    run_or_schedule(main())

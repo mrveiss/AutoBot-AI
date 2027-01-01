@@ -69,6 +69,10 @@ def _get_adapter_sync():
         return None
 
 
+#: Request metadata set by the adapter's own sender: the adapter already counts that request (#24527).
+ADAPTER_SUBMITTED = "submitted_by_claude_adapter"
+
+
 async def _apply_adapter_pre_send(request: LLMRequest, context_type: str) -> None:
     """Route the outbound payload through the adapter's structured pre-send hook.
 
@@ -80,7 +84,7 @@ async def _apply_adapter_pre_send(request: LLMRequest, context_type: str) -> Non
     initialized, or raising leaves ``request`` unchanged.
     """
     adapter = _get_adapter_sync()
-    if adapter is None or not adapter.is_initialized:
+    if adapter is None or not adapter.is_initialized or request.metadata.get(ADAPTER_SUBMITTED):
         return
     try:
         await adapter.optimize_request(request, context_type=context_type)
@@ -192,7 +196,7 @@ async def _record_adapter_send(
     adapter: Any, context_type: str, request: LLMRequest, response_time: float, error: str | None = None
 ) -> None:
     """Adapter post-send metric recording (#10849); best-effort, never raises."""
-    if adapter is None or not adapter.is_initialized:
+    if adapter is None or not adapter.is_initialized or request.metadata.get(ADAPTER_SUBMITTED):
         return
     outcome: Dict[str, Any] = {"success": error is None}
     if error is not None:

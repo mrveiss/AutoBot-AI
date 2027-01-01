@@ -1608,15 +1608,15 @@ async def _init_claude_api_integration(app: FastAPI) -> None:
 
     Starts ClaudeAPIBatchManager (rate limiting, payload optimization, intelligent
     batching, graceful degradation, TodoWrite optimization, tool pattern analysis)
-    and stores the singleton on app.state so routes and services can import it via
-    ``get_autobot_claude_adapter()``.  NON-CRITICAL: failures are logged and never
-    block startup.
+    and stores the singleton on app.state. NON-CRITICAL: failures are logged and
+    never block startup.
     """
     logger.info("[100%%] Claude API Integration: Initializing...")
     try:
-        from utils.claude_api_integration import get_autobot_claude_adapter
+        from llm_shared.anthropic_send import send_to_anthropic
+        from utils.claude_api_integration import ClaudeAPIConfig, get_autobot_claude_adapter
 
-        adapter = await get_autobot_claude_adapter()
+        adapter = await get_autobot_claude_adapter(ClaudeAPIConfig(send=send_to_anthropic))
         app.state.claude_api_adapter = adapter
         logger.info(
             "[100%%] Claude API Integration: Ready (mode=%s)",

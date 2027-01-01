@@ -12,7 +12,6 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List
 
-from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
 from constants.threshold_constants import CircuitBreakerDefaults, TimingConstants
 from utils.degradation_cache import (
@@ -21,6 +20,8 @@ from utils.degradation_cache import (
     DegradedState,
     FallbackResponse,
     FallbackStrategy,
+    NoSenderError,
+    Sender,
     ServiceHealthLevel,
 )
 
@@ -200,8 +201,12 @@ class GracefulDegradationManager:
             self._monitoring_task = None
         logger.info("Graceful degradation monitoring stopped")
 
-    async def handle_request(self, request: str, context: Dict[str, Any] = None) -> FallbackResponse:
-        """Handle a request with graceful degradation (thread-safe)"""
+    async def handle_request(
+        self, request: str, context: Dict[str, Any] = None, send: Sender | None = None
+    ) -> FallbackResponse:
+        """Send *request* with *send*, or use a fallback when that fails. Without a sender it refuses (#24527)."""
+        if send is None:
+            raise NoSenderError("No sender was given, so the request cannot be answered")
         context = context or {}
         async with self._lock:
             self.metrics["total_requests"] += 1
@@ -209,44 +214,29 @@ class GracefulDegradationManager:
         start_time = time.time()
 
         try:
-            # Try to determine appropriate degradation strategy
-            if degradation_level == DegradationLevel.NORMAL:
-                # In normal operation, this would attempt the actual API call
-                # For this implementation, we'll simulate occasional failures
-                if await self._should_simulate_failure():
-                    raise Exception("Simulated API failure")
-
-                # Simulate successful response
-                await asyncio.sleep(TimingConstants.MICRO_DELAY)
-                response = f"Normal response to: {request[:50]}..."
-
-                # Cache successful response
-                if isinstance(self.strategies[0], CachedResponseStrategy):
-                    await self.strategies[0].cache_response(request, response)
-
-                async with self._lock:
-                    self.metrics["successful_requests"] += 1
-                await self._record_success()
-
-                return FallbackResponse(
-                    content=response,
-                    source="primary_service",
-                    confidence=1.0,
-                    degradation_level=DegradationLevel.NORMAL,
-                )
-
-            else:
-                # Service is degraded, use fallback strategies
+            if degradation_level != DegradationLevel.NORMAL:
                 return await self._use_fallback_strategy(request, context)
-
+            return await self._send_primary(request, send)
         except Exception as e:
             logger.warning("Primary service failed: %s", e)
             await self._record_failure()
             return await self._use_fallback_strategy(request, context)
-
         finally:
             response_time = time.time() - start_time
             await self._update_response_time_metric(response_time)
+
+    async def _send_primary(self, request: str, send: Sender) -> FallbackResponse:
+        """Send to the primary service and count its real answer. Nothing is stored."""
+        response = await send(request)
+        async with self._lock:
+            self.metrics["successful_requests"] += 1
+        await self._record_success()
+        return FallbackResponse(
+            content=response,
+            source="primary_service",
+            confidence=1.0,
+            degradation_level=DegradationLevel.NORMAL,
+        )
 
     async def _use_fallback_strategy(self, request: str, context: Dict[str, Any]) -> FallbackResponse:
         """Use fallback strategies to handle the request (thread-safe)"""
@@ -271,12 +261,6 @@ class GracefulDegradationManager:
             confidence=0.0,
             degradation_level=DegradationLevel.OFFLINE,
         )
-
-    async def _should_simulate_failure(self) -> bool:
-        """Simulate occasional failures for testing"""
-        import random
-
-        return random.random() < 0.1  # nosec B311  # simulated failure rate for testing, not cryptographic
 
     async def _record_success(self):
         """Record a successful request (thread-safe)"""
@@ -455,51 +439,3 @@ async def create_degradation_manager(
     manager = GracefulDegradationManager(cache_dir)
     await manager.start_monitoring()
     return manager
-
-
-# Example usage and testing
-async def main():
-    """Example usage of graceful degradation"""
-    async with GracefulDegradationContext() as manager:
-        # Test normal requests
-        requests = [
-            "Explain Python decorators",
-            "Analyze this code: def hello(): print('world')",  # noqa: print
-            "What is the error in this code?",
-            "How do I create a file in Python?",
-        ]
-
-        logger.debug("Testing graceful degradation...")
-
-        for i, request in enumerate(requests):
-            response = await manager.handle_request(request)
-            logger.debug("\nRequest %s: %s", i + 1, request)
-            logger.debug("Response: %s...", response.content[:100])
-            logger.debug("Source: %s, Confidence: %.2f", response.source, response.confidence)
-            logger.debug("Degradation Level: %s", response.degradation_level.name)
-
-            # Simulate some delay between requests
-            await asyncio.sleep(TimingConstants.SHORT_DELAY)
-
-        # Test forced degradation
-        logger.debug("\n" + "=" * 50)
-        logger.debug("Testing forced degradation levels...")
-
-        await manager.force_degradation_level(DegradationLevel.MINIMAL)
-        response = await manager.handle_request("Test request during minimal degradation")
-        logger.debug("Minimal degradation response: %s", response.content)
-
-        await manager.force_degradation_level(DegradationLevel.EMERGENCY)
-        response = await manager.handle_request("Test request during emergency")
-        logger.debug("Emergency response: %s", response.content)
-
-        # Print final metrics
-        logger.debug("\n" + "=" * 50)
-        logger.debug("Final Metrics:")
-        metrics = await manager.get_metrics()
-        for key, value in metrics.items():
-            logger.debug("  %s: %s", key, value)
-
-
-if __name__ == "__main__":
-    run_or_schedule(main())

@@ -16,7 +16,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Awaitable, Callable, Dict
 
 import aiofiles
 
@@ -24,6 +24,24 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import shared_cache_path
 
 logger = get_logger(__name__)
+
+#: Sends one prompt to a model and returns its answer; raises when it cannot.
+Sender = Callable[[str], Awaitable[str]]
+
+#: Marks a cache entry written from a real answer. Entries without it hold invented text and are never served (#24527).
+CACHE_FORMAT = 2
+
+
+class NoSenderError(RuntimeError):
+    """There is nothing to send the request with, so it gets no answer."""
+
+
+class SendFailedError(RuntimeError):
+    """The model did not answer the request."""
+
+
+class RateLimitedError(RuntimeError):
+    """The request was refused at the rate limit and was not sent."""
 
 
 def response_cache_dir() -> Path:
@@ -146,6 +164,7 @@ class CachedResponseStrategy(FallbackStrategy):
         cache_file = self.cache_dir / f"{cache_key}.json"
 
         cache_data = {
+            "format": CACHE_FORMAT,
             "request": request,
             "content": response,
             "confidence": confidence,
@@ -174,9 +193,7 @@ class CachedResponseStrategy(FallbackStrategy):
                     content = await f.read()
                     cached_data = json.loads(content)
 
-                # Check if cache is still valid
-                age = time.time() - cached_data.get("timestamp", 0)
-                if age <= self.max_cache_age:
+                if self._is_servable(cached_data):
                     return cached_data
             except OSError as e:
                 logger.warning("Failed to read cache file %s: %s", cache_file, e)
@@ -201,9 +218,7 @@ class CachedResponseStrategy(FallbackStrategy):
                         content = await f.read()
                         cached_data = json.loads(content)
 
-                    # Check cache age
-                    age = time.time() - cached_data.get("timestamp", 0)
-                    if age > self.max_cache_age:
+                    if not self._is_servable(cached_data):
                         continue
 
                     # Calculate similarity
@@ -229,6 +244,11 @@ class CachedResponseStrategy(FallbackStrategy):
             logger.warning("Error scanning cache directory: %s", e)
 
         return best_match
+
+    def _is_servable(self, cached_data: Dict[str, Any]) -> bool:
+        """A real answer that is not too old. Older entries stay on disk and are only skipped."""
+        age = time.time() - cached_data.get("timestamp", 0)
+        return cached_data.get("format") == CACHE_FORMAT and age <= self.max_cache_age
 
     def _generate_cache_key(self, request: str) -> str:
         """Generate a cache key for the request"""

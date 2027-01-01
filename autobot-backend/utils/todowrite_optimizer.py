@@ -18,7 +18,6 @@ Key features:
 - Integration with existing Claude API optimization infrastructure
 """
 
-import asyncio
 import difflib
 import hashlib
 import json
@@ -29,7 +28,6 @@ from enum import Enum
 from typing import Any, Dict, List, Set, Tuple
 
 from autobot_shared.logging_manager import get_logger
-from constants.threshold_constants import TimingConstants
 
 logger = get_logger(__name__)
 
@@ -62,8 +60,8 @@ class OptimizedTodoItem:
     priority: int = 5  # 1-10 scale
     tags: Set[str] = field(default_factory=set)
     similarity_hash: str = ""
-    created_at: datetime = field(default_factory=datetime.now)
-    last_modified: datetime = field(default_factory=datetime.now)
+    created_at: datetime = field(default_factory=lambda: datetime.now(tz=timezone.utc))
+    last_modified: datetime = field(default_factory=lambda: datetime.now(tz=timezone.utc))
     estimated_effort: int = 1  # Hours
     dependencies: List[str] = field(default_factory=list)
 
@@ -81,7 +79,7 @@ class TodoBatch:
     batch_type: str
     optimization_score: float
     estimated_api_savings: int
-    created_at: datetime = field(default_factory=datetime.now)
+    created_at: datetime = field(default_factory=lambda: datetime.now(tz=timezone.utc))
 
 
 @dataclass
@@ -94,7 +92,7 @@ class ToolUsagePattern:
     error_rate: float
     api_cost_score: int  # 1-10 scale
     optimization_potential: float
-    last_used: datetime = field(default_factory=datetime.now)
+    last_used: datetime = field(default_factory=lambda: datetime.now(tz=timezone.utc))
 
 
 class TodoWriteOptimizer:
@@ -145,13 +143,16 @@ class TodoWriteOptimizer:
         Add a todo item for optimization instead of immediate writing.
 
         Returns:
-            bool: True if added for optimization, False if duplicate/similar exists
+            bool: True if added; False if a similar todo exists or the pending list is full
         """
         try:
             todo_item = self._create_optimized_todo_item(content, status, active_form, priority, tags)
 
             if self._is_duplicate_or_similar(todo_item):
                 logger.info("Skipping duplicate/similar todo: %s...", content[:50])
+                return False
+            if len(self.pending_todos) >= self.max_batch_size:
+                logger.warning("Todo refused, %d are already pending", len(self.pending_todos))
                 return False
 
             self._queue_todo_for_optimization(todo_item, content)
@@ -490,14 +491,9 @@ class TodoWriteOptimizer:
                     }
                 )
 
-            # Here we would call the actual TodoWrite tool
-            # For now, we'll simulate success
-            logger.info("Executing optimized TodoWrite with %s todos", len(todos))
-
-            # Simulate API call delay
-            await asyncio.sleep(TimingConstants.MICRO_DELAY)
-
-            return True
+            # No TodoWrite call is wired here, so success is never reported (#24527).
+            logger.warning("TodoWrite batch of %s todos was not sent: no sender is wired", len(todowrite_format))
+            return False
 
         except Exception as e:
             logger.error("Error executing optimized TodoWrite: %s", e)
@@ -701,7 +697,7 @@ class TodoWriteInterceptor:
             todos: List of todo dictionaries in TodoWrite format
 
         Returns:
-            bool: True if successfully added for optimization
+            bool: True only if every todo was added for optimization
         """
         success_count = 0
 
@@ -717,7 +713,7 @@ class TodoWriteInterceptor:
                 success_count += 1
 
         logger.info(f"Intercepted TodoWrite: {success_count}/{len(todos)} todos added for optimization")
-        return success_count > 0
+        return success_count == len(todos)
 
 
 from autobot_shared.async_compat import fire_and_forget, run_or_schedule
