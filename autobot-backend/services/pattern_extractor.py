@@ -18,9 +18,13 @@ from typing import Dict, List
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.ssot_constants import TTL_24_HOURS
+from code_intelligence.python_files import TEST_FILE_PATTERN, discover_files, matches_exclusion
 from utils.line_index import LineIndex  # #12884
 
 logger = get_logger(__name__)
+
+# Below the scanned folder, on top of the shared skipped directories (#21004)
+_NOT_PRODUCT_CODE = (TEST_FILE_PATTERN, "test", "tests", "migrations")
 
 
 class PatternExtractor:
@@ -79,9 +83,8 @@ class PatternExtractor:
             if not base_dir.exists():
                 continue
 
-            for py_file in base_dir.rglob("*.py"):
-                # Skip test files, migrations, and venv
-                if any(skip in str(py_file) for skip in ["test", "venv", "migrations", "__pycache__"]):
+            for py_file in discover_files(base_dir):
+                if matches_exclusion(py_file, _NOT_PRODUCT_CODE, base_dir):
                     continue
 
                 try:
@@ -243,21 +246,13 @@ class PatternExtractor:
             if not base_dir.exists():
                 continue
 
-            # TypeScript files
-            for ts_file in base_dir.rglob("*.ts"):
-                if "node_modules" in str(ts_file):
-                    continue
+            # One walk for both kinds (#21004)
+            for source in discover_files(base_dir, ("*.ts", "*.vue")):
+                analyze = self._analyze_vue_file if source.suffix == ".vue" else self._analyze_typescript_file
                 try:
-                    self._analyze_typescript_file(ts_file)
+                    analyze(source)
                 except Exception as e:
-                    logger.debug(f"Failed to analyze {ts_file}: {e}")
-
-            # Vue files
-            for vue_file in base_dir.rglob("*.vue"):
-                try:
-                    self._analyze_vue_file(vue_file)
-                except Exception as e:
-                    logger.debug(f"Failed to analyze {vue_file}: {e}")
+                    logger.debug(f"Failed to analyze {source}: {e}")
 
     def _analyze_typescript_file(self, file_path: Path) -> None:
         """Analyze TypeScript file using regex patterns."""

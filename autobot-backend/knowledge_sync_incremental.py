@@ -325,30 +325,20 @@ class IncrementalKnowledgeSync:
         """Compute SHA-256 hash of file content for change detection."""
         return content_digest(content)
 
-    async def _scan_files(self) -> List[Path]:
-        """Scan for files matching documentation patterns."""
-        all_files = []
-
+    def _matching_files(self) -> List[Path]:
+        """Every file of the documentation set. Blocking: run it in a thread."""
+        found: set[Path] = set()
         for pattern in self.doc_patterns:
-            pattern_path = self.project_root / pattern
-            # Issue #358 - avoid blocking
-            files = await asyncio.to_thread(glob.glob, str(pattern_path), recursive=True)
+            for path in map(Path, glob.glob(str(self.project_root / pattern), recursive=True)):
+                relative = f"/{path.relative_to(self.project_root)}"  # the root's own path is never judged
+                if path.is_file() and not should_exclude_file(relative, EXCLUDE_PATTERNS):
+                    found.add(path)
+        return sorted(found)
 
-            for file_path in files:
-                path_obj = Path(file_path)
-                # Issue #358 - avoid blocking
-                is_file = await asyncio.to_thread(path_obj.is_file)
-                if (
-                    is_file
-                    and "node_modules" not in str(path_obj)
-                    and ".git" not in str(path_obj)
-                    and not should_exclude_file(f"/{path_obj.relative_to(self.project_root)}", EXCLUDE_PATTERNS)
-                ):
-                    all_files.append(path_obj)
-
-        unique_files = sorted(list(set(all_files)))
+    async def _scan_files(self) -> List[Path]:
+        """Scan for files matching documentation patterns, in one thread (#21004)."""
+        unique_files = await asyncio.to_thread(self._matching_files)
         logger.info("Found %d files to analyze", len(unique_files))
-
         return unique_files
 
     async def _classify_and_append_file(

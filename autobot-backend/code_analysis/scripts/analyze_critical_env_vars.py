@@ -11,10 +11,14 @@ from typing import Any, Dict, List
 
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
+from code_intelligence.python_files import TEST_FILE_PATTERN, discover_files, matches_exclusion
 from constants.network_constants import NetworkConstants
 from utils.line_index import LineIndex  # #12884
 
 logger = get_logger(__name__)
+
+# Below the scan root, on top of the shared skipped directories (#21004)
+_NOT_ANALYZED = (TEST_FILE_PATTERN, "code_analysis", "analyze_*", "*env_analysis*")
 
 
 class CriticalEnvAnalyzer:
@@ -66,8 +70,7 @@ class CriticalEnvAnalyzer:
         results = {}
 
         # Scan Python files
-        python_files = list(Path(".").rglob("*.py"))
-        python_files = [f for f in python_files if not self._should_skip_file(f)]
+        python_files = [f for f in discover_files(".") if not self._should_skip_file(f)]
 
         # Issue #510: Precompile and combine patterns per category
         # O(c) compile time, reduces per-file work from O(p) to O(1)
@@ -86,20 +89,8 @@ class CriticalEnvAnalyzer:
         return results
 
     def _should_skip_file(self, file_path: Path) -> bool:
-        """Skip test files, cache, etc."""
-        skip_patterns = [
-            "__pycache__",
-            ".git",
-            "test_",
-            "_test.py",
-            ".pyc",
-            "env_analysis",
-            "code_analysis",
-            "analyze_",
-        ]
-
-        path_str = str(file_path)
-        return any(pattern in path_str for pattern in skip_patterns)
+        """Skip test files and the analysis tools themselves, judged below the scan root (#21004)."""
+        return matches_exclusion(file_path, _NOT_ANALYZED, Path("."))
 
     def _find_pattern_in_file(
         self, file_path: Path, pattern: "re.Pattern | str", category: str
