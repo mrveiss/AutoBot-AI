@@ -28,7 +28,7 @@ vi.mock('@autobot/ui', () => ({
   useFocusTrap: () => ({}),
 }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
-vi.mock('@/components/common/LanguageSwitcher.vue', () => ({
+vi.mock('@/components/common/SlmLanguageSwitcher.vue', () => ({
   default: defineComponent({ setup: () => () => h('span') }),
 }))
 vi.mock('vue-router', () => ({
