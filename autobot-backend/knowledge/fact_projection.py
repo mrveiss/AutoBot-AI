@@ -593,8 +593,8 @@ async def project_again_if_stored(kb: Any, fact_id: str) -> bool:
     from background_vectorization import PENDING_SET_KEY
     from knowledge import fact_store
 
-    async def _project(content: str, metadata: Dict[str, Any]) -> None:
+    async def _project_stored_row(content: str, metadata: Dict[str, Any]) -> None:
         await kb._project_fact_to_redis(fact_id, content, metadata)
         await asyncio.to_thread(kb.redis_client.sadd, PENDING_SET_KEY, fact_id)
 
-    return await fact_store.while_stored(fact_id, _project)
+    return await fact_store.while_stored(fact_id, _project_stored_row)
