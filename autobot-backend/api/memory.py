@@ -33,6 +33,7 @@ from typing import Dict, List
 from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query, Request
 from fastapi.responses import JSONResponse
 
+from api.memory_orphans import ORPHAN_SCAN_LIMIT, OrphanScan, scan_orphans
 from api.memory_responses import _build_delete_entity_response, _build_delete_relation_response
 from api.schemas_common import DataResponse
 from api.schemas_knowledge import (
@@ -412,25 +413,14 @@ async def find_orphaned_conversation_entities(
     try:
         logger.info("[%s] Scanning for orphaned conversation entities", request_id)
 
-        all_entities = await memory_graph.search_entities(
-            query="*", entity_type="conversation", limit=1000, owner=UNSCOPED_ALL_USERS
-        )
+        scan = await scan_orphans(memory_graph, request)
 
-        if not all_entities:
+        if not scan.entities:
             return _build_empty_orphan_response(request_id, "No conversation entities found")
 
-        existing_session_ids = await _get_existing_session_ids(request)
-        orphaned_raw = _find_orphaned_entities(all_entities, existing_session_ids)
-        orphaned_entities = _format_orphaned_for_response(orphaned_raw)
+        logger.info("[%s] Found %d orphaned of %d entities", request_id, len(scan.orphaned), len(scan.entities))
 
-        logger.info(
-            "[%s] Found %d orphaned of %d entities",
-            request_id,
-            len(orphaned_entities),
-            len(all_entities),
-        )
-
-        return _build_orphan_scan_response(request_id, all_entities, existing_session_ids, orphaned_entities)
+        return _build_orphan_scan_response(request_id, scan)
 
     except HTTPException:
         raise
@@ -442,51 +432,6 @@ async def find_orphaned_conversation_entities(
 # =============================================================================
 # Orphan Cleanup Helpers (Issue #547)
 # =============================================================================
-
-
-async def _get_existing_session_ids(request: Request) -> set:
-    """
-    Get set of existing session IDs from chat manager.
-
-    Args:
-        request: FastAPI request for dependency access
-
-    Returns:
-        Set of existing session IDs
-
-    Raises:
-        HTTPException: If chat manager unavailable
-    """
-    from utils.chat_utils import get_chat_history_manager
-
-    chat_manager = get_chat_history_manager(request)
-    if chat_manager is None:
-        raise HTTPException(status_code=500, detail="Chat history manager not available")
-
-    existing_sessions = await chat_manager.list_sessions_fast()
-    return {s["id"] for s in existing_sessions}
-
-
-def _find_orphaned_entities(entities: List[Dict], existing_session_ids: set) -> List[Dict]:
-    """
-    Find entities that reference non-existent sessions.
-
-    Args:
-        entities: All conversation entities
-        existing_session_ids: Set of valid session IDs
-
-    Returns:
-        List of orphaned entities
-    """
-    orphaned = []
-    for entity in entities:
-        metadata = entity.get("metadata", {})
-        session_id = metadata.get("session_id")
-
-        if session_id and session_id not in existing_session_ids:
-            orphaned.append(entity)
-
-    return orphaned
 
 
 def _format_orphaned_for_response(orphaned_entities: List[Dict]) -> List[Dict]:
@@ -513,35 +458,22 @@ def _format_orphaned_for_response(orphaned_entities: List[Dict]) -> List[Dict]:
     ]
 
 
-def _build_orphan_scan_response(
-    request_id: str,
-    all_entities: List[Dict],
-    existing_session_ids: set,
-    orphaned_entities: List[Dict],
-) -> JSONResponse:
+def _build_orphan_scan_response(request_id: str, scan: OrphanScan) -> JSONResponse:
     """
     Build response for orphan scan operation.
 
     Issue #620: Extracted from find_orphaned_conversation_entities.
-
-    Args:
-        request_id: Request tracking ID
-        all_entities: All conversation entities found
-        existing_session_ids: Set of valid session IDs
-        orphaned_entities: Formatted orphaned entities
-
-    Returns:
-        JSONResponse with scan results
     """
     return JSONResponse(
         status_code=200,
         content={
             "success": True,
             "data": {
-                "total_conversation_entities": len(all_entities),
-                "active_sessions": len(existing_session_ids),
-                "orphaned_count": len(orphaned_entities),
-                "orphaned_entities": orphaned_entities,
+                "total_conversation_entities": len(scan.entities),
+                "active_sessions": scan.active_sessions,
+                "orphaned_count": len(scan.orphaned),
+                "orphaned_entities": _format_orphaned_for_response(scan.orphaned),
+                "truncated": scan.truncated,
             },
             "request_id": request_id,
         },
@@ -600,7 +532,7 @@ async def _delete_entities(
     for entity in entities:
         entity_name = entity.get("name")
         try:
-            deleted = await memory_graph.delete_entity(entity_name=entity_name, cascade_relations=True)
+            deleted = await memory_graph.delete_entity_with_id(entity["id"], cascade_relations=True)
             if deleted:
                 deleted_count += 1
             else:
@@ -633,6 +565,7 @@ def _build_orphan_cleanup_response(
     deleted_count: int = 0,
     failed_deletions: List[Dict] = None,
     message: str = None,
+    truncated: bool = False,
 ) -> JSONResponse:
     """
     Build response for orphan cleanup operation.
@@ -645,6 +578,8 @@ def _build_orphan_cleanup_response(
             if dry_run
             else f"Deleted {deleted_count} orphaned entities"
         )
+    if truncated:
+        message += f" (only the first {ORPHAN_SCAN_LIMIT} entries were checked)"
 
     return JSONResponse(
         status_code=200,
@@ -656,35 +591,12 @@ def _build_orphan_cleanup_response(
                 "deleted_count": deleted_count,
                 "failed_count": len(failed_deletions) if failed_deletions else 0,
                 "failed_deletions": failed_deletions[:10] if failed_deletions else None,
+                "truncated": truncated,
             },
             "message": message,
             "request_id": request_id,
         },
     )
-
-
-async def _detect_orphaned_entities(memory_graph: AutoBotMemoryGraph, request: Request) -> List[Dict]:
-    """
-    Detect orphaned conversation entities that reference deleted sessions.
-
-    Issue #620: Extracted from cleanup_orphaned_conversation_entities.
-
-    Args:
-        memory_graph: Memory graph instance
-        request: FastAPI request for accessing chat manager
-
-    Returns:
-        List of orphaned entities, empty list if none found
-    """
-    all_entities = await memory_graph.search_entities(
-        query="*", entity_type="conversation", limit=1000, owner=UNSCOPED_ALL_USERS
-    )
-
-    if not all_entities:
-        return []
-
-    existing_session_ids = await _get_existing_session_ids(request)
-    return _find_orphaned_entities(all_entities, existing_session_ids)
 
 
 @router.delete("/entities/orphans", response_model=MemoryOrphanCleanupResponse)
@@ -711,17 +623,19 @@ async def cleanup_orphaned_conversation_entities(
     try:
         logger.info("[%s] Cleanup orphans (dry_run=%s)", request_id, dry_run)
 
-        orphaned_entities = await _detect_orphaned_entities(memory_graph, request)
+        scan = await scan_orphans(memory_graph, request)
 
-        if not orphaned_entities:
-            return _build_orphan_cleanup_response(request_id, dry_run, 0, message="No orphaned entities found")
+        if not scan.orphaned:
+            return _build_orphan_cleanup_response(
+                request_id, dry_run, 0, message="No orphaned entities found", truncated=scan.truncated
+            )
 
         deleted_count, failed_deletions = 0, []
         if not dry_run:
-            deleted_count, failed_deletions = await _delete_entities(memory_graph, orphaned_entities, request_id)
+            deleted_count, failed_deletions = await _delete_entities(memory_graph, scan.orphaned, request_id)
 
         return _build_orphan_cleanup_response(
-            request_id, dry_run, len(orphaned_entities), deleted_count, failed_deletions
+            request_id, dry_run, len(scan.orphaned), deleted_count, failed_deletions, truncated=scan.truncated
         )
 
     except HTTPException:

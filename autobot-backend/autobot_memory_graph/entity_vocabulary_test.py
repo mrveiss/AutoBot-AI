@@ -31,9 +31,8 @@ Rejection also has to be *observable*: `create_entity` wraps storage failures in
 every caller catches is the same defect as no raise at all.
 
 Not covered here, deliberately:
-  * #13805 owns the 17 call sites passing types `create_entity` rejects
-    (`system`, `agent`, `context`, `CONCEPT`, `bug_fix`, and the case-only
-    `conversation` / `task`). None of them is DOCUMENT or CODE.
+  * #13805 owns the callers passing types `create_entity` rejects. The literal
+    ones are held by repo_tests/memory_graph_literal_vocabulary_13840_test.py.
   * #17540 owns the missing `CODE` intent pattern — pinned below as an absence
     so the gap stays executable.
 """
@@ -51,6 +50,12 @@ from autobot_memory_graph.owner_scope import OwnerScope
 from autobot_memory_graph.semantic_search import (
     _ENTITY_TYPE_PATTERNS,
     MemoryGraphQueryProcessor,
+)
+from services.security_memory_integration import SecurityMemoryIntegration
+from services.security_memory_scope import (
+    SECURITY_ENTITY_TYPES,
+    SECURITY_TO_BASE_ENTITY,
+    verify_security_entity_vocabulary,
 )
 
 ARTIFACT_TYPES = ("DOCUMENT", "CODE")
@@ -256,3 +261,74 @@ class TestIntentPatternsNameDeclaredTypes:
         """
         reachable = {t for types in _ENTITY_TYPE_PATTERNS.values() for t in types}
         assert "CODE" not in reachable
+
+
+class TestSecurityEntityVocabulary:
+    """The security subtypes are stored as canonical graph types (#13840)."""
+
+    def test_vocabulary_has_not_drifted(self) -> None:
+        verify_security_entity_vocabulary()
+
+    def test_a_subtype_without_a_mapping_is_caught(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setitem(SECURITY_ENTITY_TYPES, "loot", "not mapped")
+        with pytest.raises(RuntimeError, match="loot"):
+            verify_security_entity_vocabulary()
+
+    def test_a_target_outside_the_vocabulary_is_caught(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setitem(SECURITY_TO_BASE_ENTITY, "finding", "context")
+        with pytest.raises(RuntimeError, match="context"):
+            verify_security_entity_vocabulary()
+
+    @pytest.mark.parametrize(
+        ("method", "kwargs", "stored_type"),
+        [
+            (
+                "_store_assessment_in_memory",
+                {"assessment_id": "a1", "name": "n", "target": "t", "scope": [], "training_mode": False},
+                "TASK",
+            ),
+            (
+                "_store_host_in_memory",
+                {"ip": "h", "assessment_id": "a1", "hostname": None, "status": "up", "os_guess": None},
+                "CONTEXT",
+            ),
+            (
+                "_store_service_in_memory",
+                {
+                    "entity_name": "s",
+                    "assessment_id": "a1",
+                    "host_ip": "h",
+                    "port": 1,
+                    "protocol": "tcp",
+                    "service_name": None,
+                    "version": None,
+                    "product": None,
+                },
+                "CONTEXT",
+            ),
+            (
+                "_store_vulnerability_in_memory",
+                {
+                    "entity_name": "v",
+                    "assessment_id": "a1",
+                    "host_ip": "h",
+                    "cve_id": None,
+                    "title": "t",
+                    "severity": "high",
+                    "affected_port": None,
+                    "affected_service": None,
+                },
+                "BUG",
+            ),
+        ],
+    )
+    async def test_security_writes_are_accepted_by_the_real_graph(
+        self, method: str, kwargs: dict, stored_type: str
+    ) -> None:
+        """Each of these raised ValueError before: the graph never took the old spellings."""
+        graph, json_ops = _graph()
+        integration = SecurityMemoryIntegration(memory_graph=graph)
+
+        await getattr(integration, method)(observations=["o"], metadata=None, **kwargs)
+
+        assert json_ops.set.await_args.args[2]["type"] == stored_type

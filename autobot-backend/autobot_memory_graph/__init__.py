@@ -109,7 +109,7 @@ class AutoBotMemoryGraph(
         # Create entity
         owner = OwnerScope.for_user(user_id, org_id)  # #18825: every write/read is owner-scoped
         entity = await memory.create_entity(
-            entity_type="task",
+            entity_type="TASK",
             name="Implement feature X",
             observations=["Started implementation"],
             owner=owner,

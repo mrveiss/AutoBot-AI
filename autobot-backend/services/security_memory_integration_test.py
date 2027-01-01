@@ -53,7 +53,7 @@ class TestSecurityMemoryIntegration(unittest.IsolatedAsyncioTestCase):
 
         self.mock_memory_graph.create_entity.assert_called_once()
         call_args = self.mock_memory_graph.create_entity.call_args
-        self.assertEqual(call_args[1]["entity_type"], "task")
+        self.assertEqual(call_args[1]["entity_type"], "TASK")
         self.assertIn("Security assessment: Test Assessment", call_args[1]["observations"])
         self.assertIn("security", call_args[1]["tags"])
         self.assertEqual(result["name"], "Security Assessment: Test Assessment")

@@ -13,6 +13,7 @@ from typing import Any, Dict, List
 from autobot_shared.logging_manager import get_logger
 
 from .core import AutoBotMemoryGraphCore
+from .held_writes import held_write
 from .owner_scope import OwnerScope
 
 logger = get_logger(__name__)
@@ -54,6 +55,7 @@ class ConversationEntityMixin:
         )
         return entity_observations, tags, conv_metadata
 
+    @held_write
     async def create_conversation_entity(
         self: AutoBotMemoryGraphCore,
         session_id: str,
@@ -82,7 +84,7 @@ class ConversationEntityMixin:
             )
 
             entity = await self.create_entity(
-                entity_type="conversation",
+                entity_type="CONVERSATION",
                 name=f"Conversation {session_id[:8]}",
                 observations=entity_observations,
                 metadata=conv_metadata,

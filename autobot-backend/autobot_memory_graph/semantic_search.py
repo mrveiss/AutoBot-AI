@@ -32,6 +32,7 @@ from autobot_shared.text_tokens import word_token_list
 from knowledge.search_components.bm25 import bm25_score_terms
 
 from .core import ENTITY_TYPES as _ENTITY_TYPES  # noqa: F401 — re-exported via package
+from .owner_index import ENTITY_INDEX_NAME, FULLTEXT_INDEX_NAME
 
 logger = get_logger(__name__)
 
@@ -580,7 +581,7 @@ async def ensure_indexes(redis_client: Any) -> None:
 
 
 async def _ensure_entity_idx(redis_client: Any) -> None:
-    index_name = "memory_entity_idx"
+    index_name = ENTITY_INDEX_NAME
     if await _index_exists(redis_client, index_name):
         logger.debug("Index %s already exists, skipping creation", index_name)
         return
@@ -646,14 +647,13 @@ async def _ensure_entity_idx(redis_client: Any) -> None:
 
 
 async def _ensure_fulltext_idx(redis_client: Any) -> None:
-    index_name = "memory_fulltext_idx"
-    if await _index_exists(redis_client, index_name):
-        logger.debug("Index %s already exists, skipping creation", index_name)
+    if await _index_exists(redis_client, FULLTEXT_INDEX_NAME):
+        logger.debug("Index %s already exists, skipping creation", FULLTEXT_INDEX_NAME)
         return
     try:
         await redis_client.execute_command(
             "FT.CREATE",
-            index_name,
+            FULLTEXT_INDEX_NAME,
             "ON",
             "JSON",
             "PREFIX",
@@ -673,9 +673,9 @@ async def _ensure_fulltext_idx(redis_client: Any) -> None:
             "content",
             "TEXT",
         )
-        logger.info("Created Redis search index: %s", index_name)
+        logger.info("Created Redis search index: %s", FULLTEXT_INDEX_NAME)
     except Exception as exc:
-        logger.warning("Could not create index %s: %s", index_name, exc)
+        logger.warning("Could not create index %s: %s", FULLTEXT_INDEX_NAME, exc)
 
 
 async def _index_exists(redis_client: Any, index_name: str) -> bool:

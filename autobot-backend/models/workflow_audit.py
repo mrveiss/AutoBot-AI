@@ -27,8 +27,8 @@ class WorkflowAuditLog(Base):
     """
     Audit log entry for a workflow action (#2152).
 
-    Written once by convention: the application never updates or deletes it, but nothing in the
-    database prevents either, and the row is not chained (#18284).
+    Read only: the rows written before workflow events moved to ``audit_logs`` (#18284).
+    Nothing writes this table any more; moving its rows is a #17038 proposal, not code.
     """
 
     __tablename__ = "workflow_audit_log"

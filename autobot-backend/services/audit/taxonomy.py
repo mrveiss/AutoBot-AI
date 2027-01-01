@@ -185,6 +185,9 @@ class AuditAction(str, Enum):
     CONVERSATION_FILE_GONE_CHAT_CLEANUP = "conversation_file.gone_chat_cleanup"
     CODE_SOURCE_RUN_RECORD_CLEANUP = "code_source.run_record_cleanup"  # #21417: approved run-record removal
     CODE_SOURCE_GRAPH_CLEANUP = "code_source.graph_cleanup"  # #23514: approved removal of a deleted source's graph
+    WORKFLOW_VIEW = "workflow.view"  # #18284: a read of who may use a workflow
+    WORKFLOW_GRANT = "workflow.grant"  # #18284
+    WORKFLOW_REVOKE = "workflow.revoke"  # #18284
     WORKFLOW_GRANT_REMAP_PROPOSED = (
         "workflow.grant_remap_proposed"  # #22180: username-keyed grants proposed for a rewrite
     )

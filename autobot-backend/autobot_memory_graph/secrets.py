@@ -20,6 +20,7 @@ from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.time_utils import utc_timestamp
 
 from .core import AutoBotMemoryGraphCore
+from .held_writes import held_write
 from .owner_scope import UNSCOPED_ALL_USERS, OwnerScope
 
 logger = get_logger(__name__)
@@ -142,7 +143,7 @@ class SecretManagementMixin:
         """Create secret entity and its relations. Issue #620."""
         secret_metadata = self._build_secret_metadata(owner_id, secret_type, scope, session_id, shared_with, metadata)
         entity = await self.create_entity(
-            entity_type="secret",
+            entity_type="SECRET",
             name=name,
             observations=[f"Secret created: {secret_type} ({scope} scope)"],
             metadata=secret_metadata,
@@ -153,6 +154,7 @@ class SecretManagementMixin:
         await self._create_secret_scope_relations(entity["id"], scope, session_id, shared_with)
         return entity
 
+    @held_write
     async def create_secret_entity(
         self: AutoBotMemoryGraphCore,
         name: str,
@@ -212,7 +214,7 @@ class SecretManagementMixin:
             }
 
             entity = await self.create_entity(
-                entity_type="secret_usage",
+                entity_type="SECRET_USAGE",
                 name=f"Secret Usage: {secret_id[:8]} by {user_id[:8]}",
                 observations=[f"Secret {secret_id} used in {activity_type}"],
                 metadata=audit_metadata,
@@ -279,7 +281,7 @@ class SecretManagementMixin:
         # deliberately unscoped (#18825).
         shared_search = await self.search_entities(
             query=user_id,
-            entity_type="secret",
+            entity_type="SECRET",
             limit=100,
             owner=UNSCOPED_ALL_USERS,
         )

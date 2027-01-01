@@ -6,7 +6,7 @@
 WorkflowPermissionService (#2152)
 
 Provides per-workflow access control (grant, revoke, check) and the
-append-only audit trail (log_action).
+workflow audit trail (log_action), recorded through the canonical audit service (#18284).
 
 Roles and their capabilities:
   owner  — full control, can grant/revoke permissions
@@ -15,7 +15,8 @@ Roles and their capabilities:
   viewer — read-only access
 """
 
-from typing import Any, Dict, List
+from datetime import datetime, timezone
+from typing import Any, Dict, List, cast
 
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
@@ -24,8 +25,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from autobot_shared.logging_manager import get_logger
 from models.workflow_audit import WorkflowAuditLog
 from models.workflow_permission import WorkflowPermission
+from services.audit.audit import query_filtered, record_committed
+from services.audit.taxonomy import AuditAction, AuditCategory, AuditEvent, AuditFilter, action_name
 
 logger = get_logger(__name__)
+
+#: ``resource_type`` of every workflow row in the audit trail.
+AUDIT_RESOURCE_TYPE = "workflow"
 
 # Ordered from most to least privileged; used for hierarchy checks.
 ROLE_HIERARCHY = ["owner", "editor", "runner", "viewer"]
@@ -233,58 +239,90 @@ class WorkflowPermissionService:
         self,
         user_id: str,
         workflow_id: str,
-        action: str,
+        action: AuditAction,
         details: Dict[str, Any] | None = None,
     ) -> None:
         """
-        Append an audit log entry for a workflow lifecycle event (#2152).
+        Record a workflow lifecycle event in the canonical audit trail (#2152, #18284).
 
-        This method never raises; failures are logged as warnings so that
-        audit errors never break the caller's happy path.
+        Never raises: the audit service logs and counts a write it could not make.
 
         Args:
             user_id: User performing the action.
             workflow_id: Target workflow identifier.
-            action: Lifecycle action label (e.g. 'create', 'run').
+            action: A ``workflow.*`` audit action.
             details: Optional structured metadata for the entry.
         """
-        try:
-            entry = WorkflowAuditLog(
-                user_id=user_id,
-                workflow_id=workflow_id,
-                action=action,
-                details=details,
+        await record_committed(
+            AuditEvent(
+                category=AuditCategory.SECURITY,
+                action=action_name(action),
+                actor_id=user_id,
+                resource_type=AUDIT_RESOURCE_TYPE,
+                resource_id=workflow_id,
+                metadata=details or {},
             )
-            self.session.add(entry)
-            await self.session.commit()
-        except Exception as exc:
-            logger.warning(
-                "Failed to write workflow audit log: workflow=%s action=%s error=%s",
-                workflow_id,
-                action,
-                exc,
-            )
+        )
 
     async def get_audit_log(
         self,
         workflow_id: str,
         limit: int = 100,
         offset: int = 0,
-    ) -> List[WorkflowAuditLog]:
+    ) -> List[Dict[str, Any]]:
         """
-        Return audit log entries for *workflow_id*, newest first.
+        Return audit entries for *workflow_id*, newest first.
+
+        Reads the canonical trail and, read only, the rows written to ``workflow_audit_log``
+        before the switch (#18284). Raises ``AuditStoreUnavailable`` rather than answering
+        with part of the history.
 
         Args:
             workflow_id: Target workflow identifier.
-            limit: Maximum rows to return (1–1000).
+            limit: Maximum rows to return (1-1000).
             offset: Pagination offset.
         """
+        window = offset + limit
+        flt = AuditFilter(category=AuditCategory.SECURITY, resource_type=AUDIT_RESOURCE_TYPE, resource_id=workflow_id)
+        entries = [_from_event(event) for event in await query_filtered(flt, limit=window)]
+        entries += [_from_row(row) for row in await self._rows_before_switch(workflow_id, window)]
+        entries.sort(key=lambda pair: pair[0], reverse=True)
+        return [entry for _, entry in entries[offset:window]]
+
+    async def _rows_before_switch(self, workflow_id: str, limit: int) -> List[WorkflowAuditLog]:
+        """The newest *limit* rows of the retired table; nothing writes it any more."""
         stmt = (
             select(WorkflowAuditLog)
             .where(WorkflowAuditLog.workflow_id == workflow_id)
             .order_by(WorkflowAuditLog.timestamp.desc())
-            .offset(offset)
             .limit(limit)
         )
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
+
+
+def _entry(when: datetime, **fields: Any) -> tuple[datetime, Dict[str, Any]]:
+    return when, {"timestamp": when.isoformat(), **fields}
+
+
+def _from_event(event: Dict[str, Any]) -> tuple[datetime, Dict[str, Any]]:
+    """A canonical audit event in the shape the workflow audit API has always answered with."""
+    return _entry(
+        datetime.fromtimestamp(event["occurred_at"], tz=timezone.utc),
+        id=event["id"],
+        user_id=event["actor_id"],
+        workflow_id=event["resource_id"],
+        action=event["action"].removeprefix(f"{AUDIT_RESOURCE_TYPE}."),
+        details=event["metadata"] or None,
+    )
+
+
+def _from_row(row: WorkflowAuditLog) -> tuple[datetime, Dict[str, Any]]:
+    return _entry(
+        cast(datetime, row.timestamp),
+        id=str(row.id),
+        user_id=row.user_id,
+        workflow_id=row.workflow_id,
+        action=row.action,
+        details=row.details,
+    )

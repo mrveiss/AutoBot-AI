@@ -905,7 +905,6 @@ async def get_secret(
                             "original_scope": secret.get("scope"),
                         },
                     )
-                    logger.debug("Created secret entity (ref: %s) in session %s", secret_log_ref(secret_id), chat_id)
                 except Exception as graph_err:
                     logger.warning("[Issue #608] Failed to create secret entity: %s", describe_failure(graph_err))
 

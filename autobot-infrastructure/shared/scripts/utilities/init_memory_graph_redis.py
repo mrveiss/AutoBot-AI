@@ -10,16 +10,14 @@ This script initializes the Redis Stack infrastructure for AutoBot's Memory Grap
 including index creation, schema validation, data migration, and performance benchmarking.
 
 Database: Redis Stack DB 0 (RedisSearch limitation)
-Data Prefix: memory:graph:entity:* (logical separation from knowledge base)
+Indexes and keys are the runtime's own: both are written through ``autobot_memory_graph``, so this
+script holds no second copy of their names (#13552). Documents an older version seeded under
+``memory:graph:*`` are left where they are.
 Specification: ${AUTOBOT_PROJECT_ROOT:-/opt/autobot/code_source}/docs/database/REDIS_MEMORY_GRAPH_SPECIFICATION.md
-
-IMPORTANT: RedisSearch indexes can only be created on DB 0, so we use key prefixes
-for logical database separation instead of physical database numbers.
 
 Features:
 - RedisJSON + RedisSearch index creation
-- Vector search index for semantic embeddings (768 dimensions)
-- Conversation transcript migration to entity/relation graph
+- Conversation transcript migration to entity/relation graph (off, #13840)
 - Index validation and performance testing
 - Comprehensive logging and error handling
 - Idempotent operations (safe to re-run)
@@ -28,11 +26,14 @@ Features:
 Usage:
     python init_memory_graph_redis.py [--migrate] [--validate] [--benchmark] [--rollback]
 
-    --migrate reads the legacy transcripts from AUTOBOT_LEGACY_TRANSCRIPTS_DIR (SSOT config,
-    relative to AUTOBOT_BASE_DIR) -- the same directory the backend resolves (#18293).
+    --migrate is off (#13840): these entries stay off until each is found by its exact id and is removed
+    together with its chat, user or secret. It writes no conversation entry and exits non-zero; other
+    requested steps still run. When on, it reads AUTOBOT_LEGACY_TRANSCRIPTS_DIR (SSOT config, relative to
+    AUTOBOT_BASE_DIR) -- the same directory the backend resolves (#18293).
 """
 
 import argparse
+import asyncio
 import json
 import logging
 import sys
@@ -43,18 +44,22 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import redis
-from redis.commands.search.field import NumericField, TagField, TextField, VectorField
-from redis.commands.search.indexDefinition import IndexDefinition, IndexType
 from redis.commands.search.query import Query
 
 # Runs from any directory with no PYTHONPATH: put the repository root on the path for
-# `autobot_shared` (#18289).
+# `autobot_shared` (#18289) and the backend for `autobot_memory_graph` (#13552).
 _REPO_ROOT = Path(__file__).resolve().parents[4]
-if str(_REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(_REPO_ROOT))
+for _path in (str(_REPO_ROOT / "autobot-backend"), str(_REPO_ROOT)):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
 
-from autobot_shared.redis_client import require_redis_client  # noqa: E402
+from autobot_memory_graph import UNSCOPED_ALL_USERS, AutoBotMemoryGraph, OwnerScope  # noqa: E402
+from autobot_memory_graph.entity_upsert import ENTITY_KEY_PREFIX  # noqa: E402
+from autobot_memory_graph.held_writes import held_migration  # noqa: E402
+from autobot_memory_graph.owner_index import ENTITY_INDEX_NAME, FULLTEXT_INDEX_NAME  # noqa: E402
+from autobot_memory_graph.owner_scope import owner_fields  # noqa: E402
 from autobot_shared.paths import project_root  # noqa: E402
+from autobot_shared.redis_client import require_redis_client  # noqa: E402
 from autobot_shared.redis_utils import decode_redis_value  # noqa: E402
 from autobot_shared.store_authority import legacy_conversation_transcripts_dir  # noqa: E402
 
@@ -84,22 +89,20 @@ class MemoryGraphInitializer:
     def __init__(self):
         """Initialize Redis connection for Memory Graph
 
-        NOTE: RedisSearch requires DB 0, so we use key prefixes for logical separation.
-        Memory Graph keys: memory:graph:entity:*, memory:graph:relations:*
+        NOTE: RedisSearch requires DB 0.
 
         The connection comes from the canonical client (#18553), which reads host, port and
         credentials from SSOT config; ``memory`` is the registry's DB 0 alias.
         """
         self.redis_database = "memory"  # RedisSearch limitation - must use DB 0
 
-        # Key prefixes for logical database separation
-        self.entity_prefix = "memory:graph:entity:"
-        self.relation_out_prefix = "memory:graph:relations:out:"
-        self.relation_in_prefix = "memory:graph:relations:in:"
+        # The runtime's index names
+        self.entity_index = ENTITY_INDEX_NAME
+        self.fulltext_index = FULLTEXT_INDEX_NAME
 
-        # Index names (unique to avoid conflicts with knowledge base)
-        self.entity_index = "memory_graph_entity_idx"
-        self.fulltext_index = "memory_graph_fulltext_idx"
+        # The runtime graph (initialized on first use) and the one event loop it runs on
+        self._graph: Optional[AutoBotMemoryGraph] = None
+        self._runner = asyncio.Runner()
 
         # Connection client (initialized in connect())
         self.redis_client: Optional[redis.Redis] = None
@@ -116,7 +119,7 @@ class MemoryGraphInitializer:
         """
         try:
             logger.info("Connecting to Redis database '%s' (DB 0)...", self.redis_database)
-            logger.info("Using key prefix: %s", self.entity_prefix)
+            logger.info("Using key prefix: %s", ENTITY_KEY_PREFIX)
 
             # Keep binary for vector operations; ping to test the connection
             self.redis_client = require_redis_client(database=self.redis_database, decode_responses=False)
@@ -172,30 +175,40 @@ class MemoryGraphInitializer:
             logger.error("Failed to verify Redis modules: %s", e)
             return False
 
+    async def _open_graph(self) -> AutoBotMemoryGraph:
+        """The runtime graph; its ``initialize()`` creates the indexes the backend reads."""
+        if self._graph is None:
+            graph = AutoBotMemoryGraph()
+            await graph.initialize()
+            self._graph = graph
+        return self._graph
+
+    def _index_exists(self, index_name: str) -> bool:
+        try:
+            self.redis_client.ft(index_name).info()
+            return True
+        except redis.ResponseError:
+            return False
+
     def create_indexes(self) -> bool:
-        """Create RedisSearch indexes for entity and relation search
+        """Create the runtime's RediSearch indexes the way the backend does at start
 
         Returns:
-            True if index creation successful
+            True if both indexes exist afterwards
         """
         try:
             logger.info("Creating RedisSearch indexes...")
-
-            # Create primary entity index
-            if self._create_entity_index():
-                self.created_indexes.append(self.entity_index)
-                logger.info("✓ Created entity index: %s", self.entity_index)
-            else:
+            names = (self.entity_index, self.fulltext_index)
+            absent = [name for name in names if not self._index_exists(name)]
+            self._runner.run(self._open_graph())
+            # Index creation only warns on failure, so look for the result.
+            missing = [name for name in names if not self._index_exists(name)]
+            if missing:
+                logger.error("Indexes not created: %s", missing)
                 return False
-
-            # Create full-text search index
-            if self._create_fulltext_index():
-                self.created_indexes.append(self.fulltext_index)
-                logger.info("✓ Created full-text index: %s", self.fulltext_index)
-            else:
-                return False
-
-            logger.info("✓ All indexes created successfully")
+            # Rollback drops only what this run created.
+            self.created_indexes.extend(absent)
+            logger.info("✓ All indexes present")
             return True
 
         except Exception as e:
@@ -203,128 +216,7 @@ class MemoryGraphInitializer:
             logger.error(traceback.format_exc())
             return False
 
-    def _create_entity_index(self) -> bool:
-        """Create primary entity index with vector search support
-
-        Index Schema:
-        - id: Entity UUID (TAG, SORTABLE)
-        - type: Entity type classification (TAG, SORTABLE)
-        - name: Human-readable name (TEXT weight 2.0, SORTABLE)
-        - observations: Evolution tracking (TEXT)
-        - created_at: Unix timestamp ms (NUMERIC, SORTABLE)
-        - updated_at: Unix timestamp ms (NUMERIC, SORTABLE)
-        - metadata.session_id: Originating session (TAG)
-        - metadata.priority: Priority level (TAG)
-        - metadata.status: Current status (TAG, SORTABLE)
-        - metadata.tags: Classification tags (TAG)
-
-        Returns:
-            True if index created successfully
-        """
-        try:
-            # Check if index already exists
-            try:
-                self.redis_client.ft(self.entity_index).info()
-                logger.warning("Index %s already exists, dropping...", self.entity_index)
-                self.redis_client.ft(self.entity_index).dropindex(delete_documents=False)
-                logger.info("Dropped existing index %s", self.entity_index)
-            except redis.ResponseError:
-                # Index doesn't exist, that's fine
-                pass
-
-            # Define index schema
-            schema = (
-                TextField("$.id", as_name="id", sortable=True),
-                TagField("$.type", as_name="type", sortable=True),
-                TextField("$.name", as_name="name", weight=2.0, sortable=True),
-                TextField("$.observations[*]", as_name="observations"),
-                NumericField("$.created_at", as_name="created_at", sortable=True),
-                NumericField("$.updated_at", as_name="updated_at", sortable=True),
-                TagField("$.metadata.session_id", as_name="session_id"),
-                TagField("$.metadata.priority", as_name="priority"),
-                TagField("$.metadata.status", as_name="status", sortable=True),
-                TagField("$.metadata.tags[*]", as_name="tags", separator=","),
-                # Vector field for semantic embeddings (768 dimensions for nomic-embed-text)
-                VectorField(
-                    "$.embedding",
-                    "HNSW",
-                    {
-                        "TYPE": "FLOAT32",
-                        "DIM": 768,
-                        "DISTANCE_METRIC": "COSINE",
-                        "INITIAL_CAP": 1000,
-                    },
-                    as_name="embedding",
-                ),
-            )
-
-            # Create index on JSON documents with memory:graph:entity: prefix
-            definition = IndexDefinition(prefix=[self.entity_prefix], index_type=IndexType.JSON)
-
-            self.redis_client.ft(self.entity_index).create_index(schema, definition=definition)
-
-            logger.info("Created entity index with vector search support (768 dimensions)")
-            return True
-
-        except redis.ResponseError as e:
-            if "Index already exists" in str(e):
-                logger.warning("Index %s already exists", self.entity_index)
-                return True
-            else:
-                logger.error("Redis error creating entity index: %s", e)
-                return False
-        except Exception as e:
-            logger.error("Failed to create entity index: %s", e)
-            logger.error(traceback.format_exc())
-            return False
-
-    def _create_fulltext_index(self) -> bool:
-        """Create full-text search index with phonetic matching
-
-        Index Schema:
-        - name: Entity name (TEXT with phonetic matching)
-        - observations: All observations (TEXT)
-
-        Returns:
-            True if index created successfully
-        """
-        try:
-            # Check if index already exists
-            try:
-                self.redis_client.ft(self.fulltext_index).info()
-                logger.warning("Index %s already exists, dropping...", self.fulltext_index)
-                self.redis_client.ft(self.fulltext_index).dropindex(delete_documents=False)
-                logger.info("Dropped existing index %s", self.fulltext_index)
-            except redis.ResponseError:
-                # Index doesn't exist, that's fine
-                pass
-
-            # Define index schema with phonetic matching
-            schema = (
-                TextField("$.name", as_name="name", phonetic_matcher="dm:en"),
-                TextField("$.observations[*]", as_name="content"),
-            )
-
-            # Create index on JSON documents with memory:graph:entity: prefix
-            definition = IndexDefinition(prefix=[self.entity_prefix], index_type=IndexType.JSON)
-
-            self.redis_client.ft(self.fulltext_index).create_index(schema, definition=definition)
-
-            logger.info("Created full-text index with phonetic matching")
-            return True
-
-        except redis.ResponseError as e:
-            if "Index already exists" in str(e):
-                logger.warning("Index %s already exists", self.fulltext_index)
-                return True
-            else:
-                logger.error("Redis error creating full-text index: %s", e)
-                return False
-        except Exception as e:
-            logger.error("Failed to create full-text index: %s", e)
-            logger.error(traceback.format_exc())
-            return False
-
+    @held_migration
     def migrate_conversations(self, transcript_dir: Path) -> Dict[str, Any]:
         """Migrate conversation transcripts to entity/relation graph
 
@@ -464,7 +356,7 @@ class MemoryGraphInitializer:
 
         return {
             "id": conv_id,
-            "type": "conversation",
+            "type": "CONVERSATION",
             "name": f"Conversation {conv_id[:8]}...",
             "created_at": created_ts,
             "updated_at": updated_ts,
@@ -558,7 +450,7 @@ class MemoryGraphInitializer:
     def _write_entities_and_relations(
         self, entities: List[Dict[str, Any]], relations: List[Dict[str, Any]]
     ) -> Dict[str, Any]:
-        """Write entities and relations to Redis in batch
+        """Write entities and relations through the runtime graph
 
         Args:
             entities: List of entity dictionaries
@@ -568,47 +460,7 @@ class MemoryGraphInitializer:
             Statistics about entities and relations created
         """
         try:
-            pipeline = self.redis_client.pipeline()
-
-            # Write entities with memory:graph:entity: prefix
-            for entity in entities:
-                entity_key = f"{self.entity_prefix}{entity['id']}"
-                pipeline.json().set(entity_key, "$", entity)
-
-            # Write relations (bidirectional indexing)
-            for rel in relations:
-                # Outgoing relation index
-                out_key = f"{self.relation_out_prefix}{rel['from']}"
-
-                # Initialize if doesn't exist
-                pipeline.json().set(out_key, "$", {"entity_id": rel["from"], "relations": []}, nx=True)
-
-                # Append relation
-                pipeline.json().arrappend(out_key, "$.relations", rel)
-
-                # Incoming relation index (reverse lookup)
-                in_key = f"{self.relation_in_prefix}{rel['to']}"
-
-                # Initialize if doesn't exist
-                pipeline.json().set(in_key, "$", {"entity_id": rel["to"], "relations": []}, nx=True)
-
-                # Append reverse relation
-                reverse_rel = {
-                    "from": rel["from"],
-                    "type": rel["type"],
-                    "created_at": rel["created_at"],
-                }
-                pipeline.json().arrappend(in_key, "$.relations", reverse_rel)
-
-            # Execute all operations
-            pipeline.execute()
-
-            return {
-                "status": "success",
-                "entities_created": len(entities),
-                "relations_created": len(relations),
-            }
-
+            return self._runner.run(self._seed_graph(entities, relations))
         except Exception as e:
             logger.error("Failed to write entities and relations: %s", e)
             logger.error(traceback.format_exc())
@@ -618,6 +470,36 @@ class MemoryGraphInitializer:
                 "entities_created": 0,
                 "relations_created": 0,
             }
+
+    async def _seed_graph(self, entities: List[Dict[str, Any]], relations: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Add what the graph does not hold yet; a document already there is never rewritten."""
+        graph = await self._open_graph()
+        created_entities = 0
+        for entity in entities:
+            if await graph.get_entity(entity_id=entity["id"], owner=UNSCOPED_ALL_USERS, strict=True):
+                continue
+            # Transcripts name no account, so they stay out of every user-scoped read (#18825).
+            document = {**entity, **owner_fields(OwnerScope.system())}
+            await graph._store_entity_in_redis(entity["id"], document)
+            created_entities += 1
+        created_relations = [await self._seed_relation(graph, rel) for rel in relations].count(True)
+        return {
+            "status": "success",
+            "entities_created": created_entities,
+            "relations_created": created_relations,
+        }
+
+    async def _seed_relation(self, graph: AutoBotMemoryGraph, rel: Dict[str, Any]) -> bool:
+        """Add one relation in both directions; False when it is already there."""
+        held = await graph._get_outgoing_relations(rel["from"])
+        if any(r.get("to") == rel["to"] and r.get("type") == rel["type"] for r in held):
+            return False
+        outgoing, incoming = graph._build_relation_objects(
+            rel["from"], rel["to"], rel["type"], rel["metadata"]["strength"], rel["metadata"]
+        )
+        await graph._store_outgoing_relation(rel["from"], outgoing)
+        await graph._store_incoming_relation(rel["to"], incoming)
+        return True
 
     def validate_indexes(self) -> Dict[str, Any]:
         """Validate that indexes are created and functional
@@ -631,7 +513,7 @@ class MemoryGraphInitializer:
             validation_results = {
                 "entity_index": False,
                 "fulltext_index": False,
-                "vector_search": False,
+                "entity_search": False,
                 "details": {},
             }
 
@@ -655,16 +537,16 @@ class MemoryGraphInitializer:
                 logger.error("✗ Full-text index validation failed: %s", e)
                 validation_results["details"]["fulltext_index"] = str(e)
 
-            # Test vector search functionality (if entities exist)
+            # Test search functionality (if entities exist)
             try:
                 query = Query("*").return_fields("id", "name", "type").paging(0, 1)
                 results = self.redis_client.ft(self.entity_index).search(query)
-                validation_results["vector_search"] = True
-                validation_results["details"]["vector_search"] = f"Search functional, {results.total} documents"
-                logger.info("✓ Vector search validated: %s documents indexed", results.total)
+                validation_results["entity_search"] = True
+                validation_results["details"]["entity_search"] = f"Search functional, {results.total} documents"
+                logger.info("✓ Entity search validated: %s documents indexed", results.total)
             except Exception as e:
-                logger.warning("Vector search validation failed (may be no documents yet): %s", e)
-                validation_results["details"]["vector_search"] = str(e)
+                logger.warning("Entity search validation failed (may be no documents yet): %s", e)
+                validation_results["details"]["entity_search"] = str(e)
 
             return validation_results
 
@@ -718,7 +600,7 @@ class MemoryGraphInitializer:
                 entity_id = self._get_sample_entity_id()
                 if entity_id:
                     start = time.perf_counter()
-                    self.redis_client.json().get(f"{self.entity_prefix}{entity_id}")
+                    self.redis_client.json().get(f"{ENTITY_KEY_PREFIX}{entity_id}")
                     duration = (time.perf_counter() - start) * 1000
                     benchmarks["entity_lookup_ms"] = round(duration, 3)
                     logger.info("Entity lookup: %sms", benchmarks["entity_lookup_ms"])
@@ -742,7 +624,7 @@ class MemoryGraphInitializer:
 
             # Benchmark 3: Count by type
             start = time.perf_counter()
-            query = Query("@type:{conversation}").return_fields("id").paging(0, 0)
+            query = Query("@type:{CONVERSATION}").return_fields("id").paging(0, 0)
             try:
                 results = self.redis_client.ft(self.entity_index).search(query)
                 duration = (time.perf_counter() - start) * 1000
@@ -779,7 +661,7 @@ class MemoryGraphInitializer:
         """
         try:
             count = 0
-            for _ in self.redis_client.scan_iter(match=f"{self.entity_prefix}*"):
+            for _ in self.redis_client.scan_iter(match=f"{ENTITY_KEY_PREFIX}*"):
                 count += 1
             return count
         except Exception:
@@ -792,9 +674,9 @@ class MemoryGraphInitializer:
             Entity ID or None
         """
         try:
-            for key in self.redis_client.scan_iter(match=f"{self.entity_prefix}*", count=1):
+            for key in self.redis_client.scan_iter(match=f"{ENTITY_KEY_PREFIX}*", count=1):
                 key = decode_redis_value(key)
-                return key.replace(self.entity_prefix, "")
+                return key.replace(ENTITY_KEY_PREFIX, "")
             return None
         except Exception:
             return None
@@ -825,6 +707,9 @@ class MemoryGraphInitializer:
     def cleanup(self):
         """Cleanup Redis connection"""
         try:
+            if self._graph:
+                self._runner.run(self._graph.close())
+            self._runner.close()
             if self.redis_client:
                 self.redis_client.close()
                 logger.info("Redis connection closed")
@@ -841,7 +726,7 @@ def _create_memory_graph_argument_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--migrate",
         action="store_true",
-        help="Migrate conversation transcripts to entity/relation graph",
+        help="Off (#13840): writes no conversation entry and exits non-zero",
     )
     parser.add_argument(
         "--validate",
@@ -852,7 +737,7 @@ def _create_memory_graph_argument_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--rollback",
         action="store_true",
-        help="Rollback changes (drop created indexes)",
+        help="Drop indexes created in this run; used alone it creates none, so drops none",
     )
     return parser
 
@@ -871,6 +756,7 @@ def _execute_memory_graph_phases(initializer: MemoryGraphInitializer, args) -> b
         logger.info("\nValidation Results:")
         logger.info(json.dumps(validation, indent=2))
 
+    completed = True
     if args.migrate:
         logger.info("=" * 80)
         logger.info("PHASE 3: Conversation Migration")
@@ -879,8 +765,12 @@ def _execute_memory_graph_phases(initializer: MemoryGraphInitializer, args) -> b
         # #18293: SSOT-config location, the same one the backend reads.
         transcript_dir = legacy_conversation_transcripts_dir()
         migration_stats = initializer.migrate_conversations(transcript_dir)
-        logger.info("\nMigration Results:")
-        logger.info(json.dumps(migration_stats, indent=2))
+        if migration_stats["status"] == "held":
+            logger.error(migration_stats["message"])
+            completed = False
+        else:
+            logger.info("\nMigration Results:")
+            logger.info(json.dumps(migration_stats, indent=2))
 
     if args.benchmark:
         logger.info("=" * 80)
@@ -891,7 +781,7 @@ def _execute_memory_graph_phases(initializer: MemoryGraphInitializer, args) -> b
         logger.info("\nPerformance Benchmarks:")
         logger.info(json.dumps(benchmarks, indent=2))
 
-    return True
+    return completed
 
 
 def main():
@@ -922,7 +812,9 @@ def main():
             logger.error("Index creation failed, aborting")
             sys.exit(1)
 
-        _execute_memory_graph_phases(initializer, args)
+        if not _execute_memory_graph_phases(initializer, args):
+            logger.error("Finished, but a requested step did not run")
+            sys.exit(1)
 
         logger.info("=" * 80)
         logger.info("✓ Memory Graph initialization completed successfully")

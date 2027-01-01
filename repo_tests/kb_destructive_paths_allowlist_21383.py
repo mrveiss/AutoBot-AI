@@ -25,7 +25,7 @@ ALLOWLIST: dict[str, str] = {
     "autobot-backend/api/cache_redis_databases.py": _CACHE,
     "autobot-infrastructure/shared/scripts/lib/redis-caches.sh": _CACHE,
     "autobot-infrastructure/shared/scripts/utilities/init_memory_graph_redis.py": (
-        "NOT_KNOWLEDGE: rebuilds the memory-graph entity indexes without deleting documents"
+        "NOT_KNOWLEDGE: rollback drops only memory-graph indexes this run created, never documents"
     ),
     "autobot-backend/services/claude_md_reindex_action.py": (
         "GATED: the CLAUDE.md chunk executor, run only after a #17038 approval (#21383)"

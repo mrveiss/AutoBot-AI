@@ -21,6 +21,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import utc_timestamp
 
 from .core import VALID_ACTIVITY_TYPES, AutoBotMemoryGraphCore
+from .held_writes import held_write
 from .owner_scope import UNSCOPED_ALL_USERS, OwnerScope
 
 logger = get_logger(__name__)
@@ -57,6 +58,7 @@ class UserSessionMixin:
         )
         return user_metadata
 
+    @held_write
     async def create_user_entity(
         self: AutoBotMemoryGraphCore,
         user_id: str,
@@ -72,14 +74,14 @@ class UserSessionMixin:
             owner = OwnerScope.for_user(
                 user_id, org_id
             )  # #18825: a user entity belongs to that user (in the principal's org)
-            existing = await self.search_entities(query=user_id, entity_type="user", limit=1, owner=owner)
+            existing = await self.search_entities(query=user_id, entity_type="USER", limit=1, owner=owner)
             if existing:
                 logger.debug("User entity already exists for %s", username)
                 return existing[0]
 
             user_metadata = self._build_user_metadata(user_id, username, metadata)
             entity = await self.create_entity(
-                entity_type="user",
+                entity_type="USER",
                 name=f"User: {username}",
                 observations=[f"User account created: {username}"],
                 metadata=user_metadata,
@@ -147,6 +149,7 @@ class UserSessionMixin:
                 metadata={"role": "collaborator"},
             )
 
+    @held_write
     async def create_chat_session_entity(
         self: AutoBotMemoryGraphCore,
         session_id: str,
@@ -176,7 +179,7 @@ class UserSessionMixin:
         try:
             session_metadata = self._build_session_metadata(session_id, owner_id, collaborators, metadata)
             entity = await self.create_entity(
-                entity_type="chat_session",
+                entity_type="CHAT_SESSION",
                 name=title or f"Chat Session {session_id[:8]}",
                 observations=[f"Session created by user {owner_id}"],
                 metadata=session_metadata,
@@ -263,6 +266,7 @@ class UserSessionMixin:
                 org_id=org_id,
             )
 
+    @held_write
     async def create_activity_entity(
         self: AutoBotMemoryGraphCore,
         activity_type: str,
@@ -366,7 +370,7 @@ class UserSessionMixin:
         """
         candidates = await self.search_entities(
             query=user_id,
-            entity_type="chat_session",
+            entity_type="CHAT_SESSION",
             limit=100,
             owner=UNSCOPED_ALL_USERS,
         )

@@ -305,6 +305,7 @@ class QueryOperationsMixin:
         owner: Any,
         tags: List[str] | None = None,
         status: str | None = None,
+        strict: bool = False,
     ) -> List[Dict[str, Any]]:
         """
         Fallback search when RediSearch is unavailable.
@@ -321,6 +322,7 @@ class QueryOperationsMixin:
             owner: Required OwnerScope / UNSCOPED_ALL_USERS (#18825)
             tags: Tag filter (any match) -- kept on this path (#18825)
             status: Status filter -- kept on this path (#18825)
+            strict: Raise on a failed scan instead of returning []
 
         Returns:
             List of matching entities
@@ -348,6 +350,8 @@ class QueryOperationsMixin:
 
         except Exception as e:
             logger.error("Fallback search failed: %s", e)
+            if strict:
+                raise
             return []
 
     async def search_entities(
@@ -360,6 +364,7 @@ class QueryOperationsMixin:
         include_expired: bool = False,
         *,
         owner: Any,
+        strict: bool = False,
     ) -> List[Dict[str, Any]]:
         """Semantic search across the entities ``owner`` may read.
 
@@ -372,6 +377,7 @@ class QueryOperationsMixin:
             include_expired: When False (default), exclude invalidated entities
             owner: REQUIRED (#18825) -- an OwnerScope, or UNSCOPED_ALL_USERS for
                 system callers. Omitting it raises OwnerScopeRequired (fails closed).
+            strict: Raise when neither the index nor the scan can answer, instead of returning []
 
         Returns:
             List of matching entities sorted by relevance
@@ -393,10 +399,19 @@ class QueryOperationsMixin:
             except Exception as search_error:
                 logger.warning("RediSearch failed, using fallback: %s", search_error)
                 return await self._fallback_search(
-                    query, entity_type, limit, include_expired=include_expired, owner=owner, tags=tags, status=status
+                    query,
+                    entity_type,
+                    limit,
+                    include_expired=include_expired,
+                    owner=owner,
+                    tags=tags,
+                    status=status,
+                    strict=strict,
                 )
         except Exception as e:
             logger.error("Search failed: %s", e)
+            if strict:
+                raise
             return []
 
     async def get_entities_as_of(

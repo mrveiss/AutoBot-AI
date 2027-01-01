@@ -53,6 +53,9 @@ from services.workflow_rbac import require_workflow_permission
 
 logger = get_logger(__name__)
 
+# The trail is read newest first and merged in memory, so the page start is bounded.
+_MAX_AUDIT_OFFSET = 100_000
+
 router = APIRouter(tags=["workflow-permissions"])
 
 # Registered at this router's import time so the executor exists before any approve() can reach it.
@@ -89,18 +92,6 @@ def _permission_to_response(perm) -> WorkflowPermissionResponse:
     )
 
 
-def _audit_to_response(entry) -> WorkflowAuditLogEntry:
-    """Convert a WorkflowAuditLog ORM row to its response schema."""
-    return WorkflowAuditLogEntry(
-        id=str(entry.id),
-        timestamp=entry.timestamp.isoformat() if entry.timestamp else "",
-        user_id=entry.user_id,
-        workflow_id=entry.workflow_id,
-        action=entry.action,
-        details=entry.details,
-    )
-
-
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
@@ -128,7 +119,7 @@ async def list_workflow_permissions(
     await svc.log_action(
         user_id=_current_user_id(current_user),
         workflow_id=workflow_id,
-        action="view",
+        action=AuditAction.WORKFLOW_VIEW,
         details={"endpoint": "list_permissions"},
     )
     return [_permission_to_response(r) for r in rows]
@@ -174,7 +165,7 @@ async def grant_workflow_permission(
     await svc.log_action(
         user_id=actor,
         workflow_id=workflow_id,
-        action="grant",
+        action=AuditAction.WORKFLOW_GRANT,
         details={"target_user": target, "role": body.role},
     )
     return _permission_to_response(perm)
@@ -218,7 +209,7 @@ async def revoke_workflow_permission(
     await svc.log_action(
         user_id=actor,
         workflow_id=workflow_id,
-        action="revoke",
+        action=AuditAction.WORKFLOW_REVOKE,
         details={"target_user": user_id},
     )
 
@@ -236,7 +227,7 @@ async def revoke_workflow_permission(
 async def get_workflow_audit_log(
     workflow_id: str,
     limit: int = Query(default=100, ge=1, le=1000),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=_MAX_AUDIT_OFFSET),
     current_user: dict = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
     _: bool = Depends(require_workflow_permission("view")),
@@ -244,7 +235,7 @@ async def get_workflow_audit_log(
     """Return the audit trail for the specified workflow, newest first (#2152)."""
     svc = WorkflowPermissionService(session)
     entries = await svc.get_audit_log(workflow_id, limit=limit, offset=offset)
-    return [_audit_to_response(e) for e in entries]
+    return [WorkflowAuditLogEntry(**entry) for entry in entries]
 
 
 # ---------------------------------------------------------------------------

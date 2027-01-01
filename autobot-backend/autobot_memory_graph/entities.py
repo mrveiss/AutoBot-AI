@@ -486,33 +486,59 @@ class EntityOperationsMixin:
                 logger.warning("Refusing to delete %r — no entity by that exact name", entity_name)
                 return False
 
-            entity_id = entity["id"]
-
-            # Delete relations if cascade
-            if cascade_relations:
-                out_key = f"memory:relations:out:{entity_id}"
-                await self.redis_client.delete(out_key)
-
-                in_key = f"memory:relations:in:{entity_id}"
-                await self.redis_client.delete(in_key)
-
-            # Delete entity
-            entity_key = f"memory:entity:{entity_id}"
-            deleted = await self.redis_client.delete(entity_key)
-            await entity_upsert.release_name(self, entity["name"], entity_id)
-
-            # Clear cache
-            self.search_cache.clear()
-            if entity_id in self.embedding_cache:
-                del self.embedding_cache[entity_id]
-
-            logger.info("Deleted entity: %s", entity_name)
-
-            return deleted > 0
+            return await self._remove_resolved_entity(entity, cascade_relations)
 
         except Exception as e:
             logger.error("Failed to delete entity: %s", e)
             return False
+
+    async def delete_entity_with_id(
+        self: AutoBotMemoryGraphCore,
+        entity_id: str,
+        cascade_relations: bool = True,
+    ) -> bool:
+        """Delete exactly the entity with this id; a name two entities share cannot redirect it (#13840)."""
+        self.ensure_initialized()
+
+        try:
+            entity = await self.get_entity(entity_id=entity_id, owner=UNSCOPED_ALL_USERS)
+            if not entity:
+                return False
+            return await self._remove_resolved_entity(entity, cascade_relations)
+
+        except Exception as e:
+            logger.error("Failed to delete entity: %s", e)
+            return False
+
+    async def _remove_resolved_entity(
+        self: AutoBotMemoryGraphCore,
+        entity: Dict[str, Any],
+        cascade_relations: bool,
+    ) -> bool:
+        """Drop an entity that has already been looked up, with its relations and its name entry."""
+        entity_id = entity["id"]
+
+        # Delete relations if cascade
+        if cascade_relations:
+            out_key = f"memory:relations:out:{entity_id}"
+            await self.redis_client.delete(out_key)
+
+            in_key = f"memory:relations:in:{entity_id}"
+            await self.redis_client.delete(in_key)
+
+        # Delete entity
+        entity_key = f"memory:entity:{entity_id}"
+        deleted = await self.redis_client.delete(entity_key)
+        await entity_upsert.release_name(self, entity["name"], entity_id)
+
+        # Clear cache
+        self.search_cache.clear()
+        if entity_id in self.embedding_cache:
+            del self.embedding_cache[entity_id]
+
+        logger.info("Deleted entity: %s", entity["name"])
+
+        return deleted > 0
 
     async def _generate_entity_embedding(
         self: AutoBotMemoryGraphCore,

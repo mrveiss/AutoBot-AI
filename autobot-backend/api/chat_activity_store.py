@@ -7,11 +7,13 @@
 from typing import Dict, List
 
 from fastapi import HTTPException
+from fastapi.responses import JSONResponse
 
 from api.schemas_chat import ActivityCreate
 from autobot_memory_graph import AutoBotMemoryGraph
 from autobot_memory_graph.owner_scope import OwnerScope, OwnerScopeRequired
 from autobot_shared.logging_manager import get_logger
+from utils.chat_utils import create_chat_response
 
 logger = get_logger(__name__)
 
@@ -39,7 +41,7 @@ async def _store_single_activity(
     activity: ActivityCreate,
     user_id: str,
     org_id: str | None = None,
-) -> Dict:
+) -> Dict | None:
     """
     Store a single activity in memory graph.
 
@@ -48,7 +50,7 @@ async def _store_single_activity(
     client-supplied and never used for attribution or ownership.
 
     Returns:
-        Entity creation result dict
+        The created entity, or None when nothing was stored
     """
     return await memory_graph.create_activity_entity(
         activity_type=f"{activity.type}_activity",
@@ -65,6 +67,15 @@ async def _store_single_activity(
     )
 
 
+def _activity_not_stored_response(activity_id: str, request_id: str) -> JSONResponse:
+    """The single-activity answer when the activity was received but not stored."""
+    return create_chat_response(
+        data={"activity_id": activity_id, "stored": False},
+        message="Activity received but storage failed",
+        request_id=request_id,
+    )
+
+
 async def _try_store_activity(
     memory_graph: AutoBotMemoryGraph,
     session_id: str,
@@ -75,8 +86,7 @@ async def _try_store_activity(
 ) -> bool:
     """Store one activity; a failure is logged and counted by the caller, never raised."""
     try:
-        await _store_single_activity(memory_graph, session_id, activity, user_id, org_id)
-        return True
+        return await _store_single_activity(memory_graph, session_id, activity, user_id, org_id) is not None
     except Exception as activity_error:
         logger.warning("[%s] Failed to store activity %s: %s", request_id, activity.activity_id, activity_error)
         return False

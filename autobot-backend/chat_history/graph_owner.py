@@ -7,10 +7,7 @@
 from typing import Any, Dict, List
 
 from autobot_memory_graph.owner_scope import OwnerScope, OwnerScopeRequired
-from autobot_shared.logging_manager import get_logger
 from chat_history.owner_keys import graph_owner_from_metadata
-
-logger = get_logger(__name__)
 
 
 def session_owner_scope(metadata: Dict[str, Any] | None) -> OwnerScope:
@@ -58,4 +55,3 @@ async def create_entity_on_missing(
         observations=observations,
         owner=session_owner_scope(session_metadata),
     )
-    logger.info("Created Memory Graph entity for session: %s", session_id)

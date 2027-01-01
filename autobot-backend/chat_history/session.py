@@ -21,6 +21,7 @@ from typing import Any, Awaitable, Callable, Dict, List
 
 import aiofiles
 
+from autobot_memory_graph.held_writes import held_write
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.security.path_validator import validate_relative_path
@@ -196,8 +197,6 @@ class SessionMixin(SessionLockMixin):
             await self.memory_graph.create_conversation_entity(
                 session_id=session_id, metadata=entity_metadata, owner=session_owner_scope(metadata)
             )
-
-            logger.info("Created Memory Graph entity for session: %s", session_id)
 
         except Exception as e:
             logger.warning("Failed to create Memory Graph entity (continuing): %s", e)
@@ -593,6 +592,7 @@ class SessionMixin(SessionLockMixin):
         """Create a new Memory Graph entity when one does not exist. Issue #620, #18825 (owner kept)."""
         await create_entity_on_missing(self.memory_graph, session_id, name, metadata, observations, session_metadata)
 
+    @held_write
     async def _update_memory_graph_entity(
         self,
         session_id: str,

@@ -20,6 +20,7 @@ from .owner_scope import OWNER_ORG_FIELD, OWNER_USER_FIELD
 logger = get_logger(__name__)
 
 ENTITY_INDEX_NAME = "memory_entity_idx"
+FULLTEXT_INDEX_NAME = "memory_fulltext_idx"
 
 
 async def ensure_owner_fields(redis_client: Any) -> None:

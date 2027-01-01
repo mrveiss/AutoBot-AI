@@ -58,6 +58,10 @@ ENTITY_TYPES: Set[str] = {
     # implements, informs) were already canonical in CORE_RELATION_TYPES below.
     "DOCUMENT",
     "CODE",
+    # Written by the graph's own callers (#13840). CONTEXT is something observed
+    # in an environment, such as a host or a service.
+    "CHAT_SESSION",
+    "CONTEXT",
 }
 
 # ----------------------------------------------------------------------------

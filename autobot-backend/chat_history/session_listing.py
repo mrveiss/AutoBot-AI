@@ -219,6 +219,12 @@ class SessionListingMixin(ChatManagerInterface):
         filenames = await run_in_chat_io_executor(os.listdir, chats_directory)
         return [{"chatId": chat_id} for chat_id in sorted(chat_id for chat_id, _ in _one_file_per_chat(filenames))]
 
+    async def list_terminal_log_ids(self) -> set:
+        """Read only: ids that have a terminal log, which :meth:`list_sessions_fast` turns into chats (#13840)."""
+        chats_directory = self._get_chats_directory()
+        filenames = await run_in_chat_io_executor(os.listdir, chats_directory)
+        return {session_id for name in filenames if (session_id := self._extract_session_id_from_terminal_file(name))}
+
     async def _read_chat_file_metadata(self, chat_path: str) -> tuple[str | None, int, str, str, str | None]:
         """Read chat name, message count, tenancy scope and stored created time from file.
 

@@ -20,7 +20,7 @@ from typing import Any, FrozenSet
 from autobot_memory_graph import RELATION_TYPES, AutoBotMemoryGraph, canonical_relation_type
 from autobot_shared.logging_manager import get_logger
 from knowledge.where_combine import and_where
-from services.security_memory_scope import PlatformGraphAccess
+from services.security_memory_scope import SECURITY_ENTITY_TYPES, SECURITY_TO_BASE_ENTITY, PlatformGraphAccess
 
 # Issue #380: Module-level frozenset for security-related tags
 _SECURITY_TAGS: FrozenSet[str] = frozenset({"security", "vulnerability", "host", "service"})
@@ -84,17 +84,6 @@ SECURITY_TO_BASE_RELATION: dict[str, str] = {
     "depends_on": "depends_on",
 }
 
-
-# Security-specific entity types (extend base ENTITY_TYPES)
-SECURITY_ENTITY_TYPES = {
-    "security_assessment": "Root assessment entity",
-    "target_network": "Network/CIDR being assessed",
-    "target_host": "Individual host IP",
-    "service": "Service running on a port",
-    "vulnerability": "Identified vulnerability/CVE",
-    "exploit_attempt": "Exploitation attempt (training mode)",
-    "finding": "General security finding",
-}
 
 # Security-specific relation types (documentation for SECURITY_TO_BASE_RELATION)
 SECURITY_RELATION_TYPES = {
@@ -256,7 +245,7 @@ class SecurityMemoryIntegration(PlatformGraphAccess):
         Issue #620.
         """
         return await self._create_platform_entity(
-            entity_type="task",
+            entity_type=SECURITY_TO_BASE_ENTITY["security_assessment"],
             name=f"Security Assessment: {name}",
             observations=observations,
             metadata={
@@ -342,7 +331,7 @@ class SecurityMemoryIntegration(PlatformGraphAccess):
         Issue #620.
         """
         return await self._create_platform_entity(
-            entity_type="context",
+            entity_type=SECURITY_TO_BASE_ENTITY["target_host"],
             name=f"Host: {ip}",
             observations=observations,
             metadata={
@@ -435,7 +424,7 @@ class SecurityMemoryIntegration(PlatformGraphAccess):
         Issue #620.
         """
         return await self._create_platform_entity(
-            entity_type="context",
+            entity_type=SECURITY_TO_BASE_ENTITY["service"],
             name=entity_name,
             observations=observations,
             metadata={
@@ -586,7 +575,7 @@ class SecurityMemoryIntegration(PlatformGraphAccess):
             dict[str, Any]: Created entity data from memory graph.
         """
         return await self._create_platform_entity(
-            entity_type="bug_fix",
+            entity_type=SECURITY_TO_BASE_ENTITY["vulnerability"],
             name=entity_name,
             observations=observations,
             metadata={

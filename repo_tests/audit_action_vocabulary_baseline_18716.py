@@ -127,16 +127,11 @@ _HANDLER = (
 )
 
 _REST_REASON = (
-    "file-adjacent or workflow-permission verb outside the #18716 concepts (no "
-    "create/delete/upload/download); needs its own member and, for the bare verbs, a resource "
-    "prefix"
+    "file-adjacent verb outside the #18716 concepts (no create/delete/upload/download); needs " "its own member"
 )
 _REST = (
     "directory_create",
     "file_rename",
-    "grant",
-    "revoke",
-    "view",
 )
 
 LEGACY_SPELLINGS: dict[str, str] = {

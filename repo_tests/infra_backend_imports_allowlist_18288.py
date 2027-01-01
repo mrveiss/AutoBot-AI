@@ -111,6 +111,10 @@ BACKEND_TOOLS: dict[str, str] = {
     _P + "test_llm_awareness.py": ("backend tool: checks the backend's LLM self-awareness and its middleware"),
     _P + "test_phase2_migration.py": ("backend tool: checks the backend's error boundaries and metrics collectors"),
     _P + "trace_backend.py": ("backend tool: traces the backend's app_factory startup"),
+    _P
+    + "utilities/init_memory_graph_redis.py": (
+        "backend tool: creates the memory graph's indexes and entries through the runtime's own code (#13552)"
+    ),
     _P + "utilities/manage_classification.py": ("backend tool: manages the backend's workflow classifier"),
     _P
     + "utilities/migrate_encryption.py": (

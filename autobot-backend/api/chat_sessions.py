@@ -18,7 +18,12 @@ from fastapi.responses import JSONResponse
 
 from api import chat_session_company as _company
 from api import chat_session_sharing as _sharing  # #18890, #21898: share routes + the owner-only gate
-from api.chat_activity_store import _process_activity_batch, _store_single_activity, activity_principal
+from api.chat_activity_store import (
+    _activity_not_stored_response,
+    _process_activity_batch,
+    _store_single_activity,
+    activity_principal,
+)
 from api.chat_session_messages import fetch_session_messages
 from api.chat_session_team_access import require_team_member
 from api.chat_sessions_pagination import (
@@ -573,11 +578,6 @@ async def _track_session_in_memory_graph(
                 "created_via": "api",
                 "request_id": request_id,
             },
-        )
-        logger.debug(
-            "Memory graph entities created for session %s, user %s",
-            session_id,
-            username,
         )
     except Exception as graph_error:
         # Non-critical: log warning but don't fail session creation
@@ -1292,6 +1292,8 @@ async def add_session_activity(
 
     try:
         activity_entity = await _store_single_activity(memory_graph, session_id, activity_data, user_id, org_id)
+        if activity_entity is None:  # held write (#13840)
+            return _activity_not_stored_response(activity_data.activity_id, request_id)
 
         log_chat_event(
             "activity_created",
@@ -1317,11 +1319,7 @@ async def add_session_activity(
 
     except Exception as graph_error:
         logger.warning("[%s] Failed to store activity: %s", request_id, graph_error)
-        return create_chat_response(
-            data={"activity_id": activity_data.activity_id, "stored": False},
-            message="Activity received but storage failed",
-            request_id=request_id,
-        )
+        return _activity_not_stored_response(activity_data.activity_id, request_id)
 
 
 @router.post("/chat/sessions/{session_id}/activities/batch", response_model=DataResponse[ActivityBatchData])

@@ -46,7 +46,6 @@ _KNOWN_WRITERS: dict[str, str] = {
     "autobot_shared/user_management/team_service.py": "audit_logs via audit_row (D1)",
     # #18267 made this the one UserService both backends use.
     "autobot_shared/user_management/user_service_base.py": "audit_logs via audit_row (D1)",
-    "autobot-backend/services/workflow_permission_service.py": "workflow_audit_log (Postgres), moves to the service in #18284",
     "autobot-backend/services/secrets_audit_store.py": "secrets_audit (SQLite), moves to the service in #18284",
     "autobot-backend/a2a/trust_score.py": "trust_audit (SQLite), a domain history table -- #18285",
     "autobot-backend/security/enterprise/compliance_manager.py": "encrypted JSONL files, wired through the service in #18286",

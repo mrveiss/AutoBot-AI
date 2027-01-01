@@ -1,8 +1,8 @@
 # Redis Memory Graph Quick Reference
 
 **Database:** DB 0 @ <database-ip>:6379
-**Key Prefixes:** `memory:graph:entity:*`, `memory:graph:relations:*`
-**Indexes:** `memory_graph_entity_idx`, `memory_graph_fulltext_idx`
+**Key Prefixes:** `memory:entity:*`, `memory:relations:*`
+**Indexes:** `memory_entity_idx`, `memory_fulltext_idx`
 
 ---
 
@@ -12,19 +12,22 @@
 
 ```bash
 # Full setup (first time)
-python scripts/utilities/init_memory_graph_redis.py --migrate --validate --benchmark
+# --migrate is off (#13840): these entries stay off until each is found by its exact id and is
+# removed together with its chat, user or secret. It writes no conversation entry and exits non-zero.
+python autobot-infrastructure/shared/scripts/utilities/init_memory_graph_redis.py --validate --benchmark
 
 # Create indexes only
-python scripts/utilities/init_memory_graph_redis.py
+python autobot-infrastructure/shared/scripts/utilities/init_memory_graph_redis.py
 
 # Validate existing setup
-python scripts/utilities/init_memory_graph_redis.py --validate
+python autobot-infrastructure/shared/scripts/utilities/init_memory_graph_redis.py --validate
 
 # Run performance tests
-python scripts/utilities/init_memory_graph_redis.py --benchmark
+python autobot-infrastructure/shared/scripts/utilities/init_memory_graph_redis.py --benchmark
 
-# Rollback (drop indexes, keep data)
-python scripts/utilities/init_memory_graph_redis.py --rollback
+# --rollback drops only indexes created in the same run, and it exits before creating any:
+# run on its own it drops nothing and still reports success.
+python autobot-infrastructure/shared/scripts/utilities/init_memory_graph_redis.py --rollback
 ```
 
 ---
@@ -33,13 +36,13 @@ python scripts/utilities/init_memory_graph_redis.py --rollback
 
 ```bash
 # Count entities
-redis-cli -h <database-ip> KEYS "memory:graph:entity:*" | wc -l
+redis-cli -h <database-ip> KEYS "memory:entity:*" | wc -l
 
 # Count relations
-redis-cli -h <database-ip> KEYS "memory:graph:relations:*" | wc -l
+redis-cli -h <database-ip> KEYS "memory:relations:*" | wc -l
 
 # Index statistics
-redis-cli -h <database-ip> FT.INFO memory_graph_entity_idx | grep -E "num_docs|num_records"
+redis-cli -h <database-ip> FT.INFO memory_entity_idx | grep -E "num_docs|num_records"
 
 # Memory usage
 redis-cli -h <database-ip> INFO memory | grep used_memory_human
@@ -56,42 +59,42 @@ redis-cli -h <database-ip> FT._LIST
 
 ```bash
 # All conversations
-redis-cli -h <database-ip> FT.SEARCH memory_graph_entity_idx "@type:{conversation}" LIMIT 0 10
+redis-cli -h <database-ip> FT.SEARCH memory_entity_idx "@type:{CONVERSATION}" LIMIT 0 10
 
 # All bug fixes
-redis-cli -h <database-ip> FT.SEARCH memory_graph_entity_idx "@type:{bug_fix}" LIMIT 0 10
+redis-cli -h <database-ip> FT.SEARCH memory_entity_idx "@type:{BUG}" LIMIT 0 10
 ```
 
 ### By Status & Priority
 
 ```bash
 # Active high-priority items
-redis-cli -h <database-ip> FT.SEARCH memory_graph_entity_idx \
+redis-cli -h <database-ip> FT.SEARCH memory_entity_idx \
   "@status:{active} @priority:{high}" LIMIT 0 10
 
 # Archived conversations
-redis-cli -h <database-ip> FT.SEARCH memory_graph_entity_idx \
-  "@type:{conversation} @status:{archived}" LIMIT 0 10
+redis-cli -h <database-ip> FT.SEARCH memory_entity_idx \
+  "@type:{CONVERSATION} @status:{archived}" LIMIT 0 10
 ```
 
 ### By Topic/Tag
 
 ```bash
 # Entities about Redis
-redis-cli -h <database-ip> FT.SEARCH memory_graph_entity_idx "@tags:{redis}" LIMIT 0 10
+redis-cli -h <database-ip> FT.SEARCH memory_entity_idx "@tags:{redis}" LIMIT 0 10
 
 # Multiple tags (OR)
-redis-cli -h <database-ip> FT.SEARCH memory_graph_entity_idx "@tags:{redis|database}" LIMIT 0 10
+redis-cli -h <database-ip> FT.SEARCH memory_entity_idx "@tags:{redis|database}" LIMIT 0 10
 ```
 
 ### Full-Text Search
 
 ```bash
 # Search in names and observations
-redis-cli -h <database-ip> FT.SEARCH memory_graph_entity_idx "memory graph optimization" LIMIT 0 10
+redis-cli -h <database-ip> FT.SEARCH memory_entity_idx "memory graph optimization" LIMIT 0 10
 
 # Phonetic search (typo-tolerant)
-redis-cli -h <database-ip> FT.SEARCH memory_graph_fulltext_idx "performans" LIMIT 0 10
+redis-cli -h <database-ip> FT.SEARCH memory_fulltext_idx "performans" LIMIT 0 10
 ```
 
 ### Date Range
@@ -99,13 +102,13 @@ redis-cli -h <database-ip> FT.SEARCH memory_graph_fulltext_idx "performans" LIMI
 ```bash
 # Last 7 days
 TIMESTAMP=$(date -d '7 days ago' +%s)000
-redis-cli -h <database-ip> FT.SEARCH memory_graph_entity_idx \
+redis-cli -h <database-ip> FT.SEARCH memory_entity_idx \
   "@created_at:[$TIMESTAMP +inf]" SORTBY created_at DESC LIMIT 0 10
 
 # Specific date range
 START=1728000000000  # Unix timestamp ms
 END=1728086400000
-redis-cli -h <database-ip> FT.SEARCH memory_graph_entity_idx \
+redis-cli -h <database-ip> FT.SEARCH memory_entity_idx \
   "@created_at:[$START $END]" LIMIT 0 10
 ```
 
@@ -113,10 +116,10 @@ redis-cli -h <database-ip> FT.SEARCH memory_graph_entity_idx \
 
 ```bash
 # Count by type (fast)
-redis-cli -h <database-ip> FT.SEARCH memory_graph_entity_idx "@type:{conversation}" LIMIT 0 0
+redis-cli -h <database-ip> FT.SEARCH memory_entity_idx "@type:{CONVERSATION}" LIMIT 0 0
 
 # Count active tasks
-redis-cli -h <database-ip> FT.SEARCH memory_graph_entity_idx \
+redis-cli -h <database-ip> FT.SEARCH memory_entity_idx \
   "@type:{task} @status:{active}" LIMIT 0 0
 ```
 
@@ -146,17 +149,17 @@ entity = {
     }
 }
 
-r.json().set(f"memory:graph:entity:{entity['id']}", '$', entity)
+r.json().set(f"memory:entity:{entity['id']}", '$', entity)
 ```
 
 ### Read Entity
 
 ```bash
 # Get complete entity
-redis-cli -h <database-ip> JSON.GET "memory:graph:entity:267ab75b-8c44-46bb-b038-e5ee72096de4"
+redis-cli -h <database-ip> JSON.GET "memory:entity:267ab75b-8c44-46bb-b038-e5ee72096de4"
 
 # Get specific fields
-redis-cli -h <database-ip> JSON.GET "memory:graph:entity:267ab75b-8c44-46bb-b038-e5ee72096de4" \
+redis-cli -h <database-ip> JSON.GET "memory:entity:267ab75b-8c44-46bb-b038-e5ee72096de4" \
   $.name $.type $.metadata.topics
 ```
 
@@ -164,15 +167,15 @@ redis-cli -h <database-ip> JSON.GET "memory:graph:entity:267ab75b-8c44-46bb-b038
 
 ```bash
 # Update status
-redis-cli -h <database-ip> JSON.SET "memory:graph:entity:267ab75b-8c44-46bb-b038-e5ee72096de4" \
+redis-cli -h <database-ip> JSON.SET "memory:entity:267ab75b-8c44-46bb-b038-e5ee72096de4" \
   '$.metadata.status' '"completed"'
 
 # Add observation
-redis-cli -h <database-ip> JSON.ARRAPPEND "memory:graph:entity:267ab75b-8c44-46bb-b038-e5ee72096de4" \
+redis-cli -h <database-ip> JSON.ARRAPPEND "memory:entity:267ab75b-8c44-46bb-b038-e5ee72096de4" \
   '$.observations' '"New observation added"'
 
 # Update timestamp
-redis-cli -h <database-ip> JSON.SET "memory:graph:entity:267ab75b-8c44-46bb-b038-e5ee72096de4" \
+redis-cli -h <database-ip> JSON.SET "memory:entity:267ab75b-8c44-46bb-b038-e5ee72096de4" \
   '$.updated_at' $(date +%s)000
 ```
 
@@ -180,9 +183,9 @@ redis-cli -h <database-ip> JSON.SET "memory:graph:entity:267ab75b-8c44-46bb-b038
 
 ```bash
 # Delete entity (also delete relations!)
-redis-cli -h <database-ip> DEL "memory:graph:entity:entity-uuid"
-redis-cli -h <database-ip> DEL "memory:graph:relations:out:entity-uuid"
-redis-cli -h <database-ip> DEL "memory:graph:relations:in:entity-uuid"
+redis-cli -h <database-ip> DEL "memory:entity:entity-uuid"
+redis-cli -h <database-ip> DEL "memory:relations:out:entity-uuid"
+redis-cli -h <database-ip> DEL "memory:relations:in:entity-uuid"
 ```
 
 ---
@@ -204,12 +207,12 @@ relation = {
 }
 
 # Outgoing relation
-out_key = "memory:graph:relations:out:source-entity-uuid"
+out_key = "memory:relations:out:source-entity-uuid"
 r.json().set(out_key, '$', {"entity_id": "source-entity-uuid", "relations": []}, nx=True)
 r.json().arrappend(out_key, '$.relations', relation)
 
 # Incoming relation (reverse)
-in_key = "memory:graph:relations:in:target-entity-uuid"
+in_key = "memory:relations:in:target-entity-uuid"
 reverse_rel = {"from": "source-entity-uuid", "type": "related_to", "created_at": relation['created_at']}
 r.json().set(in_key, '$', {"entity_id": "target-entity-uuid", "relations": []}, nx=True)
 r.json().arrappend(in_key, '$.relations', reverse_rel)
@@ -219,10 +222,10 @@ r.json().arrappend(in_key, '$.relations', reverse_rel)
 
 ```bash
 # Get outgoing relations
-redis-cli -h <database-ip> JSON.GET "memory:graph:relations:out:267ab75b-8c44-46bb-b038-e5ee72096de4"
+redis-cli -h <database-ip> JSON.GET "memory:relations:out:267ab75b-8c44-46bb-b038-e5ee72096de4"
 
 # Get incoming relations
-redis-cli -h <database-ip> JSON.GET "memory:graph:relations:in:267ab75b-8c44-46bb-b038-e5ee72096de4"
+redis-cli -h <database-ip> JSON.GET "memory:relations:in:267ab75b-8c44-46bb-b038-e5ee72096de4"
 ```
 
 ### Traverse Graph
@@ -245,12 +248,12 @@ def traverse_relations(entity_id, relation_type="related_to", max_depth=3):
         visited.add(current_id)
 
         # Get entity
-        entity = r.json().get(f'memory:graph:entity:{current_id}')
+        entity = r.json().get(f'memory:entity:{current_id}')
         if entity:
             chain.append(entity)
 
         # Get relations
-        relations = r.json().get(f'memory:graph:relations:out:{current_id}')
+        relations = r.json().get(f'memory:relations:out:{current_id}')
         if relations:
             for rel in relations['relations']:
                 if rel['type'] == relation_type:
@@ -288,7 +291,7 @@ redis-cli -h <database-ip> MODULE LIST
 redis-cli -h <database-ip> FT._LIST
 
 # Get detailed index info
-redis-cli -h <database-ip> FT.INFO memory_graph_entity_idx
+redis-cli -h <database-ip> FT.INFO memory_entity_idx
 ```
 
 ### View Logs
@@ -308,11 +311,11 @@ grep -i error logs/database/memory_graph_init.log
 
 ```bash
 # Drop indexes (keeps data)
-redis-cli -h <database-ip> FT.DROPINDEX memory_graph_entity_idx
-redis-cli -h <database-ip> FT.DROPINDEX memory_graph_fulltext_idx
+redis-cli -h <database-ip> FT.DROPINDEX memory_entity_idx
+redis-cli -h <database-ip> FT.DROPINDEX memory_fulltext_idx
 
 # Recreate
-python scripts/utilities/init_memory_graph_redis.py
+python autobot-infrastructure/shared/scripts/utilities/init_memory_graph_redis.py
 ```
 
 ---
@@ -323,7 +326,7 @@ python scripts/utilities/init_memory_graph_redis.py
 
 ```bash
 # Last 20 updates
-redis-cli -h <database-ip> FT.SEARCH memory_graph_entity_idx "*" \
+redis-cli -h <database-ip> FT.SEARCH memory_entity_idx "*" \
   SORTBY updated_at DESC LIMIT 0 20 \
   RETURN 4 $.name $.type $.updated_at $.metadata.status
 ```
@@ -332,7 +335,7 @@ redis-cli -h <database-ip> FT.SEARCH memory_graph_entity_idx "*" \
 
 ```bash
 # Active high-priority tasks
-redis-cli -h <database-ip> FT.SEARCH memory_graph_entity_idx \
+redis-cli -h <database-ip> FT.SEARCH memory_entity_idx \
   "@type:{task} @status:{active} @priority:{high}" \
   SORTBY created_at DESC LIMIT 0 10
 ```
@@ -341,9 +344,9 @@ redis-cli -h <database-ip> FT.SEARCH memory_graph_entity_idx \
 
 ```bash
 # Group by topic (manual aggregation needed)
-redis-cli -h <database-ip> FT.SEARCH memory_graph_entity_idx "@tags:{redis}" LIMIT 0 0
-redis-cli -h <database-ip> FT.SEARCH memory_graph_entity_idx "@tags:{database}" LIMIT 0 0
-redis-cli -h <database-ip> FT.SEARCH memory_graph_entity_idx "@tags:{frontend}" LIMIT 0 0
+redis-cli -h <database-ip> FT.SEARCH memory_entity_idx "@tags:{redis}" LIMIT 0 0
+redis-cli -h <database-ip> FT.SEARCH memory_entity_idx "@tags:{database}" LIMIT 0 0
+redis-cli -h <database-ip> FT.SEARCH memory_entity_idx "@tags:{frontend}" LIMIT 0 0
 ```
 
 ---
@@ -354,7 +357,7 @@ redis-cli -h <database-ip> FT.SEARCH memory_graph_entity_idx "@tags:{frontend}" 
 
 ```bash
 # Export all Memory Graph data
-redis-cli -h <database-ip> --scan --pattern "memory:graph:*" | \
+redis-cli -h <database-ip> --scan --pattern "memory:*" | \
   xargs redis-cli -h <database-ip> DUMP | \
   gzip > memory_graph_backup_$(date +%Y%m%d).json.gz
 ```
@@ -364,7 +367,7 @@ redis-cli -h <database-ip> --scan --pattern "memory:graph:*" | \
 ```bash
 # Import from backup (use appropriate restore tool)
 # Note: RedisSearch indexes will need to be recreated
-python scripts/utilities/init_memory_graph_redis.py
+python autobot-infrastructure/shared/scripts/utilities/init_memory_graph_redis.py
 ```
 
 ---
@@ -384,7 +387,7 @@ python scripts/utilities/init_memory_graph_redis.py
 
 - **Full Guide**: `docs/database/MEMORY_GRAPH_INITIALIZATION_GUIDE.md`
 - **Specification**: `docs/database/REDIS_MEMORY_GRAPH_SPECIFICATION.md`
-- **Script**: `scripts/utilities/init_memory_graph_redis.py`
+- **Script**: `autobot-infrastructure/shared/scripts/utilities/init_memory_graph_redis.py`
 - **Logs**: `logs/database/memory_graph_init.log`
 
 ---
