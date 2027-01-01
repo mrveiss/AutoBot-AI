@@ -12,6 +12,7 @@ original startup error.
 """
 
 import asyncio
+import inspect
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -63,3 +64,19 @@ async def test_a_failed_write_is_logged_and_never_masks_the_startup_error(failin
         await lifespan_module.initialize_critical_services(SimpleNamespace(state=SimpleNamespace()))
 
     assert "Startup error file not written" in warning.call_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_a_completed_background_start_removes_an_old_error_file(tmp_path, monkeypatch):
+    """A file left by an earlier failed boot must not be reported after a good one (GH#8947)."""
+    stale = tmp_path / "startup-error.json"
+    await asyncio.to_thread(stale.write_text, "{}", encoding="utf-8")
+    monkeypatch.setattr(lifespan_module, "STARTUP_ERROR_FILE", stale)
+    for name in lifespan_module.initialize_background_services.__code__.co_names:
+        if inspect.iscoroutinefunction(getattr(lifespan_module, name, None)):
+            monkeypatch.setattr(lifespan_module, name, AsyncMock())
+    monkeypatch.setattr(lifespan_module.agent_presence_sync, "start", AsyncMock())
+
+    await lifespan_module.initialize_background_services(SimpleNamespace(state=SimpleNamespace()))
+
+    assert not await asyncio.to_thread(stale.exists)

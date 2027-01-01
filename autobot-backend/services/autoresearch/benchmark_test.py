@@ -441,3 +441,31 @@ class TestDefaultBenchmarkLlmFailure:
         benchmark = await self._registered_benchmark()
         with patch("services.llm_service.get_llm_service", return_value=llm):
             assert await benchmark("the prompt") == "answer"
+
+
+class TestHypothesisBenchmark:
+    """The real ``autoresearch_hypothesis`` benchmark of the routes; only the agent is replaced."""
+
+    @staticmethod
+    async def _run(**generate):
+        from services.autoresearch import auto_research_agent, routes
+
+        with patch.object(auto_research_agent, "AutoResearchAgent", autospec=True) as agent_class:
+            agent_class.return_value._generate_hypothesis.configure_mock(**generate)
+            return json.loads(await routes._benchmark_autoresearch_hypothesis("the prompt", runner=MagicMock()))
+
+    @pytest.mark.asyncio
+    async def test_the_agents_hypothesis_is_the_output(self) -> None:
+        hypothesis = MagicMock(statement="raise the rate", rationale="why", suggested_hyperparams={"lr": 0.1})
+
+        data = await self._run(return_value=hypothesis)
+
+        assert (data["output"], data["rationale"], data["hyperparams"]) == ("raise the rate", "why", {"lr": 0.1})
+        assert data["error"] is None and data["latency_ms"] >= 0.0
+
+    @pytest.mark.asyncio
+    async def test_a_failing_agent_gives_back_the_prompt_and_marks_the_failure(self) -> None:
+        data = await self._run(side_effect=RuntimeError("agent unavailable"))
+
+        assert (data["output"], data["rationale"], data["hyperparams"]) == ("the prompt", "", {})
+        assert data["error"]

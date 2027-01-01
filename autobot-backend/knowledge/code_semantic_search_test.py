@@ -273,5 +273,24 @@ class TestSearchTypes(unittest.TestCase):
         self.assertEqual(search_type, "hybrid")
 
 
+class TestHybridRanking(unittest.TestCase):
+    """The real merge of the semantic and keyword halves."""
+
+    def test_rank_hybrid_weights_and_merges_by_location(self):
+        """Both halves are weighted, one hit per (file, line), best first (#207, #620)."""
+        from agents.npu_code_search_agent import NPUCodeSearchAgent, NpuCodeSearchResult
+
+        def hit(line_number, confidence):
+            return NpuCodeSearchResult("test.py", "def test(): pass", line_number, confidence, [], {})
+
+        agent = NPUCodeSearchAgent.__new__(NPUCodeSearchAgent)
+        ranked = agent._rank_hybrid([hit(1, 0.4)], [hit(9, 1.0), hit(1, 1.0)], 0.7, 0.3)
+
+        self.assertEqual([r.line_number for r in ranked], [1, 9])
+        self.assertAlmostEqual(ranked[0].confidence, 0.4 * 0.7 + 1.0 * 0.3)
+        self.assertAlmostEqual(ranked[1].confidence, 0.3)
+        self.assertTrue(ranked[0].metadata["combined"])
+
+
 if __name__ == "__main__":
     unittest.main()

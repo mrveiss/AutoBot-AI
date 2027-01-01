@@ -11,9 +11,13 @@ Tests for feedback tracking and learning loop.
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from autobot_shared.datetime_utils import datetime_now
 from models.code_pattern import CodePattern
 from models.completion_feedback import CompletionFeedback
+from services import feedback_tracker
+from services.feedback_tracker import FeedbackTracker
 
 
 def test_completion_feedback_model() -> None:
@@ -332,3 +336,21 @@ def test_completion_rank_storage() -> None:
     )
 
     assert feedback.completion_rank == 2
+
+
+@pytest.mark.parametrize("feedback_count, reached", [(999, False), (1000, True)])
+def test_the_tracker_reports_the_retrain_threshold_once_reached(feedback_count: int, reached: bool) -> None:
+    """The count of feedback since the last retrain is compared with the tracker's threshold."""
+    tracker = FeedbackTracker.__new__(FeedbackTracker)
+    tracker.retrain_threshold = 1000
+    tracker.last_retrain_key = "completion:last_retrain"
+    tracker.redis_client = MagicMock()
+    tracker.redis_client.get.return_value = None
+    tracker.SessionLocal = MagicMock()
+    db = tracker.SessionLocal.return_value.__enter__.return_value
+    db.query.return_value.filter.return_value.scalar.return_value = feedback_count
+
+    with patch.object(feedback_tracker.logger, "info") as info:
+        tracker._check_retrain_threshold()
+
+    assert info.called is reached
