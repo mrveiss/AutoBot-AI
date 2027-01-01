@@ -51,6 +51,14 @@ def _require_storable(session_id: str) -> None:
         raise HTTPException(status_code=422, detail="Invalid session ID format")
 
 
+async def _has_file(manager: Any, session_id: str) -> bool:
+    """Whether the chat is stored, in either file format; an id that leaves the directory names no chat."""
+    try:
+        return await chat_is_stored(manager, session_id)
+    except ValueError:
+        return False
+
+
 async def keep_owner(session_id: str, request: Request, ownership: "dict | None") -> None:
     """Write the caller into a chat that is about to get its file, so that ownership does not end with the cache.
 
@@ -63,10 +71,11 @@ async def keep_owner(session_id: str, request: Request, ownership: "dict | None"
         metadata = build_owner_metadata(ownership.get("user_data"))
     if not metadata:
         return
-    _require_storable(session_id)
     manager = get_chat_history_manager(request)
-    if manager and not await chat_is_stored(manager, session_id):
-        await manager.save_session(session_id, metadata=metadata, append=True)
+    if not manager or await _has_file(manager, session_id):
+        return
+    _require_storable(session_id)  # only for a new file: an older chat may have a name we would not give today
+    await manager.save_session(session_id, metadata=metadata, append=True)
 
 
 async def require_own_chat(message: Any, request: Request) -> dict:

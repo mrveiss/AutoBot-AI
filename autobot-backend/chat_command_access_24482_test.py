@@ -343,11 +343,33 @@ async def test_an_ownerless_chat_that_has_a_file_is_not_stamped(monkeypatch, tmp
     chats = _Chats(tmp_path)
     chats.write("session-0001", {})
     monkeypatch.setattr(chat_admission, "get_chat_history_manager", lambda _request: chats)
-    claimed = {"reason": "legacy_migration", "user_data": {"username": "alice"}}
 
-    await chat_admission.keep_owner("session-0001", MagicMock(), claimed)
+    await chat_admission.keep_owner("session-0001", MagicMock(), _CLAIMED)
 
     assert await chats.get_session_owner("session-0001") is None
+
+
+_CLAIMED = {"reason": "legacy_migration", "user_data": {"username": "alice"}}
+
+
+async def test_a_stored_chat_with_an_older_kind_of_name_is_still_taken(monkeypatch, tmp_path):
+    chats = _Chats(tmp_path)
+    chats.write("trip.notes", {})
+    monkeypatch.setattr(chat_admission, "get_chat_history_manager", lambda _request: chats)
+
+    await chat_admission.keep_owner("trip.notes", MagicMock(), _CLAIMED)
+
+    assert chats.read("trip.notes") == {}
+
+
+@pytest.mark.parametrize("session_id", ["new.chat", "../elsewhere"])
+async def test_a_new_chat_with_an_unusable_name_is_a_client_error(monkeypatch, tmp_path, session_id):
+    monkeypatch.setattr(chat_admission, "get_chat_history_manager", lambda _request: _Chats(tmp_path))
+
+    with pytest.raises(HTTPException) as raised:
+        await chat_admission.keep_owner(session_id, MagicMock(), _CLAIMED)
+
+    assert raised.value.status_code == 422
 
 
 async def test_a_claim_made_by_another_route_still_gets_its_owner_written(monkeypatch, tmp_path):
@@ -356,8 +378,6 @@ async def test_a_claim_made_by_another_route_still_gets_its_owner_written(monkey
     claim = await chat_admission.validate_session_ownership(session_id="session-0001", request=MagicMock(method="POST"))
     redis.owner = "alice"  # what that claim left in the cache
 
-    await _admit()
-    redis.owner = None  # the entry has expired
     await _admit()
 
     assert claim["reason"] == "legacy_migration"

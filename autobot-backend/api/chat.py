@@ -952,6 +952,7 @@ async def send_message(
         raise ValidationError("Message content cannot be empty", client_message="Message content cannot be empty")
 
     # Get dependencies from request state
+    _validate_session_id(message.session_id)
     message.content = await admitted_content(message, request, scan_chat_message, _validate_and_pin_provider)
     chat_history_manager = get_chat_history_manager(request)
     llm_service = get_llm_service()
@@ -1466,6 +1467,7 @@ async def send_chat_message_by_id(
     if model_override:
         context["model"] = model_override
 
+    stream_format = parse_stream_format(request_data)  # #23257: "delta" opts in; default is cumulative
     auth_scope = await attach_scope(current_user, chat_id, request, context)  # #18430/#20195: verified
     await keep_owner(chat_id, request, ownership)  # #24482: after every refusal, before the turn stores
     return _create_streaming_response(
@@ -1480,7 +1482,7 @@ async def send_chat_message_by_id(
             # explicitly not trusted for this.
             auth_role=(current_user or {}).get("role"),
             auth_scope=auth_scope,
-            stream_format=parse_stream_format(request_data),  # #23257: "delta" opts in; default is cumulative
+            stream_format=stream_format,
         )
     )
 
