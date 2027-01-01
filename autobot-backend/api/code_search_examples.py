@@ -40,21 +40,6 @@ SEARCH_EXAMPLES_DATA = {
                 },
             ],
         },
-        "regex_search": {
-            "description": "Pattern-based search using regular expressions",
-            "examples": [
-                {
-                    "query": "def\\s+\\w+_test\\s*\\(",
-                    "type": "regex",
-                    "use_case": "Find all test functions",
-                },
-                {
-                    "query": "class\\s+\\w+Exception",
-                    "type": "regex",
-                    "use_case": "Find exception classes",
-                },
-            ],
-        },
         "element_search": {
             "description": "Search for specific code elements by name",
             "examples": [

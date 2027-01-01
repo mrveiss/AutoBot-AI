@@ -5,18 +5,18 @@
 """#20224, #20402: the code-search analytics are limited to ONE source's index and say which."""
 
 import json
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from api import code_search as mod
-from api.code_search import _build_declarations_summary
+from api.code_search_declarations import build_declarations_summary
 from api.code_search_duplicates import build_duplicates_response
 from api.schemas_code import CodeAnalyticsRequest
 
 
 def test_the_declarations_summary_names_its_source_and_no_longer_claims_the_whole_index() -> None:
-    summary = _build_declarations_summary({}, "/project", "src-a")["summary"]
+    summary = build_declarations_summary({}, [], "/project", "src-a")["summary"]
     assert summary["analysis_root"] == "/project"
     assert summary["source_id"] == "src-a"
     assert "results_scope" not in summary
@@ -46,15 +46,15 @@ def _patched(search):
 
 @pytest.mark.asyncio
 async def test_declarations_index_and_search_only_the_requests_source() -> None:
-    search = AsyncMock(return_value=[])
-    patches, indexed, allowed = _patched(search)
-    with patches[0], patches[1], patches[2], patches[3]:
-        response = await mod.analyze_declarations(CodeAnalyticsRequest(root_path="/p", source_id="src-a"), {"u": 1})
+    analyze = AsyncMock(return_value=({}, []))
+    patches, indexed, allowed = _patched(AsyncMock(return_value=[]))
+    with patches[0], patches[1], patches[2], patch.object(mod, "analyze_all_declarations", analyze):
+        with patch.object(mod, "_get_code_search_agent", return_value=MagicMock()):
+            response = await mod.analyze_declarations(CodeAnalyticsRequest(root_path="/p", source_id="src-a"), {"u": 1})
 
     allowed.assert_awaited_once_with("src-a", {"u": 1})
     assert indexed.await_args.kwargs["source_id"] == "src-a"
-    assert search.await_count > 0
-    assert {call.kwargs["source_id"] for call in search.await_args_list} == {"src-a"}
+    assert analyze.await_args.args[1] == "src-a"
     assert json.loads(response.body)["summary"]["source_id"] == "src-a"
 
 

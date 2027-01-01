@@ -141,16 +141,7 @@ async def find_duplicates_endpoint(
     try:
         logger.info("Finding duplicates in: %s", path)
 
-        # Temporarily adjust minimum lines threshold
-        agent = get_dev_speedup_agent()
-        original_threshold = agent.min_duplicate_lines
-        agent.min_duplicate_lines = min_lines
-
-        try:
-            result = await find_duplicates(path)
-        finally:
-            # Restore original threshold
-            agent.min_duplicate_lines = original_threshold
+        result = await find_duplicates(path, min_lines)
 
         return JSONResponse(
             status_code=200,
@@ -387,13 +378,20 @@ async def analyze_quality_endpoint(
 
 def _build_recommendation_metrics(result: dict) -> dict:
     """Helper for get_recommendations_endpoint. Ref: #1088."""
-    return {
+    imports = result.get("import_analysis", {})
+    metrics = {
         "duplicate_savings": (result.get("duplicate_code", {}).get("potential_savings", {}).get("lines_of_code", 0)),
         "technical_debt_items": (result.get("code_patterns", {}).get("high_priority_issues", 0)),
-        "unused_imports": len(result.get("import_analysis", {}).get("potential_unused_imports", [])),
+        "unused_imports": imports.get(
+            "total_potential_unused_imports", len(imports.get("potential_unused_imports", []))
+        ),
         "refactoring_opportunities": (result.get("refactoring_opportunities", {}).get("total_opportunities", 0)),
         "quality_issues": result.get("quality_issues", {}).get("total_issues", 0),
     }
+    capped = [name for name, section in result.items() if isinstance(section, dict) and section.get("capped")]
+    if capped:  # the counts of these sections, and so the health score, are floors
+        metrics["capped_sections"] = capped
+    return metrics
 
 
 def _calculate_health_score(result: dict, metrics: dict) -> int:

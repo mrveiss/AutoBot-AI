@@ -1,0 +1,212 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Built-in patterns match as patterns, and a failed index is a failure (#24409)."""
+
+import json
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+from fastapi import HTTPException
+
+from agents import npu_code_search_agent as agent_module
+from agents.development_speedup_agent import DevelopmentSpeedupAgent
+from agents.development_speedup_patterns import (
+    ANTI_PATTERNS,
+    CAMEL_CASE_FUNCTION,
+    COMPLEX_CONDITION_PATTERNS,
+    DEAD_CODE_PATTERNS,
+    MISSING_DOCSTRING,
+)
+from agents.npu_code_search_agent_test import _AsyncView, _FakeRedis, _make_agent
+from agents.npu_code_search_scan import REGEX_NOT_OFFERED, CodeIndexError, PatternScan, _match_file
+from api import code_search as mod
+from api.schemas_code import CodeAnalyticsRequest, CodeSearchRequest
+from autobot_shared.security import path_validator
+
+_NAMED = {p.name: p.scan for p in (*ANTI_PATTERNS, *DEAD_CODE_PATTERNS)}
+_NAMED.update({"and": COMPLEX_CONDITION_PATTERNS["and"], "or": COMPLEX_CONDITION_PATTERNS["or"]})
+_NAMED.update({"camel": CAMEL_CASE_FUNCTION, "docstring": MISSING_DOCSTRING})
+
+_DEEP = " " * 16
+_LONG = "def build(first_argument: str,\n    second_argument: int,\n    third_argument: bool = False):\n"
+_UNREACHABLE = "try:\n    go()\nexcept Exception:\n    log()\nexcept {}:\n    log()\n"
+
+# (pattern, text it must find and the line it reports, text it must not find)
+_CASES = [
+    ("Exception Handling Anti-pattern", "except ValueError:\n    # why\n    pass\n", 1, "except E:\n    log()\n"),
+    ("TODO/FIXME Comments", "x = 1  # TODO: later\n", 1, 'name = "TODO"\n'),
+    ("Hardcoded Values", 'host = "localhost"\n', 1, "host = settings.host\n"),
+    ("Long Parameter Lists", _LONG, 1, "def f(a, b):\n"),
+    ("Deep Nesting", f"{_DEEP}if ready:\n", 1, f"{_DEEP}value = 1\n"),
+    ("Star Imports", "from os import *\n", 1, "from os import path\n"),
+    ("Code after return", "def f():\n    return 1\n    go()\n", 3, "def f():\n    return 1\n\ndef g():\n    pass\n"),
+    ("Unreachable except clause", _UNREACHABLE.format("ValueError"), 5, _UNREACHABLE.format("KeyboardInterrupt")),
+    ("Dead if conditions", "if False:\n    go()\n", 1, "if value is False:\n    go()\n"),
+    ("and", "if (\n    a\n    and b\n    and c\n    and d\n):\n    go()\n", 1, "if a and b:\n    go()\n"),
+    ("or", "if a or b or c or d:\n    go()\n", 1, "if a or b:\n    go()\n"),
+    ("camel", "def getValue(self):\n", 1, "def get_value(self):\n"),
+    ("docstring", "def f(a=g(h())) -> dict:\n    return a\n", 1, 'def f(a):\n    # note\n    """Doc."""\n'),
+]
+
+
+def _lines_found(name: str, text: str) -> list[int]:
+    result = PatternScan(hits={name: []})
+    _match_file("f.py", text, {name: _NAMED[name]}, result)
+    return [hit.line_number for hit in result.hits[name]]
+
+
+def test_every_built_in_pattern_has_a_case():
+    assert {case[0] for case in _CASES} == set(_NAMED)
+
+
+@pytest.mark.parametrize(("name", "found", "line", "not_found"), _CASES)
+def test_a_built_in_pattern_means_what_its_name_says(name, found, line, not_found):
+    assert _lines_found(name, found) == [line]
+    assert _lines_found(name, not_found) == []
+
+
+@pytest.fixture
+def indexer(tmp_path, monkeypatch):
+    """A code search agent over fake Redis whose project root is *tmp_path*."""
+    root = tmp_path.resolve()
+    monkeypatch.setattr(path_validator, "project_root", lambda: root)
+    monkeypatch.setattr(agent_module, "PROJECT_ALLOWED_ROOTS", (str(root),))
+    agent = _make_agent()
+    agent.redis_client = _FakeRedis()
+    agent.redis_async_client = _AsyncView(agent.redis_client)
+    agent._generate_and_store_embeddings = AsyncMock(return_value=0)
+    return agent
+
+
+def _write(tmp_path, source: str) -> str:
+    (tmp_path / "shop.py").write_text(source, encoding="utf-8")
+    return str(tmp_path.resolve())
+
+
+_SHOP = (
+    "from money import (\n    euro,\n    cent as penny,\n)\n\n\n"
+    "class Invoice:\n    pass\n\n\n"
+    "async def total_of(items):\n    return sum(items)\n\n\n"
+    "first = Invoice()\n"
+    "one = total_of([1])\n"
+    "two = total_of([2])\n"
+)
+
+
+async def _declarations(agent, root: str) -> dict:
+    async def _index(path, force_reindex=False, *, source_id=None):
+        return await agent.index_codebase(path, force_reindex, source_id=source_id)
+
+    with (
+        patch.object(mod, "authorize_source_access", AsyncMock()),
+        patch.object(mod, "bind_root_to_source", AsyncMock(return_value=root)),
+        patch.object(mod, "index_project", _index),
+        patch.object(mod, "_get_code_search_agent", return_value=agent),
+    ):
+        request = CodeAnalyticsRequest(root_path=root, source_id="src-a")
+        return json.loads((await mod.analyze_declarations(request, {"u": 1})).body)
+
+
+def _by_name(body: dict, kind: str) -> dict:
+    return {d["name"]: (d["definition_count"], d["usage_count"]) for d in body["declarations_by_type"][kind]}
+
+
+@pytest.mark.asyncio
+async def test_the_declarations_route_finds_a_class_and_a_function_with_their_usages(tmp_path, indexer):
+    body = await _declarations(indexer, _write(tmp_path, _SHOP))
+
+    assert _by_name(body, "classes") == {"Invoice": (1, 2)}
+    assert _by_name(body, "functions") == {"total_of": (1, 3)}  # an async def is one definition, not two
+    assert set(_by_name(body, "imports")) == {"euro", "penny"}
+    assert body["summary"]["capped_pattern_types"] == []
+
+
+@pytest.mark.asyncio
+async def test_usages_of_all_names_are_counted_in_one_pass(tmp_path, indexer):
+    walks = []
+    real_walk = indexer.redis_async_client.scan_iter
+
+    def _counting(match, count=None):
+        walks.append(match)
+        return real_walk(match, count)
+
+    indexer.redis_async_client.scan_iter = _counting
+    await _declarations(indexer, _write(tmp_path, _SHOP))
+
+    assert len(walks) == 2  # one to find the declarations, one to count every name's usages
+
+
+@pytest.mark.asyncio
+async def test_a_typed_regex_is_refused_by_the_route_and_the_agent(indexer):
+    search = AsyncMock(return_value=[])
+    request = CodeSearchRequest(query="a+", source_id="src-a", search_type="regex")
+    with patch.object(mod, "authorize_source_access", AsyncMock()), patch.object(mod, "search_codebase", search):
+        with pytest.raises(HTTPException) as refused:
+            await mod.search_code(request, {"u": 1})
+
+    assert (refused.value.status_code, refused.value.detail) == (400, REGEX_NOT_OFFERED)
+    search.assert_not_awaited()
+    with pytest.raises(ValueError, match="not offered"):
+        await indexer.search_code("a+", "regex", source_id="src-a")
+
+
+def _speedup(code_agent) -> DevelopmentSpeedupAgent:
+    agent = DevelopmentSpeedupAgent.__new__(DevelopmentSpeedupAgent)
+    agent.logger, agent.npu_code_search, agent.min_duplicate_lines = MagicMock(), code_agent, 5
+    return agent
+
+
+_FAILED_RUNS = [{"status": "error"}, {"status": "success", "indexed_files": 0, "errors": ["a.py: broke"]}]
+_INDEX_ANALYSES = [
+    "identify_code_patterns",
+    "analyze_imports_and_dependencies",
+    "detect_dead_code",
+    "find_refactoring_opportunities",
+    "analyze_code_quality_consistency",
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("run", _FAILED_RUNS)
+@pytest.mark.parametrize("analysis", _INDEX_ANALYSES)
+async def test_a_failed_index_is_a_failure_not_nothing_found(tmp_path, analysis, run):
+    speedup = _speedup(MagicMock(index_codebase=AsyncMock(return_value=run)))
+
+    with pytest.raises(CodeIndexError) as failed:
+        await getattr(speedup, analysis)(str(tmp_path))
+
+    assert str(tmp_path) not in str(failed.value)
+
+
+@pytest.mark.asyncio
+async def test_a_run_where_every_file_failed_is_tried_again(tmp_path, indexer):
+    indexer._index_file = AsyncMock(side_effect=OSError("broke"))
+    root = _write(tmp_path, _SHOP)
+
+    await indexer.index_codebase(root, source_id="src-a")
+
+    assert (await indexer.index_codebase(root, source_id="src-a"))["status"] == "success"
+
+
+@pytest.mark.asyncio
+async def test_todo_items_are_counted_and_a_passed_cap_is_said(tmp_path, indexer):
+    root = _write(tmp_path, "# TODO one\n" * 51)
+
+    found = await _speedup(indexer).identify_code_patterns(root)
+
+    assert found["high_priority_issues"] == 50
+    assert found["capped"] is True
+    assert found["patterns"][0]["capped"] is True
+
+
+@pytest.mark.asyncio
+async def test_the_duplicate_block_size_is_the_calls_own(tmp_path, indexer):
+    block = "alpha_value = compute_the_first(1)\nbeta_value = compute_the_second(2)\ngamma = alpha_value\n"
+    root = _write(tmp_path, f"{block}x = 1\n{block}")
+    speedup = _speedup(indexer)
+
+    assert (await speedup.find_duplicate_code(root, 3))["code_block_duplicates"]
+    assert not (await speedup.find_duplicate_code(root))["code_block_duplicates"]
+    assert speedup.min_duplicate_lines == 5

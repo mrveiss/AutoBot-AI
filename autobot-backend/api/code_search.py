@@ -10,8 +10,6 @@ Includes advanced codebase analytics for usage statistics and reusability detect
 """
 
 import asyncio
-import re
-from collections import defaultdict
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -22,6 +20,8 @@ from agents.npu_code_search_agent import (
     index_project,
     search_codebase,
 )
+from agents.npu_code_search_scan import REGEX_NOT_OFFERED, index_failed
+from api.code_search_declarations import analyze_all_declarations, build_declarations_summary
 from api.code_search_duplicates import build_duplicate_candidate, build_duplicates_response
 from api.code_search_examples import SEARCH_EXAMPLES_DATA
 from api.code_search_refactor import REFACTOR_SUGGESTIONS, build_refactor_response
@@ -54,11 +54,8 @@ from knowledge.search_filters import caller_principal
 router = APIRouter(dependencies=[Depends(get_current_user)])
 logger = get_logger(__name__)
 
-# Performance optimization: O(1) lookup for index status validation (Issue #326)
-SUCCESSFUL_INDEX_STATUSES = {"success", "already_indexed"}
-
 # Issue #380: Module-level frozenset for valid search types
-_VALID_SEARCH_TYPES = frozenset({"semantic", "exact", "regex", "element"})
+_VALID_SEARCH_TYPES = frozenset({"semantic", "exact", "element"})
 
 
 _SUPPORTED_LANGUAGES = (
@@ -161,13 +158,15 @@ async def index_codebase(
 async def search_code(request: CodeSearchRequest, user=Depends(get_current_user)):
     """Search through indexed code. Supports multiple search types:
     - semantic: AI-powered semantic similarity search (NPU-accelerated when available)
-    - exact / regex: Exact string or regular expression matching
+    - exact: Exact string matching (`regex` is refused with 400: a typed pattern cannot be time-limited)
     - element: Search for specific code elements (functions, classes, etc.)
     """
     await authorize_source_access(request.source_id, user)  # outside the try: a 404 must stay a 404
     try:
         logger.info("Code search: '%s' (type: %s)", request.query, request.search_type)
 
+        if request.search_type == "regex":
+            raise HTTPException(status_code=400, detail=REGEX_NOT_OFFERED)
         # Validate search type (Issue #380: use module-level constant)
         if request.search_type not in _VALID_SEARCH_TYPES:
             raise HTTPException(
@@ -230,7 +229,7 @@ async def search_code_get(
 
     Query parameters:
     - q: Search query (required)
-    - type: Search type (semantic, exact, regex, element)
+    - type: Search type (semantic, exact, element)
     - lang: Language filter (python, javascript, etc.)
     - max: Maximum number of results (1-100)
     """
@@ -263,7 +262,7 @@ async def get_search_status(source_id: SourceIdQuery, user=Depends(get_current_u
                 "capabilities": {
                     "npu_acceleration": status.get("npu_available", False),
                     "redis_indexing": True,
-                    "supported_search_types": ["semantic", "exact", "regex", "element"],
+                    "supported_search_types": ["semantic", "exact", "element"],
                     "supported_languages": list(_SUPPORTED_LANGUAGES),
                 },
             },
@@ -331,123 +330,6 @@ async def get_search_examples():
 
 # Advanced Codebase Analytics Endpoints
 
-# Declaration patterns for analysis (Issue #315 - extracted)
-DECLARATION_PATTERNS = {
-    "functions": [
-        r"def\s+(\w+)\s*\(",  # Python functions
-        r"function\s+(\w+)\s*\(",  # JavaScript functions
-        r"async\s+def\s+(\w+)\s*\(",  # Python async functions
-        r"const\s+(\w+)\s*=\s*\(",  # JS arrow functions
-        r"(\w+)\s*=\s*async\s*\(",  # JS async arrow functions
-    ],
-    "classes": [
-        r"class\s+(\w+)",  # Python/JS classes
-        r"interface\s+(\w+)",  # TypeScript interfaces
-        r"type\s+(\w+)\s*=",  # Type definitions
-    ],
-    "imports": [
-        r"from\s+[\w.]+\s+import\s+(\w+)",  # Python imports
-        r"import\s+{([^}]+)}",  # JS destructured imports
-        r"import\s+(\w+)",  # Simple imports
-    ],
-    "variables": [
-        r"(\w+)\s*=\s*[^=]",  # Variable assignments
-        r"const\s+(\w+)\s*=",  # JS constants
-        r"let\s+(\w+)\s*=",  # JS variables
-        r"var\s+(\w+)\s*=",  # JS variables
-    ],
-}
-
-
-def _extract_declaration_names(match_text: str) -> List[str]:
-    """Extract declaration names from match, handling destructured imports (Issue #315)."""
-    if "," in match_text:
-        return [name.strip() for name in match_text.split(",") if name.strip()]
-    return [match_text.strip()] if match_text.strip() else []
-
-
-def _update_declaration_stats(
-    declaration_stats: dict,
-    name: str,
-    file_path: str,
-    line_number: int,
-    context_lines: str,
-) -> None:
-    """Update declaration statistics for a single name (Issue #315)."""
-    if name and len(name) > 1:  # Filter out single characters
-        declaration_stats[name]["definition_count"] += 1
-        declaration_stats[name]["files"].add(file_path)
-        declaration_stats[name]["lines"].append(line_number)
-        declaration_stats[name]["contexts"].append(context_lines)
-
-
-async def _process_pattern_matches(
-    pattern: str,
-    declaration_stats: dict,
-    source_id: str,
-) -> None:
-    """Process matches for a single pattern (Issue #315).
-
-    Issue #508: Optimized by precompiling regex pattern once instead of
-    per-iteration compilation.
-    """
-    search_results = await search_codebase(query=pattern, search_type="regex", max_results=1000, source_id=source_id)
-
-    # Issue #508: Precompile pattern once - O(1) instead of O(n) compilations
-    compiled_pattern = re.compile(pattern, re.MULTILINE)
-
-    for result in search_results:
-        matches = compiled_pattern.finditer(result.content)
-        for match in matches:
-            match_text = match.group(1) if match.groups() else match.group(0)
-            for name in _extract_declaration_names(match_text):
-                _update_declaration_stats(
-                    declaration_stats,
-                    name,
-                    result.file_path,
-                    result.line_number,
-                    result.context_lines,
-                )
-
-
-async def _count_usages(declaration_stats: dict, source_id: str) -> None:
-    """Count usages for all declarations (Issue #315)."""
-    for name in list(declaration_stats.keys()):
-        usage_results = await search_codebase(query=name, search_type="exact", max_results=500, source_id=source_id)
-        declaration_stats[name]["usage_count"] = len(usage_results)
-
-
-def _build_type_results(declaration_stats: dict, pattern_type: str) -> List[dict]:
-    """Build result list for a pattern type (Issue #315)."""
-    results = []
-    for name, stats in declaration_stats.items():
-        if stats["definition_count"] > 0:
-            results.append(
-                {
-                    "name": name,
-                    "type": pattern_type[:-1],  # Remove 's' from end
-                    "definition_count": stats["definition_count"],
-                    "usage_count": stats["usage_count"],
-                    "files": list(stats["files"]),
-                    "reusability_score": min(
-                        stats["usage_count"] / max(stats["definition_count"], 1),
-                        10.0,
-                    ),
-                    "lines": stats["lines"][:10],  # Limit to first 10
-                }
-            )
-    return sorted(results, key=lambda x: x["usage_count"], reverse=True)[:50]
-
-
-def _build_reusability_insights(analysis_results: dict) -> dict:
-    """Build reusability insights from analysis results (Issue #315)."""
-    all_items = [item for results in analysis_results.values() for item in results]
-    return {
-        "highly_reusable": [item for item in all_items if item["reusability_score"] > 5][:20],
-        "underutilized": [item for item in all_items if item["definition_count"] > 1 and item["usage_count"] < 3][:20],
-        "potential_duplicates": [item for item in all_items if item["definition_count"] > 3][:20],
-    }
-
 
 def _build_similar_block_entry(result) -> dict:
     """
@@ -511,49 +393,6 @@ async def _search_pattern_for_duplicates(pattern: str, source_id: str) -> dict |
     return None
 
 
-def _build_declarations_summary(analysis_results: dict, root_path: str, source_id: str) -> dict:
-    """Helper for analyze_declarations. Ref: #1088."""
-    total_declarations = sum(len(results) for results in analysis_results.values())
-    most_reused = max(
-        (item for results in analysis_results.values() for item in results),
-        key=lambda x: x["usage_count"],
-        default={"name": "None", "usage_count": 0},
-    )
-    return {
-        "summary": {
-            "total_declarations": total_declarations,
-            "most_reused_declaration": most_reused["name"],
-            "max_usage_count": most_reused["usage_count"],
-            "analysis_root": root_path,
-            "source_id": source_id,
-            "pattern_types_analyzed": list(DECLARATION_PATTERNS.keys()),
-        },
-        "declarations_by_type": analysis_results,
-        "reusability_insights": _build_reusability_insights(analysis_results),
-    }
-
-
-async def _analyze_all_pattern_types(source_id: str) -> dict:
-    """Helper for analyze_declarations. Ref: #1088."""
-    analysis_results = {}
-    for pattern_type, pattern_list in DECLARATION_PATTERNS.items():
-        logger.info("Analyzing %s patterns...", pattern_type)
-        declaration_stats = defaultdict(
-            lambda: {
-                "definition_count": 0,
-                "usage_count": 0,
-                "files": set(),
-                "lines": [],
-                "contexts": [],
-            }
-        )
-        for pattern in pattern_list:
-            await _process_pattern_matches(pattern, declaration_stats, source_id)
-        await _count_usages(declaration_stats, source_id)
-        analysis_results[pattern_type] = _build_type_results(declaration_stats, pattern_type)
-    return analysis_results
-
-
 @router.post("/analytics/declarations", response_model=DataResponse[CodeSearchDeclarationsResultResponse])
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -564,8 +403,9 @@ async def analyze_declarations(request: CodeAnalyticsRequest, user=Depends(get_c
     """
     Analyze codebase declarations for usage statistics and reusability potential.
 
-    Returns detailed statistics about functions, classes, variables and their usage
-    patterns across the codebase. Uses Redis caching for performance.
+    Returns detailed statistics about functions, classes, imports, variables and their usage
+    patterns across the codebase. A type named in `summary.capped_pattern_types` has more
+    definitions than were counted.
     """
     await authorize_source_access(request.source_id, user)  # outside the try: a 404 must stay a 404
     root = await bind_root_to_source(request.source_id, request.root_path)  # the root must belong to the source
@@ -573,14 +413,14 @@ async def analyze_declarations(request: CodeAnalyticsRequest, user=Depends(get_c
         logger.info("Starting declaration analysis for: %s", request.root_path)
 
         index_result = await index_project(root, force_reindex=False, source_id=request.source_id)
-        if index_result["status"] not in SUCCESSFUL_INDEX_STATUSES:
+        if index_failed(index_result):
             raise HTTPException(status_code=500, detail="Failed to index codebase")
 
-        analysis_results = await _analyze_all_pattern_types(request.source_id)
+        analysis_results, capped = await analyze_all_declarations(_get_code_search_agent(), request.source_id)
 
         return JSONResponse(
             status_code=200,
-            content=_build_declarations_summary(analysis_results, request.root_path, request.source_id),
+            content=build_declarations_summary(analysis_results, capped, request.root_path, request.source_id),
         )
 
     except Exception as e:
@@ -608,7 +448,7 @@ async def find_code_duplicates(request: CodeAnalyticsRequest, user=Depends(get_c
         logger.info("Starting duplicate detection for: %s", request.root_path)
 
         index_result = await index_project(root, force_reindex=False, source_id=request.source_id)
-        if index_result["status"] not in SUCCESSFUL_INDEX_STATUSES:
+        if index_failed(index_result):
             raise HTTPException(status_code=500, detail="Failed to index codebase")
 
         # Search patterns for duplicates (Issue #665: uses helper)

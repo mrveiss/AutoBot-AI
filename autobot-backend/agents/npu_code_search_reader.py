@@ -11,7 +11,7 @@ from knowledge.search_filters import KbPrincipal
 from knowledge.tenant_groups import teams_unknown, with_team_groups
 
 #: Search types that never read the knowledge base, so their results are the same for every reader.
-_SOURCE_ONLY_TYPES = frozenset({"element", "exact", "regex", "hybrid"})
+_SOURCE_ONLY_TYPES = frozenset({"element", "exact", "hybrid"})
 
 
 async def cache_reader(search_type: str, principal: KbPrincipal) -> tuple[KbPrincipal, str | None]:
