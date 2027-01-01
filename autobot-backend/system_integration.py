@@ -245,7 +245,7 @@ class SystemIntegration:
     def _manage_linux_service(self, service_name: str, action: str) -> Dict[str, Any]:
         """Manage Linux service with elevation fallback (Issue #665: extracted helper)."""
         # Use systemctl without sudo - elevation will be handled if needed
-        cmd = ["systemctl", action, service_name]
+        cmd = ["systemctl", action, "--", service_name]
         result = self._run_command(cmd)
 
         # Check if permission denied - try elevation
@@ -270,7 +270,7 @@ class SystemIntegration:
         # threadpool detour in that case; behavior identical otherwise.
         elevation_result = run_or_schedule(
             execute_with_elevation(
-                f"systemctl {action} {shlex.quote(service_name)}",
+                f"systemctl {action} -- {shlex.quote(service_name)}",
                 operation=f"Manage service: {service_name}",
                 reason=(f"Need administrator privileges to {action} the {service_name} " f"service"),
                 risk_level="MEDIUM",
