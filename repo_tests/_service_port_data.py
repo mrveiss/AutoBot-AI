@@ -200,7 +200,6 @@ KNOWN: dict[int, dict[str, tuple[int, str]]] = {
             3,
             "the container side of a port published as npu_worker_port",
         ),
-        f"{_ANSIBLE}/playbooks/deploy-native-services.yml": (5, _PLAY),
         f"{_ANSIBLE}/playbooks/enroll-node.yml": (1, "the play's own role-to-ports table"),
         f"{_ANSIBLE}/playbooks/health-check.yml": (3, "the fallback of npu_port where no inventory supplies it"),
         f"{_ANSIBLE}/playbooks/system-update.yml": (1, _PLAY),
