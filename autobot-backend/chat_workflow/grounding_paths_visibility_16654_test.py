@@ -68,7 +68,7 @@ async def _main_chat(kb, user) -> bool:
     handler.knowledge_service = ChatKnowledgeService(rag, enable_doc_search=False)
     session = WorkflowSession(session_id="s1", workflow=None)
     principal = turn_kb_principal({VERIFIED_USER_KEY: user["user_id"]})
-    context, _ = await handler._retrieve_prompt_knowledge(session, QUERY, "m", True, False, principal)
+    context, _, _ = await handler._retrieve_prompt_knowledge(session, QUERY, "m", True, False, principal)
     return kb.fact["content"] in context
 
 
