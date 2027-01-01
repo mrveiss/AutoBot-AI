@@ -178,6 +178,7 @@ _CHROMA_ALLOWED = {
     "autobot-backend/code_intelligence/cross_language_patterns/detector.py": "#24570",
     "autobot-backend/config/defaults.py": "#24564",
     "autobot-backend/services/config_service.py": "#24564",
+    # #24364 removes this spelling: the entry goes when main with #24364 is merged into this branch.
     "autobot-backend/utils/async_chromadb_client.py": "#24364",
     "autobot-infrastructure/shared/scripts/analysis/analyze_chromadb_data.py": "reads the folder it is run in",
     "autobot-backend/services/knowledge/test_doc_indexer_populated_20886.py": "a test, named test_*",
