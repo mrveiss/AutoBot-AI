@@ -12,7 +12,7 @@ import { createI18n } from 'vue-i18n'
 import en from '@/locales/en.json'
 import type { FleetCert, TLSEndpointResponse } from '@/types/api-responses'
 import type { AuditLogResponse } from '@/types/slm'
-import SecurityAuditLogTable from './SecurityAuditLogTable.vue'
+import AuditLogTable from './AuditLogTable.vue'
 import FleetCertTable from './FleetCertTable.vue'
 import TlsCertificateTable from './TlsCertificateTable.vue'
 
@@ -75,15 +75,15 @@ describe('TlsCertificateTable', () => {
   })
 })
 
-describe('SecurityAuditLogTable', () => {
+describe('AuditLogTable', () => {
   it('shows a failed action, a dash for what is unknown, and the pager it is given', () => {
-    const w = mount(SecurityAuditLogTable, { props: { logs: [LOG] }, slots: { footer: '<p class="pager" />' }, global })
+    const w = mount(AuditLogTable, { props: { logs: [LOG] }, slots: { footer: '<p class="pager" />' }, global })
     const cells = w.findAll('tbody td').map((td) => td.text())
     expect(cells.slice(1)).toEqual(['-', 'security', 'login', '-', S.failed])
     expect(w.find('.pager').exists()).toBe(true)
   })
 
   it('says that no audit logs were found', () => {
-    expect(mount(SecurityAuditLogTable, { props: { logs: [] }, global }).text()).toContain(S.noAuditLogsFound)
+    expect(mount(AuditLogTable, { props: { logs: [] }, global }).text()).toContain(S.noAuditLogsFound)
   })
 })

@@ -21,7 +21,7 @@ import { useLatestLoad } from '@/composables/useLatestLoad'
 import { BaseModal, usePagination, BasePagination, useToast, createLogger, useLatestRequest } from '@autobot/ui'
 import type { TLSEndpointResponse, FleetCert } from '@/types/api-responses'
 import { formatCompactRelativeTime } from '@/utils/dateUtils'
-import SecurityAuditLogTable from './security/SecurityAuditLogTable.vue'
+import AuditLogTable from './security/AuditLogTable.vue'
 import FleetCertTable from './security/FleetCertTable.vue'
 import TlsCertificateTable from './security/TlsCertificateTable.vue'
 import TlsSettingsTab from './security/TlsSettingsTab.vue'
@@ -631,7 +631,7 @@ const scoreColor = computed(() => {
       </div>
 
       <!-- Logs Table: a page that did not load (see the error above) is not an empty log -->
-      <SecurityAuditLogTable v-if="auditLogs.length > 0 || !error" :logs="auditLogs">
+      <AuditLogTable v-if="auditLogs.length > 0 || !error" :logs="auditLogs">
         <template v-if="auditLogsTotal > auditPerPage" #footer>
           <div class="flex items-center justify-between gap-4">
             <span class="text-sm text-autobot-text-tertiary" role="status">{{ $t('securityView.showingCountOfValue1Logs', { count: auditLogs.length, value1: auditLogsTotal }) }}</span>
@@ -649,7 +649,7 @@ const scoreColor = computed(() => {
             </div>
           </div>
         </template>
-      </SecurityAuditLogTable>
+      </AuditLogTable>
     </div>
 
     <!-- Threat Detection -->
