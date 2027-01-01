@@ -12,6 +12,7 @@ Tables: heartbeat_runs, heartbeat_run_events, agent_runtime_state,
 
 import uuid
 from enum import Enum
+from typing import Any
 
 from sqlalchemy import (
     Column,
@@ -54,8 +55,9 @@ class HeartbeatStatus(str, Enum):
 
     ACTIVE     — heartbeat fires normally; user may re-disable freely.
     DISABLED   — user disabled; re-enable freely via PUT config.
-    PAUSED     — system-enforced pause (e.g. budget breach); resume requires
-                 admin approval when paused_by starts with "system:".
+    PAUSED     — stopped by a person or automatically (e.g. by a budget); an
+                 automatic pause ends only with an administrator's approval
+                 (see ``holds_automatic_pause``, #8734).
     ERROR      — agent entered an error state (e.g. repeated run failures);
                  heartbeat suspended until recovered via POST /recover.
     TERMINATED — permanently stopped; cannot be resumed.
@@ -72,6 +74,33 @@ def new_control_id() -> uuid.UUID:
     """A fresh ``control_id``: every writer of an agent's status stamps one, so a failed control can tell its
     own change from any newer one, even one that wrote the same status and actor (#21376)."""
     return uuid.uuid4()
+
+
+#: The name a pause by a budget policy stores, alone or as ``budget_policy:<policy id>``.
+BUDGET_PAUSER = "budget_policy"
+#: Names that are no person when they stand alone; an empty value names nobody.
+_AUTOMATIC_PAUSERS = frozenset({"", "system", BUDGET_PAUSER})
+#: The one prefix that names a person (``user:<id>``); every other ``<name>:<detail>`` is automatic.
+_PERSON_PREFIX = "user"
+
+
+def is_automatic_pauser(paused_by: str | None) -> bool:
+    """Whether a stored ``paused_by`` names no person (#8734). The one definition of an automatic pause.
+
+    A person is stored as a bare user id or login name. ``system:*``, ``budget_policy:*``, ``service:*``, any
+    other ``<name>:<detail>`` and an empty value are automatic.
+    """
+    name, colon, _detail = (paused_by or "").strip().partition(":")
+    return name != _PERSON_PREFIX if colon else name in _AUTOMATIC_PAUSERS
+
+
+def holds_automatic_pause(state: Any) -> bool:
+    """Whether *state* is under an automatic pause; an agent in error keeps the pause it had before (#8734)."""
+    if state.status == HeartbeatStatus.PAUSED.value:
+        return is_automatic_pauser(state.paused_by)
+    return (
+        state.status == HeartbeatStatus.ERROR.value and bool(state.paused_by) and is_automatic_pauser(state.paused_by)
+    )
 
 
 DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 300
@@ -115,6 +144,8 @@ class AgentRuntimeState(Base):
 
     @heartbeat_enabled.setter
     def heartbeat_enabled(self, value: bool) -> None:
+        if holds_automatic_pause(self):
+            raise ValueError("an automatic pause asks for approval before it ends")
         self.status = HeartbeatStatus.ACTIVE.value if value else HeartbeatStatus.DISABLED.value
         self.control_id = new_control_id()
         if value:

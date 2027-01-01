@@ -47,15 +47,18 @@ class Control:
     actor: str
     changes: dict[str, Any] = field(default_factory=dict)
     reason: str | None = None
+    #: What else the audit rows say about this control, e.g. the approval it carries out (#8734).
+    details: dict[str, Any] = field(default_factory=dict)
 
     def event(self) -> AuditEvent:
+        said = {"reason": self.reason, "details": self.details}
         return AuditEvent(
             category=AuditCategory.SECURITY,
             action=action_name(self.action),
             actor_id=self.actor,
             resource_type="agent_heartbeat",
             resource_id=self.agent_id,
-            metadata={"reason": self.reason} if self.reason else {},
+            metadata={key: value for key, value in said.items() if value},
         )
 
 
@@ -69,6 +72,11 @@ def resume_changes() -> dict[str, Any]:
     """The columns a resume writes: ACTIVE, with the pause record cleared."""
     cleared = {"paused_reason": None, "paused_at": None, "paused_by": None, "control_id": new_control_id()}
     return {"status": HeartbeatStatus.ACTIVE.value, **cleared}
+
+
+def reinstate_pause_changes(state: AgentRuntimeState) -> dict[str, Any]:
+    """The columns that put an agent in error back under the pause it had; the pause record stays as it is (#8734)."""
+    return {"status": HeartbeatStatus.PAUSED.value, "paused_by": state.paused_by, "control_id": new_control_id()}
 
 
 async def _commit_changes(session: AsyncSession, state: AgentRuntimeState, changes: dict[str, Any]) -> None:

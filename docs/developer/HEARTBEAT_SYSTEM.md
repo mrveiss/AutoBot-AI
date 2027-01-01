@@ -148,10 +148,46 @@ All endpoints are mounted under `/api/heartbeat` and require a valid JWT
 | `POST` | `/{agent_id}/wakeup` | Queue a wakeup request (202 Accepted) |
 | `GET` | `/{agent_id}/wakeup` | List pending wakeup requests |
 | `POST` | `/{agent_id}/trigger` | Trigger an immediate manual run (202 Accepted) |
+| `POST` | `/{agent_id}/pause` | Pause the agent; the verified caller is stored as `paused_by` |
+| `POST` | `/{agent_id}/resume` | Resume a paused agent, or ask for approval (202 Accepted, see below) |
+| `POST` | `/{agent_id}/error` | Put the agent in error; it keeps the record of a pause it was under |
+| `POST` | `/{agent_id}/recover` | Leave the error state |
+| `POST` | `/{agent_id}/terminate` | Stop the agent for good |
 
 The scheduler instance is injected via `configure_scheduler()` at application
 startup. Endpoints that require the scheduler return `503` if it has not been
 configured.
+
+### Automatic pauses
+
+A pause that no person made, for example a budget's, is an automatic pause.
+`models.heartbeat.is_automatic_pauser` decides it from the stored `paused_by`:
+
+| `paused_by` | Pause |
+|-------------|-------|
+| a user id, a login name, `user`, `user:<id>` | made by a person |
+| `budget_policy`, `budget_policy:<policy id>`, `system`, `system:<rule>` | automatic |
+| any other `<name>:<detail>`, such as `service:<caller>`, or empty | automatic |
+
+An automatic pause asks for approval before it ends:
+
+- An administrator's `POST /{agent_id}/resume` resumes the agent at once.
+- For anyone else who may manage the agent it answers `202` with `approval_id`,
+  `status` and `message`. The request waits in the approval queue
+  (`/api/approval-gates`), and only an administrator may approve it. Asking again
+  for the same pause returns the same request. If the request cannot be stored the
+  answer is `503`.
+- Approving the request resumes the agent
+  (`api/heartbeat_resume_request.py`). The request holds the `control_id` of its
+  pause, so it never ends a later one. The audit rows name the approver and the
+  requester.
+- `PUT /{agent_id}/config` answers `409`. `POST /{agent_id}/recover` brings an agent
+  in error back under its automatic pause, or to active for an administrator.
+  Pausing the agent by hand does not change whose pause it is.
+- Changing or deleting a budget policy does not resume an agent.
+
+The pause of an agent in Company OS (`agent_org_nodes`) is a separate record with its
+own controls.
 
 ---
 
