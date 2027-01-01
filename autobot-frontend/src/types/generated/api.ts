@@ -53853,6 +53853,8 @@ export interface components {
             host: string;
             /** Port */
             port: number;
+            /** Node Id */
+            node_id: string;
         } & {
             [key: string]: unknown;
         };
@@ -59351,6 +59353,8 @@ export interface components {
             description: string;
             /** Capabilities */
             capabilities: string[];
+            /** Chat Id */
+            chat_id?: string | null;
         } & {
             [key: string]: unknown;
         };

@@ -40,6 +40,8 @@ export interface VncClientHost {
 export interface DesktopVmEndpoint {
   host: string
   port: number
+  /** The node at this address; the viewer names it with each control (#22311). */
+  node_id?: string
 }
 
 /**

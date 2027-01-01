@@ -15,7 +15,6 @@
         :error="error"
         :timeout-ms="VNC_LOAD_TIMEOUT_MS"
         @loading-complete="handleDesktopConnected"
-        @loading-error="handleDesktopError"
         @loading-timeout="handleDesktopTimeout"
         class="h-full"
       >
@@ -90,7 +89,7 @@
 
     <!-- Context Panel (collapsible right-side) -->
     <div v-if="showContextPanel" class="context-panel-overlay">
-      <DesktopContextPanel :host-id="selectedHostId" />
+      <DesktopContextPanel :host-id="selectedHostId" :scope="scope" @desktop-moved="showDesktopMoved" />
     </div>
 
     <!-- Desktop Actions Toolbar (Issue #74) -->
@@ -205,20 +204,18 @@
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
 import { HttpError, RequestTimeoutError, saveUrl } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
-import { getApiBase } from '@/config/ssot-config'
 import { buildVncBaseUrl, buildVncClientUrl, DESKTOP_VM_HOST_ID, VNC_CLIENT_PATH, VNC_LOAD_TIMEOUT_MS, VNC_PROBE_TIMEOUT_MS } from '@/config/vnc-client'
 import LoadingBoundary from '@/components/ui/LoadingBoundary.vue'
 import TouchFriendlyButton from '@/components/ui/TouchFriendlyButton.vue'
 import DesktopContextPanel from '@/components/desktop/DesktopContextPanel.vue'
 import { useLoadingState } from '@/composables/useLoadingState'
-import { useVncControls } from '@autobot/vnc'
-import ApiClient from '@/utils/ApiClient'
+import { useDesktopActions } from '@/composables/useDesktopActions'
+import { useDesktopScope } from '@/composables/useDesktopScope'
 import { usePollingJob } from '@/composables/usePollingJob'
 import { useDesktopControlLock } from '@/composables/useDesktopControlLock'
 import { createLogger } from '@/utils/debugUtils'
 import { useChatStore } from '@/stores/useChatStore'
-import { controlErrorText } from '@/components/desktop/controlErrors'
-import { desktopVmBlockedKey } from '@/composables/useDesktopVm'
+import { lookUpDesktopVm } from '@/composables/useDesktopVm'
 import type { SelectorHost } from '@/composables/useHostSelector'
 
 /** Optional host prop — when provided, drives the VNC URL directly from the
@@ -242,17 +239,8 @@ const errorCheck = ref<Error | null>(null)
 // id is both the control target and the control-lock key. No host, no controls.
 const selectedHostId = computed(() => props.host?.id ?? '')
 
-// VNC controls (Issue #74)
-// #12931: the shared composable from @autobot/vnc, with this app's ApiClient
-// injected so auth headers, base-URL resolution and error-envelope handling are
-// preserved — the plugin package cannot import ApiClient itself (vue is its only
-// peer dependency), which is why the transport is a parameter.
-const vncControls = useVncControls({
-  baseUrl: getApiBase(),
-  hostId: () => selectedHostId.value,
-  request: <T,>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> =>
-    method === 'GET' ? ApiClient.get<T>(path) : ApiClient.post<T>(path, body),
-})
+// #22312, #22311: the chat and the viewer's node that every request names, from one place.
+const { viewerNodeId, scope, scoped } = useDesktopScope(() => props.host)
 const showContextPanel = ref(false)
 
 // Desktop control-lock (Issue #12002, #11506 T1)
@@ -264,7 +252,7 @@ const {
   refreshStatus: refreshControlLockStatus,
   takeControl,
   releaseControl
-} = useDesktopControlLock(selectedHostId)
+} = useDesktopControlLock(selectedHostId, 'desktop', scope)
 
 const controlLockLabel = computed(() => {
   if (!humanActive.value) return t('desktop.controlLock.agentHasControl')
@@ -283,10 +271,16 @@ async function handleControlLockToggle(): Promise<void> {
   }
 }
 
-const showScreenshotModal = ref(false)
-const screenshotData = ref<string | null>(null)
-const textToType = ref('')
-const showTypeDialog = ref(false)
+// Desktop interaction actions (Issue #74)
+const {
+  showScreenshotModal, screenshotData, textToType, showTypeDialog,
+  takeScreenshot, handleTypeText, sendCtrlAltDel, pasteFromClipboard,
+} = useDesktopActions({
+  hostId: () => selectedHostId.value,
+  scoped,
+  onMoved: () => showDesktopMoved(),
+  onError: (message) => { error.value = message },
+})
 
 const vncFrame = ref<HTMLIFrameElement | null>(null)
 const loading = ref(true)
@@ -319,15 +313,33 @@ const chatStore = useChatStore()
 const buildHostVncUrl = (h: SelectorHost): string =>
   chatStore.currentSessionId ? chatStore.getDesktopUrl(chatStore.currentSessionId, h) : buildVncClientUrl(h)
 
+const connectedHost = ref<SelectorHost | null>(null) // the address the viewer loaded, which is what is probed
+const desktopMoved = ref(false)
+
+/** #22311: the viewer's node is no longer the desktop. Take it down and ask for a reconnect. */
+const showDesktopMoved = (): void => {
+  desktopMoved.value = true
+  vncUrl.value = ''
+  showTypeDialog.value = false
+  loading.value = false
+  connectionStatus.value = 'Disconnected'
+  error.value = t('desktop.interface.desktopMoved')
+}
+
 let loadGeneration = 0 // bumped per load: a blocked check from a superseded load is stale (#22144, as useDesktopControlLock)
 const loadVncUrlFn = async () => {
   // Issue #4977: when a host prop is supplied, derive URL directly — no AppConfig call needed
   if (!props.host) throw new Error(t('desktop.interface.noHostSelected'))
   const startedIn = ++loadGeneration
-  const blocked = props.host.id === DESKTOP_VM_HOST_ID ? await desktopVmBlockedKey() : null
+  const vm = props.host.id === DESKTOP_VM_HOST_ID ? await lookUpDesktopVm() : null
   if (startedIn !== loadGeneration) return // the selection changed while the check was in flight
-  if (blocked) { vncUrl.value = ''; return handleDesktopError(new Error(t(blocked))) }  // localised state, no iframe; blocked until a lookup succeeds
-  vncUrl.value = buildHostVncUrl(props.host)
+  desktopMoved.value = false
+  if (vm?.blockedKey) { vncUrl.value = ''; return handleDesktopError(new Error(t(vm.blockedKey))) }  // localised state, no iframe; blocked until a lookup succeeds
+  // #22311: the address and the node id come from one server answer, so a control names the node shown.
+  const endpoint = vm?.endpoint
+  connectedHost.value = endpoint ? { ...props.host, host: endpoint.host, vnc_port: endpoint.port } : props.host
+  viewerNodeId.value = endpoint?.node_id ?? null
+  vncUrl.value = buildHostVncUrl(connectedHost.value)
   // Clear any previous errors and update status
   error.value = null;
   loading.value = false;
@@ -412,7 +424,7 @@ const reconnect = async () => {
   // Reload the VNC iframe with cache-bust to force refresh
   if (vncFrame.value) {
     // Issue #672: Force iframe refresh by appending cache-bust query param
-    const currentSrc = vncFrame.value.src;
+    const currentSrc = vncUrl.value; // not the frame's src: a reconnect may have changed the node (#22311)
     const separator = currentSrc.includes('?') ? '&' : '?';
     vncFrame.value.src = `${currentSrc.split('&_refresh=')[0]}${separator}_refresh=${Date.now()}`;
   }
@@ -424,7 +436,7 @@ const checkConnectionFn = async () => {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), VNC_PROBE_TIMEOUT_MS);
   // eslint-disable-next-line no-restricted-syntax -- probes the VNC server, a different origin; no-cors gives an opaque response
-  const response = await fetch(`${buildVncBaseUrl(props.host)}${VNC_CLIENT_PATH}`, {
+  const response = await fetch(`${buildVncBaseUrl(connectedHost.value ?? props.host)}${VNC_CLIENT_PATH}`, {
     method: 'HEAD',
     mode: 'no-cors',
     signal: controller.signal
@@ -444,6 +456,7 @@ const checkConnectionFn = async () => {
 const checkConnection = async () => {
   errorCheck.value = null
   await wrapCheckConnection(checkConnectionFn).catch(err => {
+    if (desktopMoved.value) return // the reconnect prompt stays up
     connectionStatus.value = 'Disconnected'
 
     if (err.name === 'AbortError') {
@@ -465,6 +478,7 @@ const checkConnection = async () => {
 
 // LoadingBoundary event handlers
 const handleDesktopConnected = () => {
+  if (!vncUrl.value) return // blocked or moved: the boundary also reports "complete" with no viewer
   loading.value = false
   connectionStatus.value = 'Connected'
 }
@@ -519,53 +533,6 @@ onMounted(async () => {
 // Define fullscreen handler function for proper cleanup
 const handleFullscreenChange = () => {
   isFullscreen.value = !!document.fullscreenElement
-}
-
-// Desktop interaction actions (Issue #74)
-async function takeScreenshot() {
-  const result = await vncControls.captureScreenshot()
-  if (result.status === 'success' && result.image_data) {
-    screenshotData.value = `data:image/png;base64,${result.image_data}`
-    showScreenshotModal.value = true
-  } else {
-    logger.error('Screenshot failed:', result.message)
-    error.value = controlErrorText(result, t)
-  }
-}
-
-async function handleTypeText() {
-  if (!textToType.value.trim()) return
-
-  const result = await vncControls.keyboardType(textToType.value)
-  if (result.status === 'success') {
-    textToType.value = ''
-    showTypeDialog.value = false
-  } else {
-    logger.error('Type text failed:', result.message)
-    error.value = controlErrorText(result, t)
-  }
-}
-
-async function sendCtrlAltDel() {
-  const result = await vncControls.sendCtrlAltDel()
-  if (result.status !== 'success') {
-    logger.error('Ctrl+Alt+Del failed:', result.message)
-    error.value = controlErrorText(result, t)
-  }
-}
-
-async function pasteFromClipboard() {
-  try {
-    const text = await navigator.clipboard.readText()
-    const result = await vncControls.syncClipboard(text)
-    if (result.status !== 'success') {
-      logger.error('Clipboard sync failed:', result.message)
-      error.value = controlErrorText(result, t)
-    }
-  } catch (err) {
-    logger.error('Clipboard read failed:', err)
-    error.value = t('desktop.interface.errorClipboardRead')
-  }
 }
 
 function downloadScreenshot() {

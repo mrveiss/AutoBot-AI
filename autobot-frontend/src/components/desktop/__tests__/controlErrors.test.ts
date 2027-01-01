@@ -28,6 +28,7 @@ describe('stable desktop error codes', () => {
     ['host_not_found', 'desktop.interface.hostNotFound'],
     ['host_fields_missing', 'desktop.interface.hostFieldsMissing'],
     ['host_vnc_unavailable', 'desktop.interface.hostVncUnavailable'],
+    ['desktop_moved', 'desktop.interface.desktopMoved'],
   ])('%s from a real HttpError reaches %s', async (code, key) => {
     const request = vi.fn(async () => { throw refusal(code) })
     const api = useVncControls({ baseUrl: '/api', hostId: 'h', request: request as never })

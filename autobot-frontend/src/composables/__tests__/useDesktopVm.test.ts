@@ -10,27 +10,28 @@ import ApiClient from '@/utils/ApiClient'
 
 const call = vi.mocked(ApiClient.call) as unknown as ReturnType<typeof vi.fn>
 
-import { desktopVmBlockedKey } from '../useDesktopVm'
+import { lookUpDesktopVm } from '../useDesktopVm'
 
-describe('desktopVmBlockedKey', () => {
+describe('lookUpDesktopVm', () => {
   // Braces matter: `() => call.mockReset()` RETURNS the mock, and vitest runs a function returned from a hook as
   // its teardown, so the mock was called again after the test and its rejection failed the test (#22191).
   beforeEach(() => {
     call.mockReset()
   })
 
-  it('is null when a desktop node is registered (the viewer may load)', async () => {
-    call.mockResolvedValue({ host: 'desk.example.test', port: 6090 })
-    expect(await desktopVmBlockedKey()).toBeNull()
+  it('gives the endpoint and its node when a desktop node is registered (the viewer may load)', async () => {
+    const endpoint = { host: 'desk.example.test', port: 6090, node_id: 'node-a' }
+    call.mockResolvedValue(endpoint)
+    expect(await lookUpDesktopVm()).toEqual({ endpoint })
   })
 
   it('names desktop_vm_unavailable when no node is registered', async () => {
     call.mockResolvedValue(null)
-    expect(await desktopVmBlockedKey()).toBe('desktop.interface.desktopVmUnavailable')
+    expect(await lookUpDesktopVm()).toEqual({ blockedKey: 'desktop.interface.desktopVmUnavailable' })
   })
 
   it('names the registry state when the registry cannot be read', async () => {
     call.mockRejectedValue(new Error('503'))
-    expect(await desktopVmBlockedKey()).toBe('desktop.interface.registryUnavailable')
+    expect(await lookUpDesktopVm()).toEqual({ blockedKey: 'desktop.interface.registryUnavailable' })
   })
 })

@@ -20,3 +20,4 @@ class DesktopVmEndpointResponse(BaseModel):
 
     host: str
     port: int = Field(..., description="noVNC web port")
+    node_id: str = Field(..., description="The node at this address; a control names it back (#22311)")

@@ -20,7 +20,7 @@
  * Issue #6087
  */
 
-import { computed, ref } from 'vue'
+import { computed, ref, toValue, type MaybeRefOrGetter } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { createLogger } from '@/utils/debugUtils'
 import { useHostSelection } from '@/composables/useHostSelection'
@@ -37,6 +37,8 @@ export interface SelectorHost {
   vnc_port?: number
   username?: string
   os?: string
+  /** Set for a chat-scoped host only (#22312). */
+  chatId?: string
   capabilities?: string[]
   description?: string
   tags?: string[]
@@ -45,8 +47,8 @@ export interface SelectorHost {
 export interface UseHostSelectorOptions {
   /** Only return hosts with this capability (passed as ?capability=). */
   requiredCapability?: string
-  /** Chat session ID (passed as ?chat_id=). */
-  chatId?: string
+  /** Chat session ID (passed as ?chat_id=), read on every load so a chat switch is followed. */
+  chatId?: MaybeRefOrGetter<string | undefined>
   /** List AutoBot's own desktop VM first (chat Desktop picker only). */
   includeDesktopVm?: boolean
 }
@@ -81,6 +83,7 @@ export function useHostSelector(options: UseHostSelectorOptions = {}) {
       ssh_port: h.ssh_port,
       username: h.username,
       os: h.os,
+      chatId: h.chatId,
       // copy: source array is readonly (deep-readonly store state)
       capabilities: h.capabilities ? [...h.capabilities] : undefined,
       description: h.purpose,
@@ -94,8 +97,8 @@ export function useHostSelector(options: UseHostSelectorOptions = {}) {
     return list
   })
 
-  const loadHosts = async (capability?: string, _chatId?: string): Promise<void> => {
-    await Promise.all([loadInfraHosts(), loadDesktopVm()])
+  const loadHosts = async (capability?: string, chatId?: string): Promise<void> => {
+    await Promise.all([loadInfraHosts(chatId ?? toValue(options.chatId)), loadDesktopVm()])
     // Re-assign so the filter in the computed picks up any runtime override
     if (capability) options.requiredCapability = capability
   }

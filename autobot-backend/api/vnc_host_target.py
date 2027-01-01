@@ -39,6 +39,7 @@ HOST_NOT_FOUND = "host_not_found"
 HOST_VNC_UNAVAILABLE = "host_vnc_unavailable"
 REGISTRY_UNAVAILABLE = "slm_registry_unavailable"
 DESKTOP_VM_UNAVAILABLE = "desktop_vm_unavailable"
+DESKTOP_MOVED = "desktop_moved"
 
 
 @dataclass(frozen=True)
@@ -108,14 +109,14 @@ def _registry_unavailable() -> HTTPException:
     )
 
 
-async def find_desktop_vm() -> DesktopVm | None:
+async def find_desktop_vm(*, force_refresh: bool = False) -> DesktopVm | None:
     """The desktop VM from the SLM's registered VNC desktop node, or None when none is registered.
 
     One solid VNC desktop (owner 2026-11-24): there is no main-machine fallback. No SLM link also means
     no registered node. An unreadable registry is a 503, not "none".
     """
     try:
-        endpoint = await desktop_vnc_endpoint()
+        endpoint = await desktop_vnc_endpoint(force_refresh=force_refresh)
     except SlmRegistryUnavailable as exc:
         raise _registry_unavailable() from exc
     if endpoint is None:
@@ -148,15 +149,35 @@ async def desktop_vm_password(vm: DesktopVm) -> bytes:
     return password
 
 
-async def _desktop_vm_target() -> VncTarget:
-    vm = await resolve_desktop_vm()
+async def _viewers_desktop_vm(claimed_node_id: str | None) -> DesktopVm:
+    """The desktop VM, refused with 409 ``desktop_moved`` when it is no longer the node the viewer shows (#22311).
+
+    A request with no claim (a page loaded before this change, a direct API caller) has no viewer to compare with
+    and gets the current desktop VM. A mismatch reads the registry once more before refusing, because this
+    worker's cached answer may be the older one.
+    """
+    if claimed_node_id is None:
+        return await resolve_desktop_vm()
+    vm = await find_desktop_vm()
+    if vm is None or vm.endpoint.node_id != claimed_node_id:
+        vm = await find_desktop_vm(force_refresh=True)
+    if vm is None or vm.endpoint.node_id != claimed_node_id:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": DESKTOP_MOVED, "message": "The desktop moved to another node. Reconnect the viewer."},
+        )
+    return vm
+
+
+async def _desktop_vm_target(claimed_node_id: str | None) -> VncTarget:
+    vm = await _viewers_desktop_vm(claimed_node_id)
     return VncTarget(DESKTOP_VM_HOST_ID, vm.host, vm.rfb_port, await desktop_vm_password(vm))
 
 
 async def resolve_vnc_target(viewer: HostViewer, host_id: str) -> VncTarget:
     """Address, RFB port and password of the selected desktop VM or /secrets host."""
     if host_id == DESKTOP_VM_HOST_ID:
-        return await _desktop_vm_target()
+        return await _desktop_vm_target(viewer.node_id)
     host = _checked_host(viewer, host_id)
     password = await _vnc_password_for(viewer, host["id"])
     return VncTarget(host["id"], host["host"], int(host["vnc_port"]), password)

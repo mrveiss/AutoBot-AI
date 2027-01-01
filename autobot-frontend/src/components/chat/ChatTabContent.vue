@@ -67,7 +67,7 @@
             <Icon name="desktop" />
             <HostSelector
               ref="vncHostSelectorRef"
-              v-model="selectedVncHost"
+              :model-value="shownVncHost"
               :chat-id="currentSessionId ?? undefined"
               required-capability="vnc"
               include-desktop-vm
@@ -77,9 +77,9 @@
         </div>
         <!-- VNC content - DesktopInterface when host selected (Issue #4977) -->
         <DesktopInterface
-          v-if="selectedVncHost"
-          :key="`vnc-${selectedVncHost.id}`"
-          :host="selectedVncHost"
+          v-if="shownVncHost"
+          :key="`vnc-${shownVncHost.id}`"
+          :host="shownVncHost"
           class="flex-1"
         />
         <!-- Empty state when no host selected -->
@@ -181,6 +181,7 @@ interface InfrastructureHost {
   host: string
   ssh_port?: number
   vnc_port?: number
+  chatId?: string
   capabilities?: string[]
 }
 
@@ -205,6 +206,12 @@ const selectedSshHost = ref<InfrastructureHost | null>(null)
 const selectedVncHost = ref<InfrastructureHost | null>(null)
 const sshHostSelectorRef = ref<InstanceType<typeof HostSelector>>()
 const vncHostSelectorRef = ref<InstanceType<typeof HostSelector>>()
+
+// #22312: a chat's own host is shown under that chat only; a general host has no chatId and stays.
+const shownVncHost = computed(() => {
+  const host = selectedVncHost.value
+  return !host?.chatId || host.chatId === props.currentSessionId ? host : null
+})
 
 // Host selection handlers
 const onSshHostSelected = (host: InfrastructureHost) => {

@@ -272,7 +272,7 @@ async def get_desktop_control_status(
 async def get_desktop_vm_endpoint(current_user: dict = Depends(get_current_user)):
     """Where the desktop VM is, from the SLM registry; null when no VNC desktop node is registered."""
     vm = await find_desktop_vm()
-    return None if vm is None else {"host": vm.host, "port": vm.web_port}
+    return None if vm is None else {"host": vm.host, "port": vm.web_port, "node_id": vm.endpoint.node_id}
 
 
 @router.get("/{vnc_type}/vnc.html", response_model=None)

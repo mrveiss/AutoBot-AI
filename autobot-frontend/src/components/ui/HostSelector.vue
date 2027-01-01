@@ -154,7 +154,7 @@ const emit = defineEmits<{
 // Composable
 const { hosts, loading, loadHosts, desktopVmHint } = useHostSelector({
   requiredCapability: props.requiredCapability,
-  chatId: props.chatId,
+  chatId: () => props.chatId,
   includeDesktopVm: props.includeDesktopVm,
 });
 
@@ -249,10 +249,13 @@ const updateConnectionStatus = (status: 'disconnected' | 'connecting' | 'connect
 
 // Watch for model value changes
 watch(() => props.modelValue, (newValue) => {
-  if (newValue && newValue.id !== selectedHost.value?.id) {
-    selectedHost.value = newValue;
+  if (newValue?.id !== selectedHost.value?.id) {
+    selectedHost.value = newValue ?? null;
   }
 });
+
+// #22312: each chat has its own hosts besides the general ones.
+watch(() => props.chatId, () => loadHosts());
 
 // Initialize required capability filter
 watch(() => props.requiredCapability, (cap) => {

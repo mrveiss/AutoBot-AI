@@ -854,10 +854,7 @@ class ServiceMonitorVMsResponse(BaseModel):
 
 
 class InfrastructureHostItem(BaseModel):
-    """A single infrastructure host entry.
-
-    Derived from hosts_of() in user_ssh_hosts.py.
-    """
+    """A single infrastructure host entry, as hosts_of() in user_ssh_hosts.py returns it."""
 
     id: str
     name: str
@@ -868,6 +865,7 @@ class InfrastructureHostItem(BaseModel):
     os: str | None = None
     description: str
     capabilities: List[str]
+    chat_id: str | None = None  # set for a chat-scoped host only
 
 
 class InfrastructureHostsResponse(BaseModel):

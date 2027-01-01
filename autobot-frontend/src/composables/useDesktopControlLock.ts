@@ -43,7 +43,13 @@ export interface DesktopControlLockState {
 /**
  * @param hostId the selected /secrets host id; it is the lock key (#22145).
  */
-export function useDesktopControlLock(hostId: MaybeRefOrGetter<string | null | undefined>, vncType: string = 'desktop') {
+export function useDesktopControlLock(
+  hostId: MaybeRefOrGetter<string | null | undefined>,
+  vncType: string = 'desktop',
+  scope: () => Record<string, string> = () => ({})
+) {
+  // #22312: a chat's own host resolves only when the request names that chat. A general host adds nothing.
+  const scopeInit = (): object => (Object.keys(scope()).length ? { query: scope() } : {})
   // Read on every call: switching the host retargets the lock (the state below is reset on a switch).
   const currentHostId = () => toValue(hostId) ?? ''
   const userStore = useUserStore()
@@ -107,7 +113,8 @@ export function useDesktopControlLock(hostId: MaybeRefOrGetter<string | null | u
     try {
       await ApiClient.call('post', '/api/vnc-proxy/{vnc_type}/control/release', {
         path,
-        body: { session_id: hostId }
+        body: { session_id: hostId },
+        ...scopeInit()
       })
     } catch (err: unknown) {
       logger.warn('Could not release the previous host control lock:', err)
@@ -122,7 +129,7 @@ export function useDesktopControlLock(hostId: MaybeRefOrGetter<string | null | u
       const result: DesktopControlLockState = await ApiClient.call(
         'get',
         '/api/vnc-proxy/{vnc_type}/control/status',
-        { path, query: { session_id: host } }
+        { path, query: { session_id: host, ...scope() } }
       )
       if (startedIn !== generation) return null // the selection changed while this was in flight
       owner.value = result.owner ?? null
@@ -157,7 +164,7 @@ export function useDesktopControlLock(hostId: MaybeRefOrGetter<string | null | u
       const result: DesktopControlLockState = await ApiClient.call(
         'post',
         '/api/vnc-proxy/{vnc_type}/control/acquire',
-        { path, body: { session_id: host } }
+        { path, body: { session_id: host }, ...scopeInit() }
       )
       if (startedIn !== generation) {
         // The server granted a lock the user has since navigated away from: hand it back on THAT host.
@@ -205,7 +212,7 @@ export function useDesktopControlLock(hostId: MaybeRefOrGetter<string | null | u
       const result: DesktopControlLockState = await ApiClient.call(
         'post',
         '/api/vnc-proxy/{vnc_type}/control/release',
-        { path, body: { session_id: host } }
+        { path, body: { session_id: host }, ...scopeInit() }
       )
       if (startedIn !== generation) return null
       owner.value = result.owner ?? null

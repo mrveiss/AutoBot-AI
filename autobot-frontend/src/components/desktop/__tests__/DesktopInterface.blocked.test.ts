@@ -11,7 +11,12 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { ref } from 'vue'
 
 const blockedKey = vi.fn<() => Promise<string | null>>()
-vi.mock('@/composables/useDesktopVm', () => ({ desktopVmBlockedKey: () => blockedKey() }))
+vi.mock('@/composables/useDesktopVm', () => ({
+  lookUpDesktopVm: async () => {
+    const key = await blockedKey()
+    return key ? { blockedKey: key } : { endpoint: { host: 'desk.example.test', port: 6090, node_id: 'node-a' } }
+  }
+}))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (k: string) => k }) }))
 vi.mock('@/composables/useDesktopControlLock', () => ({
   useDesktopControlLock: () => ({

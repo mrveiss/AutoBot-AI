@@ -715,7 +715,6 @@ async def playback_macro(
 
     logger.info("Playing back macro: %s (%d actions)", name, len(macro.actions))
 
-    # Replay actions with timing delays
     start_time = datetime.now(tz=timezone.utc)
     for i, action in enumerate(macro.actions):
         # Calculate delay since previous action
@@ -724,7 +723,6 @@ async def playback_macro(
             delay = action.timestamp - prev_time
             await asyncio.sleep(min(delay, 2.0))  # Cap delays at 2s
 
-        # Execute action based on type
         try:
             if action.action_type == "click":
                 await vnc_mouse_click(MouseClickRequest(**{**action.params, "host_id": host_id}), viewer=viewer)
@@ -737,6 +735,8 @@ async def playback_macro(
             elif action.action_type == "drag":
                 await vnc_mouse_drag(MouseDragRequest(**{**action.params, "host_id": host_id}), viewer=viewer)
         except Exception as e:
+            if isinstance(e, HTTPException) and e.status_code == 409:
+                raise  # the desktop moved (#22311): the caller gets the code, and nothing more is replayed
             logger.error("Error executing macro action %d: %s", i, e)
             return {
                 "status": "error",
@@ -805,9 +805,9 @@ async def vnc_ocr_text(
             "message": "pytesseract not installed. Run: pip install pytesseract pillow",
         }
 
+    # Captured outside the try below, so a coded refusal (host gone, desktop moved) reaches the caller.
+    screenshot_result = await vnc_screenshot(host_id=request.host_id, admin_check=True, viewer=viewer)
     try:
-        # Capture screenshot
-        screenshot_result = await vnc_screenshot(host_id=request.host_id, admin_check=True, viewer=viewer)
         if screenshot_result["status"] != "success":
             return {"status": "error", "text": "", "message": "Screenshot failed"}
 
@@ -864,8 +864,8 @@ async def vnc_find_image(
             "message": "opencv not installed. Run: pip install opencv-python",
         }
 
+    screenshot_result = await vnc_screenshot(host_id=request.host_id, admin_check=True, viewer=viewer)
     try:
-        screenshot_result = await vnc_screenshot(host_id=request.host_id, admin_check=True, viewer=viewer)
         if screenshot_result["status"] != "success":
             return {"status": "error", "found": False, "message": "Screenshot failed"}
 

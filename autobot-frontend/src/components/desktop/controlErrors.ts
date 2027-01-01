@@ -3,6 +3,9 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 
+/** The viewer shows a node that is no longer the desktop: the page asks for a reconnect (#22311). */
+export const DESKTOP_MOVED_CODE = 'desktop_moved'
+
 /** The backend's stable desktop-control error codes (api/vnc_host_target.py) mapped to i18n keys (#22191). */
 export const CONTROL_ERROR_KEYS: Record<string, string> = {
   vnc_credential_missing: 'desktop.interface.vncCredentialMissing',
@@ -10,6 +13,7 @@ export const CONTROL_ERROR_KEYS: Record<string, string> = {
   host_fields_missing: 'desktop.interface.hostFieldsMissing',
   host_vnc_unavailable: 'desktop.interface.hostVncUnavailable',
   desktop_vm_unavailable: 'desktop.interface.desktopVmUnavailable',
+  [DESKTOP_MOVED_CODE]: 'desktop.interface.desktopMoved',
   slm_registry_unavailable: 'desktop.interface.registryUnavailable'
 }
 

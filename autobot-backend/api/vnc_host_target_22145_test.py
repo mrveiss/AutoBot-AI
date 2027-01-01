@@ -457,7 +457,7 @@ class TestDesktopVmEntry:
         route = await vnc_proxy.get_desktop_vm_endpoint(current_user={})
         upstream = await vnc_proxy._upstream_endpoint("desktop")
         target = await resolve_vnc_target(VIEWER, DESKTOP_VM_HOST_ID)
-        assert route == {"host": "desk.example.test", "port": 6090}
+        assert route == {"host": "desk.example.test", "port": 6090, "node_id": "n-desk"}
         assert upstream == f"{vnc_proxy.VNC_UPSTREAM_SCHEME}://desk.example.test:6090"
         assert target.address == route["host"]
 

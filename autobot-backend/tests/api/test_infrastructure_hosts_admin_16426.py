@@ -44,6 +44,7 @@ _HOST = {
     "os": None,
     "description": "",
     "capabilities": ["ssh"],
+    "chat_id": None,
 }
 _ENTRY = {
     "id": _HOST["id"],

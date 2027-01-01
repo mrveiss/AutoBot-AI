@@ -30,21 +30,26 @@ VNC_COMPANION_HOST_KEY = "vnc_host_id"
 
 @dataclass(frozen=True)
 class HostViewer:
-    """Who is looking up a host: the authenticated user record and the chat they are in, if any."""
+    """Who is looking up a host: the authenticated user record, the chat they are in, and the desktop node they see.
+
+    ``node_id`` is the caller's claim about the desktop VM node their viewer is connected to (#22311). It is only
+    ever compared with the node the backend resolves itself; it never selects one.
+    """
 
     user: Dict[str, Any] | None
     chat_id: str | None = None
+    node_id: str | None = None
 
 
 async def host_viewer(request: Request, current_user: Dict = Depends(get_current_user)) -> HostViewer:
-    """Route dependency: the caller, and the chat named by the ``chat_id`` query parameter.
+    """Route dependency: the caller, and the ``chat_id`` and ``node_id`` query parameters.
 
     Read from the request so that no route's published parameters change. Chat-scoped secrets are an
     administrator's to read, so a chat named by anyone else is not taken.
     """
     is_admin = is_admin_role((current_user or {}).get("role"))
     chat_id = request.query_params.get("chat_id") if is_admin else None
-    return HostViewer(current_user, chat_id or None)
+    return HostViewer(current_user, chat_id or None, request.query_params.get("node_id") or None)
 
 
 def _chat_of(entry: Dict[str, Any]) -> str | None:
@@ -64,6 +69,7 @@ def _as_host(entry: Dict[str, Any]) -> Dict[str, Any]:
         "os": meta.get("os"),
         "description": entry.get("description", ""),
         "capabilities": meta.get("capabilities") or [],
+        "chat_id": _chat_of(entry),  # None for a general host: the page drops a chat's host when the chat changes
     }
 
 

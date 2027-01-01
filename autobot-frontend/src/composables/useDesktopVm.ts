@@ -16,14 +16,20 @@ export async function fetchDesktopVmEndpoint(): Promise<DesktopVmEndpoint | null
   return (await ApiClient.call('get', '/api/vnc-proxy/desktop/endpoint')) ?? null
 }
 
+/** The node to connect the viewer to, or the i18n key explaining why the desktop VM cannot be shown. */
+export type DesktopVmLookup =
+  | { endpoint: DesktopVmEndpoint; blockedKey?: undefined }
+  | { endpoint?: undefined; blockedKey: string }
+
 /**
- * The i18n key explaining why the desktop VM cannot be shown, or null when it can: a registered node means
- * the viewer may load; none, or an unreadable registry, is a localised state instead of a broken iframe.
+ * Asked when the viewer connects: the address it loads and the node id its controls name come from this one
+ * answer (#22311). No node, or an unreadable registry, is a localised state instead of a broken iframe.
  */
-export async function desktopVmBlockedKey(): Promise<string | null> {
+export async function lookUpDesktopVm(): Promise<DesktopVmLookup> {
   try {
-    return (await fetchDesktopVmEndpoint()) ? null : 'desktop.interface.desktopVmUnavailable'
+    const endpoint = await fetchDesktopVmEndpoint()
+    return endpoint ? { endpoint } : { blockedKey: 'desktop.interface.desktopVmUnavailable' }
   } catch {
-    return 'desktop.interface.registryUnavailable'
+    return { blockedKey: 'desktop.interface.registryUnavailable' }
   }
 }

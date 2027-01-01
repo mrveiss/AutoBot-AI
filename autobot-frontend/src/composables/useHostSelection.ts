@@ -47,6 +47,8 @@ export interface InfrastructureHost {
   capabilities?: string[];
   purpose?: string;
   os?: string;
+  /** Set for a chat-scoped host only (#22312). */
+  chatId?: string;
   metadata?: Record<string, unknown>;
   _isLegacyHost?: boolean;
 }
@@ -96,6 +98,7 @@ const _hostsEndpoint = useFetchEndpoint<HostsApiRaw, InfrastructureHost[]>({
       capabilities: (h.capabilities as string[]) || [],
       purpose: (h.purpose as string) || (h.description as string),
       os: h.os as string | undefined,
+      chatId: (h.chat_id as string) || undefined,
       metadata: h,
       _isLegacyHost: false,
     })),
@@ -153,13 +156,13 @@ let resolveHostSelection: ((result: HostSelectionResult | null) => void) | null 
 /**
  * Load infrastructure hosts from the secrets API (Issue #1310, #6089)
  */
-const loadHosts = async (): Promise<InfrastructureHost[]> => {
+const loadHosts = async (chatId?: string): Promise<InfrastructureHost[]> => {
   _loadController?.abort();
   _loadController = new AbortController();
   const signal = _loadController.signal;
   error.value = null;
   try {
-    await _hostsEndpoint.load();
+    await _hostsEndpoint.load(chatId ? { chat_id: chatId } : undefined);
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') return hosts.value;
     throw err;

@@ -292,6 +292,11 @@ host-list routes take the chat as the `chat_id` query parameter, and only from a
 socket takes `conversation_id`. Deleting a host through `DELETE /api/infrastructure/hosts/{id}` writes the same
 audit record as deleting a secret.
 
+The chat Desktop page sends its chat with the host list and with every request about a chat-scoped host, and drops
+that host when the chat changes. For the desktop VM it also sends `node_id`, the node its viewer connected to; a
+control for any other node is refused with 409 `desktop_moved` and the page asks for a reconnect (#22311). A
+request without `node_id` acts on the current desktop VM.
+
 #### 3. Audit Logging
 ```python
 async def log_secret_access(secret_id: str, user_id: str, action: str,
