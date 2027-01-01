@@ -1,0 +1,15 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+---
+# Every pip run of this role holds flock(1) on the worker's folder while it uses pip's temporary folder, so the folder is
+# emptied only under that lock. The folder itself stays: a run that just made it may be about to start pip. With the lock
+# held elsewhere nothing is removed (`-E 0`): that run empties the folder when it ends, and so does every later one.
+- name: "TTS Worker | Empty pip's temporary folder while no pip of this role runs (#19930)"
+  ansible.builtin.command:
+    argv: [flock, -n, -E, "0", "{{ tts_install_dir }}", find, "{{ tts_pip_tmp_dir }}", -mindepth, "1", -delete]
+  changed_when: false
+  when: not ansible_check_mode  # the service account may not exist yet on a first check run
+  become_user: "{{ tts_user }}"
+  tags: ['tts', 'packages', 'deps']
