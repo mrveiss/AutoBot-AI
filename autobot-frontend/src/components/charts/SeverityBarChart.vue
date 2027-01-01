@@ -24,6 +24,7 @@ import { useI18n } from 'vue-i18n'
 import BaseChart from './BaseChart.vue'
 import { getSeverityColors } from '@/composables/useCssVars'
 import type { ApexOptions } from 'apexcharts'
+import { ownValue } from '@autobot/ui'
 
 const { t } = useI18n()
 
@@ -128,6 +129,6 @@ function formatSeverityLabel(severity: string): string {
     trivial: t('charts.severity.levels.trivial')
   }
 
-  return labels[severity.toLowerCase()] || severity.charAt(0).toUpperCase() + severity.slice(1)
+  return ownValue(labels, severity.toLowerCase(), severity.charAt(0).toUpperCase() + severity.slice(1))
 }
 </script>

@@ -211,12 +211,10 @@ _LOOP_ONLY_KINDS: frozenset[str] = frozenset({"subprocess.*", "sqlite3.connect",
 
 
 #: Sync Redis calls that were there when the rule arrived, as counts per file. Shrink only:
-#: the check's test compares each count exactly. PR #24359 holds these files (#24525).
+#: the check's test compares each count exactly. The one left is a ``scan_iter`` loop in a
+#: branch taken only for an async client (#24525).
 KNOWN_SYNC_REDIS: dict[str, int] = {
     "autobot-backend/api/knowledge_connectors.py": 1,
-    "autobot-backend/knowledge/connectors/notion.py": 1,
-    "autobot-backend/knowledge/connectors/onedrive.py": 2,
-    "autobot-backend/knowledge/connectors/sync_marks.py": 2,
 }
 
 
