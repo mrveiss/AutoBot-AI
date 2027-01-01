@@ -35,9 +35,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketState
 
-from api.voice import _framed_audio_chunks
 from api.voice import router as voice_router
 from api.voice_stream import _stream_chunks_pipelined
+from api.voice_synthesis import _framed_audio_chunks
 from services.tts_client import TTSClient
 
 SYNTH_SECONDS = 0.5
@@ -215,7 +215,7 @@ async def test_streaming_synthesize_sends_first_audio_after_the_first_chunk():
     http_client = _make_worker_http_client(serves_stream=True)
 
     with patch("services.tts_client.get_http_client", return_value=http_client):
-        with patch("api.voice.resolve_tts_provider", return_value=TTSClient()):
+        with patch("services.speech_output.resolve_tts_provider", return_value=TTSClient()):
             blocking_ttfb, blocking_body, _ = await _time_to_first_byte(app, {"text": "hi"})
             _, streaming_body, released = await _time_to_first_byte(
                 app, {"text": "hi", "stream": "true"}, _stream_progress(http_client)
@@ -239,8 +239,8 @@ async def test_a_route_that_buffers_the_utterance_is_caught():
             yield chunk
 
     with patch("services.tts_client.get_http_client", return_value=http_client):
-        with patch("api.voice.resolve_tts_provider", return_value=TTSClient()):
-            with patch("api.voice._framed_audio_chunks", _buffered):
+        with patch("services.speech_output.resolve_tts_provider", return_value=TTSClient()):
+            with patch("api.voice_synthesis._framed_audio_chunks", _buffered):
                 _, body, released = await _time_to_first_byte(
                     app, {"text": "hi", "stream": "true"}, _stream_progress(http_client)
                 )
@@ -256,7 +256,7 @@ async def test_streaming_response_carries_every_chunk_in_order():
     http_client = _make_worker_http_client(serves_stream=True)
 
     with patch("services.tts_client.get_http_client", return_value=http_client):
-        with patch("api.voice.resolve_tts_provider", return_value=TTSClient()):
+        with patch("services.speech_output.resolve_tts_provider", return_value=TTSClient()):
             _, body, _ = await _time_to_first_byte(app, {"text": "hi", "stream": "true"})
 
     decoded, offset = [], 0
@@ -275,7 +275,7 @@ def test_non_streaming_synthesize_still_returns_a_single_wav():
     http_client = _make_worker_http_client(serves_stream=True)
 
     with patch("services.tts_client.get_http_client", return_value=http_client):
-        with patch("api.voice.resolve_tts_provider", return_value=TTSClient()):
+        with patch("services.speech_output.resolve_tts_provider", return_value=TTSClient()):
             response = client.post("/api/voice/synthesize", data={"text": "hi"})
 
     assert response.status_code == 200
@@ -295,7 +295,7 @@ async def test_ws_path_still_speaks_when_worker_lacks_stream_route():
     http_client = _make_worker_http_client(serves_stream=False)
 
     with patch("services.tts_client.get_http_client", return_value=http_client):
-        with patch("api.voice_stream.get_tts_client", return_value=TTSClient()):
+        with patch("services.speech_output.resolve_tts_provider", return_value=TTSClient()):
             await _stream_chunks_pipelined(ws, "hello", asyncio.Event(), voice_id="alba")
 
     types = [m["type"] for m in ws.sent]
@@ -307,21 +307,21 @@ async def test_ws_path_still_speaks_when_worker_lacks_stream_route():
 
 
 def test_voice_tts_provider_resolves_through_the_capability_registry():
-    """#22270: api.voice picks its TTS provider via CapabilityRegistry, falling back to the canonical client."""
+    """#22270: the speech entry picks its TTS provider via CapabilityRegistry, falling back to the canonical client."""
     from unittest.mock import patch
 
-    from api import voice
     from integrations.capability_registry import TTS, CapabilityRegistry
+    from services import speech_output
 
     registry = CapabilityRegistry()
     registered = object()
     registry.register(TTS, registered)
-    with patch("api.voice.get_capability_registry", return_value=registry):
-        assert voice.resolve_tts_provider() is registered
+    with patch("services.speech_output.get_capability_registry", return_value=registry):
+        assert speech_output.resolve_tts_provider() is registered
 
     sentinel = object()
     with (
-        patch("api.voice.get_capability_registry", return_value=CapabilityRegistry()),
-        patch("api.voice._canonical_tts_client", return_value=sentinel),
+        patch("services.speech_output.get_capability_registry", return_value=CapabilityRegistry()),
+        patch("services.speech_output._canonical_tts_client", return_value=sentinel),
     ):
-        assert voice.resolve_tts_provider() is sentinel
+        assert speech_output.resolve_tts_provider() is sentinel

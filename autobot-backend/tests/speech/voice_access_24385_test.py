@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Who may use each route of ``api/voice.py``'s router (#24385).
+"""Who may use each route of the ``/voice`` router, ``api/voice.py``'s with ``api/voice_synthesis.py`` in it (#24385).
 
 The real gates run: ``check_admin_permission``, ``get_current_user`` and ``SecurityLayer.check_permission``.
 Only who is signed in, the speech services and the audit writes are stood in for.
@@ -35,6 +35,7 @@ SPEECH = [
     ("post", "/speak", {"data": {"text": "hello"}}),
     ("post", "/synthesize", {"data": {"text": "hello"}}),
     ("post", "/transcribe", {"files": "audio"}),
+    ("get", "/limits", {}),
 ]
 ADMIN_ONLY = [
     ("post", "/listen", {}),
@@ -80,10 +81,11 @@ def _voice_api(role: str | None, wav: bytes):
         with (
             patch.object(load_real_auth_middleware(), "resolve_human_user", AsyncMock(return_value=user)),
             patch("auth_rbac.audit_role_denied"),
-            patch("api.voice.resolve_tts_provider", return_value=tts),
-            patch("api.voice.resolve_voice_id", return_value="alba"),
+            patch("services.speech_output.resolve_tts_provider", return_value=tts),
+            patch("services.speech_output.resolve_voice_id", return_value="alba"),
             patch("api.voice_access.get_personality_manager", return_value=manager),
             patch("api.voice.attested_reference", AsyncMock(return_value=(wav, {"self_clone": True}))),
+            patch("api.voice_synthesis.attested_reference", AsyncMock(return_value=(wav, {"self_clone": True}))),
             patch(
                 "api.voice._transcribe_with_whisper",
                 AsyncMock(return_value={"text": "t", "language": "en", "confidence": 0.9}),

@@ -60,8 +60,8 @@ def _connection(role: str, wav: bytes):
     with (
         patch("api.voice_stream.enforce_ws_origin", AsyncMock(return_value=True)),
         patch("api.voice_stream.authenticate_websocket", AsyncMock(return_value={"username": "bob", "role": role})),
-        patch("api.voice_stream.get_tts_client", return_value=tts),
-        patch("api.voice_stream.resolve_voice_id", side_effect=lambda voice_id, language: voice_id or "pers0001"),
+        patch("services.speech_output.resolve_tts_provider", return_value=tts),
+        patch("services.speech_output.resolve_voice_id", side_effect=lambda voice_id, language: voice_id or "pers0001"),
         patch("api.voice_access.get_personality_manager", return_value=manager),
         TestClient(_app()).websocket_connect("/api/voice/stream") as socket,
     ):

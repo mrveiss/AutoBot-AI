@@ -7124,16 +7124,16 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/voice/clone-voice": {
+    "/api/voice/limits": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["voice_limits_api_api_voice_limits_get"];
         put?: never;
-        post: operations["voice_clone_api_api_voice_clone_voice_post"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -7183,6 +7183,22 @@ export interface paths {
         put?: never;
         post?: never;
         delete: operations["voice_delete_api_api_voice_voices__voice_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/voice/clone-voice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["voice_clone_api_api_voice_clone_voice_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -80600,6 +80616,13 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** VoiceLimitsResponse */
+        VoiceLimitsResponse: {
+            /** Max Text Chars */
+            max_text_chars: number;
+        } & {
+            [key: string]: unknown;
+        };
         /** VoiceListenResponse */
         VoiceListenResponse: {
             /** Message */
@@ -96702,6 +96725,12 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -96733,38 +96762,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    voice_clone_api_api_voice_clone_voice_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "multipart/form-data": components["schemas"]["Body_voice_clone_api_api_voice_clone_voice_post"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            400: {
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -96776,6 +96774,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    voice_limits_api_api_voice_limits_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceLimitsResponse"];
                 };
             };
         };
@@ -96864,6 +96881,49 @@ export interface operations {
                 content?: never;
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    voice_clone_api_api_voice_clone_voice_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_voice_clone_api_api_voice_clone_voice_post"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -328,7 +328,7 @@ PASSTHROUGH_ROUTES: frozenset[tuple[str, str, str]] = frozenset(
         ("autobot-backend/api/terminal.py", "GET /stats", "TerminalStatsResponse"),
         ("autobot-backend/api/usage.py", "GET /by-user/{user_id}", "UsageByUserSingleResponse"),
         ("autobot-backend/api/usage.py", "GET /me", "UsageMyUsageResponse"),
-        ("autobot-backend/api/voice.py", "POST /voices/create", "VoiceCreateResponse"),
+        ("autobot-backend/api/voice_synthesis.py", "POST /voices/create", "VoiceCreateResponse"),  # #24405 moved it
     }
 )
 

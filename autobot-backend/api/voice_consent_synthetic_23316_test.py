@@ -31,12 +31,15 @@ _USER = {"user_id": "u-7", "role": "admin"}
 _API = Path(__file__).resolve().parent
 _SYNTHESIS_CALLS = {"synthesize", "stream_or_synthesize", "clone_voice", "synthesize_stream"}
 
-#: Every function under ``api/`` that calls a synthesis method, and the function that marks what it returns.
+#: The one module that calls a synthesis method (#24405), and its functions that do. Each marks inside the WAV.
+_ENTRY = _API.parent / "services" / "speech_output.py"
+SYNTHESIS_SITES = {"whole_wav", "wav_chunks", "cloned_wav"}
+#: Every function under ``api/`` that takes audio from that module, and the function that marks what is sent.
 #: ``_framed_audio_chunks`` is only ever the body of ``_synthesized_audio_response``'s streamed response.
-SYNTHESIS_SITES = {
-    ("voice.py", "_framed_audio_chunks"): "_synthesized_audio_response",
-    ("voice.py", "_synthesized_audio_response"): "_synthesized_audio_response",
+AUDIO_CONSUMERS = {
     ("voice.py", "voice_clone_api"): "voice_clone_api",
+    ("voice_synthesis.py", "_framed_audio_chunks"): "_synthesized_audio_response",
+    ("voice_synthesis.py", "_synthesized_audio_response"): "_synthesized_audio_response",
     ("voice_stream.py", "_stream_chunks_pipelined"): "_stream_chunks_pipelined",
 }
 
@@ -71,12 +74,12 @@ def _request():
     "speaker", ["", "   ", "\u200b\u2060", " \u200c "], ids=["empty", "blank", "zero-width", "joiner-only"]
 )
 async def test_creating_a_clone_without_an_attestation_is_refused_with_400(speaker):
-    from api.voice import voice_create_api
+    from api.voice_synthesis import voice_create_api
 
     tts = types.SimpleNamespace(create_voice=AsyncMock())
     decode = AsyncMock()
     with (
-        patch("api.voice.resolve_tts_provider", return_value=tts),
+        patch("services.speech_output.resolve_tts_provider", return_value=tts),
         patch("media.audio.reference_wav.to_reference_wav", decode),
         pytest.raises(HTTPException) as caught,
     ):
@@ -93,7 +96,7 @@ async def test_a_one_off_clone_without_an_attestation_is_refused_with_400():
     from api.voice import voice_clone_api
 
     tts = types.SimpleNamespace(clone_voice=AsyncMock())
-    with patch("api.voice.resolve_tts_provider", return_value=tts), pytest.raises(HTTPException) as caught:
+    with patch("services.speech_output.resolve_tts_provider", return_value=tts), pytest.raises(HTTPException) as caught:
         await voice_clone_api(
             _request(), text="t", reference_audio=_upload(), current_user=_USER, consent_self=False, consent_speaker=""
         )
@@ -113,10 +116,10 @@ async def test_a_one_off_clone_without_an_attestation_is_refused_with_400():
     ids=["self", "named-speaker", "persian-zwnj"],
 )
 async def test_an_attested_clone_reaches_the_worker_with_its_consent_record(consent_self, speaker, expected):
-    from api.voice import voice_create_api
+    from api.voice_synthesis import voice_create_api
 
     tts = types.SimpleNamespace(create_voice=AsyncMock(return_value={"id": "v1", "name": "n"}))
-    with patch("api.voice.resolve_tts_provider", return_value=tts):
+    with patch("services.speech_output.resolve_tts_provider", return_value=tts):
         await voice_create_api(
             name="n", audio=_upload(), current_user=_USER, consent_self=consent_self, consent_speaker=speaker
         )
@@ -167,41 +170,50 @@ def test_the_worker_stores_the_record_it_is_sent_and_refuses_a_malformed_one(tmp
 # ---------------------------------------------------------------- synthetic marker (AC2)
 
 
-def _synthesis_sites() -> set[tuple[str, str]]:
-    sites = set()
-    for path in sorted(_API.glob("*.py")):
-        if is_test_filename(path.name):
-            continue
-        for fn in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(
-                isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in _SYNTHESIS_CALLS
-                for n in ast.walk(fn)
-            ):
-                sites.add((path.name, fn.name))
-    return sites
+def _functions(path: Path) -> list:
+    nodes = ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+    return [n for n in nodes if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+
+
+def _called(fn: ast.AST) -> set[str]:
+    """The names *fn* calls, as a plain name or as an attribute."""
+    calls = (n.func for n in ast.walk(fn) if isinstance(n, ast.Call))
+    return {f.id if isinstance(f, ast.Name) else getattr(f, "attr", "") for f in calls}
+
+
+def _callers(names: set[str]) -> set[tuple[str, str]]:
+    """The functions under ``api/`` that call one of *names*."""
+    return {
+        (path.name, fn.name)
+        for path in sorted(_API.glob("*.py"))
+        if not is_test_filename(path.name)
+        for fn in _functions(path)
+        if _called(fn) & names
+    }
 
 
 def test_every_synthesis_route_is_enumerated_and_marks_through_the_one_helper():
-    assert _synthesis_sites() == set(SYNTHESIS_SITES)  # a new synthesis call site must be added here, and marked
-    for (module, _site), marker in SYNTHESIS_SITES.items():
-        tree = ast.parse((_API / module).read_text(encoding="utf-8"))
-        fn = next(
-            n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == marker
-        )
-        calls = {n.func.id for n in ast.walk(fn) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
-        assert "mark_synthetic" in calls, f"{module}:{marker} does not mark its audio"
+    assert _callers(_SYNTHESIS_CALLS) == set()  # no route calls a speech service past the one entry
+    entry = {fn.name: fn for fn in _functions(_ENTRY) if _called(fn) & _SYNTHESIS_CALLS}
+    assert set(entry) == SYNTHESIS_SITES  # a new synthesis call site must be added here, and marked
+    for name, fn in entry.items():
+        assert "mark_wav_synthetic" in _called(fn), f"{name} does not mark its audio"
+    assert _callers(SYNTHESIS_SITES) == set(AUDIO_CONSUMERS)
+    for (module, _site), marker in AUDIO_CONSUMERS.items():
+        fn = next(n for n in _functions(_API / module) if n.name == marker)
+        assert "mark_synthetic" in _called(fn), f"{module}:{marker} does not mark its audio"
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("stream", [False, True], ids=["whole", "streamed"])
 async def test_speak_and_synthesize_mark_their_audio(stream):
-    from api.voice import _synthesized_audio_response
+    from api.voice_synthesis import _synthesized_audio_response
 
     async def _stream(*_args, **_kwargs):
         yield _wav()
 
     tts = types.SimpleNamespace(synthesize=AsyncMock(return_value=_wav()), stream_or_synthesize=_stream)
-    with patch("api.voice.resolve_tts_provider", return_value=tts):
+    with patch("services.speech_output.resolve_tts_provider", return_value=tts):
         # An explicit voice: no profile lookup.
         response = await _synthesized_audio_response(_request(), "hi", "alba", "", stream)
     assert response.headers[SYNTHETIC_AUDIO_HEADER] == SYNTHETIC_AUDIO_VALUE
@@ -212,7 +224,7 @@ async def test_a_one_off_clone_marks_its_audio():
     from api.voice import voice_clone_api
 
     tts = types.SimpleNamespace(clone_voice=AsyncMock(return_value=_wav()))
-    with patch("api.voice.resolve_tts_provider", return_value=tts):
+    with patch("services.speech_output.resolve_tts_provider", return_value=tts):
         response = await voice_clone_api(
             _request(), text="t", reference_audio=_upload(), current_user=_USER, consent_self=True, consent_speaker=""
         )
@@ -231,7 +243,7 @@ async def test_the_voice_websocket_marks_its_speech_at_tts_start():
 
     tts = types.SimpleNamespace(stream_or_synthesize=_chunks)
     with (
-        patch("api.voice_stream.get_tts_client", return_value=tts),
+        patch("services.speech_output.resolve_tts_provider", return_value=tts),
         patch("api.voice_stream._send_json", AsyncMock(side_effect=lambda _ws, msg: sent.append(msg) or True)),
     ):
         await _stream_chunks_pipelined(ws, "hello", asyncio.Event())

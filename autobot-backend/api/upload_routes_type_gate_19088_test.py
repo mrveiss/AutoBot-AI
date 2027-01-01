@@ -14,7 +14,7 @@ from fastapi import HTTPException
 
 import archive_safety
 import plugin_install
-from api import chat_knowledge, multimodal, voice
+from api import chat_knowledge, multimodal, voice, voice_synthesis
 from autobot_shared.security import upload_filename_policy as policy
 from llc.api import agent_api, work_items
 from transcriber.routes import recordings
@@ -89,7 +89,7 @@ async def test_multimodal_combine_refuses_a_bad_image_and_a_bad_audio_name():
 async def test_voice_routes_refuse_a_bad_name(name):
     req = _security_request()
     await _refused(_unwrap(voice.voice_clone_api)(req, "hello", FakeUpload(name), current_user=_VOICE_USER))
-    await _refused(_unwrap(voice.voice_create_api)("v", FakeUpload(name)))
+    await _refused(_unwrap(voice_synthesis.voice_create_api)("v", FakeUpload(name)))
     if name in ("noextension", ""):  # transcribe is MIME-driven: an unnamed Blob is legitimate there (tested below)
         return
     await _refused(_unwrap(voice.voice_transcribe_api)(req, FakeUpload(name), "", current_user=_VOICE_USER))

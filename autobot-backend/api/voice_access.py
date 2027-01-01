@@ -56,6 +56,13 @@ async def require_voice_list(request: Request, current_user: dict = Depends(get_
     return current_user
 
 
+async def require_speaker(request: Request, current_user: dict = Depends(get_current_user)) -> dict:
+    """The gate of ``GET /limits``: a signed-in user who may have speech (#24405)."""
+    if not may_speak(request.app.state.security_layer, current_user):
+        raise HTTPException(status_code=403, detail="Permission denied to use speech.")
+    return current_user
+
+
 def _personality_voices() -> set[str]:
     """The voices an administrator put on the active personality; none when the personalities cannot be read."""
     profile = get_personality_manager().get_active_profile(require_index=True)
