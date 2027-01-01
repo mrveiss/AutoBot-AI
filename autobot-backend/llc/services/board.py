@@ -31,6 +31,7 @@ from ..models.board import LLCBoard, LLCBoardColumn
 from ..models.enums import BoardType, WorkItemStatus
 from ..models.work_item import LLCWorkItem
 from .base import LLCServiceBase
+from .commit_publish import run_after_commit
 from .company_os.errors import CompanyOsError, CompanyOsNotFound
 from .work_item_gated_done import DoneGate
 from .work_item_service import WorkItemService
@@ -319,7 +320,7 @@ class BoardService(LLCServiceBase):
            if at limit.
         3. Derive the new work item status from column.status_filter[0].
         4. Delegate the status transition to WorkItemService.
-        5. Publish ``llc:board:{board_id}`` to Redis.
+        5. Publish ``llc:board:{board_id}`` to Redis once the caller commits.
         """
         board = await self.get_board(session, board_id)
         if board is None:
@@ -350,18 +351,22 @@ class BoardService(LLCServiceBase):
             done_gate=done_gate,
         )
 
-        await self._publish_board_event(
-            board_id=board_id,
-            event_type="llc:board_updated",
-            work_item_id=work_item_id,
-            column_id=column_id,
-            new_status=new_status.value,
-            actor_id=actor_id,
+        await run_after_commit(
+            session,
+            lambda: self._publish_board_event(
+                board_id=board_id,
+                event_type="llc:board_updated",
+                work_item_id=work_item_id,
+                column_id=column_id,
+                new_status=new_status.value,
+                actor_id=actor_id,
+            ),
+            f"announce a move on board {board_id}",
         )
         return updated_item
 
     async def announce_item(self, session: AsyncSession, item: LLCWorkItem, actor_id: Optional[str]) -> None:
-        """Tell the boards that show *item* which column it is in now, after a write that skipped ``move_item``.
+        """Tell the boards that show *item* which column it is in now (``board_events`` calls this).
 
         Call it after the commit. Never raises: the write has already landed.
         """

@@ -159,13 +159,12 @@ import { moveFailureText } from './boardMoveRefusal'
 import HandoffModal from '@/components/llc/HandoffModal.vue'
 import { useReviewDrop, type BoardColumn } from '@/composables/llc/useReviewDrop'
 import WorkItemBadge from '@/components/llc/WorkItemBadge.vue'
-import { useLiveEvents } from '@/composables/useLiveEvents'
+import { useBoardLiveCards } from '@/composables/llc/useBoardLiveCards'
 import { useI18n } from 'vue-i18n'
 
 const logger = createLogger('KanbanBoardView')
 const api = useApiClient()
 const route = useRoute()
-const live = useLiveEvents()
 const { t } = useI18n()
 
 const companyId = computed(() => route.params.companyId as string)
@@ -236,6 +235,7 @@ function onItemUpdated(updated: WorkItem) {
   const idx = items.value.findIndex(i => i.id === updated.id)
   if (idx === -1) return
   items.value[idx] = cardAfterUpdate(items.value[idx], updated)
+  noteSaved(updated.id)
   if (detailItem.value?.id === updated.id) detailItem.value = updated
 }
 
@@ -252,6 +252,10 @@ function setMoving(id: string, moving: boolean) {
   else next.delete(id)
   movingIds.value = next
 }
+
+// Live updates on the canonical /ws/live bus (channel board:{id}).
+const onLiveMove = (id: string) => { if (isMoving(id)) liveMovedIds.add(id) }
+const { subscribeBoard, noteSaved } = useBoardLiveCards({ boardId, items, isMoving, onLiveMove })
 
 function onDragStart(item: BoardCard) {
   if (isMoving(item.id)) return
@@ -285,19 +289,6 @@ async function onDrop(colId: string) {
     liveMovedIds.delete(item.id)
     setMoving(item.id, false)
   }
-}
-
-// Live board updates via the canonical /ws/live event bus (channel board:{id}).
-function subscribeBoard() {
-  live.subscribe(`board:${boardId.value}`, (ev) => {
-    const wid = ev.payload?.work_item_id as string | undefined
-    const col = ev.payload?.column_id as string | undefined
-    if (!wid || !col) return
-    const item = items.value.find(i => i.id === wid)
-    if (!item) return
-    item.column_id = col
-    if (isMoving(wid)) liveMovedIds.add(wid)
-  })
 }
 
 async function fetchBoard() {

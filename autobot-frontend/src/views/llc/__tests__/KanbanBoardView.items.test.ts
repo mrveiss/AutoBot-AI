@@ -38,6 +38,7 @@ vi.mock('@/composables/useLiveEvents', () => ({
 
 import KanbanBoardView from '../KanbanBoardView.vue'
 import contractCard from '../boardCardContract.json'
+import { CARD_REREAD_DELAY_MS } from '@/composables/llc/useBoardLiveCards'
 
 interface WorkItemLike {
   id: string
@@ -376,5 +377,24 @@ describe('KanbanBoardView drop into In Review (#21645)', () => {
     expect(card.column_id).toBe('col-progress')
     const dialog = wrapper.findComponent({ name: 'HandoffModal' })
     expect(dialog.props()).toMatchObject({ workItemId: 'wi-2', direction: 'to_human' })
+  })
+})
+
+describe('KanbanBoardView live reassignment (#24503)', () => {
+  it('shows the new assignee and moves the card to their swimlane', async () => {
+    get.mockReset()
+    const wrapper = await mountView()
+    await wrapper.find('.swimlane-toggle input').setValue(true)
+    const saved = { id: 'wi-1', type: 'task', title: 'First', status: 'ready', priority: 'medium',
+      assignee_type: 'agent', assignee_agent_id: 'a2', assignee_name: 'Grace Agent', linked_pr_urls: [] }
+    get.mockResolvedValue(saved)
+    vi.useFakeTimers()
+    liveHandlers.at(-1)!({ payload: { work_item_id: 'wi-1', column_id: 'col-ready' } })
+    await vi.advanceTimersByTimeAsync(CARD_REREAD_DELAY_MS)
+    vi.useRealTimers()
+    await flushPromises()
+
+    const vm = wrapper.vm as unknown as { agentItems(col: string): Array<{ assignee_name: string }> }
+    expect(vm.agentItems('col-ready').map(i => i.assignee_name)).toEqual(['Grace Agent'])
   })
 })

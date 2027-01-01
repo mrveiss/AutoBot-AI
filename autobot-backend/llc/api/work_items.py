@@ -59,7 +59,6 @@ from ..services.accessors import get_attachment_service, get_handoff_service, ge
 from ..services.activity_log import ActivityLogQuery, LLCActivityLogService
 from ..services.assignee_names import assignee_names, assignee_ref
 from ..services.attachment_service import AttachmentNotFound, AttachmentService, AttachmentTooLarge
-from ..services.board import BoardService
 from ..services.company_os.errors import CompanyOsNotFound
 from ..services.handoff import HandoffAttachment, HandoffNotAllowed, HandoffNotAuthorized, HandoffService
 from ..services.work_item_service import (
@@ -71,7 +70,7 @@ from ..services.work_item_service import (
 )
 from ._common import FenceSafeAgentId
 from ._common import actor_id as verified_user_id
-from ._common import event_actor, moving_as, refused_transition, write_refusal
+from ._common import moving_as, refused_transition, write_refusal
 from ._handoff_to_human import HandoffToHumanRequest, hand_to_reviewer
 from ._named_agent import require_may_act_as, require_member_targets
 from ._release_request import ReleaseRequest
@@ -816,9 +815,7 @@ async def handoff_to_human(
     try:
         item = await hand_to_reviewer(_handoff_service(), session, existing, _current_user, body, str(ctx.org_id))
         await session.commit()
-        answer = await _item_to_dict(item, session)  # first: a failed announce must not spoil the answer
-        await BoardService().announce_item(session, item, event_actor(_current_user))  # a drag opens this route
-        return answer
+        return await _item_to_dict(item, session)
     except HandoffNotAllowed as exc:
         raise http_refusal(403, exc, scope="work_items.handoff_to_human") from None
     except InvalidTransition as exc:

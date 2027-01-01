@@ -23,6 +23,10 @@ preserved regardless.
 
 from typing import Any
 
+from . import board_events
+
+board_events.listen_for_card_changes()  # every work item write, whatever imports the service layer (#24503)
+
 __all__ = [
     "AgentBudgetState",
     "AgentBudgetTracker",

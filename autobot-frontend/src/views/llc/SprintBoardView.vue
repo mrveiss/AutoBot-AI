@@ -151,14 +151,13 @@ import WorkItemDetail from './WorkItemDetail.vue'
 import { useReviewDrop, type BoardColumn } from '@/composables/llc/useReviewDrop'
 import HandoffModal from '@/components/llc/HandoffModal.vue'
 import WorkItemBadge from '@/components/llc/WorkItemBadge.vue'
-import { useLiveEvents } from '@/composables/useLiveEvents'
+import { useBoardLiveCards } from '@/composables/llc/useBoardLiveCards'
 import { createDateFormatter } from '@/utils/formatHelpers'
 
 const logger = createLogger('SprintBoardView')
 const api = useApiClient()
 const route = useRoute()
 const router = useRouter()
-const live = useLiveEvents()
 const { sprintStatusLabel } = useWorkItemLabels()
 
 const companyId = computed(() => route.params.companyId as string)
@@ -263,8 +262,14 @@ function onItemUpdated(updated: WorkItem) {
   const idx = items.value.findIndex(i => i.id === updated.id)
   if (idx === -1) return
   items.value[idx] = cardAfterUpdate(items.value[idx], updated)
+  noteSaved(updated.id)
   if (detailItem.value?.id === updated.id) detailItem.value = updated
 }
+
+// Cards whose move request is in flight: a live re-read waits for them.
+const movingIds = new Set<string>()
+const isMoving = (id: string) => movingIds.has(id)
+const { subscribeBoard, noteSaved } = useBoardLiveCards({ boardId, items, isMoving })
 
 function onDragStart(item: BoardCard) {
   draggedItem.value = item
@@ -278,6 +283,7 @@ async function onDrop(colId: string) {
   if (takeReviewDrop(target, item.id, itemsByColumn(colId).length)) return // #21645
   const prevCol = item.column_id
   item.column_id = colId
+  movingIds.add(item.id)
   try {
     await api.post<unknown>(`/api/llc/boards/${boardId.value}/move`, {
       work_item_id: item.id,
@@ -286,19 +292,9 @@ async function onDrop(colId: string) {
   } catch (err) {
     logger.error('Move failed', err)
     item.column_id = prevCol
+  } finally {
+    movingIds.delete(item.id)
   }
-}
-
-// Live board updates via the canonical /ws/live event bus (channel board:{id}).
-// Backend publishes board moves through LiveEventManager (llc/services/board.py).
-function subscribeBoard() {
-  live.subscribe(`board:${boardId.value}`, (ev) => {
-    const wid = ev.payload?.work_item_id as string | undefined
-    const col = ev.payload?.column_id as string | undefined
-    if (!wid || !col) return
-    const item = items.value.find(i => i.id === wid)
-    if (item) item.column_id = col
-  })
 }
 
 async function fetchBoard() {

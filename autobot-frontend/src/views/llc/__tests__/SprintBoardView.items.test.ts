@@ -27,11 +27,18 @@ vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn() }),
 }))
 
+const liveHandlers: Array<(ev: { payload: Record<string, unknown> }) => void> = []
 vi.mock('@/composables/useLiveEvents', () => ({
-  useLiveEvents: () => ({ subscribe: vi.fn(() => vi.fn()) }),
+  useLiveEvents: () => ({
+    subscribe: vi.fn((_channel: string, handler: (ev: { payload: Record<string, unknown> }) => void) => {
+      liveHandlers.push(handler)
+      return vi.fn()
+    }),
+  }),
 }))
 
 import SprintBoardView from '../SprintBoardView.vue'
+import { CARD_REREAD_DELAY_MS } from '@/composables/llc/useBoardLiveCards'
 
 interface WorkItemLike {
   id: string
@@ -152,6 +159,19 @@ describe('SprintBoardView items wiring (GH#13993)', () => {
     expect(wrapper.findAll('.work-card')).toHaveLength(1)
     expect(wrapper.find('.work-card .card-assignee').exists()).toBe(true) // #15431
     expect(wrapper.text()).toContain('First')
+  })
+
+  it('shows the new assignee after a board event (#24503)', async () => {
+    const wrapper = await mountView()
+    get.mockResolvedValue({ id: 'wi-1', title: 'First', type: 'task', status: 'ready', priority: 'medium',
+      assignee_type: 'agent', assignee_name: 'Grace Agent', linked_pr_urls: [] })
+    vi.useFakeTimers()
+    liveHandlers.at(-1)!({ payload: { work_item_id: 'wi-1', column_id: 'col-ready' } })
+    await vi.advanceTimersByTimeAsync(CARD_REREAD_DELAY_MS)
+    vi.useRealTimers()
+    await flushPromises()
+
+    expect((wrapper.vm as unknown as { items: Array<{ assignee_name: string }> }).items[0].assignee_name).toBe('Grace Agent')
   })
 
   it('renders the column header from the `name` the board API actually sends', async () => {

@@ -82,6 +82,7 @@ def test_importing_secret_alone_does_not_import_the_other_twelve_services(isolat
         "llc.services.activity_log",
         "llc.services.actor",
         "llc.services.after_commit",  # the one after-commit queue activity_log publishes through (#21107)
+        "llc.services.board_events",  # the board announcement listener the package installs (#24503)
     }
     assert not unexpected, f"importing llc.services.secret pulled in unrelated modules: {unexpected}"
 
