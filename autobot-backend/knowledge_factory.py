@@ -26,6 +26,8 @@ logger = get_logger(__name__)
 _knowledge_base_instance: "KnowledgeBase" | None = None  # noqa: F821
 # The instance being set up. A cancelled caller leaves its set-up running, so the next call joins it (#22597).
 _kb_under_construction: Any = None
+# One that a reset dropped while it was being set up: the next set-up waits for it to end first.
+_kb_dropped: Any = None
 # #18122 / owner decision D6: this Lock is created at import and binds to the first event
 # loop that contends on it, so it cannot be used from a second loop. That is a recorded
 # exception, not an oversight: tasks/knowledge_tasks.py builds its KB inside a new loop
@@ -64,17 +66,22 @@ async def _try_initialize_existing_kb(kb, app: "FastAPI | None" = None):
     once. Success goes through :func:`_accept_new_kb` (publish + adoption, D7); a
     ``False`` return or an exception stamps the retry cooldown and returns None.
     """
-    global _last_kb_init_failure
+    global _last_kb_init_failure, _kb_under_construction
     async with _knowledge_base_lock:
         if _is_kb_initialized(kb):
             return kb
         logger.info("Knowledge base exists but not initialized, initializing existing instance...")
+        if _kb_under_construction is not kb:
+            await _drop_construction()
+        _kb_under_construction = kb  # tracked: a cancelled caller leaves its set-up running
         try:
             if await kb.initialize():
+                _kb_under_construction = None
                 return _accept_new_kb(kb, app)
             logger.error("❌ Existing KnowledgeBase initialization returned False")
         except Exception as init_error:
             logger.error("❌ Failed to initialize existing instance: %s", init_error, exc_info=True)
+        _kb_under_construction = None
         _last_kb_init_failure = time.monotonic()
         return None
 
@@ -171,6 +178,7 @@ async def _create_new_knowledge_base(app: "FastAPI | None" = None):
         from knowledge_base import KnowledgeBase
 
         if _kb_under_construction is None:
+            await _drop_construction()
             logger.info("Creating KnowledgeBase with ChromaDB vector store...")
             _kb_under_construction = KnowledgeBase()
         kb = _kb_under_construction
@@ -196,11 +204,12 @@ def _cooldown_remaining() -> float:
 
 
 async def _drop_construction() -> None:
-    """Forget the instance being set up; a set-up a cancelled caller left running ends first (#22597)."""
-    global _kb_under_construction
-    if _kb_under_construction is not None:
-        await _kb_under_construction._init_flight.drain()
-    _kb_under_construction = None
+    """Forget the instance being set up; a set-up still running, also one a reset dropped, ends first (#22597)."""
+    global _kb_under_construction, _kb_dropped
+    for unfinished in (_kb_dropped, _kb_under_construction):
+        if unfinished is not None:
+            await unfinished._init_flight.drain()
+    _kb_under_construction = _kb_dropped = None
 
 
 async def _create_under_lock(app: "FastAPI | None" = None, force_refresh: bool = False):
@@ -340,7 +349,7 @@ def reset_knowledge_base(app: "FastAPI | None" = None) -> None:
     ``get_or_create_knowledge_base(app)`` cannot keep serving the instance the app-free
     path just dropped. The retry cooldown is left as it was.
     """
-    global _kb_under_construction
-    _kb_under_construction = None
+    global _kb_under_construction, _kb_dropped
+    _kb_dropped, _kb_under_construction = _kb_under_construction or _kb_dropped, None
     _publish_knowledge_base(None, app)
     logger.info("KnowledgeBase singleton instance reset")

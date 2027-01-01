@@ -305,9 +305,8 @@ class AutonomousLoopRunner:
     async def restore_state(self) -> None:
         """Restore _pending_approval from Redis after a server restart.
 
-        Called once by get_loop_runner() immediately after construction.
-        Silently skips if Redis is unavailable.
-        Discards entries older than 7 days (matches TTL on the Redis key).
+        Called once per new runner. Silently skips if Redis is unavailable, and
+        discards entries older than 7 days (matches TTL on the Redis key).
         """
         try:
             redis = await get_async_redis_client(database="knowledge")
@@ -726,7 +725,6 @@ class AutonomousLoopRunner:
             logger.debug("AutonomousLoop: provenance log write failed (non-fatal)")
 
 
-# Module-level singleton
 _loop_orchestrator: AutonomousLoopRunner | None = None
 _loop_flight: SingleFlight[None, None] = SingleFlight()
 
@@ -765,6 +763,8 @@ async def get_loop_runner(
         promotion_threshold=promotion_threshold,
         max_no_improvement_rounds=max_no_improvement_rounds,
     )
+    if replacing := _loop_flight.live(None):  # joined first: the old runner's pending variant is about to be replaced
+        await _loop_flight.wait(replacing)
     while _needs_new_runner(llm_service):  # again when the build this call joined had no model
         await _loop_flight.run(None, build)
     return _loop_orchestrator

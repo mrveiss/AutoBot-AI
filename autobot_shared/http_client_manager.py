@@ -135,7 +135,7 @@ class HTTPClientManager:
 
         if self._session is None or self._session.closed:
             await self._session_flight.run(None, self._open_session)
-        if self._session is None:  # close() ran after the setup and before this caller resumed
+        if self._closed or self._session is None:  # close() began or ran before this caller resumed
             raise RuntimeError("HTTPClientManager has been closed")
         return self._session
 
@@ -560,6 +560,7 @@ class HTTPClientManager:
     async def close(self) -> None:
         """Close the HTTP client session and cleanup resources."""
         async with self._lock:
+            self._closed = True  # before the first await: from here on no caller is handed the session
             if self._session and not self._session.closed:
                 await self._session.close()
                 logger.info(
@@ -570,7 +571,6 @@ class HTTPClientManager:
 
             self._session = None
             self._connector = None
-            self._closed = True
 
     def get_stats(self) -> Dict[str, Any]:
         """Get client usage statistics."""

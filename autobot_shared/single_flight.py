@@ -18,6 +18,8 @@ is the caller's job.
 * :meth:`SingleFlight.forget` makes later callers start fresh (after a write); current waiters are not touched.
 * :meth:`SingleFlight.drain` waits until nothing runs (before a close), the forgotten tasks too. A shutdown gives
   it :data:`SHUTDOWN_SETUP_WAIT_SECONDS`, so a set-up that hangs does not keep the process from stopping.
+* A close uses :meth:`SingleFlight.abandon`: it waits like ``drain``, and a task that outlasts the wait is joined by
+  nobody and learns from :meth:`SingleFlight.abandoned` to release what it holds and publish nothing.
 * A task that is finished, or belongs to another event loop (tests, Celery), is replaced, never awaited.
 * Threads: an instance is meant for one event loop at a time. Loops on several threads never share a task and
   never raise from the bookkeeping, but they take the slot from each other, which costs extra rebuilds.
@@ -51,6 +53,7 @@ class SingleFlight(Generic[K, T]):
     def __init__(self) -> None:
         self._tasks: dict[K, asyncio.Task[T]] = {}
         self._waiters: dict[asyncio.Task[T], int] = {}  # every unfinished task -> callers waiting on it
+        self._abandoned: set[asyncio.Task[T]] = set()  # unfinished tasks that a close stopped waiting for
 
     async def run(self, key: K, factory: Callable[[], Coroutine[Any, Any, T]]) -> T:
         """Await the task in flight for *key*, starting ``factory()`` when there is none."""
@@ -123,6 +126,16 @@ class SingleFlight(Generic[K, T]):
         """Empty *key*'s slot: later callers start a new task. The old one still finishes for its waiters."""
         self._tasks.pop(key, None)
 
+    async def abandon(self, timeout: float, what: str) -> None:
+        """For a close: :meth:`drain`, then give up what still runs. Its factory has to ask :meth:`abandoned`."""
+        if not await self.drain(timeout, what):
+            self._abandoned.update(self.unfinished())
+            self._tasks.clear()
+
+    def abandoned(self) -> bool:
+        """Asked by a factory about itself, before it publishes: did a close stop waiting for it?"""
+        return asyncio.current_task() in self._abandoned
+
     def _drop_closed_loops(self) -> None:
         """Release tasks whose loop closed before they finished: their done-callback never runs."""
         left = [task for task in list(self._waiters) if task.get_loop().is_closed()]
@@ -136,6 +149,7 @@ class SingleFlight(Generic[K, T]):
         if self._tasks.get(key) is task:  # a newer task's slot is not ours to clear
             self._tasks.pop(key, None)
         waiting = self._waiters.pop(task, 0)
+        self._abandoned.discard(task)
         if task.cancelled():
             return
         error = task.exception()

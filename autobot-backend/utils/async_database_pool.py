@@ -214,6 +214,7 @@ class AsyncSQLiteConnectionPool:
 # Global async connection pools per database
 _async_connection_pools: Dict[str, AsyncSQLiteConnectionPool] = {}
 _pool_flight: SingleFlight[str, AsyncSQLiteConnectionPool] = SingleFlight()
+_pool_teardown: SingleFlight[None, None] = SingleFlight()  # a lookup that finds no pool waits for it
 
 
 async def get_async_connection_pool(db_path: str, pool_size: int | None = None) -> AsyncSQLiteConnectionPool:
@@ -234,6 +235,8 @@ async def get_async_connection_pool(db_path: str, pool_size: int | None = None) 
     if db_path in _async_connection_pools:
         return _async_connection_pools[db_path]
 
+    while teardown := _pool_teardown.live(None):  # a pool made now would be closed and dropped with the others
+        await _pool_teardown.wait(teardown)
     return await _pool_flight.run(db_path, functools.partial(_create_pool, db_path, pool_size))
 
 
@@ -255,6 +258,10 @@ async def _create_pool(db_path: str, pool_size: int | None) -> AsyncSQLiteConnec
 
 async def close_all_async_pools():
     """Close all async connection pools, those still being created included."""
+    await _pool_teardown.run(None, _close_pools)
+
+
+async def _close_pools() -> None:
     closed: set = set()
     while True:
         await _pool_flight.drain(SHUTDOWN_SETUP_WAIT_SECONDS)

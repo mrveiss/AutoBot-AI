@@ -177,7 +177,7 @@ class NPUWorkerManager(AsyncInitializable):
 
     async def _save_workers_to_config(self) -> None:
         """Save worker configurations to YAML file"""
-        self._require_config_read()
+        self.require_config_read()
         try:
             # Ensure config directory exists
             # Issue #358 - avoid blocking
@@ -200,9 +200,9 @@ class NPUWorkerManager(AsyncInitializable):
             logger.error("Failed to save worker configurations: %s", e)
             raise
 
-    def _require_config_read(self) -> None:
+    def require_config_read(self, unless_known: str | None = None) -> None:
         """Refuse a change, before anything is done for it, while the file was not read in full."""
-        if self._config_unread:
+        if self._config_unread and unless_known not in self._workers:
             raise RegistryNotReadError
 
     async def start_health_monitoring(self) -> None:
@@ -947,7 +947,7 @@ class NPUWorkerManager(AsyncInitializable):
 
     async def add_worker(self, worker_config: NPUWorkerDefinition) -> NPUWorkerDetails:
         """Add new worker to registry"""
-        self._require_config_read()
+        self.require_config_read()
         if worker_config.id in self._workers:
             raise ValueError(f"Worker with ID '{worker_config.id}' already exists")
 
@@ -973,7 +973,7 @@ class NPUWorkerManager(AsyncInitializable):
 
     async def update_worker(self, worker_id: str, worker_config: NPUWorkerDefinition) -> NPUWorkerDetails:
         """Update existing worker configuration"""
-        self._require_config_read()
+        self.require_config_read()
         if worker_id not in self._workers:
             raise ValueError(f"Worker with ID '{worker_id}' not found")
 
@@ -1043,7 +1043,7 @@ class NPUWorkerManager(AsyncInitializable):
 
     async def remove_worker(self, worker_id: str) -> None:
         """Remove worker from registry"""
-        self._require_config_read()
+        self.require_config_read()
         if worker_id not in self._workers:
             raise ValueError(f"Worker with ID '{worker_id}' not found")
 
@@ -1375,7 +1375,7 @@ class NPUWorkerManager(AsyncInitializable):
 
     async def update_load_balancing_config(self, config: LoadBalancingConfig) -> None:
         """Update load balancing configuration"""
-        self._require_config_read()
+        self.require_config_read()
         self._load_balancing_config = config
         await self._save_workers_to_config()
         logger.info("Updated load balancing config: %s", config.strategy)

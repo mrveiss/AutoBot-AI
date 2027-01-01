@@ -30,7 +30,7 @@ from autobot_shared.error_boundaries import error_boundary, get_error_boundary_m
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_management.types import DATABASE_MAPPING
 from autobot_shared.redis_utils import decode_redis_value
-from autobot_shared.single_flight import SingleFlight
+from autobot_shared.single_flight import SHUTDOWN_SETUP_WAIT_SECONDS, SingleFlight
 from autobot_shared.ssot_config import config as ssot_config
 from config.manager import get_config_manager
 from knowledge import chroma_settings
@@ -154,22 +154,21 @@ class KnowledgeBaseCore:
         try:
             logger.info("Starting async knowledge base initialization...")
 
-            # Step 1: Initialize Redis connections first
             await self._init_redis_connections()
 
             # Step 2: Configure LlamaIndex (needs Redis for dimension detection)
             await self._configure_llama_index()
 
-            # Step 3: Initialize vector store
             await self._init_vector_store()
 
-            # Verify vector store was actually initialized
             if not self.vector_store:
                 logger.error("Vector store initialization failed - self.vector_store is None")
                 raise RuntimeError("Vector store failed to initialize")
 
             # Step 5: Initialize ownership manager (Issue #688)
             await self._init_ownership_manager()
+            if self._init_flight.abandoned():  # close() stopped waiting: the handler below releases it all
+                raise RuntimeError("closed during set-up")
 
             self.initialized = True
             self._redis_initialized = True  # V1 compatibility flag
@@ -623,6 +622,7 @@ class KnowledgeBaseCore:
         """Close all connections and cleanup resources"""
         try:
             logger.info("Closing knowledge base connections...")
+            await self._init_flight.abandon(SHUTDOWN_SETUP_WAIT_SECONDS, "knowledge base set-up")
 
             if self._aioredis_client:
                 await self._aioredis_client.close()
@@ -643,8 +643,7 @@ class KnowledgeBaseCore:
             logger.error("Error closing knowledge base connections: %s", e)
 
     def __del__(self):
-        """Destructor to ensure cleanup"""
-        # Only log, don't perform async operations in __del__
+        """Only log: ``__del__`` cannot await a cleanup."""
         # Use getattr so __new__'d instances (tests that skip __init__) don't
         # raise AttributeError during GC (#5357).
         if getattr(self, "initialized", False):

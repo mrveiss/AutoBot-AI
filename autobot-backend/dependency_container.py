@@ -60,6 +60,7 @@ class AsyncServiceContainer:
         self._services: Dict[str, ServiceDescriptor] = {}
         self._instances: Dict[str, Any] = {}
         self._init_flight: SingleFlight[str, Any] = SingleFlight()  # one set-up per service
+        self._retiring: set[str] = set()  # services the shutdown has begun to close
         self._shutdown_hooks: list = []
         self._initialized_services: set = set()
 
@@ -132,6 +133,7 @@ class AsyncServiceContainer:
         )
         self._instances[name] = instance
         self._initialized_services.add(name)
+        self._retiring.discard(name)
 
         logger.debug("Registered instance: %s (%s)", name, service_type.__name__)
 
@@ -172,15 +174,30 @@ class AsyncServiceContainer:
 
         # Return existing instance if singleton
         if descriptor.singleton and descriptor.initialized and descriptor.instance:
-            return descriptor.instance
+            return self._unless_retiring(name, descriptor.instance)
 
         # Check instances cache
         if name in self._instances:
-            return self._instances[name]
+            return self._unless_retiring(name, self._instances[name])
 
         if not descriptor.singleton:
             return await self._build_service(name, descriptor)
-        return await self._init_flight.run(name, lambda: self._build_service(name, descriptor))
+        instance = await self._init_flight.run(name, lambda: self._build_service(name, descriptor))
+        return self._unless_retiring(name, instance)
+
+    def _unless_retiring(self, name: str, instance: Any) -> Any:
+        """*instance*, unless the shutdown has begun to close it: then the caller is told so."""
+        if name in self._retiring:
+            raise RuntimeError(f"Service '{name}' is shutting down")
+        return instance
+
+    async def _close_instance(self, name: str, instance: Any) -> None:
+        """Call the instance's ``close``, if it has one; a failure is logged."""
+        if hasattr(instance, "close") and callable(instance.close):
+            try:
+                await _call(instance.close)
+            except Exception as e:
+                logger.warning("Error closing service %s: %s", name, e)
 
     async def _build_service(self, name: str, descriptor: ServiceDescriptor) -> Any:
         """Build a service; it is stored only once its init hook has run (#24257)."""
@@ -189,7 +206,12 @@ class AsyncServiceContainer:
 
         await self._resolve_dependencies(descriptor)
         instance = await self._create_service_instance(descriptor)
-        await self._run_init_hook(descriptor, instance)
+        try:
+            await self._run_init_hook(descriptor, instance)
+        except BaseException:  # it is never stored, so no shutdown would find it
+            await self._close_instance(name, instance)
+            raise
+        self._retiring.discard(name)
         self._store_singleton_instance(name, descriptor, instance)
 
         logger.info("Initialized service: %s", name)
@@ -202,12 +224,7 @@ class AsyncServiceContainer:
         try:
             yield instance
         finally:
-            # Run cleanup if service has close method
-            if hasattr(instance, "close") and callable(instance.close):
-                try:
-                    await _call(instance.close)
-                except Exception as e:
-                    logger.warning("Error closing service %s: %s", name, e)
+            await self._close_instance(name, instance)
 
     async def initialize_all_services(self) -> Dict[str, bool]:
         """Initialize all registered services"""
@@ -270,6 +287,7 @@ class AsyncServiceContainer:
                 return
 
             instance = descriptor.instance
+            self._retiring.add(service_name)  # a lookup that joined its build must not get it closed
 
             # Run shutdown hook if exists
             if "on_shutdown" in descriptor.lifecycle_hooks:

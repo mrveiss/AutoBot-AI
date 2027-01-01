@@ -47,6 +47,7 @@ def _fresh_store(monkeypatch):
     monkeypatch.setitem(sys.modules, "knowledge_base", mod)
     monkeypatch.setattr(kf, "_knowledge_base_instance", None)
     monkeypatch.setattr(kf, "_kb_under_construction", None)
+    monkeypatch.setattr(kf, "_kb_dropped", None)
     monkeypatch.setattr(kf, "_last_kb_init_failure", 0.0)
     monkeypatch.setattr(kf, "_knowledge_base_lock", asyncio.Lock())
     adopted = []

@@ -19,7 +19,7 @@ from cachetools import LRUCache
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_management.types import DATABASE_MAPPING
-from autobot_shared.single_flight import SingleFlight
+from autobot_shared.single_flight import SHUTDOWN_SETUP_WAIT_SECONDS, SingleFlight
 from autobot_shared.ssot_config import config as _ssot_config
 
 logger = get_logger(__name__)
@@ -351,6 +351,10 @@ class AutoBotMemoryGraphCore:
             # Create search indexes if they don't exist
             await self._create_search_indexes()
 
+            if self._init_flight.abandoned():  # close() stopped waiting: release the client, publish nothing
+                await self._close_client()
+                return False
+
             self._initialized = True
             logger.info("AutoBotMemoryGraph initialized successfully")
             return True
@@ -360,7 +364,20 @@ class AutoBotMemoryGraphCore:
             raise
 
     async def close(self) -> None:
-        """Close Redis connection and cleanup resources."""
+        """Close Redis connection and cleanup resources; a set-up under way is waited for first."""
+        await self._init_flight.abandon(SHUTDOWN_SETUP_WAIT_SECONDS, "memory graph set-up")
+        await self._close_client()
+
+        self._initialized = False
+        self.embedding_cache.clear()
+        # Owned by this instance, so cleared here (#13811). ``knowledge_base``
+        # deliberately is NOT closed: the pre-#716 monolith constructed its own
+        # and closed it, whereas this one is injected, and closing a caller's
+        # object is not this class's to do.
+        self.search_cache.clear()
+
+    async def _close_client(self) -> None:
+        """Close the Redis client, if there is one; a failure is logged."""
         if self.redis_client:
             try:
                 # redis-py's async client deprecated close() (which now returns
@@ -374,14 +391,6 @@ class AutoBotMemoryGraphCore:
                 logger.info("AutoBotMemoryGraph closed successfully")
             except Exception as e:
                 logger.error(f"Error closing AutoBotMemoryGraph: {e}")
-
-        self._initialized = False
-        self.embedding_cache.clear()
-        # Owned by this instance, so cleared here (#13811). ``knowledge_base``
-        # deliberately is NOT closed: the pre-#716 monolith constructed its own
-        # and closed it, whereas this one is injected, and closing a caller's
-        # object is not this class's to do.
-        self.search_cache.clear()
 
     async def _create_search_indexes(self) -> None:
         """

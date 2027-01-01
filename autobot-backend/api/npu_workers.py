@@ -1003,6 +1003,8 @@ async def _execute_worker_pairing(worker_url: str, worker_name: str, enabled: bo
     async with httpx.AsyncClient(timeout=_ssot_config.timeout.http) as client:
         health_info = await _check_worker_health(client, worker_url)
         worker_id = _generate_worker_id(health_info)
+        # Before the worker stores a pairing that could not be registered (#22597).
+        (await get_worker_manager()).require_config_read(unless_known=worker_id)
         worker_config, main_host = _build_pairing_config()
         device_info = await _send_pairing_request(
             client, worker_url, worker_id, worker_config, main_host, health_info.pairing_instance
@@ -1032,11 +1034,9 @@ async def pair_worker(
     request: dict = None,
 ):
     """
-    Issue #641: Pair with an NPU worker at the given IP:port.
+    Pair with an NPU worker at the given IP:port (#641); admin authentication is required (#744).
 
-    Issue #744: Requires admin authentication.
-
-    This is the AUTHORITATIVE way to register workers. The main host:
+    The AUTHORITATIVE way to register workers. The main host:
     1. Contacts the worker at the given URL
     2. Generates a permanent worker ID
     3. Sends the ID to the worker via POST /pair
