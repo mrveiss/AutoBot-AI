@@ -241,23 +241,23 @@ async def get_database_files_endpoint(_: None = Depends(check_admin_permission))
 
 def _category_entries(dir_path: Path, limit: int) -> list[dict]:
     """The newest *limit* entries of *dir_path*; the source checkouts are never named (#12358)."""
-    listed = (item for item in dir_path.iterdir() if not enters_code_sources(item, DATA_DIR))
-    files = []
-    for item in sorted(listed, key=lambda x: x.stat().st_mtime, reverse=True)[:limit]:
+    listed = []
+    for item in dir_path.iterdir():
         try:
-            stat = item.stat()
-            files.append(
-                {
-                    "name": item.name,
-                    "is_dir": item.is_dir(),
-                    "size_bytes": stat.st_size if item.is_file() else 0,
-                    "size_human": (format_size(stat.st_size) if item.is_file() else "-"),
-                    "modified": datetime.fromtimestamp(stat.st_mtime).isoformat(),
-                }
-            )
-        except (OSError, PermissionError):
+            if not enters_code_sources(item, DATA_DIR):
+                listed.append((item.stat(), item))
+        except OSError:  # a link to nothing, or an entry removed meanwhile, has nothing to report
             pass
-    return files
+    return [
+        {
+            "name": item.name,
+            "is_dir": item.is_dir(),
+            "size_bytes": stat.st_size if item.is_file() else 0,
+            "size_human": (format_size(stat.st_size) if item.is_file() else "-"),
+            "modified": datetime.fromtimestamp(stat.st_mtime).isoformat(),
+        }
+        for stat, item in sorted(listed, key=lambda pair: pair[0].st_mtime, reverse=True)[:limit]
+    ]
 
 
 @router.get("/category/{category_path}", response_model=DataStorageCategoryDetailResponse)
