@@ -35,6 +35,7 @@ beforeAll(async () => {
     import('@/i18n/locales/en.json'),
     import('@/i18n/locales/ar.json'),
     import('@/i18n/locales/de.json'),
+    import('@/i18n/locales/fr.json'),
   ])
 }, COLD_IMPORT_MS)
 
@@ -99,6 +100,17 @@ describe('a stored language', () => {
     await vi.waitFor(() => expect(htmlAttr('lang')).toBe('de'), LOCALE_LOAD)
     expect(prefs.language.value).toBe('de')
     expect(storedKey()).toBe('de')
+  })
+
+  it('from the saved preferences wins over a different one under the stored key', async () => {
+    localStorage.setItem('autobot-preferences', JSON.stringify({ language: 'fr' }))
+    localStorage.setItem('autobot-language', 'de')
+    setBrowserLanguages('ar')
+    const { prefs } = await visit()
+
+    await vi.waitFor(() => expect(htmlAttr('lang')).toBe('fr'), LOCALE_LOAD)
+    expect(prefs.language.value).toBe('fr')
+    expect(storedKey()).toBe('fr')
   })
 })
 

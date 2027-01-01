@@ -84,8 +84,12 @@ async function handleLanguageChange() {
   const locale = selectedLanguage.value
 
   try {
-    // False: a newer request decides what is shown, so nothing is reported for this one.
-    if (!(await setLanguage(locale))) return
+    // False: a newer request or a reset decides what is shown, so nothing is reported for this one.
+    if (!(await setLanguage(locale))) {
+      // A reset can leave the language as it was, so the watch stays quiet. A newer choice is kept.
+      if (selectedLanguage.value === locale) selectedLanguage.value = shownSelection()
+      return
+    }
 
     showToast(t('settings.languageChanged'), 'success')
     announce(t('settings.languageChanged'))

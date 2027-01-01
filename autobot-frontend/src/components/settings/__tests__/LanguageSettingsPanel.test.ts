@@ -75,6 +75,38 @@ describe('LanguageSettingsPanel', () => {
     expect(shown()).toBe('de')
   })
 
+  it('goes back to the language shown when a reset overtakes a choice', async () => {
+    const { prefs, select, shown } = await openPanel()
+    loads.held.add('fr')
+
+    await select.setValue('fr')
+    prefs.resetPreferences()
+    await flushPromises()
+    finishLoad('fr')
+    await flushPromises()
+
+    expect(prefs.language.value).toBe('de')
+    expect(shown()).toBe('')
+    expect(toastKinds()).toEqual([])
+  })
+
+  it('keeps a newer choice that is still loading when the older one finishes', async () => {
+    const { select, shown } = await openPanel()
+    loads.held.add('fr').add('es')
+
+    await select.setValue('fr')
+    await select.setValue('es')
+    finishLoad('fr')
+    await flushPromises()
+    expect(shown()).toBe('es')
+
+    finishLoad('es')
+    await flushPromises()
+    expect(shown()).toBe('es')
+    expect(localStorage.getItem('autobot-language')).toBe('es')
+    expect(toastKinds()).toEqual(['success'])
+  })
+
   it('reports nothing for a choice that a newer one overtook', async () => {
     const { prefs, select, shown } = await openPanel()
     loads.held.add('fr')
