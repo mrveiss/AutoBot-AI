@@ -38,6 +38,7 @@ def _node(name: str, **overrides):
         "heartbeat_enabled": True,
         "last_heartbeat_at": None,
         "reports_to": None,
+        "created_by_user_id": None,
     }
     values.update(overrides)
     return SimpleNamespace(**values)

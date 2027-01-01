@@ -63,6 +63,8 @@ class AgentOrgNode(Base):
     title = Column(String(255), nullable=True)
     capabilities = Column(Text, nullable=True)
     company_id = Column(UUID(as_uuid=True), nullable=True, index=True)
+    # The person who added the agent (#15764); NULL when nobody did, or before it was recorded.
+    created_by_user_id = Column(UUID(as_uuid=True), nullable=True)
 
     # Heartbeat scheduler fields — migration 20260523_036 (GH#8225, #9899)
     heartbeat_cron = Column(Text, nullable=True)

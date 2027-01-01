@@ -96,6 +96,9 @@ class LLCProject(Base):
     """Project that owns a sequence of sprints (GH#8219)."""
 
     __tablename__ = "llc_projects"
+    __table_args__ = (
+        sa.CheckConstraint("manager_user_id IS NULL OR manager_agent_id IS NULL", name="ck_llc_projects_one_manager"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()")
@@ -123,6 +126,9 @@ class LLCProject(Base):
     )
     lead_agent_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), nullable=True)
     lead_user_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), nullable=True)
+    # Who every member reports to on this project (#15766); the manager reports to the lead above.
+    manager_agent_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), nullable=True)
+    manager_user_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), nullable=True)
     target_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     env: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
     # Company OS project ↔ codebase-analytics CodeSource link (#11129).

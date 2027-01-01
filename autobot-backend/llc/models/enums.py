@@ -459,6 +459,10 @@ class ActivityEventType(str, Enum):
 
     # Agent lifecycle
     AGENT_HIRED = "agent.hired"
+    PROJECT_MANAGER_SET = "project.manager_set"
+    PROJECT_LEAD_SET = "project.lead_set"
+    PROJECT_MEMBER_ADDED = "project.member_added"
+    PROJECT_MEMBER_REMOVED = "project.member_removed"
     AGENT_ASSIGNED = "agent.assigned"
     AGENT_UNASSIGNED = "agent.unassigned"
     AGENT_STATUS_CHANGED = "agent.status_changed"

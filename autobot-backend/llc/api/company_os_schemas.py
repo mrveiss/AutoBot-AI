@@ -35,6 +35,7 @@ class ProcessResponse(BaseModel):
     description: Optional[str]
     owner_role_id: uuid.UUID
     required_skills: List[str]
+    created_by: Optional[uuid.UUID]
     created_at: datetime
     updated_at: datetime
 

@@ -89,9 +89,17 @@ async def refuse_unapproved_hire(session: AsyncSession, company_id: uuid.UUID) -
 
 
 async def insert_hired_agent(
-    session: AsyncSession, company_id: uuid.UUID, hire: HirePayload, *, actor_user_id: Optional[uuid.UUID] = None
+    session: AsyncSession,
+    company_id: uuid.UUID,
+    hire: HirePayload,
+    *,
+    actor_user_id: Optional[uuid.UUID] = None,
+    created_by_user_id: Optional[uuid.UUID] = None,
 ) -> uuid.UUID:
-    """Create the agent and budget uncommitted; *actor_user_id* is the hiring human, else the system (#22643)."""
+    """Create the agent and budget uncommitted; *actor_user_id* is the hiring human, else the system (#22643).
+
+    *created_by_user_id* is who asked for the agent (#15764): for an approved hire not the approver.
+    """
     node_id = uuid.uuid4()
     session.add(
         AgentOrgNode(
@@ -102,6 +110,7 @@ async def insert_hired_agent(
             title=hire.title,
             capabilities=hire.capabilities,
             company_id=company_id,
+            created_by_user_id=created_by_user_id,
             reports_to=hire.reports_to,
             heartbeat_cron=hire.heartbeat_cron,
             heartbeat_enabled=hire.heartbeat_enabled,

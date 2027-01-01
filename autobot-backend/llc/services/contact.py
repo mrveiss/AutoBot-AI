@@ -55,6 +55,7 @@ class ContactService(LLCServiceBase):
             phone=phone,
             role_title=role_title,
             notes=notes,
+            created_by_user_id=actor,
         )
         session.add(contact)
         await session.flush()

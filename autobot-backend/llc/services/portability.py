@@ -219,7 +219,7 @@ class PortabilityService(PortabilityExportMixin, PortabilityImportMixin, LLCServ
     ) -> Dict[str, Any]:
         """Transactional import.  Rolls back entirely on any entity failure (CEO settled in the savepoint, #19588)."""
         self._validate_schema(template)
-        run = ImportRun()
+        run = ImportRun(actor_user_id=actor_user_id)
         await self._refuse_agents_into_gated_company(template, target_company_id)
         sp = await self.session.begin_nested()
         try:

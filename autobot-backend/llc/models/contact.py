@@ -79,6 +79,10 @@ class LLCContact(Base):
     phone: Mapped[Optional[str]] = mapped_column(sa.String(64), nullable=True)
     role_title: Mapped[Optional[str]] = mapped_column(sa.String(255), nullable=True)
     notes: Mapped[Optional[str]] = mapped_column(sa.Text, nullable=True)
+    # Who made the card (#15764), taken from the session and never from a request body. NULL for a card made
+    # before it was recorded, and then nobody is its creator (``llc/services/card_authz.py``).
+    created_by_user_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), nullable=True)
+    created_by_agent_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
     )

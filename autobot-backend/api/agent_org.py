@@ -339,6 +339,7 @@ async def upsert_agent_org(
             company_id=context.org_id,
             title=body.title,
             capabilities=body.capabilities,
+            created_by_user_id=context.user_id,
         )
     except HireApprovalRequiredError as exc:
         # Updating an existing node's reporting line stays allowed; only a new node is a hire (#8214).

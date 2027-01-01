@@ -55,6 +55,7 @@ from .finding_proposal import LLCFindingProposal
 from .goal import GoalLevel, GoalStatus, LLCGoal
 from .heartbeat_run import LLCHeartbeatRun
 from .membership import LLCCompanyMembership
+from .project_team import LLCProjectMember
 from .replay_log import LLCRunReplayLog
 from .reporting_line import LLCReportingLine
 from .review_gate import LLCReviewGatePolicy
@@ -114,6 +115,7 @@ __all__ = [
     "LLCPortfolio",
     "LLCProgram",
     "LLCProject",
+    "LLCProjectMember",
     "LLCRunStatus",
     "LLCRoleAssignment",
     "LLCRoleCredential",

@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, ValidationError, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from autobot_shared.approval_four_eyes import FourEyesError
+from autobot_shared.approval_four_eyes import FourEyesError, requester_id
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.redaction import safe_log_text
 from models.approval import Approval
@@ -112,7 +112,13 @@ async def _require_manager_still_here(session: AsyncSession, approval: Approval,
 async def _hire_approved(session: AsyncSession, approval: Approval, decided_by: uuid.UUID) -> Dict[str, Any]:
     hire = HirePayload.model_validate(approval.context or {})
     await _require_manager_still_here(session, approval, hire)
-    node_id = await insert_hired_agent(session, approval.company_id, hire, actor_user_id=decided_by)
+    node_id = await insert_hired_agent(
+        session,
+        approval.company_id,
+        hire,
+        actor_user_id=decided_by,
+        created_by_user_id=requester_id(approval.requested_by_agent),
+    )
     await _activity_log.record(
         session,
         str(approval.company_id),

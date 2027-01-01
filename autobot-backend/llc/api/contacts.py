@@ -37,20 +37,22 @@ from datetime import datetime
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.user_management.dependencies import get_current_user, require_org_context
+from autobot_shared.approval_four_eyes import requester_id
 from autobot_shared.http_refusal import http_refusal
 from autobot_shared.singleton_factory import lazy_singleton
 from llc.deps import SESSION_DEP, assert_company_access
 from user_management.services import TenantContext
 
 from ..services.authz import NotAuthorisedError
+from ..services.card_authz import is_creator
 from ..services.contact import ContactService
 from ..services.contact_directory import ContactDirectoryService, ContactInUseError
 from ..services.delete_guard import keep_company
-from ._common import actor_id, bad_request, forbidden
+from ._common import acting_user_id, actor_id, bad_request, forbidden
 
 router = APIRouter(prefix="/contacts", tags=["llc-contacts"])
 
@@ -79,6 +81,9 @@ def _strip_full_name(value: str) -> str:
 
 
 class ContactCreate(BaseModel):
+    # An unknown field is refused, so a body cannot name a card's creator (#15764).
+    model_config = ConfigDict(extra="forbid")
+
     full_name: str = Field(..., min_length=1, max_length=255)
     email: Optional[EmailStr] = Field(None, max_length=320)
     phone: Optional[str] = Field(None, pattern=_PHONE_PATTERN.pattern, max_length=64)
@@ -89,6 +94,8 @@ class ContactCreate(BaseModel):
 
 
 class ContactUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     full_name: Optional[str] = Field(None, min_length=1, max_length=255)
     email: Optional[EmailStr] = Field(None, max_length=320)
     phone: Optional[str] = Field(None, pattern=_PHONE_PATTERN.pattern, max_length=64)
@@ -106,10 +113,29 @@ class ContactResponse(BaseModel):
     phone: Optional[str]
     role_title: Optional[str]
     notes: Optional[str]
+    created_by_user_id: Optional[uuid.UUID]
+    created_by_agent_id: Optional[uuid.UUID]
+    #: Whether the signed-in user made this card.
+    is_creator: bool = False
     created_at: datetime
     updated_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+def _response(contact: object, current_user: dict, company_id: Optional[uuid.UUID]) -> ContactResponse:
+    """One contact as read by *current_user* from *company_id*.
+
+    The creator is shown to the card's own company only: a read that spans companies (None), or another company's
+    card, carries none.
+    """
+    response = ContactResponse.model_validate(contact)
+    if response.company_id != company_id:
+        response.created_by_user_id = response.created_by_agent_id = None
+        return response
+    actor = requester_id(acting_user_id(current_user))
+    response.is_creator = is_creator(response.created_by_user_id, actor)
+    return response
 
 
 # ------------------------------------------------------------------ Routes
@@ -142,7 +168,7 @@ async def list_directory(
     Authentication is still required; a shared directory is not a public one.
     """
     contacts = await _get_directory().list_directory(session)
-    return [ContactResponse.model_validate(c) for c in contacts]
+    return [_response(c, _current_user, None) for c in contacts]
 
 
 @router.get("/directory/duplicates", response_model=List[List[uuid.UUID]])
@@ -186,7 +212,7 @@ async def merge_contacts(
     except ValueError as exc:
         raise bad_request(exc) from exc
     await session.commit()
-    return ContactResponse.model_validate(survivor)
+    return _response(survivor, current_user, company_id)
 
 
 async def _delete_via_directory(
@@ -270,8 +296,8 @@ async def list_involved_contacts(
     assert_company_access(ctx, company_id)
     groups = await _get_directory().list_for_department(session, company_id)
     return DepartmentContacts(
-        with_role=[ContactResponse.model_validate(c) for c in groups["with_role"]],
-        unassigned=[ContactResponse.model_validate(c) for c in groups["unassigned"]],
+        with_role=[_response(c, _current_user, company_id) for c in groups["with_role"]],
+        unassigned=[_response(c, _current_user, company_id) for c in groups["unassigned"]],
     )
 
 
@@ -284,7 +310,7 @@ async def list_contacts(
 ) -> List[ContactResponse]:
     assert_company_access(ctx, company_id)
     contacts = await _svc().list_by_company(session, company_id)
-    return [ContactResponse.model_validate(c) for c in contacts]
+    return [_response(c, _current_user, company_id) for c in contacts]
 
 
 @router.post("/{company_id}", response_model=ContactResponse, status_code=status.HTTP_201_CREATED)
@@ -308,7 +334,7 @@ async def create_contact(
         actor=actor_id(_current_user),
     )
     await session.commit()
-    return ContactResponse.model_validate(contact)
+    return _response(contact, _current_user, company_id)
 
 
 @router.get("/{company_id}/{contact_id}", response_model=ContactResponse)
@@ -323,7 +349,7 @@ async def get_contact(
     contact = await _svc().get(session, company_id, contact_id)
     if contact is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Contact not found")
-    return ContactResponse.model_validate(contact)
+    return _response(contact, _current_user, company_id)
 
 
 @router.patch("/{company_id}/{contact_id}", response_model=ContactResponse)
@@ -341,7 +367,7 @@ async def update_contact(
     if contact is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Contact not found")
     await session.commit()
-    return ContactResponse.model_validate(contact)
+    return _response(contact, _current_user, company_id)
 
 
 @router.delete("/{company_id}/{contact_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)

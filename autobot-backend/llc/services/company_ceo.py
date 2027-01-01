@@ -25,6 +25,7 @@ import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.approval_four_eyes import requester_id
 from models.agent_org import AgentOrgNode, OrgRole
 
 from ..company_scope import belongs_to_company
@@ -335,12 +336,14 @@ class CompanyCEOService(LLCServiceBase):
         if existing is not None:
             return existing
 
-        agent = await self._get_or_create_default_agent(session, company_id)
+        agent = await self._get_or_create_default_agent(session, company_id, actor_user_id=actor_user_id)
         return await self.set_ceo(
             session, company_id, RoleHolderType.AGENT.value, agent.id, actor_user_id=actor_user_id
         )
 
-    async def _get_or_create_default_agent(self, session: AsyncSession, company_id: uuid.UUID) -> AgentOrgNode:
+    async def _get_or_create_default_agent(
+        self, session: AsyncSession, company_id: uuid.UUID, *, actor_user_id: ActingUser = None
+    ) -> AgentOrgNode:
         """The company's default CEO agent, created on first use.
 
         Adoption is scoped to this company. ``agent_org_nodes.agent_id`` is
@@ -374,6 +377,8 @@ class CompanyCEOService(LLCServiceBase):
                     title=DEFAULT_CEO_TITLE,
                     org_role=DEFAULT_CEO_ORG_ROLE,
                     company_id=company_id,
+                    # #15764: the person whose request made the company need it; none is the system's act.
+                    created_by_user_id=requester_id(actor_user_id),
                 )
                 session.add(agent)
                 await session.flush()

@@ -35604,6 +35604,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/llc/projects/{project_id}/team": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_project_team_api_llc_projects__project_id__team_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/llc/projects/{project_id}/team/manager": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_project_manager_api_llc_projects__project_id__team_manager_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/llc/projects/{project_id}/team/lead": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_project_lead_api_llc_projects__project_id__team_lead_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/llc/projects/{project_id}/team/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["add_project_member_api_llc_projects__project_id__team_members_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/llc/projects/{project_id}/team/members/{member_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["remove_project_member_api_llc_projects__project_id__team_members__member_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/llc/work-items/hierarchy-rules": {
         parameters: {
             query?: never;
@@ -48205,6 +48285,15 @@ export interface components {
             role_title: string | null;
             /** Notes */
             notes: string | null;
+            /** Created By User Id */
+            created_by_user_id: string | null;
+            /** Created By Agent Id */
+            created_by_agent_id: string | null;
+            /**
+             * Is Creator
+             * @default false
+             */
+            is_creator: boolean;
             /**
              * Created At
              * Format: date-time
@@ -53639,6 +53728,12 @@ export interface components {
          * @enum {string}
          */
         DeploymentStrategy: "sequential" | "parallel" | "canary";
+        /** DesignationWrite */
+        DesignationWrite: {
+            holder: components["schemas"]["ProjectHolder"] | null;
+        } & {
+            [key: string]: unknown;
+        };
         /** DesktopClickMcpResponse */
         DesktopClickMcpResponse: {
             /** Success */
@@ -68976,6 +69071,8 @@ export interface components {
             owner_role_id: string;
             /** Required Skills */
             required_skills: string[];
+            /** Created By */
+            created_by: string | null;
             /**
              * Created At
              * Format: date-time
@@ -69167,6 +69264,21 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** ProjectHolder */
+        ProjectHolder: {
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "user" | "agent";
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** ProjectManagementConnectionTestRequest */
         ProjectManagementConnectionTestRequest: {
             /** Provider */
@@ -69183,6 +69295,30 @@ export interface components {
             username?: string | null;
             /** Password */
             password?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** ProjectMemberCreate */
+        ProjectMemberCreate: {
+            holder: components["schemas"]["ProjectHolder"];
+        } & {
+            [key: string]: unknown;
+        };
+        /** ProjectMemberResponse */
+        ProjectMemberResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            holder: components["schemas"]["ProjectHolder"];
+            /** Added By User Id */
+            added_by_user_id: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
         } & {
             [key: string]: unknown;
         };
@@ -69428,6 +69564,22 @@ export interface components {
             phases: {
                 [key: string]: components["schemas"]["PhaseStatusItem"];
             };
+        } & {
+            [key: string]: unknown;
+        };
+        /** ProjectTeamResponse */
+        ProjectTeamResponse: {
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+            manager: components["schemas"]["ProjectHolder"] | null;
+            lead: components["schemas"]["ProjectHolder"] | null;
+            /** Members */
+            members: components["schemas"]["ProjectMemberResponse"][];
+            /** Live */
+            live: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -151532,6 +151684,158 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SprintScorecardResponse"];
                 };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_project_team_api_llc_projects__project_id__team_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectTeamResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_project_manager_api_llc_projects__project_id__team_manager_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DesignationWrite"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_project_lead_api_llc_projects__project_id__team_lead_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DesignationWrite"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_project_member_api_llc_projects__project_id__team_members_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectMemberCreate"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectMemberResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_project_member_api_llc_projects__project_id__team_members__member_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                member_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             422: {
                 headers: {

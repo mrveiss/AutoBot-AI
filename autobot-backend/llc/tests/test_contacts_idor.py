@@ -38,6 +38,9 @@ def _make_contact_dict(company_id: str, contact_id: str) -> dict:
         "phone": None,
         "role_title": None,
         "notes": None,
+        "created_by_user_id": None,
+        "created_by_agent_id": None,
+        "is_creator": False,
         "created_at": "2026-08-11T00:00:00+00:00",
         "updated_at": "2026-08-11T00:00:00+00:00",
     }

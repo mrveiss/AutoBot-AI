@@ -63,7 +63,12 @@ async def test_a_direct_hire_names_the_requesting_user():
 @pytest.mark.asyncio
 async def test_an_approved_hire_names_the_approver():
     approver = uuid.uuid4()
-    approval = SimpleNamespace(id=uuid.uuid4(), company_id=uuid.uuid4(), context=_HIRE.model_dump(mode="json"))
+    approval = SimpleNamespace(
+        id=uuid.uuid4(),
+        company_id=uuid.uuid4(),
+        context=_HIRE.model_dump(mode="json"),
+        requested_by_agent=str(uuid.uuid4()),
+    )
     with (
         patch.object(approval_hooks, "_require_manager_still_here", AsyncMock()),
         patch.object(approval_hooks, "insert_hired_agent", AsyncMock(return_value=uuid.uuid4())) as insert,
@@ -81,7 +86,12 @@ async def test_a_hire_writes_a_budget_row_naming_the_human(session, approved: bo
 
     human, company = uuid.uuid4(), uuid.uuid4()
     if approved:
-        approval = SimpleNamespace(id=uuid.uuid4(), company_id=company, context=_HIRE.model_dump(mode="json"))
+        approval = SimpleNamespace(
+            id=uuid.uuid4(),
+            company_id=company,
+            context=_HIRE.model_dump(mode="json"),
+            requested_by_agent=str(uuid.uuid4()),
+        )
         await approval_hooks._hire_approved(session, approval, human)
     else:
         await _insert_direct_hire(session, company, _HIRE, human)

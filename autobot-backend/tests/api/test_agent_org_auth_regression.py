@@ -215,6 +215,7 @@ def test_the_route_passes_the_callers_company_to_the_service(
 
     class _Ctx:
         org_id = company
+        user_id = uuid.uuid4()
 
     app = FastAPI()
     app.include_router(agent_org.router, prefix="/agents")
@@ -267,6 +268,7 @@ def test_upsert_tenant_failures_answer_404_not_500(failure: str, monkeypatch: py
 
     class _Ctx:
         org_id = uuid.uuid4()
+        user_id = uuid.uuid4()
 
     app = FastAPI()
     app.include_router(agent_org.router, prefix="/agents")

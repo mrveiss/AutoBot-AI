@@ -94,6 +94,44 @@ class Chain:
     ended: ChainEnd
 
 
+async def require_holder_in_company(session: AsyncSession, company_id: uuid.UUID, holder: Holder, role: str) -> None:
+    """Reject a holder that does not belong to this company (IDOR, CWE-639).
+
+    ``_require_placeable`` checks only the discriminator and that an id is
+    present — both caller-supplied. Without this, an administrator of one
+    company could name a user or agent from another and the edge would be
+    stored under *their* company: the foreign holder would then appear in
+    reporting reads, and once the hierarchy grants authority (#15765) a
+    holder from outside the company could hold edit rights inside it.
+
+    Membership is the company's own record for a person, and
+    ``agent_org_nodes.company_id`` is it for an agent. Both are checked
+    against the **path** company rather than anything in the body, so the
+    caller cannot widen their own scope by naming a different one.
+    """
+    if holder.type == RoleHolderType.USER.value:
+        found = await session.execute(
+            select(LLCCompanyMembership.id).where(
+                LLCCompanyMembership.company_id == company_id,
+                LLCCompanyMembership.user_id == holder.id,
+            )
+        )
+    else:
+        # Imported here rather than at module scope: ``models.agent_org``
+        # sits outside the llc package and a module-level import would add
+        # a cross-package dependency for one query.
+        from models.agent_org import AgentOrgNode  # noqa: PLC0415
+
+        found = await session.execute(
+            select(AgentOrgNode.id).where(
+                AgentOrgNode.id == holder.id,
+                AgentOrgNode.company_id == company_id,
+            )
+        )
+    if found.scalar_one_or_none() is None:
+        raise CompanyOsError(f"{role} {holder.type}:{holder.id} does not belong to this company")
+
+
 class ReportingLineService(LLCServiceBase):
     """Resolve, walk and record reporting lines."""
 
@@ -321,41 +359,7 @@ class ReportingLineService(LLCServiceBase):
     async def _require_in_company(
         self, session: AsyncSession, company_id: uuid.UUID, holder: Holder, role: str
     ) -> None:
-        """Reject a holder that does not belong to this company (IDOR, CWE-639).
-
-        ``_require_placeable`` checks only the discriminator and that an id is
-        present — both caller-supplied. Without this, an administrator of one
-        company could name a user or agent from another and the edge would be
-        stored under *their* company: the foreign holder would then appear in
-        reporting reads, and once the hierarchy grants authority (#15765) a
-        holder from outside the company could hold edit rights inside it.
-
-        Membership is the company's own record for a person, and
-        ``agent_org_nodes.company_id`` is it for an agent. Both are checked
-        against the **path** company rather than anything in the body, so the
-        caller cannot widen their own scope by naming a different one.
-        """
-        if holder.type == RoleHolderType.USER.value:
-            found = await session.execute(
-                select(LLCCompanyMembership.id).where(
-                    LLCCompanyMembership.company_id == company_id,
-                    LLCCompanyMembership.user_id == holder.id,
-                )
-            )
-        else:
-            # Imported here rather than at module scope: ``models.agent_org``
-            # sits outside the llc package and a module-level import would add
-            # a cross-package dependency for one query.
-            from models.agent_org import AgentOrgNode  # noqa: PLC0415
-
-            found = await session.execute(
-                select(AgentOrgNode.id).where(
-                    AgentOrgNode.id == holder.id,
-                    AgentOrgNode.company_id == company_id,
-                )
-            )
-        if found.scalar_one_or_none() is None:
-            raise CompanyOsError(f"{role} {holder.type}:{holder.id} does not belong to this company")
+        await require_holder_in_company(session, company_id, holder, role)
 
     async def set_line(
         self,

@@ -367,6 +367,14 @@ class AgentOrgService:
         if manager is None or manager.company_id != company_id:
             raise ValueError(f"Manager not in this company: {reports_to!r}")
 
+    @staticmethod
+    def _apply_update(node: AgentOrgNode, values: dict) -> None:
+        """Write an upsert's values onto an existing record; a value left out (None) changes nothing."""
+        for field_name, value in values.items():
+            if value is not None:
+                setattr(node, field_name, value)
+        logger.info("Updated org node agent_id=%s", node.agent_id)
+
     async def upsert_node(
         self,
         agent_id: str,
@@ -376,12 +384,14 @@ class AgentOrgService:
         title: str | None = None,
         capabilities: str | None = None,
         company_id: "str | uuid.UUID | None" = None,
+        created_by_user_id: "uuid.UUID | None" = None,
     ) -> AgentOrgNode:
         """
         Create or update an agent_org_nodes record (#1405).
 
         Used to register agents in the hierarchy on demand.
         Triggers capability indexing into company KB when company_id is provided (#8244).
+        *created_by_user_id* is recorded on a new record only (#15764).
         """
         node = await self.get_node(agent_id)
 
@@ -413,25 +423,15 @@ class AgentOrgService:
                 title=title,
                 capabilities=capabilities,
                 company_id=company_uuid,
+                created_by_user_id=created_by_user_id,
             )
             self.session.add(node)
-            logger.info(
-                "Registered new org node agent_id=%s role=%s",
-                agent_id,
-                org_role,
-            )
+            logger.info("Registered new org node agent_id=%s role=%s", agent_id, org_role)
         else:
-            node.name = name
-            node.org_role = org_role
-            if reports_to is not None:
-                node.reports_to = reports_to
-            if title is not None:
-                node.title = title
-            if capabilities is not None:
-                node.capabilities = capabilities
+            given = {"reports_to": reports_to, "title": title, "capabilities": capabilities}
+            self._apply_update(node, {"name": name, "org_role": org_role, **given})
             if company_id is not None:
                 node.company_id = company_uuid
-            logger.info("Updated org node agent_id=%s", agent_id)
 
         await self.session.flush()
 

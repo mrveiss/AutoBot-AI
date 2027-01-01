@@ -15,9 +15,10 @@ import uuid
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.approval_four_eyes import requester_id
 from autobot_shared.logging_manager import get_logger
 from llc.models.goal import LLCGoal
 from llc.services.work_item_import import (
@@ -28,6 +29,7 @@ from llc.services.work_item_import import (
     merge_report,
     select_items,
 )
+from models.agent_org import AgentOrgNode
 
 logger = get_logger(__name__)
 
@@ -49,6 +51,8 @@ class ImportRun:
     dropped_links: List[Dict[str, str]] = field(default_factory=list)
     # Template agent_id -> the agent id that actually landed.
     landed: Dict[str, str] = field(default_factory=dict)
+    # The user running the import, recorded as the creator of the agents it adds (#15764).
+    actor_user_id: Optional[str] = None
 
     def result(self, company_id: uuid.UUID, skipped_items: Any) -> Dict[str, Any]:
         """The import's response body."""
@@ -104,6 +108,22 @@ class PortabilityImportMixin:
             run.created_entities["agents"].append(agent_id)
             if agent.get("agent_id"):
                 run.landed[str(agent["agent_id"])] = agent_id
+        await self._record_creator(company_id, run)
+
+    async def _record_creator(self, company_id: uuid.UUID, run: ImportRun) -> None:
+        """Name the importing user as creator of the agents that landed (#15764).
+
+        A template carries no creator: the people of the installation it was exported from are nobody here.
+        """
+        creator = requester_id(run.actor_user_id)
+        added = run.created_entities["agents"]
+        if creator is None or not added:
+            return
+        await self.session.execute(
+            update(AgentOrgNode)
+            .where(AgentOrgNode.company_id == company_id, AgentOrgNode.agent_id.in_(added))
+            .values(created_by_user_id=creator)
+        )
 
     async def _import_goals(self, template: Dict[str, Any], company_id: uuid.UUID, run: ImportRun) -> None:
         """Insert the template's goals, naming the ones skipped."""

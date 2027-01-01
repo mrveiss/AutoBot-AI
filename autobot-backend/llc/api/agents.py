@@ -23,7 +23,7 @@ from api.user_management.dependencies import get_current_user, require_org_conte
 from autobot_shared.http_refusal import fixed_refusal, http_refusal
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.redaction import safe_log_text
-from llc.deps import SESSION_DEP
+from llc.deps import SESSION_DEP, assert_company_access
 from models.agent_org import AgentOrgNode
 from user_management.services import TenantContext
 
@@ -57,6 +57,8 @@ async def list_agents(
     names instead of opaque ids.
     """
     effective_company_id = company_id or str(ctx.org_id)
+    # The query's company can differ from the caller's context (the header wins there), so it is checked itself.
+    assert_company_access(ctx, effective_company_id)
 
     result = await session.execute(
         agent_org_nodes_with_latest_heartbeat(effective_company_id).order_by(AgentOrgNode.name)
@@ -81,6 +83,7 @@ def _agent_row(node: AgentOrgNode, run: Any) -> Dict[str, Any]:
         # #16950: the bound this role runs under, and what its adapter cannot enforce.
         "role_bound": describe_role_bound(node.org_role, node.adapter_type),
         "title": node.title,
+        "created_by_user_id": str(node.created_by_user_id) if node.created_by_user_id else None,
         "adapter_type": node.adapter_type or "",
         "can_run": reason is None,
         "cannot_run_reason": reason,
