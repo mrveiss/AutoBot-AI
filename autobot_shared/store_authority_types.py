@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The types of the store-authority table; the table and its rules are in ``store_authority`` (#15663)."""
+"""The vocabulary of the store-authority table (#15663). The rules are in ``store_authority``."""
 
 from __future__ import annotations
 

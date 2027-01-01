@@ -35,6 +35,7 @@ Protocol (JSON messages):
 
 import asyncio
 import base64
+from collections.abc import Callable
 from contextlib import aclosing
 
 from fastapi import APIRouter, WebSocket
@@ -235,8 +236,9 @@ async def _start_tts_stream(
     voice_id: str = "",
     language: str = "",
     ref: dict[str, str] | None = None,
+    is_latest: Callable[[], bool] = lambda: True,
 ) -> asyncio.Task | None:
-    """Start TTS synthesis and stream audio to client (#1031)."""
+    """Start TTS synthesis and stream audio to client (#1031). *is_latest* turns False when another replaces it."""
     if not text:
         return None
     cancel_event.clear()
@@ -259,7 +261,7 @@ async def _start_tts_stream(
             await _send_json(ws, {"type": "tts_end", **(ref or {})})
         except Exception:
             pass
-        if get_state_fn() == "speaking":
+        if is_latest() and get_state_fn() == "speaking":  # a replaced reply must not idle the new one
             await set_state_fn("idle")
 
     fire_and_forget(_on_done(task), name="voice-tts-completion-watcher")
@@ -340,7 +342,9 @@ async def _handle_ws_message(
         language = msg.get("language", "")
         text = msg.get("text", "").strip()
         if text:  # it replaces a "speak" still streaming; the sentence queue goes on
+            ctx["reply_seq"] = ctx.get("reply_seq", 0) + 1  # before anything of the old one can run
             await _stop_task(tts_task)
+        seq = ctx.get("reply_seq", 0)
         result = await _start_tts_stream(
             ws,
             text,
@@ -350,6 +354,7 @@ async def _handle_ws_message(
             voice_id=resolve_voice_id(msg.get("voice_id", ""), language),
             language=language,
             ref=_sentence_ref(msg),
+            is_latest=lambda: ctx.get("reply_seq", 0) == seq,
         )
         if result is not None:
             tts_task = result
