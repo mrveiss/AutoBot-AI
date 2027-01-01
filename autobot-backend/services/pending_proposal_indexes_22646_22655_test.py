@@ -19,8 +19,8 @@ from testkit.pending_index_upgrade import (
     approvals_table,
     insert_pending,
     load_revision,
+    row_created_at,
     run_upgrade,
-    stamp,
     stored_rows,
 )
 
@@ -97,7 +97,7 @@ def test_old_duplicates_stay_and_only_new_ones_are_stopped(conn, monkeypatch, in
     predicates = run_upgrade(load_revision(_NAME), conn, monkeypatch)
 
     assert stored_rows(conn) == before
-    assert predicates[index] == f"{pending_where(action)} AND created_at > TIMESTAMP '{stamp(3)}'"
+    assert predicates[index] == f"{pending_where(action)} AND created_at > TIMESTAMP '{row_created_at(3)}'"
     insert_pending(conn, 4, action, **target)
     with pytest.raises(IntegrityError):
         insert_pending(conn, 5, action, **target)
