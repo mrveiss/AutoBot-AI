@@ -21,152 +21,133 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { getEnvPositiveInt } from '@autobot/ui';
-import { reloadConfig, runtimeHttpProto, getBackendUrl, getConfig, getServiceUrl } from '../ssot-config';
+import {
+  reloadConfig,
+  runtimeHttpProto,
+  getBackendUrl,
+  getConfig,
+  getServiceUrl,
+  getVmIp,
+  PORT_DEFAULTS,
+} from '../ssot-config';
+import { VNC_CLIENT_PATH } from '../vnc-client-path';
 
-// Note: In a real test environment, we would need to mock import.meta.env
-// For now, these tests validate the TypeScript structure and default values
+/**
+ * Give each test a config built from no VITE_* variable, on a page it names.
+ * `page()` moves to another protocol and rebuilds.
+ */
+function useCleanConfig() {
+  const env = import.meta.env as Record<string, unknown>
+  const realLocation = window.location
+  let saved: Record<string, unknown> = {}
 
-describe('SSOT Config Types', () => {
-  describe('VMConfig interface', () => {
-    it('should have all required VM properties', () => {
-      // Type check - this validates the interface structure
-      const vmConfig = {
-        main: '10.0.0.1',
-        frontend: '10.0.0.2',
-        npu: '10.0.0.3',
-        redis: '10.0.0.4',
-        aistack: '10.0.0.5',
-        browser: '10.0.0.6',
-        ollama: '127.0.0.1',
-      };
+  const page = (protocol: 'http:' | 'https:') => {
+    Object.defineProperty(window, 'location', {
+      value: { protocol, hostname: 'page.example', host: 'page.example' },
+      writable: true,
+      configurable: true,
+    })
+    return reloadConfig()
+  }
 
-      expect(vmConfig.main).toBe('10.0.0.1');
-      expect(vmConfig.frontend).toBe('10.0.0.2');
-      expect(vmConfig.npu).toBe('10.0.0.3');
-      expect(vmConfig.redis).toBe('10.0.0.4');
-      expect(vmConfig.aistack).toBe('10.0.0.5');
-      expect(vmConfig.browser).toBe('10.0.0.6');
-      expect(vmConfig.ollama).toBe('127.0.0.1');
-    });
-  });
+  beforeEach(() => {
+    saved = {}
+    for (const key of Object.keys(env).filter((k) => k.startsWith('VITE_'))) {
+      saved[key] = env[key]
+      delete env[key]
+    }
+    page('http:')
+  })
 
-  describe('PortConfig interface', () => {
-    it('should have all required port properties', () => {
-      const portConfig = {
-        backend: 8001,
-        frontend: 5173,
-        redis: 6379,
-        ollama: 11434,
-        vnc: 6080,
-        browser: 3000,
-        aistack: 8080,
-        npu: 8081,
-        prometheus: 9090,
-        grafana: 3000,
-      };
+  afterEach(() => {
+    for (const key of Object.keys(env).filter((k) => k.startsWith('VITE_'))) delete env[key]
+    Object.assign(env, saved)
+    Object.defineProperty(window, 'location', { value: realLocation, writable: true, configurable: true })
+    reloadConfig()
+  })
 
-      expect(portConfig.backend).toBe(8001);
-      expect(portConfig.frontend).toBe(5173);
-      expect(portConfig.redis).toBe(6379);
-      expect(portConfig.ollama).toBe(11434);
-      expect(portConfig.vnc).toBe(6080);
-      expect(portConfig.browser).toBe(3000);
-      expect(portConfig.aistack).toBe(8080);
-      expect(portConfig.npu).toBe(8081);
-      expect(portConfig.prometheus).toBe(9090);
-      expect(portConfig.grafana).toBe(3000);
-    });
-  });
+  /** Rebuild the config with these variables set. */
+  const withEnv = (values: Record<string, string>) => {
+    Object.assign(env, values)
+    return reloadConfig()
+  }
 
-  describe('TimeoutConfig interface', () => {
-    it('should have all required timeout properties in milliseconds', () => {
-      const timeoutConfig = {
-        api: 60000,
-        knowledge: 300000,
-        retryAttempts: 3,
-        retryDelay: 1000,
-        websocket: 30000,
-      };
+  return { page, withEnv }
+}
 
-      expect(timeoutConfig.api).toBe(60000);
-      expect(timeoutConfig.knowledge).toBe(300000);
-      expect(timeoutConfig.retryAttempts).toBe(3);
-      expect(timeoutConfig.retryDelay).toBe(1000);
-      expect(timeoutConfig.websocket).toBe(30000);
-    });
-  });
+describe('SSOT Config sections', () => {
+  const { page, withEnv } = useCleanConfig()
 
-  describe('VNCConfig interface', () => {
-    it('should have desktop, terminal, and playwright configs', () => {
-      // #16299: no password fields -- the backend authenticates to the real
-      // VNC server itself and offers the browser security-type "None".
-      const vncConfig = {
-        desktop: {
-          host: '10.0.0.1',
-          port: 6080,
-        },
-        terminal: {
-          host: '10.0.0.1',
-          port: 6080,
-        },
-        playwright: {
-          host: '10.0.0.6',
-          port: 6080,
-        },
-      };
+  it('puts every service host on the host the page came from, with no SLM host (#16258)', () => {
+    expect(getConfig().vm).toEqual({
+      main: 'page.example',
+      frontend: 'page.example',
+      npu: 'page.example',
+      redis: 'page.example',
+      aistack: 'page.example',
+      browser: 'page.example',
+      ollama: 'page.example',
+      slm: '',
+    })
+  })
 
-      expect(vncConfig.desktop.host).toBe('10.0.0.1');
-      expect(vncConfig.desktop.port).toBe(6080);
-      expect(vncConfig.playwright.host).toBe('10.0.0.6');
-      expect(vncConfig.playwright.port).toBe(6080);
-    });
-  });
+  it('takes each port from its default and lets the build variable replace it', () => {
+    expect(getConfig().port).toEqual({ ...PORT_DEFAULTS })
+    expect(withEnv({ VITE_BACKEND_PORT: '9000', VITE_FRONTEND_PORT: '9001' }).port).toMatchObject({
+      backend: 9000,
+      frontend: 9001,
+      frontendServed: 9001,
+      redis: PORT_DEFAULTS.redis,
+    })
+  })
 
-  describe('FeatureConfig interface', () => {
-    it('should have all feature flag properties', () => {
-      const featureConfig = {
-        debug: false,
-        rum: true,
-        cacheDisabled: false,
-      };
+  it('has every timeout in milliseconds, replaceable by the build', () => {
+    expect(getConfig().timeout).toEqual({
+      api: 60000,
+      knowledge: 300000,
+      retryAttempts: 3,
+      retryDelay: 1000,
+      websocket: 30000,
+      circuitFailureThreshold: 3,
+      circuitRecoveryMs: 30000,
+    })
+    expect(withEnv({ VITE_API_TIMEOUT: '5000' }).timeout.api).toBe(5000)
+  })
 
-      expect(featureConfig.debug).toBe(false);
-      expect(featureConfig.rum).toBe(true);
-      expect(featureConfig.cacheDisabled).toBe(false);
-    });
-  });
-});
+  it('has desktop, terminal and playwright VNC targets with no password (#16299)', () => {
+    const target = { host: 'page.example', port: PORT_DEFAULTS.vnc }
+    expect(getConfig().vnc).toEqual({ desktop: target, terminal: target, playwright: target })
+  })
+
+  it('has the feature flags, off by default except RUM', () => {
+    expect(getConfig().feature).toEqual({ debug: false, rum: true, cacheDisabled: false })
+  })
+
+  it('computes the VNC URL from the page host, the VNC port and the client path', () => {
+    expect(getConfig().vncUrl).toBe(`http://page.example:${PORT_DEFAULTS.vnc}${VNC_CLIENT_PATH}`)
+    expect(page('https:').vncUrl).toMatch(/^https:\/\/page\.example:/)
+  })
+
+  it('leaves the backend URL relative and builds the socket URL from the page', () => {
+    expect(getConfig().backendUrl).toBe('')
+    expect(getConfig().websocketUrl).toBe('ws://page.example/api/ws')
+    expect(page('https:').websocketUrl).toBe('wss://page.example/api/ws')
+  })
+})
 
 describe('SSOT Config Helper Functions', () => {
-  describe('getEnv helper', () => {
-    it('should return default value when env is undefined', () => {
-      // Simulating the getEnv function behavior
-      const getEnv = (_key: string, defaultValue: string): string => {
-        const value = undefined; // Simulating missing env var
-        if (value === undefined || value === null || value === '') {
-          return defaultValue;
-        }
-        return String(value);
-      };
+  const { withEnv } = useCleanConfig()
 
-      expect(getEnv('VITE_MISSING_VAR', 'default')).toBe('default');
-    });
+  describe('string env reading', () => {
+    it('should return the default value when the variable is undefined or empty', () => {
+      expect(getConfig().deploymentMode).toBe('distributed')
+      expect(withEnv({ VITE_DEPLOYMENT_MODE: '' }).deploymentMode).toBe('distributed')
+    })
 
-    it('should return env value when present', () => {
-      const getEnv = (key: string, defaultValue: string): string => {
-        const mockEnv: Record<string, string> = {
-          VITE_BACKEND_HOST: '10.0.0.1',
-        };
-        const value = mockEnv[key];
-        if (value === undefined || value === null || value === '') {
-          return defaultValue;
-        }
-        return String(value);
-      };
-
-      expect(getEnv('VITE_BACKEND_HOST', '10.0.0.1')).toBe('10.0.0.1');
-    });
-  });
+    it('should return the env value when present', () => {
+      expect(withEnv({ VITE_DEPLOYMENT_MODE: 'single' }).deploymentMode).toBe('single')
+    })
+  })
 
   describe('numeric env reading (#20135)', () => {
     it('should return default value when env is undefined', () => {
@@ -187,110 +168,21 @@ describe('SSOT Config Helper Functions', () => {
     });
   });
 
-  describe('getEnvBoolean helper', () => {
-    it('should return default value when env is undefined', () => {
-      const getEnvBoolean = (_key: string, defaultValue: boolean): boolean => {
-        const value = undefined;
-        if (value === undefined || value === null || value === '') {
-          return defaultValue;
-        }
-        const strValue = String(value).toLowerCase();
-        return strValue === 'true' || strValue === '1' || strValue === 'yes';
-      };
+  describe('boolean env reading', () => {
+    it('should return the default value when the variable is undefined', () => {
+      expect(getConfig().feature.rum).toBe(true)
+      expect(getConfig().feature.debug).toBe(false)
+    })
 
-      expect(getEnvBoolean('VITE_MISSING_FLAG', true)).toBe(true);
-      expect(getEnvBoolean('VITE_MISSING_FLAG', false)).toBe(false);
-    });
+    it.each(['true', '1', 'yes', 'TRUE'])('should read "%s" as true', (value) => {
+      expect(withEnv({ VITE_ENABLE_DEBUG: value }).feature.debug).toBe(true)
+    })
 
-    it('should parse "true" correctly', () => {
-      const getEnvBoolean = (key: string, defaultValue: boolean): boolean => {
-        const mockEnv: Record<string, string> = {
-          VITE_DEBUG: 'true',
-        };
-        const value = mockEnv[key];
-        if (value === undefined || value === null || value === '') {
-          return defaultValue;
-        }
-        const strValue = String(value).toLowerCase();
-        return strValue === 'true' || strValue === '1' || strValue === 'yes';
-      };
-
-      expect(getEnvBoolean('VITE_DEBUG', false)).toBe(true);
-    });
-
-    it('should parse "1" correctly', () => {
-      const getEnvBoolean = (key: string, defaultValue: boolean): boolean => {
-        const mockEnv: Record<string, string> = {
-          VITE_DEBUG: '1',
-        };
-        const value = mockEnv[key];
-        if (value === undefined || value === null || value === '') {
-          return defaultValue;
-        }
-        const strValue = String(value).toLowerCase();
-        return strValue === 'true' || strValue === '1' || strValue === 'yes';
-      };
-
-      expect(getEnvBoolean('VITE_DEBUG', false)).toBe(true);
-    });
-
-    it('should parse "false" correctly', () => {
-      const getEnvBoolean = (key: string, defaultValue: boolean): boolean => {
-        const mockEnv: Record<string, string> = {
-          VITE_DEBUG: 'false',
-        };
-        const value = mockEnv[key];
-        if (value === undefined || value === null || value === '') {
-          return defaultValue;
-        }
-        const strValue = String(value).toLowerCase();
-        return strValue === 'true' || strValue === '1' || strValue === 'yes';
-      };
-
-      expect(getEnvBoolean('VITE_DEBUG', true)).toBe(false);
-    });
-  });
-});
-
-describe('SSOT Config URL Computation', () => {
-  it('should compute backend URL correctly', () => {
-    const vm = { main: '10.0.0.1' };
-    const port = { backend: 8001 };
-    const protocol = 'http';
-
-    const backendUrl = `${protocol}://${vm.main}:${port.backend}`;
-    expect(backendUrl).toBe('http://10.0.0.1:8001');
-  });
-
-  it('should compute WebSocket URL correctly', () => {
-    const vm = { main: '10.0.0.1' };
-    const port = { backend: 8001 };
-    const httpProtocol: string = 'http';
-
-    const wsProtocol = httpProtocol === 'https' ? 'wss' : 'ws';
-    const websocketUrl = `${wsProtocol}://${vm.main}:${port.backend}/ws`;
-    expect(websocketUrl).toBe('ws://10.0.0.1:8001/ws');
-  });
-
-  it('should compute VNC URL correctly', () => {
-    const vm = { main: '10.0.0.1' };
-    const port = { vnc: 6080 };
-    const protocol = 'http';
-
-    const vncUrl = `${protocol}://${vm.main}:${port.vnc}/vnc.html`;
-    expect(vncUrl).toBe('http://10.0.0.1:6080/vnc.html');
-  });
-
-  it('should use wss for https protocol', () => {
-    const vm = { main: '10.0.0.1' };
-    const port = { backend: 8001 };
-    const httpProtocol = 'https';
-
-    const wsProtocol = httpProtocol === 'https' ? 'wss' : 'ws';
-    const websocketUrl = `${wsProtocol}://${vm.main}:${port.backend}/ws`;
-    expect(websocketUrl).toBe('wss://10.0.0.1:8001/ws');
-  });
-});
+    it('should read "false" as false', () => {
+      expect(withEnv({ VITE_ENABLE_RUM: 'false' }).feature.rum).toBe(false)
+    })
+  })
+})
 
 // =============================================================================
 // Issue #6837: runtimeHttpProto() protocol detection tests
@@ -453,41 +345,21 @@ describe('runtimeHttpProto', () => {
 });
 
 describe('SSOT Config Service Lookup', () => {
-  it('should look up service URLs by name', () => {
-    const urls: Record<string, string> = {
-      backend: 'http://10.0.0.1:8001',
-      frontend: 'http://10.0.0.2:5173',
-      ollama: 'http://127.0.0.1:11434',
-    };
+  useCleanConfig()
 
-    const getServiceUrl = (name: string): string | undefined => {
-      return urls[name.toLowerCase()];
-    };
+  it('should look up service URLs by name, whatever the case', () => {
+    expect(getServiceUrl('ollama')).toBe(`http://page.example:${PORT_DEFAULTS.ollama}`)
+    expect(getServiceUrl('OLLAMA')).toBe(getServiceUrl('ollama'))
+    expect(getServiceUrl('slm')).toBe('/slm')
+    expect(getServiceUrl('unknown')).toBeUndefined()
+  })
 
-    expect(getServiceUrl('backend')).toBe('http://10.0.0.1:8001');
-    expect(getServiceUrl('BACKEND')).toBe('http://10.0.0.1:8001');
-    expect(getServiceUrl('unknown')).toBeUndefined();
-  });
-
-  it('should look up VM IPs by name', () => {
-    const vms: Record<string, string> = {
-      main: '10.0.0.1',
-      frontend: '10.0.0.2',
-      npu: '10.0.0.3',
-      redis: '10.0.0.4',
-      aistack: '10.0.0.5',
-      browser: '10.0.0.6',
-    };
-
-    const getVmIp = (name: string): string | undefined => {
-      return vms[name.toLowerCase()];
-    };
-
-    expect(getVmIp('main')).toBe('10.0.0.1');
-    expect(getVmIp('redis')).toBe('10.0.0.4');
-    expect(getVmIp('unknown')).toBeUndefined();
-  });
-});
+  it('should look up VM hosts by name', () => {
+    expect(getVmIp('main')).toBe('page.example')
+    expect(getVmIp('Redis')).toBe('page.example')
+    expect(getVmIp('unknown')).toBeUndefined()
+  })
+})
 
 
 // =============================================================================

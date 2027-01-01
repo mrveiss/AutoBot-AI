@@ -7,7 +7,6 @@ import { canvasHandlers } from './canvas-handlers'
 import {
   createMockApiResponse,
   createMockChatMessage,
-  createMockChatSession,
   createMockWorkflow,
   createMockSettings,
 } from '../utils/test-utils'
@@ -30,40 +29,6 @@ export const handlers = [
       createMockApiResponse({
         message: mockMessage,
         chatId: body.chatId || 'test-chat-id',
-      })
-    )
-  }),
-
-  http.get(`${API_BASE}/api/chat/history`, () => {
-    const mockSessions = [
-      createMockChatSession({ name: 'Test Chat 1' }),
-      createMockChatSession({ name: 'Test Chat 2' }),
-    ]
-
-    return HttpResponse.json(
-      createMockApiResponse({ sessions: mockSessions })
-    )
-  }),
-
-  http.get(`${API_BASE}/api/chat/history/:chatId`, ({ params }) => {
-    const messages = [
-      createMockChatMessage({ content: 'Hello', sender: 'user' }),
-      createMockChatMessage({ content: 'Hi there!', sender: 'assistant' }),
-    ]
-
-    return HttpResponse.json(
-      createMockApiResponse({
-        chatId: params.chatId,
-        messages,
-      })
-    )
-  }),
-
-  http.delete(`${API_BASE}/api/chat/history/:chatId`, ({ params }) => {
-    return HttpResponse.json(
-      createMockApiResponse({
-        deleted: true,
-        chatId: params.chatId,
       })
     )
   }),
@@ -163,24 +128,6 @@ export const handlers = [
     )
   }),
 
-  http.post(`${API_BASE}/api/terminal/interrupt`, () => {
-    return HttpResponse.json(
-      createMockApiResponse({
-        interrupted: true,
-        message: 'Process interrupted',
-      })
-    )
-  }),
-
-  http.post(`${API_BASE}/api/terminal/kill`, () => {
-    return HttpResponse.json(
-      createMockApiResponse({
-        killed: true,
-        message: 'All processes terminated',
-      })
-    )
-  }),
-
   // Knowledge Base API endpoints
   http.post(`${API_BASE}/api/knowledge_base/search`, async ({ request }) => {
     const body = await request.json() as { query?: string }
@@ -224,27 +171,5 @@ export const handlers = [
     return new Promise(() => {
       // Never resolves to simulate timeout
     })
-  }),
-]
-
-// Handlers for different test scenarios
-export const errorHandlers = [
-  http.post(`${API_BASE}/api/chat`, () => {
-    return new HttpResponse(null, { status: 500 })
-  }),
-
-  http.get(`${API_BASE}/api/chat/history`, () => {
-    return new HttpResponse(null, { status: 503 })
-  }),
-]
-
-export const slowResponseHandlers = [
-  http.post(`${API_BASE}/api/chat`, async () => {
-    await new Promise(resolve => setTimeout(resolve, 2000))
-    return HttpResponse.json(
-      createMockApiResponse({
-        message: createMockChatMessage({ content: 'Delayed response' }),
-      })
-    )
   }),
 ]

@@ -85,7 +85,6 @@ FE_EXCLUDE_PATTERNS = (
     ".stories.",
     "/stories/",
     "/generated/",
-    "test-config",
     "template",
 )
 

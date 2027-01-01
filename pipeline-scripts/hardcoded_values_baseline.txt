@@ -546,10 +546,7 @@
 1|other|autobot-frontend/src/embed/AutobotWidget.ts|'user'
 1|other|autobot-frontend/src/models/repositories/KnowledgeRepository.ts|offset=0
 1|other|autobot-frontend/src/stores/useWebResearchStore.ts|30
-1|other|autobot-frontend/src/test/config/test-config.ts|30
 1|other|autobot-frontend/src/test/mocks/api-client-mock.ts|10
-1|other|autobot-frontend/src/test/utils/test-setup-helpers.ts|'user'
-2|ssot|autobot-frontend/src/test/utils/test-setup-helpers.ts|:3000
 2|ssot|autobot-frontend/src/test/vitest-setup.ts|:3000
 2|other|autobot-frontend/src/utils/ApiClient.ts|'user'
 1|other|autobot-frontend/src/utils/urlUtils.ts|https://duckduckgo.com/?q=${encodeURIComponent(input
@@ -557,7 +554,6 @@
 1|other|autobot-frontend/src/views/llc/ProjectBrowserView.vue|https://github.com/${p.code_source.repo}
 3|ssot|autobot-frontend/tests/e2e/config.ts|:5173
 4|ssot|autobot-frontend/tests/e2e/config.ts|:8001
-4|ssot|autobot-frontend/tests/setup.ts|:8001
 1|ssot|autobot-frontend/vitest.config.ts|:3000
 1|ssot|autobot-infrastructure/autobot-ai-stack/manifest.yml|:8080
 1|ssot|autobot-infrastructure/autobot-backend/manifest.yml|:8443

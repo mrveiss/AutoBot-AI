@@ -1,74 +1,97 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
 /**
- * BulkEditModal Component Tests
- *
- * Tests for bulk editing knowledge entries including category, tags, and scope.
+ * BulkEditModal in scope mode, mounted with the real KnowledgeScopeSelector
+ * (#747, #679, #24445).
  */
+import { describe, it, expect, beforeEach } from 'vitest'
+import { mount, type VueWrapper } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
+import { createPinia, setActivePinia } from 'pinia'
+import en from '@/i18n/locales/en.json'
+import KnowledgeScopeSelector from '@/components/knowledge/KnowledgeScopeSelector.vue'
+import BulkEditModal from '../BulkEditModal.vue'
 
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
 
-describe('BulkEditModal with Scope Support', () => {
+const ENTRIES = [{ id: 'f1', title: 'First', category: 'docs', tags: ['a'] }]
+
+async function openModal(mode: 'category' | 'scope'): Promise<VueWrapper> {
+  const wrapper = mount(BulkEditModal, {
+    props: { modelValue: false, mode, selectedEntries: ENTRIES },
+    global: {
+      plugins: [i18n],
+      stubs: { Icon: true, BaseModal: { template: '<div><slot /><slot name="actions" /></div>' } },
+    },
+  })
+  await wrapper.setProps({ modelValue: true })
+  return wrapper
+}
+
+const button = (wrapper: VueWrapper, text: string) => {
+  const found = wrapper.findAll('button').find((b) => b.text() === text)
+  if (!found) throw new Error(`no button "${text}"`)
+  return found
+}
+const confirm = (wrapper: VueWrapper) => button(wrapper, en.knowledge.modals.bulkEdit.changeScope)
+const scopeSelect = (wrapper: VueWrapper) => wrapper.find<HTMLSelectElement>('#scope-select')
+
+describe('BulkEditModal with scope support', () => {
   beforeEach(() => {
-    vi.clearAllMocks()
+    setActivePinia(createPinia())
   })
 
-  it('should support scope mode in BulkEditMode type', () => {
-    // Type definition verification
-    const modes: Array<'category' | 'tags-add' | 'tags-remove' | 'scope'> = [
-      'category',
-      'tags-add',
-      'tags-remove',
-      'scope',
-    ]
-    expect(modes).toContain('scope')
+  it('shows the scope selector in scope mode only, starting at private', async () => {
+    const wrapper = await openModal('scope')
+    expect(wrapper.findComponent(KnowledgeScopeSelector).exists()).toBe(true)
+    expect(scopeSelect(wrapper).element.value).toBe('private')
+
+    expect((await openModal('category')).findComponent(KnowledgeScopeSelector).exists()).toBe(false)
   })
 
-  // Dynamically compiles the real SFC; under full-suite load (last of 100+
-  // files) the on-demand Vue compile can exceed the 10s default, so give the
-  // import-resolution a realistic bound. The assertion itself is instant.
-  it('should have KnowledgeScopeSelector imported in BulkEditModal', async () => {
-    // This test verifies the component import is correct
-    // The import statement in BulkEditModal should reference KnowledgeScopeSelector
-    const content = await import('../BulkEditModal.vue')
-    expect(content).toBeDefined()
-  }, 30000)
+  it('confirms the private scope with no groups when nothing was changed', async () => {
+    const wrapper = await openModal('scope')
+    await confirm(wrapper).trigger('click')
 
-  it('should initialize scope state correctly', () => {
-    // Scope state initialization check
-    const initialScope = 'private'
-    const initialGroupIds: string[] = []
-
-    expect(initialScope).toBe('private')
-    expect(initialGroupIds).toEqual([])
+    expect(wrapper.emitted('confirm')).toEqual([
+      [{ mode: 'scope', value: { scope: 'private', groupIds: [] } }],
+    ])
+    expect(wrapper.emitted('update:modelValue')).toEqual([[false]])
   })
 
-  it('should handle scope change in confirm handler', () => {
-    // Test that the confirm handler properly processes scope mode
-    const scopeValue = { scope: 'shared', groupIds: ['team-1', 'team-2'] }
+  it('confirms the scope and the groups chosen in the selector', async () => {
+    const wrapper = await openModal('scope')
+    await scopeSelect(wrapper).setValue('shared')
+    wrapper
+      .findComponent(KnowledgeScopeSelector)
+      .vm.$emit('update:selectedGroupIds', ['team-1', 'team-2'])
+    await confirm(wrapper).trigger('click')
 
-    expect(scopeValue.scope).toBe('shared')
-    expect(scopeValue.groupIds).toHaveLength(2)
+    expect(wrapper.emitted('confirm')).toEqual([
+      [{ mode: 'scope', value: { scope: 'shared', groupIds: ['team-1', 'team-2'] } }],
+    ])
   })
 
-  it('should reset scope values on form reset', () => {
-    // Test form reset behavior
-    const scope = { value: 'shared' }
-    const groupIds = ['team-1']
+  it('goes back to private with no groups after cancel', async () => {
+    const wrapper = await openModal('scope')
+    await scopeSelect(wrapper).setValue('shared')
+    wrapper.findComponent(KnowledgeScopeSelector).vm.$emit('update:selectedGroupIds', ['team-1'])
+    await button(wrapper, en.knowledge.modals.bulkEdit.cancel).trigger('click')
 
-    // Simulate reset
-    scope.value = 'private'
-    groupIds.length = 0
-
-    expect(scope.value).toBe('private')
-    expect(groupIds).toHaveLength(0)
+    expect(scopeSelect(wrapper).element.value).toBe('private')
+    await confirm(wrapper).trigger('click')
+    expect(wrapper.emitted('confirm')).toEqual([
+      [{ mode: 'scope', value: { scope: 'private', groupIds: [] } }],
+    ])
   })
 
-  it('should validate scope selection before confirm', () => {
-    // Test validation logic
-    const selectedScope = 'private'
-    const isValid = selectedScope.length > 0
+  it('does not confirm while the chosen scope is empty', async () => {
+    const wrapper = await openModal('scope')
+    wrapper.findComponent(KnowledgeScopeSelector).vm.$emit('update:modelValue', '')
+    await wrapper.vm.$nextTick()
 
-    expect(isValid).toBe(true)
+    expect(confirm(wrapper).attributes('disabled')).toBeDefined()
+    await confirm(wrapper).trigger('click')
+    expect(wrapper.emitted('confirm')).toBeUndefined()
   })
 })

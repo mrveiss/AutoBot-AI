@@ -1,7 +1,9 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { createApp, nextTick } from 'vue'
 import { setActivePinia, createPinia } from 'pinia'
+import piniaPluginPersistedstate from 'pinia-plugin-persistedstate'
 import { useChatStore } from '../useChatStore'
 import type { ChatSession } from '../useChatStore'
 
@@ -16,127 +18,60 @@ describe('useChatStore', () => {
   })
 
   describe('localStorage persistence - MVA-164', () => {
-    it('should not persist message bodies to localStorage', () => {
-      const store = useChatStore()
+    /** A pinia with the persistence plugin, as main.ts sets it up. */
+    function persistedStore() {
+      const pinia = createPinia()
+      pinia.use(piniaPluginPersistedstate)
+      createApp({}).use(pinia)
+      setActivePinia(pinia)
+      return useChatStore()
+    }
+    const persisted = () => JSON.parse(localStorage.getItem('autobot-chat-store') ?? 'null')
 
-      // Create a session with messages
-      const sessionId = store.createNewSession('Test Session')
-      store.addMessage({
-        content: 'User message with sensitive data',
-        sender: 'user',
-      })
-      store.addMessage({
-        content: 'Assistant response with private info',
-        sender: 'assistant',
-      })
-
-      // Verify session has messages in memory
-      expect(store.sessions[0].messages).toHaveLength(2)
-
-      // Simulate what the serializer would do (removes message bodies)
-      const serialized = JSON.stringify({
-        sessions: store.sessions.map((session) => ({
-          id: session.id,
-          title: session.title,
-          createdAt: session.createdAt,
-          updatedAt: session.updatedAt,
-          isActive: session.isActive,
-        })),
-        currentSessionId: store.currentSessionId,
-        sidebarCollapsed: store.sidebarCollapsed,
-      })
-
-      const parsed = JSON.parse(serialized)
-      expect(parsed.sessions[0]).not.toHaveProperty('messages')
-      expect(parsed.sessions[0]).toEqual({
-        id: sessionId,
-        title: 'Test Session',
-        createdAt: expect.any(String),
-        updatedAt: expect.any(String),
-        isActive: true,
-      })
+    beforeEach(() => {
+      localStorage.clear()
     })
 
-    it('should only persist currentSessionId, sidebarCollapsed, and sessions (without message bodies)', () => {
-      const store = useChatStore()
+    it('should not persist message bodies to localStorage', async () => {
+      const store = persistedStore()
+      const sessionId = store.createNewSession('Test Session')
+      store.addMessage({ content: 'User message with sensitive data', sender: 'user' })
+      store.addMessage({ content: 'Assistant response with private info', sender: 'assistant' })
+      expect(store.sessions[0].messages).toHaveLength(2)
+      await nextTick()
+
+      expect(localStorage.getItem('autobot-chat-store')).not.toContain('sensitive data')
+      expect(localStorage.getItem('autobot-chat-store')).not.toContain('private info')
+      expect(persisted().sessions[0]).not.toHaveProperty('messages')
+      expect(persisted().sessions[0]).toMatchObject({ id: sessionId, title: 'Test Session' })
+    })
+
+    it('should only persist sidebarCollapsed and sessions, never the open chat (#23167)', async () => {
+      const store = persistedStore()
       store.createNewSession('Session 1')
       store.addMessage({ content: 'Test message', sender: 'user' })
       store.toggleSidebar()
+      await nextTick()
 
-      // Verify full state has messages
-      expect(store.sessions[0].messages).toHaveLength(1)
-
-      // Simulate serializer removing message bodies
-      const serialized = JSON.stringify({
-        sessions: store.sessions.map((session) => ({
-          id: session.id,
-          title: session.title,
-          createdAt: session.createdAt,
-          updatedAt: session.updatedAt,
-          isActive: session.isActive,
-        })),
-        currentSessionId: store.currentSessionId,
-        sidebarCollapsed: store.sidebarCollapsed,
-      })
-
-      const parsed = JSON.parse(serialized)
-      expect(parsed).toHaveProperty('currentSessionId')
-      expect(parsed).toHaveProperty('sidebarCollapsed')
-      expect(parsed).toHaveProperty('sessions')
-      expect(parsed.sidebarCollapsed).toBe(true)
-      expect(parsed.sessions).toHaveLength(1)
-      expect(parsed.sessions[0]).not.toHaveProperty('messages')
+      expect(Object.keys(persisted()).sort()).toEqual(['sessions', 'sidebarCollapsed'])
+      expect(persisted().sidebarCollapsed).toBe(true)
+      expect(persisted().sessions).toHaveLength(1)
     })
 
-    it('should reconstruct sessions with empty messages from persisted state', () => {
-      const pinia = createPinia()
-      setActivePinia(pinia)
-      let store = useChatStore()
+    it('should reconstruct sessions with empty messages from persisted state', async () => {
+      const first = persistedStore()
+      const sessionId = first.createNewSession('Session 1')
+      first.addMessage({ content: 'Test message', sender: 'user' })
+      await nextTick()
 
-      store.createNewSession('Session 1')
-      const messageId = store.addMessage({ content: 'Test message', sender: 'user' })
+      const restored = persistedStore()
 
-      // Verify original session has messages
-      expect(store.sessions[0].messages).toHaveLength(1)
-      expect(messageId).toBeTruthy()
-
-      // Simulate what would be persisted (no message bodies)
-      const persistedData = {
-        sessions: store.sessions.map((session) => ({
-          id: session.id,
-          title: session.title,
-          createdAt: session.createdAt,
-          updatedAt: session.updatedAt,
-          isActive: session.isActive,
-        })),
-        currentSessionId: store.currentSessionId,
-        sidebarCollapsed: store.sidebarCollapsed,
-      }
-
-      // Create new store and simulate deserialization
-      const pinia2 = createPinia()
-      setActivePinia(pinia2)
-      store = useChatStore()
-
-      // Simulate deserializer reconstructing sessions with empty messages
-      store.$patch({
-        sessions: persistedData.sessions.map((session: Record<string, unknown>) => ({
-          id: session.id,
-          title: session.title,
-          messages: [],
-          createdAt: new Date(session.createdAt as string),
-          updatedAt: new Date(session.updatedAt as string),
-          isActive: false,
-        })),
-        currentSessionId: persistedData.currentSessionId,
-        sidebarCollapsed: persistedData.sidebarCollapsed,
-      })
-
-      // Verify sessions were restored without messages
-      expect(store.sessions).toHaveLength(1)
-      expect(store.sessions[0].messages).toHaveLength(0)
-      expect(store.sessions[0].title).toBe('Session 1')
-      expect(store.currentSessionId).toBeTruthy()
+      expect(restored).not.toBe(first)
+      expect(restored.sessions).toHaveLength(1)
+      expect(restored.sessions[0].title).toBe('Session 1')
+      expect(restored.sessions[0].messages).toEqual([])
+      expect(restored.sessions[0].createdAt).toBeInstanceOf(Date)
+      expect(restored.currentSessionId).toBe(sessionId)
     })
   })
 

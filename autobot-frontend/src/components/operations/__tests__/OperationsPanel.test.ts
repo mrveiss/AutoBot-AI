@@ -1,200 +1,155 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
 /**
- * OperationsPanel Component Tests
- *
- * Tests for the combined OperationsList and OperationDetail integration.
- * Issue #4270 - Wire orphaned component OperationDetail
+ * OperationsPanel mounted with its real OperationsList and OperationDetail
+ * (#4270, #24445): selection, the two panes and the events the panel passes up.
  */
+import { describe, it, expect } from 'vitest'
+import { mount, type VueWrapper } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
+import en from '@/i18n/locales/en.json'
+import type { Operation } from '@/types/operations'
+import OperationsPanel from '../OperationsPanel.vue'
+import OperationsList from '../OperationsList.vue'
+import OperationDetail from '../OperationDetail.vue'
 
-import { describe, it, expect, beforeEach, vi } from 'vitest'
-import type { Operation, OperationsFilter } from '@/types/operations'
+const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
 
-describe('OperationsPanel - OperationDetail Integration', () => {
-  let mockOperations: Operation[]
+const running: Operation = {
+  operation_id: 'op-1',
+  name: 'Codebase Indexing',
+  description: 'Indexing the entire codebase',
+  operation_type: 'codebase_indexing',
+  status: 'running',
+  priority: 'normal',
+  progress: 45,
+  current_step: 'Processing files...',
+  estimated_items: 1000,
+  processed_items: 450,
+  created_at: '2026-04-13T10:00:00Z',
+  started_at: '2026-04-13T10:05:00Z',
+  completed_at: null,
+  error_message: null,
+  context: { source: 'manual' },
+  checkpoints_count: 5,
+  can_resume: true,
+}
+const completed: Operation = {
+  ...running,
+  operation_id: 'op-2',
+  name: 'KB Population',
+  status: 'completed',
+  progress: 100,
+  current_step: '',
+  context: {},
+  checkpoints_count: 0,
+  can_resume: false,
+}
+const paused: Operation = { ...running, operation_id: 'op-3', name: 'Security Scan', status: 'paused' }
 
-  beforeEach(() => {
-    vi.clearAllMocks()
+function mountPanel(props: Partial<InstanceType<typeof OperationsPanel>['$props']> = {}) {
+  return mount(OperationsPanel, {
+    props: { operations: [running, completed, paused], totalCount: 3, ...props },
+    global: { plugins: [i18n], stubs: { Icon: true } },
+  })
+}
 
-    mockOperations = [
-      {
-        operation_id: 'op-1',
-        name: 'Codebase Indexing',
-        description: 'Indexing the entire codebase',
-        operation_type: 'codebase_indexing',
-        status: 'running',
-        priority: 'normal',
-        progress: 45,
-        current_step: 'Processing files...',
-        estimated_items: 1000,
-        processed_items: 450,
-        created_at: '2026-04-13T10:00:00Z',
-        started_at: '2026-04-13T10:05:00Z',
-        completed_at: null,
-        error_message: null,
-        context: { source: 'manual' },
-        checkpoints_count: 5,
-        can_resume: true
-      },
-      {
-        operation_id: 'op-2',
-        name: 'KB Population',
-        description: 'Populating knowledge base',
-        operation_type: 'kb_population',
-        status: 'completed',
-        priority: 'high',
-        progress: 100,
-        current_step: '',
-        estimated_items: 500,
-        processed_items: 500,
-        created_at: '2026-04-13T09:00:00Z',
-        started_at: '2026-04-13T09:05:00Z',
-        completed_at: '2026-04-13T09:45:00Z',
-        error_message: null,
-        context: {},
-        checkpoints_count: 0,
-        can_resume: false
-      }
-    ]
+const rows = (wrapper: VueWrapper) => wrapper.findAll('.operation-row')
+const detail = (wrapper: VueWrapper) => wrapper.findComponent(OperationDetail)
+
+describe('OperationsPanel', () => {
+  it('lists every operation and starts with no detail open', () => {
+    const wrapper = mountPanel()
+    expect(wrapper.findComponent(OperationsList).exists()).toBe(true)
+    expect(rows(wrapper).map((row) => row.find('.operation-name').text())).toEqual([
+      'Codebase Indexing',
+      'KB Population',
+      'Security Scan',
+    ])
+    expect(detail(wrapper).exists()).toBe(false)
+    expect(wrapper.find('.empty-detail').text()).toContain(en.operations.panel.selectOperation)
   })
 
-  it('should wire OperationsList and OperationDetail together', () => {
-    // Verify both components are imported and available
-    expect(mockOperations).toHaveLength(2)
+  it('opens the clicked operation in the detail pane and follows a second click', async () => {
+    const wrapper = mountPanel()
+    await rows(wrapper)[0].trigger('click')
+
+    expect(detail(wrapper).find('h3').text()).toBe('Codebase Indexing')
+    expect(detail(wrapper).text()).toContain('45%')
+    expect(detail(wrapper).text()).toContain('Processing files...')
+    expect(rows(wrapper)[0].classes()).toContain('row-selected')
+
+    await rows(wrapper)[1].trigger('click')
+    expect(detail(wrapper).find('h3').text()).toBe('KB Population')
+    expect(rows(wrapper)[0].classes()).not.toContain('row-selected')
   })
 
-  it('should display operation list on left pane', () => {
-    // List pane should display all operations
-    expect(mockOperations.length).toBeGreaterThan(0)
-    expect(mockOperations[0].name).toBe('Codebase Indexing')
+  it('closes the detail pane from its close button', async () => {
+    const wrapper = mountPanel()
+    await rows(wrapper)[0].trigger('click')
+    await detail(wrapper).find('.close-btn').trigger('click')
+
+    expect(detail(wrapper).exists()).toBe(false)
+    expect(wrapper.find('.empty-detail').exists()).toBe(true)
   })
 
-  it('should select operation and display details', () => {
-    // Simulate selecting the first operation
-    const selectedId = mockOperations[0].operation_id
-    const selectedOperation = mockOperations.find(op => op.operation_id === selectedId)
+  it('passes cancel, resume and refresh from the detail pane to its parent', async () => {
+    const wrapper = mountPanel()
+    await rows(wrapper)[2].trigger('click')
+    await detail(wrapper).find('.cancel-btn').trigger('click')
+    await detail(wrapper).find('.resume-btn').trigger('click')
+    await detail(wrapper).find('.refresh-btn').trigger('click')
 
-    expect(selectedOperation).toBeDefined()
-    expect(selectedOperation?.name).toBe('Codebase Indexing')
-    expect(selectedOperation?.status).toBe('running')
+    expect(wrapper.emitted('cancel')).toEqual([['op-3']])
+    expect(wrapper.emitted('resume')).toEqual([['op-3']])
+    expect(wrapper.emitted('refresh')).toEqual([['op-3']])
   })
 
-  it('should handle operation selection change', () => {
-    // Test changing selected operation
-    const firstOp = mockOperations[0]
-    const secondOp = mockOperations[1]
+  it('offers neither cancel nor resume for a completed operation', async () => {
+    const wrapper = mountPanel()
+    await rows(wrapper)[1].trigger('click')
 
-    // Start with first operation selected
-    let selectedId = firstOp.operation_id
-    expect(selectedId).toBe('op-1')
-
-    // Change to second operation
-    selectedId = secondOp.operation_id
-    expect(selectedId).toBe('op-2')
-    expect(selectedId).not.toBe('op-1')
+    expect(detail(wrapper).find('.cancel-btn').exists()).toBe(false)
+    expect(detail(wrapper).find('.resume-btn').exists()).toBe(false)
+    expect(rows(wrapper)[1].find('.cancel-btn').exists()).toBe(false)
   })
 
-  it('should display operation details when selected', () => {
-    const operation = mockOperations[0]
+  it('passes cancel and resume from a list row without opening it', async () => {
+    const wrapper = mountPanel()
+    await rows(wrapper)[2].find('.cancel-btn').trigger('click')
+    await rows(wrapper)[2].find('.resume-btn').trigger('click')
 
-    expect(operation).toBeDefined()
-    expect(operation.operation_id).toBe('op-1')
-    expect(operation.name).toBe('Codebase Indexing')
-    expect(operation.progress).toBe(45)
-    expect(operation.current_step).toBe('Processing files...')
+    expect(wrapper.emitted('cancel')).toEqual([['op-3']])
+    expect(wrapper.emitted('resume')).toEqual([['op-3']])
+    expect(detail(wrapper).exists()).toBe(false)
   })
 
-  it('should show empty state when no operation selected', () => {
-    const selectedId: string | null = null
-    const selectedOperation = mockOperations.find(op => op.operation_id === (selectedId ?? ''))
+  it('passes a filter change and the clearing of it to its parent', async () => {
+    const wrapper = mountPanel()
+    await wrapper.find('.filter-select').setValue('running')
+    await wrapper.find('.clear-filters-btn').trigger('click')
 
-    expect(selectedOperation).toBeUndefined()
-    expect(selectedId).toBeNull()
+    expect(wrapper.emitted('update:filter')).toEqual([[{ status: 'running', operation_type: undefined, limit: 50 }]])
+    expect(wrapper.emitted('clear-filter')).toHaveLength(1)
   })
 
-  it('should support filter updates from OperationsList', () => {
-    const filter: OperationsFilter = {
-      status: 'running',
-      operation_type: 'codebase_indexing',
-      limit: 50
-    }
+  it('keeps the selected operation open, with its new values, when the list updates', async () => {
+    const wrapper = mountPanel()
+    await rows(wrapper)[0].trigger('click')
+    await wrapper.setProps({ operations: [{ ...running, progress: 50 }, completed] })
 
-    expect(filter.status).toBe('running')
-    expect(filter.operation_type).toBe('codebase_indexing')
-    expect(filter.limit).toBe(50)
+    expect(detail(wrapper).find('h3').text()).toBe('Codebase Indexing')
+    expect(detail(wrapper).text()).toContain('50%')
   })
 
-  it('should close detail pane when close event emitted', () => {
-    let selectedId: string | null = 'op-1'
-    expect(selectedId).not.toBeNull()
-
-    // Simulate close
-    selectedId = null
-    expect(selectedId).toBeNull()
+  it('shows the loading state instead of the table', () => {
+    const wrapper = mountPanel({ loading: true })
+    expect(wrapper.find('.loading-state').exists()).toBe(true)
+    expect(rows(wrapper)).toHaveLength(0)
   })
 
-  it('should handle cancel operation from detail pane', () => {
-    const operation = mockOperations[0]
-
-    // Operation must be in cancelable state
-    expect(['pending', 'running', 'paused']).toContain(operation.status)
-    expect(operation.operation_id).toBe('op-1')
-  })
-
-  it('should handle resume operation from detail pane', () => {
-    const operation = mockOperations[1] // Completed operation with resume capability
-
-    // Check if operation can be resumed
-    const canResume = operation.can_resume && ['failed', 'timeout', 'paused'].includes(operation.status)
-    // This operation is completed, so cannot resume even though can_resume is false
-    expect(canResume).toBe(false)
-  })
-
-  it('should handle refresh operation from detail pane', () => {
-    const operationId = 'op-1'
-    expect(operationId).toBe('op-1')
-
-    // Refresh should emit event with operation ID
-    const operation = mockOperations.find(op => op.operation_id === operationId)
-    expect(operation).toBeDefined()
-  })
-
-  it('should support clear filter action', () => {
-    const _filter: OperationsFilter = {
-      status: 'running',
-      operation_type: undefined,
-      limit: 50
-    }
-
-    // Simulate clearing filter
-    const clearedFilter: OperationsFilter = {
-      status: undefined,
-      operation_type: undefined,
-      limit: 50
-    }
-
-    expect(clearedFilter.status).toBeUndefined()
-    expect(clearedFilter.operation_type).toBeUndefined()
-  })
-
-  it('should maintain selection when operations list updates', () => {
-    const originalId = mockOperations[0].operation_id
-    const selectedId = originalId
-
-    // Simulate list update
-    mockOperations[0].progress = 50
-
-    expect(selectedId).toBe(originalId)
-    expect(mockOperations[0].progress).toBe(50)
-  })
-
-  it('should show loading state in list pane', () => {
-    const isLoading = true
-    expect(isLoading).toBe(true)
-  })
-
-  it('should display empty message when no operations', () => {
-    const emptyOps: Operation[] = []
-    expect(emptyOps.length).toBe(0)
+  it('shows the empty message it was given when there are no operations', () => {
+    const wrapper = mountPanel({ operations: [], totalCount: 0, emptyMessage: 'Nothing queued' })
+    expect(wrapper.find('.operations-list .empty-state').text()).toContain('Nothing queued')
   })
 })

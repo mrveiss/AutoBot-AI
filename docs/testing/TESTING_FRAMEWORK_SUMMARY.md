@@ -29,8 +29,7 @@ src/test/mocks/
 ### 4. **Test Utilities and Helpers**
 ```
 src/test/utils/
-├── test-utils.ts           # Component rendering utilities
-└── test-setup-helpers.ts   # Environment setup functions
+└── test-utils.ts           # Component rendering utilities
 ```
 
 ### 5. **Test Templates**
@@ -188,16 +187,6 @@ WebSocket connection to 'ws://localhost:8001/ws' failed
 
 // Manages fetch failures
 TypeError: Failed to fetch
-```
-
-### Test Configuration
-```typescript
-// src/test/config/test-config.ts
-- Backend status simulation
-- Real error scenario testing
-- Timeout handling
-- WebSocket connection mocking
-- API response mocking
 ```
 
 ## Expected Test Coverage Goals

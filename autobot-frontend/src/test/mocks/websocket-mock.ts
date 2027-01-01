@@ -164,7 +164,6 @@ export const WebSocketMessageType = {
   SYSTEM_STATUS: 'system_status',
   // Live Canvas envelope types (MVA-359 frozen contract)
   CANVAS_CELL: 'canvas_cell',
-  CANVAS_CANCEL: 'canvas_cancel',
   ERROR: 'error',
 } as const
 
@@ -172,28 +171,6 @@ export const WebSocketMessageType = {
 export const createMockChatMessage = (content: string, sender = 'assistant') =>
   createMockWebSocketEvent(WebSocketMessageType.CHAT_MESSAGE, {
     message: { content, sender, timestamp: Date.now() },
-  })
-
-export const createMockWorkflowUpdate = (workflowId: string, status: string, step?: number) =>
-  createMockWebSocketEvent(WebSocketMessageType.WORKFLOW_UPDATE, {
-    workflowId,
-    status,
-    currentStep: step,
-    timestamp: Date.now(),
-  })
-
-export const createMockTerminalOutput = (output: string, command?: string) =>
-  createMockWebSocketEvent(WebSocketMessageType.TERMINAL_OUTPUT, {
-    output,
-    command,
-    timestamp: Date.now(),
-  })
-
-export const createMockSystemStatus = (status: string, details?: unknown) =>
-  createMockWebSocketEvent(WebSocketMessageType.SYSTEM_STATUS, {
-    status,
-    details,
-    timestamp: Date.now(),
   })
 
 // WebSocket test utilities
@@ -283,13 +260,6 @@ export class WebSocketTestUtil {
       delta: null,
       state: 'error',
     })
-  }
-
-  expectCanvasCancelSent(cellId: string) {
-    const ws = this.getConnection()
-    expect(ws?.send).toHaveBeenCalledWith(
-      JSON.stringify({ type: WebSocketMessageType.CANVAS_CANCEL, cellId }),
-    )
   }
 
   simulateClose(code = 1000, reason = '') {

@@ -4,7 +4,7 @@ import { render, type RenderOptions } from '@testing-library/vue'
 import { createTestingPinia } from '@pinia/testing'
 import { createRouter, createMemoryHistory } from 'vue-router'
 import { createI18n } from 'vue-i18n'
-import { vi, type Mock } from 'vitest'
+import { vi } from 'vitest'
 import type { Component } from 'vue'
 
 // Minimal i18n instance for tests (vue-i18n 11 requires app.use(i18n))
@@ -128,18 +128,6 @@ export const createMockWorkflow = (overrides = {}) => ({
   ...overrides,
 })
 
-// Mock factory for terminal session data
-export const createMockTerminalSession = (overrides = {}) => ({
-  sessionId: `session_${Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('')}`,
-  title: 'Test Terminal Session',
-  connected: true,
-  hasRunningProcesses: false,
-  hasActiveProcess: false,
-  hasAutomatedWorkflow: false,
-  automationPaused: false,
-  ...overrides,
-})
-
 // Mock factory for settings data
 export const createMockSettings = (overrides = {}) => ({
   chat: {
@@ -158,95 +146,3 @@ export const createMockSettings = (overrides = {}) => ({
   },
   ...overrides,
 })
-
-// Helper to create mock functions with return values
-// Issue #156 Fix: Vitest Mock<T> requires 0-1 type arguments, not 2
-export const createMockFn = <T extends (...args: never[]) => unknown>(
-  returnValue?: ReturnType<T>
-): Mock<T> => {
-  const mockFn = vi.fn() as Mock<T>
-  if (returnValue !== undefined) {
-    mockFn.mockReturnValue(returnValue)
-  }
-  return mockFn
-}
-
-// Helper to create mock functions that resolve with values
-// Issue #156 Fix: Vitest Mock<T> requires 0-1 type arguments, not 2
-export const createMockAsyncFn = <T extends (...args: never[]) => Promise<unknown>>(
-  resolveValue?: Awaited<ReturnType<T>>
-): Mock<T> => {
-  const mockFn = vi.fn() as Mock<T>
-  if (resolveValue !== undefined) {
-    mockFn.mockResolvedValue(resolveValue)
-  }
-  return mockFn
-}
-
-// Helper to simulate user events with delays
-export const simulateTyping = async (element: HTMLElement, text: string, delay = 50) => {
-  for (const char of text) {
-    element.dispatchEvent(new KeyboardEvent('keydown', { key: char }))
-    element.dispatchEvent(new KeyboardEvent('keyup', { key: char }))
-    if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
-      element.value += char
-      element.dispatchEvent(new Event('input', { bubbles: true }))
-    }
-    await new Promise(resolve => setTimeout(resolve, delay))
-  }
-}
-
-// Helper to wait for element to appear
-export const waitForElement = async (
-  selector: string,
-  container: HTMLElement = document.body,
-  timeout = 5000
-): Promise<HTMLElement> => {
-  return new Promise((resolve, reject) => {
-    const startTime = Date.now()
-
-    const checkElement = () => {
-      const element = container.querySelector(selector) as HTMLElement
-      if (element) {
-        resolve(element)
-        return
-      }
-
-      if (Date.now() - startTime > timeout) {
-        reject(new Error(`Element with selector "${selector}" not found within ${timeout}ms`))
-        return
-      }
-
-      setTimeout(checkElement, 100)
-    }
-
-    checkElement()
-  })
-}
-
-// Helper to wait for condition to be true
-export const waitForCondition = async (
-  condition: () => boolean,
-  timeout = 5000,
-  interval = 100
-): Promise<void> => {
-  return new Promise((resolve, reject) => {
-    const startTime = Date.now()
-
-    const checkCondition = () => {
-      if (condition()) {
-        resolve()
-        return
-      }
-
-      if (Date.now() - startTime > timeout) {
-        reject(new Error(`Condition not met within ${timeout}ms`))
-        return
-      }
-
-      setTimeout(checkCondition, interval)
-    }
-
-    checkCondition()
-  })
-}

@@ -1,416 +1,303 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Service Worker Unit Tests
- *
- * Tests for Issue #4041: Service Worker caching strategy implementation
- * Verifies cache-first, network-first strategies, expiration, and offline fallback
+ * The service worker the app registers, public/service-worker.js, run in a fake
+ * worker scope (#4015, #4041, #24445). The file is served as it is, so the test
+ * evaluates that file and drives its event listeners.
  */
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { runInNewContext } from 'node:vm'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-import { describe, it, expect } from 'vitest'
+const read = (path: string) => readFileSync(resolve(__dirname, '..', path), 'utf-8')
+const ORIGIN = 'https://app.example'
+const DAY = 24 * 60 * 60 * 1000
+const MINUTE = 60 * 1000
 
-describe('Service Worker - Caching Strategies', () => {
-  describe('Cache Constants', () => {
-    it('should define cache version correctly', () => {
-      const CACHE_VERSION = 'v1'
-      expect(CACHE_VERSION).toBe('v1')
-    })
+type Key = string | { url: string }
+const keyOf = (key: Key) => (typeof key === 'string' ? key : key.url)
 
-    it('should define cache names with version', () => {
-      const CACHE_VERSION = 'v1'
-      const STATIC_CACHE = `autobot-static-${CACHE_VERSION}`
-      const API_CACHE = `autobot-api-${CACHE_VERSION}`
-      const DYNAMIC_CACHE = `autobot-dynamic-${CACHE_VERSION}`
+class FakeCache {
+  entries = new Map<string, Response>()
+  added: string[] = []
+  addAll = async (urls: string[]) => {
+    this.added.push(...urls)
+    for (const url of urls) this.entries.set(url, new Response(url))
+  }
+  match = async (key: Key) => this.entries.get(keyOf(key))?.clone()
+  put = async (key: Key, response: Response) => {
+    this.entries.set(keyOf(key), response)
+  }
+  delete = async (key: Key) => this.entries.delete(keyOf(key))
+  keys = async () => [...this.entries.keys()].map((url) => ({ url }))
+}
 
-      expect(STATIC_CACHE).toBe('autobot-static-v1')
-      expect(API_CACHE).toBe('autobot-api-v1')
-      expect(DYNAMIC_CACHE).toBe('autobot-dynamic-v1')
-    })
-
-    it('should define cache expiration as 24 hours', () => {
-      const CACHE_EXPIRATION_TIME = 24 * 60 * 60 * 1000
-      expect(CACHE_EXPIRATION_TIME).toBe(86400000)
-    })
-  })
-
-  describe('URL Classification Functions', () => {
-    const isCacheableUrl = (url: string): boolean => {
-      const NO_CACHE_PATTERNS = [
-        /\/api\/events\//,
-        /\/api\/auth\//,
-        /\/api\/sessions\/[^/]+\/sync/
-      ]
-      return !NO_CACHE_PATTERNS.some(pattern => pattern.test(url))
+class FakeCaches {
+  store = new Map<string, FakeCache>()
+  cache(name: string) {
+    if (!this.store.has(name)) this.store.set(name, new FakeCache())
+    return this.store.get(name)!
+  }
+  open = async (name: string) => this.cache(name)
+  keys = async () => [...this.store.keys()]
+  delete = async (name: string) => this.store.delete(name)
+  match = async (key: Key) => {
+    for (const cache of this.store.values()) {
+      const hit = await cache.match(key)
+      if (hit) return hit
     }
+    return undefined
+  }
+}
 
-    const isApiUrl = (url: string): boolean => {
-      return url.includes('/api/')
-    }
+type Handler = (event: Record<string, unknown>) => void
+const settle = () => new Promise((done) => setTimeout(done, 0))
 
-    const isStaticAsset = (url: string): boolean => {
-      const STATIC_ASSET_PATTERNS = [
-        /\.(js|css|woff|woff2|ttf|eot|svg)(\?.*)?$/,
-        /\.(png|jpg|jpeg|gif|webp|ico)(\?.*)?$/,
-        /\/fonts\//,
-        /\/assets\//
-      ]
-      return STATIC_ASSET_PATTERNS.some(pattern => pattern.test(url))
-    }
+function startWorker() {
+  const handlers = new Map<string, Handler>()
+  const caches = new FakeCaches()
+  const network = vi.fn<(request: { url: string }) => Promise<Response>>()
+  network.mockImplementation(async () => new Response('from network'))
+  const self = {
+    addEventListener: (type: string, handler: Handler) => handlers.set(type, handler),
+    skipWaiting: vi.fn(),
+    clients: { claim: vi.fn() },
+    location: { origin: ORIGIN },
+    registration: { showNotification: vi.fn() },
+  }
+  const context = { self, caches, fetch: network, Response, Headers, URL, Date, console: { log: () => {} } }
+  runInNewContext(read('public/service-worker.js'), context)
 
-    describe('isCacheableUrl', () => {
-      it('should return false for event API endpoints', () => {
-        expect(isCacheableUrl('/api/events/stream')).toBe(false)
-      })
-
-      it('should return false for auth API endpoints', () => {
-        expect(isCacheableUrl('/api/auth/login')).toBe(false)
-      })
-
-      it('should return false for sync endpoints', () => {
-        expect(isCacheableUrl('/api/sessions/123/sync')).toBe(false)
-      })
-
-      it('should return true for cacheable endpoints', () => {
-        expect(isCacheableUrl('/api/knowledge/search')).toBe(true)
-      })
+  /** Dispatch one event and wait for what the worker handed to it. */
+  async function dispatch(type: string, extra: Record<string, unknown> = {}) {
+    const pending: Promise<unknown>[] = []
+    let answer: Promise<Response> | undefined
+    handlers.get(type)!({
+      waitUntil: (work: Promise<unknown>) => pending.push(work),
+      respondWith: (response: Promise<Response>) => {
+        answer = Promise.resolve(response)
+      },
+      ...extra,
     })
+    await Promise.all(pending)
+    const response = await answer
+    await settle()
+    return response
+  }
 
-    describe('isApiUrl', () => {
-      it('should identify API endpoints', () => {
-        expect(isApiUrl('/api/knowledge/search')).toBe(true)
-        expect(isApiUrl('/api/config')).toBe(true)
-      })
+  const request = (path: string, init: { method?: string; mode?: string } = {}) =>
+    dispatch('fetch', { request: { url: `${ORIGIN}${path}`, method: 'GET', mode: 'cors', ...init } })
 
-      it('should return false for non-API URLs', () => {
-        expect(isApiUrl('/index.html')).toBe(false)
-        expect(isApiUrl('/assets/style.css')).toBe(false)
-      })
-    })
+  const seed = (cacheName: string, path: string, body: string, age: number) =>
+    caches.cache(cacheName).put(`${ORIGIN}${path}`, new Response(body, { headers: { 'X-Cache-Time': `${Date.now() - age}` } }))
 
-    describe('isStaticAsset', () => {
-      it('should identify JavaScript assets', () => {
-        expect(isStaticAsset('/js/app.js')).toBe(true)
-        expect(isStaticAsset('/assets/chunk-abc123.js?v=1')).toBe(true)
-      })
+  const cached = (cacheName: string, path: string) => caches.cache(cacheName).entries.get(`${ORIGIN}${path}`)
 
-      it('should identify CSS assets', () => {
-        expect(isStaticAsset('/css/style.css')).toBe(true)
-        expect(isStaticAsset('/assets/style-xyz789.css')).toBe(true)
-      })
+  return { self, caches, network, dispatch, request, seed, cached }
+}
 
-      it('should identify image assets', () => {
-        expect(isStaticAsset('/logo.png')).toBe(true)
-        expect(isStaticAsset('/images/icon.webp')).toBe(true)
-        expect(isStaticAsset('/favicon.ico')).toBe(true)
-      })
+const offline = () => Promise.reject(new Error('offline'))
 
-      it('should identify font assets', () => {
-        expect(isStaticAsset('/fonts/inter.woff2')).toBe(true)
-        expect(isStaticAsset('/fonts/fa-brands.ttf')).toBe(true)
-      })
-
-      it('should return false for non-static assets', () => {
-        expect(isStaticAsset('/index.html')).toBe(false)
-        expect(isStaticAsset('/api/knowledge')).toBe(false)
-      })
-    })
-  })
-
-  describe('Cache Expiration Logic', () => {
-    const isCacheExpired = (timestamp: number): boolean => {
-      const CACHE_EXPIRATION_TIME = 24 * 60 * 60 * 1000
-      return Date.now() - timestamp > CACHE_EXPIRATION_TIME
-    }
-
-    it('should not mark recent cache (1 second ago) as expired', () => {
-      const recentTimestamp = Date.now() - 1000
-      expect(isCacheExpired(recentTimestamp)).toBe(false)
-    })
-
-    it('should not mark cache from 12 hours ago as expired', () => {
-      const timestamp12hAgo = Date.now() - 12 * 60 * 60 * 1000
-      expect(isCacheExpired(timestamp12hAgo)).toBe(false)
-    })
-
-    it('should not mark cache from 23 hours ago as expired', () => {
-      const timestamp23hAgo = Date.now() - 23 * 60 * 60 * 1000
-      expect(isCacheExpired(timestamp23hAgo)).toBe(false)
-    })
-
-    it('should mark cache from well beyond 24 hours as expired', () => {
-      const timestamp25hAgo = Date.now() - 25 * 60 * 60 * 1000
-      expect(isCacheExpired(timestamp25hAgo)).toBe(true)
-    })
-
-    it('should mark cache from 48 hours ago as expired', () => {
-      const timestamp48hAgo = Date.now() - 48 * 60 * 60 * 1000
-      expect(isCacheExpired(timestamp48hAgo)).toBe(true)
-    })
-  })
-
-  describe('Precache URLs Configuration', () => {
-    it('should include all critical URLs in precache list', () => {
-      const PRECACHE_URLS = [
-        '/',
-        '/index.html',
-        '/manifest.json',
-        '/favicon.ico',
-        '/offline.html'
-      ]
-
-      expect(PRECACHE_URLS).toContain('/')
-      expect(PRECACHE_URLS).toContain('/index.html')
-      expect(PRECACHE_URLS).toContain('/manifest.json')
-      expect(PRECACHE_URLS).toContain('/favicon.ico')
-      expect(PRECACHE_URLS).toContain('/offline.html')
-      expect(PRECACHE_URLS).toHaveLength(5)
-    })
-  })
-
-  describe('No-Cache API Patterns', () => {
-    const NO_CACHE_PATTERNS = [
-      /\/api\/events\//,
-      /\/api\/auth\//,
-      /\/api\/sessions\/[^/]+\/sync/
-    ]
-
-    it('should define patterns for non-cacheable endpoints', () => {
-      expect(NO_CACHE_PATTERNS).toHaveLength(3)
-    })
-
-    it('should match event endpoints', () => {
-      expect(NO_CACHE_PATTERNS[0].test('/api/events/stream')).toBe(true)
-    })
-
-    it('should match auth endpoints', () => {
-      expect(NO_CACHE_PATTERNS[1].test('/api/auth/login')).toBe(true)
-    })
-
-    it('should match sync endpoints', () => {
-      expect(NO_CACHE_PATTERNS[2].test('/api/sessions/xyz/sync')).toBe(true)
-    })
-  })
-
-  describe('Cacheable API Patterns', () => {
-    const CACHEABLE_API_PATTERNS = [
-      /\/api\/knowledge\//,
-      /\/api\/templates\//,
-      /\/api\/config\//
-    ]
-
-    it('should define cacheable API patterns', () => {
-      expect(CACHEABLE_API_PATTERNS).toHaveLength(3)
-    })
-
-    it('should include knowledge endpoints', () => {
-      expect(CACHEABLE_API_PATTERNS[0].test('/api/knowledge/search')).toBe(true)
-    })
-
-    it('should include template endpoints', () => {
-      expect(CACHEABLE_API_PATTERNS[1].test('/api/templates/list')).toBe(true)
-    })
-
-    it('should include config endpoints', () => {
-      expect(CACHEABLE_API_PATTERNS[2].test('/api/config/get')).toBe(true)
-    })
-  })
+let worker: ReturnType<typeof startWorker>
+beforeEach(() => {
+  worker = startWorker()
 })
 
-describe('Service Worker - Registration', () => {
-  it('should register service worker from /service-worker.ts', () => {
-    const swPath = '/service-worker.ts'
-    const isDev = false
-    const registerPath = swPath + (!isDev ? `?v=${Date.now()}` : '')
-
-    expect(registerPath).toContain('/service-worker.ts')
-    expect(registerPath).toMatch(/\?v=\d+/)
-  })
-
-  it('should use production cache-busting in production', () => {
-    const _isDev = false
-    const timestamp = Date.now()
-    const swPath = `/service-worker.ts?v=${timestamp}`
-
-    expect(swPath).toContain('?v=')
-  })
-
-  it('should skip cache-busting in development', () => {
-    const isDev = true
-    const swPath = '/service-worker.ts' + (isDev ? '' : `?v=${Date.now()}`)
-
-    expect(swPath).toBe('/service-worker.ts')
-  })
-
-  it('should have scope set to root', () => {
-    const scope = '/'
-    expect(scope).toBe('/')
-  })
-
-  it('should register in load event', () => {
-    const loadEventName = 'load'
-    expect(loadEventName).toBe('load')
-  })
-
-  it('should check for updates every 60 seconds', () => {
-    const updateCheckInterval = 60000
-    expect(updateCheckInterval).toBe(60000)
-  })
-})
-
-describe('Service Worker - Offline Support', () => {
-  it('should have offline.html fallback page', () => {
-    const offlinePageUrl = '/offline.html'
-    expect(offlinePageUrl).toContain('offline.html')
-  })
-
-  it('should handle navigation mode requests', () => {
-    const navigateMode = 'navigate'
-    expect(navigateMode).toBe('navigate')
-  })
-
-  it('should return offline response for failed navigation', () => {
-    const offlineResponse = {
-      error: 'offline',
-      message: 'Service temporarily unavailable. Please check your connection.'
-    }
-
-    expect(offlineResponse.error).toBe('offline')
-    expect(offlineResponse.message).toContain('unavailable')
-  })
-})
-
-describe('Service Worker - Manifest Configuration', () => {
-  it('should have manifest.json in precache URLs', () => {
-    const PRECACHE_URLS = [
+describe('Service Worker - install and activate', () => {
+  it('precaches the shell and the offline page, and activates at once', async () => {
+    await worker.dispatch('install')
+    expect(worker.caches.cache('autobot-static-v1').added).toEqual([
       '/',
       '/index.html',
       '/manifest.json',
       '/favicon.ico',
-      '/offline.html'
-    ]
-    expect(PRECACHE_URLS).toContain('/manifest.json')
+      '/offline.html',
+    ])
+    expect(worker.self.skipWaiting).toHaveBeenCalled()
   })
 
-  it('should reference manifest in HTML', () => {
-    const manifestLink = 'rel="manifest" href="/manifest.json"'
-    expect(manifestLink).toContain('manifest')
-    expect(manifestLink).toContain('manifest.json')
-  })
-
-  it('should have manifest display mode', () => {
-    const display = 'standalone'
-    expect(display).toBe('standalone')
-  })
-
-  it('should have manifest scope', () => {
-    const scope = '/'
-    expect(scope).toBe('/')
-  })
-})
-
-describe('Service Worker - Message Handling', () => {
-  it('should handle SKIP_WAITING message type', () => {
-    const messageType = 'SKIP_WAITING'
-    expect(messageType).toBe('SKIP_WAITING')
-  })
-
-  it('should handle CLEAR_CACHES message type', () => {
-    const messageType = 'CLEAR_CACHES'
-    expect(messageType).toBe('CLEAR_CACHES')
-  })
-
-  it('should handle CLEANUP_EXPIRED message type', () => {
-    const messageType = 'CLEANUP_EXPIRED'
-    expect(messageType).toBe('CLEANUP_EXPIRED')
-  })
-
-  it('should respond with CLEANUP_COMPLETE message', () => {
-    const responseType = 'CLEANUP_COMPLETE'
-    expect(responseType).toBe('CLEANUP_COMPLETE')
-  })
-})
-
-describe('Service Worker - Issue #4041 Requirements', () => {
-  it('should implement cache-first strategy for static assets', () => {
-    // Static assets: JS, CSS, fonts, images use cache-first
-    // Check cache first, fallback to network
-    const strategy = 'cache-first'
-    const applicableTo = ['js', 'css', 'fonts', 'images']
-
-    expect(strategy).toBeDefined()
-    expect(applicableTo).toHaveLength(4)
-    expect(applicableTo).toContain('js')
-  })
-
-  it('should implement network-first strategy for API calls', () => {
-    // API calls use network-first
-    // Try network first, fallback to cache for offline support
-    const strategy = 'network-first'
-    const applicableTo = ['api']
-
-    expect(strategy).toBeDefined()
-    expect(applicableTo).toContain('api')
-  })
-
-  it('should implement 24-hour cache expiration', () => {
-    const expirationHours = 24
-    const expirationSeconds = 24 * 60 * 60
-    const expirationMs = 24 * 60 * 60 * 1000
-
-    expect(expirationHours).toBe(24)
-    expect(expirationSeconds).toBe(86400)
-    expect(expirationMs).toBe(86400000)
-  })
-
-  it('should provide offline fallback page', () => {
-    const offlinePageUrl = '/offline.html'
-    const htmlFile = 'offline.html'
-
-    expect(offlinePageUrl).toContain(htmlFile)
-  })
-
-  it('should support static asset caching', () => {
-    const assetPatterns = [
-      'js', 'css', 'woff', 'woff2', 'ttf', 'eot', 'svg',
-      'png', 'jpg', 'jpeg', 'gif', 'webp', 'ico'
-    ]
-
-    expect(assetPatterns).toContain('js')
-    expect(assetPatterns).toContain('css')
-    expect(assetPatterns).toContain('png')
-  })
-
-  it('should support API response caching', () => {
-    const cacheableApis = [
-      '/api/knowledge/',
-      '/api/templates/',
-      '/api/config/'
-    ]
-
-    expect(cacheableApis).toHaveLength(3)
-  })
-
-  it('should prevent caching of real-time endpoints', () => {
-    const noCacheApis = [
-      '/api/events/',
-      '/api/auth/',
-      '/api/sessions/'
-    ]
-
-    expect(noCacheApis).toHaveLength(3)
-  })
-
-  it('should complete all Issue #4041 requirements', () => {
-    const requirements = {
-      'cache-first-for-static-assets': true,
-      'network-first-for-api-calls': true,
-      'offline-fallback-page': true,
-      'cache-expiration-24h': true,
-      'service-worker-registration': true,
-      'manifest-pwa': true
+  it('drops caches of other versions and keeps its own three', async () => {
+    for (const name of ['autobot-static-v0', 'autobot-static-v1', 'autobot-api-v1', 'autobot-analytics-v1']) {
+      worker.caches.cache(name)
     }
+    await worker.dispatch('activate')
 
-    const met = Object.values(requirements).filter(v => v).length
-    expect(met).toBe(6)
+    expect([...worker.caches.store.keys()].sort()).toEqual([
+      'autobot-analytics-v1',
+      'autobot-api-v1',
+      'autobot-static-v1',
+    ])
+    expect(worker.self.clients.claim).toHaveBeenCalled()
+  })
+
+  it.each([
+    ['autobot-static-v1', DAY],
+    ['autobot-analytics-v1', 5 * MINUTE],
+    ['autobot-api-v1', 2 * MINUTE],
+  ])('removes from %s only what is older than its expiry', async (cacheName, maxAge) => {
+    await worker.seed(cacheName, '/young', 'young', maxAge - 30 * 1000)
+    await worker.seed(cacheName, '/old', 'old', maxAge + 30 * 1000)
+    await worker.dispatch('activate')
+
+    expect(worker.cached(cacheName, '/young')).toBeDefined()
+    expect(worker.cached(cacheName, '/old')).toBeUndefined()
+  })
+})
+
+describe('Service Worker - requests it does not cache', () => {
+  it('leaves requests other than GET to the browser', async () => {
+    expect(await worker.request('/api/knowledge/search', { method: 'POST' })).toBeUndefined()
+    expect(worker.network).not.toHaveBeenCalled()
+  })
+
+  it.each(['/api/auth/login', '/api/events/stream', '/api/sessions/123/sync', '/api/ws/live'])(
+    'goes to the network for %s and stores nothing',
+    async (path) => {
+      const response = await worker.request(path)
+      expect(await response!.text()).toBe('from network')
+      expect(await worker.caches.match(`${ORIGIN}${path}`)).toBeUndefined()
+    },
+  )
+
+  it('answers 503, or the offline page for a navigation, when such a request fails', async () => {
+    await worker.dispatch('install')
+    worker.network.mockImplementation(offline)
+
+    expect((await worker.request('/api/auth/me'))!.status).toBe(503)
+    const page = await worker.request('/api/auth/sso', { mode: 'navigate' })
+    expect(await page!.text()).toBe('/offline.html')
+  })
+})
+
+describe('Service Worker - cache-first static assets', () => {
+  it.each([
+    '/js/app.js',
+    '/assets/chunk-abc123.js?v=1',
+    '/css/style.css',
+    '/logo.png',
+    '/images/icon.webp',
+    '/favicon.ico',
+    '/photo.jpg',
+    '/photo.jpeg',
+    '/anim.gif',
+    '/icons.svg',
+    '/fonts/inter.woff2',
+    '/f/a.woff',
+    '/f/fa-brands.ttf',
+    '/f/a.eot',
+    '/assets/readme',
+  ])('stores %s in the static cache', async (path) => {
+    await worker.request(path)
+    expect(worker.cached('autobot-static-v1', path)).toBeDefined()
+    expect(worker.cached('autobot-api-v1', path)).toBeUndefined()
+  })
+
+  it('answers from the cache without the network for 24 hours, then fetches again', async () => {
+    await worker.seed('autobot-static-v1', '/app.js', 'cached', DAY - MINUTE)
+    expect(await (await worker.request('/app.js'))!.text()).toBe('cached')
+    expect(worker.network).not.toHaveBeenCalled()
+
+    await worker.seed('autobot-static-v1', '/app.js', 'stale', DAY + MINUTE)
+    expect(await (await worker.request('/app.js'))!.text()).toBe('from network')
+  })
+})
+
+describe('Service Worker - analytics, stale while revalidate', () => {
+  it.each(['/api/analytics/summary', '/api/metrics/now', '/api/reports/1'])(
+    'answers %s from a fresh cache and refreshes it behind',
+    async (path) => {
+      await worker.seed('autobot-analytics-v1', path, 'cached', MINUTE)
+      expect(await (await worker.request(path))!.text()).toBe('cached')
+      expect(await worker.cached('autobot-analytics-v1', path)!.clone().text()).toBe('from network')
+    },
+  )
+
+  it('waits for the network after 5 minutes, and falls back to the old answer offline', async () => {
+    await worker.seed('autobot-analytics-v1', '/api/metrics/now', 'stale', 6 * MINUTE)
+    expect(await (await worker.request('/api/metrics/now'))!.text()).toBe('from network')
+
+    await worker.seed('autobot-analytics-v1', '/api/metrics/now', 'stale', 6 * MINUTE)
+    worker.network.mockImplementation(offline)
+    expect(await (await worker.request('/api/metrics/now'))!.text()).toBe('stale')
+  })
+})
+
+describe('Service Worker - network-first API calls', () => {
+  it.each(['/api/knowledge/search', '/api/templates/list', '/api/config/get'])(
+    'asks the network for %s and stores the answer',
+    async (path) => {
+      await worker.seed('autobot-api-v1', path, 'cached', 0)
+      expect(await (await worker.request(path))!.text()).toBe('from network')
+      expect(await worker.cached('autobot-api-v1', path)!.clone().text()).toBe('from network')
+    },
+  )
+
+  it('does not store an answer that is not 200', async () => {
+    worker.network.mockImplementation(async () => new Response('no', { status: 500 }))
+    expect((await worker.request('/api/config/get'))!.status).toBe(500)
+    expect(worker.cached('autobot-api-v1', '/api/config/get')).toBeUndefined()
+  })
+
+  it('falls back to the cached answer when the network fails', async () => {
+    await worker.seed('autobot-api-v1', '/api/knowledge/list', 'cached', 10 * MINUTE)
+    worker.network.mockImplementation(offline)
+    expect(await (await worker.request('/api/knowledge/list'))!.text()).toBe('cached')
+  })
+
+  it('answers with an offline body, or the offline page for a navigation, with nothing cached', async () => {
+    await worker.dispatch('install')
+    worker.network.mockImplementation(offline)
+
+    const response = await worker.request('/api/knowledge/list')
+    expect(response!.status).toBe(503)
+    expect(await response!.json()).toEqual({ error: 'offline', message: 'Service temporarily unavailable' })
+    const page = await worker.request('/knowledge', { mode: 'navigate' })
+    expect(await page!.text()).toBe('/offline.html')
+  })
+})
+
+describe('Service Worker - messages from the page', () => {
+  it('activates on SKIP_WAITING', async () => {
+    await worker.dispatch('message', { data: { type: 'SKIP_WAITING' } })
+    expect(worker.self.skipWaiting).toHaveBeenCalled()
+  })
+
+  it('deletes every cache on CLEAR_CACHES', async () => {
+    worker.caches.cache('autobot-static-v1')
+    worker.caches.cache('something-else')
+    await worker.dispatch('message', { data: { type: 'CLEAR_CACHES' } })
+    expect(worker.caches.store.size).toBe(0)
+  })
+
+  it('removes expired entries on CLEANUP_EXPIRED and replies CLEANUP_COMPLETE', async () => {
+    await worker.seed('autobot-api-v1', '/old', 'old', 3 * MINUTE)
+    const port = { postMessage: vi.fn() }
+    await worker.dispatch('message', { data: { type: 'CLEANUP_EXPIRED' }, ports: [port] })
+
+    expect(worker.cached('autobot-api-v1', '/old')).toBeUndefined()
+    expect(port.postMessage.mock.calls[0][0]).toEqual({ type: 'CLEANUP_COMPLETE' })
+  })
+})
+
+// Source checks: main.ts starts the whole app when imported, so it is read, not run.
+describe('Service Worker - registration and manifest', () => {
+  const main = read('src/main.ts')
+
+  it('registers /service-worker.js for the whole origin on load, busting the cache outside dev', () => {
+    expect(main).toMatch(/window\.addEventListener\('load'/)
+    expect(main).toMatch(
+      /serviceWorker\.register\(\s*'\/service-worker\.js' \+ \(import\.meta\.env\.DEV \? '' : `\?v=\$\{Date\.now\(\)\}`\),\s*\{ scope: '\/' \}/,
+    )
+  })
+
+  it('checks for a new worker every 60 seconds', () => {
+    expect(main).toMatch(/registration\.update\(\)[\s\S]{0,120}\}, 60000\)/)
+  })
+
+  it('links a standalone manifest scoped to the root, and ships the offline page', () => {
+    expect(read('index.html')).toContain('<link rel="manifest" href="/manifest.json" />')
+    expect(JSON.parse(read('public/manifest.json'))).toMatchObject({ display: 'standalone', scope: '/' })
+    expect(read('public/offline.html')).toContain('<!DOCTYPE html>')
   })
 })
