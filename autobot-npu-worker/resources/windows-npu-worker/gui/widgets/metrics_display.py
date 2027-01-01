@@ -121,7 +121,7 @@ class MetricsDisplay(QWidget):
 
         for row, (model_name, model_info) in enumerate(loaded_models.items()):
             self.model_table.setItem(row, 0, QTableWidgetItem(model_name))
-            self.model_table.setItem(row, 1, QTableWidgetItem(model_info.get("device", "Unknown")))
+            self.model_table.setItem(row, 1, QTableWidgetItem(model_info.get("device") or "Unknown"))
             self.model_table.setItem(row, 2, QTableWidgetItem(str(model_info.get("estimated_size_mb", 0))))
             self.model_table.setItem(row, 3, QTableWidgetItem(model_info.get("precision", "Unknown")))
             self.model_table.setItem(row, 4, QTableWidgetItem(model_info.get("last_used", "Never")))

@@ -13,8 +13,9 @@
 #   # Enable TLS on all services
 #   ansible-playbook -i inventory.yml enable-tls.yml
 #
-#   # Enable TLS with custom certificate paths
-#   ansible-playbook -i inventory.yml enable-tls.yml -e "tls_cert_dir=/custom/path"
+#   # Certificates in a folder of your own: set autobot_tls_remote_cert_dir for the node in your inventory
+#   # (host_vars or group_vars). It is the one setting for that folder, read by this playbook, the shared .env
+#   # and backend.env on every later run. -e tls_cert_dir is refused: backend.env does not read it (#24268).
 #
 # Prerequisites:
 #   1. Generate certificates: python -m src.pki.setup
@@ -43,8 +44,19 @@
           via the SLM API) before enabling TLS.
         success_msg: "{{ inventory_hostname }} resolves to {{ ansible_host }}"
 
+    # #24268: ``-e tls_cert_dir`` outranks the play variable, and backend.env never reads it.
+    - name: "Refuse -e tls_cert_dir (#24268)"
+      ansible.builtin.assert:
+        that:
+          - tls_cert_dir == node_tls_cert_dir
+        fail_msg: >-
+          tls_cert_dir is not a setting: backend.env does not read it. Set autobot_tls_remote_cert_dir for
+          {{ inventory_hostname }} in your inventory instead.
+        quiet: true
+
   vars:
-    tls_cert_dir: "{{ autobot_tls_remote_cert_dir | default('/etc/autobot/certs') }}"
+    node_tls_cert_dir: "{{ autobot_tls_remote_cert_dir | default('/etc/autobot/certs') }}"
+    tls_cert_dir: "{{ node_tls_cert_dir }}"  # not a setting: the pre_tasks refuse another value
     frontend_tls_enabled: true
     frontend_tls_port: 443
     frontend_tls_cert: "{{ tls_cert_dir }}/server-cert.pem"
@@ -119,8 +131,8 @@
           {{ slm_site_text | regex_findall('(?m)^[ \t]*ssl_certificate[ \t]+([^;]+);') | unique | list }}
       when: not frontend_sites.results[0].stat.exists
 
-    # The frontend role writes this site again from autobot_tls_remote_cert_dir. Set that too when the certificates
-    # stay in a folder of their own; tls_cert_dir alone lasts until the role's next run.
+    # The frontend role writes this site again from autobot_tls_remote_cert_dir, the one setting for a folder of
+    # your own (see the header).
     - name: Put the certificate into the frontend's nginx site, or leave the site as it was (#23862)
       block:
         - name: Read the frontend's nginx site
@@ -229,8 +241,19 @@
           via the SLM API) before enabling TLS.
         success_msg: "{{ inventory_hostname }} resolves to {{ ansible_host }}"
 
+    # #24268: ``-e tls_cert_dir`` outranks the play variable, and backend.env never reads it.
+    - name: "Refuse -e tls_cert_dir (#24268)"
+      ansible.builtin.assert:
+        that:
+          - tls_cert_dir == node_tls_cert_dir
+        fail_msg: >-
+          tls_cert_dir is not a setting: backend.env does not read it. Set autobot_tls_remote_cert_dir for
+          {{ inventory_hostname }} in your inventory instead.
+        quiet: true
+
   vars:
-    tls_cert_dir: "{{ autobot_tls_remote_cert_dir | default('/etc/autobot/certs') }}"
+    node_tls_cert_dir: "{{ autobot_tls_remote_cert_dir | default('/etc/autobot/certs') }}"
+    tls_cert_dir: "{{ node_tls_cert_dir }}"  # not a setting: the pre_tasks refuse another value
     backend_tls_enabled: true
     backend_tls_port: 8443
 
@@ -304,8 +327,19 @@
           via the SLM API) before enabling TLS.
         success_msg: "{{ inventory_hostname }} resolves to {{ ansible_host }}"
 
+    # #24268: ``-e tls_cert_dir`` outranks the play variable, and backend.env never reads it.
+    - name: "Refuse -e tls_cert_dir (#24268)"
+      ansible.builtin.assert:
+        that:
+          - tls_cert_dir == node_tls_cert_dir
+        fail_msg: >-
+          tls_cert_dir is not a setting: backend.env does not read it. Set autobot_tls_remote_cert_dir for
+          {{ inventory_hostname }} in your inventory instead.
+        quiet: true
+
   vars:
-    tls_cert_dir: "{{ autobot_tls_remote_cert_dir | default('/etc/autobot/certs') }}"
+    node_tls_cert_dir: "{{ autobot_tls_remote_cert_dir | default('/etc/autobot/certs') }}"
+    tls_cert_dir: "{{ node_tls_cert_dir }}"  # not a setting: the pre_tasks refuse another value
     redis_tls_port: 6380
 
   tasks:
