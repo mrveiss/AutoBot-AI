@@ -72,6 +72,12 @@ async function saveConfig(): Promise<void> {
   }
 }
 
+// #24399: the role marks each node whose venv torch is not the pinned one, where it installed nothing.
+function torchNotPinnedNodes(output: string | null | undefined): string {
+  const marks = (output ?? '').matchAll(/TTS_TORCH_NOT_PINNED\[([^\]]+)\]/g)
+  return [...new Set([...marks].map((mark) => mark[1]))].join(', ')
+}
+
 async function applyToNodes(): Promise<void> {
   if (hasUnsavedChanges.value) {
     error.value = t('settings.admin.ttsWorkerSettings.saveBeforeApply')
@@ -84,7 +90,10 @@ async function applyToNodes(): Promise<void> {
     if (resp.success) {
       showSuccessMsg(t('settings.admin.ttsWorkerSettings.applied', { count: resp.node_count }))
     } else {
-      error.value = resp.message || t('settings.admin.ttsWorkerSettings.applyFailed')
+      const nodes = torchNotPinnedNodes(resp.output)
+      error.value = nodes
+        ? t('settings.admin.ttsWorkerSettings.torchNotPinned', { nodes })
+        : resp.message || t('settings.admin.ttsWorkerSettings.applyFailed')
     }
   } catch (e: unknown) {
     error.value = autobotApiErrorMessage(e, t('settings.admin.ttsWorkerSettings.failedToApply'))

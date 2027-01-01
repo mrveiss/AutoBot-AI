@@ -37,7 +37,7 @@ def _all_tasks(tasks: list[dict]) -> list[dict]:
 
 
 def _task(prefix: str) -> dict:
-    tasks = _all_tasks(_task_file(_PACKAGES.name))
+    tasks = _all_tasks(_task_file(_PACKAGES.name) + _task_file("torch_versions.yml"))
     found = [t for t in tasks if str(t.get("name", "")).startswith(prefix)]
     assert len(found) == 1, f"expected one task starting {prefix!r}, found {len(found)}"
     return found[0]
@@ -255,6 +255,40 @@ def test_the_watermark_packages_are_not_installed_beside_a_kept_torch_and_the_ru
     assert install["when"] == ["tts_watermark_enabled | bool", "tts_torch_pin_held | bool"]
     assert said["when"] == ["tts_watermark_enabled | bool", "not tts_torch_pin_held | bool"]
     assert "not started or restarted" in said["ansible.builtin.debug"]["msg"]
+
+
+@pytest.mark.parametrize(
+    ("installed", "installs"),
+    [("2.14.1+cu132", True), ("2.14.1+cpu", True), ("2.14.1", True), ("2.13.0+cu132", False), ("", False)],
+    ids=["pinned-cuda", "pinned-cpu", "pinned-bare", "other-version", "no-torch"],
+)
+def test_the_settings_apply_installs_only_beside_the_pinned_torch(installed: str, installs: bool) -> None:
+    read, check = _task_file("require_pinned_torch.yml")
+    held = _defaults()["tts_torch_pin_held"]
+    kept = {"stdout": installed}  # what the task's `vars` hands the default
+
+    assert read["ansible.builtin.include_tasks"]["file"] == "torch_versions.yml"
+    assert check["vars"] == {"_tts_torch_kept": "{{ _tts_torch_before }}"}
+    assert check["ansible.builtin.assert"]["that"] == "tts_torch_pin_held | bool"
+    assert _value(held, _tts_torch_kept=kept, _tts_torch_pin="torch==2.14.1") is installs
+    assert "failed_when" not in check and "ignore_errors" not in check
+
+
+def test_the_apply_asks_before_it_installs_and_before_it_renders_the_switch() -> None:
+    names = [task["name"] for task in _task_file("watermark_packages.yml")]
+    tasks = dict(zip(names, _task_file("watermark_packages.yml")))
+    asked = "TTS Worker | Require the pinned torch in the venv (#24399)"
+    playbook = (_ANSIBLE / "playbooks" / "update-tts-worker-config.yml").read_text(encoding="utf-8")
+
+    assert tasks[asked]["when"] == ["tts_watermark_enabled | bool", "_tts_torch_pin is not defined"]
+    assert tasks[asked]["ansible.builtin.include_tasks"]["file"] == "require_pinned_torch.yml"
+    assert names.index("TTS Worker | The worker venv must exist before installing (#23316)") < names.index(asked)
+    assert names.index(asked) < names.index(
+        "TTS Worker | Install the watermark packages with pip's temporary folder beside the venv"
+    )
+    # A failed host runs no later task: the switch is rendered only after the packages step.
+    assert playbook.index("tasks_from: watermark_packages") < playbook.index("tasks_from: code_only")
+    assert "ignore_errors" not in playbook
 
 
 def test_the_update_runs_the_same_package_tasks_as_an_install_before_the_restart() -> None:
@@ -520,7 +554,9 @@ def test_the_question_to_pip_holds_the_lock_and_has_a_time_limit() -> None:
     assert "--dry-run" in argv
 
 
-@pytest.mark.parametrize("name", ["packages.yml", "packages_install.yml", "packages_update.yml", "empty_pip_tmp.yml"])
+@pytest.mark.parametrize(
+    "name", ["packages.yml", "torch_versions.yml", "packages_install.yml", "packages_update.yml", "empty_pip_tmp.yml"]
+)
 def test_every_package_task_follows_the_skip_dependencies_switch(name: str) -> None:
     """A selection that ran the choice of build without the card detection would pick the CPU build."""
     for task in _all_tasks(_task_file(name)):

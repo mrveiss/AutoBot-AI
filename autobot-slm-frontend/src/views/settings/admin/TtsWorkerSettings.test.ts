@@ -98,6 +98,19 @@ describe('TtsWorkerSettings', () => {
     expect(wrapper.text()).toContain('playbook failed')
   })
 
+  it('an Apply refused for an unpinned torch names the nodes and the way out, not success', async () => {
+    const fatal = 'fatal: [n1]: FAILED! => {"msg": "TTS_TORCH_NOT_PINNED[n1] Nothing is installed"}'
+    applyToNodes.mockResolvedValue({ success: false, message: '', node_count: 1, output: fatal })
+    const wrapper = await mountView()
+
+    await wrapper.find('[data-test="apply"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Apply failed on n1')
+    expect(wrapper.text()).toContain('nothing was installed')
+    expect(wrapper.text()).not.toContain('Applied to')
+  })
+
   it('a failed load disables every control, so Save cannot write off over a stored on, until Retry works', async () => {
     getConfig.mockRejectedValueOnce(new Error('boom'))
     const wrapper = await mountView()
