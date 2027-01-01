@@ -63,6 +63,8 @@ const BOARD_ITEMS_RESPONSE = {
           assignee_agent_id: null,
           assignee_user_id: 'u1',
           assignee_type: 'user',
+          assignee_name: 'Pat Person',
+          linked_pr_urls: [],
           column_id: 'col-ready',
         },
       ],
@@ -148,6 +150,7 @@ describe('SprintBoardView items wiring (GH#13993)', () => {
     const wrapper = await mountView()
 
     expect(wrapper.findAll('.work-card')).toHaveLength(1)
+    expect(wrapper.find('.work-card .card-assignee').exists()).toBe(true) // #15431
     expect(wrapper.text()).toContain('First')
   })
 

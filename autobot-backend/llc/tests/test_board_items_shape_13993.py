@@ -27,6 +27,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from testkit.fake_async_session import FakeAsyncSession
 from user_management.services import TenantContext
 
 _FIXED_USER_ID = uuid.UUID("55555555-5555-5555-5555-555555555555")
@@ -59,6 +60,7 @@ def _make_work_item(assignee_type, assignee_user_id=None, assignee_agent_id=None
     item.assignee_agent_id = assignee_agent_id
     item.assignee_user_id = assignee_user_id
     item.assignee_type = assignee_type
+    item.linked_pr_urls = []
     return item
 
 
@@ -78,7 +80,7 @@ def _make_client(board: MagicMock, columns_with_items: list):
     app = FastAPI()
     app.include_router(boards_router, prefix="/api/llc")
 
-    mock_session = AsyncMock()
+    mock_session = FakeAsyncSession()  # answers the name lookups (#15431) with no rows
 
     async def _fake_session():
         yield mock_session

@@ -171,7 +171,7 @@ const { t } = useI18n()
 const companyId = computed(() => route.params.companyId as string)
 const boardId = computed(() => route.params.boardId as string)
 
-import type { BoardCard, WorkItem, WorkItemSummary } from './workItemTypes'
+import { cardAfterUpdate, type BoardCard, type WorkItem } from './workItemTypes'
 
 
 const columns = ref<BoardColumn[]>([])
@@ -231,26 +231,11 @@ async function openDetail(summary: BoardCard) {
   }
 }
 
-/**
- * The detail panel emits a full item; the board list holds summaries. Copy
- * across only the fields the summary declares, so a board card cannot start
- * carrying detail fields that `WorkItemSummary` says are not there (#14075).
- */
+/** The detail panel saved: redraw the card from the fields a summary holds (#14075). */
 function onItemUpdated(updated: WorkItem) {
   const idx = items.value.findIndex(i => i.id === updated.id)
   if (idx === -1) return
-  const current = items.value[idx]
-  items.value[idx] = {
-    ...current,
-    title: updated.title,
-    type: updated.type,
-    status: updated.status,
-    priority: updated.priority,
-    story_points: updated.story_points,
-    assignee_agent_id: updated.assignee_agent_id ?? null,
-    assignee_user_id: updated.assignee_user_id ?? null,
-    assignee_type: updated.assignee_type ?? null,
-  }
+  items.value[idx] = cardAfterUpdate(items.value[idx], updated)
   if (detailItem.value?.id === updated.id) detailItem.value = updated
 }
 

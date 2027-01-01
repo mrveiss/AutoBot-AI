@@ -42,11 +42,8 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.redaction import safe_log_text
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_constants import QueryDefaults
-from autobot_shared.user_management.models.user import resolve_display_name
 from llc.deps import SESSION_DEP, assert_company_access, log_unexpected, service_dep
-from models.agent_org import AgentOrgNode
 from security.upload_filename_policy import require_safe_upload
-from user_management.models.user import User
 from user_management.services import TenantContext
 
 from ..kb.ac_suggester import AcSuggester
@@ -60,6 +57,7 @@ from ..models.enums import (
 from ..models.work_item import LLCWorkItem, LLCWorkItemComment
 from ..services.accessors import get_attachment_service, get_handoff_service, get_work_product_service
 from ..services.activity_log import ActivityLogQuery, LLCActivityLogService
+from ..services.assignee_names import assignee_names, assignee_ref
 from ..services.attachment_service import AttachmentNotFound, AttachmentService, AttachmentTooLarge
 from ..services.board import BoardService
 from ..services.company_os.errors import CompanyOsNotFound
@@ -223,31 +221,17 @@ class ReviewChangesRequest(BaseModel):
     return_to_agent_id: Optional[str] = None
 
 
-async def _assignee_display(item: Any, session: AsyncSession) -> Optional[Dict[str, Any]]:
-    """Return structured assignee display info resolved from user_management.users (GH#8476)."""
-    if item.assignee_type == AssigneeType.USER.value and item.assignee_user_id:
-        row = (
-            await session.execute(select(User.display_name, User.username).where(User.id == item.assignee_user_id))
-        ).one_or_none()
-        name = resolve_display_name(row.display_name, row.username) if row else None
-        return {
-            "type": AssigneeType.USER.value,
-            "id": str(item.assignee_user_id),
-            "display_name": name,
-            "name": name,
-        }
-    if item.assignee_type == AssigneeType.AGENT.value and item.assignee_agent_id:
-        row = (
-            await session.execute(select(AgentOrgNode.name).where(AgentOrgNode.id == item.assignee_agent_id))
-        ).one_or_none()
-        name = row.name if row else None
-        return {
-            "type": AssigneeType.AGENT.value,
-            "id": str(item.assignee_agent_id),
-            "display_name": name,
-            "name": name,
-        }
-    return None
+async def _assignee_display(
+    item: Any, session: AsyncSession, names: Optional[Dict[Any, str]] = None
+) -> Optional[Dict[str, Any]]:
+    """Structured assignee info (GH#8476). *names* is a list's one batch from ``assignee_names`` (#15431)."""
+    ref = assignee_ref(item)
+    if ref is None:
+        return None
+    if names is None:
+        names = await assignee_names(session, item.company_id, [item])
+    name = names.get(item.id)
+    return {"type": ref[0], "id": str(ref[1]), "display_name": name, "name": name}
 
 
 def _coworker_display(item: Any) -> Optional[Dict[str, Any]]:
@@ -321,7 +305,8 @@ async def _relations_to_list(item: Any, session: AsyncSession) -> List[Dict[str,
     return rows
 
 
-async def _item_to_dict(item: Any, session: AsyncSession) -> Dict[str, Any]:
+async def _item_to_dict(item: Any, session: AsyncSession, names: Optional[Dict[Any, str]] = None) -> Dict[str, Any]:
+    assignee = await _assignee_display(item, session, names)
     return {
         "id": str(item.id),
         "company_id": str(item.company_id),
@@ -344,7 +329,8 @@ async def _item_to_dict(item: Any, session: AsyncSession) -> Dict[str, Any]:
         "assignee_agent_id": (str(item.assignee_agent_id) if item.assignee_agent_id else None),
         "assignee_user_id": (str(item.assignee_user_id) if item.assignee_user_id else None),
         "assignee_type": item.assignee_type,
-        "assignee_display": await _assignee_display(item, session),
+        "assignee_display": assignee,
+        "assignee_name": assignee["name"] if assignee else None,  # #15431: what the detail panel reads
         "checkout_run_id": item.checkout_run_id,
         "checkout_locked_at": (item.checkout_locked_at.isoformat() if item.checkout_locked_at else None),
         "checkout_intent": item.checkout_intent,  # GH#9532
@@ -452,7 +438,8 @@ async def list_work_items(
         limit=limit,
         offset=offset,
     )
-    return [await _item_to_dict(i, session) for i in items]
+    names = await assignee_names(session, company_id, items)
+    return [await _item_to_dict(i, session, names) for i in items]
 
 
 @router.get("/{work_item_id}")

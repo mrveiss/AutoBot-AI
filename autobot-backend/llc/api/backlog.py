@@ -21,13 +21,14 @@ from user_management.services import TenantContext
 
 from ..models.enums import WorkItemStatus, WorkItemType
 from ..models.work_item import LLCWorkItem
+from ..services.assignee_names import assignee_names
 from ..services.backlog import BacklogService
 
 router = APIRouter(prefix="/backlog", tags=["llc-backlog"])
 _service = service_dep(BacklogService)
 
 
-def _item_to_dict(item: LLCWorkItem) -> Dict[str, Any]:
+def _item_to_dict(item: LLCWorkItem, assignee_name: Optional[str]) -> Dict[str, Any]:
     return {
         "id": str(item.id),
         "company_id": str(item.company_id),
@@ -46,6 +47,7 @@ def _item_to_dict(item: LLCWorkItem) -> Dict[str, Any]:
         "assignee_agent_id": str(item.assignee_agent_id) if item.assignee_agent_id else None,
         "assignee_user_id": str(item.assignee_user_id) if item.assignee_user_id else None,
         "assignee_type": item.assignee_type,
+        "assignee_name": assignee_name,  # #15431
         "version": item.version,
         "created_by_agent_id": str(item.created_by_agent_id) if item.created_by_agent_id else None,
         "created_by_user_id": str(item.created_by_user_id) if item.created_by_user_id else None,
@@ -113,8 +115,9 @@ async def get_backlog(
         limit=limit,
         offset=offset,
     )
+    names = await assignee_names(session, company_id, items)
     return BacklogResponse(
-        items=[_item_to_dict(i) for i in items],
+        items=[_item_to_dict(i, names.get(i.id)) for i in items],
         total=total,
         limit=limit,
         offset=offset,

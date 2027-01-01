@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from autobot_shared.user_management.login_eligibility import login_refusal
 from user_management.models.user import User
 
+from ..models.membership import LLCCompanyMembership
 from .authz import NotAuthorisedError, membership_role, require_company_admin_unless_platform
 from .membership_policy import grantable_roles
 
@@ -42,20 +43,22 @@ def person_is_active(is_active: Optional[bool], deleted_at: Optional[Any]) -> bo
 
 
 async def member_people(
-    session: AsyncSession, user_ids: Sequence[uuid.UUID]
+    session: AsyncSession, user_ids: Sequence[uuid.UUID], *, company_id: Optional[uuid.UUID] = None
 ) -> Tuple[Dict[uuid.UUID, str], Dict[uuid.UUID, bool]]:
     """``(display names, may be given work)`` by user id, for the users that still have a row.
 
     ``User.full_name`` is a hybrid property, so the canonical "display_name, else username" rule
     is selected in SQL (#13957); a returned row always has the NOT NULL ``username`` to fall back to.
+    With *company_id*, only users who are members of that company are returned (#15431).
     """
     if not user_ids:
         return {}, {}
-    rows = (
-        await session.execute(
-            select(User.id, User.full_name, User.is_active, User.deleted_at).where(User.id.in_(user_ids))
+    stmt = select(User.id, User.full_name, User.is_active, User.deleted_at).where(User.id.in_(user_ids))
+    if company_id is not None:
+        stmt = stmt.join(LLCCompanyMembership, LLCCompanyMembership.user_id == User.id).where(
+            LLCCompanyMembership.company_id == company_id
         )
-    ).all()
+    rows = (await session.execute(stmt)).all()
     return (
         {uid: name for uid, name, _ia, _da in rows},
         {uid: person_is_active(ia, da) for uid, _name, ia, da in rows},

@@ -85,7 +85,7 @@ def test_a_successful_move_answers_with_the_item_in_its_new_column() -> None:
     item_id, column_id = str(uuid.uuid4()), str(uuid.uuid4())
     moved = SimpleNamespace(
         id=item_id, identifier="X-1", title="t", type="task", status="ready", priority="medium", story_points=None,
-        assignee_agent_id=None, assignee_user_id=None, assignee_type=None,
+        assignee_agent_id=None, assignee_user_id=None, assignee_type=None, linked_pr_urls=[],
     )  # fmt: skip
     with (
         patch("llc.services.board.BoardService.get_board", new=AsyncMock(return_value=MagicMock(company_id=str(_ORG)))),

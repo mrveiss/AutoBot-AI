@@ -30,6 +30,7 @@ from user_management.services import TenantContext
 
 from ..exceptions import WipLimitExceeded
 from ..models.sprint import LLCProject, LLCSprint
+from ..services.assignee_names import assignee_names
 from ..services.board import BoardService
 from ..services.delete_guard import load_in_org
 from ..services.work_item_service import InvalidTransition
@@ -100,11 +101,14 @@ def _board_response(board: Any) -> Dict[str, Any]:
     }
 
 
-def _work_item_summary(item: Any, column_id: str) -> Dict[str, Any]:
+def _work_item_summary(item: Any, column_id: str, assignee_name: Optional[str]) -> Dict[str, Any]:
     """GH#13993: column_id and assignee_type are computed here (not stored on
     the item) because column membership is derived from status_filter, and
     the swimlane/column filters on the frontend (KanbanBoardView,
     SprintBoardView) key off both fields.
+
+    #15431: assignee_name is resolved by the caller, once for the whole answer
+    (``assignee_names``), never per card.
     """
     return {
         "id": str(item.id),
@@ -117,6 +121,8 @@ def _work_item_summary(item: Any, column_id: str) -> Dict[str, Any]:
         "assignee_agent_id": str(item.assignee_agent_id) if item.assignee_agent_id else None,
         "assignee_user_id": str(item.assignee_user_id) if item.assignee_user_id else None,
         "assignee_type": item.assignee_type,
+        "assignee_name": assignee_name,
+        "linked_pr_urls": item.linked_pr_urls or [],
         "column_id": column_id,
     }
 
@@ -245,6 +251,7 @@ async def get_board_items(
         raise fixed_refusal(404)
 
     board = result["board"]
+    names = await assignee_names(session, ctx.org_id, [i for col in result["columns"] for i in col["items"]])
     columns_with_items: List[Dict[str, Any]] = []
     for col_data in result["columns"]:
         columns_with_items.append(
@@ -254,7 +261,7 @@ async def get_board_items(
                 "position": col_data["position"],
                 "status_filter": col_data["status_filter"],
                 "wip_limit": col_data["wip_limit"],
-                "items": [_work_item_summary(i, col_data["id"]) for i in col_data["items"]],
+                "items": [_work_item_summary(i, col_data["id"], names.get(i.id)) for i in col_data["items"]],
                 "item_count": len(col_data["items"]),
             }
         )
@@ -364,4 +371,5 @@ async def move_item(
         logger.error("Exception in API handler: %s", safe_log_text(repr(exc)))
         raise fixed_refusal(404)
 
-    return _work_item_summary(updated_item, body.column_id)
+    names = await assignee_names(session, ctx.org_id, [updated_item])
+    return _work_item_summary(updated_item, body.column_id, names.get(updated_item.id))

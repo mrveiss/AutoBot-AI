@@ -36,12 +36,11 @@ export type WorkItemStatus =
 /**
  * What `GET /api/llc/boards/{id}/items` actually returns per card (#14075).
  *
- * `_work_item_summary` (autobot-backend/llc/api/boards.py:95-115) emits
- * exactly these 11 keys. The board views used to assert `WorkItem` here,
- * which is a claim TypeScript cannot check — and it was wrong: the summary
- * carries none of `description`, `assignee_name`, `reviewer_user_id`,
- * `reviewer_agent_id`, `sprint_id`, `labels`, `acceptance_criteria`,
- * `acceptance_criteria_done` or `linked_pr_urls`.
+ * `_work_item_summary` (autobot-backend/llc/api/boards.py) emits exactly these
+ * 13 keys. The board views used to assert `WorkItem` here, which is a claim
+ * TypeScript cannot check — and it was wrong: the summary carries none of
+ * `description`, `reviewer_user_id`, `reviewer_agent_id`, `sprint_id`,
+ * `labels`, `acceptance_criteria` or `acceptance_criteria_done`.
  *
  * Typing the board payload honestly is what makes #14044 a compile-time
  * concern rather than a blank panel: anything needing a detail field must
@@ -58,25 +57,34 @@ export interface WorkItemSummary {
   assignee_agent_id: string | null
   assignee_user_id: string | null
   assignee_type: 'user' | 'agent' | null
+  // #15431: resolved by the server; null for nobody, or for an assignee the company cannot name.
+  assignee_name: string | null
+  linked_pr_urls: string[]
   column_id: string
 }
 
+/** What a board card renders (#14075): the summary the endpoint sends, and nothing more. */
+export type BoardCard = WorkItemSummary
+
 /**
- * What a board card renders (#14075).
- *
- * The summary the endpoint sends, widened by the two fields the card template
- * reads but no endpoint currently supplies: `assignee_name` — which exists
- * nowhere in the LLC backend, so the avatar's `v-if` has always been false —
- * and `linked_pr_urls`, which `work_items.py` returns for a single item but
- * `_work_item_summary` does not include.
- *
- * They are optional rather than removed: the card is written to display them
- * and should keep doing so once the payload carries them (#15431). Declaring
- * them optional is what makes "absent today" visible instead of a runtime
- * undefined behind a truthiness check.
+ * The card after the detail panel saved its item. The panel emits a full item and the board holds
+ * summaries, so only the fields `WorkItemSummary` declares are copied across (#14075).
  */
-export type BoardCard = WorkItemSummary &
-  Partial<Pick<WorkItem, 'assignee_name' | 'linked_pr_urls'>>
+export function cardAfterUpdate(current: BoardCard, updated: WorkItem): BoardCard {
+  return {
+    ...current,
+    title: updated.title,
+    type: updated.type,
+    status: updated.status,
+    priority: updated.priority,
+    story_points: updated.story_points,
+    assignee_agent_id: updated.assignee_agent_id ?? null,
+    assignee_user_id: updated.assignee_user_id ?? null,
+    assignee_type: updated.assignee_type ?? null,
+    assignee_name: updated.assignee_name,
+    linked_pr_urls: updated.linked_pr_urls ?? current.linked_pr_urls,
+  }
+}
 
 export interface WorkItem {
   id: string
