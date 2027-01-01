@@ -189,6 +189,10 @@ python:
   # Read by repo_tests/slm_token_vocabulary_test.py (#17566): the SLM entry document and the kit's token contract.
   - 'autobot-slm-frontend/index.html'
   - 'libs/autobot-ui/src/tokens/**'
+  # #20111: repo_tests/external_audio_paths_20111_test.py reads the kit's source for a new audio exit.
+  - 'libs/autobot-ui/src/**/*.ts'
+  - 'libs/autobot-ui/src/**/*.vue'
+  - 'libs/autobot-ui/index.ts'
   # Read by repo_tests/npm_audit_covers_its_workspaces_test.py, which asserts the
   # audit's workspace set against the tracked tree (#16131). Without this, a change
   # confined to _gate-security.yml takes the python-suite gate's "not affected" green
