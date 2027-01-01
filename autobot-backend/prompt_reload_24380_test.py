@@ -88,6 +88,25 @@ async def test_without_a_listener_the_other_workers_are_not_claimed(prompts, red
 
 
 @pytest.mark.asyncio
+async def test_a_silent_worker_fails_the_call(prompts, listener, redis, monkeypatch):
+    monkeypatch.setattr(prompt_reload, "PROMPT_RELOAD_ACK_TIMEOUT_SECONDS", 0.05)
+    await redis.pubsub().subscribe(prompt_reload.RELOAD_CHANNEL)  # listening, but never answers
+
+    answer = await reload_prompts(admin_check=True)
+
+    assert answer.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_without_redis_the_other_workers_are_not_claimed(prompts, monkeypatch):
+    monkeypatch.setattr(prompt_reload, "get_async_redis_client", AsyncMock(return_value=None))
+
+    answer = await reload_prompts(admin_check=True)
+
+    assert answer.status_code == 503
+
+
+@pytest.mark.asyncio
 async def test_a_second_worker_that_fails_to_reload_fails_the_call(prompts, listener, redis):
     other = redis.pubsub()
     await other.subscribe(prompt_reload.RELOAD_CHANNEL)

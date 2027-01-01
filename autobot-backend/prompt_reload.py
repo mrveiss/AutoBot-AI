@@ -7,7 +7,7 @@
 Each worker holds its own ``PromptManager`` (``prompts``, ``templates``, ``yaml_sections``) and its own
 prompt listing (``api/prompts.py``), so a reload in the worker that got the request changes only that one.
 Every worker therefore listens on :data:`RELOAD_CHANNEL`; the worker asked to reload does its own first,
-publishes, and waits for one answer from each listener ``PUBLISH`` counted.
+then asks the others through ``autobot_shared.worker_ask``.
 
 A worker whose subscription was down has missed what was published meanwhile, so it reloads when it
 is subscribed again.
@@ -40,6 +40,7 @@ from autobot_shared.prompt_files import YAML_PROMPT_EXTENSIONS, is_prompt_file
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_constants import TTL_10_MINUTES
+from autobot_shared.worker_ask import ask_every_worker
 
 logger = get_logger(__name__)
 
@@ -133,34 +134,18 @@ async def reload_this_process() -> bool:
         return False
 
 
-async def _collect_answers(pubsub: Any, expected: int) -> bool:
-    """True when *expected* listeners answer in time and each says it reloaded."""
-    seen, all_ok = 0, True
-    async with asyncio.timeout(PROMPT_RELOAD_ACK_TIMEOUT_SECONDS):
-        async for message in pubsub.listen():
-            if message.get("type") != "message":
-                continue
-            all_ok = json.loads(decode_redis_value(message["data"]))["ok"] and all_ok
-            seen += 1
-            if seen >= expected:
-                break
-    return all_ok and seen >= expected
-
-
-async def _ask_every_worker() -> bool:
-    """Publish the request; True only when every listening worker confirms."""
-    redis = await get_async_redis_client(database="main")
-    if redis is None:
-        return False
-    pubsub, request_id = redis.pubsub(), uuid.uuid4().hex
-    try:
-        await pubsub.subscribe(ACK_PREFIX + request_id)  # before publishing, or a fast answer is missed
-        request = json.dumps({"origin": WORKER_ID, "request_id": request_id})
-        listening = await redis.publish(RELOAD_CHANNEL, request)
-        # Nobody listening means not even this worker is, so the others cannot be known.
-        return bool(listening) and await _collect_answers(pubsub, listening)
-    finally:
-        await pubsub.aclose()
+async def _ask_the_others() -> bool:
+    """True only when every listening worker confirms."""
+    replies = await ask_every_worker(
+        await get_async_redis_client(database="main"),
+        RELOAD_CHANNEL,
+        ACK_PREFIX,
+        {"origin": WORKER_ID},
+        timeout=PROMPT_RELOAD_ACK_TIMEOUT_SECONDS,
+        what="prompt reload",
+    )
+    # Nobody listening means not even this worker is, so the others cannot be known.
+    return bool(replies.listening) and replies.all_answered and all(answer["ok"] for answer in replies.answers)
 
 
 async def reload_in_all_workers() -> ReloadOutcome:
@@ -168,8 +153,8 @@ async def reload_in_all_workers() -> ReloadOutcome:
     if not await reload_this_process():
         return _LOAD_FAILED
     try:
-        confirmed = await _ask_every_worker()
-    except Exception:  # includes the answer timeout
+        confirmed = await _ask_the_others()
+    except Exception:
         logger.exception("Prompt reload could not be confirmed in the other workers")
         confirmed = False
     return ReloadOutcome(True, 200, "Prompts reloaded successfully") if confirmed else _UNCONFIRMED
