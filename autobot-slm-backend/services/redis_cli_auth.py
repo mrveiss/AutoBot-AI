@@ -69,6 +69,15 @@ def redis_cli_auth(secret: str | None = None) -> RedisCliAuth:
     return RedisCliAuth(user_flag=f"--user {shlex.quote(username)} ", stdin=f"{secret}\n".encode())
 
 
+def config_get_values(output: str, *names: str) -> dict[str, str]:
+    """The values of *names* in the output of ``CONFIG GET <name>`` commands; one Redis did not answer is missing.
+
+    Each name is looked up rather than every second line taken: a message of ``ssh`` may come before the replies.
+    """
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    return {name: lines[lines.index(name) + 1] for name in names if name in lines[:-1]}
+
+
 def mask_redis_password(text: str) -> str:
     """*text* from ``redis-cli`` with the configured password masked, as it is and as formatted output escapes it."""
     secret = ssot_config.redis.password
