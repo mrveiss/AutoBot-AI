@@ -45,6 +45,9 @@ const otherCollaborators = computed<UserPresence[]>(() => {
   return sessionPresence.value.filter(p => p.userId !== myPresence.value?.userId)
 })
 
+// The first three, stacked with the first on top.
+const stackedCollaborators = computed(() => otherCollaborators.value.slice(0, 3))
+
 // Show expanded or collapsed view
 const props = defineProps<{
   expanded?: boolean
@@ -69,10 +72,10 @@ const props = defineProps<{
       <!-- Other collaborators (stacked) -->
       <div class="flex -space-x-2">
         <div
-          v-for="(collaborator, index) in otherCollaborators.slice(0, 3)"
+          v-for="(collaborator, index) in stackedCollaborators"
           :key="collaborator.userId"
           class="relative"
-          :style="{ zIndex: 3 - index }"
+          :style="{ zIndex: stackedCollaborators.length - index }"
           :title="presenceLabel($t, collaborator)"
           role="img"
           :aria-label="presenceLabel($t, collaborator)"

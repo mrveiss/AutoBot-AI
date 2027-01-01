@@ -471,7 +471,7 @@ onMounted(async () => {
 }
 
 .page-subtitle {
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   color: var(--text-secondary);
   margin: 0.25rem 0 0;
 }
@@ -480,7 +480,7 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
 }
 
 .status-label {
@@ -504,7 +504,7 @@ onMounted(async () => {
   align-items: center;
   gap: 0.375rem;
   padding: 0.5rem 1rem;
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   font-weight: 500;
   color: var(--text-secondary);
   background: transparent;
@@ -550,7 +550,7 @@ onMounted(async () => {
 }
 
 .card-title {
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--text-primary);
 }
@@ -570,7 +570,7 @@ onMounted(async () => {
   flex: 1;
   min-width: 0;
   padding: 0.5rem 0.75rem;
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   border: 1px solid var(--border-default);
   border-radius: 0.375rem;
   background: var(--bg-surface);
@@ -585,7 +585,7 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   color: var(--text-secondary);
   white-space: nowrap;
 }
@@ -626,13 +626,13 @@ onMounted(async () => {
 }
 
 .stat-label {
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   color: var(--text-secondary);
   text-align: center;
 }
 
 .section-subheading {
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--text-primary);
   margin: 0 0 0.75rem;
@@ -649,7 +649,7 @@ onMounted(async () => {
 .data-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
 }
 
 .data-table th,
@@ -663,7 +663,7 @@ onMounted(async () => {
   font-weight: 600;
   color: var(--text-secondary);
   background: var(--color-surface-secondary, var(--vision-surface-secondary));
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
@@ -692,7 +692,7 @@ onMounted(async () => {
   align-items: center;
   padding: 0.125rem 0.5rem;
   border-radius: var(--radius-full);
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   font-weight: 500;
 }
 
@@ -722,12 +722,12 @@ onMounted(async () => {
   padding: 0.125rem 0.375rem;
   background: var(--color-surface-secondary, var(--vision-chip-bg));
   border-radius: 0.25rem;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   color: var(--text-secondary);
 }
 
 .result-summary {
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   color: var(--text-secondary);
   margin: 0 0 0.75rem;
 }
@@ -749,7 +749,7 @@ onMounted(async () => {
 
 .region-text {
   margin: 0 0 0.375rem;
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   color: var(--text-primary);
   word-break: break-word;
 }
@@ -761,7 +761,7 @@ onMounted(async () => {
 }
 
 .region-chip {
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   color: var(--text-secondary);
   background: var(--bg-hover);
   padding: 0.125rem 0.5rem;
@@ -776,14 +776,14 @@ onMounted(async () => {
 }
 
 .opportunity-type {
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--text-primary);
   text-transform: capitalize;
 }
 
 .opportunity-confidence {
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   color: var(--text-secondary);
   background: var(--bg-hover);
@@ -817,7 +817,7 @@ onMounted(async () => {
   gap: 0.5rem;
   padding: 2rem 1rem;
   color: var(--text-secondary);
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   text-align: center;
 }
 
@@ -827,7 +827,7 @@ onMounted(async () => {
   gap: 0.75rem;
   padding: 0.75rem 1rem;
   border-radius: 0.5rem;
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
 }
 
 .alert-error {

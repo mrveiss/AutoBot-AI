@@ -89,7 +89,7 @@
     <!-- Run dialog -->
     <div
       v-if="runDialog.open"
-      class="run-dialog absolute inset-0 bg-autobot-bg-primary z-30 flex flex-col"
+      class="run-dialog absolute inset-0 bg-autobot-bg-primary z-(--z-30) flex flex-col"
     >
       <div class="flex items-center gap-2 p-3 border-b border-autobot-border">
         <button
@@ -162,7 +162,7 @@
     <!-- Delete confirmation -->
     <div
       v-if="deleteConfirm.open"
-      class="absolute inset-0 bg-black/50 z-40 flex items-end justify-center p-4"
+      class="absolute inset-0 bg-black/50 z-(--z-40) flex items-end justify-center p-4"
     >
       <div class="bg-autobot-bg-elevated rounded-xl w-full max-w-sm p-4 shadow-xl">
         <p class="text-sm text-autobot-text-primary mb-4">

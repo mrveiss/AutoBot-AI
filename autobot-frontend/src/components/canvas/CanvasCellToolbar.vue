@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2025 mrveiss | Author: mrveiss -->
 <template>
   <div
-    class="absolute right-2 top-2 hidden group-hover:flex gap-1 bg-autobot-bg-elevated border border-autobot-border rounded shadow-sm z-10 p-1"
+    class="absolute right-2 top-2 hidden group-hover:flex gap-1 bg-autobot-bg-elevated border border-autobot-border rounded shadow-sm z-(--z-10) p-1"
     role="toolbar"
     :aria-label="`Cell actions for cell ${cellId}`"
   >

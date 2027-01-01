@@ -44,7 +44,7 @@ export const SuccessStatus: Story = {
     components: { LanguageSettingsPanel },
     template: `
       <div style="max-width:560px">
-        <p style="color:#94a3b8;margin-bottom:12px;font-size:14px">
+        <p style="color:#94a3b8;margin-bottom:12px;font-size:var(--text-sm)">
           Select a language from the dropdown to see the success status message.
         </p>
         <LanguageSettingsPanel />

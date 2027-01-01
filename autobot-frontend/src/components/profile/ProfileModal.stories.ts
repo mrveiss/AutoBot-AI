@@ -71,7 +71,7 @@ export const WithBackdrop: Story = {
     },
     template: `
       <div style="position: relative; width: 100%; height: 600px; background: #f5f5f5; border: 1px solid #ddd; border-radius: 4px; overflow: hidden;">
-        <p style="padding: 16px; color: #666; font-size: 14px;">
+        <p style="padding: 16px; color: #666; font-size: var(--text-sm);">
           ProfileModal renders with a semi-transparent backdrop behind the modal content.
           Click the backdrop or close button to dismiss.
         </p>

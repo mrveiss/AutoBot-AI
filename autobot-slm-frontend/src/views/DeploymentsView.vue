@@ -607,7 +607,7 @@ function getNodeHostname(nodeId: string): string {
     >
       <div
         v-if="rollbackNotification.show"
-        class="fixed top-4 right-4 z-50 max-w-md"
+        class="fixed top-4 right-4 z-(--z-50) max-w-md"
       >
         <BaseAlert
           :variant="rollbackNotification.success ? 'success' : 'error'"

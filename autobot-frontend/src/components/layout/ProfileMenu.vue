@@ -31,7 +31,7 @@
         v-if="open"
         ref="menuRef"
         :style="menuStyle"
-        class="fixed z-50 min-w-48 rounded-md border border-autobot-border bg-autobot-bg-secondary py-1 shadow-lg"
+        class="fixed z-(--z-50) min-w-48 rounded-md border border-autobot-border bg-autobot-bg-secondary py-1 shadow-lg"
         role="menu"
         :aria-label="$t('nav.profileMenu')"
       >

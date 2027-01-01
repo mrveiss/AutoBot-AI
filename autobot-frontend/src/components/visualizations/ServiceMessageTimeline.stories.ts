@@ -64,7 +64,7 @@ export const InPanel: Story = {
     components: { ServiceMessageTimeline },
     template: `
       <div style="display: flex; flex-direction: column; gap: 12px; padding: 16px; background: #0f172a; min-height: 500px;">
-        <h2 style="color: #e0e0ff; font-size: 14px; margin: 0;">Service Message Audit Trail</h2>
+        <h2 style="color: #e0e0ff; font-size: var(--text-sm); margin: 0;">Service Message Audit Trail</h2>
         <div style="flex: 1; background: var(--bg-primary, #1a1a2e); border-radius: 8px; overflow: hidden; min-height: 440px;">
           <ServiceMessageTimeline />
         </div>

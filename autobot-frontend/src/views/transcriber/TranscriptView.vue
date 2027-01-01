@@ -302,7 +302,7 @@ onMounted(load)
       </div>
       <p v-if="playbackRefused" class="transcript-error" role="alert">{{ t('transcriber.player.refused') }}</p>
       <!-- Stays at the top while the transcript scrolls under it (#23668). -->
-      <div v-if="mediaUrl" ref="dock" class="transcript-player-dock sticky top-0 z-10 rounded-lg border border-autobot-border bg-autobot-bg-elevated p-2">
+      <div v-if="mediaUrl" ref="dock" class="transcript-player-dock sticky top-0 z-(--z-10) rounded-lg border border-autobot-border bg-autobot-bg-elevated p-2">
         <VideoPlayer
           v-if="recording?.has_video"
           ref="player"

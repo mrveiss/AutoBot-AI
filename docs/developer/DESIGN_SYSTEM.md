@@ -197,6 +197,20 @@ A token redefined inside a component's `<style>` is not on this list on purpose:
 it and found zero (the component-local custom properties are aliases assigned *from* tokens, the
 pattern the system is for).
 
+Text size and layering have a scale each, and a value written in place is refused (#19907). Both rules read `.vue`,
+`.css`, `.scss` and `.ts` in both apps, the kit and `autobot-plugins`, tests left out, and run on changed files in
+pre-commit and over the whole tree in their vitest files.
+
+- `ds-z-index-literal` (`rules/ds_z_index_literal.mjs`): every z-index is a `var(--z-*)` or `var(--aui-z-*)` step, as a
+  CSS value, a script value or a Tailwind class (`z-(--z-50)`, not `z-50`). The tree holds none and there is no list of
+  excused files. A stacking tier inside one component is `--z-raised`; an order computed at run time takes its numbers
+  from a name (a list length), not from a written number. The one line waiver is the embedded widget's own `--ab-z`,
+  which has to sit above whatever page hosts it.
+- `ds-font-size-literal` (`rules/ds_font_size_literal.mjs`): no new `rem`, `px`, `pt` or bare-number font size. What
+  is left is recorded per file in `baselines/ds_font_size_literal.txt`; a count only goes down, and a file holding fewer
+  than recorded is reported until the entry is lowered. `em` and `%` are not counted: they scale with the parent, and no
+  step of the scale can say the same. Use the `--text-*` step (kit: `--aui-text-*`).
+
 `--text-on-primary` is for text on a filled button. `ds-button-text-on-surface` refuses it in a rule that paints a
 surface of the theme behind it (#24096); it doesn't see a surface that another rule paints.
 

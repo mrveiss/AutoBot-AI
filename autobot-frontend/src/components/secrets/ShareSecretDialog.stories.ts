@@ -68,7 +68,7 @@ export const Closed: Story = {
     },
     template: `
       <div style="min-height: 200px; background: #1f2937; display: flex; align-items: center; justify-content: center;">
-        <p style="color: #9ca3af; font-size: 14px;">Dialog is closed — toggle modelValue to open it.</p>
+        <p style="color: #9ca3af; font-size: var(--text-sm);">Dialog is closed — toggle modelValue to open it.</p>
         <ShareSecretDialog
           v-model="open"
           secret-id="secret_abc123"

@@ -11,7 +11,7 @@
       <div
         v-if="isOpen"
         @click="closeModal"
-        class="fixed inset-0 z-50 bg-black/50 overflow-y-auto"
+        class="fixed inset-0 z-(--z-50) bg-black/50 overflow-y-auto"
       >
         <!-- Prevent close when clicking inside the palette -->
         <div class="flex items-start justify-center min-h-screen pt-16" @click.stop>

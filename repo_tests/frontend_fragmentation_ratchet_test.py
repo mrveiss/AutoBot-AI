@@ -32,8 +32,8 @@ the picture is directionally right and, in one case, far worse than filed:
   files. #12731 records this as "inconsistent loading"; these are the numbers.
 * **Date formatting.** Four approaches: `toLocaleString`, `formatDate`,
   `toLocaleDateString`, `Intl.DateTimeFormat`.
-* **z-index.** 52 hardcoded declarations, with no scale, so
-  stacking order is decided per file.
+* **z-index.** 52 hardcoded declarations when first measured, none now (#19907);
+  the count stays pinned at 0.
 
 This guard does not consolidate any of it — that is many PRs' work across
 #12730. It exists so the job is finite: the numbers may only move one way while
@@ -124,7 +124,7 @@ BASELINE = {
     "date_format_approaches": 3,  # #19905: 4 -> 3, the inline and hand-assembled date approaches moved to the kit formatters
     # Hardcoded `z-index: <number>` declarations, i.e. stacking order decided
     # per file rather than by a scale.
-    "hardcoded_zindex_declarations": 6,  # #22200: the slash dropdown and image dialog z-index literals moved to the --aui-z-* scale (8 -> 6); #19907 batch 1: 16 -> 8, the free waived sites moved to --z-* tokens (the 8 left: ChatInput, KnowledgeGraph and the non-style z-index sites); earlier: 47 -> 16, 31 literals moved to --z-* tokens, the other 15 (+1 plugin) wait on open PRs; earlier: #14780 drawer adoption: 48 -> 47 (SourcePreviewPanel, WorkItemDetail on BaseDrawer); #14778: BaseTable and DataTable forks left for the kit (-1);  #14776: the retired BasePanel's z-index went with it (50 -> 49); #18240: App.vue #mobile-nav z-index: 50 became a utility class (lowered from 51)
+    "hardcoded_zindex_declarations": 0,  # #19907: 6 -> 0, KnowledgeGraph and the CSS written in two utils moved to --z-* tokens; #22200: the slash dropdown and image dialog z-index literals moved to the --aui-z-* scale (8 -> 6); #19907 batch 1: 16 -> 8, the free waived sites moved to --z-* tokens (the 8 left: ChatInput, KnowledgeGraph and the non-style z-index sites); earlier: 47 -> 16, 31 literals moved to --z-* tokens, the other 15 (+1 plugin) wait on open PRs; earlier: #14780 drawer adoption: 48 -> 47 (SourcePreviewPanel, WorkItemDetail on BaseDrawer); #14778: BaseTable and DataTable forks left for the kit (-1);  #14776: the retired BasePanel's z-index went with it (50 -> 49); #18240: App.vue #mobile-nav z-index: 50 became a utility class (lowered from 51)
 }
 
 # Families worth pinning individually, so a regression in one cannot hide

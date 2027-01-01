@@ -123,6 +123,8 @@ Numeric scale `--spacing-1` through `--spacing-32` (0.25 rem increments). Micro 
 
 **Font-size preference and themes.** Each `--text-*` step is written as its size times `--font-scale`, for example `--text-xl: calc(1.25rem * var(--font-scale))`. The user's font-size preference sets only the factor, through `[data-font-size]` in `themes/preferences.css`: small is `0.9375`, medium is `1` (no rule), large is `1.0625`. A theme that redefines a step (ember sets its own `--text-xl` and `--text-2xl`) keeps its own size and multiplies it by `var(--font-scale)` too, so the theme picks the size and the preference scales it. A theme step written as a plain `rem` would ignore the preference. `src/assets/css/__tests__/fontScale.test.ts` pins the combinations.
 
+**Layering.** `--z-10` to `--z-50`, then named steps from `--z-dropdown` to `--z-toast`, `--z-raised` for a tier inside one component and `--z-maximum`; the kit reads `--aui-z-*`. Literal z-index and font-size values are refused, see [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md#enforcement).
+
 **Weights:** `--font-normal` (400), `--font-medium` (500), `--font-semibold` (600), `--font-bold` (700)
 
 ---

@@ -45,7 +45,7 @@ export const ContainerContext: Story = {
     components: { WorkflowProgressWidget },
     template: `
       <div style="position: relative; height: 300px; background: #1e293b; border-radius: 8px; padding: 16px;">
-        <p style="color: #94a3b8; font-size: 14px;">Page content area</p>
+        <p style="color: #94a3b8; font-size: var(--text-sm);">Page content area</p>
         <WorkflowProgressWidget workflow-id="wf-demo-003" />
       </div>
     `,

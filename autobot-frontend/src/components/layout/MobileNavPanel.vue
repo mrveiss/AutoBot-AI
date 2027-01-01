@@ -20,7 +20,7 @@
     <div
       v-show="open"
       id="mobile-nav"
-      class="absolute left-0 right-0 top-full z-50 border-b border-autobot-border bg-autobot-bg-secondary shadow-lg lg:hidden"
+      class="absolute left-0 right-0 top-full z-(--z-50) border-b border-autobot-border bg-autobot-bg-secondary shadow-lg lg:hidden"
     >
       <div class="max-h-[calc(100vh-3.5rem)] space-y-2 overflow-y-auto px-4 py-3">
         <div class="sm:hidden"><UiModeToggle /></div>

@@ -41,7 +41,7 @@
     <!-- Table with virtual scrolling -->
     <div v-else ref="containerRef" class="table-container">
       <table>
-        <thead class="sticky top-0 z-10">
+        <thead class="sticky top-0 z-(--z-10)">
           <tr>
             <th class="col-severity">{{ $t('analytics.findings.table.severity') }}</th>
             <th class="col-file">{{ $t('analytics.findings.table.fileLine') }}</th>

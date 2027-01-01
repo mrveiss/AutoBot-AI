@@ -16,7 +16,7 @@ const RichLoaded = defineComponent({
   template: `
     <div style="padding: 1.5rem; background: #eff6ff; border-radius: 0.5rem; color: #1e3a5f;">
       <h3 style="margin: 0 0 0.5rem 0;">Async Component Content</h3>
-      <p style="margin: 0; font-size: 0.875rem;">This content was loaded asynchronously via AsyncComponentWrapper.</p>
+      <p style="margin: 0; font-size: var(--text-sm);">This content was loaded asynchronously via AsyncComponentWrapper.</p>
     </div>
   `,
 });

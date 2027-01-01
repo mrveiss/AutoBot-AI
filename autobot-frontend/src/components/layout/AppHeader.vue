@@ -10,7 +10,7 @@
   MobileNavPanel; the nav registry (config/navItems.ts) feeds all of them.
 -->
 <template>
-  <header class="app-header relative z-30 min-h-14 border-b border-autobot-border bg-autobot-bg-secondary">
+  <header class="app-header relative z-(--z-30) min-h-14 border-b border-autobot-border bg-autobot-bg-secondary">
     <div class="mx-auto flex min-h-14 max-w-full items-center gap-2 px-4 sm:px-6 lg:px-8">
       <router-link
         to="/home"
@@ -74,7 +74,7 @@
       @open-profile="closeThen('open-profile')"
       @open-status="closeThen('open-status')"
     />
-    <div v-if="showMobileNav" class="fixed inset-0 z-10 bg-black/25 lg:hidden" @click="showMobileNav = false"></div>
+    <div v-if="showMobileNav" class="fixed inset-0 z-(--z-10) bg-black/25 lg:hidden" @click="showMobileNav = false"></div>
   </header>
 </template>
 

@@ -64,7 +64,7 @@ export const InPanel: Story = {
     components: { SecretNotifications },
     template: `
       <div style="width: 380px; padding: 16px; background: #1e1e2e; border-radius: 8px;">
-        <p style="color: #6c7086; font-size: 12px; margin-bottom: 12px; text-transform: uppercase; letter-spacing: 0.05em;">Secret Activity</p>
+        <p style="color: #6c7086; font-size: var(--text-xs); margin-bottom: 12px; text-transform: uppercase; letter-spacing: 0.05em;">Secret Activity</p>
         <SecretNotifications />
       </div>
     `,

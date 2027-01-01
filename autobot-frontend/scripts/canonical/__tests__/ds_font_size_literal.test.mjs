@@ -9,6 +9,14 @@ import { describe, expect, it } from "vitest";
 import { repoRoot, ruleAppliesTo } from "../registry.mjs";
 import * as rule from "../rules/ds_font_size_literal.mjs";
 
+//: Reach floors per tree: a sweep that read fewer files than this proves nothing about that tree.
+const FLOORS = {
+  "autobot-frontend/src": 500,
+  "autobot-slm-frontend/src": 50,
+  "libs/autobot-ui/src": 30,
+  "autobot-plugins": 5,
+};
+
 async function scratch(name, body) {
   const dir = await mkdtemp(join(tmpdir(), "fs-literal-"));
   const file = join(dir, name);
@@ -16,51 +24,71 @@ async function scratch(name, body) {
   return file;
 }
 
+const linesFlagged = async (name, body) => (await rule.check(await scratch(name, body))).map((d) => d.line);
+
 describe("ds-font-size-literal (#19907)", () => {
   it("TRIPS on rem, px, pt, a one-line rule, a token fallback and calc arithmetic", async () => {
-    const file = await scratch(
-      "a.vue",
-      [
-        ".a { font-size: 0.875rem; }",
-        ".b {\n  font-size: 13px;\n}",
-        ".c { color: red; font-size:12pt !important }",
-        ".d { font-size: var(--text-sm, 0.875rem); }",
-        ".e { font-size: calc(var(--text-sm) + 2px); }",
-      ].join("\n"),
+    const found = await rule.check(
+      await scratch(
+        "a.scss",
+        [
+          ".a { font-size: 0.875rem; }",
+          ".b {\n  font-size: 13px;\n}",
+          ".c { color: red; font-size:12pt !important }",
+          ".d { font-size: var(--text-sm, 0.875rem); }",
+          ".e { font-size: calc(var(--text-sm) + 2px); }",
+        ].join("\n"),
+      ),
     );
-    const found = await rule.check(file);
     expect(found.map((d) => d.line)).toEqual([1, 3, 5, 6, 7]);
     expect(found.every((d) => d.severity === "block")).toBe(true);
   });
 
-  it("PASSES on tokens, relative units, keywords and look-alike names", async () => {
-    const file = await scratch(
-      "b.css",
-      [
-        ".a { font-size: var(--text-sm); }",
-        ".b { font-size: var(--aui-text-xs) !important; }",
-        ".c { font-size: inherit; }",
-        ".d { font-size: 0.85em; }",
-        ".e { font-size: 90%; }",
-        ".f { font-size: calc(var(--aui-avatar-size) * 0.375); }",
-        "  --font-size-xs: 0.75rem;",
-        "  --btn-font-size: 14px;",
-        ".g { line-height: 1.5; }",
-        "/* font-size: 13px is documented here */",
-        " * font-size: 14px",
-      ].join("\n"),
-    );
-    expect(await rule.check(file)).toEqual([]);
+  it("TRIPS on the shorthand, inline styles, script options, SVG attributes and Tailwind", async () => {
+    const body = [
+      ".a { font: 600 13px/1.4 sans-serif; }",
+      "ctx.font = '12px monospace'",
+      "const a = { font: '11px sans-serif' }",
+      '<p style="font-size: 14px">',
+      "const b = { fontSize: '12px' }",
+      "const c = { fontSize: 14 }",
+      "const d = { 'font-size': '.7rem' }",
+      '<text font-size="10">',
+      '<span class="text-[13px]">',
+    ].join("\n");
+    expect(await linesFlagged("a.vue", body)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  });
+
+  it("PASSES on tokens, relative units, keywords, computed names and look-alikes", async () => {
+    const body = [
+      ".a { font-size: var(--text-sm); }",
+      ".b { font-size: var(--aui-text-xs) !important; }",
+      ".c { font-size: inherit; font: inherit; }",
+      ".d { font-size: 0.85em; }",
+      ".e { font-size: 90%; }",
+      ".f { font-size: calc(var(--aui-avatar-size) * 0.375); }",
+      "  --font-size-xs: 0.75rem;",
+      "  --btn-font-size: 14px;",
+      ".g { line-height: 1.5; font: var(--text-sm)/1.5 sans-serif; }",
+      "/* font-size: 13px is documented here */",
+      " * font-size: 14px",
+      "const a = { fontSize: '0.9em' }",
+      "const b = { fontSize: props.size }",
+      "interface P { fontSize?: number }",
+      '<span class="text-[#fff] text-[var(--text-xs)] text-sm">',
+    ].join("\n");
+    expect(await linesFlagged("b.vue", body)).toEqual([]);
   });
 
   it("honours the line waiver", async () => {
-    const file = await scratch("c.vue", ".a { font-size: 13px; } /* canonical: ignore ds-font-size-literal */");
-    expect(await rule.check(file)).toEqual([]);
+    expect(await linesFlagged("c.vue", ".a { font-size: 13px; } /* canonical: ignore ds-font-size-literal */")).toEqual(
+      [],
+    );
   });
 
-  it("waives a recorded file up to its recorded count and reports the excess", async () => {
+  it("holds a recorded file to its recorded count, in both directions", async () => {
     const dir = await mkdtemp(join(tmpdir(), "fs-waiver-"));
-    const [rel, { count }] = [...rule.waivedFilesForTest()][0];
+    const [rel, count] = [...rule.waivedFilesForTest()].find(([, n]) => n > 1);
     await mkdir(join(dir, rel, ".."), { recursive: true });
     const file = join(dir, rel);
     const body = (n) => Array.from({ length: n }, () => ".a { font-size: 13px; }").join("\n");
@@ -68,38 +96,38 @@ describe("ds-font-size-literal (#19907)", () => {
     expect(await rule.check(file)).toEqual([]);
     await writeFile(file, body(count + 1), "utf-8");
     expect((await rule.check(file)).map((d) => d.line)).toEqual([count + 1]);
+    await writeFile(file, body(count - 1), "utf-8");
+    expect((await rule.check(file)).map((d) => d.message)).toEqual([expect.stringContaining("lower the entry")]);
   });
 
-  it("every waiver names an issue and a positive count", () => {
-    for (const [file, w] of rule.waivedFilesForTest()) {
-      expect(w.pr, file).toMatch(/^#\d+/);
-      expect(w.count, file).toBeGreaterThan(0);
-    }
-  });
-
-  it("is scoped to both apps and the kit, .vue and .css only", () => {
+  it("is scoped to both apps, the kit and the plugins, tests left out", async () => {
     expect(ruleAppliesTo(rule, "autobot-frontend/src/views/A.vue")).toBe(true);
-    expect(ruleAppliesTo(rule, "autobot-slm-frontend/src/assets/b.css")).toBe(true);
+    expect(ruleAppliesTo(rule, "autobot-slm-frontend/src/assets/b.scss")).toBe(true);
     expect(ruleAppliesTo(rule, "libs/autobot-ui/src/components/C.vue")).toBe(true);
-    expect(ruleAppliesTo(rule, "autobot-frontend/src/views/A.ts")).toBe(false);
+    expect(ruleAppliesTo(rule, "autobot-plugins/terminal/src/components/D.vue")).toBe(true);
+    expect(ruleAppliesTo(rule, "autobot-frontend/src/utils/a.ts")).toBe(true);
     expect(ruleAppliesTo(rule, "docs/design/x.css")).toBe(false);
+    expect(await linesFlagged("a.spec.ts", "const a = { fontSize: 14 }")).toEqual([]);
   });
 
-  it("the trees hold no unwaived literal font-size, and no waiver is stale", async () => {
-    const files = execSync("git ls-files autobot-frontend/src autobot-slm-frontend/src libs/autobot-ui/src", {
-      cwd: repoRoot(),
-    })
+  it("the trees hold exactly what the baseline records", async () => {
+    const tracked = execSync(`git ls-files ${Object.keys(FLOORS).join(" ")}`, { cwd: repoRoot() })
       .toString()
       .trim()
       .split("\n")
       .filter((f) => ruleAppliesTo(rule, f));
-    // Control: the sweep read a real tree, so "no findings" is not "read nothing".
-    expect(files.length).toBeGreaterThan(500);
+    // Control: each tree was read, so "no findings" is not "read nothing".
+    for (const [tree, floor] of Object.entries(FLOORS)) {
+      expect(tracked.filter((f) => f.startsWith(`${tree}/`)).length, tree).toBeGreaterThan(floor);
+    }
     const found = [];
-    for (const f of files) found.push(...(await rule.check(join(repoRoot(), f))));
-    expect(found.map((d) => `${d.file}:${d.line}`)).toEqual([]);
-    // Control: the waivers name files that exist, so the sweep is not passing on an empty match.
-    const tracked = new Set(files);
-    for (const f of rule.waivedFilesForTest().keys()) expect(tracked.has(f), f).toBe(true);
+    for (const f of tracked) found.push(...(await rule.check(join(repoRoot(), f))));
+    expect(found.map((d) => `${d.file}:${d.line} ${d.message}`)).toEqual([]);
+    // Control: every entry names a file the sweep read, with a count above zero.
+    const read = new Set(tracked);
+    for (const [file, count] of rule.waivedFilesForTest()) {
+      expect(read.has(file), file).toBe(true);
+      expect(count, file).toBeGreaterThan(0);
+    }
   });
 });

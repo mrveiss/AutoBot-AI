@@ -139,11 +139,11 @@ const createRipple = (event: TouchEvent) => {
 }
 
 .button-content {
-  @apply flex items-center justify-center gap-2 relative z-10 transition-opacity duration-200;
+  @apply flex items-center justify-center gap-2 relative z-(--z-10) transition-opacity duration-200;
 }
 
 .loading-overlay {
-  @apply absolute inset-0 flex items-center justify-center z-20;
+  @apply absolute inset-0 flex items-center justify-center z-(--z-20);
 }
 
 .touch-ripple {

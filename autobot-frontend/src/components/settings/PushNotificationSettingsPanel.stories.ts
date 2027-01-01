@@ -36,7 +36,7 @@ export const InSettingsContainer: Story = {
       <div style="max-width:800px;background:var(--bg-secondary);border-radius:12px;border:1px solid var(--border-default);overflow:hidden">
         <div style="padding:24px 28px;border-bottom:1px solid var(--border-default)">
           <h2 style="margin:0;font-size:1.1rem;font-weight:600">Notifications</h2>
-          <p style="margin:4px 0 0;font-size:0.875rem;color:var(--text-secondary)">Manage browser push notifications for this device.</p>
+          <p style="margin:4px 0 0;font-size:var(--text-sm);color:var(--text-secondary)">Manage browser push notifications for this device.</p>
         </div>
         <div style="padding:24px 28px">
           <PushNotificationSettingsPanel />

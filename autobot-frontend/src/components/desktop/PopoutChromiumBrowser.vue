@@ -228,7 +228,7 @@
           :loading="true"
           :timeout-ms="10000"
           @loading-timeout="handlePlaywrightTimeout"
-          class="absolute inset-0 bg-autobot-bg-tertiary z-10"
+          class="absolute inset-0 bg-autobot-bg-tertiary z-(--z-10)"
         >
           <template #loading-message>
             <p class="text-sm text-autobot-text-secondary">{{ $t('desktop.popoutBrowser.connectingPlaywright') }}</p>
@@ -236,7 +236,7 @@
         </LoadingBoundary>
 
         <!-- API Error Overlay -->
-        <div v-if="browserStatus === 'error'" class="absolute inset-0 flex items-center justify-center z-10" style="background: var(--color-error-bg)">
+        <div v-if="browserStatus === 'error'" class="absolute inset-0 flex items-center justify-center z-(--z-10)" style="background: var(--color-error-bg)">
           <div class="text-center p-4">
             <Icon name="exclamation-triangle" class="text-2xl mb-2" />
             <p class="text-sm mb-2" style="color: var(--alert-text)">{{ $t('desktop.popoutBrowser.playwrightConnectionFailed') }}</p>
@@ -280,7 +280,7 @@
         ></iframe>
 
         <!-- Region-marking overlay (#5136 / #6446): replaces VNC when active -->
-        <div v-if="markRegionsMode && regionSnapshot" class="absolute inset-0 z-20 bg-autobot-bg-primary">
+        <div v-if="markRegionsMode && regionSnapshot" class="absolute inset-0 z-(--z-20) bg-autobot-bg-primary">
           <InteractiveScreenshot
             :screenshot="regionSnapshot"
             :regions="pageRegions"

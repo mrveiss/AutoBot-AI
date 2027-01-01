@@ -306,9 +306,9 @@ const formatExpiry = (ts: number): string => createDateFormatter({ unit: 'second
 .status-dot.disconnected { background: var(--color-error); }
 .status-text { font-size: 0.85rem; color: var(--text-secondary); }
 .connected-text { color: var(--ok-fg); }
-.expiry-note { font-size: 0.75rem; color: var(--text-muted); }
+.expiry-note { font-size: var(--text-xs); color: var(--text-muted); }
 
-.tos-notice { font-size: 0.75rem; color: var(--text-muted); margin-bottom: 0.5rem; }
+.tos-notice { font-size: var(--text-xs); color: var(--text-muted); margin-bottom: 0.5rem; }
 
 .oauth-description { font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 0.5rem; }
 

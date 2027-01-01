@@ -2772,7 +2772,7 @@ function runContextMenuAction(action: CanvasContextMenuAction): void {
 .btn-secondary { padding: var(--spacing-2-5) var(--spacing-5); background: var(--bg-tertiary); color: var(--text-secondary); border: 1px solid var(--border-default); border-radius: var(--radius-md); font-size: var(--text-sm); cursor: pointer; }
 .btn-secondary:hover { background: var(--bg-hover); }
 .process-role {
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   color: var(--text-secondary);
   font-family: var(--font-family-mono, monospace);
 }

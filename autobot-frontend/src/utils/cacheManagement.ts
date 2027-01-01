@@ -273,7 +273,7 @@ export function showSubtleUpdateNotification(version: string, buildHash: string,
     box-shadow: 0 2px 4px rgba(16, 185, 129, 0.1);
     animation: slideDown 0.3s ease-out;
     position: relative;
-    z-index: 1000;
+    z-index: var(--z-modal);
   `
 
   // If there are unsaved changes, show warning without auto-reload
@@ -377,10 +377,10 @@ export function showCacheUpdateNotification(message: string, type: 'info' | 'war
     padding: 1rem 1.5rem;
     border-radius: 8px;
     box-shadow: 0 4px 12px rgba(0,0,0,0.15);
-    z-index: 10000;
+    z-index: var(--z-maximum);
     max-width: 350px;
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    font-size: 14px;
+    font-size: var(--text-sm);
     line-height: 1.4;
     animation: slideIn 0.3s ease-out;
   `
@@ -458,7 +458,7 @@ export function showSubtleErrorNotification(title: string, message: string, seve
     box-shadow: 0 2px 4px rgba(0,0,0,0.1);
     animation: slideDown 0.3s ease-out;
     position: relative;
-    z-index: 1000;
+    z-index: var(--z-modal);
     max-width: 500px;
   `
 
@@ -476,11 +476,11 @@ export function showSubtleErrorNotification(title: string, message: string, seve
       </svg>
       <div style="grow: 1; min-width: 0;">
         <div style="font-weight: 600; margin-bottom: 2px;">${escapeHtml(title)}</div>
-        <div style="font-size: 12px; opacity: 0.9; line-height: 1.4;">${escapeHtml(message)}</div>
+        <div style="font-size: var(--text-xs); opacity: 0.9; line-height: 1.4;">${escapeHtml(message)}</div>
       </div>
       <button
         onclick="this.parentElement.parentElement.remove()"
-        style="background: none; border: none; color: ${textColor}; opacity: 0.7; cursor: pointer; font-size: 16px; padding: 2px; line-height: 1; shrink: 0;"
+        style="background: none; border: none; color: ${textColor}; opacity: 0.7; cursor: pointer; font-size: var(--text-base); padding: 2px; line-height: 1; shrink: 0;"
         title="Dismiss"
       >×</button>
     </div>

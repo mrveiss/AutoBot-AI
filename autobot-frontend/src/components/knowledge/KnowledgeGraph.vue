@@ -1603,7 +1603,7 @@ watch(layoutMode, () => {
   justify-content: center;
   gap: var(--spacing-sm);
   color: var(--text-secondary);
-  z-index: 2;
+  z-index: var(--z-raised);
 }
 
 .chart-error {
@@ -1615,7 +1615,7 @@ watch(layoutMode, () => {
   justify-content: center;
   gap: var(--spacing-sm);
   color: var(--text-secondary);
-  z-index: 2;
+  z-index: var(--z-raised);
 }
 
 .loading-spinner {

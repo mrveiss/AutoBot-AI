@@ -301,7 +301,7 @@ function onRawJson(text: string) {
 }
 
 .field-label {
-  font-size: var(--text-sm, 0.875rem);
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--text-primary);
 }
@@ -312,7 +312,7 @@ function onRawJson(text: string) {
 }
 
 .field-description {
-  font-size: var(--text-xs, 0.75rem);
+  font-size: var(--text-xs);
   color: var(--text-secondary);
   margin: 0;
 }
@@ -325,7 +325,7 @@ function onRawJson(text: string) {
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md, 0.375rem);
   padding: var(--spacing-xs, 0.25rem) var(--spacing-sm, 0.5rem);
-  font-size: var(--text-sm, 0.875rem);
+  font-size: var(--text-sm);
   color: var(--text-primary);
   box-sizing: border-box;
 }
@@ -364,7 +364,7 @@ function onRawJson(text: string) {
   border: 1px solid var(--border-default);
   border-radius: var(--radius-default, 0.25rem);
   padding: 2px var(--spacing-1-5, 0.375rem);
-  font-size: var(--text-xs, 0.75rem);
+  font-size: var(--text-xs);
   color: var(--text-secondary);
 }
 
@@ -387,7 +387,7 @@ function onRawJson(text: string) {
 }
 
 .fallback-hint {
-  font-size: var(--text-xs, 0.75rem);
+  font-size: var(--text-xs);
   color: var(--text-secondary);
   margin: 0;
   font-style: italic;
@@ -395,12 +395,12 @@ function onRawJson(text: string) {
 
 .field-json {
   font-family: var(--font-mono, monospace);
-  font-size: var(--text-xs, 0.75rem);
+  font-size: var(--text-xs);
   resize: vertical;
 }
 
 .json-error {
-  font-size: var(--text-sm, 0.875rem);
+  font-size: var(--text-sm);
   color: var(--alert-text);
   margin: 0;
 }

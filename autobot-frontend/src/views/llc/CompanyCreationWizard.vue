@@ -526,7 +526,7 @@ function getDefaultIcon(cat: TemplateCategory): string {
 }
 
 .choice-icon {
-  font-size: 48px;
+  font-size: var(--text-5xl);
   color: var(--color-primary);
   margin-bottom: var(--spacing-3);
 }

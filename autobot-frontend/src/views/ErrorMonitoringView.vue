@@ -407,14 +407,14 @@ async function onResolve(errorId: string): Promise<void> {
 
 .em-title {
   margin: 0;
-  font-size: var(--text-xl, 1.25rem);
+  font-size: var(--text-xl);
   font-weight: 600;
   color: var(--text-primary);
 }
 
 .em-subtitle {
   margin: 0;
-  font-size: var(--text-sm, 0.875rem);
+  font-size: var(--text-sm);
   color: var(--text-secondary);
 }
 
@@ -426,7 +426,7 @@ async function onResolve(errorId: string): Promise<void> {
 }
 
 .em-last-update {
-  font-size: var(--text-xs, 0.75rem);
+  font-size: var(--text-xs);
   color: var(--text-tertiary, var(--text-secondary));
 }
 
@@ -439,7 +439,7 @@ async function onResolve(errorId: string): Promise<void> {
   border-radius: var(--radius-md, 0.375rem);
   background: var(--bg-secondary);
   color: var(--text-primary);
-  font-size: var(--text-sm, 0.875rem);
+  font-size: var(--text-sm);
   cursor: pointer;
   transition: background 0.15s;
 }
@@ -463,7 +463,7 @@ async function onResolve(errorId: string): Promise<void> {
   background: var(--color-error-bg);
   border: 1px solid var(--color-error-border);
   color: var(--alert-text);
-  font-size: var(--text-sm, 0.875rem);
+  font-size: var(--text-sm);
 }
 
 .em-btn-dismiss {
@@ -496,19 +496,19 @@ async function onResolve(errorId: string): Promise<void> {
 }
 
 .em-card-value {
-  font-size: var(--text-2xl, 1.5rem);
+  font-size: var(--text-2xl);
   font-weight: 700;
   color: var(--text-primary);
 }
 
 .em-card-label {
-  font-size: var(--text-xs, 0.75rem);
+  font-size: var(--text-xs);
   color: var(--text-secondary);
   text-transform: capitalize;
 }
 
 .em-card-status {
-  font-size: var(--text-xs, 0.75rem);
+  font-size: var(--text-xs);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -545,13 +545,13 @@ async function onResolve(errorId: string): Promise<void> {
 }
 
 .em-strip-value {
-  font-size: var(--text-lg, 1.125rem);
+  font-size: var(--text-lg);
   font-weight: 700;
   color: var(--text-primary);
 }
 
 .em-strip-label {
-  font-size: var(--text-xs, 0.75rem);
+  font-size: var(--text-xs);
   color: var(--text-secondary);
 }
 
@@ -605,7 +605,7 @@ async function onResolve(errorId: string): Promise<void> {
 .em-sparkline-axis {
   display: flex;
   justify-content: space-between;
-  font-size: var(--text-xs, 0.75rem);
+  font-size: var(--text-xs);
   color: var(--text-tertiary, var(--text-secondary));
 }
 
@@ -618,7 +618,7 @@ async function onResolve(errorId: string): Promise<void> {
 }
 
 .em-filter-label {
-  font-size: var(--text-sm, 0.875rem);
+  font-size: var(--text-sm);
   color: var(--text-secondary);
   white-space: nowrap;
 }
@@ -629,7 +629,7 @@ async function onResolve(errorId: string): Promise<void> {
   border-radius: var(--radius-md, 0.375rem);
   background: var(--bg-primary);
   color: var(--text-primary);
-  font-size: var(--text-sm, 0.875rem);
+  font-size: var(--text-sm);
 }
 
 /* Body layout */
@@ -664,7 +664,7 @@ async function onResolve(errorId: string): Promise<void> {
 
 .em-section-title {
   margin: 0 0 var(--spacing-3, 0.75rem);
-  font-size: var(--text-base, 1rem);
+  font-size: var(--text-base);
   font-weight: 600;
   color: var(--text-primary);
   display: flex;
@@ -673,7 +673,7 @@ async function onResolve(errorId: string): Promise<void> {
 }
 
 .em-empty {
-  font-size: var(--text-sm, 0.875rem);
+  font-size: var(--text-sm);
   color: var(--text-secondary);
   padding: var(--spacing-4, 1rem) 0;
   text-align: center;
@@ -717,7 +717,7 @@ async function onResolve(errorId: string): Promise<void> {
 }
 
 .em-badge {
-  font-size: var(--text-xs, 0.75rem);
+  font-size: var(--text-xs);
   padding: 0.125rem var(--spacing-2, 0.5rem);
   border-radius: var(--radius-full);
   background: var(--bg-tertiary);
@@ -738,7 +738,7 @@ async function onResolve(errorId: string): Promise<void> {
 .em-badge.em-sev-warning { background: var(--color-yellow-100, var(--errmon-sev-warning-bg)); color: var(--color-yellow-700, var(--errmon-sev-warning-text)); }
 
 .em-error-message {
-  font-size: var(--text-sm, 0.875rem);
+  font-size: var(--text-sm);
   color: var(--text-primary);
   word-break: break-word;
 }
@@ -751,7 +751,7 @@ async function onResolve(errorId: string): Promise<void> {
 }
 
 .em-error-time {
-  font-size: var(--text-xs, 0.75rem);
+  font-size: var(--text-xs);
   color: var(--text-tertiary, var(--text-secondary));
 }
 
@@ -764,7 +764,7 @@ async function onResolve(errorId: string): Promise<void> {
   border-radius: var(--radius-md, 0.375rem);
   background: var(--bg-secondary);
   color: var(--text-secondary);
-  font-size: var(--text-xs, 0.75rem);
+  font-size: var(--text-xs);
   cursor: pointer;
   transition: background 0.15s;
 }
@@ -793,7 +793,7 @@ async function onResolve(errorId: string): Promise<void> {
   display: flex;
   align-items: center;
   gap: var(--spacing-2, 0.5rem);
-  font-size: var(--text-sm, 0.875rem);
+  font-size: var(--text-sm);
 }
 
 .em-breakdown-name {

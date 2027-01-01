@@ -51,7 +51,7 @@ export const WIDGET_STYLES = `
 .ab-widget {
   position: fixed;
   bottom: var(--ab-gap);
-  z-index: var(--ab-z);
+  z-index: var(--ab-z); /* canonical: ignore ds-z-index-literal -- the widget's own token, above any host page */
   display: flex;
   flex-direction: column;
   align-items: flex-end;

@@ -30,7 +30,7 @@ export const OpenByDefault = {
     },
     template: `
       <div style="height: 400px; background: var(--bg-primary, #1a1a2e); border-radius: 8px; overflow: hidden;">
-        <p style="padding: 16px; color: var(--text-secondary, #888); font-size: 14px;">
+        <p style="padding: 16px; color: var(--text-secondary, #888); font-size: var(--text-sm);">
           Press <kbd>Ctrl/Cmd+K</kbd> to open the command palette (auto-opened below).
         </p>
         <CommandPalette ref="paletteRef" />

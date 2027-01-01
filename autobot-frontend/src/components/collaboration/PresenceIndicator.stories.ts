@@ -40,7 +40,7 @@ export const CompactInHeader: Story = {
     components: { PresenceIndicator },
     template: `
       <div style="display: flex; align-items: center; gap: 12px; padding: 8px 16px; background: #1e1e2e; border-radius: 8px;">
-        <span style="color: #cdd6f4; font-size: 14px;">Session: My Workspace</span>
+        <span style="color: #cdd6f4; font-size: var(--text-sm);">Session: My Workspace</span>
         <PresenceIndicator :expanded="false" />
       </div>
     `,
@@ -66,11 +66,11 @@ export const BothViews: Story = {
     template: `
       <div style="display: flex; gap: 24px; align-items: flex-start; padding: 16px; background: #1e1e2e; border-radius: 8px;">
         <div>
-          <p style="color: #6c7086; font-size: 12px; margin-bottom: 8px;">Compact</p>
+          <p style="color: #6c7086; font-size: var(--text-xs); margin-bottom: 8px;">Compact</p>
           <PresenceIndicator :expanded="false" />
         </div>
         <div style="width: 220px;">
-          <p style="color: #6c7086; font-size: 12px; margin-bottom: 8px;">Expanded</p>
+          <p style="color: #6c7086; font-size: var(--text-xs); margin-bottom: 8px;">Expanded</p>
           <PresenceIndicator :expanded="true" />
         </div>
       </div>

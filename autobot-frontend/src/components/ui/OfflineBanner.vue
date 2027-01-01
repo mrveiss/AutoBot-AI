@@ -12,7 +12,7 @@
       v-if="!isOnline"
       role="alert"
       aria-live="assertive"
-      class="w-full bg-amber-500 text-amber-950 px-4 py-2 flex items-center justify-between text-sm font-medium z-50"
+      class="w-full bg-amber-500 text-amber-950 px-4 py-2 flex items-center justify-between text-sm font-medium z-(--z-50)"
     >
       <div class="flex items-center gap-2">
         <!-- Offline icon -->

@@ -34,7 +34,7 @@ export const Default: Story = {
         <p style="margin: 0 0 8px; font-weight: 600; color: #374151;">
           BrowserSessionManager
         </p>
-        <p style="margin: 0; color: #6b7280; font-size: 14px;">
+        <p style="margin: 0; color: #6b7280; font-size: var(--text-sm);">
           Requires backend API connection (${config.vm.main}:${config.port.backend}).
           Renders session stats, sortable session cards, pause/resume/delete actions,
           and a create-session modal when connected.

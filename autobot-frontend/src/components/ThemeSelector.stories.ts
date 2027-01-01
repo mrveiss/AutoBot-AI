@@ -113,12 +113,12 @@ const meta = {
                   marginBottom: '0.5rem',
                 }"
               />
-              <div style="color: var(--text-primary); font-weight: 500; font-size: 0.875rem;">
+              <div style="color: var(--text-primary); font-weight: 500; font-size: var(--text-sm);">
                 {{ accentLabels[color] }}
               </div>
             </button>
           </div>
-          <p style="margin-top: 0.75rem; color: var(--text-tertiary); font-size: 0.875rem; font-style: italic;">
+          <p style="margin-top: 0.75rem; color: var(--text-tertiary); font-size: var(--text-sm); font-style: italic;">
             {{ $t(accentDescriptionKeys[accentColor]) }}
           </p>
         </div>
@@ -161,14 +161,14 @@ const meta = {
 
             <!-- Badge -->
             <div>
-              <span style="display: inline-block; padding: 0.25rem 0.75rem; background: var(--color-primary-bg); color: var(--color-primary); border-radius: var(--radius-full); font-size: 0.875rem; font-weight: 500;">
+              <span style="display: inline-block; padding: 0.25rem 0.75rem; background: var(--color-primary-bg); color: var(--color-primary); border-radius: var(--radius-full); font-size: var(--text-sm); font-weight: 500;">
                 Badge
               </span>
             </div>
 
             <!-- Info Box -->
             <div style="padding: 1rem; background: var(--color-primary-bg); border-left: 3px solid var(--color-primary); border-radius: var(--radius-default);">
-              <p style="margin: 0; color: var(--text-primary); font-size: 0.875rem;">
+              <p style="margin: 0; color: var(--text-primary); font-size: var(--text-sm);">
                 This info box uses the current accent color for its border and background.
               </p>
             </div>
@@ -176,7 +176,7 @@ const meta = {
         </div>
 
         <!-- Current State -->
-        <div style="margin-top: 2rem; padding: 1rem; background: var(--bg-secondary); border-radius: var(--radius-md); font-family: var(--font-mono); font-size: 0.875rem; color: var(--text-secondary);">
+        <div style="margin-top: 2rem; padding: 1rem; background: var(--bg-secondary); border-radius: var(--radius-md); font-family: var(--font-mono); font-size: var(--text-sm); color: var(--text-secondary);">
           <div>Theme: <strong style="color: var(--text-primary);">{{ theme }}</strong></div>
           <div>Accent: <strong style="color: var(--text-primary);">{{ accentColor }}</strong></div>
           <div>Dark Mode: <strong style="color: var(--text-primary);">{{ isDark ? 'Yes' : 'No' }}</strong></div>

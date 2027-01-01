@@ -140,15 +140,15 @@ export const AllSizes: Story = {
     template: `
       <div style="display:flex;flex-direction:column;gap:16px;padding:16px;max-width:400px">
         <div>
-          <p style="margin:0 0 4px;font-size:12px;color:#6b7280">Small</p>
+          <p style="margin:0 0 4px;font-size:var(--text-xs);color:#6b7280">Small</p>
           <OperationProgress :progress="60" status="running" size="sm" :show-info="false" :show-step="false" />
         </div>
         <div>
-          <p style="margin:0 0 4px;font-size:12px;color:#6b7280">Medium</p>
+          <p style="margin:0 0 4px;font-size:var(--text-xs);color:#6b7280">Medium</p>
           <OperationProgress :progress="60" status="running" size="md" :show-info="true" :show-step="false" />
         </div>
         <div>
-          <p style="margin:0 0 4px;font-size:12px;color:#6b7280">Large</p>
+          <p style="margin:0 0 4px;font-size:var(--text-xs);color:#6b7280">Large</p>
           <OperationProgress :progress="60" status="running" size="lg" :show-info="true" current-step="Processing…" />
         </div>
       </div>

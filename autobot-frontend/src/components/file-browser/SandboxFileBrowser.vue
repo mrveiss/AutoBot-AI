@@ -174,7 +174,7 @@ onMounted(refresh)
   align-items: center;
   gap: 0.5rem;
   color: var(--text-secondary, rgba(255, 255, 255, 0.4));
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   padding: 1rem 0.5rem;
   justify-content: center;
 }

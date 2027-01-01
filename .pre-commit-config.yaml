@@ -1105,7 +1105,7 @@ repos:
         name: Canonical check — Frontend (#7458)
         entry: node autobot-frontend/scripts/canonical_check.mjs --files
         language: system
-        files: ^(autobot-frontend|autobot-slm-frontend|libs/autobot-ui)/.*\.(ts|vue|mjs|js|css)$
+        files: ^(autobot-frontend|autobot-slm-frontend|libs/autobot-ui|autobot-plugins)/.*\.(ts|vue|mjs|js|css|scss)$
         exclude: ^(autobot-frontend/node_modules/|autobot-frontend/dist/)
         stages: [pre-commit]
         description: "Pluggable canonical-pattern checks for Vue/TS files (#7458)"

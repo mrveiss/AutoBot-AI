@@ -1,60 +1,46 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
-import { readFile } from "node:fs/promises";
-
 import { makeDiagnostic } from "../diagnostic.mjs";
+import { literalsIn } from "../literals.mjs";
 
+export { EXTENSIONS, TARGETS } from "../literals.mjs";
 export const RULE_ID = "ds-z-index-literal";
 export const ISSUE = "#19907";
-//: `block`: the tree holds zero unwaived literals, so any hit is a new one.
+//: `block`: the tree holds no literal and there is no list of excused files, so any hit is a new one.
 export const SEVERITY = "block";
-export const TARGETS = ["autobot-frontend/src", "autobot-slm-frontend/src", "libs/autobot-ui/src"];
-export const EXTENSIONS = [".vue", ".css"];
 export const DESCRIPTION =
   "a literal z-index value -- layering is decided by the --z-* / --aui-z-* scale, and a number written in place cannot be compared with the layers around it";
 export const FIX_HINT =
-  "Use var(--z-*) in the apps or var(--aui-z-*) in the kit (design-tokens.css / libs/autobot-ui/src/tokens/contract.css). For a local stacking tier use --z-raised / --aui-z-raised; add a new token to the scale once, never a number to a file";
+  "Use var(--z-*) in the apps or var(--aui-z-*) in the kit (design-tokens.css / libs/autobot-ui/src/tokens/contract.css), and z-(--z-*) as a Tailwind class. For a local stacking tier use --z-raised / --aui-z-raised; add a new token to the scale once, never a number to a file";
 
-//: Files that still hold a literal because an open PR owns them. Recorded by
-//: file with the count of literal lines and the PR, so the rule can land while
-//: those PRs are open. Remove an entry in the PR that converts the file; a
-//: file with MORE literals than recorded is reported again.
-const WAIVED_FILES = new Map([
-  ["autobot-frontend/src/components/chat/ChatInput.vue", { count: 2, pr: "#19949" }],
-  ["autobot-frontend/src/components/knowledge/KnowledgeGraph.vue", { count: 2, pr: "#20000" }],
-]);
-
-export const waivedFilesForTest = () => new Map(WAIVED_FILES);
-
-const DECLARATION = /(?<![\w-])z-index\s*:\s*([^;}]*)/g;
-const LINE_WAIVER = /canonical:\s*ignore\s+ds-z-index-literal\b/;
-const COMMENT_LINE = /^\s*(?:\*|\/\/|\/\*|<!--)/;
 //: The only tokens a z-index may be built from.
 const TOKEN_REF = /var\(\s*--(?:aui-)?z-[\w-]+\s*\)/g;
+//: A number that is not part of a name, so `layer2` is not one.
+const NUMBER = /(?<![\w$.-])-?\d/;
 
-/** A value is a literal unless every part of it is a z token reference. */
+/** A CSS value is a literal unless every part of it is a z token reference. */
 export function isLiteral(value) {
   const rest = value.replace(TOKEN_REF, "").replace(/!important|calc|[()\s]/g, "");
   return /\d/.test(rest) || /var/.test(rest) || /[+*/-]/.test(rest);
 }
 
+/** A script value is a literal when a number is written into it; a computed name is not. */
+const isScriptLiteral = (value) => NUMBER.test(value.replace(TOKEN_REF, ""));
+
+const DETECTORS = [
+  // CSS: a style block, a style attribute, or CSS text inside a .ts string.
+  [/(?<![\w-])z-index\s*:\s*([^;}"'`]*)/g, isLiteral],
+  // Script and template bindings: zIndex: 5, 'z-index': '5', el.style.zIndex = 5.
+  [/(?:(?<![\w-])zIndex|['"]z-index['"])\s*[:=](?!=)\s*([^,;}\n]*)/g, isScriptLiteral],
+  [/setProperty\(\s*['"]z-index['"]\s*,\s*([^)]*)/g, isScriptLiteral],
+  // Tailwind: z-50, -z-10 and an arbitrary z-[...].
+  [/(?<![\w-])-?z-(\d+)(?![\w-])/g, () => true],
+  [/(?<![\w-])-?z-\[([^\]]*)\]/g, isLiteral],
+];
+
 export async function check(filePath) {
-  let text;
-  try {
-    text = await readFile(filePath, "utf-8");
-  } catch {
-    return [];
-  }
-  const norm = filePath.split("\\").join("/");
-  const waiver = [...WAIVED_FILES].find(([f]) => norm.endsWith(f))?.[1];
-  const hits = [];
-  text.split(/\r?\n/).forEach((line, idx) => {
-    if (COMMENT_LINE.test(line) || LINE_WAIVER.test(line)) return;
-    for (const m of line.matchAll(DECLARATION)) {
-      if (isLiteral(m[1])) hits.push({ idx, col: m.index, line });
-    }
-  });
-  return hits.slice(waiver ? waiver.count : 0).map(({ idx, col, line }) =>
+  const hits = await literalsIn(filePath, RULE_ID, DETECTORS);
+  return hits.map(({ idx, col, line }) =>
     makeDiagnostic({
       ruleId: RULE_ID,
       issue: ISSUE,

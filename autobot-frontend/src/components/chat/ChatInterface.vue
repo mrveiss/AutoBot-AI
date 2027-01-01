@@ -5,7 +5,7 @@
       <!-- Mobile Sidebar Backdrop -->
       <div
         v-if="showMobileSidebar"
-        class="lg:hidden fixed inset-0 bg-black/40 z-30"
+        class="lg:hidden fixed inset-0 bg-black/40 z-(--z-30)"
         @click="showMobileSidebar = false"
         aria-hidden="true"
       ></div>
@@ -33,7 +33,7 @@
       >
         <div
           v-if="showMobileSidebar"
-          class="lg:hidden fixed top-0 left-0 h-full w-[16.25rem] max-w-[85vw] z-40 shadow-2xl overflow-hidden"
+          class="lg:hidden fixed top-0 left-0 h-full w-[16.25rem] max-w-[85vw] z-(--z-40) shadow-2xl overflow-hidden"
         >
           <ChatSidebar @close-mobile="showMobileSidebar = false" />
         </div>
@@ -1359,12 +1359,12 @@ watch(
 }
 
 .workflow-progress-widget {
-  @apply fixed bottom-4 right-4 z-50;
+  @apply fixed bottom-4 right-4 z-(--z-50);
 }
 
 /* Focus trap for dialogs */
 .dialog-overlay {
-  @apply fixed inset-0 z-50;
+  @apply fixed inset-0 z-(--z-50);
 }
 
 /* File Panel Transitions */
@@ -1401,7 +1401,7 @@ watch(
 
 /* Agent-loop tool approval dialog (#4952) */
 .tool-approval-overlay {
-  @apply fixed inset-0 z-50 flex items-center justify-center bg-black/50;
+  @apply fixed inset-0 z-(--z-50) flex items-center justify-center bg-black/50;
 }
 .tool-approval-dialog {
   @apply bg-autobot-bg-elevated rounded-xl shadow-2xl max-w-md w-full mx-4 p-0 overflow-hidden;

@@ -201,7 +201,7 @@ onUnmounted(() => document.removeEventListener('fullscreenchange', handleFullscr
 .vnc-dialog-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 50;
+  z-index: var(--aui-z-modal);
   display: flex;
   align-items: center;
   justify-content: center;

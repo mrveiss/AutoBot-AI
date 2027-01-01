@@ -78,7 +78,7 @@ export function useRegionMarking(options: UseRegionMarkingOptions) {
       position: 'absolute',
       left: `${rect.x * scaleX}px`,
       top: `${(rect.y + rect.h) * scaleY + 4}px`,
-      zIndex: '50',
+      zIndex: 'var(--z-50)',
     }
   }
 

@@ -379,7 +379,7 @@ onMounted(() => {
 }
 
 .setup-guide-icon {
-  font-size: var(--text-4xl, 2.25rem);
+  font-size: var(--text-4xl);
   line-height: 1;
   margin-bottom: var(--spacing-3);
 }

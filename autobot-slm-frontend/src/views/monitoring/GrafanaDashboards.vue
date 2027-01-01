@@ -43,7 +43,7 @@ onMounted(load)
 </script>
 
 <template>
-  <div :class="['p-6', { 'fixed inset-0 z-50 bg-autobot-bg-primary': isFullscreen }]">
+  <div :class="['p-6', { 'fixed inset-0 z-(--z-50) bg-autobot-bg-primary': isFullscreen }]">
     <!-- Header -->
     <div class="flex items-center justify-between mb-6">
       <div>

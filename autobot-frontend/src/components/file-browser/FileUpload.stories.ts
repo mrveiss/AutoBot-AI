@@ -26,7 +26,7 @@ export const InlineUsage: Story = {
     components: { FileUpload },
     template: `
       <div style="padding: 16px; background: #f9f9f9; border-radius: 8px;">
-        <p style="margin-bottom: 8px; font-size: 14px; color: #666;">Inline file upload:</p>
+        <p style="margin-bottom: 8px; font-size: var(--text-sm); color: #666;">Inline file upload:</p>
         <FileUpload @files-selected="onFilesSelected" />
       </div>
     `,

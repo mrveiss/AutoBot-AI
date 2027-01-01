@@ -181,7 +181,7 @@ const formatRelativeTime = createRecencyFormatter({
 }
 
 .empty-icon {
-  font-size: 3rem;
+  font-size: var(--text-5xl);
   color: var(--text-secondary);
   margin-bottom: 1rem;
   display: block;
