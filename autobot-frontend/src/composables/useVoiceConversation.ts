@@ -519,7 +519,8 @@ function _dispatchTranscript(text: string): void {
     const { wsConnected: voiceWsConnected } = useVoiceOutput()
     if (mode.value === 'full-duplex' && voiceWsConnected.value) {
       const { effectiveVoiceId } = useVoiceProfiles()
-      _sendWs({ type: 'speak', text: speechText, voice_id: effectiveVoiceId.value })
+      // #21364: the server says URLs and paths in the reply's language
+      _sendWs({ type: 'speak', text: speechText, voice_id: effectiveVoiceId.value, language: lang })
     } else {
       // Use streaming TTS for walkie-talkie and hands-free (#1319)
       state.value = 'speaking'

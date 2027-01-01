@@ -173,7 +173,9 @@ async def voice_speak_api(
     # Canonical TTS is the pocket-tts worker, always available and the only
     # synthesizer this route uses. Audit after synthesis — see voice_synthesize_api.
     response = await _synthesized_audio_response(request, text, voice_id, language, stream)
-    playback = await _play_on_server(request, text, response.body) if play_locally else "not-requested"
+    playback = "not-requested"
+    if play_locally:  # the offline fallback is an engine too, and gets the prepared text
+        playback = await _play_on_server(request, speech_output.spoken_text(text, language), response.body)
     response.headers[SERVER_PLAYBACK_HEADER] = playback
     security_layer.audit_log(
         "voice_speak",

@@ -826,10 +826,6 @@
     "replyShortened": "Atbilde ir gara, tāpēc tiek izrunāts tikai tās sākums.",
     "speechNotPermitted": "Jūsu kontam nav atļauts izmantot runu.",
     "tapToEnableAudio": "Pieskarieties jebkur, lai iespējotu audio atskaņošanu",
-    "speech": {
-      "url": "saite",
-      "path": "faila ceļš"
-    },
     "errors": {
       "inUse": "Šī balss pašlaik tiek izmantota runas sintēzei. Mēģiniet to dzēst vēlreiz pēc brīža.",
       "consentRequired": "Balss klonēšanai vajadzīga runātāja piekrišana. Apstipriniet, ka tā ir jūsu paša balss, vai norādiet runātāju, kurš piekrita."

@@ -1,0 +1,185 @@
+{
+  "_comment": "#21364: text is a reply, page is what the browser sends for it (ttsSentences.ts), spoken is what the engine gets for it in English (services/speech_text.py). Read by ttsSpeechShaping.test.ts and autobot-backend/tests/speech/speech_text_21364_test.py.",
+  "cases": [
+    {
+      "name": "link text, inline code, emphasis, heading, quote and list markers",
+      "text": "## Setup\n> Note: **read** the [guide](https://x.io/g) first.\n- run `make` _now_\n1. done ~~old~~",
+      "page": "## Setup\n> Note: **read** the [guide](https://x.io/g) first.\n- run `make` _now_\n1. done ~~old~~",
+      "spoken": "Setup Note: read the guide first. run make now done old"
+    },
+    {
+      "name": "a missing space at a sentence join",
+      "text": "It works now.Right after that, restart.",
+      "page": "It works now.Right after that, restart.",
+      "spoken": "It works now. Right after that, restart."
+    },
+    {
+      "name": "a URL keeps the sentence punctuation",
+      "text": "See https://example.com/docs?a=1.",
+      "page": "See https://example.com/docs?a=1.",
+      "spoken": "See a link."
+    },
+    {
+      "name": "a www address",
+      "text": "Visit www.example.org, then return.",
+      "page": "Visit www.example.org, then return.",
+      "spoken": "Visit a link, then return."
+    },
+    {
+      "name": "a repository path",
+      "text": "Edit autobot-backend/llc/adapters/base.py today.",
+      "page": "Edit autobot-backend/llc/adapters/base.py today.",
+      "spoken": "Edit a file path today."
+    },
+    {
+      "name": "rooted and relative paths",
+      "text": "Open /etc/hosts and ./run.sh and ~/notes/todo.",
+      "page": "Open /etc/hosts and ./run.sh and ~/notes/todo.",
+      "spoken": "Open a file path and a file path and a file path."
+    },
+    {
+      "name": "a code file name",
+      "text": "The bug is in ChatInterface.vue.",
+      "page": "The bug is in ChatInterface.vue.",
+      "spoken": "The bug is in a file path."
+    },
+    {
+      "name": "a Windows path",
+      "text": "Open C:\\Users\\Alex\\report.txt now.",
+      "page": "Open C:\\Users\\Alex\\report.txt now.",
+      "spoken": "Open a file path now."
+    },
+    {
+      "name": "prose stays: Choose cats and/or dogs.",
+      "text": "Choose cats and/or dogs.",
+      "page": "Choose cats and/or dogs.",
+      "spoken": "Choose cats and/or dogs."
+    },
+    {
+      "name": "prose stays: Support runs 24/7.",
+      "text": "Support runs 24/7.",
+      "page": "Support runs 24/7.",
+      "spoken": "Support runs 24/7."
+    },
+    {
+      "name": "prose stays: Use a tool, e.g. a hammer.",
+      "text": "Use a tool, e.g. a hammer.",
+      "page": "Use a tool, e.g. a hammer.",
+      "spoken": "Use a tool, e.g. a hammer."
+    },
+    {
+      "name": "prose stays: Pi is about 3.14 today.",
+      "text": "Pi is about 3.14 today.",
+      "page": "Pi is about 3.14 today.",
+      "spoken": "Pi is about 3.14 today."
+    },
+    {
+      "name": "prose stays: Read arr[0] first.",
+      "text": "Read arr[0] first.",
+      "page": "Read arr[0] first.",
+      "spoken": "Read arr[0] first."
+    },
+    {
+      "name": "prose stays: It runs on Node.js now.",
+      "text": "It runs on Node.js now.",
+      "page": "It runs on Node.js now.",
+      "spoken": "It runs on Node.js now."
+    },
+    {
+      "name": "prose stays: Set my_var to 2 * 3.",
+      "text": "Set my_var to 2 * 3.",
+      "page": "Set my_var to 2 * 3.",
+      "spoken": "Set my_var to 2 * 3."
+    },
+    {
+      "name": "prose stays: The /etc folder holds config.",
+      "text": "The /etc folder holds config.",
+      "page": "The /etc folder holds config.",
+      "spoken": "The /etc folder holds config."
+    },
+    {
+      "name": "prose stays: It shipped on 2024/01/02.",
+      "text": "It shipped on 2024/01/02.",
+      "page": "It shipped on 2024/01/02.",
+      "spoken": "It shipped on 2024/01/02."
+    },
+    {
+      "name": "prose stays: Ask he/she/they first.",
+      "text": "Ask he/she/they first.",
+      "page": "Ask he/she/they first.",
+      "spoken": "Ask he/she/they first."
+    },
+    {
+      "name": "prose stays: It speaks TCP/IP/UDP fluently.",
+      "text": "It speaks TCP/IP/UDP fluently.",
+      "page": "It speaks TCP/IP/UDP fluently.",
+      "spoken": "It speaks TCP/IP/UDP fluently."
+    },
+    {
+      "name": "a fenced block is dropped",
+      "text": "Before.\n```python\nsecret()\n```\nAfter.",
+      "page": "Before.\nAfter.",
+      "spoken": "Before. After."
+    },
+    {
+      "name": "a longer fence stays closed against an inner one",
+      "text": "Intro.\n````md\n```\nsecret()\n```\n````\nAfter.",
+      "page": "Intro.\nAfter.",
+      "spoken": "Intro. After."
+    },
+    {
+      "name": "a tilde fence",
+      "text": "Intro.\n~~~\nsecret()\n~~~\nOutro.",
+      "page": "Intro.\nOutro.",
+      "spoken": "Intro. Outro."
+    },
+    {
+      "name": "an unclosed fence drops the rest",
+      "text": "Run this:\n```\nrm -rf build",
+      "page": "Run this:",
+      "spoken": "Run this:"
+    },
+    {
+      "name": "three backticks inside a line are no fence",
+      "text": "Use ``` to mark code. Then continue.",
+      "page": "Use ``` to mark code. Then continue.",
+      "spoken": "Use to mark code. Then continue."
+    },
+    {
+      "name": "an indented block after a blank line",
+      "text": "Intro:\n\n    secret()\n    more()\n\nOutro.",
+      "page": "Intro:\nOutro.",
+      "spoken": "Intro: Outro."
+    },
+    {
+      "name": "an indented line continuing a paragraph",
+      "text": "Intro line\n    continues here.",
+      "page": "Intro line\ncontinues here.",
+      "spoken": "Intro line continues here."
+    },
+    {
+      "name": "indented list content",
+      "text": "- item\n\n    - nested item\n    second para",
+      "page": "- item\n- nested item\nsecond para",
+      "spoken": "item nested item second para"
+    },
+    {
+      "name": "code inside a list item",
+      "text": "- item\n\n        secret()\n\nDone.",
+      "page": "- item\nDone.",
+      "spoken": "item Done."
+    },
+    {
+      "name": "only symbols",
+      "text": "---\n***",
+      "page": "",
+      "spoken": ""
+    },
+    {
+      "name": "only a code block",
+      "text": "```\nsecret()\n```",
+      "page": "",
+      "spoken": ""
+    }
+  ]
+}

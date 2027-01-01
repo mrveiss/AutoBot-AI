@@ -7,11 +7,10 @@
 
 import { notifyReplyShortened } from '@/composables/voiceOutputNotices'
 import { speechTextLimit } from '@/composables/voiceTextLimit'
-import i18n from '@/i18n'
 import { stripProtocolTagsForSpeech } from '@/utils/llmProtocolTags'
 import { shapeForSpeech, splitForSpeech } from '@/utils/ttsSentences'
 
-/** Strip tool-call markup and shape for speech. */
+/** Strip tool-call markup and code blocks. */
 export function _sanitizeForSpeech(text: string): string {
   // #18065: markup goes by PARSING — every regex form was defeatable and
   // `/<[^>]+>/g` ate prose (`a < b and c > d` -> `a  d`). Raw-text containers
@@ -22,13 +21,9 @@ export function _sanitizeForSpeech(text: string): string {
   parsed
     .querySelectorAll('script, style, noscript, template, textarea, xmp, iframe, noembed, noframes')
     .forEach((el) => el.remove())
-  let clean = parsed.body?.textContent ?? ''
-  // #13102: markdown, URLs, paths and fenced code are shaped for speech
-  clean = shapeForSpeech(clean, {
-    url: i18n.global.t('voice.speech.url'),
-    path: i18n.global.t('voice.speech.path'),
-  })
-  return clean
+  const clean = parsed.body?.textContent ?? ''
+  // #13102: fenced code is not sent; the server shapes the rest (#21364)
+  return shapeForSpeech(clean)
 }
 
 /** The spoken form of a reply: what fits one request, which the person is told when it is not all of it (#24405). */

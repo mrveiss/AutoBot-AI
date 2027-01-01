@@ -1251,9 +1251,8 @@ watch(
 const _SPEAKABLE_TYPES = new Set(['response', 'message'])
 let _lastSpokenIdx = 0
 let _lastStreamingMsgId: string | null = null
-// Shapes each reply's spoken slices; fence state spans slices (#13102)
-const _newSpeechShaper = () => createSpeechShaper({ url: t('voice.speech.url'), path: t('voice.speech.path') })
-let _speechShaper = _newSpeechShaper()
+// Drops code blocks from each reply's spoken slices; fence state spans slices (#13102)
+let _speechShaper = createSpeechShaper()
 let _ttsStream = createTtsStream()
 
 /** Prime TTS cursor to end of current last message. Used on voice-enable and session switch. */
@@ -1267,7 +1266,7 @@ function _primeTtsCursor(): void {
     _lastStreamingMsgId = m.id
     _lastSpokenIdx = m.content.length
     // Read the skipped text unspoken so an open code fence is known (#13102)
-    _speechShaper = _newSpeechShaper()
+    _speechShaper = createSpeechShaper()
     _speechShaper.push(m.content)
     _ttsStream = createTtsStream(true)
     break
@@ -1315,7 +1314,7 @@ watch(
       if (store.isTyping) stopSpeaking()
       _lastStreamingMsgId = current.id
       _lastSpokenIdx = store.isTyping ? 0 : current.content.length
-      _speechShaper = _newSpeechShaper()
+      _speechShaper = createSpeechShaper()
       _ttsStream = createTtsStream(!store.isTyping)
     }
 
