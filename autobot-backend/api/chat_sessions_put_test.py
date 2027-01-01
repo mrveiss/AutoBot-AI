@@ -27,6 +27,8 @@ from chat_history.graph_owner import session_owner_scope
 from exceptions import InternalError, ResourceNotFoundError
 from security.session_ownership import SessionOwnershipValidator, build_owner_metadata
 from services.feature_flags import EnforcementMode
+from testkit.canonical_gate import no_user_middleware, real_admin_gate
+from tests.conftest import load_real_auth_middleware
 
 SID = "6a1d0b6f-2c3d-4e4f-9a01-1b2c3d4e5f60"
 
@@ -113,7 +115,7 @@ def _noop(name: str):
 
 
 @contextlib.contextmanager
-def _real_route(history, username: str, *, anonymous_create: bool = False):
+def _real_route(history, username: str):
     """The real router with the REAL ``validate_session_ownership`` dependency, authenticated as *username*.
 
     Only the leaves are stubbed (flags, Redis, metrics, the auth middleware, the identity lookup); the
@@ -144,8 +146,7 @@ def _real_route(history, username: str, *, anonymous_create: bool = False):
         stack.enter_context(
             patch.object(SessionOwnershipValidator, "_get_authenticated_user", AsyncMock(return_value=user))
         )
-        creator = None if anonymous_create else user
-        stack.enter_context(patch.object(chat_sessions, "resolve_human_user", AsyncMock(return_value=creator)))
+        stack.enter_context(patch.object(chat_sessions, "resolve_human_user", AsyncMock(return_value=user)))
         for name in ("audit_record", "_emit_session_create", "publish_session_created"):
             stack.enter_context(patch.object(chat_sessions, name, MagicMock(side_effect=_noop(name))))
         app = FastAPI()
@@ -210,9 +211,9 @@ async def test_put_metadata_cannot_change_server_controlled_keys(history):
 PLANTED = {"owner": "mallory", "username": "mallory", "user_id": "mallory-id", "org_id": "x", "team_id": "x"}
 
 
-async def _create_with_planted_keys(history, *, anonymous: bool = False) -> dict:
+async def _create_with_planted_keys(history) -> dict:
     """POST /chat/sessions through the real router with client-sent ownership keys; return stored metadata."""
-    with _real_route(history, "alice", anonymous_create=anonymous) as client:
+    with _real_route(history, "alice") as client:
         response = client.post("/chat/sessions", json={"id": SID, "metadata": {**PLANTED, "color": "red"}})
     assert response.status_code == 201, response.text
     return (await history.get_session(SID))["metadata"]
@@ -231,12 +232,46 @@ async def test_create_metadata_cannot_set_server_controlled_keys(history):
     await _assert_create_keeps_server_owner_keys(history)
 
 
+@contextlib.contextmanager
+def _real_login(history, middleware):
+    """``_real_route`` with the login check and the identity lookup run by the REAL gate, seeing *middleware*."""
+    with _real_route(history, "alice") as client, real_admin_gate(middleware, gates=("get_current_user",)) as wire:
+        with patch.object(chat_sessions, "resolve_human_user", load_real_auth_middleware().resolve_human_user):
+            yield wire(client)
+
+
+def _login_switched_off():
+    """The REAL middleware with ``security_config.enable_auth`` false."""
+    real = load_real_auth_middleware()
+    middleware = real.AuthenticationMiddleware.__new__(real.AuthenticationMiddleware)
+    middleware.enable_auth = False
+    return middleware
+
+
+def test_anonymous_create_is_refused_and_writes_nothing(history, tmp_path):
+    with _real_login(history, no_user_middleware()) as client:
+        response = client.post("/chat/sessions", json={"id": SID, "metadata": dict(PLANTED)})
+
+    assert response.status_code == 401, response.text
+    assert list((tmp_path / "chats").iterdir()) == []
+
+
 @pytest.mark.asyncio
-async def test_anonymous_create_stores_no_client_ownership_keys(history):
-    stored = await _create_with_planted_keys(history, anonymous=True)
-    assert not set(stored) & set(PLANTED)
-    assert stored["color"] == "red"
-    assert session_owner_scope(stored) == OwnerScope.system()
+@pytest.mark.parametrize("login_on,owner", [(True, "newuser"), (False, "admin")])
+async def test_create_through_the_real_gate(history, login_on, owner):
+    """A newly set-up, non-admin user; and an installation with login switched off."""
+    if login_on:
+        middleware = no_user_middleware()
+        user = {"username": "newuser", "user_id": "newuser-id", "role": "user"}
+        middleware.get_user_from_request.return_value = user
+    else:
+        middleware = _login_switched_off()
+
+    with _real_login(history, middleware) as client:
+        response = client.post("/chat/sessions", json={"id": SID})
+
+    assert response.status_code == 201, response.text
+    assert (await history.get_session(SID))["metadata"]["owner"] == owner
 
 
 @pytest.mark.asyncio
