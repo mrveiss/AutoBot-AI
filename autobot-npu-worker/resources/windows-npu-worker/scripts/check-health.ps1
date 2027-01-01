@@ -61,14 +61,19 @@ try {
     Write-Info "Task Statistics:"
     Write-Host "  Tasks Completed: $($response.stats.tasks_completed)"
     Write-Host "  Tasks Failed: $($response.stats.tasks_failed)"
-    Write-Host "  Avg Response Time: $([math]::Round($response.stats.average_response_time_ms, 2))ms"
+    if ($null -ne $response.stats.average_response_time_ms) {
+        Write-Host "  Avg Response Time: $([math]::Round($response.stats.average_response_time_ms, 2))ms"
+    } else {
+        Write-Host "  Avg Response Time: not reported"
+    }
 
-    if ($response.npu_metrics) {
+    # Only what the worker measured; it leaves out what it cannot measure.
+    if ($response.measured) {
         Write-Host ""
-        Write-Info "NPU Metrics:"
-        Write-Host "  Utilization: $([math]::Round($response.npu_metrics.utilization_percent, 1))%"
-        Write-Host "  Temperature: $([math]::Round($response.npu_metrics.temperature_c, 1))°C"
-        Write-Host "  Power Usage: $([math]::Round($response.npu_metrics.power_usage_w, 2))W"
+        Write-Info "Measured:"
+        foreach ($figure in $response.measured.PSObject.Properties) {
+            Write-Host "  $($figure.Name): $($figure.Value)"
+        }
     }
 
     # Detailed statistics
@@ -93,8 +98,8 @@ try {
                 Write-Info "Model Details:"
                 foreach ($model in $stats.loaded_models.PSObject.Properties) {
                     Write-Host "  $($model.Name):"
-                    Write-Host "    Size: $($model.Value.size_mb)MB"
-                    Write-Host "    Device: $($model.Value.optimized_for_npu)"
+                    Write-Host "    Estimated Size: $($model.Value.estimated_size_mb)MB"
+                    Write-Host "    Device: $(if ($model.Value.device) { $model.Value.device } else { 'unknown' })"
                     Write-Host "    Last Used: $($model.Value.last_used)"
                 }
             }
@@ -114,8 +119,8 @@ try {
             Write-Host ""
             Write-Info "Benchmark Results:"
 
-            if ($benchmark.benchmarks.embedding_generation) {
-                $embGen = $benchmark.benchmarks.embedding_generation
+            if ($benchmark.benchmark_results.benchmarks.embedding_generation) {
+                $embGen = $benchmark.benchmark_results.benchmarks.embedding_generation
                 Write-Host "  Embedding Generation:"
                 Write-Host "    Texts Processed: $($embGen.texts_processed)"
                 Write-Host "    Total Time: $([math]::Round($embGen.total_time_ms, 2))ms"
@@ -123,8 +128,8 @@ try {
                 Write-Host "    Device: $($embGen.device_used)"
             }
 
-            if ($benchmark.benchmarks.semantic_search) {
-                $semSearch = $benchmark.benchmarks.semantic_search
+            if ($benchmark.benchmark_results.benchmarks.semantic_search) {
+                $semSearch = $benchmark.benchmark_results.benchmarks.semantic_search
                 Write-Host "  Semantic Search:"
                 Write-Host "    Documents Searched: $($semSearch.documents_searched)"
                 Write-Host "    Results Returned: $($semSearch.results_returned)"

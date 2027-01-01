@@ -11,9 +11,10 @@ const get = vi.fn()
 const post = vi.fn()
 const del = vi.fn()
 const rawRequest = vi.fn()
-vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ get, post, delete: del, rawRequest }) }))
+vi.mock('@/plugins/api', () => ({ useApiClient: () => typedApiStub({ get, post, delete: del, rawRequest }) }))
 vi.mock('@/config/ssot-config', () => ({ getApiBase: () => '/api' }))
 
+import { typedApiStub } from '@/test/utils/typedApiStub'
 import { useConversationFiles } from '../useConversationFiles'
 
 const listed = {
@@ -29,7 +30,7 @@ describe('useConversationFiles session reactivity (#21159)', () => {
     get.mockResolvedValue(listed)
     post.mockResolvedValue({ success: true })
     del.mockResolvedValue({ success: true })
-    rawRequest.mockResolvedValue({ blob: async () => new Blob(['x']) })
+    rawRequest.mockResolvedValue({ ok: true, blob: async () => new Blob(['x']) })
     window.URL.createObjectURL = vi.fn(() => 'blob:x')
     window.URL.revokeObjectURL = vi.fn()
     vi.spyOn(window, 'open').mockReturnValue({ location: { href: '' }, close: vi.fn() } as unknown as Window)

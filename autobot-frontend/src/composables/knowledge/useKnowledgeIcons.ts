@@ -12,6 +12,7 @@ import { getFileIconName } from '@/utils/iconMappings'
 import type { IconName } from '@/components/ui/Icon.vue'
 import { getCategoryIcon } from './useKnowledgeCategories'
 import { createDateFormatter } from '@/utils/formatHelpers'
+import { ownValue } from '@autobot/ui'
 
 export function useKnowledgeIcons() {
   /**
@@ -61,7 +62,7 @@ export function useKnowledgeIcons() {
       warning: 'exclamation-triangle',
       error: 'times-circle',
     }
-    return icons[type] || icons.info
+    return ownValue(icons, type, icons.info)
   }
 
   const formatTime = createDateFormatter({ kind: 'time' })

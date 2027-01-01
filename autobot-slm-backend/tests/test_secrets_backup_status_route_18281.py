@@ -4,7 +4,7 @@
 # Author: mrveiss
 """The backend's read of one secrets-backup record is behind the internal-key gate (#18281).
 
-Uses the REAL ``require_service_management_or_internal`` (loaded from its own file, since the
+Uses the REAL ``require_service_management_or_internal`` (loaded by the shared loader, since the
 harness stubs ``services.auth``), mounted exactly as ``main.py`` mounts the router.
 """
 
@@ -21,6 +21,11 @@ import pytest
 from testkit.fake_async_session import FakeAsyncSession
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "tests" / "api") not in sys.path:
+    sys.path.insert(0, str(ROOT / "tests" / "api"))
+
+from _real_auth_import import load_real_auth  # noqa: E402
+
 KEY = "k" * 64
 
 
@@ -44,11 +49,11 @@ def client_for(monkeypatch):
     if db_module is not None:
         for name in ("BackupStatus", "BackupServiceType"):
             monkeypatch.setattr(db_module, name, getattr(enums, name), raising=False)
+    auth = load_real_auth(KEY)  # outside the skip: a real module that no longer loads must fail (#16988)
     try:
-        auth = _load("_real_slm_auth_18281", "services/auth.py")
         route = _load("_real_status_route_18281", "api/secrets_backup_status.py")
     except Exception as exc:
-        pytest.skip(f"SLM auth/route modules not importable here: {exc}")
+        pytest.skip(f"SLM route module not importable here: {exc}")
 
     def make(row, integrity=None):
         async def fake_integrity(_id):

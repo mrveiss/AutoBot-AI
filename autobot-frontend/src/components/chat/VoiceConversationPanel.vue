@@ -37,7 +37,7 @@
 
     <div class="flex-1 flex flex-col items-center justify-center p-4 gap-4 overflow-y-auto">
       <VoiceStateRing :state="voice.state.value" :icon="view.stateIcon.value" :label="voice.stateLabel.value" />
-      <div v-if="voice.currentTranscript.value" class="w-full px-3 py-2 border border-dashed border-[color-mix(in_srgb,var(--aui-color-info)_30%,transparent)] rounded-md bg-[color-mix(in_srgb,var(--aui-color-info)_8%,transparent)] text-[var(--aui-color-info)] text-xs italic break-words" data-testid="voice-transcript">
+      <div v-if="voice.currentTranscript.value" class="w-full px-3 py-2 border border-dashed border-[color-mix(in_srgb,var(--aui-color-info)_30%,transparent)] rounded-md bg-[color-mix(in_srgb,var(--aui-color-info)_8%,transparent)] text-[var(--aui-color-info-text)] text-xs italic break-words" data-testid="voice-transcript">
         <Icon name="ellipsis-h" class="animate-pulse me-1 text-xs" />
         {{ voice.currentTranscript.value }}
       </div>

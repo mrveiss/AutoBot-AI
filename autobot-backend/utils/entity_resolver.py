@@ -19,6 +19,7 @@ import numpy as np
 from sklearn.metrics.pairwise import cosine_similarity
 
 from autobot_shared.logging_manager import get_llm_logger
+from autobot_shared.redis_mixin import AsyncRedisAttributeMixin
 from config.manager import get_config_manager as _get_config_manager
 from models.atomic_fact import AtomicFact
 from models.entity_mapping import (
@@ -80,7 +81,7 @@ def _check_version_pattern(name_lower: str, entity_name: str) -> bool:
     return any(p in name_lower for p in _ENTITY_PATTERNS[EntityType.VERSION]) and any(c.isdigit() for c in entity_name)
 
 
-class EntityResolver:
+class EntityResolver(AsyncRedisAttributeMixin):
     """
     Service for resolving and normalizing entity names using semantic similarity.
 
@@ -106,13 +107,6 @@ class EntityResolver:
         self.resolution_history_key = "entity_resolution_history"
 
         logger.info("Entity Resolver initialized")
-
-    async def _ensure_redis(self):
-        """Lazy-init async Redis client on first use (#2725)."""
-        if self.redis_client is None:
-            from autobot_shared.redis_client import get_async_redis_client
-
-            self.redis_client = await get_async_redis_client()
 
     def _get_embedding_model(self):
         """Lazy load the sentence transformer model."""

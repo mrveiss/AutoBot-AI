@@ -46,6 +46,56 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_VAD_SPEECH_THRESHOLD",
+        type=float,
+        default=0.5,
+        description="Speech probability at or above which server-side speech detection calls audio speech (#16807).",
+        component="voice",
+        range=(0.0, 1.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VAD_MAX_SECONDS",
+        type=float,
+        default=600.0,
+        description="Longest audio, in seconds, that server-side speech detection scans; longer is skipped (#16807).",
+        component="voice",
+        range=(1.0, 86400.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VAD_WAIT_SECONDS",
+        type=float,
+        # The transcript waits this long at most. The same 30 s the voice processor allows by default; no scan
+        # has been timed yet.
+        default=30.0,
+        description="Longest a transcript waits for server-side speech detection, its queue included (#16807).",
+        component="voice",
+        range=(0.01, 3600.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_STT_EXTERNAL_TIMEOUT_SECONDS",
+        type=float,
+        # For short spoken input: 30 s without a byte from the service is an outage, not a slow answer.
+        default=30.0,
+        description=(
+            "Seconds one network step (connect or read) of the external recogniser of the SpeechRecognition "
+            "library may take before the request fails as an outage (#16807)."
+        ),
+        component="voice",
+        range=(1.0, 600.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_MULTIMODAL_VOICE_CONFIDENCE_THRESHOLD",
         type=float,
         default=0.7,
@@ -151,5 +201,98 @@ register_env_var(
         ),
         component="voice",
         range=(0, 3600),
+    )
+)
+
+#: Limits of one ffmpeg or ffprobe process over an uploaded file (#13615). 0 leaves a limit off.
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_FFMPEG_CPU_SECONDS_BASE",
+        type=int,
+        default=600,
+        description="CPU seconds allowed for any file, before the per-MiB share.",
+        component="voice",
+        range=(0, 2**50),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_FFMPEG_CPU_SECONDS_PER_MB",
+        type=int,
+        default=60,
+        description="CPU seconds added for each MiB of input, so length is not capped.",
+        component="voice",
+        range=(0, 2**50),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_FFMPEG_MEMORY_MB",
+        type=int,
+        default=4096,
+        description="Address space the process may map, in MiB.",
+        component="voice",
+        range=(0, 2**50),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_FFMPEG_OUTPUT_BYTES_BASE",
+        type=int,
+        default=4 * 2**30,
+        description="Bytes a written file may reach, before the per-input share.",
+        component="voice",
+        range=(0, 2**50),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_FFMPEG_OUTPUT_PER_INPUT_BYTE",
+        type=int,
+        default=1000,
+        description="Bytes of output added for each byte of input.",
+        component="voice",
+        range=(0, 2**50),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_FFMPEG_NETWORK_ISOLATION",
+        type=bool,
+        default=True,
+        description=(
+            "Run ffmpeg in a network namespace of its own, where the host lets an unprivileged process make one "
+            "(#13615). Elsewhere it keeps the network and only its protocol list restricts it."
+        ),
+        component="voice",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WHISPER_GPU_COOL_DOWN_SECONDS",
+        type=int,
+        default=300,
+        description="Seconds speech recognition stays off a graphics card that failed, before trying again (#20095).",
+        component="voice",
+        range=(1, 86400),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="TTS_FORCE_CPU",
+        type=bool,
+        default=False,
+        description=(
+            "Speech worker: keep the model off the graphics card even where torch is a CUDA build. The tts-worker "
+            "role sets it when tts_has_gpu is false (#13766)."
+        ),
+        component="voice",
     )
 )

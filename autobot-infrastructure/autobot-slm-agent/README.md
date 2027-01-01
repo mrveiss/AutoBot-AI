@@ -1,6 +1,6 @@
 # autobot-slm-agent Infrastructure
 
-> Role: `autobot-slm-agent` | Node: **ALL 9 nodes** | Ansible role: `slm_agent`
+> Role: `autobot-slm-agent` | Node: **every node** | Ansible role: `slm_agent`
 
 ---
 

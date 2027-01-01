@@ -103,7 +103,8 @@ def test_migrations_list_reaches_the_last_entry_after_seed_agents():
     """Regression for the reachability half of #14326.
 
     ``seed_agents`` sits mid-list; ``add_audit_logs_canonical_columns`` (#17225) is no longer last
-    (``add_audit_logs_guard``, #22004, is; ``add_backend_copy_tombstones_table``, #23199,
+    (``repair_role_permission_audit_log_timestamps``, #14654, is; ``add_audit_logs_guard``, #22004,
+    ``add_backend_copy_tombstones_table``, #23199,
     ``add_pending_backend_copy_deletes_table``, #23200, ``add_self_model_tables``, #22277,
     ``assign_vnc_role_to_desktop_node``, #22211, and ``add_auth_revocation_tables``, #18663, preceded it).
     ``run_all_migrations`` breaks on the first failure, so if ``seed_agents`` cannot import (the
@@ -117,7 +118,7 @@ def test_migrations_list_reaches_the_last_entry_after_seed_agents():
     names = [elt.value for elt in migrations_assign.value.elts if isinstance(elt, ast.Constant)]
 
     assert "seed_agents" in names
-    assert names[-1] == "add_audit_logs_guard"
+    assert names[-1] == "repair_role_permission_audit_log_timestamps"
     assert names.index("seed_agents") < names.index("add_auth_revocation_tables")
 
 

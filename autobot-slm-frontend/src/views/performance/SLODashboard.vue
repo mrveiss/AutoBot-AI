@@ -10,10 +10,11 @@
  * Issue #752 - Comprehensive performance monitoring.
  */
 
-import { ref, onMounted } from 'vue'
+import { computed, ref, onMounted, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { usePerformanceMonitoring } from '@/composables/usePerformanceMonitoring'
 import type { SLODefinition } from '@/composables/usePerformanceMonitoring'
-import { BaseAlert, BaseModal } from '@autobot/ui'
+import { BaseAlert, BaseModal, ownValue } from '@autobot/ui'
 
 const {
   slos,
@@ -23,6 +24,8 @@ const {
   createSLO,
   deleteSLO,
 } = usePerformanceMonitoring()
+
+const { t } = useI18n()
 
 // Modal state
 const showCreateModal = ref(false)
@@ -49,12 +52,24 @@ const metricTypeOptions = [
   { label: 'Availability', value: 'availability' },
 ]
 
-const thresholdUnitOptions = [
-  { label: 'ms', value: 'ms' },
-  { label: 's', value: 's' },
-  { label: '%', value: '%' },
-  { label: 'req/min', value: 'rpm' },
-]
+const UNIT_LABELS: Record<string, string> = { rpm: 'req/min' }
+
+// #24112: the units that belong to each metric, the same as the server accepts.
+const METRIC_UNITS: Record<string, string[]> = {
+  latency: ['ms', 's'],
+  error_rate: ['%'],
+  throughput: ['rpm'],
+  availability: ['%'],
+}
+
+const thresholdUnitOptions = computed(() =>
+  METRIC_UNITS[form.value.metric_type].map((value) => ({ label: ownValue(UNIT_LABELS, value, value), value })),
+)
+
+// A unit of the metric chosen before must not go to the server with the new one.
+watch(() => form.value.metric_type, (metric) => {
+  if (!METRIC_UNITS[metric].includes(form.value.threshold_unit)) form.value.threshold_unit = METRIC_UNITS[metric][0]
+}, { flush: 'sync' })
 
 onMounted(() => {
   fetchSLOs()
@@ -66,8 +81,11 @@ onMounted(() => {
 function sloStatusBadge(
   slo: SLODefinition
 ): { label: string; cls: string } {
-  const compliance = slo.current_compliance ?? 0
+  const compliance = slo.current_compliance ?? null
   const target = slo.target_percent
+  if (compliance === null) {
+    return { label: t('performanceView.noData'), cls: 'bg-autobot-bg-tertiary text-autobot-text-secondary' }
+  }
   if (compliance >= target) {
     return { label: 'Met', cls: 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg' }
   }
@@ -208,7 +226,7 @@ async function handleDelete(): Promise<void> {
           <div class="flex items-center justify-between text-xs mb-1">
             <span class="text-autobot-text-tertiary">{{ $t('performance.sLODashboard.compliance') }}</span>
             <span class="font-medium text-autobot-text-secondary">
-              {{ (slo.current_compliance ?? 0).toFixed(1) }}% / {{ slo.target_percent }}%
+              {{ typeof slo.current_compliance === 'number' ? `${slo.current_compliance.toFixed(1)}%` : $t('performanceView.noData') }} / {{ slo.target_percent }}%
             </span>
           </div>
           <div class="w-full bg-autobot-bg-active rounded-full h-2 relative">
@@ -233,7 +251,7 @@ async function handleDelete(): Promise<void> {
           </div>
           <div>
             <span class="text-autobot-text-tertiary">{{ $t('performance.sLODashboard.threshold') }}</span>
-            <span class="ml-1">{{ slo.threshold_value }}{{ slo.threshold_unit }}</span>
+            <span class="ml-1">{{ slo.threshold_value }} {{ ownValue(UNIT_LABELS, slo.threshold_unit, slo.threshold_unit) }}</span>
           </div>
           <div>
             <span class="text-autobot-text-tertiary">{{ $t('performance.sLODashboard.window') }}</span>
@@ -337,6 +355,7 @@ async function handleDelete(): Promise<void> {
               v-model.number="form.window_days"
               type="number"
               min="1"
+              max="365"
               required
               class="w-full border border-autobot-border-strong rounded-lg px-3 py-2 text-sm"
             />

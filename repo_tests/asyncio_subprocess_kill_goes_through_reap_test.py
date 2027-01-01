@@ -199,8 +199,8 @@ _ALLOWED_ROWS = (
     ),
     (
         "autobot-backend/services/process_adapter_service.py",
-        "ProcessAdapterService.signal_process",
-        "proc.send_signal(sig_val)",
+        "_signal_group",
+        "os.killpg(group, sig)",
         1,
         _USER_SIGNAL,
     ),
@@ -280,10 +280,10 @@ _ALLOWED_ROWS = (
     ),
     (
         "autobot_shared/process_group.py",
-        "stop_process_group",
-        "os.killpg(process.pid, sig)",
+        "_stop_group",
+        "os.killpg(pgid, sig)",
         1,
-        "the synchronous Popen group stop (#19496)",
+        "the synchronous group stop, by Popen or by id (#19496, #19898)",
     ),
     ("autobot_shared/subprocess_reap.py", "_signal", "os.killpg(process.pid, sig)", 1, _CANON),
     (

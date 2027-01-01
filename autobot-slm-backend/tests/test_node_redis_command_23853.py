@@ -53,7 +53,7 @@ def _load_route():
     stand_ins = {
         "api.nodes_execution": {"_audit_execute_event": AsyncMock()},
         "api.services": {"_get_node_or_404": AsyncMock()},
-        "models.database": {"EventSeverity": MagicMock(name="EventSeverity"), "Node": SimpleNamespace},
+        "models.database": {"Node": SimpleNamespace},
         "services.auth": {"require_permission": lambda _permission: lambda: None},
         "services.database": {"get_db": lambda: None},
         "services.redis_cli_auth": {

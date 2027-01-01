@@ -45,3 +45,27 @@ describe('getSlmApiBase (#15761)', () => {
     expect(getSlmApiBase()).toBe('/slm/api')
   })
 })
+
+/** Two objects side by side in a list, each with a host from the configuration or typed in: a fleet written down by hand. */
+const HOST = String.raw`\{[^{}]*\b(?:ip|host)\s*:\s*(?:config\.vm\.|['"]\w)[^{}]*\}`
+const HOST_LIST = new RegExp(String.raw`${HOST}\s*,\s*${HOST}`)
+
+describe('the fleet is not written down in this app (#15231)', () => {
+  const sources = import.meta.glob('/src/**/*.{ts,vue}', { eager: true, query: '?raw', import: 'default' }) as Record<
+    string,
+    string
+  >
+
+  it('no source file holds a list of hosts; the node registry is asked instead', () => {
+    expect(Object.keys(sources)).toContain('/src/config/ssot-config.ts')
+    const found = Object.keys(sources).filter((path) => !path.includes('.test.') && HOST_LIST.test(sources[path]))
+    expect(found).toEqual([])
+  })
+
+  it('a planted list is seen, and a single host is not one', () => {
+    const entry = (name: string) => `{ hostname: '${name}', ip: config.vm.${name} }`
+    expect(HOST_LIST.test(`return [\n    ${entry('main')},\n    ${entry('redis')},\n  ]`)).toBe(true)
+    expect(HOST_LIST.test(`[{ host: 'node-a' }, { host: 'node-b' }]`)).toBe(true)
+    expect(HOST_LIST.test(`const target = ${entry('main')}`)).toBe(false)
+  })
+})

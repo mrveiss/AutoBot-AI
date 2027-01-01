@@ -118,10 +118,6 @@ def _cfg(**overrides):
 
 
 class TestGetEnforcementMode:
-    def test_false_by_default(self):
-        with _cfg(service_auth_enforcement_mode=""):
-            assert get_enforcement_mode() is False
-
     def test_true_when_set(self):
         with _cfg(service_auth_enforcement_mode="true"):
             assert get_enforcement_mode() is True
@@ -130,9 +126,10 @@ class TestGetEnforcementMode:
         with _cfg(service_auth_enforcement_mode="TRUE"):
             assert get_enforcement_mode() is True
 
-    def test_false_for_other_values(self):
-        with _cfg(service_auth_enforcement_mode="1"):
-            assert get_enforcement_mode() is False
+    def test_every_shared_spelling_is_read(self):
+        for value, expected in {"": True, "1": True, "on": True, "false": False, "off": False}.items():
+            with _cfg(service_auth_enforcement_mode=value):
+                assert get_enforcement_mode() is expected, value
 
 
 class TestCircuitBreaker:
@@ -584,13 +581,13 @@ class TestEnforcementModeGating:
         assert result == "ok"
 
     @pytest.mark.asyncio
-    async def test_enforcement_mode_default_is_false(self):
-        """Without service_auth_enforcement_mode set, enforcement is disabled."""
+    async def test_blank_enforcement_mode_blocks(self):
+        """#17855: a blank value keeps the default, which enforces."""
         from fastapi import HTTPException
 
-        call_next = AsyncMock(return_value="default-mode-ok")
+        call_next = AsyncMock(return_value="not-reached")
 
-        with _cfg(service_auth_enforcement_mode=""):
+        with _cfg(service_auth_enforcement_mode="", service_auth_circuit_breaker_percentage=100.0):
             with patch(
                 "middleware.service_auth_enforcement.validate_service_auth",
                 side_effect=HTTPException(status_code=401, detail="Missing required headers"),
@@ -598,5 +595,5 @@ class TestEnforcementModeGating:
                 req = _make_request("/api/npu/results")
                 result = await enforce_service_auth(req, call_next)
 
-        call_next.assert_awaited_once_with(req)
-        assert result == "default-mode-ok"
+        call_next.assert_not_awaited()
+        assert result.status_code == 401

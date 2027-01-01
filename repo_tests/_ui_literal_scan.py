@@ -20,6 +20,10 @@ WHAT COUNTS AS USER-VISIBLE, and the boundary is the whole design:
   scan. Those six are a CLOSED list, not a rule: a literal in a custom
   component's own prop (`message`, `caption`, `hint`, `tooltip`) is user-visible
   and not seen (review finding on #17395);
+- a string literal an INTERPOLATION shows (#17688): `{{ busy ? 'Saving' : 'Save' }}`,
+  `{{ name || 'Unknown' }}`, `{{ 'By ' + name }}`, a template literal with its `${ }` holes. The
+  places that count are in `_ui_literal_interpolation.py`; the text must be prose like a text node,
+  and not a translation key (`cond ? 'area.save' : 'area.edit'` inside `t(...)`);
 - (#12732 only) a SCRIPT literal: in `<script>`, a string literal in the
   position `.value = '...'`, `message: '...'`, `title: '...'`, `label: '...'`,
   `zeroText: '...'`, `nullText: '...'`, `confirm('...')`, `alert('...')` or `Error('...')`
@@ -47,10 +51,26 @@ measuring nothing:
   around the gate;
 - a bound attribute (`:title`, `v-bind:title`, `@`, `v-on:`) -- its value is an
   expression, and the expression may well be a `$t(...)` call;
+- a script literal inside a `//` or `/* */` comment (#21038);
 - `<script>`, `<style>`, `<code>`, `<pre>`, `<svg>` and `<path>` contents
   (a file or directory name inside `<code>` is not translatable prose);
-- a string that is already an interpolation, a `$t(...)`/`t(...)` call, a URL, a
+- an interpolation itself, as opposed to a literal it shows, a `$t(...)`/`t(...)` call, a URL, a
   path, or a single CamelCase/snake_case identifier.
+
+WHAT IS STILL NOT SEEN, so a pass is not a verdict on the whole file (#17688):
+
+- a string literal inside a bound attribute (`:title="open ? 'Close' : 'Open'"`) or a directive
+  (`v-text="'Hello'"`);
+- a literal handed to a function in an interpolation (`{{ pad('Total') }}`), held in an array or an
+  object there, or compared; nor what stands in the `${ }` of a template literal that is itself one of these;
+- a whole lower-case word with a full stop (`'done.'`, `` `done.${n}` ``), which reads as the first part of a key;
+- a literal with a comment between it and its operator (`busy ? /* now */ 'Saving' : ''`), and one that an arrow
+  function with a block body returns (`() => { return 'Text' }`);
+- an interpolation from a regular expression with a quote in it on (`s.replace(/'/g, '') || 'Fallback'`): the
+  reader knows no regular expressions and takes the quote for the start of a literal;
+- every attribute outside the six, every script position outside the list above, and `.ts` files
+  other than the formatters;
+- an interpolation with a tag-like `<` in it (`a <b`): the parser ends the text there. `a < b` is read.
 
 The template is located after `<script>` and `<style>` blocks are blanked
 (newlines kept, so line numbers hold). Otherwise a JSDoc example mentioning
@@ -64,7 +84,9 @@ import re
 from html.parser import HTMLParser
 from typing import NamedTuple
 
-from tools.lint._comment_syntax import SCRIPT_ELEMENT, SCRIPT_ELEMENT_FLAGS, SCRIPT_OR_STYLE_ELEMENT
+from repo_tests._ui_literal_interpolation import shown_literals
+
+from tools.lint._comment_syntax import SCRIPT_ELEMENT, SCRIPT_ELEMENT_FLAGS, SCRIPT_OR_STYLE_ELEMENT, code_text
 
 #: Attributes a user reads. `aria-*` included: a screen reader is a user.
 _VISIBLE_ATTRS = frozenset({"placeholder", "title", "alt", "aria-label", "aria-description", "label"})
@@ -89,6 +111,12 @@ _HAS_WORD = re.compile(r"[^\W\d_]{2,}", re.UNICODE)
 
 #: Things that are not text even when they contain words.
 _NOT_PROSE = re.compile(r"^(https?://|/|\.{1,2}/|#|\{|\$t\(|t\()")
+
+#: A translation key, or its first or last part (`area.save`, `status.`, `.title`), which `t(...)` turns into text.
+#: Matched against the text as written: ` files.` after a hole begins with a space and is prose.
+_KEY = re.compile(r"^(?:\.?[\w-]+(?:\.[\w-]+)+\.?|\.[\w-]+|[a-z][\w-]*\.)\s*$")
+
+_INTERPOLATION = re.compile(r"\{\{(.*?)\}\}", re.S)
 
 _MIN_LENGTH = 4
 
@@ -119,13 +147,18 @@ _LABEL_TIME_LITERAL = re.compile(r"""(?<!\w)['"]?label['"]?\s*:\s*([`'"])(\d+(?:
 
 
 def _script_texts(source: str) -> list[str]:
-    """The text of every script-kind literal in a script body: the shared rule plus the label time unit."""
+    """The text of every script-kind literal in a script body: the shared rule plus the label time unit.
+
+    Comments are out first (#21038), by the shared stripper, which knows a string from a comment: a commented-out
+    `label: '1h'` is not shown to anyone, and `'https://...'` stays whole.
+    """
+    source = code_text(source, name="script.ts", strip_trailing=True)
     return [m.group(2) for m in _SCRIPT_LITERAL.finditer(source)] + [
         m.group(2) for m in _LABEL_TIME_LITERAL.finditer(source)
     ]
 
 
-KINDS = ("template-text", "attribute", "script")
+KINDS = ("template-text", "attribute", "interpolation", "script")
 
 
 class Hit(NamedTuple):
@@ -138,12 +171,15 @@ class Hit(NamedTuple):
 
 
 class _TemplateScan(HTMLParser):
-    """Collects user-visible text nodes and attribute values with line numbers."""
+    """Collects user-visible text nodes, attribute values and interpolated literals with line numbers."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.found: list[Hit] = []
         self._opaque_depth = 0
+        #: The text since the last tag or comment, and its first line: the parser hands `a < b` over in pieces.
+        self._run: list[str] = []
+        self._run_line = 0
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         # An opaque element's CONTENT is not prose, but attributes are read at
@@ -154,6 +190,7 @@ class _TemplateScan(HTMLParser):
             self._opaque_depth += 1
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._end_run()
         for name, value in attrs:
             # A bound attribute's value is an expression, not a literal.
             if name.startswith((":", "v-bind:", "@", "v-on:")):
@@ -163,21 +200,46 @@ class _TemplateScan(HTMLParser):
                 self.found.append(Hit(self.getpos()[0], "attribute", text, f"{name}={text[:60]}"))
 
     def handle_endtag(self, tag: str) -> None:
+        self._end_run()
         if tag in _OPAQUE_TAGS and self._opaque_depth:
             self._opaque_depth -= 1
 
     def handle_data(self, data: str) -> None:
         if self._opaque_depth:
             return
+        if not self._run:
+            self._run_line = self.getpos()[0]
+        self._run.append(data)
+
+    def handle_comment(self, data: str) -> None:
+        self._end_run()
+
+    def close(self) -> None:
+        super().close()
+        self._end_run()
+
+    def _end_run(self) -> None:
+        text, self._run = "".join(self._run), []
+        self._read_text(text)
+        self._read_interpolations(text)
+
+    def _read_text(self, text: str) -> None:
         # Drop every interpolation first: `{{ $t('x') }}` and `{{ count }}` are
         # not literals, and a line may mix one with real text. Blank it but keep its
         # newlines, so each line below still knows where it is.
-        text = re.sub(r"\{\{.*?\}\}", _blank, data, flags=re.S)
-        start = self.getpos()[0]
-        for offset, chunk in enumerate(text.splitlines()):
+        for offset, chunk in enumerate(_INTERPOLATION.sub(_blank, text).splitlines()):
             candidate = chunk.strip()
             if _is_prose(candidate):
-                self.found.append(Hit(start + offset, "template-text", candidate, candidate[:60]))
+                self.found.append(Hit(self._run_line + offset, "template-text", candidate, candidate[:60]))
+
+    def _read_interpolations(self, text: str) -> None:
+        """The literals each `{{ }}` puts on the screen (#17688)."""
+        for match in _INTERPOLATION.finditer(text):
+            for literal in shown_literals(match.group(1)):
+                shown = literal.text.strip()
+                if _is_prose(literal.prose) and not _KEY.match(literal.prose):
+                    line = self._run_line + text.count("\n", 0, match.start(1) + literal.offset)
+                    self.found.append(Hit(line, "interpolation", shown, shown[:60]))
 
 
 def _is_prose(value: str) -> bool:
@@ -204,7 +266,7 @@ def _template_of(source: str) -> tuple[str, int] | None:
 
 
 def template_hits(source: str) -> list[Hit]:
-    """Every template-text and attribute literal in one component, line-numbered."""
+    """Every template-text, attribute and interpolation literal in one component, line-numbered."""
     template = _template_of(source)
     if template is None:
         return []
@@ -234,7 +296,7 @@ def ts_literals(source: str) -> list[tuple[str, str]]:
 
 
 def literals_in(source: str) -> list[tuple[str, str]]:
-    """Every (kind, literal) of all three kinds in one `.vue` source."""
+    """Every (kind, literal) of all four kinds in one `.vue` source."""
     return [(hit.kind, hit.text) for hit in template_hits(source)] + [
         ("script", text) for text in script_literals(source)
     ]

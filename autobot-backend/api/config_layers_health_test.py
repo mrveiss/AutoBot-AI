@@ -47,7 +47,7 @@ def test_a_too_deep_config_yaml_is_named_with_its_key_path_and_degrades_health(t
     assert str(path) in message and f"at {_TOO_DEEP}" in message
 
     degraded = _health()
-    assert degraded.status == "degraded" and "config.yaml (ValueError)" in degraded.detail
+    assert degraded.status == "degraded" and "config.yaml (ConfigTooDeepError)" in degraded.detail
     assert str(tmp_path) not in degraded.detail, "the health endpoint is public: no server path"
 
     path.write_text("a: 1\n", encoding="utf-8")
@@ -56,17 +56,20 @@ def test_a_too_deep_config_yaml_is_named_with_its_key_path_and_degrades_health(t
 
 
 @pytest.mark.parametrize(
-    ("content", "reason"),
-    [(_nested(12), f"at {_TOO_DEEP}"), (["a"], "the top level is a list, not a mapping")],
+    ("content", "reason", "kind"),
+    [
+        (_nested(12), f"at {_TOO_DEEP}", "ConfigTooDeepError"),
+        (["a"], "the top level is a list, not a mapping", "ValueError"),
+    ],
 )
-def test_settings_that_cannot_be_merged_stop_the_load_and_name_the_file(tmp_path, content, reason):
+def test_settings_that_cannot_be_merged_stop_the_load_and_name_the_file(tmp_path, content, reason, kind):
     """Skipping them would let the next settings save overwrite the user's file with defaults."""
     path = tmp_path / "settings.json"
     path.write_text(json.dumps(content), encoding="utf-8")
     with pytest.raises(ValueError) as caught:
         loader.load_json_settings(path)
     assert str(path) in str(caught.value) and str(caught.value).endswith(reason)
-    assert "settings.json (ValueError)" in _health().detail
+    assert f"settings.json ({kind})" in _health().detail
 
     path.write_text('{"a": 1}', encoding="utf-8")
     assert loader.load_json_settings(path) == {"a": 1}

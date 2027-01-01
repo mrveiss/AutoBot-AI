@@ -4,19 +4,20 @@
 # Author: mrveiss
 """Tests for the document sync queue (#4453).
 
-Uses an in-memory fake Redis so we can exercise the full state machine
-(enqueue → process → mark done/failed, priority ordering, retry cap)
-without a running Redis server or optional fakeredis dependency.
+Uses fakeredis so we can exercise the full state machine (enqueue → process → mark
+done/failed, priority ordering, retry cap), transactions included, without a Redis server.
 """
 
 from __future__ import annotations
 
 import asyncio
 import time
-from typing import List
+from typing import Awaitable, Callable, List
 from unittest.mock import patch
 
 import pytest
+from fakeredis.aioredis import FakeRedis
+from redis.asyncio.client import Pipeline
 
 from services.knowledge.sync_queue import (
     MAX_ATTEMPTS,
@@ -27,16 +28,15 @@ from services.knowledge.sync_queue import (
     SyncReason,
     SyncStatus,
 )
-from tests.helpers._fake_redis import AsyncFullFakeRedis
 
 
 @pytest.fixture
-def fake_redis() -> AsyncFullFakeRedis:
-    return AsyncFullFakeRedis()
+def fake_redis() -> FakeRedis:
+    return FakeRedis()
 
 
 @pytest.fixture
-def queue(fake_redis: AsyncFullFakeRedis) -> DocumentSyncQueue:
+def queue(fake_redis: FakeRedis) -> DocumentSyncQueue:
     """A :class:`DocumentSyncQueue` patched to return the in-memory fake."""
 
     async def _return_redis(database: str = "main"):
@@ -101,7 +101,7 @@ class TestPriorityOrdering:
 
     @pytest.mark.asyncio
     async def test_priority_beats_fifo_across_one_second_gap(
-        self, queue: DocumentSyncQueue, fake_redis: AsyncFullFakeRedis
+        self, queue: DocumentSyncQueue, fake_redis: FakeRedis
     ) -> None:
         """Regression for #5078: FIFO component must not overflow priority bucket.
 
@@ -117,8 +117,8 @@ class TestPriorityOrdering:
 
         # MANUAL was enqueued 1 second earlier than CONTENT_CHANGED.
         now = time.time()
-        fake_redis.zsets["doc_sync:queue:pending"][manual.id] = 2.0 * 1e12 + (now - 1.0)
-        fake_redis.zsets["doc_sync:queue:pending"][changed.id] = 0.0 * 1e12 + now
+        scores = {manual.id: 2.0 * 1e12 + (now - 1.0), changed.id: 0.0 * 1e12 + now}
+        await fake_redis.zadd("doc_sync:queue:pending", scores)
 
         nxt = await queue.get_next_pending()
 
@@ -226,6 +226,94 @@ class TestPathDedup:
         # Terminal failure frees the dedup key.
         second = await queue.enqueue_sync("docs/a.md", SyncReason.CONTENT_CHANGED)
         assert second.id != first.id
+
+
+class TestEditedWhileInWork:
+    """#21781: a document that changes while it is indexed is indexed once more, with its newest content."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("end", ["done", "failed"])
+    async def test_it_is_queued_again_when_the_work_ends(self, queue: DocumentSyncQueue, end: str) -> None:
+        first = await queue.enqueue_sync("a.md", SyncReason.MANUAL)
+        for _ in range(MAX_ATTEMPTS if end == "failed" else 1):
+            assert (await queue.claim_next_pending()).id == first.id
+            same = [await queue.enqueue_sync("a.md", SyncReason.CONTENT_CHANGED) for _ in range(2)]
+            assert [entry.id for entry in same] == [first.id] * 2
+            await (queue.mark_failed(first.id, "boom") if end == "failed" else queue.mark_done(first.id))
+
+        again = await queue.claim_next_pending()
+        assert again is not None and again.id != first.id and again.document_path == "a.md"
+        await queue.mark_done(again.id)
+        assert (await queue.stats())["pending"] == 0, "two edits need one more run, not two"
+
+    @pytest.mark.asyncio
+    async def test_an_edit_before_the_work_begins_needs_no_second_run(self, queue: DocumentSyncQueue) -> None:
+        first = await queue.enqueue_sync("a.md", SyncReason.MANUAL)
+        await queue.enqueue_sync("a.md", SyncReason.CONTENT_CHANGED)
+        await queue.claim_next_pending()
+        await queue.mark_done(first.id)
+        assert (await queue.stats())["pending"] == 0
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("end", ["done", "failed"])
+    @pytest.mark.parametrize("read", ["get", "hgetall"])
+    async def test_work_that_ends_during_the_request_loses_no_edit(
+        self, queue: DocumentSyncQueue, monkeypatch, end: str, read: str
+    ) -> None:
+        """The end comes after the request read the path (``get``), or the entry in work (``hgetall``)."""
+        first = await queue.enqueue_sync("a.md", SyncReason.MANUAL)
+        await queue.claim_next_pending()
+        for _ in range(MAX_ATTEMPTS - 1 if end == "failed" else 0):
+            await queue.mark_failed(first.id, "boom")
+            await queue.claim_next_pending()
+
+        async def _finish() -> None:
+            await (queue.mark_failed(first.id, "boom") if end == "failed" else queue.mark_done(first.id))
+
+        _once_after(monkeypatch, read, _finish)
+        again = await queue.enqueue_sync("a.md", SyncReason.CONTENT_CHANGED)
+        assert again.id != first.id and again.status == SyncStatus.PENDING
+        assert (await queue.stats())["pending"] == 1
+
+    @pytest.mark.asyncio
+    async def test_an_edit_during_the_end_of_the_work_is_not_lost(self, queue: DocumentSyncQueue, monkeypatch) -> None:
+        """The end has looked for a note and found none; the edit leaves one before the end is written."""
+        first = await queue.enqueue_sync("a.md", SyncReason.MANUAL)
+        await queue.claim_next_pending()
+
+        async def _edit() -> None:
+            assert (await queue.enqueue_sync("a.md", SyncReason.CONTENT_CHANGED)).id == first.id
+
+        _once_after(monkeypatch, "get", _edit)
+        await queue.mark_done(first.id)
+        again = await queue.claim_next_pending()
+        assert again is not None and again.id != first.id and again.document_path == "a.md"
+
+    @pytest.mark.asyncio
+    async def test_requests_at_the_same_moment_share_one_entry(self, queue: DocumentSyncQueue, monkeypatch) -> None:
+        """Another request queues the document after this one saw that it has no entry."""
+        other: List[SyncQueueEntry] = []
+
+        async def _enqueue() -> None:
+            other.append(await queue.enqueue_sync("a.md", SyncReason.CONTENT_CHANGED))
+
+        _once_after(monkeypatch, "get", _enqueue)
+        mine = await queue.enqueue_sync("a.md", SyncReason.MANUAL)
+        assert [entry.id for entry in other] == [mine.id]
+        assert (await queue.stats())["pending"] == 1
+
+
+def _once_after(monkeypatch, command: str, act: Callable[[], Awaitable[None]]) -> None:
+    """Let *act* happen right after the next *command* of a transaction, before the transaction ends."""
+    real, waiting = getattr(Pipeline, command), [act]
+
+    async def _then_act(pipe, *args, **kwargs):
+        answer = await real(pipe, *args, **kwargs)
+        if waiting:
+            await waiting.pop()()
+        return answer
+
+    monkeypatch.setattr(Pipeline, command, _then_act)
 
 
 # ---------------------------------------------------------------------------
@@ -387,15 +475,13 @@ class TestWorkerLoop:
 
 class TestPrune:
     @pytest.mark.asyncio
-    async def test_prune_done_removes_expired_entries(
-        self, queue: DocumentSyncQueue, fake_redis: AsyncFullFakeRedis
-    ) -> None:
+    async def test_prune_done_removes_expired_entries(self, queue: DocumentSyncQueue, fake_redis: FakeRedis) -> None:
         entry = await queue.enqueue_sync("a.md", SyncReason.MANUAL)
         await queue.mark_processing(entry.id)
         await queue.mark_done(entry.id)
 
         # Back-date the done-zset score so the entry is "old".
-        fake_redis.zsets["doc_sync:queue:done"][entry.id] = 0.0
+        await fake_redis.zadd("doc_sync:queue:done", {entry.id: 0.0})
 
         pruned = await queue.prune_done(older_than_seconds=3600)
 

@@ -3,7 +3,6 @@
 """Config file verifier for claims-audit system."""
 
 import re
-import subprocess
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -12,6 +11,7 @@ from .base import (
     VerificationConfidence,
     VerificationResult,
     VerificationStatus,
+    search_tracked,
 )
 
 
@@ -21,7 +21,6 @@ class ConfigVerifier(BaseVerifier):
     CONFIG_FILES = [
         "docker-compose.yml",
         "docker-compose.yaml",
-        ".env",
         ".env.example",
         "config.yml",
         "config.yaml",
@@ -46,12 +45,12 @@ class ConfigVerifier(BaseVerifier):
 
     def can_verify(self, claim: dict) -> bool:
         """Check if claim mentions configuration values."""
-        text = claim.get("text", "").lower()
+        text = claim.get("claim", "").lower()
         return any(re.search(pattern, text, re.IGNORECASE) for pattern in self.CONFIG_PATTERNS)
 
     def verify(self, claim: dict) -> VerificationResult:
         """Verify config claim by searching configuration files."""
-        text = claim.get("text", "")
+        text = claim.get("claim", "")
 
         # Extract config value from claim
         config_info = self._extract_config_value(text)
@@ -75,7 +74,7 @@ class ConfigVerifier(BaseVerifier):
                 confidence=VerificationConfidence.HIGH,
                 evidence_path=search_results.get("file"),
                 evidence_content=search_results.get("match"),
-                method=f"grep -r '{key}' in config files",
+                method=f"git grep '{key}' in config files",
                 notes=f"Config {key}={value} found",
                 last_verified=datetime.now(timezone.utc),
             )
@@ -84,7 +83,7 @@ class ConfigVerifier(BaseVerifier):
             return VerificationResult(
                 status=VerificationStatus.BROKEN,
                 confidence=VerificationConfidence.MEDIUM,
-                method=f"grep -r '{key}' in config files",
+                method=f"git grep '{key}' in config files",
                 notes=f"Config {key}={value} not found",
                 last_verified=datetime.now(timezone.utc),
             )
@@ -126,50 +125,10 @@ class ConfigVerifier(BaseVerifier):
         return None
 
     def _search_config(self, key: str, value: str) -> Optional[dict]:
-        """Search for config in configuration files."""
-        try:
-            # Build search pattern
-            pattern = f"{key}.*{value}|{value}.*{key}"
-
-            # Search in config files
-            for config_pattern in self.CONFIG_FILES:
-                result = subprocess.run(
-                    [
-                        "find",
-                        self.repo_root,
-                        "-name",
-                        config_pattern,
-                        "-type",
-                        "f",
-                        "-exec",
-                        "grep",
-                        "-l",
-                        "-i",
-                        "-E",
-                        pattern,
-                        "{}",
-                        ";",
-                    ],
-                    capture_output=True,
-                    text=True,
-                    timeout=10,
-                )
-
-                if result.returncode == 0 and result.stdout:
-                    # Found matching file, get the actual line
-                    file_path = result.stdout.strip().split("\n")[0]
-                    rel_path = file_path.replace(self.repo_root + "/", "")
-
-                    # Get the matching line content
-                    with open(file_path, "r", encoding="utf-8") as f:
-                        for i, line in enumerate(f, 1):
-                            if re.search(pattern, line, re.IGNORECASE):
-                                return {
-                                    "file": f"{rel_path}:{i}",
-                                    "match": line.strip()[:200],
-                                }
-
-            return None
-
-        except (subprocess.TimeoutExpired, Exception):
-            return None
+        """The first line in a tracked configuration file that holds the key, and the value as a whole word."""
+        whole_value = re.compile(rf"(?<!\w){re.escape(value)}(?!\w)", re.IGNORECASE)
+        pathspecs = [f":(glob)**/{name}" for name in self.CONFIG_FILES]
+        for file, line, content in search_tracked(self.repo_root, key, pathspecs, ignore_case=True):
+            if whole_value.search(content):
+                return {"file": f"{file}:{line}", "match": content[:200]}
+        return None

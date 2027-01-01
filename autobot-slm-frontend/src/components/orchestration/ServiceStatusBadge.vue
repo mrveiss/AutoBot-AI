@@ -11,6 +11,7 @@
  */
 
 import { computed } from 'vue'
+import { ownValue } from '@autobot/ui'
 
 interface Props {
   status: string
@@ -55,7 +56,7 @@ const statusClasses = computed(() => {
 
   // Fallback for unknown status values
   const defaultColors = { dot: 'bg-autobot-dot-idle', text: 'text-autobot-text-tertiary' }
-  const colors = colorClasses[props.status.toLowerCase()] || defaultColors
+  const colors = ownValue(colorClasses, props.status.toLowerCase(), defaultColors)
 
   return {
     dot: `${baseClasses.dot} ${sizeClasses[props.size].dot} ${colors.dot}`,

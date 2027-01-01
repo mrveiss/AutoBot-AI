@@ -1,9 +1,13 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { config, mount } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
+import en from '@/i18n/locales/en.json'
 import CodeCell from './CodeCell.vue'
 import type { CodePayload } from '@/types/canvas'
+
+config.global.plugins = [createI18n({ legacy: false, locale: 'en', messages: { en } })]
 
 describe('CodeCell.vue', () => {
   const mockPythonPayload: CodePayload = {

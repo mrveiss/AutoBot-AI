@@ -28,7 +28,7 @@
         <ul v-else class="m-0 flex list-none flex-col gap-3 p-0">
           <li v-for="(a, i) in alertList" :key="`${a.category}:${a.message}:${i}`" class="flex flex-col gap-1" data-testid="slm-install-alert">
             <span class="flex items-center gap-2">
-              <BaseBadge :variant="SEVERITY_VARIANT[a.severity] ?? 'neutral'" size="sm" tone="solid">{{ word('severity', a.severity) }}</BaseBadge>
+              <BaseBadge :variant="ownValue(SEVERITY_VARIANT, a.severity, 'neutral')" size="sm" tone="solid">{{ word('severity', a.severity) }}</BaseBadge>
               <strong>{{ a.category }}</strong>
             </span>
             <span class="text-(--aui-color-text-muted)">{{ a.message }}</span>
@@ -42,7 +42,7 @@
         <ul v-else class="m-0 flex list-none flex-col gap-3 p-0">
           <li v-for="(r, i) in recommendations" :key="`${r.category}:${r.recommendation}:${i}`" class="flex flex-col gap-1" data-testid="slm-install-recommendation">
             <span class="flex items-center gap-2">
-              <BaseBadge :variant="PRIORITY_VARIANT[r.priority] ?? 'neutral'" size="sm" tone="solid">{{ word('priority', r.priority) }}</BaseBadge>
+              <BaseBadge :variant="ownValue(PRIORITY_VARIANT, r.priority, 'neutral')" size="sm" tone="solid">{{ word('priority', r.priority) }}</BaseBadge>
               <strong>{{ r.category }}</strong>
             </span>
             <span class="text-(--aui-color-text-muted)">{{ r.recommendation }}</span>
@@ -57,7 +57,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseBadge, BaseCard, BaseTable, type BadgeVariant, type BaseTableColumn, type OptimizationRecommendation, type PerformanceAlert, type ServicesSummary } from '@autobot/ui'
+import { BaseBadge, BaseCard, BaseTable, type BadgeVariant, type BaseTableColumn, type OptimizationRecommendation, type PerformanceAlert, type ServicesSummary, ownValue } from '@autobot/ui'
 import type { InstallMetricsReading } from '@/composables/useInstallMetricsApi'
 
 const NS = 'monitoring.installMetrics'

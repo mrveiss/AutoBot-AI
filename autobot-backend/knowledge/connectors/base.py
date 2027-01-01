@@ -11,8 +11,7 @@ Concrete connectors subclass AbstractConnector and register via
 Issue #8144: Added fetch_with_retry(), should_retry(), backoff_time() for
 built-in exponential-backoff retry on transient HTTP errors.
 Issue #8145: Added auth_schema() classmethod for typed credential declarations.
-Issue #8146: Added _write_checkpoint(), _read_checkpoint(), _clear_checkpoint()
-and updated sync() to skip already-processed sources on restart.
+Issue #8146: sync() skips already-processed sources on restart (sync_marks.py).
 Issue #8152: Added config_version and migrate_config() hook.
 """
 
@@ -21,37 +20,35 @@ import json
 import uuid
 from abc import ABC, abstractmethod
 from datetime import datetime
-from typing import Any, Awaitable, Callable, Dict, List, Set, TypeVar
+from typing import Any, Awaitable, Callable, Dict, List, TypeVar
 
 from autobot_shared.datetime_utils import datetime_now
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.poll_loop_scheduler import honour_pending_cancellation
 from autobot_shared.ssot_constants import RetryConfig
 from autobot_shared.time_utils import parse_utc_iso
-from knowledge.connectors.claim import settle_stored_source, writing_for
+from knowledge.connectors.claim import leave_out_key_material, new_tally, settle_stored_source, writing_for
 from knowledge.connectors.job_state import job_key
+from knowledge.connectors.listing import noting_listing_gaps
 from knowledge.connectors.models import (
     ChangeInfo,
     ConnectorConfig,
     ConnectorStatus,
     ContentResult,
     SourceInfo,
+    SourceLeftOut,
     SyncResult,
 )
 from knowledge.connectors.sync_lease import ConnectorSyncLeaseLost, raise_if_sync_lease_lost
+from knowledge.connectors.sync_marks import SyncMarks, ts_only_noted, was_read
 
 T = TypeVar("T")
 
 # Issue #8144: Default retryable HTTP status codes for fetch_with_retry().
 _DEFAULT_RETRYABLE_STATUS: tuple = (429, 500, 502, 503, 504)
 
-# Issue #8146: Checkpoint TTL — 24h prevents stale state on repeated crash loops.
-_CHECKPOINT_TTL_SECONDS = 86400
-
 _JOB_TTL_S = 86400  # 24 h
 
-# Issue #12659: TTL for per-source last-modified timestamps (_store_ts()/_load_ts()).
-_TS_REDIS_TTL_SECONDS = 86400 * 30  # 30 days
 CONNECTOR_SOURCE_TYPE = "connector"  # metadata.source_type of every connector-synced fact; retention exempts it
 
 
@@ -63,7 +60,7 @@ class RetryableError(Exception):
         self.status_code = status_code
 
 
-class AbstractConnector(ABC):
+class AbstractConnector(SyncMarks, ABC):
     """Base class for all knowledge source connectors.
 
     Subclasses must set the class attribute ``connector_type`` and implement
@@ -89,11 +86,6 @@ class AbstractConnector(ABC):
     __plain_config_fields__: frozenset = frozenset()  # credential-looking config names that are plain settings (#22629)
     __legacy_credential_fields__: frozenset = frozenset()  # aliases old records still hold a credential under (#22629)
     config_version: int = 1
-
-    # Issue #12659: Redis key prefix used by _load_ts()/_store_ts(). Defaults to "connector:<connector_type>:ts:";
-    # override when a connector's Redis namespace differs from its connector_type (e.g. GiteaConnector shares
-    # GitLabConnector's "connector:gitlab:ts:" prefix).
-    _ts_redis_prefix: str | None = None
 
     # Issue #12659: API field name holding a file's last-modified timestamp,
     # used by the shared _detect_changes_via_file_listing() helper.
@@ -220,95 +212,6 @@ class AbstractConnector(ABC):
         return 2.0 ** (attempt - 1)
 
     # ------------------------------------------------------------------
-    # Issue #8146 — Mid-sync checkpoint state
-    # ------------------------------------------------------------------
-
-    async def _write_checkpoint(self, source_id: str) -> None:
-        """Record *source_id* as processed in the Redis checkpoint set."""
-        try:
-            from autobot_shared.redis_client import get_async_redis_client
-
-            redis = await get_async_redis_client()
-            if redis is None:
-                return
-            key = "connector:%s:checkpoint" % self.config.connector_id
-            await redis.sadd(key, source_id)
-            await redis.expire(key, _CHECKPOINT_TTL_SECONDS)
-        except Exception as exc:
-            self.logger.warning("checkpoint write failed for %s: %s", source_id, exc)
-
-    async def _read_checkpoint(self) -> Set[str]:
-        """Return the set of already-processed source IDs from Redis."""
-        try:
-            from autobot_shared.redis_client import get_async_redis_client
-
-            redis = await get_async_redis_client()
-            if redis is None:
-                return set()
-            key = "connector:%s:checkpoint" % self.config.connector_id
-            return {decode_redis_value(m) for m in await redis.smembers(key)}
-        except Exception as exc:
-            self.logger.warning("checkpoint read failed: %s", exc)
-            return set()
-
-    async def _clear_checkpoint(self) -> None:
-        """Delete the Redis checkpoint for this connector."""
-        try:
-            from autobot_shared.redis_client import get_async_redis_client
-
-            redis = await get_async_redis_client()
-            if redis is None:
-                return
-            key = "connector:%s:checkpoint" % self.config.connector_id
-            await redis.delete(key)
-        except Exception as exc:
-            self.logger.warning("checkpoint clear failed: %s", exc)
-
-    # ------------------------------------------------------------------
-    # Issue #12659 — Per-source last-modified timestamp (incremental sync)
-    # ------------------------------------------------------------------
-
-    def _ts_redis_key(self, source_id: str) -> str:
-        prefix = self._ts_redis_prefix or ("connector:%s:ts:" % self.connector_type)
-        return "%s%s:%s" % (prefix, self.config.connector_id, source_id)
-
-    async def _load_ts(self, source_id: str) -> str | None:
-        """Load the stored last-modified timestamp for *source_id* from Redis.
-
-        Extracted from 6 byte-identical per-connector copies (Issue #12659):
-        confluence, gitlab (+ gitea), jira, slack, gdrive, nextcloud.
-        """
-        try:
-            from autobot_shared.redis_client import get_redis_client
-
-            redis = get_redis_client(database="knowledge")
-            key = self._ts_redis_key(source_id)
-            value = redis.get(key)
-            if hasattr(value, "__await__"):
-                value = await value
-            return decode_redis_value(value)
-        except Exception as exc:
-            self.logger.warning("Redis load_ts failed for %s: %s", source_id, exc)
-            return None
-
-    async def _store_ts(self, source_id: str, ts: str) -> None:
-        """Persist the last-modified timestamp for *source_id* in Redis.
-
-        Extracted alongside _load_ts() (Issue #12659) — same duplication,
-        mirrored write path.
-        """
-        try:
-            from autobot_shared.redis_client import get_redis_client
-
-            redis = get_redis_client(database="knowledge")
-            key = self._ts_redis_key(source_id)
-            result = redis.set(key, ts, ex=_TS_REDIS_TTL_SECONDS)
-            if hasattr(result, "__await__"):
-                await result
-        except Exception as exc:
-            self.logger.warning("Redis store_ts failed for %s: %s", source_id, exc)
-
-    # ------------------------------------------------------------------
     # Issue #12659 — Shared file-listing change detection (gdrive/onedrive)
     # ------------------------------------------------------------------
 
@@ -328,6 +231,7 @@ class AbstractConnector(ABC):
                 change_type="added",
                 timestamp=datetime_now(),
                 details={"last_modified": last_modified},
+                version=last_modified,
             )
 
         stored_ts = await self._load_ts(source_id)
@@ -338,6 +242,7 @@ class AbstractConnector(ABC):
                 change_type=change_type,
                 timestamp=parse_utc_iso(last_modified) if last_modified else datetime_now(),
                 details={"last_modified": last_modified},
+                version=last_modified,
             )
 
         return None
@@ -393,9 +298,11 @@ class AbstractConnector(ABC):
         """Run a full sync: detect changes, fetch content, ingest into KB.
 
         Each source is processed independently so a single failure does not
-        abort the rest of the sync.  On restart after a crash, sources that
+        abort the rest of the sync.  A listing that was not read to its end
+        counts as an error (#24245).  A warning (``result.warnings``) is not one:
+        a run whose sources were all stored is a ``success`` (#24294).  On restart after a crash, sources that
         were already successfully processed are skipped via a Redis checkpoint
-        (Issue #8146).  When ``max_concurrency > 1``, sources are processed
+        (Issue #8146), unless they changed since (#24183).  When ``max_concurrency > 1``, sources are processed
         in parallel via ``asyncio.gather + Semaphore`` (Issue #8148).
 
         Args:
@@ -431,8 +338,12 @@ class AbstractConnector(ABC):
                 )
                 result.resumed_from_checkpoint = True
 
-            changes = await self.detect_changes(since=since)
+            with noting_listing_gaps(result.warnings) as gaps:
+                changes = await self.detect_changes(since=since)
+            result.errors.extend(gaps)
             result.sources_total = len(changes)
+            if gaps:  # may last for good, and then no run is a success that would clear the checkpoint
+                await self._renew_checkpoint()
             self.logger.info(
                 "Connector %s detected %d changes (incremental=%s)",
                 self.config.connector_id,
@@ -441,8 +352,10 @@ class AbstractConnector(ABC):
             )
 
             await self._write_progress(job_id, started_at, result, "running")
-            pending = [c for c in changes if c.source_id not in already_processed]
+            pending = [c for c in changes if not was_read(c, already_processed)]
             await self._process_pending(pending, result, job_id, started_at)
+            if result.errors:
+                await self._forget_versionless()
 
             result.status = "success" if not result.errors else "partial"
             if result.status == "success":
@@ -451,6 +364,8 @@ class AbstractConnector(ABC):
             self.logger.error("Sync failed for connector %s: %s", self.config.connector_id, exc)
             result.errors.append(str(exc))
             result.status = "failed"
+            if not isinstance(exc, ConnectorSyncLeaseLost):  # that one was cut off, and is resumed
+                await self._forget_versionless()
         finally:
             result.completed_at = datetime_now()
             await self._write_progress(job_id, started_at, result, result.status)
@@ -475,10 +390,13 @@ class AbstractConnector(ABC):
 
         async def run_one(change: ChangeInfo) -> None:
             raise_if_sync_lease_lost()  # before each source, so two runs never overlap
-            errors_before = len(result.errors)
-            await self._process_change(change, result)
-            if len(result.errors) == errors_before:
-                await self._write_checkpoint(change.source_id)
+            own = new_tally(self.config.connector_id)  # its errors only: others run beside it (#24183)
+            try:
+                await self._process_change(change, own)
+            finally:
+                result.add_counts(own)
+            if not own.errors:
+                await self._write_checkpoint(change.source_id, change.version)
             await self._write_progress(job_id, started_at, result, "running")
 
         if self.max_concurrency <= 1:
@@ -495,43 +413,61 @@ class AbstractConnector(ABC):
         lost = next((o for o in outcomes if isinstance(o, ConnectorSyncLeaseLost)), None)
         if lost is not None:
             raise lost
+        for change, outcome in zip(pending, outcomes):
+            if isinstance(outcome, BaseException):  # nothing that ends a source's task is dropped (#24295)
+                self.logger.error("Source %s ended with %s", change.source_id, type(outcome).__name__)
+                result.errors.append("source_id=%s: ended with %s" % (change.source_id, type(outcome).__name__))
+                result.sources_failed += 1
+
+    async def _read_and_store(self, change: ChangeInfo, result: SyncResult) -> bool:
+        """Store the source's text; False when it gives none. Its last-modified time is kept after that (#24189)."""
+        with ts_only_noted() as noted:
+            content = await self.fetch_content(change.source_id)
+        if content is None:
+            return False
+        self._validate_metadata(content, result)
+        await self._ingest_content(content)
+        for source_id, ts in noted.items():
+            await self._store_ts(source_id, ts)
+        return True
 
     async def _process_change(self, change: ChangeInfo, result: SyncResult) -> None:
         """Process a single ChangeInfo entry during sync (Issue #1254: extracted)."""
         try:
             if change.change_type == "deleted":
                 result.deleted += 1
-                result.sources_done += 1
                 return
 
-            content = await self.fetch_content(change.source_id)
-            if content is None:
+            if not await self._read_and_store(change, result):
                 self.logger.warning("fetch_content returned None for %s", change.source_id)
                 result.errors.append("No content for source_id=%s" % change.source_id)
                 result.sources_failed += 1
-                result.sources_done += 1
                 return
-
-            self._validate_metadata(content, result)
-            await self._ingest_content(content)
 
             if change.change_type == "added":
                 result.added += 1
             else:
                 result.updated += 1
-            result.sources_done += 1
-
+        except SourceLeftOut as left_out:
+            self.logger.warning("Source %s is left out: %s", change.source_id, left_out)
+            result.sources_left_out += 1
+        except asyncio.CancelledError:
+            honour_pending_cancellation()  # the run itself is stopped; else only this source's work was (#24295)
+            self.logger.error("The work on source %s was cancelled", change.source_id)
+            result.errors.append("source_id=%s: its work was cancelled" % change.source_id)
+            result.sources_failed += 1
         except Exception as exc:
             self.logger.error("Error processing source %s: %s", change.source_id, exc)
             result.errors.append("source_id=%s: %s" % (change.source_id, exc))
             result.sources_failed += 1
+        finally:
             result.sources_done += 1
 
     def _validate_metadata(self, content: ContentResult, result: SyncResult) -> None:
         """Validate content.metadata against output_schema() if one is declared.
 
         Issue #8147: Soft validation — logs a warning and appends to
-        result.errors but does NOT abort ingestion.
+        result.warnings but does NOT abort ingestion (#24294).
         """
         schema = self.output_schema()
         if not schema:
@@ -544,7 +480,7 @@ class AbstractConnector(ABC):
         if missing:
             msg = "source_id=%s: metadata missing required fields %s" % (content.source_id, missing)
             self.logger.warning("Output schema violation: %s", msg)
-            result.errors.append(msg)
+            result.warnings.append(msg)
 
         for key, prop_schema in props.items():
             if key not in content.metadata:
@@ -569,7 +505,7 @@ class AbstractConnector(ABC):
                     type(content.metadata[key]).__name__,
                 )
                 self.logger.warning("Output schema type mismatch: %s", msg)
-                result.errors.append(msg)
+                result.warnings.append(msg)
 
     async def _ingest_content(self, content: ContentResult) -> str | None:
         """Store fetched content in the knowledge base (Issue #1254: extracted).
@@ -592,8 +528,8 @@ class AbstractConnector(ABC):
         if not (text := content.content).strip():
             self.logger.debug("Skipping empty content for source %s", content.source_id)
             return "empty"
-
         with writing_for(ingest_metadata, content.source_id) as fact_id:  # #16693 / #18122: owner and id
+            await leave_out_key_material(text, content.source_id, ingest_metadata)  # as it is stored (#24296)
             stored = await kb.store_fact(text, ingest_metadata, fact_id=fact_id)
             await settle_stored_source(kb, fact_id, stored, content.source_id)
         self.logger.debug("Ingested source %s into KB (connector=%s)", content.source_id, self.config.connector_id)

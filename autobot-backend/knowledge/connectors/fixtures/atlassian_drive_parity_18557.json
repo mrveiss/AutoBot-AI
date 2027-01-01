@@ -140,10 +140,6 @@
     [
      "111",
      "2026-02-01T00:00:00.000+00:00"
-    ],
-    [
-     "111",
-     "2026-03-01T00:00:00.000+00:00"
     ]
    ],
    "test_connection": true
@@ -307,12 +303,11 @@
       "comment"
      ],
      "jql": "project in (ABC)",
-     "maxResults": 50,
-     "startAt": 0
+     "maxResults": 50
     },
     "method": "POST",
     "timeout_total": 30.0,
-    "url": "https://x.atlassian.net/rest/api/3/search"
+    "url": "https://x.atlassian.net/rest/api/3/search/jql"
    },
    {
     "auth": [
@@ -346,12 +341,11 @@
       "comment"
      ],
      "jql": "project in (ABC)",
-     "maxResults": 50,
-     "startAt": 0
+     "maxResults": 50
     },
     "method": "POST",
     "timeout_total": 30.0,
-    "url": "https://x.atlassian.net/rest/api/3/search"
+    "url": "https://x.atlassian.net/rest/api/3/search/jql"
    },
    {
     "auth": [
@@ -370,13 +364,12 @@
       "updated",
       "comment"
      ],
-     "jql": "project in (ABC) AND updated >= \"2026-01-01 00:00\"",
-     "maxResults": 50,
-     "startAt": 0
+     "jql": "project in (ABC) AND updated >= \"-91m\"",
+     "maxResults": 50
     },
     "method": "POST",
     "timeout_total": 30.0,
-    "url": "https://x.atlassian.net/rest/api/3/search"
+    "url": "https://x.atlassian.net/rest/api/3/search/jql"
    }
   ],
   "jira_flows": {
@@ -433,10 +426,6 @@
    },
    "fetch_malformed": null,
    "stored_ts": [
-    [
-     "ABC-1",
-     "2026-02-01T00:00:00.000+00:00"
-    ],
     [
      "ABC-1",
      "2026-02-01T00:00:00.000+00:00"
@@ -578,7 +567,7 @@
      },
      "method": "POST",
      "timeout_total": 30.0,
-     "url": "https://x.atlassian.net/rest/api/3/search"
+     "url": "https://x.atlassian.net/rest/api/3/search/jql"
     }
    ]
   }

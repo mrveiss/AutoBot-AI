@@ -245,7 +245,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted } from 'vue'
-import { BaseAvatar, BaseDrawer } from '@autobot/ui'
+import { BaseAvatar, BaseDrawer, ownValue } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
@@ -262,6 +262,7 @@ const { t } = useI18n()
 import type { WorkItem } from './workItemTypes'
 import { commentAuthor } from './workItemDetailTypes'
 import type { Comment, GoalAncestor } from './workItemDetailTypes'
+import { artifactIcon, renderMarkdown } from './workItemDetailText'
 import { createDateFormatter } from '@/utils/formatHelpers'
 
 const props = defineProps<{
@@ -342,7 +343,7 @@ const statusTransitions = computed<Record<string, { key: string; label: string }
 }))
 
 const availableActions = computed(() => {
-  const transitions = (statusTransitions.value[localItem.value.status] ?? []).map(tr => ({ ...tr, type: 'transition' }))
+  const transitions = ownValue(statusTransitions.value, localItem.value.status, []).map(tr => ({ ...tr, type: 'transition' }))
   const extras: { key: string; label: string; type: string }[] = []
   if (!['done', 'cancelled'].includes(localItem.value.status)) {
     extras.push({ key: 'claim', label: t('llc.workItem.claim'), type: 'action' })
@@ -353,22 +354,6 @@ const availableActions = computed(() => {
 })
 
 const formatTime = createDateFormatter({ intl: { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' } })
-
-function renderMarkdown(text: string) {
-  return text
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-    .replace(/\*(.+?)\*/g, '<em>$1</em>')
-    .replace(/`(.+?)`/g, '<code>$1</code>')
-    .replace(/\n/g, '<br>')
-}
-
-function artifactIcon(type: string) {
-  const icons: Record<string, string> = {
-    document: '📄', code: '💻', image: '🖼️', video: '🎥', data: '📊', link: '🔗',
-  }
-  return icons[type] ?? '📎'
-}
 
 function startEditTitle() {
   origTitle.value = localItem.value.title
@@ -436,7 +421,9 @@ async function patchItem(patch: Partial<WorkItem>, rollback?: () => void) {
 async function performAction(action: { key: string; type: string; label: string }) {
   isActioning.value = true
   try {
-    if (action.type === 'transition') {
+    if (action.key === 'in_review') {
+      handoffDirection.value = 'to_human' // #21645: review starts only by naming a reviewer
+    } else if (action.type === 'transition') {
       const updated = await api.post<WorkItem>(`/api/llc/work-items/${props.item.id}/transition`, {
         status: action.key,
       })
@@ -458,9 +445,15 @@ async function performAction(action: { key: string; type: string; label: string 
   }
 }
 
-function onHandoffDone() {
+async function onHandoffDone() {
   handoffDirection.value = null
   // Re-fetch the item so status/assignee/reviewer reflect the handoff.
+  try {
+    const path = { work_item_id: props.item.id }
+    Object.assign(localItem.value, await api.call('get', '/api/llc/work-items/{work_item_id}', { path }))
+  } catch (err) {
+    logger.error('Failed to reload the item after its handoff', err)
+  }
   emit('updated', localItem.value)
   emit('close')
 }
@@ -503,7 +496,7 @@ onMounted(() => {
   padding: 0.5rem 0.75rem;
   border-radius: var(--radius-md);
   background: var(--color-danger-bg);
-  color: var(--color-danger);
+  color: var(--alert-text);
   font-size: 0.8rem;
 }
 

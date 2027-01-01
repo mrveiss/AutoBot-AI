@@ -295,7 +295,7 @@ const clearAllKnowledge = async () => {
   border: 1px solid var(--color-warning);
   border-radius: var(--radius-md);
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
   font-size: var(--text-sm);
 }
 

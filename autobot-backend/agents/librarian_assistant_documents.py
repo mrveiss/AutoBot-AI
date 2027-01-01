@@ -32,3 +32,10 @@ def build_document_metadata(content_data: Dict[str, Any], assessment: Dict[str, 
         "stored_by": "librarian_assistant",
         "timestamp": content_data.get("timestamp", datetime.now(tz=timezone.utc).isoformat()),
     }
+
+
+async def storable_document(content_data: Dict[str, Any]) -> str | None:
+    """:func:`build_document_content` as it may be stored, or None when the content check refuses it (#23753)."""
+    from web_fetch.ingest import storable_page_text  # lazy: loads the content firewall
+
+    return await storable_page_text(build_document_content(content_data), content_data.get("url", ""))

@@ -8,7 +8,9 @@
  * postMessage surfaces as a `connected` event with the secret reference.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { config, mount, flushPromises } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
+import en from '@/i18n/locales/en.json'
 
 import ConnectorOAuthButton from '../ConnectorOAuthButton.vue'
 import { knowledgeRepository } from '@/models/repositories/KnowledgeRepository'
@@ -23,6 +25,8 @@ vi.mock('@/models/repositories/KnowledgeRepository', () => ({
 
 const startSpy = knowledgeRepository.startConnectorOAuth as unknown as ReturnType<typeof vi.fn>
 
+config.global.plugins = [createI18n({ legacy: false, locale: 'en', messages: { en } })]
+
 describe('ConnectorOAuthButton', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -35,6 +39,14 @@ describe('ConnectorOAuthButton', () => {
       props: { provider: 'google', label: 'Google Drive', scopes: ['drive.readonly'] }
     })
   }
+
+  it('names the provider, also while it connects', async () => {
+    startSpy.mockReturnValue(new Promise(() => {}))
+    const wrapper = mountButton()
+    expect(wrapper.text()).toBe('Connect Google Drive')
+    await wrapper.find('button').trigger('click')
+    expect(wrapper.text()).toContain('Connecting to Google Drive…')
+  })
 
   it('starts the flow with the absolute callback URL and opens a popup', async () => {
     startSpy.mockResolvedValue({ authorize_url: 'https://provider/auth', state: 's', connector_id: 'c' })

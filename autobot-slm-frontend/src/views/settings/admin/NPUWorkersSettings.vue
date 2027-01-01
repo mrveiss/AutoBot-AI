@@ -12,7 +12,7 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAutobotApi, type NPUWorker } from '@/composables/useAutobotApi'
 import { throwUnlessLoaded, useDashboardPoller } from '@/composables/useDashboardPoller'
-import { BaseAlert, BaseModal, PollingPausedAlert, createLogger, httpErrorText } from '@autobot/ui'
+import { BaseAlert, BaseModal, PollingPausedAlert, createLogger, httpErrorText, ownValue } from '@autobot/ui'
 import NPUAssignedWorkersPanel from './NPUAssignedWorkersPanel.vue'
 
 const logger = createLogger('NPUWorkersSettings')
@@ -142,7 +142,7 @@ function openEditModal(worker: NPUWorker): void {
   workerForm.name = worker.definition.name
   workerForm.ip_address = url.hostname
   // URL elides a scheme's default port, so an empty port means that default, not the form's 8081.
-  workerForm.port = Number(url.port) || DEFAULT_PORTS[url.protocol] || workerForm.port
+  workerForm.port = Number(url.port) || ownValue(DEFAULT_PORTS, url.protocol, workerForm.port)
   workerForm.platform = worker.definition.platform
   workerForm.enabled = worker.definition.enabled
   workerForm.priority = worker.definition.priority

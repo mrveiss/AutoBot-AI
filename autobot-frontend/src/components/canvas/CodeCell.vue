@@ -13,15 +13,15 @@
       <!-- Copy button + feedback -->
       <div class="flex items-center justify-between p-2 bg-autobot-bg-secondary rounded-t border border-b-0 border-autobot-border">
         <span class="text-xs text-autobot-text-secondary font-medium">
-          {{ codeLanguage || 'code' }}
+          {{ codeLanguage || $t('code.language') }}
         </span>
         <button
           data-testid="btn-copy-code"
-          :aria-label="`Copy ${codeLanguage || 'code'}`"
+          :aria-label="$t('code.copyLanguage', { language: codeLanguage || $t('code.language') })"
           class="px-2 py-1 text-xs rounded border border-autobot-border hover:bg-autobot-bg-tertiary transition-colors"
           @click="copyToClipboard"
         >
-          {{ copyFeedback || '📋 Copy' }}
+          {{ copyFeedback || `📋 ${$t('code.copy')}` }}
         </button>
       </div>
 

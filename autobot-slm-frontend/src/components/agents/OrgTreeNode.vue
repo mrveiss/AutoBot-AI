@@ -2,7 +2,7 @@
 // AutoBot - AI-Powered Automation Platform
 // Copyright (c) 2025 mrveiss
 // Author: mrveiss
-import type { SemanticVariant } from '@autobot/ui'
+import { ownValue, type SemanticVariant } from '@autobot/ui'
 
 const ROLE_VARIANTS: Record<string, SemanticVariant> = {
   manager: 'primary',
@@ -13,7 +13,7 @@ const ROLE_VARIANTS: Record<string, SemanticVariant> = {
 
 /** Badge colour for an org_role; an unknown role reads as neutral. */
 export function roleVariant(role: string): SemanticVariant {
-  return ROLE_VARIANTS[role] ?? 'neutral'
+  return ownValue(ROLE_VARIANTS, role, 'neutral')
 }
 
 /** The translated role, or the raw value when the backend sends a role we have no text for. */

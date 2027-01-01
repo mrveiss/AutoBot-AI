@@ -35,7 +35,7 @@ def test_the_url_route_defaults_to_the_pinned_size():
 @pytest.mark.asyncio
 async def test_the_upload_route_answers_400_to_the_size_the_url_route_refuses():
     upload = MagicMock(filename="talk.mp3")
-    upload.read = AsyncMock(return_value=b"ID3")
+    upload.read = AsyncMock(return_value=b"\xff\xfb\x90\x00" + bytes(16))
     request = MagicMock()
     request.form = AsyncMock(return_value={"file": upload, "whisper_model": _UNKNOWN})
     with patch("api.knowledge.get_or_create_knowledge_base", AsyncMock(return_value=MagicMock())):

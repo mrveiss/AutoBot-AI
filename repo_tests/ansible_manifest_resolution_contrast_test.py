@@ -26,6 +26,7 @@ gone; this is the fixture that says so.
 from __future__ import annotations
 
 from repo_tests import ansible_manifest_resolution as resolution
+from repo_tests import ansible_manifest_sites as tables
 from repo_tests.ansible_manifest_resolution_test import (
     dropped_declarations,
     multi_source_drift,
@@ -45,8 +46,8 @@ _BETA = "beta/requirements.txt"
 _VENV = "/opt/fixture/alpha/venv"
 
 
-def _entry(*manifests: str) -> resolution.Resolution:
-    return resolution.Resolution(manifests, "a fixture table, not the tree")
+def _entry(*manifests: str) -> tables.Resolution:
+    return tables.Resolution(manifests, "a fixture table, not the tree")
 
 
 def _verbatim(_path: str, environment: str) -> str:
@@ -79,7 +80,7 @@ def test_a_declared_manifest_no_walk_reads_is_a_finding() -> None:
 def test_a_declared_manifest_the_walk_reads_is_not_a_finding() -> None:
     assert unread_declared_manifests({_SITE_A: _entry(_ALPHA)}, {_ALPHA, _BETA}) == set()
     # The host-wide sentinel is not a path and must never be looked for on disk.
-    assert unread_declared_manifests({_SITE_A: _entry(resolution.EVERY_MANIFEST)}, set()) == set()
+    assert unread_declared_manifests({_SITE_A: _entry(tables.EVERY_MANIFEST)}, set()) == set()
 
 
 # --- undeclared_installs ---------------------------------------------------
@@ -94,7 +95,7 @@ def test_an_install_the_entry_names_is_not_a_finding() -> None:
     table = {_SITE_A: _entry(_ALPHA)}
     assert undeclared_installs(table, {_VENV: frozenset({_ALPHA})}, _verbatim) == []
     # A host-wide entry is bound to every manifest, so nothing can be undeclared.
-    every = {_SITE_A: _entry(resolution.EVERY_MANIFEST)}
+    every = {_SITE_A: _entry(tables.EVERY_MANIFEST)}
     assert undeclared_installs(every, {_VENV: frozenset({_BETA})}, _verbatim) == []
 
 
@@ -123,7 +124,7 @@ def test_an_installed_or_excused_declaration_is_not_a_finding() -> None:
     assert dropped_declarations(table, {_VENV: frozenset({_ALPHA})}, {}, _verbatim) == []
     excused = {(_SITE_A[0], _ALPHA): "delivered by an image build, not a pip task"}
     assert dropped_declarations(table, {}, excused, _verbatim) == []
-    assert dropped_declarations({_SITE_A: _entry(resolution.EVERY_MANIFEST)}, {}, {}, _verbatim) == []
+    assert dropped_declarations({_SITE_A: _entry(tables.EVERY_MANIFEST)}, {}, {}, _verbatim) == []
 
 
 # --- stale_exceptions ------------------------------------------------------

@@ -4,6 +4,8 @@
 # Author: mrveiss
 """Scope bundles (#16270 AC2) and their agreement with ``APIKey.has_scope``."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from autobot_shared.auth.key_scopes import SCOPE_PERMISSIONS, key_permissions
@@ -44,8 +46,9 @@ _KEYS = [
 @pytest.mark.parametrize("key_scopes", _KEYS, ids=lambda s: ",".join(s) or "none")
 def test_a_permission_is_granted_exactly_when_has_scope_grants_a_scope_that_carries_it(key_scopes):
     """``key_permissions`` must never disagree with ``has_scope``, the matcher that already authorises keys."""
-    key = APIKey(scopes=key_scopes)
-    expected = {p for scope, bundle in SCOPE_PERMISSIONS.items() if key.has_scope(scope) for p in bundle}
+    # Not APIKey(...): that resolves the model's relationships, and User has its home in each backend (#18187).
+    key = SimpleNamespace(scopes=key_scopes)
+    expected = {p for scope, bundle in SCOPE_PERMISSIONS.items() if APIKey.has_scope(key, scope) for p in bundle}
     assert key_permissions(key_scopes) == frozenset(expected)
 
 

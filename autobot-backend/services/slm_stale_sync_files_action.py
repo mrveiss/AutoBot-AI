@@ -30,8 +30,7 @@ from autobot_shared.slm_stale_file_actions import (
     SSH_TIMEOUT_SECONDS,
     STALE_SYNC_FILES_CLEANUP,
 )
-from models.approval import ApprovalComment
-from services.approval_execution import register_post_approval_action, verified_decider
+from services.approval_execution import add_system_comment, register_post_approval_action, verified_decider
 from services.audit.taxonomy import AuditAction
 from services.audit_logger import audit_log
 
@@ -100,11 +99,6 @@ async def execute_stale_sync_files_cleanup(approval: "Approval", session: "Async
     await _finish(approval, session, _summary(report))
 
 
-async def _comment(approval: "Approval", session: "AsyncSession", body: str) -> None:
-    session.add(ApprovalComment(approval_id=approval.id, author="system", author_type="system", body=body))
-    await session.commit()
-
-
 async def _finish(approval: "Approval", session: "AsyncSession", counts: Counter) -> None:
     """The completion entry first, on its own: a failed comment commit cannot lose the known removal results.
 
@@ -114,9 +108,11 @@ async def _finish(approval: "Approval", session: "AsyncSession", counts: Counter
     outcome = "failed" if counts[RESULT_FAILED] else "success"
     written = await _audit(approval, outcome, phase="completion", removed=counts[RESULT_REMOVED], results=dict(counts))
     listed = ", ".join(f"{n} {name}" for name, n in sorted(counts.items())) or "none listed"
-    await _comment(approval, session, f"Stale code-sync files: {listed}")
+    await add_system_comment(approval, session, f"Stale code-sync files: {listed}")
     if not written:
-        await _comment(approval, session, "The removal ran but its completion audit entry could not be written.")
+        await add_system_comment(
+            approval, session, "The removal ran but its completion audit entry could not be written."
+        )
         raise ValueError("the completion audit entry could not be written, though the SLM finished the removal")
 
 

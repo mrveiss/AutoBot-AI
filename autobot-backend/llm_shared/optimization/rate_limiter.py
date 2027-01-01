@@ -22,7 +22,7 @@ from typing import Any, Callable, Coroutine, Dict, TypeVar
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.rate_limiter import RateLimiter as _SharedRateLimiter
-from autobot_shared.retry_mechanism import RetryStrategy
+from autobot_shared.retry_mechanism import RetryMechanism, RetryPolicy, RetryStrategy
 from autobot_shared.ssot_constants import RetryConfig, model_config
 
 logger = get_logger(__name__)
@@ -135,13 +135,17 @@ class RateLimitHandler:
         if retry_after is not None and retry_after > 0:
             base_delay = retry_after
         else:
-            if self.config.strategy in (RetryStrategy.EXPONENTIAL_BACKOFF, RetryStrategy.JITTERED_BACKOFF):
-                # Jitter is always applied below, so JITTERED_BACKOFF is exponential here.
-                base_delay = self.config.base_delay * (2**attempt)
-            elif self.config.strategy == RetryStrategy.LINEAR_BACKOFF:
-                base_delay = self.config.base_delay * (attempt + 1)
-            else:  # FIXED_DELAY
-                base_delay = self.config.base_delay
+            strategy = self.config.strategy
+            if strategy is RetryStrategy.JITTERED_BACKOFF:  # jitter is added below
+                strategy = RetryStrategy.EXPONENTIAL_BACKOFF
+            curve = RetryPolicy(
+                base_delay=self.config.base_delay,
+                max_delay=self.config.max_delay,
+                backoff_multiplier=2.0,
+                jitter=False,
+                strategy=strategy,
+            )
+            base_delay = RetryMechanism(curve).calculate_delay(attempt + 1)
 
         # Apply cap
         base_delay = min(base_delay, self.config.max_delay)

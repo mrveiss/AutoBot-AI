@@ -5,11 +5,8 @@
 """#16310/#16322 review round 12/13: gaps the first wiring test
 (repo_tests/sync_deletions_ansible_wiring_16310_test.py) did not catch.
 
-Lives in its OWN file rather than growing that one: it is frozen at its
-#5060 file-size ceiling (674 lines -- see
-scripts/python_file_size_known_large.py) -- "a grandfathered file may not
-grow" (#14236) -- so new coverage for the same subject goes here instead of
-pushing it over. Reuses that file's own YAML-parsing helpers by import
+Lives in its OWN file: the first one was at its file-size ceiling when this was
+written (split since, #20820). Reuses that file's own YAML-parsing helpers by import
 rather than re-deriving them, so the two never quietly disagree about how a
 task list is flattened or a deletion include is recognized.
 

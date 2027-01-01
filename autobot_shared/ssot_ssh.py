@@ -14,10 +14,12 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from autobot_shared.ssot_checked_values import checked_port
 from autobot_shared.ssot_paths import ssot_env_file
 
 DEFAULT_SSH_USER = "autobot"
@@ -51,6 +53,11 @@ class SSHIdentitySettings(BaseSettings):
     ssh_port: int = Field(
         default=DEFAULT_SSH_PORT, alias="AUTOBOT_SSH_PORT", description="Default SSH port for nodes that set none"
     )
+
+    @field_validator("ssh_port", mode="wrap")
+    @classmethod
+    def _an_ssh_port_number(cls, value: Any, handler: Any, info: Any) -> Any:
+        return checked_port(cls, value, handler, info)
 
 
 @lru_cache(maxsize=1)

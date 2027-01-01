@@ -113,9 +113,10 @@
         <button class="btn-secondary" @click="refreshHosts">
           <Icon name="sync-alt" size="sm" /> {{ t('ui.hostSelector.refresh') }}
         </button>
-        <button class="btn-primary" @click="openSecretsManager">
+        <!-- #21909: hosts are credentials, added on the Secrets page; only administrators may add one. -->
+        <router-link v-if="userStore.isAdmin" class="btn-primary no-underline" to="/secrets?type=infrastructure_host" data-testid="add-host">
           <Icon name="plus" size="sm" /> {{ t('ui.hostSelector.addHost') }}
-        </button>
+        </router-link>
       </div>
     </div>
   </div>
@@ -126,12 +127,14 @@ import { ref, computed, onMounted, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { createLogger } from '@/utils/debugUtils';
 import { useHostSelector } from '@/composables/useHostSelector'
+import { useUserStore } from '@/stores/useUserStore'
 import type { SelectorHost as InfrastructureHost } from '@/composables/useHostSelector'
 import Icon, { type IconName } from '@/components/ui/Icon.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 
 const logger = createLogger('HostSelector');
 const { t } = useI18n();
+const userStore = useUserStore();
 
 // Props
 const props = defineProps<{
@@ -146,7 +149,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'update:modelValue', host: InfrastructureHost): void;
   (e: 'host-selected', host: InfrastructureHost): void;
-  (e: 'open-secrets-manager'): void;
 }>();
 
 // Composable
@@ -208,10 +210,6 @@ const selectHost = (host: InfrastructureHost) => {
 
 const setCapabilityFilter = (cap: string | null) => {
   capabilityFilter.value = cap;
-};
-
-const openSecretsManager = () => {
-  emit('open-secrets-manager');
 };
 
 const getHostIcon = (host: InfrastructureHost): IconName => {
@@ -334,11 +332,11 @@ defineExpose({
 }
 
 .connection-status.connecting .icon {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .connection-status.connected .icon {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .no-host-selected {
@@ -514,12 +512,12 @@ defineExpose({
 
 .capability-badge.ssh {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .capability-badge.vnc {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .empty-state,

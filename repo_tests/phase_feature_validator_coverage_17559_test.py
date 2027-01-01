@@ -16,7 +16,7 @@ The correspondence check is the part that matters more than the three names.
 Adding validators fixes today's instance; asserting that every declared feature
 HAS one is what stops the next name being added without a check, which is how
 those three arrived. ``TestTheSkipListStaysInStepWithWhatIsSkipped`` in
-``phase_validation_paths_and_skips_17089_test.py`` is the pattern followed here.
+``phase_score_policy_test.py`` is the pattern followed here.
 
 WHY THE MODULE IS READ WITH ``ast`` RATHER THAN IMPORTED. ``phase_validation_system``
 imports ``aiohttp``, ``psutil``, ``requests`` and ``autobot_shared.redis_client``

@@ -29,8 +29,10 @@ import './css/index.css'
 import './css/interaction-polish.css'
 
 // Global reset (* { margin:0; padding:0; box-sizing:border-box }, body { margin:0;
-// min-height:100vh }) — must load AFTER vue-notus and component packages so their
-// leaked unscoped body{padding...} rules can't push the layout off-viewport.
+// min-height:100vh }). The reset and the element rules sit in the base layer, below
+// every Tailwind class (#23138); only the page frame, the focus marks and the scrollbars
+// stand outside the layers. The unlayered body rule must load AFTER vue-notus and the
+// component packages, whose own body rules it follows.
 // Without this, the page does not fill the viewport and views without
 // .view-container don't scroll properly.
 import './base.css'

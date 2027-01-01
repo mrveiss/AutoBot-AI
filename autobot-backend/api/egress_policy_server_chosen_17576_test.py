@@ -27,7 +27,7 @@ from api import (
     npu_workers,
     playwright,
     service_monitor,
-    vnc_mcp,
+    vnc_mcp_context,
     vnc_proxy,
 )
 from autobot_shared import egress_allowlist as al
@@ -67,7 +67,15 @@ def net(monkeypatch):
     monkeypatch.setattr(
         socket, "getaddrinfo", lambda host, *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (PUBLIC_IP, 0))]
     )
-    for module in (analytics_reporting, mcp_registry, monitoring, playwright, service_monitor, vnc_mcp, vnc_proxy):
+    for module in (
+        analytics_reporting,
+        mcp_registry,
+        monitoring,
+        playwright,
+        service_monitor,
+        vnc_mcp_context,
+        vnc_proxy,
+    ):
         monkeypatch.setattr(module, "get_http_client", lambda: mgr)
     return SimpleNamespace(session=session, monkeypatch=monkeypatch)
 
@@ -87,9 +95,8 @@ async def _analytics_reporting(n, base):
 
 
 async def _vnc_mcp(n, base):
-    cfg = SimpleNamespace(backend_url=base, browser_service_url=base)
-    n.monkeypatch.setattr(vnc_mcp, "config", cfg)
-    await vnc_mcp.get_browser_vnc_context_mcp()
+    n.monkeypatch.setattr(vnc_mcp_context, "config", SimpleNamespace(browser_service_url=base))
+    await vnc_mcp_context.playwright_state()
 
 
 async def _vnc_proxy(n, base):
@@ -195,9 +202,9 @@ async def test_service_monitor_reports_a_refused_target_offline(net):
     assert status == "offline"
 
 
-def test_benchmark_base_url_is_the_ssot_backend_origin():
-    from api import api_benchmarks
+def test_the_backend_origin_the_api_benchmarks_call_is_an_internal_one():
+    from api import api_endpoints_performance_test as benchmarks
     from autobot_shared.ssot_config import config
 
-    assert api_benchmarks.BASE_URL == config.backend_url
-    assert al.normalize_origin(api_benchmarks.BASE_URL) in al.static_internal_origins()
+    assert benchmarks.BASE_URL == config.backend_url
+    assert al.normalize_origin(benchmarks.BASE_URL) in al.static_internal_origins()

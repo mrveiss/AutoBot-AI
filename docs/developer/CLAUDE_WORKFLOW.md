@@ -209,7 +209,7 @@ Subagents cannot autonomously acquire Bash permission. Run batch file-manipulati
 ## GitHub Workflow
 
 **Issue Labels — always apply:**
-- **Type:** `bug`, `enhancement`, `technical-debt`, `refactoring`, `security`, `performance`, `testing`, `documentation`
+- **Type:** `bug`, `enhancement`, `tech-debt`, `refactoring`, `security`, `performance`, `testing`, `docs`
 - **Area:** `backend`, `frontend`, `devops`, `database`, `mcp`, `rag`, `deployment`
 - **Priority:** `priority: critical`, `priority: high`, `priority: medium`, `priority: low`
   — these four are the **complete** set; the repo defines no other `priority:` label, so a

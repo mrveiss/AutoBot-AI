@@ -47,7 +47,7 @@ This project converts each advertised subsystem into a real implementation, wiri
 ### What "enterprise-grade" means here
 
 - Single-box topology: subsystems operate correctly when only the main node exists (no fake peer VMs). Load balancing and health monitoring degrade to "single-target" mode and report honestly.
-- Multi-node topology: subsystems distribute and monitor work across the real nodes present in the node/worker registry, not the hardcoded 6-VM table.
+- Multi-node topology: subsystems distribute and monitor work across the real nodes present in the node/worker registry, not a hardcoded table of machines.
 - Truthful reporting: every capability flag reflects a real, initialized component; every numeric metric is measured or explicitly labeled as unavailable.
 
 ## User personas
@@ -263,7 +263,7 @@ As an operator I open AutoBot's enterprise status page expecting it to tell me t
 
 ### Potential challenges
 
-- Single-box vs multi-node divergence: subsystems must behave and report correctly with exactly one real node. Avoid the current fake 6-VM assumption.
+- Single-box vs multi-node divergence: subsystems must behave and report correctly with exactly one real node. Never assume a fixed set of machines.
 - Per-worker vs shared state: naive in-process breakers give inconsistent cross-worker behavior.
 - Avoiding duplication: research orchestration and health monitoring have existing engines — generalize/reuse, do not fork (per feedback: "distinguish unwired from orphan", "grep existing solutions before building").
 - Honest metrics require baselines: FR-7 cannot report deltas until baseline data exists.

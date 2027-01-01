@@ -87,6 +87,7 @@ backend:
   # branch protection, so the guard could not fire on the change it exists to
   # catch.
   - 'autobot-slm-backend/ansible/roles/backend/tasks/**'
+  - 'autobot-backend/media/audio/system-packages.txt'  # #19866: read by check_ci_system_package_provisioning.py
   - '.github/actions/**'
   # #23650: the runner audit checks every workflow's self-hosted labels against the inventory.
   - '.github/workflows/**'
