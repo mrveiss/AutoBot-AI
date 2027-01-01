@@ -85,3 +85,18 @@ export interface BulkActionResult {
 export type BulkActionResponse = components['schemas']['BulkActionResponse'] & {
   results: Record<string, BulkActionResult>
 }
+
+/**
+ * PATCH /api/orchestration/services/{name}/category
+ * (autobot-slm-backend/api/orchestration.py:131).
+ *
+ * The server constrains the value with `pattern="^(autobot|system)$"`
+ * (`orchestration.py:134`), but a Pydantic `pattern` is emitted as a JSON
+ * Schema `pattern` and openapi-typescript can only render that as `string`.
+ * The narrowing therefore restates a real server-side constraint that the
+ * generated type is structurally unable to carry — sending anything else is a
+ * guaranteed 422 — so it is kept rather than widened.
+ */
+export type ServiceCategoryUpdate = components['schemas']['ServiceCategoryUpdate'] & {
+  category: 'autobot' | 'system'
+}

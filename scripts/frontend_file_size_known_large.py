@@ -147,7 +147,6 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-frontend/src/components/fleet/NodeLifecyclePanel.vue": 932,
     "autobot-slm-frontend/src/composables/useAutobotApi.ts": 1821,  # #19217 factory in; #12363 formatter out
     "autobot-slm-frontend/src/composables/useCodeSync.ts": 1073,
-    "autobot-slm-frontend/src/composables/useOrchestrationManagement.ts": 691,
     "autobot-slm-frontend/src/composables/useSlmApi.ts": 1393,
     "autobot-slm-frontend/src/stores/fleet.ts": 961,
     "autobot-slm-frontend/src/types/slm.ts": 829,

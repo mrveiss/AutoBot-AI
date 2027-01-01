@@ -114,3 +114,99 @@ describe('a 200 carrying success:false is surfaced, not swallowed (#15224)', () 
     expect(o.error).toBe('node unreachable')
   })
 })
+
+type Management = ReturnType<typeof useOrchestrationManagement>
+
+/** Answers every request with a fresh body: a bulk action reads the fleet status after it. */
+function answer(body: unknown): void {
+  fetchMock.mockImplementation(async () => jsonResponse(body))
+}
+
+const REFUSED = { success: false, message: 'refused by the server' }
+const ALL_FAILED = {
+  results: { redis: { success: false } },
+  success_count: 0,
+  failure_count: 1,
+}
+
+const EVERY_ACTION: ReadonlyArray<[string, (o: Management) => Promise<unknown>, unknown, string]> = [
+  ['startService', (o) => o.startService('redis'), REFUSED, REFUSED.message],
+  ['stopService', (o) => o.stopService('redis'), REFUSED, REFUSED.message],
+  ['restartService', (o) => o.restartService('redis'), REFUSED, REFUSED.message],
+  [
+    'migrateService',
+    (o) => o.migrateService('redis', { source_node_id: 'a', target_node_id: 'b' }),
+    REFUSED,
+    REFUSED.message,
+  ],
+  ['startFleetService', (o) => o.startFleetService('redis'), REFUSED, REFUSED.message],
+  ['stopFleetService', (o) => o.stopFleetService('redis'), REFUSED, REFUSED.message],
+  ['restartFleetService', (o) => o.restartFleetService('redis'), REFUSED, REFUSED.message],
+  ['startAllServices', (o) => o.startAllServices(), ALL_FAILED, '1 of 1 services failed: redis'],
+  ['stopAllServices', (o) => o.stopAllServices(), ALL_FAILED, '1 of 1 services failed: redis'],
+  ['restartAllServices', (o) => o.restartAllServices(), ALL_FAILED, '1 of 1 services failed: redis'],
+  ['restartAllNodeServices', (o) => o.restartAllNodeServices('node-a'), REFUSED, REFUSED.message],
+]
+
+const PARTIAL_BULK = {
+  results: { redis: { success: true }, backend: { success: false }, frontend: { success: false } },
+  success_count: 1,
+  failure_count: 2,
+}
+const PARTIAL_NODE = {
+  success: false,
+  message: 'Restarted 1/3 services, 2 failed',
+  total_services: 3,
+  results: [
+    { service_name: 'redis', success: true },
+    { service_name: 'backend', success: false },
+    { service_name: 'frontend', success: false },
+  ],
+}
+const TWO_OF_THREE = '2 of 3 services failed: backend, frontend'
+
+const PARTIAL: ReadonlyArray<[string, (o: Management) => Promise<unknown>, unknown, string]> = [
+  ['startAllServices', (o) => o.startAllServices(), PARTIAL_BULK, TWO_OF_THREE],
+  ['stopAllServices', (o) => o.stopAllServices(), PARTIAL_BULK, TWO_OF_THREE],
+  ['restartAllServices', (o) => o.restartAllServices(), PARTIAL_BULK, TWO_OF_THREE],
+  ['restartAllNodeServices', (o) => o.restartAllNodeServices('node-a'), PARTIAL_NODE, TWO_OF_THREE],
+  [
+    'restartFleetService',
+    (o) => o.restartFleetService('redis'),
+    { success: false, message: 'Restarted on 1/2 nodes', diagnostics: { 'node-b': 'unit failed' } },
+    'Restarted on 1/2 nodes. Failed on: node-b',
+  ],
+]
+
+describe('every action reports a refused or partly failed answer the same way (#24526)', () => {
+  it.each(EVERY_ACTION)('%s sets error on a refusal', async (_name, invoke, body, expected) => {
+    answer(body)
+    const o = useOrchestrationManagement()
+
+    await invoke(o)
+
+    expect(o.error).toBe(expected)
+  })
+
+  it.each(PARTIAL)('%s says how many failed and which', async (_name, invoke, body, expected) => {
+    answer(body)
+    const o = useOrchestrationManagement()
+
+    await invoke(o)
+
+    expect(o.error).toBe(expected)
+  })
+
+  it('keeps the refusal through a refresh, until the next action or a clear', async () => {
+    answer(REFUSED)
+    const o = useOrchestrationManagement()
+    await o.startService('redis')
+
+    answer({ services: [], total_services: 0 })
+    await o.fetchFleetServices()
+    expect(o.error).toBe(REFUSED.message)
+
+    o.clearError()
+    expect(o.error).toBeNull()
+  })
+})
