@@ -7300,6 +7300,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/voice/speech-setup/output-server": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["read_speech_output_server_api_voice_speech_setup_output_server_get"];
+        put: operations["save_speech_output_server_api_voice_speech_setup_output_server_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/voice/speech-models": {
         parameters: {
             query?: never;
@@ -75624,6 +75640,26 @@ export interface components {
              * @default true
              */
             installed: boolean;
+            /**
+             * Configured
+             * @default true
+             */
+            configured: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SpeechOutputServerSettings */
+        SpeechOutputServerSettings: {
+            /** Base Url */
+            base_url: string;
+            /** Model Id */
+            model_id: string;
+            /** Voices */
+            voices: string[];
+            /** Default Voice */
+            default_voice: string;
+            /** Languages */
+            languages: string[];
         } & {
             [key: string]: unknown;
         };
@@ -97381,6 +97417,56 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SpeechServerSettings"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpeechSetup"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_speech_output_server_api_voice_speech_setup_output_server_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpeechOutputServerSettings"];
+                };
+            };
+        };
+    };
+    save_speech_output_server_api_voice_speech_setup_output_server_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpeechOutputServerSettings"];
             };
         };
         responses: {

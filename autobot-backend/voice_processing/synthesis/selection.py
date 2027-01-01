@@ -8,14 +8,18 @@ Which provider speaks for this installation (#23066), kept as the recognition ch
 The choice is in its own file beside the settings files, which is its system of record: nothing copies it, only
 this module writes it, and the general settings routes do not reach it. It is read from disk on every call, so a
 change in one process holds in every other at once. Null means speech output is not configured, ``"local"`` the
-speech worker on this server, ``"offline"`` the offline engine. A file that cannot be read, or a name that is no
+speech worker on this server, ``"offline"`` the offline engine,
+``"openai_compatible"`` the named speech server. A file that cannot be read, or a name that is no
 provider's, means not configured.
 
 Until a choice has been saved, AUTOBOT_SPEECH_OUTPUT_PROVIDER is the choice. The deployment writes it: ``local``
 where a speech worker was deployed, empty where none was. An environment without the variable was written before it
 existed; there a named speech worker (AUTOBOT_TTS_WORKER_HOST) keeps speaking, so an update silences nothing.
+
+An external provider is chosen by a saved choice only: the environment cannot name one.
 """
 
+import asyncio
 import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -25,7 +29,12 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
 from integrations.capability_registry import TTS, get_capability_registry
 from voice_processing.saved_choice import SavedChoiceUnreadable, read_choice_file, write_choice_file
-from voice_processing.synthesis import LOCAL_PROVIDER_ID, OFFLINE_PROVIDER_ID
+from voice_processing.synthesis import (
+    LOCAL_PROVIDER_ID,
+    OFFLINE_PROVIDER_ID,
+    OPENAI_COMPATIBLE_PROVIDER_ID,
+    OWN_PROVIDER_IDS,
+)
 
 logger = get_logger(__name__)
 
@@ -34,7 +43,7 @@ SPEECH_OUTPUT_CHOICE_FILE = "speech_output.json"
 #: The key in that file.
 _KEY = "tts_provider"
 #: Every provider that may be chosen.
-_PROVIDER_IDS = (LOCAL_PROVIDER_ID, OFFLINE_PROVIDER_ID)
+_PROVIDER_IDS = (LOCAL_PROVIDER_ID, OFFLINE_PROVIDER_ID, OPENAI_COMPATIBLE_PROVIDER_ID)
 #: Read for AUTOBOT_SPEECH_OUTPUT_PROVIDER when the environment has no such variable; empty is an answer.
 _NOT_WRITTEN = "not-written"
 
@@ -49,6 +58,9 @@ def _environment_choice() -> Optional[str]:
     """The choice the environment makes while none was ever saved."""
     named = env("AUTOBOT_SPEECH_OUTPUT_PROVIDER", _NOT_WRITTEN).strip().lower()
     if named != _NOT_WRITTEN:
+        if named and named not in OWN_PROVIDER_IDS:  # text leaves AutoBot only by an administrator's saved choice
+            log_once(logger, logging.ERROR, f"env:{named}", "The environment cannot choose speech output %r", named)
+            return None
         return named or None
     from autobot_shared.ssot_config import config
 
@@ -84,14 +96,17 @@ def set_speech_output_choice(choice: Optional[str]) -> None:
     logger.info("Speech output choice set to: %s", choice or "(not configured)")
 
 
-def list_synthesis_providers() -> List[Dict[str, Any]]:
-    """Every provider the settings screen offers: {id, external, languages, installed}. BLOCKING."""
-    return [
-        {
-            "id": p.provider_id,
-            "external": p.is_external,
-            "languages": list(p.supported_languages),
-            "installed": p.installed(),
-        }
-        for p in get_capability_registry().resolve(TTS)
-    ]
+async def _state(provider: Any) -> Dict[str, Any]:
+    """What the settings screen shows of one provider; never its key."""
+    return {
+        "id": provider.provider_id,
+        "external": provider.is_external,
+        "languages": list(await asyncio.to_thread(lambda: provider.supported_languages)),
+        "installed": await asyncio.to_thread(provider.installed),
+        "configured": await asyncio.to_thread(provider.configured),
+    }
+
+
+async def list_synthesis_providers() -> List[Dict[str, Any]]:
+    """Every provider the settings screen offers."""
+    return [await _state(p) for p in get_capability_registry().resolve(TTS)]

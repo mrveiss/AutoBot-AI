@@ -16,7 +16,6 @@ import os
 import wave
 from pathlib import Path
 from typing import List, Optional
-from urllib.parse import urlsplit
 
 import aiohttp
 
@@ -32,7 +31,6 @@ from voice_processing.providers.cloud.base import _DEFAULT_TIMEOUT, CloudSpeechP
 logger = get_logger(__name__)
 
 _NAME = "OpenAI-compatible speech server"
-_ANSWER_CHUNK_BYTES = 65536
 
 #: What the server's model takes is not known here; a language it lacks is its own error.
 _LANGUAGES = (
@@ -87,12 +85,10 @@ async def _read_answer(response: aiohttp.ClientResponse) -> dict:
         raise _Refused(f"{_NAME}: HTTP {response.status}")
     if response.status != 200:
         raise ProviderFailed(f"{_NAME}: HTTP {response.status}")
-    limit, body = int(env("AUTOBOT_STT_SERVER_ANSWER_MAX_BYTES")), bytearray()
-    async for chunk in response.content.iter_chunked(_ANSWER_CHUNK_BYTES):
-        body += chunk
-        if len(body) > limit:
-            raise ProviderFailed(f"{_NAME}: the answer is above the size limit")
-    answer = json.loads(bytes(body))
+    body = await speech_server.read_bounded(response, int(env("AUTOBOT_STT_SERVER_ANSWER_MAX_BYTES")))
+    if body is None:
+        raise ProviderFailed(f"{_NAME}: the answer is above the size limit")
+    answer = json.loads(body)
     if not isinstance(answer, dict):
         raise ProviderFailed(f"{_NAME}: unexpected answer")
     return answer
@@ -170,8 +166,8 @@ class SpeechServerProvider(CloudSpeechProvider):
 
     async def _reachable_safely(self, server: speech_server.SpeechServer) -> bool:
         """Whether the server is private. Any other is reached over ``https`` only, with or without a key."""
-        private = await speech_server.is_private(server.base_url)
-        if not private and urlsplit(server.base_url).scheme.lower() != "https":
+        private = await speech_server.private_if_reachable(server.base_url)
+        if private is None:
             raise ProviderUnavailable(
                 f"{_NAME}: the address is not on this host or a private network, so it needs https"
             )

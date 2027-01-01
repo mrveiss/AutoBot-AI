@@ -4,6 +4,10 @@
 # Author: mrveiss
 """The OpenAI-compatible speech server an administrator names on the SLM: its address and model id (#23314).
 
+This is the server that recognises speech. The one that speaks (#23066, ``speech_output_server.py``) is a setting
+of its own, and takes its address rules, its file handling and its bounded answer from here, so a change to which
+addresses are allowed is made in this module for both.
+
 Installation-wide, like the recognition choice (#24187), and kept in a file of its own beside the choice file, which
 the backend and the Celery worker both read and only this module writes. No address is built in, and no key is kept
 here: a server that wants one has it in the secrets vault.
@@ -22,8 +26,10 @@ import json
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Iterator, NamedTuple, Optional
+from typing import Callable, Iterator, NamedTuple, Optional, TypeVar
 from urllib.parse import urlsplit
+
+import aiohttp
 
 from autobot_shared.egress_allowlist import register_internal_origin_source, strict_origin
 from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
@@ -31,12 +37,14 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.url_safety import browser_target_allowed, resolve_url_addresses_async
 
 logger = get_logger(__name__)
+_Saved = TypeVar("_Saved")
 
 #: The provider's id in the recognition choice.
 SPEECH_SERVER_ID = "openai_compatible"
 _FILE = "speech_server.json"
 MAX_ADDRESS_LENGTH = 2048
 MAX_MODEL_ID_LENGTH = 200
+_ANSWER_CHUNK_BYTES = 65536
 
 
 class SpeechServer(NamedTuple):
@@ -50,42 +58,57 @@ def _path() -> Path:
     return Path(config_manager.config_dir) / _FILE
 
 
-def clean_server(base_url: str, model_id: str) -> Optional[SpeechServer]:
-    """The server as it is saved; None when both are blank. ``ValueError`` for anything else that is not one.
+def clean_address(base_url: str) -> str:
+    """*base_url* as it is saved: ``http(s)://host[:port][/path]`` with no user name, query or fragment.
 
-    The address is ``http(s)://host[:port][/path]`` with no user name, query or fragment. A trailing ``/v1`` is
-    dropped: the provider adds it.
+    A trailing ``/v1`` is dropped: the provider adds it. ``ValueError`` for anything else.
     """
-    address, model = base_url.strip().rstrip("/").removesuffix("/v1"), model_id.strip()
-    if not address and not model:
-        return None
-    if not model or len(model) > MAX_MODEL_ID_LENGTH or len(address) > MAX_ADDRESS_LENGTH:
-        raise ValueError("A speech server needs an address and a model id")
+    address = base_url.strip().rstrip("/").removesuffix("/v1")
+    if len(address) > MAX_ADDRESS_LENGTH:
+        raise ValueError("The speech server's address is too long")
     plain = "?" not in address and "#" not in address and strict_origin(address) is not None
     if not plain or urlsplit(address).scheme.lower() not in ("http", "https"):
         raise ValueError("The speech server's address is not a plain http or https address")
-    return SpeechServer(address, model)
+    return address
+
+
+def clean_server(base_url: str, model_id: str) -> Optional[SpeechServer]:
+    """The server as it is saved; None when both are blank. ``ValueError`` for anything else that is not one."""
+    address, model = base_url.strip().rstrip("/").removesuffix("/v1"), model_id.strip()
+    if not address and not model:
+        return None
+    if not model or len(model) > MAX_MODEL_ID_LENGTH:
+        raise ValueError("A speech server needs an address and a model id")
+    return SpeechServer(clean_address(base_url), model)
+
+
+def read_saved(path: Path, parse: Callable[[dict], Optional[_Saved]]) -> Optional[_Saved]:
+    """*parse* of the server file at *path*; None when there is none or it cannot be read. BLOCKING file read."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return parse(json.load(handle))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        logger.error("The saved speech server in %s could not be read: %s", path.name, type(exc).__name__)
+        return None
+
+
+def write_saved(path: Path, value: dict) -> None:
+    """Replace the server file at *path* in one step, for every process at once. BLOCKING."""
+    with exclusive_file_lock(path):
+        write_atomically(path, json.dumps(value) + "\n")
 
 
 def read_server() -> Optional[SpeechServer]:
     """The saved server, None when there is none or the file cannot be read. BLOCKING file read."""
-    try:
-        with open(_path(), encoding="utf-8") as handle:
-            saved = json.load(handle)
-        return clean_server(saved["base_url"], saved["model_id"])
-    except FileNotFoundError:
-        return None
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-        logger.error("The saved speech server could not be read: %s", type(exc).__name__)
-        return None
+    return read_saved(_path(), lambda saved: clean_server(saved["base_url"], saved["model_id"]))
 
 
 def save_server(server: Optional[SpeechServer]) -> None:
-    """Replace the saved server in one step, for every process at once; None clears it. BLOCKING."""
-    path = _path()
+    """Replace the saved server; None clears it. BLOCKING."""
     value = {"base_url": server.base_url, "model_id": server.model_id} if server else {"base_url": "", "model_id": ""}
-    with exclusive_file_lock(path):
-        write_atomically(path, json.dumps(value) + "\n")
+    write_saved(_path(), value)
 
 
 #: ``(origin, task)`` of the speech request being sent; None outside one.
@@ -120,6 +143,24 @@ async def needs_https(base_url: str) -> bool:
     if not await resolve_url_addresses_async(base_url):
         return False  # not known yet: refused at use
     return not await is_private(base_url)
+
+
+async def private_if_reachable(base_url: str) -> Optional[bool]:
+    """Whether the server is private. None: neither private nor ``https``, so nothing may be sent to it."""
+    private = await is_private(base_url)
+    if not private and urlsplit(base_url).scheme.lower() != "https":
+        return None
+    return private
+
+
+async def read_bounded(response: aiohttp.ClientResponse, limit: int) -> Optional[bytes]:
+    """The body of *response*; None once it is longer than *limit* bytes."""
+    body = bytearray()
+    async for chunk in response.content.iter_chunked(_ANSWER_CHUNK_BYTES):
+        body += chunk
+        if len(body) > limit:
+            return None
+    return bytes(body)
 
 
 @contextmanager

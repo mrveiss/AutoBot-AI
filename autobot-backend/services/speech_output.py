@@ -67,7 +67,10 @@ def admit_turn_language(turn_language: str) -> None:
     from voice_processing.providers.unnamed_language import hint_code  # function-local: voice imports are heavy
 
     code = hint_code(turn_language)
-    if code and code not in resolve_tts_provider().supported_languages:
+    if not code:
+        return
+    spoken = resolve_tts_provider().supported_languages
+    if spoken and code not in spoken:  # none listed: nothing is set up, which synthesis says
         raise SpeechLanguageNotSpoken(LANGUAGE_NOT_SPOKEN_MESSAGE)
 
 
@@ -123,8 +126,9 @@ def resolve_tts_provider():
 
 
 def _voice_for(tts, voice_id: str, language: str) -> str:
-    """The voice *tts* is asked for: the caller's or the personality's, where it has the speech worker's ids."""
-    return resolve_voice_id(voice_id, language) if getattr(tts, "takes_personality_voices", True) else ""
+    """The voice *tts* is asked for: the caller's or the personality's where it has the speech worker's ids,
+    else only the one the caller named, if any."""
+    return resolve_voice_id(voice_id, language) if getattr(tts, "takes_personality_voices", True) else voice_id
 
 
 async def whole_wav(text: str, voice_id: str = "", language: str = "") -> bytes:

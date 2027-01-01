@@ -97,7 +97,7 @@ LLM_OAUTH_CLIENT_SECRET_NAMES: frozenset[str] = frozenset(
 )
 #: Realtime voice seam provider credentials (#23169). Vault only -- there is no env fallback for these.
 REALTIME_VOICE_KEY_NAMES: frozenset[str] = frozenset({"GEMINI_API_KEY", "ELEVENLABS_API_KEY", "ULTRAVOX_API_KEY"})
-#: Cloud speech-to-text credentials (#23409). ``GOOGLE_SPEECH_SERVICE_ACCOUNT_JSON`` is the service-account JSON
+#: Cloud speech credentials (#23409, output #23066). ``GOOGLE_SPEECH_SERVICE_ACCOUNT_JSON`` is the service-account JSON
 #: itself; it is deliberately not ``GOOGLE_APPLICATION_CREDENTIALS``, the SDK's key-file PATH variable that existing
 #: deployments set, which the env-keys import would otherwise copy into the vault verbatim. Env is only a migration
 #: source via that import.
@@ -107,6 +107,7 @@ SPEECH_PROVIDER_KEY_NAMES: frozenset[str] = frozenset(
         "ASSEMBLYAI_API_KEY",
         "GOOGLE_SPEECH_SERVICE_ACCOUNT_JSON",
         "OPENAI_COMPATIBLE_STT_API_KEY",  # #23314, optional
+        "OPENAI_COMPATIBLE_TTS_API_KEY",  # #23066, speech output; optional
     }
 )
 #: Vertex AI service-account JSON (#23464): the JSON text itself, resolved on use; env is only an import source.

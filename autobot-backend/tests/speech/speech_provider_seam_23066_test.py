@@ -85,14 +85,16 @@ async def test_the_slm_page_route_saves_the_choice_and_answers_it(choice_file, m
     monkeypatch.setattr(speech_setup.selection, "recognition_choice", lambda: None)
     monkeypatch.setattr(speech_setup.selection, "list_available_providers", lambda: [])
     monkeypatch.setattr(speech_setup, "audit_log_from_request", AsyncMock())
+    monkeypatch.setattr("voice_processing.speech_output_server.read_output_server", lambda: None)
 
     with patch(_ENGINE, return_value=MagicMock(available=False)):
         answer = await speech_setup.choose_speech_output(speech_setup.SpeechChoice(choice="local"), MagicMock())
 
     assert answer.output_choice == "local"
-    assert [(p.id, p.external, p.languages, p.installed) for p in answer.output_providers] == [
-        ("local", False, ["en"], True),
-        ("offline", False, ["en"], False),
+    assert [(p.id, p.external, p.installed) for p in answer.output_providers] == [
+        ("local", False, True),
+        ("offline", False, False),
+        ("openai_compatible", True, True),
     ]
 
 

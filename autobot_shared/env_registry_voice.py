@@ -405,3 +405,28 @@ register_env_var(
         range=(1, 2**30),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TTS_SERVER_TIMEOUT_SECONDS",
+        type=float,
+        default=60.0,
+        description="Longest one request to the OpenAI-compatible speech server may take to speak, in s (#23066).",
+        component="voice",
+        range=(1.0, 600.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TTS_SERVER_ANSWER_MAX_BYTES",
+        type=int,
+        default=32 * 2**20,
+        description=(
+            "Largest audio answer, in bytes, read from the OpenAI-compatible speech server; raise it with "
+            "AUTOBOT_VOICE_MAX_TEXT_CHARS (#23066)."
+        ),
+        component="voice",
+        range=(1, 2**30),
+    )
+)

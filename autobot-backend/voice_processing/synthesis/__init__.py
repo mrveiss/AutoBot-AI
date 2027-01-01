@@ -16,6 +16,10 @@ from typing import Any
 LOCAL_PROVIDER_ID = "local"
 #: The other provider on this server: the offline engine, espeak-ng through pyttsx3. Saved as the choice.
 OFFLINE_PROVIDER_ID = "offline"
+#: The providers on this installation's own servers.
+OWN_PROVIDER_IDS = (LOCAL_PROVIDER_ID, OFFLINE_PROVIDER_ID)
+#: The first external provider: the OpenAI-compatible speech server an administrator names. Saved as the choice.
+OPENAI_COMPATIBLE_PROVIDER_ID = "openai_compatible"
 
 
 class SynthesisProvider(ABC):
@@ -30,6 +34,10 @@ class SynthesisProvider(ABC):
     takes_rate: bool = False
     #: True: the personality's voice ids (the speech worker's) mean something to it.
     takes_personality_voices: bool = True
+
+    def configured(self) -> bool:
+        """Whether an administrator has set up what it needs. May BLOCK."""
+        return True
 
     def installed(self) -> bool:
         """Whether what it needs is on this server. May BLOCK."""

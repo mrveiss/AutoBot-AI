@@ -4,8 +4,7 @@
 # Author: mrveiss
 """How speech is recognised and spoken: read it, and choose.
 
-Recognition: not configured, this server, or one external provider (#24187). Speech output: not configured or this
-server (#23066).
+Recognition: not configured, this server, or one external provider (#24187). Speech output: the same (#23066).
 
 The SLM's speech page reads through its voice proxy with the service key, which the read route admits by name,
 and saves with a single-use permission the SLM gives for that one change (``security/slm_action_gate.py``). The
@@ -20,7 +19,13 @@ import asyncio
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from api.schemas_speech_setup import SpeechChoice, SpeechServerSettings, SpeechSetup, SpeechSetupStatus
+from api.schemas_speech_setup import (
+    SpeechChoice,
+    SpeechOutputServerSettings,
+    SpeechServerSettings,
+    SpeechSetup,
+    SpeechSetupStatus,
+)
 from api.speech_models import router as speech_models_router  # #24022
 from auth_middleware import check_admin_permission, get_current_user
 from auth_service_opt_in import service_opt_in
@@ -30,7 +35,7 @@ from media.audio import model_gate
 from media.audio.speech_models import local_models_supported
 from middleware.audit_middleware import audit_log_from_request
 from security.slm_action_gate import speech_change_gate
-from voice_processing import speech_server
+from voice_processing import speech_output_server, speech_server
 from voice_processing.providers import selection
 from voice_processing.synthesis import selection as synthesis_selection
 
@@ -47,7 +52,7 @@ async def _setup() -> SpeechSetup:
         choice=await asyncio.to_thread(selection.recognition_choice),
         providers=providers,
         output_choice=await asyncio.to_thread(synthesis_selection.speech_output_choice),
-        output_providers=await asyncio.to_thread(synthesis_selection.list_synthesis_providers),
+        output_providers=await synthesis_selection.list_synthesis_providers(),
     )
 
 
@@ -119,6 +124,15 @@ async def read_speech_server() -> SpeechServerSettings:
     return SpeechServerSettings(**saved._asdict()) if saved else SpeechServerSettings(base_url="", model_id="")
 
 
+async def _save_server(request: Request, server, save, operation: str) -> SpeechSetup:
+    """Save either speech server: ``http`` beyond private networks is refused; the address is audited."""
+    if server and await speech_server.needs_https(server.base_url):
+        raise HTTPException(status_code=422, detail="speech_server_needs_https")
+    await asyncio.to_thread(save, server)
+    await audit_log_from_request(request, operation=operation, resource=server.base_url if server else "unset")
+    return await _setup()
+
+
 @router.put("/server", response_model=SpeechSetup, dependencies=[Depends(speech_change_gate(slm_action.SPEECH_SERVER))])
 @with_error_handling(category=ErrorCategory.SERVER_ERROR, operation="speech_setup_server", error_code_prefix="VOICE")
 async def save_speech_server(body: SpeechServerSettings, request: Request) -> SpeechSetup:
@@ -127,9 +141,35 @@ async def save_speech_server(body: SpeechServerSettings, request: Request) -> Sp
         server = speech_server.clean_server(body.base_url, body.model_id)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="invalid_speech_server") from exc
-    if server and await speech_server.needs_https(server.base_url):
-        raise HTTPException(status_code=422, detail="speech_server_needs_https")
-    await asyncio.to_thread(speech_server.save_server, server)
-    resource = server.base_url if server else "unset"
-    await audit_log_from_request(request, operation="speech_recognition.server", resource=resource)
-    return await _setup()
+    return await _save_server(request, server, speech_server.save_server, "speech_recognition.server")
+
+
+@router.get(
+    "/output-server",
+    response_model=SpeechOutputServerSettings,
+    dependencies=[Depends(speech_change_gate(slm_action.SPEECH_OUTPUT_SERVER_READ))],
+)
+@with_error_handling(
+    category=ErrorCategory.SERVER_ERROR, operation="speech_output_server_read", error_code_prefix="VOICE"
+)
+async def read_speech_output_server() -> SpeechOutputServerSettings:
+    """The speaking server as saved, only for who may change it: the SLM's permission (#23066)."""
+    saved = await asyncio.to_thread(speech_output_server.read_output_server)
+    if saved is None:
+        return SpeechOutputServerSettings(base_url="", model_id="", voices=[], default_voice="", languages=[])
+    return SpeechOutputServerSettings(**saved._asdict())
+
+
+@router.put(
+    "/output-server",
+    response_model=SpeechSetup,
+    dependencies=[Depends(speech_change_gate(slm_action.SPEECH_OUTPUT_SERVER))],
+)
+@with_error_handling(category=ErrorCategory.SERVER_ERROR, operation="speech_output_server", error_code_prefix="VOICE")
+async def save_speech_output_server(body: SpeechOutputServerSettings, request: Request) -> SpeechSetup:
+    """Save the speaking server; it does not choose it (#23066)."""
+    try:
+        server = speech_output_server.clean_output_server(**body.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="invalid_speech_server") from exc
+    return await _save_server(request, server, speech_output_server.save_output_server, "speech_output.server")

@@ -10,6 +10,7 @@ from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from voice_processing.speech_output_server import MAX_NAME_LENGTH, MAX_NAMES
 from voice_processing.speech_server import MAX_ADDRESS_LENGTH, MAX_MODEL_ID_LENGTH
 
 
@@ -28,6 +29,8 @@ class SpeechOutputProviderState(BaseModel):
     languages: list[str]
     #: False: what it needs is not on this server, so it cannot speak yet.
     installed: bool = True
+    #: False: an administrator has not set up what it needs. The speech server: nothing of it is saved.
+    configured: bool = True
 
 
 class SpeechServerSettings(BaseModel):
@@ -39,11 +42,24 @@ class SpeechServerSettings(BaseModel):
     model_id: str = Field(max_length=MAX_MODEL_ID_LENGTH)
 
 
+class SpeechOutputServerSettings(BaseModel):
+    """The OpenAI-compatible speech server that speaks (#23066); all blank: none. All are always named."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    base_url: str = Field(max_length=MAX_ADDRESS_LENGTH)
+    model_id: str = Field(max_length=MAX_NAME_LENGTH)
+    voices: list[str] = Field(max_length=MAX_NAMES)
+    default_voice: str = Field(max_length=MAX_NAME_LENGTH)
+    languages: list[str] = Field(max_length=MAX_NAMES)
+
+
 class SpeechSetup(BaseModel):
     #: None: not configured. "local": on AutoBot's own servers. Else the external provider's id.
     choice: Optional[str]
     providers: list[SpeechProviderState]
-    #: Who speaks (#23066). None: not configured. "local": the speech worker on AutoBot's own servers.
+    #: Who speaks (#23066). None: not configured. "local": the speech worker on AutoBot's own servers. Else
+    #: a provider's id.
     output_choice: Optional[str] = None
     output_providers: list[SpeechOutputProviderState] = []
 

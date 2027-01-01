@@ -9,7 +9,12 @@ import { BaseAlert, BaseButton, HttpError } from '@autobot/ui'
 import SpeechModelsPanel from '@/components/speech/SpeechModelsPanel.vue'
 import SpeechOutputChoice from '@/components/speech/SpeechOutputChoice.vue'
 import SpeechServerForm from '@/components/speech/SpeechServerForm.vue'
-import { useSpeechSetupApi, type SpeechServer, type SpeechSetup } from '@/composables/useSpeechSetupApi'
+import {
+  useSpeechSetupApi,
+  type SpeechOutputServer,
+  type SpeechServer,
+  type SpeechSetup,
+} from '@/composables/useSpeechSetupApi'
 import { autobotApiErrorMessage } from '@/composables/useAutobotApi'
 
 const NOT_CONFIGURED = ''
@@ -23,6 +28,7 @@ const setup = ref<SpeechSetup | null>(null)
 const picked = ref(NOT_CONFIGURED)
 /** null: this account may not see it, or it could not be read. */
 const server = ref<SpeechServer | null>(null)
+const outputServer = ref<SpeechOutputServer | null>(null)
 const loading = ref(false)
 const saving = ref(false)
 const saved = ref(false)
@@ -49,14 +55,30 @@ function destination(provider: { id: string; name: string }): string {
   return address ? t(`${key}.serverHint`, { address }) : t(`${key}.serverUnsetHint`)
 }
 
-async function loadServer(): Promise<void> {
+/** What *get* answers; null for an account that may not see it (403), and when it cannot be read, which is said. */
+async function readSaved<T>(get: () => Promise<T>): Promise<T | null> {
   try {
-    server.value = (await api.getServer()) ?? null
+    return (await get()) ?? null
   } catch (e: unknown) {
-    server.value = null
-    if (e instanceof HttpError && e.status === 403) return
+    if (e instanceof HttpError && e.status === 403) return null
     error.value = autobotApiErrorMessage(e, t('settings.admin.speechRecognitionSettings.failedToLoad'))
+    return null
   }
+}
+
+async function loadServer(): Promise<void> {
+  server.value = await readSaved(api.getServer)
+}
+
+/** Only from a backend that offers the speech server for speaking (#23066). */
+async function loadOutputServer(): Promise<void> {
+  const offered = setup.value?.output_providers?.some((provider) => provider.id === SERVER)
+  outputServer.value = offered ? await readSaved(api.getOutputServer) : null
+}
+
+async function outputServerSaved(next: SpeechSetup) {
+  setup.value = next // a recognition pick not yet saved stays picked
+  await loadOutputServer()
 }
 
 async function serverSaved(next: SpeechSetup) {
@@ -78,6 +100,7 @@ async function load(): Promise<void> {
   try {
     show(await api.getSetup())
     await loadServer()
+    await loadOutputServer()
   } catch (e: unknown) {
     error.value = autobotApiErrorMessage(e, t('settings.admin.speechRecognitionSettings.failedToLoad'))
   } finally {
@@ -167,10 +190,12 @@ onMounted(load)
       :choice="setup.output_choice ?? null"
       :providers="setup.output_providers"
       :saving="savingOutput"
+      :server="outputServer"
       @save="saveOutput"
     />
 
     <SpeechServerForm v-if="setup && server" :server="server" @saved="serverSaved" />
+    <SpeechServerForm v-if="setup && outputServer" direction="output" :server="outputServer" @saved="outputServerSaved" />
 
     <SpeechModelsPanel />
   </div>

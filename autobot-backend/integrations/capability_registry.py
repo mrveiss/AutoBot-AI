@@ -29,6 +29,7 @@ Usage::
 
 from __future__ import annotations
 
+import importlib
 import logging
 from enum import Enum
 from typing import Any
@@ -161,22 +162,22 @@ def _populate_default_providers(registry: CapabilityRegistry) -> None:
     _register_stt_if_available(registry)
 
 
+#: Every speech-output provider: its module and class.
+_SPEECH_OUTPUT_PROVIDERS = (
+    ("voice_processing.synthesis.local_worker", "LocalWorkerSynthesis"),
+    ("voice_processing.synthesis.offline", "OfflineSpeechSynthesis"),
+    ("voice_processing.synthesis.openai_compatible", "OpenAICompatibleSynthesis"),
+)
+
+
 def _register_speech_output(registry: CapabilityRegistry) -> None:
     """Register the speech-output providers; which one speaks is the administrator's choice (#23066)."""
-    try:
-        from voice_processing.synthesis.local_worker import LocalWorkerSynthesis
-
-        registry.register(TTS, LocalWorkerSynthesis())
-        logger.debug("Registered LocalWorkerSynthesis for capability=%s", TTS)
-    except Exception as exc:
-        logger.warning("Failed to register TTS capability: %s", exc)
-    try:
-        from voice_processing.synthesis.offline import OfflineSpeechSynthesis
-
-        registry.register(TTS, OfflineSpeechSynthesis())
-        logger.debug("Registered OfflineSpeechSynthesis for capability=%s", TTS)
-    except Exception as exc:
-        logger.warning("Failed to register the offline TTS capability: %s", exc)
+    for module, name in _SPEECH_OUTPUT_PROVIDERS:
+        try:
+            registry.register(TTS, getattr(importlib.import_module(module), name)())
+            logger.debug("Registered %s for capability=%s", name, TTS)
+        except Exception as exc:
+            logger.warning("Failed to register TTS capability %s: %s", name, exc)
 
 
 def _register_stt_if_available(registry: CapabilityRegistry) -> None:

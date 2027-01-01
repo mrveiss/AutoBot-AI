@@ -41,6 +41,22 @@ def service_address(setting: str) -> str:
     return address
 
 
+def vault_key(name: str, owner: str) -> Optional[str]:
+    """The vault's current key called *name*, for *owner*; None when it holds none or cannot be read. May BLOCK.
+
+    The one way a speech provider, for recognition or for output (#23066), reads its key.
+    """
+    from services.provider_key_generation import rehydrate_if_changed
+    from services.provider_key_vault import VaultKeyUnavailableError, resolve_provider_key
+
+    rehydrate_if_changed()  # #24187: a key stored in another process since
+    try:
+        return resolve_provider_key(name, "") or None
+    except VaultKeyUnavailableError as exc:
+        log_once(logger, logging.ERROR, f"unavailable:{name}", "%s: vault key %s unavailable: %s", owner, name, exc)
+        return None
+
+
 class CloudSpeechProvider(SpeechProvider):
     """Base for cloud ASR providers that return speaker-diarized segments.
 
@@ -66,23 +82,7 @@ class CloudSpeechProvider(SpeechProvider):
         """
         if not self._api_key_env:
             return None
-        from services.provider_key_generation import rehydrate_if_changed
-        from services.provider_key_vault import VaultKeyUnavailableError, resolve_provider_key
-
-        rehydrate_if_changed()  # #24187: a key stored in another process since
-        try:
-            return resolve_provider_key(self._api_key_env, "") or None
-        except VaultKeyUnavailableError as exc:
-            log_once(
-                logger,
-                logging.ERROR,
-                f"unavailable:{self._api_key_env}",
-                "%s: vault key %s unavailable: %s",
-                self.__class__.__name__,
-                self._api_key_env,
-                exc,
-            )
-            return None
+        return vault_key(self._api_key_env, self.__class__.__name__)
 
     def _usable(self, key: Optional[str]) -> bool:
         """Whether *key* (from :meth:`_resolve_key`) lets this provider run; subclasses may validate its shape."""

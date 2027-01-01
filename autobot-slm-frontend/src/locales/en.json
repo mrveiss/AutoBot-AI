@@ -2897,6 +2897,11 @@
           "offlineHint": "espeak-ng speaks with one plain voice and no voice cloning; the text stays on AutoBot. Languages: {languages}.",
           "notInstalled": "What it needs (the pyttsx3 package and espeak-ng) is not on AutoBot's server. Until it is, nothing is spoken.",
           "externalHint": "The text to be spoken is sent to {name}, a company outside AutoBot. Languages: {languages}.",
+          "openai_compatible": "OpenAI-compatible speech server",
+          "serverHint": "The text to be spoken is sent to the speech server at {address}. AutoBot does not know its price and does not record how many characters are sent. Languages: {languages}.",
+          "serverUnsetHint": "The text to be spoken is sent to the speech server saved below. Until it is saved, nothing is spoken.",
+          "serverHiddenHint": "The text to be spoken is sent to the speech server an administrator configured. Languages: {languages}.",
+          "notSetUp": "The speech server is not set up. Until it is, nothing is spoken.",
           "saved": "Speech output saved."
         },
         "title": "Speech",
@@ -2918,6 +2923,19 @@
           "failedToSave": "Could not save the speech server.",
           "bothNeeded": "Give both an address and a model id, or leave both empty to remove the server.",
           "invalid": "Give a full http or https address, without a user name, query or fragment, and a model id.",
+          "needsHttps": "This address is not on this host or a private network, so it needs https."
+        },
+        "outputServer": {
+          "title": "OpenAI-compatible speech server for speech output",
+          "hint": "A server that answers /v1/audio/speech with WAV audio. It is set apart from the server that recognises speech. If it wants a key, store it on AutoBot's secrets page as OPENAI_COMPATIBLE_TTS_API_KEY. Saving here does not choose the server. A stored key is sent to whatever address is saved, so check the key when you change the address. An address outside this host and private networks needs https.",
+          "address": "Server address",
+          "model": "Model id",
+          "voices": "Voices it offers, separated by commas",
+          "defaultVoice": "Default voice, one of those",
+          "languages": "Languages it speaks, as short codes separated by commas",
+          "failedToSave": "Could not save the speech server.",
+          "bothNeeded": "Fill in every field, or leave all empty to remove the server.",
+          "invalid": "Give a full http or https address without a user name, query or fragment, a model id, voices with the default one among them, and language codes.",
           "needsHttps": "This address is not on this host or a private network, so it needs https."
         },
         "stillLocal": "With a provider chosen, AutoBot's own servers do not recognise speech in its place when it cannot.",

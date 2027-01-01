@@ -129,6 +129,51 @@ async def speech_setup_server(request: Request, current_user: Annotated[dict, De
     )
 
 
+_OUTPUT_SERVER_PATH = "voice/speech-setup/output-server"
+_TEXT = {"type": "string"}
+_NAMES = {"type": "array", "items": _TEXT}
+_OUTPUT_SERVER_FIELDS = {
+    "base_url": _TEXT,
+    "model_id": _TEXT,
+    "voices": _NAMES,
+    "default_voice": _TEXT,
+    "languages": _NAMES,
+}
+_OUTPUT_SERVER_BODY = {
+    "requestBody": {
+        "required": True,
+        "content": {
+            "application/json": {
+                "schema": {
+                    "type": "object",
+                    "properties": _OUTPUT_SERVER_FIELDS,
+                    "required": list(_OUTPUT_SERVER_FIELDS),
+                }
+            }
+        },
+    }
+}
+
+
+@router.get("/speech-setup/output-server")
+async def speech_output_server_read(
+    request: Request, current_user: Annotated[dict, Depends(get_current_user)]
+) -> Response:
+    """The speech server that speaks, for who may change it; anybody else is refused (#23066)."""
+    permission = await permission_headers(request, current_user, slm_action.SPEECH_OUTPUT_SERVER_READ)
+    return await forward_to_main_backend(request, _OUTPUT_SERVER_PATH, "Voice", extra_headers=permission)
+
+
+@router.put("/speech-setup/output-server", openapi_extra=_OUTPUT_SERVER_BODY)
+async def speech_output_server_change(
+    request: Request, current_user: Annotated[dict, Depends(get_current_user)]
+) -> Response:
+    """Save the speech server that speaks (admin)."""
+    return await _send_change(
+        request, current_user, slm_action.SPEECH_OUTPUT_SERVER, _OUTPUT_SERVER_PATH, "Speech output server changed"
+    )
+
+
 _MODEL_BODY = {
     "requestBody": {
         "required": True,

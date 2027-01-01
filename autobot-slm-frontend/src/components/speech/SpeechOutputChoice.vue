@@ -6,13 +6,20 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BaseButton } from '@autobot/ui'
-import type { SpeechOutputProvider } from '@/composables/useSpeechSetupApi'
+import type { SpeechOutputProvider, SpeechOutputServer } from '@/composables/useSpeechSetupApi'
 
 const NOT_CONFIGURED = ''
-/** The providers on AutoBot's own servers; any other id is an external provider's. */
-const OWN = ['local', 'offline']
+/** The providers with words of their own; any other id is an external provider's, shown as it is. */
+const NAMED = ['local', 'offline', 'openai_compatible']
+const SERVER = 'openai_compatible'
 
-const props = defineProps<{ choice: string | null; providers: SpeechOutputProvider[]; saving: boolean }>()
+/** `server`: the saved speech server; null or absent when this account may not see it. */
+const props = defineProps<{
+  choice: string | null
+  providers: SpeechOutputProvider[]
+  saving: boolean
+  server?: SpeechOutputServer | null
+}>()
 const emit = defineEmits<{ save: [choice: string | null] }>()
 
 const { t } = useI18n()
@@ -21,12 +28,22 @@ watch(() => props.choice, (choice) => (picked.value = choice ?? NOT_CONFIGURED))
 
 const changed = computed(() => picked.value !== (props.choice ?? NOT_CONFIGURED))
 
-const name = (id: string) => (OWN.includes(id) ? t(`settings.admin.speechRecognitionSettings.output.${id}`) : id)
-const hint = (provider: SpeechOutputProvider) =>
-  t(`settings.admin.speechRecognitionSettings.output.${provider.external ? 'external' : provider.id === 'offline' ? 'offline' : 'local'}Hint`, {
-    name: name(provider.id),
-    languages: provider.languages.join(', '),
-  })
+const name = (id: string) => (NAMED.includes(id) ? t(`settings.admin.speechRecognitionSettings.output.${id}`) : id)
+const KEY = 'settings.admin.speechRecognitionSettings.output'
+
+/** Where the speech server sends the text, in words: by its saved address, never called local. */
+function serverHint(languages: string): string {
+  if (!props.server) return t(`${KEY}.serverHiddenHint`, { languages })
+  const address = props.server.base_url
+  return address ? t(`${KEY}.serverHint`, { address, languages }) : t(`${KEY}.serverUnsetHint`)
+}
+
+function hint(provider: SpeechOutputProvider): string {
+  const languages = provider.languages.join(', ')
+  if (provider.id === SERVER) return serverHint(languages)
+  const kind = provider.external ? 'external' : provider.id === 'offline' ? 'offline' : 'local'
+  return t(`${KEY}.${kind}Hint`, { name: name(provider.id), languages })
+}
 </script>
 
 <template>
@@ -47,6 +64,9 @@ const hint = (provider: SpeechOutputProvider) =>
         <span class="block text-xs text-autobot-text-tertiary">{{ hint(provider) }}</span>
         <span v-if="provider.installed === false" :data-test="`output-missing-${provider.id}`" class="block text-xs text-autobot-warning">
           {{ t('settings.admin.speechRecognitionSettings.output.notInstalled') }}
+        </span>
+        <span v-if="provider.configured === false" :data-test="`output-unset-${provider.id}`" class="block text-xs text-autobot-warning">
+          {{ t('settings.admin.speechRecognitionSettings.output.notSetUp') }}
         </span>
       </span>
     </label>

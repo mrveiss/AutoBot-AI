@@ -26,6 +26,8 @@ def test_the_service_key_is_admitted_by_name_on_the_read_route_only():
         "choose_speech_output": None,
         "read_speech_server": None,
         "save_speech_server": None,
+        "read_speech_output_server": None,
+        "save_speech_output_server": None,
     }
 
 
