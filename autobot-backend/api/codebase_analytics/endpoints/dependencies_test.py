@@ -90,12 +90,54 @@ def test_a_name_imported_from_the_package_is_an_edge_to_it(statement):
     assert [c["length"] for c in _cycles(files)] == [2]
 
 
-def test_deferred_and_type_checking_imports_make_no_loop():
-    files = {
-        "pkg/a.py": "def f():\n    from pkg import b\n    import pkg.b\n",
-        "pkg/b.py": "if TYPE_CHECKING:\n    import pkg.a\n",
-    }
-    assert _cycles(files) == []
+@pytest.mark.parametrize(
+    "deferred",
+    [
+        "def f():\n    from pkg import b\n    import pkg.b\n",
+        "if TYPE_CHECKING:\n    import pkg.b\n",
+        "if typing.TYPE_CHECKING:\n    import pkg.b\n",
+    ],
+)
+def test_a_deferred_import_makes_no_loop(deferred):
+    """#24541: one way round is a real import, so breaking either filter alone closes the loop."""
+    assert _cycles({"pkg/a.py": deferred, "pkg/b.py": "import pkg.a\n"}) == []
+
+
+def test_the_else_of_type_checking_runs_at_load():
+    """#24541: it was filtered out with the body."""
+    files = {"pkg/a.py": "if TYPE_CHECKING:\n    pass\nelse:\n    import pkg.b\n", "pkg/b.py": "import pkg.a\n"}
+    assert len(_cycles(files)) == 1
+
+
+def test_a_loop_longer_than_the_limit_leaves_the_search_incomplete():
+    """#24541: it was not looked for, and the answer said the search was complete."""
+    ring = {str(i): {str((i + 1) % 7)} for i in range(7)}
+    assert import_graph.find_import_loops(ring) == ([], False)
+    assert import_graph.find_import_loops(ring, max_depth=6)[1] is True
+
+
+@pytest.mark.asyncio
+async def test_the_store_is_read_and_the_graph_built_off_the_event_loop(tmp_path):
+    """#24541: both blocked the event loop on a large source."""
+    threads = []
+
+    def _rows(*_args, **_kwargs):
+        threads.append(threading.current_thread())
+        return {"metadatas": []}
+
+    def _index(_modules):
+        threads.append(threading.current_thread())
+        return {}
+
+    with (
+        patch.object(dependencies, "get_code_collection", return_value=object()),
+        patch.object(dependencies, "get_all_paginated", _rows),
+        patch.object(dependencies, "_build_module_index", _index),
+        patch.object(dependencies, "resolve_scan_root", AsyncMock(return_value=tmp_path)),
+    ):
+        await inspect.unwrap(dependencies.get_dependencies)(source_id="A")
+
+    assert len(threads) == 2 and threading.main_thread() not in threads
 
 
 def test_every_loop_of_a_component_is_counted_once():
@@ -127,7 +169,7 @@ def _lay_out_source(root, files: dict[str, str]) -> None:
 @pytest.mark.asyncio
 async def test_a_loop_behind_the_old_limit_is_found_and_every_file_is_counted(tmp_path):
     """#24473: the old scan stopped after 1,500 files; the walk order puts the loop after them here."""
-    loop = {"tail/a.py": "import tail.b\n", "tail/b.py": "import tail.a\n", "tail/broken.py": "import (\n"}
+    loop = {"tail/a.py": "import tail.b\n", "tail/b.py": "import tail.a\n", "tail/broken.py": "def (\n"}
     await asyncio.to_thread(_lay_out_source, tmp_path, {"filler.py": "", **loop})
     listed = [tmp_path / "filler.py"] * 1500 + [tmp_path / rel for rel in loop]
     with (

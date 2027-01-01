@@ -350,6 +350,21 @@ def _build_visualization_graph(
     }
 
 
+def _graph_of_scan(
+    runtime_rels: List[Dict],
+    modules: Dict[str, Dict],
+    import_relationships: List[Dict],
+    external_deps: Dict[str, int],
+    analyzed_tree: Dict[str, str | None],
+    file_counts: Dict[str, int],
+) -> Dict:
+    """The answer built from a finished scan: the module index, the loops in it (#1197) and the graph."""
+    circular = _detect_circular_deps(runtime_rels, _build_module_index(modules))
+    return _build_visualization_graph(
+        modules, import_relationships, external_deps, circular, analyzed_tree, file_counts
+    )
+
+
 async def _load_modules_from_chromadb(
     code_collection,
     modules: Dict[str, Dict],
@@ -366,6 +381,12 @@ async def _load_modules_from_chromadb(
     wrong project (fail-closed -- the safe direction). Those pre-scoping
     records don't reappear until their source is reindexed.
     """
+    # #24541: the store read and the pass over every row block, so neither runs on the event loop.
+    await asyncio.to_thread(_read_modules, code_collection, modules, source_id)
+
+
+def _read_modules(code_collection, modules: Dict[str, Dict], source_id: str) -> None:
+    """The blocking half of :func:`_load_modules_from_chromadb`."""
     # #17758/#20513: no unscoped branch; a missing source is an error, not a skipped query.
     source_id = require_source_id(source_id, "dependency module query")
     try:
@@ -461,11 +482,9 @@ async def get_dependencies(
         runtime_rels,
     )
 
-    # Build module index and detect circular imports (#1197)
-    module_index = _build_module_index(modules)
-    circular = await asyncio.to_thread(_detect_circular_deps, runtime_rels, module_index)
-    graph = _build_visualization_graph(
-        modules, import_relationships, external_deps, circular, analyzed_tree, file_counts
+    # #24541: index, loop search and graph are all CPU work over every file.
+    graph = await asyncio.to_thread(
+        _graph_of_scan, runtime_rels, modules, import_relationships, external_deps, analyzed_tree, file_counts
     )
     return {**graph, "source_id": source_id}
 
