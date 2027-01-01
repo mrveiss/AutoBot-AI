@@ -29,6 +29,7 @@ Guardrails
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import time
 import uuid
@@ -39,6 +40,7 @@ from typing import Any, Deque, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.single_flight import SingleFlight
 from autobot_shared.ssot_constants import TTL_7_DAYS, LLMDefaults
 from autobot_shared.time_utils import now_utc, parse_utc_iso
 from llm_shared.json_utils import extract_json_object
@@ -304,9 +306,8 @@ class AutonomousLoopRunner:
     async def restore_state(self) -> None:
         """Restore _pending_approval from Redis after a server restart.
 
-        Called once by get_loop_runner() immediately after construction.
-        Silently skips if Redis is unavailable.
-        Discards entries older than 7 days (matches TTL on the Redis key).
+        Called once per new runner. Silently skips if Redis is unavailable, and
+        discards entries older than 7 days (matches TTL on the Redis key).
         """
         try:
             redis = await get_async_redis_client(database="knowledge")
@@ -722,12 +723,25 @@ class AutonomousLoopRunner:
             logger.debug("AutonomousLoop: provenance log write failed (non-fatal)")
 
 
-# ---------------------------------------------------------------------------
-# Module-level singleton
-# ---------------------------------------------------------------------------
-
 _loop_orchestrator: AutonomousLoopRunner | None = None
-_loop_lock = asyncio.Lock()
+_loop_flight: SingleFlight[None, None] = SingleFlight()
+
+
+def _needs_new_runner(llm_service: Any) -> bool:
+    """No runner yet, or one without a model that a real one can replace. A running one is never replaced."""
+    if _loop_orchestrator is None:
+        return True
+    if getattr(_loop_orchestrator, "_running", False):  # replacing it would orphan in-flight experiments
+        return False
+    return _loop_orchestrator._llm is None and llm_service is not None
+
+
+async def _replace_loop_runner(llm_service: Any, **settings: Any) -> None:
+    global _loop_orchestrator
+    orchestrator = AutonomousLoopRunner(llm_service, **settings)
+    await orchestrator.restore_state()  # a pending_approval that survived a restart (Issue #4792)
+    if _needs_new_runner(llm_service):  # the runner may have started while the state was read
+        _loop_orchestrator = orchestrator
 
 
 async def get_loop_runner(
@@ -738,34 +752,19 @@ async def get_loop_runner(
     promotion_threshold: float = _DEFAULT_PROMOTION_THRESHOLD,
     max_no_improvement_rounds: int = _DEFAULT_MAX_NO_IMPROVEMENT,
 ) -> AutonomousLoopRunner:
-    """Return the singleton AutonomousLoopRunner.
-
-    Parameters are only applied on first call; subsequent calls return the
-    cached instance regardless of arguments.
-
-    Race-condition guard: if the singleton was previously created with
-    ``llm_service=None`` (e.g. an API endpoint called before the background
-    scheduler provides a real service), and the caller now supplies a real
-    service, the None-locked instance is replaced so the orchestrator can
-    actually reach the LLM.  A singleton that already has a real ``_llm``
-    is never replaced.
-    """
-    global _loop_orchestrator
-    async with _loop_lock:
-        # Never replace a running instance — it would orphan in-flight experiments.
-        if _loop_orchestrator is not None and getattr(_loop_orchestrator, "_running", False):
-            return _loop_orchestrator
-        if _loop_orchestrator is None or (_loop_orchestrator._llm is None and llm_service is not None):
-            orchestrator = AutonomousLoopRunner(
-                llm_service,
-                dry_run=dry_run,
-                max_variants=max_variants,
-                promotion_threshold=promotion_threshold,
-                max_no_improvement_rounds=max_no_improvement_rounds,
-            )
-            # Restore any pending_approval that survived a server restart (Issue #4792).
-            await orchestrator.restore_state()
-            _loop_orchestrator = orchestrator
+    """The shared runner; its settings count only for the call that builds it (see ``_needs_new_runner``)."""
+    build = functools.partial(
+        _replace_loop_runner,
+        llm_service,
+        dry_run=dry_run,
+        max_variants=max_variants,
+        promotion_threshold=promotion_threshold,
+        max_no_improvement_rounds=max_no_improvement_rounds,
+    )
+    while replacing := _loop_flight.live(None):  # joined first: the old runner is about to be replaced
+        await _loop_flight.wait(replacing)
+    while _needs_new_runner(llm_service):  # again when the build this call joined had no model
+        await _loop_flight.run(None, build)
     return _loop_orchestrator
 
 

@@ -27,6 +27,7 @@ vi.mock('@/utils/debugUtils', () => ({
 vi.mock('@autobot/ui', async () => ({
   // The real error helpers, so the envelope handling under test is the shipped one, not a stub's.
   ...(await import('../../../../libs/autobot-ui/src/utils/httpError')),
+  ...(await import('../../../../libs/autobot-ui/src/utils/ownValue')),
   formatDateTime: () => 'when',
   PageHeader: { template: '<header />' },
   BaseButton: { props: ['disabled', 'loading'], emits: ['click'], template: '<button :disabled="disabled" @click="$emit(\'click\')"><slot /></button>' },

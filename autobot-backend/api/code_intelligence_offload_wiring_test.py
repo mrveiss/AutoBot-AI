@@ -51,12 +51,9 @@ def _redis_findings():
 class _FakeOptimizer:
     """A RedisOptimizer whose summary is genuinely derived from its findings.
 
-    The real class is a ``MagicMock`` in this harness (conftest stubs the
-    code_intelligence package). Asserting against it is vacuous: every attribute
-    access returns a truthy mock, so ``assert result["category_breakdown"]``
-    passes whether or not the findings were ever handed over. That is the #13111
-    / #13162 harness-bug shape, and it hid this exact regression on the first
-    attempt at this test.
+    A ``MagicMock`` here would be vacuous: every attribute access returns a
+    truthy mock, so ``assert result["category_breakdown"]`` passes whether or
+    not the findings were ever handed over (the #13111 / #13162 shape).
     """
 
     def __init__(self, project_root=None):
