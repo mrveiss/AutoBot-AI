@@ -307,6 +307,7 @@ process autobot-backend/task_execution_tracker.py:TaskExecutionTracker.active_ta
 process autobot-backend/task_execution_tracker.py:TaskExecutionTracker.task_callbacks
 process autobot-backend/temporal_knowledge_manager.py:TemporalKnowledgeManager.temporal_analytics
 process autobot-backend/temporal_knowledge_manager.py:TemporalKnowledgeManager.temporal_metadata
+process autobot-backend/tools/terminal_tool.py:TerminalTool.active_sessions
 process autobot-backend/transcriber/store_relocation_proposal.py:_recopy_records
 process autobot-backend/transcriber/store_startup.py:_recopies
 process autobot-backend/transcriber/upload_security.py:_opened
