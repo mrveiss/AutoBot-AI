@@ -55,7 +55,7 @@ class SequentialStrategy(BaseExecutionStrategy):
             except RuntimeError as exc:
                 # Not run, so failed, and the run goes on: what it waited for was
                 # optional, or the run would have stopped there.
-                results[task.task_id] = task.to_failed_result(str(exc))
+                results[task.task_id] = task.to_not_run_result(str(exc))
                 continue
 
             result = await self._safe_execute(task, results)

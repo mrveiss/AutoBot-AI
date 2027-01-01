@@ -61,7 +61,7 @@ class AdaptiveStrategy(BaseExecutionStrategy):
                     len(pending_tasks),
                 )
                 for task in pending_tasks:
-                    results[task.task_id] = task.to_failed_result("Dependency deadlock")
+                    results[task.task_id] = task.to_not_run_result("Dependency deadlock")
                 break
 
             completed_tasks += c

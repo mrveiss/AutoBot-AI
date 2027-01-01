@@ -244,6 +244,10 @@ class WorkflowTask:
             "agent": self.agent_type,
         }
 
+    def to_not_run_result(self, reason: str) -> Dict[str, Any]:
+        """A failed result for a task that never started: no agent is to blame for it (#24531)."""
+        return {**self.to_failed_result(reason), "not_run": True}
+
     def to_dict(self) -> Dict[str, Any]:
         """Serialize to a JSON-compatible dict (#7124).
 

@@ -12,6 +12,7 @@ import pytest
 from autobot_shared.workflow import ExecutionStrategy
 from exceptions import WorkflowValidationError
 from orchestration.execution_strategies import ExecutionStrategyHandler
+from orchestration.performance_tracker import PerformanceTracker
 from orchestration.types import AgentTask, WorkflowDependencies, WorkflowPlan
 from orchestration.workflow_planning import StrategyPlanner
 
@@ -148,3 +149,22 @@ async def test_an_optional_failure_does_not_stop_the_other_chains(strategy):
     assert ("start", "e") in events and results["e"]["status"] == "completed"
     assert results["b"]["status"] == "failed" and ("start", "b") not in events
     assert not _PLANNER.check_success_criteria(_plan(strategy, needs, optional={"a"}), results)
+
+
+@pytest.mark.parametrize("strategy", list(ExecutionStrategy))
+async def test_only_a_task_that_ran_counts_against_its_agent(strategy):
+    async def execute(task, _context):
+        return {"status": "failed"}
+
+    plan = _plan(strategy, {"a": [], "b": ["a"]}, optional={"a"})
+    tracker = PerformanceTracker({"agent_a": [], "agent_b": []})
+    for task in plan.tasks:
+        task.agent_type = f"agent_{task.task_id}"
+        tracker.update(task.agent_type, True, 1.0)
+
+    results = await _handler(execute).execute_by_strategy(plan)
+    tracker.update_from_plan(plan, results)
+
+    assert results["b"]["status"] == "failed" and results["b"]["not_run"] is True
+    assert tracker.agent_performance["agent_b"].reliability_score == 1.0
+    assert tracker.agent_performance["agent_a"].reliability_score == 0.5

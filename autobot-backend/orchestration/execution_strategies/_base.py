@@ -62,7 +62,7 @@ class BaseExecutionStrategy(ABC):
     ) -> dict:
         """Run *task*, unless a task it needs did not complete: then the result says so (#24531)."""
         if dep := self._unmet(needs, results):
-            return task.to_failed_result(f"Not run: dependency {dep} did not complete")
+            return task.to_not_run_result(f"Not run: dependency {dep} did not complete")
         return await self._safe_execute(task, ctx)
 
     @staticmethod
