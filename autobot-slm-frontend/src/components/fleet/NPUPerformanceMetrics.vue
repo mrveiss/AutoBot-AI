@@ -20,6 +20,7 @@ import { useDashboardPoller } from '@/composables/useDashboardPoller'
 import type { NPUFleetMetrics, NPUWorkerMetrics } from '@/types/slm'
 import { useFleetStore } from '@/stores/fleet'
 import { useFigureText } from '@/composables/useFigureText'
+import { Icon } from '@autobot/ui'
 import NPUUsageBar from './NPUUsageBar.vue'
 
 const fleetStore = useFleetStore()
@@ -147,11 +148,9 @@ onMounted(() => metricsPoller.start(''))
         <!-- Total Inferences -->
         <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
           <div class="flex items-center gap-3">
-            <div class="p-2 rounded-lg bg-autobot-pill-info-bg">
+            <div class="flex p-2 rounded-lg bg-autobot-pill-info-bg">
               <!-- Bolt / lightning icon -->
-              <svg class="w-5 h-5 text-autobot-text-link" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
-              </svg>
+              <Icon name="bolt" class="text-autobot-text-link" />
             </div>
             <div>
               <p class="text-2xl font-bold text-autobot-text-primary">
@@ -165,11 +164,9 @@ onMounted(() => metricsPoller.start(''))
         <!-- Avg Latency -->
         <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
           <div class="flex items-center gap-3">
-            <div class="p-2 rounded-lg bg-autobot-illus-2-tint">
+            <div class="flex p-2 rounded-lg bg-autobot-illus-2-tint">
               <!-- Clock icon -->
-              <svg class="w-5 h-5 text-autobot-text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-              </svg>
+              <Icon name="clock" class="text-autobot-text-primary" />
             </div>
             <div>
               <p class="text-2xl font-bold text-autobot-text-primary">
@@ -183,11 +180,9 @@ onMounted(() => metricsPoller.start(''))
         <!-- Throughput -->
         <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
           <div class="flex items-center gap-3">
-            <div class="p-2 rounded-lg bg-autobot-pill-ok-bg">
+            <div class="flex p-2 rounded-lg bg-autobot-pill-ok-bg">
               <!-- Trending up icon -->
-              <svg class="w-5 h-5 text-autobot-success" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" />
-              </svg>
+              <Icon name="arrow-trend-up" class="text-autobot-success" />
             </div>
             <div>
               <p class="text-2xl font-bold text-autobot-text-primary">
@@ -201,11 +196,9 @@ onMounted(() => metricsPoller.start(''))
         <!-- Queue Depth -->
         <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
           <div class="flex items-center gap-3">
-            <div class="p-2 rounded-lg bg-autobot-pill-warn-bg">
+            <div class="flex p-2 rounded-lg bg-autobot-pill-warn-bg">
               <!-- Queue / list icon -->
-              <svg class="w-5 h-5 text-autobot-warning" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 10h16M4 14h16M4 18h16" />
-              </svg>
+              <Icon name="bars" class="text-autobot-warning" />
             </div>
             <div>
               <p class="text-2xl font-bold text-autobot-text-primary">
@@ -243,17 +236,7 @@ onMounted(() => metricsPoller.start(''))
           >
             <div class="flex items-center gap-3 min-w-0">
               <!-- Chevron -->
-              <svg
-                :class="[
-                  'w-4 h-4 text-autobot-text-tertiary transition-transform shrink-0',
-                  isExpanded(node.node_id) ? 'rotate-90' : '',
-                ]"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
-              </svg>
+              <Icon name="chevron-right" size="sm" class="text-autobot-text-tertiary transition-transform shrink-0" :class="isExpanded(node.node_id) ? 'rotate-90' : ''" />
 
               <span class="font-medium text-autobot-text-primary truncate">
                 {{ node.node_id }}

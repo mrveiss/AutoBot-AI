@@ -39,7 +39,7 @@ const meta = {
         'leaf', 'rocket',
         'users-cog', 'shield-alt', 'language', 'brain',
         'caret-down', 'alert-success', 'alert-info', 'alert-warning', 'alert-error',
-        'checkbox-check', 'checkbox-dash', 'language-globe', 'sign-out',
+        'checkbox-check', 'checkbox-dash', 'language-globe', 'sign-out', 'play-solid', 'stop-solid',
       ],
       description: 'Icon name from the ICONS registry',
     },
@@ -146,7 +146,7 @@ export const ActionIcons: Story = {
   render: () => renderGroup([
     'times', 'times-circle', 'check', 'plus', 'plus-circle', 'minus',
     'edit', 'save', 'download', 'trash', 'ban', 'filter',
-    'redo', 'undo', 'refresh', 'sync-alt', 'sign-out',
+    'redo', 'undo', 'refresh', 'sync-alt', 'sign-out', 'play-solid', 'stop-solid',
     'expand', 'compress', 'fit-view', 'arrows-alt',
   ]),
 };

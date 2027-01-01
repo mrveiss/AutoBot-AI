@@ -17,7 +17,7 @@
  */
 
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
-import { BaseAlert, PollingPausedAlert, formatBytes, createLogger } from '@autobot/ui'
+import { BaseAlert, PollingPausedAlert, formatBytes, createLogger, BaseSpinner, EmptyState, Icon } from '@autobot/ui'
 import { throwUnlessLoaded, useDashboardPoller } from '@/composables/useDashboardPoller'
 import { useSlmApi } from '@/composables/useSlmApi'
 import { useSlmWebSocket } from '@/composables/useSlmWebSocket'
@@ -332,12 +332,10 @@ onUnmounted(() => {
       </div>
       <button
         @click="emit('close')"
-        class="text-autobot-text-tertiary hover:text-autobot-text-secondary transition-colors"
+        class="flex text-autobot-text-tertiary hover:text-autobot-text-secondary transition-colors"
         :aria-label="$t('fleet.nodeServicesPanel.close')"
       >
-        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-        </svg>
+        <Icon name="times" />
       </button>
     </div>
 
@@ -358,9 +356,7 @@ onUnmounted(() => {
     <div class="flex items-center gap-4 px-4 py-2 bg-autobot-bg-secondary border-b border-autobot-border">
       <!-- Search -->
       <div class="flex-1 relative">
-        <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-autobot-text-tertiary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-        </svg>
+        <Icon name="search" size="sm" class="absolute left-3 top-1/2 -translate-y-1/2 text-autobot-text-tertiary" />
         <input
           v-model="searchQuery"
           type="text"
@@ -386,35 +382,26 @@ onUnmounted(() => {
       <button
         @click="restartServices"
         :disabled="isLoading"
-        class="p-1.5 text-autobot-text-tertiary hover:text-autobot-text-secondary disabled:opacity-50"
+        class="flex p-1.5 text-autobot-text-tertiary hover:text-autobot-text-secondary disabled:opacity-50"
         :title="$t('fleet.nodeServicesPanel.refresh')"
       >
-        <svg :class="['w-5 h-5', isLoading ? 'animate-spin' : '']" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-        </svg>
+        <Icon name="refresh" :spin="isLoading" />
       </button>
     </div>
 
     <!-- Loading State -->
     <div v-if="isLoading && services.length === 0" class="flex-1 flex flex-col items-center justify-center py-12 text-autobot-text-tertiary">
-      <svg class="w-8 h-8 animate-spin mb-3" fill="none" viewBox="0 0 24 24">
-        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-      </svg>
+      <BaseSpinner size="lg" class="mb-3" />
       <span>{{ $t('fleet.nodeServicesPanel.loadingServices') }}</span>
     </div>
 
     <!-- Empty State -->
-    <div
-      v-else-if="filteredServices.length === 0"
-      class="flex-1 flex flex-col items-center justify-center py-12 text-autobot-text-tertiary"
-    >
-      <svg class="w-12 h-12 mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2m-2-4h.01M17 16h.01" />
-      </svg>
-      <p v-if="services.length === 0">{{ $t('fleet.nodeServicesPanel.noServicesDiscoveredYet') }}</p>
-      <p v-else>{{ $t('fleet.nodeServicesPanel.noServicesMatchThe') }}</p>
-    </div>
+    <EmptyState v-else-if="filteredServices.length === 0" class="flex-1 justify-center">
+      <template #icon><Icon name="server" size="2xl" :stroke-width="1.5" /></template>
+      <template #description>
+        {{ services.length === 0 ? $t('fleet.nodeServicesPanel.noServicesDiscoveredYet') : $t('fleet.nodeServicesPanel.noServicesMatchThe') }}
+      </template>
+    </EmptyState>
 
     <!-- Services Table -->
     <div v-else class="flex-1 overflow-y-auto">
@@ -516,16 +503,11 @@ onUnmounted(() => {
                   v-if="service.status !== 'running'"
                   @click="handleAction(service.service_name, 'start')"
                   :disabled="isActionInProgress"
-                  class="p-1.5 text-autobot-success hover:bg-autobot-success-bg rounded-sm disabled:opacity-50"
+                  class="flex p-1.5 text-autobot-success hover:bg-autobot-success-bg rounded-sm disabled:opacity-50"
                   :title="$t('fleet.nodeServicesPanel.start')"
                 >
-                  <svg v-if="actionService === service.service_name" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
-                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
-                  </svg>
-                  <svg v-else class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
-                    <path d="M8 5v14l11-7z" />
-                  </svg>
+                  <BaseSpinner v-if="actionService === service.service_name" size="sm" />
+                  <Icon v-else name="play-solid" size="sm" filled />
                 </button>
 
                 <!-- Stop -->
@@ -533,39 +515,30 @@ onUnmounted(() => {
                   v-if="service.status === 'running'"
                   @click="handleAction(service.service_name, 'stop')"
                   :disabled="isActionInProgress"
-                  class="p-1.5 text-autobot-error hover:bg-autobot-error-bg rounded-sm disabled:opacity-50"
+                  class="flex p-1.5 text-autobot-error hover:bg-autobot-error-bg rounded-sm disabled:opacity-50"
                   :title="$t('fleet.nodeServicesPanel.stop')"
                 >
-                  <svg v-if="actionService === service.service_name" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
-                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
-                  </svg>
-                  <svg v-else class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
-                    <rect x="6" y="6" width="12" height="12" />
-                  </svg>
+                  <BaseSpinner v-if="actionService === service.service_name" size="sm" />
+                  <Icon v-else name="stop-solid" size="sm" filled />
                 </button>
 
                 <!-- Restart -->
                 <button
                   @click="handleAction(service.service_name, 'restart')"
                   :disabled="isActionInProgress"
-                  class="p-1.5 text-autobot-text-link hover:bg-autobot-info-bg rounded-sm disabled:opacity-50"
+                  class="flex p-1.5 text-autobot-text-link hover:bg-autobot-info-bg rounded-sm disabled:opacity-50"
                   :title="$t('fleet.nodeServicesPanel.restart')"
                 >
-                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                  </svg>
+                  <Icon name="refresh" size="sm" />
                 </button>
 
                 <!-- Logs -->
                 <button
                   @click="viewLogs(service.service_name)"
-                  class="p-1.5 text-autobot-text-tertiary hover:bg-autobot-bg-hover rounded-sm"
+                  class="flex p-1.5 text-autobot-text-tertiary hover:bg-autobot-bg-hover rounded-sm"
                   :title="$t('fleet.nodeServicesPanel.viewLogs')"
                 >
-                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                  </svg>
+                  <Icon name="file-alt" size="sm" />
                 </button>
               </div>
             </td>

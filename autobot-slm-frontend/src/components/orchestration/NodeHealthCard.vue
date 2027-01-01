@@ -10,6 +10,7 @@
  * Used across orchestration views for consistent node status display.
  */
 
+import { BaseSpinner, Icon } from '@autobot/ui'
 import type { NodeStatus } from '@/types/slm'
 
 interface Props {
@@ -52,18 +53,7 @@ const emit = defineEmits<{
   >
     <div class="flex items-center gap-4">
       <!-- Expand/Collapse Icon -->
-      <svg
-        v-if="showExpandIcon"
-        :class="[
-          'w-5 h-5 text-autobot-text-tertiary transition-transform',
-          isExpanded ? 'rotate-90' : ''
-        ]"
-        fill="none"
-        stroke="currentColor"
-        viewBox="0 0 24 24"
-      >
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
-      </svg>
+      <Icon v-if="showExpandIcon" name="chevron-right" class="text-autobot-text-tertiary transition-transform" :class="isExpanded ? 'rotate-90' : ''" />
 
       <!-- Node Info -->
       <div class="text-left">
@@ -103,18 +93,8 @@ const emit = defineEmits<{
         class="px-2.5 py-1 text-xs font-medium text-autobot-warning bg-autobot-warning-bg border border-autobot-warning-light rounded-sm hover:bg-autobot-pill-warn-bg disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1"
         :title="$t('orchestration.nodeHealthCard.restartAllServicesOnThisNode')"
       >
-        <svg
-          v-if="isRestartingAll"
-          class="w-3.5 h-3.5 animate-spin"
-          fill="none"
-          viewBox="0 0 24 24"
-        >
-          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
-        </svg>
-        <svg v-else class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-        </svg>
+        <BaseSpinner v-if="isRestartingAll" size="sm" />
+        <Icon v-else name="refresh" size="sm" />
         <span v-if="isRestartingAll && restartProgress">
           {{ restartProgress.completed }}/{{ restartProgress.total }}
         </span>

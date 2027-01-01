@@ -12,7 +12,7 @@
 
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseAlert, BaseButton, BaseSpinner, colorSchemeFor } from '@autobot/ui'
+import { BaseAlert, BaseButton, BaseSpinner, colorSchemeFor, Icon } from '@autobot/ui'
 import { GRAFANA_HEIGHT_PX, GRAFANA_REFRESH, GRAFANA_TIMEOUT_MS, GRAFANA_TIME_RANGE } from '@/constants/monitoring'
 import { grafanaDashboardUrl } from '@/composables/useGrafanaDashboards'
 import { useSlmTheme } from '@/composables/useSlmTheme'
@@ -187,12 +187,7 @@ onUnmounted(() => clearTimeout(loadTimer))
         class="ms-auto" variant="secondary" size="sm" :title="fullscreenLabel" :aria-label="fullscreenLabel"
         @click="isFullscreen = !isFullscreen"
       >
-        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-          <path
-            stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-            :d="isFullscreen ? 'M6 18L18 6M6 6l12 12' : 'M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4'"
-          />
-        </svg>
+        <Icon :name="isFullscreen ? 'times' : 'expand'" size="sm" />
       </BaseButton>
     </div>
   </div>

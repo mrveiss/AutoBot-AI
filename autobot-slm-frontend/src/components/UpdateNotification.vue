@@ -13,6 +13,7 @@
  * on dismiss button, aria-hidden on decorative icons.
  */
 
+import { Icon } from '@autobot/ui'
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useCodeSync } from '@/composables/useCodeSync'
@@ -78,14 +79,7 @@ function goToCodeSync(): void {
         <div class="flex items-center gap-3">
           <!-- Warning icon -->
           <div class="shrink-0" aria-hidden="true">
-            <svg class="w-5 h-5 text-autobot-warning" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                stroke-width="2"
-                d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
-              />
-            </svg>
+            <Icon name="exclamation-triangle" class="text-autobot-warning" />
           </div>
           <!-- Message -->
           <p class="text-sm font-medium text-autobot-pill-warn-fg">
@@ -104,12 +98,10 @@ function goToCodeSync(): void {
           <!-- Dismiss button -->
           <button
             @click="dismiss"
-            class="p-1.5 text-autobot-warning hover:text-autobot-pill-warn-fg hover:bg-autobot-pill-warn-bg rounded-md transition-colors"
+            class="flex p-1.5 text-autobot-warning hover:text-autobot-pill-warn-fg hover:bg-autobot-pill-warn-bg rounded-md transition-colors"
             :aria-label="$t('updateNotification.dismissUpdateNotification')"
           >
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-            </svg>
+            <Icon name="times" size="sm" />
           </button>
         </div>
       </div>

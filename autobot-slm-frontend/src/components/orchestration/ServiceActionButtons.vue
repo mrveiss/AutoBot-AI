@@ -10,6 +10,8 @@
  * Used across orchestration views for consistent service control.
  */
 
+import { BaseSpinner, Icon } from '@autobot/ui'
+
 interface Props {
   serviceName: string
   nodeId: string
@@ -40,7 +42,6 @@ function isActiveAction(action: string): boolean {
 }
 
 const buttonSize = props.size === 'sm' ? 'p-0.5' : 'p-1'
-const iconSize = props.size === 'sm' ? 'w-3.5 h-3.5' : 'w-4 h-4'
 </script>
 
 <template>
@@ -50,21 +51,11 @@ const iconSize = props.size === 'sm' ? 'w-3.5 h-3.5' : 'w-4 h-4'
       v-if="status !== 'running'"
       @click.stop="emit('start', nodeId, serviceName)"
       :disabled="isActionInProgress"
-      :class="`${buttonSize} text-autobot-success hover:bg-autobot-success-bg rounded-sm disabled:opacity-50`"
+      :class="`flex ${buttonSize} text-autobot-success hover:bg-autobot-success-bg rounded-sm disabled:opacity-50`"
       :title="$t('orchestration.serviceActionButtons.startService')"
     >
-      <svg
-        v-if="isActiveAction('start')"
-        :class="`${iconSize} animate-spin`"
-        fill="none"
-        viewBox="0 0 24 24"
-      >
-        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
-      </svg>
-      <svg v-else :class="iconSize" fill="currentColor" viewBox="0 0 24 24">
-        <path d="M8 5v14l11-7z" />
-      </svg>
+      <BaseSpinner v-if="isActiveAction('start')" size="sm" />
+      <Icon v-else name="play-solid" size="sm" filled />
     </button>
 
     <!-- Stop Button -->
@@ -72,42 +63,22 @@ const iconSize = props.size === 'sm' ? 'w-3.5 h-3.5' : 'w-4 h-4'
       v-if="status === 'running'"
       @click.stop="emit('stop', nodeId, serviceName)"
       :disabled="isActionInProgress"
-      :class="`${buttonSize} text-autobot-error hover:bg-autobot-error-bg rounded-sm disabled:opacity-50`"
+      :class="`flex ${buttonSize} text-autobot-error hover:bg-autobot-error-bg rounded-sm disabled:opacity-50`"
       :title="$t('orchestration.serviceActionButtons.stopService')"
     >
-      <svg
-        v-if="isActiveAction('stop')"
-        :class="`${iconSize} animate-spin`"
-        fill="none"
-        viewBox="0 0 24 24"
-      >
-        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
-      </svg>
-      <svg v-else :class="iconSize" fill="currentColor" viewBox="0 0 24 24">
-        <rect x="6" y="6" width="12" height="12" />
-      </svg>
+      <BaseSpinner v-if="isActiveAction('stop')" size="sm" />
+      <Icon v-else name="stop-solid" size="sm" filled />
     </button>
 
     <!-- Restart Button -->
     <button
       @click.stop="emit('restart', nodeId, serviceName)"
       :disabled="isActionInProgress"
-      :class="`${buttonSize} text-autobot-text-link hover:bg-autobot-info-bg rounded-sm disabled:opacity-50`"
+      :class="`flex ${buttonSize} text-autobot-text-link hover:bg-autobot-info-bg rounded-sm disabled:opacity-50`"
       :title="$t('orchestration.serviceActionButtons.restartService')"
     >
-      <svg
-        v-if="isActiveAction('restart')"
-        :class="`${iconSize} animate-spin`"
-        fill="none"
-        viewBox="0 0 24 24"
-      >
-        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
-      </svg>
-      <svg v-else :class="iconSize" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-      </svg>
+      <BaseSpinner v-if="isActiveAction('restart')" size="sm" />
+      <Icon v-else name="refresh" size="sm" />
     </button>
   </div>
 </template>

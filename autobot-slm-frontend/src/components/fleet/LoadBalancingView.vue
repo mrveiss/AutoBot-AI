@@ -3,7 +3,7 @@
 // Author: mrveiss
 
 <script setup lang="ts">
-import { BaseAlert, BaseSwitch, PollingPausedAlert, useToast, createLogger } from '@autobot/ui'
+import { BaseAlert, BaseSwitch, PollingPausedAlert, useToast, createLogger, Icon } from '@autobot/ui'
 /**
  * LoadBalancingView - NPU Worker Load Balancing Visualization
  *
@@ -434,14 +434,7 @@ onMounted(() => refreshPoller.start(''))
           :disabled="loading || workerMetrics.length === 0"
           class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed text-sm font-medium flex items-center gap-2"
         >
-          <svg
-            :class="['w-4 h-4', loading ? 'animate-spin' : '']"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-          </svg>
+          <Icon name="refresh" size="sm" :spin="loading" />
           {{ loading ? $t('fleet.loadBalancingView.refreshing') : $t('fleet.loadBalancingView.rebalanceNow') }}
         </button>
 
@@ -476,9 +469,7 @@ onMounted(() => refreshPoller.start(''))
       v-if="loading && workerMetrics.length === 0"
       class="flex items-center justify-center py-12 text-autobot-text-tertiary text-sm"
     >
-      <svg class="w-5 h-5 animate-spin mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-      </svg>
+      <Icon name="refresh" spin class="mr-2" />
       {{ $t('fleet.loadBalancingView.loadingNPUFleetData') }}
     </div>
   </div>

@@ -22,7 +22,7 @@ import i18n from '@/i18n'
 import { useSlmApi } from '@/composables/useSlmApi'
 import type { NodeService, ServiceActionResponse } from '@/types/slm'
 import ServiceLogsModal from '@/components/fleet/ServiceLogsModal.vue'
-import { BaseAlert, BaseModal, PollingPausedAlert, formatBytes, createLogger } from '@autobot/ui'
+import { BaseAlert, BaseModal, PollingPausedAlert, formatBytes, createLogger, BaseSpinner, Icon } from '@autobot/ui'
 import { useDashboardPoller } from '@/composables/useDashboardPoller'
 
 type RedisServiceAction = 'start' | 'stop' | 'restart'
@@ -215,10 +215,7 @@ watch(
       <div class="flex items-center gap-3">
         <!-- Redis icon -->
         <div class="w-8 h-8 rounded-md bg-autobot-pill-bad-bg flex items-center justify-center">
-          <svg class="w-5 h-5 text-autobot-pill-bad-fg" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-              d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4" />
-          </svg>
+          <Icon name="database" class="text-autobot-pill-bad-fg" />
         </div>
         <div>
           <h3 class="text-base font-semibold text-autobot-text-primary">{{ $t('redisServicePanel.redisService') }}</h3>
@@ -232,10 +229,7 @@ watch(
           </span>
         </div>
         <div v-else-if="isLoading" class="flex items-center gap-1.5 text-autobot-text-tertiary text-sm">
-          <svg class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
-            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
-          </svg>
+          <BaseSpinner size="sm" />
           {{ $t('redisServicePanel.checking') }}
         </div>
       </div>
@@ -244,14 +238,11 @@ watch(
       <button
         @click="statusPoller.start(`${props.nodeId}:${props.serviceName}`)"
         :disabled="!hasTarget || isLoading || isActionInProgress"
-        class="p-1.5 text-autobot-text-tertiary hover:text-autobot-text-secondary disabled:opacity-40 transition-colors"
+        class="flex p-1.5 text-autobot-text-tertiary hover:text-autobot-text-secondary disabled:opacity-40 transition-colors"
         :title="$t('redisServicePanel.refreshStatus')"
         :aria-label="$t('redisServicePanel.refreshStatus')"
       >
-        <svg :class="['w-4 h-4', isLoading ? 'animate-spin' : '']" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-            d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-        </svg>
+        <Icon name="refresh" size="sm" :spin="isLoading" />
       </button>
     </div>
 
@@ -312,13 +303,8 @@ watch(
                text-autobot-pill-ok-fg border-autobot-success-light bg-autobot-success-bg hover:bg-autobot-pill-ok-bg
                disabled:opacity-40 disabled:cursor-not-allowed"
       >
-        <svg v-if="currentAction === 'start'" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
-          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
-        </svg>
-        <svg v-else class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
-          <path d="M8 5v14l11-7z" />
-        </svg>
+        <BaseSpinner v-if="currentAction === 'start'" size="sm" />
+        <Icon v-else name="play-solid" size="sm" filled />
         {{ $t('redisServicePanel.start') }}
       </button>
 
@@ -330,13 +316,8 @@ watch(
                text-autobot-pill-bad-fg border-autobot-error-light bg-autobot-pill-bad-bg hover:bg-(--bad-bg-hover)
                disabled:opacity-40 disabled:cursor-not-allowed"
       >
-        <svg v-if="currentAction === 'stop'" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
-          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
-        </svg>
-        <svg v-else class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
-          <rect x="6" y="6" width="12" height="12" />
-        </svg>
+        <BaseSpinner v-if="currentAction === 'stop'" size="sm" />
+        <Icon v-else name="stop-solid" size="sm" filled />
         {{ $t('redisServicePanel.stop') }}
       </button>
 
@@ -348,14 +329,8 @@ watch(
                text-autobot-text-primary border-autobot-primary-light bg-autobot-info-bg hover:bg-autobot-pill-info-bg
                disabled:opacity-40 disabled:cursor-not-allowed"
       >
-        <svg v-if="currentAction === 'restart'" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
-          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
-        </svg>
-        <svg v-else class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-            d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-        </svg>
+        <BaseSpinner v-if="currentAction === 'restart'" size="sm" />
+        <Icon v-else name="refresh" size="sm" />
         {{ $t('redisServicePanel.restart') }}
       </button>
 
@@ -367,10 +342,7 @@ watch(
                text-autobot-text-secondary border-autobot-border-strong bg-autobot-bg-secondary hover:bg-autobot-bg-hover
                disabled:opacity-40 disabled:cursor-not-allowed"
       >
-        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-            d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-        </svg>
+        <Icon name="file-alt" size="sm" />
         {{ $t('redisServicePanel.viewLogs') }}
       </button>
 

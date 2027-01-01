@@ -3,7 +3,7 @@
 // Author: mrveiss
 
 <script setup lang="ts">
-import { BaseAlert } from '@autobot/ui'
+import { BaseAlert, Icon } from '@autobot/ui'
 /**
  * NPUWorkersTab - NPU Workers management as a Fleet tab
  *
@@ -120,10 +120,8 @@ watch(() => fleetStore.nodeList, () => {
     <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
       <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
         <div class="flex items-center gap-3">
-          <div class="p-2 bg-autobot-pill-info-bg rounded-lg">
-            <svg class="w-5 h-5 text-autobot-text-link" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z" />
-            </svg>
+          <div class="flex p-2 bg-autobot-pill-info-bg rounded-lg">
+            <Icon name="microchip" class="text-autobot-text-link" />
           </div>
           <div>
             <p class="text-sm text-autobot-text-tertiary">{{ $t('fleet.nPUWorkersTab.nPUNodes') }}</p>
@@ -134,10 +132,8 @@ watch(() => fleetStore.nodeList, () => {
 
       <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
         <div class="flex items-center gap-3">
-          <div class="p-2 bg-autobot-pill-ok-bg rounded-lg">
-            <svg class="w-5 h-5 text-autobot-success" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
+          <div class="flex p-2 bg-autobot-pill-ok-bg rounded-lg">
+            <Icon name="check-circle" class="text-autobot-success" />
           </div>
           <div>
             <p class="text-sm text-autobot-text-tertiary">{{ $t('fleet.nPUWorkersTab.healthy') }}</p>
@@ -148,10 +144,8 @@ watch(() => fleetStore.nodeList, () => {
 
       <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
         <div class="flex items-center gap-3">
-          <div class="p-2 bg-autobot-illus-2-tint rounded-lg">
-            <svg class="w-5 h-5 text-autobot-text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z" />
-            </svg>
+          <div class="flex p-2 bg-autobot-illus-2-tint rounded-lg">
+            <Icon name="vial" class="text-autobot-text-primary" />
           </div>
           <div>
             <p class="text-sm text-autobot-text-tertiary">{{ $t('fleet.nPUWorkersTab.totalModels') }}</p>
@@ -162,10 +156,8 @@ watch(() => fleetStore.nodeList, () => {
 
       <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
         <div class="flex items-center gap-3">
-          <div class="p-2 bg-autobot-pill-warn-bg rounded-lg">
-            <svg class="w-5 h-5 text-autobot-warning" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
-            </svg>
+          <div class="flex p-2 bg-autobot-pill-warn-bg rounded-lg">
+            <Icon name="bolt" class="text-autobot-warning" />
           </div>
           <div>
             <p class="text-sm text-autobot-text-tertiary">{{ $t('fleet.nPUWorkersTab.avgUtilization') }}</p>
@@ -200,9 +192,7 @@ watch(() => fleetStore.nodeList, () => {
           :disabled="nonNpuNodes.length === 0"
           class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 text-sm"
         >
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
-          </svg>
+          <Icon name="plus" size="sm" />
           {{ $t('fleet.nPUWorkersTab.assignNPURole') }}
         </button>
 
@@ -211,12 +201,7 @@ watch(() => fleetStore.nodeList, () => {
           :disabled="loading"
           class="px-4 py-2 bg-autobot-bg-secondary border border-autobot-border-strong text-autobot-text-secondary rounded-lg hover:bg-autobot-bg-hover transition-colors flex items-center gap-2 text-sm"
         >
-          <svg
-            :class="['w-4 h-4', loading ? 'animate-spin' : '']"
-            fill="none" stroke="currentColor" viewBox="0 0 24 24"
-          >
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-          </svg>
+          <Icon name="refresh" size="sm" :spin="loading" />
           {{ loading ? $t('fleet.nPUWorkersTab.refreshing') : $t('fleet.nPUWorkersTab.refresh') }}
         </button>
       </div>
@@ -232,9 +217,7 @@ watch(() => fleetStore.nodeList, () => {
       <!-- Empty State -->
       <div v-if="npuNodes.length === 0 && !loading" class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-12 text-center">
         <div class="mx-auto w-16 h-16 bg-autobot-bg-tertiary rounded-full flex items-center justify-center mb-4">
-          <svg class="w-8 h-8 text-autobot-text-tertiary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z" />
-          </svg>
+          <Icon name="microchip" size="xl" class="text-autobot-text-tertiary" />
         </div>
         <h3 class="text-lg font-medium text-autobot-text-primary mb-2">{{ $t('fleet.nPUWorkersTab.noNPUWorkers') }}</h3>
         <p class="text-autobot-text-tertiary mb-4">

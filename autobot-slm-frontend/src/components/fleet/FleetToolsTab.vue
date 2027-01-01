@@ -3,7 +3,7 @@
 // Author: mrveiss
 
 <script setup lang="ts">
-import { BaseAlert } from '@autobot/ui'
+import { BaseAlert, BaseSpinner, Icon } from '@autobot/ui'
 /**
  * FleetToolsTab - Fleet tools as a tab component
  *
@@ -32,21 +32,21 @@ const tools = [
     id: 'log-viewer',
     name: t('toolsView.logViewer'),
     description: t('toolsView.logViewerDescription'),
-    icon: 'document',
+    icon: 'file-alt' as const,
     available: true,
   },
   {
     id: 'redis-cli',
     name: t('toolsView.redisCli'),
     description: t('toolsView.redisCliDescription'),
-    icon: 'database',
+    icon: 'database' as const,
     available: true,
   },
   {
     id: 'ansible-runner',
     name: t('fleet.fleetToolsTab.commandRunner'),
     description: t('fleet.fleetToolsTab.commandRunnerDescription'),
-    icon: 'terminal',
+    icon: 'terminal' as const,
     available: true,
   },
 ]
@@ -88,9 +88,7 @@ async function getServiceLogs(): Promise<void> {
   <div>
     <!-- Info Banner -->
     <div class="mb-6 flex items-center gap-2 text-sm text-autobot-text-secondary bg-autobot-bg-secondary rounded-lg p-3 border border-autobot-border">
-      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2" />
-      </svg>
+      <Icon name="server" size="sm" />
       <span>{{ $t('fleet.fleetToolsTab.countNodesAvailableForFleetOperations', { count: nodes.length }) }}</span>
     </div>
 
@@ -110,19 +108,8 @@ async function getServiceLogs(): Promise<void> {
         ]"
       >
         <div class="flex items-start gap-4">
-          <div class="p-3 bg-autobot-primary-bg rounded-lg">
-            <!-- Document icon (log-viewer) -->
-            <svg v-if="tool.icon === 'document'" class="w-6 h-6 text-autobot-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-            </svg>
-            <!-- Database icon (redis-cli) -->
-            <svg v-else-if="tool.icon === 'database'" class="w-6 h-6 text-autobot-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4" />
-            </svg>
-            <!-- Terminal icon (ansible-runner) -->
-            <svg v-else-if="tool.icon === 'terminal'" class="w-6 h-6 text-autobot-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-            </svg>
+          <div class="flex p-3 bg-autobot-primary-bg rounded-lg">
+            <Icon :name="tool.icon" size="lg" class="text-autobot-primary" />
           </div>
           <div>
             <h3 class="font-medium text-autobot-text-primary">{{ tool.name }}</h3>
@@ -141,12 +128,10 @@ async function getServiceLogs(): Promise<void> {
         </h2>
         <button
           @click="closeTool"
-          class="p-2 text-autobot-text-tertiary hover:text-autobot-text-secondary hover:bg-autobot-bg-hover rounded-lg transition-colors"
+          class="flex p-2 text-autobot-text-tertiary hover:text-autobot-text-secondary hover:bg-autobot-bg-hover rounded-lg transition-colors"
           :aria-label="$t('fleet.fleetToolsTab.closeToolPanel')"
         >
-          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-          </svg>
+          <Icon name="times" />
         </button>
       </div>
 
@@ -194,10 +179,7 @@ async function getServiceLogs(): Promise<void> {
             :disabled="loading || !selectedNode || !selectedService"
             class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover transition-colors disabled:opacity-50 flex items-center gap-2"
           >
-            <svg v-if="loading" class="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
-              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-            </svg>
+            <BaseSpinner v-if="loading" size="sm" />
             {{ loading ? $t('fleet.fleetToolsTab.fetching') : $t('fleet.fleetToolsTab.getLogs') }}
           </button>
         </div>
@@ -221,10 +203,7 @@ async function getServiceLogs(): Promise<void> {
             :disabled="loading || !redisCommand"
             class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover transition-colors disabled:opacity-50 flex items-center gap-2"
           >
-            <svg v-if="loading" class="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
-              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-            </svg>
+            <BaseSpinner v-if="loading" size="sm" />
             {{ loading ? $t('fleet.fleetToolsTab.executing') : $t('fleet.fleetToolsTab.execute') }}
           </button>
         </div>
@@ -262,10 +241,7 @@ async function getServiceLogs(): Promise<void> {
             :disabled="loading || !selectedNode || !shellCommand"
             class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover transition-colors disabled:opacity-50 flex items-center gap-2"
           >
-            <svg v-if="loading" class="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
-              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-            </svg>
+            <BaseSpinner v-if="loading" size="sm" />
             {{ loading ? $t('fleet.fleetToolsTab.running') : $t('fleet.fleetToolsTab.runCommand') }}
           </button>
         </div>
