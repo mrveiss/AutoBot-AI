@@ -18,7 +18,7 @@ move.  Frontend (Phase 6) subscribes via the existing WebSocket event bus.
 import json
 import logging
 import uuid
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from sqlalchemy import false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -365,40 +365,49 @@ class BoardService(LLCServiceBase):
         )
         return updated_item
 
-    async def announce_item(self, session: AsyncSession, item: LLCWorkItem, actor_id: Optional[str]) -> None:
+    async def announce_item(
+        self,
+        session: AsyncSession,
+        item: LLCWorkItem,
+        actor_id: Optional[str],
+        former: Tuple[Optional[uuid.UUID], Optional[uuid.UUID]] = (None, None),
+    ) -> None:
         """Tell the boards that show *item* which column it is in now (``board_events`` calls this).
 
+        The column is ``None`` when no column of a board holds the item's status, and on a board it has just
+        left: *former* is the ``(project_id, sprint_id)`` it was moved from.
         Call it after the commit. Never raises: the write has already landed.
         """
-        scope = []
-        if item.project_id is not None:
-            scope.append(LLCBoard.project_id == item.project_id)
-        if item.sprint_id is not None:
-            scope.append(LLCBoard.sprint_id == item.sprint_id)
-        if not scope:  # no board shows an item with neither
+        projects = [p for p in (item.project_id, former[0]) if p is not None]
+        sprints = [sprint for sprint in (item.sprint_id, former[1]) if sprint is not None]
+        if not projects and not sprints:  # no board shows an item with neither
             return
         try:
             query = select(LLCBoard).options(selectinload(LLCBoard.columns))
-            query = query.where(LLCBoard.company_id == item.company_id, or_(*scope))
+            query = query.where(
+                LLCBoard.company_id == item.company_id,
+                or_(LLCBoard.project_id.in_(projects), LLCBoard.sprint_id.in_(sprints)),
+            )
             boards = (await session.execute(query)).scalars().all()
             for board in boards:
-                await self._announce_on(session, board, item, actor_id)
+                left = (former[0] is not None and board.project_id == former[0]) or (
+                    former[1] is not None and board.sprint_id == former[1]
+                )
+                await self._announce_on(session, board, item, actor_id, left)
         except Exception:
             logger.exception("Failed to announce work item %s on its boards", item.id)
 
     async def _announce_on(
-        self, session: AsyncSession, board: LLCBoard, item: LLCWorkItem, actor_id: Optional[str]
+        self, session: AsyncSession, board: LLCBoard, item: LLCWorkItem, actor_id: Optional[str], left: bool
     ) -> None:
-        column = next((c for c in board.columns if item.status in (c.status_filter or [])), None)
-        if column is None:
-            return
         shown = await session.execute(select(LLCWorkItem.id).where(LLCWorkItem.id == item.id, *_board_scope(board)))
-        if shown.scalar_one_or_none() is None:
+        here = shown.scalar_one_or_none() is not None
+        if not here and not left:
             return
+        column = next((c for c in board.columns if here and item.status in (c.status_filter or [])), None)
         status = WorkItemStatus(item.status).value
-        await self._publish_board_event(
-            str(board.id), "llc:board_updated", str(item.id), str(column.id), status, actor_id
-        )
+        column_id = None if column is None else str(column.id)
+        await self._publish_board_event(str(board.id), "llc:board_updated", str(item.id), column_id, status, actor_id)
 
     # ------------------------------------------------------------------
     # Internal
@@ -409,7 +418,7 @@ class BoardService(LLCServiceBase):
         board_id: str,
         event_type: str,
         work_item_id: str,
-        column_id: str,
+        column_id: Optional[str],
         new_status: str,
         actor_id: Optional[str],
     ) -> None:

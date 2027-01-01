@@ -27,7 +27,7 @@ from llc.models.membership import LLCCompanyMembership
 from llc.models.work_item import LLCWorkItem
 from llc.services import after_commit, board_events
 from llc.services.activity_log import LLCActivityLogService
-from llc.services.board import BoardService
+from llc.services.board import _DEFAULT_COLUMNS, BoardService
 from llc.services.handoff import HandoffService
 from llc.services.run_checkouts import ReleaseWhy, release_checkouts_for_run
 from llc.services.work_item_queue import checkout_next
@@ -67,10 +67,8 @@ async def factory():  # noqa: ANN201
     )
     async with make() as session:
         session.add(LLCBoard(id=_BOARD, company_id=_COMPANY, project_id=_PROJECT, type=BoardType.KANBAN, name="B"))
-        for position, status in enumerate(WorkItemStatus):
-            session.add(
-                LLCBoardColumn(board_id=_BOARD, name=status.value, position=position, status_filter=[status.value])
-            )
+        for column in _DEFAULT_COLUMNS:  # what a real board has: no Blocked and no Cancelled column
+            session.add(LLCBoardColumn(board_id=_BOARD, **column))
         session.add(LLCCompanyMembership(company_id=_COMPANY, user_id=_PERSON, role=MembershipRole.MEMBER))
         await session.commit()
     yield make
@@ -289,7 +287,7 @@ async def test_a_board_move_publishes_only_after_the_commit(factory, sent) -> No
     await _seed(factory)
     async with factory() as session:
         column = (
-            await session.execute(select(LLCBoardColumn).where(LLCBoardColumn.name == WorkItemStatus.BLOCKED.value))
+            await session.execute(select(LLCBoardColumn).where(LLCBoardColumn.name == "In Progress"))
         ).scalar_one()
         await BoardService().move_item(session, str(_BOARD), str(_ITEM), str(column.id))
         await _drain()
@@ -298,3 +296,100 @@ async def test_a_board_move_publishes_only_after_the_commit(factory, sent) -> No
     await _drain()
 
     assert {call.args[2]["column_id"] for call in sent.await_args_list} == {str(column.id)}
+
+
+async def _move_to(factory, status: WorkItemStatus) -> None:  # noqa: ANN001
+    async with factory() as session:
+        await WorkItemService().transition_status(session, str(_ITEM), status, company_id=str(_COMPANY))
+        await session.commit()
+    await _drain()
+
+
+def _columns(sent) -> list:  # noqa: ANN001
+    """``(board channel, column id)`` of every event, in order."""
+    return [(call.args[0], call.args[2]["column_id"]) for call in sent.await_args_list]
+
+
+async def _column_id(factory, status: WorkItemStatus, board: uuid.UUID = _BOARD) -> str:  # noqa: ANN001
+    async with factory() as session:
+        columns = (await session.execute(select(LLCBoardColumn).where(LLCBoardColumn.board_id == board))).scalars()
+        return next(str(c.id) for c in columns if status.value in c.status_filter)
+
+
+@pytest.mark.parametrize("status", [WorkItemStatus.BLOCKED, WorkItemStatus.CANCELLED])
+async def test_a_status_without_a_column_is_announced_with_no_column(factory, sent, status) -> None:  # noqa: ANN001
+    await _seed(factory)
+
+    await _move_to(factory, status)
+
+    assert _columns(sent) == [(f"board:{_BOARD}", None)]
+    assert sent.await_args.args[2]["new_status"] == status.value
+
+
+async def test_a_card_that_comes_back_is_announced_in_its_column(factory, sent) -> None:  # noqa: ANN001
+    await _seed(factory, status=WorkItemStatus.BLOCKED)
+
+    await _move_to(factory, WorkItemStatus.IN_PROGRESS)
+
+    assert _columns(sent) == [(f"board:{_BOARD}", await _column_id(factory, WorkItemStatus.IN_PROGRESS))]
+
+
+async def test_a_sprint_change_tells_the_old_and_the_new_board(factory, sent) -> None:  # noqa: ANN001
+    old, new, old_board, new_board = (uuid.uuid4() for _ in range(4))
+    async with factory() as session:
+        for board, sprint in ((old_board, old), (new_board, new)):
+            session.add(LLCBoard(id=board, company_id=_COMPANY, sprint_id=sprint, type=BoardType.SPRINT, name="S"))
+            session.add(LLCBoardColumn(board_id=board, **_DEFAULT_COLUMNS[1]))
+        await session.commit()
+    await _seed(factory, project_id=None, sprint_id=old)
+
+    async with factory() as session:
+        item = (await session.execute(select(LLCWorkItem).where(LLCWorkItem.id == _ITEM))).scalar_one()
+        item.sprint_id = new  # as ``WorkItemService.update`` assigns it
+        await session.commit()
+    await _drain()
+
+    ready = await _column_id(factory, WorkItemStatus.READY, new_board)
+    assert sorted(_columns(sent), key=str) == sorted(
+        [(f"board:{old_board}", None), (f"board:{new_board}", ready)], key=str
+    )
+
+
+async def test_several_flushes_in_one_transaction_announce_once(factory, sent, monkeypatch) -> None:  # noqa: ANN001
+    await _seed(factory)
+    await _seed(factory, id=(other := uuid.uuid4()), identifier="T-24503-b")
+    announce = AsyncMock()
+    monkeypatch.setattr(board_events, "_announce", announce)
+
+    async with factory() as session:
+        for item_id in (_ITEM, other):
+            item = (await session.execute(select(LLCWorkItem).where(LLCWorkItem.id == item_id))).scalar_one()
+            item.title = "renamed"
+            await session.flush()
+        await session.commit()
+    await _drain()
+
+    announce.assert_awaited_once()
+    assert set(announce.await_args.args[0]) == {_ITEM, other}
+
+
+async def test_a_rolled_back_savepoint_drops_only_what_it_wrote(factory, sent, monkeypatch) -> None:  # noqa: ANN001
+    await _seed(factory)
+    await _seed(factory, id=(other := uuid.uuid4()), identifier="T-24503-b")
+    announce = AsyncMock()
+    monkeypatch.setattr(board_events, "_announce", announce)
+
+    async with factory() as session:
+        kept = (await session.execute(select(LLCWorkItem).where(LLCWorkItem.id == _ITEM))).scalar_one()
+        kept.title = "kept"
+        await session.flush()
+        savepoint = await session.begin_nested()
+        dropped = (await session.execute(select(LLCWorkItem).where(LLCWorkItem.id == other))).scalar_one()
+        dropped.title = "dropped"
+        await session.flush()
+        await savepoint.rollback()
+        await session.commit()
+    await _drain()
+
+    announce.assert_awaited_once()
+    assert set(announce.await_args.args[0]) == {_ITEM}

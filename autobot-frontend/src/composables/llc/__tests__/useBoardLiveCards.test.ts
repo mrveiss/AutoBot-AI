@@ -27,7 +27,8 @@ vi.mock('@/composables/useLiveEvents', () => ({
 const card = (over: Partial<BoardCard> = {}) =>
   ({ id: 'wi-1', column_id: 'col-a', assignee_name: 'Old', linked_pr_urls: [], ...over }) as BoardCard
 const answer = (name: string) => ({ id: 'wi-1', assignee_name: name, linked_pr_urls: [] })
-const event = (col = 'col-b', wid = 'wi-1') => handlers.at(-1)!({ payload: { work_item_id: wid, column_id: col } })
+const event = (col: string | null = 'col-b', wid = 'wi-1') =>
+  handlers.at(-1)!({ payload: { work_item_id: wid, column_id: col } })
 
 function host() {
   const items = ref<BoardCard[]>([card()])
@@ -78,12 +79,42 @@ describe('useBoardLiveCards (#24503)', () => {
     expect(items.value[0]).toMatchObject({ assignee_name: 'New', column_id: 'col-b' })
   })
 
-  it('does not read a card the board does not show', async () => {
-    host()
+  it('brings a card the board does not hold, into the column the event names', async () => {
+    const { items } = host()
+    get.mockResolvedValue({ ...answer('Back'), id: 'wi-9', identifier: 'WI-9' })
     event('col-b', 'wi-9')
     await wait()
 
+    const brought = { id: 'wi-9', identifier: 'WI-9', column_id: 'col-b', assignee_name: 'Back' }
+    expect(items.value.at(-1)).toMatchObject(brought)
+  })
+
+  it('takes the card off for a null column, and back on when it returns', async () => {
+    const { items } = host()
+    event(null)
+    expect(items.value).toEqual([])
+    await wait()
     expect(get).not.toHaveBeenCalled()
+
+    get.mockResolvedValue({ ...answer('New'), identifier: 'WI-1' })
+    event('col-a')
+    await wait()
+    expect(items.value.map(i => [i.id, i.column_id])).toEqual([['wi-1', 'col-a']])
+  })
+
+  it('does not bring a card back from a read that a null column overtook', async () => {
+    const { items, moving } = host()
+    const reads = heldReads()
+    moving.add('wi-1')
+    event(null)
+    moving.delete('wi-1')
+    event('col-a')
+    await wait()
+    event(null)
+    reads[0](answer('Late'))
+    await flushPromises()
+
+    expect(items.value).toEqual([])
   })
 
   it('drops an older answer that arrives after a newer one', async () => {
