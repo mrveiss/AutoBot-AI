@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""An administrator's cleanup of old task records, between its two audit rows (#16248).
+"""An administrator's removal of old memory entries (``memory_entries``), between its two audit rows (#16248).
 
 An ``attempted`` row is committed before anything is removed (no row, no cleanup) and an outcome row linked to it
-follows. They name the actor, the age limit and how many records went, never what a record says.
+follows. The entries are the general memories of all users, and their stored embeddings go with them. The rows name the
+actor, the age limit and how many entries went, never what an entry says.
 """
 
 import asyncio
@@ -25,7 +26,7 @@ from services.audit.outcome import (
 )
 from services.audit.taxonomy import AuditAction, AuditEvent
 
-#: In the answer when the records are gone but the second row could not be written.
+#: In the answer when the entries are gone but the second row could not be written.
 OUTCOME_UNRECORDED = "The result of this cleanup could not be written to the audit trail"
 
 
@@ -35,7 +36,9 @@ async def _remove_and_record(attempt: AuditEvent, remove: Callable[[], dict[str,
     except Exception as exc:
         await record_control_outcome(attempt, ERROR, type(exc).__name__)
         raise
-    if not await record_control_outcome(attempt, SUCCESS, details=removed):
+    # The memory manager reports the count as ``tasks_deleted``; the trail names what was counted.
+    counted = {"memory_entries_deleted": removed["tasks_deleted"]}
+    if not await record_control_outcome(attempt, SUCCESS, details=counted):
         return {**removed, "audit_warning": OUTCOME_UNRECORDED}
     return removed
 
@@ -52,8 +55,8 @@ async def audited_memory_cleanup(
         AuditAction.TASK_MEMORY_CLEANUP.value,
         user_id=await request_actor(request),
         ip_address=client.host if client else None,
-        resource="task_records",
-        resource_type="task_records",
+        resource="memory_entries",
+        resource_type="memory_entries",
         details={"days_to_keep": days_to_keep},
     )
     if attempt is None:

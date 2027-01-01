@@ -393,7 +393,7 @@ async def get_embedding_cache_stats():
     error_code_prefix="MEMORY",
 )
 async def cleanup_old_data(request: Request, days_to_keep: int = Query(90, ge=30, le=365)):
-    """Clean up old task records and cached data."""
+    """Remove memory entries (all users' general memories, with their embeddings) older than the limit."""
     try:
         memory_manager, _ = await _get_managers()
         remove = partial(memory_manager.cleanup_old_data, days_to_keep)

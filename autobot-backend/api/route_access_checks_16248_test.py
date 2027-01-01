@@ -1,6 +1,6 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""Who the task memory, cache settings, chat reset and NPU health routes are for (#16248).
+"""Who the task memory, cache, chat reset and NPU health routes are for (#16248).
 
 Every request here runs the REAL gates (``testkit.canonical_gate``); only the identity they read is faked. The
 handlers' services are doubles, so a refused request is one that never reached them. Chat creation is covered in
@@ -19,6 +19,7 @@ import api.chat_sessions as chat_sessions
 import api.npu_workers as npu_workers
 import api.task_memory as task_memory
 import api.task_memory_cleanup_audit as cleanup_audit
+import auth_service_opt_in
 import security.human_admin as human_admin
 from testkit.canonical_gate import no_user_middleware, real_admin_gate
 from tests.helpers._audit_double import AuditDouble, unwritable_attempt
@@ -135,7 +136,8 @@ def test_an_admin_cleanup_is_on_the_audit_trail(records):
     attempted, done = [e for e in audit.events if e.action == _CLEANUP]
     assert (attempted.outcome, done.outcome) == ("attempted", "success")
     assert done.metadata["attempt_id"] == attempted.id and done.actor_id == "admin-1"
-    assert done.metadata["details"] == {"days_to_keep": 45, "tasks_deleted": 3, "embeddings_deleted": 0}
+    assert done.metadata["details"] == {"days_to_keep": 45, "memory_entries_deleted": 3}
+    assert done.resource_id == "memory_entries"
 
 
 def test_a_cleanup_that_cannot_be_recorded_deletes_nothing(records):
@@ -181,6 +183,29 @@ def test_cache_route_access(cache, method, path, body, service, admin_only, call
     refusal = _expected_refusal(caller, admin_only)
     assert response.status_code == (refusal or 200), response.text
     assert cache[service].called is (refusal is None)
+
+
+@pytest.mark.parametrize(
+    "method,path,body,service,with_key",
+    [
+        ("GET", "/stats", None, "redis_databases", 200),
+        ("GET", "/config", None, "load_config", 200),
+        ("POST", "/config", _CONFIG, "save_config", 401),
+    ],
+)
+def test_the_service_key_reads_the_cache_and_cannot_save(cache, monkeypatch, method, path, body, service, with_key):
+    """The SLM proxy's key, with no user the backend can verify."""
+    monkeypatch.setattr(auth_service_opt_in, "verify_internal_api_key", lambda key: key == "svc-key")
+    audit = AuditDouble()
+    with audit.patch(), _client(cache_management, "anonymous") as client:
+        assert client.request(method, path, json=body).status_code == 401
+        assert not cache[service].called
+        response = client.request(method, path, json=body, headers={"X-Internal-API-Key": "svc-key"})
+
+    assert response.status_code == with_key, response.text
+    assert cache[service].called is (with_key == 200)
+    admitted = [e.actor_id for e in audit.events]
+    assert admitted == (["service:slm-cache-proxy"] if with_key == 200 else [])
 
 
 @pytest.mark.parametrize("caller", list(_CALLERS))
