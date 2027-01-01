@@ -24,6 +24,7 @@ import i18n from '@/i18n'
 import { useTaskLoader } from '@/composables/useTaskLoader'
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
 import { useCachedSecurityScore } from '@/composables/analytics/useCachedSecurityScore'
+import { buildFindingsExport, type FindingsList, type FindingsRunMeta } from './resultExports'
 import { createLogger } from '@/utils/debugUtils'
 import type {
   UseCodeIntelAnalysisDeps,
@@ -43,6 +44,8 @@ type Schemas = components['schemas']
 
 interface PerfScoreRaw {
   status: string
+  timestamp?: string
+  source_id?: string
   performance_score?: number
   grade?: string
   status_message?: string
@@ -79,6 +82,8 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
             (r.severity_breakdown as Record<string, number>) || {},
           owasp_breakdown:
             (r.owasp_breakdown as Record<string, number>) || {},
+          ran_at: (r.completed_at ?? r.timestamp) as string | undefined,
+          source_id: r.source_id as string | undefined,
         }
       }
       return undefined
@@ -104,6 +109,8 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
             files_analyzed: r.files_analyzed ?? 0,
             severity_breakdown: r.severity_breakdown ?? {},
             issue_type_breakdown: r.issue_type_breakdown ?? {},
+            ran_at: r.timestamp,
+            source_id: r.source_id,
           }
         : null,
   }, { withSourceId })
@@ -112,6 +119,8 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
 
   interface RedisHealthRaw {
     status: string
+    timestamp?: string
+    source_id?: string
     health_score?: number
     redis_health_score?: number
     grade?: string
@@ -138,6 +147,8 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
               total_files: r.total_files,
               total_issues: r.total_optimizations || r.total_issues || 0,
               files_with_issues: r.files_with_issues || 0,
+              ran_at: r.timestamp,
+              source_id: r.source_id,
             }
           : null,
       onNoData: () =>
@@ -161,6 +172,20 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
 
   // --- Detailed findings (POST with body factory) ---
 
+  // What each list's run said about itself, for the export (#24509).
+  const findingsRuns = ref<Partial<Record<FindingsList, FindingsRunMeta>>>({})
+  const recordRun = (list: FindingsList, raw: { source_id?: string; timestamp?: string }, found?: unknown, files?: unknown) => {
+    findingsRuns.value = {
+      ...findingsRuns.value,
+      [list]: {
+        source_id: raw.source_id,
+        ran_at: raw.timestamp,
+        found: typeof found === 'number' ? found : undefined,
+        files_analyzed: typeof files === 'number' ? files : undefined,
+      },
+    }
+  }
+
   const securityFindingsEndpoint = useFetchEndpoint<
     Schemas['SecurityAnalyzeResultResponse'],
     SecurityFindingDetail[]
@@ -171,6 +196,7 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
     requireSource: true,
     body: () => ({}),
     pickData: (r) => (r.status === 'success' ? (r.findings ?? []) : []),
+    onSuccess: (_rows, r) => recordRun('security', r, r.total_findings, r.summary?.files_analyzed),
   }, { withSourceId })
   const showSecurityDetails = ref(false)
 
@@ -184,6 +210,7 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
     requireSource: true,
     body: () => ({}),
     pickData: (r) => (r.status === 'success' ? (r.findings ?? []) : []),
+    onSuccess: (_rows, r) => recordRun('performance', r, r.total_findings, r.summary?.files_analyzed),
   }, { withSourceId })
   const showPerformanceDetails = ref(false)
 
@@ -197,11 +224,20 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
     requireSource: true,
     body: () => ({}),
     pickData: (r) => (r.status === 'success' ? (r.optimizations ?? []) : []),
+    onSuccess: (_rows, r) => recordRun('redis', r, r.summary?.total_optimizations, r.summary?.files_analyzed),
   }, { withSourceId })
   const showRedisDetails = ref(false)
 
   // Set once a live scan succeeds after a failed stored read; cleared by the next stored read.
   const cachedReadSuperseded = ref(false)
+
+  const codeFindingsExport = computed(() =>
+    buildFindingsExport(findingsRuns.value, {
+      security: securityFindingsEndpoint.data.value,
+      performance: performanceFindingsEndpoint.data.value,
+      redis: redisOptimizationsEndpoint.data.value,
+    }),
+  )
 
   // --- Score loaders ---
 
@@ -329,6 +365,7 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
     toggleSecurityDetails,
     togglePerformanceDetails,
     toggleRedisDetails,
+    codeFindingsExport,
     // Cached
     loadCachedSecurityScore,
   }

@@ -11,6 +11,7 @@
         ({{ props.totalFindings.toLocaleString() }} findings)
       </span>
       <div class="section-actions">
+        <SectionExportButtons v-if="hasFindings" @export="(fmt) => emit('export', fmt)" />
         <button
           @click="showFileScanModal = true"
           class="action-btn"
@@ -106,6 +107,7 @@ import SecurityFindingsPanel from '@/components/analytics/code-intelligence/Secu
 import PerformanceFindingsPanel from '@/components/analytics/code-intelligence/PerformanceFindingsPanel.vue'
 import RedisFindingsPanel from '@/components/analytics/code-intelligence/RedisFindingsPanel.vue'
 import FileScanModal from '@/components/analytics/code-intelligence/FileScanModal.vue'
+import SectionExportButtons from '@/components/analytics/SectionExportButtons.vue'
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 const { t } = useI18n()
@@ -123,6 +125,7 @@ const props = defineProps<Props>()
 
 const emit = defineEmits<{
   'run-analysis': []
+  export: [format: 'md' | 'json']
   'scan-file': [filePath: string, scanTypes: { security: boolean; performance: boolean; redis: boolean }]
 }>()
 

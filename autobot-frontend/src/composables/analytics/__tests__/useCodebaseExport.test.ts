@@ -73,8 +73,21 @@ const DATA: Record<SectionType, unknown> = {
     duplicates: [{ value: 'MARK_CFG_VALUE', locations: [{ file: 'src/mark-cfg.py', line: 3 }] }],
   },
   'code-intelligence': {
-    status: 'success', grade: 'B', health_score: 83, total_issues: 14, files_analyzed: 21,
-    severity_breakdown: { high: 3, low: 11 },
+    security: null, performance: null, redis: null, health: null, quality: null,
+    code_health: {
+      grade: 'B', health_score: 83, total_issues: 14, files_analyzed: 21, severity_breakdown: { high: 3, low: 11 },
+    },
+    suggestions: [], history: [], history_limited: false, trends: [], findings: [],
+  },
+  'code-findings': {
+    lists: [{
+      list: 'security', found: 1, held: 1,
+      findings: [{ severity: 'high', vulnerability_type: 'x', file_path: 'src/mark-finding.py', line_start: 4, description: 'd' }],
+    }],
+  },
+  'dependencies': { nodes: [], edges: [], circular_dependencies: [['src/mark-loop.py', 'src/b.py']] },
+  'change-impact': {
+    node_id: 'pkg.mark_node', source_id: 's', ran_at: 'T', result: { indexed: true, reached: ['pkg.caller'] },
   },
   'environment': {
     total_in_export: 1, total_in_analysis: 1, high_priority_count: 1,
@@ -100,7 +113,10 @@ const MARKER: Record<SectionType, string> = {
   'api-endpoints': '/api/mark-orphan',
   'cross-language': '| API Contract Mismatches | 1 |',
   'config-duplicates': 'src/mark-cfg.py:3',
-  'code-intelligence': '| Total Issues | 14 |',
+  'code-intelligence': '| 83 | B | 14 | 21 |',
+  'code-findings': 'src/mark-finding.py',
+  'dependencies': 'src/mark-loop.py',
+  'change-impact': 'pkg.mark_node',
   'environment': 'src/mark-env.py',
   'statistics': '| Total Files | 7 |',
   'ownership': 'Mark Author',
@@ -190,6 +206,11 @@ describe('every exporting panel exports from the data it renders (#20492)', () =
     'bug-prediction': { prop: 'analysis', source: 'bugPredictionAnalysis' },
     'environment': { prop: 'analysis', source: 'environmentAnalysis' },
     'ownership': { prop: 'analysis', source: 'ownershipAnalysis' },
+    'code-findings': { prop: 'security-findings', source: 'codeIntelSecurityFindings' },
+    'code-intelligence': { prop: 'health-score', source: 'codeIntelHealthScore' },
+    'dependencies': { prop: 'dependency-data', source: 'dependencyData' },
+    // the panel owns its query and result, and hands the run up (`@run`)
+    'change-impact': { prop: 'with-source-id', source: 'withSourceId' },
   }
 
   it('the page exports every section this test covers, and no other', () => {
@@ -220,7 +241,8 @@ describe('every exporting panel exports from the data it renders (#20492)', () =
     expect(bindingOf(tagOf(call), prop)).toEqual([source])
     // the export reads that source, or (for a derived one) a value built from it
     const reads = exportedFrom.get(section)
-    if (reads !== source) expect(['smellsExport', 'declarationAnalysis']).toContain(reads)
+    const DERIVED = ['smellsExport', 'declarationAnalysis', 'codeFindingsExport', 'intelligenceScoresExport', 'impactRun']
+    if (reads !== source) expect(DERIVED).toContain(reads)
   })
 
   it('every section with a page export button has an entry above', () => {

@@ -1,0 +1,268 @@
+// Copyright 2025-2026 mrveiss
+// SPDX-License-Identifier: Apache-2.0
+// AutoBot - AI-Powered Automation Platform
+// Author: mrveiss
+
+/**
+ * Markdown for the code intelligence findings, dependency, change impact and score exports (#24509).
+ * Rows are collected in arrays and joined once, so that thousands of findings are written in one pass.
+ */
+import i18n from '@/i18n'
+import type {
+  AnyFinding,
+  CodeFindingsExport,
+  DependencyExport,
+  FindingsList,
+  FindingsRun,
+  ImpactRun,
+  IntelligenceScoresExport,
+} from './resultExports'
+
+type Params = Record<string, string | number>
+
+const t = (key: string, params: Params = {}): string => i18n.global.t(key, params)
+const x = (key: string, params: Params = {}): string => t(`analytics.codebase.export.${key}`, params)
+
+const SEVERITY_ORDER = ['critical', 'high', 'medium', 'low', 'info']
+
+/** A value as one table cell: no character in it ends the cell, the line or starts a code span. */
+function cell(value: unknown): string {
+  if (value === undefined || value === null || value === '') return '-'
+  return String(value)
+    .replace(/\\/g, '\\\\')
+    .replace(/\|/g, '\\|')
+    .replace(/`/g, '\\`')
+    .replace(/\r\n|\r|\n/g, ' ')
+}
+
+function table(columns: string[], rows: unknown[][]): string {
+  if (rows.length === 0) return ''
+  const head = `| ${columns.join(' | ')} |\n|${columns.map(() => '---').join('|')}|\n`
+  return head + rows.map((r) => `| ${r.map(cell).join(' | ')} |`).join('\n') + '\n\n'
+}
+
+function runLines(sourceId?: string, ranAt?: string, sourceName?: string): string {
+  const source = sourceName && sourceId ? `${sourceName} (${sourceId})` : (sourceId ?? x('notReported'))
+  return `- **${x('source')}:** ${cell(source)}\n- **${x('ranAt')}:** ${cell(ranAt ?? x('notReported'))}\n`
+}
+
+const LIST_LABEL: Record<FindingsList, string> = {
+  security: 'analytics.codebase.intelligence.securityFindings',
+  performance: 'analytics.codebase.intelligence.performanceIssues',
+  redis: 'analytics.codebase.intelligence.redisOptimizations',
+}
+
+interface FindingRow {
+  kind: string
+  severity: string
+  finding: AnyFinding
+  functionName?: string
+}
+
+function toRow(finding: AnyFinding): FindingRow {
+  const f = finding as Record<string, unknown> & { metrics?: Record<string, unknown> }
+  const kind = f.vulnerability_type ?? f.issue_type ?? f.optimization_type ?? t('common.unknown')
+  const functionName = f.function_name ?? f.metrics?.function_name
+  return {
+    kind: String(kind),
+    severity: String(f.severity ?? '').toLowerCase() || t('common.unknown'),
+    finding,
+    functionName: functionName ? String(functionName) : undefined,
+  }
+}
+
+const rank = (severity: string): number => {
+  const at = SEVERITY_ORDER.indexOf(severity)
+  return at < 0 ? SEVERITY_ORDER.length : at
+}
+
+/** Rows by kind and severity: the most severe first, then the largest group. */
+function groupRows(findings: AnyFinding[]): FindingRow[][] {
+  const groups = new Map<string, FindingRow[]>()
+  for (const row of findings.map(toRow)) {
+    const key = JSON.stringify([row.severity, row.kind])
+    const group = groups.get(key)
+    if (group) group.push(row)
+    else groups.set(key, [row])
+  }
+  return [...groups.values()].sort((a, b) => rank(a[0].severity) - rank(b[0].severity) || b.length - a.length)
+}
+
+function findingLines(rows: FindingRow[]): string {
+  const withFunction = rows.some((r) => r.functionName)
+  const columns = [
+    x('file'),
+    x('line'),
+    ...(withFunction ? [x('function')] : []),
+    t('analytics.findings.table.message'),
+  ]
+  return table(
+    columns,
+    rows.map(({ finding, functionName }) => [
+      finding.file_path,
+      finding.line_start,
+      ...(withFunction ? [functionName] : []),
+      finding.description,
+    ]),
+  )
+}
+
+function findingsListMd(run: FindingsRun): string {
+  let md = `## ${t(LIST_LABEL[run.list])}\n\n${runLines(run.source_id, run.ran_at)}`
+  if (run.files_analyzed !== undefined) md += `- **${x('filesAnalyzed')}:** ${run.files_analyzed}\n`
+  md += `\n${x('held', { held: run.held, found: run.found })}\n\n`
+  const groups = groupRows(run.findings)
+  md += table(
+    [t('analytics.findings.table.type'), t('analytics.findings.table.severity'), x('count')],
+    groups.map((g) => [g[0].kind, g[0].severity, g.length]),
+  )
+  const sections = groups.map((g) => `### ${cell(g[0].kind)} - ${cell(g[0].severity)} (${g.length})\n\n${findingLines(g)}`)
+  return md + sections.join('')
+}
+
+export function generateCodeFindingsMd(data: CodeFindingsExport): string {
+  const head = data.source_name ? `${runLines(data.source_id, data.lists[0]?.ran_at, data.source_name)}\n` : ''
+  return head + data.lists.map(findingsListMd).join('')
+}
+
+function loopsMd(data: DependencyExport): string {
+  const loops = (data.circular_dependencies ?? []) as unknown as Array<
+    string[] | { modules?: string[]; severity?: string }
+  >
+  const found = data.summary?.circular_dependency_count ?? loops.length
+  let md = `## ${t('analytics.codebase.dependencies.circularDependencies')} (${found})\n\n`
+  md += `${x('held', { held: loops.length, found })}\n\n`
+  if (data.summary?.circular_dependency_search_complete === false) {
+    md += `${t('analytics.codebase.impact.partialTitle')}\n\n`
+  }
+  return md + table(
+    [t('analytics.findings.table.severity'), x('modules')],
+    loops.map((loop) => {
+      const modules = Array.isArray(loop) ? loop : (loop.modules ?? [])
+      return [Array.isArray(loop) ? undefined : loop.severity, modules.join(' <-> ')]
+    }),
+  )
+}
+
+export function generateDependenciesMd(data: DependencyExport): string {
+  const external = (data.external_dependencies ?? []) as unknown as Array<{ package: string; usage_count?: number }>
+  const modules = (data.modules ?? []) as unknown as Array<{ path?: string; name?: string; import_count?: number }>
+  const relations = (data.import_relationships ?? []) as unknown as Array<{ source: string; target: string }>
+  const summary = data.summary
+  const held = (items: unknown[], found?: number) => `${x('held', { held: items.length, found: found ?? items.length })}\n\n`
+
+  let md = `${runLines(data.run?.source_id, data.run?.ran_at, data.source_name)}\n`
+  md += loopsMd(data)
+  md += `## ${t('analytics.codebase.dependencies.externalPackages')}\n\n`
+  md += held(external, summary?.external_dependency_count)
+  md += table([x('package'), x('count')], external.map((d) => [d.package, d.usage_count]))
+  md += `## ${t('analytics.codebase.dependencies.pythonModules')}\n\n${held(modules, summary?.total_modules)}`
+  md += table([x('file'), x('imports')], modules.map((m) => [m.path ?? m.name, m.import_count]))
+  md += `## ${t('analytics.codebase.dependencies.importRelationships')}\n\n`
+  md += held(relations, summary?.total_import_relationships)
+  md += table([x('file'), x('imports')], relations.map((r) => [r.source, r.target]))
+  return md
+}
+
+export function generateImpactMd(run: ImpactRun): string {
+  const r = run.result
+  const impact = (key: string, params: Params = {}) => t(`analytics.codebase.impact.${key}`, params)
+  const reached = r.reached ?? []
+  const unresolved = r.unresolved_edge_count ?? 0
+  const skipped = r.skipped_edges ?? []
+
+  let md = `- **${impact('nodeIdLabel')}:** ${cell(run.node_id)}\n`
+  md += `${runLines(run.source_id, run.ran_at, run.source_name)}\n`
+  if (r.depth_capped) {
+    md += `**${impact('partialTitle')}.** ${impact('partialDepth', {
+      depth: r.max_depth ?? 0,
+      frontier: r.depth_capped_frontier?.length ?? 0,
+    })}\n\n`
+  } else if (unresolved > 0) {
+    md += `**${impact('partialTitle')}.** ${impact('partialUnresolved', { count: unresolved })}\n\n`
+  }
+  md += `- **${impact('edgesResolved')}:** ${r.resolved_edge_count ?? 0}\n`
+  md += `- **${impact('edgesUnresolved')}:** ${unresolved}\n`
+  md += `- **${impact('depth')}:** ${r.depth_reached ?? 0}/${r.max_depth ?? 0}\n\n`
+  md += `## ${impact('callersHeading')} (${reached.length})\n\n`
+  md += reached.length ? table([impact('callers')], reached.map((id) => [id])) : `${impact('noCallersBody')}\n\n`
+  if (unresolved > 0) {
+    md += `## ${impact('edgesUnresolved')}\n\n${x('held', { held: skipped.length, found: unresolved })}\n\n`
+    md += table([impact('edgesUnresolved')], skipped.map((edge) => [JSON.stringify(edge)]))
+  }
+  return md
+}
+
+function scoreRows(data: IntelligenceScoresExport): unknown[][] {
+  const intel = (key: string) => t(`analytics.codebase.intelligence.${key}`)
+  const { security, performance, redis, health, quality, code_health: codeHealth } = data
+  const rows: unknown[][] = []
+  if (security) {
+    rows.push([intel('security'), security.security_score, security.grade, security.total_findings,
+      security.files_analyzed, security.ran_at])
+  }
+  if (performance) {
+    rows.push([intel('performanceLabel'), performance.performance_score, performance.grade,
+      performance.total_issues, performance.files_analyzed, performance.ran_at])
+  }
+  if (redis) {
+    rows.push([intel('redisUsage'), redis.redis_health_score, redis.grade, redis.total_issues,
+      redis.total_files, redis.ran_at])
+  }
+  if (health) {
+    const issues = Object.values(health.issues_count).reduce((sum, n) => sum + n, 0)
+    rows.push([intel('healthScore'), health.health_score, undefined, issues, health.total_files, health.timestamp])
+  }
+  if (quality) {
+    rows.push([intel('qualityScore'), quality.overall_score, quality.grade, undefined, undefined, undefined])
+  }
+  if (codeHealth) {
+    rows.push([intel('codeSmellsTitle'), codeHealth.health_score, codeHealth.grade, codeHealth.total_issues,
+      codeHealth.files_analyzed, undefined])
+  }
+  return rows
+}
+
+function breakdownMd(data: IntelligenceScoresExport): string {
+  const sets: Array<[string, Record<string, number> | undefined]> = [
+    [t('analytics.codebase.intelligence.security'), data.security?.severity_breakdown],
+    ['OWASP', data.security?.owasp_breakdown],
+    [t('analytics.codebase.intelligence.performanceLabel'), data.performance?.severity_breakdown],
+    [t('analytics.codebase.intelligence.codeSmellsTitle'), data.code_health?.severity_breakdown],
+  ]
+  const rows = sets.flatMap(([name, counts]) => Object.entries(counts ?? {}).map(([k, n]) => [name, k, n]))
+  return table([x('score'), t('analytics.findings.table.severity'), x('count')], rows)
+}
+
+export function generateScoresMd(data: IntelligenceScoresExport): string {
+  const intel = (key: string, params: Params = {}) => t(`analytics.codebase.intelligence.${key}`, params)
+  let md = `${runLines(data.source_id, data.security?.ran_at ?? data.health?.timestamp, data.source_name)}\n`
+  md += table(
+    [x('score'), x('value'), x('grade'), x('count'), x('filesAnalyzed'), x('ranAt')],
+    scoreRows(data),
+  )
+  md += breakdownMd(data)
+  if (data.suggestions.length) {
+    md += `## ${intel('suggestionsTitle')} (${data.suggestions.length})\n\n`
+    md += table(
+      [t('analytics.findings.table.type'), t('analytics.findings.table.severity'), x('title'), t('analytics.findings.table.message')],
+      data.suggestions.map((s) => [s.type, s.priority, s.title, s.description]),
+    )
+  }
+  if (data.history.length) {
+    md += `## ${intel('analysisHistoryTitle')} (${data.history.length})\n\n`
+    if (data.history_limited) md += `${x('historyLimited', { count: data.history.length })}\n\n`
+    md += table(
+      [x('file'), x('value'), x('count'), x('ranAt')],
+      data.history.map((h) => [h.filename, h.quality_score, h.issues, h.timestamp]),
+    )
+  }
+  if (data.trends.length) {
+    md += `## ${intel('analysisTrendsTitle')}\n\n`
+    md += table(
+      [intel('analysisTrendsDate'), intel('analysisTrendsQuality'), intel('analysisTrendsIssues')],
+      data.trends.map((p) => [p.date, p.quality_score, p.issues_count]),
+    )
+  }
+  return md + data.findings.map(findingsListMd).join('')
+}

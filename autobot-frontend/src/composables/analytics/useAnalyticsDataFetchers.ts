@@ -36,6 +36,7 @@ import { toDeclarationPanelRows } from './declarationPanelRows'
 import { loadProjectRoot } from './projectRoot'
 import { useRunState } from './useRunState'
 import { useStaleResults } from './useStaleResults'
+import { readDependencyRun, type DependencyExport } from './resultExports'
 import { readImportTree } from './importTreeTotal'
 import { runTimed } from '@/composables/api/useTimedNotify'
 import {
@@ -83,12 +84,9 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
     loading: dependencyLoading,
     error: dependencyError,
     load: _loadDependencyTask,
-  } = useTaskLoader<DependencyGraph>(
+  } = useTaskLoader<DependencyExport>(
     `${getApiBase()}/analytics/codebase/analytics/dependencies`,
-    (r) =>
-      r.status === 'success' && r.dependency_data
-        ? (r.dependency_data as unknown as DependencyGraph)
-        : undefined,
+    (r) => readDependencyRun(r, deps.sourceIdParam.value),
   )
 
   const {
@@ -316,17 +314,14 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
 
   const cachedDependenciesEndpoint = useFetchEndpoint<
     { status: string; dependency_data?: unknown },
-    DependencyGraph, string
+    DependencyExport, string
   >(
     {
       path: '/api/analytics/codebase/analytics/dependencies/cached',
       scopeToSource: true, requireSource: true,
       label: 'Cached dependencies endpoint',
-      pickData: (raw) =>
-        raw.status === 'success' && raw.dependency_data
-          ? (raw.dependency_data as DependencyGraph)
-          : null,
-      onSuccess: (d, raw, forSource) => { dependencyData.value = d; staleResults.markFromCached('dependencies', raw, forSource) }, onNoData: (forSource) => { dependencyData.value = null; staleResults.clear('dependencies', forSource) },
+      pickData: (raw) => readDependencyRun(raw, deps.sourceIdParam.value) ?? null,
+      onSuccess: (d, raw, forSource) => { dependencyData.value = { ...d, run: { ...d.run, source_id: forSource } }; staleResults.markFromCached('dependencies', raw, forSource) }, onNoData: (forSource) => { dependencyData.value = null; staleResults.clear('dependencies', forSource) },
     },
     { withSourceId },
   )
