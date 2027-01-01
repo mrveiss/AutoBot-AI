@@ -70,12 +70,12 @@ def _warn_degrade_once(reason: str) -> None:
 def _read_code_window(clone_path: str, file_path: str, line_number: int | None) -> str:
     """Read ±_WINDOW_LINES lines around line_number from clone_path/file_path.
 
-    Returns an empty string when the file is missing or line_number is None, and likewise for a path that is not a
-    plain relative one inside *clone_path* (#12358).
+    *file_path* is relative to *clone_path* or absolute. Returns an empty string when the file is missing or
+    line_number is None, and likewise for a path outside *clone_path* or one with ``..`` (#12358).
     """
     if not clone_path or not file_path or line_number is None:
         return ""
-    if Path(file_path).is_absolute() or ".." in Path(file_path).parts:
+    if ".." in Path(file_path).parts:
         return ""
     full = Path(clone_path) / file_path
     # Bounded read (only up to the window's last line) + errors="replace" so a

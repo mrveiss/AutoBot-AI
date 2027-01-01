@@ -399,10 +399,13 @@ def test_code_window_follows_no_link_out_of_the_checkout(clone_dir: Path, tmp_pa
     assert _read_code_window(str(clone_dir), "src/linked.py", 1) == ""
 
 
-def test_code_window_takes_only_a_plain_path_inside_the_checkout(clone_dir: Path, monkeypatch) -> None:
+def test_code_window_takes_only_a_path_inside_the_checkout(clone_dir: Path, monkeypatch) -> None:
     monkeypatch.chdir(clone_dir)
     checkout = str(clone_dir / "src")
+    outside = clone_dir / "outside.py"
+    outside.write_text("".join(f"line {i}\n" for i in range(1, 11)), encoding="utf-8")
 
-    for file_path in ("../src/app.py", str(clone_dir / "src" / "app.py"), "app.py\x00"):
+    assert "5: line 5" in _read_code_window(checkout, str(clone_dir / "src" / "app.py"), 5)
+    for file_path in ("../src/app.py", str(outside), "app.py\x00"):
         assert _read_code_window(checkout, file_path, 5) == ""
     assert _read_code_window("", "src/app.py", 5) == ""
