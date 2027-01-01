@@ -74,8 +74,10 @@ class SkillPromoter:
             await _run_cmd(["ruff", "check", "--fix", skill_py_path])
         ref = f" (#{issue_ref})" if issue_ref else ""
         msg = f"feat(skills): promote {name} skill to builtin{ref}"
-        await _run_git_must_succeed("add", dest)
-        await _run_git_must_succeed("commit", "-m", msg)
+        # The repository is the one that holds the skill, not whatever folder the process runs in, and the
+        # commit takes this skill's files only, not what else is staged there (#15287).
+        await _run_git_must_succeed("-C", dest, "add", ".")
+        await _run_git_must_succeed("-C", dest, "commit", "-m", msg, "--", ".")
         logger.info("Committed promoted skill: %s", name)
 
 
