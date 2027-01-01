@@ -7,7 +7,8 @@
 The same Silero model and threshold as the scan of a whole recording (``speech_detection``), one model per stream,
 because it keeps state between frames. It is fed 16 kHz mono 16-bit PCM and answers with events; nothing but the
 utterance in hand and a short lead-in before it is kept. It runs on threads of its own, so that a long scan of a
-recording cannot hold up a live stream.
+recording cannot hold up a live stream; a stream's model is loaded on a further thread of its own, so that opening
+one stream does not stall the others.
 """
 
 import asyncio
@@ -42,6 +43,8 @@ SPEECH_START, SPEECH_CANCEL, SPEECH_END = "speech_start", "speech_cancel", "spee
 _live_detection = ThreadPoolExecutor(
     max_workers=env("AUTOBOT_VOICE_INGEST_DETECT_THREADS"), thread_name_prefix="speech-stream"
 )
+#: One: loads take the same lock, so more threads would only wait on it.
+_model_loading = ThreadPoolExecutor(max_workers=1, thread_name_prefix="speech-model-load")
 
 
 @dataclass(frozen=True)
@@ -177,5 +180,5 @@ class SpeechSegmenter:
 
 async def open_live_segmenter(silence_ms: Optional[int]) -> SpeechSegmenter:
     """A segmenter with a model of its own. Raises :class:`~speech_detection.SpeechDetectionUnavailable`."""
-    model = await asyncio.get_running_loop().run_in_executor(_live_detection, speech_detection.new_speech_model)
+    model = await asyncio.get_running_loop().run_in_executor(_model_loading, speech_detection.new_speech_model)
     return SpeechSegmenter(LiveSpeechModel(model), silence_ms)

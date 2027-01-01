@@ -320,8 +320,8 @@ async def recognise_clip(
 ) -> dict | None:
     """The one recognition entry point of ``/transcribe`` and the live audio channel (#22986).
 
-    *previous_language* is None except for a voice turn. *user_id* says whose speech this is: a caller's own speech
-    terms (#20099) are put around the recognition here, and nowhere else.
+    *previous_language* is None except for a voice turn. *user_id* says whose speech this is. Nothing here uses it
+    yet: this is the one place for what is set per caller, such as the speech terms of #20099 (another branch).
 
     *partial*: a guess at speech still going on. It is made on this server or not at all: None when a provider is
     chosen or the model is not loaded.

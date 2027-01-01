@@ -4,6 +4,7 @@
 # Author: mrveiss
 """The rate of live audio, and the places a session takes (#22986)."""
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -48,11 +49,12 @@ def _clock(monkeypatch):
     monkeypatch.setattr(limits, "time", SimpleNamespace(monotonic=clock))  # not the event loop's clock
     monkeypatch.setattr(limits, "LeaderLease", _Leases)
     monkeypatch.setattr(limits, "_open_sessions", 0)
+    monkeypatch.setattr(limits, "_recognitions", {})
     return clock
 
 
 def test_a_burst_is_taken_and_then_audio_keeps_to_the_rate(clock):
-    rate = limits.AudioRate()
+    rate = limits.Allowance(limits.RATE_FACTOR, limits.BURST_SECONDS)
     assert rate.admits(limits.BURST_SECONDS)
     assert not rate.admits(1.0)
     clock.now += 1.0
@@ -109,3 +111,55 @@ async def test_no_answer_is_borne_until_the_place_may_have_lapsed(clock):
     assert await slot.beat() == UNAVAILABLE
     _Leases.answer = [False]
     assert await slot.beat() == TOO_MANY
+
+
+@pytest.mark.parametrize(("heartbeat", "ttl", "used"), [(10, 30, 10), (10, 5, 5 / 3), (1, 30, 1)])
+def test_a_slot_is_renewed_well_within_its_lifetime(monkeypatch, heartbeat, ttl, used):
+    monkeypatch.setattr(limits, "HEARTBEAT_SECONDS", heartbeat)
+    monkeypatch.setattr(limits, "SLOT_TTL_SECONDS", ttl)
+    assert limits.renewal_seconds() == used
+
+
+async def _waiting(release: asyncio.Event, **how) -> asyncio.Task:
+    caller = asyncio.create_task(limits.run_recognition(release.wait, **how))
+    await asyncio.sleep(0)
+    return caller
+
+
+async def _cancel(caller: asyncio.Task) -> None:
+    caller.cancel()
+    await asyncio.gather(caller, return_exceptions=True)
+    for _turn in range(3):
+        await asyncio.sleep(0)
+
+
+@pytest.mark.asyncio
+async def test_a_place_is_held_until_the_work_ends_not_the_wait(monkeypatch):
+    monkeypatch.setattr(limits, "RECOGNITIONS_PER_WORKER", 1)
+    release = asyncio.Event()
+    await _cancel(await _waiting(release, stops_with_caller=False))  # the page left; the thread goes on
+    with pytest.raises(limits.RecognitionsFull):
+        await limits.run_recognition(release.wait, stops_with_caller=False)
+    release.set()
+    for _turn in range(3):
+        await asyncio.sleep(0)
+    assert await limits.run_recognition(release.wait, stops_with_caller=False) is True
+
+
+@pytest.mark.asyncio
+async def test_a_request_to_a_provider_stops_with_its_caller():
+    await _cancel(await _waiting(asyncio.Event(), stops_with_caller=True))
+    assert limits._recognitions == {}
+
+
+@pytest.mark.asyncio
+async def test_a_guess_never_takes_the_last_place(monkeypatch):
+    monkeypatch.setattr(limits, "RECOGNITIONS_PER_WORKER", 2)
+    release = asyncio.Event()
+    guessing = await _waiting(release, stops_with_caller=False, guess=True)
+    assert limits.partial_in_flight()
+    with pytest.raises(limits.RecognitionsFull):
+        await limits.run_recognition(release.wait, stops_with_caller=False, guess=True)
+    release.set()
+    assert await guessing is True
+    assert await limits.run_recognition(release.wait, stops_with_caller=False) is True

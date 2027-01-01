@@ -12,6 +12,7 @@ the route, which is what knows them. Nothing said is written to a log or an audi
 import asyncio
 import time
 from collections.abc import Awaitable, Callable
+from functools import partial
 from typing import Optional
 
 from fastapi import WebSocket, WebSocketDisconnect
@@ -42,6 +43,7 @@ Recognise = Callable[..., Awaitable[Optional[dict]]]
 StillAdmitted = Callable[[], Awaitable[Optional[tuple[int, str]]]]
 
 _NOT_CONFIGURED = ChannelEnding(f"speech.{speech.NOT_CONFIGURED}", 4009)
+_pause = asyncio.sleep  # between two renewals
 
 
 def _wav(pcm: bytes) -> bytes:
@@ -64,7 +66,10 @@ class VoiceAudioSession:
         self._segmenter: Optional[speech_stream.SpeechSegmenter] = None
         self._partials: Optional[PartialGuesses] = None
         self._queue = BoundedEventQueue(limits.PENDING_UTTERANCES, name="voice utterance queue")
-        self._rate = limits.AudioRate()
+        self._audio_rate = limits.Allowance(limits.RATE_FACTOR, limits.BURST_SECONDS)
+        burst = limits.MESSAGES_PER_SECOND * limits.BURST_SECONDS
+        self._message_rate = limits.Allowance(limits.MESSAGES_PER_SECOND, burst)
+        self._external = False
         self._opened_at = time.monotonic()
         self._utterances = 0
         self._audio_bytes = 0
@@ -87,7 +92,7 @@ class VoiceAudioSession:
     async def open(self) -> Optional[ChannelEnding]:
         """Everything before audio is taken: the recogniser, the ``start`` and the speech detector."""
         try:
-            external = await chosen_provider()
+            self._external = await chosen_provider() is not None
         except RecognitionRefused:
             return _NOT_CONFIGURED
         try:
@@ -102,7 +107,7 @@ class VoiceAudioSession:
             self._segmenter = await speech_stream.open_live_segmenter(settings.silence_ms)
         except SpeechDetectionUnavailable:
             return protocol.NO_DETECTOR
-        self._partials = PartialGuesses(self._channel, self._segmenter, self._guess, local=external is None)
+        self._partials = PartialGuesses(self._channel, self._segmenter, self._guess, local=not self._external)
         await self._channel.send(self._ready())
         return None
 
@@ -114,16 +119,31 @@ class VoiceAudioSession:
             "partials": self._partials.enabled,
         }
 
-    async def run(self, slot: limits.SessionSlot) -> ChannelEnding:
-        """Serve until the page leaves, a limit is met or the caller may no longer be served."""
-        tasks = {asyncio.create_task(work) for work in (self._read(), self._recognise_queued(), self._watch(slot))}
+    async def serve(self, slot: limits.SessionSlot) -> ChannelEnding:
+        """Open and run, with the slot renewed and the caller asked about from here to the end."""
+        tasks = {asyncio.create_task(self._watch(slot)), asyncio.create_task(self._open_and_run())}
+        try:
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            return done.pop().result()
+        finally:
+            for task in tasks:
+                task.cancel()
+            if self._partials:  # first: it leaves the process-wide set before anything is waited for
+                await self._partials.close()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def _open_and_run(self) -> ChannelEnding:
+        return await self.open() or await self.run()
+
+    async def run(self) -> ChannelEnding:
+        """Take audio until the page leaves or a limit is met."""
+        tasks = {asyncio.create_task(self._read()), asyncio.create_task(self._recognise_queued())}
         try:
             done, _ = await asyncio.wait(tasks, timeout=limits.MAX_SESSION_SECONDS, return_when=asyncio.FIRST_COMPLETED)
             return done.pop().result() if done else protocol.SESSION_ENDED
         finally:
             for task in tasks:
                 task.cancel()
-            await self._partials.close()  # first: it leaves the process-wide set before anything is waited for
             await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _read(self) -> ChannelEnding:
@@ -131,7 +151,11 @@ class VoiceAudioSession:
             try:
                 message = await self._receive()
             except asyncio.TimeoutError:
+                if self._partials.finals_waiting:  # a page may be silent while it waits for its words
+                    continue
                 return protocol.IDLE
+            if not self._message_rate.admits(1):
+                return protocol.TOO_FAST
             data = message.get("bytes")
             if data is not None:
                 ending = await self._on_audio(data)
@@ -143,7 +167,7 @@ class VoiceAudioSession:
     async def _on_audio(self, data: bytes) -> Optional[ChannelEnding]:
         if not data or len(data) > limits.MAX_FRAME_BYTES or len(data) % 2:
             return protocol.BAD_FRAME
-        if not self._rate.admits(len(data) / speech_stream.PCM_BYTES_PER_SECOND):
+        if not self._audio_rate.admits(len(data) / speech_stream.PCM_BYTES_PER_SECOND):
             return protocol.TOO_FAST
         self._audio_bytes += len(data)
         await self._publish(await self._segmenter.hear(data))
@@ -197,18 +221,23 @@ class VoiceAudioSession:
 
     async def _recognised(self, audio: bytes) -> dict:
         said = self._settings
+        heard = partial(self._recognise, _wav(audio), "audio/wav", said.language, said.hint)
         with transcript_text_withheld():
-            return await self._recognise(
-                _wav(audio), "audio/wav", said.language, said.hint, previous_language=said.previous
+            return await limits.run_recognition(
+                partial(heard, previous_language=said.previous), stops_with_caller=self._external
             )
 
     async def _guess(self, audio: bytes) -> Optional[dict]:
         said = self._settings
-        return await self._recognise(_wav(audio), "audio/wav", said.language, said.hint, partial=True)
+        heard = partial(self._recognise, _wav(audio), "audio/wav", said.language, said.hint, partial=True)
+        return await limits.run_recognition(heard, stops_with_caller=False, guess=True)
 
     async def _final(self, utterance: int, audio: bytes) -> Optional[ChannelEnding]:
         try:
             result = await self._recognised(audio)
+        except limits.RecognitionsFull:
+            record_message_dropped(DROP_NS_QUEUES, DROP_REASON_QUEUE_FULL)
+            await self._error("voice.recognition_behind", utterance)
         except RecognitionRefused as refused:
             if refused.code == speech.NOT_CONFIGURED:
                 return _NOT_CONFIGURED
@@ -225,11 +254,17 @@ class VoiceAudioSession:
     async def _watch(self, slot: limits.SessionSlot) -> ChannelEnding:
         """Renew the slot, and ask again whether the caller may still be served."""
         while True:
-            await asyncio.sleep(limits.HEARTBEAT_SECONDS)
-            if refused := await self._still_admitted():
-                return ChannelEnding("", refused[0])
+            await _pause(limits.renewal_seconds())
             if ending := await slot.beat():
                 return ending
+            if refused := await self._still_admitted():
+                self._drop_queued()
+                return protocol.WITHDRAWN[refused[0]]
+
+    def _drop_queued(self) -> None:
+        """Nothing that waits is recognised for a caller who may no longer be served."""
+        while not self._queue.empty():
+            self._queue.get_nowait()
 
 
 async def serve_audio(websocket: WebSocket, user_id: str, recognise: Recognise, admitted: StillAdmitted) -> dict:
@@ -239,7 +274,7 @@ async def serve_audio(websocket: WebSocket, user_id: str, recognise: Recognise, 
     slot = limits.SessionSlot(user_id)
     ending = None
     try:
-        ending = await slot.take() or await session.open() or await session.run(slot)
+        ending = await slot.take() or await session.serve(slot)
     except PEER_CLOSED_ERRORS as disconnect:
         log_client_disconnect(logger, disconnect, "voice_audio_stream_ws")
     except Exception as exc:  # noqa: BLE001 - the page is told a code, the log the kind

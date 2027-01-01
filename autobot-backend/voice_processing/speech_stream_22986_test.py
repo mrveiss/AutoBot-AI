@@ -8,6 +8,8 @@ The model is a stand-in that calls a loud window speech, so these tests make no 
 heard; the one with the real model gives it silence only.
 """
 
+import threading
+
 import numpy as np
 import pytest
 
@@ -122,3 +124,13 @@ def test_the_silence_is_held_to_its_range(asked, used):
 async def test_the_real_model_finds_nothing_in_silence():
     segmenter = await speech_stream.open_live_segmenter(None)
     assert await segmenter.hear(bytes(speech_stream.PCM_BYTES_PER_SECOND * 2)) == []
+
+
+@pytest.mark.asyncio
+async def test_a_model_is_not_loaded_on_a_thread_that_hears_other_streams(monkeypatch):
+    loaded_on = []
+    load = lambda: loaded_on.append(threading.current_thread().name)  # noqa: E731
+    monkeypatch.setattr(speech_stream.speech_detection, "new_speech_model", load)
+    await speech_stream.open_live_segmenter(None)
+    [name] = loaded_on
+    assert name.startswith("speech-model-load")

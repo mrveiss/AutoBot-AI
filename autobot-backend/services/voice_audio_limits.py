@@ -2,16 +2,20 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""How much the live audio channel takes: frame sizes, the rate of audio, and how many sessions (#22986).
+"""How much the live audio channel takes: messages, audio, sessions and recognitions (#22986).
 
 A user's sessions are counted across worker processes with one lease per slot (``LeaderLease``), renewed while the
 session lasts and released when it ends; a worker that dies frees its slots when their time runs out.
+
+A recognition runs on a thread that cannot be stopped, so its place is held until it ends, whether or not anybody
+still waits for it.
 """
 
 import asyncio
 import time
 import uuid
-from typing import Optional
+from collections.abc import Awaitable, Callable
+from typing import Any, Optional
 
 from autobot_shared.env_registry import env
 from autobot_shared.leader_lease import LeaderLease
@@ -31,27 +35,72 @@ SESSIONS_PER_USER = env("AUTOBOT_VOICE_INGEST_SESSIONS_PER_USER")
 SESSIONS_PER_WORKER = env("AUTOBOT_VOICE_INGEST_SESSIONS_PER_WORKER")
 HEARTBEAT_SECONDS = env("AUTOBOT_VOICE_INGEST_HEARTBEAT_SECONDS")
 SLOT_TTL_SECONDS = env("AUTOBOT_VOICE_INGEST_SLOT_TTL_SECONDS")
+MESSAGES_PER_SECOND = env("AUTOBOT_VOICE_INGEST_MESSAGES_PER_SECOND")
+RECOGNITIONS_PER_WORKER = env("AUTOBOT_VOICE_INGEST_RECOGNITIONS_PER_WORKER")
 
 _SYSTEM_OF_RECORD = system_of_record("voice_audio_session_slot")
 _open_sessions = 0  # of this worker process
 
 
-class AudioRate:
-    """Audio may arrive a little faster than it is spoken, after a burst; not more."""
+_recognitions: "dict[asyncio.Future, bool]" = {}  # in flight in this worker process; True: a partial
 
-    def __init__(self) -> None:
-        self._allowed = float(BURST_SECONDS)
+
+class Allowance:
+    """So much per second, after a burst of *burst*; not more. Used for seconds of audio and for messages."""
+
+    def __init__(self, per_second: float, burst: float) -> None:
+        self._per_second = per_second
+        self._burst = self._allowed = float(burst)
         self._at = time.monotonic()
 
-    def admits(self, seconds: float) -> bool:
-        """Whether *seconds* of audio may be taken now; taken if so."""
+    def admits(self, amount: float) -> bool:
+        """Whether *amount* may be taken now; taken if so."""
         now = time.monotonic()
-        self._allowed = min(float(BURST_SECONDS), self._allowed + (now - self._at) * RATE_FACTOR)
+        self._allowed = min(self._burst, self._allowed + (now - self._at) * self._per_second)
         self._at = now
-        if seconds > self._allowed:
+        if amount > self._allowed:
             return False
-        self._allowed -= seconds
+        self._allowed -= amount
         return True
+
+
+class RecognitionsFull(RuntimeError):
+    """This worker process has as many live recognitions running as it takes."""
+
+
+def _recognition_ended(work: asyncio.Future) -> None:
+    _recognitions.pop(work, None)
+    if not work.cancelled():
+        work.exception()  # retrieved: nobody may be waiting for it any more
+
+
+def partial_in_flight() -> bool:
+    return any(_recognitions.values())
+
+
+async def run_recognition(start: Callable[[], Awaitable[Any]], *, stops_with_caller: bool, guess: bool = False) -> Any:
+    """``start()`` in one of the process's places, held until the work has ended. A *guess* never takes the last one.
+
+    A caller that is cancelled leaves the work to end by itself, unless *stops_with_caller*: a request to a provider
+    can be stopped, an inference thread cannot. Raises :class:`RecognitionsFull`.
+    """
+    if len(_recognitions) >= RECOGNITIONS_PER_WORKER - int(guess):
+        raise RecognitionsFull()
+    work = asyncio.ensure_future(start())  # the task takes the caller's context with it
+    _recognitions[work] = guess
+    work.add_done_callback(_recognition_ended)
+    try:
+        await asyncio.wait([work])  # which, cancelled, leaves the work running
+    except asyncio.CancelledError:
+        if stops_with_caller:
+            work.cancel()
+        raise
+    return work.result()
+
+
+def renewal_seconds() -> float:
+    """How often a session renews its slot: the heartbeat, and never less often than three times in its lifetime."""
+    return min(HEARTBEAT_SECONDS, SLOT_TTL_SECONDS / 3)
 
 
 class SessionSlot:
@@ -91,7 +140,7 @@ class SessionSlot:
     async def _hold(self, lease: LeaderLease) -> Optional[bool]:
         """True held, False another's, None when Redis gave no answer in time."""
         try:
-            return await asyncio.wait_for(lease.hold_or_refresh(), HEARTBEAT_SECONDS)
+            return await asyncio.wait_for(lease.hold_or_refresh(), renewal_seconds())
         except Exception as exc:  # noqa: BLE001 - no answer, whatever the reason
             logger.warning("A live voice session slot could not be asked for: %s", type(exc).__name__)
             return None
@@ -104,7 +153,7 @@ class SessionSlot:
             self._renewed_at = asked_at
         elif state is False:
             return TOO_MANY
-        elif time.monotonic() - self._renewed_at + HEARTBEAT_SECONDS >= SLOT_TTL_SECONDS:
+        elif time.monotonic() - self._renewed_at + renewal_seconds() >= SLOT_TTL_SECONDS:
             return UNAVAILABLE
         return None
 
