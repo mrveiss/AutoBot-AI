@@ -7,15 +7,14 @@
   The row itself opens on click and drags, so nothing clicked here reaches it.
 -->
 <template>
-  <div class="title-cell" @click.stop>
+  <div class="flex items-center justify-between gap-2" @click.stop>
     <BaseButton
       variant="link"
       size="sm"
-      class="title-open"
       :data-row-control="`open:${item.id}`"
       @click="emit('open')"
-    >{{ item.title }}</BaseButton>
-    <span class="row-move">
+    ><span class="block text-start">{{ item.title }}</span></BaseButton>
+    <span class="inline-flex shrink-0 gap-1">
       <!-- aria-disabled, not disabled: focus stays on the button at the first or last row. -->
       <BaseButton
         v-for="move in MOVES"
@@ -24,7 +23,6 @@
         size="xs"
         :data-row-control="`${move.control}:${item.id}`"
         :aria-label="t(move.labelKey, { title: item.title })"
-        :title="t(move.labelKey, { title: item.title })"
         :aria-disabled="busy || !can[move.control] ? 'true' : undefined"
         @click="can[move.control] && emit('move', move.step, `${move.control}:${item.id}`)"
       ><Icon :name="move.icon" aria-hidden="true" /></BaseButton>
@@ -61,23 +59,3 @@ const MOVES = [
 
 const can = computed(() => ({ up: props.canMoveUp, down: props.canMoveDown }))
 </script>
-
-<style scoped>
-.title-cell {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-2);
-}
-
-.title-cell .title-open {
-  justify-content: flex-start;
-  text-align: start;
-}
-
-.row-move {
-  display: inline-flex;
-  flex-shrink: 0;
-  gap: var(--spacing-1);
-}
-</style>

@@ -45,7 +45,7 @@ type View = Awaited<ReturnType<typeof mountView>>
 
 const control = (wrapper: View, key: string) => wrapper.get(`[data-row-control="${key}"]`)
 const el = (wrapper: View, key: string) => control(wrapper, key).element as HTMLButtonElement
-const titles = (wrapper: View) => wrapper.findAll('.title-open').map(b => b.text())
+const titles = (wrapper: View) => wrapper.findAll('[data-row-control^="open:"]').map(b => b.text())
 const detail = (wrapper: View) => wrapper.findComponent({ name: 'WorkItemDetail' })
 const itemReads = () => get.mock.calls.filter(([url]) => String(url).startsWith('/api/llc/work-items/'))
 const announced = () => document.getElementById(LIVE_REGION_ID)?.textContent ?? ''
