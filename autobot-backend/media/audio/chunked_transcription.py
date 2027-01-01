@@ -264,10 +264,14 @@ def by_the_piece(inputs: Any, hear: Callable[[Any], Any]) -> Any:
 
 
 def _joined(energy: AudioEnergy, hear_stretch: Callable[[float, float], Any]) -> Any:
-    """One transcription of the pieces of *energy* that hold speech, with the times on the recording's clock."""
+    """One transcription of the pieces of *energy*, with the times on the recording's clock.
+
+    Only a piece without any sound is left out. The silence floor is not asked: speech recorded at a low level is
+    below it, and a recording heard in one call loses nothing to it (#24558).
+    """
     texts, chunks, language = [], [], "unknown"
     for first, last in plan_pieces(energy):
-        if not holds_speech(energy.levels[first:last]):
+        if not np.any(energy.levels[first:last]):
             continue
         start, end = first * energy.window_seconds, last * energy.window_seconds
         with engine_turns.as_piece():

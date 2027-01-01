@@ -174,6 +174,22 @@ def test_a_90_second_upload_is_joined_with_its_times_on_the_recordings_clock():
 
 
 @pytest.mark.usefixtures("arrived")
+def test_only_a_piece_without_any_sound_is_left_out(monkeypatch):
+    """Speech recorded below the silence floor is heard, as it is in one call."""
+    _short_pieces(monkeypatch)
+    low = np.full(_RATE, chunked_transcription.SILENCE_RMS_THRESHOLD / 2, dtype=np.float32)
+    heard = []
+
+    def model(inputs, **_kwargs):
+        heard.append(float(np.abs(inputs["raw"]).max()))
+        return {"text": "quiet"}
+
+    samples = np.concatenate([low, np.zeros(4 * _RATE, dtype=np.float32), low])
+    assert pipeline.transcribe_array(model, samples, _RATE).text.split() == ["quiet"] * len(heard)
+    assert len(heard) >= 2 and min(heard) > 0
+
+
+@pytest.mark.usefixtures("arrived")
 def test_the_pieces_of_a_recording_on_disk_are_marked_as_pieces(monkeypatch, tmp_path):
     _short_pieces(monkeypatch)
     path = tmp_path / "talk.wav"
