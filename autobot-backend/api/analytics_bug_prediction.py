@@ -225,8 +225,12 @@ def get_suggested_tests(file_path: str, factors: dict[str, float]) -> list[str]:
     return suggestions[:4]
 
 
-async def _git_file_counts(root: Path, what: str, *log_args: str) -> dict[str, int]:
-    """How many of the commits that ``git log <log_args>`` selects name each file, in the clone at ``root``."""
+async def _git_file_counts(root: Path, what: str, *log_args: str) -> dict[str, int] | None:
+    """How many of the commits that ``git log <log_args>`` selects name each file, in the clone at ``root``.
+
+    ``{}`` when git refuses, as it does for a source without a repository. ``None`` when it did not finish:
+    the counts are unknown, not zero.
+    """
     try:
         # quotepath off: a name outside ASCII is printed as it is, so it matches the file on disk.
         proc = await start_git(
@@ -238,7 +242,7 @@ async def _git_file_counts(root: Path, what: str, *log_args: str) -> dict[str, i
         except asyncio.TimeoutError:
             await kill_and_reap(proc, bounded=True)
             logger.warning("Git %s command timed out", what)
-            return {}
+            return None
 
         if proc.returncode != 0:
             return {}
@@ -247,16 +251,16 @@ async def _git_file_counts(root: Path, what: str, *log_args: str) -> dict[str, i
 
     except Exception as e:
         logger.warning("Failed to get git %s: %s", what, e)
-        return {}
+        return None
 
 
-async def get_git_bug_history(root: Path) -> dict[str, int]:
+async def get_git_bug_history(root: Path) -> dict[str, int] | None:
     """Per file, the commits of the last year whose message names a fix, bug, error or issue (#18030)."""
     words = ("--grep=fix", "--grep=bug", "--grep=error", "--grep=issue")
     return await _git_file_counts(root, "bug history", "--since=1 year ago", "--regexp-ignore-case", *words)
 
 
-async def get_file_change_frequency(root: Path) -> dict[str, int]:
+async def get_file_change_frequency(root: Path) -> dict[str, int] | None:
     """Get change frequency for files in the last 90 days, in the clone at ``root``."""
     return await _git_file_counts(root, "change frequency", "--since=90 days ago")
 
@@ -370,6 +374,7 @@ async def _store_prediction_history(
     risk_distribution: Dict[str, int],
     analyzed_files: List[Dict[str, Any]],
     file_set: str = CODE_FILE_SET,
+    history_read: bool = True,
 ) -> bool:
     """
     Store a prediction snapshot for trend tracking.
@@ -383,6 +388,7 @@ async def _store_prediction_history(
         high_risk_count: Number of files with risk score >= 60
         risk_distribution: Dict mapping risk levels to file counts
         analyzed_files: List of analyzed file dicts with risk_score
+        history_read: False when Git did not finish, so the scores lack its factors
 
     Returns:
         True if stored successfully, False otherwise
@@ -401,6 +407,7 @@ async def _store_prediction_history(
         snapshot = prediction_snapshot(
             timestamp, total_files, len(analyzed_files), high_risk_count, risk_distribution, avg_risk, file_set
         )
+        snapshot["history_read"] = history_read
 
         # Persist to Redis sorted set and trim old entries
         await _persist_prediction_to_redis(
@@ -626,15 +633,18 @@ def _analyze_single_file(
     return _build_file_risk_dict(rel_path, risk_score, factors, bug_count)
 
 
-async def _judge_files(source_id: str, include_pattern: str | None, limit: int | None) -> tuple[list, int]:
-    """Every matching file of the source (or the first ``limit``) judged, and how many match in all."""
+async def _judge_files(source_id: str, include_pattern: str | None, limit: int | None) -> tuple[list, int, bool]:
+    """Every matching file of the source (or the first ``limit``) judged, how many match in all, and
+    whether the Git history was read; if not, its factors count as zero."""
     root = await scan_root(source_id)
     bug_history, change_freq, (files, total_files) = await asyncio.gather(
         get_git_bug_history(root),
         get_file_change_frequency(root),
         run_in_analytics_executor(find_files, root, include_pattern, limit),
     )
-    return await _analyze_files_parallel(files, root, change_freq, bug_history), total_files
+    history_read = bug_history is not None and change_freq is not None
+    judged = await _analyze_files_parallel(files, root, change_freq or {}, bug_history or {})
+    return judged, total_files, history_read
 
 
 async def _queued_full_result(source_id: str) -> dict | None:
@@ -653,7 +663,8 @@ async def _all_files_judged(source_id: str, include_pattern: str | None) -> tupl
         stored = await _queued_full_result(source_id)
     if stored:
         return stored["files"], stored["total_files"]
-    return await _judge_files(source_id, include_pattern, None)
+    judged, total_files, _ = await _judge_files(source_id, include_pattern, None)
+    return judged, total_files
 
 
 async def _safe_store_prediction_history(
@@ -663,6 +674,7 @@ async def _safe_store_prediction_history(
     risk_distribution: Dict[str, int],
     analyzed_files: List[Dict[str, Any]],
     file_set: str = CODE_FILE_SET,
+    history_read: bool = True,
 ) -> None:
     """
     Wrapper for fire-and-forget prediction history storage with error logging.
@@ -678,6 +690,7 @@ async def _safe_store_prediction_history(
             risk_distribution=risk_distribution,
             analyzed_files=analyzed_files,
             file_set=file_set,
+            history_read=history_read,
         )
     except Exception as e:
         logger.error("Background prediction history storage failed: %s", e, exc_info=True)
@@ -691,7 +704,7 @@ async def _run_bug_analysis(
     Issue #1341: Extracted from predict_bug_risk_for_codebase to keep endpoint under
     65-line limit. Ref: predict_bug_risk_for_codebase. Scans only the clone of ``source_id`` (#18030).
     """
-    analyzed_files, total_files = await _judge_files(source_id, include_pattern, limit)
+    analyzed_files, total_files, history_read = await _judge_files(source_id, include_pattern, limit)
     if not analyzed_files:
         return no_data_response(no_files_message(include_pattern), files=[], summary={})
 
@@ -711,6 +724,7 @@ async def _run_bug_analysis(
             risk_distribution=risk_dist,
             analyzed_files=analyzed_files,
             file_set=include_pattern or CODE_FILE_SET,
+            history_read=history_read,
         )
     )
 
@@ -721,7 +735,7 @@ async def _run_bug_analysis(
         "high_risk_count": high_risk,
         "files": analyzed_files[:limit],
         "from_cache": False,
-        "whole_source": include_pattern is None and limit is None,
+        "whole_source": include_pattern is None and limit is None and history_read,
     }
 
 
@@ -924,6 +938,7 @@ async def get_file_risk(
             get_file_change_frequency(root),
             asyncio.to_thread(path.stat),
         )
+        bug_history, change_freq = bug_history or {}, change_freq or {}
 
         factors = {
             "complexity": complexity,
@@ -1173,7 +1188,7 @@ async def get_prediction_summary(
     """
     await scan_root(source_id)  # 404 for a source with no checkout, not a swallowed no_data
     try:
-        analyzed_files, total_files = await _judge_files(source_id, include_pattern, limit)
+        analyzed_files, total_files, _ = await _judge_files(source_id, include_pattern, limit)
         if not analyzed_files:
             return no_data_response(no_files_message(include_pattern), files=[], summary={})
 

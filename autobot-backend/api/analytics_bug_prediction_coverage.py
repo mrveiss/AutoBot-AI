@@ -110,15 +110,17 @@ def trend_data_points(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _is_partial(entry: dict[str, Any]) -> bool:
+    if not entry.get("history_read", True):
+        return True
     return "analyzed_files" in entry and entry["analyzed_files"] < entry.get("total_files", 0)
 
 
 def comparable_history(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The entries a trend can compare: complete runs over the same files as the newest complete one.
 
-    A run that stopped at a limit, or lost a file, says nothing about the source as a whole.  An
-    entry from before ``file_set`` was stored says nothing about its files, so it is compared only
-    with other such entries.
+    A run that stopped at a limit, lost a file or did not get the Git history says nothing about the
+    source as a whole.  An entry from before ``file_set`` was stored says nothing about its files, so
+    it is compared only with other such entries.
     """
     complete = [entry for entry in history if not _is_partial(entry)]
     if not complete:

@@ -61,7 +61,7 @@ class _Stored(PagedCollection):
 
     def __init__(self, paths=FILES):
         rows = [_row(path, line) for path in paths for line in range(1, PER_FILE + 1)]
-        super().__init__([(f"id{i}", row, "d") for i, row in enumerate(rows)], filter_where=False)
+        super().__init__([(f"id{i}", row, "d") for i, row in enumerate(rows)])
 
 
 async def _complete_run(run_id):

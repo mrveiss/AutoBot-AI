@@ -24,6 +24,7 @@ from api.analytics_bug_prediction_coverage import find_files, prediction_snapsho
 from api.analytics_bug_prediction_scope import scan_root, scoped_key
 from api.codebase_analytics.endpoints import shared
 from api.source_scope import source_scoped_prefix
+from autobot_shared.eventually import eventually
 from autobot_shared.paths import scrubbed_git_env
 from autobot_shared.status_enums import Severity
 
@@ -400,6 +401,39 @@ def test_a_run_that_stopped_at_a_limit_is_a_point_and_no_part_of_the_trend():
     assert mod._calculate_trend_metrics([limited])["summary"]["overall_average_risk"] is None
 
 
+@pytest.mark.asyncio
+async def test_a_run_whose_git_did_not_finish_is_no_whole_run_and_no_part_of_the_trend(large_source):
+    with (
+        patch.object(mod, "get_git_bug_history", AsyncMock(return_value=None)),
+        patch.object(mod, "_persist_prediction_to_redis", AsyncMock()) as persist,
+        patch.object(mod, "get_redis_client", MagicMock()),
+    ):
+        result = await mod._run_bug_analysis("src-1")
+        await eventually(lambda: persist.await_count == 1)
+    entry = persist.await_args.args[2]
+    full = prediction_snapshot(datetime(2027, 1, 2, tzinfo=timezone.utc), _FILES, _FILES, 0, {}, 50.0)
+
+    metrics = mod._calculate_trend_metrics([full, entry])
+
+    assert result["files"] and result["whole_source"] is False
+    assert len(metrics["data_points"]) == 2
+    assert (metrics["summary"]["data_point_count"], metrics["summary"]["overall_average_risk"]) == (1, 50.0)
+
+
+@pytest.mark.asyncio
+async def test_a_git_that_does_not_finish_is_unknown_and_one_that_refuses_is_empty(tmp_path):
+    proc = MagicMock(returncode=128, communicate=AsyncMock(return_value=(b"", b"")))
+    with (
+        patch.object(mod, "start_git", AsyncMock(return_value=proc)),
+        patch.object(mod, "kill_and_reap", AsyncMock()) as stopped,
+    ):
+        assert await mod.get_git_bug_history(tmp_path) == {}
+        proc.communicate = AsyncMock(side_effect=asyncio.TimeoutError)
+        assert await mod.get_git_bug_history(tmp_path) is None
+
+    stopped.assert_awaited_once()
+
+
 def _git(root, *args):
     subprocess.run(
         ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
@@ -446,7 +480,7 @@ async def test_high_risk_takes_a_queued_run_of_the_whole_source(large_source):
     with (
         patch.object(mod, "get_latest_task_result", AsyncMock(return_value=latest)),
         patch.object(mod, "predates_last_sync", AsyncMock(return_value=False)),
-        patch.object(mod, "_judge_files", AsyncMock(return_value=([], 0))) as judge,
+        patch.object(mod, "_judge_files", AsyncMock(return_value=([], 0, True))) as judge,
     ):
         taken = await mod._all_files_judged("src-1", None)
         judge.assert_not_awaited()
