@@ -3,7 +3,7 @@
  * ConnectorHistoryPanel — per-connector sync history + live progress indicator.
  *
  * Issue #8149: shows past syncs with status badges, duration, source counts,
- * expandable per-source errors, and a live progress bar while a sync is
+ * expandable per-source errors and warnings (#24337), and a live progress bar while a sync is
  * in-flight (polls every 5s, stops on terminal status).
  */
 
@@ -99,9 +99,15 @@ const progressPercent = computed(() => {
 })
 
 function errorList(entry: ConnectorHistoryEntry): string[] {
-  if (!entry.errors) return []
-  if (Array.isArray(entry.errors)) return entry.errors
-  return []
+  return Array.isArray(entry.errors) ? entry.errors : []
+}
+
+function warningList(entry: ConnectorHistoryEntry): string[] {
+  return Array.isArray(entry.warnings) ? entry.warnings : []
+}
+
+function hasDetails(entry: ConnectorHistoryEntry): boolean {
+  return errorList(entry).length + warningList(entry).length > 0
 }
 
 const DURATION_OPTIONS = { style: 'secondsCompact' } as const
@@ -110,8 +116,8 @@ const DURATION_OPTIONS = { style: 'secondsCompact' } as const
 <template>
   <div class="history-panel">
     <div class="panel-header">
-      <h3 class="panel-title">Sync History</h3>
-      <button class="close-btn" aria-label="Close" @click="emit('close')">✕</button>
+      <h3 class="panel-title">{{ t('knowledge.connectors.history.title') }}</h3>
+      <button class="close-btn" :aria-label="t('common.close')" @click="emit('close')">✕</button>
     </div>
 
     <BaseAlert v-if="pollFailed" variant="error" data-testid="job-status-failed">
@@ -124,23 +130,26 @@ const DURATION_OPTIONS = { style: 'secondsCompact' } as const
     <!-- Live job progress -->
     <div v-if="isPolling || (jobState && (jobState.status === 'starting' || jobState.status === 'running'))" class="live-job">
       <div class="live-header">
-        <BaseBadge variant="warning" size="xs">Running</BaseBadge>
+        <BaseBadge variant="warning" size="xs">{{ t('knowledge.connectors.history.running') }}</BaseBadge>
         <span class="live-worker">{{ jobState?.worker_id }}</span>
       </div>
       <div class="progress-bar-track" role="progressbar" :aria-valuenow="progressPercent" aria-valuemin="0" aria-valuemax="100">
         <div class="progress-bar-fill" :style="{ width: progressPercent + '%' }" />
       </div>
       <div class="live-counts">
-        {{ jobState?.sources_done ?? 0 }} / {{ jobState?.status === 'running' ? jobState.sources_total : '?' }} sources
+        {{ t('knowledge.connectors.history.sources', {
+          done: jobState?.sources_done ?? 0,
+          total: jobState?.status === 'running' ? jobState.sources_total : '?',
+        }) }}
         <span v-if="jobState && jobState.sources_failed > 0" class="failed-count">
-          ({{ jobState.sources_failed }} failed)
+          ({{ t('knowledge.connectors.history.failedSources', { count: jobState.sources_failed }) }})
         </span>
       </div>
     </div>
 
     <!-- History list -->
-    <div v-if="historyLoading" class="loading-state">Loading…</div>
-    <div v-else-if="history.length === 0" class="empty-state">No sync history yet.</div>
+    <div v-if="historyLoading" class="loading-state">{{ t('knowledge.connectors.loadingHistory') }}</div>
+    <div v-else-if="history.length === 0" class="empty-state">{{ t('knowledge.connectors.noSyncHistory') }}</div>
     <ul v-else class="history-list">
       <li
         v-for="(entry, idx) in history"
@@ -148,7 +157,7 @@ const DURATION_OPTIONS = { style: 'secondsCompact' } as const
         class="history-row"
         :class="{ expanded: expandedRows.has(idx) }"
       >
-        <div class="row-main" @click="errorList(entry).length > 0 && toggleRow(idx)">
+        <div class="row-main" @click="hasDetails(entry) && toggleRow(idx)">
           <BaseBadge :variant="statusVariant(entry.status)" size="xs">
             {{ entry.status ?? '?' }}
           </BaseBadge>
@@ -158,19 +167,44 @@ const DURATION_OPTIONS = { style: 'secondsCompact' } as const
             +{{ entry.added ?? 0 }} ~{{ entry.updated ?? 0 }} -{{ entry.deleted ?? 0 }}
           </span>
           <span class="row-sources" v-if="entry.sources_total">
-            {{ entry.sources_done ?? 0 }}/{{ entry.sources_total }} src
+            {{ t('knowledge.connectors.history.sources', { done: entry.sources_done ?? 0, total: entry.sources_total }) }}
           </span>
-          <span
-            v-if="errorList(entry).length > 0"
-            class="row-errors"
-            :title="'Click to expand ' + errorList(entry).length + ' errors'"
+          <BaseButton
+            v-if="hasDetails(entry)"
+            variant="ghost"
+            size="xs"
+            data-testid="history-details-toggle"
+            :aria-expanded="expandedRows.has(idx)"
+            @click.stop="toggleRow(idx)"
           >
-            {{ errorList(entry).length }} err
-          </span>
+            <span v-if="errorList(entry).length > 0" class="row-errors">
+              {{ t('knowledge.connectors.history.errorCount', { count: errorList(entry).length }) }}
+            </span>
+            <span v-if="warningList(entry).length > 0" class="ms-2 font-mono text-[var(--warn-fg)] underline decoration-dotted">
+              {{ t('knowledge.connectors.history.warningCount', { count: warningList(entry).length }) }}
+            </span>
+          </BaseButton>
         </div>
-        <ul v-if="expandedRows.has(idx) && errorList(entry).length > 0" class="error-list">
-          <li v-for="(err, ei) in errorList(entry)" :key="ei" class="error-item">{{ err }}</li>
-        </ul>
+        <template v-if="expandedRows.has(idx)">
+          <div v-if="errorList(entry).length > 0" data-testid="history-errors">
+            <h4 class="m-0 px-3 pt-2 text-xs font-semibold">{{ t('knowledge.connectors.history.errorsHeading') }}</h4>
+            <ul class="error-list">
+              <li v-for="(err, ei) in errorList(entry)" :key="ei" class="error-item">{{ err }}</li>
+            </ul>
+          </div>
+          <div v-if="warningList(entry).length > 0" data-testid="history-warnings">
+            <h4 class="m-0 px-3 pt-2 text-xs font-semibold">{{ t('knowledge.connectors.history.warningsHeading') }}</h4>
+            <ul class="m-0 flex max-h-30 list-none flex-col gap-1 overflow-y-auto border-t border-[var(--border-default)] bg-[var(--color-warning-bg)] px-3 py-2">
+              <li
+                v-for="(warning, wi) in warningList(entry)"
+                :key="wi"
+                class="break-all font-mono text-xs leading-snug text-[var(--warn-fg)]"
+              >
+                {{ warning }}
+              </li>
+            </ul>
+          </div>
+        </template>
       </li>
     </ul>
   </div>

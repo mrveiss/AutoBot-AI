@@ -16,9 +16,10 @@
  * per-call patterns established in #5208 + #5235.
  */
 
-import { computed, ref, reactive } from 'vue'
+import { ref, reactive, computed } from 'vue'
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
 import { runTimed } from '@/composables/api/useTimedNotify'
+import { useCrossLanguageScan } from './useCrossLanguageScan'
 import { createLogger } from '@/utils/debugUtils'
 import type {
   UseCodeIntelAnalysisDeps,
@@ -36,6 +37,15 @@ interface CrossLanguageSummaryRaw {
   status: string
   summary?: Record<string, unknown>
   message?: string
+  running_task_id?: string | null
+  last_run_problem?: 'failed' | 'timed_out' | 'unfinished' | null
+}
+
+/** One followed scan: whether it may still write on the panel, and how its task ended. */
+interface ScanRun {
+  replaced: () => boolean
+  elsewhere: () => boolean
+  problem: string
 }
 
 function _mapCrossLanguageSummary(
@@ -66,6 +76,7 @@ function _mapCrossLanguageSummary(
     api_contract_mismatches: [] as unknown[],
     pattern_matches: [] as unknown[],
     analysis_time_ms: perf?.analysis_time_ms || 0,
+    incomplete: (summary.incomplete as string[] | undefined) || [],
   }
 }
 
@@ -108,6 +119,18 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
     semanticMatches: false,
   })
 
+  // --- The scan task (#22612) ----------------------------------------------
+
+  const scan = useCrossLanguageScan(withSourceId)
+  const scanning = ref(false)
+  const scanError = ref('')
+  let runningTaskId: string | null = null
+  let endedTaskId: string | null = null
+  let tracking: { source: string; done: Promise<unknown> } | null = null
+  let latestRun = 0
+  let scanLost = false // the shown scan error says only that the state is not known
+  const lastRunProblem = ref<CrossLanguageSummaryRaw['last_run_problem']>(null)
+
   // --- Summary endpoint (#5253) --------------------------------------------
 
   const summaryEndpoint = useFetchEndpoint<
@@ -118,8 +141,11 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
       path: '/api/analytics/codebase/cross-language/summary',
       scopeToSource: true,
       requireSource: true,
-      pickData: (r) =>
-        r.status === 'success' && r.summary ? r.summary : null,
+      pickData: (r) => {
+        runningTaskId = r.running_task_id ?? null
+        lastRunProblem.value = r.last_run_problem ?? null
+        return r.status === 'success' && r.summary ? r.summary : null
+      },
       onNoData: () => {
         crossLanguageAnalysis.value = null
         logger.info('Cross-language analysis: No cached data available')
@@ -134,8 +160,30 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
   )
 
   const loadingDetails = ref(false)
-  const loadingCrossLanguage = computed(() => summaryEndpoint.loading.value || loadingDetails.value)
-  const crossLanguageError = summaryEndpoint.error
+  const loadingCrossLanguage = computed(
+    () => scanning.value || summaryEndpoint.loading.value || loadingDetails.value,
+  )
+  /** What the panel says about a scan that ended without a result. */
+  const scanProblem = (outcome: 'failed' | 'timedOut' | 'forbidden' | 'lost'): string => {
+    if (outcome === 'lost') return t('analytics.codebase.crossLanguage.scanLost')
+    if (outcome === 'forbidden') return t('common.permissionDenied.message')
+    const failed = t('analytics.codebase.crossLanguage.scanFailed')
+    return outcome === 'timedOut' ? `${failed} (${t('systemStatus.state.timeout')})` : failed
+  }
+
+  /** A run that ended badly while nobody followed it (the summary says which). */
+  const lastRunText = computed(() => {
+    if (scanning.value || !lastRunProblem.value) return ''
+    if (lastRunProblem.value === 'unfinished') return t('analytics.codebase.crossLanguage.scanUnfinished')
+    return scanProblem(lastRunProblem.value === 'timed_out' ? 'timedOut' : 'failed')
+  })
+  const readError = computed(() =>
+    summaryEndpoint.error.value
+      ? t('analytics.codebase.sectionLoadFailed', { error: summaryEndpoint.error.value })
+      : '',
+  )
+  /** A full sentence in every case: the panel shows it as it is. */
+  const crossLanguageError = computed(() => scanError.value || readError.value || lastRunText.value)
 
   const fillDetails = async (analysis: CrossLanguageAnalysisResult) => {
     try {
@@ -203,15 +251,31 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
     }
   }
 
+  /** Reads the stored result; a failed read is thrown, and shows through `crossLanguageError`. */
+  const readSummary = async () => {
+    // A failed scan belongs to the source it ran for, not to the one read now.
+    if (tracking?.source !== withSourceId('')) scanError.value = ''
+    runningTaskId = null // the next summary names its own
+    lastRunProblem.value = null
+    await summaryEndpoint.load()
+    if (summaryEndpoint.error.value) {
+      throw new Error(summaryEndpoint.error.value)
+    }
+    if (scanLost) scanError.value = '' // this read says what the state is
+    if (summaryEndpoint.data.value) await showSummary(summaryEndpoint.data.value)
+  }
+
+  /** A run started elsewhere, or before a reload: show it and follow it. */
+  const followRunning = () => {
+    if (runningTaskId && runningTaskId !== endedTaskId) {
+      const taskId = runningTaskId
+      void trackScan(async () => taskId)
+    }
+  }
+
   const getCrossLanguageAnalysis = () =>
     runTimed(
-      async () => {
-        await summaryEndpoint.load()
-        if (summaryEndpoint.error.value) {
-          throw new Error(summaryEndpoint.error.value)
-        }
-        if (summaryEndpoint.data.value) await showSummary(summaryEndpoint.data.value)
-      },
+      readSummary,
       async (_result, responseTime) => {
         if (!summaryEndpoint.data.value) return // no-data path already logged
         const issues = summaryEndpoint.data.value.issues as
@@ -236,23 +300,23 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
           'error',
         )
       },
-    )
+    ).then(followRunning)
 
   // --- Run full analysis (POST) --------------------------------------------
 
   interface AnalyzeScanRaw {
     status: string
-    message?: string
+    task_id?: string
   }
 
-  const runAnalyzeEndpoint = useFetchEndpoint<AnalyzeScanRaw, true>(
+  const runAnalyzeEndpoint = useFetchEndpoint<AnalyzeScanRaw, string>(
     {
       path: '/api/analytics/codebase/cross-language/analyze',
       method: 'POST',
       scopeToSource: true,
       requireSource: true,
       body: () => ({ use_llm: true, use_cache: true }),
-      pickData: (r) => (r.status === 'success' ? true : null),
+      pickData: (r) => r.task_id ?? null,
       onResponse: async (response) => {
         const text = await response.text().catch(() => '')
         return `Status ${response.status}${text ? `: ${text}` : ''}`
@@ -262,54 +326,88 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
     { withSourceId },
   )
 
-  const runCrossLanguageAnalysis = () =>
-    runTimed(
-      async () => {
-        await runAnalyzeEndpoint.load()
-        if (runAnalyzeEndpoint.error.value) {
-          throw new Error(runAnalyzeEndpoint.error.value)
-        }
-        if (!runAnalyzeEndpoint.data.value) {
-          throw new Error('Analysis failed')
-        }
-      },
-      async (_result, responseTime) => {
-        notify(
-          t('analytics.codebase.notify.crossLanguageScanComplete', {
-            time: responseTime,
-          }),
-          'success',
-        )
-        await getCrossLanguageAnalysis()
-      },
-      (message, responseTime) => {
-        notify(
-          t('analytics.codebase.notify.crossLanguageScanFailed', {
-            error: message,
-            time: responseTime,
-          }),
-          'error',
-        )
-      },
-    )
-
-  // #24631: a full scan shows that it runs and is not started a second time.
-  const loadingFullScan = ref(false)
-  const startFullScan = async () => {
-    if (loadingFullScan.value) return
-    loadingFullScan.value = true
-    try {
-      return await runCrossLanguageAnalysis()
-    } finally {
-      loadingFullScan.value = false
+  const startScan = async (): Promise<string> => {
+    await runAnalyzeEndpoint.load()
+    const taskId = runAnalyzeEndpoint.data.value
+    if (runAnalyzeEndpoint.error.value || !taskId) {
+      throw new Error(
+        runAnalyzeEndpoint.error.value || t('analytics.codebase.crossLanguage.scanFailed'),
+      )
     }
+    return taskId
   }
+
+  const newScanRun = (source: string): ScanRun => {
+    const number = ++latestRun
+    // A scan writes on the panel only while it is the latest one and its source is still read.
+    return { replaced: () => number !== latestRun, elsewhere: () => withSourceId('') !== source, problem: '' }
+  }
+
+  const showScanStarting = () => {
+    scanning.value = true
+    scanError.value = ''
+    scanLost = false
+    lastRunProblem.value = null
+  }
+
+  /** Follow the task *begin* names; throws when it ended without a result. */
+  const followScan = async (run: ScanRun, begin: () => Promise<string>) => {
+    const taskId = await begin()
+    if (run.replaced() || run.elsewhere()) return 'stopped' as const
+    const outcome = await scan.follow(taskId)
+    scanLost = outcome === 'lost' // its task may still run: a later read follows it again
+    if (outcome !== 'stopped' && !scanLost) endedTaskId = taskId
+    if (outcome === 'stopped' || outcome === 'completed') return outcome
+    run.problem = scanProblem(outcome)
+    throw new Error(run.problem)
+  }
+
+  const onScanEnded = async (run: ScanRun, outcome: 'completed' | 'stopped', time: number) => {
+    if (!run.replaced()) scanning.value = false // not when another source's scan replaced this one
+    if (outcome === 'stopped') return
+    notify(t('analytics.codebase.notify.crossLanguageScanComplete', { time }), 'success')
+    await getCrossLanguageAnalysis()
+  }
+
+  const onScanFailed = (run: ScanRun, error: string, time: number) => {
+    if (run.replaced()) return
+    scanning.value = false
+    if (run.elsewhere()) return
+    scanError.value = run.problem || t('analytics.codebase.crossLanguage.scanFailed')
+    notify(t('analytics.codebase.notify.crossLanguageScanFailed', { error, time }), 'error')
+  }
+
+  /** Show the scan as running until its task ends; a failed or lost one stays on screen. */
+  const trackScan = (begin: () => Promise<string>): Promise<unknown> => {
+    // Asked again while this source's scan runs ("Analyze all" during a scan): the same one.
+    const source = withSourceId('')
+    if (scanning.value && tracking?.source === source) return tracking.done
+    const run = newScanRun(source)
+    showScanStarting()
+    const done = runTimed(
+      () => followScan(run, begin),
+      (outcome, time) => onScanEnded(run, outcome, time),
+      (message, time) => onScanFailed(run, message, time),
+    )
+    tracking = { source, done }
+    return done
+  }
+
+  const runCrossLanguageAnalysis = () => trackScan(startScan)
+
+  /** The panel's Retry: a scan that failed is run again, else the results are re-read. */
+  const retryCrossLanguage = () =>
+    scanError.value || lastRunProblem.value ? runCrossLanguageAnalysis() : getCrossLanguageAnalysis()
 
   // The stored result without a toast, for Refresh All.
   const loadStoredCrossLanguage = async () => {
-    await summaryEndpoint.load()
-    if (summaryEndpoint.error.value || !summaryEndpoint.data.value) return
-    await showSummary(summaryEndpoint.data.value)
+    try {
+      await readSummary()
+    } catch (error: unknown) {
+      logger.warn('Cross-language result could not be read:', error) // the panel says so
+      return
+    }
+    followRunning()
   }
 
   const getCrossLanguageSeverityClass = (severity: string): string => {
@@ -333,8 +431,9 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
     crossLanguageError,
     expandedCrossLanguageGroups,
     getCrossLanguageAnalysis,
-    runCrossLanguageAnalysis: startFullScan,
-    loadingFullScan,
+    runCrossLanguageAnalysis,
+    retryCrossLanguage,
+    loadingFullScan: scanning,
     loadStoredCrossLanguage,
     getCrossLanguageSeverityClass,
   }

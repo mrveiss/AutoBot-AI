@@ -109,6 +109,9 @@ class TestFetchKbCoreStats:
 # ---------------------------------------------------------------------------
 
 
+_RUN = {"attempts": 2, "running": False, "complete": False, "ended_at": None, "another_attempt_follows": True}
+
+
 class TestBothEndpointsShareSameSource:
     """Patch fetch_kb_core_stats and assert both endpoint code-paths call it.
 
@@ -128,6 +131,8 @@ class TestBothEndpointsShareSameSource:
             patch("api.knowledge.fetch_kb_core_stats", fetch_mock),
             patch("api.knowledge.get_or_create_knowledge_base", AsyncMock(return_value=kb)),
             patch("api.knowledge.RAG_AVAILABLE", False),
+            patch("api.knowledge.doc_index_run_status", AsyncMock(return_value=_RUN)),
+            patch("api.knowledge.quality_figures", AsyncMock(return_value={})),
         ):
             from api.knowledge import get_knowledge_stats
 
@@ -135,9 +140,10 @@ class TestBothEndpointsShareSameSource:
             mock_req = MagicMock()
             mock_req.app = MagicMock()
 
-            await get_knowledge_stats(admin_check=True, req=mock_req)
+            response = await get_knowledge_stats(current_user={"role": "admin"}, req=mock_req)
 
         fetch_mock.assert_called_once_with(kb)
+        assert response.doc_index_run.model_dump() == _RUN
 
     @pytest.mark.asyncio
     async def test_get_health_dashboard_calls_fetch_kb_core_stats(self):

@@ -206,7 +206,7 @@
         :analysis="crossLanguageAnalysis"
         :loading="loadingCrossLanguage"
         :error="crossLanguageError"
-        @refresh="getCrossLanguageAnalysis"
+        @refresh="retryCrossLanguage" @read-again="getCrossLanguageAnalysis"
         @run-full-scan="runCrossLanguageAnalysis" :scanning="loadingFullScan" :blocked-reason="canRunSourceScan ? '' : $t('analytics.codebase.impact.needsSource')"
         @export="(fmt: string) => exportSection('cross-language', fmt as 'md' | 'json')"
       />
@@ -668,7 +668,7 @@ const {
   loadingCrossLanguage,
   crossLanguageError,
   getCrossLanguageAnalysis,
-  runCrossLanguageAnalysis, loadStoredCrossLanguage, loadingFullScan,
+  runCrossLanguageAnalysis, retryCrossLanguage, loadStoredCrossLanguage, loadingFullScan,
   canRunSourceScan, canRunBugPrediction, canRunEnvironmentAnalysis, canRunOwnershipAnalysis,
   codeIntelHealthScoreLoading, codeIntelHealthScoreError, codeIntelQualityScoreLoading, codeIntelQualityScoreError, securityFindingsError, performanceFindingsError, redisOptimizationsError, fileScanError, fileScanRunning, retryCodeIntelligence, codeIntelFileScopes,
   codeSmellsRunFindings, codeSmellsRunError, codeSmellsReport, codeHealthScoreError,
@@ -855,12 +855,9 @@ const runFullAnalysis = async () => {
         }
       },
     },
-    {
-      id: 'crossLanguage',
-      label: t('analytics.codebase.scans.crossLanguage'),
-      run: () => runCrossLanguageAnalysis(),
-    },
   ])
+  // A background task, so not a counted step: the panel shows how it ends. Not started after Stop.
+  if (!scanRunner.cancelled.value) void runCrossLanguageAnalysis()
   reportScanRun(scanRunner)
   if (scanRunner.failedCount.value > 0) {
     const failedNames = scanRunner.results.value

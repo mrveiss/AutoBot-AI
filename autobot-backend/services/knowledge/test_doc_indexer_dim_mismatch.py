@@ -162,6 +162,13 @@ def _existing(model: str, dim: int) -> _FakeCollection:
     return _FakeCollection(_COLLECTION, meta)
 
 
+@pytest.fixture(autouse=True)
+def _hash_file(tmp_path):
+    """The handler tries the hash file before it deletes the collection (#24613)."""
+    with patch(f"{_MODULE}.HASH_CACHE_FILE", tmp_path / "hashes.json"):
+        yield
+
+
 # ---------------------------------------------------------------------------
 # Flag helper
 # ---------------------------------------------------------------------------

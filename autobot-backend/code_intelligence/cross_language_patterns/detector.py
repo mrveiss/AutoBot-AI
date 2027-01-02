@@ -48,6 +48,7 @@ from .models import (
     ValidationDuplication,
 )
 from .pattern_scan import CrossLanguageScan, CrossLanguageScanResult
+from .run_limits import FileScanTimedOut, RunLimitsMixin
 
 logger = get_logger(__name__)
 
@@ -69,7 +70,7 @@ EMBEDDING_BATCH_CONCURRENCY = 10  # Max concurrent embedding requests
 EMBEDDING_BATCH_SIZE = 50  # Process embeddings in batches of this size
 
 
-class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
+class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin, RunLimitsMixin):
     """
     Detects patterns across multiple programming languages.
 
@@ -89,6 +90,7 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
         use_cache: bool = True,
         source_id: str | None = None,
         scan_limit_s: float | None = None,
+        semantic_limit_s: float | None = None,
     ):
         """
         Initialize the detector.
@@ -103,11 +105,14 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
                 project's cross-language patterns when they share a fallback
                 ChromaDB path (e.g. AutoBot's own root).
             scan_limit_s: The caller's own time limit. The file scan stops at it (#22621).
+            semantic_limit_s: Limit of the semantic step alone; the other findings are kept past it.
         """
         self.project_root = Path(project_root) if project_root else Path.cwd()
         self.use_llm = use_llm
         self.use_cache = use_cache
         self.scan_limit_s = scan_limit_s
+        self.semantic_limit_s = semantic_limit_s
+        self._run_ends: float | None = None  # set when the run starts under a limit
         space = index_embedding_space(PATTERNS_COLLECTION)  # #18143: the index's model, not the active one
         self.embedding_model = space.model_id
         # Issue #12356: scope tag for chroma metadata/query and embedding cache.
@@ -132,6 +137,7 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
         self._cache_hits = 0
         self._cache_misses = 0
         self._embeddings_generated = 0
+        self._failures: Dict[str, None] = {}  # failed ChromaDB and embedding steps, each listed once
 
     async def _get_chromadb_collection(self):
         """Get or create ChromaDB collection for patterns."""
@@ -158,6 +164,7 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
             logger.info("ChromaDB collection '%s' initialized", PATTERNS_COLLECTION)
         except Exception as e:
             logger.error("Failed to initialize ChromaDB: %s", e)
+            self._note_failure("ChromaDB unavailable", e)
 
     async def _get_embedding_cache(self):
         """Get embedding cache with thread-safe lazy initialization."""
@@ -264,6 +271,7 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
                 )
             except Exception as e:
                 logger.warning("Batch embedding generation failed: %s", e)
+                self._note_failure("Embedding generation failed", e)
                 fetched = [None] * len(miss_texts)
 
             for idx, text, embedding in zip(miss_indices, miss_texts, fetched):
@@ -272,6 +280,8 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
                     self._embeddings_generated += 1
                     if cache:
                         await cache.put(text, embedding, model=self._embedding_cache_model)
+                else:
+                    self._note_failure("Some patterns got no embedding")
 
         logger.info(
             "Batch generated %d embeddings (%d concurrent)",
@@ -345,11 +355,7 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
     def _find_missing_frontend_fields(
         self, name: str, py_dto: Dict, ts_dto: Dict, py_fields: Dict, py_only: set
     ) -> List[DTOMismatch]:
-        """
-        Find fields present in backend but missing from frontend.
-
-        Issue #620.
-        """
+        """Find fields present in backend but missing from frontend (Issue #620)."""
         mismatches = []
         for field_name in py_only:
             mismatches.append(
@@ -369,11 +375,7 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
     def _find_missing_backend_fields(
         self, name: str, py_dto: Dict, ts_dto: Dict, ts_fields: Dict, ts_only: set
     ) -> List[DTOMismatch]:
-        """
-        Find fields present in frontend but missing from backend.
-
-        Issue #620.
-        """
+        """Find fields present in frontend but missing from backend (Issue #620)."""
         mismatches = []
         for field_name in ts_only:
             mismatches.append(
@@ -401,11 +403,7 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
         ts_fields: Dict,
         common_fields: set,
     ) -> List[DTOMismatch]:
-        """
-        Find fields with mismatched optional status between backend and frontend.
-
-        Issue #620.
-        """
+        """Find fields with mismatched optional status between backend and frontend (Issue #620)."""
         mismatches = []
         for field_name in common_fields:
             py_field = py_fields[field_name]
@@ -470,11 +468,7 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
         )
 
     def _group_validations_by_type(self, validations: List[Dict]) -> Dict[str, List[Dict]]:
-        """
-        Group validation patterns by their validation type.
-
-        Issue #620.
-        """
+        """Group validation patterns by their validation type (Issue #620)."""
         by_type: Dict[str, List[Dict]] = {}
         for v in validations:
             vtype = v.get("validation_type", "custom")
@@ -782,6 +776,8 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
             except Exception as individual_error:
                 logger.debug("Failed to store pattern %s: %s", pattern["id"], individual_error)
 
+        if len(stored_patterns) < len(patterns):
+            self._note_failure("ChromaDB did not store every pattern")
         self._log_individual_insert_result(stored_patterns, patterns)
         return stored_patterns
 
@@ -898,6 +894,7 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
                 matches.extend(self._process_query_results(results, py_p, ts_pattern_lookup))
             except Exception as e:
                 logger.warning("Query failed for pattern %s: %s", py_p["id"], e)
+                self._note_failure("ChromaDB query failed", e)
 
         return matches
 
@@ -956,9 +953,10 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
         """Collect the files and extract their patterns outside this process (#22621), and record the counts."""
         init = {"project_root": str(self.project_root), "pattern_cap": MAX_PATTERNS_PER_LANGUAGE}
         deadline = None if self.scan_limit_s is None else time.time() + self.scan_limit_s
+        self._run_ends = deadline  # the scan is the first step, and its limit is the run's
         scan = await run_isolated(CrossLanguageScan, init, "scan", deadline)
         if scan.timed_out:
-            raise TimeoutError(f"the file scan did not finish within {self.scan_limit_s:.0f}s")
+            raise FileScanTimedOut(f"the file scan did not finish within {self.scan_limit_s:.0f}s")
         analysis.python_files_analyzed = scan.python_files
         analysis.typescript_files_analyzed = scan.typescript_files
         analysis.vue_files_analyzed = scan.vue_files
@@ -973,17 +971,15 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
         python_patterns: list,
         all_ts_patterns: list,
     ) -> None:
-        """
-        Find all pattern mismatches and populate analysis object.
-
-        Issue #620.
-        """
+        """Find all pattern mismatches and populate analysis object (Issue #620)."""
         analysis.dto_mismatches = await self._find_dto_mismatches(python_patterns, all_ts_patterns)
         analysis.validation_duplications = await self._find_validation_duplications(python_patterns, all_ts_patterns)
         analysis.api_contract_mismatches = await self._find_api_contract_mismatches(python_patterns, all_ts_patterns)
 
         if self.use_llm:
-            analysis.pattern_matches = await self._find_semantic_matches(python_patterns, all_ts_patterns)
+            analysis.pattern_matches = await self._semantic_matches_in_time(python_patterns, all_ts_patterns)
+        else:
+            self._note_failure("Semantic comparison not run")
 
     async def _run_pattern_detection(self, analysis: CrossLanguageAnalysis) -> tuple[list, list]:
         """
@@ -1057,6 +1053,7 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
         try:
             # Run pattern detection and mismatch finding
             python_patterns, all_ts_patterns = await self._run_pattern_detection(analysis)
+            analysis.incomplete.extend(self._failures)  # before the result is cached
 
             # Convert to CrossLanguagePattern objects
             self._convert_to_cross_language_patterns(python_patterns + all_ts_patterns, analysis)
@@ -1079,8 +1076,10 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
                 analysis.analysis_time_ms,
             )
 
+        except FileScanTimedOut:
+            raise  # the caller says "timed out", not "failed"
         except Exception as e:
             logger.error("Analysis failed: %s", e, exc_info=True)
-            analysis.errors.append(str(e))
+            analysis.errors.append(f"Analysis failed: {type(e).__name__}")
 
         return analysis

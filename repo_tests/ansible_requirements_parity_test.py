@@ -513,8 +513,9 @@ def test_every_unanchored_floor_is_recorded_at_its_site() -> None:
 def test_the_npu_requirements_edge_survives_a_templated_deploy_root() -> None:
     """#15687 moved the deployed source root behind ``{{ deployed_src_root }}``.
 
-    ``deploy-native-services.yml`` states that root once and every reference
-    reads it. The risk in doing so is that the NPU venv's requirements edge --
+    ``deploy-native-services.yml`` states that root once and hands it to
+    ``roles/npu-worker``, which fills the venv (#24343). The risk in a templated
+    root is that the NPU venv's requirements edge --
     the one #13744 was filed against, where a nonexistent path made the native
     deploy install nothing and report success -- stops resolving, and nothing
     says so.

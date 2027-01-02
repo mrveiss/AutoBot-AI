@@ -359,6 +359,8 @@ export interface CrossLanguageAnalysisResult {
   api_contract_mismatches: APIContractMismatch[]
   pattern_matches: PatternMatch[]
   analysis_time_ms: number
+  /** Semantic steps that failed during the run; the other findings are complete. */
+  incomplete?: string[]
   /** Detail lists whose read failed: unknown, not empty. */
   unread_sections?: CrossLanguageSection[]
 }

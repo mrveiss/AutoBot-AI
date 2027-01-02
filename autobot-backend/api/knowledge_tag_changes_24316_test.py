@@ -36,6 +36,12 @@ class _KB(TagsMixin):
             self.redis_client.hset(f"fact:{fact_id}", "metadata", json.dumps({"tags": ["old"]}))
             self.redis_client.sadd("tag:old", fact_id)
 
+    async def update_fact(self, fact_id, content=None, metadata=None, touch=True):
+        """What ``update_fact`` leaves in Redis: the named fields merged into the stored metadata."""
+        stored = json.loads(self.redis_client.hget(f"fact:{fact_id}", "metadata") or "{}")
+        self.redis_client.hset(f"fact:{fact_id}", "metadata", json.dumps({**stored, **metadata}))
+        return {"status": "success"}
+
 
 async def _rename():
     request = RenameTagRequest(new_tag="new")

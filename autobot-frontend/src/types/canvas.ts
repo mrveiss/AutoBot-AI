@@ -10,7 +10,7 @@ export type CellStreamState = 'skeleton' | 'partial' | 'complete' | 'error'
 export type CellOwner = 'agent' | 'user'
 
 /** Cell type — phase 1 markdown only; chart/code show placeholder. */
-export type CellContentType = 'markdown' | 'chart' | 'code'
+export type CellContentType = 'markdown' | 'chart' | 'code' | 'image'
 
 export interface ChartPayload {
   payloadType: 'vega-lite'
@@ -39,6 +39,8 @@ export interface CanvasCell {
   createdAt: string
   updatedAt: string
   richPayload?: RichPayload
+  /** Where the server orders the cell; unset for one it does not have yet. */
+  position?: number
 }
 
 export interface CanvasDocument {
@@ -54,8 +56,14 @@ export interface CanvasWsMessage {
   type: 'canvas_cell'
   cellId: string
   seq: number
-  delta: string
-  state: CellStreamState
+  /** The whole content of the cell as it is now, not a piece to add to it. */
+  content: string
+  /** The server's state name (`queued`, `streaming`, `committed`, ...). */
+  state: string
+  owner?: CellOwner
+  type?: string
+  position?: number
+  rich_payload?: unknown
 }
 
 export type AutoSaveStatus = 'idle' | 'saving' | 'saved' | 'error'

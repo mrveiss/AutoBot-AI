@@ -29,7 +29,7 @@ from sqlalchemy.sql import literal
 
 from autobot_shared.time_utils import now_utc
 from models.approval import Approval, ApprovalComment, ApprovalStatus
-from services.approval_record_fields import payload_hash_of
+from services.approval_record_fields import payload_hash_of, stored_form
 
 #: Valid state transitions: source -> {allowed targets}
 APPROVAL_TRANSITIONS = {
@@ -198,6 +198,7 @@ def reopen_approval_for_review(
     """
     if approval.status != ApprovalStatus.REVISION_REQUESTED.value:
         raise ApprovalTransitionRefused(f"Cannot resubmit: status is {approval.status}, expected revision_requested")
+    description, context = stored_form(approval.source, description, context)
     asked_at = approval.decided_at.isoformat() if approval.decided_at else "an unrecorded time"
     note = f" Revision was requested by {approval.decided_by_user} at {asked_at}."
     note += _replaced_digests(approval, description, context)

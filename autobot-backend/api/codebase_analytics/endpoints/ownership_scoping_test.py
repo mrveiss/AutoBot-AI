@@ -32,6 +32,7 @@ import logging
 
 import pytest
 
+import api.codebase_analytics.endpoints.environment as env_mod
 import api.codebase_analytics.endpoints.ownership as own_mod
 from api.codebase_analytics.endpoints import shared
 from autobot_shared.isolated_git import make_repo
@@ -187,7 +188,30 @@ class TestOrdinaryUseIsNotLoggedAsAnAttack:
         with caplog.at_level(logging.INFO):
             own_mod._validate_path_security(str(clone), str(project_root))
 
-        assert str(clone) not in " ".join(r.message % r.args if r.args else r.message for r in caplog.records)
+        assert str(clone) not in " ".join(r.getMessage() for r in caplog.records)
+
+
+class TestEnvironmentAnalysisLogsTheSameRule:
+    def test_a_path_outside_the_folder_is_not_a_traversal_attempt(self, caplog, two_roots):
+        project_root, clone = two_roots
+        with caplog.at_level(logging.INFO):
+            response = env_mod._validate_env_path_security(str(clone), str(project_root))
+
+        assert response is not None and response.status_code == 400
+        messages = " ".join(r.getMessage() for r in caplog.records)
+        assert "outside the resolved scan root" in messages
+        assert "traversal attempt" not in messages
+        assert str(clone) not in messages
+
+    def test_a_path_that_climbs_out_is_logged_as_one(self, caplog, two_roots):
+        project_root, _clone = two_roots
+        escape = str(project_root / ".." / ".." / "etc" / "passwd")
+
+        with caplog.at_level(logging.INFO):
+            response = env_mod._validate_env_path_security(escape, str(project_root))
+
+        assert response is not None and response.status_code == 400
+        assert "traversal attempt" in " ".join(r.getMessage() for r in caplog.records)
 
 
 class TestEscapeDiscriminator:
@@ -203,11 +227,52 @@ class TestEscapeDiscriminator:
     def test_only_paths_that_climb_out_count_as_escapes(self, tmp_path, relative, escapes):
         root = tmp_path / "root"
         root.mkdir()
-        assert own_mod._escapes_root(str(root / relative), str(root)) is escapes
+        assert shared._escapes_root(str(root / relative), str(root)) is escapes
 
     def test_a_different_absolute_root_is_a_mismatch_not_an_escape(self, two_roots):
         project_root, clone = two_roots
-        assert own_mod._escapes_root(str(clone), str(project_root)) is False
+        assert shared._escapes_root(str(clone), str(project_root)) is False
+
+    @pytest.mark.parametrize(
+        "path,escapes",
+        [
+            ("/other/sub/../file", False),
+            ("/project-two/../file", False),
+            ("/other/../project/../file", True),
+            ("../file", True),
+            ("sub/file", False),
+        ],
+    )
+    def test_a_path_that_never_was_inside_does_not_climb_out(self, path, escapes):
+        assert shared._escapes_root(path, "/project") is escapes
+
+    @pytest.mark.parametrize(
+        "path,escapes",
+        [
+            ("%2e%2e/file", True),
+            ("%252e%252e%252ffile", True),
+            ("\uff0e\uff0e/file", True),
+            ("pkg%2Fsub/../../file", True),
+            ("file%00", True),
+            ("pkg%2Ffile", False),
+            ("pkg/%2e%2e/file", False),
+            ("name%2e%2e.txt", False),
+            ("/other/%2e%2e/file", False),
+        ],
+    )
+    def test_the_refusal_is_judged_on_the_same_form_of_the_path_as_the_check(self, path, escapes):
+        assert shared._escapes_root(path, "/project") is escapes
+        message = shared.refused_scan_path_message(path, "/project")
+        assert message.endswith(f": {path}") is escapes, "the path is named as it was sent"
+
+    def test_where_a_path_points_counts_as_well_as_its_text(self, tmp_path):
+        root, elsewhere = tmp_path / "root", tmp_path / "elsewhere" / "deep"
+        root.mkdir()
+        elsewhere.mkdir(parents=True)
+        (root / "link").symlink_to(elsewhere)
+
+        assert shared._escapes_root(str(root / "link" / ".." / "file"), str(root)) is True
+        assert shared._escapes_root(str(root / "pkg" / ".." / "file"), str(root)) is False
 
 
 async def _none_cache(*_args, **_kwargs):

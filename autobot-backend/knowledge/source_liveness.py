@@ -44,7 +44,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Tuple
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.store_authority import Store, system_of_record
@@ -471,3 +471,13 @@ async def source_liveness_census() -> Dict[str, Any]:
     async with factory() as session:
         rows = (await session.execute(query)).all()
     return _census_rows(rows)
+
+
+async def missing_source_ids() -> set[str]:
+    """Ids of the facts whose source was seen deleted, or was not there at its last probe (#22027)."""
+    query = select(KnowledgeFact.id).where(
+        or_(KnowledgeFact.source_gone_at.is_not(None), KnowledgeFact.source_last_probe == PROBE_ABSENT)
+    )
+    factory = get_async_session_factory()
+    async with factory() as session:
+        return set((await session.execute(query)).scalars().all())

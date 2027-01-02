@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any, Dict, List
 
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.message_content import content_text, image_chars
 from autobot_shared.ssot_config import config as _ssot_config
 from constants.threshold_constants import RetryConfig, TimingConstants
 from utils.async_initializable import AsyncInitializable
@@ -304,14 +305,13 @@ class ClaudeAPIBatchManager:
         the message list AutoBot's providers actually send (``LLMRequest.messages``)
         instead of a joined flat string, so optimized content can be written
         back onto the request without losing per-message role/structure.
-        Reuses ``_optimize_payload_if_enabled`` for each message — no separate
-        optimization logic is duplicated.
+        Reuses ``_optimize_payload_if_enabled``; a list of text and image parts passes through.
         """
         if not self.payload_optimizer:
             return messages
         optimized_messages: List[Dict[str, Any]] = []
         for message in messages:
-            if not isinstance(message, dict) or not message.get("content"):
+            if not isinstance(message, dict) or not message.get("content") or isinstance(message["content"], list):
                 optimized_messages.append(message)
                 continue
             optimized_content = await self._optimize_payload_if_enabled(message["content"])
@@ -746,7 +746,7 @@ class AutoBotClaudeAPIAdapter(AsyncInitializable):
             except Exception as _deg_err:
                 logger.debug("Degradation manager error (ignored): %s", _deg_err)
         logger.warning(
-            "Claude adapter: rate limit exceeded for context=%s; " "proceeding with original payload (fail-safe)",
+            "Claude adapter: rate limit exceeded for context=%s; proceeding with original payload (fail-safe)",
             context_type,
         )
         return False
@@ -798,12 +798,12 @@ class AutoBotClaudeAPIAdapter(AsyncInitializable):
         await self.ensure_initialized()
         if not self.manager or not self.manager.is_running:
             return request
-        combined = " ".join(m.get("content", "") for m in request.messages if isinstance(m, dict))
+        combined = " ".join(content_text(m.get("content")) for m in request.messages if isinstance(m, dict))
         if not await self._rate_limit_gate(combined, context_type):
             return request
         request.messages = await self.manager._optimize_messages_if_enabled(request.messages)
         if self.manager.rate_limiter:
-            self.manager.rate_limiter.record_request(len(combined))
+            self.manager.rate_limiter.record_request(len(combined) + image_chars(request.messages))
         return request
 
     async def record_send_result(

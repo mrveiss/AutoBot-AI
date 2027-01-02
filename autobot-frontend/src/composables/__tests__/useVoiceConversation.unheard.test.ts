@@ -64,6 +64,12 @@ vi.mock('@/composables/useRealtimeVoice', () => {
     }),
   }
 })
+const limit = vi.hoisted(() => ({ ask: async (): Promise<number | null> => null }))
+vi.mock('@/composables/voiceTextLimit', () => ({
+  speechTextLimit: () => limit.ask(),
+  forgetSpeechTextLimit: () => undefined,
+  textRefused: () => undefined,
+}))
 let token = 0
 vi.mock('@/utils/buildAuthenticatedWsUrl', () => ({ buildAuthenticatedWsSubprotocols: () => ['bearer', `t${token}`] }))
 vi.mock('@/utils/fetchWithAuth', () => ({ fetchWithAuth: vi.fn() }))
@@ -186,10 +192,28 @@ describe('useVoiceConversation: a reply without audio (#24406)', () => {
     started.length = 0
     vad.speechEnd = null
     chat.answer = null
+    limit.ask = async () => null
     vi.clearAllMocks()
     vi.mocked(hasVoicesAvailable).mockResolvedValue(true)
     vi.mocked(fetchWithAuth).mockResolvedValue(unavailable)
     vi.mocked(apiClient.callRaw).mockImplementation(async () => new Response(JSON.stringify({ text: 'hello' })))
+  })
+
+  it('does not say a reply once another turn has begun while it was made ready (#24405)', async () => {
+    let answer: (chars: number | null) => void = () => undefined
+    const asked = vi.fn()
+    limit.ask = () => new Promise((resolve) => { asked(); answer = resolve })
+    const { voice } = await heardTurn()
+    chat.answer!()
+    await vi.waitFor(() => expect(asked).toHaveBeenCalled())
+    limit.ask = async () => null
+
+    voice.setMode('walkie-talkie') // gives the turn up, as a new recording does
+    answer(null)
+    await settle()
+
+    expect(sentence()).toBeUndefined()
+    expect(voice.state.value).toBe('idle')
   })
 
   it('listens again when the sentence fails on the connection and over HTTP', async () => {
@@ -201,6 +225,18 @@ describe('useVoiceConversation: a reply without audio (#24406)', () => {
     await vi.waitFor(() => expect(voice.state.value).toBe('listening'))
     await settle()
     expect(fetchWithAuth).toHaveBeenCalledTimes(1)
+    expect(listened).toHaveBeenCalledTimes(1)
+  })
+
+  it('listens again when the sentence is refused as too long, and does not ask for it again (#24405)', async () => {
+    const { voice, listened } = await repliedTurn()
+
+    say('error', { code: 'voice.text_too_long' })
+    say('tts_end')
+
+    await vi.waitFor(() => expect(voice.state.value).toBe('listening'))
+    await settle()
+    expect(fetchWithAuth).not.toHaveBeenCalled()
     expect(listened).toHaveBeenCalledTimes(1)
   })
 

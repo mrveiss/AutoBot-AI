@@ -52,6 +52,7 @@ REACH = declare(
     "frontend-hand-rolled-modal-overlay-scan",
     discover=_population,
     what="vue sources in both frontends",
+    growth=2,  # #21661: two components that nothing mounted were removed
     roots=_ROOTS,
 )
 

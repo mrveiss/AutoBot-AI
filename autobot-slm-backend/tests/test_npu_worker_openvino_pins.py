@@ -4,15 +4,12 @@
 # Author: mrveiss
 """No site that installs OpenVINO via pip may contradict the SSOT (#14447, #14452, #14453, #15408).
 
-Eight sites in the repo pin or install `openvino` and this guard reaches all eight:
+Seven sites in the repo pin or install `openvino` and this guard reaches all of them (numbers kept):
 
 1. The `npu-worker` ansible role's pip task (#14447) -- #15671 replaced its inline package
    list with a `requirements:` install of site 8, so the packages it installs are read from
    that manifest and the constraints from the task's own `extra_args`.
-2. `deploy-native-services.yml`'s pip task (#14452) -- same shape, same manifest, since
-   #15671 removed the `openvino[pytorch,tensorflow]` task that used to follow it. openvino
-   publishes no extras at all, so those two names were a no-op pip warned about; they were
-   `openvino-dev`'s, carried over when #14452 dropped that meta-package.
+2. Removed (#24343): `deploy-native-services.yml` installs the worker through site 1's role.
 3. `autobot-infrastructure/.../docker/requirements-npu.txt`, tracked by dependabot (#14453).
 4. `agent_config/tasks/openvino.yml`'s inline `pip:` task -- live via
    `deploy-agent-config.yml` against `slm_nodes`, `install_openvino: true` by default.
@@ -78,7 +75,6 @@ yaml = pytest.importorskip("yaml")
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 _ROLE_TASKS = _REPO_ROOT / "autobot-slm-backend" / "ansible" / "roles" / "npu-worker" / "tasks" / "main.yml"
-_PLAYBOOK = _REPO_ROOT / "autobot-slm-backend" / "ansible" / "playbooks" / "deploy-native-services.yml"
 _DOCKER_REQUIREMENTS = _REPO_ROOT / "autobot-infrastructure" / "autobot-npu-worker" / "docker" / "requirements-npu.txt"
 _AGENT_CONFIG_TASKS = (
     _REPO_ROOT / "autobot-slm-backend" / "ansible" / "roles" / "agent_config" / "tasks" / "openvino.yml"
@@ -89,8 +85,7 @@ _WINDOWS_REQUIREMENTS = _REPO_ROOT / "autobot-npu-worker" / "resources" / "windo
 # worker's openvino spec is written.
 _NATIVE_REQUIREMENTS = _REPO_ROOT / "autobot-npu-worker" / "requirements.txt"
 # Derived, not restated: a rename of the manifest moves this expectation with it.
-# Both ansible sites state a deploy-time path (`/opt/autobot/src/...` on the play,
-# `{{ code_source_dir | ... }}/...` in the role), and both END with this.
+# The role states a deploy-time path (`{{ code_source_dir | ... }}/...`), which ENDS with this.
 _NATIVE_REQUIREMENTS_REPO_PATH = _NATIVE_REQUIREMENTS.relative_to(_REPO_ROOT).as_posix()
 _CODE_ANALYSIS_SETUP = _REPO_ROOT / "autobot-backend" / "code_analysis" / "setup.py"
 _CODE_ANALYSIS_INSTALL_SH = _REPO_ROOT / "autobot-backend" / "code_analysis" / "install.sh"
@@ -99,7 +94,6 @@ _CODE_ANALYSIS_INSTALL_SH = _REPO_ROOT / "autobot-backend" / "code_analysis" / "
 _SSOT_CONSTRAINTS = _REPO_ROOT / "constraints" / "shared.txt"
 
 _ROLE_TASK_NAME = "NPU Worker | Install worker dependencies from its manifest"
-_PLAYBOOK_TASK_NAME = "Install NPU Worker dependencies from its manifest"
 _AGENT_CONFIG_TASK_NAME = "Set up OpenVINO environment in venv"
 
 
@@ -173,22 +167,6 @@ def _role_site() -> _Site:
     tasks = yaml.safe_load(_ROLE_TASKS.read_text(encoding="utf-8"))
     task = _pip_task_from_task_list(tasks, _ROLE_TASK_NAME, "ansible.builtin.pip")
     label = f"npu-worker role ({_ROLE_TASKS.name}, installing {_NATIVE_REQUIREMENTS.name})"
-    return _Site(label=label, packages=_packages_installed_by(task, label))
-
-
-def _playbook_site() -> _Site:
-    plays = yaml.safe_load(_PLAYBOOK.read_text(encoding="utf-8"))
-    task = None
-    for play in plays or []:
-        try:
-            task = _pip_task_from_task_list((play or {}).get("tasks", []), _PLAYBOOK_TASK_NAME, "pip")
-            break
-        except AssertionError:
-            continue
-    assert (
-        task is not None
-    ), f"no task named {_PLAYBOOK_TASK_NAME!r} in any play — this guard is pinned to the wrong name"
-    label = f"deploy-native-services.yml ({_PLAYBOOK.name}, installing {_NATIVE_REQUIREMENTS.name})"
     return _Site(label=label, packages=_packages_installed_by(task, label))
 
 
@@ -320,7 +298,6 @@ def _code_analysis_site() -> _Site:
 
 _SITES: dict = {
     "role": _role_site,
-    "playbook": _playbook_site,
     "requirements-npu.txt": _docker_requirements_site,
     "autobot-npu-worker manifest": _native_requirements_site,
     "agent_config": _agent_config_site,
@@ -344,7 +321,6 @@ assert _CONSTRAINTS_EXEMPT <= _SITES.keys(), "an exemption names a site that no 
 
 _PIP_TASK_SITES: dict = {
     "role": (_ROLE_TASKS, _ROLE_TASK_NAME, "ansible.builtin.pip"),
-    "playbook": (_PLAYBOOK, _PLAYBOOK_TASK_NAME, "pip"),
     "agent_config": (_AGENT_CONFIG_TASKS, _AGENT_CONFIG_TASK_NAME, "pip"),
 }
 _REQUIREMENTS_FILE_SITES: dict = {
@@ -359,15 +335,6 @@ def _extra_args_for(site_name: str) -> str:
     file's `-c` line(s), or (for `code_analysis`) install.sh's pip line."""
     if site_name in _PIP_TASK_SITES:
         path, task_name, module_key = _PIP_TASK_SITES[site_name]
-        if path is _PLAYBOOK:
-            plays = yaml.safe_load(path.read_text(encoding="utf-8"))
-            for play in plays or []:
-                try:
-                    task = _pip_task_from_task_list((play or {}).get("tasks", []), task_name, module_key)
-                    return _extra_args_of(task)
-                except AssertionError:
-                    continue
-            raise AssertionError(f"no task named {task_name!r} in any play")
         tasks = yaml.safe_load(path.read_text(encoding="utf-8"))
         return _extra_args_of(_pip_task_from_task_list(tasks, task_name, module_key))
 

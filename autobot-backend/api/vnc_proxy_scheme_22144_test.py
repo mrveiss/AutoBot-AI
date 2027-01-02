@@ -9,8 +9,9 @@ from unittest.mock import patch
 import pytest
 from fastapi import HTTPException
 
-from api import infrastructure as infra
+from api import secrets as secrets_module
 from api import vnc_proxy
+from api.user_ssh_hosts import HostViewer
 from autobot_shared.vnc_relay import websockify_url
 
 
@@ -41,11 +42,14 @@ def test_timeouts_are_env_backed_constants():
 async def test_control_lock_refuses_a_non_secrets_host_id(monkeypatch):
     from api.schemas_system import DesktopControlAcquireRequest
 
-    monkeypatch.setattr(infra, "_load_secrets_hosts", lambda: [])
+    monkeypatch.setattr(secrets_module.secrets_manager, "list_secrets", lambda *a, **k: [])
     with patch("api.vnc_proxy.acquire_human_control") as acquire:
         with pytest.raises(HTTPException) as exc:
             await vnc_proxy.acquire_desktop_control(
-                "desktop", DesktopControlAcquireRequest(session_id="fleet-node-7"), current_user={"username": "a"}
+                "desktop",
+                DesktopControlAcquireRequest(session_id="fleet-node-7"),
+                current_user={"username": "a"},
+                viewer=HostViewer({"username": "a"}),
             )
     assert exc.value.status_code == 404
     acquire.assert_not_called()

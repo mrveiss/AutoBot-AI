@@ -11,7 +11,7 @@
   <template v-if="hasContent">
     <div v-if="error && !loading" class="section-status-compact" role="alert" data-testid="section-failed">
       <Icon name="exclamation-triangle" />
-      <span>{{ $t('analytics.codebase.sectionLoadFailed', { error }) }}</span>
+      <span>{{ message }}</span>
       <BaseButton variant="link" size="sm" data-testid="section-retry" @click="emit('retry')">
         {{ $t('analytics.codebase.actions.retry') }}
       </BaseButton>
@@ -21,7 +21,7 @@
   <EmptyState v-else-if="loading" :description="$t('analytics.codebase.actions.loading')" data-testid="section-loading">
     <template #icon><Icon name="spinner" size="xl" /></template>
   </EmptyState>
-  <EmptyState v-else-if="error" :description="$t('analytics.codebase.sectionLoadFailed', { error })" data-testid="section-failed">
+  <EmptyState v-else-if="error" :description="message" data-testid="section-failed">
     <template #icon><Icon name="exclamation-triangle" size="xl" /></template>
     <template #actions>
       <BaseButton variant="link" size="sm" data-testid="section-retry" @click="emit('retry')">
@@ -33,15 +33,26 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { BaseButton, EmptyState } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 
-withDefaults(defineProps<{ loading?: boolean; error?: string | null; hasContent?: boolean }>(), {
-  loading: false,
-  error: '',
-  hasContent: false,
-})
+const props = withDefaults(
+  defineProps<{
+    loading?: boolean
+    error?: string | null
+    hasContent?: boolean
+    /** `error` is already a full sentence, for example how a run ended: show it as it is. */
+    verbatim?: boolean
+  }>(),
+  { loading: false, error: '', hasContent: false, verbatim: false },
+)
 const emit = defineEmits<{ retry: [] }>()
+const { t } = useI18n()
+const message = computed(() =>
+  props.verbatim ? props.error : t('analytics.codebase.sectionLoadFailed', { error: props.error }),
+)
 </script>
 
 <style scoped src="@/components/analytics/styles/section-status.css"></style>
