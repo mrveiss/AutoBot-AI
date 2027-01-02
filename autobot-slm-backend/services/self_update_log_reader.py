@@ -24,6 +24,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.secret_redaction import redact_content, redact_text
+from services.ansible_utils import failed_tasks
 
 logger = get_logger(__name__)
 
@@ -151,6 +153,7 @@ class SelfUpdateVerdict:
         return STATE_UNKNOWN
 
     last_task: str | None = None  # #20254: raw from the log; a caller showing it redacts it
+    failed_task: str | None = None  # #15522: the first task that failed, raw like last_task
 
     @property
     def degraded(self) -> bool:
@@ -274,6 +277,12 @@ def _run_is_at_or_after(run_started_at: str | None, not_before: str | None) -> b
     return started >= fired
 
 
+def _first_failed_task(text: str) -> str | None:
+    """The name of the task or handler that failed first, or None when the log does not name one."""
+    failed = next((found for found in failed_tasks(text) if not found.unreachable), None)
+    return (failed.task or None) if failed else None
+
+
 def read_self_update_verdict(
     log_path: Path, not_before: str | None = None, run_alive: bool | None = None
 ) -> SelfUpdateVerdict:
@@ -327,6 +336,7 @@ def read_self_update_verdict(
     offline = _NODES_OFFLINE.findall(text)
     nodes_offline, nodes_total = (int(offline[-1][0]), int(offline[-1][1])) if offline else (0, 0)
     verdict = SelfUpdateVerdict(
+        failed_task=_first_failed_task(text) if failed else None,
         nodes_offline=nodes_offline,
         nodes_total=nodes_total,
         log_present=True,
@@ -395,7 +405,9 @@ def _describe(v: SelfUpdateVerdict) -> str:
     if v.unreachable_hosts:
         return f"self-update finished with {v.unreachable_hosts} unreachable host(s){suffix}"
     if v.failed_hosts:
-        return f"self-update finished with {v.failed_hosts} failed task(s){suffix}"
+        # Redacted here: the reason reaches the status API and the log.
+        named = f", first: '{redact_content(redact_text(v.failed_task))}'" if v.failed_task else ""
+        return f"self-update finished with {v.failed_hosts} failed task(s){named}{suffix}"
     if v.nodes_offline:
         return f"self-update finished, but {v.nodes_offline} of {v.nodes_total} nodes are still offline{suffix}"
     return f"self-update completed ({len(v.plays_seen)} plays, no failures){suffix}"

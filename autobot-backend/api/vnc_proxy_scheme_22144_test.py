@@ -13,6 +13,7 @@ from api import secrets as secrets_module
 from api import vnc_proxy
 from api.user_ssh_hosts import HostViewer
 from autobot_shared.vnc_relay import websockify_url
+from testkit.fresh_secrets_manager import fresh_secrets_manager  # noqa: F401 -- autouse
 
 
 def test_upstream_endpoints_use_the_configured_scheme():
@@ -42,7 +43,7 @@ def test_timeouts_are_env_backed_constants():
 async def test_control_lock_refuses_a_non_secrets_host_id(monkeypatch):
     from api.schemas_system import DesktopControlAcquireRequest
 
-    monkeypatch.setattr(secrets_module.secrets_manager, "list_secrets", lambda *a, **k: [])
+    monkeypatch.setattr(secrets_module.get_secrets_manager(), "list_secrets", lambda *a, **k: [])
     with patch("api.vnc_proxy.acquire_human_control") as acquire:
         with pytest.raises(HTTPException) as exc:
             await vnc_proxy.acquire_desktop_control(

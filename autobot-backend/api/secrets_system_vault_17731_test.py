@@ -71,7 +71,7 @@ def client_and_vault(monkeypatch):
         legacy.update_secret.return_value = None
         legacy.delete_secret.return_value = False
         legacy.list_secrets.return_value = [{"id": "legacy-1", "name": "old"}]
-        monkeypatch.setattr(secrets_module, "secrets_manager", legacy)
+        monkeypatch.setattr(secrets_module, "get_secrets_manager", lambda: legacy)
         monkeypatch.setattr(secrets_module, "audit_secret_op", AsyncMock())
         monkeypatch.setattr("api.secrets_delete_outcome.audit_secret_op", AsyncMock())
         monkeypatch.setattr(secrets_module, "audit_record", MagicMock())

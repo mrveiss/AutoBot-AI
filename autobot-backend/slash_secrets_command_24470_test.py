@@ -74,7 +74,7 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setattr("slash_secrets_command.check_admin_permission", real.check_admin_permission)
     monkeypatch.setattr("auth_rbac.audit_role_denied", denied)
     for name, stand_in in {
-        "secrets_manager": manager,
+        "get_secrets_manager": lambda: manager,
         "get_auth_middleware": lambda: middleware,
         "audit_secret_op": audit,
         "audit_record": record,

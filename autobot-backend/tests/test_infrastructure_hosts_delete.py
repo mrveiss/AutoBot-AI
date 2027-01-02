@@ -17,6 +17,7 @@ from fastapi import HTTPException
 import api.infrastructure as infra
 import api.secrets as secrets_mod
 from api.user_ssh_hosts import HostViewer
+from testkit.fresh_secrets_manager import fresh_secrets_manager  # noqa: F401 -- autouse
 
 _VIEWER = HostViewer({"user_id": "u-1", "role": "admin"})
 
@@ -25,7 +26,7 @@ _VIEWER = HostViewer({"user_id": "u-1", "role": "admin"})
 def _hosts(monkeypatch):
     """A store with a single known host, and no audit store behind the route."""
     entry = {"id": "h9", "name": "box", "type": "infrastructure_host"}
-    monkeypatch.setattr(secrets_mod.secrets_manager, "list_secrets", lambda *a, **k: [entry])
+    monkeypatch.setattr(secrets_mod.get_secrets_manager(), "list_secrets", lambda *a, **k: [entry])
     monkeypatch.setattr("api.secrets_delete_outcome.audit_secret_op", AsyncMock())
     monkeypatch.setattr(infra, "audit_record", MagicMock())
 
@@ -39,7 +40,7 @@ async def _delete(host_id: str):
 async def test_delete_infrastructure_host_removes_matching_secret(monkeypatch):
     calls = []
     monkeypatch.setattr(
-        secrets_mod.secrets_manager,
+        secrets_mod.get_secrets_manager(),
         "delete_secret",
         lambda sid, *a, **k: calls.append(sid) or True,
     )
@@ -58,7 +59,7 @@ async def test_delete_unknown_host_returns_404():
 
 
 async def test_delete_404_when_secret_delete_reports_missing(monkeypatch):
-    monkeypatch.setattr(secrets_mod.secrets_manager, "delete_secret", lambda sid, *a, **k: False)
+    monkeypatch.setattr(secrets_mod.get_secrets_manager(), "delete_secret", lambda sid, *a, **k: False)
 
     with pytest.raises(HTTPException) as exc:
         await _delete("h9")

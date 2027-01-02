@@ -72,12 +72,12 @@ async def _read_database_secret(db_secret_id: str) -> tuple[str | None, str | No
     The caller's right to read secrets is the router's ``check_admin_permission``; the chat scope is the store's.
     """
     try:
-        from api.secrets import secrets_manager
+        from api.secrets import get_secrets_manager
 
-        # api.secrets exposes the SecretsManager *singleton* (`secrets_manager`),
-        # not a `get_secrets_manager()` factory (#14127). `get_secret` is a
-        # blocking (file-I/O) call, so it goes through asyncio.to_thread.
-        secret = await asyncio.to_thread(secrets_manager.get_secret, db_secret_id, chat_id=None)
+        # `get_secret` is a blocking (file-I/O) call, so it goes through
+        # asyncio.to_thread rather than being awaited directly, matching every other call site in the
+        # backend (see api/secrets.py's own `_get_secret_dual_read`).
+        secret = await asyncio.to_thread(get_secrets_manager().get_secret, db_secret_id, chat_id=None)
         if secret is None:
             return None, "no such entry"
         if secret.get("type") != SecretType.DATABASE_URL.value:

@@ -98,9 +98,9 @@ async def delete_infrastructure_host(
         raise HTTPException(status_code=404, detail="Infrastructure host not found")
 
     async def delete_entry(_owner_id: str) -> None:
-        from api.secrets import secrets_manager
+        from api.secrets import get_secrets_manager
 
-        if not await asyncio.to_thread(secrets_manager.delete_secret, host_id, chat_id=viewer.chat_id):
+        if not await asyncio.to_thread(get_secrets_manager().delete_secret, host_id, chat_id=viewer.chat_id):
             raise HTTPException(status_code=404, detail="Infrastructure host not found")
 
     await audited_legacy_delete(host_id, http_request, delete_entry, record=audit_record, auth=get_auth_middleware)

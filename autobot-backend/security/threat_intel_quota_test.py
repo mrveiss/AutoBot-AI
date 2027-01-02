@@ -266,7 +266,8 @@ def secrets_api(monkeypatch):
     monkeypatch.setattr(secrets_module, "audit_secret_op", audit)
     monkeypatch.setattr(secrets_module, "audit_record", MagicMock())
     monkeypatch.setattr(secrets_module, "check_rate_limit", AsyncMock())
-    monkeypatch.setattr(secrets_module, "secrets_manager", MagicMock(update_secret=MagicMock(return_value=None)))
+    legacy = MagicMock(update_secret=MagicMock(return_value=None))
+    monkeypatch.setattr(secrets_module, "get_secrets_manager", lambda: legacy)
     user = {"user_id": str(_ADMIN)}
     monkeypatch.setattr(
         secrets_module, "get_auth_middleware", lambda: SimpleNamespace(get_user_from_request=lambda _r: user)

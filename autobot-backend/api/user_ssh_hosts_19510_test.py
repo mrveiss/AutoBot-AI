@@ -23,6 +23,7 @@ from api.user_ssh_hosts import VNC_COMPANION_HOST_KEY
 from api.vnc_host_target_22145_test import SECRETS_HOST, VIEWER, _entry, _store_holds
 from api.vnc_rfb_client import VncFrame
 from services.audit.audit import AuditAction
+from testkit.fresh_secrets_manager import fresh_secrets_manager  # noqa: F401 -- autouse
 
 _ADMIN = {"user_id": "user-42", "username": "admin", "role": "admin"}
 _NON_ADMIN = {"user_id": "user-7", "username": "viewer", "role": "user"}
@@ -41,7 +42,7 @@ def _add(manager, name: str, secret_type: str, chat_id: str | None = None, **met
 def store(tmp_path, monkeypatch):
     """A real store: one general host and one host of chat ``chat-a``, each with its VNC password."""
     manager = _manager(tmp_path)
-    monkeypatch.setattr(secrets_api, "secrets_manager", manager)
+    monkeypatch.setattr(secrets_api, "get_secrets_manager", lambda: manager)
     general = _add(manager, "general-box", "infrastructure_host", **_HOST_METADATA)
     chat_host = _add(manager, "chat-box", "infrastructure_host", "chat-a", **_HOST_METADATA)
     _add(manager, "general-vnc", "password", vnc_host_id=general)
@@ -220,7 +221,7 @@ class TestVncPasswordLookup:
             {"id": "b", "type": "password", "metadata": {VNC_COMPANION_HOST_KEY: "other"}},
             {"id": "c", "type": "password", "metadata": {VNC_COMPANION_HOST_KEY: "h1"}},
         ]
-        mgr = secrets_api.secrets_manager
+        mgr = secrets_api.get_secrets_manager()
         monkeypatch.setattr(mgr, "list_secrets", lambda *a, **k: entries)
         monkeypatch.setattr(mgr, "get_secret", lambda sid, *a, **k: {"value": f"pw-{sid}"})
         assert await vnc_host_target._vnc_password_for(VIEWER, "h1") == b"pw-c"

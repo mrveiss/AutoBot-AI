@@ -108,7 +108,8 @@ cp -r certs.bak-<YYYYMMDD>/ certs/
 # Re-distribute old certs
 python3 -m pki.cli distribute
 
-# Restart services: from the SLM (node -> Services -> Start), or redeploy through Code Sync
+# Start the services again: per service, from the SLM (node -> Services -> Start). This is required.
+# Code Sync is not a substitute: it restarts services only when it has code to apply (step 4).
 ```
 
 ---

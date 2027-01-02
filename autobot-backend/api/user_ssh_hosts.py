@@ -73,11 +73,11 @@ def hosts_of(caller: Dict[str, Any] | None, chat_id: str | None = None) -> List[
     Raises SecretsStoreUnavailable when the store is unreadable: that is not "no hosts" (#14126).
     """
     try:
-        from api.secrets import secrets_manager
+        from api.secrets import get_secrets_manager
 
         return [
             _as_host(entry)
-            for entry in secrets_manager.list_secrets(chat_id=chat_id)
+            for entry in get_secrets_manager().list_secrets(chat_id=chat_id)
             if entry.get("type") == SecretType.INFRASTRUCTURE_HOST.value
         ]
     except Exception as exc:
@@ -97,16 +97,16 @@ def vnc_password_of(caller: Dict[str, Any] | None, host_id: str, chat_id: str | 
     """
     if host_of(caller, host_id, chat_id) is None:
         return None
-    from api.secrets import secrets_manager
+    from api.secrets import get_secrets_manager
 
-    entries = secrets_manager.list_secrets(chat_id=chat_id)
+    entries = get_secrets_manager().list_secrets(chat_id=chat_id)
     host_chat = next((_chat_of(entry) for entry in entries if entry.get("id") == host_id), None)
     for entry in entries:
         if entry.get("type") != SecretType.PASSWORD.value or _chat_of(entry) != host_chat:
             continue
         if (entry.get("metadata") or {}).get(VNC_COMPANION_HOST_KEY) != host_id:
             continue
-        secret = secrets_manager.get_secret(entry["id"], chat_id=host_chat)
+        secret = get_secrets_manager().get_secret(entry["id"], chat_id=host_chat)
         if secret and secret.get("value"):
             return str(secret["value"]).encode("utf-8")
     return None

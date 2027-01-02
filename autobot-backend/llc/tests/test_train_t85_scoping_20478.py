@@ -156,7 +156,8 @@ async def test_exported_seed_items_survive_an_import() -> None:
     item = SimpleNamespace(
         id=uuid.uuid4(), parent_id=None, project_id=None, sprint_id=None, goal_id=None, type="epic",
         title="Seed", description=None, status="backlog", priority="medium", assignee_agent_id=None,
-        assignee_user_id=None, created_at=None, **{n: stamp for n in STATUS_TIMES},
+        assignee_user_id=None, created_at=None, labels=[], requires_approval_before=[],
+        **{n: stamp for n in STATUS_TIMES},
     )  # fmt: skip
     session = AsyncMock()
     session.execute = AsyncMock(return_value=[(item,)])

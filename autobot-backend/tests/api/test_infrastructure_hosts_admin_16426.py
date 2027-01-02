@@ -30,6 +30,7 @@ from fastapi.testclient import TestClient
 
 import api.infrastructure as infrastructure_api
 import api.secrets as secrets_api
+from testkit.fresh_secrets_manager import fresh_secrets_manager  # noqa: F401 -- autouse
 
 _ADMIN_USER = {"username": "admin", "role": "admin"}
 _NON_ADMIN_USER = {"username": "viewer", "role": "user"}
@@ -70,7 +71,7 @@ def client(real_auth_middleware, monkeypatch):
     identity = SimpleNamespace(user=None)
     middleware = SimpleNamespace(get_user_from_request=lambda _request: identity.user)
     monkeypatch.setattr(real_auth_middleware, "get_auth_middleware", lambda: middleware)
-    monkeypatch.setattr(secrets_api.secrets_manager, "list_secrets", lambda *a, **k: [_ENTRY])
+    monkeypatch.setattr(secrets_api.get_secrets_manager(), "list_secrets", lambda *a, **k: [_ENTRY])
     monkeypatch.setattr("api.secrets_delete_outcome.audit_secret_op", AsyncMock())
 
     app = _app()
@@ -106,7 +107,7 @@ def test_an_admin_lists_hosts(client) -> None:
 def test_an_admin_deletes_a_host(client, monkeypatch) -> None:
     test_client, identity = client
     identity.user = dict(_ADMIN_USER)
-    monkeypatch.setattr(secrets_api.secrets_manager, "delete_secret", lambda _host_id, **_kwargs: True)
+    monkeypatch.setattr(secrets_api.get_secrets_manager(), "delete_secret", lambda _host_id, **_kwargs: True)
 
     response = test_client.delete("/api/infrastructure/hosts/host-1")
 

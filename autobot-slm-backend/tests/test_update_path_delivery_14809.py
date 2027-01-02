@@ -68,6 +68,15 @@ def test_requirements_are_not_delivered_twice() -> None:
     ), "requirements-ai.txt is referenced more than once — the later copy is the one that used to be too late"
 
 
+def test_a_requirements_only_change_restarts_ai_stack() -> None:
+    """#14812: installed packages reach the running service only through the restart handler."""
+    tasks = _load(_AI_STACK)
+    delivery = tasks[_index_of(tasks, "Deploy requirements-ai.txt")]
+    assert delivery.get("notify") == "restart ai-stack", "the requirements delivery notifies no restart"
+    handlers = _load(_AI_STACK.parents[1] / "handlers" / "main.yml")
+    assert "restart ai-stack" in [h.get("name") for h in handlers], "the notified handler does not exist"
+
+
 def test_play_three_health_check_can_fail_the_run() -> None:
     """A stage named Verify that cannot fail is worse than no stage."""
     plays = _load(_PLAYBOOK)

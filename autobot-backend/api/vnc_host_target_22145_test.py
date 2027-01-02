@@ -24,6 +24,7 @@ from api.vnc_host_target import DESKTOP_VM_HOST_ID, VncTarget, resolve_host_id, 
 from api.vnc_manager import vnc_mouse_click, vnc_screenshot
 from api.vnc_rfb_client import VncFrame, VncRfbSession, frame_to_png
 from services.slm_vnc_registry import DesktopVmEndpoint
+from testkit.fresh_secrets_manager import fresh_secrets_manager  # noqa: F401 -- autouse
 
 SECRETS_HOST = {
     "id": "h-secret",
@@ -49,7 +50,7 @@ def _entry(host: dict) -> dict:
 def _store_holds(monkeypatch, *entries: dict) -> None:
     import api.secrets as secrets_module
 
-    monkeypatch.setattr(secrets_module.secrets_manager, "list_secrets", lambda *a, **k: list(entries))
+    monkeypatch.setattr(secrets_module.get_secrets_manager(), "list_secrets", lambda *a, **k: list(entries))
 
 
 @pytest.fixture
@@ -248,7 +249,7 @@ class TestE7NoDefaultUserOrCapabilities:
         import api.secrets as secrets_module
 
         monkeypatch.setattr(
-            secrets_module.secrets_manager,
+            secrets_module.get_secrets_manager(),
             "list_secrets",
             lambda *a, **k: [{"id": "s", "type": "infrastructure_host", "name": "n", "metadata": {"host": "h"}}],
         )

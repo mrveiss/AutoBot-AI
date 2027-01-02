@@ -147,7 +147,7 @@ def test_a_failed_audit_write_stops_a_credential_delete(real_audit, monkeypatch,
 
     assert response.status_code == 503
     assert vault.store == {_VAULT_KEY: b"old-value"}
-    secrets_module.secrets_manager.delete_secret.assert_not_called()
+    secrets_module.get_secrets_manager().delete_secret.assert_not_called()
 
 
 @pytest.mark.parametrize("failure", [AsyncMock(return_value=False), AsyncMock(side_effect=RuntimeError("down"))])
@@ -212,7 +212,7 @@ def test_a_refused_delete_records_the_refusal_not_a_completion(client_and_vault,
 def test_a_completed_rotate_records_its_outcome_after_the_intent(client_and_vault, monkeypatch) -> None:  # noqa: F811
     client, _vault = _with_dependents(client_and_vault, monkeypatch, [])
     ops = _trail(monkeypatch)
-    secrets_module.secrets_manager.update_secret.return_value = SimpleNamespace(
+    secrets_module.get_secrets_manager().update_secret.return_value = SimpleNamespace(
         model_dump=lambda mode: {"id": "legacy-1", "name": "same"}
     )
 
@@ -226,7 +226,7 @@ def test_best_effort_operations_still_survive_a_down_audit_store(real_audit, mon
     """A metadata-only update is not a credential rotation: its record stays best-effort."""
     client, _vault = real_audit
     monkeypatch.setattr(secrets_audit, "audit_log", AsyncMock(return_value=False))
-    secrets_module.secrets_manager.update_secret.return_value = SimpleNamespace(
+    secrets_module.get_secrets_manager().update_secret.return_value = SimpleNamespace(
         model_dump=lambda mode: {"id": "legacy-1", "name": "renamed"}
     )
 

@@ -343,14 +343,14 @@ async def _init_secrets_store(app: FastAPI) -> None:
     error explains what to do). Any other exception is a genuine bug and
     still aborts startup as before.
     """
-    from api.secrets import secrets_manager
+    from api.secrets import get_secrets_manager
     from services.secrets_service import get_secrets_service
     from utils.secrets_store_migration import AmbiguousSecretsStoreError
 
     logger.info("✅ [ 12%] Secrets store: running legacy-to-canonical migration check...")
     _recoverable = (AmbiguousSecretsStoreError, OSError, sqlite3.OperationalError)
     try:
-        await asyncio.to_thread(secrets_manager.ensure_initialized)
+        await asyncio.to_thread(get_secrets_manager().ensure_initialized)
     except _recoverable as store_err:
         logger.critical(
             "Secrets manager storage could not be initialized and was left untouched: %s. Continuing startup; "

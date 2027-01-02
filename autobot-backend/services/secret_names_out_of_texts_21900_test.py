@@ -34,7 +34,7 @@ _USER = {"sub": "s-1", "username": "alice"}
 def routes(monkeypatch):
     """The Secrets routes the chat commands call, over a stand-in store; returns the store (#24470)."""
     manager = MagicMock()
-    monkeypatch.setattr(secrets_api, "secrets_manager", manager)
+    monkeypatch.setattr(secrets_api, "get_secrets_manager", lambda: manager)
     monkeypatch.setattr(secrets_api, "get_auth_middleware", lambda: MagicMock(get_user_from_request=lambda _r: {}))
     for name in ("audit_secret_op", "check_rate_limit"):
         monkeypatch.setattr(secrets_api, name, AsyncMock())

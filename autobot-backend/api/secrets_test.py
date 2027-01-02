@@ -166,8 +166,9 @@ class TestGetSecretDualRead:
         unified = {"id": "s1", "scope": "general", "chat_id": None, "value": "v"}
         with (
             patch("api.secrets.load_imported_json_secret", AsyncMock(return_value=unified)),
-            patch("api.secrets.secrets_manager") as legacy,
+            patch("api.secrets.get_secrets_manager", return_value=MagicMock()) as legacy_getter,
         ):
+            legacy = legacy_getter.return_value
             result = await _get_secret_dual_read("s1", chat_id=None)
         assert result == unified
         legacy.get_secret.assert_not_called()
@@ -179,8 +180,9 @@ class TestGetSecretDualRead:
         legacy_result = {"id": "s2", "scope": "general", "value": "v2"}
         with (
             patch("api.secrets.load_imported_json_secret", AsyncMock(return_value=None)),
-            patch("api.secrets.secrets_manager") as legacy,
+            patch("api.secrets.get_secrets_manager", return_value=MagicMock()) as legacy_getter,
         ):
+            legacy = legacy_getter.return_value
             legacy.get_secret = MagicMock(return_value=legacy_result)
             result = await _get_secret_dual_read("s2", chat_id=None)
         assert result == legacy_result
@@ -210,9 +212,10 @@ class TestGetSecretDualRead:
         connector_svc.get_secret = MagicMock(return_value=bridged)
         with (
             patch("api.secrets.load_imported_json_secret", AsyncMock(return_value=None)),
-            patch("api.secrets.secrets_manager") as legacy,
+            patch("api.secrets.get_secrets_manager", return_value=MagicMock()) as legacy_getter,
             patch("api.secrets.get_secrets_service", return_value=connector_svc),
         ):
+            legacy = legacy_getter.return_value
             legacy.get_secret = MagicMock(return_value=None)
             result = await _get_secret_dual_read("s4", chat_id=None, owner_id="owner-9")
 
@@ -339,8 +342,9 @@ class TestTheWildcardIsNotAdvertised:
                 patch("api.secrets.audit_secret_op", AsyncMock(return_value=None)),
                 patch("api.secrets.audit_record", MagicMock()),
                 patch("api.secrets.get_auth_middleware", MagicMock()),
-                patch("api.secrets.secrets_manager") as manager,
+                patch("api.secrets.get_secrets_manager", return_value=MagicMock()) as manager_getter,
             ):
+                manager = manager_getter.return_value
                 manager.create_secret = MagicMock(side_effect=_stored_secret)
                 with TestClient(_secrets_app()) as client:
                     response = client.post(

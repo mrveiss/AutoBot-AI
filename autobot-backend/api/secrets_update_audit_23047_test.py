@@ -88,7 +88,7 @@ def _rows() -> list[tuple]:
 
 def test_an_undecryptable_stored_value_still_yields_its_name_and_is_never_decrypted(api) -> None:
     client, _ = api
-    manager = secrets_module.secrets_manager
+    manager = secrets_module.get_secrets_manager()
     manager.list_secrets.return_value = [{"id": "legacy-1", "name": "legacy-name", "has_value": True}]
     manager.get_secret.side_effect = RuntimeError("cannot decrypt")
     manager.update_secret.return_value = SimpleNamespace(model_dump=lambda mode: {"name": "legacy-name"})
@@ -102,7 +102,7 @@ def test_an_undecryptable_stored_value_still_yields_its_name_and_is_never_decryp
 
 def test_a_cross_chat_rotate_is_refused_with_the_attempt_and_the_denial_recorded(api) -> None:
     client, _ = api
-    manager = secrets_module.secrets_manager
+    manager = secrets_module.get_secrets_manager()
     manager.list_secrets.return_value = []  # the chat scope hides the secret from the caller
     manager.update_secret.side_effect = PermissionError("Access denied: Chat-scoped secret from different chat")
 
@@ -152,7 +152,7 @@ def test_a_value_only_rotate_of_a_system_vault_secret_names_it_on_both_rows(api,
     from unittest.mock import MagicMock
 
     client, vault = api
-    secrets_module.secrets_manager.list_secrets.return_value = []
+    secrets_module.get_secrets_manager().list_secrets.return_value = []
     vault.rotate = AsyncMock(
         return_value=SimpleNamespace(id=1, name="vault-key", type="api_key", owner_vault="system", version=2)
     )
@@ -177,7 +177,7 @@ def test_a_credentials_only_rotate_of_a_connector_secret_names_it_on_both_rows(a
     from api import secrets_update_audit as audit
 
     client, _ = api
-    secrets_module.secrets_manager.list_secrets.return_value = []
+    secrets_module.get_secrets_manager().list_secrets.return_value = []
     monkeypatch.setattr(secrets_system_vault, "_coordinator_or_none", lambda: None)
     service = _connector_service(tmp_path, owner="admin-user")
     monkeypatch.setattr(audit, "get_secrets_service", lambda: service)

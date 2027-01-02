@@ -19,8 +19,9 @@ The failure mode is timing-shaped, which is what made it look like a race: the
 same commit deploys cleanly when it happens to be HEAD and breaks silently the
 moment anything lands on top of it.
 
-These tests read the playbook as data. They cannot run ansible, so they assert
-the two properties that made the outage possible:
+These tests read the playbook as data. They cannot run ansible; one runs the
+diff commands over a throwaway repository and renders the flag expressions with
+plain jinja2, and the rest assert the two properties that made the outage possible:
 
 * the diff base is the deployed commit, not a fixed offset from HEAD;
 * an unknown base installs rather than skips.
@@ -29,12 +30,16 @@ the two properties that made the outage possible:
 from __future__ import annotations
 
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
 from repo_tests._paths import repo_root
 
+from autobot_shared.isolated_git import git, isolated_git_env, make_repo
+
 yaml = pytest.importorskip("yaml")
+jinja2_native = pytest.importorskip("jinja2.nativetypes")
 
 _REPO_ROOT = repo_root()
 _PLAYBOOK = _REPO_ROOT / "autobot-slm-backend" / "ansible" / "playbooks" / "update-all-nodes.yml"
@@ -147,6 +152,48 @@ def test_an_already_drifted_install_is_detected_without_a_manifest_change() -> N
         "node_deps_changed ignores the installed-tree check, so it still only answers "
         f"'did a manifest change in this span': {expression}"
     )
+
+
+def _commit(repo: Path, message: str, *files: str) -> str:
+    for name in files:
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(message, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", message)
+    return git(repo, "rev-parse", "HEAD").stdout.strip()
+
+
+def _flags_for(repo: Path, deployed: str) -> dict[str, bool]:
+    """Both flags as the playbook computes them for a host at *deployed*, with nothing drifted on disk."""
+    tasks = {t["name"]: t for t in _tasks() if isinstance(t.get("name"), str)}
+    env = jinja2_native.NativeEnvironment()
+    env.filters["bool"] = bool
+    facts: dict = {"git_repo_root": str(repo), "deps_diff_base": deployed}
+    facts["node_tree_check"] = {"rc": 0}
+    facts["python_tree_check"] = {"stdout": ""}
+    for register, label in (("python_deps_diff", "Python"), ("node_deps_diff", "Node.js")):
+        command = env.from_string(tasks[f"[PRE-FLIGHT] Check if {label} deps changed"]["shell"]).render(**facts)
+        done = subprocess.run(  # nosec B602  # the playbook's own command over a throwaway repo
+            command, shell=True, capture_output=True, text=True, check=True, env=isolated_git_env()
+        )
+        facts[register] = {"stdout": done.stdout.strip()}
+    expressions = tasks["[PRE-FLIGHT] Set dependency change flags"]["set_fact"]
+    return {name: env.from_string(value).render(**facts) for name, value in expressions.items()}
+
+
+def test_a_manifest_changed_before_the_last_commit_sets_both_flags(tmp_path: Path) -> None:
+    """#15430: the bump sits behind HEAD, where a one-commit window cannot see it."""
+    repo = make_repo(tmp_path / "repo")
+    manifests = ("autobot-backend/requirements.txt", "autobot-slm-frontend/package.json")
+    deployed = _commit(repo, "deployed", *manifests)
+    _commit(repo, "bump", *manifests)
+    _commit(repo, "later work", "notes.txt")
+
+    assert git(repo, "diff", "--name-only", "HEAD~1", "HEAD").stdout.split() == ["notes.txt"]
+    assert _flags_for(repo, deployed) == {"python_deps_changed": True, "node_deps_changed": True}
+    head = git(repo, "rev-parse", "HEAD").stdout.strip()
+    assert _flags_for(repo, head) == {"python_deps_changed": False, "node_deps_changed": False}
 
 
 def _staged_publish_tasks() -> tuple[Path, list[dict]]:

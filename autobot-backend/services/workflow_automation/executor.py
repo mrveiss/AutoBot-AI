@@ -252,18 +252,18 @@ class WorkflowExecutor:
             )
             return False
 
+        # #1380: state entry first: a workflow whose state cannot be saved is not marked started (#15012)
+        sm_state = await self.state_machine.create(
+            workflow_id=workflow.workflow_id,
+            goal=workflow.description,
+        )
+        sm_state = await self.state_machine.transition(sm_state, WorkflowPhase.EXECUTING.value)
+
         workflow.started_at = datetime.now(tz=timezone.utc)
         workflow.prometheus_start_time = time.time()
 
         # Issue #2159: Begin cost tracking for this execution
         self.cost_tracker.start(workflow.workflow_id)
-
-        # Issue #1380: Create state machine entry
-        sm_state = await self.state_machine.create(
-            workflow_id=workflow.workflow_id,
-            goal=workflow.description,
-        )
-        await self.state_machine.transition(sm_state, WorkflowPhase.EXECUTING.value)
         workflow.phase = WorkflowPhase.EXECUTING.value
         workflow.active_service = sm_state.active_service
 
