@@ -287,3 +287,20 @@ async def test_a_state_lapses_while_the_probe_can_only_note():
     await _probes(manager, 1)
 
     assert await _shown(manager) == (WorkerStatus.ONLINE, "Not probed: the worker reports no loaded model")
+
+
+async def test_a_stop_closes_the_clients_when_redis_does_not_answer_the_release(monkeypatch):
+    monkeypatch.setattr(npu_worker_manager, "SHUTDOWN_SETUP_WAIT_SECONDS", 0)
+    client = _client()
+    manager = manager_of(client, WORKER_URL)
+    manager._health_check_task = manager._failover_monitor_task = manager._pulse_task = None
+
+    async def _no_answer() -> None:
+        await asyncio.Event().wait()
+
+    manager._probe_turns.release = _no_answer
+
+    await asyncio.wait_for(manager.stop_health_monitoring(), timeout=5)  # the guard against a hang, not a wait
+
+    client.close.assert_awaited_once()
+    assert manager._worker_clients == {}

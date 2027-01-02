@@ -169,8 +169,9 @@ def prompt_for(task_type: str, data: Dict[str, Any]) -> Tuple[str, int] | None:
 async def embed_texts(run_inference: RunInference, data: Dict[str, Any]) -> Dict[str, Any]:
     """One vector for each of ``data["texts"]``.
 
-    ``mock`` unless the worker says every one of them is real; ``cache_hit`` when any came from its cache. A worker
-    that answers without an error and without a ``result`` makes no vectors: ``unsupported``.
+    A vector the worker does not confirm as real is made up: the batch then fails, with ``mock``, and holds no
+    vectors. ``cache_hit`` when any came from its cache. A worker that answers without an error and without a
+    ``result`` makes no vectors: ``unsupported``.
     """
     embeddings, mock, cache_hit = [], False, False
     for text in data.get("texts", []):
@@ -184,4 +185,6 @@ async def embed_texts(run_inference: RunInference, data: Dict[str, Any]) -> Dict
         embeddings.append(result["embedding"])
         mock = mock or result.get("mock") is not False
         cache_hit = cache_hit or bool(result.get("cache_hit"))
-    return {"success": True, "embeddings": embeddings, "mock": mock, "cache_hit": cache_hit}
+    if mock:
+        return {"success": False, "error": "The worker's vectors are not real", "mock": True, "fallback": True}
+    return {"success": True, "embeddings": embeddings, "mock": False, "cache_hit": cache_hit}

@@ -946,6 +946,10 @@
     backend_venv_blocked: "{{ (autobot.base_dir ~ '/autobot-backend/venv') in venv_unrecovered_paths | default([]) }}"
     backend_may_restart: "{{ not backend_venv_blocked | bool and backend_venv_imports | default(true) | bool }}"  # #23757: also its migrations
     backend_venv_put_back: "{{ (autobot.base_dir ~ '/autobot-backend/venv') in venv_put_back_paths | default([]) }}"
+    tts_update_restarts: true  # this play restarts the speech worker itself: its handler stands down (#19930)
+    # Which nodes the speech steps run on: by the worker, never by a group. A tts-worker node need not be in `npu`.
+    tts_worker_installed: "{{ tts_worker_file.stat.exists | default(false) }}"
+    tts_worker_here: "{{ role_tts_worker_active | default(false) | bool or tts_worker_installed | bool }}"
 
   pre_tasks:
     - name: "[PLAY 2] Resolve the SLM admin password (#19318)"
@@ -1100,6 +1104,18 @@
         - "'backend' in group_names and backend_venv_put_back | bool"
         - _backend_venv_after_put_back.rc | default(1) != 0
       tags: [always]
+
+    # #24515: a release can declare a new run-time package, and only a full provisioning installed it. The
+    # role's own task file, before the new code lands: a package that cannot be installed stops the update here.
+    - name: "[PLAY 2] Backend | Install the system packages components declare (#24515)"
+      ansible.builtin.include_role:
+        name: backend
+        tasks_from: system_packages
+        apply:
+          become: true
+          tags: [backend, packages]
+      when: "'backend' in group_names"
+      tags: [backend, packages]
 
     - name: "[PLAY 2] Backend | Deploy autobot-backend"
       unarchive:
@@ -1977,56 +1993,61 @@
       tags: [npu, npu-worker, restart]
 
     # ----- TTS Worker -----
-    # #12886: the TTS worker had NO update path at all — it is excluded from
-    # per-component drift resolve (its deployed file is a rendered template, not
-    # a 1:1 sync) and this playbook never mentioned it. So every backend update
-    # advanced the caller while the worker stayed behind, and the streaming route
-    # the backend calls simply 404'd. That is the #12959 pattern: the fix existed
-    # in the role and had no route to the host.
-    #
-    # Applies the role's code_only task file — the service files that carry code
-    # changes — NOT the full role. Provisioning (service account, venv, torch and
-    # pocket-tts installs, gated-model pre-download) is slow, needs network, and
-    # must not re-run on a box that is already installed correctly.
-    # become is required and not inherited: this play sets no play-level become
-    # (unlike deploy-full.yml, which the role is normally applied under), and
-    # /opt/autobot/autobot-tts-worker is owned by the autobot-tts service
-    # account, not the autobot user ansible connects as. Without it the very
-    # first task fails "Destination /opt/autobot/autobot-tts-worker not
-    # writable" — the same wrong-user ownership class as #12872.
+    - name: "[PLAY 2] TTS | Find a deployed speech worker (#19930)"
+      ansible.builtin.stat:
+        path: "{{ tts_install_dir | default(autobot.base_dir ~ '/autobot-tts-worker') }}/tts-worker.py"
+      register: tts_worker_file
+      become: true
+      tags: [always]
+
+    # #12886: the worker had no update path, so the backend called routes an older worker did not have.
+    # Code: the role's code_only file. Packages: its packages_update file, the same tasks a new install
+    # runs (#19930). Never the full role: the account, the venv and the model download stay provisioning.
+    # become is not inherited here (no play-level become), and the worker's folder belongs to its own
+    # account (#12872), so `apply` hands privilege on: ansible rejects `become` on the include itself.
+    - name: "[PLAY 2] TTS | Put back a venv an interrupted update left (#19930)"
+      ansible.builtin.include_role:
+        name: tts-worker
+        tasks_from: recover
+        apply:
+          become: true
+          tags: [always]  # every run that can restart the worker recovers first
+      when: "tts_worker_here | bool"
+      tags: [always]
+
     - name: "[PLAY 2] TTS | Refresh deployed TTS worker service files (#12886)"
       ansible.builtin.include_role:
         name: tts-worker
         tasks_from: code_only
-        # `become` is NOT a valid task keyword on include_role (a dynamic
-        # include) — ansible rejects the whole playbook with "'become' is not a
-        # valid attribute for a IncludeRole", which breaks every self-update.
-        # `apply` is how privilege is handed to the included tasks.
         apply:
           become: true
           tags: [tts, tts-worker, deploy]
-      when: "'npu' in group_names"
+      when: "tts_worker_installed | bool"
       tags: [tts, tts-worker, deploy]
 
-    # Restart explicitly rather than via the role's notify handler, matching how
-    # every other component in this play is restarted (NPU, Browser, backend).
-    #
-    # Handlers are wrong here for two compounding reasons, both observed on a
-    # live host (#12886):
-    #   1. they flush at END of play, and PLAY 2 has a known terminal failure in
-    #      the browser tasks below (#12912) — so the queued restart was discarded
-    #      and the worker kept serving 4-day-old code;
-    #   2. once the file is already current, the template task reports `ok` and
-    #      never notifies at all — so a host that received the file but missed
-    #      the restart stays stale forever, with nothing left to trigger it.
-    #
-    # An unconditional restart is idempotent in effect and cannot be swallowed.
-    # Deliberately NOT `failed_when: false`, unlike the NPU/Browser restarts
-    # above. This whole issue exists because a worker kept serving stale code
-    # while the update reported success — swallowing a failed restart here would
-    # reintroduce exactly that: the file lands, the process never reloads, and
-    # nothing says so. A restart that cannot complete is a real failure and
-    # should be visible.
+    # Before the restart below, so the worker starts with them.
+    - name: "[PLAY 2] TTS | Bring the speech packages to what a new install has (#19930)"
+      ansible.builtin.include_role:
+        name: tts-worker
+        tasks_from: packages_update
+        apply:
+          become: true
+          tags: [tts, tts-worker, deps]
+      when: "tts_worker_here | bool"
+      tags: [tts, tts-worker, deps]
+
+    # A task, not the role's handler (#12886): a handler is lost when the play dies later (#12912) and never
+    # fires once the files are current. No `failed_when: false`: a worker left serving old code must be seen.
+    - name: "[PLAY 2] TTS | See that the worker can start before any restart (#19930)"
+      ansible.builtin.include_role:
+        name: tts-worker
+        tasks_from: can_start
+        apply:
+          become: true
+          tags: [always]  # whatever restarts the worker reads this, the handler at the end of the play too
+      when: "tts_worker_here | bool"
+      tags: [always]
+
     - name: "[PLAY 2] TTS | Restart service"
       ansible.builtin.include_tasks:
         file: ../_shared/tasks/restart_unit.yml
@@ -2034,7 +2055,7 @@
           tags: [tts, tts-worker, restart]
       vars:
         restart_unit_name: autobot-tts-worker
-      when: "'npu' in group_names"
+      when: "tts_worker_installed | default(false) | bool and tts_worker_can_start | default(false) | bool"  # #19930
       tags: [tts, tts-worker, restart]
 
     # ----- Browser Worker -----
@@ -2467,29 +2488,32 @@
 
     - name: "[PLAY 2] Verify | TTS worker carries the streaming route (#12886, #12959)"
       ansible.builtin.command:
-        cmd: grep -c '/tts/synthesize/stream' {{ autobot.base_dir }}/autobot-tts-worker/tts-worker.py
+        argv:
+          - grep
+          - -c
+          - /tts/synthesize/stream
+          - "{{ tts_install_dir | default(autobot.base_dir ~ '/autobot-tts-worker') }}/tts-worker.py"
       register: tts_stream_route
       become: true
       changed_when: false
       failed_when: false
-      when: "'npu' in group_names"
+      when: "tts_worker_installed | bool"
       tags: [tts, verify]
 
     - name: "[PLAY 2] Verify | Fail if the TTS worker was not refreshed (#12886, #12959)"
       ansible.builtin.assert:
         that:
-          - tts_stream_route.stdout | default('0') | trim | int > 0
+          # grep -c exits 1 when it counts nothing and 2 when it cannot read the file: only 0 is a pass.
+          - tts_stream_route.rc | default(2) == 0
         fail_msg: >-
-          #12959: /opt/autobot/autobot-tts-worker/tts-worker.py lacks
-          /tts/synthesize/stream after this update — roles/tts-worker code_only
-          did not deliver, so backend TTS calls will 404 (#12886).
+          #12959: the deployed tts-worker.py lacks /tts/synthesize/stream after this update,
+          or could not be read (grep exit {{ tts_stream_route.rc | default('unknown') }}) —
+          roles/tts-worker code_only did not deliver, so backend TTS calls will 404 (#12886).
         success_msg: "TTS worker refreshed (#12886)"
-      # rc != 0 also means "file absent", i.e. the worker is not installed on
-      # this node at all — that is a provisioning gap (#12872), not a delivery
-      # regression, so it is not this assertion's failure to report.
+      # A node with no deployed worker is not asked (#12872 is that gap's home). A check run skips the grep.
       when:
-        - "'npu' in group_names"
-        - tts_stream_route.rc | default(1) == 0
+        - "tts_worker_installed | bool"
+        - tts_stream_route is not skipped
       tags: [tts, verify]
 
     # =========================================================================
@@ -2792,9 +2816,52 @@
           become: true
           tags: [monitoring, prometheus]
 
+    # #13767: the rules are rescued, not left to fail the host: when the only monitoring host fails here the
+    # whole run ends, and Play 3 with it. Play 4, the last one, fails the run with the recorded problem.
+    - name: "[PLAY 2c] Monitoring | Install the alert rules (#13767)"
+      block:
+        - name: "[PLAY 2c] Monitoring | Copy the repo's alert rules (#13767)"
+          ansible.builtin.include_role:
+            name: monitoring
+            tasks_from: prometheus_rules
+            apply:
+              become: true
+              tags: [monitoring, prometheus]
+      rescue:
+        - name: "[PLAY 2c] Monitoring | Record that the alert rules were not installed (#13767)"
+          ansible.builtin.set_fact:
+            monitoring_rules_problem: >-
+              {{ inventory_hostname }}: the alert rules were not installed:
+              {{ ansible_failed_result.results | default([]) | selectattr('failed', 'defined')
+                 | selectattr('failed') | map(attribute='msg', default='no reason given') | unique | join('; ')
+                 or ansible_failed_result.msg | default('no reason given') }}
+
     # Same reasoning as Play 2b: a queued handler is discarded if a later play aborts.
     - name: "[PLAY 2c] Monitoring | Apply a pending Prometheus restart (#18994)"
       ansible.builtin.meta: flush_handlers
+
+    # Not asked after a run without restarts: the server still holds what it loaded before (#20743). Nor in a dry
+    # run, where the query is skipped and would read as "no rules", nor on a host that needs none (#13767).
+    - name: "[PLAY 2c] Monitoring | Verify the alert rules are loaded (#14531)"
+      when:
+        - not ansible_check_mode
+        - prometheus_alert_rules_required | default(true) | bool
+        - monitoring_rules_problem is not defined
+        - autobot_restart_services | default(true) | bool
+      block:
+        - name: "[PLAY 2c] Monitoring | Ask Prometheus which rules it loaded (#14531)"
+          ansible.builtin.include_role:
+            name: monitoring
+            tasks_from: prometheus_rules_loaded
+            apply:
+              become: true
+              tags: [monitoring, prometheus]
+      rescue:
+        - name: "[PLAY 2c] Monitoring | Record that the alert rules are not loaded (#14531)"
+          ansible.builtin.set_fact:
+            monitoring_rules_problem: >-
+              {{ inventory_hostname }}: Prometheus has not loaded the alert rules:
+              {{ ansible_failed_result.msg | default('no reason given') }}
 
     # #23809: only an Alertmanager this role installed; a config edited on the host is kept.
     - name: "[PLAY 2c] Monitoring | Update an installed Alertmanager's config and webhook secret (#23809)"
@@ -2939,7 +3006,7 @@
         msg:
           - ""
           - "======================================================="
-          - "  Fleet Update Complete (Git-Based Deploy){{ ' - WARNING: a service venv needs attention' if False in (groups['backend'] | default([]) | map('extract', hostvars, 'backend_venv_imports') | select('defined') | map('bool') | list) or groups['all'] | default([]) | map('extract', hostvars, 'venv_recover_errors') | select('defined') | select | list else '' }}"
+          - "  Fleet Update Complete (Git-Based Deploy){{ ' - WARNING: a service venv needs attention' if False in (groups['backend'] | default([]) | map('extract', hostvars, 'backend_venv_imports') | select('defined') | map('bool') | list) or False in (groups['infrastructure'] | default([]) | map('extract', hostvars, 'tts_venv_imports') | select('defined') | map('bool') | list) or groups['all'] | default([]) | map('extract', hostvars, 'venv_recover_errors') | select('defined') | select | list else '' }}"
           - "======================================================="
           - ""
           - "  Method:  GitHub pull → git archive"
@@ -2956,6 +3023,7 @@
           - "  SLM signing key: {{ slm_service_key_lines | default([]) | join(' | ') or 'not looked at' }}"
           - "  Venv recovery: {{ groups['all'] | default([]) | map('extract', hostvars, 'venv_recover_errors') | select('defined') | flatten | join(' | ') or 'no failure recorded' }}"
           - "  GPU torch: {{ groups['backend'] | default([]) | map('extract', hostvars, 'gpu_torch_report') | select('defined') | join(' | ') or 'nothing to report' }}"
+          - "  Speech packages: {{ groups['infrastructure'] | default([]) | map('extract', hostvars, 'tts_packages_report') | select('defined') | join(' | ') or 'not looked at' }}"
           - "  Redis address: {{ redis_address_lines | default([]) | join(' | ') or 'nothing to report' }}"
           - "  Credential re-alignment: {{ internal_key_realign_lines | default([]) | join(' | ') or 'nothing pending' }}"
           - ""
@@ -2964,6 +3032,7 @@
 # PLAY 4: Alertmanager webhook (#23809)
 # =============================================================================
 # The last play: a failure on the only monitoring host ends the run, and must not skip Play 3's cleanup and reports.
+# It also fails the run for the alert rules Play 2c could not deliver (#13767).
 - name: "Play 4 - Check the Alertmanager webhook"
   hosts: monitoring_vm
   gather_facts: false
@@ -2980,3 +3049,8 @@
       vars:
         alertmanager_webhook_allow_undelivered: true
       when: _alertmanager_webhook_expected | default(false) | bool
+
+    - name: "[PLAY 4] Monitoring | Fail when the alert rules did not reach Prometheus (#13767)"
+      ansible.builtin.fail:
+        msg: "The update is otherwise complete. {{ monitoring_rules_problem }}"
+      when: monitoring_rules_problem is defined

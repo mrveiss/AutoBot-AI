@@ -52,6 +52,9 @@ Control how much spacing appears between elements:
 
 The Language tab controls the interface language.
 
+Until you choose one, the interface uses your browser's language, or English if
+there is no translation for it. Resetting your preferences returns to that.
+
 1. Open the **Language** tab.
 2. Select your preferred language from the dropdown list.
 3. The interface will update immediately. All labels, buttons, and system

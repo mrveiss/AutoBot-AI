@@ -49,6 +49,7 @@ def _make_manager(redis_client=None) -> NPUWorkerManager:
     mgr._failover_monitor_task = None
     mgr._pulse_task = None
     mgr._running = False
+    mgr._config_unread = False
     mgr._load_balancing_config = MagicMock()
     mgr._load_balancing_config.health_check_interval = 30
     mgr._load_balancing_config.timeout_seconds = 10
@@ -334,3 +335,43 @@ async def test_store_worker_metrics_writes_correct_key():
 
     args, _ = redis.setex.call_args
     assert args[0] == "npu:worker:m-worker:metrics"  # stored under the metrics key
+
+
+@pytest.mark.asyncio
+async def test_a_slow_worker_that_answers_is_not_marked(mgr, online_status):
+    """#24384 review: one far slower than the pool's median, as a processor beside accelerators, stays ONLINE."""
+    mgr._get_pool_median_latency = AsyncMock(return_value=0.001)
+    mgr._get_pulse_p95_latency = AsyncMock(return_value=10.0)
+    mgr._worker_clients["test-worker-1"] = _client(output="PULSE_OK")
+    await _seen(mgr, online_status)
+
+    for _ in range(int(mgr._pulse_defaults["unhealthy_after_failures"])):
+        await mgr._pulse_check_worker("test-worker-1")
+
+    assert (await _failures(mgr), await _shown(mgr)) == (0, WorkerStatus.ONLINE)
+
+
+@pytest.mark.asyncio
+async def test_a_busy_worker_is_not_probed_while_it_gets_on_and_is_when_it_stands_still(mgr, online_status):
+    """The probe adds no work to a worker that finishes model calls; one that finishes none is still found."""
+    client = _client(error="no answer")
+
+    def _busy(finished: int) -> dict:
+        return {
+            "status": "healthy",
+            "loaded_models": ["gemma-3-4b"],
+            "model_calls": finished,
+            "measured": {"queue_depth": 3},
+        }
+
+    mgr._worker_clients["test-worker-1"] = client
+    await _seen(mgr, online_status)
+    for finished in (4, 9, 12):
+        client.check_health.return_value = _busy(finished)
+        await mgr._pulse_check_worker("test-worker-1")
+    client.run_inference.assert_not_called()
+
+    await mgr._pulse_check_worker("test-worker-1")  # still 12
+
+    client.run_inference.assert_called_once()
+    assert await _failures(mgr) == 1

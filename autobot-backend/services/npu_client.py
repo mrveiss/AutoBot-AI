@@ -146,19 +146,9 @@ class NPUClient:
         self._lock = asyncio.Lock()
 
     async def _get_session(self) -> aiohttp.ClientSession:
-        """Get or create aiohttp session.
-
-        #12979 RAW carve-out (long-lived category): reused across every
-        NPUClient call (``is_available``, ``get_device_info``,
-        ``generate_embeddings``, ``transcribe_audio``, ``get_stats``) for the
-        lifetime of this client instance, and explicitly torn down via
-        ``close()``/``cleanup_npu_client()`` — not a per-request construction.
-        Each call site already passes its own per-request ``timeout=``, so
-        converting to the shared pool would not change behaviour, but doing so
-        is a separate judgment call (dropping this client's private session
-        model) outside this batch's mechanical scope.
-        """
+        """Get or create this client's own session, closed by ``close()``."""
         if self._session is None or self._session.closed:
+            # raw-session: held across calls for the life of this client (#12979)
             self._session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=EMBEDDING_TIMEOUT))
         return self._session
 

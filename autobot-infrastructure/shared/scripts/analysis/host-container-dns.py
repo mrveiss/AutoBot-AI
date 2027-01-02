@@ -166,7 +166,7 @@ class HostContainerDNS:
             "autobot-redis": [6379],
             "autobot-frontend": [5173],
             "autobot-ai-stack": [8080],
-            "autobot-npu-worker": [8081],
+            "autobot-npu-worker": [config.port.npu],
             "autobot-browser": [config.port.browser],  # #19324
             "autobot-seq": [80],
         }

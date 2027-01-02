@@ -18,6 +18,20 @@ _SPEECH_SERVICE_DEFAULTS = {
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_VOICE_BUILTIN_IDS_TTL_SECONDS",
+        type=int,
+        default=300,
+        description=(
+            "Seconds the ids of the speech service's built-in voices are kept for deciding which voice a "
+            "non-administrator may name; a failed listing is not kept (#24385)."
+        ),
+        component="voice",
+        range=(1, 86400),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_STT_SILENCE_RMS_THRESHOLD",
         type=float,
         default=0.005,
@@ -41,6 +55,56 @@ register_env_var(
         ),
         component="voice",
         range=(0.0, 1.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VAD_SPEECH_THRESHOLD",
+        type=float,
+        default=0.5,
+        description="Speech probability at or above which server-side speech detection calls audio speech (#16807).",
+        component="voice",
+        range=(0.0, 1.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VAD_MAX_SECONDS",
+        type=float,
+        default=600.0,
+        description="Longest audio, in seconds, that server-side speech detection scans; longer is skipped (#16807).",
+        component="voice",
+        range=(1.0, 86400.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VAD_WAIT_SECONDS",
+        type=float,
+        # The transcript waits this long at most. The same 30 s the voice processor allows by default; no scan
+        # has been timed yet.
+        default=30.0,
+        description="Longest a transcript waits for server-side speech detection, its queue included (#16807).",
+        component="voice",
+        range=(0.01, 3600.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_STT_EXTERNAL_TIMEOUT_SECONDS",
+        type=float,
+        # For short spoken input: 30 s without a byte from the service is an outage, not a slow answer.
+        default=30.0,
+        description=(
+            "Seconds one network step (connect or read) of the external recogniser of the SpeechRecognition "
+            "library may take before the request fails as an outage (#16807)."
+        ),
+        component="voice",
+        range=(1.0, 600.0),
     )
 )
 
@@ -231,5 +295,18 @@ register_env_var(
         description="Seconds speech recognition stays off a graphics card that failed, before trying again (#20095).",
         component="voice",
         range=(1, 86400),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="TTS_FORCE_CPU",
+        type=bool,
+        default=False,
+        description=(
+            "Speech worker: keep the model off the graphics card even where torch is a CUDA build. The tts-worker "
+            "role sets it when tts_has_gpu is false (#13766)."
+        ),
+        component="voice",
     )
 )

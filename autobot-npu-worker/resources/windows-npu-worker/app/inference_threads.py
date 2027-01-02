@@ -41,6 +41,12 @@ class InferenceThreads:
         # Weak: a name sent by a caller keeps no lock once nobody holds or awaits it
         self._model_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
         self._closing = False
+        #: Model calls whose thread has ended; it stands still while the worker hangs.
+        self.finished = 0
+
+    def _ended(self, lock: asyncio.Lock, done: asyncio.Future) -> None:
+        self.finished += 1
+        _free(lock, done)
 
     async def run(self, model_name: str, work: Callable[..., Any], *args: Any) -> Any:
         """``work(*args)`` in a thread, once no other call for this model runs.
@@ -58,7 +64,7 @@ class InferenceThreads:
         except BaseException:
             lock.release()
             raise
-        future.add_done_callback(lambda done: _free(lock, done))
+        future.add_done_callback(lambda done: self._ended(lock, done))
         try:
             return await asyncio.shield(future)
         except asyncio.CancelledError:

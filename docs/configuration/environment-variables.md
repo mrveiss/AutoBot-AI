@@ -13,6 +13,7 @@ AutoBot supports comprehensive configuration through environment variables with 
 | `AUTOBOT_BACKEND_TIMEOUT` | `60` | Request timeout in seconds |
 | `AUTOBOT_BACKEND_MAX_RETRIES` | `3` | Maximum retry attempts |
 | `AUTOBOT_BACKEND_STREAMING` | `false` | Enable streaming responses |
+| `AUTOBOT_SHUTDOWN_SETUP_WAIT_SECONDS` | `3.0` | Seconds one shutdown step waits for a shared service still being set up, then closes what is there |
 
 ## LLM Configuration
 
@@ -75,7 +76,8 @@ Proactive per-provider token-bucket rate limiter (Redis-backed, shared across al
 |----------|---------|-------------|
 | `AUTOBOT_REDIS_HOST` | `localhost` | Redis server host |
 | `AUTOBOT_REDIS_PORT` | `6379` | Redis server port |
-| `AUTOBOT_REDIS_ENABLED` | `false` | Enable Redis for memory storage |
+
+Redis is a required service and has no on/off setting. `AUTOBOT_REDIS_ENABLED` is retired: remove it from `.env`.
 
 ## Chat Configuration
 
@@ -134,8 +136,8 @@ Proactive per-provider token-bucket rate limiter (Redis-backed, shared across al
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `AUTOBOT_ENABLE_ENCRYPTION` | `false` | Enable data encryption |
-| `AUTOBOT_FIELD_ENCRYPTION_KEY` | _(unset)_ | **Legacy, read-only (#17981).** Needed only to read Telegram, WhatsApp, company PM and SSO values sealed before #17981. New values are sealed under a key derived from `AUTOBOT_SECRETS_ROOT_KEY`, bound to where they are stored, and are re-sealed when the product next saves them. **Rotating `AUTOBOT_SECRETS_ROOT_KEY` re-wraps vault grants only**, so field-sealed values stay unreadable until an administrator approves a re-seal (`POST /api/admin/field-seal/reseal-requests`, with `AUTOBOT_SECRETS_ROOT_KEY_PREVIOUS` set), or until they are re-entered. The SLM's SSO provider config is not re-sealed by the backend yet (#20744). |
-| `AUTOBOT_SECRETS_ROOT_KEY_PREVIOUS` | _(unset)_ | The root key a rotation moves away from (#20744). Set it only while field-sealed values are re-sealed: the backend reads each value under this key and seals it again under `AUTOBOT_SECRETS_ROOT_KEY`. Without it, no re-seal proposal is created (409). Same format checks as the root key. Remove it only after the approval's recorded outcome shows no failed site (for example while Redis was unavailable); retry the failed sites with a new re-seal request, or re-enter their values, first, because the previous key is what lets the retry read the values that failed. |
+| `AUTOBOT_FIELD_ENCRYPTION_KEY` | _(unset)_ | **Legacy, read-only (#17981).** Needed only to read Telegram, WhatsApp, company PM and SSO values sealed before #17981. New values are sealed under a key derived from `AUTOBOT_SECRETS_ROOT_KEY`, bound to where they are stored, and are re-sealed when the product next saves them. **Rotating `AUTOBOT_SECRETS_ROOT_KEY` re-wraps vault grants only**, so field-sealed values stay unreadable until an administrator approves a re-seal (`POST /api/admin/field-seal/reseal-requests`, with `AUTOBOT_SECRETS_ROOT_KEY_PREVIOUS` set), or until they are re-entered. The SLM's SSO provider config is re-sealed by the SLM, not the backend: `POST /api/sso-providers/config-reseal/proposals`, a human approval, then `POST /api/sso-providers/config-reseal/run` with the approval id. Sign-in reads the stored secrets (the SLM vault first), not these config fields (#20744). |
+| `AUTOBOT_SECRETS_ROOT_KEY_PREVIOUS` | _(unset)_ | The root key a rotation moves away from (#20744). Set it only while field-sealed values are re-sealed: the backend reads each value under this key and seals it again under `AUTOBOT_SECRETS_ROOT_KEY`. Without it, no re-seal proposal is created (409). The SLM reads the same variable for its SSO provider config re-seal. The builtin updater has no way to set `AUTOBOT_SECRETS_ROOT_KEY_PREVIOUS` on an installed system yet, for the backend or the SLM (#20744). Same format checks as the root key. Remove it only after the approval's recorded outcome shows no failed site (for example while Redis was unavailable); retry the failed sites with a new re-seal request, or re-enter their values, first, because the previous key is what lets the retry read the values that failed. |
 | `URLVOID_API_KEY` | _(unset)_ | The APIVoid API key for the domain-reputation check (#23063). The setting keeps its URLVoid name because the provider moved the URLVoid API to APIVoid; save the key on the Secrets page, not in the environment. A call costs one credit per HTTP 200; `AUTOBOT_URLVOID_PLAN` sets the monthly credits. |
 | `AUTOBOT_SESSION_TIMEOUT` | `30` | Session timeout in minutes |
 | `AUTOBOT_EMBED_ALLOWED_ORIGINS` | `*` | Comma-separated list of allowed origins for embed widget. Use `*` (default) to allow all origins, or specify domains like `https://example.com,https://app.acme.io` to restrict access (GH#9117) |
@@ -149,6 +151,8 @@ Proactive per-provider token-bucket rate limiter (Redis-backed, shared across al
 | `AUTOBOT_VOICE_RATE` | `1` | Speech rate multiplier |
 | `AUTOBOT_VOICE` | `default` | Voice selection |
 | `AUTOBOT_VOICE_REALTIME_PROVIDER` | unset | Cloud provider that receives realtime voice audio (`openai`). Unset, unknown or without its key: realtime voice is unavailable. There is no default and no fallback; a stored key alone does not enable it |
+| `AUTOBOT_VOICE_REALTIME_MAX_SECONDS` | `1800` | Time limit of one realtime voice call; the server ends the call when it is reached. Zero or less ends a call at once |
+| `AUTOBOT_VOICE_REALTIME_CALL_SWEEP_SECONDS` | `5` | How often the server looks for calls that have reached their time limit (1 to 60) |
 
 ## Legacy Configuration
 
@@ -185,9 +189,8 @@ export AUTOBOT_BACKEND_API_ENDPOINT="http://localhost:8002"
 export VITE_API_BASE_URL="http://localhost:8002"
 ```
 
-### Enable Redis
+### Point at Redis
 ```bash
-export AUTOBOT_REDIS_ENABLED=true
 export AUTOBOT_REDIS_HOST="redis.example.com"
 export AUTOBOT_REDIS_PORT=6380
 ```

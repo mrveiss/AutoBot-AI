@@ -9,8 +9,8 @@
   paginated, filterable audit trail (actor / entity / action). Company-scoped
   via :companyId so the LlcSidebar stays mounted (#10750 B3).
 
-  NOTE: the backend exposes no activity WebSocket, so "live" is approximated
-  with an opt-in polling refresh. A true push stream is a separate backend task.
+  Live (#11371): new rows arrive on the company's /ws/live channel company:{id}.
+  While that connection is down, auto-refresh polls instead.
 -->
 <template>
   <div class="activity-feed">
@@ -94,8 +94,9 @@
 <script setup lang="ts">
 import { BaseButton, formatRelativeTime } from '@autobot/ui'
 import ListEmptyState from '@/components/llc/ListEmptyState.vue'
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useApiClient } from '@/plugins/api'
+import { useLiveEvents, type LiveEvent } from '@/composables/useLiveEvents'
 import { createLogger } from '@/utils/debugUtils'
 import { formatDateTime } from '@/utils/formatHelpers'
 import type { components } from '@/types/generated/api'
@@ -106,9 +107,10 @@ const props = defineProps<{ companyId?: string }>()
 const logger = createLogger('ActivityFeedView')
 const api = useApiClient()
 const { t, locale } = useI18n()
+const live = useLiveEvents()
 const timeAgo = (at: string) => formatRelativeTime(at, { locale: locale.value })
 
-// No backend push stream exists; poll at a fixed cadence when auto-refresh is on.
+// Fallback cadence, used only while the live connection is down.
 const POLL_INTERVAL_MS = 15000
 const PAGE_SIZE = 50
 
@@ -123,9 +125,13 @@ const total = ref(0)
 const hasNext = ref(false)
 const isLoading = ref(false)
 const loadError = ref('')
-const autoRefresh = ref(false)
+const autoRefresh = ref(true)
 const filters = ref({ actor_type: '', entity_type: '', action: '' })
 let pollTimer: ReturnType<typeof setInterval> | null = null
+// The filters of the rows on screen: an input edited but not applied must not filter live rows.
+let appliedFilters = { ...filters.value }
+// Live rows that arrived during a fetch, which would otherwise overwrite them.
+const arrivedWhileLoading: ActivityEntry[] = []
 
 const hasActiveFilters = computed(
   () => !!(filters.value.actor_type || filters.value.entity_type || filters.value.action),
@@ -155,6 +161,7 @@ async function loadActivity() {
   if (!props.companyId) return
   isLoading.value = true
   loadError.value = ''
+  appliedFilters = { ...filters.value }
   try {
     const res = await api.get<ActivityResponse>(
       `/api/llc/companies/${props.companyId}/activity?${buildQuery()}`,
@@ -167,7 +174,48 @@ async function loadActivity() {
     loadError.value = t('llc.activity.loadFailed')
   } finally {
     isLoading.value = false
+    arrivedWhileLoading.splice(0).forEach(prependEntry)
   }
+}
+
+function matchesFilters(entry: ActivityEntry) {
+  const { actor_type, entity_type, action } = appliedFilters
+  return (
+    (!actor_type || entry.actor_type === actor_type) &&
+    (!entity_type || entry.entity_type === entity_type) &&
+    (!action || entry.action === action)
+  )
+}
+
+// A replayed event can be older than everything on a full page; it belongs to a later page.
+function isBelowFullPage(entry: ActivityEntry) {
+  const oldest = entries.value[PAGE_SIZE - 1]
+  return !!oldest && Date.parse(entry.occurred_at) < Date.parse(oldest.occurred_at)
+}
+
+function prependEntry(entry: ActivityEntry) {
+  if (page.value !== 1 || !matchesFilters(entry) || isBelowFullPage(entry)) return
+  if (entries.value.some((shown) => shown.id === entry.id)) return
+  entries.value = [entry, ...entries.value].slice(0, PAGE_SIZE)
+  total.value += 1
+  hasNext.value = total.value > PAGE_SIZE
+}
+
+function onLiveEvent(event: LiveEvent) {
+  if (!autoRefresh.value || event.event_type !== 'llc:activity_created') return
+  // The event carries no state snapshots; the feed shows none.
+  const entry = {
+    before_state: null,
+    after_state: {},
+    metadata: null,
+    ...(event.payload as Partial<ActivityEntry>),
+  } as ActivityEntry
+  if (isLoading.value) arrivedWhileLoading.push(entry)
+  else prependEntry(entry)
+}
+
+function catchUp() {
+  if (autoRefresh.value && page.value === 1) void loadActivity()
 }
 
 function reload() {
@@ -190,22 +238,40 @@ function goToPage(next: number) {
   void loadActivity()
 }
 
-function toggleAutoRefresh(event: Event) {
-  autoRefresh.value = (event.target as HTMLInputElement).checked
-  if (autoRefresh.value) {
-    pollTimer = setInterval(() => {
-      if (page.value === 1 && !isLoading.value) void loadActivity()
-    }, POLL_INTERVAL_MS)
-  } else if (pollTimer) {
-    clearInterval(pollTimer)
-    pollTimer = null
-  }
+function startFallbackPoll() {
+  pollTimer = setInterval(() => {
+    if (!live.isConnected.value && !isLoading.value) catchUp()
+  }, POLL_INTERVAL_MS)
 }
 
-onMounted(() => void loadActivity())
-onUnmounted(() => {
+function stopFallbackPoll() {
   if (pollTimer) clearInterval(pollTimer)
+  pollTimer = null
+}
+
+function toggleAutoRefresh(event: Event) {
+  autoRefresh.value = (event.target as HTMLInputElement).checked
+  stopFallbackPoll()
+  if (!autoRefresh.value) return
+  startFallbackPoll()
+  catchUp()
+}
+
+// A reconnect may have missed rows: refetch.
+watch(
+  () => live.isConnected.value,
+  (connected) => {
+    if (connected) catchUp()
+  },
+)
+
+onMounted(() => {
+  // useLiveEvents auto-unsubscribes on unmount. The layout remounts the view on a company switch.
+  if (props.companyId) live.subscribe(`company:${props.companyId}`, onLiveEvent)
+  startFallbackPoll()
+  void loadActivity()
 })
+onUnmounted(stopFallbackPoll)
 </script>
 
 <style scoped>
@@ -299,29 +365,24 @@ onUnmounted(() => {
   flex: none;
   min-width: 3.5rem;
   text-align: center;
-  padding: 0.125rem 0.5rem;
+  padding: 3px 0.5rem;
   font-size: 0.6875rem;
   font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.03em;
-  border-radius: 999px;
-  background: var(--bg-muted, var(--actfeed-badge-neutral-bg));
-  color: var(--text-secondary);
+  letter-spacing: 0.05em;
+  border: var(--bw) solid var(--border);
+  border-radius: 5px;
+  background: var(--surface2);
+  color: var(--text);
 }
 
+/* The design's actor colours: `.ab` in docs/design/mockups/refined-ui/screens/Activity.dc.html (#24016). */
 .actor-agent {
-  background: var(--color-accent-subtle, var(--actfeed-accent-subtle));
-  color: var(--color-accent-text, var(--actfeed-accent-text));
+  background: var(--i1t);
 }
 
 .actor-user {
-  background: var(--color-info-subtle, var(--actfeed-info-subtle));
-  color: var(--color-info-text, var(--actfeed-info-text));
-}
-
-.actor-system {
-  background: var(--bg-muted, var(--actfeed-system-badge-bg));
-  color: var(--text-muted);
+  background: var(--i2t);
 }
 
 .event-body {

@@ -39,7 +39,7 @@ from typing import Any, Dict, List
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import JSONResponse
 
-from auth_middleware import check_admin_permission
+from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.http_egress_guard import assert_egress_policy
 from autobot_shared.logging_manager import get_logger
@@ -146,7 +146,7 @@ async def add_worker(
         raise_invalid_input("worker", str(e))
     except Exception as e:
         logger.error("Failed to add worker: %s", e)
-        raise_internal_error("Failed to register worker")
+        raise_internal_error(getattr(e, "public_reason", "Failed to register worker"))
 
 
 @router.get("/npu/workers/{worker_id}", response_model=NPUWorkerDetails)
@@ -238,7 +238,7 @@ async def update_worker(
         raise
     except Exception as e:
         logger.error("Failed to update worker %s: %s", worker_id, e)
-        raise_internal_error("Failed to update worker")
+        raise_internal_error(getattr(e, "public_reason", "Failed to update worker"))
 
 
 @router.delete("/npu/workers/{worker_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
@@ -275,7 +275,7 @@ async def remove_worker(
         raise_not_found("Worker", worker_id)
     except Exception as e:
         logger.error("Failed to remove worker %s: %s", worker_id, e)
-        raise_internal_error("Failed to remove worker")
+        raise_internal_error(getattr(e, "public_reason", "Failed to remove worker"))
 
 
 @router.post("/npu/workers/{worker_id}/test", response_model=WorkerTestResult)
@@ -530,7 +530,7 @@ async def update_load_balancing_config(
         raise_invalid_input("load_balancing_config", str(e))
     except Exception as e:
         logger.error("Failed to update load balancing config: %s", e)
-        raise_internal_error("Failed to update load balancing configuration")
+        raise_internal_error(getattr(e, "public_reason", "Failed to update load balancing configuration"))
 
 
 # ==============================================
@@ -593,7 +593,7 @@ async def get_npu_status(admin_check: bool = Depends(check_admin_permission)):
     operation="proxy_npu_health",
     error_code_prefix="NPU_WORKERS",
 )
-async def proxy_npu_health():
+async def proxy_npu_health(_user: dict = Depends(get_current_user)):
     """
     Proxy NPU worker health check to avoid CORS/mixed content.
 
@@ -674,7 +674,7 @@ async def unpair_worker(
         raise
     except Exception as e:
         logger.error("Failed to unpair worker %s: %s", worker_id, e)
-        raise_internal_error("Failed to unpair worker")
+        raise_internal_error(getattr(e, "public_reason", "Failed to unpair worker"))
 
 
 def _generate_repair_bootstrap_config() -> dict:
@@ -813,7 +813,7 @@ async def repair_worker(
         raise
     except Exception as e:
         logger.error("Failed to re-pair worker %s: %s", worker_id, e)
-        raise_internal_error("Failed to re-pair worker")
+        raise_internal_error(getattr(e, "public_reason", "Failed to re-pair worker"))
 
 
 # ==============================================
@@ -985,6 +985,8 @@ async def _execute_worker_pairing(worker_url: str, worker_name: str, enabled: bo
     async with httpx.AsyncClient(timeout=_ssot_config.timeout.http) as client:
         health_info = await _check_worker_health(client, worker_url)
         worker_id = _generate_worker_id(health_info)
+        # Before the worker stores a pairing that could not be registered (#22597).
+        (await get_worker_manager()).require_config_read(unless_known=worker_id)
         worker_config, main_host = _build_pairing_config()
         device_info = await _send_pairing_request(
             client, worker_url, worker_id, worker_config, main_host, health_info.pairing_instance
@@ -1014,11 +1016,9 @@ async def pair_worker(
     request: dict = None,
 ):
     """
-    Issue #641: Pair with an NPU worker at the given IP:port.
+    Pair with an NPU worker at the given IP:port (#641); admin authentication is required (#744).
 
-    Issue #744: Requires admin authentication.
-
-    This is the AUTHORITATIVE way to register workers. The main host:
+    The AUTHORITATIVE way to register workers. The main host:
     1. Contacts the worker at the given URL
     2. Generates a permanent worker ID
     3. Sends the ID to the worker via POST /pair
@@ -1054,7 +1054,7 @@ async def pair_worker(
         raise
     except Exception as e:
         logger.error("Failed to pair with worker: %s", e)
-        raise_internal_error("Failed to pair with worker")
+        raise_internal_error(getattr(e, "public_reason", "Failed to pair with worker"))
 
 
 # ==============================================

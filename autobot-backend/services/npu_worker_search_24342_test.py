@@ -27,6 +27,15 @@ def _in_the_worker():
         yield
 
 
+@pytest.fixture(autouse=True)
+def _no_manager_in_this_process():
+    """The searches below go to the one worker URL; what this process had built is put back afterwards."""
+    built = npu_worker_manager.get_worker_manager.peek()
+    npu_worker_manager.get_worker_manager.set_for_test(None)
+    yield
+    npu_worker_manager.get_worker_manager.set_for_test(built)
+
+
 def _connect(monkeypatch, worker) -> WorkerHttp:
     """The backend's accelerator, sending its NPU requests into *worker*."""
     http = WorkerHttp(worker.app)
@@ -34,12 +43,11 @@ def _connect(monkeypatch, worker) -> WorkerHttp:
     backend.npu_worker_url = "http://worker"
 
     async def _process_task(task):
-        return SimpleNamespace(result=await backend._process_on_npu(task))
+        return SimpleNamespace(success=True, error=None, result=await backend._process_on_npu(task))
 
     accelerator = SimpleNamespace(process_task=_process_task)
     monkeypatch.setattr(ai_hardware_accelerator, "get_ai_accelerator", AsyncMock(return_value=accelerator))
     monkeypatch.setattr(npu_worker_routing, "get_http_client", lambda: http)
-    monkeypatch.setattr(npu_worker_manager, "_worker_manager", None)
     monkeypatch.setattr(embedding_model, "active_npu_worker_model", lambda: _MODEL)
     return http
 

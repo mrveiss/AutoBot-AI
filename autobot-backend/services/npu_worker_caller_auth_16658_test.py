@@ -13,6 +13,7 @@ import importlib
 import json
 import time
 from typing import Iterator
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
@@ -49,6 +50,9 @@ class _Worker(_pairing.WorkerPairingMixin, _WORKER["worker_routes"].WorkerRoutes
 
     async def load_and_optimize_model(self, name, optimization_level):
         self.optimized.append(name)
+
+    def _is_simulated(self, _model_name):
+        return True  # no model behind the routes
 
 
 @pytest.fixture(autouse=True)
@@ -273,6 +277,7 @@ def pairing_flow(monkeypatch, backend_key):
             registered.append(args)
 
         monkeypatch.setattr(npu_workers, "_register_worker_in_backend", _register)
+        monkeypatch.setattr(npu_workers, "get_worker_manager", AsyncMock(return_value=MagicMock()))
         monkeypatch.setattr(npu_workers, "_build_pairing_config", lambda: ({}, "main:1"))
         monkeypatch.setattr(npu_workers.httpx, "AsyncClient", lambda **_kwargs: real_client(transport=transport))
         try:

@@ -4,6 +4,7 @@
 # Author: mrveiss
 """NPU requests reach every paired worker and survive one failing (#19706)."""
 
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -26,8 +27,18 @@ def _registry(*workers):
     return SimpleNamespace(get_healthy_workers_sorted=AsyncMock(return_value=list(workers)))
 
 
+@contextmanager
+def _this_process_runs(registry):
+    """*registry* as the manager this process already built; ``None`` for a process without one."""
+    npu_worker_manager.get_worker_manager.set_for_test(registry)
+    try:
+        yield
+    finally:
+        npu_worker_manager.get_worker_manager.set_for_test(None)
+
+
 async def _urls(registry):
-    with patch.object(npu_worker_manager, "_worker_manager", registry):
+    with _this_process_runs(registry):
         return await npu_worker_routing.npu_worker_urls(CONFIGURED)
 
 
@@ -115,9 +126,9 @@ async def test_embeddings_move_to_the_next_worker_when_one_fails():
 
 @pytest.mark.asyncio
 async def test_a_paired_worker_is_an_internal_origin_for_the_egress_guard():
-    with patch.object(npu_worker_manager, "_worker_manager", _registry(_worker("http://paired.test:8081"))):
+    with _this_process_runs(_registry(_worker("http://paired.test:8081"))):
         assert await npu_worker_routing._paired_worker_origins() == ["http://paired.test:8081"]
-    with patch.object(npu_worker_manager, "_worker_manager", None):
+    with _this_process_runs(None):
         assert await npu_worker_routing._paired_worker_origins() == []
 
 
@@ -129,7 +140,7 @@ async def test_a_client_built_for_one_url_stays_on_it():
 @pytest.mark.asyncio
 async def test_a_configured_url_with_a_trailing_slash_is_not_listed_twice():
     registry = _registry(_worker(CONFIGURED))
-    with patch.object(npu_worker_manager, "_worker_manager", registry):
+    with _this_process_runs(registry):
         assert await npu_worker_routing.npu_worker_urls(CONFIGURED + "/") == [CONFIGURED]
 
 

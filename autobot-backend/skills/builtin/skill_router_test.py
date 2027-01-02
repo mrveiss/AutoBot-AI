@@ -10,6 +10,13 @@ import pytest
 
 from skills.base_skill import SkillManifest
 from skills.builtin.skill_router import SkillRouterSkill, _score_skill, _tokenize  # nosemgrep: skill-no-sibling-import
+from skills.manager import SkillManager
+
+
+def _make_manager() -> MagicMock:
+    manager = MagicMock(spec=SkillManager)
+    manager.auto_enable = AsyncMock(return_value={"success": True})
+    return manager
 
 
 def _make_manifest(name, description, tags, tools):
@@ -170,9 +177,10 @@ async def test_find_skill_enables_best_match_via_llm():
         ),
         _make_skill_dict("browser-automation", "Automate browser", ["browser", "web"], ["browse"]),
     ]
-    mock_registry.enable_skill.return_value = {"success": True}
+    manager = _make_manager()
 
     with (
+        patch("skills.builtin.skill_router.get_skill_manager", return_value=manager),
         patch("skills.builtin.skill_router.get_skill_registry", return_value=mock_registry),
         patch("skills.builtin.skill_router.get_llm_service") as mock_get_llm,
     ):
@@ -190,7 +198,7 @@ async def test_find_skill_enables_best_match_via_llm():
     assert result["method"] == "llm"
     assert "reason" in result
     assert len(result["candidates"]) > 0
-    mock_registry.enable_skill.assert_called_once_with("document-analysis")
+    manager.auto_enable.assert_awaited_once_with("document-analysis")
 
 
 @pytest.mark.asyncio
@@ -207,9 +215,10 @@ async def test_find_skill_falls_back_to_keyword_on_llm_error():
         ),
         _make_skill_dict("browser-automation", "Automate browser", ["browser"], ["browse"]),
     ]
-    mock_registry.enable_skill.return_value = {"success": True}
+    manager = _make_manager()
 
     with (
+        patch("skills.builtin.skill_router.get_skill_manager", return_value=manager),
         patch("skills.builtin.skill_router.get_skill_registry", return_value=mock_registry),
         patch("skills.builtin.skill_router.get_llm_service") as mock_get_llm,
     ):
@@ -245,7 +254,10 @@ async def test_find_skill_dry_run_does_not_enable():
         ),
     ]
 
+    manager = _make_manager()
+
     with (
+        patch("skills.builtin.skill_router.get_skill_manager", return_value=manager),
         patch("skills.builtin.skill_router.get_skill_registry", return_value=mock_registry),
         patch("skills.builtin.skill_router.get_llm_service") as mock_get_llm,
     ):
@@ -259,7 +271,7 @@ async def test_find_skill_dry_run_does_not_enable():
         result = await skill.execute("find_skill", {"task": "analyze pdf", "dry_run": True})
 
     assert result["success"] is True
-    mock_registry.enable_skill.assert_not_called()
+    manager.auto_enable.assert_not_awaited()
 
 
 @pytest.mark.asyncio

@@ -22,7 +22,7 @@ logger = get_logger(__name__)
 
 def _parse_probe_ttl() -> float:
     """Read AUTOBOT_CONTENT_PROBE_TTL_S from env; fall back to 30.0 on bad or non-positive value."""
-    raw = os.environ.get("AUTOBOT_CONTENT_PROBE_TTL_S", "")
+    raw = os.environ.get("AUTOBOT_CONTENT_PROBE_TTL_S", "")  # ssot-config-exempt: unset
     if raw:
         try:
             value = float(raw)

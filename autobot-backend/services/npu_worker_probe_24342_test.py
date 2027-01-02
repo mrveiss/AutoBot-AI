@@ -204,3 +204,11 @@ async def test_an_unsent_canary_leaves_a_run_of_failures_alone():
 
     assert (await _shown(manager))[1] == "Not probed: the worker returns no vectors for m"
     assert await _failures(manager) == "2"
+
+
+async def test_a_made_up_vector_is_neither_a_pass_nor_a_failure():
+    client = AsyncMock(offload_heavy_processing=AsyncMock(return_value={"success": False, "error": "x", "mock": True}))
+
+    outcome = await npu_worker_probe.canary_failure(client, _MODEL, {}, 5)
+
+    assert outcome.failure is None and "not confirmed as real" in outcome.not_probed

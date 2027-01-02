@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Set, Tuple
 from autobot_shared.llm_response_failure import response_failed
 from autobot_shared.text_tokens import word_tokens
 from skills.base_skill import BaseSkill, SkillConfigField, SkillManifest
+from skills.manager import get_skill_manager
 from skills.registry import get_skill_registry
 
 try:
@@ -239,7 +240,7 @@ class SkillRouterSkill(BaseSkill):
         """Enable the winning skill (unless dry_run) and return result."""
         auto_enable: bool = self._config.get("auto_enable", True)
         if auto_enable and not dry_run:
-            enable_result = registry.enable_skill(winner)
+            enable_result = await get_skill_manager().auto_enable(winner)
             if not enable_result.get("success"):
                 return {
                     "success": False,

@@ -34,6 +34,7 @@ from tests._multimodal_behaviour_doubles import (
     USER,
     install_multimodal_doubles,
     multimodal_client,
+    result,
 )
 
 _PNG = ("pic.png", b"\x89PNG-bytes", "image/png")
@@ -182,6 +183,7 @@ def test_the_stats_answer_the_processor_the_search_engine_and_the_model_flags(cl
 
 
 def test_combining_inputs_processes_each_one_and_fuses_them(client, ns) -> None:
+    ns.processor.process.side_effect = lambda given: result(given.modality_type)
     response = client.post(
         f"{BASE}/fusion/combine", files={"image_file": _PNG}, data={"text": "caption", "intent": "decision_making"}
     )
@@ -189,19 +191,16 @@ def test_combining_inputs_processes_each_one_and_fuses_them(client, ns) -> None:
     body = response.json()
     assert (response.status_code, body["success"], body["modalities_combined"]) == (200, True, 2)
     assert (body["fusion_result"], body["fusion_confidence"]) == ({"label": "cat"}, 0.9)
-    assert (
-        body["individual_results"]
-        == [{"modality": "image", "confidence": 0.9, "data": {"label": "cat"}, "persistence": "stored"}] * 2
-    )
+    assert body["individual_results"] == [
+        {"modality": kind, "confidence": 0.9, "data": {"label": "cat"}, "persistence": "stored"}
+        for kind in ("text", "image")
+    ]
     inputs = [call.args[0] for call in ns.processor.process.await_args_list]
     assert [i.modality_type for i in inputs] == [ModalityType.TEXT, ModalityType.IMAGE]
     assert {i.user_id for i in inputs} == {USER["user_id"]}
-    combined = ns.processor._process_combined.await_args.args[0]
-    assert (combined.modality_type, combined.metadata["image"], combined.metadata["text_preview"]) == (
-        ModalityType.COMBINED,
-        "pic.png",
-        "caption",
-    )
+    combined, fused = ns.processor.fuse_results.call_args.args
+    assert (combined.modality_type, combined.metadata) == (ModalityType.COMBINED, {"text_preview": "caption"})
+    assert [r.modality_type for r in fused] == [ModalityType.IMAGE]
 
 
 def test_combining_nothing_is_a_400_and_a_non_image_upload_is_refused_before_processing(client, ns) -> None:

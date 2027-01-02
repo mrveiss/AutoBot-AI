@@ -4,10 +4,12 @@ import TruncationNotice from './TruncationNotice.vue'
 import StaleResultNotice from './StaleResultNotice.vue'
 import { useShowMore, BaseButton } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
+import { importTreeTotal } from '@/composables/analytics/importTreeTotal'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import DependencyTreemap from '@/components/charts/DependencyTreemap.vue'
 import ModuleImportsChart from '@/components/charts/ModuleImportsChart.vue'
 import Icon from '@/components/ui/Icon.vue'
+import SectionExportButtons from '@/components/analytics/SectionExportButtons.vue'
 
 // Lazy-load Cytoscape-based components to defer ~300KB library loading
 const ImportTreeChart = defineAsyncComponent(() => import('@/components/charts/ImportTreeChart.vue'))
@@ -45,6 +47,7 @@ interface DependencySummary {
   total_import_relationships?: number
   external_dependency_count?: number
   circular_dependency_count?: number
+  circular_dependency_search_complete?: boolean
 }
 interface DependencyGraph {
   nodes: DependencyNode[]
@@ -93,6 +96,7 @@ const { visible, shown, showMore } = useShowMore(10, () => props.dependencyData)
 
 const emit = defineEmits<{
   'load-dependency-data': []
+  export: [format: 'md' | 'json']
   'load-import-tree': []
   'load-call-graph': []
   'file-navigate': [filePath: string]
@@ -105,6 +109,7 @@ const emit = defineEmits<{
   <div class="dependency-section">
     <div class="section-header">
       <h3><Icon name="project-diagram" /> {{ $t('analytics.codebase.dependencies.title') }}</h3>
+      <SectionExportButtons v-if="dependencyData" @export="(fmt) => emit('export', fmt)" />
       <button @click="emit('load-dependency-data')" class="refresh-btn" :disabled="dependencyLoading">
         <Icon :name="dependencyLoading ? 'spinner' : 'sync-alt'" :spin="dependencyLoading" />
       </button>
@@ -188,7 +193,12 @@ const emit = defineEmits<{
           </div>
         </div>
         <TruncationNotice :shown="shown('circular', dependencyData.circular_dependencies.length)" :total="dependencyData.circular_dependencies.length" :step="10" @show-more="showMore('circular')" />
+        <!-- The server returns the 50 shortest loops; the summary holds how many it found. -->
+        <TruncationNotice :shown="dependencyData.circular_dependencies.length" :total="dependencyData.summary?.circular_dependency_count ?? 0" server-limited />
       </div>
+
+      <!-- Outside the list: a search that stopped early may have found no loop at all. -->
+      <strong v-if="dependencyData.summary?.circular_dependency_search_complete === false">{{ $t('analytics.codebase.impact.partialTitle') }}</strong>
 
       <!-- Top External Dependencies Table -->
       <div v-if="dependencyData.external_dependencies && dependencyData.external_dependencies.length > 0" class="external-deps-table">
@@ -243,6 +253,7 @@ const emit = defineEmits<{
 
     <!-- Import Tree Content with Suspense -->
     <div v-else-if="importTreeData && importTreeData.length > 0" class="import-tree-content">
+      <TruncationNotice :shown="importTreeData.length" :total="importTreeTotal(importTreeData)" server-limited />
       <Suspense>
         <template #default>
           <ImportTreeChart

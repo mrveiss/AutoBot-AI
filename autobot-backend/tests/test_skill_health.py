@@ -17,6 +17,7 @@ from autobot_shared.redis_utils import decode_redis_value
 from services.skill_management.skill_feedback import SkillFeedbackAnalyzer
 from services.skill_management.skill_health_scheduler import SkillHealthScheduler
 from services.skill_management.skill_metrics import SkillMetrics
+from skills.manager import SkillManager
 
 
 def _scan_iter_of(keys):
@@ -370,7 +371,11 @@ async def test_health_scheduler_check_all_skills():
                         }
                         mock_stale.return_value = []
 
-                        results = await scheduler.check_all_skills()
+                        with patch(
+                            "services.skill_management.skill_health_scheduler.get_skill_manager",
+                            return_value=MagicMock(spec=SkillManager),
+                        ):
+                            results = await scheduler.check_all_skills()
 
                         assert results["checked"] == 2
                         assert results["healthy"] >= 0
@@ -380,6 +385,8 @@ async def test_health_scheduler_check_all_skills():
 async def test_health_scheduler_auto_disable():
     """Test auto-disabling unhealthy skills."""
     scheduler = SkillHealthScheduler()
+    manager = MagicMock(spec=SkillManager)
+    manager.set_enabled.return_value = {"success": True}
 
     with patch("services.skill_management.skill_health_scheduler.get_skill_registry") as mock_registry:
         mock_skill_registry = MagicMock()
@@ -391,18 +398,46 @@ async def test_health_scheduler_auto_disable():
             with patch.object(scheduler._metrics, "get_metrics", new_callable=AsyncMock) as mock_metrics:
                 with patch.object(scheduler._metrics, "mark_stale", new_callable=AsyncMock):
                     with patch.object(scheduler._metrics, "get_stale_skills", new_callable=AsyncMock) as mock_stale:
-                        with patch("services.skill_management.skill_health_scheduler.get_redis_client"):
-                            # Low health score triggers disable
-                            mock_health.return_value = 0.3
-                            mock_metrics.return_value = {
-                                "invocations": 50,
-                                "success_rate": 30.0,
-                            }
-                            mock_stale.return_value = []
+                        # Low health score triggers disable
+                        mock_health.return_value = 0.3
+                        mock_metrics.return_value = {
+                            "invocations": 50,
+                            "success_rate": 30.0,
+                        }
+                        mock_stale.return_value = []
 
+                        with patch(
+                            "services.skill_management.skill_health_scheduler.get_skill_manager",
+                            return_value=manager,
+                        ):
                             results = await scheduler.check_all_skills()
 
-                            assert results["disabled"] >= 0
+                        assert results["disabled"] == 1
+                        manager.set_enabled.assert_awaited_once_with("bad-skill", False)
+
+
+@pytest.mark.asyncio
+async def test_a_disable_the_store_refuses_is_not_reported_as_disabled():
+    scheduler = SkillHealthScheduler()
+    manager = MagicMock(spec=SkillManager)
+    manager.set_enabled.return_value = {"success": False, "error": "not saved", "not_saved": True}
+
+    with patch("services.skill_management.skill_health_scheduler.get_skill_registry") as registry:
+        registry.return_value.list_skills.return_value = [{"name": "bad-skill"}]
+        with patch.object(scheduler._metrics, "get_health_score", new_callable=AsyncMock, return_value=0.3):
+            with patch.object(scheduler._metrics, "get_metrics", new_callable=AsyncMock) as metrics:
+                with patch.object(scheduler._metrics, "mark_stale", new_callable=AsyncMock):
+                    with patch.object(scheduler._metrics, "get_stale_skills", new_callable=AsyncMock) as stale:
+                        metrics.return_value = {"invocations": 50, "success_rate": 30.0}
+                        stale.return_value = []
+                        with patch(
+                            "services.skill_management.skill_health_scheduler.get_skill_manager",
+                            return_value=manager,
+                        ):
+                            results = await scheduler.check_all_skills()
+
+    assert results["disabled"] == 0
+    assert results["details"][0]["action"] == "disable_failed"
 
 
 if __name__ == "__main__":

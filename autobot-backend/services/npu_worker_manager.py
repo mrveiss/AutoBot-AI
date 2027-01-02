@@ -22,6 +22,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.npu.integration import NPU_WORKERS_CONFIG
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.singleton_factory import SHUTDOWN_SETUP_WAIT_SECONDS, async_lazy_singleton
 from autobot_shared.time_utils import now_utc, utc_timestamp
 from constants.path_constants import PATH
 from constants.threshold_constants import RetryConfig, TimingConstants
@@ -89,6 +90,15 @@ except Exception:
 _DEAD_AFTER_CHECKS = 2
 
 
+class RegistryNotReadError(RuntimeError):
+    """A change was refused because the registry file holds more than was loaded from it."""
+
+    public_reason = "Worker configuration was not read in full; fix the file and restart first"
+
+    def __init__(self) -> None:
+        super().__init__(self.public_reason)
+
+
 class NPUWorkerManager(AsyncInitializable):
     """
     Manages NPU worker registry with persistent storage and runtime state tracking.
@@ -106,13 +116,7 @@ class NPUWorkerManager(AsyncInitializable):
     _MAX_BACKOFF_MULTIPLIER = 8  # Max 8x the health check interval (4 minutes at 30s)
 
     def __init__(self, config_file: Path = None, redis_client=None) -> None:
-        """
-        Initialize NPU Worker Manager.
-
-        Args:
-            config_file: Path to worker configuration YAML file
-            redis_client: Redis client for state storage
-        """
+        """*config_file* holds the registry as YAML; *redis_client* keeps the runtime state."""
         super().__init__(component_name="npu_worker_manager")
         # #12857: a CWD-relative default let a bootstrap write (the NPU-workers
         # websocket endpoint saves a default config during initialize) land wherever
@@ -124,6 +128,7 @@ class NPUWorkerManager(AsyncInitializable):
         self._health_check_task: asyncio.Task | None = None
         self._running = False
         self._load_balancing_config = LoadBalancingConfig()
+        self._config_unread = False  # True: the file holds more than was loaded, so it is never overwritten
         self._failover_monitor_task: asyncio.Task | None = None
 
         # #24446: health checks in a row that did not reach the worker, counted by this manager only
@@ -145,14 +150,7 @@ class NPUWorkerManager(AsyncInitializable):
         return True
 
     def _parse_single_worker(self, worker_data: dict) -> bool:
-        """Parse and store a single worker configuration (Issue #315: extracted helper).
-
-        Args:
-            worker_data: Worker configuration dictionary
-
-        Returns:
-            True if successfully parsed, False otherwise
-        """
+        """Parse and store one worker entry; False when it could not be read (Issue #315: extracted helper)."""
         try:
             worker = NPUWorkerDefinition(**worker_data)
             self._workers[worker.id] = worker
@@ -168,14 +166,11 @@ class NPUWorkerManager(AsyncInitializable):
             return yaml.safe_load(f) or {}
 
     async def _load_workers_from_config(self) -> None:
-        """Load worker configurations from YAML file.
-
-        Issue #12526: made async so the config-missing branch can actually
-        `await self._save_workers_to_config()` instead of discarding the
-        coroutine. Blocking file I/O is offloaded via `asyncio.to_thread`.
-        """
+        """Load the registry from its YAML file; async, so that a missing file can be written (#12526)."""
         try:
+            self._config_unread = True
             if not await asyncio.to_thread(self.config_file.exists):
+                self._config_unread = False
                 logger.warning("Worker config file not found: %s", self.config_file)
                 await self._save_workers_to_config()
                 return
@@ -183,15 +178,15 @@ class NPUWorkerManager(AsyncInitializable):
             data = await asyncio.to_thread(self._read_config_file)
 
             # Load workers using helper (Issue #315: reduced nesting)
-            workers_data = data.get("workers", [])
-            for worker_data in workers_data:
-                self._parse_single_worker(worker_data)
+            parsed = [self._parse_single_worker(worker) for worker in data.get("workers") or []]
 
             # Load load balancing config
             lb_config = data.get("load_balancing", {})
             if lb_config:
                 self._load_balancing_config = LoadBalancingConfig(**lb_config)
 
+            # Fewer workers than entries: two share an id, and a save would keep only one of them.
+            self._config_unread = not all(parsed) or len(self._workers) < len(parsed)
             logger.info("Loaded %s worker configurations", len(self._workers))
 
         except Exception as e:
@@ -199,6 +194,7 @@ class NPUWorkerManager(AsyncInitializable):
 
     async def _save_workers_to_config(self) -> None:
         """Save worker configurations to YAML file"""
+        self.require_config_read()
         try:
             # Ensure config directory exists
             # Issue #358 - avoid blocking
@@ -212,18 +208,19 @@ class NPUWorkerManager(AsyncInitializable):
             }
 
             # Write to file asynchronously
-            try:
-                async with aiofiles.open(self.config_file, "w", encoding="utf-8") as f:
-                    await f.write(yaml.dump(data, default_flow_style=False))
-            except OSError as e:
-                logger.error("Failed to write worker config file: %s", e)
-                raise
+            async with aiofiles.open(self.config_file, "w", encoding="utf-8") as f:
+                await f.write(yaml.dump(data, default_flow_style=False))
 
             logger.info("Saved %s worker configurations", len(self._workers))
 
         except Exception as e:
             logger.error("Failed to save worker configurations: %s", e)
             raise
+
+    def require_config_read(self, unless_known: str | None = None) -> None:
+        """Refuse a change, before anything is done for it, while the file was not read in full."""
+        if self._config_unread and unless_known not in self._workers:
+            raise RegistryNotReadError
 
     async def start_health_monitoring(self) -> None:
         """Start background health monitoring and failover monitor tasks."""
@@ -261,7 +258,10 @@ class NPUWorkerManager(AsyncInitializable):
                 await self._pulse_task
             except asyncio.CancelledError:
                 logger.debug("Pulse-probe task cancelled")
-        await self._probe_turns.release()
+        try:  # one lease after another, and a Redis that does not answer takes longer than a shutdown step has
+            await asyncio.wait_for(self._probe_turns.release(), timeout=SHUTDOWN_SETUP_WAIT_SECONDS)
+        except asyncio.TimeoutError:
+            logger.warning("Not every probe turn was given back in time; each one lapses by itself")
 
         # Close all worker clients
         for client in self._worker_clients.values():
@@ -515,22 +515,30 @@ class NPUWorkerManager(AsyncInitializable):
         await self._store_pulse_latency(worker_id, model_id, latency_s)
         if _PULSE_METRICS_AVAILABLE:
             _pulse_latency.labels(worker_id=worker_id, model_id=model_id).observe(latency_s)
-        if failure_class is None and latency_s < pulse_timeout:
-            failure_class = await self._throttling_failure(worker_id, model_id)
+        if failure_class is None:
+            await self._log_if_far_slower(worker_id, model_id)
 
         if failure_class:
             await self._record_canary_failure(worker_id, url, model_id, latency_s, failure_class)
         else:
             await self._record_canary_pass(worker_id, url, model_id, latency_s)
 
-    async def _throttling_failure(self, worker_id: str, model_id: str) -> Optional[str]:
-        """ "throttling" when the worker's p95 latency is over the multiplier times the pool's median."""
+    async def _log_if_far_slower(self, worker_id: str, model_id: str) -> None:
+        """Log a worker whose p95 latency is over the multiplier times the pool's median; it marks nothing.
+
+        It answered correctly, and slowness alone is no fault: a processor beside an accelerator is always slower.
+        """
         throttle_mult = float(self._pulse_defaults.get("latency_throttle_multiplier", 3.0))
         p95 = await self._get_pulse_p95_latency(worker_id, model_id)
         pool_med = await self._get_pool_median_latency(model_id)
         if p95 is not None and pool_med is not None and pool_med > 0 and p95 > throttle_mult * pool_med:
-            return "throttling"
-        return None
+            logger.warning(
+                "Pulse-probe: worker %s answers %s far slower than the pool (p95 %.2fs, median %.2fs)",
+                worker_id,
+                model_id,
+                p95,
+                pool_med,
+            )
 
     async def _record_canary_failure(
         self,
@@ -944,6 +952,7 @@ class NPUWorkerManager(AsyncInitializable):
 
     async def add_worker(self, worker_config: NPUWorkerDefinition) -> NPUWorkerDetails:
         """Add new worker to registry"""
+        self.require_config_read()
         if worker_config.id in self._workers:
             raise ValueError(f"Worker with ID '{worker_config.id}' already exists")
 
@@ -970,10 +979,10 @@ class NPUWorkerManager(AsyncInitializable):
 
     async def update_worker(self, worker_id: str, worker_config: NPUWorkerDefinition) -> NPUWorkerDetails:
         """Update existing worker configuration"""
+        self.require_config_read()
         if worker_id not in self._workers:
             raise ValueError(f"Worker with ID '{worker_id}' not found")
 
-        # Ensure ID matches
         if worker_config.id != worker_id:
             raise ValueError("Worker ID cannot be changed")
 
@@ -983,10 +992,12 @@ class NPUWorkerManager(AsyncInitializable):
             raise ValueError(f"Worker connection test failed: {test_result.error_message}")
 
         # Update configuration; what the probe found at another URL says nothing about this one
-        moved = self._workers[worker_id].url != worker_config.url
+        previous = self._workers[worker_id]
+        moved = previous.url != worker_config.url
         self._workers[worker_id] = worker_config
-        if moved:
+        if moved or previous.enabled != worker_config.enabled:  # the checks missed before say nothing now
             self._unreachable.pop(worker_id, None)
+        if moved:
             await forget_probe_record(self.redis_client, worker_id)
 
         # Close existing client if URL changed
@@ -1048,10 +1059,10 @@ class NPUWorkerManager(AsyncInitializable):
 
     async def remove_worker(self, worker_id: str) -> None:
         """Remove worker from registry"""
+        self.require_config_read()
         if worker_id not in self._workers:
             raise ValueError(f"Worker with ID '{worker_id}' not found")
 
-        # Remove from registry
         del self._workers[worker_id]
         await forget_probe_record(self.redis_client, worker_id)
         await self._probe_turns.release(worker_id)
@@ -1282,38 +1293,28 @@ class NPUWorkerManager(AsyncInitializable):
 
     async def update_load_balancing_config(self, config: LoadBalancingConfig) -> None:
         """Update load balancing configuration"""
+        self.require_config_read()
         self._load_balancing_config = config
         await self._save_workers_to_config()
         logger.info("Updated load balancing config: %s", config.strategy)
 
 
 # Global worker manager instance (thread-safe)
-import asyncio as _asyncio_lock
-
 from autobot_shared.ssot_constants import TTL_24_HOURS
 
-_worker_manager: NPUWorkerManager | None = None
-_worker_manager_lock = _asyncio_lock.Lock()
 
+async def _build_worker_manager(redis_client=None) -> NPUWorkerManager:
+    """One loaded and monitoring manager. Only the client of the call that builds it counts.
 
-async def get_worker_manager(redis_client=None) -> NPUWorkerManager:
-    """Get or create global worker manager instance (thread-safe).
-
-    Without a Redis client nothing the probe finds is kept, so a first caller that passes none gets the shared one
-    here, and a client passed later is taken by a manager that still has none.
+    Without a Redis client nothing the probe finds is kept (#24441), so a first caller that passes none gets the
+    shared one. Start-up gives its client to a manager that still has none (``_wire_npu_task_queue``).
     """
-    global _worker_manager
+    if redis_client is None:
+        redis_client = await get_async_redis_client(database="main")
+    manager = NPUWorkerManager(redis_client=redis_client)
+    await manager.ensure_initialized()
+    await manager.start_health_monitoring()
+    return manager
 
-    if _worker_manager is None:
-        async with _worker_manager_lock:
-            # Double-check after acquiring lock
-            if _worker_manager is None:
-                if redis_client is None:
-                    redis_client = await get_async_redis_client(database="main")
-                _worker_manager = NPUWorkerManager(redis_client=redis_client)
-                await _worker_manager.initialize()
-                await _worker_manager.start_health_monitoring()
 
-    if _worker_manager.redis_client is None and redis_client is not None:
-        _worker_manager.redis_client = redis_client
-    return _worker_manager
+get_worker_manager = async_lazy_singleton(_build_worker_manager)

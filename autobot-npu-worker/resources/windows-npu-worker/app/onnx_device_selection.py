@@ -17,6 +17,7 @@ here may import ``autobot_shared`` — it is not on the worker's disk.
 """
 
 import logging
+import threading
 from typing import List
 
 from device_kind import listed_device
@@ -34,11 +35,17 @@ class OpenVINODeviceSelectionMixin:
     #: selection is made once too, so a device that appears or goes is seen after a restart of the worker.
     _listed_devices: List[str] | None = None
 
-    def _initialize_onnx_runtime(self):
-        """Lazy initialize ONNX Runtime and detect available providers"""
-        if self._initialized:
-            return
+    #: Held while detecting, so that threads that ask at the same time list the devices once (#24371).
+    _detection_lock = threading.Lock()
 
+    def _initialize_onnx_runtime(self):
+        """Detect the providers and devices once. It blocks: call it from a thread, not from the event loop."""
+        with self._detection_lock:
+            if not self._initialized:
+                self._detect_runtime()
+
+    def _detect_runtime(self):
+        """Lazy initialize ONNX Runtime and detect available providers"""
         try:
             import onnxruntime as ort
 

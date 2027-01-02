@@ -56,15 +56,19 @@ extension names a parent package, a plugin may extend either. A package's `kind`
 `"kind": "extension"` still means hook middleware, and the loader skips it before the level matters. A parent loads
 before its children, and a child is on only while its parent is.
 
-Today a module's connection points are declared in a second file, `connection_points.json`: the two packages that
-use it have no `plugin.json`, this loader does not load them, and the points are read by processes that have no
-loader. The target is one declaration per package ([#23844](https://github.com/mrveiss/AutoBot-AI/issues/23844)).
+`provides` says which connection points a package fills, and the version of each point's contract it was written
+for. A package that only fills points needs no `entry_point`: this loader does not load it, and the points are read
+from its manifest by every process, with or without a loader
+([#23844](https://github.com/mrveiss/AutoBot-AI/issues/23844)). The points, their contracts and the registry behind
+each are in `autobot_shared/plugin_sdk/point_catalog.py`; a contract says what happens when nothing fills its point,
+and there is no setting that allows. A package written for a version this base does not serve fills nothing, and
+`GET /plugins/discover` gives the reason.
 
 ### The dependency rule
 
 **Dependencies point only towards the base. The base never imports a module**, extension or plugin. A
 package may import the base. The base reaches a package only through a named **connection point** that the
-package fills: it declares what it provides in its own directory (`connection_points.json`), and the base
+package fills: it declares what it provides in its own `plugin.json` (`provides`), and the base
 asks for the point by name (`autobot-backend/module_connections.py`). With nothing filling a point the
 base does without the feature, and a guard refuses: a missing package never means "allowed".
 The base does not yet meet this everywhere. `tools/lint/check_layer_boundaries.py` checks static imports

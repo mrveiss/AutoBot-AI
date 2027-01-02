@@ -35,9 +35,14 @@ describe('useCodeSmellProblems category wiring (#20493)', () => {
 
   it('selecting a category reloads with that category', async () => {
     const s = useCodeSmellProblems((u) => u)
+    await s.loadSmellProblems()
+    succeed([ROW])
     await s.selectSmellCategory('test')
     expect(s.smellCategory.value).toBe('test')
     expect(load).toHaveBeenCalledWith({ file_category: 'test' }, { category: expect.any(String), seq: expect.any(Number) })
+    succeed([{ ...ROW, file_path: 'a_test.py' }])
+    expect(s.smellsForPanel.value.map((p) => p.file_path)).toEqual(['a_test.py'])
+    expect(s.smellsExport.value.smells).toEqual(s.smellsForPanel.value)
   })
 
   it('the all category sends no file_category', async () => {

@@ -57,6 +57,16 @@ def parse_baseline(text: str) -> dict[str, str]:
     return entries
 
 
+#: Files that moved, old path -> new path. A base entry under the old path is the same frozen case, not an addition.
+MOVED_FILES = {"autobot-backend/plugin_manager.py": "autobot-backend/api/plugins.py"}  # #15922
+
+
+def with_moves(keys: dict[str, str], root: Path) -> set[str]:
+    """*keys*, plus each one under the path its file moved to; a move counts only once the old file is gone."""
+    moved = {old: new for old, new in MOVED_FILES.items() if not (root / old).exists()}
+    return set(keys) | {key.replace(f":{old}:", f":{new}:", 1) for key in keys for old, new in moved.items()}
+
+
 def declared_state(tree: Tree, entry: str) -> tuple[list[str], list[str]]:
     """``(defining files, referencing files)`` for a ``declared:<symbol>=<files>`` key.
 
