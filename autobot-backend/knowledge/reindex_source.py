@@ -34,6 +34,11 @@ SKIP_CHANGED = "changed_during_run"
 #: The key of a vector row that says which group its context was written for (:func:`context_group`).
 CONTEXT_GROUP_FIELD = "context_group"
 
+#: The metadata fields :func:`group_key` reads.
+GROUP_FIELDS = frozenset(
+    {"owner_id", "user_id", "visibility", "access_level", "organization_id", "shared_with", "group_ids", "document_id"}
+)
+
 
 class ReadChunk(NamedTuple):
     """One chunk as read: its row, and its fact record (``None`` when there is none)."""
@@ -85,6 +90,11 @@ def document_of(metadata: dict) -> str:
     return "" if document_id in ABSENT_REFERENCE_VALUES else document_id
 
 
+def _plain(value: Any) -> str:
+    """*value* as a store holds it: an enum member gives its value, not ``Class.MEMBER``."""
+    return str(getattr(value, "value", value))
+
+
 def group_key(metadata: dict) -> tuple:
     """Chunks with the same key belong to one document and are read by the same readers.
 
@@ -92,8 +102,8 @@ def group_key(metadata: dict) -> tuple:
     """
     return (
         str(metadata.get("owner_id") or metadata.get("user_id") or ""),
-        str(metadata.get("visibility") or VisibilityLevel.PRIVATE.value),
-        str(metadata.get("access_level") or AccessLevel.USER_CONTENT.value),
+        _plain(metadata.get("visibility") or VisibilityLevel.PRIVATE),
+        _plain(metadata.get("access_level") or AccessLevel.USER_CONTENT),
         str(metadata.get("organization_id") or ""),
         tuple(sorted(decode_id_list(metadata.get("shared_with")))),
         tuple(sorted(decode_id_list(metadata.get("group_ids")))),

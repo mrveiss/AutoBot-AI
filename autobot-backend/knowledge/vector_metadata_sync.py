@@ -19,7 +19,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.failure_description import describe_failure
 from knowledge.ownership_index import OWNER_KEYS, OWNERSHIP_KEYS
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
-from knowledge.reindex_source import CONTEXT_GROUP_FIELD, context_group
+from knowledge.reindex_source import CONTEXT_GROUP_FIELD, GROUP_FIELDS, context_group
 from knowledge.serving import VALIDITY_END_FIELDS, VALIDITY_START_FIELD
 from knowledge.vector_repair import FACT_ID_METADATA_KEYS
 from utils.chroma_paging import METADATA_PAGE_SIZE, iter_collection_pages_sync
@@ -43,19 +43,21 @@ _STALE_MESSAGE = (
 )
 
 #: What a saved change says when its vector was not written.
-_UNFOUND_MESSAGE = (
-    "The change is saved, but search does not find this entry yet. "
-    "If this does not pass, save the text of the entry again."
-)
+_UNFOUND_MESSAGE = "Saved, but search cannot find this entry yet. If that does not change, save the entry's text again."
+
+#: ``content_to_embed``'s answer when the rows could not be read: whether a context is outdated is not known.
+UNREAD_ROWS = object()
 
 
-def stale_access(written: bool, fact_id: str, update: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """``update_fact``'s error when *update* sets what search filters on and the vector rows were not *written*.
+def stale_access(
+    written: bool, fact_id: str, update: Dict[str, Any], watched: frozenset = SEARCH_FILTER_KEYS
+) -> Optional[Dict[str, Any]]:
+    """``update_fact``'s error when *update* sets a *watched* field and the vector rows were not *written*.
 
     Any such field sent counts, changed or not, so a resend that fails says so too. ``search_stale`` marks
     this result: its message is fixed text a route may show.
     """
-    if written or SEARCH_FILTER_KEYS.isdisjoint(update):
+    if written or watched.isdisjoint(update):
         return None
     return {"status": "error", "message": _STALE_MESSAGE, "fact_id": fact_id, "search_stale": True}
 
@@ -78,11 +80,11 @@ def _holds_outdated_context(collection: Any, fact_id: str, current: Dict[str, An
 
 async def content_to_embed(
     kb: Any, fact_id: str, submitted: Optional[str], stored: str, current: Dict[str, Any]
-) -> Optional[str]:
+) -> Any:
     """The text an update has to embed: *stored* for a new text or an outdated context, else ``None``.
 
-    Rows that cannot be read give ``None``: the metadata sync that follows uses the same store and reports its
-    own failure, and a row keeps the record of its group for a later update.
+    Rows that cannot be read give :data:`UNREAD_ROWS`. Each row keeps the record of its group, so the same
+    update sent again finds an outdated context.
     """
     if submitted is not None:
         return stored
@@ -92,16 +94,18 @@ async def content_to_embed(
         outdated = await asyncio.to_thread(_holds_outdated_context, kb.vector_store._collection, fact_id, current)
     except Exception as exc:
         logger.warning("Fact %s: its vector rows could not be read: %s", fact_id, describe_failure(exc))
-        return None
+        return UNREAD_ROWS
     return stored if outdated else None
 
 
 async def carry_update_to_vectors(
-    kb: Any, fact_id: str, content: Optional[str], metadata: Dict[str, Any], update: Optional[Dict[str, Any]]
+    kb: Any, fact_id: str, content: Any, metadata: Dict[str, Any], update: Optional[Dict[str, Any]]
 ) -> Optional[Dict[str, Any]]:
     """Write a fact's update to its vector rows; the :func:`stale_access` error if search is left behind.
 
-    *content* is the text to embed (``None``: neither it nor its context changed, so nothing is re-embedded),
+    *content* is :func:`content_to_embed`'s answer (``None``: neither the text nor its context changed, so nothing
+    is re-embedded). With :data:`UNREAD_ROWS` the metadata is synced, and an update of who may read or of the
+    group is answered as search being behind.
     *metadata* the fact's whole metadata after the merge, *update* what the caller sent. A text that had to be
     embedded and whose vector was not written is a success that says ``search_stale`` with a fixed ``message``:
     the text is stored, and search does not find it yet.
@@ -110,6 +114,9 @@ async def carry_update_to_vectors(
     unfound["message"] = _UNFOUND_MESSAGE
     if not kb.vector_store:
         return None if content is None else unfound
+    watched = SEARCH_FILTER_KEYS
+    if unread := content is UNREAD_ROWS:
+        content, watched = None, SEARCH_FILTER_KEYS | GROUP_FIELDS
     if content is not None:
         try:
             return None if await kb._revectorize_fact(fact_id, content, metadata) else unfound
@@ -121,7 +128,8 @@ async def carry_update_to_vectors(
     if update is None:
         return None
     # #12623: content unchanged, metadata changed -- a filtered search only sees it on the rows.
-    return stale_access(await kb._sync_fact_metadata_in_chromadb(fact_id, metadata), fact_id, update)
+    written = await kb._sync_fact_metadata_in_chromadb(fact_id, metadata)
+    return stale_access(written and not unread, fact_id, update, watched)
 
 
 def _with_node_copy(row: Dict[str, Any], changes: Dict[str, Any]) -> Dict[str, Any]:

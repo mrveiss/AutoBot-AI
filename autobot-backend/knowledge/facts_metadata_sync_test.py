@@ -24,6 +24,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from knowledge.facts import FactsMixin
+from knowledge.ownership import AccessLevel, VisibilityLevel
 from knowledge.reindex_source import context_group
 from knowledge.vector_metadata_sync import SEARCH_FILTER_KEYS, stale_access
 from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
@@ -246,3 +247,39 @@ async def test_a_change_of_readers_sent_again_after_a_failed_embedding_embeds_ag
     assert first["search_stale"] and second["status"] == "success"
     assert kb._revectorize_fact.await_count == 2
     kb.vector_store._collection.update.assert_not_called()  # the row was not given the new readers
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "change",
+    [{"visibility": "private"}, {"document_id": "doc-2"}, {"shared_with": ["u2"]}],
+    ids=lambda c: next(iter(c)),
+)
+async def test_rows_that_cannot_be_read_are_answered_as_search_behind_and_repaired_by_a_resend(change):
+    kb = _KB(_CHUNK)
+    _vector_row(kb, _CHUNK)
+    rows, failures = kb.vector_store._collection.get.side_effect, [RuntimeError("read failed")]
+
+    def get(**kwargs):
+        if failures:
+            raise failures.pop()  # only the first read: the metadata sync after it goes through
+        return rows(**kwargs)
+
+    kb.vector_store._collection.get.side_effect = get
+    kb._revectorize_fact = AsyncMock()
+
+    first = await kb.update_fact("fact-1", metadata=change)
+    stored = json.dumps({**_CHUNK, **change}).encode("utf-8")
+    kb.redis_client.hgetall.return_value = {**kb.redis_client.hgetall.return_value, b"metadata": stored}
+    second = await kb.update_fact("fact-1", metadata=change)
+
+    assert first["status"] == "error" and first["search_stale"]
+    assert second["status"] == "success"
+    kb._revectorize_fact.assert_awaited_once()
+
+
+def test_an_enum_member_and_its_stored_string_are_one_group():
+    members = {"visibility": VisibilityLevel.PRIVATE, "access_level": AccessLevel.USER_CONTENT}
+    stored = {"visibility": "private", "access_level": "user"}
+
+    assert context_group({**_CHUNK, **members}) == context_group({**_CHUNK, **stored})
