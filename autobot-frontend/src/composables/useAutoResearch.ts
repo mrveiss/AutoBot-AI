@@ -249,7 +249,7 @@ export function useAutoResearch() {
   /** An answer older than one already shown is dropped, so a slow poll cannot bring back a decided card. */
   async function fetchPendingApprovals(): Promise<void> {
     const read = ++approvalReads
-    const rows = await api.get<ApprovalRow[]>(`${getApiBase()}/approval-gates/pending?source=autoresearch`)
+    const rows = await api.call('get', '/api/approval-gates/pending', { query: { source: 'autoresearch' } })
     if (read < appliedApprovalRead) return
     appliedApprovalRead = read
     pendingApprovals.value = rows.map(toApprovalRequest)
@@ -268,9 +268,9 @@ export function useAutoResearch() {
     if (decidingApprovals.value.has(approvalId)) return
     decidingApprovals.value = new Set(decidingApprovals.value).add(approvalId)
     try {
-      // Each address is a literal: the contract test checks it against the served routes.
-      if (verb === 'approve') await api.post<unknown>(`${getApiBase()}/approval-gates/${approvalId}/approve`, {})
-      else await api.post<unknown>(`${getApiBase()}/approval-gates/${approvalId}/reject`, {})
+      const request = { path: { approval_id: approvalId }, body: {} }
+      if (verb === 'approve') await api.call('post', '/api/approval-gates/{approval_id}/approve', request)
+      else await api.call('post', '/api/approval-gates/{approval_id}/reject', request)
     } catch (err) {
       logger.error('Approval decision failed:', err)
       showSubtleErrorNotification('AutoResearch', refusalText(err), 'warning')
