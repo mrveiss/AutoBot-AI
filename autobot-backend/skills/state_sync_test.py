@@ -44,6 +44,10 @@ class _Store:
         self.reads += 1
         return [self.data.get(k) for k in keys]
 
+    async def delete(self, key):
+        self._check()
+        self.data.pop(key, None)
+
 
 @pytest.fixture
 def store(monkeypatch):
@@ -222,6 +226,21 @@ async def test_a_flag_that_was_removed_no_longer_holds_on_another_worker(store):
     await worker.refresh_state()
 
     assert not _enabled(worker, "alpha")
+
+
+@pytest.mark.asyncio
+async def test_undoing_several_skills_leaves_all_of_them_off(store):
+    """Enabling the second reads the first one's new flag; the undo of both must still hold afterwards."""
+    manager = _worker(("alpha", []), ("beta", []))
+    for name in ("alpha", "beta"):
+        await manager.set_enabled(name, True)
+
+    for name in ("alpha", "beta"):
+        assert await manager.restore_enabled(name, None, False)
+    await manager.refresh_state()
+
+    assert not _enabled(manager, "alpha") and not _enabled(manager, "beta")
+    assert not [key for key in store.data if key.startswith("skills:enabled:")]
 
 
 @pytest.mark.asyncio

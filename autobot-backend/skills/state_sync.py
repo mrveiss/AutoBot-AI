@@ -132,6 +132,7 @@ class SkillStateSync:
 
         async def _remove() -> bool:
             await (await self._client()).delete(f"{REDIS_SKILL_ENABLED_PREFIX}{name}")
+            self._before_record.pop(name, None)  # this process switched it on itself, so the note says "on"
             return True
 
         return await self._change(name, _remove)
