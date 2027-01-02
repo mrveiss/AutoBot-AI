@@ -2,16 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Mount prefixes of routes served through a package-level router (#21428).
+"""Mount prefixes of routes served through a chain of ``include_router`` calls (#21428, #12745).
 
-The router registry mounts ``("api.codebase_analytics", "/analytics/codebase", ...)``: a **package**. The
-router it serves is not in ``__init__.py`` -- ``__init__`` re-exports it (``from .routes import router``),
-``routes.py`` re-exports it again (``from .router import router``), and ``router.py`` builds it and mounts
-every endpoint module under ``endpoints/`` with ``router.include_router(charts.router)``. The shared
-resolver (``router_prefixes.package_router_files``) reads only ``__init__.py`` and only
-``from .x import router as alias``, so it found no mounted submodule and the gate judged those routes as if
-they had no mount prefix at all: ``/analytics/charts`` instead of ``/analytics/codebase/analytics/charts``.
-
+A router the registry mounts includes others, and they include more: ``api/user_management/router.py`` mounts
+``teams.py``; ``api.codebase_analytics`` is a **package** whose ``router`` is re-exported twice before
+``router.py`` builds it and mounts every module under ``endpoints/`` with ``router.include_router(charts.router)``.
 This follows the chain by reading source, composing the prefix at every level::
 
     registry prefix + router's own ``APIRouter(prefix=)`` + ``include_router(prefix=)`` + child's own prefix
@@ -19,26 +14,15 @@ This follows the chain by reading source, composing the prefix at every level::
 The child's own prefix is NOT in the returned value (callers add it from the child's file), the same
 contract as ``router_prefixes.module_included_router_files``.
 
-SCOPE
------
-Registry entries that name a PACKAGE only. A module entry whose router includes others through
-``from pkg import module`` + ``module.router`` (``api.analytics``, ``api.a2a``) is still unresolved here; that
-and the shared resolver's gaps are tracked in #21467.
+Two readers use it: the endpoint inventory (``api_endpoint_scanner``) through :func:`served_mounts`, and the
+unconnected-code gate (``repo_tests/_unconnected_routes``) through :func:`package_mounts`.
 
-WHY THIS LIVES IN THE GATE AND NOT IN ``router_prefixes``
----------------------------------------------------------
-The shared resolver is read by the blocking ``api-wiring`` audit, the analytics endpoint inventory
-(``api_endpoint_scanner``) and four repo_tests oracles that pin its exact output (for example
-``router_prefix_convergence_test`` asserts every ``llc.api`` file resolves to exactly ``{"/llc"}``, a value
-that includes the package router's own prefix, which this module deliberately leaves to the caller). Changing
-it re-measures all of them, and none can be re-measured from this gate's change. This reads the shared
-grammar (``file_router_prefix``, ``include_router_prefixes``, ``INCLUDE_ROUTER_NAME_RE``) and adds only the
-walk the shared resolver lacks. Moving the walk into the shared resolver must re-measure those consumers
-first (#21467).
-
-``autobot_shared/api_routing/mount_graph.py`` already walks ``include_router`` with ``ast``, but it does not
-serve here: its import table binds only imported names that contain "router", so ``from .endpoints import
-charts`` followed by ``charts.router`` is never bound to the module ``charts`` that this walk needs.
+WHY THIS IS NOT INSIDE ``router_prefixes``
+------------------------------------------
+``router_prefixes.resolve_registry_targets`` is also read by the blocking ``api-wiring`` audit and by repo_tests
+oracles that pin its exact output. Changing what it returns re-measures all of them (#21467), so the wider walk
+sits beside it and reuses its grammar (``file_router_prefix``, ``include_router_prefixes``,
+``INCLUDE_ROUTER_NAME_RE``).
 
 WHAT THIS CANNOT SEE
 --------------------
@@ -62,7 +46,8 @@ import os
 import re
 from collections.abc import Iterable
 from pathlib import Path
-from types import ModuleType
+
+from autobot_shared.api_routing import router_prefixes as routing
 
 _FROM_IMPORT_RE = re.compile(r"^from\s+(\.*)([\w.]*)\s+import\s+(\([^)]*\)|[^\n]+)", re.MULTILINE)
 _COMMENT_RE = re.compile(r"#[^\n]*")
@@ -133,9 +118,7 @@ def _add(found: dict[Path, list[str]], file: Path, prefix: str) -> None:
         known.append(prefix)
 
 
-def _walk(
-    backend_dir: Path, routing: ModuleType, file: Path, mount: str, found: dict[Path, list[str]], seen: frozenset[Path]
-) -> None:
+def _walk(backend_dir: Path, file: Path, mount: str, found: dict[Path, list[str]], seen: frozenset[Path]) -> None:
     """Record every module *file* includes (and theirs) with its mount prefix, composing prefixes per level."""
     source = _read(file)
     served = f"{mount}{routing.file_router_prefix(source)}"
@@ -150,14 +133,13 @@ def _walk(
         child = _router_home(backend_dir, child) or child
         for inc_prefix in prefixes.get(name, [""]):
             _add(found, child, f"{served}{inc_prefix}")
-            _walk(backend_dir, routing, child, f"{served}{inc_prefix}", found, seen | {child})
+            _walk(backend_dir, child, f"{served}{inc_prefix}", found, seen | {child})
 
 
-def package_mounts(backend_dir: Path, routing: ModuleType, entries: Iterable[tuple[str, str]]) -> dict[Path, list[str]]:
+def package_mounts(backend_dir: Path, entries: Iterable[tuple[str, str]]) -> dict[Path, list[str]]:
     """``{file: every mount prefix}`` for the registry entries that name a *package*, through its router chain.
 
-    *routing* is ``autobot_shared.api_routing.router_prefixes`` as the audit script loaded it. Module entries
-    are not touched here: ``routing.resolve_registry_target_prefixes`` owns them.
+    Module entries are not touched here: ``router_prefixes.resolve_registry_target_prefixes`` owns them.
     """
     found: dict[Path, list[str]] = {}
     for module_path, prefix in entries:
@@ -167,5 +149,24 @@ def package_mounts(backend_dir: Path, routing: ModuleType, entries: Iterable[tup
         home = _router_home(backend_dir, target / "__init__.py")
         if home is not None:
             _add(found, home, prefix)
-            _walk(backend_dir, routing, home, prefix, found, frozenset({home}))
+            _walk(backend_dir, home, prefix, found, frozenset({home}))
+    return found
+
+
+def served_mounts(backend_dir: Path, entries: Iterable[tuple[str, str]]) -> dict[Path, list[str]]:
+    """``{file: every mount prefix}`` for every router the registry *entries* serve, however deeply included.
+
+    The registry's own mount of a file comes first, then the ones reached through an include. The result
+    follows the entries and each file's ``include_router`` calls, never the order files are listed on disk.
+    """
+    entries = list(entries)
+    found = {path: list(ps) for path, ps in routing.resolve_registry_target_prefixes(backend_dir, entries).items()}
+    walked = package_mounts(backend_dir, entries)
+    for module_path, prefix in entries:
+        module_file = backend_dir.joinpath(*module_path.split(".")).with_suffix(".py")
+        if module_file.is_file():  # ``module.router`` includes, which the shared resolver does not follow
+            _walk(backend_dir, module_file, prefix, walked, frozenset({module_file}))
+    for path, prefixes in walked.items():
+        for prefix in prefixes:
+            _add(found, path, prefix)
     return found

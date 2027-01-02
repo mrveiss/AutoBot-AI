@@ -111,7 +111,6 @@ def _real_scanner() -> scanner_mod.BackendEndpointScanner:
     """The scanner on this checkout, with its real router registry read."""
     scanner = scanner_mod.BackendEndpointScanner(git_repo_root(Path(__file__).resolve().parent).resolve())
     scanner._collect_router_prefixes()
-    scanner._external_router_prefixes = scanner._registry_router_files()
     return scanner
 
 
@@ -160,3 +159,54 @@ def test_the_cross_language_reader_lists_an_empty_path(tmp_path, prefix, path):
     found = PythonPatternExtractor().extract_patterns(module)
 
     assert [(p["method"], p["path"]) for p in found if "method" in p] == [("POST", path)]
+
+
+#: registry -> ``hub`` -> ``mid`` (``from api import x`` + ``x.router``) -> ``leaf`` (``import router as``).
+_CHAIN = {
+    "hub": 'from api import mid\nrouter = APIRouter(prefix="/hub")\nrouter.include_router(mid.router)\n',
+    "mid": (
+        "from api.leaf import router as leaf_router\n"
+        'router = APIRouter(prefix="/mid")\n'
+        "router.include_router(leaf_router)\n"
+        '@router.get("")\nasync def read(): ...\n'
+    ),
+    "leaf": 'router = APIRouter(prefix="/leaf")\n@router.get("/{leaf_id}")\nasync def read(leaf_id): ...\n',
+}
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["parent_read_first", "child_read_first"])
+def test_a_nested_router_carries_every_parent_prefix_in_any_reading_order(tmp_path, monkeypatch, reverse):
+    backend = tmp_path / "autobot-backend"
+    registry = backend / "initialization" / "router_registry"
+    registry.mkdir(parents=True)
+    (backend / "api").mkdir()
+    for name, source in _CHAIN.items():
+        (backend / "api" / f"{name}.py").write_text(source, encoding="utf-8")
+    (registry / "core_routers.py").write_text(
+        'from api.hub import router as hub_router\nROUTERS = [(hub_router, "/reg", ["t"], "hub")]\n', encoding="utf-8"
+    )
+    real_rglob = Path.rglob
+    monkeypatch.setattr(Path, "rglob", lambda self, pattern: sorted(real_rglob(self, pattern), reverse=reverse))
+
+    endpoints = scanner_mod.BackendEndpointScanner(project_root=tmp_path).scan_all_endpoints()
+
+    assert _served(endpoints) == {("GET", "/api/reg/hub/mid"), ("GET", "/api/reg/hub/mid/leaf/{leaf_id}")}
+
+
+@pytest.mark.parametrize(
+    ("file", "path"),
+    [
+        ("api/user_management/teams.py", "/api/user-management/teams"),
+        ("api/user_management/users.py", "/api/user-management/users"),
+        ("api/user_management/organizations.py", "/api/user-management/organizations"),
+        ("api/knowledge_chroma_empty.py", "/api/knowledge/chroma/empty-collections"),
+        ("api/knowledge_code_graph_cleanup.py", "/api/knowledge/chroma/code-graph-unscoped"),
+        ("api/settings_env_copies.py", "/api/settings/env-secret-copies"),
+    ],
+)
+def test_the_real_nested_routes_are_served_under_their_parents(file, path):
+    scanner = _real_scanner()
+
+    found = _served(scanner._scan_file(scanner.backend_dir / file))
+
+    assert ("GET", path) in found
