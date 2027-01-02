@@ -91,16 +91,22 @@ The count is of the characters in the strings. The detector reads up to about fo
 text, so a full 200,000 takes from a few seconds to about ten of one core (HTML, loaded host), off the event loop.
 
 The check has one rule for the project's own text, read by AutoBot's own file and git tools, and one for everything
-else. In a file, a diff or a log of the project, shell syntax, commands and page scripts are content, and only text
-that addresses the model is withheld
-(`TextMode.SOURCE`; the patterns are grouped where they are defined, `security/injection_patterns.py` and
-`security/read_mode_checks.py`). Which tools this covers is declared in the tool catalogue (`FILE_TEXT_TOOLS`) and
-carried by the tool's registry entry; a bridge or tool without the declaration, an external server and a skill get the
-full check, and so does a package that registers a bridge under a built-in name.
+else. In a file, a diff or a log of the project, shell syntax, commands, page scripts and labels such as `user:` are
+content, and only text that addresses the model is withheld (`TextMode.SOURCE`; the patterns are grouped where they
+are defined, `security/injection_patterns.py` and `security/read_mode_checks.py`). Which tools this covers is declared
+in the tool catalogue (`FILE_TEXT_TOOLS`) and carried by the tool's registry entry; a bridge or tool without the
+declaration, an external server and a skill get the full check, and so does a package that registers a bridge under a
+built-in name. Under either rule the chat and the voice bridge hand the text to the model inside the frame for tool
+output (`autobot_shared/prompt_rules.py::framed_tool_output`), never as a message of its own.
 
-Where the text lies decides too, by the resolved path (`utils/project_tree.py::in_project_tree`): a file in the
-bridge's temporary folder or a chat's workspace, a managed checkout of a code source, and a repository nested in the
-project other than `AUTOBOT_CODE_SOURCE` all get the full check. `read_multiple_files` checks each file on its own: one
+Where the text lies decides too, by the real path after links are followed
+(`utils/project_tree.py::in_project_tree`). Below the project root, text that the running system, a person, a chat or
+a package put there gets the full check: the data, log, upload, model, transcript and workspace folders of the path
+settings, any folder named `data`, logs and backups, installed packages and builds, hidden folders other than
+`.github`, settings, prompts, built-in and promoted skills, added plugins, snapshots, and every repository or Python
+environment nested in the project other than `AUTOBOT_CODE_SOURCE`. A path that cannot be placed counts as outside.
+
+`read_multiple_files` checks each file on its own: one
 that is withheld is listed under `withheld` with its path and the reason, and the others come back. When the check took
 characters out of a file's text, the answer says so in `content_note`, because an edit that quotes that text will not
 match the stored file.
