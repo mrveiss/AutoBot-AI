@@ -21,6 +21,7 @@ path is.
 
 from __future__ import annotations
 
+import asyncio
 import shutil
 import time
 from datetime import datetime, timezone
@@ -83,28 +84,47 @@ async def _list_candidates():
     return candidates
 
 
-async def _delete(candidate_id: str):
-    from autobot_shared.security.safe_response import safe_error_reason
-    from services.orphan_storage import DeleteResult, orphan_grace_period_hours
-
+def _clone_dir_state(candidate_id: str) -> tuple[str | None, Path | None, float]:
+    """``(why it cannot be deleted, its directory, its age in seconds)``. BLOCKING."""
     clone_dir = _resolved_clone_dir(candidate_id)
     if clone_dir is None:
-        return DeleteResult(deleted=False, reason="invalid candidate id")
+        return "invalid candidate id", None, 0.0
     if not clone_dir.is_dir():
-        return DeleteResult(deleted=False, reason="candidate no longer exists")
+        return "candidate no longer exists", None, 0.0
+    return None, clone_dir, time.time() - clone_dir.stat().st_mtime
+
+
+async def _why_kept(candidate_id: str) -> tuple[str | None, Path | None]:
+    """Every rule a delete holds to, reading only; raises ``RegistryUnavailable``."""
+    from services.orphan_storage import orphan_grace_period_hours
+
+    reason, clone_dir, age_seconds = await asyncio.to_thread(_clone_dir_state, candidate_id)
+    if reason:
+        return reason, None
+    if candidate_id in await registered_source_ids():
+        return "a source record now references this directory", None
+    if age_seconds < orphan_grace_period_hours() * 3600:
+        return "no longer past the grace period", None
+    return None, clone_dir
+
+
+async def _is_candidate(candidate_id: str) -> bool:
+    return (await _why_kept(candidate_id))[0] is None
+
+
+async def _delete(candidate_id: str):
+    from autobot_shared.security.safe_response import safe_error_reason
+    from services.orphan_storage import DeleteResult
+
     # Re-check at delete time (#17039 AC): a record may have reappeared, or
     # the directory may no longer be past the grace period. Never trust a
     # stale list_candidates() result for something this destructive.
     try:
-        still_orphaned = candidate_id not in await registered_source_ids()
+        reason, clone_dir = await _why_kept(candidate_id)
     except RegistryUnavailable as exc:
         return DeleteResult(deleted=False, reason=f"source registry unreachable: {safe_error_reason(exc)}")
-    if not still_orphaned:
-        return DeleteResult(deleted=False, reason="a source record now references this directory")
-    grace_seconds = orphan_grace_period_hours() * 3600
-    age_seconds = time.time() - clone_dir.stat().st_mtime
-    if age_seconds < grace_seconds:
-        return DeleteResult(deleted=False, reason="no longer past the grace period")
+    if reason:
+        return DeleteResult(deleted=False, reason=reason)
     try:
         shutil.rmtree(clone_dir)
     except OSError as exc:
@@ -118,4 +138,6 @@ def register_clone_detector() -> None:
     """Register this detector. Called once at app startup, idempotent."""
     from services.orphan_storage import OrphanDetector, register_detector
 
-    register_detector(OrphanDetector(provider=PROVIDER, list_candidates=_list_candidates, delete=_delete))
+    register_detector(
+        OrphanDetector(provider=PROVIDER, list_candidates=_list_candidates, delete=_delete, is_candidate=_is_candidate)
+    )

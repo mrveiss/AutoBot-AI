@@ -15,7 +15,7 @@ import uuid
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, computed_field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.user_management.dependencies import get_current_user, require_org_context
@@ -26,6 +26,7 @@ from autobot_shared.security.redaction import safe_log_text
 from llc.deps import SESSION_DEP, assert_company_access, load_authorized, service_dep
 from models.approval import Approval
 from services.ai_line_change_action import ACTION as LINE_CHANGE_ACTION
+from services.approval_action_facts import removes_data as approving_removes_data
 from services.approval_execution import is_server_only_action, run_post_approval_actions, set_verified_decider
 from services.project_backfill_action import ACTION as PROJECT_BACKFILL_ACTION
 from user_management.services import TenantContext
@@ -87,6 +88,12 @@ class ApprovalResponse(BaseModel):
     updated_at: str
 
     model_config = {"from_attributes": True}
+
+    @computed_field
+    @property
+    def removes_data(self) -> bool | None:
+        """Whether approving removes data (#24661). ``None``: not classified."""
+        return approving_removes_data(self.payload)
 
 
 # ------------------------------------------------------------------

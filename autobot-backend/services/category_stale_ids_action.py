@@ -20,7 +20,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from autobot_shared.logging_manager import get_logger
-from services.approval_execution import register_post_approval_action
+from services.approval_execution import note_not_done, register_post_approval_action
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -75,6 +75,8 @@ async def execute_category_stale_ids_drop(approval: "Approval", session: "AsyncS
         raise
     await record_audit_outcome(_with_result(event, removed, kept), SUCCESS, attempt_id=event.id)
     # After the outcome: a failing comment write raises (the dispatcher records it) but the outcome is already linked.
+    if kept:
+        note_not_done(approval)
     await _comment(session, approval, category_id, len(removed), len(kept))
 
 

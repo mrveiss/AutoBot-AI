@@ -270,13 +270,16 @@ def _require_approved(approval: "Approval") -> None:
     require_approved(approval, ACTION, "the wipe")
 
 
-async def _frozen_scope(approval: "Approval") -> dict:
-    """Exactly what the approved plan says to delete, checked against the code's scope, before anything is deleted."""
+def _plan(approval: "Approval") -> dict:
     plan = (approval.context or {}).get("plan")
     if not isinstance(plan, dict):
         raise ValueError(f"approval {approval.id} carries no plan; the wipe is refused")
-    allowed = await asyncio.to_thread(kb_collection_names)  # read now: the wipe changes what this reads
-    await refuse_where_the_kb_would_not_start(allowed)
+    return plan
+
+
+def plan_scope(approval: "Approval", allowed: list[str]) -> dict:
+    """The approved plan's scope, checked against the code's scope; ``ValueError`` when it does not fit."""
+    plan = _plan(approval)
     try:
         return {
             "redis": frozen_redis_scope(plan["databases"]),
@@ -284,6 +287,14 @@ async def _frozen_scope(approval: "Approval") -> dict:
         }
     except (KeyError, TypeError) as exc:
         raise ValueError(f"approval {approval.id} carries a malformed plan; the wipe is refused") from exc
+
+
+async def _frozen_scope(approval: "Approval") -> dict:
+    """Exactly what the approved plan says to delete, checked against the code's scope, before anything is deleted."""
+    _plan(approval)
+    allowed = await asyncio.to_thread(kb_collection_names)  # read now: the wipe changes what this reads
+    await refuse_where_the_kb_would_not_start(allowed)
+    return plan_scope(approval, allowed)
 
 
 def _new_record(scope: dict) -> dict:

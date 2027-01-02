@@ -78,23 +78,44 @@ async def scan_empty_collections() -> EmptyCollectionReport:
     return report
 
 
+_NAME_REFUSALS = {
+    "not_kb_collection": "the collection is not a knowledge-base collection; nothing deleted",
+    "collection_shadowed": "the name is the knowledge base's own collection, in another store; nothing deleted",
+}
+
+
+async def name_block(name: str) -> str | None:
+    """Why *name* may not be deleted at all, whatever it holds; raises when the shadow list cannot be read."""
+    if not is_kb_collection(name):  # defence in depth: an approval's context is data, not a registry
+        return "not_kb_collection"
+    return "collection_shadowed" if name in await names_shadowed_in_default(own_store_path()) else None
+
+
+async def collection_block(client, name: str) -> tuple[str | None, int]:
+    """``(code, vector count)``: why *name* cannot be removed as an empty collection, read only (#24664)."""
+    collection = await client.get_collection_or_none(name)
+    if collection is None:
+        return "collection_gone", 0
+    count = await collection.count()
+    return ("collection_not_empty" if count else None), count
+
+
 async def delete_empty_collection(name: str) -> tuple[bool, str | None]:
     """Delete *name* if it exists and is still empty; (done, reason). Only the approval handler calls this."""
-    if not is_kb_collection(name):  # defence in depth: an approval's context is data, not a registry
-        return False, "the collection is not a knowledge-base collection; nothing deleted"
     try:
-        shadowed = await names_shadowed_in_default(own_store_path())
+        refused = await name_block(name)
     except Exception as exc:  # unknown is not "not shadowed": nothing is deleted
         logger.warning("Empty-collection delete of %s did not run: %s", name, exc)
         return False, f"the delete did not run ({type(exc).__name__}); nothing deleted"
-    if name in shadowed:
-        return False, "the name is the knowledge base's own collection, in another store; nothing deleted"
+    if refused:
+        return False, _NAME_REFUSALS[refused]
     client = await get_async_chromadb_client()
-    collection = await client.get_collection_or_none(name)
-    if collection is None:
-        return False, "the collection no longer exists"
     try:
-        count = await client.delete_collection_if_empty(name)
+        code, count = await collection_block(client, name)
+        if code == "collection_gone":
+            return False, "the collection no longer exists"
+        if code is None:  # counted again under the write lease, which is what decides
+            count = await client.delete_collection_if_empty(name)
     except CollectionLeaseUnavailable as exc:  # a writer holds the collection, or the lease lapsed: did not run
         logger.warning("Empty-collection delete of %s did not run: %s", name, exc)
         return False, "a write to the collection is in progress or the delete lease was lost; nothing deleted"

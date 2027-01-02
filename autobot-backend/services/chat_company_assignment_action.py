@@ -23,7 +23,12 @@ from typing import TYPE_CHECKING
 
 from autobot_shared.logging_manager import get_logger
 from models.approval import ApprovalStatus
-from services.approval_execution import add_system_comment, register_post_approval_action, verified_decider
+from services.approval_execution import (
+    add_system_comment,
+    note_not_done,
+    register_post_approval_action,
+    verified_decider,
+)
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -64,11 +69,24 @@ async def _stale_reason(manager, session_id: str, company: str) -> str | None:
 
     if await manager.get_session(session_id) is None:
         return "the chat no longer exists"
-    if await manager.get_session_company(session_id):
+    if await manager.get_session_company(session_id) not in (None, "", company):
         return "the chat already has a company"
     if not await company_exists(uuid.UUID(company)):
         return "the company no longer exists"
     return None
+
+
+_STALE_CODES = {
+    "the chat no longer exists": "chat_gone",
+    "the chat already has a company": "chat_has_company",
+    "the company no longer exists": "company_gone",
+}
+
+
+async def stale_code(manager, session_id: str, company: str) -> str | None:
+    """:func:`_stale_reason` as the fixed code a client is given (#24664)."""
+    reason = await _stale_reason(manager, session_id, company)
+    return None if reason is None else _STALE_CODES[reason]
 
 
 async def execute_chat_company_assignment(approval: "Approval", session: "AsyncSession") -> None:
@@ -83,6 +101,11 @@ async def execute_chat_company_assignment(approval: "Approval", session: "AsyncS
     manager = ChatHistoryManager()
     actor = _actor(approval, decider)
     stale = await _stale_reason(manager, session_id, company)
+    if stale is None and await manager.get_session_company(session_id) == company:
+        await add_system_comment(
+            approval, session, f"Chat {session_id} already has company {company}; nothing changed."
+        )
+        return
     if stale is not None:
         await record_assign_refused(actor, session_id, company, stale)  # a refusal leaves its trail too
     else:
@@ -95,6 +118,7 @@ async def execute_chat_company_assignment(approval: "Approval", session: "AsyncS
     if stale:
         logger.info("Chat company proposal %s is stale: %s", approval.id, stale)
         await add_system_comment(approval, session, f"Stale: {stale}; chat {session_id} was left unchanged.")
+        note_not_done(approval)
         return
     await add_system_comment(approval, session, f"Chat {session_id} assigned to company {company} (audited).")
     from api.session_events import publish_session_updated

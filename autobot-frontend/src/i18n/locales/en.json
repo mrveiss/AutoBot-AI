@@ -7515,11 +7515,54 @@
     "details": {
       "show": "Show details",
       "hide": "Hide details",
-      "openToApprove": "Open the details before you approve.",
+      "openToApprove": "Open the details to approve",
       "label": "Request details"
     },
     "requester": {
       "named": "{id} (calls itself: {name})"
+    },
+    "blocked": {
+      "notice": "This request cannot be carried out as things stand. {reason} If the cause can be repaired, repair it and reload the page; otherwise reject the request to close it.",
+      "reasons": {
+        "chat_gone": "The chat no longer exists.",
+        "chat_has_company": "The chat already has a company.",
+        "company_gone": "The company no longer exists.",
+        "account_not_active": "The proposed account is not active.",
+        "account_changed": "The account name now belongs to a different account.",
+        "chat_has_owner": "The chat already has an owner.",
+        "collection_gone": "The collection no longer exists.",
+        "collection_not_empty": "The collection is no longer empty.",
+        "selector_changed": "The selection in the request no longer matches what may be deleted.",
+        "more_than_approved": "There is now more to delete than was approved.",
+        "wrong_collection": "The request names a different collection from the one in use.",
+        "record_gone": "The record no longer exists.",
+        "values_gone": "The values to remove are no longer there.",
+        "no_longer_orphaned": "The item is no longer unused.",
+        "backup_unverifiable": "The backup named in the request is not acceptable.",
+        "other_installation": "The request is for a different installation.",
+        "collection_replaced": "The collection was created again after the request was made.",
+        "facts_gone": "The facts to delete no longer exist.",
+        "plan_invalid": "The plan in the request no longer fits what may be deleted.",
+        "space_changed": "The collection's embedding space has changed.",
+        "copies_changed": "The copies have changed since the request was made.",
+        "source_registered": "The source is registered again.",
+        "notice_only": "This request is a notice only and has nothing to carry out.",
+        "location_set": "The storage location is now set explicitly.",
+        "no_old_store": "There is no old store to move.",
+        "copy_already_staged": "A copy is already waiting for a restart.",
+        "new_store_used": "The new store is already in use.",
+        "paths_changed": "The storage paths have changed since the request was made.",
+        "not_kb_collection": "The collection named is not a knowledge base collection.",
+        "collection_shadowed": "The name belongs to the knowledge base's own collection in another store."
+      }
+    },
+    "outcomes": {
+      "title": "Approved, but not completed",
+      "hint": "Your approval was recorded, but the action did not complete. Select a request to see what happened.",
+      "reasons": {
+        "incomplete": "The action ran, but part of what you approved was not done. What remains was left as it was.",
+        "failed": "The action was refused or failed. It may need to be proposed again."
+      }
     }
   },
   "research": {
@@ -9531,12 +9574,13 @@
     "approvals": {
       "title": "Approvals Inbox",
       "removals": {
-        "title": "{count} removal proposal(s) await your decision.",
-        "hint": "Approving permanently removes the named data; rejecting keeps it and the proposal is not repeated.",
+        "title": "{count} request(s) await your decision.",
+        "hint": "Open a request's details to see what approving it does. A rejected request is not carried out.",
+        "permanent": "Approving permanently removes data.",
         "approve": "Approve",
         "reject": "Reject",
         "decideError": "Could not record the decision.",
-        "truncated": "Only the newest {limit} pending approvals were read, so older removal proposals may be missing here."
+        "truncated": "Only the newest {limit} pending approvals were read, so older requests may be missing here."
       },
       "stuckCleanup": {
         "title": "{count} deleted file(s), {size}, are stuck: removal was refused repeatedly and they are no longer proposed.",

@@ -87,7 +87,8 @@ describe('StuckFileCleanupPanel (#20234)', () => {
 
   it('rejects through the existing route', async () => {
     const wrapper = await mountPanel()
-    await wrapper.findAll('[data-testid="removal-proposals"] li')[0].findAll('button')[1].trigger('click')
+    const buttons = wrapper.findAll('[data-testid="removal-proposals"] li button')
+    await buttons.find((b) => b.text() === en.llc.approvals.removals.reject)!.trigger('click')
     expect(post).toHaveBeenCalledWith('/api/approval-gates/a1/reject', {})
   })
 
@@ -328,5 +329,102 @@ describe('StuckFileCleanupPanel on the shared approvals store (#20988)', () => {
     await flushPromises()
     expect(page.findAll('[role="alert"]')).toHaveLength(1)
     expect(page.get('[data-testid="waiting-load-error"]').text()).toContain(en.approvals.inbox.loadFailed)
+  })
+})
+
+describe('StuckFileCleanupPanel says what approving does (#24661)', () => {
+  const row = (id: string, context: Record<string, unknown>, removes_data: boolean | null = false) =>
+    ({ ...PROPOSALS[0], id, title: id, status: 'pending', context, removes_data })
+  const serveRows = (...list: unknown[]) =>
+    get.mockImplementation((url: string) => Promise.resolve(url.includes('/approval-gates/pending') ? list : STATUS))
+  const section = (wrapper: Awaited<ReturnType<typeof mountPanel>>) => wrapper.get('[data-testid="removal-proposals"]')
+  const card = (wrapper: Awaited<ReturnType<typeof mountPanel>>, id: string) => wrapper.get(`#removal-card-${id}`)
+  const approveIn = (wrapper: Awaited<ReturnType<typeof mountPanel>>, id: string) =>
+    card(wrapper, id).findAll('button').find((b) => b.text() === en.llc.approvals.removals.approve)!
+
+  it('heads requests that remove nothing neutrally and says of none that it removes', async () => {
+    serveRows(
+      row('realign', { action: 'slm_backend_internal_key_realign' }),
+      row('copy', { action: 'transcriber_store_relocate' }),
+      row('ack', { action: 'secret_duplicate_cleanup', survivor_id: null }),
+      row('orphans', { kind: 'attachment_orphan_files' }),
+      row('unknown', {}, null),
+    )
+    const wrapper = await mountPanel()
+    expect(section(wrapper).text()).toContain(en.llc.approvals.removals.title.replace('{count}', '5'))
+    expect(section(wrapper).text()).toContain(en.llc.approvals.removals.hint)
+    expect(section(wrapper).text()).not.toContain('permanently removes')
+    expect(wrapper.find('[data-testid="removal-permanent"]').exists()).toBe(false)
+  })
+
+  it('says on a request that removes something, and only there, that it removes permanently', async () => {
+    serveRows(
+      row('wipe', { action: 'kb_wipe' }, true),
+      row('dupes', { action: 'secret_duplicate_cleanup', survivor_id: 's1' }, true),
+      row('spaces', { kind: 'workspace_disposal' }, true),
+      row('copy', { action: 'transcriber_store_relocate' }),
+    )
+    const wrapper = await mountPanel()
+    for (const id of ['wipe', 'dupes', 'spaces']) {
+      expect(card(wrapper, id).get('[data-testid="removal-permanent"]').text()).toBe(en.llc.approvals.removals.permanent)
+    }
+    expect(card(wrapper, 'copy').find('[data-testid="removal-permanent"]').exists()).toBe(false)
+  })
+
+  it('says beside the grey Approve why it waits, and one click there opens the details', async () => {
+    serveRows(row('copy', { action: 'transcriber_store_relocate' }))
+    const wrapper = await mountPanel()
+    const approve = approveIn(wrapper, 'copy')
+    const reason = card(wrapper, 'copy').get('[data-testid="approval-open-first"]')
+    expect(approve.attributes('disabled')).toBeDefined()
+    expect(reason.text()).toBe(en.approvals.details.openToApprove)
+    expect(approve.attributes('aria-describedby')).toBe(reason.attributes('id'))
+    expect(approve.element.nextElementSibling).toBe(reason.element)
+    await reason.trigger('click')
+    expect(card(wrapper, 'copy').find('pre').exists()).toBe(true)
+    expect(approveIn(wrapper, 'copy').attributes('disabled')).toBeUndefined()
+    expect(approveIn(wrapper, 'copy').attributes('aria-describedby')).toBeUndefined()
+    expect(wrapper.find('[data-testid="approval-open-first"]').exists()).toBe(false)
+    expect(post).not.toHaveBeenCalled()
+  })
+})
+
+describe('StuckFileCleanupPanel on a request that can no longer be carried out (#24664)', () => {
+  const ROW = { ...PROPOSALS[0], status: 'pending', context: { action: 'transcriber_store_relocate' } }
+  const notice = en.approvals.blocked.notice.replace('{reason}', en.approvals.blocked.reasons.no_old_store)
+  const button = (wrapper: Awaited<ReturnType<typeof mountPanel>>, text: string) =>
+    wrapper.findAll('#removal-card-a1 button').find((b) => b.text() === text)!
+  const serve = (blocked_reason: string | null) =>
+    get.mockImplementation((url: string) => {
+      if (url.includes('/runnability')) return Promise.resolve({ blocked_reason })
+      return Promise.resolve(url.includes('/approval-gates/pending') ? [ROW] : STATUS)
+    })
+
+  it('says so with the reason once its details are opened, keeps Approve off and lets Reject close it', async () => {
+    serve('no_old_store')
+    const wrapper = await mountPanel()
+    await wrapper.get('[data-testid="approval-details-toggle"]').trigger('click')
+    await flushPromises()
+    expect(get).toHaveBeenCalledWith('/api/approval-gates/a1/runnability')
+    const cannot = wrapper.get('[data-testid="approval-cannot-run"]')
+    expect(cannot.text()).toContain(notice)
+    const approve = button(wrapper, en.llc.approvals.removals.approve)
+    expect(approve.attributes('disabled')).toBeDefined()
+    expect(approve.attributes('aria-describedby')).toBe('removal-cannot-a1')
+    await button(wrapper, en.llc.approvals.removals.reject).trigger('click')
+    expect(post).toHaveBeenCalledWith('/api/approval-gates/a1/reject', {})
+  })
+
+  it('says so when the approval itself is refused for it', async () => {
+    serve(null)
+    post.mockRejectedValue(new HttpError(409, 'Conflict', { detail: { blocked_reason: 'no_old_store' } }))
+    const wrapper = await mountPanel()
+    await wrapper.get('[data-testid="approval-details-toggle"]').trigger('click')
+    await flushPromises()
+    await button(wrapper, en.llc.approvals.removals.approve).trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="approval-cannot-run"]').text()).toContain(notice)
+    expect(button(wrapper, en.llc.approvals.removals.approve).attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-testid="approval-reload"]').exists()).toBe(false)
   })
 })

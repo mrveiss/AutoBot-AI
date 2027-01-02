@@ -43,19 +43,23 @@
           <ApprovalChangedNotice v-if="versions.changed(item)" class="w-full" :fields="versions.changedFields(item)" @read="details.read(item)" />
           <span class="font-mono">{{ item.title }}</span>
           <span class="flex-1 text-secondary">{{ item.description }}</span>
-          <BaseButton size="sm" :disabled="loadFailed || store.deciding.has(item.id) || versions.changed(item) || !details.wasOpened(item.id)" :aria-describedby="loadFailed ? 'removal-blocked-reason' : details.wasOpened(item.id) ? undefined : `removal-reason-${item.id}`" @click="decide(item.id, 'approve')">
-            {{ $t('llc.approvals.removals.approve') }}
-          </BaseButton>
+          <span class="inline-flex flex-wrap items-center gap-2">
+            <BaseButton size="sm" :disabled="loadFailed || store.deciding.has(item.id) || versions.changed(item) || !details.wasOpened(item.id) || store.blocked.has(item.id)" :aria-describedby="loadFailed ? 'removal-blocked-reason' : store.blocked.has(item.id) ? `removal-cannot-${item.id}` : openFirst(item) ? `removal-reason-${item.id}` : undefined" @click="decide(item.id, 'approve')">
+              {{ $t('llc.approvals.removals.approve') }}
+            </BaseButton>
+            <ApprovalOpenFirst v-if="openFirst(item)" :id="`removal-reason-${item.id}`" :card-id="`removal-card-${item.id}`" @open="details.show(item.id)" />
+          </span>
           <BaseButton size="sm" :disabled="loadFailed || store.deciding.has(item.id) || versions.changed(item)" :aria-describedby="loadFailed ? 'removal-blocked-reason' : undefined" @click="decide(item.id, 'reject')">
             {{ $t('llc.approvals.removals.reject') }}
           </BaseButton>
+          <ApprovalBlockedNotice v-if="store.blocked.has(item.id)" :id="`removal-cannot-${item.id}`" class="w-full" :reason="store.blocked.get(item.id)!" />
+          <p v-if="item.removes_data === true" class="w-full text-sm" data-testid="removal-permanent">{{ $t('llc.approvals.removals.permanent') }}</p>
           <ApprovalDetails
             class="w-full"
             :open="details.isOpen(item)"
             :content="{ approval_type: item.approval_type, risk_tier: item.risk_tier, context: item.context }"
             @toggle="details.toggle(item.id)"
           />
-          <p v-if="!details.wasOpened(item.id)" :id="`removal-reason-${item.id}`" class="w-full text-sm text-secondary">{{ $t('approvals.details.openToApprove') }}</p>
         </li>
       </ul>
     </section>
@@ -80,16 +84,19 @@
 <script setup lang="ts">
 /**
  * Admin-only. Says how many deleted files, and how many bytes, are still on disk (#20487): due or not,
- * rejected, refused or stuck. Removing one takes a person: the pending destructive-action proposals
+ * rejected, refused or stuck. Removing one takes a person: the pending destructive-action requests
  * (non-company approvals, from the shared approvals store, so a live event brings a new one in, #20988)
  * are approved or rejected here, and a file stuck after repeated refusals can be proposed again (#20234).
+ * Not every such request removes something; only one that does says so (#24661).
  * A decision names the version of the proposal that was read (#23882).
  */
 import { BaseAlert, BaseButton, formatBytes, isHttpError } from '@autobot/ui'
 import { computed, ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
+import ApprovalBlockedNotice from '@/components/approvals/ApprovalBlockedNotice.vue'
 import ApprovalChangedNotice from '@/components/approvals/ApprovalChangedNotice.vue'
 import ApprovalDetails from '@/components/approvals/ApprovalDetails.vue'
+import ApprovalOpenFirst from '@/components/approvals/ApprovalOpenFirst.vue'
 import { useApiClient } from '@/plugins/api'
 import { focusCard, useApprovalDetails, useApprovalVersions, useReloadNotice } from '@/composables/useApprovalVersions'
 import { PENDING_READ_LIMIT, useApprovalGatesStore, type ApprovalVerb } from '@/stores/useApprovalGatesStore'
@@ -120,8 +127,11 @@ const resetting = ref(new Set<string>())
 
 const versions = useApprovalVersions(() => pending.value)
 // Every row here is destructive, so each is approved only after its details were opened.
-const details = useApprovalDetails(versions)
+const details = useApprovalDetails(versions, (id) => void store.checkRunnable(id))
 const { needReload, reloadNeeded } = useReloadNotice(() => pending.value)
+
+/** Approve waits only for the details to be opened; any other reason to wait is said elsewhere. */
+const openFirst = (item: (typeof pending.value)[number]) => !loadFailed.value && !versions.changed(item) && !details.wasOpened(item.id) && !store.blocked.has(item.id)
 
 /** 401/403 mean the caller is not an admin: the panel hides. Any other failure is shown with a Retry. */
 function isNotAdmin(err: unknown): boolean {
@@ -157,7 +167,7 @@ async function load() {
 
 async function decide(id: string, verb: ApprovalVerb) {
   const outcome = await store.decide(id, verb, versions.versionOf(id))
-  if (outcome === 'changed') await focusCard(`removal-card-${id}`)
+  if (outcome === 'changed' || outcome === 'blocked') await focusCard(`removal-card-${id}`)
   else if (outcome === 'reload') needReload(id)
   else if (outcome === 'failed') showToast(t('llc.approvals.removals.decideError'), 'error')
   else {

@@ -4376,7 +4376,13 @@
         "none": "Na dysku nie ma już usuniętych plików."
       },
       "removals": {
-        "truncated": "Wczytano tylko najnowsze oczekujące zatwierdzenia (limit: {limit}), więc może tu brakować starszych propozycji usunięcia."
+        "title": "Prośby oczekujące na Twoją decyzję: {count}.",
+        "hint": "Otwórz szczegóły prośby, aby zobaczyć, co spowoduje jej zatwierdzenie. Odrzucona prośba nie zostanie wykonana.",
+        "permanent": "Zatwierdzenie trwale usuwa dane.",
+        "approve": "Zatwierdź",
+        "reject": "Odrzuć",
+        "decideError": "Nie udało się zapisać decyzji.",
+        "truncated": "Wczytano tylko najnowsze oczekujące zatwierdzenia (limit: {limit}), więc może tu brakować starszych próśb."
       }
     },
     "goals": {
@@ -5376,7 +5382,7 @@
     "details": {
       "show": "Pokaż szczegóły",
       "hide": "Ukryj szczegóły",
-      "openToApprove": "Przed zatwierdzeniem otwórz szczegóły.",
+      "openToApprove": "Otwórz szczegóły, aby zatwierdzić",
       "label": "Szczegóły prośby"
     },
     "requester": {
@@ -5386,6 +5392,49 @@
       "truncated": "Wczytano tylko najnowsze oczekujące zatwierdzenia (limit: {limit}). Starszych tu nie ma.",
       "loadFailed": "Nie udało się wczytać tego, co czeka na Twoją decyzję.",
       "blocked": "Ta lista może być nieaktualna. Decyzje są zablokowane, dopóki nie uda się jej ponownie wczytać."
+    },
+    "blocked": {
+      "notice": "W obecnym stanie tego wniosku nie można wykonać. {reason} Jeśli przyczynę da się usunąć, usuń ją i odśwież stronę; w przeciwnym razie odrzuć wniosek, aby go zamknąć.",
+      "reasons": {
+        "chat_gone": "Czat już nie istnieje.",
+        "chat_has_company": "Czat ma już firmę.",
+        "company_gone": "Firma już nie istnieje.",
+        "account_not_active": "Proponowane konto nie jest aktywne.",
+        "account_changed": "Nazwa konta należy teraz do innego konta.",
+        "chat_has_owner": "Czat ma już właściciela.",
+        "collection_gone": "Kolekcja już nie istnieje.",
+        "collection_not_empty": "Kolekcja nie jest już pusta.",
+        "selector_changed": "Wybór we wniosku nie odpowiada już temu, co można usunąć.",
+        "more_than_approved": "Jest teraz więcej do usunięcia, niż zatwierdzono.",
+        "wrong_collection": "Wniosek wskazuje inną kolekcję niż używana.",
+        "record_gone": "Rekord już nie istnieje.",
+        "values_gone": "Wartości do usunięcia już nie ma.",
+        "no_longer_orphaned": "Element nie jest już nieużywany.",
+        "backup_unverifiable": "Kopia zapasowa wskazana we wniosku jest nie do przyjęcia.",
+        "other_installation": "Wniosek dotyczy innej instalacji.",
+        "collection_replaced": "Kolekcję utworzono ponownie po złożeniu wniosku.",
+        "facts_gone": "Fakty do usunięcia już nie istnieją.",
+        "plan_invalid": "Plan we wniosku nie pasuje już do tego, co można usunąć.",
+        "space_changed": "Przestrzeń osadzeń kolekcji uległa zmianie.",
+        "copies_changed": "Kopie zmieniły się od złożenia wniosku.",
+        "source_registered": "Źródło jest ponownie zarejestrowane.",
+        "notice_only": "Ten wniosek to tylko informacja i nie ma nic do wykonania.",
+        "location_set": "Lokalizacja magazynu jest teraz ustawiona jawnie.",
+        "no_old_store": "Nie ma starego magazynu do przeniesienia.",
+        "copy_already_staged": "Kopia czeka już na ponowne uruchomienie.",
+        "new_store_used": "Nowy magazyn jest już używany.",
+        "paths_changed": "Ścieżki magazynu zmieniły się od złożenia wniosku.",
+        "not_kb_collection": "Wskazana kolekcja nie jest kolekcją bazy wiedzy.",
+        "collection_shadowed": "Nazwa należy do własnej kolekcji bazy wiedzy w innym magazynie."
+      }
+    },
+    "outcomes": {
+      "title": "Zatwierdzone, ale nieukończone",
+      "hint": "Twoje zatwierdzenie zapisano, ale działanie nie zostało ukończone. Wybierz wniosek, aby zobaczyć, co się stało.",
+      "reasons": {
+        "incomplete": "Działanie wykonano, ale części tego, co zatwierdzono, nie zrobiono. Reszta pozostała bez zmian.",
+        "failed": "Działanie zostało odrzucone lub się nie powiodło. Być może trzeba je zaproponować ponownie."
+      }
     }
   }
 }

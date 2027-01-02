@@ -62,7 +62,8 @@ const { t } = useI18n()
     </template>
     <slot />
     <template #footer>
-      <div class="flex justify-end gap-3">
+      <div class="flex flex-wrap justify-end gap-3">
+        <slot name="beside-approve" />
         <BaseButton variant="success" size="sm" :disabled="deciding || approveBlocked || !!blockedDescribedby" :aria-describedby="blockedDescribedby ?? (approveBlocked ? approveDescribedby : undefined)" @click="$emit('approve')">
           {{ approveLabel ?? t('approvals.envelope.approve') }}
         </BaseButton>

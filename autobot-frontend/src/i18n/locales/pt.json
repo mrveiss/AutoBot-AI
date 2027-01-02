@@ -4027,7 +4027,13 @@
         "none": "Não há mais arquivos excluídos no disco."
       },
       "removals": {
-        "truncated": "Apenas as {limit} aprovações pendentes mais recentes foram lidas, por isso propostas de remoção mais antigas podem faltar aqui."
+        "title": "{count} pedido(s) aguardam a sua decisão.",
+        "hint": "Abra os detalhes de um pedido para ver o que a aprovação faz. Um pedido rejeitado não é executado.",
+        "permanent": "A aprovação remove dados de forma permanente.",
+        "approve": "Aprovar",
+        "reject": "Rejeitar",
+        "decideError": "Não foi possível registar a decisão.",
+        "truncated": "Apenas as {limit} aprovações pendentes mais recentes foram lidas, por isso pedidos mais antigos podem faltar aqui."
       }
     },
     "boards": {
@@ -5741,7 +5747,7 @@
     "details": {
       "show": "Mostrar detalhes",
       "hide": "Ocultar detalhes",
-      "openToApprove": "Abra os detalhes antes de aprovar.",
+      "openToApprove": "Abra os detalhes para aprovar",
       "label": "Detalhes do pedido"
     },
     "requester": {
@@ -5751,6 +5757,49 @@
       "truncated": "Apenas as {limit} aprovações pendentes mais recentes foram lidas. As mais antigas não estão listadas aqui.",
       "loadFailed": "Não foi possível carregar o que aguarda a sua decisão.",
       "blocked": "Esta lista pode estar desatualizada. As decisões ficam bloqueadas até que ela possa ser lida novamente."
+    },
+    "blocked": {
+      "notice": "Este pedido não pode ser executado na situação atual. {reason} Se a causa puder ser corrigida, corrija-a e recarregue a página; caso contrário, rejeite o pedido para o fechar.",
+      "reasons": {
+        "chat_gone": "A conversa já não existe.",
+        "chat_has_company": "A conversa já tem uma empresa.",
+        "company_gone": "A empresa já não existe.",
+        "account_not_active": "A conta proposta não está ativa.",
+        "account_changed": "O nome de conta pertence agora a outra conta.",
+        "chat_has_owner": "A conversa já tem um proprietário.",
+        "collection_gone": "A coleção já não existe.",
+        "collection_not_empty": "A coleção já não está vazia.",
+        "selector_changed": "A seleção do pedido já não corresponde ao que pode ser eliminado.",
+        "more_than_approved": "Há agora mais para eliminar do que foi aprovado.",
+        "wrong_collection": "O pedido indica uma coleção diferente da que está em uso.",
+        "record_gone": "O registo já não existe.",
+        "values_gone": "Os valores a remover já não existem.",
+        "no_longer_orphaned": "O item já não está sem uso.",
+        "backup_unverifiable": "A cópia de segurança indicada no pedido não é aceitável.",
+        "other_installation": "O pedido é para outra instalação.",
+        "collection_replaced": "A coleção foi criada de novo depois do pedido.",
+        "facts_gone": "Os factos a eliminar já não existem.",
+        "plan_invalid": "O plano do pedido já não se ajusta ao que pode ser eliminado.",
+        "space_changed": "O espaço de incorporação da coleção mudou.",
+        "copies_changed": "As cópias mudaram desde que o pedido foi feito.",
+        "source_registered": "A fonte está registada de novo.",
+        "notice_only": "Este pedido é apenas um aviso e não há nada para executar.",
+        "location_set": "A localização de armazenamento está agora definida explicitamente.",
+        "no_old_store": "Não há um armazenamento antigo para mover.",
+        "copy_already_staged": "Uma cópia já aguarda um reinício.",
+        "new_store_used": "O novo armazenamento já está em uso.",
+        "paths_changed": "Os caminhos de armazenamento mudaram desde que o pedido foi feito.",
+        "not_kb_collection": "A coleção indicada não é uma coleção da base de conhecimento.",
+        "collection_shadowed": "O nome pertence à própria coleção da base de conhecimento noutro armazenamento."
+      }
+    },
+    "outcomes": {
+      "title": "Aprovados, mas não concluídos",
+      "hint": "A sua aprovação ficou registada, mas a ação não foi concluída. Selecione um pedido para ver o que aconteceu.",
+      "reasons": {
+        "incomplete": "A ação foi executada, mas parte do que aprovou não foi feita. O restante ficou como estava.",
+        "failed": "A ação foi recusada ou falhou. Pode ser necessário propô-la de novo."
+      }
     }
   }
 }

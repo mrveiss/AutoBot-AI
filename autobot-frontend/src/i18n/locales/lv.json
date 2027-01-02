@@ -4377,7 +4377,13 @@
         "none": "Diskā vairs nav dzēstu failu."
       },
       "removals": {
-        "truncated": "Ielasīti tikai jaunākie gaidošie apstiprinājumi (ierobežojums: {limit}), tāpēc šeit var trūkt vecāku noņemšanas priekšlikumu."
+        "title": "Jūsu lēmumu gaida pieprasījumi: {count}.",
+        "hint": "Atveriet pieprasījuma detaļas, lai redzētu, ko izdara tā apstiprināšana. Noraidīts pieprasījums netiek izpildīts.",
+        "permanent": "Apstiprinot dati tiek neatgriezeniski noņemti.",
+        "approve": "Apstiprināt",
+        "reject": "Noraidīt",
+        "decideError": "Neizdevās saglabāt lēmumu.",
+        "truncated": "Ielasīti tikai jaunākie gaidošie apstiprinājumi (ierobežojums: {limit}), tāpēc šeit var trūkt vecāku pieprasījumu."
       }
     },
     "goals": {
@@ -5396,7 +5402,7 @@
     "details": {
       "show": "Rādīt detaļas",
       "hide": "Paslēpt detaļas",
-      "openToApprove": "Pirms apstiprināšanas atveriet detaļas.",
+      "openToApprove": "Atveriet detaļas, lai apstiprinātu",
       "label": "Pieprasījuma detaļas"
     },
     "requester": {
@@ -5406,6 +5412,49 @@
       "truncated": "Ielasīti tikai jaunākie gaidošie apstiprinājumi (ierobežojums: {limit}). Vecāki šeit nav uzskaitīti.",
       "loadFailed": "Neizdevās ielādēt to, kas gaida jūsu lēmumu.",
       "blocked": "Šis saraksts var būt novecojis. Lēmumi ir bloķēti, līdz to izdodas nolasīt atkārtoti."
+    },
+    "blocked": {
+      "notice": "Pašreizējos apstākļos šo pieprasījumu nevar izpildīt. {reason} Ja cēloni var novērst, novērsiet to un pārlādējiet lapu; citādi noraidiet pieprasījumu, lai to aizvērtu.",
+      "reasons": {
+        "chat_gone": "Tērzēšana vairs nepastāv.",
+        "chat_has_company": "Tērzēšanai jau ir uzņēmums.",
+        "company_gone": "Uzņēmums vairs nepastāv.",
+        "account_not_active": "Piedāvātais konts nav aktīvs.",
+        "account_changed": "Konta vārds tagad pieder citam kontam.",
+        "chat_has_owner": "Tērzēšanai jau ir īpašnieks.",
+        "collection_gone": "Kolekcija vairs nepastāv.",
+        "collection_not_empty": "Kolekcija vairs nav tukša.",
+        "selector_changed": "Pieprasījuma atlase vairs neatbilst tam, ko drīkst dzēst.",
+        "more_than_approved": "Tagad dzēšamā ir vairāk, nekā tika apstiprināts.",
+        "wrong_collection": "Pieprasījumā norādīta cita kolekcija nekā izmantotā.",
+        "record_gone": "Ieraksts vairs nepastāv.",
+        "values_gone": "Noņemamo vērtību vairs nav.",
+        "no_longer_orphaned": "Vienums vairs nav neizmantots.",
+        "backup_unverifiable": "Pieprasījumā norādītā rezerves kopija nav pieņemama.",
+        "other_installation": "Pieprasījums attiecas uz citu instalāciju.",
+        "collection_replaced": "Kolekcija pēc pieprasījuma ir izveidota no jauna.",
+        "facts_gone": "Dzēšamie fakti vairs nepastāv.",
+        "plan_invalid": "Pieprasījuma plāns vairs neatbilst tam, ko drīkst dzēst.",
+        "space_changed": "Kolekcijas iegulšanas telpa ir mainījusies.",
+        "copies_changed": "Kopijas kopš pieprasījuma ir mainījušās.",
+        "source_registered": "Avots atkal ir reģistrēts.",
+        "notice_only": "Šis pieprasījums ir tikai paziņojums, un nav nekā izpildāma.",
+        "location_set": "Krātuves vieta tagad ir norādīta tieši.",
+        "no_old_store": "Nav vecas krātuves, ko pārvietot.",
+        "copy_already_staged": "Kopija jau gaida restartēšanu.",
+        "new_store_used": "Jaunā krātuve jau tiek izmantota.",
+        "paths_changed": "Krātuves ceļi kopš pieprasījuma ir mainījušies.",
+        "not_kb_collection": "Norādītā kolekcija nav zināšanu bāzes kolekcija.",
+        "collection_shadowed": "Nosaukums pieder zināšanu bāzes pašas kolekcijai citā krātuvē."
+      }
+    },
+    "outcomes": {
+      "title": "Apstiprināti, bet nepabeigti",
+      "hint": "Jūsu apstiprinājums ir reģistrēts, bet darbība netika pabeigta. Izvēlieties pieprasījumu, lai redzētu, kas notika.",
+      "reasons": {
+        "incomplete": "Darbība tika izpildīta, bet daļa no apstiprinātā netika izdarīta. Pārējais palika, kā bija.",
+        "failed": "Darbība tika atteikta vai neizdevās. Iespējams, tā jāierosina no jauna."
+      }
     }
   }
 }

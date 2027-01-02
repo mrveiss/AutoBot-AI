@@ -195,6 +195,22 @@ def _rewrite(connector_id: str, fields: tuple[str, ...], validated_raw: Any) -> 
     return None
 
 
+def strip_target(raw: Any) -> tuple[dict[str, Any] | None, tuple[str, ...], str | None]:
+    """``(record, held fields, code)``; the code says the stored record leaves nothing that can be stripped."""
+    record = _parse(raw)
+    sensitive = sensitive_fields_for(record["connector_type"]) if record else None
+    if record is None or sensitive is None:
+        return None, (), "record_gone"
+    fields = held_fields(record, sensitive)
+    return record, fields, None if fields else "values_gone"
+
+
+_STRIP_REFUSALS = {
+    "record_gone": "connector record not found or its type is not registered",
+    "values_gone": "the record no longer holds a sensitive value",
+}
+
+
 async def strip_sensitive_fields(connector_id: str) -> tuple[bool, str | None]:
     """Remove the clear-text copies from one record; (done, reason). Only the approval handler calls this.
 
@@ -203,13 +219,9 @@ async def strip_sensitive_fields(connector_id: str) -> tuple[bool, str | None]:
     rewritten: the WATCH transaction refuses it if it is not the same bytes.
     """
     raw = await asyncio.to_thread(_read_raw, connector_id)
-    record = _parse(raw)
-    sensitive = sensitive_fields_for(record["connector_type"]) if record else None
-    if record is None or sensitive is None:
-        return False, "connector record not found or its type is not registered"
-    fields = held_fields(record, sensitive)
-    if not fields:
-        return False, "the record no longer holds a sensitive value"
+    record, fields, code = strip_target(raw)
+    if code:
+        return False, _STRIP_REFUSALS[code]
     if not record.get("secret_id"):
         return False, "no secrets-store copy exists; removing the value would lose the only copy"
     reason = await _secret_holds(record, fields) or await asyncio.to_thread(_rewrite, connector_id, fields, raw)

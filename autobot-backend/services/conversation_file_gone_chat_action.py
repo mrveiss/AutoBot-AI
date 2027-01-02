@@ -26,7 +26,7 @@ from conversation_file_gone_chat import (
     mark_gone_chat_file,
 )
 from models.approval import ApprovalComment
-from services.approval_execution import register_post_approval_action
+from services.approval_execution import note_not_done, register_post_approval_action
 from services.audit.outcome import FAILED, SUCCESS, record_control_attempt, record_control_outcome
 from services.audit.taxonomy import AuditAction
 from services.kb_approved_delete import no_proposal_while, require_approved, the_only_proposer
@@ -196,6 +196,7 @@ async def execute_gone_chat_cleanup(approval: "Approval", session: "AsyncSession
         removed, kept = await _remove_audited(approval, session, approved, transcripts)
     body = f"{len(removed)} of {len(files)} files are removed."
     if kept:
+        note_not_done(approval)
         reasons = [f"- {files[file_id]}: {reason}" for file_id, reason in list(kept.items())[:_MAX_REASONS]]
         body = "\n".join([f"{body} {len(kept)} stayed:", *reasons])
     session.add(ApprovalComment(approval_id=approval.id, author="system", author_type="system", body=body))

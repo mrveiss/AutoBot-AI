@@ -22,6 +22,7 @@ from autobot_shared.time_utils import now_utc
 from llc.tests.test_ai_lines_api_18430 import factory  # noqa: F401 -- fixture
 from models.approval import Approval, ApprovalComment, ApprovalStatus
 from services import approval_execution
+from services.approval_action_facts import ACTION_FACTS, ActionFacts
 from services.approval_gate_service import ApprovalGateService
 
 # ---------------------------------------------------------------------------
@@ -217,6 +218,25 @@ async def test_a_refusing_review_rolls_back_with_no_claim_and_no_comment(factory
         with pytest.raises(ValueError, match="refused by the review"):
             await ApprovalGateService(session).approve(approval_id, "alice", "lgtm", author_type="human")
         await session.commit()
+    assert await _state(factory, approval_id) == (ApprovalStatus.PENDING.value, None, None, [])
+    refused_action.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_blocked_action_is_refused_without_committing_what_the_session_holds(
+    factory, refused_action, monkeypatch  # noqa: F811
+) -> None:
+    """The check runs inside the caller's transaction, so its refusal takes back everything in it (#24664)."""
+    row = ActionFacts(False, check=AsyncMock(return_value="probe_gone"))
+    monkeypatch.setitem(ACTION_FACTS, _REFUSED, row)
+    monkeypatch.setattr(approval_execution, "audit_log", AsyncMock())
+    approval_id = await _stored(factory, ApprovalStatus.PENDING.value)
+    async with factory() as session:
+        session.add(ApprovalComment(approval_id=approval_id, author="caller", author_type="system", body="pending"))
+        with pytest.raises(approval_execution.ActionBlocked) as refusal:
+            await ApprovalGateService(session).approve(approval_id, "alice", author_type="human")
+        await session.commit()
+    assert refusal.value.detail == {"blocked_reason": "probe_gone"}
     assert await _state(factory, approval_id) == (ApprovalStatus.PENDING.value, None, None, [])
     refused_action.assert_not_awaited()
 

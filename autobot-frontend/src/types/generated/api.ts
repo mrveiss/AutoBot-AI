@@ -10884,6 +10884,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/approval-gates/failed-outcomes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_failed_outcomes_api_approval_gates_failed_outcomes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/approval-gates/{approval_id}/runnability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["approval_runnability_api_approval_gates__approval_id__runnability_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/approval-gates": {
         parameters: {
             query?: never;
@@ -41742,6 +41774,8 @@ export interface components {
             comments?: components["schemas"]["ApprovalCommentResponse"][];
             /** Task Links */
             task_links?: components["schemas"]["TaskApprovalLinkResponse"][];
+            /** Removes Data */
+            readonly removes_data: boolean | null;
         } & {
             [key: string]: unknown;
         };
@@ -41825,6 +41859,8 @@ export interface components {
             created_at: string;
             /** Updated At */
             updated_at: string;
+            /** Removes Data */
+            readonly removes_data: boolean | null;
         } & {
             [key: string]: unknown;
         };
@@ -56263,6 +56299,23 @@ export interface components {
             }[];
             /** Total Failed */
             total_failed: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** FailedOutcomeResponse */
+        FailedOutcomeResponse: {
+            /** Approval Id */
+            approval_id: string;
+            /** Title */
+            title: string;
+            /** Decided At */
+            decided_at?: string | null;
+            /**
+             * Outcome
+             * @default failed
+             * @enum {string}
+             */
+            outcome: "incomplete" | "failed";
         } & {
             [key: string]: unknown;
         };
@@ -72057,6 +72110,13 @@ export interface components {
             token: string;
             /** Expires In */
             expires_in: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** RunnabilityResponse */
+        RunnabilityResponse: {
+            /** Blocked Reason */
+            blocked_reason?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -103866,6 +103926,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentHealthResponse"];
+                };
+            };
+        };
+    };
+    list_failed_outcomes_api_approval_gates_failed_outcomes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FailedOutcomeResponse"][];
+                };
+            };
+        };
+    };
+    approval_runnability_api_approval_gates__approval_id__runnability_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                approval_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnabilityResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

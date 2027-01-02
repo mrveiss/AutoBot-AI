@@ -4820,7 +4820,13 @@
         "none": "No quedan archivos eliminados en el disco."
       },
       "removals": {
-        "truncated": "Solo se han leído las {limit} aprobaciones pendientes más recientes, así que aquí pueden faltar propuestas de borrado más antiguas."
+        "title": "{count} solicitud(es) esperan tu decisión.",
+        "hint": "Abre los detalles de una solicitud para ver qué ocurre al aprobarla. Una solicitud rechazada no se ejecuta.",
+        "permanent": "Al aprobar se eliminan datos de forma permanente.",
+        "approve": "Aprobar",
+        "reject": "Rechazar",
+        "decideError": "No se pudo registrar la decisión.",
+        "truncated": "Solo se han leído las {limit} aprobaciones pendientes más recientes, así que aquí pueden faltar solicitudes más antiguas."
       }
     },
     "boards": {
@@ -6540,7 +6546,7 @@
     "details": {
       "show": "Mostrar detalles",
       "hide": "Ocultar detalles",
-      "openToApprove": "Abre los detalles antes de aprobar.",
+      "openToApprove": "Abre los detalles para aprobar",
       "label": "Detalles de la solicitud"
     },
     "requester": {
@@ -6550,6 +6556,49 @@
       "truncated": "Solo se han leído las {limit} aprobaciones pendientes más recientes. Las anteriores no aparecen aquí.",
       "loadFailed": "No se pudo cargar lo que espera su decisión.",
       "blocked": "Puede que esta lista no esté al día. Las decisiones están bloqueadas hasta que pueda leerse de nuevo."
+    },
+    "blocked": {
+      "notice": "Esta solicitud no se puede ejecutar tal como están las cosas. {reason} Si la causa se puede reparar, repárala y vuelve a cargar la página; si no, rechaza la solicitud para cerrarla.",
+      "reasons": {
+        "chat_gone": "El chat ya no existe.",
+        "chat_has_company": "El chat ya tiene una empresa.",
+        "company_gone": "La empresa ya no existe.",
+        "account_not_active": "La cuenta propuesta no está activa.",
+        "account_changed": "El nombre de cuenta pertenece ahora a otra cuenta.",
+        "chat_has_owner": "El chat ya tiene un propietario.",
+        "collection_gone": "La colección ya no existe.",
+        "collection_not_empty": "La colección ya no está vacía.",
+        "selector_changed": "La selección de la solicitud ya no coincide con lo que se puede eliminar.",
+        "more_than_approved": "Ahora hay más que eliminar de lo que se aprobó.",
+        "wrong_collection": "La solicitud nombra una colección distinta de la que está en uso.",
+        "record_gone": "El registro ya no existe.",
+        "values_gone": "Los valores que se iban a quitar ya no están.",
+        "no_longer_orphaned": "El elemento ya no está sin uso.",
+        "backup_unverifiable": "La copia de seguridad indicada en la solicitud no es válida.",
+        "other_installation": "La solicitud es para otra instalación.",
+        "collection_replaced": "La colección se volvió a crear después de la solicitud.",
+        "facts_gone": "Los hechos que se iban a eliminar ya no existen.",
+        "plan_invalid": "El plan de la solicitud ya no se ajusta a lo que se puede eliminar.",
+        "space_changed": "El espacio de incrustación de la colección ha cambiado.",
+        "copies_changed": "Las copias han cambiado desde que se hizo la solicitud.",
+        "source_registered": "La fuente está registrada de nuevo.",
+        "notice_only": "Esta solicitud es solo un aviso y no hay nada que ejecutar.",
+        "location_set": "La ubicación de almacenamiento ahora está definida explícitamente.",
+        "no_old_store": "No hay un almacén antiguo que mover.",
+        "copy_already_staged": "Una copia ya está esperando un reinicio.",
+        "new_store_used": "El nuevo almacén ya está en uso.",
+        "paths_changed": "Las rutas de almacenamiento han cambiado desde que se hizo la solicitud.",
+        "not_kb_collection": "La colección indicada no es una colección de la base de conocimiento.",
+        "collection_shadowed": "El nombre pertenece a la colección propia de la base de conocimiento en otro almacén."
+      }
+    },
+    "outcomes": {
+      "title": "Aprobadas, pero sin completar",
+      "hint": "Tu aprobación quedó registrada, pero la acción no se completó. Selecciona una solicitud para ver qué ocurrió.",
+      "reasons": {
+        "incomplete": "La acción se ejecutó, pero parte de lo que aprobaste no se hizo. El resto quedó como estaba.",
+        "failed": "La acción fue rechazada o falló. Puede que haya que proponerla de nuevo."
+      }
     }
   }
 }

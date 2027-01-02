@@ -4348,7 +4348,13 @@
         "none": "Il ne reste aucun fichier supprimé sur le disque."
       },
       "removals": {
-        "truncated": "Seules les {limit} approbations en attente les plus récentes ont été lues : des propositions d’effacement plus anciennes peuvent manquer ici."
+        "title": "{count} demande(s) attendent votre décision.",
+        "hint": "Ouvrez les détails d’une demande pour voir ce que son approbation entraîne. Une demande rejetée n’est pas exécutée.",
+        "permanent": "L’approbation supprime définitivement des données.",
+        "approve": "Approuver",
+        "reject": "Rejeter",
+        "decideError": "Impossible d’enregistrer la décision.",
+        "truncated": "Seules les {limit} approbations en attente les plus récentes ont été lues : des demandes plus anciennes peuvent manquer ici."
       }
     },
     "boards": {
@@ -6029,7 +6035,7 @@
     "details": {
       "show": "Afficher les détails",
       "hide": "Masquer les détails",
-      "openToApprove": "Ouvrez les détails avant d’approuver.",
+      "openToApprove": "Ouvrez les détails pour approuver",
       "label": "Détails de la demande"
     },
     "requester": {
@@ -6039,6 +6045,49 @@
       "truncated": "Seules les {limit} approbations en attente les plus récentes ont été lues. Les plus anciennes ne sont pas listées ici.",
       "loadFailed": "Impossible de charger ce qui attend votre décision.",
       "blocked": "Cette liste n’est peut-être plus à jour. Les décisions sont bloquées jusqu’à ce qu’elle puisse être relue."
+    },
+    "blocked": {
+      "notice": "Cette demande ne peut pas être exécutée en l'état. {reason} Si la cause peut être corrigée, corrigez-la puis rechargez la page ; sinon, rejetez la demande pour la clore.",
+      "reasons": {
+        "chat_gone": "La conversation n'existe plus.",
+        "chat_has_company": "La conversation a déjà une entreprise.",
+        "company_gone": "L'entreprise n'existe plus.",
+        "account_not_active": "Le compte proposé n'est pas actif.",
+        "account_changed": "Le nom de compte appartient désormais à un autre compte.",
+        "chat_has_owner": "La conversation a déjà un propriétaire.",
+        "collection_gone": "La collection n'existe plus.",
+        "collection_not_empty": "La collection n'est plus vide.",
+        "selector_changed": "La sélection de la demande ne correspond plus à ce qui peut être supprimé.",
+        "more_than_approved": "Il y a désormais plus à supprimer que ce qui a été approuvé.",
+        "wrong_collection": "La demande désigne une autre collection que celle utilisée.",
+        "record_gone": "L'enregistrement n'existe plus.",
+        "values_gone": "Les valeurs à retirer ne sont plus présentes.",
+        "no_longer_orphaned": "L'élément n'est plus inutilisé.",
+        "backup_unverifiable": "La sauvegarde désignée dans la demande n'est pas acceptable.",
+        "other_installation": "La demande concerne une autre installation.",
+        "collection_replaced": "La collection a été recréée après la demande.",
+        "facts_gone": "Les faits à supprimer n'existent plus.",
+        "plan_invalid": "Le plan de la demande ne correspond plus à ce qui peut être supprimé.",
+        "space_changed": "L'espace de plongement de la collection a changé.",
+        "copies_changed": "Les copies ont changé depuis la demande.",
+        "source_registered": "La source est de nouveau enregistrée.",
+        "notice_only": "Cette demande est un simple avis : il n'y a rien à exécuter.",
+        "location_set": "L'emplacement de stockage est désormais défini explicitement.",
+        "no_old_store": "Il n'y a pas d'ancien stockage à déplacer.",
+        "copy_already_staged": "Une copie attend déjà un redémarrage.",
+        "new_store_used": "Le nouveau stockage est déjà utilisé.",
+        "paths_changed": "Les chemins de stockage ont changé depuis la demande.",
+        "not_kb_collection": "La collection désignée n'est pas une collection de la base de connaissances.",
+        "collection_shadowed": "Le nom appartient à la collection propre de la base de connaissances, dans un autre stockage."
+      }
+    },
+    "outcomes": {
+      "title": "Approuvées, mais non terminées",
+      "hint": "Votre approbation a été enregistrée, mais l'action n'est pas allée au bout. Sélectionnez une demande pour voir ce qui s'est passé.",
+      "reasons": {
+        "incomplete": "L'action a été exécutée, mais une partie de ce que vous avez approuvé n'a pas été faite. Le reste est resté tel quel.",
+        "failed": "L'action a été refusée ou a échoué. Il faudra peut-être la proposer à nouveau."
+      }
     }
   }
 }

@@ -27,6 +27,7 @@
     </div>
 
     <WaitingForYou />
+    <ApprovalFailedOutcomes />
 
     <StuckFileCleanupPanel />
 
@@ -85,16 +86,17 @@
           </div>
 
           <ApprovalDetails :open="details.isOpen(item)" :content="item.payload" @toggle="details.toggle(item.id)" />
-          <p v-if="approveBlocked(item)" :id="`inbox-reason-${item.id}`" class="card-meta">{{ $t('approvals.details.openToApprove') }}</p>
+          <ApprovalBlockedNotice v-if="blocked.has(item.id)" :id="`inbox-cannot-${item.id}`" :reason="blocked.get(item.id)!" />
 
           <div class="card-actions">
             <BaseButton variant="success" size="sm"
-              :disabled="processing.has(item.id) || versions.changed(item) || approveBlocked(item)"
-              :aria-describedby="approveBlocked(item) ? `inbox-reason-${item.id}` : undefined"
+              :disabled="processing.has(item.id) || versions.changed(item) || approveBlocked(item) || blocked.has(item.id)"
+              :aria-describedby="blocked.has(item.id) ? `inbox-cannot-${item.id}` : openFirst(item) ? `inbox-reason-${item.id}` : undefined"
               @click="decide(item.id, 'approved')"
             >
               {{ $t('llc.approvals.approve') }}
             </BaseButton>
+            <ApprovalOpenFirst v-if="openFirst(item)" :id="`inbox-reason-${item.id}`" :card-id="`inbox-card-${item.id}`" @open="details.show(item.id)" />
             <BaseButton variant="error" size="sm"
               :disabled="processing.has(item.id) || versions.changed(item)"
               @click="openDecisionNote(item.id, 'rejected')"
@@ -156,8 +158,11 @@
 import { BaseAlert, BaseButton } from '@autobot/ui'
 import ListEmptyState from '@/components/llc/ListEmptyState.vue'
 import ApprovalChangedNotice from '@/components/approvals/ApprovalChangedNotice.vue'
+import ApprovalBlockedNotice from '@/components/approvals/ApprovalBlockedNotice.vue'
 import ApprovalDetails from '@/components/approvals/ApprovalDetails.vue'
+import ApprovalOpenFirst from '@/components/approvals/ApprovalOpenFirst.vue'
 import StuckFileCleanupPanel from '@/components/llc/StuckFileCleanupPanel.vue'
+import ApprovalFailedOutcomes from '@/components/approvals/ApprovalFailedOutcomes.vue'
 import WaitingForYou from '@/components/approvals/WaitingForYou.vue'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -206,6 +211,9 @@ const versions = useApprovalVersions(() => pendingItems.value)
 const { needReload, reloadNeeded } = useReloadNotice(() => pendingItems.value)
 const details = useApprovalDetails(versions)
 const approveBlocked = (a: Approval) => needsDetails(a.type, a.payload) && !details.wasOpened(a.id)
+/** Requests the server refused as no longer possible, with its reason code (#24664). */
+const blocked = ref(new Map<string, string>())
+const openFirst = (a: Approval) => approveBlocked(a) && !versions.changed(a) && !blocked.value.has(a.id)
 
 const filteredPending = computed(() => {
   return pendingItems.value.filter(a => {
@@ -273,6 +281,11 @@ async function onRefusal(id: string, err: unknown): Promise<boolean> {
   const failure = readDecisionFailure<Approval>(err)
   if (failure.outcome === 'changed') {
     approvals.value = approvals.value.map((a) => (a.id === id ? failure.current : a))
+    await focusCard(`inbox-card-${id}`)
+    return false
+  }
+  if (failure.outcome === 'blocked') {
+    blocked.value.set(id, failure.reason)
     await focusCard(`inbox-card-${id}`)
     return false
   }

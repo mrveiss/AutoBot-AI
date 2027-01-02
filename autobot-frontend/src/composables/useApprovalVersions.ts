@@ -104,13 +104,14 @@ export function useReloadNotice(rows: () => VersionedRow[]) {
 }
 
 /** Which rows have their details open, and which have had them open in this view. */
-export function useApprovalDetails(versions: ReturnType<typeof useApprovalVersions>) {
+export function useApprovalDetails(versions: ReturnType<typeof useApprovalVersions>, onShow?: (id: string) => void) {
   const open = ref(new Set<string>())
   const opened = ref(new Set<string>())
 
   function show(id: string): void {
     open.value.add(id)
     opened.value.add(id)
+    onShow?.(id)
   }
 
   /** A changed row stays open until it has been read. */
@@ -128,5 +129,5 @@ export function useApprovalDetails(versions: ReturnType<typeof useApprovalVersio
     show(row.id)
   }
 
-  return { isOpen, isToggledOpen, wasOpened, toggle, read }
+  return { isOpen, isToggledOpen, wasOpened, show, toggle, read }
 }

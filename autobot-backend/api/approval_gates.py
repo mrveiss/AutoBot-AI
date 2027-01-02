@@ -15,6 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.approval_gates_approver import require_action_approver_role
+from api.approval_gates_outcomes import router as outcomes_router
 from api.approval_gates_requester import (
     display_requester,
     requester_is_caller,
@@ -64,6 +65,7 @@ from user_management.legacy_email_rewrite_action import register_legacy_email_re
 
 logger = get_logger(__name__)
 router = APIRouter()
+router.include_router(outcomes_router)  # ahead of the /{approval_id} routes, so its paths match first (#24664)
 register_stamp_action()  # registered with the router so the handler exists before any approve()
 register_ai_line_change_action()  # #18430: a person's approval is what changes an AI line
 register_project_backfill_action()  # #18978: a person's approval is what back-fills work item projects
@@ -162,19 +164,10 @@ def _user_uuid(current_user: dict) -> uuid.UUID | None:
 def _reject_unregistered_action(context: dict | None) -> None:
     """Refuse a ``context.action`` that names no registered handler (#17315).
 
-    ``context`` is caller-supplied and reaches
-    ``services.approval_execution.run_post_approval_actions`` verbatim, which
-    dispatches on ``context["action"]``. An action with no handler is recorded
-    there as a durable anomaly -- an ApprovalComment plus an
-    ``approval.post_action_failed`` audit entry that module's own docstring
-    calls "a real defect, not a no-op". Any authenticated caller could
-    therefore mint those by naming a string that never existed.
-
-    Creation is the only place the request can simply be refused. At approval
-    time a human has already said yes, and the sole remaining option is to
-    record that nothing happened. An approval with no ``action`` at all stays
-    valid: that is the ordinary gate (``compose_tool_handler`` creates one),
-    and the dispatcher returns early for it.
+    ``context`` is caller-supplied and ``run_post_approval_actions`` dispatches on ``context["action"]``. An
+    action with no handler is recorded there as a real defect (a comment and an ``approval.post_action_failed``
+    audit entry), so any authenticated caller could mint those. Creation is the only place the request can
+    simply be refused. An approval with no ``action`` at all is the ordinary gate and stays valid.
     """
     action = (context or {}).get("action")
     if action is None:

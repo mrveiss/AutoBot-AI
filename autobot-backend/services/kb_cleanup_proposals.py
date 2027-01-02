@@ -23,6 +23,7 @@ from sqlalchemy.exc import IntegrityError
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import require_audit_actor_id
 from models.approval import Approval, ApprovalComment, ApprovalStatus, ApprovalType
+from services.approval_execution import note_not_done
 from services.audit.taxonomy import AuditAction
 from services.audit_logger import audit_log
 
@@ -166,13 +167,17 @@ async def record_cleanup_outcome(
     summary: str,
     reason: str | None,
     partial: bool = False,
+    mark: bool = True,
 ) -> None:
     """Leave the outcome (done, partial or not, and why) as a comment on the approval and as a durable audit entry.
 
     ``partial``: some of the work was done before it stopped; never worded as zero work, and never ``done``.
+    ``mark=False``: *approval* is a snapshot, so the caller calls ``note_not_done`` on the real one.
     """
     verb = "PARTIALLY done (some rows deleted, the rest remain)" if partial else "done" if done else "did NOT run"
     body = f"{summary} {verb} for {resource}"
+    if not done and mark:
+        note_not_done(approval)
     session.add(
         ApprovalComment(
             approval_id=approval.id,

@@ -30,7 +30,12 @@ from autobot_shared.slm_stale_file_actions import (
     SSH_TIMEOUT_SECONDS,
     STALE_SYNC_FILES_CLEANUP,
 )
-from services.approval_execution import add_system_comment, register_post_approval_action, verified_decider
+from services.approval_execution import (
+    add_system_comment,
+    note_not_done,
+    register_post_approval_action,
+    verified_decider,
+)
 from services.audit.taxonomy import AuditAction
 from services.audit_logger import audit_log
 
@@ -106,6 +111,8 @@ async def _finish(approval: "Approval", session: "AsyncSession", counts: Counter
     the SLM again (the claim is spent, so the removal is never repeated).
     """
     outcome = "failed" if counts[RESULT_FAILED] else "success"
+    if sum(counts.values()) - counts[RESULT_REMOVED] - counts["absent"]:  # kept, whatever the reason
+        note_not_done(approval)
     written = await _audit(approval, outcome, phase="completion", removed=counts[RESULT_REMOVED], results=dict(counts))
     listed = ", ".join(f"{n} {name}" for name, n in sorted(counts.items())) or "none listed"
     await add_system_comment(approval, session, f"Stale code-sync files: {listed}")

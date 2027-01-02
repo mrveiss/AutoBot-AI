@@ -45,6 +45,8 @@ export const useApprovalGatesStore = defineStore('approvalGates', () => {
   const loadFailed = ref(false)
   const truncated = ref(false)
   const deciding = ref<Set<string>>(new Set())
+  /** Rows that can no longer be carried out, by id, with the server's reason code (#24664). */
+  const blocked = ref(new Map<string, string>())
   const count = computed(() => pending.value.length)
   let unsubscribe: (() => void) | null = null
 
@@ -80,12 +82,25 @@ export const useApprovalGatesStore = defineStore('approvalGates', () => {
       pending.value = result.rows
       truncated.value = result.more
       loadFailed.value = false
+      for (const id of blocked.value.keys()) void checkRunnable(id) // a repaired cause lifts the block
     } catch (err) {
       if (mine !== loadSeq) return latest
       loadFailed.value = true
       logger.error('Failed to load pending approvals', err)
     } finally {
       reading--
+    }
+  }
+
+  /** Ask whether a row with an action can still run. A failed read claims nothing and keeps what is known. */
+  async function checkRunnable(id: string): Promise<void> {
+    if (!pending.value.find((row) => row.id === id)?.context?.action) return
+    try {
+      const answer = await useApiClient().get<{ blocked_reason?: string | null }>(`/api/approval-gates/${id}/runnability`)
+      if (answer?.blocked_reason) blocked.value.set(id, answer.blocked_reason)
+      else blocked.value.delete(id)
+    } catch (err) {
+      logger.warn('Whether a request can still run was not read', err)
     }
   }
 
@@ -116,6 +131,7 @@ export const useApprovalGatesStore = defineStore('approvalGates', () => {
       if (reading > 0) void load()
     }
     if (failure.outcome === 'settled') await load()
+    if (failure.outcome === 'blocked') blocked.value.set(id, failure.reason)
     return failure.outcome
   }
 
@@ -144,7 +160,8 @@ export const useApprovalGatesStore = defineStore('approvalGates', () => {
     pending.value = []
     loadFailed.value = false
     truncated.value = false
+    blocked.value.clear()
   }
 
-  return { pending, count, loadFailed, truncated, deciding, load, decide, start, stop }
+  return { pending, count, loadFailed, truncated, deciding, blocked, checkRunnable, load, decide, start, stop }
 })

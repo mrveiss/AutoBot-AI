@@ -4861,7 +4861,13 @@
         "none": "Auf dem Datenträger liegen keine gelöschten Dateien mehr."
       },
       "removals": {
-        "truncated": "Nur die neuesten {limit} offenen Genehmigungen wurden gelesen, daher können hier ältere Vorschläge zum Entfernen fehlen."
+        "title": "{count} Anfrage(n) warten auf Ihre Entscheidung.",
+        "hint": "Öffnen Sie die Details einer Anfrage, um zu sehen, was die Genehmigung bewirkt. Eine abgelehnte Anfrage wird nicht ausgeführt.",
+        "permanent": "Mit der Genehmigung werden Daten dauerhaft entfernt.",
+        "approve": "Genehmigen",
+        "reject": "Ablehnen",
+        "decideError": "Die Entscheidung konnte nicht gespeichert werden.",
+        "truncated": "Nur die neuesten {limit} offenen Genehmigungen wurden gelesen, daher können hier ältere Anfragen fehlen."
       }
     },
     "boards": {
@@ -6531,7 +6537,7 @@
     "details": {
       "show": "Details anzeigen",
       "hide": "Details ausblenden",
-      "openToApprove": "Öffne die Details, bevor du genehmigst.",
+      "openToApprove": "Zum Genehmigen die Details öffnen",
       "label": "Details der Anfrage"
     },
     "requester": {
@@ -6541,6 +6547,49 @@
       "truncated": "Nur die neuesten {limit} offenen Genehmigungen wurden gelesen. Ältere sind hier nicht aufgeführt.",
       "loadFailed": "Was auf Sie wartet, konnte nicht geladen werden.",
       "blocked": "Diese Liste ist möglicherweise veraltet. Entscheidungen sind gesperrt, bis sie wieder gelesen werden kann."
+    },
+    "blocked": {
+      "notice": "Diese Anfrage kann so nicht ausgeführt werden. {reason} Lässt sich die Ursache beheben, beheben Sie sie und laden Sie die Seite neu; andernfalls lehnen Sie die Anfrage ab, um sie zu schließen.",
+      "reasons": {
+        "chat_gone": "Der Chat existiert nicht mehr.",
+        "chat_has_company": "Der Chat hat bereits ein Unternehmen.",
+        "company_gone": "Das Unternehmen existiert nicht mehr.",
+        "account_not_active": "Das vorgeschlagene Konto ist nicht aktiv.",
+        "account_changed": "Der Kontoname gehört jetzt zu einem anderen Konto.",
+        "chat_has_owner": "Der Chat hat bereits einen Eigentümer.",
+        "collection_gone": "Die Sammlung existiert nicht mehr.",
+        "collection_not_empty": "Die Sammlung ist nicht mehr leer.",
+        "selector_changed": "Die Auswahl in der Anfrage passt nicht mehr zu dem, was gelöscht werden darf.",
+        "more_than_approved": "Es gibt jetzt mehr zu löschen, als genehmigt wurde.",
+        "wrong_collection": "Die Anfrage nennt eine andere Sammlung als die verwendete.",
+        "record_gone": "Der Datensatz existiert nicht mehr.",
+        "values_gone": "Die zu entfernenden Werte sind nicht mehr vorhanden.",
+        "no_longer_orphaned": "Das Element ist nicht mehr ungenutzt.",
+        "backup_unverifiable": "Die in der Anfrage genannte Sicherung ist nicht zulässig.",
+        "other_installation": "Die Anfrage gilt für eine andere Installation.",
+        "collection_replaced": "Die Sammlung wurde nach der Anfrage neu angelegt.",
+        "facts_gone": "Die zu löschenden Fakten existieren nicht mehr.",
+        "plan_invalid": "Der Plan in der Anfrage passt nicht mehr zu dem, was gelöscht werden darf.",
+        "space_changed": "Der Einbettungsraum der Sammlung hat sich geändert.",
+        "copies_changed": "Die Kopien haben sich seit der Anfrage geändert.",
+        "source_registered": "Die Quelle ist wieder registriert.",
+        "notice_only": "Diese Anfrage ist nur ein Hinweis; es gibt nichts auszuführen.",
+        "location_set": "Der Speicherort ist jetzt ausdrücklich festgelegt.",
+        "no_old_store": "Es gibt keinen alten Speicher zum Verschieben.",
+        "copy_already_staged": "Eine Kopie wartet bereits auf einen Neustart.",
+        "new_store_used": "Der neue Speicher wird bereits verwendet.",
+        "paths_changed": "Die Speicherpfade haben sich seit der Anfrage geändert.",
+        "not_kb_collection": "Die genannte Sammlung ist keine Sammlung der Wissensdatenbank.",
+        "collection_shadowed": "Der Name gehört zur eigenen Sammlung der Wissensdatenbank in einem anderen Speicher."
+      }
+    },
+    "outcomes": {
+      "title": "Genehmigt, aber nicht abgeschlossen",
+      "hint": "Ihre Genehmigung wurde gespeichert, aber die Aktion wurde nicht abgeschlossen. Wählen Sie eine Anfrage aus, um zu sehen, was geschehen ist.",
+      "reasons": {
+        "incomplete": "Die Aktion wurde ausgeführt, aber ein Teil des Genehmigten wurde nicht erledigt. Der Rest blieb unverändert.",
+        "failed": "Die Aktion wurde verweigert oder ist fehlgeschlagen. Sie muss möglicherweise erneut vorgeschlagen werden."
+      }
     }
   }
 }

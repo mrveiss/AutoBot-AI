@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING
 
 from models.approval import ApprovalComment
 from services import oauth_bundle_strip
-from services.approval_execution import register_post_approval_action
+from services.approval_execution import note_not_done, register_post_approval_action
 from services.audit_logger import audit_log
 from services.secrets_backup_verifier import verify_backup
 
@@ -84,6 +84,8 @@ async def _write_trail(approval: "Approval", session: "AsyncSession", report, *,
     )
     await session.commit()
     clean_run = completed and not (report.count(s.VERIFY_FAILED) or report.count(s.ERROR))
+    if not clean_run or any(report.count(outcome) for outcome in (*s.NOT_CLEAN_OUTCOMES, s.UNREADABLE)):
+        note_not_done(approval)
     await audit_log(
         "oauth_bundle.strip_app_credentials",
         result="success" if clean_run else "failed",

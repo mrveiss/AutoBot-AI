@@ -138,6 +138,12 @@ async def audit_failure(audit: Audit, approval: "Approval", details: dict, label
     )
 
 
+def more_than_approved(approval: "Approval", found: int, count_key: str) -> bool:
+    """Whether more is in scope now than the approver saw; a count that was never recorded counts as more."""
+    approved = ((approval.context or {}).get("plan") or {}).get(count_key)
+    return not (isinstance(approved, int) and not isinstance(approved, bool) and found <= approved)
+
+
 async def refuse_more_than_approved(
     audit: Audit,
     approval: "Approval",
@@ -148,9 +154,9 @@ async def refuse_more_than_approved(
     refused_details: Callable[[Any, int], dict],
 ) -> None:
     """Delete nothing when more is in scope now than the approver saw; fewer is fine (some may be gone already)."""
-    approved = ((approval.context or {}).get("plan") or {}).get(count_key)
-    if isinstance(approved, int) and not isinstance(approved, bool) and found <= approved:
+    if not more_than_approved(approval, found, count_key):
         return
+    approved = ((approval.context or {}).get("plan") or {}).get(count_key)
     await audit("failed", {**refused_details(approved, found), "phase": "refused"})
     raise ActionRefused(
         f"approval {approval.id} approved {approved} {unit} but {found} are in scope now; nothing was deleted. "
