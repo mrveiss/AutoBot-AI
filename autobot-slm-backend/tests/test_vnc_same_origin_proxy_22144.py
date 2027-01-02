@@ -11,6 +11,7 @@ relayed; an unknown id gets one answer; host and port come from the credential/n
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import inspect
 import ssl
@@ -325,3 +326,78 @@ def test_a_node_address_change_drops_the_cached_egress_origins():
 def test_the_vnc_password_is_absent_from_the_target_repr():
     assert "stored-pw" not in repr(_TARGET)
     assert "password" not in repr(_TARGET)
+
+
+async def _relay_with_checks(session_reads, relay, may_use=True):
+    """Run the route with an instant check interval; returns the socket and the tasks left behind."""
+    ws = _fake_ws()
+    _, patches = _wired(resolve=_TARGET)
+    # The opening check always passes; ``may_use`` is what the permission gate answers afterwards.
+    enforce = AsyncMock() if may_use else AsyncMock(side_effect=[None, HTTPException(status_code=403)])
+    before = asyncio.all_tasks()
+    with (
+        patch("api.vnc_proxy.VNC_PROXY_SESSION_CHECK_INTERVAL_S", 0.01),
+        patch("api.vnc_proxy.read_websocket_session", session_reads),
+        patch("api.vnc_proxy.is_admin_session", side_effect=lambda payload: payload.get("admin") is True),
+        patch("api.vnc_proxy._permission_gate", SimpleNamespace(enforce=enforce)),
+    ):
+        await asyncio.wait_for(_run(ws, patches[:1] + patches[3:], relay=relay), 5)
+    return ws, asyncio.all_tasks() - before
+
+
+def _until(reads, count):
+    """A relay that stays open until *reads* was awaited *count* times."""
+
+    async def _relay(*_args):
+        while reads.await_count < count:
+            await asyncio.sleep(0.005)
+
+    return _relay
+
+
+async def _forever(*_args):
+    await asyncio.Event().wait()
+
+
+@pytest.mark.asyncio
+async def test_the_relay_stays_open_while_the_session_holds():
+    reads = AsyncMock(return_value=_ADMIN)
+
+    ws, left = await _relay_with_checks(reads, _until(reads, 3))
+
+    ws.close.assert_not_awaited()
+    assert not left
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("session", "may_use", "code"),
+    [(None, True, 4001), ({"sub": "admin1", "admin": False}, True, 4003), (_ADMIN, False, 4003)],
+)
+async def test_the_relay_closes_when_the_session_no_longer_holds(session, may_use, code):
+    ws, left = await _relay_with_checks(AsyncMock(return_value=session), _forever, may_use)
+
+    assert _close_code(ws) == code
+    assert not left
+
+
+@pytest.mark.asyncio
+async def test_one_unreadable_check_does_not_close_the_relay():
+    unreadable = HTTPException(status_code=503)
+    reads = AsyncMock(side_effect=[unreadable, _ADMIN, unreadable, _ADMIN, _ADMIN, _ADMIN, _ADMIN, _ADMIN])
+
+    with patch("api.vnc_proxy.VNC_PROXY_SESSION_CHECK_MAX_FAILURES", 2):
+        ws, _ = await _relay_with_checks(reads, _until(reads, 4))
+
+    ws.close.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_several_unreadable_checks_in_a_row_close_the_relay():
+    reads = AsyncMock(side_effect=ConnectionError("database gone"))
+
+    ws, left = await _relay_with_checks(reads, _forever)
+
+    assert _close_code(ws) == 1013
+    assert reads.await_count == vnc_proxy.VNC_PROXY_SESSION_CHECK_MAX_FAILURES
+    assert not left

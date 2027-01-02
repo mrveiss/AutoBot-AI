@@ -27,6 +27,8 @@ const props = defineProps<{
   openSocket: () => WebSocket
   /** Loads noVNC's `RFB` class. */
   loadClient: () => Promise<VncClientClass>
+  /** What a screenshot says while the desktop has drawn nothing yet, in the app's language. */
+  noPictureText: string
 }>()
 
 const emit = defineEmits<{
@@ -42,9 +44,14 @@ let gone = false
 
 function connect(Client: VncClientClass): void {
   const socket = openSocketWithReason()
-  client = new Client(target.value!, socket.channel, { shared: true })
+  try {
+    client = new Client(target.value!, socket.channel, { shared: true })
+  } catch (error) {
+    socket.channel.close()
+    throw error
+  }
   client.scaleViewport = true
-  client.addEventListener('connect', () => { if (!gone) emit('connected', vncClientControls(client!, target.value!)) })
+  client.addEventListener('connect', () => { if (!gone) emit('connected', vncClientControls(client!, target.value!, props.noPictureText)) })
   client.addEventListener('disconnect', () => { if (!gone) emit('closed', socket.why()) })
 }
 

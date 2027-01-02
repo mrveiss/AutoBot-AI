@@ -26,6 +26,7 @@ vi.mock('@/utils/authStorage', async (importOriginal) => ({ ...(await importOrig
 const { FakeClient } = vi.hoisted(() => {
   class FakeClient extends EventTarget {
     static made: FakeClient[] = []
+    static refuses = false
     scaleViewport = false
     left = false
     sendCtrlAltDel = vi.fn()
@@ -34,6 +35,7 @@ const { FakeClient } = vi.hoisted(() => {
     constructor(public target: Element, public channel: unknown) {
       super()
       FakeClient.made.push(this)
+      if (FakeClient.refuses) throw new Error('no client')
       target.append(document.createElement('canvas'))
     }
     disconnect(): void { this.left = true }
@@ -43,6 +45,7 @@ const { FakeClient } = vi.hoisted(() => {
 vi.mock('@novnc/novnc', () => ({ default: FakeClient }))
 
 class FakeSocket extends EventTarget {
+  close = vi.fn()
   constructor(public url: string, public protocols?: string[]) { super() }
 }
 
@@ -79,6 +82,7 @@ async function relayCloses(code: number): Promise<void> {
 
 beforeEach(() => {
   FakeClient.made = []
+  FakeClient.refuses = false
   readSlmToken.mockReturnValue(SIGN_IN)
   getVncEndpoints.mockReset().mockResolvedValue(fleet(endpoint('c1', 'fleet-a')))
   vi.stubGlobal('WebSocket', FakeSocket)
@@ -153,6 +157,14 @@ describe('connecting', () => {
     expect(shown()).toBe(false)
   })
 
+  it('closes the socket it opened when the client cannot be made', async () => {
+    FakeClient.refuses = true
+    await mountTool()
+    await press(T.connect)
+    expect(socket().close).toHaveBeenCalledTimes(1)
+    expect(shown()).toBe(false)
+  })
+
   it('waits longer for a desktop than the relay waits for its node', () => {
     expect(VNC_CONNECT_TIMEOUT_MS).toBeGreaterThan(VNC_RELAY_CONNECT_TIMEOUT_MS)
   })
@@ -197,6 +209,12 @@ describe('an open desktop', () => {
     await press('📷 Screenshot')
     expect(document.body.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,eHl6')
     picture.mockRestore()
+  })
+
+  it('says in the language of the page that there is no picture yet', async () => {
+    wrapper.get('[data-testid="vnc-screen"]').find('canvas').element.remove()
+    await press('📷 Screenshot')
+    expect(wrapper.text()).toContain(T.noPictureYet)
   })
 
   it('makes the drawn desktop full screen', async () => {

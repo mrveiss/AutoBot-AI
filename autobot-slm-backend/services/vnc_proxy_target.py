@@ -61,11 +61,15 @@ def upstream_ssl_context() -> ssl.SSLContext:
     Nodes have their certificate from the fleet CA. An update puts that CA's certificate next to the node's own
     (``place_fleet_ca.yml``) and into no system trust store, so with the default context alone every node was
     refused and the desktop never showed. Without that file the shared context falls back to the system's
-    store. ``SLM_VERIFY_SSL=false`` -- dev and test installs with self-signed certificates only (#2852) --
-    turns verification off, exactly as the reconciler and blue/green health checks do for the same nodes.
+    store. Only ``SLM_VERIFY_SSL=false`` -- dev and test installs with self-signed certificates (#2852) --
+    turns verification off, as the reconciler and blue/green health checks do for the same nodes. The shared
+    context's own ``AUTOBOT_SKIP_TLS_VERIFY`` does not apply here.
     """
     ctx = get_internal_tls_context(ca_path=fleet_ca_path())
-    if not settings.verify_ssl:
+    if settings.verify_ssl:
+        ctx.verify_mode = ssl.CERT_REQUIRED
+        ctx.check_hostname = True
+    else:
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
     return ctx

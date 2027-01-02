@@ -33,16 +33,17 @@ async function act(action: (response: VncActionResponse) => void): Promise<VncAc
   }
 }
 
-function pictureOf(screen: Element): string {
+function pictureOf(screen: Element, noPictureText: string): string {
   const canvas = screen.querySelector('canvas')
-  if (!canvas) throw new Error('The desktop has no picture yet')
+  if (!canvas) throw new Error(noPictureText)
   return canvas.toDataURL('image/png').replace(/^data:image\/png;base64,/, '')
 }
 
-export function vncClientControls(client: VncClient, screen: Element): VncToolbarControls {
+/** *noPictureText* is shown to the user, so the app passes it in its own language. */
+export function vncClientControls(client: VncClient, screen: Element, noPictureText: string): VncToolbarControls {
   return {
     loading: ref(false),
-    captureScreenshot: () => act((response) => { response.image_data = pictureOf(screen) }),
+    captureScreenshot: () => act((response) => { response.image_data = pictureOf(screen, noPictureText) }),
     keyboardType: (text) =>
       act(() => {
         for (const character of text.replace(/\r/g, '')) client.sendKey(keysymFor(character), null)

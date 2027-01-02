@@ -165,6 +165,7 @@ onBeforeUnmount(() => clearTimeout(giveUp))
             <VncScreen
               :id="SCREEN_ID"
               :open-socket="() => openVncSocket(currentHost?.websocketUrl ?? '')" :load-client="loadVncClient"
+              :no-picture-text="t('tools.admin.noVNCTool.noPictureYet')"
               @connected="onConnected" @closed="onClosed"
             />
           </template>

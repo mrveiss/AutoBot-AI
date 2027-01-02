@@ -2993,8 +2993,7 @@
               + groups['database'] | default([])) | unique
              | map('extract', hostvars, 'node_cert_report') | select('defined') | list }}
         node_ca_lines: >-
-          {{ (groups['slm_server'] | default([]) + groups['infrastructure'] | default([])
-              + groups['database'] | default([])) | unique
+          {{ (groups['slm_server'] | default([]) + groups['infrastructure'] | default([]) + groups['database'] | default([])) | unique
              | map('extract', hostvars, 'node_ca_report') | select('defined') | list }}
         redis_address_lines: >-
           {{ (groups['all'] | default([]) | map('extract', hostvars, 'fleet_redis_problem') | select('defined')

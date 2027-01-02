@@ -13,6 +13,8 @@ browser never learns a node address or the VNC password.
 - **Authenticated before the relay:** the SLM's websocket token check runs first, then the same admin
   session + ``service.management`` permission the VNC credential routes require. The backend's service
   token is refused: it is not a person, and the credential routes refuse it too.
+- **The relay follows the session's state:** while it runs, the same checks are made again on an interval, and
+  it closes with the same codes. Several checks in a row that cannot be read close it; one does not.
 - **No password in the browser:** the RFB challenge is answered here, with the credential's stored
   password, by the relay core the user backend shares (``autobot_shared.vnc_relay``).
 - **Guarded egress:** the node URL passes ``assert_egress_policy`` and the connect refuses redirects
@@ -26,9 +28,9 @@ import asyncio
 from fastapi import APIRouter, HTTPException, WebSocket
 from websockets.exceptions import WebSocketException
 
-from api.websocket import _authenticate_websocket_token
+from api.websocket import _authenticate_websocket_token, read_websocket_session
 from autobot_shared.auth.permissions import Permission
-from autobot_shared.env_utils import env_int
+from autobot_shared.env_utils import env_int, env_int_clamped
 from autobot_shared.http_egress_guard import EgressBlockedError, assert_egress_policy
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.failure_description import describe_failure
@@ -50,11 +52,14 @@ ws_router = APIRouter(prefix="/vnc", tags=["vnc-proxy"])
 
 VNC_PROXY_CONNECT_TIMEOUT_S = env_int("AUTOBOT_VNC_PROXY_CONNECT_TIMEOUT_S", 10)
 VNC_PROXY_MAX_MESSAGE_BYTES = env_int("AUTOBOT_VNC_PROXY_MAX_MESSAGE_BYTES", 16 * 1024 * 1024)
+VNC_PROXY_SESSION_CHECK_INTERVAL_S = env_int_clamped("AUTOBOT_VNC_PROXY_SESSION_CHECK_INTERVAL_S", 30, min_v=1)
+VNC_PROXY_SESSION_CHECK_MAX_FAILURES = env_int_clamped("AUTOBOT_VNC_PROXY_SESSION_CHECK_MAX_FAILURES", 3, min_v=1)
 
 _CLOSE_UNAUTHENTICATED = 4001
 _CLOSE_FORBIDDEN = 4003
 _CLOSE_NOT_FOUND = 4404
 _CLOSE_UPSTREAM_FAILED = 1011
+_CLOSE_TRY_AGAIN_LATER = 1013
 
 
 async def _require_subprotocol_token(websocket: WebSocket) -> bool:
@@ -70,6 +75,17 @@ async def _require_subprotocol_token(websocket: WebSocket) -> bool:
     return False
 
 
+async def _may_use_vnc(websocket: WebSocket, payload: dict) -> bool:
+    """True for an admin session that holds ``service.management``."""
+    try:
+        if not is_admin_session(payload):
+            raise HTTPException(status_code=403)
+        await _permission_gate.enforce(websocket, payload, (Permission.SERVICE_MANAGEMENT,))
+    except HTTPException:
+        return False
+    return True
+
+
 async def _authorize(websocket: WebSocket) -> dict | None:
     """The authenticated admin session allowed to use VNC, or ``None`` after the socket was closed.
 
@@ -82,15 +98,47 @@ async def _authorize(websocket: WebSocket) -> dict | None:
     payload = await _authenticate_websocket_token(websocket)
     if payload is None:
         return None
-    try:
-        if not is_admin_session(payload):
-            raise HTTPException(status_code=403)
-        await _permission_gate.enforce(websocket, payload, (Permission.SERVICE_MANAGEMENT,))
-    except HTTPException:
+    if not await _may_use_vnc(websocket, payload):
         await accept_websocket(websocket)
         await websocket.close(code=_CLOSE_FORBIDDEN, reason="Forbidden")
         return None
     return payload
+
+
+async def _session_refusal(websocket: WebSocket) -> tuple[int, str] | None:
+    """The close code and reason when the socket's session may no longer use VNC, else None.
+
+    Raises when the session cannot be read.
+    """
+    try:
+        payload = await read_websocket_session(bearer_subprotocol_token(websocket))
+    except HTTPException as exc:
+        if exc.status_code == 503:
+            raise
+        payload = None
+    if payload is None:
+        return _CLOSE_UNAUTHENTICATED, "Invalid or expired token"
+    if not await _may_use_vnc(websocket, payload):
+        return _CLOSE_FORBIDDEN, "Forbidden"
+    return None
+
+
+async def _session_withdrawn(websocket: WebSocket) -> tuple[int, str]:
+    """Check the session on an interval; return the close code and reason once the relay must end."""
+    failures = 0
+    while True:
+        await asyncio.sleep(VNC_PROXY_SESSION_CHECK_INTERVAL_S)
+        try:
+            refusal = await asyncio.wait_for(_session_refusal(websocket), VNC_PROXY_SESSION_CHECK_INTERVAL_S)
+        except Exception as exc:
+            failures += 1
+            logger.warning("VNC session check failed (%d in a row): %s", failures, describe_failure(exc))
+            if failures >= VNC_PROXY_SESSION_CHECK_MAX_FAILURES:
+                return _CLOSE_TRY_AGAIN_LATER, "Session could not be checked"
+            continue
+        if refusal:
+            return refusal
+        failures = 0
 
 
 async def _resolve_target(credential_id: str) -> VncProxyTarget | None:
@@ -118,6 +166,24 @@ async def _relay_to_node(websocket: WebSocket, target: VncProxyTarget, credentia
         await relay_authenticated(websocket, WebsocketsUpstream(conn), credential_id, password)
 
 
+async def _relay_while_allowed(websocket: WebSocket, target: VncProxyTarget, credential_id: str) -> None:
+    """Relay until either side ends or the session check says to close; neither task outlives this call."""
+    relay = asyncio.create_task(_relay_to_node(websocket, target, credential_id))
+    check = asyncio.create_task(_session_withdrawn(websocket))
+    try:
+        done, _ = await asyncio.wait({relay, check}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        relay.cancel()
+        check.cancel()
+        await asyncio.gather(relay, check, return_exceptions=True)
+    if check not in done:
+        relay.result()  # a failed relay raises here, for the route's own close codes
+        return
+    code, reason = check.result()
+    logger.info("VNC proxy ending on session check: credential=%s code=%s", credential_id, code)
+    await websocket.close(code=code, reason=reason)
+
+
 @ws_router.websocket("/{credential_id}")
 async def vnc_websocket_proxy(websocket: WebSocket, credential_id: str) -> None:
     """Relay the browser to the credential's node VNC, answering the RFB password challenge server-side."""
@@ -132,7 +198,7 @@ async def vnc_websocket_proxy(websocket: WebSocket, credential_id: str) -> None:
         return
     logger.info("VNC proxy opened: credential=%s user=%s", credential_id, user.get("sub"))
     try:
-        await _relay_to_node(websocket, target, credential_id)
+        await _relay_while_allowed(websocket, target, credential_id)
     except VncAuthError as exc:
         logger.error("VNC authentication failed for credential %s: %s", credential_id, safe_log_text(exc))
         await websocket.close(code=_CLOSE_UPSTREAM_FAILED, reason="VNC authentication failed")

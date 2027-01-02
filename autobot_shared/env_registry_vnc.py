@@ -193,6 +193,34 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_VNC_PROXY_SESSION_CHECK_INTERVAL_S",
+        type=int,
+        default=30,
+        description=(
+            "Seconds between two checks of the session while the SLM backend's desktop relay runs "
+            "(autobot-slm-backend/api/vnc_proxy.py); also the longest one check may take."
+        ),
+        component="desktop",
+        range=(1, 3600),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VNC_PROXY_SESSION_CHECK_MAX_FAILURES",
+        type=int,
+        default=3,
+        description=(
+            "Session checks in a row that cannot be read (database gone) before the SLM backend's desktop relay "
+            "closes."
+        ),
+        component="desktop",
+        range=(1, 100),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_VNC_RELAY_HANDSHAKE_TIMEOUT_S",
         type=int,
         default=15,

@@ -4299,6 +4299,7 @@
         "endpointsFailed": "Could not read the VNC endpoints from the SLM.",
         "fleetEndpointDescription": "SLM-managed VNC on {hostname}",
         "host": "Host:",
+        "noPictureYet": "The desktop has no picture yet.",
         "noVNCRemoteDesktop": "noVNC Remote Desktop",
         "notSelected": "Not selected",
         "openNoVNCInNew": "Open noVNC in New Tab",

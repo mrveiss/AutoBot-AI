@@ -322,11 +322,20 @@ class _ProblemRows:
         return {"ids": [f"p{offset + i}" for i in range(len(page))], "metadatas": page}
 
 
-async def _quality_read(collection, root):
+def _holding(collection):
+    return patch("api.codebase_analytics.storage.get_code_collection", return_value=collection)
+
+
+async def _read_problems(root):
     from api import analytics_quality as aq
 
-    with patch("api.codebase_analytics.storage.get_code_collection", return_value=collection):
-        return await aq._get_problems_from_chromadb(source_root=root, source_id="src")
+    return await aq._get_problems_from_chromadb(source_root=root, source_id="src")
+
+
+async def _quality_read(collection, root):
+    """One read of *collection*. Concurrent readers patch once around all of them (``_holding``)."""
+    with _holding(collection):
+        return await _read_problems(root)
 
 
 def _finding(file_path, problem_type="debug_code", line=1):
@@ -367,12 +376,13 @@ class TestProblemsAreReadOnceAndOffTheLoop:
                 await asyncio.sleep(0)
 
         collection = _ProblemRows(_files(tmp_path, 1), held=True)
-        callers = [asyncio.create_task(_quality_read(collection, tmp_path)) for _ in range(2)]
-        try:
-            await asyncio.wait_for(_both_waiting(), 10)
-        finally:
-            collection.release.set()
-        answers = await asyncio.gather(*callers)
+        with _holding(collection):
+            callers = [asyncio.create_task(_read_problems(tmp_path)) for _ in range(2)]
+            try:
+                await asyncio.wait_for(_both_waiting(), 10)
+            finally:
+                collection.release.set()
+            answers = await asyncio.gather(*callers)
 
         assert collection.reads == 1
         assert [len(problems) for problems, _ in answers] == [1, 1]
