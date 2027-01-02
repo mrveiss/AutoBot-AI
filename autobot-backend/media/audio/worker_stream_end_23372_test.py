@@ -173,7 +173,7 @@ def test_the_stream_route_sends_terminal_frames_only_when_asked(asked, announced
 @pytest.mark.asyncio
 async def test_the_http_stream_route_aborts_on_a_failed_stream_rather_than_ending_clean():
     """Past the 200 the failure aborts the chunked body; a clean end here would play a cut reply as complete."""
-    from api.voice import _framed_audio_chunks
+    from api.voice_synthesis import _framed_audio_chunks
 
     async def stream_or_synthesize(_text, **_kwargs):
         yield _CHUNKS[0]
@@ -181,7 +181,7 @@ async def test_the_http_stream_route_aborts_on_a_failed_stream_rather_than_endin
 
     provider = types.SimpleNamespace(stream_or_synthesize=stream_or_synthesize)
     received: list[bytes] = []
-    with patch("api.voice.resolve_tts_provider", return_value=provider), pytest.raises(TTSStreamFailed):
+    with patch("services.speech_output.resolve_tts_provider", return_value=provider), pytest.raises(TTSStreamFailed):
         async for framed in _framed_audio_chunks("hi", "alba", "en"):
             received.append(framed)
     assert received == [len(_CHUNKS[0]).to_bytes(4, "big") + _CHUNKS[0]]

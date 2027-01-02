@@ -18,6 +18,20 @@ _SPEECH_SERVICE_DEFAULTS = {
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_VOICE_MAX_TEXT_CHARS",
+        type=int,
+        default=2000,
+        description=(
+            "Longest text, in characters, that one request may have spoken; the routes and the voice connection "
+            "refuse a longer one before any work, and the page cuts its own texts to fit (#24405)."
+        ),
+        component="voice",
+        range=(1, 100000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_VOICE_BUILTIN_IDS_TTL_SECONDS",
         type=int,
         default=300,

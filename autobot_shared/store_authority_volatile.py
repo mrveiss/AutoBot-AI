@@ -189,6 +189,15 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         note="Which backups and nodes a backup or restore job of this process is working on (#24267, #24367). "
         "Process-local because the jobs are tasks of this process; a second worker would not see the holds.",
     ),
+    "chat_running_turns": Concept(
+        name="chat_running_turns",
+        system_of_record=Store.PROCESS,
+        projections=(),
+        write_sites=("autobot-backend/chat_workflow/turn_registry.py",),
+        rebuilt_by="Nothing rebuilds it: a turn that runs when the process ends stops with it.",
+        note="The chat turns running in this process and what decides why one is cancelled (#17273, #16805). "
+        "They hold the turns' tasks, which are objects of this process; a second worker does not see them.",
+    ),
     "pre_auth_lockout": Concept(
         name="pre_auth_lockout",
         system_of_record=Store.REDIS,
@@ -331,6 +340,15 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         "after a restart the load report no longer names it and only the log line remains.",
         note="What to undo when a package is unloaded, and what it could not clean up (#23844, #18023). The "
         "reversals undo registrations held in this process only. Per worker.",
+    ),
+    "chat_latest_message": Concept(
+        name="chat_latest_message",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/chat_workflow/turn_marks.py",),
+        rebuilt_by="The user's next message in the chat writes it again.",
+        note="Deliberate exception (#16805). Says which message of a user in a chat is the newest, so an "
+        "earlier one still waiting to start gives way. Kept ten minutes; the messages are in the chat history.",
     ),
     "transcriber_run_progress": Concept(
         name="transcriber_run_progress",

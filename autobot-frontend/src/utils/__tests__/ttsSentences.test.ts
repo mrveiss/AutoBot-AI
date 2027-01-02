@@ -8,7 +8,7 @@
 // unpunctuated end-of-stream tail must always be flushed.
 
 import { describe, it, expect } from 'vitest'
-import { extractCompleteSentences } from '../ttsSentences'
+import { extractCompleteSentences, splitForSpeech } from '../ttsSentences'
 
 const MIN = 20
 
@@ -88,5 +88,32 @@ describe('extractCompleteSentences — tail flush at stream end (#12502)', () =>
     const { spoken, remainder } = simulateStreaming(fullText, 4)
     expect(spoken).toEqual([])
     expect(remainder).toBe('ok')
+  })
+})
+
+describe('splitForSpeech (#24405)', () => {
+  it('leaves a text at the limit, or any text while the limit is unknown, as one part', () => {
+    expect(splitForSpeech('One. Two.', 9)).toEqual(['One. Two.'])
+    expect(splitForSpeech('One. Two.', null)).toEqual(['One. Two.'])
+  })
+
+  it('puts as many whole sentences in a part as fit', () => {
+    expect(splitForSpeech('One two. Three four. Five six.', 20)).toEqual(['One two. Three four.', 'Five six.'])
+  })
+
+  it('cuts one sentence longer than the limit at spaces, and a run without a space at the limit', () => {
+    expect(splitForSpeech('alpha beta gamma delta', 11)).toEqual(['alpha beta', 'gamma delta'])
+    expect(splitForSpeech('abcdefghij', 4)).toEqual(['abcd', 'efgh', 'ij'])
+  })
+
+  it('fills the room left after a sentence with the beginning of one longer than the limit', () => {
+    expect(splitForSpeech('Here it is. Alpha beta gamma delta epsilon', 24)).toEqual([
+      'Here it is. Alpha beta',
+      'gamma delta epsilon',
+    ])
+  })
+
+  it('does not cut between the two halves of one character', () => {
+    expect(splitForSpeech('abc😀d', 4)).toEqual(['abc', '😀d'])
   })
 })
