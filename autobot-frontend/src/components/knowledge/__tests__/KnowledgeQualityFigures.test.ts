@@ -93,7 +93,7 @@ describe('the quality badge of the fact open in the Browser (#22027)', () => {
   })
 
   it.each([
-    [{ quality_score: 0.82 }, `${en.knowledge.healthSummary.qualityScore}: 82%`],
+    [{ quality_score: 0.82 }, en.knowledge.qualityScore.title.replace('{score}', '82')],
     [{}, `${en.knowledge.healthSummary.qualityScore}: ${en.knowledge.qualityScore.notAssessed}`],
   ])('tells a screen reader what the figure of %o is', (metadata, label) => {
     expect(badge(metadata).attributes('aria-label')).toBe(label)
