@@ -85,14 +85,16 @@ async def persist_fact(
 ) -> bool:
     """Write the durable row. Raises when the fact could not be recorded.
 
-    With *only_if_new* an existing row is left as it is and the answer is ``False``. A row that another writer adds
+    ``True`` when a row was inserted, which is what a fact is counted by (#24338); ``False`` when there was one.
+    With *only_if_new* an existing row is left as it is. A row that another writer adds
     between the look and the commit makes the insert fail, and that raises: neither case replaces what is there.
     """
     factory = get_async_session_factory()
     async with factory() as session:
         row = await _row_to_write(session, fact_id)
         row_values = _row_values(content, metadata, hash_content=hash_content)
-        if row is None:
+        inserted = row is None
+        if inserted:
             session.add(KnowledgeFact(id=fact_id, **row_values))
         elif only_if_new:
             return False
@@ -101,7 +103,7 @@ async def persist_fact(
                 setattr(row, column, value)
         await session.commit()
     await _note_for_embedding_switch(fact_id)
-    return True
+    return inserted
 
 
 #: The metadata key carrying a filesystem locator, as `knowledge/source_liveness`
@@ -118,8 +120,13 @@ _SOURCE_OBSERVATIONS = {
 }
 
 
-async def update_fact(fact_id: str, content: str, metadata: Dict[str, Any], *, hash_content: str | None = None) -> bool:
+async def update_fact(
+    fact_id: str, content: str | None, metadata: Dict[str, Any], *, hash_content: str | None = None
+) -> bool:
     """Update an existing row. ``False`` when no such fact is recorded.
+
+    With *content* ``None`` the row keeps its content and content_hash: a caller that changes only metadata has no
+    text of its own to write, and what it read may be behind the row (#24338).
 
     When the update moves the fact's ``file_path``, the four source-liveness
     observations are reset (#17615 review). They are statements about the document
@@ -139,7 +146,10 @@ async def update_fact(fact_id: str, content: str, metadata: Dict[str, Any], *, h
         if row is None:
             return False
         locator_before = (row.metadata_json or {}).get(_LOCATOR_KEY)
-        for column, value in _row_values(content, metadata, hash_content=hash_content).items():
+        values = _row_values(row.content if content is None else content, metadata, hash_content=hash_content)
+        if content is None:
+            del values["content"], values["content_hash"]
+        for column, value in values.items():
             setattr(row, column, value)
         if (row.metadata_json or {}).get(_LOCATOR_KEY) != locator_before:
             for column, value in _SOURCE_OBSERVATIONS.items():
@@ -216,7 +226,7 @@ async def _note_for_embedding_switch(fact_id: str) -> None:
 
 
 async def load_fact(fact_id: str) -> Dict[str, Any] | None:
-    """The fact as recorded, or ``None``. Never consults Redis."""
+    """The fact as recorded, with the time its row was created, or ``None``. Never consults Redis."""
     factory = get_async_session_factory()
     async with factory() as session:
         row = await session.get(KnowledgeFact, fact_id)
@@ -226,6 +236,7 @@ async def load_fact(fact_id: str) -> Dict[str, Any] | None:
             "content": row.content,
             "metadata": dict(row.metadata_json or {}),
             "content_hash": row.content_hash,
+            "created_at": row.created_at,
         }
 
 
@@ -326,6 +337,27 @@ async def count_facts(*conditions) -> int:
     async with factory() as session:
         found = await session.execute(select(func.count()).select_from(KnowledgeFact).where(*conditions))
         return int(found.scalar_one())
+
+
+async def database_now() -> datetime:
+    """The time by the database's clock, which is what sets ``created_at``."""
+    factory = get_async_session_factory()
+    async with factory() as session:
+        return (await session.execute(select(func.now()))).scalar_one()
+
+
+async def count_facts_through(ceiling: datetime) -> int:
+    """How many facts were recorded up to *ceiling*: what a wipe planned then would remove (#21048)."""
+    return await count_facts(KnowledgeFact.created_at <= ceiling)
+
+
+async def delete_facts_through(ceiling: datetime) -> int:
+    """Remove every row recorded up to *ceiling*, for the approved knowledge wipe (#21048); how many went."""
+    factory = get_async_session_factory()
+    async with factory() as session:
+        result = await session.execute(sql_delete(KnowledgeFact).where(KnowledgeFact.created_at <= ceiling))
+        await session.commit()
+    return result.rowcount
 
 
 async def iter_facts(batch_size: int = 500, *, where: tuple = ()) -> AsyncIterator[List[Dict[str, Any]]]:

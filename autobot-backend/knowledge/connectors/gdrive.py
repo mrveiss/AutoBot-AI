@@ -26,6 +26,7 @@ Config keys (under ``ConnectorConfig.config``):
                                       Default [".gdoc", ".gsheet", ".pdf", ".docx", ".md"].
 """
 
+import asyncio
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
@@ -199,6 +200,11 @@ class GoogleDriveConnector(DriveConnector):
             return None
 
         content_bytes = download_result.get("content", b"")
+        # In a thread, as the file server connector: parsing a large file in the loop stops every request (#24403).
+        return await asyncio.to_thread(self._text_by_type, content_bytes, file_id, file_name, file_ext)
+
+    def _text_by_type(self, content_bytes: bytes, file_id: str, file_name: str, file_ext: str) -> str | None:
+        """The text of a downloaded file; None for a type or a scan that gives none. Blocking."""
         if file_ext == ".docx":
             return _extract_text_from_docx(content_bytes)
         if file_ext == ".pdf":

@@ -13,6 +13,15 @@ from __future__ import annotations
 from autobot_shared.store_authority_types import Concept, Store
 
 VOLATILE_CONCEPTS: dict[str, Concept] = {
+    "fact_projection_repair_lease": Concept(
+        name="fact_projection_repair_lease",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/api/knowledge_projection_repair.py",),
+        rebuilt_by="It expires by itself; the next rebuild takes a new one.",
+        note="Only says that a rebuild of fact entries is running (key knowledge:projection-repair:lease). No user "
+        "data.",
+    ),
     "auth_sessions": Concept(
         name="auth_sessions",
         system_of_record=Store.REDIS,

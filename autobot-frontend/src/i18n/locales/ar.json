@@ -886,7 +886,38 @@
       },
       "reasonUnknown": "لم يُبلَّغ عن سبب"
     },
+    "projectionRepair": {
+      "title": "إعادة بناء مدخلات الحقائق",
+      "description": "يضيف من قاعدة البيانات إدخالات البحث والقوائم والمتجهات المفقودة للحقائق المخزنة ويصحح العدادات. لا يتغير النص والبيانات الوصفية المخزنة، ولا يُحذف شيء.",
+      "start": "إعادة البناء",
+      "alreadyRunning": "هناك عملية إعادة بناء قيد التشغيل بالفعل.",
+      "requestFailed": "تعذر تنفيذ إعادة البناء.",
+      "restored": "الحقائق التي تمت معالجتها: {count}",
+      "failed": "حقائق تعذرت استعادتها: {count}",
+      "counters": {
+        "consistent": "كانت العدّادات صحيحة بالفعل.",
+        "corrected": "تم تصحيح العدّادات.",
+        "unchecked": "تعذر فحص العدّادات."
+      },
+      "notRestored": "لا يمكن استعادته من قاعدة البيانات:",
+      "kinds": {
+        "category_membership": "الفئة التي وُضعت فيها الحقيقة",
+        "access_lists": "قوائم المالك والمشاركة والمؤسسة والمجموعة"
+      }
+    },
     "connectors": {
+      "loadingHistory": "جارٍ تحميل السجل...",
+      "noSyncHistory": "لا يوجد سجل مزامنة بعد.",
+      "history": {
+        "title": "سجل المزامنة",
+        "running": "قيد التشغيل",
+        "sources": "المصادر: {done} / {total}",
+        "failedSources": "فشل: {count}",
+        "errorCount": "الأخطاء: {count}",
+        "warningCount": "التحذيرات: {count}",
+        "errorsHeading": "الأخطاء",
+        "warningsHeading": "التحذيرات"
+      },
       "syncNotStarted": "The sync didn't start. This connector may already be syncing; try again when it finishes.",
       "status": {
         "edit": "تعديل",

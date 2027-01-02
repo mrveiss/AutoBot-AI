@@ -299,7 +299,7 @@ export type ImportKnowledgeResponse = components['schemas']['ImportKnowledgeResp
 export type CleanupKnowledgeBaseResponse = components['schemas']['CleanupKnowledgeBaseResponse']
 
 /** `POST /knowledge-maintenance/deduplicate` response. */
-export type DeduplicateFactsResponse = components['schemas']['DeduplicateFactsResponse']
+export type DuplicateCleanupResponse = components['schemas']['DuplicateCleanupResponse']
 
 /** `POST /knowledge-maintenance/deduplicate/advanced` response. */
 export type FindDuplicatesResponse = components['schemas']['FindDuplicatesResponse']
@@ -308,7 +308,7 @@ export type FindDuplicatesResponse = components['schemas']['FindDuplicatesRespon
 export type FindOrphanedFactsResponse = components['schemas']['FindOrphanedFactsResponse']
 
 /** `DELETE /knowledge-maintenance/orphans` response. */
-export type CleanupOrphanedFactsResponse = components['schemas']['CleanupOrphanedFactsResponse']
+export type OrphanCleanupResponse = components['schemas']['OrphanCleanupResponse']
 
 /** `GET /knowledge-maintenance/session-orphans` response. */
 export type FindSessionOrphansResponse = components['schemas']['FindSessionOrphansResponse']
