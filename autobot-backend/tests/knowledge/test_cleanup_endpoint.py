@@ -16,7 +16,8 @@ Verifies:
 from __future__ import annotations
 
 import json
-from unittest.mock import MagicMock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -38,6 +39,14 @@ from knowledge.tags import TagsMixin
 # ``redis.asyncio.Redis`` to ``MagicMock`` on that real module, permanently, for
 # every test in the session.  See the PR for the four provider tests whose
 # runtime silently depended on it.
+
+
+@pytest.fixture(autouse=True)
+def no_rows(monkeypatch) -> AsyncMock:
+    """No entry has a stored row, unless a test gives it one."""
+    load = AsyncMock(return_value=None)
+    monkeypatch.setattr("knowledge.fact_store.load_fact", load)
+    return load
 
 
 # ---------------------------------------------------------------------------
@@ -78,6 +87,17 @@ class _FakeKB(TagsMixin, BulkOperationsMixin):
     async def bulk_delete(self, fact_ids: list[str]) -> dict:
         self._deleted.extend(fact_ids)
         return {"status": "success", "deleted": len(fact_ids), "errors": 0, "total": len(fact_ids)}
+
+    def redis(self):
+        async def _hmget(key: str, _fields: list) -> list:
+            fact = next(f for f in self._facts if f["key"] == key)
+            return [fact.get("content", ""), fact.get("metadata_raw", "")]
+
+        return SimpleNamespace(hmget=_hmget)
+
+    async def delete_fact_if_unchanged(self, fact_id: str, _checked, **_kwargs) -> dict:
+        self._deleted.append(fact_id)
+        return {"status": "success"}
 
     async def update_fact(self, fact_id: str, **kwargs) -> dict:
         self._updated.append((fact_id, kwargs))
@@ -138,6 +158,15 @@ class TestCleanupDryRun:
         assert result["issues_found"]["empty_facts"] == 1
         assert "abc" in result["issues_details"]["empty_fact_ids"]
         assert result["fixes_applied"] is None
+
+    @pytest.mark.asyncio
+    async def test_an_entry_whose_row_holds_text_is_not_empty(self, no_rows):
+        no_rows.return_value = {"content": "kept", "metadata": {}}
+        kb = _make_kb(facts=[{"key": "fact:abc", "content": "", "metadata_raw": "{}"}])
+        result = await kb.cleanup(remove_empty=True, dry_run=False)
+
+        assert result["fixes_applied"]["empty_facts_removed"] == 0
+        assert kb._deleted == []
 
     @pytest.mark.asyncio
     async def test_detects_orphaned_tag(self):

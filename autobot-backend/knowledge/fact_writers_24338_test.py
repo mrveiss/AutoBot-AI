@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import fakeredis
@@ -20,6 +21,7 @@ import pytest
 import knowledge.fact_delete as delete_mod
 from autobot_shared.content_digest import fact_dedup_key
 from autobot_shared.ssot_config import config
+from background_vectorization import BackgroundVectorizer
 from knowledge import fact_store
 from knowledge.fact_content_hash import FactContentHashMixin
 from knowledge.fact_projection import FactProjectionMixin
@@ -290,3 +292,69 @@ async def test_a_tag_read_leaves_out_a_quarantined_fact() -> None:
 
     assert [fact["id"] for fact in by_tag["facts"]] == ["f1"]
     assert [fact["id"] for fact in searched["facts"]] == ["f1"]
+
+
+# ===== #24389: what is noted about a fact's vector never brings back the hash of a fact deleted meanwhile =====
+
+
+_HASH_STORED = pytest.mark.parametrize("stored", [False, True], ids=["deleted", "contrast-stored"])
+
+
+class _StatusKB(FactsMixin):
+    def __init__(self, stored: bool) -> None:
+        self.server = fakeredis.FakeServer()
+        self.redis_client = fakeredis.FakeRedis(server=self.server)
+        if stored:
+            self.redis_client.hset("fact:f1", mapping={"content": "text", "metadata": "{}"})
+        self._record_vector_observation = AsyncMock()
+
+    def redis(self):
+        return fakeredis.aioredis.FakeRedis(server=self.server, decode_responses=True)
+
+
+def _vector_status(kb: _StatusKB) -> bytes | None:
+    return kb.redis_client.hget("fact:f1", "vectorization_status")
+
+
+@_HASH_STORED
+async def test_a_failed_vectorization_is_noted_only_on_a_hash_that_is_there(stored) -> None:
+    kb = _StatusKB(stored)
+
+    await kb._record_failed_vectorization("f1", "no embedding")
+
+    assert (kb.redis_client.exists("fact:f1"), _vector_status(kb)) == ((1, b"failed") if stored else (0, None))
+
+
+@_HASH_STORED
+async def test_a_successful_vectorization_is_noted_only_on_a_hash_that_is_there(stored) -> None:
+    kb = _StatusKB(stored)
+
+    await kb._mark_vectorization_succeeded("f1")
+
+    assert (kb.redis_client.exists("fact:f1"), _vector_status(kb)) == ((1, b"completed") if stored else (0, None))
+
+
+@_HASH_STORED
+async def test_the_reconciler_notes_completion_only_on_a_hash_that_is_there(stored) -> None:
+    kb = _StatusKB(stored)
+
+    await BackgroundVectorizer()._mark_vectorization_complete(kb, "fact:f1")
+
+    assert (kb.redis_client.exists("fact:f1"), _vector_status(kb)) == ((1, b"completed") if stored else (0, None))
+
+
+async def test_sharing_a_fact_deleted_meanwhile_writes_no_hash(monkeypatch) -> None:
+    kb = _StatusKB(True)
+    kb.ensure_initialized = MagicMock()
+    monkeypatch.setattr("knowledge.fact_store.load_fact", AsyncMock(return_value=None))  # the delete took the row
+
+    async def _share_as_it_is_deleted(fact_id: str, user_ids: list, fact_metadata: dict) -> dict:
+        kb.redis_client.delete("fact:%s" % fact_id)
+        return fact_metadata
+
+    kb.redis_client.hset("fact:f1", "metadata", json.dumps({"owner_id": "u1"}))
+    kb.ownership_manager = SimpleNamespace(share_fact=_share_as_it_is_deleted)
+
+    with pytest.raises(ValueError, match="not found"):
+        await kb._share_single_fact("f1", ["u2"], "u1")
+    assert not kb.redis_client.exists("fact:f1")

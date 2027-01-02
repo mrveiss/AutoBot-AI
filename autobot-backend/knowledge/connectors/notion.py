@@ -190,7 +190,7 @@ class NotionConnector(AbstractConnector):
 
         None when a level could not be read, so that a part never replaces the page's text. A nested level that is
         refused for good is kept as far as it was read, and named in *unread*, else the page could never be stored.
-        Blocks below ``NOTION_BLOCK_DEPTH`` levels are left out, which the log says.
+        Blocks below ``NOTION_BLOCK_DEPTH`` levels are left out, and named in *unread* too.
         """
         children, fault = await self._read_children(block_id)
         if fault:
@@ -206,6 +206,8 @@ class NotionConnector(AbstractConnector):
                 continue
             if level >= NOTION_BLOCK_DEPTH:
                 self.logger.warning("Notion block %s holds blocks below the depth limit: not read", block.get("id"))
+                if unread is not None:
+                    unread.append("what is under Notion block %s (below the depth limit)" % block.get("id"))
                 continue
             nested = await self._read_blocks(block["id"], level + 1, unread)
             if nested is None:

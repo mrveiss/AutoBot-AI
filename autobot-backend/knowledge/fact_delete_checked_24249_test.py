@@ -31,6 +31,7 @@ from knowledge.facts import FactsMixin
 from knowledge.ownership import KnowledgeOwnership
 from models.knowledge_fact import KnowledgeFact
 from testkit.fake_async_session import FakeAsyncSession, FakeResult
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 
 _CHECKED = {"content": "old", "metadata": {"source_type": "connector"}, "content_hash": "h1"}
 
@@ -344,26 +345,22 @@ async def test_the_fixture_removes_a_row_by_id(stored) -> None:
     assert await fact_store.delete_fact("f1") is False and stored.rows == {}
 
 
-async def test_two_deletes_of_one_id_count_it_once(stored, monkeypatch) -> None:
-    """The second begins while the row is there, and takes the hash before the first, which removed the row."""
+async def test_a_second_delete_of_one_id_answers_busy_and_it_is_counted_once(stored) -> None:
     kb, begun, go = _KB(), [], asyncio.Event()
 
     async def _vector(fact_id: str) -> None:
         begun.append(fact_id)
-        if len(begun) == 1:
-            await go.wait()
-
-    async def _row_gone(_fact_id: str) -> None:
-        if not go.is_set():
-            go.set()
-            assert (await second)["status"] == "success"
+        await go.wait()
 
     kb._delete_fact_from_vector_store = _vector
-    monkeypatch.setattr("knowledge.fact_store._note_for_embedding_switch", _row_gone)
-    second = asyncio.create_task(kb.delete_fact("f1"))
-    await eventually(lambda: begun, watch=second)
+    first = asyncio.create_task(kb.delete_fact("f1"))
+    await eventually(lambda: begun, watch=first)
 
-    assert (await kb.delete_fact("f1"))["status"] == "success"
+    second = await kb.delete_fact("f1")
+    go.set()
+
+    assert (second["status"], second["busy"]) == ("error", True)
+    assert (await first)["status"] == "success"
     assert kb._decrement_stat.await_count == 2
     assert not kb.redis_client.exists("fact:f1")
 

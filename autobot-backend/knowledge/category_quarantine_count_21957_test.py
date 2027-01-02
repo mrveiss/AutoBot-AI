@@ -28,6 +28,7 @@ from knowledge.category_quarantine import (
 )
 from knowledge.facts import FactsMixin
 from services.kb_wipe_redis import KB_KEY_PREFIXES
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 from testkit.read_path_fakes_16665 import CategoryKB
 
 HELD = {"collection": config.research_quarantine_collection}

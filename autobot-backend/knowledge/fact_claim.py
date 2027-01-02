@@ -176,3 +176,22 @@ def under_fact_claim(update_fact: Callable[..., Awaitable[Dict]]) -> Callable[..
             return {**fact_refusal(refused), "fact_id": fact_id}
 
     return claimed
+
+
+def deleting_under_claim(delete: Callable[..., Awaitable[Dict]]) -> Callable[..., Awaitable[Dict]]:
+    """Run a delete of one entry inside the entry's claim, so no change of it runs at the same time.
+
+    A caller that already holds the claim re-enters it. A refusal is an error answer flagged ``busy`` or
+    ``unavailable``; the entry was not deleted.
+    """
+
+    @functools.wraps(delete)
+    async def claimed(self, fact_id: str, *args: Any, **kwargs: Any) -> Dict:
+        try:
+            async with fact_claim(fact_id):
+                return await delete(self, fact_id, *args, **kwargs)
+        except FactNotWritten as refused:
+            answer = {**fact_refusal(refused), "fact_id": fact_id}
+            return {**answer, "message": f"Not deleted. {refused.reason}"}
+
+    return claimed

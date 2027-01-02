@@ -330,7 +330,7 @@ async def _wipe(approval: "Approval", scope: dict, self_approval: bool, record: 
     record = _new_record(scope) if record is None else record
     stop = threading.Event()  # set on cancellation; the worker thread checks it between batches
     try:
-        if "rows_through" in scope:  # first: a rebuild can bring back only what has a row (#24338)
+        if "rows_through" in scope:  # first: a rebuild restores from rows (#24338)
             ceiling = datetime.fromisoformat(scope["rows_through"])
             record["rows"] = await fact_store.delete_facts_through(ceiling)
         record["step"] = "redis"

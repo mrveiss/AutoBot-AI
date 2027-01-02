@@ -45873,29 +45873,6 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** CleanupOrphanedFactsResponse */
-        CleanupOrphanedFactsResponse: {
-            /**
-             * Status
-             * @default success
-             */
-            status: string;
-            /** Dry Run */
-            dry_run?: boolean | null;
-            /** Message */
-            message?: string | null;
-            /** Orphaned Count */
-            orphaned_count?: number | null;
-            /**
-             * Deleted Count
-             * @default 0
-             */
-            deleted_count: number;
-            /** Orphaned Facts */
-            orphaned_facts?: unknown[] | null;
-        } & {
-            [key: string]: unknown;
-        };
         /** CleanupRequest */
         CleanupRequest: {
             /**
@@ -53453,51 +53430,6 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** DeduplicateFactsResponse */
-        DeduplicateFactsResponse: {
-            /**
-             * Status
-             * @default success
-             */
-            status: string;
-            /**
-             * Dry Run
-             * @default true
-             */
-            dry_run: boolean;
-            /**
-             * Total Facts Scanned
-             * @default 0
-             */
-            total_facts_scanned: number;
-            /**
-             * Unique Combinations
-             * @default 0
-             */
-            unique_combinations: number;
-            /**
-             * Duplicate Groups Found
-             * @default 0
-             */
-            duplicate_groups_found: number;
-            /**
-             * Total Duplicates
-             * @default 0
-             */
-            total_duplicates: number;
-            /**
-             * Deleted Count
-             * @default 0
-             */
-            deleted_count: number;
-            /**
-             * Duplicates
-             * @default []
-             */
-            duplicates: unknown[];
-        } & {
-            [key: string]: unknown;
-        };
         /** DeduplicationRequest */
         DeduplicationRequest: {
             /**
@@ -54869,6 +54801,68 @@ export interface components {
             stats: {
                 [key: string]: unknown;
             };
+        } & {
+            [key: string]: unknown;
+        };
+        /** DuplicateCleanupResponse */
+        DuplicateCleanupResponse: {
+            /**
+             * Status
+             * @default success
+             */
+            status: string;
+            /**
+             * Dry Run
+             * @default true
+             */
+            dry_run: boolean;
+            /**
+             * Total Facts Scanned
+             * @default 0
+             */
+            total_facts_scanned: number;
+            /**
+             * Unique Combinations
+             * @default 0
+             */
+            unique_combinations: number;
+            /**
+             * Duplicate Groups Found
+             * @default 0
+             */
+            duplicate_groups_found: number;
+            /**
+             * Total Duplicates
+             * @default 0
+             */
+            total_duplicates: number;
+            /**
+             * Deleted Count
+             * @default 0
+             */
+            deleted_count: number;
+            /**
+             * Duplicates
+             * @default []
+             */
+            duplicates: unknown[];
+            /**
+             * Not Deleted
+             * @default []
+             */
+            not_deleted: string[];
+            /**
+             * Incomplete
+             * @default []
+             */
+            incomplete: string[];
+            /**
+             * Awaiting Confirmation
+             * @default 0
+             */
+            awaiting_confirmation: number;
+            /** Awaiting Digest */
+            awaiting_digest?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -66814,6 +66808,48 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** OrphanCleanupResponse */
+        OrphanCleanupResponse: {
+            /**
+             * Status
+             * @default success
+             */
+            status: string;
+            /** Dry Run */
+            dry_run?: boolean | null;
+            /** Message */
+            message?: string | null;
+            /** Orphaned Count */
+            orphaned_count?: number | null;
+            /**
+             * Deleted Count
+             * @default 0
+             */
+            deleted_count: number;
+            /** Orphaned Facts */
+            orphaned_facts?: unknown[] | null;
+            /** Reason */
+            reason?: string | null;
+            /**
+             * Not Deleted
+             * @default []
+             */
+            not_deleted: string[];
+            /**
+             * Incomplete
+             * @default []
+             */
+            incomplete: string[];
+            /**
+             * Awaiting Confirmation
+             * @default 0
+             */
+            awaiting_confirmation: number;
+            /** Awaiting Digest */
+            awaiting_digest?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
         /** OrphanListResponse */
         OrphanListResponse: {
             /** Resource Type */
@@ -71322,6 +71358,11 @@ export interface components {
              * @default []
              */
             incomplete: string[];
+            /**
+             * Not Deleted
+             * @default []
+             */
+            not_deleted: string[];
             /**
              * Awaiting Confirmation
              * @default 0
@@ -90028,6 +90069,8 @@ export interface operations {
         parameters: {
             query?: {
                 dry_run?: boolean;
+                confirm_count?: number | null;
+                confirm_digest?: string | null;
             };
             header?: never;
             path?: never;
@@ -90040,7 +90083,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeduplicateFactsResponse"];
+                    "application/json": components["schemas"]["DuplicateCleanupResponse"];
                 };
             };
             422: {
@@ -90176,6 +90219,8 @@ export interface operations {
         parameters: {
             query?: {
                 dry_run?: boolean;
+                confirm_count?: number | null;
+                confirm_digest?: string | null;
             };
             header?: never;
             path?: never;
@@ -90188,7 +90233,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CleanupOrphanedFactsResponse"];
+                    "application/json": components["schemas"]["OrphanCleanupResponse"];
                 };
             };
             422: {
@@ -138817,6 +138862,8 @@ export interface operations {
         parameters: {
             query?: {
                 dry_run?: boolean;
+                confirm_count?: number | null;
+                confirm_digest?: string | null;
             };
             header?: never;
             path?: never;
@@ -138829,7 +138876,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeduplicateFactsResponse"];
+                    "application/json": components["schemas"]["DuplicateCleanupResponse"];
                 };
             };
             422: {
@@ -138965,6 +139012,8 @@ export interface operations {
         parameters: {
             query?: {
                 dry_run?: boolean;
+                confirm_count?: number | null;
+                confirm_digest?: string | null;
             };
             header?: never;
             path?: never;
@@ -138977,7 +139026,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CleanupOrphanedFactsResponse"];
+                    "application/json": components["schemas"]["OrphanCleanupResponse"];
                 };
             };
             422: {

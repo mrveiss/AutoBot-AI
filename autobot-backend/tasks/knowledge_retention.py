@@ -6,14 +6,14 @@
 Celery beat task: knowledge-base entry retention cleanup (GH#8995).
 
 Removes KB facts (Redis ``fact:*`` hashes) older than the configured TTL.
-Delegates actual deletion to KnowledgeBase.delete_fact so all vector/BM25
-index side-effects are applied correctly.
+Deletes by ``delete_facts_still_judged``: each entry is judged again right before its
+delete, and a held or exempt one is kept.
 
 Safe defaults: period=0 → task is a no-op.  Nothing is deleted unless
 AUTOBOT_KB_RETENTION_DAYS is set to a positive integer.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Tuple
 
 from autobot_shared.logging_manager import get_logger
@@ -21,8 +21,9 @@ from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_config import config as ssot_config
 from autobot_shared.worker_loop import run_in_worker_loop
 from celery_app import celery_app
-from knowledge.fact_delete import FACT_NOT_FOUND
-from knowledge.fact_stream import is_fact_key, is_retention_exempt, retention_exemption_rules
+from knowledge.cleanup_rules import is_kept, parsed_metadata
+from knowledge.fact_delete import delete_facts_still_judged
+from knowledge.fact_stream import is_fact_key, retention_exemption_rules
 from services.audit.audit import AuditCategory
 from tasks.retention_audit import emit_deletion_audit
 from tasks.retention_failure import fail_on_errors
@@ -33,6 +34,29 @@ logger = get_logger(__name__)
 _KB_RETENTION_DAYS = ssot_config.kb_retention_days
 
 _FACT_PATTERN = "fact:*"
+
+
+def _is_before(timestamp: str, cutoff: datetime) -> bool:
+    """Whether the ISO *timestamp* lies before *cutoff*; a time without a zone is UTC. Raises on anything else."""
+    when = datetime.fromisoformat(timestamp)
+    return (when if when.tzinfo else when.replace(tzinfo=timezone.utc)) < cutoff
+
+
+def _expiry_judge(redis_client, cutoff: datetime):
+    """Whether an entry still expires, as it stands now: every time it states is before *cutoff*, and not kept."""
+
+    def _judged(fact_id: str, raw_metadata: str) -> bool:
+        metadata = parsed_metadata(raw_metadata) or {}
+        if is_kept(metadata):
+            return False
+        stated = decode_redis_value(redis_client.hget(f"fact:{fact_id}", "timestamp"))
+        recorded = metadata.get("timestamp")
+        try:
+            return bool(stated) and all(_is_before(value, cutoff) for value in (stated, recorded) if value)
+        except (TypeError, ValueError):
+            return False
+
+    return _judged
 
 
 def _collect_expired_facts(redis_client, cutoff: datetime) -> Tuple[List[Tuple[str, int]], int]:
@@ -60,8 +84,8 @@ def _collect_expired_facts(redis_client, cutoff: datetime) -> Tuple[List[Tuple[s
                     fact_ts = fact_ts.replace(tzinfo=timezone.utc)
                 if fact_ts >= cutoff:
                     continue
-                if is_retention_exempt(redis_client.hget(key, "metadata")):
-                    continue  # Claude-memory and connector-synced facts are kept (owner decision 2026-11-27)
+                if is_kept(parsed_metadata(redis_client.hget(key, "metadata")) or {}):
+                    continue  # held, or a Claude-memory or connector-synced fact (owner decision 2026-11-27)
                 age_days = (datetime.now(timezone.utc) - fact_ts).days
                 candidates.append((fact_id, age_days))
             except Exception as exc:
@@ -73,27 +97,28 @@ def _collect_expired_facts(redis_client, cutoff: datetime) -> Tuple[List[Tuple[s
 
 
 async def _delete_expired_fact(kb, fact_id: str, age_days: int, retention_days: int) -> str:
-    """``deleted``, ``skipped`` (already gone: idempotent) or ``error``.
+    """``deleted``, ``skipped`` (gone, changed or held by now) or ``error``.
 
-    ``error`` keeps the fact, e.g. when its vector delete failed (#21261).
+    ``error`` keeps the fact, e.g. when its vector delete failed (#21261) or another change holds it.
     """
-    result = await kb.delete_fact(fact_id, _skip_bm25_refresh=True)
-    if result.get("status") == "success":
+    cutoff = datetime.now(timezone.utc) - timedelta(days=retention_days)
+    removal = await delete_facts_still_judged(kb, [fact_id], _expiry_judge(kb.redis_client, cutoff))
+    if removal.deleted:
         emit_deletion_audit(
             fact_id, "kb_entry", {"age_days": age_days, "retention_days": retention_days}, AuditCategory.KNOWLEDGE
         )
         logger.debug("Deleted KB fact %s (age=%dd)", fact_id, age_days)
         return "deleted"
-    if result.get("message") == FACT_NOT_FOUND:
+    if not (removal.not_deleted or removal.incomplete):
         return "skipped"
-    logger.warning("KB retention could not delete fact %s: %s", fact_id, result.get("message"))
+    logger.warning("KB retention could not delete fact %s completely", fact_id)
     return "error"
 
 
 async def _async_cleanup_expired_kb_entries(retention_days: int, dry_run: bool = False) -> Dict[str, int]:
     """Remove KB facts older than retention_days.
 
-    Uses KnowledgeBase.delete_fact so vector index side-effects are applied.
+    Uses the one delete, so vector index side-effects are applied.
     Idempotent: facts already deleted are silently skipped.
     """
     if retention_days <= 0:
@@ -107,9 +132,6 @@ async def _async_cleanup_expired_kb_entries(retention_days: int, dry_run: bool =
     if not redis_client:
         logger.warning("Redis client unavailable — skipping KB retention cleanup.")
         return {"deleted_entries": 0, "skipped": 0, "errors": 0}
-
-    # Compute cutoff as ISO timestamp string for comparison
-    from datetime import timedelta
 
     cutoff = datetime.now(timezone.utc) - timedelta(days=retention_days)
 

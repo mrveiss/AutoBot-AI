@@ -63,8 +63,8 @@ belongs to that category.  The lookup is case-insensitive.
   failed, and the text that is stored stays.
 - The **Notion** connector reads the blocks of a page together with those nested in them (toggles, nested lists,
   columns, table rows), in the order of the page, down to `AUTOBOT_NOTION_BLOCK_DEPTH` levels (default 5, `1` to
-  `20`; level 1 is the blocks directly under the page). Deeper blocks are left out and the log names the block
-  they are in. Sub-pages and child databases are pages of their own and are not read as part of the page. Each
+  `20`; level 1 is the blocks directly under the page). Deeper blocks are left out; the log and the run's
+  `warnings` name the block they are in. Sub-pages and child databases are pages of their own and are not read as part of the page. Each
   block that holds others costs one more request; Notion limits an integration to about three requests a second
   on average, and a request refused for the rate is tried again. A nested block that Notion answers with HTTP 403
   or 404 (not shared with the integration, or gone) is left out, wholly or from the refused page of results on:

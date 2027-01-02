@@ -4,7 +4,9 @@
 # Author: mrveiss
 """An absent fact leaves the pending set as ``missing``; a failed read never does (#21522)."""
 
+import asyncio
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -13,6 +15,7 @@ from api import knowledge_maintenance
 from api.knowledge_organization import _delete_expired_facts
 from background_vectorization import PENDING_SET_KEY, BackgroundVectorizer
 from knowledge.fact_delete import FactDeleteMixin
+from knowledge.fact_repair import set_digest
 
 
 def _kb(hashes: list, exists: int = 0) -> MagicMock:
@@ -110,23 +113,28 @@ async def test_the_retention_cleanup_deletes_by_the_one_delete(monkeypatch) -> N
     kb.delete_fact_if_unchanged = AsyncMock(return_value={"status": "success"})
     monkeypatch.setattr("knowledge.fact_store.load_fact", AsyncMock(return_value=None))
 
-    assert await _delete_expired_facts(kb, ["f1"], datetime(2001, 1, 1, tzinfo=timezone.utc)) == (1, [])
+    assert await _delete_expired_facts(kb, ["f1"], datetime(2001, 1, 1, tzinfo=timezone.utc)) == (1, [], [])
 
     kb.delete_fact_if_unchanged.assert_awaited_once_with("f1", None, _skip_bm25_refresh=True)
 
 
 async def test_the_orphan_cleanup_keeps_a_fact_that_changed_since_it_was_judged(monkeypatch, tmp_path) -> None:
     kb = MagicMock()
-    raw = '{"file_path": "%s"}' % (tmp_path / "gone.md").as_posix()
+    raw = '{"source": "autobot_documentation", "file_path": "gone.md"}'
+    await asyncio.to_thread((tmp_path / "kept.md").write_text, "x", encoding="utf-8")
+    monkeypatch.setattr(knowledge_maintenance, "PATH", SimpleNamespace(PROJECT_ROOT=tmp_path))
     kb.redis.return_value.hmget = AsyncMock(return_value=["text", raw])
     kb.delete_fact_if_unchanged = AsyncMock(return_value={"status": "changed"})
     monkeypatch.setattr("knowledge.fact_store.load_fact", AsyncMock(return_value=None))
-    orphans = {"orphaned_facts": [{"fact_key": "fact:f1"}, {"fact_key": "fact:ext:feed:2"}]}
-    listed = orphans["orphaned_facts"]
+    listed = [{"fact_key": key, "file_path": "gone.md"} for key in ("fact:f1", "fact:ext:feed:2")]
     monkeypatch.setattr(knowledge_maintenance, "_scan_redis_for_orphans", lambda _client: (len(listed), listed))
     monkeypatch.setattr(knowledge_maintenance, "get_or_create_knowledge_base", AsyncMock(return_value=kb))
 
-    answer = await knowledge_maintenance.cleanup_orphaned_facts(admin_check=True, req=MagicMock(), dry_run=False)
+    confirmation = {"confirm_count": 2, "confirm_digest": set_digest(["f1", "ext:feed:2"])}
+
+    answer = await knowledge_maintenance.cleanup_orphaned_facts(
+        admin_check=True, req=MagicMock(), dry_run=False, **confirmation
+    )
 
     assert answer["deleted_count"] == 0
     assert [c.args[0] for c in kb.delete_fact_if_unchanged.await_args_list] == ["f1", "ext:feed:2"]
