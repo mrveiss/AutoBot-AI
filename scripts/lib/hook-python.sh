@@ -69,6 +69,26 @@ _hook_python_announce() {
     echo "[hook-python] using $path (Python $version)" >&2
 }
 
+# stderr report when no candidate qualifies: what was needed, every place searched, the fix (#18029 AC2).
+# $1 major, $2 minor, $3 required modules (may be empty), $4... the candidates tried.
+_hook_python_not_found() {
+    local major="$1" minor="$2" modules="$3"
+    shift 3
+    local active="\$VIRTUAL_ENV is not set,"
+    [ -z "${VIRTUAL_ENV:-}" ] || active="$VIRTUAL_ENV/bin/python"
+    echo "ERROR: no Python ${major}.${minor}+ interpreter found${modules:+ with: $modules}." >&2
+    echo "  .python-version requires ${major}.${minor}; autobot_shared refuses anything older at import." >&2
+    echo "  Searched: $active $*" >&2
+    # A venv only helps a --require caller: with no module asked for, the interpreter itself is what is missing,
+    # and resolve_pinned_python (#22937) builds its own venv once one is there.
+    if [ -n "$modules" ]; then
+        echo "  Install python${major}.${minor}, or create the repo venv (venv/ or .venv/) and re-run." >&2
+    else
+        echo "  Fix: put python${major}.${minor} on PATH, or activate a virtualenv built on it (VIRTUAL_ENV)." >&2
+    fi
+    echo "  (A system python3 below ${major}.${minor} is deliberately not used.)" >&2
+}
+
 resolve_repo_python() {
     local root="$_AUTOBOT_PYTHON_LIB_DIR/../.." modules=() floor major minor
     while [ $# -gt 0 ]; do
@@ -86,25 +106,19 @@ resolve_repo_python() {
     read -r major minor <<< "$floor"
     # A worktree has no venv of its own; it lives in the main checkout, the
     # parent of the common git dir.
-    local main_root candidate
+    local main_root candidate candidates
     main_root="$(cd "$root" && cd "$(dirname "$(env -u GIT_DIR git rev-parse --git-common-dir 2>/dev/null || echo .)")" 2>/dev/null && pwd)" || main_root="$root"
-    for candidate in ${VIRTUAL_ENV:+"$VIRTUAL_ENV/bin/python"} \
-                     "$root/venv/bin/python" "$root/.venv/bin/python" \
-                     "$main_root/venv/bin/python" "$main_root/.venv/bin/python" \
-                     "python${major}.${minor}" python3 python; do
+    candidates=("$root/venv/bin/python" "$root/.venv/bin/python")
+    [ "$main_root" = "$root" ] || candidates+=("$main_root/venv/bin/python" "$main_root/.venv/bin/python")
+    candidates+=("python${major}.${minor}" python3 python)
+    for candidate in ${VIRTUAL_ENV:+"$VIRTUAL_ENV/bin/python"} "${candidates[@]}"; do
         if _hook_python_qualifies "$candidate" "$major" "$minor" ${modules[@]+"${modules[@]}"}; then
             _hook_python_announce "$candidate"
             printf '%s' "$candidate"
             return 0
         fi
     done
-    echo "ERROR: no Python ${major}.${minor}+ interpreter found${modules[@]+ with: ${modules[*]}}." >&2
-    echo "  .python-version requires ${major}.${minor}; autobot_shared refuses anything older at import." >&2
-    # A venv only helps a --require caller: with no module asked for, the interpreter itself is what is missing,
-    # and resolve_pinned_python (#22937) builds its own venv once one is there.
-    [ "${#modules[@]}" -eq 0 ] ||
-        echo "  Install python${major}.${minor}, or create the repo venv (venv/ or .venv/) and re-run." >&2
-    echo "  (A system python3 below ${major}.${minor} is deliberately not used.)" >&2
+    _hook_python_not_found "$major" "$minor" "${modules[*]-}" "${candidates[@]}"
     return 1
 }
 

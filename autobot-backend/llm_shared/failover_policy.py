@@ -113,6 +113,17 @@ def is_external_provider(name: Optional[str]) -> bool:
         return False
 
 
+def hop_can_be_sent(model: str, provider: Optional[str]) -> bool:
+    """False, with a warning naming the hop, when a request cannot carry *provider*.
+
+    Cloned onto such a hop a request would carry no provider, and any provider could answer it.
+    """
+    if provider is None or provider.lower() in {member.value for member in ProviderType}:
+        return True
+    logger.warning("failover: skipping the hop to %r on %r, which a request cannot name", model, provider)
+    return False
+
+
 def locality_allows(from_provider: Optional[str], to_provider: Optional[str], *, operator_configured: bool) -> bool:
     """False when a hop could move a prompt from a local (or unknown) origin to an external destination.
 
