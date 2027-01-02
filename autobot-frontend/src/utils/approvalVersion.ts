@@ -10,8 +10,8 @@
  */
 import { isHttpError } from '@autobot/ui'
 
-/** `content_version` and `removes_data` are not in the generated `api.ts` yet; drop this extension once they are. */
-export type Versioned<T> = T & { content_version?: string | null; removes_data?: boolean | null }
+/** `content_version` is not in the generated `api.ts` yet; drop this extension once it is. */
+export type Versioned<T> = T & { content_version?: string | null }
 
 export type DecisionFailure<T> =
   /** The content changed and the request still waits: show `current` and wait for a new click. */
