@@ -486,9 +486,13 @@ async def stop_redis_dependent_loops(report: "_ShutdownReport") -> None:
     # loops touch Redis, so stop them BEFORE closing Redis pools)
     try:
         import services.npu_worker_manager as _npu_wm
+        from autobot_shared.singleton_factory import SHUTDOWN_SETUP_WAIT_SECONDS
 
-        if _npu_wm._worker_manager is not None:
-            await _npu_wm._worker_manager.stop_health_monitoring()
+        # A set-up under way starts the loops when it ends.
+        await _npu_wm.get_worker_manager.drain(SHUTDOWN_SETUP_WAIT_SECONDS)
+        manager = _npu_wm.get_worker_manager.peek()
+        if manager is not None:
+            await manager.stop_health_monitoring()
             logger.info("✅ NPU worker manager monitoring stopped")
     except Exception as _npu_err:
         report.failed("NPU worker manager shutdown", _npu_err)

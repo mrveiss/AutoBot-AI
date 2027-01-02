@@ -24,6 +24,7 @@ import { useI18n } from 'vue-i18n'
 import BaseChart from './BaseChart.vue'
 import type { ApexOptions, ApexFormatterOpts } from 'apexcharts'
 import { getCssVar } from '@/composables/useCssVars'
+import { ownValue } from '@autobot/ui'
 
 const { t } = useI18n()
 
@@ -153,7 +154,7 @@ function getCategoryColors(categories: string[]): string[] {
 
   return categories.map((category) => {
     const key = category.toLowerCase().replace(/[^a-z_]/g, '_').replace(/__+/g, '_')
-    return categoryColors[key] || categoryColors.other
+    return ownValue(categoryColors, key, categoryColors.other)
   })
 }
 
@@ -174,7 +175,8 @@ function formatCategoryLabel(category: string): string {
   }
 
   const key = category.toLowerCase().replace(/[^a-z_]/g, '_').replace(/__+/g, '_')
-  if (labels[key]) return labels[key]
+  const label = ownValue(labels, key, null)
+  if (label) return label
 
   // Convert snake_case to Title Case
   return category

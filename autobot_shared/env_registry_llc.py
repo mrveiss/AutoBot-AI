@@ -488,3 +488,33 @@ register_env_var(
         component="slm",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_AC_SUGGESTER_CACHE_TTL",
+        type=int,
+        default=300,
+        description="Seconds an acceptance criteria suggestion is cached.",
+        component="llc",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LLC_COMPANY_ID",
+        type=str,
+        default=None,
+        description="Company the agent wiki command works on when none is given.",
+        component="llc",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_ENABLE_LLC_SCHEDULERS",
+        type=bool,
+        default=None,
+        description="Run the Company OS schedulers. Unset: on, except under pytest.",
+        component="llc",
+    )
+)

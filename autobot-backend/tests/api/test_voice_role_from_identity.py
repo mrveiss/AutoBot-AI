@@ -109,7 +109,8 @@ def test_real_admin_gate_refuses_anonymous_and_non_admin(user, status):
     app, middleware = _real_gate_client(user)
     with real_admin_gate(middleware) as wire:
         client = wire(TestClient(app))
-        response = client.post("/api/voice/speak", data={"text": "hi", "user_role": _CLAIMED_ROLE})
+        path, data, files = _ROUTES[3]  # /clone-voice: an administrator's route (#24385)
+        response = client.post(path, data={**data, "user_role": _CLAIMED_ROLE}, files=files)
     assert response.status_code == status
     assert app.state.security_layer.asked == []
 

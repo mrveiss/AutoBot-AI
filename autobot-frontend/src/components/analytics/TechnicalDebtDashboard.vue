@@ -437,7 +437,7 @@
 import { createDateFormatter, isoDateStamp } from '@/utils/formatHelpers'
 import { ref, computed, onMounted, watch } from 'vue';
 import TruncationNotice from './TruncationNotice.vue';
-import { BaseModal, BaseButton, saveTextFile } from '@autobot/ui'
+import { BaseModal, BaseButton, saveTextFile, ownValue } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 import { createLogger } from '@/utils/debugUtils';
 import { getCssVar } from '@/composables/useCssVars'
@@ -582,7 +582,7 @@ const categorySegments = computed(() => {
       category: cat.category,
       count: cat.count,
       percentage: percentage * 100,
-      color: categoryColors[cat.category] || getCssVar('--text-muted', '#666'),
+      color: ownValue(categoryColors, cat.category, getCssVar('--text-muted', '#666')),
       dashArray: `${dashLength} ${circumference - dashLength}`,
       offset: -offset,
       rotation: -90,
@@ -754,7 +754,7 @@ function formatCategoryName(category: string): string {
 }
 
 function getCategoryIcon(category: string): string {
-  return categoryIcons[category] || '📌';
+  return ownValue(categoryIcons, category, '📌');
 }
 
 function getCategoryClass(category: string): string {
