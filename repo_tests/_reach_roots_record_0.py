@@ -168,6 +168,7 @@ REACH_ROOTS = {
     ),
     "repo_tests/data_db_path_single_source_test.py": ("autobot-backend", "autobot_shared"),
     "repo_tests/dead_icon_selector_ratchet_19491_test.py": ("autobot-frontend/src",),
+    "repo_tests/deferred_imports_resolve_test.py": ("autobot-backend/",),
     "repo_tests/defined_twice_18094_test.py": (
         "autobot-backend",
         "autobot-infrastructure",
@@ -404,10 +405,5 @@ REACH_ROOTS = {
     "repo_tests/migration_gate_filter_covers_what_its_tests_import_test.py": (
         "autobot-backend/migrations",
         "autobot-backend/tests/migrations",
-    ),
-    "repo_tests/model_revision_pinning_enforced_17804_test.py": (
-        "autobot-backend",
-        "autobot-slm-backend",
-        "autobot_shared",
     ),
 }

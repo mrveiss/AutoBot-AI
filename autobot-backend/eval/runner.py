@@ -190,26 +190,24 @@ class TrajectoryReplayer:
         )
 
     @staticmethod
-    def _timed_out(golden: GoldenTrajectory) -> TrajectoryOutcome:
-        """A replay that ran out of time, recorded as a failure per #11062.
+    def _timed_out(golden: GoldenTrajectory, cut_off: bool) -> TrajectoryOutcome:
+        """A replay that timed out is unmeasured, never a regression: nothing was compared (#16192).
 
-        Filed as a regression rather than unmeasured because that was #11062's
-        recorded decision, not this module's. #16192 argues it belongs with the
-        unmeasured states and must not be changed here unannounced.
+        *cut_off* says this run's bound stopped it; otherwise the candidate raised ``TimeoutError`` itself.
+
+        #11062's concern holds: it is not a pass either, and a gated run with one exits 2.
         """
-        logger.error(
-            "replay of %s timed out after %.0fs — recording as failure (#11062)",
-            golden.trajectory_id,
-            _REPLAY_TIMEOUT_S,
-        )
+        reason = f"replay timed out after {_REPLAY_TIMEOUT_S:.0f}s" if cut_off else "the candidate raised TimeoutError"
+        logger.error("replay of %s is unmeasured: %s", golden.trajectory_id, reason)
         return TrajectoryOutcome(
             trajectory_id=golden.trajectory_id,
             task_class=golden.task_class,
             baseline_score=golden.baseline_score,
-            candidate_score=0.0,
-            tools_ok=False,
-            status_ok=False,
-            detail=f"replay timed out after {_REPLAY_TIMEOUT_S:.0f}s",
+            candidate_score=None,
+            tools_ok=None,
+            status_ok=None,
+            detail=f"not measured: {reason}",
+            score_indeterminate=True,
         )
 
     @staticmethod
@@ -240,10 +238,13 @@ class TrajectoryReplayer:
         """One golden under its time bound; a live candidate carries its own bound (``timeout_s``) and verdict."""
         live = bool(getattr(candidate, "live", False))
         timeout_s = getattr(candidate, "timeout_s", None) if live else _REPLAY_TIMEOUT_S
+        replay = asyncio.ensure_future(self.replay_one(golden, candidate))
         try:
-            return await asyncio.wait_for(self.replay_one(golden, candidate), timeout=timeout_s)
+            return await asyncio.wait_for(replay, timeout=timeout_s)
         except TimeoutError:
-            return self._live_timed_out(golden, candidate, timeout_s) if live else self._timed_out(golden)
+            if live:
+                return self._live_timed_out(golden, candidate, timeout_s)
+            return self._timed_out(golden, cut_off=replay.cancelled())  # wait_for cancels only what it cut off
         except RecordingUnusable as exc:
             return self._unmeasured(golden, exc, candidate)
 

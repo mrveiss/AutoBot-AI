@@ -205,7 +205,7 @@ ChromaDB Storage       Cross-Encoder Reranking
 | **Graph RAG Service** | `services/graph_rag_service.py` | `GraphRAGService` composing `RAGService` + `AutoBotMemoryGraph` for relationship-aware retrieval |
 | **Graph RAG API** | `api/graph_rag.py` | REST endpoints at `/api/graph-rag` for graph-aware search, health, metrics |
 | **NPU Search** | `api/search.py` | NPU-accelerated semantic search at `/api/npu-search` |
-| **Natural Language Search** | `api/natural_language_search.py` | Intent-classified code search at `/api/natural-language-search/nl-search` |
+| **Natural Language Search** | `api/natural_language_search.py` | Intent-classified code search at `/api/natural-language-search/nl-search`. Explanations are made only when a request asks (`include_explanations`, off by default): the code text and file path then go to the configured model provider. A search explains its first `AUTOBOT_NL_SEARCH_EXPLAIN_LIMIT` (3) results within `AUTOBOT_NL_SEARCH_EXPLAIN_BUDGET_SECONDS` (20) and marks the rest; `/explain` answers 503 when there is no explanation |
 | **RAG Config** | `services/rag_config.py` | `RAGConfig` dataclass loaded from `config/complete.yaml` under `knowledge.rag` |
 | **Knowledge Factory** | `knowledge_factory.py` | Singleton factory breaking circular imports between `api/knowledge.py` and `app_factory.py` |
 | **Chat Integration** | `api/chat.py` | `_enhance_with_knowledge_base()` injects KB search results into LLM context |

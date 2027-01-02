@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2025 mrveiss -->
 <!-- Author: mrveiss -->
 <!--
-  AdminCleanupProposalsView — propose the decided cleanups (#20567, #23456).
+  AdminCleanupProposalsView — propose the decided cleanups (#20567, #23456, #22818).
   Each card shows what is there (a count, never a file's contents) and a Propose button.
   A proposal only creates a pending approval; nothing is removed until a human approves it.
 -->
@@ -114,6 +114,11 @@ const cards = reactive<Card[]>([
   ),
   makeCard('tierColumn', tierColumnStatus, () => apiClient.post('/api/admin/org-tier-column/requests')),
   makeCard('logEnvOverrides', logEnvOverrideStatus, () => apiClient.post('/api/admin/log-env-override-purge/requests')),
+  makeCard(
+    'mcpTokens',
+    () => apiClient.get('/api/mcp/token-rekey'),
+    () => apiClient.post('/api/mcp/token-rekey/requests'),
+  ),
 ])
 
 // The approvals inbox is company-scoped: go to the selected company's, else the company picker.

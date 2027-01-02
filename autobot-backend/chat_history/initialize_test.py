@@ -27,7 +27,6 @@ def _make_config_stub() -> MagicMock:
 def _make_ssot_stub() -> MagicMock:
     """Return a ssot_config stub supplying Redis connection defaults."""
     ssot = MagicMock()
-    ssot.redis.enabled = False
     ssot.vm.redis = "127.0.0.1"
     ssot.port.redis = 6379
     return ssot

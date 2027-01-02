@@ -75,7 +75,7 @@ def _visible_to_every_authenticated_user(fact: dict) -> bool:
     caller-specific and excluded -- they can't be true for every caller.
     """
     metadata = fact.get("metadata", {})
-    access_level = metadata.get("access_level", AccessLevel.USER)
+    access_level = metadata.get("access_level", AccessLevel.USER_CONTENT)
     if access_level in _UNIVERSAL_ACCESS_LEVELS:
         return True
     visibility = metadata.get("visibility", ScopeLevel.PRIVATE)

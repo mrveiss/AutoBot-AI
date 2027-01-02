@@ -35,7 +35,7 @@ _NAMESPACE = "AUTOBOT_"
 #: ``AUTOBOT_*`` keys that were removed on purpose, mapped to the issue that retired them. A ``.env`` still carrying
 #: one is told to drop it ("retired", warn only) and is never counted unknown, so a stale file cannot stop startup
 #: once the refuse date passes. Add a key here in the same change that removes it from the registry.
-RETIRED_ENV_KEYS: dict[str, int] = {"AUTOBOT_AUDIT_LOG_FILE": 18280}
+RETIRED_ENV_KEYS: dict[str, int] = {"AUTOBOT_AUDIT_LOG_FILE": 18280, "AUTOBOT_REDIS_ENABLED": 23734}
 #: ``LLMConfig.get_provider_for_agent`` reads ``AUTOBOT_<AGENT_ID>_PROVIDER`` at runtime for any agent id, so the
 #: agent segment is open-ended and cannot be listed. The ``_PROVIDER`` suffix is the contract: a key ending in it
 #: is a supported override, and a misspelt suffix (``_PROVIDR``) or prefix (``AUTOBOT_`` mistyped) still fails.

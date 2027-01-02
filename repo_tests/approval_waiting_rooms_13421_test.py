@@ -17,7 +17,7 @@ WHAT IS SEEN, in product ``.py`` under ``_ROOTS`` (tests excluded), by four shap
 * a use of ``EventType.APPROVAL_RESPONSE``.
 
 WHAT IS NOT SEEN: a "pending" that is computed and stored nowhere (a plugin's required minus
-granted capabilities, ``plugin_manager.py``), a key or name in other words, a key assembled from
+granted capabilities, ``api/plugins.py``), a key or name in other words, a key assembled from
 parts, and any non-Python source. Nor is a private table of waiting requests written with
 ``session.add``, or a second wait added to a file already listed: the check is per file. A clean
 run says nothing about those.

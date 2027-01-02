@@ -74,6 +74,7 @@ def _make_run() -> MagicMock:
     run.id = uuid.uuid4()
     run.context_snapshot = None
     run.retry_count = 0
+    run.retry_after = None
     return run
 
 

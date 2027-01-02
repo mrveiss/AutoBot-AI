@@ -341,6 +341,9 @@ ansible-playbook playbooks/deploy-native-services.yml --tags backend
 ansible-playbook playbooks/deploy-native-services.yml
 ```
 
+This playbook installs the NPU worker through the `npu-worker` role. On the AI node it installs Ollama only:
+the AI Stack service comes from the `ai-stack` role (`setup-ai-stack.yml`), on a node that also has the backend.
+
 **Deploy to specific node:**
 ```bash
 # Deploy to frontend VM

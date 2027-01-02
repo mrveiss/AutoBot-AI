@@ -203,13 +203,23 @@ async def _fetch_registry_nodes() -> list[dict]:
         async with session.get(url, params=params, allow_redirects=False) as response:
             response.raise_for_status()
             payload = await response.json()
-        batch = payload.get("nodes") or []
-        collected.extend(node for node in batch if isinstance(node, dict))
+        batch = payload.get("nodes")
+        if not isinstance(batch, list) or not all(isinstance(node, dict) for node in batch):
+            raise ValueError("The registry reply is not a list of node records")  # unreadable, not a smaller fleet
+        collected.extend(batch)
         total = payload.get("total")
         if not batch or not isinstance(total, int) or len(collected) >= total:
             break
         page += 1
     return collected
+
+
+async def registry_nodes() -> list[dict]:
+    """Every node record of the SLM registry, read now.
+
+    Raises when the registry cannot be read: a caller must not mistake that for an empty fleet.
+    """
+    return await _fetch_registry_nodes()
 
 
 class _SnapshotCache:
