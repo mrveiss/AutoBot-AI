@@ -1,0 +1,38 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+---
+# The run-time system packages components declare. tasks/main.yml includes this file, and
+# playbooks/update-all-nodes.yml runs it with `tasks_from`, so a node update installs a newly
+# declared package (#24515).
+
+# #19866: a component declares its own run-time packages in a list file, read on the controller. This role
+# installs what the files hold and names no component. A missing file fails the task.
+- name: "Backend | Read the system packages components declare (#19866)"
+  ansible.builtin.set_fact:
+    _backend_declared_packages: >-
+      {{ _backend_declared_packages | default([])
+         + (lookup('file', item).splitlines() | map('trim') | reject('match', '^(#|$)') | list) }}
+  loop: "{{ backend_system_package_lists }}"
+  tags: ['backend', 'packages']
+
+# #24515: an update has no apt refresh of its own, and stale package lists cannot install a newly declared
+# package. They are refreshed only when one is missing, so a node that has them all is left alone.
+- name: "Backend | List the installed packages (#24515)"
+  ansible.builtin.package_facts:
+    manager: apt
+  tags: ['backend', 'packages']
+
+- name: "Backend | Refresh apt cache when a declared package is missing (#24515)"
+  ansible.builtin.apt:
+    update_cache: true
+  changed_when: false
+  failed_when: false  # the install below fails and names the packages
+  when: _backend_declared_packages | default([]) | difference(ansible_facts['packages'] | list) | length > 0
+  tags: ['backend', 'packages']
+
+- name: "Backend | Install the declared system packages (#19866)"
+  ansible.builtin.apt:
+    name: "{{ _backend_declared_packages }}"
+    state: present
+  when: _backend_declared_packages | default([]) | length > 0
+  tags: ['backend', 'packages']

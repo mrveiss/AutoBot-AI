@@ -3436,9 +3436,7 @@ class KnowledgeGraphDrillDownResponse(BaseModel):
     model_config = {"extra": "allow"}
 
 
-# ---------------------------------------------------------------------------
 # natural_language_search.py schemas (#5984)
-# ---------------------------------------------------------------------------
 
 
 class NLSuggestionItem(BaseModel):
@@ -4087,17 +4085,19 @@ class CrossModalSearchResponse(BaseModel):
     processing_time: float
 
 
-# ---------------------------------------------------------------------------
 # natural_language_search.py schemas
-# ---------------------------------------------------------------------------
 
 
 class NLSearchRequest(BaseModel):
     """Request model for natural language search."""
 
     query: str = Field(..., description="Natural language query")
-    max_results: int = Field(default=QueryDefaults.DEFAULT_SEARCH_LIMIT, description="Maximum results to return")
-    include_explanations: bool = Field(default=True, description="Include LLM-generated explanations")
+    max_results: int = Field(default=QueryDefaults.DEFAULT_SEARCH_LIMIT, ge=1, le=QueryDefaults.MAX_SEARCH_LIMIT)
+    include_explanations: bool = Field(
+        default=False,
+        description="Explain the first results with a language model. Their code text and file path are sent "
+        "to the configured model provider, which may be outside this installation.",
+    )
     language_filter: str | None = Field(default=None, description="Filter by programming language")
 
 

@@ -24,7 +24,7 @@ from api.source_scope import (
     source_scoped_prefix,
 )
 from auth_middleware import get_current_user
-from autobot_shared.code_graph import import_from_targets, module_path_from_rel_path
+from autobot_shared.code_graph import module_path_from_rel_path
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from tasks.analytics_tasks import run_import_tree_analysis
@@ -79,7 +79,8 @@ def _build_module_to_file_mapping_from_paths(rel_paths: List[str]) -> Dict[str, 
             if module_path.endswith(".__init__"):
                 # A package is also reachable by its own dotted name (#17583).
                 package = module_path.removesuffix(".__init__")
-                module_to_file.setdefault(package, rel_path)
+                # #24541: directly, so a nested file registered as its suffix never shadows the package.
+                module_to_file[package] = rel_path
                 _register_short_names(module_to_file, package, rel_path)
         except Exception:
             continue
@@ -102,27 +103,83 @@ def _build_module_to_file_mapping(python_files: List[Path], project_root: Path) 
     return _build_module_to_file_mapping_from_paths(rel_paths)
 
 
+def _is_library(name: str, module_to_file: Dict[str, str]) -> bool:
+    """A standard-library name, or a third-party one the source holds no module of at its top (#24541)."""
+    if name in STDLIB_MODULES:
+        return True
+    return name in COMMON_THIRD_PARTY and module_to_file.get(name) not in (f"{name}.py", f"{name}/__init__.py")
+
+
+def _in_package(package_file: str, name: str, module_to_file: Dict[str, str]) -> str | None:
+    """The full dotted name of *name* when it lies directly in the folder of *package_file* (#24541).
+
+    A source with several roots imports a package by a short name, so the submodule's file does not sit
+    at the imported path itself.
+    """
+    if not package_file.endswith("/__init__.py"):
+        return None
+    folder = package_file.removesuffix("/__init__.py")
+    full = f"{folder.replace('/', '.')}.{name}"
+    return full if module_to_file.get(full) in (f"{folder}/{name}.py", f"{folder}/{name}/__init__.py") else None
+
+
+def _from_target(level: int, module: str, name: str, rel_path: str, module_to_file: Dict[str, str]) -> str | None:
+    """The module ``from <level dots><module> import name`` loads in *rel_path*.
+
+    The submodule ``name`` when the source holds it, else the module itself (#17583, #24541). A relative
+    import may reach the top of the source. ``None`` when it reaches above it.
+    """
+    base = module
+    if level:
+        parts = module_path_from_rel_path(rel_path).split(".")
+        if level > len(parts):
+            return None
+        base = ".".join(parts[: len(parts) - level] + ([module] if module else []))
+    dotted = f"{base}.{name}" if base else name
+    library = not level and _is_library(base.split(".")[0], module_to_file)
+    # #24541: the file itself, or one inside the package *base* resolves to; never one elsewhere that only
+    # ends in the same names.
+    if name != "*" and not library:
+        path = dotted.replace(".", "/")
+        if module_to_file.get(dotted) in (f"{path}.py", f"{path}/__init__.py"):
+            return dotted
+        if inside := _in_package(module_to_file.get(base, ""), name, module_to_file):
+            return inside
+    if base:
+        return base
+    return "__init__" if module_to_file.get("__init__") == "__init__.py" else None
+
+
+def _stored_target(entry: str, rel_path: str, module_to_file: Dict[str, str]) -> str | None:
+    """One stored import: ``..pkg.mod:name`` for a from-import, else a module name.
+
+    A row indexed before #24541 holds module names only and is read as it was.
+    """
+    source, colon, name = entry.partition(":")
+    if not colon:
+        return entry
+    module = source.lstrip(".")
+    return _from_target(len(source) - len(module), module, name, rel_path, module_to_file)
+
+
 def _process_import_node(
-    module_name: str, module_to_file: Dict[str, str], member_of_package: bool = False
+    module_name: str, module_to_file: Dict[str, str], relative: bool = False
 ) -> Tuple[Dict, str | None]:
     """Process a single import and return import info and target file (Issue #315).
 
-    ``member_of_package``: *module_name* came from ``from pkg import name``. An exact module match
-    wins; otherwise ``name`` is a member of ``pkg`` and resolves to the package file (#17583).
+    ``relative``: it came from a relative import, so it is never a library (#24541).
     """
     base_module = module_name.split(".")[0]
     is_external = base_module in STDLIB_MODULES or base_module not in INTERNAL_MODULE_PREFIXES
     # A bare ``import types`` or ``import redis`` is the library, not a file that ends in that name.
-    if module_name in STDLIB_MODULES or module_name in COMMON_THIRD_PARTY:
+    if not relative and _is_library(module_name, module_to_file):
         return {"module": module_name, "file": None, "is_external": True}, None
     target_file = module_to_file.get(module_name)
-    if target_file is None and member_of_package and "." in module_name:
-        target_file = module_to_file.get(module_name.rsplit(".", 1)[0])
 
     import_info = {
         "module": module_name,
         "file": target_file,
-        "is_external": is_external and target_file is None,
+        "is_external": not relative and is_external and target_file is None,
     }
     return import_info, target_file
 
@@ -161,8 +218,11 @@ def _extract_imports_from_ast(
 
     elif isinstance(node, ast.ImportFrom):
         # Level-aware (#17583): a relative import resolves against this file's own package.
-        for target in import_from_targets(node, module_path_from_rel_path(rel_path)):
-            import_info, target_file = _process_import_node(target, module_to_file, member_of_package=not node.module)
+        targets = [
+            _from_target(node.level, node.module or "", alias.name, rel_path, module_to_file) for alias in node.names
+        ]
+        for target in dict.fromkeys(filter(None, targets)):
+            import_info, target_file = _process_import_node(target, module_to_file, relative=node.level > 0)
             file_imports[rel_path].append(import_info)
             _add_imported_by_relation(file_imported_by, target_file, rel_path, target)
 
@@ -216,8 +276,9 @@ async def _load_import_tree_from_index(
     file_imported_by: Dict[str, List[Dict]] = {}
     for rel_path, imports in raw_imports.items():
         file_imports[rel_path] = []
-        for module_name in imports:
-            import_info, target_file = _process_import_node(module_name, module_to_file)
+        targets = [(_stored_target(entry, rel_path, module_to_file), entry.startswith(".")) for entry in imports]
+        for module_name, relative in dict.fromkeys(t for t in targets if t[0]):
+            import_info, target_file = _process_import_node(module_name, module_to_file, relative)
             file_imports[rel_path].append(import_info)
             _add_imported_by_relation(file_imported_by, target_file, rel_path, module_name)
 

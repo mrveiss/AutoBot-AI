@@ -471,7 +471,7 @@ async def live_events_endpoint(websocket: WebSocket):
     # #23205: with auth off an anonymous socket is admitted, so a same-origin match alone must not be enough then
     if not await enforce_ws_origin(websocket, same_origin=_auth_required()):
         return
-    # #9963: use the canonical WS auth (JWT), same as /api/ws — the local
+    # #9963: use the canonical WS auth (JWT) — the local
     # raw-JWT check was too strict and rejected valid deployments.
     from auth_middleware import authenticate_websocket
     from autobot_shared.websocket_subprotocol import accept_websocket

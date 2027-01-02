@@ -471,3 +471,56 @@ async def test_an_entry_without_metadata_can_be_tagged():
     answer = await _Tagged(redis).add_tags_to_fact("f1", ["new"])
 
     assert (answer["status"], answer["tags"]) == ("success", ["new"])
+
+
+@pytest.mark.asyncio
+async def test_a_revert_works_on_an_entry_that_exists():
+    redis = _tagged_entries(f1=["old"])
+    take = fact_claim_module.work_claim
+
+    def deleted_first(*args, **kwargs):
+        redis.delete("fact:f1")
+        return take(*args, **kwargs)
+
+    with patch.object(fact_claim_module, "work_claim", deleted_first):
+        written = await _Versioned(redis)._apply_version_to_fact("f1", {"content": "older", "metadata": {}})
+
+    assert written is False
+    assert redis.exists("fact:f1") == 0
+
+
+@pytest.mark.asyncio
+async def test_a_repeated_rename_files_an_entry_already_renamed():
+    redis = _tagged_entries(f1=["old"])
+
+    with patch.object(redis, "sadd", side_effect=ConnectionError("down")):
+        failed = await _Tagged(redis).rename_tag("old", "new")
+    again = await _Tagged(redis).rename_tag("old", "new")
+
+    assert (failed["success"], again["success"]) == (False, True)
+    assert (redis.smembers("tag:old"), redis.smembers("tag:new")) == (set(), {"f1"})
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_write_keeps_the_claim_until_it_has_ended():
+    redis = _tagged_entries(f1=["old"])
+    inside, go_on = threading.Event(), threading.Event()
+    real = redis.hset
+
+    def held_open(*args):
+        inside.set()
+        go_on.wait(5)
+        return real(*args)
+
+    with patch.object(redis, "hset", held_open):
+        running = asyncio.create_task(change_stored_metadata(redis, "f1", lambda m: m.update(title="a")))
+        assert await asyncio.to_thread(inside.wait, 5)
+        running.cancel()
+        await asyncio.sleep(0.05)
+        second = await _Tagged(redis).add_tags_to_fact("f1", ["new"])
+        go_on.set()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+
+    assert second.get("busy") is True
+    assert json.loads(redis.hget("fact:f1", "metadata"))["title"] == "a"

@@ -52,7 +52,7 @@ AutoBot uses a **hybrid communication architecture** that combines API-based com
 | Workflow | `/api/workflow/*` | REST | Workflow automation |
 | Knowledge | `/api/knowledge_base/*` | REST | KB queries, document management |
 | Settings | `/api/settings/*` | REST | Configuration management |
-| WebSocket | `/ws` | WebSocket | Real-time events, streaming |
+| WebSocket | `/api/ws/live` | WebSocket | Real-time events, streaming |
 
 #### External Service APIs
 
@@ -94,7 +94,7 @@ redis = get_redis_client()
 | From | To | Method | Example |
 |------|----|--------|---------|
 | Frontend | Backend | REST API | `POST /api/chat/send` |
-| Frontend | Backend | WebSocket | `ws://localhost:8001/ws` |
+| Frontend | Backend | WebSocket | `ws://localhost:8001/api/ws/live` |
 | Backend | Ollama | HTTP API | `POST http://localhost:11434/api/chat` |
 | Backend | Redis | TCP/Redis Protocol | `redis.get('key')` |
 | Backend | NPU Worker | HTTP API | `POST http://localhost:8081/inference` |

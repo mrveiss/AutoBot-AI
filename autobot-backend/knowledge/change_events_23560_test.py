@@ -263,7 +263,6 @@ async def test_stopping_publishes_what_waits_and_ends_the_task(published) -> Non
 
 async def test_app_shutdown_delivers_a_change_still_waiting(sockets, monkeypatch) -> None:
     monkeypatch.setattr(lem, "get_live_event_manager", lambda: sockets.manager)
-    monkeypatch.setattr("event_manager.get_event_manager", lambda: SimpleNamespace(shutdown=AsyncMock()))
     report = MagicMock()
     change_events.note_fact_change("f1", "added", None, _PUBLIC)
 

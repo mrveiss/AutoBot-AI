@@ -1552,7 +1552,9 @@
         "cancel": "Cancelar",
         "saving": "Guardando...",
         "namePlaceholder": "Introducir nombre de fuente",
-        "branchPlaceholder": "Introducir rama"
+        "branchPlaceholder": "Introducir rama",
+        "credentialRefused": "La credencial seleccionada no se puede usar para esta fuente.",
+        "saveFailed": "Error al guardar: {error}"
       }
     },
     "codeGeneration": {
@@ -5651,7 +5653,8 @@
       "detachError": "No se pudo desvincular el repositorio.",
       "syncError": "No se pudo iniciar la sincronización.",
       "syncSuccess": "Sincronización iniciada.",
-      "copyClonePath": "Copiar ruta del espacio de trabajo"
+      "copyClonePath": "Copiar ruta del espacio de trabajo",
+      "credentialRefused": "La credencial seleccionada no se puede usar para esta fuente."
     },
     "lifecycle": {
       "active": "Activo",

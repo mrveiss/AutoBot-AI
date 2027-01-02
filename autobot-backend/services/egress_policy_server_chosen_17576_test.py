@@ -33,7 +33,7 @@ from services import (
     tts_client,
 )
 from services.provider_health import providers
-from services.skill_management import skill_proposer, skill_ranker
+from services.skill_management import skill_proposer
 
 INTERNAL = "http://127.0.0.1:8001"
 PUBLIC = "http://api.example.test:8001"
@@ -72,7 +72,7 @@ def net(monkeypatch):
         socket, "getaddrinfo", lambda host, *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (PUBLIC_IP, 0))]
     )
     monkeypatch.setattr("autobot_shared.http_client.get_http_client", lambda: mgr)
-    for module in (ai_stack_client, mcp_dispatch, playwright_service, providers, skill_proposer, skill_ranker):
+    for module in (ai_stack_client, mcp_dispatch, playwright_service, providers, skill_proposer):
         monkeypatch.setattr(module, "get_http_client", lambda: mgr)
     monkeypatch.setattr(tts_client, "get_http_client", lambda: mgr)
     return SimpleNamespace(session=session, monkeypatch=monkeypatch)
@@ -186,18 +186,6 @@ async def _proposer(n, base):
     await skill_proposer.SkillProposer(slm_client=None)._send_proposal_to_slm({})
 
 
-async def _ranker_skills(n, base):
-    ranker = skill_ranker.SkillRanker()
-    ranker.slm_host = base
-    await ranker._fetch_active_skills()
-
-
-async def _ranker_embedding(n, base):
-    ranker = skill_ranker.SkillRanker()
-    ranker.slm_host = base
-    await ranker._get_embedding("text")
-
-
 def _tts(base):
     return tts_client.TTSClient(base_url=base)
 
@@ -249,8 +237,6 @@ SITES = [
     pytest.param(_lmstudio_health, "/v1/models", id="provider_health.lmstudio"),
     pytest.param(_vllm_health, "/v1/models", id="provider_health.vllm"),
     pytest.param(_proposer, "/api/skills/propose", id="skill_proposer.send"),
-    pytest.param(_ranker_skills, "/api/skills/active", id="skill_ranker.active_skills"),
-    pytest.param(_ranker_embedding, "/api/embeddings", id="skill_ranker.embedding"),
     pytest.param(_tts_available, "/health", id="tts_client.is_available"),
     pytest.param(_tts_synthesize, "/tts/synthesize", id="tts_client.synthesize"),
     pytest.param(_tts_stream, "/tts/synthesize/stream", id="tts_client.synthesize_stream"),

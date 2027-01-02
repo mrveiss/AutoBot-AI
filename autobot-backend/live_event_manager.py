@@ -62,7 +62,7 @@ logger = get_logger(__name__)
 
 # #14819: session and chat make a conversation addressable, which is what lets
 # several clients subscribe to the same conversation instead of falling back to
-# ``global`` (everything) or the legacy single-client endpoint.
+# ``global``.
 _VALID_PREFIXES = {
     "agent",
     "task",

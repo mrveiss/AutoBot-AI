@@ -133,6 +133,19 @@ async def start_background_workers(app: FastAPI) -> None:
     from initialization.ivfpq_warmup import start_ivfpq_build
 
     start_ivfpq_build(app)  # #23426: the one place the IVFPQ indexes are built, paged and persisted
+    start_realtime_call_sweeper(app)
+
+
+def start_realtime_call_sweeper(app: FastAPI) -> None:
+    """Start the loop that ends realtime voice calls at their time limit; every worker runs one."""
+    try:
+        from services.voice_realtime_calls import get_voice_realtime_calls
+
+        app.state.realtime_call_sweeper_task = asyncio.create_task(
+            get_voice_realtime_calls().run(), name="realtime-call-sweeper"
+        )
+    except Exception:
+        logger.exception("Realtime call sweeper NOT started; calls are not ended at their time limit by this worker")
 
 
 async def adopt_chat_shares() -> None:
@@ -179,6 +192,7 @@ async def start_telegram_poller(app: FastAPI) -> None:
 __all__ = [
     "start_background_workers",
     "start_doc_sync_queue_worker",
+    "start_realtime_call_sweeper",
     "start_schedule_reconciler",
     "start_telegram_poller",
     "start_vector_reconciler",

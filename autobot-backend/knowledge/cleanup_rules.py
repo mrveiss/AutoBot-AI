@@ -291,7 +291,7 @@ async def delete_empty_entries(kb: Any, fact_ids: List[str]) -> CleanupTally:
 # ===== Metadata that cannot be read =====
 
 
-async def _restore_one(kb: Any, fact_id: str) -> bool | None:
+async def _restore_entry_metadata(kb: Any, fact_id: str) -> bool | None:
     """Give one entry its row's metadata, inside its claim.
 
     ``None`` when what Redis holds can be read by now, so nothing is to repair; ``False`` without a row.
@@ -317,7 +317,7 @@ async def restore_unreadable_metadata(kb: Any, fact_ids: List[str]) -> Tuple[int
     restored, left = 0, []
     for fact_id in fact_ids:
         try:
-            done = await _restore_one(kb, fact_id)
+            done = await _restore_entry_metadata(kb, fact_id)
         except Exception as exc:  # a refused claim, or a row or a store that cannot be read
             logger.warning("Metadata of fact %s not restored: %s", fact_id, type(exc).__name__)
             done = False
