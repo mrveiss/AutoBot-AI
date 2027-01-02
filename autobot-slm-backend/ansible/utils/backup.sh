@@ -92,9 +92,11 @@ backup_redis_aof() {
     dir=$(redis_on_node "CONFIG GET dir" | sed -n '2p' | tr -d '\r') || dir=""
     if [[ "$dir" != /* ]]; then
         log "WARN" "⚠️ Redis did not say where its data is; no AOF copied"
-    elif scp -r "autobot@$DATABASE_HOST:$dir/appendonlydir" "$backup_dir/redis-appendonlydir" 2>/dev/null; then
+    elif (umask 077 && scp -r "autobot@$DATABASE_HOST:$dir/appendonlydir" \
+        "$backup_dir/redis-appendonlydir" 2>/dev/null); then
         log "INFO" "✅ Redis AOF backup completed (appendonlydir)"
-    elif scp "autobot@$DATABASE_HOST:$dir/appendonly.aof" "$backup_dir/redis-appendonly.aof" 2>/dev/null; then
+    elif (umask 077 && scp "autobot@$DATABASE_HOST:$dir/appendonly.aof" \
+        "$backup_dir/redis-appendonly.aof" 2>/dev/null); then
         log "INFO" "✅ Redis AOF backup completed (appendonly.aof)"
     else
         log "WARN" "⚠️ Redis AOF data not found or not accessible"
@@ -118,7 +120,7 @@ backup_redis() {
     log "INFO" "✅ Redis RDB backup completed"
 
     backup_redis_aof "$backup_dir"
-    redis_on_node "info" >"$backup_dir/redis-info.txt" || log "WARN" "⚠️ Redis info not saved"
+    (umask 077 && redis_on_node "info" >"$backup_dir/redis-info.txt") || log "WARN" "⚠️ Redis info not saved"
 }
 
 # Backup model files

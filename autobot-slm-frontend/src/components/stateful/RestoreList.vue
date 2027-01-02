@@ -32,7 +32,7 @@
             {{ t(`${NS}.ended`, { time: formatFleetDateTime(restore.ended_at, '-') }) }}
           </span>
         </div>
-        <p class="mt-1 whitespace-pre-line break-words text-autobot-text-secondary">{{ restore.message }}</p>
+        <p class="mt-1 whitespace-pre-line break-words text-autobot-text-secondary">{{ words(restore) }}</p>
       </li>
     </ul>
   </BaseCard>
@@ -57,7 +57,13 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{ retry: [] }>()
-const { t } = useI18n()
+const { t, te } = useI18n()
+
+/** The page's own text for a code it knows; for anything else what the server stored. */
+function words(restore: RestoreRecord): string {
+  const key = `${NS}.code.${restore.code}`
+  return restore.code && te(key) ? t(key) : restore.message
+}
 
 const announcement = ref('')
 /** The state of each restore at the last read; null until the first one, which announces nothing. */

@@ -238,9 +238,7 @@ install and are never hardcoded):
 
 3. **Import to the role machines**:
    ```bash
-   # Redis data import
-   scp backup/dump.rdb autobot@<database-ip>:/var/lib/redis/
-   ssh autobot@<database-ip> sudo systemctl restart redis-stack-server
+   # Redis data: the data-migration playbook of step 2 imports it, into a Redis that holds no data
 
    # Model files sync
    rsync -av backup/models/ autobot@<aiml-ip>:/opt/autobot/models/
@@ -370,6 +368,12 @@ and it imports only when all of these hold:
   without a container.
 - With data replaced on request, a snapshot of it is taken first (`.before-migration-<time>`), and the old `dump.rdb`
   is copied (`.backup-<time>`). Nothing removes either.
+- Before Redis is stopped the dump is checked with `redis-check-rdb`: one it does not accept refuses the import like
+  the rows above. Where the tool is not on the database host, the import goes on and the summary says that the dump was
+  not checked.
+- From the replacement of the data file to the loaded data, a step that fails puts the `.backup-<time>` copy back,
+  starts Redis and ends the run with an error that says which data Redis runs on (where there was no data file, the
+  imported one is removed). If that fails too, the error names the copy. `migration_redis_optional` does not change this.
 - After the import the number of keys is compared with what `redis-check-rdb` counts in the dump. The summary says when
   it was not compared.
 - The old append-only file is copied to the database host's migration folder and is not put into Redis's directory.

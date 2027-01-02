@@ -76,6 +76,17 @@ if [ -z "$out" ]; then
     exec timeout "$limit" redis-cli --raw "$@" </dev/null
 fi
 
+# A signal ends the save and then the script through its exit, which removes the unfinished copy.
+save=
+# shellcheck disable=SC2329,SC2317 # called from the traps
+stop() {
+    [ -z "$save" ] || kill "$save" 2>/dev/null || true
+    exit "$1"
+}
+trap 'stop 129' HUP
+trap 'stop 130' INT
+trap 'stop 143' TERM
+
 if [ "$out" = "-" ]; then
     work=$(mktemp -d)
     trap 'rm -rf "$work"' EXIT
@@ -87,7 +98,10 @@ else
 fi
 
 status=0
-timeout "$limit" redis-cli "$@" --rdb "$part" </dev/null >&2 || status=$?
+timeout "$limit" redis-cli "$@" --rdb "$part" </dev/null >&2 &
+save=$! # in the background and waited for, as sh answers no signal while a program runs in front
+wait "$save" || status=$?
+save=
 case $status in
     0) ;;
     124 | 143) die "Redis did not hand over a snapshot within $limit seconds" ;;

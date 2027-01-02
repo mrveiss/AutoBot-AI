@@ -11,8 +11,10 @@ guarded in ``redis_migration_import_24401_test.py``.
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 from pathlib import Path
@@ -95,6 +97,21 @@ def test_a_save_that_takes_too_long_ends_at_the_time_limit(programs, tmp_path):
     assert done.returncode != 0
     assert "within 1 seconds" in done.stderr
     assert not (tmp_path / "dump.rdb").exists()
+
+
+@pytest.mark.parametrize("sent", [signal.SIGHUP, signal.SIGINT, signal.SIGTERM], ids=lambda sent: sent.name)
+def test_a_signal_ends_the_script_at_once_and_leaves_no_unfinished_copy(programs, tmp_path, sent):
+    _program(programs, "redis-cli", f"echo saving >&2; {_TAKES_TOO_LONG}")
+    argv = [str(_SH), str(_SCRIPT), f"--env-file={programs / 'none'}", f"--out={tmp_path / 'dump.rdb'}"]
+    env = {"PATH": f"{programs}:{os.environ['PATH']}", "HOME": str(programs)}
+
+    with subprocess.Popen(argv, env=env, stderr=subprocess.PIPE, text=True) as script:  # noqa: S603 - own script
+        assert script.stderr.readline() == "saving\n"
+        script.send_signal(sent)
+        ended = script.wait(timeout=10)
+
+    assert ended == 128 + sent
+    assert _no_unfinished_file(tmp_path) and not (tmp_path / "dump.rdb").exists()
 
 
 def test_without_redis_it_fails_and_says_so(programs, tmp_path):

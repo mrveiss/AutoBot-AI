@@ -32,6 +32,11 @@ if TYPE_CHECKING:
 
     from models.database import Backup
 
+
+class RestoreDone(asyncio.CancelledError):
+    """A restore was told to end after its data was in place and checked; the text says how it ended (#24387)."""
+
+
 #: How the task of a restore is named; its job id follows.
 _RESTORE_TASK = "restore:"
 _BACKUP_ON = "backup-on"

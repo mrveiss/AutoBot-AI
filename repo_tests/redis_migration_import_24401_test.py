@@ -11,6 +11,9 @@ Jinja and stand-ins for Ansible's ``bool``, ``search`` and ``regex_findall``. No
 from __future__ import annotations
 
 import re
+import shlex
+import shutil
+from pathlib import Path
 
 import jinja2.nativetypes
 import pytest
@@ -35,7 +38,9 @@ def _render(template: str, **names: object) -> object:
     env = jinja2.nativetypes.NativeEnvironment(undefined=jinja2.StrictUndefined)
     env.filters["bool"] = lambda v: str(v).strip().lower() in {"true", "yes", "1", "on"}
     env.filters["regex_findall"] = lambda v, pattern: re.findall(pattern, v)
+    env.filters["quote"] = shlex.quote
     env.tests["search"] = lambda v, pattern: re.search(pattern, v) is not None
+    env.tests["changed"] = lambda v: v["changed"]
     return env.from_string(template).render(**names)
 
 
@@ -215,7 +220,8 @@ def test_redis_is_stopped_only_when_nothing_speaks_against_it():
 
     assert names.index("Decide whether the dump may replace what is there") < names.index(replace["name"])
     assert replace["when"] == "migration_redis_refusal | length == 0"
-    assert str(tasks).count("'state': 'stopped'") == str(replace).count("'state': 'stopped'") == 1
+    # the stop for the import, and the one before the previous data file is put back
+    assert str(tasks).count("'state': 'stopped'") == str(replace).count("'state': 'stopped'") == 2
     assert named(replace["block"], "Stop Redis service")["systemd"]["state"] == "stopped"
 
 
@@ -241,7 +247,8 @@ def test_the_old_data_is_copied_and_redis_started_whatever_happens():
 
     assert named(swap["block"], "Keep the existing Redis data")["command"]["argv"][:2] == ["cp", "-p"]
     assert "failed_when" not in named(swap["block"], "Import Redis dump")
-    assert named(swap["always"], "Start Redis service")["systemd"]["state"] == "started"
+    way_back = named(swap["rescue"], "Run Redis on the data from before")["block"]
+    assert named(way_back, "Start Redis on the data from before")["systemd"]["state"] == "started"
 
 
 @pytest.mark.parametrize(
@@ -264,3 +271,173 @@ def test_the_key_count_is_compared_with_the_dump_or_said_not_to_be(check, loaded
     )
 
     assert result.startswith(expected), result
+
+
+class _Failed(Exception):
+    def __init__(self, task: str, msg: str) -> None:
+        super().__init__(msg)
+        self.task, self.msg = task, msg
+
+
+def _node(tmp_path, before: str | None) -> dict:
+    """A stand-in host: Redis serves what its data file held at its start, and does not start on a ``broken`` one."""
+    programs, data = tmp_path / "bin", tmp_path / "redis"
+    programs.mkdir()
+    data.mkdir()
+    if before is not None:
+        (data / "dump.rdb").write_text(before, encoding="utf-8")
+    start = 'start) if grep -qs broken "$HOME/../redis/dump.rdb"; then exit 1; fi; '
+    serve = 'cat "$HOME/../redis/dump.rdb" > "$HOME/serving" 2>/dev/null || : > "$HOME/serving" ;;'
+    _program(programs, "systemctl", f'case "$1" in {start}{serve} stop) rm -f "$HOME/serving" ;; esac')
+    running = '[ -e "$HOME/serving" ] || exit 1\n'
+    answers = """case "$*" in *appendonly*) printf 'appendonly\\nno\\n' ;; *INFO*) echo loading:0 ;; esac"""
+    _program(programs, "redis-cli", running + answers)
+    return {"programs": programs, "_redis_data_file": str(data / "dump.rdb"), "migration_stamp": "run1"}
+
+
+def _apply(task: dict, node: dict) -> None:
+    """One task of the replacement, on the stand-in host."""
+    name, programs = task["name"], node["programs"]
+    names = {key: value for key, value in node.items() if key != "programs"}
+
+    def say(value: str) -> str:
+        return str(_render(value, **names))
+
+    if "fail" in task:
+        raise _Failed(name, " ".join(say(task["fail"]["msg"]).split()))
+    if "set_fact" in task:
+        facts = task["set_fact"].items()
+        node.update({key: _render(value, **names) if isinstance(value, str) else value for key, value in facts})
+    elif "stat" in task:
+        node[task["register"]] = {"stat": {"exists": Path(say(task["stat"]["path"])).exists()}}
+    elif "command" in task:
+        removes = task["command"].get("removes")
+        there = removes is None or Path(say(removes)).exists()
+        if there and _run([say(part) for part in task["command"]["argv"]], programs).returncode != 0:
+            raise _Failed(name, "the command failed")
+        node[task.get("register", "_")] = {"changed": there}
+    elif "copy" in task:
+        shutil.copyfile(say(task["copy"]["src"]), say(task["copy"]["dest"]))
+    elif "file" in task:
+        Path(say(task["file"]["path"])).unlink(missing_ok=True)
+    elif "systemd" in task:
+        action = {"started": "start", "stopped": "stop"}[task["systemd"]["state"]]
+        if _run([str(programs / "systemctl"), action, task["systemd"]["name"]], programs).returncode != 0:
+            raise _Failed(name, f"{action} failed")
+    elif "ansible.builtin.script" in task:
+        node[task["register"]] = _ask(programs, task, **names)
+        if node[task["register"]]["rc"] != 0:
+            raise _Failed(name, "Redis did not answer")
+    else:
+        assert "wait_for" in task, f"the stand-in host does not know the task {name!r}"
+
+
+def _carry_out(tasks: list[dict], node: dict) -> None:
+    for task in tasks:
+        if "when" in task and not _render("{{ " + task["when"] + " }}", **node):
+            continue
+        if "block" not in task:
+            _apply(task, node)
+            continue
+        try:
+            _carry_out(task["block"], node)
+        except _Failed as failed:
+            node["ansible_failed_task"] = {"name": failed.task}
+            node["ansible_failed_result"] = {"msg": failed.msg}
+            _carry_out(task["rescue"], node)
+
+
+def _replace_data(tmp_path, before: str | None, dump: str) -> tuple[str, dict]:
+    """Run the replacement of a stopped Redis's data with *dump*: (what it failed with, or "", and the host)."""
+    node = _node(tmp_path, before)
+    received = tmp_path / "received.rdb"
+    received.write_text(dump, encoding="utf-8")
+    node["migration_received_dump"] = str(received)
+    node["_redis_dir_stat"] = {"stat": {"pw_name": "redis", "gr_name": "redis"}}
+    swap = named(named(_import_tasks(), "Replace the Redis data")["block"], "Replace the data of the stopped Redis")
+    try:
+        _carry_out([swap], node)
+    except _Failed as failed:
+        return failed.msg, node
+    return "", node
+
+
+def _state(node: dict) -> tuple[str | None, str | None, str | None]:
+    """(the data file, the copy this run made of it, what Redis serves)."""
+    paths = [Path(node["_redis_data_file"]), Path(f"{node['_redis_data_file']}.backup-run1")]
+    paths.append(node["programs"] / "serving")
+    return tuple(path.read_text(encoding="utf-8") if path.exists() else None for path in paths)
+
+
+def test_a_dump_that_loads_replaces_the_data(tmp_path):
+    said, node = _replace_data(tmp_path, before="previous", dump="imported")
+
+    assert said == ""
+    assert _state(node) == ("imported", "previous", "imported")
+
+
+def test_a_start_that_fails_puts_the_previous_file_back_and_starts_redis(tmp_path):
+    said, node = _replace_data(tmp_path, before="previous", dump="broken")
+
+    assert _state(node) == ("previous", "previous", "previous")
+    assert "Start Redis service: start failed" in said
+    assert "is the previous one again" in said and "dump.rdb.backup-run1 is kept" in said
+
+
+def test_where_there_was_no_data_file_only_the_imported_one_is_removed(tmp_path):
+    said, node = _replace_data(tmp_path, before=None, dump="broken")
+
+    assert _state(node) == (None, None, "")
+    assert "the imported one was removed" in said
+
+
+def test_when_putting_back_fails_too_the_copy_is_named_and_kept(tmp_path):
+    said, node = _replace_data(tmp_path, before="broken as it was", dump="broken")
+
+    assert "Start Redis on the data from before" in said and "dump.rdb.backup-run1 and is kept" in said
+    assert _state(node) == ("broken as it was", "broken as it was", None)
+
+
+def _checked(tmp_path, tool: str | None) -> tuple[int, str]:
+    """(what the check of the dump ended with, the refusal it leads to) with *tool* as redis-check-rdb."""
+    programs = tmp_path / "bin"
+    programs.mkdir()
+    if tool is not None:
+        _program(programs, "redis-check-rdb", tool)
+    tasks = _import_tasks()
+    check = named(tasks, "Check the dump and count the keys")
+    command = _render(check["shell"], migration_received_dump=str(tmp_path / "received.rdb"))
+    done = _run([str(_SH), "-c", command], programs, path=str(programs))
+    registered = {"rc": done.returncode, "stdout": done.stdout}
+    refuse = named(tasks, "Refuse a dump that does not pass its check")
+    names = {"migration_redis_refusal": "", "_redis_dump_check": registered}
+    if not eval_when(refuse["when"], **names):
+        return done.returncode, ""
+    return done.returncode, str(_render(refuse["set_fact"]["migration_redis_refusal"], **names))
+
+
+def test_a_dump_that_does_not_pass_its_check_is_refused_before_any_stop(tmp_path):
+    ended, refusal = _checked(tmp_path, "echo 'Unexpected EOF reading RDB file'; exit 1")
+
+    names = [task["name"] for task in _import_tasks()]
+    assert ended == 1 and "does not accept the dump" in refusal and "Unexpected EOF" in refusal
+    assert names.index("Refuse a dump that does not pass its check") < names.index("Note why nothing is imported")
+    assert names.index("Note why nothing is imported") < names.index("Replace the Redis data")
+
+
+@pytest.mark.parametrize(("tool", "ended"), [("echo '5 keys read'", 0), (None, 127)], ids=["good", "no tool"])
+def test_a_good_dump_and_a_host_without_the_tool_are_not_refused(tmp_path, tool, ended):
+    assert _checked(tmp_path, tool) == (ended, "")
+
+
+def test_a_dump_that_could_not_be_checked_is_said_not_to_be(tmp_path):
+    task = named(named(_import_tasks(), "Replace the Redis data")["block"], "Compare the number of keys")
+
+    result = _fact(
+        task,
+        "migration_redis_result",
+        _redis_dump_check={"rc": 127, "stdout": ""},
+        _redis_loaded={"stdout": "db0:keys=4"},
+    )
+
+    assert result.startswith("imported, 4 keys now. NOT checked or compared"), result

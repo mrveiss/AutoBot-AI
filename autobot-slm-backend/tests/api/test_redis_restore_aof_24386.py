@@ -23,7 +23,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from autobot_shared.eventually import eventually
-from services import redis_save
+from services import backup_jobs, redis_save
 from services.redis_cli_auth import RedisCliAuth
 from testkit.fake_async_session import FakeAsyncSession
 
@@ -129,7 +129,7 @@ async def test_the_temporary_server_is_what_the_running_one_says_it_is(node, sto
     assert ok, message
     line = next(c for c in node.commands if c.startswith("sudo systemd-run"))
     words = shlex.split(line)
-    assert "RuntimeMaxSec=0" in words and "UMask=0022" in words
+    assert "RuntimeMaxSec=0" in words and "UMask=0022" in words and "OOMScoreAdjust=1000" in words
     server = words[words.index("--", 3) + 1 :]
     assert server[0] == "/opt/redis-stack/bin/redis-server"
     assert server[1:5] == ["--loadmodule", "/opt/redis-stack/lib/redisearch.so", "MAXSEARCHRESULTS", "10"]
@@ -374,11 +374,24 @@ async def test_a_cancel_while_the_working_folder_is_removed_leaves_the_restore_i
     node.hang_last_cleanup = True
     log = MagicMock()
     monkeypatch.setattr(redis_restore, "logger", log)
-    task = asyncio.create_task(_restore(stored))
+    raised = []
+
+    async def restore() -> None:
+        try:
+            await _restore(stored)
+        except asyncio.CancelledError as exc:
+            raised.append(exc)
+            raise
+
+    task = asyncio.create_task(restore())
     await eventually(lambda: node.hanging, watch=task)
 
     task.cancel()
     await asyncio.wait({task})
+
+    [done] = raised
+    assert isinstance(done, backup_jobs.RestoreDone) and "before-restore" in str(done)
+    assert "keys of the backup were loaded" in str(done), "the remarks of a success go with it"
 
     assert node.memory == SAVED and node.files()["aof"] == SAVED
     assert node.calls.count("stop") == 1, "nothing was undone"

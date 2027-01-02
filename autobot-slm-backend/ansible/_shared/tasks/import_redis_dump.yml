@@ -104,6 +104,22 @@
     _dir: "{{ (_redis_settings.results[1].stdout_lines | default([]) | map('trim') | list + ['', ''])[1] }}"
     _file: "{{ (_redis_settings.results[2].stdout_lines | default([]) | map('trim') | list + ['', ''])[1] }}"
 
+# Before anything is stopped. 127: the tool is not here, and the import goes on with the dump not checked.
+- name: Check the dump and count the keys it holds
+  shell: >-
+    command -v redis-check-rdb >/dev/null 2>&1 || exit 127; redis-check-rdb {{ migration_received_dump | quote }}
+  register: _redis_dump_check
+  changed_when: false
+  failed_when: false
+  when: migration_redis_refusal | length == 0
+
+- name: Refuse a dump that does not pass its check
+  set_fact:
+    migration_redis_refusal: >-
+      redis-check-rdb does not accept the dump as a complete Redis file (it ended with
+      {{ _redis_dump_check.rc }}: {{ _redis_dump_check.stdout | default('') | trim }})
+  when: migration_redis_refusal | length == 0 and _redis_dump_check.rc | default(0) not in [0, 127]
+
 - name: Note why nothing is imported
   set_fact:
     migration_redis_result: "NOT imported: {{ migration_redis_refusal }}"
@@ -118,12 +134,6 @@
 - name: Replace the Redis data
   when: migration_redis_refusal | length == 0
   block:
-    - name: Count the keys the dump holds
-      command: redis-check-rdb {{ migration_received_dump }}
-      register: _redis_dump_check
-      changed_when: false
-      failed_when: false
-
     # Only reached with data here when the operator asked to replace it.
     - name: Keep a snapshot of the data that is there now
       ansible.builtin.script:
@@ -145,6 +155,7 @@
         name: redis-stack-server
         state: stopped
 
+    # Whatever fails from here to the loaded data, Redis is put back on the data file it had.
     - name: Replace the data of the stopped Redis
       block:
         # A copy, not a move: the data file stays in place until the new one is complete (the copy task
@@ -167,6 +178,11 @@
               - "{{ _redis_data_file }}"
               - "{{ _redis_data_file }}.backup-{{ migration_stamp }}"
             removes: "{{ _redis_data_file }}"
+          register: _redis_kept
+
+        - name: Note that the data file is being replaced
+          set_fact:
+            _redis_replacing: true
 
         - name: Import Redis dump
           copy:
@@ -177,55 +193,124 @@
             mode: '0640'
             remote_src: true
 
-      always:
         - name: Start Redis service
           systemd:
             name: redis-stack-server
             state: started
 
-    - name: Wait for Redis to be ready
-      wait_for:
-        host: "0.0.0.0"
-        port: "{{ redis_port }}"
-        timeout: "{{ migration_redis_wait_s }}"
+        - name: Wait for Redis to be ready
+          wait_for:
+            host: "0.0.0.0"
+            port: "{{ redis_port }}"
+            timeout: "{{ migration_redis_wait_s }}"
 
-    - name: Wait until Redis has loaded the data
-      ansible.builtin.script:
-        cmd: >-
-          {{ playbook_dir }}/../_shared/files/redis_dump.sh --port={{ redis_port }}
-          --env-file={{ redis_backup_env_file | default('') }} --timeout={{ redis_dump_timeout_s | default('') }}
-          INFO
-      args:
-        executable: /bin/sh
-      register: _redis_loaded
-      until: "'loading:0' in _redis_loaded.stdout"
-      retries: 60
-      delay: 5
-      changed_when: false
+        - name: Wait until Redis has loaded the data
+          ansible.builtin.script:
+            cmd: >-
+              {{ playbook_dir }}/../_shared/files/redis_dump.sh --port={{ redis_port }}
+              --env-file={{ redis_backup_env_file | default('') }} --timeout={{ redis_dump_timeout_s | default('') }}
+              INFO
+          args:
+            executable: /bin/sh
+          register: _redis_loaded
+          until: "'loading:0' in _redis_loaded.stdout"
+          retries: 60
+          delay: 5
+          changed_when: false
 
-    - name: Ask again how it keeps its data, now that it has started
-      ansible.builtin.script:
-        cmd: >-
-          {{ playbook_dir }}/../_shared/files/redis_dump.sh --port={{ redis_port }}
-          --env-file={{ redis_backup_env_file | default('') }} --timeout={{ redis_dump_timeout_s | default('') }}
-          CONFIG GET appendonly
-      args:
-        executable: /bin/sh
-      register: _redis_appendonly_now
-      changed_when: false
+        - name: Ask again how it keeps its data, now that it has started
+          ansible.builtin.script:
+            cmd: >-
+              {{ playbook_dir }}/../_shared/files/redis_dump.sh --port={{ redis_port }}
+              --env-file={{ redis_backup_env_file | default('') }} --timeout={{ redis_dump_timeout_s | default('') }}
+              CONFIG GET appendonly
+          args:
+            executable: /bin/sh
+          register: _redis_appendonly_now
+          changed_when: false
 
-    - name: Fail when it started with an append-only file
-      fail:
-        msg: >-
-          Redis started with its append-only file on, so it loaded that and not the dump. The data from before is
-          beside {{ _redis_data_file }} as .backup-*.
-      when: (_redis_appendonly_now.stdout_lines | map('trim') | list + ['', ''])[1] != 'no'
+        - name: Fail when it started with an append-only file
+          fail:
+            msg: Redis started with its append-only file on, so it loaded that and not the dump
+          when: (_redis_appendonly_now.stdout_lines | map('trim') | list + ['', ''])[1] != 'no'
+
+      rescue:
+        - name: Note what went wrong
+          set_fact:
+            _redis_failure: >-
+              {{ ansible_failed_task.name }}: {{ ansible_failed_result.msg | default('it did not succeed') }}
+
+        - name: Run Redis on the data from before
+          block:
+            - name: Stop Redis before its data file is put back
+              systemd:
+                name: redis-stack-server
+                state: stopped
+              when: _redis_replacing | default(false) | bool
+
+            - name: Put the previous data file back
+              command:
+                argv:
+                  - cp
+                  - -p
+                  - "{{ _redis_data_file }}.backup-{{ migration_stamp }}"
+                  - "{{ _redis_data_file }}"
+              when: _redis_replacing | default(false) | bool and _redis_kept is changed
+
+            - name: Remove the imported file where there was none before
+              file:
+                path: "{{ _redis_data_file }}"
+                state: absent
+              when: _redis_replacing | default(false) | bool and _redis_kept is not changed
+
+            - name: Start Redis on the data from before
+              systemd:
+                name: redis-stack-server
+                state: started
+
+            - name: Wait until Redis answers again
+              ansible.builtin.script:
+                cmd: >-
+                  {{ playbook_dir }}/../_shared/files/redis_dump.sh --port={{ redis_port }}
+                  --env-file={{ redis_backup_env_file | default('') }}
+                  --timeout={{ redis_dump_timeout_s | default('') }} INFO
+              args:
+                executable: /bin/sh
+              register: _redis_back
+              until: "'loading:0' in _redis_back.stdout"
+              retries: 60
+              delay: 5
+              changed_when: false
+
+          rescue:
+            - name: Say where the data from before is
+              fail:
+                msg: >-
+                  The import failed ({{ _redis_failure }}), and running Redis on the data from before failed too, at
+                  "{{ ansible_failed_task.name }}". Check Redis on this host.
+                  {% if _redis_kept is defined and _redis_kept is changed %}The copy of the previous data is
+                  {{ _redis_data_file }}.backup-{{ migration_stamp }} and is kept.{% else %}This run made no copy:
+                  the data file is {{ _redis_data_file }}.{% endif %}
+
+        - name: Fail and say what Redis runs on
+          fail:
+            msg: >-
+              The import failed ({{ _redis_failure }}). Redis was started again and answers.
+              {% if not (_redis_replacing | default(false) | bool) %}Its data file was not replaced.
+              {% elif _redis_kept is changed %}Its data file {{ _redis_data_file }} is the previous one again; the copy
+              {{ _redis_data_file }}.backup-{{ migration_stamp }} is kept.
+              {% else %}There was no data file before: the imported one was removed.
+              {% endif %}
+              {% if 'yes' in (_redis_appendonly_now | default({})).stdout | default('') %}It keeps an append-only file
+              and loads that, not the data file.{% endif %}
 
     # Keys with an expiry may be gone by now, so they bound the count from below.
     - name: Compare the number of keys with the dump
       set_fact:
         migration_redis_result: >-
-          {%- if _redis_dump_check.rc | default(1) != 0 or not _read or not _expires or not _expired -%}
+          {%- if _redis_dump_check.rc | default(1) == 127 -%}
+          imported, {{ _keys }} keys now. NOT checked or compared with the dump: redis-check-rdb is not on this host
+          {%- elif _redis_dump_check.rc | default(1) != 0 or not _read or not _expires or not _expired -%}
           imported, {{ _keys }} keys now. NOT compared with the dump: redis-check-rdb did not count its keys
           {%- elif _keys | int >= _read[0] | int - _expires[0] | int
           and _keys | int <= _read[0] | int - _expired[0] | int -%}

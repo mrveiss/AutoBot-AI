@@ -294,7 +294,13 @@ def _server_command(files: RestoreFiles, plan: AppendOnlyPlan, unit: str, lifeti
     }
     for name, value in (*options.items(), *plan.settings):
         args += [f"--{name}", value]
-    unit_settings = (f"User={plan.uid}", f"Group={plan.gid}", f"UMask={plan.umask}", f"RuntimeMaxSec={lifetime_s}")
+    unit_settings = (
+        f"User={plan.uid}",
+        f"Group={plan.gid}",
+        f"UMask={plan.umask}",
+        f"RuntimeMaxSec={lifetime_s}",
+        "OOMScoreAdjust=1000",  # when memory runs out the node ends this server, not the one in use
+    )
     settings = " ".join(f"-p {setting}" for setting in unit_settings)
     return f"sudo systemd-run --quiet --collect --unit={shlex.quote(unit)} {settings} -- {shlex.join(args)}"
 

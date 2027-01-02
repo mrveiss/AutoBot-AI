@@ -47,6 +47,18 @@ _RESTARTED = (
 )
 _STOPPED = "The server stopped while this restore was running. Check the node"
 _UNRECORDED = "This restore ended, but its result could not be recorded. The SLM's log says how it ended"
+_STARTED = "Restore is running"
+_NODE_GONE = "The node to restore to is not registered any more"
+_ERRORED = "The restore ended with an error; the SLM's log says why"
+#: The code the page words each of this module's own sentences by; what a restore itself says has none.
+_CODES = {
+    _RESTARTED: "restarted",
+    _STOPPED: "stopped",
+    _UNRECORDED: "unrecorded",
+    _STARTED: "running",
+    _NODE_GONE: "node_gone",
+    _ERRORED: "errored",
+}
 
 
 class RestoreRecord(BaseModel):
@@ -57,6 +69,7 @@ class RestoreRecord(BaseModel):
     node_id: str
     state: str  # running, succeeded, failed or interrupted
     message: str
+    code: str | None = None  # set when the message is one of the fixed sentences above
     started_at: datetime
     ended_at: datetime | None = None
 
@@ -87,7 +100,8 @@ async def _row(db: AsyncSession, job_id: str) -> NodeEvent | None:
 
 def _end(row: NodeEvent, state: str, message: str) -> None:
     """Bring *row* to its end; the caller commits. ``details`` is replaced, not changed, so that it is saved."""
-    row.details = {**row.details, "state": state, "ended_at": datetime.now(timezone.utc).isoformat()}
+    ended_at = datetime.now(timezone.utc).isoformat()
+    row.details = {**row.details, "state": state, "ended_at": ended_at, "code": _CODES.get(message)}
     row.message = redact_text(message)
 
 
@@ -114,8 +128,8 @@ async def _open_record(db: AsyncSession, job_id: str, backup_id: str, node_id: s
             node_id=node_id,
             event_type=RESTORE_EVENT_TYPE,
             severity=Severity.INFO.value,
-            message="Restore is running",
-            details={"backup_id": backup_id, "state": RUNNING, "ended_at": None},
+            message=_STARTED,
+            details={"backup_id": backup_id, "state": RUNNING, "ended_at": None, "code": _CODES[_STARTED]},
         )
     )
     await db.commit()
@@ -134,7 +148,7 @@ async def _restore(job_id: str, backup_id: str, node_id: str, ended: list[tuple[
             return
         node = (await db.execute(select(Node).where(Node.node_id == node_id))).scalar_one_or_none()
         if not node:
-            ended.append((FAILED, "The node to restore to is not registered any more"))
+            ended.append((FAILED, _NODE_GONE))
             return
         success, message = await backup_service.execute_restore(db, backup_id, node)
         ended.append((SUCCEEDED if success else FAILED, message))
@@ -159,12 +173,11 @@ async def run_restore(job_id: str, backup_id: str, node_id: str, recorded: async
         else:
             logger.error("Restore %s was not run: it has no record", job_id)
     except asyncio.CancelledError as cancelled:  # the server is stopping; after Redis was stopped it says how it ended
-        await _finish(job_id, *(ended[0] if ended else (INTERRUPTED, str(cancelled) or _STOPPED)))
+        state = SUCCEEDED if isinstance(cancelled, backup_jobs.RestoreDone) else INTERRUPTED
+        await _finish(job_id, *(ended[0] if ended else (state, str(cancelled) or _STOPPED)))
         raise
     except Exception:
-        await _finish(
-            job_id, *(ended[0] if ended else (FAILED, "The restore ended with an error; the SLM's log says why"))
-        )
+        await _finish(job_id, *(ended[0] if ended else (FAILED, _ERRORED)))
         raise
 
 
@@ -183,18 +196,19 @@ async def start_recorded_restore(db: AsyncSession, backup_id: str, node_id: str,
 
 
 async def _answer(db: AsyncSession, row: NodeEvent) -> RestoreRecord:
-    state, message = row.details["state"], row.message
+    state, message, code = row.details["state"], row.message, row.details.get("code")  # older rows have no code
     if state == RUNNING and not backup_jobs.restore_job_running(row.event_id.removeprefix(_ID_PREFIX)):
         await db.refresh(row)  # its job has ended, so whatever it wrote is committed by now
-        state, message = row.details["state"], row.message
+        state, message, code = row.details["state"], row.message, row.details.get("code")
         if state == RUNNING:
-            state, message = INTERRUPTED, _UNRECORDED
+            state, message, code = INTERRUPTED, _UNRECORDED, _CODES[_UNRECORDED]
     return RestoreRecord(
         job_id=row.event_id.removeprefix(_ID_PREFIX),
         backup_id=row.details["backup_id"],
         node_id=row.node_id,
         state=state,
         message=message,
+        code=code,
         started_at=row.created_at,
         ended_at=row.details["ended_at"],
     )

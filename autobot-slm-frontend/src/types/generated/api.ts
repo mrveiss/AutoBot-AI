@@ -10419,6 +10419,8 @@ export interface components {
         RestoreRecord: {
             /** Backup Id */
             backup_id: string;
+            /** Code */
+            code?: string | null;
             /** Ended At */
             ended_at?: string | null;
             /** Job Id */

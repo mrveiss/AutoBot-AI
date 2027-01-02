@@ -17,7 +17,7 @@
 # with and without trim_blocks and requires the two results to be identical.
 
 set -euo pipefail
-# The dump and the archive hold the data of users and its secrets: only root reads what this writes.
+# What this writes is root's.
 umask 077
 
 BACKUP_DIR="/var/backups/redis"

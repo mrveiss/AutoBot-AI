@@ -17,6 +17,7 @@ import importlib
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -187,6 +188,19 @@ async def test_a_restore_the_shutdown_stops_is_interrupted_and_keeps_what_was_do
     assert "Redis runs on the data it had before" in record.message
 
 
+async def test_a_restore_stopped_after_its_data_was_verified_is_listed_as_succeeded(
+    sessions, node, stored, monkeypatch
+):
+    done = AsyncMock(side_effect=backup_jobs.RestoreDone("Redis runs on the restored data"))
+    monkeypatch.setattr(backup_service.backup_service, "execute_restore", done)
+
+    await _start_restore(sessions)
+    await _ended()
+    [record] = await _restores(sessions)
+
+    assert (record.state, record.message) == ("succeeded", "Redis runs on the restored data")
+
+
 async def _left_running(sessions, job_id: str = "lost") -> None:
     """The record of a restore whose process is gone."""
     await restore_record._open_record(sessions(), job_id, "bk1", "n1")
@@ -221,6 +235,35 @@ async def test_a_running_record_without_a_job_is_not_shown_as_running(sessions):
     [record] = await _restores(sessions)
 
     assert record.state == "interrupted" and "could not be recorded" in record.message
+
+
+async def test_the_records_own_sentences_carry_a_code_and_what_a_restore_says_carries_none(sessions, monkeypatch):
+    await _left_running(sessions, "unrecorded")
+    await _left_running(sessions, "restarted")
+    [_, first] = await _restores(sessions)
+    assert (first.job_id, first.code) == ("unrecorded", "unrecorded")
+
+    with _real_orm.real_modules_swapped():
+        await startup_reconcile()
+    assert {record.code for record in await _restores(sessions)} == {"restarted"}
+
+    await restore_record._record_end("restarted", "failed", "Failed to move backup file: no space")
+    assert (await _restores(sessions))[0].code is None
+
+
+async def test_a_record_without_a_code_is_listed_with_its_message(sessions):
+    db = sessions()
+    older = {"backup_id": "bk1", "state": "failed", "ended_at": None}
+    db.add(
+        _models.NodeEvent(
+            event_id="restore-older", node_id="n1", event_type="backup_restore", message="as stored", details=older
+        )
+    )
+    await db.commit()
+
+    [record] = await _restores(sessions)
+
+    assert (record.message, record.code) == ("as stored", None)
 
 
 async def test_a_restore_that_can_not_be_recorded_does_not_run(sessions, node, stored, monkeypatch):

@@ -72,9 +72,8 @@ the data it shows is refused to them.
 ## Screens for administrators that await a home (#24383)
 
 The server's rule decides: these are for administrators (`admin` or `superadmin`, the same two roles on both sides),
-because the data they show is refused to everybody else. The project page also calls a few routes that ask only for a
-sign-in. Their route records say `meta.admin`, and no menu, tab or link offers them to anybody else. Whether any of
-them should answer ordinary users is a separate decision, made route by route.
+because the data they show is theirs. Their route records say `meta.admin`, and no menu, tab or link offers them to
+anybody else.
 
 | Screens | Routes they call |
 |---|---|

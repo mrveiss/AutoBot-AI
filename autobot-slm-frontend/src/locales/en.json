@@ -261,6 +261,14 @@
     "restoreStartedButNotListed": "The restore was started, but the lists could not be read again.",
     "restores": {
       "announce": "Restore of backup {backup} to {node} has ended: {state}.",
+      "code": {
+        "errored": "The restore ended with an error; the SLM's log says why",
+        "node_gone": "The node to restore to is not registered any more",
+        "restarted": "The server was restarted while this restore was running. Whether Redis was stopped or its data replaced was not recorded: check the node",
+        "running": "Restore is running",
+        "stopped": "The server stopped while this restore was running. Check the node",
+        "unrecorded": "This restore ended, but its result could not be recorded. The SLM's log says how it ended"
+      },
       "empty": "No restore has been started yet.",
       "ended": "Ended {time}",
       "loading": "Reading the restores...",

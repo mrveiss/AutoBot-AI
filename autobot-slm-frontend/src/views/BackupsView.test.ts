@@ -450,6 +450,18 @@ describe('BackupsView: actions, and work that ends later (#24267, #24387)', () =
     expect(shown).not.toContain(en.backupsView.restores.state.running)
   })
 
+  it.each([
+    ['restarted', en.backupsView.restores.code.restarted],
+    ['a-code-this-page-does-not-know', 'stored message'],
+    [null, 'stored message'],
+  ])('words a restore with the code %s, and shows the stored message without a known one', async (code, text) => {
+    server({ restores: [{ ...restoreRecord('interrupted', 'stored message'), code }] })
+    const shown = (await openPage()).get('[data-testid="restore"]').text()
+
+    expect(shown).toContain(text)
+    expect(shown.includes('stored message')).toBe(text === 'stored message')
+  })
+
   it('tells restores that could not be read from none', async () => {
     const { state } = server()
     state.listFails = true

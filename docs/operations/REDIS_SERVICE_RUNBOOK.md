@@ -1003,8 +1003,9 @@ does not get all of it. Do not copy `dump.rdb` after a `BGSAVE` and a pause: the
 
 ```bash
 # Create an on-demand backup and receive it here, readable by you only
-(umask 077; ssh -i ~/.ssh/autobot_key autobot@<database-ip> "sudo /usr/local/bin/redis_dump.sh --out=-" \
-  > backups/redis/manual/dump-$(date +%Y%m%d_%H%M%S).rdb) || echo "BACKUP FAILED: delete the empty file"
+name=backups/redis/manual/dump-$(date +%Y%m%d_%H%M%S).rdb
+(umask 077; ssh -i ~/.ssh/autobot_key autobot@<database-ip> "sudo /usr/local/bin/redis_dump.sh --out=-" > "$name.partial" \
+  && mv "$name.partial" "$name") || echo "BACKUP FAILED: $name.partial is not a backup"
 ```
 
 ### Recovery Procedures

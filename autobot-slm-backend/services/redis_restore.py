@@ -47,6 +47,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from services.backup_checksum import backup_file_checksum
 from services.backup_file import BACKUP_NOT_ON_SERVER, BACKUP_UNREADABLE, file_on_server
+from services.backup_jobs import RestoreDone
 from services.backup_ssh import COMMAND_TIMED_OUT, run_command, scp_upload_command, ssh_base_command, systemctl_redis
 from services.redis_cli_auth import config_get_values, redis_cli_auth
 from services.redis_restore_aof import AppendOnlyPlan, build_append_only, read_append_only_plan, restored_mark_problem
@@ -130,7 +131,11 @@ async def restore_redis_backup(backup: "Backup", node: "Node", storage_dir: Path
         except Exception:
             logger.exception("Restore of backup %s failed before Redis was stopped", backup.backup_id)
             return False, "Restore operation failed. Redis was not stopped and its data is unchanged"
-        success, message = await _switch_over(ssh, files)
+        try:
+            success, message = await _switch_over(ssh, files)
+        except RestoreDone as done:  # a success that ends in a cancel says the same remarks
+            done.args = (f"{done}{held}{note}",)
+            raise
         return success, f"{message}{held if success else ''}{note}"
 
 
@@ -385,9 +390,13 @@ async def _switch_over(ssh: _SshTarget, files: RestoreFiles) -> Tuple[bool, str]
             raise
         return False, f"{reason}. {outcome}"
     logger.info("Restore completed on %s", ssh.host)  # before the cleanup: the runbook takes its absence for unfinished
+    done = _Outcome(files, files.kept, _RUNNING, status.strip(), restored=True).text()
     if files.append_only:  # after the try: a cancel here no longer undoes a restore that was verified
-        await _remove_own_copy(ssh, tree=files.workdir)
-    return True, _Outcome(files, files.kept, _RUNNING, status.strip(), restored=True).text()
+        try:
+            await _remove_own_copy(ssh, tree=files.workdir)
+        except asyncio.CancelledError as cancelled:
+            raise RestoreDone(done) from cancelled
+    return True, done
 
 
 async def _stop_redis_for_restore(ssh: _SshTarget) -> None:

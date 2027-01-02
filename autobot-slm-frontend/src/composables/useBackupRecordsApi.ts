@@ -20,6 +20,8 @@ export interface RestoreRecord {
   state: 'running' | 'succeeded' | 'failed' | 'interrupted'
   /** What the restore said; it can name paths on the node. */
   message: string
+  /** Set when the message is one of the server's fixed sentences, which the page can then word itself. */
+  code?: string | null
   started_at: string
   ended_at: string | null
 }
