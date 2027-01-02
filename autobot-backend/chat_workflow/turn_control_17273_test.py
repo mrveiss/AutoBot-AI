@@ -232,7 +232,8 @@ async def test_a_real_asgi_disconnect_reaches_the_llm_call(monkeypatch, drop_che
     await eventually(lambda: fake.llm_cancelled is True)
 
     assert fake.tool_dispatches == 0
-    assert not turn_control.has_active_turn("s-asgi")
+    # The server's cancel cuts the consumer's wait, so the turn stays registered until its teardown ends (#16805).
+    await eventually(lambda: not turn_control.has_active_turn("s-asgi"))
 
 
 class _LegacyStream:

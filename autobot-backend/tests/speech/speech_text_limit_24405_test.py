@@ -19,6 +19,7 @@ from api.voice import TranscriptionFailed, _drop_silence_hallucination
 from api.voice import router as voice_router
 from api.voice_stream import router as stream_router
 from auth_middleware import check_admin_permission, get_current_user
+from autobot_shared.api_routing.router_routes import effective_routes
 from services import speech_output
 from services.ai_line_enforcement import Outcome
 from services.realtime_mcp_bridge import RealtimeMCPBridge, _ToolEntry
@@ -179,7 +180,7 @@ def _heard(client) -> None:
 
 def test_every_route_that_has_text_is_covered() -> None:
     covered = {path for _, path, *_ in ENTRIES}
-    assert {route.path for route in voice_router.routes} == covered | NO_TEXT
+    assert {mounted.path for mounted in effective_routes(voice_router)} == covered | NO_TEXT
 
 
 @pytest.mark.parametrize("role, path, sent, action, outcome, extra", ENTRIES)

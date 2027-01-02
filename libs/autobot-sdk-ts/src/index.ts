@@ -32,6 +32,7 @@ export type {
   KnowledgeAddResult,
   KnowledgeEntries,
   KnowledgeEntry,
+  KnowledgeIndexRunStatus,
   KnowledgeSearchResult,
   KnowledgeStats,
   Session,
