@@ -283,6 +283,7 @@ async def test_the_run_is_started_only_after_it_is_stored() -> None:
     commits_at_start: list[int] = []
     runner = MagicMock(
         is_busy=AsyncMock(return_value=False),
+        waits_for_provider=AsyncMock(return_value=False),
         trigger_manual=AsyncMock(return_value=(SimpleNamespace(id=uuid.uuid4()), {"agent_id": "a1"})),
         dispatch_run=MagicMock(side_effect=lambda *_: commits_at_start.append(session.commits)),
     )
