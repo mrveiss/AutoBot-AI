@@ -8,7 +8,6 @@ Terminal completion service using bash compgen for authentic completion.
 
 import asyncio
 import os
-import shlex
 from dataclasses import dataclass
 from typing import List
 
@@ -17,6 +16,12 @@ from autobot_shared.ssot_config import config
 from autobot_shared.subprocess_reap import communicate_or_kill
 
 logger = get_logger(__name__)
+
+# Constant scripts: the typed word is only ever "$1", never part of the script text.
+# None of these compgen actions expands its word (``-W`` would; it is not used here).
+_COMMAND_SCRIPT = 'compgen -A alias -A builtin -A command -- "$1" 2>/dev/null'
+_VARIABLE_SCRIPT = 'compgen -v -- "$1" 2>/dev/null'
+_PATH_SCRIPT = 'compgen -f -- "$1" 2>/dev/null'
 
 
 @dataclass
@@ -90,23 +95,17 @@ class TerminalCompletionService:
 
     async def _complete_commands(self, prefix: str, env: dict) -> List[str]:
         """Complete commands using compgen."""
-        safe_prefix = shlex.quote(prefix)
-        cmd = f"compgen -A alias -A builtin -A command -- {safe_prefix} 2>/dev/null"
-        return await self._run_compgen(cmd, env)
+        return await self._run_compgen(_COMMAND_SCRIPT, prefix, env)
 
     async def _complete_env_vars(self, prefix: str, env: dict) -> List[str]:
         """Complete environment variable names."""
-        safe_prefix = shlex.quote(prefix)
-        cmd = f"compgen -v -- {safe_prefix} 2>/dev/null"
-        completions = await self._run_compgen(cmd, env)
+        completions = await self._run_compgen(_VARIABLE_SCRIPT, prefix, env)
         return ["$" + c for c in completions]
 
     async def _complete_paths(self, prefix: str, cwd: str) -> List[str]:
         """Complete file and directory paths."""
         expanded_prefix = os.path.expanduser(prefix)
-        safe_prefix = shlex.quote(expanded_prefix)
-        cmd = f"compgen -f -- {safe_prefix} 2>/dev/null"
-        completions = await self._run_compgen(cmd, {"HOME": config.home}, cwd)
+        completions = await self._run_compgen(_PATH_SCRIPT, expanded_prefix, {"HOME": config.home}, cwd)
 
         result = []
         for c in completions:
@@ -117,11 +116,17 @@ class TerminalCompletionService:
                 result.append(c)
         return result
 
-    async def _run_compgen(self, cmd: str, env: dict, cwd: str | None = None) -> List[str]:
-        """Run compgen command and return results."""
+    async def _run_compgen(self, script: str, word: str, env: dict, cwd: str | None = None) -> List[str]:
+        """Run a compgen script with *word* as its one positional argument."""
         try:
-            proc = await asyncio.create_subprocess_shell(
-                f"bash -c '{cmd}'",
+            proc = await asyncio.create_subprocess_exec(
+                "bash",
+                "--norc",
+                "--noprofile",
+                "-c",
+                script,
+                "bash",  # $0
+                word,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 env=env,

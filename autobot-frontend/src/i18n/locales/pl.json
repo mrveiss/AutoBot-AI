@@ -815,6 +815,8 @@
     "confirmDeleteVoice": "Usunąć głos „{name}”?",
     "languageVoicesActive": "Skonfigurowano głosy specyficzne dla języka {count}",
     "confirmDeleteVoiceTitle": "Usuń profil głosu",
+    "voiceNotOffered": "Ten głos nie jest dla ciebie dostępny, dlatego używany jest głos domyślny.",
+    "speechNotPermitted": "Twoje konto nie ma uprawnień do korzystania z mowy.",
     "tapToEnableAudio": "Dotknij dowolnego miejsca, aby włączyć odtwarzanie dźwięku",
     "speech": {
       "url": "link",
@@ -1103,7 +1105,9 @@
         "aiDetected": "Wykryto sztuczną inteligencję",
         "noData": "Brak danych do analizy międzyjęzykowej. Kliknij opcję Pełne skanowanie, aby przeprowadzić analizę.",
         "scanFailed": "Analiza międzyjęzykowa nie powiodła się.",
-        "scanLost": "Analiza międzyjęzykowa nie została ukończona: nie udało się znaleźć ani odczytać jej stanu. Uruchom ją ponownie."
+        "scanLost": "Analiza międzyjęzykowa nie została ukończona: nie udało się znaleźć ani odczytać jej stanu. Uruchom ją ponownie.",
+        "incomplete": "Porównanie semantyczne jest niepełne: {reasons}",
+        "sectionUnread": "Nie udało się odczytać „{section}”."
       },
       "bugPrediction": {
         "title": "Analiza przewidywania błędów",
@@ -1365,6 +1369,12 @@
         "complexity": "Złożoność",
         "maintainability": "Łatwość utrzymania",
         "documentation": "Dokumentacja"
+      }
+    },
+    "sources": {
+      "form": {
+        "credentialRefused": "Wybranych danych uwierzytelniających nie można użyć dla tego źródła.",
+        "saveFailed": "Zapisywanie nie powiodło się: {error}"
       }
     }
   },
@@ -4479,6 +4489,9 @@
       "severity": "Powaga",
       "unavailable": "Zasady ustaleń niedostępne — skanowanie nie może zostać udostępnione.",
       "forbidden": "Nie masz uprawnień do skanowania tego projektu."
+    },
+    "repo": {
+      "credentialRefused": "Wybranych danych uwierzytelniających nie można użyć dla tego źródła."
     }
   },
   "admin": {
@@ -5107,6 +5120,15 @@
       "empty": "Nie ma jeszcze nagrań.",
       "emptyHint": "Prześlij plik audio lub wideo, aby rozpocząć transkrypcję.",
       "viewTranscript": "Zobacz transkrypcję",
+      "progress": {
+        "label": "Postęp przetwarzania",
+        "stage": {
+          "reading": "Odczytywanie dźwięku",
+          "separating": "Rozdzielanie mówców",
+          "transcribing": "Transkrybowanie",
+          "saving": "Zapisywanie"
+        }
+      },
       "status": {
         "pending": "Oczekuje",
         "processing": "W toku",

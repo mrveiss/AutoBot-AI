@@ -20,11 +20,19 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from autobot_shared.llm_provider_names import (
+    ProviderRefusal,
+    ProviderRefused,
+    raised_refusal,
+    shown_name,
+    shown_refusal,
+)
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_hosted_models import HOSTED_PROVIDER_DEFAULT_MODELS, hosted_default_model
 from llm_shared.fallback_chain import get_fallback_chain_manager
 from llm_shared.models import LLMRequest
 from llm_shared.provider_degradation import AllCredentialsNeedReauthError
+from llm_shared.provider_ownership import ProviderOwnership
 from llm_shared.run_credentials import get_run_credentials
 from services.llm_fallback_chain import resolve_attempt_provider
 from services.llm_provider_switch import (
@@ -207,6 +215,25 @@ async def _held_route(store: SwitchStore, unswitched: DefaultRoute) -> DefaultRo
     return DefaultRoute(tied, unswitched.model_name, tied, frozenset([tied]), held_message=_tied_unavailable(tied))
 
 
+async def _named_route(
+    registry: Any, fallbacks: Any, unswitched: DefaultRoute, conversation_id: str | None
+) -> DefaultRoute:
+    """A request that chose a provider: as asked, unless that one is not registered and an operator wrote a
+    fallback chain from it. With no usable hop it stays as asked, and selection refuses it with the reason."""
+    if not isinstance(registry, ProviderOwnership):
+        return unswitched
+    pinned = registry.get_conversation_provider_name(conversation_id) if conversation_id else None
+    chosen = registry.current_name(unswitched.provider_name or pinned)
+    if not chosen or registry.can_reach(chosen) or registry.held_reason(chosen):
+        return unswitched
+    model = unswitched.model_name or _model_of_default_chain(registry, fallbacks, chosen)
+    for name, hop_model in _configured_hops(fallbacks, chosen, model):
+        if await _available(registry, name):
+            logger.warning("Provider %s is not registered; using the operator's fallback %s", shown_name(chosen), name)
+            return DefaultRoute(name, hop_model)
+    return unswitched
+
+
 async def default_route(
     store: SwitchStore,
     registry: Any,
@@ -222,7 +249,7 @@ async def default_route(
     if isinstance(provider_name, TiedProvider):
         return await _held_route(store, unswitched)
     if provider_name or _chosen_elsewhere(registry, conversation_id):
-        return unswitched
+        return await _named_route(registry, fallbacks, unswitched, conversation_id)
     try:
         switch = await store.load()
     except SwitchStoreUnavailable as exc:
@@ -317,14 +344,23 @@ def refused_turn(refusal: ProviderTurnRefused, stream_callback: Any) -> dict:
 
 def llm_failure_text(exc: BaseException) -> str:
     """What a failed model call of a turn tells the user: a refusal's own reason, else the generic line."""
-    return str(exc) if isinstance(exc, ProviderTurnRefused) else "LLM error: Request failed"
+    if isinstance(exc, ProviderTurnRefused):
+        return str(exc)
+    return raised_refusal(exc) or "LLM error: Request failed"
 
 
 def user_error_text(error: str) -> str:
-    """The switch's own failure as written, else the generic retry message."""
+    """A provider refusal or the switch's own failure as written, else the generic retry message."""
+    if shown := shown_refusal(error):
+        return shown
     if error.startswith("The language model provider"):
         return error
     return "I encountered an error processing your message. Please try again."
+
+
+def stream_failure(reason: str) -> RuntimeError:
+    """What a stream raises for *reason*: typed when it is a provider refusal, so the person can be shown it."""
+    return ProviderRefused(reason) if isinstance(reason, ProviderRefusal) else RuntimeError(reason)
 
 
 class PinnedProviderChat:

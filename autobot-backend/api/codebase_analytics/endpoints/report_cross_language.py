@@ -162,6 +162,10 @@ def _findings(analysis: Dict[str, Any]) -> List[str]:
     return lines + _severity_summary(analysis["statistics"])
 
 
+def _incomplete_note(reasons: List[str]) -> str:
+    return f" **The semantic comparison is incomplete:** {'; '.join(reasons)}." if reasons else ""
+
+
 def _section(body: List[str], total_patterns: int = 0) -> CrossLanguageSection:
     head = [
         "## 🌐 Cross-Language Pattern Analysis",
@@ -180,6 +184,7 @@ async def stored_section(source_id: str) -> CrossLanguageSection:
         if analysis is None:
             return _section([problem or _NONE_STORED, ""])
         dated = f"Analysis of {analysis['scan_timestamp']}."
+        dated += _incomplete_note(analysis.get("incomplete") or [])
         notice = [problem + " The results below are from an earlier run.", ""] if problem else []
         return _section([*notice, dated, "", *_findings(analysis)], analysis["statistics"]["total_patterns"])
     except Exception as exc:

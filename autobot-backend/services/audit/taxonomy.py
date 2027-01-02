@@ -144,6 +144,7 @@ class AuditAction(str, Enum):
     PASSWORD_RESET = "password.reset"  # nosec B105  # pragma: allowlist secret -- an action name
     SSO_LINK = "sso.link"
     SSO_UNLINK = "sso.unlink"
+    SSO_CONFIG_RESEAL = "sso.config_reseal"  # #20744: one provider field re-sealed under the current root key
     USER_ACTIVATE = "user.activate"
     USER_DEACTIVATE = "user.deactivate"
     USER_PLATFORM_ADMIN_CHANGE = "user.platform_admin_change"  # #20670: the platform-admin flag was granted or revoked
@@ -177,6 +178,7 @@ class AuditAction(str, Enum):
     CONVERSATION_FILE_CLEANUP = "conversation_file.cleanup"
     DATA_STORAGE_CLEANUP = "data_storage.cleanup"  # #23984: an admin removes stored reports, scans or old backups
     CONVERSATION_FILE_CLEANUP_RESET = "conversation_file.cleanup_reset"
+    TASK_MEMORY_CLEANUP = "task_memory.cleanup"  # #16248: an admin removes old memory entries
     # #21123: older agent-written files are charged to the owners of their conversations, on an approved request
     CONVERSATION_FILE_QUOTA_OWNER_PROPOSED = "conversation_file.quota_owner_proposed"
     CONVERSATION_FILE_QUOTA_OWNER_ASSIGN = "conversation_file.quota_owner_assign"
@@ -184,6 +186,7 @@ class AuditAction(str, Enum):
     CONVERSATION_FILE_GONE_CHAT_PROPOSED = "conversation_file.gone_chat_proposed"
     CONVERSATION_FILE_GONE_CHAT_CLEANUP = "conversation_file.gone_chat_cleanup"
     CODE_SOURCE_RUN_RECORD_CLEANUP = "code_source.run_record_cleanup"  # #21417: approved run-record removal
+    CODE_INDEX_LEGACY_REMOVAL = "code_source.legacy_index_removal"  # #24434: approved removal, old code collection
     CODE_SOURCE_GRAPH_CLEANUP = "code_source.graph_cleanup"  # #23514: approved removal of a deleted source's graph
     WORKFLOW_GRANT_REMAP_PROPOSED = (
         "workflow.grant_remap_proposed"  # #22180: username-keyed grants proposed for a rewrite

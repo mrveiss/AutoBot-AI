@@ -353,7 +353,10 @@ class CognitionSeeder:
         """
         if not await self._ensure_initialized():
             return []
+        return await asyncio.to_thread(self._read_seed_status)  # every store call below blocks (#24364)
 
+    def _read_seed_status(self) -> List[SeedStatus]:
+        """The blocking reads of :meth:`get_seed_status`."""
         statuses: List[SeedStatus] = []
         try:
             all_collections = self._client.list_collections()

@@ -251,7 +251,9 @@
       },
       "crossLanguage": {
         "scanFailed": "הניתוח בין השפות נכשל.",
-        "scanLost": "הניתוח בין השפות לא הסתיים: לא ניתן למצוא או לקרוא את מצבו. הפעילו אותו שוב."
+        "scanLost": "הניתוח בין השפות לא הסתיים: לא ניתן למצוא או לקרוא את מצבו. הפעילו אותו שוב.",
+        "incomplete": "ההשוואה הסמנטית חלקית: {reasons}",
+        "sectionUnread": "לא ניתן היה לקרוא את „{section}”."
       }
     },
     "views": {
@@ -321,6 +323,12 @@
     },
     "truncation": {
       "showingOf": "מוצגים {shown} מתוך {total}"
+    },
+    "sources": {
+      "form": {
+        "credentialRefused": "לא ניתן להשתמש בפרטי הגישה שנבחרו עבור מקור זה.",
+        "saveFailed": "השמירה נכשלה: {error}"
+      }
     }
   },
   "knowledge": {
@@ -1111,6 +1119,8 @@
   },
   "voice": {
     "confirmDeleteVoiceTitle": "מחיקת פרופיל קול",
+    "voiceNotOffered": "הקול הזה אינו זמין לך, לכן נעשה שימוש בקול ברירת המחדל.",
+    "speechNotPermitted": "לחשבון שלך אין הרשאה להשתמש בדיבור.",
     "tapToEnableAudio": "הקש בכל מקום כדי להפעיל את השמעת האודיו",
     "speech": {
       "url": "קישור",
@@ -1768,6 +1778,9 @@
       "severity": "חומרה",
       "unavailable": "מדיניות הממצאים אינה זמינה — לא ניתן להציע סריקה.",
       "forbidden": "אין לך הרשאה לסרוק פרויקט זה."
+    },
+    "repo": {
+      "credentialRefused": "לא ניתן להשתמש בפרטי הגישה שנבחרו עבור מקור זה."
     }
   },
   "admin": {
@@ -2293,6 +2306,15 @@
       "empty": "אין עדיין הקלטות.",
       "emptyHint": "העלו קובץ שמע או וידאו כדי להתחיל בתמלול.",
       "viewTranscript": "הצגת התמלול",
+      "progress": {
+        "label": "התקדמות העיבוד",
+        "stage": {
+          "reading": "קריאת השמע",
+          "separating": "הפרדת הדוברים",
+          "transcribing": "תמלול",
+          "saving": "שמירה"
+        }
+      },
       "status": {
         "pending": "ממתין",
         "processing": "בעיבוד",

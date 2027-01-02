@@ -54,6 +54,7 @@ from ..services.controls_service import ControlsService
 from ..services.work_item_queue import has_pending_work
 from .adapter_dispatch import _dispatch_adapter
 from .auth_failure import pause_after_auth_failure
+from .controlled_runner import ControlledRunner
 from .dispatch_gate import dispatch_block_reason, note_refused_wake, require_dispatchable
 
 # Aliased to the name `_run_adapter` already calls (#17726). Renaming the call
@@ -61,8 +62,8 @@ from .dispatch_gate import dispatch_block_reason, note_refused_wake, require_dis
 # guard, and refactoring it is not this change.
 from .replay_recording import record_run_for_replay as _record_run_for_replay
 from .run_context import enrich_run_context
-from .run_resume import requeue_run_for_resume
-from .run_status import RunSuperseded, latest_run_in, mark_running
+from .run_resume import requeue_run_for_resume, wait_for_provider
+from .run_status import RunSuperseded, mark_running, rate_limited_run_of
 from .run_workspace import acquire_run_workspace, release_run_workspace, release_workspace_best_effort
 from .schedule_members import agent_due_members, drop_unschedulable_member, record_tick, reschedule_after_start
 
@@ -87,7 +88,7 @@ _IDLE_WAKE_KEY_PREFIX = "llc:heartbeat:idle:"
 _IDLE_WAKE_TTL_SECONDS = env_float_clamped("AUTOBOT_LLC_HEARTBEAT_IDLE_WAKE_TTL_SECONDS", 604800.0, min_v=60.0)
 
 
-class LLCHeartbeatScheduler:
+class LLCHeartbeatScheduler(ControlledRunner):
     """Cron-driven heartbeat dispatcher backed by a Redis sorted set.
 
     Instantiate once and call ``start()`` inside the application lifespan.
@@ -114,8 +115,6 @@ class LLCHeartbeatScheduler:
             return
         self._running = True
         await self._repopulate_schedule()
-        # GH#8494: assign to self._poll_task so the reference is held and GC cannot
-        # collect the task while the scheduler is running.
         self._poll_task = asyncio.create_task(self._poll_loop(), name="heartbeat-scheduler")
         logger.info("LLCHeartbeatScheduler started")
 
@@ -236,6 +235,7 @@ class LLCHeartbeatScheduler:
                 await self._dispatch_due()
             except Exception:
                 logger.exception("Heartbeat poll error")
+            await self._run_after_poll()
             await asyncio.sleep(_POLL_INTERVAL)
 
     async def _dispatch_due(self) -> None:
@@ -312,12 +312,12 @@ class LLCHeartbeatScheduler:
             await self._reschedule(agent_id, cron_expr, redis)
             return True, None
 
-        # Check for an active rate-limited run to resume.
         rate_limited_run = await self._find_rate_limited_run(session, agent_id)
+        if rate_limited_run is not None and await wait_for_provider(redis, _SCHEDULE_KEY, rate_limited_run):
+            return True, None
 
-        # #17726: a wake with nothing to do must not cost a run row, an adapter call or a
-        # model invocation. A rate-limited run is resumed regardless: it already holds a
-        # checked-out item, so its work exists by definition.
+        # #17726: a wake with nothing to do must not cost a run row, an adapter call or a model
+        # invocation. A rate-limited run is resumed regardless: it already holds a checked-out item.
         if rate_limited_run is None and not await self._has_pending_work(session, agent):
             await self._record_idle_wake(agent_id, redis)
             await self._reschedule(agent_id, cron_expr, redis)
@@ -417,8 +417,8 @@ class LLCHeartbeatScheduler:
             logger.warning("Could not record idle wake for agent %s", agent_id, exc_info=True)
 
     async def _find_rate_limited_run(self, session: AsyncSession, agent_id: str) -> Optional[LLCHeartbeatRun]:
-        """Return the most recent ``rate_limited`` run for *agent_id*, or None."""
-        return await latest_run_in(session, agent_id, (LLCRunStatus.RATE_LIMITED.value,))
+        """Return the ``rate_limited`` run *agent_id* waits for or resumes, or None."""
+        return await rate_limited_run_of(session, agent_id)
 
     # ------------------------------------------------------------------
     # Manual trigger (called from API)

@@ -30,7 +30,7 @@ from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
 
-from .failover_policy import hold_seconds, locality_allows, marks_provider_wide, may_fail_over
+from .failover_policy import hold_seconds, hop_can_be_sent, locality_allows, marks_provider_wide, may_fail_over
 from .fallback_chain import FallbackHop, get_fallback_chain_manager
 from .fallback_events import emit_fallback_event
 from .headroom_routing import exhausted_window
@@ -436,7 +436,9 @@ class ModelFallbackCoordinator:
         model, owner = run.model, run.provider
         while (hop := manager.get_next_hop(model, owner)) is not None and hop.model.lower() not in tried:
             tried.add(hop.model.lower())
-            allowed = locality_allows(from_provider, hop.provider, operator_configured=hop.operator_configured)
+            allowed = hop_can_be_sent(hop.model, hop.provider) and locality_allows(
+                from_provider, hop.provider, operator_configured=hop.operator_configured
+            )
             if allowed and not (hop.provider and await store.is_degraded(hop.provider, hop.model)):
                 if (overflow := _window_overflow(run.request, hop.model)) is None:
                     return hop
@@ -523,7 +525,9 @@ class ModelFallbackCoordinator:
             visited, model, owner = set(chain_tried), current_model, provider
             while (nxt := manager.get_next_hop(model, owner)) is not None and nxt.model not in visited:
                 visited.add(nxt.model)
-                permitted = locality_allows(provider, nxt.provider, operator_configured=nxt.operator_configured)
+                permitted = hop_can_be_sent(nxt.model, nxt.provider) and locality_allows(
+                    provider, nxt.provider, operator_configured=nxt.operator_configured
+                )
                 if permitted and (nxt.provider is None or await exhausted_window(nxt.provider) is None):
                     raise _PreemptiveSwitch(provider, entry.window, nxt.model, nxt.provider, nxt.operator_configured)
                 model, owner = nxt.model, nxt.provider

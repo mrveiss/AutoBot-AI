@@ -9,6 +9,7 @@ Single-sourced so ``services/knowledge/code_indexer.py`` (#13469) and
 name nodes the same way instead of maintaining incompatible schemes.
 """
 
+from autobot_shared.code_graph.id_index import SuffixIndexedIds
 from autobot_shared.code_graph.identity import (
     compute_node_id,
     import_from_targets,
@@ -42,6 +43,7 @@ __all__ = [
     "STDLIB_MODULES",
     "ImportContext",
     "ResolvedCall",
+    "SuffixIndexedIds",
     "extract_dotted_callee",
     "is_external_module",
     "resolve_call",

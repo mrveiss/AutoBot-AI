@@ -56,7 +56,7 @@ DOC_GLOBS = ("docs/**/*.md", "*.md", ".github/**/*.yml", ".github/**/*.yaml")
 # Historical records, not instructions. A changelog entry or a finished session
 # handoff describes what someone once ran; nobody copy-pastes from them, and
 # rewriting history to satisfy a mode check would be worse than the mismatch.
-_ARCHIVAL = ("CHANGELOG.md", ".session/")
+_ARCHIVAL = ("CHANGELOG.md", "changelog/v", ".session/")
 
 # Enough to act on without burying the summary — one wrong mode can appear on
 # a hundred lines, as start-services.sh does.

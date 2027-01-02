@@ -22,7 +22,7 @@ from pathlib import Path as PathLib
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query, Request
 
-from api.knowledge_error_mapping import raise_fact_error
+from api.knowledge_error_mapping import raise_fact_error, raise_if_fact_refused
 from api.knowledge_lint_chunks import _fetch_all_chunks  # noqa: F401 -- stays importable from here (#16707)
 from api.quarantine_read_audit import audit_admin_quarantine_read, request_actor, request_person
 from api.schemas_knowledge import (
@@ -42,6 +42,7 @@ from auth_middleware import check_admin_permission, get_auth_middleware
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
+from constants.path_constants import PATH
 from constants.threshold_constants import CategoryDefaults, QueryDefaults
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import scan_fact_keys
@@ -76,11 +77,13 @@ from knowledge.schemas import (
     UpdateFactResponse,
 )
 from knowledge.search_filters import parse_fact_metadata
+from knowledge.source_file import FILE_MISSING, NOT_A_FILE, source_file_state
 from knowledge.write_scope import RESERVED_CATEGORY
 from knowledge_factory import get_or_create_knowledge_base
 from services.knowledge.contradiction_detector import ContradictionDetector, generate_job_id, load_report, store_report
 from services.knowledge.stats_service import fetch_kb_core_stats  # Issue #11554 canonical stats
 from services.knowledge.synthesis_provenance import SynthesisProvenanceLog
+from services.man_page_store import store_page_document
 
 # Set up logging
 logger = get_logger(__name__)
@@ -482,10 +485,11 @@ async def get_health_dashboard(
 
 
 def _create_vectorization_result() -> dict:
-    """Create initial vectorization result structure (Issue #281: extracted)."""
+    """The empty result of a vectorization run (#281)."""
     return {
         "attempted": 0,
         "successful": 0,
+        "kept": 0,  # a person's text stayed: nothing was written
         "failed": 0,
         "skipped": 0,
         "details": [],
@@ -493,16 +497,7 @@ def _create_vectorization_result() -> dict:
 
 
 def _add_vectorization_detail(results: dict, doc_id: str, command: str, status: str, **kwargs) -> None:
-    """
-    Add a detail entry to vectorization results. Issue #620.
-
-    Args:
-        results: Results dict to update
-        doc_id: Document ID
-        command: Command name
-        status: Status string (skipped, failed, success, error)
-        **kwargs: Additional fields (reason, fact_id)
-    """
+    """Add one detail entry (#620): *status* is skipped, failed, success, kept or error."""
     detail = {"doc_id": doc_id, "command": command, "status": status}
     detail.update(kwargs)
     results["details"].append(detail)
@@ -536,30 +531,32 @@ async def _vectorize_single_document(kb, scanner, doc_change: dict, machine_id: 
     file_path = doc_change.get("file_path")
     doc_id = doc_change.get("document_id")
 
-    # Validate required fields
     if not file_path or not command:
         results["skipped"] += 1
         _add_vectorization_detail(results, doc_id, command, "skipped", reason="Missing file_path or command")
         return
 
     try:
-        # Read and validate content
-        content = scanner.read_man_page_content(file_path, command)
+        content = await asyncio.to_thread(scanner.read_man_page_content, file_path, command)  # may run ``man``
 
         if not content or len(content.strip()) < 10:
             results["failed"] += 1
-            _add_vectorization_detail(results, doc_id, command, "failed", reason="Empty or too short content")
+            reason = "Could not read the page" if content is None else "Empty or too short content"
+            _add_vectorization_detail(results, doc_id, command, "failed", reason=reason)
+            if content is not None:  # a failed read is tried again
+                await asyncio.to_thread(scanner.record_without_text, doc_change)
             return
 
-        # Issue #620: Extracted metadata building
         metadata = _build_document_metadata(doc_change, machine_id, len(content))
 
-        # Add to knowledge base
-        kb_result = await kb.add_document(content=content, metadata=metadata, doc_id=doc_id)
+        kb_result = await store_page_document(kb, content, metadata, doc_id)
 
-        if kb_result.get("status") == "success":
-            results["successful"] += 1
-            _add_vectorization_detail(results, doc_id, command, "success", fact_id=kb_result.get("fact_id"))
+        if kb_result.get("status") in ("success", "duplicate", "kept"):  # held: this text, or a person's
+            await asyncio.to_thread(scanner.record_stored, [doc_change])  # only now seen (#24106)
+            kept = kb_result["status"] == "kept"
+            results["kept" if kept else "successful"] += 1
+            detail = "kept" if kept else "success"
+            _add_vectorization_detail(results, doc_id, command, detail, fact_id=kb_result.get("fact_id"))
         else:
             results["failed"] += 1
             _add_vectorization_detail(
@@ -580,7 +577,6 @@ async def _process_vectorization(kb, scanner, result: dict, machine_id: str) -> 
     """Process vectorization for added/updated documents (Issue #281: extracted)."""
     vectorization_results = _create_vectorization_result()
 
-    # Vectorize added and updated documents
     documents_to_vectorize = result["changes"]["added"] + result["changes"]["updated"]
 
     for doc_change in documents_to_vectorize:
@@ -671,7 +667,7 @@ async def scan_host_changes(
 
     logger.info(f"Fast scan starting for {machine_id} (type={scan_type}, auto_vectorize={auto_vectorize})")
 
-    scanner, result = _perform_fast_scan(kb.redis_client, machine_id, scan_type, force)
+    scanner, result = await asyncio.to_thread(_perform_fast_scan, kb.redis_client, machine_id, scan_type, force)
 
     if auto_vectorize:
         result["vectorization"] = await _process_vectorization(kb, scanner, result, machine_id)
@@ -700,15 +696,10 @@ def _check_orphaned_fact(key: str, metadata_str) -> tuple:
     if not file_path:
         return False, False, None
 
-    try:
-        # This is a file-based fact
-        if PathLib(file_path).exists():
-            return True, False, None
-    except (OSError, ValueError) as e:
-        # Invalid path or permission error — treat as orphan
-        logger.warning("Error checking path for %s: %s", key, e)
-
-    # File doesn't exist or path check failed - this is an orphan
+    # #24433: one rule. A web page is not a file; a relative path is read below the project root.
+    state = source_file_state(file_path, PATH.PROJECT_ROOT, outside_root=True)
+    if state != FILE_MISSING:
+        return state != NOT_A_FILE, False, None
     return (
         True,
         True,
@@ -1392,6 +1383,7 @@ def _handle_update_fact_result(result: dict, fact_id: str) -> dict:
         }
 
     message = result.get("message", "Unknown error")
+    raise_if_fact_refused(result)
     raise_fact_error(message, 400 if message == RESERVED_CATEGORY else 500)
 
 
@@ -1408,9 +1400,7 @@ async def update_fact(
     req: Request = None,
 ):
     """
-    Update an existing knowledge base fact.
-
-    Requires admin authentication (#744).
+    Update an existing knowledge base fact (admin only, #744).
 
     Parameters:
     - fact_id: UUID of the fact to update

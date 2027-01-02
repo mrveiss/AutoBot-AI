@@ -13,10 +13,12 @@ Provides endpoints to:
 - Get semantic pattern matches
 
 The read routes serve the last successful analysis of the requested source (#12356), from
-whichever worker answers; see ``utils.cross_language_runs``.
+whichever worker answers; see ``utils.cross_language_runs``. A store that cannot be read is a 503,
+not "no analysis".
 """
 
 import asyncio
+from typing import Any, Awaitable
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
@@ -55,6 +57,20 @@ async def _enqueue(task_id: str, source_id: str, use_llm: bool, use_cache: bool)
         await runs.abandon_analysis(source_id, task_id)
         raise HTTPException(status_code=503, detail=_NOT_STARTED) from None
     await runs.keep_queued(source_id, task_id)
+
+
+async def _read_store(read: Awaitable[Any]) -> Any:
+    """The answer of a run-store read; 503 when the store cannot be read."""
+    try:
+        return await read
+    except Exception as exc:
+        logger.error("Cross-language run store not read: %s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail=_STORE_UNAVAILABLE) from None
+
+
+async def _stored_analysis(source_id: str) -> "dict | None":
+    """The stored analysis the read routes serve, or None when there is none."""
+    return await _read_store(runs.latest_analysis(source_id, strict=True))
 
 
 @router.post("/cross-language/analyze")
@@ -128,6 +144,7 @@ def _summary_of(analysis: dict) -> dict:
             "semantic_matches": len(analysis["pattern_matches"]),
         },
         "performance": analysis["performance"],
+        "incomplete": analysis.get("incomplete", []),  # absent in results stored earlier
     }
 
 
@@ -149,11 +166,8 @@ async def get_cross_language_summary(
     Use POST /cross-language/analyze to trigger a new analysis.
     Issue #12356: Reads only the selected source's cached analysis.
     """
-    analysis = await runs.latest_analysis(source_id)
-    try:
-        running_task_id = await runs.analysis_holder(source_id)
-    except runs.RunStoreUnavailable:
-        running_task_id = None
+    analysis = await _stored_analysis(source_id)
+    running_task_id = await _read_store(runs.analysis_holder(source_id))
     if analysis is None:
         # Return empty status instead of auto-running full analysis
         # Full analysis can take minutes and should only be triggered
@@ -195,7 +209,7 @@ async def get_dto_mismatches(
     Returns mismatches where Python models and TypeScript interfaces differ.
     Issue #12356: Reads only the selected source's cached analysis.
     """
-    analysis = await runs.latest_analysis(source_id)
+    analysis = await _stored_analysis(source_id)
     if analysis is None:
         return JSONResponse(
             {
@@ -232,7 +246,7 @@ async def get_validation_duplications(
     Returns validation rules that exist in both Python and TypeScript.
     Issue #12356: Reads only the selected source's cached analysis.
     """
-    analysis = await runs.latest_analysis(source_id)
+    analysis = await _stored_analysis(source_id)
     if analysis is None:
         return JSONResponse(
             {
@@ -272,7 +286,7 @@ async def get_api_contract_mismatches(
 
     Issue #12356: Reads only the selected source's cached analysis.
     """
-    analysis = await runs.latest_analysis(source_id)
+    analysis = await _stored_analysis(source_id)
     if analysis is None:
         return JSONResponse(
             {
@@ -323,7 +337,7 @@ async def get_semantic_matches(
         limit: Maximum number of matches to return (default: 50)
         source_id: Scope to the selected code source (Issue #12356)
     """
-    analysis = await runs.latest_analysis(source_id)
+    analysis = await _stored_analysis(source_id)
     if analysis is None:
         return JSONResponse(
             {
@@ -376,7 +390,7 @@ async def get_patterns_by_category(
         limit: Maximum patterns to return (default: 100)
         source_id: Scope to the selected code source (Issue #12356)
     """
-    analysis = await runs.latest_analysis(source_id)
+    analysis = await _stored_analysis(source_id)
     if analysis is None:
         return JSONResponse(
             {

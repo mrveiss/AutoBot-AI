@@ -84,3 +84,9 @@ def test_a_retired_key_warns_and_is_never_refused_while_an_unknown_key_still_is(
     env_file.write_text(f"{retired}=/x\n", encoding="utf-8")
     only_retired = det.check_env_drift(str(env_file))
     assert only_retired.retired_keys == [retired] and not only_retired.refused
+
+
+def test_the_redis_on_off_key_is_retired_and_no_longer_declared() -> None:
+    """#23734: Redis is required; an old ``.env`` carrying the key still starts."""
+    assert unknown.is_retired_key("AUTOBOT_REDIS_ENABLED")
+    assert "AUTOBOT_REDIS_ENABLED" not in unknown.declared_env_names()

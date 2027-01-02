@@ -21,12 +21,14 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_mixin import AsyncRedisClientLockedMixin
+from autobot_shared.single_flight import SingleFlight
 from autobot_shared.ssot_constants import TTL_1_HOUR
-from code_intelligence.python_files import ANALYSIS_EXCLUDE_DIRS, discover_files, is_excluded
+from code_intelligence.python_files import ANALYSIS_EXCLUDE_DIRS, is_excluded
+from code_intelligence.shared.process_offload import run_isolated
 
 # #18094: the similarity-threshold triple has one owner (analytics_infrastructure,
 # which analysis_base also imports); it cannot live in shared/analysis_base because
@@ -34,7 +36,6 @@ from code_intelligence.python_files import ANALYSIS_EXCLUDE_DIRS, discover_files
 from code_intelligence.similarity_thresholds import SIMILARITY_MEDIUM
 from knowledge.index_embedding_space import index_embedding_space
 
-from .extractors import PythonPatternExtractor, TypeScriptPatternExtractor
 from .models import (
     APIContractMismatch,
     CrossLangMatch,
@@ -46,6 +47,7 @@ from .models import (
     PatternSeverity,
     ValidationDuplication,
 )
+from .pattern_scan import CrossLanguageScan, CrossLanguageScanResult
 
 logger = get_logger(__name__)
 
@@ -86,6 +88,7 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
         use_llm: bool = True,
         use_cache: bool = True,
         source_id: str | None = None,
+        scan_limit_s: float | None = None,
     ):
         """
         Initialize the detector.
@@ -99,10 +102,12 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
                 embedding-cache key so one project can never read another
                 project's cross-language patterns when they share a fallback
                 ChromaDB path (e.g. AutoBot's own root).
+            scan_limit_s: The caller's own time limit. The file scan stops at it (#22621).
         """
         self.project_root = Path(project_root) if project_root else Path.cwd()
         self.use_llm = use_llm
         self.use_cache = use_cache
+        self.scan_limit_s = scan_limit_s
         space = index_embedding_space(PATTERNS_COLLECTION)  # #18143: the index's model, not the active one
         self.embedding_model = space.model_id
         # Issue #12356: scope tag for chroma metadata/query and embedding cache.
@@ -114,50 +119,51 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
         # real embedding request below still uses ``self.embedding_model``.
         self._embedding_cache_model = f"{space.space_id}::src::{self._source_tag}"
 
-        # Initialize extractors
-        self.python_extractor = PythonPatternExtractor()
-        self.typescript_extractor = TypeScriptPatternExtractor()
-
         # Lazy-loaded resources
         self._chromadb_client = None
         self._chromadb_collection = None
         self._llm_interface = None
         self._embedding_cache = None
 
-        # Thread-safe initialization locks
         self._cache_lock = asyncio.Lock()
-        self._chromadb_lock = asyncio.Lock()
+        self._chromadb_flight: SingleFlight[str, None] = SingleFlight()
 
         # Statistics
         self._cache_hits = 0
         self._cache_misses = 0
         self._embeddings_generated = 0
+        self._failures: Dict[str, None] = {}  # failed ChromaDB and embedding steps, each listed once
+
+    def _note_failure(self, what: str, error: Exception | None = None) -> None:
+        """List a failed step for ``analysis.incomplete``: fixed words and the error's type, never its text."""
+        self._failures[f"{what}: {type(error).__name__}" if error else what] = None
 
     async def _get_chromadb_collection(self):
         """Get or create ChromaDB collection for patterns."""
         if self._chromadb_collection is None:
-            async with self._chromadb_lock:
-                if self._chromadb_collection is None:
-                    try:
-                        from knowledge.backends import get_async_default_client
-
-                        chromadb_path = self.project_root / "data" / "chromadb"
-                        self._chromadb_client = await get_async_default_client(db_path=str(chromadb_path))
-                        self._chromadb_collection = await self._chromadb_client.get_or_create_collection(
-                            name=PATTERNS_COLLECTION,
-                            metadata={
-                                "description": "Cross-language code pattern semantics",
-                                "hnsw:space": "cosine",
-                                "hnsw:construction_ef": 200,
-                                "hnsw:search_ef": 100,
-                                "hnsw:M": 24,
-                            },
-                        )
-                        logger.info("ChromaDB collection '%s' initialized", PATTERNS_COLLECTION)
-                    except Exception as e:
-                        logger.error("Failed to initialize ChromaDB: %s", e)
-                        self._chromadb_collection = None
+            await self._chromadb_flight.run("chroma", self._open_chromadb_collection)
         return self._chromadb_collection
+
+    async def _open_chromadb_collection(self) -> None:
+        try:
+            from knowledge.backends import get_async_default_client
+
+            chromadb_path = self.project_root / "data" / "chromadb"
+            self._chromadb_client = await get_async_default_client(db_path=str(chromadb_path))
+            self._chromadb_collection = await self._chromadb_client.get_or_create_collection(
+                name=PATTERNS_COLLECTION,
+                metadata={
+                    "description": "Cross-language code pattern semantics",
+                    "hnsw:space": "cosine",
+                    "hnsw:construction_ef": 200,
+                    "hnsw:search_ef": 100,
+                    "hnsw:M": 24,
+                },
+            )
+            logger.info("ChromaDB collection '%s' initialized", PATTERNS_COLLECTION)
+        except Exception as e:
+            logger.error("Failed to initialize ChromaDB: %s", e)
+            self._note_failure("ChromaDB unavailable", e)
 
     async def _get_embedding_cache(self):
         """Get embedding cache with thread-safe lazy initialization."""
@@ -264,6 +270,7 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
                 )
             except Exception as e:
                 logger.warning("Batch embedding generation failed: %s", e)
+                self._note_failure("Embedding generation failed", e)
                 fetched = [None] * len(miss_texts)
 
             for idx, text, embedding in zip(miss_indices, miss_texts, fetched):
@@ -272,6 +279,8 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
                     self._embeddings_generated += 1
                     if cache:
                         await cache.put(text, embedding, model=self._embedding_cache_model)
+                else:
+                    self._note_failure("Some patterns got no embedding")
 
         logger.info(
             "Batch generated %d embeddings (%d concurrent)",
@@ -320,92 +329,6 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
         """Check if directory should be skipped (root-relative, #13602)."""
         return is_excluded(path, self.project_root, ANALYSIS_EXCLUDE_DIRS)
 
-    async def _collect_files(self) -> Tuple[List[Path], List[Path], List[Path]]:
-        """Collect files to analyze by language.
-
-        Issue #2655: Fixed Python search dirs — AutoBot uses 'autobot-backend/'
-        at the project root, not 'backend/' or 'src/'.
-        """
-        python_files = []
-        typescript_files = []
-        vue_files = []
-
-        # Issue #2655: Search 'autobot-backend/' (AutoBot layout) as well as the
-        # legacy 'backend/' and 'src/' paths for compatibility with other project layouts.
-        backend_dir = self.project_root / "autobot-backend"
-        legacy_backend_dir = self.project_root / "backend"
-        src_dir = self.project_root / "src"
-        frontend_dir = self.project_root / "autobot-frontend" / "src"
-
-        # Collect Python files
-        for search_dir in [backend_dir, legacy_backend_dir, src_dir]:
-            if search_dir.exists():
-                python_files.extend(discover_files(search_dir, ("*.py",)))
-
-        # Collect TypeScript files
-        if frontend_dir.exists():
-            typescript_files.extend(discover_files(frontend_dir, ("*.ts", "*.tsx", "*.js", "*.jsx")))
-
-            # Collect Vue files separately
-            vue_files.extend(discover_files(frontend_dir, ("*.vue",)))
-
-        return python_files, typescript_files, vue_files
-
-    async def _extract_language_patterns(self, extractor, files: List[Path], cap: int, label: str) -> List[Dict]:
-        """Extract patterns for one language with cap and threading.
-
-        Issue #1217: Caps at `cap` patterns to prevent OOM.
-        Issue #1219: Runs in thread pool to avoid blocking event loop.
-        """
-        patterns = []
-        for file_path in files:
-            if len(patterns) >= cap:
-                logger.info(
-                    "%s pattern cap reached (%d), " "skipping remaining files",
-                    label,
-                    cap,
-                )
-                break
-            try:
-                result = await asyncio.to_thread(extractor.extract_patterns, file_path)
-                patterns.extend(result)
-            except Exception as e:
-                logger.warning(
-                    "Failed to extract patterns from %s: %s",
-                    file_path,
-                    e,
-                )
-        return patterns
-
-    async def _extract_all_patterns(
-        self,
-        python_files: List[Path],
-        typescript_files: List[Path],
-        vue_files: List[Path],
-    ) -> Tuple[List[Dict], List[Dict], List[Dict]]:
-        """Extract patterns from all files (#1217, #1219)."""
-        python_patterns = await self._extract_language_patterns(
-            self.python_extractor,
-            python_files,
-            MAX_PATTERNS_PER_LANGUAGE,
-            "Python",
-        )
-        typescript_patterns = await self._extract_language_patterns(
-            self.typescript_extractor,
-            typescript_files,
-            MAX_PATTERNS_PER_LANGUAGE,
-            "TypeScript",
-        )
-        # Vue shares cap with TypeScript (same language family)
-        vue_cap = MAX_PATTERNS_PER_LANGUAGE - len(typescript_patterns)
-        vue_patterns = await self._extract_language_patterns(
-            self.typescript_extractor,
-            vue_files,
-            max(vue_cap, 0),
-            "Vue",
-        )
-        return python_patterns, typescript_patterns, vue_patterns
-
     async def _find_dto_mismatches(
         self,
         python_patterns: List[Dict],
@@ -431,11 +354,7 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
     def _find_missing_frontend_fields(
         self, name: str, py_dto: Dict, ts_dto: Dict, py_fields: Dict, py_only: set
     ) -> List[DTOMismatch]:
-        """
-        Find fields present in backend but missing from frontend.
-
-        Issue #620.
-        """
+        """Find fields present in backend but missing from frontend (Issue #620)."""
         mismatches = []
         for field_name in py_only:
             mismatches.append(
@@ -455,11 +374,7 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
     def _find_missing_backend_fields(
         self, name: str, py_dto: Dict, ts_dto: Dict, ts_fields: Dict, ts_only: set
     ) -> List[DTOMismatch]:
-        """
-        Find fields present in frontend but missing from backend.
-
-        Issue #620.
-        """
+        """Find fields present in frontend but missing from backend (Issue #620)."""
         mismatches = []
         for field_name in ts_only:
             mismatches.append(
@@ -487,11 +402,7 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
         ts_fields: Dict,
         common_fields: set,
     ) -> List[DTOMismatch]:
-        """
-        Find fields with mismatched optional status between backend and frontend.
-
-        Issue #620.
-        """
+        """Find fields with mismatched optional status between backend and frontend (Issue #620)."""
         mismatches = []
         for field_name in common_fields:
             py_field = py_fields[field_name]
@@ -556,11 +467,7 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
         )
 
     def _group_validations_by_type(self, validations: List[Dict]) -> Dict[str, List[Dict]]:
-        """
-        Group validation patterns by their validation type.
-
-        Issue #620.
-        """
+        """Group validation patterns by their validation type (Issue #620)."""
         by_type: Dict[str, List[Dict]] = {}
         for v in validations:
             vtype = v.get("validation_type", "custom")
@@ -868,6 +775,8 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
             except Exception as individual_error:
                 logger.debug("Failed to store pattern %s: %s", pattern["id"], individual_error)
 
+        if len(stored_patterns) < len(patterns):
+            self._note_failure("ChromaDB did not store every pattern")
         self._log_individual_insert_result(stored_patterns, patterns)
         return stored_patterns
 
@@ -984,6 +893,7 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
                 matches.extend(self._process_query_results(results, py_p, ts_pattern_lookup))
             except Exception as e:
                 logger.warning("Query failed for pattern %s: %s", py_p["id"], e)
+                self._note_failure("ChromaDB query failed", e)
 
         return matches
 
@@ -1038,27 +948,20 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
         except Exception as e:
             logger.warning("Failed to cache results: %s", e)
 
-    async def _collect_and_log_files(self, analysis: CrossLanguageAnalysis) -> tuple[list, list, list]:
-        """
-        Collect files and update analysis counts.
-
-        Issue #620.
-
-        Returns:
-            Tuple of (python_files, typescript_files, vue_files)
-        """
-        python_files, typescript_files, vue_files = await self._collect_files()
-        analysis.python_files_analyzed = len(python_files)
-        analysis.typescript_files_analyzed = len(typescript_files)
-        analysis.vue_files_analyzed = len(vue_files)
-
+    async def _scan_tree(self, analysis: CrossLanguageAnalysis) -> CrossLanguageScanResult:
+        """Collect the files and extract their patterns outside this process (#22621), and record the counts."""
+        init = {"project_root": str(self.project_root), "pattern_cap": MAX_PATTERNS_PER_LANGUAGE}
+        deadline = None if self.scan_limit_s is None else time.time() + self.scan_limit_s
+        scan = await run_isolated(CrossLanguageScan, init, "scan", deadline)
+        if scan.timed_out:
+            raise TimeoutError(f"the file scan did not finish within {self.scan_limit_s:.0f}s")
+        analysis.python_files_analyzed = scan.python_files
+        analysis.typescript_files_analyzed = scan.typescript_files
+        analysis.vue_files_analyzed = scan.vue_files
         logger.info(
-            "Found %d Python, %d TypeScript, %d Vue files",
-            len(python_files),
-            len(typescript_files),
-            len(vue_files),
+            "Found %d Python, %d TypeScript, %d Vue files", scan.python_files, scan.typescript_files, scan.vue_files
         )
-        return python_files, typescript_files, vue_files
+        return scan
 
     async def _find_all_mismatches(
         self,
@@ -1077,6 +980,8 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
 
         if self.use_llm:
             analysis.pattern_matches = await self._find_semantic_matches(python_patterns, all_ts_patterns)
+        else:
+            self._note_failure("Semantic comparison not run")
 
     async def _run_pattern_detection(self, analysis: CrossLanguageAnalysis) -> tuple[list, list]:
         """
@@ -1085,14 +990,9 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
         Returns:
             Tuple of (python_patterns, all_ts_patterns)
         """
-        python_files, typescript_files, vue_files = await self._collect_and_log_files(analysis)
-
-        (
-            python_patterns,
-            typescript_patterns,
-            vue_patterns,
-        ) = await self._extract_all_patterns(python_files, typescript_files, vue_files)
-        all_ts_patterns = typescript_patterns + vue_patterns
+        scan = await self._scan_tree(analysis)
+        python_patterns = scan.python_patterns
+        all_ts_patterns = scan.typescript_patterns + scan.vue_patterns
 
         logger.info(
             "Extracted %d Python, %d TypeScript/Vue patterns",
@@ -1155,6 +1055,7 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
         try:
             # Run pattern detection and mismatch finding
             python_patterns, all_ts_patterns = await self._run_pattern_detection(analysis)
+            analysis.incomplete.extend(self._failures)  # before the result is cached
 
             # Convert to CrossLanguagePattern objects
             self._convert_to_cross_language_patterns(python_patterns + all_ts_patterns, analysis)
@@ -1179,6 +1080,6 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
 
         except Exception as e:
             logger.error("Analysis failed: %s", e, exc_info=True)
-            analysis.errors.append(str(e))
+            analysis.errors.append(f"Analysis failed: {type(e).__name__}")
 
         return analysis

@@ -110,6 +110,8 @@ async def _get_pool() -> ProcessPoolExecutor | None:
     """Lazily create the shared pool; ``None`` means run in-thread instead."""
     global _pool, _pool_unavailable_reason
 
+    if multiprocessing.current_process().daemon:
+        return None  # a Celery worker process: it may start no children, and it is apart from the API already (#22612)
     if _pool is not None:
         return _pool
     if _pool_unavailable_reason is not None:

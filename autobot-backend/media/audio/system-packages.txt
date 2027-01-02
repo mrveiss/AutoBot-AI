@@ -2,6 +2,7 @@
 # Read by the backend Docker image, the ansible backend role and the CI provisioning check.
 # Build-only headers stay with the installer that builds against them.
 ffmpeg
+flac
 libsndfile1
 espeak-ng
 espeak-ng-data

@@ -61,11 +61,21 @@ alertmanager_owned_paths:
 autobot_install_record: /etc/autobot/install-record
 # The backend as another host reaches it, for the scrape target and the Alertmanager webhook. The inventory the SLM
 # generates defines no `infrastructure`, so the backend group's first host is used there (#23809).
+# #18994: backend_host is also what uvicorn LISTENS on, and the updater's vars/backend-env.yml leaves it bind-all on a
+# backend host for the rest of the run. A bind-all address is never one to connect to (no certificate names it), so
+# it is passed over for the address the inventory reaches the backend's node at, which node_cert_names.yml puts into
+# that node's certificate.
 monitoring_backend_host: >-
-  {{ backend_host | default(infrastructure.hosts.backend if infrastructure is defined
-  else (hostvars[groups['backend'][0]]['ansible_host'] | default(groups['backend'][0]))
-  if (groups['backend'] | default([]))
-  else monitoring_local_host) }}
+  {%- set _given = backend_host | default('') | string | trim -%}
+  {%- if _given and (_given | replace('[', '') | replace(']', '') | regex_search(unspecified_host_pattern)) is none -%}
+  {{ _given }}
+  {%- else -%}
+  {%- set _inv = (infrastructure.hosts.backend if infrastructure is defined
+      else (hostvars[groups['backend'][0]]['ansible_host'] | default(groups['backend'][0]))
+      if (groups['backend'] | default([])) else '') | string | trim -%}
+  {{ _inv if (_inv and (_inv | replace('[', '') | replace(']', '') | regex_search(unspecified_host_pattern)) is none)
+     else monitoring_local_host }}
+  {%- endif -%}
 # #23809: where Alertmanager posts its alerts. The host that runs both reaches uvicorn on loopback, any other
 # host only the backend's TLS front: the decision prometheus_config.yml makes for the scrape target. Not
 # monitoring_local_host, which may be routable while uvicorn listens on loopback only.

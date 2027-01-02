@@ -24,6 +24,7 @@ import { createLogger } from '@/utils/debugUtils'
 import type {
   UseCodeIntelAnalysisDeps,
   CrossLanguageAnalysisResult,
+  CrossLanguageSection,
   DTOMismatch,
   APIContractMismatch,
   ValidationDuplication,
@@ -67,6 +68,7 @@ function _mapCrossLanguageSummary(
     api_contract_mismatches: [] as unknown[],
     pattern_matches: [] as unknown[],
     analysis_time_ms: perf?.analysis_time_ms || 0,
+    incomplete: (summary.incomplete as string[] | undefined) || [],
   }
 }
 
@@ -76,14 +78,13 @@ function _mapCrossLanguageSummary(
  * a per-call path, so the endpoint instance is built inside the wrapper
  * (same pattern as useWorkflowTemplates.fetchTemplateDetail).
  *
- * Returns `[]` on any failure — the caller is best-effort and logs once
- * for the whole details batch rather than per-section.
+ * Returns `null` when the read failed, which is not the same as `[]`.
  */
 async function _fetchCrossLanguageSection(
   endpointPath: string,
   withSourceId: (url: string) => string,
   extractFn: (data: Record<string, unknown>) => unknown[],
-): Promise<unknown[]> {
+): Promise<unknown[] | null> {
   const ep = useFetchEndpoint<Record<string, unknown>, unknown[]>(
     {
       path: `/api/analytics/codebase/cross-language/${endpointPath}`,
@@ -96,7 +97,7 @@ async function _fetchCrossLanguageSection(
     { withSourceId },
   )
   await ep.load()
-  return ep.data.value ?? []
+  return ep.error.value ? null : (ep.data.value ?? [])
 }
 
 export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
@@ -154,16 +155,26 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
     if (!crossLanguageAnalysis.value) return
     try {
       const analysis = crossLanguageAnalysis.value
+      const unread: CrossLanguageSection[] = []
+      const read = async (
+        section: CrossLanguageSection,
+        path: string,
+        extract: (data: Record<string, unknown>) => unknown[],
+      ): Promise<unknown[]> => {
+        const rows = await _fetchCrossLanguageSection(path, withSourceId, extract)
+        if (rows === null) unread.push(section)
+        return rows ?? []
+      }
 
-      analysis.dto_mismatches = (await _fetchCrossLanguageSection(
+      analysis.dto_mismatches = (await read(
+        'dto_mismatches',
         'dto-mismatches',
-        withSourceId,
         (d) => (d.mismatches as unknown[]) || [],
       )) as DTOMismatch[]
 
-      analysis.api_contract_mismatches = (await _fetchCrossLanguageSection(
+      analysis.api_contract_mismatches = (await read(
+        'api_contract_mismatches',
         'api-mismatches',
-        withSourceId,
         (d) => {
           const orphaned = ((d.orphaned as unknown[]) || []).map((m) => ({
             ...(m as Record<string, unknown>),
@@ -177,17 +188,18 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
         },
       )) as APIContractMismatch[]
 
-      analysis.validation_duplications = (await _fetchCrossLanguageSection(
+      analysis.validation_duplications = (await read(
+        'validation_duplications',
         'validation-duplications',
-        withSourceId,
         (d) => (d.duplications as unknown[]) || [],
       )) as ValidationDuplication[]
 
-      analysis.pattern_matches = (await _fetchCrossLanguageSection(
+      analysis.pattern_matches = (await read(
+        'pattern_matches',
         'semantic-matches?min_similarity=0.7&limit=20',
-        withSourceId,
         (d) => (d.matches as unknown[]) || [],
       )) as PatternMatch[]
+      analysis.unread_sections = unread
     } catch (error: unknown) {
       logger.warn('Failed to load some cross-language details:', error)
     }
@@ -198,6 +210,7 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
       async () => {
         // A failed scan belongs to the source it ran for, not to the one read now.
         if (tracking?.source !== withSourceId('')) scanError.value = ''
+        runningTaskId = null // the next summary names its own
         await summaryEndpoint.load()
         if (summaryEndpoint.error.value) {
           throw new Error(summaryEndpoint.error.value)
@@ -289,21 +302,26 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
     const source = withSourceId('')
     if (scanning.value && tracking?.source === source) return tracking.done
     const run = ++latestRun
+    // A scan writes on the panel only while it is the latest one and its source is still read.
+    const replaced = () => run !== latestRun
+    const elsewhere = () => withSourceId('') !== source
+    let problem = '' // how the task ended; a scan that never got one says only that it failed
     scanning.value = true
     scanError.value = ''
     const done = runTimed(
       async () => {
         const taskId = await begin()
+        if (replaced() || elsewhere()) return 'stopped' as const
         const outcome = await scan.follow(taskId)
         if (outcome !== 'stopped') endedTaskId = taskId
         if (outcome === 'failed' || outcome === 'timedOut' || outcome === 'lost') {
-          scanError.value = scanProblem(outcome)
-          throw new Error(scanError.value)
+          problem = scanProblem(outcome)
+          throw new Error(problem)
         }
         return outcome
       },
       async (outcome, responseTime) => {
-        if (run === latestRun) scanning.value = false // not when another source's scan replaced this one
+        if (!replaced()) scanning.value = false // not when another source's scan replaced this one
         if (outcome === 'stopped') return
         notify(
           t('analytics.codebase.notify.crossLanguageScanComplete', {
@@ -314,8 +332,10 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
         await getCrossLanguageAnalysis()
       },
       (message, responseTime) => {
-        if (run === latestRun) scanning.value = false
-        scanError.value ||= t('analytics.codebase.crossLanguage.scanFailed')
+        if (replaced()) return
+        scanning.value = false
+        if (elsewhere()) return
+        scanError.value = problem || t('analytics.codebase.crossLanguage.scanFailed')
         notify(
           t('analytics.codebase.notify.crossLanguageScanFailed', {
             error: message,

@@ -1,26 +1,27 @@
 # Configure a distributed execution strategy that handles task failover by migrating pending jobs between Redis-backed worker nodes
 
-AutoBot's task execution system uses Redis sorted sets and per-worker task sets to track every in-flight job.  When a worker's heartbeat expires, the `failover_monitor` automatically re-queues that worker's tasks on the remaining active workers — with retry counting and exponential backoff.
+AutoBot's task execution system uses Redis sorted sets and per-worker task sets to track every in-flight job.  When the health checks stop reaching a worker, the `failover_monitor` re-queues that worker's tasks, with retry counting and exponential backoff. The worker stays registered.
 
 ## How it works
 
 ```
 Workers register with NPUWorkerManager
   │
-  ├─ Each worker publishes a heartbeat key:
-  │       npu:worker:{worker_id}:status  (TTL = heartbeat_interval × 2)
+  ├─ Each health check stores the worker's status:
+  │       npu:worker:{worker_id}:status  (TTL = two check intervals past the next check that is due)
   │
   ├─ On task pickup:
   │       {queue}:pending  (ZSET) → move task_id to {queue}:running (ZSET)
   │       {queue}:worker:{worker_id}:tasks  (SET) ← record assignment
   │
   └─ failover_monitor() runs every 30 s:
-          For each worker with expired heartbeat:
+          For each enabled worker that the last two health checks did not reach,
+          and that no other backend process has as online:
               1. Read {queue}:worker:{worker_id}:tasks (SET)
               2. For each task_id:
                     retry_count < max_retries → re-add to {queue}:pending
                     retry_count ≥ max_retries → move to {queue}:failed
-              3. Delete worker records and remove from registry
+              3. Keep the worker: the next check that reaches it puts it back to work
 ```
 
 ## Redis data structures
@@ -34,7 +35,7 @@ Workers register with NPUWorkerManager
 | `{queue}:failed` | ZSET | Permanently failed tasks |
 | `{queue}:tasks` | HASH | Task data keyed by task_id |
 | `{queue}:worker:{id}:tasks` | SET | Task IDs currently owned by this worker |
-| `npu:worker:{id}:status` | STRING | Heartbeat key (TTL-based liveness) |
+| `npu:worker:{id}:status` | STRING | What the last health check found |
 
 ## Configure the failover monitor
 
@@ -155,13 +156,16 @@ async def test_failover():
     manager = NPUWorkerManager(redis_client=redis)
     queue_name = "autobot_tasks"
 
-    # Simulate a worker dying: expire its heartbeat immediately
-    worker_id = "worker-cpu-01"
-    await redis.delete(f"npu:worker:{worker_id}:status")
+    await manager.initialize()  # reads the registry
+    worker_id = "worker-cpu-01"  # stop this worker first
+
+    # A worker is dead once two health checks in a row did not reach it
+    for _ in range(2):
+        await manager._check_worker_health(worker_id)
 
     # Trigger failover check manually
-    if await manager._is_worker_heartbeat_expired(worker_id):
-        print(f"Worker {worker_id} heartbeat expired — triggering failover...")
+    if await manager._is_worker_dead(worker_id):
+        print(f"Worker {worker_id} is not reachable - triggering failover...")
         await manager._failover_dead_worker(worker_id, queue_name, max_retries=3)
 
     # Confirm tasks moved back to pending
@@ -199,7 +203,7 @@ celery -A celery_app worker -Q memory      -c 4 --loglevel=info
 ## Architecture reference
 
 - **Task queue + retry scheduling** — `autobot-backend/utils/task_queue.py`
-- **Failover monitor + migration** — `autobot-backend/services/npu_worker_manager.py` (`failover_monitor`, `_failover_dead_worker`, `_migrate_running_task`)
+- **Failover monitor + migration** — `autobot-backend/services/npu_worker_manager.py` (`failover_monitor`, `_failover_dead_worker`), `autobot-backend/services/npu_worker_failover.py` (`move_tasks_of_worker`)
 - **Per-worker task tracking** — `autobot-backend/services/npu_worker_manager.py` (`assign_task_to_worker`, `release_worker_task`)
 - **Celery configuration** — `autobot-backend/celery_app.py`
 - **Worker node** — `autobot-backend/worker_node.py`

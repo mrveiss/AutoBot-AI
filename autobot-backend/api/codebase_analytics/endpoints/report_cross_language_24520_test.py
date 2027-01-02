@@ -50,6 +50,14 @@ async def test_a_stored_analysis_is_reported_with_its_date(monkeypatch):
     runs.latest_analysis.assert_awaited_once_with("A", strict=True)
 
 
+async def test_an_incomplete_comparison_is_said(monkeypatch):
+    stored = {**_ANALYSIS, "incomplete": ["ChromaDB unavailable: RuntimeError"]}
+
+    text = await _text(monkeypatch, analysis=stored)
+
+    assert "semantic comparison is incomplete:** ChromaDB unavailable: RuntimeError." in text
+
+
 async def test_no_stored_analysis_is_said(monkeypatch):
     text = await _text(monkeypatch, analysis=None)
 

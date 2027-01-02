@@ -35,6 +35,23 @@ describe('CodebaseCrossLanguagePanel with a failed scan (#22612)', () => {
     expect(wrapper.find('.summary-cards').exists()).toBe(true)
   })
 
+  it('says which list could not be read and what the comparison left out', async () => {
+    const wrapper = panel({
+      loading: false,
+      error: '',
+      analysis: { ...analysis, incomplete: ['ChromaDB unavailable: RuntimeError'], unread_sections: ['dto_mismatches'] },
+    } as never)
+    expect(wrapper.find('.incomplete-note').text()).toContain('ChromaDB unavailable: RuntimeError')
+    expect(wrapper.find('.unread-section').text()).toContain('DTO/Type Mismatches')
+    await wrapper.find('.unread-section button').trigger('click')
+    expect(wrapper.emitted('read-again')).toHaveLength(1)
+    expect(wrapper.emitted('refresh')).toBeUndefined()
+    expect(wrapper.find('.summary-card.info .summary-value').text()).toBe('—')
+    const complete = panel({ loading: false, error: '', analysis })
+    expect(complete.find('.incomplete-note').exists()).toBe(false)
+    expect(complete.find('.unread-section').exists()).toBe(false)
+  })
+
   it('shows only the running state while a scan runs', () => {
     const wrapper = panel({ loading: true, error: '', analysis })
     expect(wrapper.find('.loading-state').exists()).toBe(true)

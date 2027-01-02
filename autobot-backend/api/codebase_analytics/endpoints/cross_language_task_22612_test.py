@@ -202,6 +202,13 @@ def test_the_summary_of_a_stored_result_carries_its_own_fields():
     assert summary["analysis_id"] == "cla_1" and summary["files_analyzed"]["total"] == 2
 
 
+def test_the_summary_names_the_gaps_and_reads_an_earlier_result_without_them():
+    earlier = {key: value for key, value in _stored_analysis().items() if key != "incomplete"}
+
+    assert clp._summary_of(earlier)["incomplete"] == []
+    assert clp._summary_of({**earlier, "incomplete": ["gap"]})["incomplete"] == ["gap"]
+
+
 async def test_a_successful_task_that_is_still_publishing_keeps_the_source(redis, celery_states, enqueued):
     first = await _start()
     celery_states[first["task_id"]] = ("SUCCESS", {"result": {}})  # no mark, no outcome yet
@@ -237,3 +244,34 @@ async def test_a_run_that_noted_no_end_is_unfinished_once_its_claim_is_gone(redi
     await runs.release_analysis("A", task_id)  # as when the claim of a killed run expires
 
     assert await runs.last_run_problem("A") == "unfinished"
+
+
+_READ_ROUTES = (
+    "get_cross_language_summary",
+    "get_dto_mismatches",
+    "get_validation_duplications",
+    "get_api_contract_mismatches",
+    "get_semantic_matches",
+    "get_patterns_by_category",
+)
+
+
+@pytest.mark.parametrize("route", _READ_ROUTES)
+async def test_an_unreadable_store_is_a_503_not_no_analysis(redis, monkeypatch, route):
+    read = getattr(clp, route)
+    assert (await read(source_id="A")).status_code in (200, 400)  # readable and empty
+    monkeypatch.setattr(runs, "read_latest_task_result", AsyncMock(side_effect=RuntimeError(_RAW_CAUSE)))
+
+    with pytest.raises(HTTPException) as refused:
+        await read(source_id="A")
+
+    assert refused.value.status_code == 503 and _RAW_CAUSE not in str(refused.value.detail)
+
+
+async def test_a_summary_without_the_claim_registry_is_a_503(redis, monkeypatch):
+    monkeypatch.setattr(runs, "list_claims", AsyncMock(side_effect=RuntimeError(_RAW_CAUSE)))
+
+    with pytest.raises(HTTPException) as refused:
+        await clp.get_cross_language_summary(source_id="A")
+
+    assert refused.value.status_code == 503

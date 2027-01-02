@@ -208,7 +208,7 @@
 </template>
 
 <script setup lang="ts">
-import { BaseAlert, httpErrorText, isHttpError } from '@autobot/ui'
+import { BaseAlert, httpErrorText, isHttpError, ownValue } from '@autobot/ui'
 import type { IconName } from '@/components/ui/Icon.vue'
 import Icon from '@/components/ui/Icon.vue';
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
@@ -322,7 +322,7 @@ const getElementColor = (elementType: string): string => {
     icon: '#95a5a6',
     window: '#2c3e50',
   };
-  return colors[elementType.toLowerCase()] || '#7f8c8d';
+  return ownValue(colors, elementType.toLowerCase(), '#7f8c8d');
 };
 
 const getElementIcon = (elementType: string): IconName => {
@@ -339,7 +339,7 @@ const getElementIcon = (elementType: string): IconName => {
     icon: 'th-large',
     window: 'window-maximize',
   };
-  return icons[elementType.toLowerCase()] || 'cube';
+  return ownValue(icons, elementType.toLowerCase(), 'cube');
 };
 
 // Auto-refresh watcher

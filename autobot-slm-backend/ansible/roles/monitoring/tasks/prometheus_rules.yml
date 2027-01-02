@@ -1,0 +1,73 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+#
+# The alert rules. Run by the full role (prometheus.yml) and by the builtin update
+# (update-all-nodes.yml PLAY 2c), so a host that is only ever updated gets them too (#13767).
+---
+
+# #12460: the alert rules live in the repo under autobot-monitoring/ and were
+# never installed, so `rule_files` had nothing to point at on a fleet host.
+# Copied from the repo clone rather than duplicated into the role, so the repo
+# stays the single source for every alert. Not autobot_repo_dir: install.sh
+# deploys only the service trees there, so a fresh install has no
+# autobot-monitoring/ in it (#18628). The clone is read on the machine that runs
+# the playbook: on a fleet only the SLM manager has one (#17243), and the
+# monitoring node may be another host.
+- name: Create Prometheus rules directory
+  ansible.builtin.file:
+    path: "{{ prometheus_config_dir }}/rules"
+    state: directory
+    owner: "{{ prometheus_user }}"
+    group: "{{ prometheus_group }}"
+    mode: "0755"
+
+- name: Find Prometheus alert rules in the repo
+  ansible.builtin.find:
+    paths: "{{ code_source_dir }}/autobot-monitoring"
+    patterns: "alerts-*.yml"
+  register: _prometheus_alert_rules
+  delegate_to: localhost
+  become: false
+
+# `find` returns an empty list for a missing directory without failing, so a
+# controller with no repo checkout would report green while installing
+# zero alerts — the same silent no-op this change exists to remove. Fail loudly
+# instead; a node that legitimately ships no rules sets the flag below.
+- name: Assert Prometheus alert rules were found
+  ansible.builtin.assert:
+    that: _prometheus_alert_rules.files | length > 0
+    fail_msg: >-
+      No alerts-*.yml found under {{ code_source_dir }}/autobot-monitoring.
+      Prometheus would start with rule_files pointing at an empty directory and
+      no alert would ever fire. Check code_source_dir, or set
+      prometheus_alert_rules_required=false for a node that intentionally has none.
+  when: prometheus_alert_rules_required | bool
+
+- name: Install Prometheus alert rules
+  ansible.builtin.copy:
+    src: "{{ item.path }}"
+    dest: "{{ prometheus_config_dir }}/rules/{{ item.path | basename }}"
+    owner: "{{ prometheus_user }}"
+    group: "{{ prometheus_group }}"
+    mode: "0644"
+  loop: "{{ _prometheus_alert_rules.files }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+  notify: Restart prometheus
+
+# #18556: install-prometheus-stack.sh copied alertmanager_rules.yml next to the
+# Prometheus config. It is a Prometheus rule file (it routes to Alertmanager via
+# labels), so it goes in rules/ where `rule_files` actually loads it; the script
+# put it outside any glob. Only on a node that runs Alertmanager, so a host that
+# never ran the script keeps exactly the rules it has today.
+- name: Install Alertmanager-routed Prometheus rules (#18556)
+  ansible.builtin.copy:
+    src: "{{ alertmanager_rules_src }}"
+    dest: "{{ prometheus_config_dir }}/rules/alertmanager_rules.yml"
+    owner: "{{ prometheus_user }}"
+    group: "{{ prometheus_group }}"
+    mode: "0644"
+  when: monitoring_install_alertmanager | bool
+  notify: Restart prometheus

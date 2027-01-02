@@ -820,6 +820,8 @@
     "confirmDeleteVoice": "Excluir voz \"{name}\"?",
     "languageVoicesActive": "Vozes específicas do idioma {count} configuradas",
     "confirmDeleteVoiceTitle": "Excluir perfil de voz",
+    "voiceNotOffered": "Essa voz não está disponível para si, por isso é usada a voz predefinida.",
+    "speechNotPermitted": "A sua conta não tem permissão para usar a fala.",
     "tapToEnableAudio": "Toque em qualquer lugar para ativar a reprodução de áudio",
     "speech": {
       "url": "um link",
@@ -1106,7 +1108,9 @@
         "aiDetected": "IA detectada",
         "noData": "Não há dados de análise entre idiomas. Clique em Verificação completa para analisar.",
         "scanFailed": "A análise entre linguagens falhou.",
-        "scanLost": "A análise entre linguagens não terminou: não foi possível encontrar nem ler o seu estado. Execute-a novamente."
+        "scanLost": "A análise entre linguagens não terminou: não foi possível encontrar nem ler o seu estado. Execute-a novamente.",
+        "incomplete": "A comparação semântica está incompleta: {reasons}",
+        "sectionUnread": "Não foi possível ler «{section}»."
       },
       "bugPrediction": {
         "title": "Análise de previsão de bugs",
@@ -1368,6 +1372,12 @@
         "complexity": "Complexidade",
         "maintainability": "Manutenibilidade",
         "documentation": "Documentação"
+      }
+    },
+    "sources": {
+      "form": {
+        "credentialRefused": "A credencial selecionada não pode ser usada para esta fonte.",
+        "saveFailed": "Falha ao salvar: {error}"
       }
     }
   },
@@ -4816,7 +4826,8 @@
       "detachError": "Falha ao desanexar o repositório.",
       "syncError": "Falha ao acionar a sincronização.",
       "syncSuccess": "Sincronização iniciada.",
-      "copyClonePath": "Copiar caminho do espaço de trabalho"
+      "copyClonePath": "Copiar caminho do espaço de trabalho",
+      "credentialRefused": "A credencial selecionada não pode ser usada para esta fonte."
     },
     "lifecycle": {
       "active": "Ativo",
@@ -5472,6 +5483,15 @@
       "empty": "Ainda não há gravações.",
       "emptyHint": "Carregue um ficheiro de áudio ou vídeo para começar a transcrever.",
       "viewTranscript": "Ver transcrição",
+      "progress": {
+        "label": "Progresso do processamento",
+        "stage": {
+          "reading": "A ler o áudio",
+          "separating": "A separar os oradores",
+          "transcribing": "A transcrever",
+          "saving": "A guardar"
+        }
+      },
       "status": {
         "pending": "Pendente",
         "processing": "A processar",

@@ -14,7 +14,7 @@ import textwrap
 import pytest
 from fastapi import HTTPException
 
-import plugin_manager
+from api import plugins as plugin_manager
 from autobot_shared.plugin_sdk.base import PluginManifest, PluginRegistry
 from autobot_shared.plugin_sdk.capabilities import CapabilityChecker, PluginCapability
 from autobot_shared.plugin_sdk.loader import PluginLoader

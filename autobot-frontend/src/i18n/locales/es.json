@@ -818,6 +818,8 @@
     "confirmDeleteVoice": "¿Eliminar la voz \"{name}\"?",
     "languageVoicesActive": "Voces específicas del idioma {count} configuradas",
     "confirmDeleteVoiceTitle": "Eliminar perfil de voz",
+    "voiceNotOffered": "Esa voz no está disponible para usted, así que se usa la voz predeterminada.",
+    "speechNotPermitted": "Su cuenta no tiene permiso para usar la voz.",
     "tapToEnableAudio": "Toca en cualquier lugar para habilitar la reproducción de audio",
     "speech": {
       "url": "un enlace",
@@ -1105,7 +1107,9 @@
         "aiDetected": "IA detectada",
         "noData": "No hay datos de análisis entre idiomas. Haga clic en Análisis completo para analizar.",
         "scanFailed": "El análisis entre lenguajes ha fallado.",
-        "scanLost": "El análisis entre lenguajes no terminó: no se pudo encontrar ni leer su estado. Vuelva a ejecutarlo."
+        "scanLost": "El análisis entre lenguajes no terminó: no se pudo encontrar ni leer su estado. Vuelva a ejecutarlo.",
+        "incomplete": "La comparación semántica está incompleta: {reasons}",
+        "sectionUnread": "No se pudo leer «{section}»."
       },
       "bugPrediction": {
         "title": "Análisis de predicción de errores",
@@ -1552,7 +1556,9 @@
         "cancel": "Cancelar",
         "saving": "Guardando...",
         "namePlaceholder": "Introducir nombre de fuente",
-        "branchPlaceholder": "Introducir rama"
+        "branchPlaceholder": "Introducir rama",
+        "credentialRefused": "La credencial seleccionada no se puede usar para esta fuente.",
+        "saveFailed": "Error al guardar: {error}"
       }
     },
     "codeGeneration": {
@@ -5610,7 +5616,8 @@
       "detachError": "No se pudo desvincular el repositorio.",
       "syncError": "No se pudo iniciar la sincronización.",
       "syncSuccess": "Sincronización iniciada.",
-      "copyClonePath": "Copiar ruta del espacio de trabajo"
+      "copyClonePath": "Copiar ruta del espacio de trabajo",
+      "credentialRefused": "La credencial seleccionada no se puede usar para esta fuente."
     },
     "lifecycle": {
       "active": "Activo",
@@ -6271,6 +6278,16 @@
       "empty": "Aún no hay grabaciones.",
       "emptyHint": "Suba un archivo de audio o vídeo para empezar a transcribir.",
       "viewTranscript": "Ver transcripción",
+      "progress": {
+        "label": "Progreso del procesamiento",
+        "percent": "{percent} %",
+        "stage": {
+          "reading": "Leyendo el audio",
+          "separating": "Separando hablantes",
+          "transcribing": "Transcribiendo",
+          "saving": "Guardando"
+        }
+      },
       "status": {
         "pending": "Pendiente",
         "processing": "Procesando",

@@ -25,7 +25,7 @@ import json
 import sys
 import types
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -45,7 +45,7 @@ def stored(monkeypatch):
 
     analyses: dict = {}
 
-    async def _latest(source_id):
+    async def _latest(source_id, *, strict=False):
         return analyses.get(source_id)
 
     monkeypatch.setattr(runs, "latest_analysis", _latest)
@@ -99,6 +99,118 @@ class TestCrossLanguageCacheScoping:
         await clp.clear_cross_language_cache(source_id="A")
 
         cleared.assert_awaited_once_with("A")
+
+
+# ---------------------------------------------------------------------------
+# A failed semantic step is listed in ``analysis.incomplete`` and fails nothing else
+# ---------------------------------------------------------------------------
+_CAUSE = "boom /srv/private/tree"
+
+
+class _Collection:
+    """A ChromaDB collection whose ``add`` or ``query`` fails when *broken* names it."""
+
+    def __init__(self, broken=""):
+        self.broken = broken
+
+    async def add(self, **kwargs):
+        if self.broken == "add":
+            raise RuntimeError(_CAUSE)
+
+    async def query(self, **kwargs):
+        if self.broken == "query":
+            raise RuntimeError(_CAUSE)
+        return {"distances": [[]], "ids": [[]]}
+
+
+async def _incomplete_after(monkeypatch, step) -> list:
+    """``analysis.incomplete`` of a run whose whole detection is *step(detector)*."""
+    detector = _load_real_detector_class()(use_cache=False, source_id="errors")
+
+    async def _detect(analysis):
+        await step(detector)
+        return [], []
+
+    monkeypatch.setattr(detector, "_run_pattern_detection", _detect)
+    monkeypatch.setattr(detector, "_get_embedding_cache", AsyncMock(return_value=None))
+    analysis = await detector.run_analysis()
+    assert analysis.errors == []
+    return analysis.incomplete
+
+
+_PATTERN = {"id": "py1", "embedding": [0.1], "normalized": "x", "language": "python", "pattern": {}}
+
+
+class TestDetectorGapsAreListed:
+    @pytest.mark.parametrize(
+        ("broken", "listed"),
+        [
+            ("", []),
+            ("add", ["ChromaDB did not store every pattern"]),
+            ("query", ["ChromaDB query failed: RuntimeError"]),
+        ],
+    )
+    async def test_chromadb_calls(self, monkeypatch, broken, listed):
+        async def _step(detector):
+            await detector._store_patterns_in_chromadb(_Collection(broken), [_PATTERN])
+            await detector._query_cross_language_matches(_Collection(broken), [_PATTERN], [])
+
+        assert await _incomplete_after(monkeypatch, _step) == listed
+
+    async def test_an_unopened_collection(self, monkeypatch):
+        monkeypatch.setattr("knowledge.backends.get_async_default_client", AsyncMock(side_effect=RuntimeError(_CAUSE)))
+
+        async def _step(detector):
+            await detector._get_chromadb_collection()
+
+        assert await _incomplete_after(monkeypatch, _step) == ["ChromaDB unavailable: RuntimeError"]
+
+    @pytest.mark.parametrize(
+        ("answer", "listed"),
+        [
+            ({"return_value": [[0.1]]}, []),
+            ({"return_value": [None]}, ["Some patterns got no embedding"]),
+            ({"side_effect": RuntimeError(_CAUSE)}, ["Embedding generation failed: RuntimeError"]),
+        ],
+    )
+    async def test_embeddings(self, monkeypatch, answer, listed):
+        monkeypatch.setattr("services.npu_client.generate_embeddings_batch_with_fallback", AsyncMock(**answer))
+
+        async def _step(detector):
+            await detector._get_embeddings_batch(["def f(): pass"])
+
+        gaps = await _incomplete_after(monkeypatch, _step)
+        assert gaps[: len(listed)] == listed and bool(gaps) == bool(listed)
+        assert _CAUSE not in " ".join(gaps)
+
+
+async def test_a_run_without_the_semantic_comparison_says_so():
+    detector = _load_real_detector_class()(use_llm=False, use_cache=False, source_id="A")
+    analysis = types.SimpleNamespace(pattern_matches=[])
+
+    await detector._find_all_mismatches(analysis, [], [])
+
+    assert (analysis.pattern_matches, list(detector._failures)) == ([], ["Semantic comparison not run"])
+
+
+async def test_a_run_without_chromadb_is_stored_with_its_dto_findings(monkeypatch, tmp_path):
+    from tasks import cross_language_tasks as task
+    from utils import cross_language_runs as runs
+
+    detector = _load_real_detector_class()(project_root=str(tmp_path), use_cache=False, source_id="A")
+    mismatch = types.SimpleNamespace(to_dict=lambda: {"field_name": "age"})
+    monkeypatch.setattr(detector, "_find_dto_mismatches", AsyncMock(return_value=[mismatch]))
+    monkeypatch.setattr("knowledge.backends.get_async_default_client", AsyncMock(side_effect=RuntimeError(_CAUSE)))
+    monkeypatch.setattr(task, "_run_detector", lambda *_args: detector.run_analysis())
+    monkeypatch.setattr(task, "_scan_root_or_refusal", AsyncMock(return_value=(tmp_path, None)))
+    monkeypatch.setattr(runs, "hold_analysis", AsyncMock(return_value=True))
+    monkeypatch.setattr(runs, "renewing_claim", MagicMock())
+
+    outcome = await task._analyse("t1", "A", True, False, "now")
+
+    assert outcome.get("status") != "error"
+    assert outcome["result"]["dto_mismatches"] == [{"field_name": "age"}]
+    assert outcome["result"]["incomplete"] == ["ChromaDB unavailable: RuntimeError"]
 
 
 # ---------------------------------------------------------------------------

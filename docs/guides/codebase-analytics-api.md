@@ -1422,7 +1422,7 @@ Register a new code source. GitHub sources are auto-synced on creation.
 | `source_type` | string | yes | `"github"` or `"local"` |
 | `repo` | string | yes | GitHub `owner/repo` or local absolute path |
 | `branch` | string | no | Branch to clone (default: `main`) |
-| `credential_id` | string | no | Secrets manager ID for auth token |
+| `credential_id` | string | no | Secrets manager ID of a `token` or `api_key` entry the caller may read; checked before it is stored (#24471) |
 | `access` | string | no | `"private"` or `"shared"` |
 
 ### GET /sources/{source_id}
@@ -1432,6 +1432,8 @@ Retrieve a single source by ID.
 ### PUT /sources/{source_id}
 
 Update an existing source. Accepts `name`, `branch`, `credential_id`, `access`.
+
+A new `credential_id` that does not pass the check is answered with `400` and the code `source_credential_refused`, on this route and on `POST /sources`.
 
 ### DELETE /sources/{source_id}
 
@@ -2093,7 +2095,7 @@ ChromaDB operations from the main FastAPI process. This prevents SIGSEGV
 crashes that occur when ChromaDB's C++ internals run in a forked process.
 
 Key configuration:
-- **Hard timeout:** 30 minutes (`_SUBPROCESS_HARD_TIMEOUT`)
+- **Hard timeout:** the absolute maximum of one run, 24 hours by default (`AUTOBOT_INDEXING_HARD_TIMEOUT`)
 - **Progress timeout:** 5 minutes without progress = stale
   (`_SUBPROCESS_PROGRESS_TIMEOUT`)
 - **Watchdog interval:** 30 seconds (`_SUBPROCESS_WATCHDOG_INTERVAL`)

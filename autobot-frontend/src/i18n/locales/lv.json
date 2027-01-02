@@ -821,6 +821,8 @@
     "confirmDeleteVoice": "Vai dzēst balsi \"{name}\"?",
     "languageVoicesActive": "{count} valodai konfigurēta balss(-es).",
     "confirmDeleteVoiceTitle": "Dzēst balss profilu",
+    "voiceNotOffered": "Šī balss jums nav pieejama, tāpēc tiek izmantota noklusējuma balss.",
+    "speechNotPermitted": "Jūsu kontam nav atļauts izmantot runu.",
     "tapToEnableAudio": "Pieskarieties jebkur, lai iespējotu audio atskaņošanu",
     "speech": {
       "url": "saite",
@@ -1107,7 +1109,9 @@
         "aiDetected": "AI konstatēts",
         "noData": "Nav starpvalodu analīzes datu. Lai analizētu, noklikšķiniet uz Pilna skenēšana.",
         "scanFailed": "Starpvalodu analīze neizdevās.",
-        "scanLost": "Starpvalodu analīze netika pabeigta: tās statusu neizdevās atrast vai nolasīt. Palaidiet to vēlreiz."
+        "scanLost": "Starpvalodu analīze netika pabeigta: tās statusu neizdevās atrast vai nolasīt. Palaidiet to vēlreiz.",
+        "incomplete": "Semantiskā salīdzināšana ir nepilnīga: {reasons}",
+        "sectionUnread": "Neizdevās nolasīt „{section}”."
       },
       "bugPrediction": {
         "title": "Kļūdu prognozēšanas analīze",
@@ -1369,6 +1373,12 @@
         "complexity": "Sarežģītība",
         "maintainability": "Uzturamība",
         "documentation": "Dokumentācija"
+      }
+    },
+    "sources": {
+      "form": {
+        "credentialRefused": "Izvēlētos piekļuves datus šim avotam nevar izmantot.",
+        "saveFailed": "Saglabāšana neizdevās: {error}"
       }
     }
   },
@@ -4481,6 +4491,9 @@
       "severity": "Nopietnība",
       "unavailable": "Atklājumu politika nav pieejama — skenēšanu nevar piedāvāt.",
       "forbidden": "Jums nav atļaujas skenēt šo projektu."
+    },
+    "repo": {
+      "credentialRefused": "Izvēlētos piekļuves datus šim avotam nevar izmantot."
     }
   },
   "admin": {
@@ -5126,6 +5139,15 @@
       "empty": "Ierakstu vēl nav.",
       "emptyHint": "Augšupielādējiet audio vai video failu, lai sāktu atšifrēšanu.",
       "viewTranscript": "Skatīt atšifrējumu",
+      "progress": {
+        "label": "Apstrādes gaita",
+        "stage": {
+          "reading": "Nolasa audio",
+          "separating": "Atdala runātājus",
+          "transcribing": "Atšifrē",
+          "saving": "Saglabā"
+        }
+      },
       "status": {
         "pending": "Gaida",
         "processing": "Apstrādā",

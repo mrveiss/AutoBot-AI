@@ -49,6 +49,19 @@ describe('useCrossLanguageAnalysis scan task (#22612)', () => {
   })
   afterEach(() => { vi.useRealTimers() })
 
+  it('marks a detail list whose read failed as unread, not as empty', async () => {
+    const { api } = mount()
+    fetchWithAuth.mockImplementation(async (url: string) => {
+      if (url.includes('/dto-mismatches')) return { ...ok({}), ok: false, status: 503 }
+      if (url.includes('/summary')) return ok({ status: 'success', summary: { incomplete: ['gap'] } })
+      return ok({ status: 'success', duplications: [], matches: [] })
+    })
+    await api.getCrossLanguageAnalysis()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.crossLanguageAnalysis.value?.unread_sections).toEqual(['dto_mismatches'])
+    expect(api.crossLanguageAnalysis.value?.incomplete).toEqual(['gap'])
+  })
+
   it('stays running until the task completes, then reads the results', async () => {
     const { api } = mount()
     const run = api.runCrossLanguageAnalysis()
@@ -114,6 +127,24 @@ describe('useCrossLanguageAnalysis scan task (#22612)', () => {
     void api.runCrossLanguageAnalysis()
     await vi.advanceTimersByTimeAsync(2000)
     expect(api.loadingCrossLanguage.value).toBe(true)
+  })
+
+  it.each([
+    ['a scan of another source started', true],
+    ['only the source changed', false],
+  ])('says nothing of a start that fails after %s', async (_name, startsAnother) => {
+    const { api, notify } = mount()
+    let refuse: (reason: Error) => void = () => {}
+    fetchWithAuth.mockImplementationOnce(() => new Promise((_resolve, reject) => { refuse = reject }))
+    const old = api.runCrossLanguageAnalysis()
+    await vi.advanceTimersByTimeAsync(0)
+    source = 's2'
+    if (startsAnother) void api.runCrossLanguageAnalysis()
+    refuse(new Error('refused'))
+    await old
+    expect(api.crossLanguageError.value).toBe('')
+    expect(api.loadingCrossLanguage.value).toBe(startsAnother)
+    expect(notify).not.toHaveBeenCalled()
   })
 
   it('drops a failed scan once another source is read, and keeps it for its own', async () => {

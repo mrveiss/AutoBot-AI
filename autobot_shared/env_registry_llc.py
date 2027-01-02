@@ -156,6 +156,21 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_LLC_QUEUED_RUN_GRACE_SECONDS",
+        type=int,
+        default=300,
+        description=(
+            "Seconds an agent run may stay queued before it is taken for one whose process stopped (#24484). "
+            "A run is started right after it is stored, so a longer wait means that nothing will start it; it "
+            "is then interrupted and its agent is free again. Clamped to 60-3600."
+        ),
+        component="orchestrator",
+        range=(60, 3600),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_LLC_RECOVERY_LEASE_ATTEMPTS",
         type=int,
         default=6,
@@ -471,5 +486,35 @@ register_env_var(
         ),
         range=(1, None),
         component="slm",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_AC_SUGGESTER_CACHE_TTL",
+        type=int,
+        default=300,
+        description="Seconds an acceptance criteria suggestion is cached.",
+        component="llc",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LLC_COMPANY_ID",
+        type=str,
+        default=None,
+        description="Company the agent wiki command works on when none is given.",
+        component="llc",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_ENABLE_LLC_SCHEDULERS",
+        type=bool,
+        default=None,
+        description="Run the Company OS schedulers. Unset: on, except under pytest.",
+        component="llc",
     )
 )

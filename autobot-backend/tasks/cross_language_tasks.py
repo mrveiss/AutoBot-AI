@@ -54,7 +54,11 @@ async def _run_detector(root, source_id: str, use_llm: bool, use_cache: bool):
     from code_intelligence.cross_language_patterns import CrossLanguagePatternDetector
 
     detector = CrossLanguagePatternDetector(
-        project_root=str(root), use_llm=use_llm, use_cache=use_cache, source_id=source_id
+        project_root=str(root),
+        use_llm=use_llm,
+        use_cache=use_cache,
+        source_id=source_id,
+        scan_limit_s=runs.RUN_TIMEOUT_SECONDS,
     )
     return await asyncio.wait_for(detector.run_analysis(), timeout=runs.RUN_TIMEOUT_SECONDS)
 

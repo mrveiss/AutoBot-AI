@@ -801,6 +801,8 @@
     "confirmDeleteVoice": "Supprimer la voix « {name} » ?",
     "languageVoicesActive": "Voix {count} spécifiques à la langue configurées",
     "confirmDeleteVoiceTitle": "Supprimer le profil vocal",
+    "voiceNotOffered": "Cette voix ne vous est pas proposée, la voix par défaut est donc utilisée.",
+    "speechNotPermitted": "Votre compte n'est pas autorisé à utiliser la parole.",
     "tapToEnableAudio": "Touchez n'importe où pour activer la lecture audio",
     "speech": {
       "url": "un lien",
@@ -1088,7 +1090,9 @@
         "aiDetected": "IA détectée",
         "noData": "Aucune donnée d'analyse multilingue. Cliquez sur Analyse complète pour analyser.",
         "scanFailed": "L'analyse inter-langages a échoué.",
-        "scanLost": "L'analyse inter-langages ne s'est pas terminée : son état est introuvable ou illisible. Relancez-la."
+        "scanLost": "L'analyse inter-langages ne s'est pas terminée : son état est introuvable ou illisible. Relancez-la.",
+        "incomplete": "La comparaison sémantique est incomplète : {reasons}",
+        "sectionUnread": "Impossible de lire « {section} »."
       },
       "bugPrediction": {
         "title": "Analyse de prédiction de bogues",
@@ -1529,7 +1533,9 @@
         "cancel": "Annuler",
         "saving": "Enregistrement...",
         "namePlaceholder": "Saisir le nom de la source",
-        "branchPlaceholder": "Saisir la branche"
+        "branchPlaceholder": "Saisir la branche",
+        "credentialRefused": "L'identifiant sélectionné ne peut pas être utilisé pour cette source.",
+        "saveFailed": "Échec de l'enregistrement : {error}"
       }
     },
     "codeQuality": {
@@ -5118,7 +5124,8 @@
       "detachError": "Échec du détachement du dépôt.",
       "syncError": "Échec du déclenchement de la synchronisation.",
       "syncSuccess": "Synchronisation démarrée.",
-      "copyClonePath": "Copier le chemin de l'espace de travail"
+      "copyClonePath": "Copier le chemin de l'espace de travail",
+      "credentialRefused": "L'identifiant sélectionné ne peut pas être utilisé pour cette source."
     },
     "lifecycle": {
       "active": "Actif",
@@ -5763,6 +5770,16 @@
       "empty": "Aucun enregistrement pour l’instant.",
       "emptyHint": "Téléversez un fichier audio ou vidéo pour commencer la transcription.",
       "viewTranscript": "Voir la transcription",
+      "progress": {
+        "label": "Progression du traitement",
+        "percent": "{percent} %",
+        "stage": {
+          "reading": "Lecture de l’audio",
+          "separating": "Séparation des intervenants",
+          "transcribing": "Transcription en cours",
+          "saving": "Enregistrement du résultat"
+        }
+      },
       "status": {
         "pending": "En attente",
         "processing": "En cours",

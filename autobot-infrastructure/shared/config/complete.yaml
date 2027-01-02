@@ -300,7 +300,6 @@ services:
 
 # Redis Configuration
 redis:
-  enabled: true
   host: "${infrastructure.hosts.redis}"
   port: "${infrastructure.ports.redis}"
   password: null  # No password configured
