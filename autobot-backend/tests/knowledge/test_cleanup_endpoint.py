@@ -21,6 +21,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from knowledge.bulk import BulkOperationsMixin
+from knowledge.tags import TagsMixin
 
 # #13361: eleven ``sys.modules`` stubs used to stand here — the eight
 # ``llama_index.*`` names, ``chromadb``, ``redis`` and ``redis.asyncio`` — all
@@ -44,7 +45,7 @@ from knowledge.bulk import BulkOperationsMixin
 # ---------------------------------------------------------------------------
 
 
-class _FakeKB(BulkOperationsMixin):
+class _FakeKB(TagsMixin, BulkOperationsMixin):
     """Minimal KB stub exercising cleanup() with controllable in-memory data."""
 
     def __init__(self, facts: list[dict], tags: list[dict]) -> None:
@@ -65,7 +66,7 @@ class _FakeKB(BulkOperationsMixin):
     async def _scan_redis_keys_async(self, pattern: str) -> list[str]:
         return [f["key"] for f in self._facts]
 
-    async def list_all_tags(self) -> dict:
+    async def list_all_tags(self, prefix: str | None = None, limit: int | None = None) -> dict:
         return {"status": "success", "tags": list(self._tags)}
 
     async def delete_tag_globally(self, tag: str) -> dict:

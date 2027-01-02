@@ -31,7 +31,7 @@ SPLIT_CLEANED = "Hello wrapped text and more [OK] done."
 @pytest.fixture(autouse=True)
 def _own_chat(monkeypatch):
     """The routes' ownership check (#24482) is not what these tests drive."""
-    monkeypatch.setattr("api.chat_admission.validate_session_ownership", AsyncMock())
+    monkeypatch.setattr("api.chat.validate_chat_ownership", AsyncMock(return_value={}))
 
 
 def _frames(chunks, delta):
@@ -301,6 +301,7 @@ def test_sse_headers_are_read_only_and_copied_per_response():
 
 async def test_ai_stack_stream_sends_the_shared_sse_headers(monkeypatch):
     monkeypatch.setattr(chat_api, "scan_chat_message", lambda content, _sid: content)
+    monkeypatch.setattr(chat_api, "validate_chat_ownership", AsyncMock(return_value={}))
     message = SimpleNamespace(content="hi", session_id="s")
     response = await chat_api.stream_ai_stack_chat(current_user={}, message=message, request=None, preferences=None)
     assert response.headers["x-accel-buffering"] == "no"

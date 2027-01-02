@@ -19,6 +19,7 @@ import slash_command_handler
 from api import a2a, agent
 from api import chat as chat_api
 from api import chat_admission, intelligent_agent, orchestration
+from api.chat_turn_access import record_new_chat_owner
 from api.schemas_agent import GoalRequest, TaskSendRequest
 from api.schemas_agent_requests import GoalPayload, MultiAgentTaskPayload
 from api.schemas_chat import ChatMessage
@@ -200,7 +201,7 @@ async def _admit(request=None) -> str:
 @pytest.mark.parametrize("owner", ["alice", None], ids=["own", "new"])
 async def test_ones_own_and_a_new_chat_are_taken(monkeypatch, tmp_path, owner):
     _caller(monkeypatch, owner)
-    monkeypatch.setattr(chat_admission, "get_chat_history_manager", lambda _request: _Chats(tmp_path))
+    monkeypatch.setattr(chat_api, "get_chat_history_manager", lambda _request: _Chats(tmp_path))
 
     assert await _admit() == "hello"
 
@@ -230,7 +231,7 @@ async def test_another_persons_chat_is_not_read_or_written(monkeypatch, route):
 
 
 async def test_a_command_is_not_answered_for_by_the_content_scan(monkeypatch):
-    monkeypatch.setattr(chat_admission, "validate_session_ownership", AsyncMock())
+    monkeypatch.setattr(chat_api, "validate_chat_ownership", AsyncMock(return_value={}))
     scan = MagicMock(side_effect=_Reached)
     message = ChatMessage(content=_TYPED, role="user", session_id="chat-1")
 
@@ -287,6 +288,11 @@ class _Chats:
     def chats_directory(self) -> str:
         return str(self.directory)
 
+    _get_chats_directory = chats_directory
+
+    def _sanitize_session_id(self, session_id: str) -> None:
+        return None
+
     def file(self, session_id: str) -> Path:
         return self.directory / f"{session_id}_chat.json"
 
@@ -297,7 +303,7 @@ class _Chats:
         path = self.file(session_id)
         return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
-    async def save_session(self, session_id: str, metadata: dict, append: bool) -> None:
+    async def save_session(self, session_id: str, metadata: dict, append: bool, messages: list | None = None) -> None:
         self.write(session_id, {"metadata": metadata})
 
     async def get_session_owner(self, session_id: str) -> str | None:
@@ -309,7 +315,7 @@ def _enforced_for(monkeypatch, user: str, chats: _Chats):
     case = {"redis": None, "shared": False, "ctx_org": None, "user": user, "role": "user", "org": None}
     redis = _drive(monkeypatch, {**case, "auth": True, "file": None, "mode": "enforced"})
     monkeypatch.setattr("utils.chat_utils.get_chat_history_manager", lambda _request: chats)
-    monkeypatch.setattr(chat_admission, "get_chat_history_manager", lambda _request: chats)
+    monkeypatch.setattr(chat_api, "get_chat_history_manager", lambda _request: chats)
     monkeypatch.setattr(
         "chat_history.session_file.session_file_exists",
         AsyncMock(side_effect=lambda _manager, session_id: chats.file(session_id).exists()),
@@ -333,41 +339,42 @@ async def test_the_owner_of_a_new_chat_outlives_the_cache_entry(monkeypatch, tmp
     await _admit()
     _enforced_for(monkeypatch, "bob", chats)
     with pytest.raises(HTTPException) as raised:
-        await chat_admission.require_own_chat(_chat_message(), MagicMock(method="POST"))
+        await _admit()
 
     assert await chats.get_session_owner("session-0001") == "alice"
     assert raised.value.status_code == 403
 
 
+_CLAIMED = {"reason": "legacy_migration", "user_data": {"username": "alice"}}
+_CACHED = {"reason": "owner_match", "user_data": {"username": "alice"}}
+
+
 async def test_an_ownerless_chat_that_has_a_file_is_not_stamped(monkeypatch, tmp_path):
     chats = _Chats(tmp_path)
     chats.write("session-0001", {})
-    monkeypatch.setattr(chat_admission, "get_chat_history_manager", lambda _request: chats)
+    monkeypatch.setattr(chat_api, "get_chat_history_manager", lambda _request: chats)
 
-    await chat_admission.keep_owner("session-0001", MagicMock(), _CLAIMED)
+    await record_new_chat_owner("session-0001", MagicMock(), _CACHED)
 
     assert await chats.get_session_owner("session-0001") is None
-
-
-_CLAIMED = {"reason": "legacy_migration", "user_data": {"username": "alice"}}
 
 
 async def test_a_stored_chat_with_an_older_kind_of_name_is_still_taken(monkeypatch, tmp_path):
     chats = _Chats(tmp_path)
     chats.write("trip.notes", {})
-    monkeypatch.setattr(chat_admission, "get_chat_history_manager", lambda _request: chats)
+    monkeypatch.setattr(chat_api, "get_chat_history_manager", lambda _request: chats)
 
-    await chat_admission.keep_owner("trip.notes", MagicMock(), _CLAIMED)
+    await record_new_chat_owner("trip.notes", MagicMock(), _CACHED)
 
     assert chats.read("trip.notes") == {}
 
 
 @pytest.mark.parametrize("session_id", ["new.chat", "../elsewhere"])
 async def test_a_new_chat_with_an_unusable_name_is_a_client_error(monkeypatch, tmp_path, session_id):
-    monkeypatch.setattr(chat_admission, "get_chat_history_manager", lambda _request: _Chats(tmp_path))
+    monkeypatch.setattr(chat_api, "get_chat_history_manager", lambda _request: _Chats(tmp_path))
 
     with pytest.raises(HTTPException) as raised:
-        await chat_admission.keep_owner(session_id, MagicMock(), _CLAIMED)
+        await record_new_chat_owner(session_id, MagicMock(), _CLAIMED)
 
     assert raised.value.status_code == 422
 
@@ -375,7 +382,7 @@ async def test_a_new_chat_with_an_unusable_name_is_a_client_error(monkeypatch, t
 async def test_a_claim_made_by_another_route_still_gets_its_owner_written(monkeypatch, tmp_path):
     chats = _Chats(tmp_path)
     redis = _enforced_for(monkeypatch, "alice", chats)
-    claim = await chat_admission.validate_session_ownership(session_id="session-0001", request=MagicMock(method="POST"))
+    claim = await chat_api.validate_chat_ownership("session-0001", MagicMock(method="POST"))
     redis.owner = "alice"  # what that claim left in the cache
 
     await _admit()
@@ -401,7 +408,7 @@ async def test_a_refused_message_leaves_no_chat(monkeypatch, tmp_path, content):
 @pytest.mark.parametrize("session_id", ["", "a" * 250], ids=["empty", "too-long-for-a-file-name"])
 async def test_a_body_route_with_an_unusable_chat_id_is_a_client_error(session_id):
     with pytest.raises(HTTPException) as raised:
-        await chat_admission.require_own_chat(_chat_message(session_id=session_id), MagicMock())
+        await chat_admission.admitted_content(_chat_message(session_id=session_id), MagicMock(), MagicMock())
 
     assert raised.value.status_code == 422
 

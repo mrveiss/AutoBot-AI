@@ -26,7 +26,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from api import chat as chat_api
-from api.chat_admission import durable_owner_metadata
 
 _ALICE = {"username": "alice", "user_id": "alice-id", "org_id": "org-1"}
 
@@ -39,7 +38,7 @@ class TestItWritesOnlyWhenTheValidatorJustClaimed:
     @pytest.mark.asyncio
     async def test_a_legacy_migration_stamps_the_owner(self):
         """The validator found no owner and granted it — record what happened."""
-        metadata = await durable_owner_metadata(MagicMock(), "chat-new", _ownership("legacy_migration"))
+        metadata = await chat_api._durable_owner_metadata(MagicMock(), "chat-new", _ownership("legacy_migration"))
 
         assert metadata["owner"] == "alice"
         assert metadata["username"] == "alice"
@@ -47,7 +46,7 @@ class TestItWritesOnlyWhenTheValidatorJustClaimed:
     @pytest.mark.asyncio
     async def test_the_org_hierarchy_is_carried_too(self):
         """Shared with create_session, so the two paths cannot drift (#684)."""
-        metadata = await durable_owner_metadata(MagicMock(), "chat-new", _ownership("legacy_migration"))
+        metadata = await chat_api._durable_owner_metadata(MagicMock(), "chat-new", _ownership("legacy_migration"))
 
         assert metadata["user_id"] == "alice-id"
         assert metadata["org_id"] == "org-1"
@@ -55,7 +54,7 @@ class TestItWritesOnlyWhenTheValidatorJustClaimed:
     @pytest.mark.asyncio
     async def test_an_owner_match_writes_nothing(self):
         """The session already has an owner; nothing to record."""
-        assert await durable_owner_metadata(MagicMock(), "chat-1", _ownership("owner_match")) is None
+        assert await chat_api._durable_owner_metadata(MagicMock(), "chat-1", _ownership("owner_match")) is None
 
 
 class TestItNeverClaimsOnAnUncheckedFastPath:
@@ -68,32 +67,32 @@ class TestItNeverClaimsOnAnUncheckedFastPath:
 
     @pytest.mark.asyncio
     async def test_enforcement_disabled_writes_nothing(self):
-        assert await durable_owner_metadata(MagicMock(), "chat-1", _ownership("enforcement_disabled")) is None
+        assert await chat_api._durable_owner_metadata(MagicMock(), "chat-1", _ownership("enforcement_disabled")) is None
 
     @pytest.mark.asyncio
     async def test_auth_disabled_writes_nothing(self):
-        assert await durable_owner_metadata(MagicMock(), "chat-1", _ownership("auth_disabled")) is None
+        assert await chat_api._durable_owner_metadata(MagicMock(), "chat-1", _ownership("auth_disabled")) is None
 
     @pytest.mark.asyncio
     async def test_log_only_mode_writes_nothing(self):
         """log_only reports what enforcement *would* do; it decides nothing."""
-        assert await durable_owner_metadata(MagicMock(), "chat-1", _ownership("log_only_mode")) is None
+        assert await chat_api._durable_owner_metadata(MagicMock(), "chat-1", _ownership("log_only_mode")) is None
 
     @pytest.mark.asyncio
     async def test_org_admin_and_shared_access_write_nothing(self):
         """Both authorise someone who is explicitly NOT the owner."""
-        assert await durable_owner_metadata(MagicMock(), "chat-1", _ownership("org_admin")) is None
-        assert await durable_owner_metadata(MagicMock(), "chat-1", _ownership("shared_access")) is None
+        assert await chat_api._durable_owner_metadata(MagicMock(), "chat-1", _ownership("org_admin")) is None
+        assert await chat_api._durable_owner_metadata(MagicMock(), "chat-1", _ownership("shared_access")) is None
 
     @pytest.mark.asyncio
     async def test_a_missing_or_malformed_ownership_result_writes_nothing(self):
-        assert await durable_owner_metadata(MagicMock(), "chat-1", None) is None
-        assert await durable_owner_metadata(MagicMock(), "chat-1", {}) is None
-        assert await durable_owner_metadata(MagicMock(), "chat-1", "not-a-dict") is None
+        assert await chat_api._durable_owner_metadata(MagicMock(), "chat-1", None) is None
+        assert await chat_api._durable_owner_metadata(MagicMock(), "chat-1", {}) is None
+        assert await chat_api._durable_owner_metadata(MagicMock(), "chat-1", "not-a-dict") is None
 
     @pytest.mark.asyncio
     async def test_a_claim_with_no_username_writes_nothing(self):
-        assert await durable_owner_metadata(MagicMock(), "chat-1", _ownership("legacy_migration", {})) is None
+        assert await chat_api._durable_owner_metadata(MagicMock(), "chat-1", _ownership("legacy_migration", {})) is None
 
 
 class TestTheEndpointActuallyPassesIt:

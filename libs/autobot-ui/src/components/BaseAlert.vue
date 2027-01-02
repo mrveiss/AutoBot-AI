@@ -179,7 +179,9 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .aui-alert {
+  /* The status colour is for the fill, border and icon; the words take its readable partner (#24016). */
   --aui-alert-color: var(--aui-color-info);
+  --aui-alert-text: var(--aui-color-info-text);
   display: flex;
   align-items: flex-start;
   gap: var(--aui-space-3);
@@ -187,7 +189,7 @@ onBeforeUnmount(() => {
   border: 1px solid transparent;
   border-radius: var(--aui-radius-md);
   background-color: color-mix(in srgb, var(--aui-alert-color) 12%, var(--aui-color-surface));
-  color: color-mix(in srgb, var(--aui-alert-color) 70%, var(--aui-color-text));
+  color: var(--aui-alert-text);
   font-family: var(--aui-font-sans);
   font-size: var(--aui-text-sm);
   line-height: 1.5;
@@ -201,20 +203,24 @@ onBeforeUnmount(() => {
 
 .aui-alert--success {
   --aui-alert-color: var(--aui-color-success);
+  --aui-alert-text: var(--aui-color-success-text);
 }
 .aui-alert--info {
   --aui-alert-color: var(--aui-color-info);
+  --aui-alert-text: var(--aui-color-info-text);
 }
 .aui-alert--warning {
   --aui-alert-color: var(--aui-color-warning);
+  --aui-alert-text: var(--aui-color-warning-text);
 }
 .aui-alert--error,
 .aui-alert--critical {
   --aui-alert-color: var(--aui-color-error);
+  --aui-alert-text: var(--aui-color-error-text);
 }
-/* Critical is the more severe error: darker text. */
+/* Critical is the more severe error: its words are closer to the plain text colour. */
 .aui-alert--critical {
-  color: color-mix(in srgb, var(--aui-alert-color) 45%, var(--aui-color-text));
+  color: color-mix(in srgb, var(--aui-alert-text) 45%, var(--aui-color-text));
 }
 
 .aui-alert--bordered {

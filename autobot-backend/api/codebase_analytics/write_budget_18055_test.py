@@ -25,6 +25,7 @@ from api.codebase_analytics import (
     progress_tracker,
     run_status,
     scanner,
+    stats_aggregation,
     subprocess_runner,
     write_budget,
 )
@@ -251,11 +252,26 @@ async def test_aggregation_runs_off_the_event_loop(monkeypatch):
     assert threads and threads[0] is not threading.main_thread()
 
 
+@pytest.mark.asyncio
+async def test_a_long_aggregation_reports_as_it_goes(monkeypatch):
+    """#18055: the aggregation reported nothing while it ran, so a large project looked stalled."""
+    monkeypatch.setattr(stats_aggregation, "AGGREGATION_REPORT_EVERY", 2)
+    results = [MagicMock(was_processed=False, was_skipped_unchanged=False) for _ in range(5)]
+    progress = AsyncMock()
+
+    await file_pipeline._iterate_and_process_files_parallel(
+        [], None, None, progress, 5, AsyncMock(return_value=results)
+    )
+
+    seen = [(c.kwargs["operation"], c.kwargs["current"]) for c in progress.await_args_list]
+    assert seen == [("Aggregating results", 0), ("Aggregating results", 2), ("Aggregating results", 4)]
+
+
 def _running_record(monkeypatch, now: datetime, saved_ago: timedelta) -> None:
     """A run older than 35 minutes whose task record was saved ``saved_ago`` before ``now``."""
     started = (now - timedelta(hours=1)).isoformat()
     record = {"latest_run_id": "r", "latest_status": "running", "latest_started_at": started}
-    monkeypatch.setattr(run_status, "get_code_collection_async", AsyncMock(return_value=object()))
+    monkeypatch.setattr(run_status, "get_run_collection_async", AsyncMock(return_value=object()))
     monkeypatch.setattr(run_status, "_read", AsyncMock(return_value=record))
     monkeypatch.setattr(run_status, "_write", AsyncMock())
     task = {"status": "running", "updated_at": (now - saved_ago).isoformat()}

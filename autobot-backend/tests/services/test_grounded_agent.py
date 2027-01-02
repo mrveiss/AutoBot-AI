@@ -127,7 +127,7 @@ async def test_extract_claims_invalid_json(grounded_agent):
 
     claims = await grounded_agent._extract_claims("Q", "A")
 
-    assert claims == []
+    assert claims is None
 
 
 @pytest.mark.asyncio
@@ -139,7 +139,7 @@ async def test_extract_claims_error(grounded_agent):
 
     claims = await grounded_agent._extract_claims("Q", "A")
 
-    assert claims == []
+    assert claims is None
 
 
 # ===== CLAIM CLASSIFICATION TESTS =====

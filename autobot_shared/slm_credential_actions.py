@@ -26,6 +26,9 @@ once. Each action differs only in what it changes and how it is applied:
   ``node_id`` = ``batch_id(keys)``), that a human acknowledges forgetting that copy; approving records the
   possible copy in the approval's audit trail for cleanup from a node that can reach it. Nothing is deleted
   on approval (#17038).
+- ``SLM_SSO_CONFIG_RESEAL`` (#20744): after a secrets root-key rotation the SLM proposes re-sealing the
+  credentials in ``sso_providers.config`` (``node_id`` is ``sso_reseal_subject``). Once a human approved,
+  the SLM claims it and re-seals its own rows when an admin runs the re-seal.
 
 Both services read the route paths and the action names from here, so the two ends cannot drift.
 """
@@ -34,6 +37,7 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+import re
 from dataclasses import dataclass
 
 
@@ -82,10 +86,40 @@ SLM_SECRET_REMOTE_COPY_REMOVE = SlmApprovalAction(
     credential_kind="slm_secret_remote_copy",  # nosec B106  # pragma: allowlist secret -- a kind label, not a secret
     proposer_prefix="slm-vault",
 )
+SLM_SSO_CONFIG_RESEAL = SlmApprovalAction(
+    name="slm_sso_config_reseal",
+    credential_kind="slm_sso_provider_credential",  # nosec B106  # pragma: allowlist secret -- a kind label
+    proposer_prefix="slm-sso",
+    reuse_approved=True,  # the SLM claims it when an admin runs the re-seal, after the decision
+)
+#: What a re-seal approval names: every SSO provider row, under one root key (see ``sso_reseal_subject``).
+SSO_RESEAL_SUBJECT = "sso-providers"
+
+
+def sso_reseal_subject(root_key_id: str) -> str:
+    """The ``node_id`` of a re-seal approval, bound to the root key it re-seals under.
+
+    *root_key_id* is ``audit_chain.key_id`` of the current key: public, so an approval left unused across a
+    later rotation names another subject and cannot be claimed.
+    """
+    return f"{SSO_RESEAL_SUBJECT}.{root_key_id}"
+
+
+def is_sso_reseal_subject(node_id: str) -> bool:
+    """Whether *node_id* has the shape :func:`sso_reseal_subject` builds."""
+    return re.fullmatch(rf"{SSO_RESEAL_SUBJECT}\.[0-9a-f]{{16}}", node_id) is not None
+
+
 #: Every action, by its approval ``context["action"]`` name.
 ACTIONS = {
     action.name: action
-    for action in (SSH_PASSWORD_DELETE, INTERNAL_KEY_REALIGN, SLM_SECRET_MIGRATE, SLM_SECRET_REMOTE_COPY_REMOVE)
+    for action in (
+        SSH_PASSWORD_DELETE,
+        INTERNAL_KEY_REALIGN,
+        SLM_SECRET_MIGRATE,
+        SLM_SECRET_REMOTE_COPY_REMOVE,
+        SLM_SSO_CONFIG_RESEAL,
+    )
 }
 #: The actions whose proposal names key NAMES (``keys``) and whose ``node_id`` is ``batch_id(keys)``.
 KEYED_ACTIONS = frozenset({SLM_SECRET_MIGRATE.name, SLM_SECRET_REMOTE_COPY_REMOVE.name})

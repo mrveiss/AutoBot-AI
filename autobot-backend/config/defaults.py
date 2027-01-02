@@ -80,7 +80,6 @@ def _get_memory_config(redis_host: str, redis_port: int) -> Dict[str, Any]:
     """Get memory (Redis + ChromaDB) configuration."""
     return {
         "redis": {
-            "enabled": True,
             "host": redis_host,
             "port": redis_port,
             "db": _db_number("knowledge"),

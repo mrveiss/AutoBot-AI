@@ -18,7 +18,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
-from typing import Any, AsyncIterator, Dict
+from typing import Any, AsyncIterator, Dict, TextIO
 
 from autobot_shared.logging_manager import get_logger
 
@@ -28,7 +28,9 @@ logger = get_logger(__name__)
 class AcpStdioTransport:
     """Line-delimited JSON-RPC over stdin/stdout."""
 
-    def __init__(self) -> None:
+    def __init__(self, out: TextIO | None = None) -> None:
+        """*out* carries the protocol; None means ``sys.stdout`` as it is at each write."""
+        self._out = out
         self._writer_lock = asyncio.Lock()
 
     async def messages(self) -> AsyncIterator[Dict[str, Any]]:
@@ -65,5 +67,6 @@ class AcpStdioTransport:
         """
         payload = json.dumps(message, ensure_ascii=False, default=str)
         async with self._writer_lock:
-            sys.stdout.write(payload + "\n")
-            sys.stdout.flush()
+            out = self._out or sys.stdout
+            out.write(payload + "\n")
+            out.flush()

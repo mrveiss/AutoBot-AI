@@ -122,6 +122,7 @@ class BackendTelemetryClient:
 
         # Create HTTP session
         timeout = aiohttp.ClientTimeout(total=10, connect=5)
+        # raw-session: held across calls; the Windows bundle cannot import autobot_shared
         self._session = aiohttp.ClientSession(timeout=timeout)
 
         # Start heartbeat loop

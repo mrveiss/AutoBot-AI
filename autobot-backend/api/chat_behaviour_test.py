@@ -28,7 +28,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 import chat_workflow
-from api import chat, chat_admission
+from api import chat
 from tests._behaviour_app import LEAK as _LEAK
 from tests._behaviour_app import assert_error_envelope, behaviour_client, build_app
 
@@ -68,7 +68,6 @@ class _Workflow:
 def ownership(monkeypatch) -> AsyncMock:
     mock = AsyncMock(return_value={"valid": True})
     monkeypatch.setattr(chat, "validate_chat_ownership", mock)
-    monkeypatch.setattr(chat_admission, "validate_session_ownership", mock)  # the body-session routes (#24482)
     return mock
 
 

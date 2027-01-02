@@ -7265,9 +7265,7 @@ class TestBatch79IntelligentAgentMigrations(unittest.TestCase):
         from api.intelligent_agent import reload_agent
 
         source = inspect.getsource(reload_agent)
-        self.assertIn("global _agent_instance", source)
-        self.assertIn("_agent_instance = None", source)
-        self.assertIn("await get_agent()", source)
+        self.assertIn("await _agent_or_503(_agent.reload)", source)
 
     # Endpoint 5: websocket_stream (Mixed Pattern)
     def test_websocket_stream_decorator_present(self):
@@ -8159,7 +8157,7 @@ class TestBatch83CodebaseAnalyticsMigrations(unittest.TestCase):
 
         source = inspect.getsource(get_codebase_stats)
         # Should preserve ChromaDB collection access
-        self.assertIn("get_code_collection()", source)
+        self.assertIn("get_code_collection", source)
         # Should preserve stats extraction logic
         self.assertIn("numeric_fields", source)
         self.assertIn("stats_metadata", source)
@@ -8343,7 +8341,7 @@ class TestBatch84CodebaseAnalyticsMigrations(unittest.TestCase):
 
         source = inspect.getsource(get_codebase_problems)
         # Should preserve ChromaDB collection access
-        self.assertIn("get_code_collection()", source)
+        self.assertIn("get_code_collection", source)
         # Should preserve Redis fallback
         self.assertIn("get_redis_connection()", source)
         # Should preserve severity sorting logic
@@ -8396,7 +8394,7 @@ class TestBatch84CodebaseAnalyticsMigrations(unittest.TestCase):
 
         source = inspect.getsource(get_code_declarations)
         # Should preserve ChromaDB collection access
-        self.assertIn("get_code_collection()", source)
+        self.assertIn("get_code_collection", source)
         # Should preserve type counting logic
         self.assertIn("functions = sum", source)
         self.assertIn("classes = sum", source)
@@ -15972,9 +15970,9 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
         """Verify migration preserves VM status tracking"""
         from api import services
 
-        source = inspect.getsource(services.get_vms_status)
-        self.assertIn("NetworkConstants", source)
-        self.assertIn("VMStatus", source)
+        self.assertIn("registry_nodes", inspect.getsource(services._registry_vms))
+        row = services._vm_status({"hostname": "a", "status": "offline"})
+        self.assertEqual((type(row), row.name, row.status), (services.VMStatus, "a", "offline"))
 
     def test_batch_140_migration_preserves_version_info(self):
         """Verify migration preserves version and system info"""
@@ -16000,16 +15998,6 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
         self.assertIn('operation="websocket_test_endpoint"', source)
         self.assertIn('error_code_prefix="WEBSOCKETS"', source)
 
-    def test_batch_141_websocket_endpoint_simple_pattern(self):
-        """Verify websocket_endpoint uses Simple Pattern"""
-        from api import websockets
-
-        source = inspect.getsource(websockets.websocket_endpoint)
-        self.assertIn("@with_error_handling", source)
-        self.assertIn("category=ErrorCategory.SERVER_ERROR", source)
-        self.assertIn('operation="websocket_endpoint"', source)
-        self.assertIn('error_code_prefix="WEBSOCKETS"', source)
-
     def test_batch_141_npu_workers_websocket_endpoint_simple_pattern(self):
         """Verify npu_workers_websocket_endpoint uses Simple Pattern"""
         from api import websockets
@@ -16026,7 +16014,6 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
         endpoint_functions = [
             websockets.websocket_test_endpoint,
-            websockets.websocket_endpoint,
             websockets.npu_workers_websocket_endpoint,
         ]
 
@@ -16044,13 +16031,12 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
         endpoint_functions = [
             websockets.websocket_test_endpoint,
-            websockets.websocket_endpoint,
             websockets.npu_workers_websocket_endpoint,
         ]
 
         migrated_count = sum(1 for func in endpoint_functions if "@with_error_handling" in inspect.getsource(func))
 
-        total_endpoints = 3
+        total_endpoints = 2
         self.assertEqual(
             migrated_count,
             total_endpoints,
@@ -16069,13 +16055,12 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
         self.assertIn("WebSocketState.CONNECTED", source)
 
     def test_batch_141_migration_preserves_event_broadcasting(self):
-        """Verify migration preserves event broadcasting in main WebSocket"""
-        from api import websockets
+        """Verify the event socket announces itself and releases its client"""
+        from api import live_events
 
-        source = inspect.getsource(websockets.websocket_endpoint)
-        self.assertIn("chat_history_manager", source)
+        source = inspect.getsource(live_events.live_events_endpoint)
         self.assertIn("connection_established", source)
-        self.assertIn("broadcast_event", source)
+        self.assertIn("remove_client", source)
 
     def test_batch_141_migration_preserves_npu_worker_management(self):
         """Verify migration preserves NPU worker WebSocket management"""
@@ -16093,15 +16078,17 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
         source_test = inspect.getsource(websockets.websocket_test_endpoint)
         self.assertIn("WebSocketDisconnect", source_test)
 
-        # Check main endpoint
-        source_main = inspect.getsource(websockets.websocket_endpoint)
+        # Check the event socket
+        from api import live_events
+
+        source_main = inspect.getsource(live_events.live_events_endpoint)
         self.assertIn("WebSocketState", source_main)
 
     def test_batch_141_migration_preserves_connection_state_tracking(self):
         """Verify migration preserves connection state tracking"""
-        from api import websockets
+        from api import live_events
 
-        source = inspect.getsource(websockets.websocket_endpoint)
+        source = inspect.getsource(live_events.live_events_endpoint)
         self.assertIn("websocket.client_state", source)
         self.assertIn("WebSocketState.CONNECTED", source)
 

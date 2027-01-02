@@ -25,7 +25,7 @@ _USAGE = {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10}
 @pytest.fixture(autouse=True)
 def _own_chat(monkeypatch):
     """The routes' ownership check (#24482) is not what these tests drive."""
-    monkeypatch.setattr("api.chat_admission.validate_session_ownership", AsyncMock())
+    monkeypatch.setattr("api.chat.validate_chat_ownership", AsyncMock(return_value={}))
 
 
 class _FakeLLMService:
@@ -56,6 +56,7 @@ def _post(llm: _FakeLLMService, **extra_patches) -> tuple[list[dict], list[dict]
 
     manager = AsyncMock(get_session=AsyncMock(return_value={}))
     with (
+        patch("api.chat.validate_chat_ownership", new=AsyncMock(return_value={})),
         patch("api.chat.get_chat_history_manager", return_value=manager),
         patch("api.chat.get_llm_service", return_value=llm),
         patch("api.chat._validate_session_id"),
@@ -106,6 +107,7 @@ def test_an_unknown_provider_is_a_422_not_a_200_stream_with_an_error_event():
     app.dependency_overrides[get_current_user] = lambda: {"user_id": "u-1"}
     unknown = HTTPException(status_code=422, detail="unknown provider")
     with (
+        patch("api.chat.validate_chat_ownership", new=AsyncMock(return_value={})),
         patch("api.chat.get_chat_history_manager", return_value=AsyncMock()),
         patch("api.chat.get_llm_service", return_value=_FakeLLMService(["x"])),
         patch("api.chat._validate_session_id"),

@@ -9,6 +9,7 @@ a stale IP when SLM_EXTERNAL_URL has been corrected, without importing the
 full FastAPI application stack.
 """
 
+import ast
 import contextlib
 import os
 import sys
@@ -20,6 +21,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from autobot_shared.testkit.module_loader import load_module_stubbed
+from tools.lint._parse_cache import parse
 
 # ---------------------------------------------------------------------------
 # Path bootstrap
@@ -98,7 +100,6 @@ async def _ctx(session: AsyncMock):
 # ---------------------------------------------------------------------------
 _MAIN_STUBS = {
     "fastapi": MagicMock(),
-    "fastapi.middleware.cors": MagicMock(),
     # main.py imports grown since this list was written (#11798):
     "fastapi.responses": MagicMock(),
     "api": MagicMock(),
@@ -109,7 +110,6 @@ _MAIN_STUBS = {
     "api.code_sync": MagicMock(),
     "api.performance": MagicMock(),
     "api.personality_proxy": MagicMock(),
-    "api.roles": MagicMock(),
     "api.voice_proxy": MagicMock(),
     "autobot_shared.integrity_manifest": MagicMock(),
     "config": MagicMock(),
@@ -124,6 +124,107 @@ _MAIN_STUBS = {
     "services.schedule_executor": MagicMock(),
     "services.security_posture_auditor": MagicMock(),
 }
+
+
+def _source_of(name: str) -> Path | None:
+    """The first-party file *name* loads from (a directory for a namespace package), or None if there is none."""
+    root = _SLM_ROOT.parent if name.split(".")[0] == "autobot_shared" else _SLM_ROOT
+    path = root.joinpath(*name.split("."))
+    candidates = (path.with_suffix(".py"), path / "__init__.py", path)
+    return next((found for found in candidates if found.exists()), None)
+
+
+def _is_first_party(name: str) -> bool:
+    top = name.split(".")[0]
+    return top == "autobot_shared" or (_SLM_ROOT / f"{top}.py").is_file() or (_SLM_ROOT / top / "__init__.py").is_file()
+
+
+def _runs_at_load(node: ast.AST) -> bool:
+    """False for a function body and for a ``TYPE_CHECKING`` or ``__main__`` block."""
+    if isinstance(node, ast.If):
+        test = ast.dump(node.test)
+        return "TYPE_CHECKING" not in test and "__main__" not in test
+    return not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+
+
+def _imports_at_load(node: ast.AST, package: tuple[str, ...] = ()) -> set[str]:
+    """Modules imported when *node*'s file is executed; *package* resolves its relative imports."""
+    found: set[str] = set()
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, ast.Import):
+            found.update(alias.name for alias in child.names)
+        elif isinstance(child, ast.ImportFrom):
+            base = list(package[: len(package) - child.level + 1]) if child.level else []
+            module = ".".join(base + ([child.module] if child.module else []))
+            found.add(module)
+            found.update(f"{module}.{a.name}" for a in child.names if _source_of(f"{module}.{a.name}"))
+        elif _runs_at_load(child):
+            found |= _imports_at_load(child, package)
+    return found
+
+
+def _unstubbed(imports: set[str], stubs: dict) -> list[str]:
+    """Imports below a stubbed package that have no stub of their own.
+
+    A ``MagicMock`` has no ``__path__``, so Python cannot import anything below it: these are the imports that
+    cannot load without a stub. Every other import resolves as usual and needs none.
+    """
+    return sorted(
+        name
+        for name in imports
+        if name not in stubs
+        and any(isinstance(stubs.get(name.rsplit(".", depth)[0]), MagicMock) for depth in range(1, name.count(".") + 1))
+    )
+
+
+def _imports_of(module: str, source: Path) -> set[str]:
+    parts = tuple(module.split("."))
+    package = parts if source.name == "__init__.py" else parts[:-1]
+    return _imports_at_load(parse(source.read_text(encoding="utf-8")), package)
+
+
+def _main_load_imports() -> dict[str, str]:
+    """``{import: first module seen to make it}`` for main.py and every unstubbed first-party module under it.
+
+    It also follows modules the SLM conftest replaces, so it can ask for more than one run loads, not for less.
+    """
+    importers: dict[str, str] = {}
+    queue, walked = [("main", _SLM_ROOT / "main.py")], set()
+    while queue:
+        module, source = queue.pop()
+        for name in sorted(_imports_of(module, source)):
+            importers.setdefault(name, module)
+            parts = name.split(".")
+            for each in (".".join(parts[:end]) for end in range(1, len(parts) + 1)):
+                if each in walked or each in _MAIN_STUBS or _unstubbed({each}, _MAIN_STUBS):
+                    continue
+                walked.add(each)
+                path = _source_of(each) if _is_first_party(each) else None
+                if path is not None and path.is_file():
+                    queue.append((each, path))
+    return importers
+
+
+def test_the_stub_list_covers_the_imports_of_main():
+    """#19013: a new import under a stubbed package is named here, however deep, not as ``'api' is not a package``."""
+    importers = _main_load_imports()
+    assert "models.pending_backend_copy_delete" in importers, "the reader no longer follows main.py's imports"
+    first_party = {name for name in importers if _is_first_party(name)}
+    missing = {name: importers[name] for name in _unstubbed(first_party, _MAIN_STUBS)}
+    assert not missing, f"{{import: importer}} {missing}: add each to _MAIN_STUBS in {Path(__file__).name}"
+    gone = {n: importers[n] for n in first_party - set(_MAIN_STUBS) - set(missing) if _source_of(n) is None}
+    assert not gone, f"{{import: importer}} {gone}: no such first-party module"
+
+
+def test_the_stub_list_holds_nothing_main_does_not_need():
+    """#19013: every stub is imported by main.py or by a module that loading main.py runs."""
+    stale = set(_MAIN_STUBS) - set(_main_load_imports())
+    assert not stale, f"stale stubs: {sorted(stale)}"
+
+
+def test_only_an_import_under_a_stubbed_package_needs_a_stub():
+    source = "import api.new_one\nfrom services.fresh import x\ndef f():\n    import api.lazy\n"
+    assert _unstubbed(_imports_at_load(parse(source)), {"api": MagicMock()}) == ["api.new_one"]
 
 
 @pytest.fixture(autouse=True)
@@ -235,6 +336,31 @@ class TestEnsureLocalNode:
         args = heal.await_args.args
         assert args[0] is session and args[1] is existing and args[2] == _NODE_ID
         assert "slm-database" in args[3], "the SLM's own roles are what gets declared"
+
+    @pytest.mark.asyncio
+    async def test_existing_node_missing_a_role_gets_it_declared_and_keeps_the_others(self):
+        """#19201: self-registration with the real heal declares ``slm-database`` and removes no role."""
+        seeder = load_module_stubbed(
+            "isolated_node_seeder",
+            _SLM_ROOT / "services" / "node_seeder.py",
+            {"models.database": MagicMock(), "sqlalchemy.ext.asyncio": MagicMock()},
+        )
+        current_ip = "192.168.1.50"
+        existing = _make_mock_node(ip=current_ip)
+        existing.roles, existing.detected_roles = ["slm-backend", "custom"], []
+        session = _make_session(existing_node=existing)
+        mock_db = MagicMock()
+        mock_db.session = MagicMock(return_value=_ctx(session))
+
+        with (
+            _patched_seams(self._mod, mock_db),
+            patch.object(self._mod, "heal_existing_slm_node_roles", seeder.heal_existing_slm_node_roles),
+            patch.object(seeder, "sync_slm_node_roles", AsyncMock()),
+            patch.dict(os.environ, {"SLM_EXTERNAL_URL": f"https://{current_ip}"}),
+        ):
+            await self._fn()
+
+        assert existing.roles == ["slm-backend", "custom", "slm-frontend", "slm-database", "slm-monitoring"]
 
     # ------------------------------------------------------------------
     # Node present, IP stale — updates IP field only

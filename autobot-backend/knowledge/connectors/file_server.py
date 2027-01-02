@@ -15,14 +15,17 @@ import fnmatch
 import hashlib
 import io
 import mimetypes
+import os
 from datetime import datetime, timezone
 from pathlib import Path
+from stat import S_ISREG
 from typing import List, Optional
 
 from autobot_shared.key_material import is_key_material
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_file_names import is_secret_file_name
 from knowledge.connectors.base import AbstractConnector
+from knowledge.connectors.listing import listing_cut_short, listing_passes_over
 from knowledge.connectors.models import (
     ChangeInfo,
     ConnectorConfig,
@@ -225,62 +228,80 @@ class FileServerConnector(AbstractConnector):
         return hashlib.sha256(str(file_path).encode("utf-8")).hexdigest()[:32]
 
     def _scan_files_sync(self) -> List[SourceInfo]:
-        """Blocking directory walk — run via asyncio.to_thread (Issue #1254)."""
+        """Blocking directory walk — run via asyncio.to_thread (Issue #1254).
+
+        ``Path.rglob`` and ``Path.is_file`` say nothing about what they could not look at, so the walk reports each
+        folder it cannot list, and each file is looked up once (#24391).
+        """
         sources: List[SourceInfo] = []
-
-        if not self._base_path.exists() or not self._base_path.is_dir():
-            logger.warning("base_path not available: %s", self._base_path)
-            return sources
-
-        for file_path in self._base_path.rglob("*"):
-            if not file_path.is_file():
-                continue
-
-            rel = str(file_path.relative_to(self._base_path))
-
-            if self._matches_exclude(rel) or self._leads_to_excluded(file_path):
-                continue
-            if not self._matches_include(rel):
-                continue
-
-            ext = file_path.suffix.lower()
-            if ext in _SKIP_EXTENSIONS:
-                logger.debug("Skipping unsupported format: %s", file_path)
-                continue
-
-            try:
-                stat = file_path.stat()
-            except OSError as exc:
-                logger.warning("Cannot stat %s: %s", file_path, exc)
-                continue
-
-            if stat.st_size > self._max_size_bytes:
-                logger.debug(
-                    "Skipping oversized file (%d bytes > %d): %s",
-                    stat.st_size,
-                    self._max_size_bytes,
-                    file_path,
-                )
-                continue
-
-            content_type = mimetypes.guess_type(str(file_path))[0] or "text/plain"
-            source_id = self._build_source_id(file_path)
-            last_modified = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc)
-
-            sources.append(
-                SourceInfo(
-                    source_id=source_id,
-                    name=file_path.name,
-                    path=str(file_path),
-                    content_type=content_type,
-                    size_bytes=stat.st_size,
-                    last_modified=last_modified,
-                    metadata={"relative_path": rel, "extension": ext},
-                )
-            )
+        for folder, subfolders, names in os.walk(self._base_path, onerror=self._note_unlisted):
+            subfolders[:] = [name for name in subfolders if name not in self._skip_dirs]
+            denied: OSError | None = None
+            for file_path in (Path(folder, name) for name in names):
+                try:
+                    source = self._source_at(file_path)
+                except FileNotFoundError:  # removed since the folder was read
+                    continue
+                except PermissionError as exc:  # a folder that may be listed and not gone into: once for all of them
+                    denied = exc
+                except OSError as exc:
+                    rel = file_path.relative_to(self._base_path)
+                    listing_cut_short(logger, "the file %s cannot be looked up (%s)" % (rel, type(exc).__name__))
+                else:
+                    if source is not None:
+                        sources.append(source)
+            if denied is not None:
+                self._note_unread(Path(folder), denied)
 
         logger.debug("Scanned %d sources from %s", len(sources), self._base_path)
         return sources
+
+    def _note_unlisted(self, exc: OSError) -> None:
+        """What the walk tells about a folder it could not list. An error without a name came in the middle of one."""
+        self._note_unread(Path(exc.filename) if exc.filename else self._base_path, exc)
+
+    def _note_unread(self, folder: Path, exc: OSError) -> None:
+        """Say that *folder* was not read: a gap, unless it is a subfolder that this account has no right to (#24391).
+
+        On a file server such a subfolder is often meant to be closed, and it may stay so for good. Any other error,
+        such as a share that does not answer, may be over at the next run, which then has to ask again.
+        """
+        if folder == self._base_path:
+            listing_cut_short(logger, "the folder %s is not available (%s)" % (folder, type(exc).__name__))
+            return
+        rel = folder.relative_to(self._base_path).as_posix()
+        if isinstance(exc, FileNotFoundError) or any(fnmatch.fnmatch(f"{rel}/", p) for p in self._exclude_patterns):
+            return
+        if isinstance(exc, PermissionError):
+            listing_passes_over(logger, "the folder %s, which may not be read" % rel)
+        else:
+            listing_cut_short(logger, "the folder %s cannot be read (%s)" % (rel, type(exc).__name__))
+
+    def _source_at(self, file_path: Path) -> SourceInfo | None:
+        """The source for one file; None for one that is not taken in. Raises the OSError of a failed look at it."""
+        rel = str(file_path.relative_to(self._base_path))
+        if self._matches_exclude(rel) or self._leads_to_excluded(file_path) or not self._matches_include(rel):
+            return None
+        ext = file_path.suffix.lower()
+        if ext in _SKIP_EXTENSIONS:
+            logger.debug("Skipping unsupported format: %s", file_path)
+            return None
+
+        found = file_path.stat()
+        if not S_ISREG(found.st_mode):
+            return None
+        if found.st_size > self._max_size_bytes:
+            logger.debug("Skipping oversized file (%d bytes > %d): %s", found.st_size, self._max_size_bytes, file_path)
+            return None
+        return SourceInfo(
+            source_id=self._build_source_id(file_path),
+            name=file_path.name,
+            path=str(file_path),
+            content_type=mimetypes.guess_type(str(file_path))[0] or "text/plain",
+            size_bytes=found.st_size,
+            last_modified=datetime.fromtimestamp(found.st_mtime, tz=timezone.utc),
+            metadata={"relative_path": rel, "extension": ext},
+        )
 
     def _read_file_sync(self, source_id: str) -> ContentResult | None:
         """Blocking file read — run via asyncio.to_thread (Issue #1254)."""

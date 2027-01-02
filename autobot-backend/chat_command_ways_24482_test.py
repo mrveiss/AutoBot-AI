@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import logging
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -32,7 +31,6 @@ from api import (
     openai_compat,
     overseer_handlers,
     telegram_bot,
-    websockets,
     whatsapp,
 )
 from api.schemas_chat import ChatMessage, CompareRequest
@@ -317,7 +315,7 @@ def test_the_embed_widget_takes_it(monkeypatch):
     service.assert_awaited_once()
 
 
-async def test_the_overseer_and_the_event_socket_take_it(monkeypatch):
+async def test_the_overseer_takes_it(monkeypatch):
     monkeypatch.setattr(overseer_handlers, "_get_chat_history_manager", MagicMock)
     monkeypatch.setattr(overseer_handlers, "_require_session_owner", AsyncMock())
     planner = MagicMock(side_effect=_Reached)
@@ -329,9 +327,6 @@ async def test_the_overseer_and_the_event_socket_take_it(monkeypatch):
     await handler.handle_message({"type": "query", "query": _PATH_LINE})
     await handler._current_task
     await overseer_handlers.submit_query("chat-8", _PATH_LINE, MagicMock(), current_user=_ADMIN)
-    await websockets._handle_websocket_message(
-        socket, json.dumps({"type": "user_message", "content": _PATH_LINE}), "u-root", _ADMIN
-    )
 
     handler.handle_query.assert_awaited_once()
     planner.assert_called_once_with("chat-8")
@@ -369,19 +364,6 @@ async def test_the_overseer_query_route_plans_nothing(monkeypatch):
     answer = await overseer_handlers.submit_query("chat-9", _TYPED, MagicMock(), current_user=_ADMIN)
 
     assert answer == {"success": False, "error": COMMANDS_UNAVAILABLE}
-
-
-async def test_the_event_socket_answers_a_command_and_logs_no_text(caplog):
-    caplog.set_level(logging.DEBUG, logger=websockets.logger.name)
-    socket = SimpleNamespace(send_json=AsyncMock())
-
-    await websockets._handle_websocket_message(
-        socket, json.dumps({"type": "user_message", "content": _TYPED}), "u-root", _ADMIN
-    )
-    await websockets._handle_websocket_message(socket, _TYPED, "u-root", _ADMIN)
-
-    socket.send_json.assert_awaited_once_with({"type": "error", "payload": {"message": COMMANDS_UNAVAILABLE}})
-    assert _VALUE not in caplog.text
 
 
 @pytest.mark.parametrize("field", ["reason", "answer"])

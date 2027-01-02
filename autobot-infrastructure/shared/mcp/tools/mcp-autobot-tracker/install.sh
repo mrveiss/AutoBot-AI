@@ -143,16 +143,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 
 # Test Redis connection, with the settings the service uses
 echo "Testing Redis connection..."
-set -a
-# shellcheck source=/dev/null
-. ./redis.env || exit 1
-set +a
-if node -e "require('./connection.cjs').pingRedis(require('redis').createClient).catch((e) => { console.error(e.message); process.exit(1); })"; then
-    echo "✅ Redis connection successful"
-else
-    echo "❌ Redis connection failed"
-    exit 1
-fi
+bash ./check-redis.sh || exit 1
 
 # Test service status
 echo "Testing service status..."

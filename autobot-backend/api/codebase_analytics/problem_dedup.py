@@ -9,8 +9,9 @@ pass reports ``long_function`` for every function over the line limit, and the
 anti-pattern pass reports ``code_smell_long_method`` for the same class methods.
 Stored side by side they double the count. Types listed together in
 ``SAME_DEFECT_FAMILIES`` merge across type at one line; every other type merges
-only with an identical finding (same type, line and normalised description), so
-two different defects on one line both stay.
+only with an identical finding (same type, line, column and normalised description),
+so two different defects on one line both stay, as do two occurrences that a
+detector places at different columns (#21129).
 
 A line number is compared as a number (``5`` and ``"5"`` are one line, #21782), the
 description keeps its case (``Cache`` and ``cache`` are two identifiers), and a
@@ -63,7 +64,7 @@ def _location(problem: Dict, within_file: bool) -> tuple | None:
         return None
     problem_type = problem.get("type", "")
     family = _family_of(problem_type)
-    subject = family if family else (problem_type, _squash(problem.get("description")))
+    subject = family if family else (problem_type, _squash(problem.get("description")), problem.get("column"))
     return (path, subject, line)
 
 
@@ -80,13 +81,17 @@ def _canonical(problem: Dict) -> Dict:
     return problem
 
 
-def dedupe_same_location_problems(problems: List[Dict], within_file: bool = False) -> List[Dict]:
+def dedupe_same_location_problems(
+    problems: List[Dict], within_file: bool = False, canonical: bool = True
+) -> List[Dict]:
     """Collapse one defect reported more than once; the survivor does not depend on input order.
 
     ``within_file`` is for the list of ONE file, whose findings carry no ``file_path`` yet.
+    ``canonical=False`` keeps each survivor's own type, for a read filtered to one type (#21129).
     """
     groups: Dict[object, List[Dict]] = {}
     for index, problem in enumerate(problems):
         location = _location(problem, within_file)
         groups.setdefault(location if location else ("unlocated", index), []).append(problem)
-    return [_canonical(max(group, key=_survivor_key)) for group in groups.values()]
+    survivors = [max(group, key=_survivor_key) for group in groups.values()]
+    return [_canonical(p) for p in survivors] if canonical else survivors
