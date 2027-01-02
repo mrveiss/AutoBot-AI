@@ -7,12 +7,13 @@
 The manager's real probe and the real client run against the worker's real routes.
 """
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import numpy
 import pytest
 
+from autobot_shared.npu.worker_requests import not_taken
 from models.npu_models import WorkerStatus
 from npu_integration import NPUWorkerClient
 from services import npu_worker_manager, npu_worker_probe
@@ -20,6 +21,7 @@ from services.npu_worker_manager import NPUWorkerManager
 from testkit.npu_worker_http import (
     LetterManager,
     WorkerHttp,
+    add_model_file,
     container_worker,
     windows_worker,
     windows_worker_modules,
@@ -164,53 +166,19 @@ async def test_the_windows_worker_is_never_asked_for_text(also_embedding):
     assert [body["model_id"] for body in http.bodies] == ([_MODEL] * 8 if also_embedding else [])
 
 
-class _Compiled:
-    """A compiled container model: its output is numbers."""
-
-    def create_infer_request(self):
-        tensor = SimpleNamespace(data=numpy.array([0.1, 0.2]))
-        return SimpleNamespace(infer=lambda _inputs: None, get_output_tensor=lambda _index: tensor)
-
-
-class _Failing:
-    def create_infer_request(self):
-        raise RuntimeError("device lost")
-
-
-async def _container(monkeypatch, tmp_path, model_id: str, compiled):
-    server, module = container_worker(monkeypatch, tmp_path)
-    monkeypatch.setattr(module, "np", numpy, raising=False)
-    await server.model_manager.load_model(model_id, {})
-    server.model_manager.loaded_models[model_id]["compiled_model"] = compiled
-    return await _manager(server)
-
-
-@pytest.mark.parametrize("compiled", [None, _Compiled()], ids=["stand-in", "compiled"])
-@pytest.mark.parametrize(
-    ("model_id", "why"),
-    [
-        (_MODEL, f"the worker returns no vectors for {_MODEL}"),
-        ("llama3", "the answer of llama3 holds no generated text"),
-    ],
-    ids=["embedding-model", "chat-model"],
-)
-async def test_an_answering_container_worker_is_not_probed(monkeypatch, tmp_path, model_id, why, compiled):
-    manager, http = await _container(monkeypatch, tmp_path, model_id, compiled)
+async def test_the_container_worker_takes_no_tasks_and_is_not_asked(monkeypatch, tmp_path):
+    server, _ = container_worker(monkeypatch, tmp_path)
+    await asyncio.to_thread(add_model_file, tmp_path, "llama3")
+    await server.model_manager.load_model("llama3", {})
+    manager, http = await _manager(server)
+    await manager.redis_client.hset(f"npu:worker:{_ID}:probe", "failures", 2)
 
     await manager._pulse_check_worker(_ID)
+    await manager._check_worker_health(_ID)
 
-    assert http.calls[-1] == ("POST", "/inference", 200)
-    assert (await _shown(manager))[1] == f"Not probed: {why}"
-    assert await _failures(manager) is None
-
-
-@pytest.mark.parametrize("model_id", [_MODEL, "llama3"])
-async def test_a_container_model_that_cannot_run_counts_as_a_failure(monkeypatch, tmp_path, model_id):
-    manager, _ = await _container(monkeypatch, tmp_path, model_id, _Failing())
-
-    await manager._pulse_check_worker(_ID)
-
-    assert await _failures(manager) == "1"
+    assert [method for method, _, _ in http.calls] == ["GET", "GET"]
+    assert await _shown(manager) == (WorkerStatus.ONLINE, "The worker takes no tasks")
+    assert await _failures(manager) == "2"  # neither added to nor cleared
 
 
 async def test_a_removed_worker_leaves_no_note_and_no_count(monkeypatch):
@@ -222,6 +190,20 @@ async def test_a_removed_worker_leaves_no_note_and_no_count(monkeypatch):
     await manager.remove_worker(_ID)
 
     assert await probe_record(manager) == {}
+
+
+async def test_an_unsent_canary_leaves_a_run_of_failures_alone():
+    client = AsyncMock()  # a worker that takes text only, with a model its canary wants a vector from
+    client.check_health.return_value = {"status": "healthy", "task_types": ["chat_inference"], "loaded_models": ["m"]}
+    client.offload_heavy_processing.return_value = not_taken("embedding_batch")
+    manager = await seen_online(manager_of(client, WORKER_URL))
+    manager._pulse_canaries["default"]["probe_mode"] = "embedding"
+    await manager.redis_client.hset(f"npu:worker:{_ID}:probe", "failures", 2)
+
+    await manager._pulse_check_worker(_ID)
+
+    assert (await _shown(manager))[1] == "Not probed: the worker returns no vectors for m"
+    assert await _failures(manager) == "2"
 
 
 async def test_a_made_up_vector_is_neither_a_pass_nor_a_failure():

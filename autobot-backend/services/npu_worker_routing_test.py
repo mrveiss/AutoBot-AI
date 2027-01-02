@@ -24,7 +24,10 @@ def _worker(url, status="online", priority=5, load=0):
 
 
 def _registry(*workers):
-    return SimpleNamespace(get_healthy_workers_sorted=AsyncMock(return_value=list(workers)))
+    return SimpleNamespace(
+        get_healthy_workers_sorted=AsyncMock(return_value=list(workers)),
+        list_workers=AsyncMock(return_value=list(workers)),
+    )
 
 
 @contextmanager
@@ -130,6 +133,10 @@ async def test_a_paired_worker_is_an_internal_origin_for_the_egress_guard():
         assert await npu_worker_routing._paired_worker_origins() == ["http://paired.test:8081"]
     with _this_process_runs(None):
         assert await npu_worker_routing._paired_worker_origins() == []
+    unhealthy = _registry(_worker("http://down.test:8081", status="error"))
+    unhealthy.get_healthy_workers_sorted.return_value = []  # a load or a log level still goes to it (#24465)
+    with _this_process_runs(unhealthy):
+        assert await npu_worker_routing._paired_worker_origins() == ["http://down.test:8081"]
 
 
 @pytest.mark.asyncio
@@ -144,11 +151,13 @@ async def test_a_configured_url_with_a_trailing_slash_is_not_listed_twice():
         assert await npu_worker_routing.npu_worker_urls(CONFIGURED + "/") == [CONFIGURED]
 
 
+# #24454: an attempt with a worker behind it gets two thirds of what is left, not all of it, or a hung worker
+# starves the next one. It was [("a", 10.0), ("b", 3.0)].
 def test_workers_share_one_deadline():
     clock = iter([100.0, 100.0, 107.0, 111.0])
     with patch.object(npu_worker_routing, "time", SimpleNamespace(monotonic=lambda: next(clock))):
         attempts = list(npu_worker_routing.worker_attempts(["a", "b", "c"], 10))
-    assert attempts == [("a", 10.0), ("b", 3.0)]
+    assert attempts == [("a", pytest.approx(20 / 3)), ("b", pytest.approx(2.0))]
 
 
 @pytest.mark.asyncio
