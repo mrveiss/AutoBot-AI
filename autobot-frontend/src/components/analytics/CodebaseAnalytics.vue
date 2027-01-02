@@ -29,32 +29,7 @@
     />
 
     <!-- Project Header Card (#1713) -->
-    <div v-if="selectedSource" class="project-header-card">
-      <div class="project-header-info">
-        <div class="project-header-name">
-          <Icon :name="selectedSource.source_type === 'github' ? 'code-branch' : 'folder'" />
-          {{ selectedSource.name }}
-          <!-- GH#11129: LLC project label when this source is linked to a project -->
-          <span v-if="selectedSourceProject" class="project-header-llc-label">
-            {{ selectedSourceProject }}
-          </span>
-        </div>
-        <div class="project-header-meta">
-          <span v-if="selectedSource.repo" class="project-meta-item">
-            <Icon name="code-branch" />
-            {{ selectedSource.repo }}
-          </span>
-          <span v-if="selectedSource.branch" class="project-meta-item">
-            <Icon name="tag" />
-            {{ selectedSource.branch }}
-          </span>
-          <span class="project-meta-item" :class="'status-' + (selectedSource.status || 'unknown')">
-            <Icon name="circle" />
-            {{ selectedSource.status || $t('analytics.codebase.shared.statusUnknown') }}
-          </span>
-        </div>
-      </div>
-    </div>
+    <CodebaseProjectHeader v-if="selectedSource" :source="selectedSource" :project-label="selectedSourceProject" />
 
     <!-- Issue #1579: Progress indicators extracted to AnalyticsProgressSection -->
     <AnalyticsProgressSection
@@ -150,6 +125,7 @@
         @load-call-graph="loadCallGraphData"
         @file-navigate="handleFileNavigate"
         @function-select="handleFunctionSelect"
+        @export="(fmt: string) => exportSection('dependencies', fmt as 'md' | 'json')"
       />
 
       <!-- Issue #1579: Problems Report extracted to ProblemsReportSection -->
@@ -172,14 +148,18 @@
         :redis-findings="codeIntelRedisFindings"
         :findings-loading="codeIntelFindingsLoading"
         :analysis-loading="codeIntelLoading"
-        :total-findings="codeIntelTotalFindings"
+        :total-findings="codeIntelTotalFindings" :exportable="!!codeFindingsExport"
         @run-analysis="runCodeIntelligenceAnalysis"
         @scan-file="handleFileScan"
+        @export="(fmt: string) => exportSection('code-findings', fmt as 'md' | 'json')"
       />
 
       <!-- Impact Analysis (#13506): what transitively calls a node. It owns its own query and
            fetch; the route requires the code source, so the view's scoper is passed (#21010). -->
-      <CodebaseImpactPanel :with-source-id="withSourceId" />
+      <CodebaseImpactPanel
+        :with-source-id="withSourceId" @run="impactRun = $event"
+        @export="(fmt: string) => exportSection('change-impact', fmt as 'md' | 'json')"
+      />
 
       <!-- Duplicate Code Analysis (#1469, #184) -->
       <DuplicatesSection
@@ -282,6 +262,8 @@
         @load-redis-optimizations="loadRedisOptimizations"
         @load-health-score="codeIntelGetHealthScore"
         @load-quality-score="() => codeIntelGetQualityScore()"
+        @history="storedAnalyses = $event"
+        @export="(fmt: string) => exportSection('code-intelligence', fmt as 'md' | 'json')"
       />
 
             <!-- Issue #538: Environment Analysis Section (#1469: extracted to CodebaseEnvironmentPanel) -->
@@ -452,6 +434,8 @@ import { useProjectRepoLabels } from '@/composables/analytics/useProjectRepoLabe
 import { useAnalyticsDataFetchers } from '@/composables/analytics/useAnalyticsDataFetchers'
 import { openProjectPage } from '@/composables/analytics/openProjectPage'
 import { clearDuplicateResults } from '@/composables/analytics/duplicatePayload'
+import type { ImpactRun } from '@/composables/analytics/resultExports'
+import CodebaseProjectHeader from '@/components/analytics/CodebaseProjectHeader.vue'
 import { useCodeIntelAnalysis } from '@/composables/analytics/useCodeIntelAnalysis'
 import { useAnalyticsDebug } from '@/composables/analytics/useAnalyticsDebug'
 import { useProjectSubTabs } from '@/composables/analytics/useProjectSubTabs'
@@ -605,6 +589,7 @@ const {
   codeIntelHealthScore,
   codeIntelQualityScore,
   codeIntelSuggestions,
+  codeFindingsExport, intelligenceScoresExport, storedAnalyses,
   codeIntelGetHealthScore,
   codeIntelGetQualityScore,
   runCodeIntelligenceAnalysis,
@@ -772,7 +757,9 @@ const {
 // =============================================
 // Composable 7: Export (pre-existing)
 // =============================================
+const impactRun = ref<ImpactRun | null>(null)
 const { exportReport, exportSection } = useCodebaseExport({
+  sourceName: (id) => (selectedSource.value?.id === id ? selectedSource.value?.name : undefined),
   sectionData: {
     'bug-prediction': bugPredictionAnalysis as Ref<unknown>,
     'code-smells': smellsExport as Ref<unknown>,
@@ -782,7 +769,10 @@ const { exportReport, exportSection } = useCodebaseExport({
     'api-endpoints': apiEndpointAnalysis as Ref<unknown>,
     'cross-language': crossLanguageAnalysis as Ref<unknown>,
     'config-duplicates': configDuplicatesAnalysis as Ref<unknown>,
-    'code-intelligence': codeHealthScore as Ref<unknown>,
+    'code-intelligence': intelligenceScoresExport as Ref<unknown>,
+    'code-findings': codeFindingsExport as Ref<unknown>,
+    'dependencies': dependencyData as Ref<unknown>,
+    'change-impact': impactRun as Ref<unknown>,
     'environment': environmentAnalysis as Ref<unknown>,
     'statistics': codebaseStats as Ref<unknown>,
     'ownership': ownershipAnalysis as Ref<unknown>,
@@ -937,54 +927,6 @@ onUnmounted(() => {
   --radius-lg: var(--card-radius);
   --radius-xl: var(--card-radius);
   --aui-radius-lg: var(--card-radius);
-}
-
-/* Project Header Card (#1713) */
-.project-header-card {
-  background: var(--bg-card);
-  border-radius: var(--radius-lg);
-  padding: var(--spacing-4) var(--spacing-5);
-  margin-bottom: var(--spacing-4);
-  border-left: 4px solid var(--accent-primary);
-  box-shadow: var(--shadow-sm);
-}
-
-.project-header-name {
-  font-size: 1.15em;
-  font-weight: var(--font-semibold);
-  color: var(--text-primary);
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-}
-
-.project-header-meta {
-  display: flex;
-  gap: var(--spacing-4);
-  margin-top: var(--spacing-2);
-  flex-wrap: wrap;
-}
-
-.project-meta-item {
-  font-size: var(--text-sm);
-  color: var(--text-muted);
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-1);
-}
-
-.project-meta-item.status-ready { color: var(--ok-fg); }
-.project-meta-item.status-syncing { color: var(--warn-fg); }
-.project-meta-item.status-error { color: var(--alert-text); }
-
-/* GH#11129: LLC project label displayed next to source name */
-.project-header-llc-label {
-  font-size: 0.75em;
-  font-weight: 500;
-  color: var(--text-secondary);
-  background: var(--bg-hover);
-  padding: 0.125rem 0.5rem;
-  border-radius: 999px;
 }
 
 .empty-state-container {

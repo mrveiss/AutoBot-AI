@@ -73,7 +73,7 @@ class ChatHistoryBase:
             "chat_history_file",
             _ssot_config.misc.chat_history_file or "data/chat_history.json",
         )
-        self.use_redis = use_redis if use_redis is not None else _ssot_config.redis.enabled
+        self.use_redis = use_redis if use_redis is not None else True
         self.redis_host = redis_host or _ssot_config.vm.redis
         self.redis_port = redis_port or _ssot_config.port.redis
 

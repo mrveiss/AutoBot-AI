@@ -113,7 +113,6 @@ queue:autobot-backend/services/conflict_resolver.py:review_queue:	#10603
 queue:autobot-backend/services/llm_api_key_service.py:llm:usage:stream	#10603
 queue:autobot-infrastructure/shared/scripts/utilities/npu_worker.py:npu_tasks_completed	#10603
 queue:autobot-infrastructure/shared/scripts/utilities/npu_worker.py:npu_tasks_failed	#10603
-queue:autobot-infrastructure/shared/scripts/utilities/npu_worker.py:npu_tasks_processing	#10603
 queue:autobot-slm-backend/monitoring/business_intelligence_dashboard.py:autobot:bi_dashboard:history	#10603
 table:deployment_logs	#10603
 table:host_health	#10603
@@ -551,6 +550,7 @@ route:autobot-backend/api/overseer_handlers.py:GET /status/{session_id}	#10603
 route:autobot-backend/api/overseer_handlers.py:POST /query/{session_id}	#10603
 route:autobot-backend/api/phases.py:POST /validation/run	#10603
 route:autobot-backend/api/playwright.py:POST /automation/quick-test	#10603
+route:autobot-backend/api/plugins.py:GET /plugins/{plugin_name}/env-status	#10603
 route:autobot-backend/api/project_state.py:POST /phase/{phase_id}/activate	#10603
 route:autobot-backend/api/prompts.py:POST /cache/clear	#10603
 route:autobot-backend/api/redis_mcp/router.py:POST /mcp/call	#10603
@@ -715,7 +715,6 @@ route:autobot-backend/llc/api/work_items.py:GET /{work_item_id}/attachments/{att
 route:autobot-backend/llc/api/work_items.py:GET /{work_item_id}/attachments/{attachment_id}/text	#10603
 route:autobot-backend/llc/deps.py:GET /	#10603
 route:autobot-backend/llc/deps.py:POST /	#10603
-route:autobot-backend/plugin_manager.py:GET /plugins/{plugin_name}/env-status	#10603
 route:autobot-backend/routers/code_completion.py:GET /context/{context_id}	#10603
 route:autobot-backend/routers/code_completion.py:GET /patterns/{category}	#10603
 route:autobot-backend/routers/code_completion.py:POST /context/analyze	#10603
@@ -758,7 +757,6 @@ route:autobot-slm-backend/api/sso.py:POST /{provider_id}/rotate-value	#10603
 route:autobot-slm-backend/api/sso_auth.py:GET /saml/slo	#10603
 route:autobot-slm-backend/api/sso_auth.py:POST /saml/callback	#10603
 route:autobot-slm-backend/api/sso_auth.py:POST /saml/slo	#10603
-route:autobot-slm-backend/api/update_report.py:GET /update-all/report	#10603
 route:autobot-slm-backend/api/updates.py:GET /jobs/{job_id}	#10603
 route:autobot-slm-backend/main.py:GET /	#10603
 route:autobot-backend/api/a2a.py:GET /agent-card	#20970
@@ -776,10 +774,7 @@ route:autobot-backend/api/ai_stack_integration.py:GET /agents	#20970
 route:autobot-backend/api/ai_stack_integration.py:POST /chat	#20970
 route:autobot-backend/api/analytics.py:GET /status	#20972
 route:autobot-backend/api/analytics_agents.py:GET /comparison	#20972
-route:autobot-backend/api/analytics_agents.py:GET /performance	#20972
 route:autobot-backend/api/analytics_agents.py:GET /performance/{agent_id}	#20972
-route:autobot-backend/api/analytics_agents.py:GET /recommendations	#20972
-route:autobot-backend/api/analytics_agents.py:GET /tasks/recent	#20972
 route:autobot-backend/api/analytics_agents.py:GET /trends	#20972
 route:autobot-backend/api/analytics_agents.py:GET /types	#20972
 route:autobot-backend/api/analytics_architecture.py:GET /consistency	#20972
@@ -788,9 +783,6 @@ route:autobot-backend/api/analytics_architecture.py:GET /layers	#20972
 route:autobot-backend/api/analytics_architecture.py:GET /patterns	#20972
 route:autobot-backend/api/analytics_architecture.py:GET /quick-scan	#20972
 route:autobot-backend/api/analytics_architecture.py:POST /analyze	#20972
-route:autobot-backend/api/analytics_behavior.py:GET /engagement	#20972
-route:autobot-backend/api/analytics_behavior.py:GET /features	#20972
-route:autobot-backend/api/analytics_behavior.py:GET /stats/heatmap	#20972
 route:autobot-backend/api/analytics_behavior.py:GET /summary	#20972
 route:autobot-backend/api/analytics_behavior.py:POST /track	#20972
 route:autobot-backend/api/analytics_bug_prediction.py:GET /analyze	#20972
@@ -828,16 +820,10 @@ route:autobot-backend/api/analytics_conversation.py:GET /intents	#20972
 route:autobot-backend/api/analytics_conversation.py:POST /detect-intent	#20972
 route:autobot-backend/api/analytics_cost.py:GET /budget-alerts	#20972
 route:autobot-backend/api/analytics_cost.py:GET /budget-status	#20972
-route:autobot-backend/api/analytics_cost.py:GET /by-agent	#20972
-route:autobot-backend/api/analytics_cost.py:GET /by-agent/{agent_id}/budget	#20972
-route:autobot-backend/api/analytics_cost.py:GET /by-model	#20972
 route:autobot-backend/api/analytics_cost.py:GET /estimate	#20972
 route:autobot-backend/api/analytics_cost.py:GET /forecast	#20972
 route:autobot-backend/api/analytics_cost.py:GET /pricing	#20972
-route:autobot-backend/api/analytics_cost.py:GET /summary	#20972
-route:autobot-backend/api/analytics_cost.py:GET /trends	#20972
 route:autobot-backend/api/analytics_cost.py:POST /budget-alert	#20972
-route:autobot-backend/api/analytics_cost.py:PUT /by-agent/{agent_id}/budget	#20972
 route:autobot-backend/api/analytics_dfa.py:GET /sanitizers	#20972
 route:autobot-backend/api/analytics_dfa.py:GET /sinks	#20972
 route:autobot-backend/api/analytics_dfa.py:GET /sources	#20972
@@ -851,7 +837,6 @@ route:autobot-backend/api/analytics_embedding_patterns.py:GET /stats	#20972
 route:autobot-backend/api/analytics_embedding_patterns.py:POST /record	#20972
 route:autobot-backend/api/analytics_evolution.py:POST /pattern-snapshot	#20972
 route:autobot-backend/api/analytics_evolution.py:POST /snapshot	#20972
-route:autobot-backend/api/analytics_export.py:GET /formats	#20972
 route:autobot-backend/api/analytics_export.py:GET /grafana-dashboard	#20972
 route:autobot-backend/api/analytics_export.py:GET /prometheus	#20972
 route:autobot-backend/api/analytics_llm_patterns.py:GET /cost-breakdown	#20972
@@ -905,7 +890,6 @@ route:autobot-backend/api/code_search.py:DELETE /cache	#20973
 route:autobot-backend/api/code_search.py:GET /examples	#20973
 route:autobot-backend/api/code_search.py:GET /search	#20973
 route:autobot-backend/api/code_search.py:GET /status	#20973
-route:autobot-backend/api/code_search.py:POST /index	#20973
 route:autobot-backend/api/code_search.py:POST /search	#20973
 route:autobot-backend/api/coordination.py:GET /claims	#20970
 route:autobot-backend/api/coordination_issue_claims.py:DELETE /{number}	#20970
@@ -921,15 +905,9 @@ route:autobot-backend/api/developer.py:GET /endpoints	#20973
 route:autobot-backend/api/developer.py:GET /system-info	#20973
 route:autobot-backend/api/developer.py:POST /config	#20973
 route:autobot-backend/api/development_speedup.py:GET /analyze	#20973
-route:autobot-backend/api/development_speedup.py:GET /dead-code	#20973
-route:autobot-backend/api/development_speedup.py:GET /duplicates	#20973
 route:autobot-backend/api/development_speedup.py:GET /examples	#20973
-route:autobot-backend/api/development_speedup.py:GET /imports	#20973
-route:autobot-backend/api/development_speedup.py:GET /patterns	#20973
-route:autobot-backend/api/development_speedup.py:GET /quality	#20973
 route:autobot-backend/api/development_speedup.py:GET /recommendations	#20973
 route:autobot-backend/api/development_speedup.py:GET /refactoring	#20973
-route:autobot-backend/api/development_speedup.py:GET /status	#20973
 route:autobot-backend/api/development_speedup.py:POST /analyze	#20973
 route:autobot-backend/api/elevation.py:GET /pending	#20971
 route:autobot-backend/api/embeddings.py:GET /settings	#20975

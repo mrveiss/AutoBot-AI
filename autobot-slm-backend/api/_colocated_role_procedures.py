@@ -16,6 +16,8 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, List
 
+from api._update_warnings import note_stage_warnings
+
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from api.code_sync import UpdateAllStage
 
@@ -44,6 +46,7 @@ async def run_colocated_role_procedures(stage: "UpdateAllStage", roles: list, sl
             _log(stage, f"co-located {role.name}: resolve error: {exc} (#12083)")
             failed.append(f"{role.name}: resolve error: {exc}")
             continue
+        note_stage_warnings(stage, result)
         if result.get("error") == "no_playbook":
             _log(stage, f"co-located {role.name}: no ansible_playbook configured — skipped (#12083)")
             continue

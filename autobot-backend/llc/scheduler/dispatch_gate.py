@@ -27,6 +27,7 @@ from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import delete_if_value, set_if_value
 from autobot_shared.user_management.organization_service import organization_is_on
 from models.agent_org import AgentOrgNode
+from models.heartbeat import STOPPED_STATUSES, AgentRuntimeState
 from user_management.models.organization import Organization
 
 from ..adapters import get_adapter
@@ -180,6 +181,16 @@ async def _organization_off_reason(session: AsyncSession, company_id: Any) -> Op
     return None if on is True else "organization is deactivated or deleted"
 
 
+async def _heartbeat_stopped_reason(session: AsyncSession, agent_id: str) -> Optional[str]:
+    """A pause, error or termination of the agent's heartbeat, by a person or a budget rule, stops it here too (#24484).
+
+    An agent with no heartbeat state, or with its heartbeat off, is not stopped: that is how every agent starts.
+    """
+    query = select(AgentRuntimeState.status).where(AgentRuntimeState.agent_id == agent_id)
+    status = (await session.execute(query)).scalar_one_or_none()
+    return f"agent heartbeat is {status}" if status in STOPPED_STATUSES else None
+
+
 async def dispatch_block_reason(
     session: AsyncSession,
     agent_id: str,
@@ -193,7 +204,7 @@ async def dispatch_block_reason(
     ``deliberate_only`` is the liveness monitor's question: was this one agent stopped
     on purpose? A budget stop and a company pause are not that. A company pause writes
     only its Redis key and leaves dead runs holding their claims unless they are recovered.
-    An exception, from Redis or the budget read, propagates: unknown is not "may run".
+    An exception, from Redis, the heartbeat state or the budget read, propagates: unknown is not "may run".
     """
     blocked = _DELIBERATE_STOP_STATUSES if deliberate_only else UNDISPATCHABLE_AGENT_STATUSES
     if status in blocked:
@@ -203,6 +214,8 @@ async def dispatch_block_reason(
         return "agent has no company, so its budget cannot be read"
     if reason is None and not deliberate_only:
         reason = await _organization_off_reason(session, company_id)
+    if reason is None and not deliberate_only:
+        reason = await _heartbeat_stopped_reason(session, agent_id)
     if reason is None and not deliberate_only:
         _, over_limit, _ = await get_budget_service().check_budget(session, agent_id, str(company_id))
         reason = BUDGET_EXHAUSTED if over_limit else None
@@ -409,7 +422,7 @@ async def note_refused_wake(session: AsyncSession, company_id: Any, agent_ref: A
     Log-only, each with its reason:
 
     * ``agent status is ...``, ``agent is paused``, ``company is paused``: the board did it on purpose and
-      the ``control.*`` rows already record it.
+      the ``control.*`` rows already record it. ``agent heartbeat is ...`` has the audit rows of its own control.
     * ``pause state is unreadable``, ``dispatch state could not be read``: transient faults that clear
       themselves and have no company-visible cause.
     * ``agent has no company ...``: there is no company to scope a record to.

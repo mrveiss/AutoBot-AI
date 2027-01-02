@@ -315,14 +315,15 @@
     - _tts_predownload.rc | default(0) == 2
   tags: ['tts', 'model']
 
-# #23316: the watermark packages, only with the switch on (see watermark_packages.yml).
+# #23316: the watermark packages, only with the switch on (see watermark_packages.yml). `deps` as on packages.yml
+# above (#24399): a run that skips it has not read the torch these packages are installed beside.
 - name: "TTS Worker | Install the watermark packages (#23316)"
   ansible.builtin.include_tasks: watermark_packages.yml
   args:
     apply:
-      tags: [tts, packages]
+      tags: [tts, packages, deps]
   when: tts_watermark_enabled | bool
-  tags: ['tts', 'packages']
+  tags: ['tts', 'packages', 'deps']
 
 # #19930: once this run's venv imports, a copy an interrupted update left is out of date.
 - name: "TTS Worker | Clear the venv copies an interrupted update left"
@@ -396,4 +397,23 @@
     enabled: true
     daemon_reload: true
   when: tts_worker_can_start | default(false) | bool
+  tags: ['tts', 'service']
+
+# The restart is a handler: it runs first, then the worker is checked (#23316).
+- name: "TTS Worker | Restart now what this run changed"
+  ansible.builtin.meta: flush_handlers
+  tags: ['tts', 'service']
+
+- name: "TTS Worker | Check that the worker is running (#23316)"
+  ansible.builtin.include_tasks:
+    file: verify_running.yml
+    apply:
+      tags: [tts, service]
+  vars:
+    # Exit 2 of the pre-download: the model could not be fetched, which provisioning tolerates (#10566).
+    tts_health_needs_model: "{{ (_tts_predownload | default({})).rc | default(0) != 2 }}"
+  when:
+    - tts_worker_can_start | default(false) | bool
+    - autobot_restart_services | default(true) | bool
+    - not ansible_check_mode
   tags: ['tts', 'service']

@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc
-from models.heartbeat import AgentRuntimeState, HeartbeatStatus, new_control_id
+from models.heartbeat import AgentRuntimeState, HeartbeatStatus, new_control_id, status_before_stop
 from services.audit.outcome import FAILED, SUCCESS, record_audit_attempt, record_audit_outcome
 from services.audit.taxonomy import AuditAction, AuditCategory, AuditEvent, action_name
 from services.heartbeat_scheduler import HeartbeatScheduler
@@ -64,16 +64,23 @@ class Control:
         )
 
 
-def halt_changes(status: HeartbeatStatus, actor: str, reason: str | None) -> dict[str, Any]:
-    """The columns a pause or terminate writes: the new status and who stopped the agent, when and why."""
+def halt_changes(state: AgentRuntimeState, status: HeartbeatStatus, actor: str, reason: str | None) -> dict[str, Any]:
+    """The columns a pause or terminate writes: the new status, the one before, and who stopped it, when and why."""
     halt = {"status": status.value, "paused_reason": reason, "paused_at": now_utc(), "paused_by": actor}
-    return {**halt, "control_id": new_control_id()}
+    return {**halt, "pre_pause_status": status_before_stop(state), "control_id": new_control_id()}
 
 
-def resume_changes() -> dict[str, Any]:
-    """The columns a resume writes: ACTIVE, with the pause record cleared."""
-    cleared = {"paused_reason": None, "paused_at": None, "paused_by": None, "control_id": new_control_id()}
-    return {"status": HeartbeatStatus.ACTIVE.value, **cleared}
+def resume_changes(state: AgentRuntimeState) -> dict[str, Any]:
+    """The columns the end of a stop writes: the status before it, with the pause record cleared (#24484)."""
+    cleared = {"paused_reason": None, "paused_at": None, "paused_by": None, "pre_pause_status": None}
+    status = state.pre_pause_status or HeartbeatStatus.ACTIVE.value
+    return {"status": status, **cleared, "control_id": new_control_id()}
+
+
+async def start_if_active(scheduler: HeartbeatScheduler, state: AgentRuntimeState) -> None:
+    """Start the agent's loop, unless its heartbeat is off or the agent is still stopped (#24484)."""
+    if state.status == HeartbeatStatus.ACTIVE.value:
+        await scheduler.enable_agent(state.agent_id, state.heartbeat_interval_seconds)
 
 
 def reinstate_pause_changes(state: AgentRuntimeState) -> dict[str, Any]:
@@ -143,8 +150,8 @@ async def apply_resume(
     actor: str,
     details: dict[str, Any] | None = None,
 ) -> None:
-    """Resume a paused agent and start its loop: the one way for the routes and for an approved request (#8734)."""
-    agent_id, interval = state.agent_id, state.heartbeat_interval_seconds
-    control = Control(AuditAction.AGENT_RESUME, agent_id, actor, resume_changes(), details=details or {})
-    await apply_control(session, state, control, lambda: scheduler.enable_agent(agent_id, interval))
+    """End an agent's pause: the one way for the routes and for an approved request (#8734)."""
+    agent_id = state.agent_id
+    control = Control(AuditAction.AGENT_RESUME, agent_id, actor, resume_changes(state), details=details or {})
+    await apply_control(session, state, control, lambda: start_if_active(scheduler, state))
     logger.info("Agent %s resumed by %s", agent_id, actor)

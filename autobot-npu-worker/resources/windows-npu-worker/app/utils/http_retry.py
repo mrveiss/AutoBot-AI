@@ -63,6 +63,7 @@ async def aiohttp_with_backoff(
     for attempt in range(max_attempts):
         try:
             timeout = aiohttp.ClientTimeout(total=timeout_s)
+            # raw-session: the Windows bundle cannot import autobot_shared
             async with aiohttp.ClientSession(timeout=timeout) as session:
                 async with getattr(session, method.lower())(url, **req_kwargs) as resp:
                     resp.raise_for_status()

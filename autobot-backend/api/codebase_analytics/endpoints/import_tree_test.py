@@ -14,14 +14,17 @@ requested source, and the fallback also triggers a background index job so
 the panel self-heals onto the fast path.
 """
 
+import ast
 import asyncio
 import json
 import threading
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from api.codebase_analytics.analyzers import _extract_imports_from_node
 from api.codebase_analytics.endpoints import import_tree
+from tests.fixtures.paged_collection import PagedCollection
 
 
 def _write_module(directory, filename: str, body: str) -> None:
@@ -37,10 +40,7 @@ class TestLoadImportTreeFromIndex:
         assert result is None
 
     async def test_returns_none_when_index_has_no_import_docs(self):
-        with (
-            patch.object(import_tree, "get_code_collection", return_value=MagicMock()),
-            patch.object(import_tree, "get_all_paginated", return_value={"metadatas": []}),
-        ):
+        with patch.object(import_tree, "get_code_collection", return_value=PagedCollection()):
             result = await import_tree._load_import_tree_from_index("src-A")
         assert result is None
 
@@ -49,10 +49,9 @@ class TestLoadImportTreeFromIndex:
             {"file_path": "app.py", "imports": json.dumps(["utils"])},
             {"file_path": "utils.py", "imports": json.dumps([])},
         ]
-        with (
-            patch.object(import_tree, "get_code_collection", return_value=MagicMock()),
-            patch.object(import_tree, "get_all_paginated", return_value={"metadatas": metadatas}),
-        ):
+        rows = [(f"id{i}", metadata, "") for i, metadata in enumerate(metadatas)]
+        collection = PagedCollection(rows, filter_where=False)
+        with patch.object(import_tree, "get_code_collection", return_value=collection):
             result = await import_tree._load_import_tree_from_index("src-A")
 
         assert result is not None
@@ -62,19 +61,11 @@ class TestLoadImportTreeFromIndex:
         assert file_imported_by["utils.py"][0]["file"] == "app.py"
 
     async def test_where_filter_scopes_to_source_id(self):
-        captured = {}
-
-        def _fake_get_all_paginated(collection, where=None, include=None):
-            captured["where"] = where
-            return {"metadatas": []}
-
-        with (
-            patch.object(import_tree, "get_code_collection", return_value=MagicMock()),
-            patch.object(import_tree, "get_all_paginated", side_effect=_fake_get_all_paginated),
-        ):
+        collection = PagedCollection()
+        with patch.object(import_tree, "get_code_collection", return_value=collection):
             await import_tree._load_import_tree_from_index("src-A")
 
-        assert captured["where"] == {"$and": [{"type": "import"}, {"source_id": "src-A"}]}
+        assert collection.calls[0]["where"] == {"$and": [{"type": "import"}, {"source_id": "src-A"}]}
 
 
 class TestCrossSourceIsolation:
@@ -86,14 +77,8 @@ class TestCrossSourceIsolation:
             {"file_path": "b_mod.py", "imports": json.dumps([]), "source_id": "B"},
         ]
 
-        def _fake_get_all_paginated(collection, where=None, include=None):
-            wanted = where["$and"][1]["source_id"]
-            return {"metadatas": [m for m in all_metadatas if m["source_id"] == wanted]}
-
-        with (
-            patch.object(import_tree, "get_code_collection", return_value=MagicMock()),
-            patch.object(import_tree, "get_all_paginated", side_effect=_fake_get_all_paginated),
-        ):
+        rows = [(m["file_path"], {"type": "import", **m}, "") for m in all_metadatas]
+        with patch.object(import_tree, "get_code_collection", return_value=PagedCollection(rows)):
             result_a = await import_tree._load_import_tree_from_index("A")
             result_b = await import_tree._load_import_tree_from_index("B")
 
@@ -164,8 +149,6 @@ class TestRelativeImportLevel:
 
     @staticmethod
     def _tree(source: str, rel_path: str, module_to_file: dict) -> tuple[dict, dict]:
-        import ast
-
         file_imports: dict = {rel_path: []}
         file_imported_by: dict = {}
         for node in ast.walk(ast.parse(source)):
@@ -190,8 +173,6 @@ class TestPackageMemberImports:
     """``from . import NAME`` where NAME is defined in the package ``__init__`` (#17583)."""
 
     def _index(self, source: str, rel_path: str, paths: list[str]):
-        import ast
-
         mapping = import_tree._build_module_to_file_mapping_from_paths(paths)
         imports: dict = {rel_path: []}
         imported_by: dict = {}
@@ -232,6 +213,16 @@ class TestEveryFileIsRead:
         assert result["summary"]["most_imported_files"][0] == {"file": "base.py", "count": 3}
         assert [f["count"] for f in result["summary"]["most_imported_files"]][1:] == [0, 0, 0, 0]
 
+    def test_a_file_behind_the_old_limit_of_500_is_read(self, tmp_path):
+        """#24541: nothing failed when the walk stopped after 500 files again."""
+        _write_module(tmp_path, "filler.py", "")
+        _write_module(tmp_path, "tail.py", "import filler\n")
+        listed = [tmp_path / "filler.py"] * 500 + [tmp_path / "tail.py"]
+        with patch.object(import_tree, "source_python_files", return_value=listed):
+            file_imports, _imported_by, files_read = import_tree._scan_import_files(tmp_path)
+
+        assert files_read == 501 and "tail.py" in file_imports
+
     def test_a_cancelled_walk_reads_no_file(self, tmp_path):
         _write_module(tmp_path, "one.py", "import os\n")
         token = threading.Event()
@@ -242,3 +233,67 @@ class TestEveryFileIsRead:
         ):
             import_tree._scan_import_files(tmp_path, token)
         read.assert_not_called()
+
+
+class TestSubmodulesAndLocalNames:
+    """#24541: which file an import is credited to, from a live walk and from the index."""
+
+    @staticmethod
+    def _targets(entries: list[str], rel_path: str, paths: list[str]) -> list:
+        mapping = import_tree._build_module_to_file_mapping_from_paths(paths)
+        targets = [import_tree._stored_target(e, rel_path, mapping) for e in entries]
+        return [import_tree._process_import_node(t, mapping)[1] for t in targets]
+
+    def test_from_package_import_submodule_is_the_submodule(self, tmp_path):
+        """It was credited to the package."""
+        (tmp_path / "pkg").mkdir()
+        _write_module(tmp_path / "pkg", "__init__.py", "")
+        _write_module(tmp_path / "pkg", "sub.py", "")
+        _write_module(tmp_path, "app.py", "from pkg import sub, VALUE\n")
+
+        file_imports = import_tree._scan_import_files(tmp_path)[0]
+
+        assert [i["file"] for i in file_imports["app.py"]] == ["pkg/sub.py", "pkg/__init__.py"]
+
+    def test_a_stored_relative_import_keeps_its_package(self):
+        """The index dropped the dots, so ``from .x`` was looked up as a top-level ``x``."""
+        paths = ["x.py", "pkg/__init__.py", "pkg/a.py", "pkg/x.py"]
+        assert self._targets([".x:name", ".:x"], "pkg/a.py", paths) == ["pkg/x.py", "pkg/x.py"]
+
+    def test_a_relative_import_at_the_top_of_the_source_resolves(self):
+        """It needed a package folder above it to resolve at all."""
+        assert self._targets([".:b", ".b:name"], "a.py", ["a.py", "b.py"]) == ["b.py", "b.py"]
+
+    def test_the_analyzer_stores_what_a_from_import_names(self):
+        node = ast.parse("from ..pkg import one, two\n").body[0]
+        assert _extract_imports_from_node(node) == ["..pkg:one", "..pkg:two"]
+
+    def test_a_top_level_module_named_like_a_package_is_found(self):
+        """``redis.py`` at the top of the source was always read as the library."""
+        assert self._targets(["redis", "redis:Redis"], "a.py", ["a.py", "redis.py"]) == ["redis.py", "redis.py"]
+        assert self._targets(["redis"], "a.py", ["a.py", "db/redis.py"]) == [None]
+        packaged = ["db/redis.py", "redis/__init__.py", "a.py"]  # the nested file is listed first
+        assert self._targets(["redis"], "a.py", packaged) == ["redis/__init__.py"]
+
+    def test_only_the_submodules_own_file_is_credited(self):
+        """A nested file ending in the same names was taken for the submodule."""
+        paths = ["pkg/__init__.py", "other/pkg/sub.py", "a.py"]
+        assert self._targets(["pkg:sub"], "a.py", paths) == ["pkg/__init__.py"]
+
+    def test_in_a_source_with_two_roots_the_submodule_of_the_resolved_package_is_credited(self):
+        """``from utils import config`` under a service folder was credited to the package."""
+        own = ["backend/utils/__init__.py", "backend/utils/config.py", "backend/app.py"]
+        paths = ["tools/other/utils/config.py", *own]  # the unrelated file is listed first
+        assert self._targets(["utils:config"], "backend/app.py", paths) == ["backend/utils/config.py"]
+        without = ["tools/other/utils/config.py", "backend/utils/__init__.py", "backend/app.py"]
+        assert self._targets(["utils:config"], "backend/app.py", without) == ["backend/utils/__init__.py"]
+
+    def test_a_relative_import_is_never_a_library(self):
+        """``from . import types`` was read as the standard library's module."""
+        mapping = import_tree._build_module_to_file_mapping_from_paths(["a.py", "types.py"])
+        imports: dict = {"a.py": []}
+        node = ast.parse("from . import types\n").body[0]
+
+        import_tree._extract_imports_from_ast(node, mapping, "a.py", imports, {})
+
+        assert imports["a.py"] == [{"module": "types", "file": "types.py", "is_external": False}]

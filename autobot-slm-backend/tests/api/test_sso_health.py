@@ -72,6 +72,9 @@ def _load_sso_module():
         # (#10693) after this loader's stub list was written; without the key
         # the MagicMock "services" parent cannot resolve it (#11798).
         "services.step_up_auth": MagicMock(),
+        # api/sso.py imports the provider config re-seal (#20744); its `except` needs a real exception class
+        "services.sso_config_reseal": MagicMock(),
+        "services.slm_approval_client": MagicMock(ApprovalRefused=type("ApprovalRefused", (Exception,), {})),
         "user_management": MagicMock(),
         "user_management.database": MagicMock(),
         "user_management.schemas": MagicMock(),

@@ -120,8 +120,10 @@ async def execute_oauth_bundle_strip(approval: "Approval", session: "AsyncSessio
 
 
 def register_strip_action() -> None:
-    """Idempotent registration of the executor, with its declared proposer."""
-    register_post_approval_action(ACTION, execute_oauth_bundle_strip, proposed_by=PROPOSED_BY)
+    """Idempotent. Server-only (#17161); admin-only because it removes stored app credentials (#20046)."""
+    register_post_approval_action(
+        ACTION, execute_oauth_bundle_strip, proposed_by=PROPOSED_BY, server_only=True, admin_only=True
+    )
 
 
 __all__ = ["ACTION", "PROPOSED_BY", "execute_oauth_bundle_strip", "register_strip_action"]

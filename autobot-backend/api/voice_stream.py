@@ -18,6 +18,9 @@ Protocol (JSON messages):
     {"type": "speak_sentence", "text": "...", "voice_id": "..."}  - Queue sentence (#1319)
     {"type": "flush"}                 - Signal end of sentence stream (#1319)
     {"type": "ping"}
+  The connection asks the same right and offers the same voices as the routes (api/voice_access.py, #24385):
+  without the right it is closed with 4003, and a frame naming a voice that is not offered is answered with an
+  error "voice.not_offered" and its "tts_end", and is not spoken.
   "speak" and "speak_sentence" may carry "sentence_id" (a string, at most 64 characters); every answer about
   that sentence carries it back, a refusal included.
 
@@ -41,10 +44,12 @@ from contextlib import aclosing
 from fastapi import APIRouter, WebSocket
 from starlette.websockets import WebSocketState
 
-from api.voice_failures import SPEECH_UNAVAILABLE_CODE
+from api.voice_access import VOICE_NOT_OFFERED_CODE, OfferedVoices, may_speak
+from api.voice_failures import SPEECH_SERVICE_DOWN, SPEECH_UNAVAILABLE_CODE
 from api.ws_security import enforce_ws_origin
 from auth_middleware import authenticate_websocket
 from autobot_shared.async_compat import fire_and_forget
+from autobot_shared.auth.permissions import role_value
 from autobot_shared.bounded_queue import BoundedEventQueue
 from autobot_shared.client_disconnect import PEER_CLOSED_ERRORS, log_client_disconnect
 from autobot_shared.env_utils import env_int_clamped
@@ -140,9 +145,9 @@ async def _stream_chunks_pipelined(
         await _send_json(ws, {"type": "tts_end", **ref})
         return
 
-    tts = get_tts_client()
     index = 0
     try:
+        tts = get_tts_client()  # inside: a sentence that has started must be ended
         async with aclosing(tts.stream_or_synthesize(text, voice_id=voice_id, language=language)) as stream:
             async for wav_bytes in stream:
                 if cancel_event.is_set():
@@ -309,6 +314,28 @@ async def _queue_sentence(msg: dict, ws: WebSocket, queue: BoundedEventQueue) ->
         await _send_json(ws, {**refusal, **_sentence_ref(msg)})
 
 
+async def _asks_offered_voice(msg: dict, ws: WebSocket, ctx: dict) -> bool:
+    """False, with the client told, when this frame's sentence is not to be spoken in the voice it names.
+
+    Judged on the voice the frame asked for, before ``resolve_voice_id`` fills in the personality's.
+    """
+    voice_id, text = str(msg.get("voice_id") or ""), msg.get("text", "").strip()
+    if not voice_id or not text:
+        return True
+    try:
+        if await ctx["offered_voices"].offers(voice_id):
+            return True
+    except SPEECH_SERVICE_DOWN as exc:
+        logger.warning("The voices could not be listed: %s", type(exc).__name__)
+        await _send_synthesis_failed(ws, text, False, ctx["cancel_tts"], _sentence_ref(msg))
+        await _send_json(ws, {"type": "tts_end", **_sentence_ref(msg)})  # the page waits until the sentence ends
+        return False
+    refusal = {"type": "error", "code": VOICE_NOT_OFFERED_CODE, "message": "That voice is not available"}
+    await _send_json(ws, {**refusal, **_sentence_ref(msg)})
+    await _send_json(ws, {"type": "tts_end", **_sentence_ref(msg)})  # a page opened before this waits for it
+    return False
+
+
 async def _handle_ws_message(
     msg: dict,
     ws: WebSocket,
@@ -344,6 +371,9 @@ async def _handle_ws_message(
         if text:  # it replaces a "speak" still streaming; the sentence queue goes on
             ctx["reply_seq"] = ctx.get("reply_seq", 0) + 1  # before anything of the old one can run
             await _stop_task(tts_task)
+        if not await _asks_offered_voice(msg, ws, ctx):
+            text = ""  # refused: nothing starts
+            await ctx["set_state"]("idle")
         seq = ctx.get("reply_seq", 0)
         result = await _start_tts_stream(
             ws,
@@ -359,7 +389,7 @@ async def _handle_ws_message(
         if result is not None:
             tts_task = result
 
-    elif msg_type == "speak_sentence":
+    elif msg_type == "speak_sentence" and await _asks_offered_voice(msg, ws, ctx):
         await _queue_sentence(msg, ws, ctx["sentence_queue"])
 
     elif msg_type == "flush":
@@ -388,6 +418,17 @@ async def _cleanup_ws_tasks(
         tts_task.cancel()
 
 
+def _refused_connection(websocket: WebSocket, user: dict | None) -> tuple[int, str] | None:
+    """The close code and reason of a connection that is not taken; None for one that is."""
+    if user is None:
+        return 4001, "Authentication required"
+    security_layer = websocket.app.state.security_layer
+    if may_speak(security_layer, user):
+        return None
+    security_layer.audit_log("voice_speak", role_value(user.get("role")), "denied", {"reason": "permission_denied"})
+    return 4003, "Voice permission required"
+
+
 @router.websocket("/stream")
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -402,11 +443,11 @@ async def voice_stream_ws(websocket: WebSocket) -> None:
     # before accepting, but accept-then-close on rejection so the client gets
     # a real close frame (code + reason) rather than an HTTP 403 (#12366).
     user = await authenticate_websocket(websocket)
-    if user is None:
-        await accept_websocket(websocket)
-        await websocket.close(code=4001, reason="Authentication required")
-        return
+    refused = _refused_connection(websocket, user)
     await accept_websocket(websocket)
+    if refused:
+        await websocket.close(code=refused[0], reason=refused[1])
+        return
     logger.info("Voice stream WebSocket connected")
 
     cancel_tts = asyncio.Event()
@@ -427,6 +468,7 @@ async def voice_stream_ws(websocket: WebSocket) -> None:
         "queue_worker_task": queue_worker_task,
         "set_state": _set_state,
         "get_state": lambda: current_state,
+        "offered_voices": OfferedVoices(user, get_tts_client),
     }
 
     try:

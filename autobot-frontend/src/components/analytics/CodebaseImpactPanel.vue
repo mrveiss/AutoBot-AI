@@ -7,6 +7,7 @@
   <div class="impact-panel analytics-section">
     <h3>
       <Icon name="sitemap" /> {{ $t('analytics.codebase.impact.title') }}
+      <SectionExportButtons v-if="lastRun" @export="(fmt) => emit('export', fmt)" />
     </h3>
     <p class="section-hint">{{ $t('analytics.codebase.impact.hint') }}</p>
 
@@ -121,16 +122,22 @@ import { BaseButton } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import CodeGraphRebuild from '@/components/analytics/CodeGraphRebuild.vue'
-import { ref } from 'vue'
+import SectionExportButtons from '@/components/analytics/SectionExportButtons.vue'
+import { ref, watch } from 'vue'
 import { useImpactAnalysis } from '@/composables/analytics/useImpactAnalysis'
+import type { ImpactRun } from '@/composables/analytics/resultExports'
 
 // The route requires the code source (#21010); the view that owns the source selection scopes the call.
 const props = defineProps<{ withSourceId: (url: string) => string }>()
 
+const emit = defineEmits<{ run: [run: ImpactRun | null]; export: [format: 'md' | 'json'] }>()
+
 const nodeId = ref('')
-const { loading, error, result, notIndexed, isPartial, callerCount, analyze } = useImpactAnalysis({
+const { lastRun, loading, error, result, notIndexed, isPartial, callerCount, analyze } = useImpactAnalysis({
   withSourceId: props.withSourceId,
 })
+
+watch(lastRun, (value) => emit('run', value))
 
 async function run(): Promise<void> {
   await analyze(nodeId.value)
@@ -140,6 +147,12 @@ async function run(): Promise<void> {
 <style scoped>
 .impact-panel {
   padding: var(--spacing-md, 1rem) 0;
+}
+
+.impact-panel h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
 }
 
 .section-hint {

@@ -19,10 +19,11 @@ import type {
   ApiEndpointAnalysisResult,
   ConfigDuplicatesResult,
   CrossLanguageAnalysisResult,
-  CodeHealthScoreData,
   ApiEndpointInfo,
 } from '@/composables/analytics/codeIntelTypes'
 import type { SmellsExport } from '@/composables/analytics/codeSmellSummary'
+import type { CodeFindingsExport, DependencyExport, ImpactRun, IntelligenceScoresExport } from './resultExports'
+import { generateCodeFindingsMd, generateDependenciesMd, generateImpactMd, generateScoresMd } from './sectionMarkdownResults'
 
 export type SectionType = keyof SectionDataMap
 
@@ -77,7 +78,10 @@ export interface SectionDataMap {
   'api-endpoints': ApiEndpointAnalysisResult
   'cross-language': CrossLanguageAnalysisResult
   'config-duplicates': ConfigDuplicatesResult
-  'code-intelligence': CodeHealthScoreData
+  'code-intelligence': IntelligenceScoresExport
+  'code-findings': CodeFindingsExport
+  'dependencies': DependencyExport
+  'change-impact': ImpactRun
   'environment': EnvExportData
   'statistics': Record<string, unknown>
   'ownership': OwnershipExportData
@@ -331,21 +335,6 @@ function _generateEnvRecommendations(env: EnvExportData): string {
   return md
 }
 
-function _generateCodeIntelligenceMd(ci: SectionDataMap['code-intelligence']): string {
-  // Fields of GET /api/code-intelligence/health-score (api/code_intelligence.py).
-  let md = `## Code Intelligence Scores\n\n| Metric | Value |\n|--------|-------|\n`
-  md += `| Health Score | ${ci.health_score ?? 'N/A'} |\n`
-  md += `| Grade | ${ci.grade || 'N/A'} |\n`
-  md += `| Total Issues | ${ci.total_issues ?? 'N/A'} |\n`
-  md += `| Files Analyzed | ${ci.files_analyzed ?? 'N/A'} |\n`
-  const severities = Object.entries(ci.severity_breakdown ?? {})
-  if (severities.length > 0) {
-    md += `\n### Severity Breakdown\n\n`
-    severities.forEach(([severity, count]) => { md += `- **${severity}:** ${count}\n` })
-  }
-  return md
-}
-
 function _generateOwnershipMd(own: SectionDataMap['ownership']): string {
   let md = `## Code Ownership & Expertise Map\n\n### Summary\n\n`
   md += `- **Total Files Analyzed:** ${own.summary.total_files}\n`
@@ -391,7 +380,10 @@ const sectionGenerators: { [S in SectionType]: (data: SectionDataMap[S]) => stri
   'cross-language': _generateCrossLanguageMd,
   'config-duplicates': _generateConfigDuplicatesMd,
   'environment': _generateEnvironmentMd,
-  'code-intelligence': _generateCodeIntelligenceMd,
+  'code-intelligence': generateScoresMd,
+  'code-findings': generateCodeFindingsMd,
+  'dependencies': generateDependenciesMd,
+  'change-impact': generateImpactMd,
   'ownership': _generateOwnershipMd,
   'hardcodes': _generateHardcodesMd,
 }

@@ -318,6 +318,7 @@ class SLMAgent:
         # Single session for the lifetime of the agent (#9086). The internal
         # API key rides as a default header on every request (#11450).
         _default_headers = node_proxy.key_headers()  # {} when no key: never an empty header
+        # raw-session: held for the agent's lifetime, with its key as a default header
         async with aiohttp.ClientSession(headers=_default_headers) as session:
             self._session = session
 
