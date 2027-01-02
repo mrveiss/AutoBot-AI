@@ -160,6 +160,10 @@ function _names(id: string, link: GraphRelation): boolean {
 
 /** The most facts one request names; the server accepts this many. */
 const NAMED_FACTS_PER_REQUEST = 200
+/** The rest of a request by id. All but `include_buckets` are the server's own defaults, which the contract asks for. */
+const NAMED_FACTS_REQUEST = {
+  max_facts: 50, offset: 0, include_buckets: false, max_depth: 2, include_categories: true, include_relations: true,
+}
 
 /** One read of the two stores, not yet shown. */
 interface GraphSnapshot {
@@ -474,10 +478,9 @@ export function useKnowledgeGraphEntities(): UseKnowledgeGraphEntitiesReturn {
     const shown = entities.value.filter((entity) => entity.type === 'fact').map((entity) => entity.id)
     const missing = [...new Set([...shown, ...unshown])].filter((id) => !held.has(id))
     for (let start = 0; start < missing.length; start += NAMED_FACTS_PER_REQUEST) {
-      const response: unknown = await apiClient.post<Record<string, unknown>>(
-        `${getApiBase()}/knowledge_base/multi-source/graph`,
-        { fact_ids: missing.slice(start, start + NAMED_FACTS_PER_REQUEST), include_buckets: false },
-      )
+      const response: unknown = await apiClient.call('post', '/api/knowledge_base/multi-source/graph', {
+        body: { ...NAMED_FACTS_REQUEST, fact_ids: missing.slice(start, start + NAMED_FACTS_PER_REQUEST) },
+      })
       if (_factsFailedOf(response)) return false
       _addTo(snapshot, response)
     }

@@ -146,9 +146,12 @@ describe('KnowledgeGraph follows knowledge changes', () => {
       if (url.includes('/relations')) return { data: { relations: [{ from: 'm1', to: 'kept', type: 'related_to' }] } }
       return { entities: memory }
     })
-    api.post.mockImplementation(async (_url: string, body: { fact_ids: string[] }) => ({
-      data: { entities: body.fact_ids.flatMap((id) => readable.get(id) ?? []), relations: [] },
-    }))
+    // Only the request by id is a typed `post`; no later page is asked for here.
+    api.call.mockImplementation(async (method: string, _address: string, init: { body: { fact_ids: string[] } }) =>
+      method === 'post'
+        ? { data: { entities: init.body.fact_ids.flatMap((id) => readable.get(id) ?? []), relations: [] } }
+        : undefined,
+    )
     wrapper = mount(KnowledgeGraph, {
       global: {
         mocks: { $t: (key: string) => key },
