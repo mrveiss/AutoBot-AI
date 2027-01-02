@@ -19,12 +19,13 @@ from autobot_shared.ssot_config import config
 from knowledge.pipeline.base import BaseCognifier, CognifyError, PipelineContext
 from knowledge.pipeline.cognifiers.llm_utils import (
     batched_chunk_extract,
-    parse_llm_json_response,
+    parse_or_fallback,
 )
 from knowledge.pipeline.models.chunk import ProcessedChunk
 from knowledge.pipeline.models.entity import Entity, EntityType
 from knowledge.pipeline.registry import TaskRegistry
 from llm_shared.admission import AdmissionPriority
+from llm_shared.json_utils import extract_json_object
 from llm_shared.response_failure import response_failed
 from llm_shared.types import LLMType
 from services.llm_service import get_llm_service
@@ -326,7 +327,7 @@ class EntityExtractor(BaseCognifier):
             return []
         if response_failed(response, what="Entity extraction"):
             return []
-        parsed = parse_llm_json_response(response.content, strict=True)
+        parsed = extract_json_object(response.content)
         raw_entities = parsed if isinstance(parsed, list) else []
         return self._convert_to_entities(raw_entities, chunk, context.document_id)
 
@@ -368,7 +369,7 @@ class EntityExtractor(BaseCognifier):
         Returns:
             Parsed list of entity dicts, or empty list on failure
         """
-        parsed = parse_llm_json_response(content)
+        parsed = parse_or_fallback(content, [])
         return parsed if isinstance(parsed, list) else []
 
     def _normalize_name(self, name: str) -> str:

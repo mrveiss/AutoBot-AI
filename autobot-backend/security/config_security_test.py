@@ -370,9 +370,9 @@ section_b:
         assert _convert_env_value("") == ""  # empty is not an error
 
         # And the mapped path receives exactly that coerced value.
-        with patch.dict(os.environ, {"AUTOBOT_REDIS_ENABLED": "false"}):
+        with patch.dict(os.environ, {"AUTOBOT_UI_ANIMATIONS": "false"}):
             config_manager = ConfigManager()
-            assert config_manager.get_nested("memory.redis.enabled") is False
+            assert config_manager.get_nested("ui.animations") is False
 
     def test_config_backup_and_recovery_security(self):
         """Test security of config backup and recovery operations"""

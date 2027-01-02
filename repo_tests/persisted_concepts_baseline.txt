@@ -33,7 +33,6 @@ process autobot-backend/api/codebase_analytics/endpoints/duplicates.py:_duplicat
 process autobot-backend/api/codebase_analytics/endpoints/ownership.py:_ownership_analysis_cache
 process autobot-backend/api/codebase_analytics/endpoints/shared.py:_auto_index_inflight
 process autobot-backend/api/codebase_analytics/index_dedup.py:_keepalives
-process autobot-backend/api/codebase_analytics/index_dedup.py:_local_only
 process autobot-backend/api/codebase_analytics/index_dedup.py:_local_tasks
 process autobot-backend/api/codebase_analytics/index_dedup.py:_running
 process autobot-backend/api/codebase_analytics/progress_tracker.py:_failing_saves
@@ -244,7 +243,6 @@ process autobot-backend/services/resource_visibility.py:_cache
 process autobot-backend/services/security_tool_parsers.py:ToolParserRegistry._parsers
 process autobot-backend/services/session_adaptive_reranker.py:_reranker_cache
 process autobot-backend/services/simple_pty.py:SimplePTYManager.sessions
-process autobot-backend/services/skill_management/skill_ranker.py:SkillRanker.skill_cache
 process autobot-backend/services/slm/deployment_bridge.py:DeploymentCoordinator.active_deployments
 process autobot-backend/services/slm_client.py:SLMClient._callbacks
 process autobot-backend/services/slm_client.py:ServiceDiscoveryCache._cache

@@ -5,89 +5,48 @@
 """
 Skill Relevance Ranker
 
-Issue #4337: Dynamically rank and cache SLM skills by embedding similarity
-to conversation context at prompt time.
+Issue #4337: Rank skills by embedding similarity to conversation context at prompt time.
 
 Features:
-- Fetch active skills from SLM: GET /api/skills/active
+- Rank the enabled skills of the backend's own skill registry (#24214)
 - Rank by embedding similarity to conversation context
-- Cache top 5-10 skills in-process (LRU, session-scoped)
 - Filter by agent platform (local vs. Telegram, etc.)
-- Performance: skill fetch + ranking <100ms
+- Performance: ranking <100ms
 """
 
 import asyncio
 import time
-from collections import OrderedDict
 from typing import Dict, List
 
-import aiohttp
-
-from autobot_shared.http_client import get_http_client
-from autobot_shared.http_egress_guard import EGRESS_POLICY
+from autobot_shared.embedding_model import active_embedding_model
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.ollama_urls import ollama_embeddings_url
-from autobot_shared.slm_rest_url import rest_url
-from autobot_shared.ssot_config import config
-from autobot_shared.tls import get_internal_tls_context
-from constants.ttl_constants import TTL_5_MINUTES
+from autobot_shared.ssot_constants import QueryDefaults
+from knowledge.embedding_cache import get_embedding_cache
+from services.npu_client import generate_embeddings_batch_with_fallback
+from skills.registry import get_skill_registry
 
 logger = get_logger(__name__)
 
 
 class SkillRanker:
-    """
-    Ranks SLM skills by embedding similarity to conversation context.
+    """Ranks the registry's enabled skills by embedding similarity to conversation context."""
 
-    Uses in-process LRU cache (session-scoped) to avoid repeated SLM API calls.
-    Caches top N skills with their embeddings for O(1) ranking on subsequent calls.
-    """
+    def __init__(self, default_top_k: int = QueryDefaults.DEFAULT_TOP_K) -> None:
+        """``default_top_k``: how many skills ``rank_skills`` returns when the caller names no number."""
+        self.default_top_k = default_top_k
 
-    def __init__(self, max_cache_size: int = 10, cache_ttl_seconds: int = TTL_5_MINUTES) -> None:
-        """
-        Initialize the skill ranker.
-
-        Args:
-            max_cache_size: Maximum number of skills to cache per session
-            cache_ttl_seconds: How long to keep cached skills (5 minutes default)
-        """
-        self.max_cache_size = max_cache_size
-        self.cache_ttl_seconds = cache_ttl_seconds
-        self.skill_cache: OrderedDict[str, Dict] = OrderedDict()  # LRU cache
-        self.cache_timestamp = 0
-        # SLM base URL from config (includes http/https and port)
-        self.slm_host = config.slm_url
-
-    async def _fetch_active_skills(self) -> List[Dict]:
-        """
-        Fetch active skills from SLM API.
-
-        Returns:
-            List of skill dictionaries with id, name, description, platform fields
-        """
+    async def _fetch_active_skills(self) -> List[Dict] | None:
+        """The enabled skills of the skill registry; None when the registry could not be read."""
         try:
-            url = rest_url(self.slm_host, "/api/skills/active")
-            async with get_http_client().tracked_request(
-                "GET",
-                url,
-                timeout=aiohttp.ClientTimeout(total=5),
-                ssl=get_internal_tls_context(url),
-                guard_egress=EGRESS_POLICY,
-            ) as resp:
-                if resp.status == 200:
-                    data = await resp.json()
-                    skills = data.get("skills", []) if isinstance(data, dict) else data
-                    logger.debug("Fetched %d active skills from SLM", len(skills))
-                    return skills
-                else:
-                    logger.warning("SLM returned status %d for /api/skills/active", resp.status)
-                    return []
-        except asyncio.TimeoutError:
-            logger.warning("SLM /api/skills/active request timed out")
-            return []
+            listed = get_skill_registry().list_skills()
         except Exception as e:
-            logger.error("Failed to fetch skills from SLM: %s", e)
-            return []
+            logger.error("Could not read the skill registry: %s", e)
+            return None
+        return [
+            {"id": skill["name"], "name": skill["name"], "description": skill["description"]}
+            for skill in listed
+            if skill["enabled"]
+        ]
 
     def _cosine_similarity(self, embedding1: List[float], embedding2: List[float]) -> float:
         """
@@ -115,51 +74,27 @@ class SkillRanker:
 
         return dot_product / (mag1 * mag2)
 
-    async def _get_embedding(self, text: str) -> List[float] | None:
+    async def _embed(self, texts: List[str]) -> List[List[float] | None]:
+        """One vector per text from the backend's embedding call; None where none is available.
+
+        Vectors are kept in the shared embedding cache under (model, text), so only a new or changed text,
+        or a new model, is embedded again. The texts not held go out as one batch.
         """
-        Get embedding for text from SLM embedding API.
-
-        Args:
-            text: Text to embed
-
-        Returns:
-            Embedding vector or None if failed
-        """
-        if not text or len(text.strip()) == 0:
-            return None
-
         try:
-            url = ollama_embeddings_url(self.slm_host)
-            payload = {"input": text}
-            async with get_http_client().tracked_request(
-                "POST", url, json=payload, timeout=aiohttp.ClientTimeout(total=10), guard_egress=EGRESS_POLICY
-            ) as resp:
-                if resp.status == 200:
-                    data = await resp.json()
-                    # Handle both OpenAI and custom formats
-                    if isinstance(data, dict) and "data" in data:
-                        embeddings = data["data"]
-                        if embeddings and isinstance(embeddings, list):
-                            embedding = embeddings[0]
-                            if isinstance(embedding, dict):
-                                return embedding.get("embedding", [])
-                            return embedding
-                    return None
-                else:
-                    logger.debug("SLM embedding returned status %d", resp.status)
-                    return None
-        except asyncio.TimeoutError:
-            logger.debug("SLM embedding request timed out")
-            return None
+            model = await asyncio.to_thread(active_embedding_model)  # may read Redis
+            cache = get_embedding_cache()
+            vectors = [await cache.get(text, model=model) for text in texts]
+            missing = [i for i, vector in enumerate(vectors) if not vector]
+            if missing:
+                fetched = await generate_embeddings_batch_with_fallback([texts[i] for i in missing], model_name=model)
+                for i, vector in zip(missing, fetched):
+                    vectors[i] = vector
+                    if vector:
+                        await cache.put(texts[i], vector, model=model)
+            return vectors
         except Exception as e:
-            logger.debug("Failed to get embedding: %s", e)
-            return None
-
-    def _is_cache_valid(self) -> bool:
-        """Check if cache is still valid (not expired)."""
-        if not self.skill_cache:
-            return False
-        return (time.time() - self.cache_timestamp) < self.cache_ttl_seconds
+            logger.warning("No embeddings for skill ranking: %s", e)
+            return [None] * len(texts)
 
     def _filter_by_platform(self, skills: List[Dict], platform: str | None = None) -> List[Dict]:
         """
@@ -187,13 +122,13 @@ class SkillRanker:
         """
         Rank skills by embedding similarity to conversation context.
 
-        Implements in-process LRU cache to avoid repeated API calls.
-        Total execution time target: <100ms (includes fetch + ranking).
+        The registry is read on every call, so a disabled skill leaves at once.
+        Total execution time target: <100ms.
 
         Args:
             context: Conversation context or user query to rank skills against
             platform: Optional platform filter ('local', 'telegram', etc.)
-            top_k: Number of top skills to return (default: self.max_cache_size)
+            top_k: Number of top skills to return (default: self.default_top_k)
 
         Returns:
             List of top-ranked skills sorted by relevance (highest first)
@@ -202,30 +137,16 @@ class SkillRanker:
             logger.warning("Empty context provided to rank_skills")
             return []
 
-        top_k = top_k or self.max_cache_size
+        top_k = top_k or self.default_top_k
         start_time = time.time()
 
         try:
-            # Try to use cached skills if available
-            if self._is_cache_valid():
-                logger.debug("Using cached skills (TTL valid)")
-                skills = list(self.skill_cache.values())
-            else:
-                # Fetch fresh skills from SLM
-                logger.debug("Fetching fresh skills from SLM")
-                skills = await self._fetch_active_skills()
-
-                if not skills:
-                    logger.warning("No skills returned from SLM")
-                    return []
-
-                # Update cache with fresh skills
-                self.skill_cache.clear()
-                for skill in skills[: self.max_cache_size]:
-                    skill_id = skill.get("id")
-                    if skill_id:
-                        self.skill_cache[skill_id] = skill
-                self.cache_timestamp = time.time()
+            skills = await self._fetch_active_skills()
+            if skills is None:
+                return []  # the failed read is already logged
+            if not skills:
+                logger.info("The skill registry has no enabled skill")
+                return []
 
             # Filter by platform
             filtered_skills = self._filter_by_platform(skills, platform)
@@ -234,25 +155,18 @@ class SkillRanker:
                 logger.warning("No skills match platform filter: %s", platform)
                 return []
 
-            # Get embedding for context
-            context_embedding = await self._get_embedding(context)
+            texts = [f"{skill.get('name', '')} {skill.get('description', '')}" for skill in filtered_skills]
+            context_embedding, *skill_embeddings = await self._embed([context, *texts])
             if not context_embedding:
                 logger.warning("Failed to get embedding for context")
                 # Fallback: return top skills without ranking
                 return filtered_skills[:top_k]
 
-            # Rank skills by similarity
-            ranked_skills = []
-            for skill in filtered_skills:
-                skill_text = f"{skill.get('name', '')} {skill.get('description', '')}"
-                skill_embedding = await self._get_embedding(skill_text)
-
-                if skill_embedding:
-                    similarity = self._cosine_similarity(context_embedding, skill_embedding)
-                    ranked_skills.append({**skill, "_similarity_score": similarity})
-                else:
-                    # No embedding available, give low default score
-                    ranked_skills.append({**skill, "_similarity_score": 0.0})
+            # Rank skills by similarity; a skill with no vector scores lowest
+            ranked_skills = [
+                {**skill, "_similarity_score": self._cosine_similarity(context_embedding, vector or [])}
+                for skill, vector in zip(filtered_skills, skill_embeddings)
+            ]
 
             # Sort by similarity (descending)
             ranked_skills.sort(key=lambda x: x.get("_similarity_score", 0), reverse=True)
@@ -272,12 +186,6 @@ class SkillRanker:
         except Exception as e:
             logger.error("Error ranking skills: %s", e)
             return []
-
-    def clear_cache(self) -> None:
-        """Clear the in-process skill cache."""
-        self.skill_cache.clear()
-        self.cache_timestamp = 0
-        logger.debug("Skill cache cleared")
 
 
 # Global instance
