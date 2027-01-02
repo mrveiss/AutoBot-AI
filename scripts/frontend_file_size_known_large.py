@@ -24,30 +24,30 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/components/__tests__/ChatInterface.test.ts": 756,
     "autobot-frontend/src/components/agents/HeartbeatPanel.vue": 681,
     "autobot-frontend/src/components/analytics/AdvancedAnalytics.vue": 895,
-    "autobot-frontend/src/components/analytics/CodeEvolutionTimeline.vue": 764,
+    "autobot-frontend/src/components/analytics/CodeEvolutionTimeline.vue": 753,
     "autobot-frontend/src/components/analytics/CodeGenerationDashboard.vue": 1108,
     "autobot-frontend/src/components/analytics/CodeQualityDashboard.vue": 1780,
-    "autobot-frontend/src/components/analytics/CodeReviewDashboard.vue": 1216,
-    "autobot-frontend/src/components/analytics/CodebaseAnalytics.vue": 1124,
-    "autobot-frontend/src/components/analytics/CodebaseAnalyticsLanding.vue": 756,
+    "autobot-frontend/src/components/analytics/CodeReviewDashboard.vue": 1209,
+    "autobot-frontend/src/components/analytics/CodebaseAnalytics.vue": 1066,
+    "autobot-frontend/src/components/analytics/CodebaseAnalyticsLanding.vue": 754,
     "autobot-frontend/src/components/analytics/ConversationFlowDashboard.vue": 909,
     "autobot-frontend/src/components/analytics/LLMPatternDashboard.vue": 1078,
-    "autobot-frontend/src/components/analytics/LogPatternDashboard.vue": 941,
+    "autobot-frontend/src/components/analytics/LogPatternDashboard.vue": 939,
     "autobot-frontend/src/components/analytics/PatternAnalysis.vue": 941,
     "autobot-frontend/src/components/analytics/PerformanceAnalysisDashboard.vue": 1074,
     "autobot-frontend/src/components/analytics/PrecommitHookDashboard.vue": 1089,
-    "autobot-frontend/src/components/analytics/SourceManager.vue": 830,
+    "autobot-frontend/src/components/analytics/SourceManager.vue": 827,
     "autobot-frontend/src/components/analytics/TechnicalDebtDashboard.vue": 1704,
     "autobot-frontend/src/components/analytics/panels/CodebaseBugPredictionPanel.vue": 754,
     "autobot-frontend/src/components/analytics/panels/CodebaseCrossLanguagePanel.vue": 619,
-    "autobot-frontend/src/components/analytics/panels/CodebaseIntelligenceScoresPanel.vue": 1058,
+    "autobot-frontend/src/components/analytics/panels/CodebaseIntelligenceScoresPanel.vue": 932,
     "autobot-frontend/src/components/analytics/panels/CodebaseOwnershipPanel.vue": 1009,
     "autobot-frontend/src/components/audit/AuditLogTable.vue": 720,  # #14780: 758 -> 741; #20176: 725
     "autobot-frontend/src/components/browser/BrowserSessionManager.vue": 640,  # #18849: 654 -> 653
     "autobot-frontend/src/components/charts/BaseChart.vue": 602,
     "autobot-frontend/src/components/charts/FunctionCallGraph.vue": 2153,  # #19906: 2165 -> 2153
     "autobot-frontend/src/components/charts/ImportTreeChart.vue": 1353,  # #19906: 1365 -> 1353
-    "autobot-frontend/src/components/chat/ChatInterface.vue": 1456,
+    "autobot-frontend/src/components/chat/ChatInterface.vue": 1430,
     "autobot-frontend/src/components/chat/DocumentationSearchSidebar.vue": 766,
     "autobot-frontend/src/components/chat/VisionAnalysisModal.vue": 610,  # #18225: 693 -> 610
     "autobot-frontend/src/components/desktop/DesktopInterface.vue": 891,
@@ -57,7 +57,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/components/feature-flags/EndpointEnforcement.vue": 639,
     "autobot-frontend/src/components/knowledge/ChromaDBExplorer.vue": 1146,
     "autobot-frontend/src/components/knowledge/EntityExtractor.vue": 776,
-    "autobot-frontend/src/components/knowledge/EntityGraphManager.vue": 692,
+    "autobot-frontend/src/components/knowledge/EntityGraphManager.vue": 691,
     "autobot-frontend/src/components/knowledge/GraphConnectionPath.vue": 701,
     "autobot-frontend/src/components/knowledge/GraphRAGQuery.vue": 713,
     "autobot-frontend/src/components/knowledge/KnowledgeGraph.vue": 2066,
@@ -73,18 +73,18 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/components/knowledge/modals/CategoryEditModal.vue": 726,  # #18849: 727 -> 726
     "autobot-frontend/src/components/llc/TemplateBrowser.vue": 806,
     "autobot-frontend/src/components/manpage/ManPageManager.vue": 1213,  # #18849: 1214 -> 1213
-    "autobot-frontend/src/components/security/SecretsManager.vue": 2692,  # #23307: 2750 -> 2692 (stats bar extracted)
+    "autobot-frontend/src/components/security/SecretsManager.vue": 2691,  # #23307: 2750 -> 2692 (stats bar extracted)
     "autobot-frontend/src/components/security/ThreatIntelligenceDashboard.vue": 752,
     "autobot-frontend/src/components/ui/HostSelectionDialog.vue": 761,  # #18225: 924 -> 761
     "autobot-frontend/src/components/vision/GUIAutomationControls.vue": 698,
     "autobot-frontend/src/components/vision/MediaGallery.vue": 711,
     "autobot-frontend/src/components/vision/ScreenCaptureViewer.vue": 826,
     "autobot-frontend/src/components/vision/VideoProcessor.vue": 863,
-    "autobot-frontend/src/components/visualizations/AgentActivityVisualization.vue": 909,
+    "autobot-frontend/src/components/visualizations/AgentActivityVisualization.vue": 908,
     "autobot-frontend/src/components/visualizations/SystemArchitectureDiagram.vue": 1867,
-    "autobot-frontend/src/components/visualizations/WorkflowVisualization.vue": 1014,  # #16744: 1020 -> 1019
+    "autobot-frontend/src/components/visualizations/WorkflowVisualization.vue": 1013,  # #16744: 1020 -> 1019
     "autobot-frontend/src/components/workflow/PhaseProgressionIndicator.vue": 618,
-    "autobot-frontend/src/components/workflow/WorkflowCanvas.vue": 2849,  # #20682: -38 (CanvasDetachButton)
+    "autobot-frontend/src/components/workflow/WorkflowCanvas.vue": 2848,  # #20682: -38 (CanvasDetachButton)
     "autobot-frontend/src/components/workflow/WorkflowLiveDashboard.vue": 777,
     "autobot-frontend/src/composables/__tests__/useClipboard.test.ts": 696,
     "autobot-frontend/src/composables/__tests__/useConnectionTester.test.ts": 944,
@@ -96,22 +96,22 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/composables/__tests__/useModal.test.ts": 761,
     "autobot-frontend/src/composables/__tests__/usePagination.test.ts": 808,
     "autobot-frontend/src/composables/__tests__/useTimeout.test.ts": 1211,
-    "autobot-frontend/src/composables/analytics/useAnalyticsDataFetchers.ts": 666,
+    "autobot-frontend/src/composables/analytics/useAnalyticsDataFetchers.ts": 654,
     "autobot-frontend/src/composables/useKeyboard.ts": 650,
     "autobot-frontend/src/composables/useKnowledgeVectorization.ts": 676,
     "autobot-frontend/src/composables/usePatternAnalysis.ts": 829,
     "autobot-frontend/src/composables/useTimeout.ts": 749,
-    "autobot-frontend/src/composables/useVoiceConversation.ts": 936,
+    "autobot-frontend/src/composables/useVoiceConversation.ts": 932,
     "autobot-frontend/src/composables/useVoiceOutput.ts": 1089,
     "autobot-frontend/src/composables/useWorkflowBuilder.ts": 1269,  # #17677: 1293 -> 1292 -> 1284; #21033: -> 1278
     "autobot-frontend/src/config/ssot-config.ts": 765,  # #22750 -31, #23392 -1, #16258 -6
-    "autobot-frontend/src/models/controllers/ChatController.ts": 1071,
-    "autobot-frontend/src/models/repositories/ChatRepository.ts": 622,
+    "autobot-frontend/src/models/controllers/ChatController.ts": 1070,
+    "autobot-frontend/src/models/repositories/ChatRepository.ts": 614,
     "autobot-frontend/src/models/repositories/KnowledgeRepository.ts": 861,
-    "autobot-frontend/src/router/index.ts": 1288,  # #20605 + #20631: 1385 -> 1305
+    "autobot-frontend/src/router/index.ts": 1258,  # #20605 + #20631: 1385 -> 1305
     "autobot-frontend/src/services/GlobalWebSocketService.ts": 901,
-    "autobot-frontend/src/stores/useChatStore.ts": 1122,
-    "autobot-frontend/src/stores/useKnowledgeStore.ts": 803,
+    "autobot-frontend/src/stores/useChatStore.ts": 1114,
+    "autobot-frontend/src/stores/useKnowledgeStore.ts": 780,
     "autobot-frontend/src/utils/RumAgent.ts": 851,
     "autobot-frontend/src/utils/debugUtils.ts": 620,
     "autobot-frontend/src/views/AdminUsersView.vue": 751,  # #20670: 796 -> 751, role and admin cells extracted
@@ -124,48 +124,48 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/views/FailureAnalysisDashboard.vue": 768,  # #13422: 799 -> 782; #19906: -> 768
     "autobot-frontend/src/views/MarketplaceView.vue": 680,
     "autobot-frontend/src/views/OnboardingWizard.vue": 836,
-    "autobot-frontend/src/views/PluginsView.vue": 1058,
+    "autobot-frontend/src/views/PluginsView.vue": 1043,
     "autobot-frontend/src/views/SettingsView.vue": 739,
     "autobot-frontend/src/views/VisionAutomationView.vue": 848,
     "autobot-frontend/src/views/WorkflowBuilderView.vue": 2120,  # #21520: 2142 -> 2120; #21043; #17677; #13421
     "autobot-frontend/src/views/llc/CompanyCreationWizard.vue": 826,  # #22965: 909 -> 826
     "autobot-frontend/src/views/llc/CompanyPortabilityView.vue": 755,
-    "autobot-frontend/src/views/llc/CostDashboard.vue": 1001,  # #20123: 1015 -> 1012; #22824: 1007
-    "autobot-frontend/src/views/llc/GanttTimelineView.vue": 815,
+    "autobot-frontend/src/views/llc/CostDashboard.vue": 908,  # #20123: 1015 -> 1012; #22824: 1007
+    "autobot-frontend/src/views/llc/GanttTimelineView.vue": 813,
     "autobot-frontend/src/views/llc/HeartbeatMonitor.vue": 800,
     # #21469: 1435 -> 1362 (the People sources moved to a composable)
     "autobot-frontend/src/views/llc/OrgChart.vue": 1362,  # #14780: 1527 -> 1522 (kit BaseDrawer); #20682: -75
-    "autobot-frontend/src/views/llc/ProjectBrowserView.vue": 1369,  # #18819 1379->1374; #18849 -1; #14778 BaseInput -1
-    "autobot-frontend/src/views/llc/RolesView.vue": 1015,  # #18819 1029->1027; #18849 one kit import on the merge (-1)
-    "autobot-frontend/src/views/llc/RoutinesView.vue": 654,
-    "autobot-frontend/src/views/llc/SprintBoardView.vue": 664,
+    "autobot-frontend/src/views/llc/ProjectBrowserView.vue": 1364,  # #18819 1379->1374; #18849 -1; #14778 BaseInput -1
+    "autobot-frontend/src/views/llc/RolesView.vue": 1014,  # #18819 1029->1027; #18849 one kit import on the merge (-1)
+    "autobot-frontend/src/views/llc/RoutinesView.vue": 653,
+    "autobot-frontend/src/views/llc/SprintBoardView.vue": 662,
     # #14780: 1046 -> 1013 (kit BaseDrawer); #18750: 994 (comments tab returns)
-    "autobot-frontend/src/views/llc/WorkItemDetail.vue": 947,  # #20068: 994 -> 949
+    "autobot-frontend/src/views/llc/WorkItemDetail.vue": 940,  # #20068: 994 -> 949
     "autobot-infrastructure/shared/ide-extensions/vscode-autobot/src/extension.ts": 741,
     "autobot-infrastructure/shared/mcp/tools/mcp-autobot-tracker/src/background-monitor.ts": 713,
     "autobot-infrastructure/shared/mcp/tools/mcp-autobot-tracker/src/index.ts": 952,
-    "autobot-slm-frontend/src/components/AddNodeModal.vue": 1066,  # #14777 batch 2: 1111 -> 1067
-    "autobot-slm-frontend/src/components/fleet/NodeLifecyclePanel.vue": 932,
+    "autobot-slm-frontend/src/components/AddNodeModal.vue": 1060,  # #14777 batch 2: 1111 -> 1067
+    "autobot-slm-frontend/src/components/fleet/NodeLifecyclePanel.vue": 929,
     "autobot-slm-frontend/src/composables/useAutobotApi.ts": 1821,  # #19217 factory in; #12363 formatter out
-    "autobot-slm-frontend/src/composables/useCodeSync.ts": 1073,
+    "autobot-slm-frontend/src/composables/useCodeSync.ts": 1071,
     "autobot-slm-frontend/src/composables/useOrchestrationManagement.ts": 691,
-    "autobot-slm-frontend/src/composables/useSlmApi.ts": 1393,
+    "autobot-slm-frontend/src/composables/useSlmApi.ts": 1392,
     "autobot-slm-frontend/src/stores/fleet.ts": 961,
-    "autobot-slm-frontend/src/types/slm.ts": 829,
+    "autobot-slm-frontend/src/types/slm.ts": 819,
     "autobot-slm-frontend/src/views/AgentsView.vue": 709,
-    "autobot-slm-frontend/src/views/CodeSyncView.vue": 1918,  # #18819: 2080 -> 2069; #20201: poll loop extracted
+    "autobot-slm-frontend/src/views/CodeSyncView.vue": 1917,  # #18819: 2080 -> 2069; #20201: poll loop extracted
     "autobot-slm-frontend/src/views/DeploymentsView.vue": 1611,  # #18819 + #14777: 1703 -> 1623; #20003: -> 1614
     "autobot-slm-frontend/src/views/FleetOverview.vue": 703,  # #14780: 786 -> 708
     "autobot-slm-frontend/src/views/MaintenanceView.vue": 782,  # #14777 batch 2: 817 -> 794; #20003: -> 790
     "autobot-slm-frontend/src/views/OrchestrationView.vue": 2182,
     "autobot-slm-frontend/src/views/ReplicationView.vue": 697,  # #18819 + #14777: 731 -> 706
     # #22750 TLS settings tab split out: 1366 -> 1171; #14778 tables split out: 1171 -> 987; #23971: -> 941
-    "autobot-slm-frontend/src/views/SecurityView.vue": 941,
-    "autobot-slm-frontend/src/views/SetupWizardView.vue": 1789,
+    "autobot-slm-frontend/src/views/SecurityView.vue": 935,
+    "autobot-slm-frontend/src/views/SetupWizardView.vue": 1782,
     "autobot-slm-frontend/src/views/SkillsView.vue": 631,  # #18819 + #14777: 645 -> 633; #19482: -> 631
     "autobot-slm-frontend/src/views/SystemUpdatesTab.vue": 621,  # #18819: 638 -> 635; #19482: -> 632; #18863: -> 626
     "autobot-slm-frontend/src/views/settings/SecuritySettings.vue": 706,  # #18819 + #14777: 807 -> 773
-    "autobot-slm-frontend/src/views/settings/admin/DataHygieneView.vue": 654,  # #18819 + #14777: 669 -> 662
+    "autobot-slm-frontend/src/views/settings/admin/DataHygieneView.vue": 653,  # #18819 + #14777: 669 -> 662
     "autobot-slm-frontend/src/views/settings/admin/LogForwardingSettings.vue": 649,  # #14780: 664 -> 655 (BaseSwitch)
     "autobot-slm-frontend/src/views/settings/admin/NPUWorkersSettings.vue": 715,  # #20601 + #14908: 716 -> 715
     "autobot-slm-frontend/src/views/settings/admin/SSOSettings.vue": 802,  # #18819 + #14777 + #19816 + #22630: -> 802
