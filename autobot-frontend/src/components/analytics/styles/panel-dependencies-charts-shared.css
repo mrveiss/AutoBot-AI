@@ -10,7 +10,7 @@
 
 .charts-loading i {
   font-size: 32px;
-  color: var(--chart-blue);
+  color: var(--info-fg);
 }
 
 .charts-error i {
@@ -24,7 +24,7 @@
 
 .summary-stat {
   background: var(--bg-card);
-  border-radius: var(--radius-lg);
+  border-radius: var(--card-radius);
   padding: var(--spacing-4);
   text-align: center;
   border: 1px solid var(--border-default);
@@ -101,7 +101,7 @@
 }
 
 .dependency-section .section-header h3 i {
-  color: var(--chart-purple);
+  color: var(--text-secondary);
 }
 
 .dependency-grid {
@@ -171,7 +171,7 @@
 }
 
 .external-deps-table h4 i {
-  color: var(--chart-teal);
+  color: var(--info-fg);
 }
 
 .deps-table-content {
@@ -213,7 +213,7 @@
   margin-top: var(--spacing-8);
   padding: var(--spacing-6);
   background: var(--bg-card);
-  border-radius: var(--radius-xl);
+  border-radius: var(--card-radius);
   border: 1px solid var(--border-default);
 }
 
@@ -235,7 +235,7 @@
 }
 
 .import-tree-section .section-header h3 i {
-  color: var(--chart-teal);
+  color: var(--info-fg);
 }
 
 .import-tree-section .section-error {
@@ -267,7 +267,7 @@
   margin-top: var(--spacing-8);
   padding: var(--spacing-6);
   background: var(--bg-card);
-  border-radius: var(--radius-xl);
+  border-radius: var(--card-radius);
   border: 1px solid var(--border-default);
 }
 
@@ -289,7 +289,7 @@
 }
 
 .call-graph-section .section-header h3 i {
-  color: var(--chart-purple);
+  color: var(--text-secondary);
 }
 
 .call-graph-section .section-error {

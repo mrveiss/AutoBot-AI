@@ -55,7 +55,7 @@
         :message="$t('analytics.codebase.empty.description')"
       >
         <template #actions>
-          <BaseButton variant="success" @click="indexCodebase">
+          <BaseButton variant="primary" @click="indexCodebase">
             <Icon name="database" />
             {{ $t('analytics.codebase.buttons.indexNow') }}
           </BaseButton>
@@ -84,9 +84,9 @@
           <span class="toggle-slider"></span>
           {{ $t('analytics.codebase.actions.realTimeUpdates') }}
         </label>
-        <button @click="refreshAllMetrics" class="refresh-all-btn">
+        <BaseButton variant="secondary" size="sm" @click="refreshAllMetrics">
           <Icon name="sync-alt" /> {{ $t('analytics.codebase.actions.refreshAll') }}
-        </button>
+        </BaseButton>
       </div>
 
       <!-- Issue #1579: Stats + Charts section extracted to CodebaseChartsSection -->
@@ -921,6 +921,8 @@ onUnmounted(() => {
   /* #10750 C2: fill scrolling parent; drop inner overflow to avoid double scroll */
   min-height: 100%;
   overflow-x: hidden;
+  /* The kit's cards take the card radius of the screen's own, the mockup's (#24015) */
+  --aui-radius-lg: var(--card-radius);
 }
 
 .empty-state-container {
@@ -934,7 +936,7 @@ onUnmounted(() => {
   margin-top: var(--spacing-6);
   padding: var(--spacing-5);
   background: var(--bg-secondary);
-  border-radius: var(--radius-xl);
+  border-radius: var(--card-radius);
   border: 1px solid var(--bg-tertiary);
 }
 
@@ -988,21 +990,8 @@ onUnmounted(() => {
   transform: translateX(var(--spacing-5));
 }
 
-.refresh-all-btn {
-  background: var(--chart-indigo);
-  color: var(--text-on-primary);
-  border: none;
-  padding: var(--spacing-2) var(--spacing-4);
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  transition: all var(--duration-200);
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-}
-
-.refresh-all-btn:hover {
-  background: var(--chart-indigo-dark);
+.real-time-controls [data-slot='button'] {
+  min-height: var(--btn-height-sm);
 }
 
 /* Issue #3436: Per-project sub-tab bar */
@@ -1042,14 +1031,14 @@ onUnmounted(() => {
 }
 
 .project-sub-tab-active {
-  color: var(--info-fg);
-  border-bottom-color: var(--color-info);
+  color: var(--text-primary);
+  border-bottom-color: var(--color-primary);
   background-color: transparent;
 }
 
 .project-sub-tab-active:hover {
-  color: var(--info-fg);
-  background-color: var(--color-info-bg);
+  color: var(--text-primary);
+  background-color: var(--bg-tertiary);
 }
 
 .sub-tab-icon {

@@ -82,7 +82,7 @@ describe('ProviderFallbackView.vue', () => {
     await flushPromises()
 
     expect(mockSubscribe).toHaveBeenCalledTimes(1)
-    expect(mockSubscribe).toHaveBeenCalledWith(expect.any(Function))
+    expect(mockSubscribe).toHaveBeenCalledWith(expect.any(Function), expect.any(Function))
   })
 
   it('appends a live event to the timeline', async () => {
@@ -135,5 +135,22 @@ describe('ProviderFallbackView.vue', () => {
     expect(text).toContain('Not failed over: your own credential failed')
     expect(text).not.toContain('Switched')
     expect(text).not.toContain('→')
+  })
+})
+
+describe('ProviderFallbackView after lost events (#24556)', () => {
+  it('reads the fallback status again on a resync', async () => {
+    vi.clearAllMocks()
+    mockSubscribe.mockReturnValue(() => {})
+    mockFetch.mockResolvedValue({ configured_chains: [], active_fallbacks: [] })
+    mountView()
+    await flushPromises()
+    mockFetch.mockClear()
+
+    const onResync = (mockSubscribe.mock.calls[0] as unknown[])[1] as () => void
+    onResync()
+    await flushPromises()
+
+    expect(mockFetch).toHaveBeenCalledTimes(1)
   })
 })

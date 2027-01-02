@@ -116,8 +116,7 @@ const chartOptions = computed(() => ({
     formatter: (value: number) => value.toLocaleString(),
     style: {
       fontSize: '11px',
-      fontWeight: 600,
-      colors: [getCssVar('--text-on-primary', '#ffffff')]
+      fontWeight: 600
     },
     offsetX: 0
   },

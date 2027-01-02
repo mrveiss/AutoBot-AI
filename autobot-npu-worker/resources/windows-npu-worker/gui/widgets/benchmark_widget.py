@@ -13,6 +13,7 @@ import logging
 import time
 from typing import Dict
 
+from app.device_kind import device_kind
 from gui.utils.app_config import DEFAULT_WORKER_PORT
 from PySide6.QtCore import Qt, QThread, Signal, Slot
 from PySide6.QtGui import QFont
@@ -422,9 +423,9 @@ Success Rate: {results.get('successful', 0) / max(results.get('total_requests', 
                     self.real_inference_label.setStyleSheet("color: orange; font-weight: bold;")
 
                 # Color device based on type
-                if device_type == "NPU" or "NPU" in device:
+                if device_kind(device_type) == "NPU" or "NPU" in device:
                     self.device_label.setStyleSheet("color: green; font-weight: bold;")
-                elif device_type == "GPU" or "GPU" in device:
+                elif device_kind(device_type) == "GPU" or "GPU" in device:
                     self.device_label.setStyleSheet("color: blue; font-weight: bold;")
                 else:
                     self.device_label.setStyleSheet("color: orange; font-weight: bold;")

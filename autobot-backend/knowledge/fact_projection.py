@@ -36,14 +36,15 @@ import asyncio
 import json
 from collections import Counter, defaultdict
 from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator, Dict
+from typing import Any, AsyncIterator, Dict, Set
 
 from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.content_digest import fact_dedup_key
 from autobot_shared.fact_key_families import fact_keys_only
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
-from knowledge.category_quarantine import take_fact_hash
+from knowledge.fact_content_hash import drop_fact_mapping
+from knowledge.fact_entries import add_missing_projection
 from knowledge.fact_stream import FACT_KEY_PATTERN, FACT_SCAN_BATCH_SIZE
 from knowledge.ingestion_visibility import BACKFILL_OUTCOMES, is_unowned, provenance_label
 from knowledge.ownership import VisibilityLevel
@@ -133,13 +134,9 @@ class FactProjectionMixin:
         decoded, metadata = replaced
         await self._delete_fact_from_vector_store(fact_id)
         if old_content := decoded.get("content"):
-            key = "content_hash:%s" % fact_dedup_key(old_content)
-            if decode_redis_value(await asyncio.to_thread(self.redis_client.get, key)) == fact_id:
-                await asyncio.to_thread(self.redis_client.delete, key)
+            await drop_fact_mapping(self.redis_client, "content_hash:%s" % fact_dedup_key(old_content), fact_id)
         if (old_key := metadata.get("unique_key")) and old_key != new_metadata.get("unique_key"):
-            key = "unique_key:man_page:%s" % old_key
-            if decode_redis_value(await asyncio.to_thread(self.redis_client.get, key)) == fact_id:
-                await asyncio.to_thread(self.redis_client.delete, key)
+            await drop_fact_mapping(self.redis_client, "unique_key:man_page:%s" % old_key, fact_id)
         manager = getattr(self, "ownership_manager", None)
         if manager and ownership_changed(metadata, new_metadata):  # the write files it under its new owner
             await manager.cleanup_ownership_indexes(fact_id, {**metadata, "visibility": VisibilityLevel.SYSTEM})
@@ -359,7 +356,13 @@ class FactProjectionMixin:
         return None
 
     async def _durable_update_or_adopt(
-        self, fact_id: str, content: str, metadata: Dict[str, Any], *, hash_content: str | None = None
+        self,
+        fact_id: str,
+        content: str,
+        metadata: Dict[str, Any],
+        *,
+        hash_content: str | None = None,
+        keep_content: bool = False,
     ) -> bool:
         """Update the row, or write one if this fact predates it. ``False`` if deleted.
 
@@ -372,34 +375,18 @@ class FactProjectionMixin:
         Args:
             hash_content: raw, pre-redaction content for the durable content_hash
                 column (#13708 round 4) -- see fact_store._row_values for why.
+            keep_content: *content* is what the caller read, not a new text: an existing row keeps its own.
         """
         # Lazy: see the module docstring on why fact_store is not imported at module scope.
         from knowledge import fact_store
 
-        if await fact_store.update_fact(fact_id, content, metadata, hash_content=hash_content):
+        row_content = None if keep_content else content
+        if await fact_store.update_fact(fact_id, row_content, metadata, hash_content=hash_content):
             return True
         if not await asyncio.to_thread(self.redis_client.exists, "fact:%s" % fact_id):
             return False
         await fact_store.persist_fact(fact_id, content, metadata, hash_content=hash_content)
         return True
-
-    async def _durable_delete(self, fact_id: str) -> tuple[bool, str | None]:
-        """Remove the row and the hash. ``(False, ...)`` when neither held the fact.
-
-        The second item is the ``category_id`` the hash held at the moment it was removed (``None`` if
-        none), read in the same script as the DEL so a concurrent reassignment cannot slip between (#21984).
-
-        Both returns matter. Redis DEL reports how many keys it removed and the
-        durable delete whether a row was affected; if neither removed anything, a
-        concurrent delete won the race and has already decremented the counters.
-        Proceeding would decrement them a second time for one fact.
-        """
-        # Lazy: see the module docstring on why fact_store is not imported at module scope.
-        from knowledge import fact_store
-
-        durable_removed = await fact_store.delete_fact(fact_id)
-        projection_removed, category_id = await take_fact_hash(self.redis_client, fact_id)
-        return bool(durable_removed or projection_removed), category_id
 
     async def _record_vector_observation(self, fact_id: str) -> None:
         """Note on the durable row that ChromaDB was seen holding this vector.
@@ -503,29 +490,26 @@ class FactProjectionMixin:
         json.loads(decoded.get("metadata") or "{}")  # the reader above answers {} for metadata it cannot parse
         return await fact_store.persist_fact(fact_id, decoded["content"], metadata, only_if_new=True)
 
-    async def rebuild_fact_projections(self, batch_size: int = 500) -> Dict[str, Any]:
-        """Rebuild every Redis projection from the durable rows (#15663 rule 2).
+    async def rebuild_fact_projections(self, batch_size: int = 500, only: Set[str] | None = None) -> Dict[str, Any]:
+        """Add the missing Redis entries of every stored fact (#15663 rule 2, ``store_authority.py``).
 
-        This is the claim ``store_authority.py`` makes about knowledge facts,
-        made executable: the ``fact:*`` hashes, the dedup and unique-key indexes,
-        the session links and the ownership sets are all derivable from
-        ``knowledge_facts``, so losing them costs a rebuild rather than the data.
-        Had this existed in #12733, the 43 lost facts would have been one call
-        away instead of gone.
-
-        Idempotent — a fact already projected is simply rewritten.
+        Idempotent. Each row is projected under its lock, so a fact deleted meanwhile is not brought back, and is
+        queued so that a missing vector is made (#24338). With *only*, just those ids are taken.
+        ``knowledge.fact_repair`` starts it for an administrator.
         """
-        # Lazy: see the module docstring on why fact_store is not imported at module scope.
-        from knowledge import fact_store
+        from knowledge import fact_store  # lazy: see the module docstring
 
-        rebuilt = 0
+        rebuilt = failed = 0
         async for batch in fact_store.iter_facts(batch_size=batch_size):
-            for fact in batch:
-                await self._project_fact_to_redis(fact["fact_id"], fact["content"], fact["metadata"])
-                rebuilt += 1
+            for fact in (fact for fact in batch if only is None or fact["fact_id"] in only):
+                try:
+                    rebuilt += await project_again_if_stored(self, fact["fact_id"])
+                except Exception as exc:  # noqa: BLE001 - counted and reported, the other facts still run
+                    logger.warning("Could not rebuild the entries of fact %s: %s", fact["fact_id"], type(exc).__name__)
+                    failed += 1
         self._schedule_bm25_refresh()
-        logger.info("Rebuilt Redis projections for %d facts from knowledge_facts", rebuilt)
-        return {"status": "success", "rebuilt": rebuilt}
+        logger.info("Rebuilt Redis projections for %d facts from knowledge_facts, %d failed", rebuilt, failed)
+        return {"status": "incomplete" if failed else "success", "rebuilt": rebuilt, "failed": failed}
 
     async def backfill_document_visibility(self, batch_size: int = 500) -> Dict[str, Any]:
         """Make every ownerless ingested document explicitly SYSTEM (#16693).
@@ -589,12 +573,20 @@ def _same_reach(existing: Dict[str, Any], new: Dict[str, Any]) -> bool:
 
 
 async def project_again_if_stored(kb: Any, fact_id: str, kept: Dict[str, Any] | None = None) -> bool:
-    """Project the row of *fact_id*, with *kept* over its metadata, under its lock, and queue it; ``False``: no row."""
+    """Project the row of *fact_id* under its lock and queue it to be embedded; ``False`` without a row.
+
+    Without *kept*, only what Redis lacks is added: a hash that is there keeps its text and metadata
+    (:func:`~knowledge.fact_entries.add_missing_projection`). With it, even empty, the row is written over the hash,
+    *kept* over its metadata: the copy is known to be behind (``knowledge.judged_write``).
+    """
     from background_vectorization import PENDING_SET_KEY
     from knowledge import fact_store
 
     async def _project_stored_row(content: str, metadata: Dict[str, Any]) -> None:
-        await kb._project_fact_to_redis(fact_id, content, {**metadata, **(kept or {})})
+        if kept is None:
+            await add_missing_projection(kb, fact_id, content, metadata)
+        else:
+            await kb._project_fact_to_redis(fact_id, content, {**metadata, **kept})
         await asyncio.to_thread(kb.redis_client.sadd, PENDING_SET_KEY, fact_id)
 
     return await fact_store.while_stored(fact_id, _project_stored_row)

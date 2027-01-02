@@ -50,6 +50,11 @@
       <ManPageManager />
     </div>
 
+    <!-- Rebuild fact entries from the stored rows (#24338): its route is admin-only -->
+    <div v-if="userStore.isAdmin" class="tools-section">
+      <ProjectionRepairManager />
+    </div>
+
     <!-- Database Actions -->
     <div class="tools-section db-actions-section">
       <h3 class="section-heading">{{ $t('knowledge.advanced.databaseManagement') }}</h3>
@@ -114,6 +119,7 @@ import EmbeddingSwitchManager from '@/components/knowledge/EmbeddingSwitchManage
 import OrgModelConfigPanel from '@/components/knowledge/OrgModelConfigPanel.vue'
 import { useUserStore } from '@/stores/useUserStore'
 import FailedVectorizationsManager from '@/components/knowledge/FailedVectorizationsManager.vue'
+import ProjectionRepairManager from '@/components/knowledge/ProjectionRepairManager.vue'
 import ManPageManager from '@/components/manpage/ManPageManager.vue'
 import { createLogger } from '@/utils/debugUtils'
 

@@ -3,10 +3,10 @@
     <h3>
       <Icon name="puzzle-piece" /> {{ $t('analytics.patterns.title') }}
       <span v-if="totalPatterns > 0" class="total-count">({{ $t('analytics.patterns.patternsCount', { count: totalPatterns }) }})</span>
-      <button @click="runAnalysis" :disabled="analyzing || !rootPath" class="section-action-btn">
+      <BaseButton variant="primary" size="sm" :disabled="analyzing || !rootPath" @click="runAnalysis">
         <Icon :name="analyzing ? 'spinner' : 'search'" :spin="analyzing" />
         {{ analyzing ? $t('analytics.patterns.analyzing') : $t('analytics.patterns.analyzePatterns') }}
-      </button>
+      </BaseButton>
     </h3>
 
     <!-- Progress Bar (shown above results while analyzing) -->
@@ -26,9 +26,9 @@
     <div v-if="!analyzing && wasInterrupted" class="interrupted-state">
       <Icon name="info-circle" />
       {{ $t('analytics.patterns.interrupted') }}
-      <button @click="runAnalysis" :disabled="!rootPath" class="rerun-btn">
+      <BaseButton variant="primary" size="sm" :disabled="!rootPath" @click="runAnalysis">
         <Icon name="redo" /> {{ $t('analytics.patterns.rerunAnalysis') }}
-      </button>
+      </BaseButton>
       <button @click="reset" class="dismiss-btn">
         <Icon name="times" /> {{ $t('analytics.patterns.dismiss') }}
       </button>
@@ -257,7 +257,7 @@
 
 <script setup lang="ts">
 import Icon from '@/components/ui/Icon.vue'
-import { EmptyState, useShowMore } from '@autobot/ui'
+import { BaseButton, EmptyState, useShowMore } from '@autobot/ui'
 import TruncationNotice from './TruncationNotice.vue'
 import { watch, onMounted, reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -462,7 +462,7 @@ defineExpose({
 
 .pattern-analysis-section {
   background: var(--bg-card);
-  border-radius: var(--radius-lg);
+  border-radius: var(--card-radius);
   padding: var(--spacing-4);
   margin-bottom: var(--spacing-4);
 }
@@ -477,7 +477,7 @@ defineExpose({
 }
 
 .pattern-analysis-section h3 .icon {
-  color: var(--color-purple);
+  color: var(--text-secondary);
 }
 
 .total-count {
@@ -486,28 +486,9 @@ defineExpose({
   font-weight: var(--font-normal);
 }
 
-.section-action-btn {
+.pattern-analysis-section h3 [data-slot='button'] {
   margin-left: auto;
-  padding: var(--spacing-1-5) var(--spacing-3);
-  background: var(--color-purple);
-  color: var(--text-on-primary);
-  border: none;
-  border-radius: var(--radius-default);
-  cursor: pointer;
-  font-size: var(--text-sm);
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-1-5);
-  transition: background var(--duration-200) var(--ease-in-out);
-}
-
-.section-action-btn:hover:not(:disabled) {
-  background: var(--color-purple-dark);
-}
-
-.section-action-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
+  min-height: var(--btn-height-sm);
 }
 
 .loading-state {
@@ -533,7 +514,7 @@ defineExpose({
 
 .mini-progress-bar {
   height: 100%;
-  background: var(--color-purple);
+  background: var(--bar);
   transition: width var(--duration-300) var(--ease-in-out);
 }
 
@@ -550,26 +531,8 @@ defineExpose({
   flex-wrap: wrap;
 }
 
-.rerun-btn {
-  padding: var(--spacing-1) var(--spacing-2-5);
-  background: var(--color-purple);
-  color: var(--text-on-primary);
-  border: none;
-  border-radius: var(--radius-default);
-  cursor: pointer;
-  font-size: var(--text-sm);
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-1);
-}
-
-.rerun-btn:hover:not(:disabled) {
-  background: var(--color-purple-dark);
-}
-
-.rerun-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
+.interrupted-state [data-slot='button'] {
+  min-height: var(--btn-height-sm);
 }
 
 .dismiss-btn {
@@ -646,11 +609,11 @@ defineExpose({
   font-weight: var(--font-medium);
 }
 
-.severity-badge.severity-critical { background: var(--color-error-bg); color: var(--alert-text); }
-.severity-badge.severity-high { background: var(--color-warning-bg); color: var(--chart-orange); }
-.severity-badge.severity-medium { background: var(--color-warning-bg); color: var(--warn-fg); }
-.severity-badge.severity-low { background: var(--color-success-bg); color: var(--ok-fg); }
-.severity-badge.severity-info { background: var(--color-info-bg); color: var(--info-fg); }
+.severity-badge.severity-critical { background: var(--bad-bg); color: var(--bad-fg); }
+.severity-badge.severity-high { background: var(--warn-bg); color: var(--warn-fg); }
+.severity-badge.severity-medium { background: var(--warn-bg); color: var(--warn-fg); }
+.severity-badge.severity-low { background: var(--ok-bg); color: var(--ok-fg); }
+.severity-badge.severity-info { background: var(--info-bg); color: var(--info-fg); }
 
 /* Accordion */
 .accordion-group {
@@ -717,8 +680,8 @@ defineExpose({
 
 .pattern-badge {
   padding: var(--spacing-0-5) var(--spacing-2);
-  background: var(--color-purple);
-  color: var(--text-on-primary);
+  background: var(--idle-bg);
+  color: var(--idle-fg);
   border-radius: var(--radius-full);
   font-size: var(--text-xs);
 }
@@ -823,7 +786,7 @@ defineExpose({
 
 .metric-good { color: var(--ok-fg); }
 .metric-moderate { color: var(--warn-fg); }
-.metric-warning { color: var(--chart-orange); }
+.metric-warning { color: var(--warn-fg); }
 .metric-critical { color: var(--alert-text); }
 
 /* Refactoring Items */
@@ -853,10 +816,10 @@ defineExpose({
   font-size: var(--text-xs);
 }
 
-.effort-low { background: var(--color-success-bg); color: var(--ok-fg); }
-.effort-medium { background: var(--color-warning-bg); color: var(--warn-fg); }
-.effort-high { background: var(--color-warning-bg); color: var(--chart-orange); }
-.effort-very-high { background: var(--color-error-bg); color: var(--alert-text); }
+.effort-low { background: var(--ok-bg); color: var(--ok-fg); }
+.effort-medium { background: var(--warn-bg); color: var(--warn-fg); }
+.effort-high { background: var(--warn-bg); color: var(--warn-fg); }
+.effort-very-high { background: var(--bad-bg); color: var(--bad-fg); }
 
 .refactoring-description {
   font-size: var(--text-sm);
@@ -873,7 +836,7 @@ defineExpose({
 
 .benefit-tag {
   padding: var(--spacing-0-5) var(--spacing-2);
-  background: var(--color-success-bg);
+  background: var(--ok-bg);
   color: var(--ok-fg);
   border-radius: var(--radius-full);
   font-size: var(--text-xs);

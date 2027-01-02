@@ -9,8 +9,10 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import en from '@/i18n/locales/en.json'
 
-const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
-vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ get, post }) }))
+const { get, post, call } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), call: vi.fn() }))
+vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ get, post, call }) }))
+const subscribe = vi.hoisted(() => vi.fn(() => () => undefined))
+vi.mock('@/composables/useEventBus', () => ({ useEventBus: () => ({ subscribe }) }))
 
 import McpResourceBrowser from '../McpResourceBrowser.vue'
 
@@ -19,6 +21,7 @@ const resource = { uri: 'git://repo/commit/abc', name: 'Commit abc', mime_type: 
 
 async function open(reply: unknown) {
   post.mockResolvedValue(reply)
+  call.mockResolvedValue(reply) // the subscription (#24551)
   const wrapper = mount(McpResourceBrowser, {
     global: { plugins: [i18n], stubs: { BaseModal: { template: '<div><slot /></div>' } } },
   })
@@ -52,5 +55,29 @@ describe('McpResourceBrowser', () => {
     const w = await open({ success: false, error: 'Document not found' })
     expect(w.get('.error-content').text()).toContain('The resource content could not be loaded.')
     expect(w.find('.content-text').exists()).toBe(false)
+  })
+})
+
+describe('McpResourceBrowser after a change (#24551)', () => {
+  it('offers to load the open resource again, and loads it', async () => {
+    subscribe.mockClear()
+    get.mockImplementation(async (url: string) => ({ success: true, resources: url.startsWith('/api/git/') ? [resource] : [] }))
+    const w = await open({ success: true, content: 'old', channel: 'mcp:resource:abc' })
+    expect(w.find('[data-testid="resource-changed"]').exists()).toBe(false)
+    expect(call).toHaveBeenCalledWith('post', '/api/git/mcp/resources/subscribe', {
+      body: { uri: resource.uri, session_id: expect.any(String) },
+    })
+
+    const onEvent = (subscribe.mock.calls[0] as unknown[])[1] as () => void
+    onEvent()
+    await flushPromises()
+    expect(w.get('[data-testid="resource-changed"]').text()).toContain(en.knowledge.mcpResources.changed)
+
+    post.mockResolvedValue({ success: true, content: 'new' })
+    await w.get('[data-testid="resource-reload"]').trigger('click')
+    await flushPromises()
+
+    expect(w.get('.content-text').text()).toBe('new')
+    expect(w.find('[data-testid="resource-changed"]').exists()).toBe(false)
   })
 })

@@ -331,7 +331,7 @@ function getCategoryIcon(categoryId: string): IconName {
   margin-top: var(--spacing-8);
   padding: var(--spacing-6);
   background: var(--bg-card);
-  border-radius: var(--radius-xl);
+  border-radius: var(--card-radius);
   border: 1px solid var(--border-default);
   contain: layout style;}
 
@@ -347,7 +347,7 @@ function getCategoryIcon(categoryId: string): IconName {
 }
 
 .stats-section h3 .icon {
-  color: var(--chart-green);
+  color: var(--ok-fg);
 }
 
 .stats-grid {
@@ -379,7 +379,7 @@ function getCategoryIcon(categoryId: string): IconName {
   margin-top: var(--spacing-8);
   padding: var(--spacing-6);
   background: var(--bg-card);
-  border-radius: var(--radius-xl);
+  border-radius: var(--card-radius);
   border: 1px solid var(--border-default);
 }
 
@@ -403,7 +403,7 @@ function getCategoryIcon(categoryId: string): IconName {
 }
 
 .charts-section .section-header h3 .icon {
-  color: var(--chart-blue);
+  color: var(--info-fg);
 }
 
 .section-header-actions {
@@ -527,7 +527,7 @@ function getCategoryIcon(categoryId: string): IconName {
   margin-top: var(--spacing-8);
   padding: var(--spacing-6);
   background: var(--bg-card);
-  border-radius: var(--radius-xl);
+  border-radius: var(--card-radius);
   border: 1px solid var(--border-default);
 }
 </style>

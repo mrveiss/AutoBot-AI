@@ -1,0 +1,22 @@
+[
+  {"text": "/secrets add db password xxxxxxxxxxxxxxxx", "secrets": true, "known": true},
+  {"text": "  /secrets list", "secrets": true, "known": true},
+  {"text": "\ufeff/secrets add db password xxxxxxxxxxxxxxxx", "secrets": true, "known": true},
+  {"text": "\u200b\u2060/Secrets list", "secrets": true, "known": true},
+  {"text": "/secrets@autobot_bot list", "secrets": true, "known": true},
+  {"text": "/secret show a", "secrets": true, "known": true},
+  {"text": "/secrets\nadd a token xxxxxxxxxxxxxxxx", "secrets": true, "known": true},
+  {"text": "/secretsx list", "secrets": false, "known": false},
+  {"text": "add this to my secrets", "secrets": false, "known": false},
+  {"text": "/help", "secrets": false, "known": true},
+  {"text": "/help\ntext", "secrets": false, "known": true},
+  {"text": "/help a\nmore", "secrets": false, "known": false},
+  {"text": "\ufeff/status", "secrets": false, "known": true},
+  {"text": "/status\ufeff", "secrets": false, "known": true},
+  {"text": "/help\ufefftext", "secrets": false, "known": false},
+  {"text": "/scan@autobot_bot 10", "secrets": false, "known": true},
+  {"text": "/tmp is full", "secrets": false, "known": false},
+  {"text": "/init the project", "secrets": false, "known": false},
+  {"text": "/etc/hosts is wrong", "secrets": false, "known": false},
+  {"text": "see /help", "secrets": false, "known": false}
+]

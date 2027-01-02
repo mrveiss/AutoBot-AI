@@ -380,7 +380,7 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
   margin-top: var(--spacing-8);
   padding: var(--spacing-6);
   background: var(--bg-card);
-  border-radius: var(--radius-xl);
+  border-radius: var(--card-radius);
   border: 1px solid var(--border-default);
   contain: layout style;}
 
@@ -395,7 +395,7 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
 }
 
 .cross-language-section h3 .icon {
-  color: var(--chart-purple);
+  color: var(--text-secondary);
 }
 
 /* Language Breakdown */
@@ -406,7 +406,7 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
   margin: var(--spacing-4) var(--spacing-0);
   padding: var(--spacing-3);
   background: var(--bg-tertiary);
-  border-radius: var(--radius-lg);
+  border-radius: var(--card-radius);
 }
 
 .language-badge {

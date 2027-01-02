@@ -3,6 +3,7 @@
 import { readFile } from "node:fs/promises";
 
 import { makeDiagnostic } from "../diagnostic.mjs";
+import { findOutsideComments } from "../kit.mjs";
 
 export const RULE_ID = "fe-native-alert";
 export const ISSUE = "#19903";
@@ -18,10 +19,8 @@ export const FIX_HINT =
 
 //: `\balert(` exactly as the issue's acceptance grep spells it, so window.alert(
 //: is caught and showAlert( / dismissAlert( are not.
-const PATTERN = /\balert\s*\(/;
+const PATTERN = /\balert\s*\(/g;
 const WAIVER = /canonical:\s*ignore\s+fe-native-alert\b/;
-//: A comment line that talks about "an alert (" is prose, not a call.
-const COMMENT_LINE = /^\s*(?:\*|\/\/|\/\*|<!--)/;
 //: Tests may stub or assert on alert; the grep excludes them too.
 const TEST_FILE = /(?:\.test\.[cm]?[jt]s$|\/__tests__\/)/;
 
@@ -33,21 +32,18 @@ export async function check(filePath) {
   } catch {
     return [];
   }
-  const diagnostics = [];
-  text.split(/\r?\n/).forEach((line, idx) => {
-    if (PATTERN.test(line) && !COMMENT_LINE.test(line) && !WAIVER.test(line)) {
-      diagnostics.push(makeDiagnostic({
-        ruleId: RULE_ID,
-        issue: ISSUE,
-        severity: SEVERITY,
-        file: filePath,
-        line: idx + 1,
-        col: line.search(PATTERN),
-        message: "native alert() -- use a toast, or the confirm dialog if it gated an action",
-        snippet: line.trim().slice(0, 120),
-        fixHint: FIX_HINT,
-      }));
-    }
-  });
-  return diagnostics;
+  // A comment that talks about "an alert (" is prose, not a call.
+  return findOutsideComments(text, [PATTERN], WAIVER).map(({ idx, col, line }) =>
+    makeDiagnostic({
+      ruleId: RULE_ID,
+      issue: ISSUE,
+      severity: SEVERITY,
+      file: filePath,
+      line: idx + 1,
+      col,
+      message: "native alert() -- use a toast, or the confirm dialog if it gated an action",
+      snippet: line.trim().slice(0, 120),
+      fixHint: FIX_HINT,
+    }),
+  );
 }

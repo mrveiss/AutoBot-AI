@@ -27,6 +27,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--spacing-1);
+  min-height: var(--btn-height-sm);
   padding: var(--spacing-1) var(--spacing-2-5);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
@@ -80,7 +81,7 @@
   padding: var(--spacing-4);
   background: var(--bg-card);
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-lg);
+  border-radius: var(--card-radius);
 }
 
 /* States */
@@ -161,7 +162,7 @@
   min-width: 80px;
   padding: var(--spacing-3) var(--spacing-5);
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-lg);
+  border-radius: var(--card-radius);
   background: var(--bg-card);
   text-align: center;
 }
@@ -192,7 +193,7 @@
 
 .accordion-group {
   background: var(--bg-card);
-  border-radius: var(--radius-lg);
+  border-radius: var(--card-radius);
   border: 1px solid var(--border-default);
   overflow: hidden;
 }
@@ -286,8 +287,9 @@
 
 /* Unified List Items */
 .list-item {
+  display: block; /* Tailwind's utility of this name makes it a bulleted item (#24015) */
   background: var(--bg-card);
-  border-radius: var(--radius-lg);
+  border-radius: var(--card-radius);
   padding: var(--spacing-3-5) var(--spacing-4);
   border-left: 4px solid var(--text-tertiary);
   transition: all var(--duration-200) var(--ease-out);
@@ -499,7 +501,7 @@
 /* Project Header Card (#1713) */
 .project-header-card {
   background: var(--bg-card);
-  border-radius: var(--radius-lg);
+  border-radius: var(--card-radius);
   padding: var(--spacing-4) var(--spacing-5);
   margin-bottom: var(--spacing-4);
   border-left: 4px solid var(--accent-primary);
@@ -549,7 +551,7 @@
   margin-top: var(--spacing-6);
   padding: var(--spacing-5);
   background: var(--bg-card);
-  border-radius: var(--radius-xl);
+  border-radius: var(--card-radius);
   border: 1px solid var(--border-default);
 }
 
@@ -582,7 +584,7 @@
 .suggestion-item {
   padding: var(--spacing-3-5) var(--spacing-4);
   background: var(--bg-secondary);
-  border-radius: var(--radius-lg);
+  border-radius: var(--card-radius);
   border-left: 4px solid var(--text-tertiary);
 }
 

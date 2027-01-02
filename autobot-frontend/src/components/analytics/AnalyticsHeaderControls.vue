@@ -13,11 +13,12 @@
           {{ $t('analytics.codebase.buttons.backToProjects') }}
         </router-link>
 
-        <BaseButton variant="success" @click="emit('index-codebase')" :disabled="analyzing">
+        <BaseButton size="sm" variant="secondary" @click="emit('index-codebase')" :disabled="analyzing">
           <Icon :name="analyzing ? 'spinner' : 'database'" :spin="analyzing" />
           {{ analyzing ? $t('analytics.codebase.buttons.indexing') : $t('analytics.codebase.buttons.indexCodebase') }}
         </BaseButton>
         <BaseButton
+          size="sm"
           variant="error"
           v-if="analyzing || scanRunnerRunning"
           :disabled="stopDisabled"
@@ -26,7 +27,7 @@
           <Icon name="stop-circle" />
           {{ $t('analytics.codebase.actions.stop') }}
         </BaseButton>
-        <BaseButton @click="emit('run-full-analysis')" :disabled="analyzing || (!rootPath && !selectedSource)">
+        <BaseButton size="sm" variant="primary" @click="emit('run-full-analysis')" :disabled="analyzing || (!rootPath && !selectedSource)">
           <Icon :name="analyzing ? 'spinner' : 'chart-bar'" :spin="analyzing" />
           {{ analyzing ? $t('analytics.codebase.buttons.analyzing') : $t('analytics.codebase.buttons.analyzeAll') }}
         </BaseButton>
@@ -119,7 +120,7 @@ const emit = defineEmits<{
 <style scoped>
 .analytics-header {
   background: var(--bg-card);
-  border-radius: var(--radius-xl);
+  border-radius: var(--card-radius);
   padding: var(--spacing-5);
   margin-bottom: var(--spacing-6);
   box-shadow: var(--shadow-lg);
@@ -140,9 +141,10 @@ const emit = defineEmits<{
 }
 
 .btn-debug {
-  padding: var(--spacing-2-5) var(--spacing-5);
+  min-height: var(--btn-height-sm);
+  padding: var(--spacing-1) var(--spacing-3);
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--bg-card);
   color: var(--text-primary);
   font-size: 0.85em;
@@ -152,6 +154,11 @@ const emit = defineEmits<{
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
+}
+
+/* The mockup's small button height; the kit's own is lower (#24015) */
+.header-controls [data-slot='button'] {
+  min-height: var(--btn-height-sm);
 }
 
 .btn-back {

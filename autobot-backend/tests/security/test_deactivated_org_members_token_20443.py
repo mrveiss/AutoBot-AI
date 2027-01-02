@@ -3,6 +3,7 @@
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
 """Deactivating or deleting an organisation voids its members' earlier tokens (#20443, organisations).
+Activating it again gives none of them back (#24094).
 
 A real signed login token goes through the real ``get_current_user`` and the shared epoch check; the
 organisation is deactivated or deleted through the REAL backend ``OrganizationService``. The fake session
@@ -11,17 +12,23 @@ answers the service's two queries from a small table of users in two organisatio
 mark the other organisation's member and fail the test. Only storage is stood in for.
 """
 
+import datetime
 import uuid
 from types import SimpleNamespace
 
+import httpx
 import pytest
+from fastapi import FastAPI
 
+import user_management.database as umdb
+from api.user_management import dependencies as deps
+from api.user_management.organizations import router as org_router
 from autobot_shared.db_session import POST_COMMIT_CALLBACKS, PostCommitCallbackError, async_session_scope
 from autobot_shared.membership_epoch import MembershipEpochBump
 from autobot_shared.user_management import password_epoch
 from autobot_shared.user_management.base_service import TenantContext
 from testkit.fake_async_session import FakeAsyncSession, FakeResult
-from tests.security._revocation_harness import assert_refused, token_request
+from tests.security._revocation_harness import assert_refused, token_headers, token_request
 from user_management.services.organization_service import OrganizationService
 
 ORG = uuid.uuid4()
@@ -213,15 +220,104 @@ async def test_a_failed_commit_writes_no_markers(epochs, how):
 
 
 @pytest.mark.asyncio
-async def test_reactivating_writes_nothing_and_the_old_token_stays_void(get_current_user, epochs):
+async def test_activating_writes_no_marker_and_the_old_token_stays_void(get_current_user, epochs, kb_epochs):
     old = token_request(age_seconds=60, username="alice")
     org = await _run_scoped(lambda svc: svc.deactivate_organization(ORG))
     marked = dict(epochs)
-    org.is_active = True  # no service method reactivates an organisation; the flag alone is flipped
+    kb_epochs.clear()
 
+    async with async_session_scope(lambda: _answering(org)) as session:
+        await OrganizationService(session, TenantContext(is_platform_admin=True)).activate_organization(ORG)
+
+    assert org.is_active is True
     assert epochs == marked
+    assert kb_epochs, "the team lookups follow it: the organisation's knowledge-base epoch bumps (#24094)"
     await assert_refused(get_current_user, old)
     assert (await get_current_user(token_request(age_seconds=-5, username="alice")))["username"] == "alice"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("was_active", [False, True])
+async def test_the_activation_is_in_the_audit_log_also_for_one_that_was_active(epochs, was_active):
+    org = _org()
+    org.is_active = was_active
+    service = _service(org)
+
+    assert await service.activate_organization(ORG) is True
+
+    row = service.session.added[-1]
+    assert (row.details, row.org_ref) == ({"action": "activated"}, str(ORG))
+    assert org.is_active is True and epochs == {}
+
+
+def _answering(org):
+    session = FakeAsyncSession(default_result=_table(org))
+    session.info = {}
+    return session
+
+
+def _routes(monkeypatch, get_current_user, org):
+    """The real organisation routes, gate and service; only the session and the epoch store are stood in for."""
+
+    def answer(stmt):
+        text = " ".join(str(stmt).split())
+        if "FROM organizations" in text:
+            return FakeResult([] if "deleted_at IS NULL" in text and org.deleted_at else [org])
+        return FakeResult(list(USERS) if text.startswith("SELECT users.username FROM users") else [])
+
+    session = FakeAsyncSession(default_result=answer)
+    session.info = {}
+    monkeypatch.setattr(umdb, "get_async_session_factory", lambda: (lambda: session))
+    app = FastAPI()
+    app.include_router(org_router)
+    app.dependency_overrides[deps.get_current_user] = get_current_user
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t"), session
+
+
+def _listed_org(**changes):
+    now = datetime.datetime.now(datetime.timezone.utc)
+    fields = {"id": ORG, "name": "Acme", "slug": "acme", "description": None, "settings": {}, "max_users": -1}
+    return SimpleNamespace(**{**fields, "is_active": False, "deleted_at": None}, created_at=now, updated_at=now)
+
+
+@pytest.mark.asyncio
+async def test_a_platform_admin_activates_it_through_the_route(monkeypatch, get_current_user, epochs):
+    org = _listed_org()
+    client, session = _routes(monkeypatch, get_current_user, org)
+
+    async with client:
+        response = await client.post(f"/organizations/{ORG}/activate", headers=token_headers(0, "root", "admin"))
+
+    assert response.status_code == 200 and response.json()["is_active"] is True
+    assert org.is_active is True and session.commits == 2  # the route's own, then the end of the request's session
+
+
+@pytest.mark.asyncio
+async def test_anyone_else_is_refused_as_by_deactivate(monkeypatch, get_current_user, epochs):
+    org = _listed_org()
+    client, session = _routes(monkeypatch, get_current_user, org)
+
+    async with client:
+        on, off = [
+            await client.post(f"/organizations/{ORG}/{switch}", headers=token_headers(0, "alice"))
+            for switch in ("activate", "deactivate")
+        ]
+
+    assert on.status_code == off.status_code == 403
+    assert on.json() == off.json()
+    assert org.is_active is False and session.commits == 0 and session.added == []
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_organisation_is_not_found_and_stays_off(monkeypatch, get_current_user, epochs):
+    org = _listed_org()
+    org.deleted_at = org.created_at
+    client, _session_unused = _routes(monkeypatch, get_current_user, org)
+
+    async with client:
+        response = await client.post(f"/organizations/{ORG}/activate", headers=token_headers(0, "root", "admin"))
+
+    assert response.status_code == 404 and org.is_active is False
 
 
 @pytest.mark.asyncio

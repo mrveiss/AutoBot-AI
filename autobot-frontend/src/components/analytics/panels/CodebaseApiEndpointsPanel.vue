@@ -301,7 +301,7 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
   margin-top: var(--spacing-8);
   padding: var(--spacing-6);
   background: var(--bg-card);
-  border-radius: var(--radius-xl);
+  border-radius: var(--card-radius);
   border: 1px solid var(--border-default);
   contain: layout style;}
 
@@ -316,7 +316,7 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
 }
 
 .api-endpoints-section h3 i {
-  color: var(--chart-blue);
+  color: var(--info-fg);
 }
 
 /* Coverage Bar */

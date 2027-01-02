@@ -14,6 +14,7 @@ import { markListed, refreshExistingCompany } from './chatSessionCompany'
 import { chatStoreSerializer, closeOpenChatIfCompanyTagged, currentSurfaceKey, initialCurrentSessionId, writeSurfaceSession } from './chatSurfaceSession'
 import { usePendingApproval } from './chatPendingApproval'
 import { debugPersistenceState as debugPersistenceStateCheck } from './chatPersistenceDebug'
+import { isEchoOf } from '@/utils/chatCommand'
 
 // Issue #2066: ChatMessage is now the canonical type from types/api.ts.
 // Re-export so existing consumers that import from this store still work.
@@ -324,7 +325,7 @@ export const useChatStore = defineStore('chat', () => {
     for (const localId of pendingMessageIds.value) {
       const candidate = session.messages.find(m => m.id === localId)
       if (!candidate) continue
-      if (candidate.sender === message.sender && candidate.content === message.content) {
+      if (candidate.sender === message.sender && isEchoOf(candidate, message.content)) { // #24482
         confirmMessage(localId, message.id)
         return localId
       }
@@ -420,9 +421,8 @@ export const useChatStore = defineStore('chat', () => {
       return ''
     }
 
-    // #11843: Resolve the stable server identity. The stream/normal path carries
-    // it as `id`; a poll or live-event echo carries it as `message_id`. Match an
-    // existing message on either field so the same reply never double-renders.
+    // #11843: the stable server identity is `id` on the stream path and `message_id` on a poll or live-event
+    // echo. Match an existing message on either field so the same reply never double-renders.
     const serverId = message.id ?? message.message_id
     if (serverId) {
       const existingIndex = target.messages.findIndex(

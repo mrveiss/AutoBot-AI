@@ -458,7 +458,7 @@ function formatFactorName(factor: string): string {
   margin-top: var(--spacing-8);
   padding: var(--spacing-6);
   background: var(--bg-card);
-  border-radius: var(--radius-xl);
+  border-radius: var(--card-radius);
   border: 1px solid var(--border-default);
   contain: layout style;}
 
@@ -473,7 +473,7 @@ function formatFactorName(factor: string): string {
 }
 
 .ownership-section h3 .icon {
-  color: var(--chart-purple-light);
+  color: var(--text-secondary);
 }
 
 /* Ownership Tabs */
@@ -607,7 +607,7 @@ function formatFactorName(factor: string): string {
   align-items: center;
   padding: var(--spacing-2-5) var(--spacing-3-5);
   background: var(--bg-secondary);
-  border-radius: var(--radius-lg);
+  border-radius: var(--card-radius);
   border: 1px solid var(--border-default);
 }
 
@@ -694,7 +694,7 @@ function formatFactorName(factor: string): string {
 .expert-card {
   padding: var(--spacing-4);
   background: var(--bg-secondary);
-  border-radius: var(--radius-xl);
+  border-radius: var(--card-radius);
   border: 1px solid var(--border-default);
 }
 
@@ -834,7 +834,7 @@ function formatFactorName(factor: string): string {
 .file-item {
   padding: var(--spacing-3) var(--spacing-3-5);
   background: var(--bg-secondary);
-  border-radius: var(--radius-lg);
+  border-radius: var(--card-radius);
   border-left: 3px solid var(--color-success-light);
 }
 
@@ -905,7 +905,7 @@ function formatFactorName(factor: string): string {
 .gap-item {
   padding: var(--spacing-4);
   background: var(--bg-secondary);
-  border-radius: var(--radius-xl);
+  border-radius: var(--card-radius);
   border-left: 4px solid var(--color-error-light);
 }
 

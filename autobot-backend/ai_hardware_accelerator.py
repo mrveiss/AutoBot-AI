@@ -22,7 +22,8 @@ import numpy as np
 
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_llm_logger
-from autobot_shared.npu_worker_report import measured_figures
+from autobot_shared.npu.worker_requests import remember_task_types
+from autobot_shared.npu_worker_report import measured_figures, reported_task_types
 from autobot_shared.pinned_model_registry import ModelIntegrityError, load_verified
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.single_flight import SingleFlight
@@ -274,12 +275,11 @@ class AIHardwareAccelerator:
                 suppress_error_log=True,
             ) as response:
                 if response.status == 200:
-                    health_data = await response.json()
-                    npu_available = health_data.get("npu_available", False)
+                    health_data = remember_task_types(url, await response.json())
+                    # A worker that takes no task is no device to route to (#24449)
+                    npu_available = health_data.get("npu_available", False) and reported_task_types(health_data) != []
 
-                    # Log availability transitions only — this poll runs on a timer, so logging every cycle floods
-                    # the log when the NPU worker is up but reports no NPU hardware (the normal case on hosts
-                    # without an Intel NPU).
+                    # Log transitions only: a line per poll floods the log on hosts without an Intel NPU.
                     prev = self.device_status[HardwareDevice.NPU]
                     first_check = prev.get("last_check") is None
                     changed = prev.get("available") != npu_available
@@ -291,7 +291,7 @@ class AIHardwareAccelerator:
                             logger.info("NPU Worker available and ready")
                         await self._update_npu_metrics(health_data)
                     elif first_check or changed:
-                        logger.warning("NPU Worker connected but NPU hardware unavailable")
+                        logger.warning("NPU Worker connected, but with no NPU to give tasks to")
                     else:
                         logger.debug("NPU Worker connected but NPU hardware unavailable (unchanged)")
                 else:

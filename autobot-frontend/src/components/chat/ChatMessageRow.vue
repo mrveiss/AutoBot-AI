@@ -83,6 +83,7 @@
         :show-text="true"
         :timestamp="message.timestamp"
         :error="message.error"
+        :allow-retry="!isSecretsCommand(message.content)"
         @retry="emit('retry', message.id)"
       />
     </div>
@@ -115,6 +116,7 @@ import { useAIDocument } from '@/composables/useAIDocument'
 import { formatTime } from '@/utils/formatHelpers'
 import { shownModel } from '@/utils/internalMessage'
 import { isNoticeType } from '@/utils/attachmentNotice'
+import { isSecretsCommand } from '@/utils/chatCommand'
 import type { ChatMessage } from '@/stores/useChatStore'
 
 const props = withDefaults(defineProps<{

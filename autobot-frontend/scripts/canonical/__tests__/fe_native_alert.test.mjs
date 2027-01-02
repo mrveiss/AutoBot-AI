@@ -20,17 +20,17 @@ describe("fe-native-alert (#19903)", () => {
   it("TRIPS on alert(, window.alert( and a templated alert", async () => {
     const file = await scratch(
       "a.vue",
-      ["alert('x')", "  window.alert(msg)", "alert(`File ${name}`)"].join("\n"),
+      ["alert('x')", "  window.alert(msg)", "alert(`File ${name}`)", "/* last */ alert('y')"].join("\n"),
     );
     const found = await rule.check(file);
-    expect(found.map((d) => d.line)).toEqual([1, 2, 3]);
+    expect(found.map((d) => d.line)).toEqual([1, 2, 3, 4]);
     expect(found.every((d) => d.severity === "block")).toBe(true);
   });
 
   it("PASSES on names that merely contain the word", async () => {
     const file = await scratch(
       "b.ts",
-      ["showAlert('x')", " * an inline alert (role) is not a call", "// alert (note)", "dismissAlert(id)", "const alerts = []", "// uses alert for emphasis", "<BaseAlert variant=\"error\" />"].join("\n"),
+      ["showAlert('x')", "/**\n * an inline alert (role) is not a call\n */", "// alert (note)", "dismissAlert(id)", "const alerts = []", "// uses alert for emphasis", "<BaseAlert variant=\"error\" />"].join("\n"),
     );
     expect(await rule.check(file)).toEqual([]);
   });

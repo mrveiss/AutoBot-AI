@@ -19,9 +19,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared.redis_utils import HSET_IF_EXISTS_LUA
 from background_vectorization import PENDING_SET_KEY
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.facts import FactsMixin
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 
 # Bind the loaded module via sys.modules so patch.object targets the same dict the
 # FactsMixin methods resolve module-level globals in (conftest stub-trap safe).
@@ -38,6 +40,12 @@ class _KB(FactsMixin):
         self._write_buffer.write = AsyncMock(return_value=True)
 
 
+def _written(kb) -> dict:
+    """The fields of the last write to a fact hash that exists."""
+    fields = kb.redis_client.eval.call_args.args[3:]
+    return dict(zip(fields[::2], fields[1::2]))
+
+
 @pytest.mark.asyncio
 async def test_record_failed_vectorization_marks_and_queues(caplog):
     kb = _KB()
@@ -46,9 +54,8 @@ async def test_record_failed_vectorization_marks_and_queues(caplog):
         await kb._record_failed_vectorization("fact-1", "embedding generation returned an empty result")
 
     # Queryable failed-state written to the fact hash.
-    hset_call = kb.redis_client.hset.call_args
-    assert hset_call.args[0] == "fact:fact-1"
-    mapping = hset_call.kwargs["mapping"]
+    assert kb.redis_client.eval.call_args.args[:3] == (HSET_IF_EXISTS_LUA, 1, "fact:fact-1")
+    mapping = _written(kb)
     assert mapping["vectorization_status"] == "failed"
     assert "empty" in mapping["vectorization_error"]
     assert mapping["vectorization_failed_at"]
@@ -72,7 +79,7 @@ async def test_empty_embedding_records_failure_and_skips_write(caplog):
     kb._write_buffer.write.assert_not_called()
     # Failure was recorded as retriable/queryable state.
     kb.redis_client.sadd.assert_called_once_with(PENDING_SET_KEY, "fact-2")
-    assert kb.redis_client.hset.call_args.kwargs["mapping"]["vectorization_status"] == "failed"
+    assert _written(kb)["vectorization_status"] == "failed"
 
 
 @pytest.mark.asyncio
@@ -86,7 +93,7 @@ async def test_valid_embedding_writes_marks_completed_and_srem():
     kb._write_buffer.write.assert_awaited_once()
     kb.redis_client.sadd.assert_not_called()
     # nit #3: success clears stale failed/pending state (KB-health accuracy).
-    assert kb.redis_client.hset.call_args.kwargs["mapping"]["vectorization_status"] == "completed"
+    assert _written(kb)["vectorization_status"] == "completed"
     kb.redis_client.srem.assert_called_once_with(PENDING_SET_KEY, "fact-3")
 
 
@@ -125,7 +132,7 @@ async def test_write_buffer_rejection_records_failure(caplog):
             await kb._vectorize_fact_in_chromadb("fact-6", "some content", {})
 
     kb.redis_client.sadd.assert_called_once_with(PENDING_SET_KEY, "fact-6")
-    assert kb.redis_client.hset.call_args.kwargs["mapping"]["vectorization_status"] == "failed"
+    assert _written(kb)["vectorization_status"] == "failed"
     # No success marker written.
     kb.redis_client.srem.assert_not_called()
 
@@ -168,6 +175,8 @@ class _DeleteKB(FactsMixin):
         self._row_error = row_error
         self._cleanup_error = cleanup_error
         self.redis = MagicMock()
+        self.redis_client = MagicMock()
+        self.redis_client.eval.return_value = [1, None]  # the hash is taken
 
     def ensure_initialized(self):
         return None
@@ -175,11 +184,12 @@ class _DeleteKB(FactsMixin):
     async def _read_fact_for_write(self, fact_id):
         return ({"content": "c"}, {})
 
-    async def _durable_delete(self, fact_id):
+    async def delete_row(self, fact_id):
+        """``fact_store.delete_fact``, as :func:`_delete` puts it in."""
         if self._row_error:
             raise self._row_error
         self.row_deleted = True
-        return True, None
+        return True
 
     async def _cleanup_fact_mappings(self, fact_id, content, metadata):
         if self._cleanup_error:
@@ -199,6 +209,9 @@ async def _delete(kb):
     with (
         patch.object(delete_mod, "invalidate_fact_rows") as invalidate,
         patch.object(delete_mod, "unindex_deleted_fact", AsyncMock()),
+        patch("knowledge.fact_store.delete_fact", new=kb.delete_row),
+        patch("knowledge.fact_store.load_fact", new=AsyncMock(return_value=None)),
+        patch("knowledge.fact_store.while_stored", new=AsyncMock(return_value=False)),
     ):
         return await kb.delete_fact("f1"), invalidate
 
@@ -282,8 +295,18 @@ class _ErrorKB:
 async def test_retention_counts_a_kept_fact_as_an_error_not_a_skip():
     from tasks.knowledge_retention import _delete_expired_fact
 
-    assert await _delete_expired_fact(_ErrorKB(delete_mod._VECTOR_FAILED), "f1", 40, 30) == "error"
-    assert await _delete_expired_fact(_ErrorKB(FACT_NOT_FOUND), "f1", 40, 30) == "skipped"
+    with patch("knowledge.fact_store.load_fact", new=AsyncMock(return_value=None)):
+        assert await _delete_expired_fact(_expired_kb(delete_mod._VECTOR_FAILED), "f1", 40, 30) == "error"
+        assert await _delete_expired_fact(_expired_kb(FACT_NOT_FOUND), "f1", 40, 30) == "skipped"
+
+
+def _expired_kb(message: str) -> MagicMock:
+    """A knowledge base holding one long expired fact, whose delete answers an error with *message*."""
+    kb = MagicMock()
+    kb.redis.return_value.hmget = AsyncMock(return_value=["c", "{}"])
+    kb.redis_client.hget.return_value = "2000-01-01T00:00:00+00:00"
+    kb.delete_fact_if_unchanged = AsyncMock(return_value={"status": "error", "message": message})
+    return kb
 
 
 @pytest.mark.asyncio

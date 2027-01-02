@@ -467,6 +467,8 @@ onMounted(() => {
 
 .empty-state,
 .loading-state {
+  /* The shared .empty-state is a flex box, and a flex cell ignores its colspan (#24222). */
+  display: table-cell;
   text-align: center;
   padding: 2rem;
   color: var(--text-secondary);

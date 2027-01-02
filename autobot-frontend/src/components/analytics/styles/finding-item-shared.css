@@ -9,7 +9,7 @@
 
 .finding-item {
   background: var(--bg-secondary);
-  border-radius: var(--radius-lg);
+  border-radius: var(--card-radius);
   padding: var(--spacing-3-5) var(--spacing-4);
   margin-bottom: var(--spacing-2-5);
   border-left: 4px solid var(--text-tertiary);
@@ -112,7 +112,7 @@
   font-family: 'JetBrains Mono', 'Fira Code', monospace;
 }
 
-.finding-location .icon { color: var(--chart-indigo); }
+.finding-location .icon { color: var(--info-fg); }
 
 /* The scanners do not send a function name yet (#23712). */
 .finding-location .function-name {
@@ -143,6 +143,6 @@
 }
 
 .finding-owasp .icon {
-  color: var(--chart-orange);
+  color: var(--warn-fg);
   margin-right: var(--spacing-1);
 }
