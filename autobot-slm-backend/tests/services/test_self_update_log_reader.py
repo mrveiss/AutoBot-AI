@@ -120,6 +120,43 @@ def test_failed_tasks_make_a_completed_run_degraded(tmp_path):
     assert "2 failed" in v.reason
 
 
+def test_a_failed_run_names_the_task_that_failed(tmp_path):
+    """#15522: a count alone left the operator unable to see which task failed."""
+    log = tmp_path / "self-update-ansible.log"
+    log.write_text(
+        "PLAY [Play 1 - Prepare] ****\n"
+        "TASK [read optional marker] ****\n"
+        'fatal: [localhost]: FAILED! => {"msg": "no marker"}\n'
+        "...ignoring\n"
+        "TASK [install dependencies] ****\n"
+        'fatal: [localhost]: FAILED! => {"msg": "pip failed"}\n'
+        "PLAY RECAP ****\n"
+        "localhost : ok=4 changed=1 unreachable=0 failed=1 skipped=0 rescued=0 ignored=1\n",
+        encoding="utf-8",
+    )
+
+    v = read_self_update_verdict(log)
+
+    assert "1 failed task(s), first: 'install dependencies'" in v.reason
+    assert "read optional marker" not in v.reason
+
+
+def test_a_failed_handler_is_named_not_the_task_before_it(tmp_path):
+    log = tmp_path / "self-update-ansible.log"
+    log.write_text(
+        "PLAY [Play 1 - Prepare] ****\n"
+        "TASK [copy unit file] ****\n"
+        "changed: [localhost]\n"
+        "RUNNING HANDLER [restart service] ****\n"
+        'fatal: [localhost]: FAILED! => {"msg": "unit failed"}\n'
+        "PLAY RECAP ****\n"
+        "localhost : ok=1 changed=1 unreachable=0 failed=1 skipped=0\n",
+        encoding="utf-8",
+    )
+
+    assert "first: 'restart service'" in read_self_update_verdict(log).reason
+
+
 def test_unreachable_hosts_make_a_run_degraded(tmp_path):
     v = read_self_update_verdict(_write(tmp_path, _UNREACHABLE))
 

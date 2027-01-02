@@ -155,6 +155,7 @@ After agents complete:
    - Imports: `python -c 'import <module>'` for each modified file
    - Call sites: grep for removed/renamed functions
 4. **Merge:** each PR to `main` (the PR coordinator lands each PR, OWNER_RULES row 33; trains apply only while a trainmaster runs, see "Merge trains") — only with every required check green (see "Red CI Never Merges")
+   `main` does not require a branch to be up to date (`strict: false`, owner decision on #13801): requiring it, every merge would discard the finished checks of every other PR. The landing stack run on current `main` is what tests a PR against what it lands on, so a merge with an older base is on purpose.
 5. **Verify count:** PR count should be 0 after all merges
 
 ---

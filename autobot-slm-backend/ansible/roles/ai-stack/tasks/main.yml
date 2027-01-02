@@ -158,6 +158,7 @@
     group: "{{ ai_group }}"
     mode: "0644"
   become: true
+  notify: restart ai-stack  # #14812: a requirements-only change must reach the running process
   tags: ['ai', 'deploy']
 
 - name: Check if requirements-ai.txt exists

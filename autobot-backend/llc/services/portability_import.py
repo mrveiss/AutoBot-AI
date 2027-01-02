@@ -19,8 +19,11 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.logging_manager import get_logger
+from llc.models.enums import UNDISPATCHABLE_AGENT_STATUSES, LLCAgentStatus
 from llc.models.goal import LLCGoal
+from llc.services.controls_heartbeat import NEVER_SCHEDULED_STATUSES
 from llc.services.work_item_import import (
+    _moment_of,
     create_project,
     create_work_item,
     import_template_work,
@@ -32,6 +35,35 @@ from llc.services.work_item_import import (
 logger = get_logger(__name__)
 
 _PLACEHOLDER_RE = re.compile(r"\{\{(\w+)\}\}")
+
+# ``assigned`` and ``in_sprint`` describe work in the source company. Sprints are not imported and nothing
+# here clears either value, so such an agent arrives ``available``, as does an unknown or missing status.
+_IMPORTED_STATUSES = frozenset(s.value for s in LLCAgentStatus) - {
+    LLCAgentStatus.ASSIGNED.value,
+    LLCAgentStatus.IN_SPRINT.value,
+}
+
+
+def imported_lifecycle(agent: Dict[str, Any]) -> Dict[str, Any]:
+    """The lifecycle columns an imported agent is inserted with (#14834).
+
+    A stop stays a stop. ``pre_pause_status`` is kept only as a value ``resume_agent`` can restore. A paused
+    agent keeps its heartbeat setting, as ``pause_agent`` leaves it: the dispatch gate refuses on the status,
+    and resuming brings the schedule back. ``inactive`` and ``terminated`` arrive with the heartbeat off.
+    """
+    status = str(agent.get("status"))
+    if status not in _IMPORTED_STATUSES:
+        status = LLCAgentStatus.AVAILABLE.value
+    stopped = status in UNDISPATCHABLE_AGENT_STATUSES
+    before = str(agent.get("pre_pause_status"))
+    restorable = _IMPORTED_STATUSES - {LLCAgentStatus.PAUSED.value, LLCAgentStatus.TERMINATED.value}
+    return {
+        "status": status,
+        "pause_reason": agent.get("pause_reason") if stopped else None,
+        "paused_at": _moment_of(agent.get("paused_at"), {})[0] if stopped else None,
+        "pre_pause_status": before if status == LLCAgentStatus.PAUSED.value and before in restorable else None,
+        "heartbeat_enabled": status not in NEVER_SCHEDULED_STATUSES and agent.get("heartbeat_enabled", False),
+    }
 
 
 @dataclass

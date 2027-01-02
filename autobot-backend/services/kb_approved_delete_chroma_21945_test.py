@@ -14,6 +14,7 @@ from autobot_shared.coordination.collection_lease import CollectionLeaseUnavaila
 from knowledge.fact_delete import FactDeleteMixin, delete_fact_vector
 from services import kb_collection_delete_action as action
 from services import kb_collection_delete_action_21383_test as base
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 from utils.leased_chroma import LeasedChromaCollection
 
 world = base.world
@@ -53,6 +54,9 @@ def _real_delete_path(world, monkeypatch, raw):
         return {"success": True, "deleted_count": len(fact_ids)}
 
     monkeypatch.setattr(kb, "delete_selected_facts", delete_selected)
+    monkeypatch.setattr("knowledge.fact_store.delete_fact", host.delete_row)
+    monkeypatch.setattr("knowledge.fact_store.load_fact", AsyncMock(return_value=None))
+    monkeypatch.setattr("knowledge.fact_store.while_stored", AsyncMock(return_value=False))
     return host
 
 
@@ -61,6 +65,8 @@ class _DeleteHost(FactDeleteMixin):
 
     def __init__(self, vector_store):
         self.vector_store, self.rows = vector_store, {"f1"}
+        self.redis_client = MagicMock()
+        self.redis_client.eval.return_value = [1, None]  # the hash is taken
 
     def ensure_initialized(self):
         return None
@@ -71,9 +77,10 @@ class _DeleteHost(FactDeleteMixin):
     async def _read_fact_for_write(self, fact_id):
         return ({"content": "c"}, {}) if fact_id in self.rows else None
 
-    async def _durable_delete(self, fact_id):
+    async def delete_row(self, fact_id):
+        """``fact_store.delete_fact``, as :func:`_real_delete_path` puts it in."""
         self.rows.discard(fact_id)
-        return True, None
+        return True
 
     async def _cleanup_fact_mappings(self, fact_id, content, metadata):
         return None

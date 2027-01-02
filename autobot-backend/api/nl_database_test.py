@@ -5,8 +5,8 @@
 """Tests for api/nl_database.py's secret-resolution path (#14127).
 
 `_resolve_db_url` imported ``get_secrets_manager`` from ``api.secrets`` -- a
-name that has never existed there (``api.secrets`` exposes the
-``SecretsManager`` *singleton*, ``secrets_manager``). Every call raised
+name that did not exist there then (the module exposed only an instance).
+Every call raised
 ``ImportError`` and every ImportError was caught by the function's own broad
 ``except Exception`` and turned into a generic 500 -- indistinguishable from
 any other failure, and nothing noticed because this file had no test at all.
@@ -15,7 +15,7 @@ These tests exercise ``_resolve_db_url`` through the real import (no
 conftest/fixture stubs ``api.secrets`` or ``get_secrets_manager`` -- see
 ``test_module_imports_in_a_realistic_subprocess`` below and
 ``repo_tests/test_ci_import_smoke_paths_14252.py`` for the module-path guard),
-monkeypatching only the data layer (``secrets_manager.get_secret``) so a
+monkeypatching only the data layer (``get_secrets_manager().get_secret``) so a
 reintroduced-bad-import regresses these back to a 500/ImportError instead of
 silently passing.
 """
@@ -30,7 +30,9 @@ from pathlib import Path
 import pytest
 from fastapi import HTTPException
 
+import api.secrets as secrets_api
 from api.nl_database import DB_ENTRY_REFUSED_CODE, _resolve_db_url
+from testkit.fresh_secrets_manager import fresh_secrets_manager  # noqa: F401 -- autouse
 from testkit.isolated_child import isolated_child_env
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -73,7 +75,7 @@ async def test_resolve_db_url_returns_value_for_a_database_url_secret(monkeypatc
         assert chat_id is None
         return {"type": "database_url", "value": _FAKE_DB_URL}
 
-    monkeypatch.setattr("api.secrets.secrets_manager.get_secret", fake_get_secret)
+    monkeypatch.setattr(secrets_api.get_secrets_manager(), "get_secret", fake_get_secret)
 
     result = await _resolve_db_url("secret-123")
 
@@ -82,7 +84,7 @@ async def test_resolve_db_url_returns_value_for_a_database_url_secret(monkeypatc
 
 @pytest.mark.asyncio
 async def test_resolve_db_url_refuses_a_missing_secret(monkeypatch):
-    monkeypatch.setattr("api.secrets.secrets_manager.get_secret", lambda *a, **kw: None)
+    monkeypatch.setattr(secrets_api.get_secrets_manager(), "get_secret", lambda *a, **kw: None)
 
     with pytest.raises(HTTPException) as exc_info:
         await _resolve_db_url("missing-secret")
@@ -94,7 +96,8 @@ async def test_resolve_db_url_refuses_a_missing_secret(monkeypatch):
 @pytest.mark.asyncio
 async def test_resolve_db_url_refuses_another_secret_type(monkeypatch):
     monkeypatch.setattr(
-        "api.secrets.secrets_manager.get_secret",
+        secrets_api.get_secrets_manager(),
+        "get_secret",
         lambda *a, **kw: {"type": "api_key", "value": "not-a-db-url"},
     )
 
@@ -114,7 +117,7 @@ async def test_resolve_db_url_500s_when_the_data_layer_raises(monkeypatch):
     def boom(*_a, **_kw):
         raise RuntimeError("decrypt failure")
 
-    monkeypatch.setattr("api.secrets.secrets_manager.get_secret", boom)
+    monkeypatch.setattr(secrets_api.get_secrets_manager(), "get_secret", boom)
 
     with pytest.raises(HTTPException) as exc_info:
         await _resolve_db_url("any-secret")

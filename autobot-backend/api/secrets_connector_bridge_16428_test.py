@@ -360,9 +360,10 @@ class TestCreateSecretEndpointRoutesToTheBridge:
 
         with (
             patch("api.secrets.get_credential_store", return_value=store),
-            patch("api.secrets.secrets_manager") as legacy,
+            patch("api.secrets.get_secrets_manager", return_value=MagicMock()) as legacy_getter,
             patch("api.secrets.get_auth_middleware") as auth_mw,
         ):
+            legacy = legacy_getter.return_value
             auth_mw.return_value.get_user_from_request.return_value = {"user_id": "owner-1"}
             response = await create_secret(request=request, http_request=http_request, admin_check=True)
 
@@ -397,11 +398,12 @@ class TestUpdateSecretRotatesTheBridgedCredential:
         http_request.client.host = "127.0.0.1"
 
         with (
-            patch("api.secrets.secrets_manager") as legacy,
+            patch("api.secrets.get_secrets_manager", return_value=MagicMock()) as legacy_getter,
             patch("api.secrets.get_credential_store", return_value=store),
             patch("api.secrets.get_secrets_service", return_value=connector_svc),
             patch("api.secrets.get_auth_middleware") as auth_mw,
         ):
+            legacy = legacy_getter.return_value
             legacy.update_secret = MagicMock(return_value=None)
             auth_mw.return_value.get_user_from_request.return_value = {"user_id": "owner-1"}
             response = await update_secret(
@@ -428,10 +430,11 @@ class TestUpdateSecretRotatesTheBridgedCredential:
         http_request.client.host = "127.0.0.1"
 
         with (
-            patch("api.secrets.secrets_manager") as legacy,
+            patch("api.secrets.get_secrets_manager", return_value=MagicMock()) as legacy_getter,
             patch("api.secrets.get_credential_store", return_value=store),
             patch("api.secrets.get_auth_middleware") as auth_mw,
         ):
+            legacy = legacy_getter.return_value
             legacy.update_secret = MagicMock(return_value=None)
             auth_mw.return_value.get_user_from_request.return_value = {"user_id": "owner-1"}
             with pytest.raises(HTTPException) as exc_info:
@@ -452,7 +455,8 @@ class TestUpdateSecretRotatesTheBridgedCredential:
         http_request = MagicMock()
         http_request.client.host = "127.0.0.1"
 
-        with patch("api.secrets.secrets_manager") as legacy:
+        with patch("api.secrets.get_secrets_manager", return_value=MagicMock()) as legacy_getter:
+            legacy = legacy_getter.return_value
             legacy.update_secret = MagicMock(return_value=None)
             with pytest.raises(HTTPException) as exc_info:
                 await update_secret(secret_id="ghost", request=request, http_request=http_request, admin_check=True)
@@ -482,11 +486,12 @@ class TestDeleteSecretRevokesTheBridgedCredential:
         http_request.client.host = "127.0.0.1"
 
         with (
-            patch("api.secrets.secrets_manager") as legacy,
+            patch("api.secrets.get_secrets_manager", return_value=MagicMock()) as legacy_getter,
             patch("api.secrets.get_credential_store", return_value=store),
             patch("api.secrets.get_secrets_service", return_value=connector_svc),
             patch("api.secrets.get_auth_middleware") as auth_mw,
         ):
+            legacy = legacy_getter.return_value
             legacy.delete_secret = MagicMock(return_value=False)
             auth_mw.return_value.get_user_from_request.return_value = {"user_id": "owner-1"}
             response = await delete_secret(secret_id="secret-1", http_request=http_request, admin_check=True)
@@ -506,10 +511,11 @@ class TestDeleteSecretRevokesTheBridgedCredential:
         http_request.client.host = "127.0.0.1"
 
         with (
-            patch("api.secrets.secrets_manager") as legacy,
+            patch("api.secrets.get_secrets_manager", return_value=MagicMock()) as legacy_getter,
             patch("api.secrets.get_secrets_service", return_value=connector_svc),
             patch("api.secrets.get_auth_middleware") as auth_mw,
         ):
+            legacy = legacy_getter.return_value
             legacy.delete_secret = MagicMock(return_value=False)
             auth_mw.return_value.get_user_from_request.return_value = {"user_id": "owner-1"}
             with pytest.raises(HTTPException) as exc_info:

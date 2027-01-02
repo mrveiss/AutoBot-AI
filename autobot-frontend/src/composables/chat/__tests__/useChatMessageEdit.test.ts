@@ -29,6 +29,18 @@ describe('useChatMessageEdit', () => {
     expect(edit.editingMessage.value).toBeNull()
   })
 
+  it('never saves a newly typed /secrets value, and leaves a stored line as it is (#24482)', () => {
+    const save = vi.fn()
+    const edit = useChatMessageEdit(save)
+    edit.editMessage(message)
+    edit.editingContent.value = `/secrets add db password ${'x'.repeat(16)}`
+    edit.saveEditedMessage()
+    expect(save).toHaveBeenLastCalledWith('m1', '/secrets **********')
+    edit.editMessage({ ...message, content: '/secrets show kept' })
+    edit.saveEditedMessage()
+    expect(save).toHaveBeenLastCalledWith('m1', '/secrets show kept')
+  })
+
   it('does not save a blank edit and cancel clears the state', () => {
     const save = vi.fn()
     const edit = useChatMessageEdit(save)

@@ -29,6 +29,10 @@ import pytest
 
 from api.terminal import ssh_terminal_websocket
 from api.terminal_ssh import resolve_ssh_host_id
+from testkit.fresh_secrets_manager import fresh_secrets_manager, secrets_manager_in_use  # noqa: F401 -- autouse
+
+_ADMIN = {"username": "admin-bob", "role": "admin"}
+_STORED_HOSTS = [{"id": "prod-host-1", "name": "prod-host-1", "type": "infrastructure_host"}]
 
 
 def _fake_websocket() -> MagicMock:
@@ -145,26 +149,19 @@ class TestResolveSshHostId:
         resolve positively before the absence case below means anything --
         see ``terminal_websocket_route_test.py`` for why a fail-closed store
         makes 'unknown' and 'unreachable' look identical otherwise."""
-        with patch(
-            "api.infrastructure._load_secrets_hosts",
-            return_value=[{"id": "prod-host-1", "name": "prod-host-1"}],
-        ):
-            assert await resolve_ssh_host_id("prod-host-1") is True
+        with patch.object(secrets_manager_in_use(), "list_secrets", return_value=_STORED_HOSTS):
+            assert await resolve_ssh_host_id(_ADMIN, "prod-host-1") is True
 
     @pytest.mark.asyncio
     async def test_unknown_host_id_resolves_false(self):
-        with patch(
-            "api.infrastructure._load_secrets_hosts",
-            return_value=[{"id": "prod-host-1", "name": "prod-host-1"}],
-        ):
-            assert await resolve_ssh_host_id("no-such-host") is False
+        with patch.object(secrets_manager_in_use(), "list_secrets", return_value=_STORED_HOSTS):
+            assert await resolve_ssh_host_id(_ADMIN, "no-such-host") is False
 
     @pytest.mark.asyncio
     async def test_unreachable_registry_fails_closed(self):
         """#14991: the backing store being unavailable must deny, never pass.
-        ``_load_secrets_hosts`` already swallows its own read failures into
-        ``[]`` (api/infrastructure.py) -- this asserts the caller-visible
+        An empty store answers ``[]`` -- this asserts the caller-visible
         contract holds through that boundary, not just the implementation
         detail of how it holds."""
-        with patch("api.infrastructure._load_secrets_hosts", return_value=[]):
-            assert await resolve_ssh_host_id("prod-host-1") is False
+        with patch.object(secrets_manager_in_use(), "list_secrets", return_value=[]):
+            assert await resolve_ssh_host_id(_ADMIN, "prod-host-1") is False

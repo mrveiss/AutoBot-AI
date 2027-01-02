@@ -86,7 +86,7 @@ def test_a_refusal_for_dependents_still_records_has_dependents(client_and_vault,
 
 def test_a_permission_error_still_records_denied_and_answers_403(client_and_vault, monkeypatch) -> None:
     client, _vault = client_and_vault()
-    secrets_module.secrets_manager.delete_secret.side_effect = PermissionError("no")
+    secrets_module.get_secrets_manager().delete_secret.side_effect = PermissionError("no")
     ops = _trail(monkeypatch)
 
     response = client.delete(f"/api/secrets/{_SECRET_ID}")
@@ -98,7 +98,7 @@ def test_a_permission_error_still_records_denied_and_answers_403(client_and_vaul
 
 def test_an_unexpected_error_still_records_failed_with_the_class_name_only(client_and_vault, monkeypatch) -> None:
     client, _vault = client_and_vault()
-    secrets_module.secrets_manager.delete_secret.side_effect = RuntimeError("disk said SECRET-VALUE")
+    secrets_module.get_secrets_manager().delete_secret.side_effect = RuntimeError("disk said SECRET-VALUE")
     ops = _trail(monkeypatch)
 
     response = client.delete(f"/api/secrets/{_SECRET_ID}")
@@ -112,6 +112,7 @@ def test_an_unwritable_intent_gets_no_second_record(client_and_vault, monkeypatc
     """The 'audit trail unavailable' 503 IS the intent failing: no outcome is attempted after it."""
     client, vault = client_and_vault()
     monkeypatch.setattr(secrets_module, "audit_secret_op", secrets_audit.audit_secret_op)
+    monkeypatch.setattr("api.secrets_delete_outcome.audit_secret_op", secrets_audit.audit_secret_op)
     monkeypatch.setattr(secrets_audit, "_actor", AsyncMock(return_value="admin"))
     record = AsyncMock(return_value=False)
     monkeypatch.setattr(audit_store, "record_committed", record)

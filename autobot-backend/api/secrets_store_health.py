@@ -8,7 +8,7 @@ Registers under ``KnownProbes.SECRETS_STORE``. The probe reports:
   - "ok"       - the store was read
   - "degraded" - the store could not be read
 
-Why this probe exists at all. ``_load_secrets_hosts`` used to answer a store
+Why this probe exists at all. The hosts loader used to answer a store
 failure with ``[]``, which is indistinguishable from "the operator has
 configured no hosts": the UI rendered an empty, healthy-looking list and
 nothing anywhere said the store was broken. That call site now raises
@@ -41,13 +41,13 @@ from api.system_health import ComponentHealth, KnownProbes, register_health_prob
 @register_health_probe(KnownProbes.SECRETS_STORE)
 async def _secrets_store_health_probe(request: Request | None = None) -> ComponentHealth:
     try:
-        from api.secrets import secrets_manager
+        from api.secrets import get_secrets_manager
 
         # `list_secrets` is synchronous blocking file I/O under a lock, and
         # `asyncio.wait_for` cannot cancel a blocking call - without the thread
         # hop a wedged store would hold the whole aggregator past its timeout
         # instead of being reported. Same wrap as api/secrets.py uses.
-        await asyncio.to_thread(secrets_manager.list_secrets)
+        await asyncio.to_thread(get_secrets_manager().list_secrets)
     except Exception as exc:
         # Deliberately no secret material, no store path, and no exception
         # message in `detail`: this payload is served to anyone who can reach

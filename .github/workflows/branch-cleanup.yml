@@ -121,15 +121,20 @@ jobs:
                 continue
               fi
 
-              # Get last commit timestamp
-              last_commit_ts=$(git log -1 --format=%ct "origin/$branch" 2>/dev/null || echo "0")
+              # An unreadable commit time is not an age: keep the branch (#17674).
+              if ! last_commit_ts=$(branch_tip_timestamp "origin/$branch"); then
+                echo "  SKIP (commit time could not be read): origin/$branch"
+                skipped_count=$((skipped_count + 1))
+                continue
+              fi
+              last_commit_day=$(date -u -d "@$last_commit_ts" +%F)
 
               if [ "$last_commit_ts" -lt "$CUTOFF_DATE" ]; then
                 if [ "$DRY_RUN" = "true" ]; then
-                  echo "  WOULD DELETE: origin/$branch (merged, age > $DAYS_OLD days)"
+                  echo "  WOULD DELETE: origin/$branch (merged, last commit $last_commit_day, limit $DAYS_OLD days)"
                 else
                   if git push origin --delete "$branch" 2>/dev/null; then
-                    echo "  DELETED: origin/$branch (merged, age > $DAYS_OLD days)"
+                    echo "  DELETED: origin/$branch (merged, last commit $last_commit_day, limit $DAYS_OLD days)"
                     deleted_count=$((deleted_count + 1))
                   else
                     echo "  SKIP (deletion failed): origin/$branch"
@@ -206,10 +211,10 @@ jobs:
                   skipped_count=$((skipped_count + 1))
                 elif [ -n "$merged_pr" ]; then
                   if [ "$DRY_RUN" = "true" ]; then
-                    echo "  WOULD DELETE: origin/$branch (issue closed, PR merged)"
+                    echo "  WOULD DELETE: origin/$branch (issue #$issue_number closed, PR #$merged_pr merged)"
                   else
                     if git push origin --delete "$branch" 2>/dev/null; then
-                      echo "  DELETED: origin/$branch (issue closed, PR merged)"
+                      echo "  DELETED: origin/$branch (issue #$issue_number closed, PR #$merged_pr merged)"
                       deleted_count=$((deleted_count + 1))
                     else
                       echo "  ERROR deleting: origin/$branch"

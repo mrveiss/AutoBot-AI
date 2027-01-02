@@ -14823,11 +14823,11 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
         # Check create_secret preserves encryption
         source_create = inspect.getsource(secrets.create_secret)
-        self.assertIn("secrets_manager.create_secret(request)", source_create)
+        self.assertIn("get_secrets_manager().create_secret", source_create)
 
         # Check get_secret preserves decryption
         source_get = inspect.getsource(secrets.get_secret)
-        self.assertIn("secrets_manager.get_secret(secret_id", source_get)
+        self.assertIn("_get_secret_dual_read(secret_id", source_get)
 
     def test_batch_132_migration_preserves_dual_scope_support(self):
         """Verify migration preserves dual scope (chat/general) support"""
@@ -14840,7 +14840,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
         # Check transfer_secrets preserves scope transfer
         source_transfer = inspect.getsource(secrets.transfer_secrets)
-        self.assertIn("secrets_manager.transfer_secrets", source_transfer)
+        self.assertIn("get_secrets_manager().transfer_secrets", source_transfer)
 
     def test_batch_132_migration_preserves_chat_access_control(self):
         """Verify migration preserves chat-scoped access control"""

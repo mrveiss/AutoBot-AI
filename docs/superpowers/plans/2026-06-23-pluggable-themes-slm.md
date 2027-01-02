@@ -13,8 +13,8 @@
 - Worktree: `.worktrees/issue-10472`, branch `issue-10472`. Base/PR target: `Dev_new_gui`.
 - Python line length 120; functions ≤30 lines; `encoding="utf-8"` explicit; logging via `get_logger(__name__)` (no `print`).
 - Frontend: no `console.*` (use `createLogger`); strict CSP (`style-src 'self'`, no `unsafe-inline`) — runtime CSS must use `adoptedStyleSheets`, never inline `<style>` or cross-origin `<link>`.
-- Admin gate = `from auth_middleware import check_admin_permission` (`Depends(check_admin_permission)`), as used by `plugin_manager.py`.
-- Route error wrapper = `from error_handler import with_error_handling` (decorator BELOW `@router.*`).
+- Admin gate = `from auth_middleware import check_admin_permission` (`Depends(check_admin_permission)`), as used by `api/plugins.py`.
+- Route error wrapper = `from autobot_shared.error_boundaries import ErrorCategory, with_error_handling` (decorator BELOW `@router.*`).
 - Copyright header `# Copyright 2025-2026 mrveiss` + `# SPDX-License-Identifier: Apache-2.0` on new Python files; `// Copyright …` on new TS/Vue files.
 - Commit format: `<type>(scope): <desc> (#10472)`.
 
@@ -648,46 +648,46 @@ from fastapi.responses import FileResponse, JSONResponse
 
 import theme_install
 from auth_middleware import check_admin_permission
-from error_handler import with_error_handling
+from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 
 router = APIRouter(prefix="/api/themes", tags=["themes"])
 
 
 @router.post("")
-@with_error_handling(error_code_prefix="THEME_INSTALL")
+@with_error_handling(category=ErrorCategory.SERVER_ERROR, error_code_prefix="THEME")
 async def install_theme(file: UploadFile = File(...), admin_check: bool = Depends(check_admin_permission)):
     desc = await theme_install.install_theme_from_zip(file)
     return JSONResponse(desc.model_dump())
 
 
 @router.delete("/{theme_id}")
-@with_error_handling(error_code_prefix="THEME_UNINSTALL")
+@with_error_handling(category=ErrorCategory.SERVER_ERROR, error_code_prefix="THEME")
 async def uninstall_theme(theme_id: str, admin_check: bool = Depends(check_admin_permission)):
     theme_install.uninstall_theme(theme_id)
     return {"status": "deleted", "id": theme_id}
 
 
 @router.get("")
-@with_error_handling(error_code_prefix="THEME_LIST")
+@with_error_handling(category=ErrorCategory.SERVER_ERROR, error_code_prefix="THEME")
 async def list_themes():
     return [d.model_dump() for d in theme_install.list_installed_themes()]
 
 
 @router.get("/{theme_id}/theme.css")
-@with_error_handling(error_code_prefix="THEME_CSS")
+@with_error_handling(category=ErrorCategory.SERVER_ERROR, error_code_prefix="THEME")
 async def serve_theme_css(theme_id: str):
     return FileResponse(theme_install.theme_css_path(theme_id), media_type="text/css")
 
 
 @router.get("/{theme_id}/assets/{rel:path}")
-@with_error_handling(error_code_prefix="THEME_ASSET")
+@with_error_handling(category=ErrorCategory.SERVER_ERROR, error_code_prefix="THEME")
 async def serve_theme_asset(theme_id: str, rel: str):
     return FileResponse(theme_install.theme_asset_path(theme_id, rel))
 ```
 
 - [ ] **Step 4: Register the router**
 
-In `autobot-backend/initialization/router_registry/core_routers.py`: near the existing `from plugin_manager import router as plugin_manager_router` (line ~109) add `from api.themes import router as themes_router`. In the registration tuple list (near line ~503 where `(plugin_manager_router, "", ["plugins"], "plugin_manager")` is) add `(themes_router, "", ["themes"], "themes")` (the router already carries its `/api/themes` prefix, so mount prefix is `""`).
+In `autobot-backend/initialization/router_registry/core_routers.py`: near the existing `from api.plugins import router as plugin_manager_router` (line ~109) add `from api.themes import router as themes_router`. In the registration tuple list (near line ~503 where `(plugin_manager_router, "", ["plugins"], "plugin_manager")` is) add `(themes_router, "", ["themes"], "themes")` (the router already carries its `/api/themes` prefix, so mount prefix is `""`).
 
 - [ ] **Step 5: Run tests**
 

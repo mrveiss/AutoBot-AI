@@ -21,6 +21,7 @@ import type { SLMNode, NPUWorkerMetrics } from '@/types/slm'
 import { useFleetStore } from '@/stores/fleet'
 import { meanOfReported } from '@/composables/fleetMetricsModel'
 import { useFigureText } from '@/composables/useFigureText'
+import NPUNoTasksBadge from './NPUNoTasksBadge.vue'
 import NPUUsageBar from './NPUUsageBar.vue'
 
 const logger = createLogger('NPUWorkerMonitor')
@@ -219,14 +220,16 @@ onMounted(() => refresh())
         class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4 cursor-pointer hover:shadow-md hover:border-autobot-primary-light transition-all"
       >
         <!-- Header: hostname, IP, status dot -->
-        <div class="flex items-start justify-between mb-3">
+        <!-- Wraps: the state and its badge go below a hostname they would squeeze -->
+        <div class="flex flex-wrap items-start justify-between gap-x-2 gap-y-1 mb-3">
           <div class="min-w-0">
             <h3 class="font-medium text-autobot-text-primary truncate">{{ node.hostname }}</h3>
             <p class="text-xs text-autobot-text-tertiary">{{ node.ip_address }}</p>
           </div>
-          <div class="flex items-center gap-1.5 shrink-0 ml-2">
+          <div class="flex flex-wrap items-center justify-end gap-1.5 ml-auto">
             <span :class="['w-2.5 h-2.5 rounded-full', nodeStatusIndicator(node)]" />
             <span class="text-xs text-autobot-text-tertiary">{{ nodeStatusLabel(node) }}</span>
+            <NPUNoTasksBadge :npu-status="fleetStore.getNpuStatus(node.node_id)" />
           </div>
         </div>
 

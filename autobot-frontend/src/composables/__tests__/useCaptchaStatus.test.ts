@@ -498,3 +498,22 @@ describe('restore follows the session (#23455)', () => {
     expect(seen.calls).toBe(2)
   })
 })
+
+describe('useCaptchaStatus after lost events (#24556)', () => {
+  it('reads the waiting CAPTCHAs again on a resync', async () => {
+    mockSubscribe.mockClear()
+    vi.mocked(apiClient.call).mockReset().mockResolvedValue({ data: { pending_captchas: {} } } as never)
+    useUserStore().$patch({ authState: { isAuthenticated: true } } as never)
+    const scope = effectScope()
+    scope.run(() => useCaptchaStatus())
+    await nextTick()
+    vi.mocked(apiClient.call).mockClear()
+
+    const onResync = (mockSubscribe.mock.calls[0] as unknown[])[2] as () => void
+    onResync()
+    await nextTick()
+
+    expect(apiClient.call).toHaveBeenCalledWith('get', '/api/captcha/pending', expect.anything())
+    scope.stop()
+  })
+})

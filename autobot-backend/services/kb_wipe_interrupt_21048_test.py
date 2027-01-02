@@ -237,7 +237,12 @@ async def test_the_frozen_scope_is_refused_before_any_delete_when_the_override_s
     monkeypatch.setattr(chroma_mod, "read_embedding_space_strict", _unreadable)
     monkeypatch.setattr(action, "kb_collection_names", chroma_mod.kb_collection_names)
     approval = _approval()
-    approval.context["plan"] = {"databases": [], "chroma_collections": [{"name": "space_b", "vectors": 1}]}
+    approval.context["plan"] = {
+        "fact_rows": 0,
+        "fact_rows_through": "2026-11-08T08:00:00+00:00",
+        "databases": [],
+        "chroma_collections": [{"name": "space_b", "vectors": 1}],
+    }
     with pytest.raises(RuntimeError, match="could not be read"):
         await action._frozen_scope(approval)
 

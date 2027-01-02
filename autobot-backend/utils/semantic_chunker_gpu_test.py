@@ -141,3 +141,21 @@ class TestShortInputChunksCarryTheSameMetadataAsLongInput:
             missing = _SUBCLASS_METADATA_KEYS - chunk.metadata.keys()
             assert not missing, f"chunk missing keys {missing}: {sorted(chunk.metadata.keys())}"
             assert chunk.metadata.get("empty_input") is True
+
+
+@pytest.mark.asyncio
+async def test_exception_fallback_chunks_carry_the_same_metadata_keys():
+    """#14480: a failure in the primary pipeline must not drop subclass metadata."""
+    chunker = GPUSemanticChunker(gpu_batch_size=10, enable_gpu_memory_pool=False)
+
+    with (
+        patch.object(chunker, "_initialize_model", AsyncMock(return_value=None)),
+        patch.object(chunker, "_compute_embeddings", AsyncMock(side_effect=RuntimeError("stubbed failure"))),
+    ):
+        chunks = await chunker.chunk_text(_TEXT)
+
+    assert chunks
+    for chunk in chunks:
+        assert chunk.metadata.get("fallback_chunking") is True
+        missing = _SUBCLASS_METADATA_KEYS - chunk.metadata.keys()
+        assert not missing, f"chunk missing keys {missing}: {sorted(chunk.metadata.keys())}"

@@ -58,7 +58,7 @@ def store(monkeypatch, tmp_path):
         }
     )
     monkeypatch.setattr(manager, "get_secret", MagicMock(wraps=manager.get_secret))
-    monkeypatch.setattr(secrets_api, "secrets_manager", manager)
+    monkeypatch.setattr(secrets_api, "get_secrets_manager", lambda: manager)
     return manager
 
 

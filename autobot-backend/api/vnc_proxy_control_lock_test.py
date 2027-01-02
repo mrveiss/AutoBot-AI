@@ -15,12 +15,17 @@ import pytest
 from fastapi import HTTPException
 
 from api.schemas_system import DesktopControlAcquireRequest, DesktopControlReleaseRequest
-from api.vnc_host_target_22145_test import SECRETS_HOST, secrets_hosts  # noqa: F401  (the PR's /secrets host stub)
+from api.vnc_host_target_22145_test import (  # noqa: F401  (the PR's /secrets host stub)
+    SECRETS_HOST,
+    VIEWER,
+    secrets_hosts,
+)
 from api.vnc_proxy import (
     acquire_desktop_control,
     get_desktop_control_status,
     release_desktop_control,
 )
+from testkit.fresh_secrets_manager import fresh_secrets_manager  # noqa: F401 -- autouse
 
 
 @pytest.mark.usefixtures("secrets_hosts")
@@ -41,6 +46,7 @@ class TestAcquireEndpoint:
                 "desktop",
                 DesktopControlAcquireRequest(session_id=SECRETS_HOST["id"]),
                 current_user={"username": "alice", "user_id": None},
+                viewer=VIEWER,
             )
 
         assert response["success"] is True
@@ -55,6 +61,7 @@ class TestAcquireEndpoint:
                 "not-a-real-type",
                 DesktopControlAcquireRequest(session_id=SECRETS_HOST["id"]),
                 current_user={"username": "alice"},
+                viewer=VIEWER,
             )
         assert exc_info.value.status_code == 404
 
@@ -77,6 +84,7 @@ class TestReleaseEndpoint:
                 "desktop",
                 DesktopControlReleaseRequest(session_id=SECRETS_HOST["id"]),
                 current_user={"username": "alice", "user_id": None},
+                viewer=VIEWER,
             )
 
         assert response["success"] is True
@@ -98,6 +106,7 @@ class TestReleaseEndpoint:
                 "desktop",
                 DesktopControlReleaseRequest(session_id=SECRETS_HOST["id"]),
                 current_user={"username": "bob"},
+                viewer=VIEWER,
             )
 
         assert response["success"] is False
@@ -117,7 +126,7 @@ class TestStatusEndpoint:
         }
         with patch("api.vnc_proxy.get_control_lock_state", new=AsyncMock(return_value=fake_state)):
             response = await get_desktop_control_status(
-                "desktop", session_id=SECRETS_HOST["id"], current_user={"username": "bob"}
+                "desktop", session_id=SECRETS_HOST["id"], current_user={"username": "bob"}, viewer=VIEWER
             )
 
         assert response["human_active"] is True
@@ -126,7 +135,7 @@ class TestStatusEndpoint:
     @pytest.mark.asyncio
     async def test_status_unknown_vnc_type_404(self):
         with pytest.raises(HTTPException) as exc_info:
-            await get_desktop_control_status("bogus", current_user={"username": "bob"})
+            await get_desktop_control_status("bogus", current_user={"username": "bob"}, viewer=VIEWER)
         assert exc_info.value.status_code == 404
 
 
@@ -154,6 +163,7 @@ class TestAuditBestEffort:
                 "desktop",
                 DesktopControlAcquireRequest(session_id=SECRETS_HOST["id"]),
                 current_user={"username": "alice"},  # no user_id -- audit no-ops
+                viewer=VIEWER,
             )
 
         assert response["success"] is True

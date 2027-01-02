@@ -61,6 +61,7 @@ from fastapi.testclient import TestClient
 import api.filesystem_mcp as fs_mcp
 import api.filesystem_mcp_io as fs_io
 from security import protected_paths
+from testkit.fresh_secrets_manager import fresh_secrets_manager  # noqa: F401 -- autouse
 
 # Header/key pair the auth gate accepts, mirroring the trusted
 # internal-service key mechanism of check_admin_permission (Issue #1145).
@@ -481,14 +482,13 @@ class TestRealResolverAgreement:
     def test_secrets_manager_storage_is_excluded_by_the_real_bridge(self):
         import api.secrets as secrets_api
 
-        # api.secrets provisions a module-level singleton (`secrets_manager`)
-        # -- reference it directly rather than constructing a second
-        # instance. Construction does not touch disk (#14081 review round 4,
+        # Use the shared instance the app uses rather than constructing a
+        # second one. Construction does not touch disk (#14081 review round 4,
         # #14110): trigger the same one-time initialization the app's
         # startup lifespan runs explicitly, so key_file/secrets_file are
         # populated. Any real key material this mints is removed by the
         # class-level cleanup fixture above.
-        manager = secrets_api.secrets_manager
+        manager = secrets_api.get_secrets_manager()
         manager.ensure_initialized()
 
         assert fs_mcp.is_path_allowed(manager.key_file) is False, (

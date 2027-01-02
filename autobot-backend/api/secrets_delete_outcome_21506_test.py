@@ -7,7 +7,7 @@
 ``secrets_delete_outcome.outcome_for`` is the only failure-to-outcome mapping. A missing secret records
 ``failed`` / ``not_found`` whether it is an HTTP 404 or ``SecretNotFoundError``, as the ACCESS and UPDATE
 records do. The route tests drive the same failures through the main route and both envelope routes and
-compare the records; the main route's seam (``secrets_manager.delete_secret``) and the envelope seam
+compare the records; the main route's seam (``get_secrets_manager().delete_secret``) and the envelope seam
 (the coordinator's delete) can raise any exception, so every key below runs on all three routes.
 """
 
@@ -64,7 +64,7 @@ def test_a_missing_secret_records_the_same_outcome_in_both_forms() -> None:
 @pytest.mark.parametrize("key", _KEYS, ids=_KEYS)
 def test_the_main_route_records_the_shared_outcome(key, client_and_vault, monkeypatch) -> None:  # noqa: F811
     client, _vault = client_and_vault()
-    secrets_module.secrets_manager.delete_secret.side_effect = _failure(key)
+    secrets_module.get_secrets_manager().delete_secret.side_effect = _failure(key)
     ops = _main_trail(monkeypatch)
 
     client.delete(f"/api/secrets/{_SECRET_ID}")

@@ -63,6 +63,17 @@ from repo_tests._ui_literal_scan import literals_in_source, script_literals, tem
 from autobot_shared.isolated_git import make_repo
 
 _PANEL = "autobot-frontend/src/components/knowledge/connectors/ConnectorHistoryPanel.vue"
+# The panel's own literals are in the locale files since #24337, so the known positive is kept here,
+# in the shape the panel had them.
+_PANEL_SHAPE = """<template>
+  <div class="history-panel">
+    <h3 class="panel-title">Sync History</h3>
+    <button class="close-btn" aria-label="Close" @click="emit('close')">✕</button>
+    <BaseBadge variant="warning" size="xs">Running</BaseBadge>
+    <div v-else-if="history.length === 0" class="empty-state">No sync history yet.</div>
+  </div>
+</template>
+"""
 _PANEL_LITERALS = {
     ("template-text", "Sync History"),
     ("template-text", "Running"),
@@ -178,8 +189,7 @@ class TestTheBoundaryDoesNotMoveSilently:
 
 class TestKnownPositive:
     def test_the_detector_finds_the_history_panel_literals(self):
-        text = (repo_root() / _PANEL).read_text(encoding="utf-8")
-        assert _PANEL_LITERALS <= set(literals_in(text))
+        assert _PANEL_LITERALS <= set(literals_in(_PANEL_SHAPE))
 
 
 class TestLabelAndZeroTextFields:
@@ -473,7 +483,7 @@ def _unexplained(root: Path) -> list[tuple[str, str, str, str]]:
 
 class TestSecondDerivation:
     def test_the_rederivation_finds_its_own_known_positive(self):
-        found = regex_literals((repo_root() / _PANEL).read_text(encoding="utf-8"))
+        found = regex_literals(_PANEL_SHAPE)
         assert _PANEL_LITERALS <= found
 
     def test_the_regexes_apply_the_predicate_on_synthetic_input(self):

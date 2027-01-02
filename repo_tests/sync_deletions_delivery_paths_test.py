@@ -186,17 +186,13 @@ def _play_applies_role_in_full(playbook_path, role_name: str) -> bool:
         ("playbooks/provision-fleet-roles.yml", "backend"),
         ("playbooks/provision-fleet-roles.yml", "frontend"),
         ("site.yml", "backend"),
+        ("site.yml", "frontend"),
         # deploy-slm-manager.yml (SLM manager provisioning) applies
         # roles/slm_manager in full via a bare `roles:` list entry
         # (`- role: slm_manager`, no tasks_from) -- the provisioning path for
         # roles/slm_manager/tasks/main.yml's own #16310 wiring. Nothing else
         # in CI would catch a future switch to `tasks_from`.
         ("playbooks/deploy-slm-manager.yml", "slm_manager"),
-        # site.yml's frontend play references a role named "frontend_app",
-        # which does not exist under roles/ -- a pre-existing, unrelated
-        # defect (not introduced by #16310) filed separately rather than
-        # fixed here. provision-fleet-roles.yml's Phase 4b (checked above)
-        # is frontend's real, working provisioning path.
     ],
 )
 def test_provisioning_playbooks_run_the_role_in_full(playbook_rel_path, role_name) -> None:
@@ -208,32 +204,8 @@ def test_provisioning_playbooks_run_the_role_in_full(playbook_rel_path, role_nam
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="#16342: site.yml's frontend play references nonexistent role frontend_app",
-)
 def test_site_yml_frontend_play_applies_only_existing_roles() -> None:
-    """The CORRECT end state (#16342), not "the bug exists" -- an assertion
-    that the bug exists would redden this unrelated PR the moment #16342 is
-    fixed. `xfail(strict=True)` instead: today this fails as expected
-    (`frontend_app` does not exist), and once #16342 lands the assertion
-    starts passing, which strict xfail reports as a FAILURE ("unexpected
-    pass"), forcing the marker's removal -- the same pattern
-    tests/test_update_all_applies_roles_12959.py's own docstring describes
-    using for exactly this reason (a baseline would have quietly absorbed
-    the fix and kept claiming the problem was still there, the #12894
-    lesson).
-
-    #16310 review round 10: `raises=AssertionError` plus a `pytest.fail`
-    (not a plain `assert`) for the file-existence check below -- a strict
-    xfail with no `raises=` treats ANY failure as the expected one, so a
-    missing/moved site.yml (a `FileNotFoundError` from `read_text`, or an
-    `AssertionError` from a plain `assert path.is_file()`) would ALSO read
-    as "confirmed #16342", silently. `pytest.fail` raises `Failed`, not
-    `AssertionError`, so it falls outside `raises=` and surfaces as a real,
-    unmasked failure instead.
-    """
+    """#16342: every role the frontend play names exists (it once named ``frontend_app``)."""
     site_yml_path = _ANSIBLE_ROOT / "site.yml"
     if not site_yml_path.is_file():
         pytest.fail(f"{site_yml_path} not found", pytrace=False)

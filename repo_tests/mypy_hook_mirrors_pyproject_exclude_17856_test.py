@@ -20,6 +20,7 @@ import pytest
 import yaml
 from repo_tests._paths import repo_root
 
+from tools.lint._comment_syntax import strip_trailing_comment
 from tools.lint._scan_helpers import tracked_paths
 
 _ROOT = repo_root()
@@ -58,12 +59,13 @@ def test_every_pyproject_pattern_excludes_a_real_file() -> None:
 
 
 def _runs(script: str, command: str) -> bool:
-    """True if a line of *script* is *command* itself; a commented-out line is not."""
-    return command in (line.strip() for line in script.splitlines())
+    """True if a line of *script* is *command* itself, a comment after it or not; a commented-out line is not."""
+    return command in (strip_trailing_comment(line, ("#",), escapes=True).strip() for line in script.splitlines())
 
 
 def test_a_commented_out_command_does_not_count_as_run() -> None:
     assert _runs("if true; then\n    ln -s . backend\nfi\n", "ln -s . backend")
+    assert _runs("ln -s . backend  # restore the self-link\n", "ln -s . backend")
     assert not _runs("if true; then\n    # ln -s . backend\nfi\n", "ln -s . backend")
 
 

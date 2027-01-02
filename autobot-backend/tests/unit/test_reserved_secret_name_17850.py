@@ -19,6 +19,7 @@ from services import secrets_coordinator
 from services.credential_write import CONNECTOR_NAME_PREFIX, connector_secret_name
 from services.secret_names import ReservedSecretNameError, is_reserved_secret_name
 from services.secrets_coordinator import SecretsCoordinator
+from testkit.fresh_secrets_manager import fresh_secrets_manager  # noqa: F401 -- autouse
 
 _NAME = connector_secret_name("c1")
 _USER = uuid.uuid4()
@@ -215,7 +216,7 @@ async def test_create_route_answers_a_reserved_name_with_the_fixed_409_and_audit
     writer, audit = MagicMock(), AsyncMock()
     monkeypatch.setattr(secrets_api, "check_rate_limit", AsyncMock())
     monkeypatch.setattr(secrets_api, "get_auth_middleware", lambda: MagicMock(get_user_from_request=lambda _r: {}))
-    monkeypatch.setattr(secrets_api.secrets_manager, "create_secret", writer)
+    monkeypatch.setattr(secrets_api.get_secrets_manager(), "create_secret", writer)
     monkeypatch.setattr(secrets_api, "audit_secret_op", audit)
     with pytest.raises(HTTPException) as caught:
         await secrets_api.create_secret(request, MagicMock(), True)
@@ -228,15 +229,20 @@ async def test_create_route_answers_a_reserved_name_with_the_fixed_409_and_audit
 
 @pytest.mark.parametrize("name", [_NAME, _NAME.replace("connector", "CONNECTOR")])
 async def test_slash_secrets_add_refuses_a_reserved_name_and_writes_nothing(monkeypatch, name):
+    from api import secrets as secrets_api
     from api.secrets import SecretsManager
-    from slash_command_handler import SecretsAddSubcommand
+    from slash_secrets_command import _AddSecret
 
     manager = SecretsManager.__new__(SecretsManager)
     manager.cipher = Fernet(Fernet.generate_key())  # encryption succeeds, so the name check is the only failure
     saved = MagicMock()
     monkeypatch.setattr(manager, "_load_secrets", lambda: {}, raising=False)
     monkeypatch.setattr(manager, "_save_secrets", saved, raising=False)
-    result = await SecretsAddSubcommand(manager, f"{name} api_key sk-test-value", None).execute()
+    monkeypatch.setattr(secrets_api, "get_secrets_manager", lambda: manager)
+    monkeypatch.setattr(secrets_api, "check_rate_limit", AsyncMock())
+    monkeypatch.setattr(secrets_api, "get_auth_middleware", lambda: MagicMock(get_user_from_request=lambda _r: {}))
+    monkeypatch.setattr(secrets_api, "audit_secret_op", AsyncMock())
+    result = await _AddSecret(f"{name} api_key sk-test-value", None, MagicMock()).execute()
     assert result.success is False
     assert "prefix is reserved" in result.content
     saved.assert_not_called()

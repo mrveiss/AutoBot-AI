@@ -55,12 +55,12 @@ async def require_usable_source_credential(credential_id: str | None, http_reque
 
 async def _source_credential_refusal(credential_id: str, http_request: Request) -> str | None:
     """Why *credential_id* is refused, for the server log only; None when it may be stored."""
-    from api.secrets import secrets_manager  # noqa: PLC0415
+    from api.secrets import get_secrets_manager  # noqa: PLC0415
     from auth_middleware import check_admin_permission  # noqa: PLC0415
 
     try:
         await check_admin_permission(http_request)  # first: a refused caller learns nothing from a lookup
-        secret = await asyncio.to_thread(secrets_manager.get_secret, credential_id)
+        secret = await asyncio.to_thread(get_secrets_manager().get_secret, credential_id)
     except HTTPException as exc:
         if exc.status_code not in (401, 403):
             raise

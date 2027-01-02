@@ -20,6 +20,11 @@ vi.mock('@/config/ssot-config', () => ({
   getApiBase: () => '/api',
 }))
 
+vi.mock('@/composables/knowledge/extractedGraphSource', () => ({
+  EXTRACTED_ENTITY_LIMIT: 100,
+  readExtractedGraph: async () => ({ entities: [], relations: [], relationsFailed: 0, more: false }),
+}))
+
 vi.mock('@/i18n', () => ({ default: { global: { t: (key: string) => key } } }))
 
 import apiClient from '@/utils/ApiClient'

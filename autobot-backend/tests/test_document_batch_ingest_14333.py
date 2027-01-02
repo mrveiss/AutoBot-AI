@@ -19,6 +19,7 @@ what most of these tests pin:
   no-op.
 """
 
+import asyncio
 import io
 
 import pytest
@@ -49,7 +50,7 @@ def _pdf_bytes(pages: list) -> bytes:
 @pytest.mark.asyncio
 async def test_extract_from_file_reads_a_pdf(tmp_path):
     path = tmp_path / "report.pdf"
-    path.write_bytes(_pdf_bytes(["quarterly numbers"]))
+    await asyncio.to_thread(path.write_bytes, _pdf_bytes(["quarterly numbers"]))
 
     text = await DocumentExtractor.extract_from_file(path)
     assert "quarterly numbers" in text
@@ -58,7 +59,7 @@ async def test_extract_from_file_reads_a_pdf(tmp_path):
 @pytest.mark.asyncio
 async def test_extract_from_file_reads_plain_text(tmp_path):
     path = tmp_path / "notes.md"
-    path.write_text("# heading\n\nbody text", encoding="utf-8")
+    await asyncio.to_thread(path.write_text, "# heading\n\nbody text", encoding="utf-8")
 
     assert "body text" in await DocumentExtractor.extract_from_file(path)
 
@@ -66,7 +67,7 @@ async def test_extract_from_file_reads_plain_text(tmp_path):
 @pytest.mark.asyncio
 async def test_unsupported_format_raises_rather_than_returning_garbage(tmp_path):
     path = tmp_path / "image.png"
-    path.write_bytes(b"\x89PNG\r\n\x1a\n")
+    await asyncio.to_thread(path.write_bytes, b"\x89PNG\r\n\x1a\n")
 
     with pytest.raises(ValueError, match="Unsupported file type"):
         await DocumentExtractor.extract_from_file(path)
@@ -98,7 +99,7 @@ async def test_office_delegation_reaches_document_parser(tmp_path, monkeypatch):
     monkeypatch.setattr(parser_module.document_parser, "extract_text", _fake_extract)
 
     path = tmp_path / "book.xlsx"
-    path.write_bytes(b"PK\x03\x04stub")
+    await asyncio.to_thread(path.write_bytes, b"PK\x03\x04stub")
 
     assert await DocumentExtractor.extract_from_file(path) == "sheet contents"
     assert calls, "DocumentParser was not reached"
@@ -114,7 +115,7 @@ async def test_a_failed_office_parse_raises_rather_than_storing_empty(tmp_path, 
     monkeypatch.setattr(parser_module.document_parser, "extract_text", _fake_extract)
 
     path = tmp_path / "broken.odt"
-    path.write_bytes(b"stub")
+    await asyncio.to_thread(path.write_bytes, b"stub")
 
     with pytest.raises(ValueError, match="corrupt"):
         await DocumentExtractor.extract_from_file(path)
@@ -152,3 +153,36 @@ async def test_an_explicit_pattern_still_narrows(tmp_path):
 
     found = await DocumentsMixin._discover_documents(DocumentsMixin(), _mixed_directory(tmp_path), "*.txt")
     assert {p.name for p in found} == {"b.txt"}
+
+
+@pytest.mark.asyncio
+async def test_a_corrupt_supported_file_reports_the_parse_failure(tmp_path, monkeypatch):
+    """#14564: the entry point names the parser's reason, not "unsupported file type"."""
+    from knowledge.documents import DocumentsMixin
+    from utils import document_parser as parser_module
+
+    async def _fake_extract(path, mime_type=None):
+        return "", {"extraction_success": False, "extraction_error": "corrupt"}
+
+    monkeypatch.setattr(parser_module.document_parser, "extract_text", _fake_extract)
+    path = tmp_path / "broken.odt"
+    await asyncio.to_thread(path.write_bytes, b"stub")
+
+    result = await DocumentsMixin().add_document_from_file(str(path))
+
+    assert result["status"] == "error"
+    assert "Failed to parse broken.odt: corrupt" in result["message"]
+    assert "Unsupported file type" not in result["message"]
+    assert str(tmp_path) not in result["message"]
+
+
+@pytest.mark.asyncio
+async def test_an_unsupported_suffix_still_reports_the_unsupported_type(tmp_path):
+    from knowledge.documents import DocumentsMixin
+
+    path = tmp_path / "image.png"
+    await asyncio.to_thread(path.write_bytes, b"\x89PNG\r\n\x1a\n")
+
+    result = await DocumentsMixin().add_document_from_file(str(path))
+
+    assert result == {"status": "error", "message": "Unsupported file type: .png"}

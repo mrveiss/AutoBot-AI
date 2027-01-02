@@ -27,7 +27,8 @@ as though it had been considered.
 The rule below is deliberately about the *intersection*, not about a literal
 string. The transformers version is never restated here (#17838): it is read
 from each guarded file's own ``transformers`` requirement, and the tokenizers
-range that version declares comes from ``_TOKENIZERS_BY_TRANSFORMERS``. A
+ranges of the releases it admits come from ``_TOKENIZERS_BY_TRANSFORMERS``
+(#24542: pip may pick any of them, as for the hub below). A
 transformers bump therefore moves the guard with it; only a *new* transformers
 series whose ``requires_dist`` changes needs a row added to that table.
 
@@ -54,7 +55,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 # jq '.info.requires_dist'`:
 #   5.2.0 .. 5.15.1  ->  tokenizers<=0.23.0,>=0.22.0
 #   5.16.0 .. 5.27.1 ->  tokenizers<0.24.0,>=0.23.1   (5.16.0 is the first)
-# The transformers VERSION is not stored here: `_transformers_floor` reads it
+# The transformers VERSION is not stored here: `_transformers_specs` reads it
 # from the guarded file. Add a row only when a newer transformers release
 # changes its `tokenizers` requirement.
 _TOKENIZERS_BY_TRANSFORMERS = (
@@ -122,27 +123,39 @@ def _specifiers(path: Path) -> list[tuple[str, tuple[int, ...]]]:
     return _requirement_specs(path.read_text(encoding="utf-8"), "tokenizers")
 
 
-def _transformers_floor(text: str) -> tuple[int, ...]:
-    """The lowest transformers the file admits, read from its own requirement."""
-    bounds = [v for op, v in _requirement_specs(text, "transformers") if op in (">=", "==", ">")]
-    assert bounds, "the transformers requirement has no lower bound, so no tokenizers range can be derived"
-    return max(bounds)
-
-
-def _assert_verified(floor: tuple[int, ...]) -> None:
-    assert _admits([("<=", _VERIFIED_THROUGH)], floor), (
-        f"transformers {'.'.join(map(str, floor))} is newer than the verified table — "
+def _assert_verified(version: tuple[int, ...]) -> None:
+    assert _admits([("<=", _VERIFIED_THROUGH)], version), (
+        f"transformers {'.'.join(map(str, version))} is newer than the verified table — "
         "add its requires_dist row and bump _VERIFIED_THROUGH"
     )
 
 
-def _declared_by_transformers(text: str) -> list[tuple[str, tuple[int, ...]]]:
-    """The tokenizers range transformers declares for the version `text` resolves to."""
-    floor = _transformers_floor(text)
-    rows = [spec for start, spec in _TOKENIZERS_BY_TRANSFORMERS if _admits([(">=", start)], floor)]
-    _assert_verified(floor)
-    assert rows, f"transformers {floor} predates the requires_dist table — add its row"
-    return _parse_specs(rows[-1])
+def _transformers_specs(text: str) -> list[tuple[str, tuple[int, ...]]]:
+    """Every transformers bound `text` states, short, exclusive, upper-only or indented."""
+    lines = [match.group("spec") for match in _TRANSFORMERS_LINE.finditer(text)]
+    assert not any("~=" in line for line in lines), "this guard cannot read `~=`: write the range as >= and <"
+    return _parse_specs(",".join(lines))
+
+
+def _ranges_pip_can_reach(specs, table) -> list[list[tuple[str, tuple[int, ...]]]]:
+    """The range `table` declares for every transformers series `specs` admits: pip may pick any of them."""
+    for op, version in specs:
+        if op in (">=", "==", ">"):
+            _assert_verified(version)
+    ends = [[("<", start)] for start, _ in table[1:]] + [[]]
+    rows = [
+        _parse_specs(declared)
+        for (start, declared), end in zip(table, ends)
+        if _intersects(specs, [(">=", start), *end])
+    ]
+    assert rows, f"transformers{_render(specs)} admits no release in the requires_dist table — add its row"
+    return rows
+
+
+def _declared_by_transformers(text: str) -> list[list[tuple[str, tuple[int, ...]]]]:
+    """The tokenizers ranges of the transformers releases `text` admits."""
+    assert _TRANSFORMERS_LINE.search(text), "no transformers requirement found — this test names the wrong file"
+    return _ranges_pip_can_reach(_transformers_specs(text), _TOKENIZERS_BY_TRANSFORMERS)
 
 
 def _pad(left: tuple[int, ...], right: tuple[int, ...]) -> tuple[tuple[int, ...], tuple[int, ...]]:
@@ -194,12 +207,29 @@ def _render(specs) -> str:
     return ",".join(f"{op}{'.'.join(map(str, b))}" for op, b in specs)
 
 
+def _tokenizers_floor(specs) -> tuple[int, ...]:
+    return max((b for op, b in specs if op in (">=", ">")), default=(0,))
+
+
+def _tokenizers_is_excluded(file_specs, ranges) -> bool:
+    return not any(_intersects(file_specs, declared) for declared in ranges)
+
+
+def _floor_above_every_cap(file_specs, ranges) -> bool:
+    return all(_floor_above_cap(file_specs, declared) for declared in ranges)
+
+
+def _floor_below_every_floor(file_specs, ranges) -> bool:
+    wanted = _tokenizers_floor(file_specs)
+    return all(not _admits([(">=", _tokenizers_floor(declared))], wanted) for declared in ranges)
+
+
 @pytest.mark.parametrize("relative", _REQUIREMENT_FILES)
 def test_the_tokenizers_range_intersects_what_transformers_allows(relative):
     """The intersection must be non-empty, or pip cannot resolve anything.
 
-    Checked by asking whether the declared range admits a version transformers
-    also admits — not by matching the specifier text, which is what let the
+    Checked by asking whether the declared range admits a version some admitted
+    transformers release also admits — not by matching the specifier text, which is what let the
     same two values come back a second time under a different diff.
     """
     text = (_REPO_ROOT / relative).read_text(encoding="utf-8")
@@ -207,9 +237,10 @@ def test_the_tokenizers_range_intersects_what_transformers_allows(relative):
     assert specs, f"{relative}: tokenizers is declared with no version specifier at all"
     declared = _declared_by_transformers(text)
 
-    assert _intersects(specs, declared), (
+    assert not _tokenizers_is_excluded(specs, declared), (
         f"{relative}: tokenizers{_render(specs)} excludes every version transformers accepts "
-        f"(transformers declares tokenizers{_render(declared)}). pip will fail to resolve the whole file. See #10331."
+        f"(transformers declares {[_render(r) for r in declared]}). "
+        "pip will fail to resolve the whole file. See #10331."
     )
 
 
@@ -225,9 +256,9 @@ def test_the_floor_does_not_exceed_the_cap(relative):
     specs = _requirement_specs(text, "tokenizers")
     declared = _declared_by_transformers(text)
 
-    assert not _floor_above_cap(specs, declared), (
+    assert not _floor_above_every_cap(specs, declared), (
         f"{relative}: tokenizers{_render(specs)} has a floor above what transformers accepts "
-        f"(tokenizers{_render(declared)}) — unsatisfiable (#10331, #10416)"
+        f"({[_render(r) for r in declared]}) — unsatisfiable (#10331, #10416)"
     )
 
 
@@ -241,12 +272,10 @@ def test_the_floor_is_not_below_what_transformers_requires(relative):
     text = (_REPO_ROOT / relative).read_text(encoding="utf-8")
     specs = _requirement_specs(text, "tokenizers")
     declared = _declared_by_transformers(text)
-    tf_floor = max(b for op, b in declared if op in (">=", ">"))
-    file_floor = max(b for op, b in specs if op in (">=", ">"))
 
-    assert _pad(file_floor, tf_floor)[0] >= _pad(file_floor, tf_floor)[1], (
-        f"{relative}: tokenizers floor {_render([('>=', file_floor)])} is below the "
-        f"{_render([('>=', tf_floor)])} that transformers itself requires"
+    assert not _floor_below_every_floor(specs, declared), (
+        f"{relative}: tokenizers floor {_render([('>=', _tokenizers_floor(specs))])} is below what every "
+        f"admitted transformers release requires ({[_render(r) for r in declared]})"
     )
 
 
@@ -259,16 +288,16 @@ def test_the_10331_shape_is_still_rejected_for_a_series_that_caps_at_0_23_0():
     specs = _requirement_specs(_OLD_SERIES, "tokenizers")
     declared = _declared_by_transformers(_OLD_SERIES)
 
-    assert _floor_above_cap(specs, declared)
-    assert not _intersects(specs, declared)
+    assert _floor_above_every_cap(specs, declared)
+    assert _tokenizers_is_excluded(specs, declared)
 
 
 def test_the_same_floor_is_accepted_for_the_series_that_declares_it():
     specs = _requirement_specs(_NEW_SERIES, "tokenizers")
     declared = _declared_by_transformers(_NEW_SERIES)
 
-    assert not _floor_above_cap(specs, declared)
-    assert _intersects(specs, declared)
+    assert not _floor_above_every_cap(specs, declared)
+    assert not _tokenizers_is_excluded(specs, declared)
 
 
 def test_a_floor_above_the_verified_bound_fails_with_the_table_message():
@@ -282,7 +311,7 @@ def test_a_floor_above_the_verified_bound_fails_with_the_table_message():
 def test_a_floor_at_the_verified_bound_passes():
     at_bound = "transformers==" + ".".join(map(str, _VERIFIED_THROUGH)) + "\ntokenizers>=0.23.1,<0.24\n"
 
-    assert _declared_by_transformers(at_bound) == _parse_specs("<0.24.0,>=0.23.1")
+    assert _declared_by_transformers(at_bound) == [_parse_specs("<0.24.0,>=0.23.1")]
 
 
 def test_every_file_declaring_tokenizers_is_covered():
@@ -375,26 +404,10 @@ def _hub_specs(text: str, shared: str) -> list[tuple[str, tuple[int, ...]]]:
     return _parse_specs(",".join(lines))
 
 
-def _hub_ranges_pip_can_reach(specs) -> list[list[tuple[str, tuple[int, ...]]]]:
-    """The hub range of every transformers series `specs` admits: pip may pick any of them."""
-    for op, version in specs:
-        if op in (">=", "==", ">"):
-            _assert_verified(version)
-    ends = [[("<", start)] for start, _ in _HUB_BY_TRANSFORMERS[1:]] + [[]]
-    rows = [
-        _parse_specs(hub)
-        for (start, hub), end in zip(_HUB_BY_TRANSFORMERS, ends)
-        if _intersects(specs, [(">=", start), *end])
-    ]
-    assert rows, f"transformers{_render(specs)} admits no release in the requires_dist table — add its row"
-    return rows
-
-
 def _hub_is_excluded(text: str, shared: str) -> bool:
     """Whether no hub version satisfies both the file and any transformers release it admits."""
     wanted = _hub_specs(text, shared)
-    specs = _parse_specs(",".join(m.group("spec") for m in _TRANSFORMERS_LINE.finditer(text)))
-    ranges = _hub_ranges_pip_can_reach(specs)
+    ranges = _ranges_pip_can_reach(_transformers_specs(text), _HUB_BY_TRANSFORMERS)
     return bool(wanted) and not any(_intersects(wanted, declared) for declared in ranges)
 
 
@@ -455,7 +468,31 @@ def test_a_short_and_indented_requirement_takes_the_row_of_its_release():
     text = "  transformers==5.16\n  tokenizers>=0.23.1,<0.24\n"
 
     assert _requirement_specs(text, "tokenizers")
-    assert _declared_by_transformers(text) == _parse_specs("<0.24.0,>=0.23.1")
+    assert _declared_by_transformers(text) == [_parse_specs("<0.24.0,>=0.23.1")]
+
+
+@pytest.mark.parametrize(
+    "transformers_line,tokenizers_line,excluded,above_cap,below_floor",
+    [
+        ("transformers==5.16", "tokenizers>=0.22.0,<=0.23.0", True, False, True),  # short version
+        ("transformers<6", "tokenizers>=0.22.0,<=0.23.0", False, False, False),  # upper bound only
+        ("transformers<5.16", "tokenizers>=0.23.1", True, True, False),
+        ("transformers>5.16,<5.18", "tokenizers>=0.23.1,<0.24", False, False, False),  # exclusive bounds
+        ("transformers>5.3,<5.4", "tokenizers>0.23.0", True, False, False),
+        ("transformers>=5.4", "tokenizers>=0.23.1", False, False, False),  # only a newer release satisfies it
+        ("  transformers<5.16", "    tokenizers>=0.23.1", True, True, False),  # indented
+    ],
+)
+def test_the_tokenizers_rules_read_every_way_a_range_can_be_written(
+    transformers_line, tokenizers_line, excluded, above_cap, below_floor
+):
+    text = f"{transformers_line}\n{tokenizers_line}\n"
+    specs = _requirement_specs(text, "tokenizers")
+    declared = _declared_by_transformers(text)
+
+    assert _tokenizers_is_excluded(specs, declared) is excluded
+    assert _floor_above_every_cap(specs, declared) is above_cap
+    assert _floor_below_every_floor(specs, declared) is below_floor
 
 
 def test_the_hub_rule_fails_when_it_examined_no_file():

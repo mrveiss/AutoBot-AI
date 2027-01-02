@@ -47,7 +47,7 @@ from api.schemas_system import (
     SecretUpdateRequest,
 )
 from api.secrets_audit import audit_secret_op, remember_actor, secret_name_of
-from api.secrets_delete_outcome import checked_secret_name, error_for, record_delete_failure
+from api.secrets_delete_outcome import audited_legacy_delete, checked_secret_name, error_for
 from api.secrets_ownership import stamp_owner
 from api.secrets_system_vault import create_system_vault_secret as _create_system_vault_secret
 from api.secrets_system_vault import (
@@ -64,6 +64,7 @@ from autobot_shared.http_refusal import REFUSAL_TEXT
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.rate_limiter import RateLimiter
 from autobot_shared.security.failure_description import describe_failure
+from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config as ssot_config
 from autobot_shared.status_enums import SecretType
 from autobot_shared.time_utils import parse_utc_iso
@@ -111,25 +112,14 @@ class SecretsManager:
         """Initialize secrets manager. Never touches disk (#14081 review
         round 4).
 
-        The module-level ``secrets_manager`` singleton below runs this
-        constructor at Python import time -- unavoidable without #14116's
-        larger lazy-singleton conversion, which is out of scope here -- so
-        any disk-touching failure here (a read-only canonical data
-        directory, the legacy-store migration's own
-        ``AmbiguousSecretsStoreError``) would previously crash every
-        process that merely imported this module, before FastAPI's startup
-        ordering exists to report it or an operator can act on it. That is
-        exactly what broke ``hardened-smoke-test`` on #14110: the hardened
-        compose overlay's read-only root made the canonical data directory
-        unwritable, and ``_initialize_encryption()`` running here raised
-        ``OSError`` straight out of the import of ``api.secrets``.
+        Keep it that way: a read-only data directory or the migration's
+        ``AmbiguousSecretsStoreError`` raised from here would surface wherever
+        the manager is first asked for, outside any place that can report it.
 
-        Real initialization (data dir, one-time legacy->canonical
-        migration, encryption key) is deferred to ``ensure_initialized()``,
-        called explicitly once at FastAPI startup
-        (``initialization/lifespan.py``) and, as a fallback for callers
-        outside the app lifecycle (tests, scripts), lazily by the first
-        method that actually touches the store.
+        The data directory, the one-time legacy->canonical migration and the
+        encryption key belong to ``ensure_initialized()``, called once at
+        FastAPI startup (``initialization/lifespan.py``) and otherwise by the
+        first method that touches the store.
         """
         self._init_lock = threading.RLock()
         self._initialized = False
@@ -524,8 +514,8 @@ class SecretsManager:
         }
 
 
-# Global secrets manager instance
-secrets_manager = SecretsManager()
+# Built on first use, never at import (#14116). Tests drop it with get_secrets_manager.reset().
+get_secrets_manager = lazy_singleton(SecretsManager)
 
 
 def get_client_id(request: Request) -> str:
@@ -607,7 +597,7 @@ async def _get_secret_dual_read(secret_id: str, chat_id: str | None, owner_id: s
                 raise PermissionError("Access denied: Chat-scoped secret from different chat")
         return secret
     # Issue #666: Wrap blocking file I/O in asyncio.to_thread
-    secret = await asyncio.to_thread(secrets_manager.get_secret, secret_id, chat_id=chat_id)
+    secret = await asyncio.to_thread(get_secrets_manager().get_secret, secret_id, chat_id=chat_id)
     if secret is not None:
         return secret
     bridged = await _get_connector_bridged_secret(secret_id, owner_id)
@@ -694,7 +684,7 @@ async def create_secret(
         else:
             # Issue #666: Wrap blocking file I/O in asyncio.to_thread
             # #19476: owner/org come from the authenticated principal.
-            secret = await asyncio.to_thread(secrets_manager.create_secret, stamp_owner(request, _user))
+            secret = await asyncio.to_thread(get_secrets_manager().create_secret, stamp_owner(request, _user))
             secret_data = secret.model_dump(mode="json")
             secret_id = secret.id
             # #10088 Task 7: mirror LLM-provider-key captures into the System vault
@@ -749,7 +739,7 @@ async def list_secrets(
     await check_rate_limit(http_request)
     try:
         # Issue #666: Wrap blocking file I/O in asyncio.to_thread
-        secrets = await asyncio.to_thread(secrets_manager.list_secrets, chat_id=chat_id, scope=scope)
+        secrets = await asyncio.to_thread(get_secrets_manager().list_secrets, chat_id=chat_id, scope=scope)
         await audit_secret_op("LIST", None, http_request, count=len(secrets))
         content = {"secrets": secrets, "total_count": len(secrets), "filters": {"chat_id": chat_id, "scope": scope}}
         # #17099: admin callers also get SYSTEM-vault metadata (never values).
@@ -797,7 +787,7 @@ async def get_secrets_status(
     """Get secrets service status (Issue #744: requires admin authentication)"""
     try:
         # Issue #666: Wrap blocking file I/O in asyncio.to_thread
-        secrets = await asyncio.to_thread(secrets_manager._load_secrets)
+        secrets = await asyncio.to_thread(get_secrets_manager()._load_secrets)
 
         return {
             "status": "healthy",
@@ -829,7 +819,7 @@ async def get_secrets_stats(
     """Get secrets statistics (Issue #744: requires admin authentication)"""
     try:
         # Issue #666: Wrap blocking file I/O in asyncio.to_thread
-        secrets = await asyncio.to_thread(secrets_manager._load_secrets)
+        secrets = await asyncio.to_thread(get_secrets_manager()._load_secrets)
 
         stats = {
             "total_secrets": len(secrets),
@@ -924,7 +914,7 @@ async def get_secret(
 
 async def _rotate_secret(secret_id: str, request: SecretUpdateRequest, chat_id, owner_id: str, headers) -> dict:
     """Apply the update in the store that holds the secret and return its response data; 404 when none does."""
-    secret = await asyncio.to_thread(secrets_manager.update_secret, secret_id, request, chat_id=chat_id)
+    secret = await asyncio.to_thread(get_secrets_manager().update_secret, secret_id, request, chat_id=chat_id)
     if secret:
         return secret.model_dump(mode="json")  # one serialization for the cache, the file and every response (#19476)
     if system_data := await rotate_system_vault_secret(secret_id, request, owner_id, headers):
@@ -941,7 +931,7 @@ async def _rotate_secret(secret_id: str, request: SecretUpdateRequest, chat_id, 
 async def _audit_update_attempt(secret_id: str, request, chat_id, owner_id: str, http_request: Request) -> None:
     """The attempt row before a value or credentials are replaced (#20557: none is replaced without its record)."""
     if request.value or request.credentials:
-        name = await attempted_secret_name(secret_id, request, chat_id, owner_id, secrets_manager.list_secrets)
+        name = await attempted_secret_name(secret_id, request, chat_id, owner_id, get_secrets_manager().list_secrets)
         await audit_secret_op("UPDATE", secret_id, http_request, "attempted", phase="before_write", name=name)
 
 
@@ -998,14 +988,9 @@ async def delete_secret(
 ):
     """Delete a secret (Issue #744: requires admin authentication)"""
     await check_rate_limit(http_request)
-    intent_recorded = False
-    try:
-        _user = get_auth_middleware().get_user_from_request(http_request)
-        owner_id = remember_actor(http_request, _user)
-        # #20557: the record comes first; a failed write stops the delete
-        await audit_secret_op("DELETE", secret_id, http_request, "attempted", required=True, phase="before_write")
-        intent_recorded = True
-        success = await asyncio.to_thread(secrets_manager.delete_secret, secret_id, chat_id=chat_id)
+
+    async def delete_from_stores(owner_id: str) -> None:
+        success = await asyncio.to_thread(get_secrets_manager().delete_secret, secret_id, chat_id=chat_id)
         # #17099/#17731: a SYSTEM secret lives in the vault; delete it there too (409 while dependents exist).
         success = success or await delete_system_vault_secret(
             secret_id, owner_id, http_request.headers, dependents_digest
@@ -1017,21 +1002,14 @@ async def delete_secret(
                 raise HTTPException(status_code=404, detail=REFUSAL_TEXT[404])
             await get_credential_store().revoke(secret_id, owner_id)
 
-        audit_record(
-            user_id=str((_user or {}).get("user_id", "unknown")),
-            action=AuditAction.API_KEY_REVOKE,
-            resource_type="secret",
-            resource_id=secret_id,
-            ip_address=http_request.client.host if http_request.client else "unknown",
-            session_id=None,
-            outcome="success",
-        )
-        await audit_secret_op("DELETE", secret_id, http_request, phase="completed")  # #20557: the outcome
-        return JSONResponse(status_code=200, content={"status": "success", "message": "Secret deleted successfully"})
-    except Exception as exc:  # #21204: every failure leaves an outcome after the intent (secrets_delete_outcome)
-        raise await record_delete_failure(
-            audit_secret_op, secret_id, http_request, exc, intent_recorded=intent_recorded
-        )
+    await audited_legacy_delete(
+        secret_id,
+        http_request,
+        delete_from_stores,
+        record=audit_record,
+        auth=get_auth_middleware,
+    )
+    return JSONResponse(status_code=200, content={"status": "success", "message": "Secret deleted successfully"})
 
 
 @router.post("/transfer", response_model=DataResponse[SecretTransferData])
@@ -1050,7 +1028,7 @@ async def transfer_secrets(
     await check_rate_limit(http_request)
     try:
         # Issue #666: Wrap blocking file I/O in asyncio.to_thread
-        result = await asyncio.to_thread(secrets_manager.transfer_secrets, request, chat_id=chat_id)
+        result = await asyncio.to_thread(get_secrets_manager().transfer_secrets, request, chat_id=chat_id)
         await audit_secret_op(
             "TRANSFER",
             None,
@@ -1088,7 +1066,7 @@ async def get_chat_cleanup_info(
     """Get information about secrets affected by chat deletion (Issue #744: requires admin auth)"""
     try:
         # Issue #666: Wrap blocking file I/O in asyncio.to_thread
-        info = await asyncio.to_thread(secrets_manager.cleanup_chat_secrets, chat_id)
+        info = await asyncio.to_thread(get_secrets_manager().cleanup_chat_secrets, chat_id)
         return JSONResponse(status_code=200, content=info)
     except Exception as e:
         logger.error("Failed to get chat cleanup info: %s", type(e).__name__)
@@ -1111,7 +1089,7 @@ async def delete_chat_secrets(
     await check_rate_limit(http_request)
     try:
         # Issue #666: Wrap blocking file I/O in asyncio.to_thread
-        result = await asyncio.to_thread(secrets_manager.delete_chat_secrets, chat_id, secret_ids)
+        result = await asyncio.to_thread(get_secrets_manager().delete_chat_secrets, chat_id, secret_ids)
         deleted_ids = [s.get("id", "unknown") for s in result.get("deleted_secrets", [])]
         await audit_secret_op(
             "BULK_DELETE",

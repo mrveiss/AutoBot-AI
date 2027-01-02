@@ -136,6 +136,6 @@ def test_scan_pending_set_builds_fact_keys() -> None:
 def test_mark_complete_srems_from_pending_set() -> None:
     v = BackgroundVectorizer()
     kb = _make_kb()
-    kb._fake_redis.hset = AsyncMock()
+    kb._fake_redis.eval = AsyncMock()
     _run(v._mark_vectorization_complete(kb, "fact:z"))
     kb._fake_redis.srem.assert_awaited_once_with(PENDING_SET_KEY, "z")

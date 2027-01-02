@@ -103,6 +103,27 @@ def _state_key(workflow_id: str) -> str:
     return f"{REDIS_KEY.NAMESPACE}:workflow:state:{workflow_id}"
 
 
+class WorkflowStateStoreUnavailable(RuntimeError):
+    """No Redis client, so workflow state can be neither read nor saved (#15012)."""
+
+
+def _apply_transition(
+    state: AutomationWorkflowState,
+    to_phase: str,
+    active_service: str | None,
+    step_id: str | None,
+    error: str | None,
+) -> None:
+    state.current_step = to_phase
+    state.active_service = active_service or route_automation_next(state)
+    if step_id:
+        state.steps_completed.append(step_id)
+    if error:
+        state.errors.append(error)
+    if to_phase in (WorkflowPhase.COMPLETE.value, WorkflowPhase.FAILED.value):
+        state.done = True
+
+
 # ------------------------------------------------------------------
 # State Machine (persistence + transitions)
 # ------------------------------------------------------------------
@@ -156,40 +177,24 @@ class AutomationWorkflowStateMachine(AsyncRedisClientMixin):
         step_id: str | None = None,
         error: str | None = None,
     ) -> AutomationWorkflowState:
-        """Move *state* to *to_phase*, updating active service.
+        """Return *state* moved to *to_phase*, once that move is saved.
 
+        *state* itself is not changed, so a move that could not be saved is
+        never read as made (#15012).
         If *step_id* is given it is appended to ``steps_completed``.
         If *error* is given it is appended to ``errors``.
         """
-        from_phase = state.current_step
-        state.current_step = to_phase
-
-        if active_service:
-            state.active_service = active_service
-        else:
-            state.active_service = route_automation_next(state)
-
-        if step_id:
-            state.steps_completed.append(step_id)
-
-        if error:
-            state.errors.append(error)
-
-        if to_phase in (
-            WorkflowPhase.COMPLETE.value,
-            WorkflowPhase.FAILED.value,
-        ):
-            state.done = True
-
-        await self._persist(state)
-        await self._log_transition(state, from_phase, to_phase)
-        return state
+        moved = state.model_copy(deep=True)
+        _apply_transition(moved, to_phase, active_service, step_id, error)
+        await self._persist(moved)
+        await self._log_transition(moved, state.current_step, to_phase)
+        return moved
 
     # -- Load ----------------------------------------------------------
 
     async def load(self, workflow_id: str) -> AutomationWorkflowState | None:
         """Load workflow state from Redis."""
-        redis = await self._get_redis()
+        redis = await self._state_store()
         raw = await redis.get(_state_key(workflow_id))
         if raw is None:
             return None
@@ -200,13 +205,19 @@ class AutomationWorkflowStateMachine(AsyncRedisClientMixin):
 
     async def delete(self, workflow_id: str) -> None:
         """Remove workflow state from Redis."""
-        redis = await self._get_redis()
+        redis = await self._state_store()
         await redis.delete(_state_key(workflow_id))
 
     # -- Internal helpers ----------------------------------------------
 
-    async def _persist(self, state: AutomationWorkflowState) -> None:
+    async def _state_store(self) -> Any:
         redis = await self._get_redis()
+        if redis is None:
+            raise WorkflowStateStoreUnavailable("workflow state store is unavailable: no Redis client")
+        return redis
+
+    async def _persist(self, state: AutomationWorkflowState) -> None:
+        redis = await self._state_store()
         await redis.set(
             _state_key(state.workflow_id),
             state.model_dump_json(),
