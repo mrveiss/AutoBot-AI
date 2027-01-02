@@ -5413,5 +5413,12 @@
     "requester": {
       "named": "{id} (dēvē sevi: {name})"
     }
+  },
+  "autoResearch": {
+    "errors": {
+      "decisionClosed": "Šī pieprasījuma termiņš ir beidzies vai par to jau ir izlemts. Saraksts ir atjaunināts.",
+      "decisionRefused": "Jums nav atļauts lemt par šo pieprasījumu.",
+      "decisionFailed": "Lēmumu neizdevās saglabāt."
+    }
   }
 }

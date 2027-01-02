@@ -63,7 +63,6 @@ RECORDED = {
     "views/BusinessIntelligenceView.vue": _REFUSED,
     "views/ErrorMonitoringView.vue": _REFUSED,
     "views/EvolutionView.vue": _REFUSED,
-    "views/ExperimentDashboard.vue": _REFUSED,
 }
 
 _REGISTERED_BY_A_CALL = "registered by a call, not by a decorator"

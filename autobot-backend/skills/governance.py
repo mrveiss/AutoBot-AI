@@ -6,10 +6,9 @@
 Skill Governance Engine (Phase 6)
 
 Enforces FULL_AUTO / SEMI_AUTO / LOCKED modes for skill activation.
-Creates approval records and notifies SLM admin via Redis pub/sub.
+A request that needs a person is a row of the approval record (``skills/approval_rows.py``).
 """
 
-import json
 import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -21,7 +20,6 @@ if TYPE_CHECKING:
     pass  # future typing-only imports
 
 logger = get_logger(__name__)
-REDIS_APPROVAL_CHANNEL = "skills:approvals:pending"
 
 
 @dataclass
@@ -90,16 +88,10 @@ class GovernanceEngine:
         reason: str,
         skill_id: str | None = None,
     ) -> ActivationResult:
-        """Create approval record in DB and notify admin (SEMI_AUTO mode).
-
-        Persists a SkillApproval row so the SLM Approvals tab shows pending
-        requests even after a page reload.  Redis pub/sub is still published
-        for real-time notification.
-        """
+        """File the pending request in the approval record (SEMI_AUTO mode)."""
         approval_id = str(uuid.uuid4())
         resolved_skill_id = skill_id or skill_name
-        await _persist_approval(approval_id, resolved_skill_id, requested_by, reason)
-        await self._notify_admin(skill_name, approval_id, requested_by, reason)
+        await _persist_approval(approval_id, resolved_skill_id, requested_by, reason, skill_name=skill_name)
         return ActivationResult(
             approved=False,
             requires_human_review=True,
@@ -107,39 +99,14 @@ class GovernanceEngine:
             reason="pending admin approval",
         )
 
-    @staticmethod
-    async def _notify_admin(skill_name: str, approval_id: str, requested_by: str, reason: str) -> None:
-        """Publish pending approval to Redis for SLM dashboard notification."""
-        try:
-            from autobot_shared.redis_client import get_async_redis_client
 
-            redis = await get_async_redis_client(database="main")
-            await redis.publish(
-                REDIS_APPROVAL_CHANNEL,
-                json.dumps(
-                    {
-                        "skill_name": skill_name,
-                        "approval_id": approval_id,
-                        "requested_by": requested_by,
-                        "reason": reason,
-                    }
-                ),
-            )
-        except Exception as exc:
-            logger.warning("Failed to notify admin of skill approval: %s", exc)
+async def _persist_approval(
+    approval_id: str, skill_id: str, requested_by: str, reason: str, *, skill_name: str | None = None
+) -> None:
+    """Write the row of the approval record; a failed write raises, so no caller gets an id without a row (#8734)."""
+    from skills.approval_rows import file_skill_approval
 
-
-async def _persist_approval(approval_id: str, skill_id: str, requested_by: str, reason: str) -> None:
-    """Write a SkillApproval row to the skills DB; a failed write raises, so no caller gets an id without a row (#8734).
-
-    Helper for GovernanceEngine._create_pending_approval (Issue #951).
-    """
-    from skills.db import skills_session_context
-    from skills.models import SkillApproval
-
-    async with skills_session_context() as session:
-        session.add(SkillApproval(id=approval_id, skill_id=skill_id, requested_by=requested_by, reason=reason))
-    logger.debug("SkillApproval %s persisted to DB", approval_id)
+    await file_skill_approval(approval_id, skill_id, requested_by, reason, skill_name=skill_name)
 
 
 def _locked_result() -> ActivationResult:

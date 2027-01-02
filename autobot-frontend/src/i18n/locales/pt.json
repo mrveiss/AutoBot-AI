@@ -5756,5 +5756,12 @@
     "requester": {
       "named": "{id} (identifica-se como: {name})"
     }
+  },
+  "autoResearch": {
+    "errors": {
+      "decisionClosed": "Este pedido expirou ou já foi decidido. A lista foi atualizada.",
+      "decisionRefused": "Não tem permissão para decidir este pedido.",
+      "decisionFailed": "Não foi possível registar a decisão."
+    }
   }
 }

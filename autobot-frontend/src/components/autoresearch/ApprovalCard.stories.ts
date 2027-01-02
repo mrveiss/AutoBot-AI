@@ -12,7 +12,7 @@ const meta = {
   argTypes: {
     approval: {
       control: 'object',
-      description: 'Approval details object containing session/experiment IDs and optional metrics',
+      description: 'The approval record id, its risk tier and optional metrics',
     },
   },
 } as Meta<typeof ApprovalCard>
@@ -24,10 +24,8 @@ type Story = StoryObj<Record<string, unknown>>
 export const WithMetrics: Story = {
   args: {
     approval: {
-      sessionId: 'session-abc-123',
-      experimentId: 'exp-xyz-456',
-      topic: 'Learning rate schedule',
-      iteration: 3,
+      id: 'approval-exp-xyz-456',
+      riskTier: 'medium',
       metrics: {
         baseline_val_bpb: 2.4812,
         result_val_bpb: 2.3956,
@@ -41,9 +39,8 @@ export const WithMetrics: Story = {
 export const WithoutMetrics: Story = {
   args: {
     approval: {
-      sessionId: 'session-def-789',
-      experimentId: 'exp-uvw-012',
-      topic: 'Batch size experiment',
+      id: 'approval-exp-uvw-012',
+      riskTier: 'medium',
     },
   },
 }
@@ -51,9 +48,8 @@ export const WithoutMetrics: Story = {
 export const NegativeImprovement: Story = {
   args: {
     approval: {
-      sessionId: 'session-ghi-345',
-      experimentId: 'exp-rst-678',
-      iteration: 1,
+      id: 'approval-exp-rst-678',
+      riskTier: 'medium',
       metrics: {
         baseline_val_bpb: 2.3956,
         result_val_bpb: 2.5100,
@@ -67,8 +63,8 @@ export const NegativeImprovement: Story = {
 export const MinimalData: Story = {
   args: {
     approval: {
-      sessionId: 'session-min-001',
-      experimentId: 'exp-min-001',
+      id: 'approval-exp-min-001',
+      riskTier: 'medium',
     },
   },
 }
@@ -76,10 +72,8 @@ export const MinimalData: Story = {
 export const HighImprovement: Story = {
   args: {
     approval: {
-      sessionId: 'session-high-999',
-      experimentId: 'exp-high-999',
-      topic: 'Warmup steps tuning',
-      iteration: 7,
+      id: 'approval-exp-high-999',
+      riskTier: 'medium',
       metrics: {
         baseline_val_bpb: 3.1200,
         result_val_bpb: 2.7640,

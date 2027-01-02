@@ -5393,5 +5393,12 @@
     "requester": {
       "named": "{id} (przedstawia się jako: {name})"
     }
+  },
+  "autoResearch": {
+    "errors": {
+      "decisionClosed": "Ta prośba wygasła lub została już rozstrzygnięta. Lista została zaktualizowana.",
+      "decisionRefused": "Nie masz uprawnień do rozstrzygnięcia tej prośby.",
+      "decisionFailed": "Nie udało się zapisać decyzji."
+    }
   }
 }
