@@ -36,7 +36,7 @@ import { useDeclarationPages } from './useDeclarationPages'
 import { loadProjectRoot } from './projectRoot'
 import { useRunState } from './useRunState'
 import { useStaleResults } from './useStaleResults'
-import { followGoingRun } from './resultTimes'
+import { followGoingRun, noteIndexRunTime } from './resultTimes'
 import { readDependencyRun, type DependencyExport } from './resultExports'
 import { readImportTree } from './importTreeTotal'
 import { runTimed } from '@/composables/api/useTimedNotify'
@@ -157,7 +157,7 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
       scopeToSource: true, requireSource: true,
       label: 'Chart data endpoint',
       pickData: (raw) =>
-        raw.status === 'success' && raw.chart_data ? raw.chart_data : null,
+        raw.status === 'success' && raw.chart_data ? noteIndexRunTime(raw.chart_data, raw) : null,
       onSuccess: (d) =>
         logger.debug('Chart data loaded:', {
           problemTypes: d.problem_types?.length || 0,
@@ -240,7 +240,7 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
       scopeToSource: true, requireSource: true,
       label: 'Hardcodes endpoint',
       pickData: (raw) => (raw.status === 'success' || raw.status === 'no_data' ? raw.hardcodes ?? [] : null),
-      onSuccess: (d) => { hardcodeAnalysis.value = d },
+      onSuccess: (d, raw) => { hardcodeAnalysis.value = noteIndexRunTime(d, raw) },
     },
     { withSourceId },
   )
@@ -262,7 +262,7 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
       label: 'Stats endpoint',
       pickData: (raw) =>
         raw.status === 'success' && raw.stats ? raw.stats : null,
-      onSuccess: (d, raw, forSource) => { if (forSource === deps.sourceIdParam.value) codebaseStats.value = d; runState.applyRunFields(raw, forSource) },
+      onSuccess: (d, raw, forSource) => { if (forSource === deps.sourceIdParam.value) codebaseStats.value = noteIndexRunTime(d, raw); runState.applyRunFields(raw, forSource) },
       onNoData: () => {
         codebaseStats.value = null
         logger.debug('No codebase stats - run indexing first')
@@ -281,7 +281,7 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
       scopeToSource: true, requireSource: true,
       label: 'Problems endpoint',
       pickData: (raw) => (raw.status === 'no_data' ? [] : raw.problems ?? []),
-      onSuccess: (d, raw, forSource) => { if (forSource === deps.sourceIdParam.value) problemsReport.value = d; runState.applyRunFields(raw, forSource) },
+      onSuccess: (d, raw, forSource) => { if (forSource === deps.sourceIdParam.value) problemsReport.value = noteIndexRunTime(d, raw); runState.applyRunFields(raw, forSource) },
     },
     { withSourceId },
   )

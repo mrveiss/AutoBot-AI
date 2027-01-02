@@ -11,6 +11,7 @@
         icon="chart-pie"
         :title="$t('analytics.codebase.stats.title')"
         :loading="statsLoading"
+        :completed-at="indexRunTime(codebaseStats)"
         :export-reason="codebaseStats ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
         @refresh="emit('refresh-stats')"
         @export="(fmt) => emit('export-section', 'statistics', fmt)"
@@ -47,6 +48,7 @@
         icon="chart-bar"
         :title="$t('analytics.codebase.problems.title')"
         :loading="chartDataLoading"
+        :completed-at="indexRunTime(chartData)"
         :export-reason="chartData ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
         @refresh="emit('load-chart-data')"
         @export="(fmt) => emit('export-section', 'problem-analytics', fmt)"
@@ -203,6 +205,7 @@ import Icon from '@/components/ui/Icon.vue'
 import { computed } from 'vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
+import { indexRunTime } from '@/composables/analytics/resultTimes'
 import SectionButton from '@/components/analytics/SectionButton.vue'
 import SectionStatus from '@/components/analytics/SectionStatus.vue'
 import {

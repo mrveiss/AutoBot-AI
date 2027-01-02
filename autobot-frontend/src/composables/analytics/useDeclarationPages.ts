@@ -16,6 +16,7 @@ import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { extractErrorMessage } from '@/utils/errorExtract'
 import type { Declaration } from './analyticsTypes'
+import { noteIndexRunTime } from './resultTimes'
 
 const logger = createLogger('useDeclarationPages')
 
@@ -140,12 +141,13 @@ async function take(
   const changed = pages.runMarker.value !== null && answer.run_marker !== pages.runMarker.value
   pages.runMarker.value = answer.run_marker
   if (changed) dropRows(pages, true)
-  pages.totals.value = {
+  const totals = {
     total: answer.total_count || 0,
     functions: answer.functions || 0,
     classes: answer.classes || 0,
     variables: answer.variables || 0,
   }
+  pages.totals.value = noteIndexRunTime(totals, answer)
   // A later page of another marker is not kept: its type starts at offset 0 again.
   const first = offset === 0
   if (!changed || first) keep(pages.groups[type], offset, answer)

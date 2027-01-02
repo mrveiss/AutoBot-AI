@@ -5,6 +5,7 @@
       :title="$t('analytics.problems.title')"
       :count="problems?.length ? `(${problems.length.toLocaleString()} ${$t('analytics.problems.total')})` : ''"
       :loading="loading"
+      :completed-at="indexRunTime(problems)"
       :export-reason="problems?.length ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
       @refresh="emit('refresh')"
       @export="(fmt) => emit('export', fmt)"
@@ -110,6 +111,7 @@ import { useGroupingMemo } from '@/composables/useComputedMemo'
 import { useExpansion } from '@/composables/useExpansion'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
+import { indexRunTime } from '@/composables/analytics/resultTimes'
 import SectionStatus from '@/components/analytics/SectionStatus.vue'
 
 interface Problem {

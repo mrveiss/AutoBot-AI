@@ -5,6 +5,7 @@
       :title="$t('analytics.hardcodes.title')"
       :count="hardcodes?.length ? `(${hardcodes.length.toLocaleString()} ${$t('analytics.hardcodes.values')})` : ''"
       :loading="loading"
+      :completed-at="indexRunTime(hardcodes)"
       :export-reason="hardcodes?.length ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
       @refresh="emit('refresh')"
       @export="(fmt) => emit('export', fmt)"
@@ -114,6 +115,7 @@ import TruncationNotice from './TruncationNotice.vue'
 import { useI18n } from 'vue-i18n'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
+import { indexRunTime } from '@/composables/analytics/resultTimes'
 import SectionStatus from '@/components/analytics/SectionStatus.vue'
 import { useExpansion } from '@/composables/useExpansion'
 import type { HardcodedValue } from '@/composables/analytics/analyticsTypes'

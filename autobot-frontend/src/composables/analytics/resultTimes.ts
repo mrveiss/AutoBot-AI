@@ -8,7 +8,7 @@
  * invents a time.
  */
 
-import type { InjectionKey } from 'vue'
+import { toRaw, type InjectionKey } from 'vue'
 import type { components } from '@/types/generated/api'
 import type { StaleResultKind } from './useStaleResults'
 
@@ -29,6 +29,32 @@ export interface ResultTime {
 }
 
 export const RESULT_TIMES_KEY: InjectionKey<(key: ResultKey) => ResultTime | undefined> = Symbol('codebase-result-times')
+
+/**
+ * The one home of the time of the index run's results (#20491). It is kept beside the rows an answer
+ * carried, so rows from elsewhere, or of a run that has not completed, have none.
+ */
+const indexRunTimes = new WeakMap<object, string>()
+
+/** Note on `rows` the time of the completed run the answer `body` names; returns `rows`. */
+export function noteIndexRunTime<T extends object>(rows: T, body: unknown): T {
+  const run = (body as { run?: { status?: unknown; last_completed_at?: unknown } | null } | null)?.run
+  const at = run?.status === 'completed' ? run.last_completed_at : undefined
+  if (typeof at === 'string' && at) indexRunTimes.set(toRaw(rows), at)
+  return rows
+}
+
+/** When the run that made `rows` completed; `undefined` when that is not known. */
+export function indexRunTime(rows: object | null | undefined): string | undefined {
+  return rows ? indexRunTimes.get(toRaw(rows)) : undefined
+}
+
+/** `to`, a list made from `from`, with the time of `from`. */
+export function carryIndexRunTime<T extends object>(from: object, to: T): T {
+  const at = indexRunTime(from)
+  if (at) indexRunTimes.set(to, at)
+  return to
+}
 
 /** What a stored answer of a cached route says about its time; `undefined` when it says nothing. */
 export function cachedResultTime(body: unknown): ResultTime | undefined {

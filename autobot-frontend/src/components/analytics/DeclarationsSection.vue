@@ -6,6 +6,7 @@
       :count="total ? `(${total.toLocaleString()} ${$t('analytics.declarations.total')})` : ''"
       :state="pages.exporting.value ? $t('analytics.declarations.exporting') : ''"
       :loading="loading"
+      :completed-at="indexRunTime(pages.totals.value)"
       :export-reason="exportReason"
       @refresh="emit('refresh')"
       @export="(fmt) => emit('export', fmt)"
@@ -95,6 +96,7 @@ import { useI18n } from 'vue-i18n'
 import TruncationNotice from './TruncationNotice.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
+import { indexRunTime } from '@/composables/analytics/resultTimes'
 import SectionStatus from '@/components/analytics/SectionStatus.vue'
 import { toDeclarationPanelRows } from '@/composables/analytics/declarationPanelRows'
 import {
