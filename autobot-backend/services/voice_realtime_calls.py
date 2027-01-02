@@ -25,7 +25,7 @@ from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.leader_lease import worker_identity
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
-from autobot_shared.redis_utils import delete_if_value
+from autobot_shared.redis_utils import decode_redis_value, delete_if_value
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config
 from autobot_shared.store_authority import system_of_record
@@ -119,7 +119,7 @@ class VoiceRealtimeCalls:
         """End every call that is due."""
         redis = await self._redis()
         due = await redis.zrangebyscore(_DUE_KEY, "-inf", self._clock(), start=0, num=_SWEEP_BATCH)
-        ids = [item.decode() if isinstance(item, bytes) else item for item in due]
+        ids = [decode_redis_value(item) for item in due]
         results = await asyncio.gather(*(self._process(redis, sid) for sid in ids), return_exceptions=True)
         for session_id, result in zip(ids, results):
             if isinstance(result, Exception):
