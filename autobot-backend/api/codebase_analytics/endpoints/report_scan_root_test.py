@@ -21,7 +21,6 @@ _SCANNERS = (
     "_get_duplicate_analysis",
     "_get_api_endpoint_analysis",
     "_get_bug_prediction",
-    "_get_cross_language_analysis",
 )
 
 

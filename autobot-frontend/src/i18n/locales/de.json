@@ -1092,7 +1092,12 @@
         "dryViolation": "DRY-Verstoß",
         "semanticPatternMatches": "Semantische Musterübereinstimmungen",
         "aiDetected": "KI erkannt",
-        "noData": "Keine sprachübergreifenden Analysedaten. Klicken Sie zur Analyse auf „Vollständiger Scan“."
+        "noData": "Keine sprachübergreifenden Analysedaten. Klicken Sie zur Analyse auf „Vollständiger Scan“.",
+        "scanFailed": "Die sprachübergreifende Analyse ist fehlgeschlagen.",
+        "scanLost": "Der Stand der sprachübergreifenden Analyse ist unbekannt: Ihr Status konnte nicht gefunden oder gelesen werden. Möglicherweise läuft sie noch.",
+        "scanUnfinished": "Die letzte sprachübergreifende Analyse wurde nicht abgeschlossen. Sie wurde angehalten oder ging verloren.",
+        "incomplete": "Der semantische Vergleich ist unvollständig: {reasons}",
+        "sectionUnread": "„{section}“ konnte nicht gelesen werden."
       },
       "bugPrediction": {
         "title": "Fehlervorhersageanalyse",

@@ -361,4 +361,14 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         "by design: it means nothing once the run ends, and expires after "
         "AUTOBOT_TRANSCRIBER_PROGRESS_TTL_SECONDS.",
     ),
+    "cross_language_runs": Concept(
+        name="cross_language_runs",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/utils/cross_language_runs.py",),
+        rebuilt_by="Running the cross-language analysis again writes the task record, the marks and the result.",
+        note="Deliberate exception (#22612). Which source a task belongs to, whether its result was published and "
+        "how the last run ended, each kept for 24 hours. The findings are derived from the source tree. The "
+        "latest-task pointer is written through utils/celery_task_status.py, which other analyses share.",
+    ),
 }

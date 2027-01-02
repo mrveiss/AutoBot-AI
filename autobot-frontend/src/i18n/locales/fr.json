@@ -1088,7 +1088,12 @@
         "dryViolation": "Violation SEC",
         "semanticPatternMatches": "Correspondances de modèles sémantiques",
         "aiDetected": "IA détectée",
-        "noData": "Aucune donnée d'analyse multilingue. Cliquez sur Analyse complète pour analyser."
+        "noData": "Aucune donnée d'analyse multilingue. Cliquez sur Analyse complète pour analyser.",
+        "scanFailed": "L'analyse inter-langages a échoué.",
+        "scanLost": "L'état de l'analyse inter-langages est inconnu : il est introuvable ou illisible. Elle est peut-être encore en cours.",
+        "scanUnfinished": "La dernière analyse inter-langages ne s'est pas terminée. Elle a été arrêtée ou perdue.",
+        "incomplete": "La comparaison sémantique est incomplète : {reasons}",
+        "sectionUnread": "Impossible de lire « {section} »."
       },
       "bugPrediction": {
         "title": "Analyse de prédiction de bogues",

@@ -1667,7 +1667,12 @@
         "dryViolation": "DRY Violation",
         "semanticPatternMatches": "Semantic Pattern Matches",
         "aiDetected": "AI Detected",
-        "noData": "No cross-language analysis data. Click Full Scan to analyze."
+        "noData": "No cross-language analysis data. Click Full Scan to analyze.",
+        "scanFailed": "The cross-language analysis failed.",
+        "scanLost": "The state of the cross-language analysis is not known: its status could not be found or read. It may still be running.",
+        "scanUnfinished": "The last cross-language analysis did not finish. It was stopped or lost.",
+        "incomplete": "The semantic comparison is incomplete: {reasons}",
+        "sectionUnread": "\"{section}\" could not be read."
       },
       "bugPrediction": {
         "title": "Bug Prediction Analysis",
