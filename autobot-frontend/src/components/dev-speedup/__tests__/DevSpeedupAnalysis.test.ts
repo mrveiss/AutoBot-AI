@@ -6,7 +6,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { HttpError } from '@autobot/ui'
-import i18n from '@/i18n'
+import i18n, { loadLocaleMessages } from '@/i18n'
 
 const call = vi.hoisted(() => vi.fn())
 vi.mock('@/utils/ApiClient', () => ({ default: { call } }))
@@ -44,7 +44,8 @@ async function runDeadCode(answer: unknown) {
 }
 
 describe('DevSpeedupAnalysis', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await loadLocaleMessages('en')
     call.mockReset()
   })
 
