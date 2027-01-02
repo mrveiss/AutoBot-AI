@@ -405,6 +405,20 @@
         state: present
         update_cache: true
 
+    # The interpreter role installs its packages only on a node without the interpreter. The worker's
+    # source builds need the headers on every node, so the same list is made sure of here.
+    - name: Install the Python interpreter for NPU Worker
+      ansible.builtin.include_role:
+        name: python_interpreter
+        public: true
+        apply:
+          tags: [npu]
+
+    - name: Install the interpreter's venv module and headers for NPU Worker
+      apt:
+        name: "{{ python_interpreter_packages }}"
+        state: present
+
     - name: Copy AutoBot source code for NPU Worker
       synchronize:
         src: ${AUTOBOT_PROJECT_ROOT:-{{ autobot.base_dir }}/code_source}/

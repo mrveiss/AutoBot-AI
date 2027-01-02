@@ -364,11 +364,11 @@ def derived_bindings() -> dict[str, frozenset[str]]:
 def provisioning_shapes() -> dict[str, frozenset[str]]:
     """``environment key -> the source shapes the ansible tree fills that venv from``.
 
-    Keyed the same way `derived_bindings()` is, so a venv named two ways -- the
-    role's `{{ npu_install_dir }}/venv` and the playbook's `{{ npu_venv }}` --
-    resolves to one entry rather than to two that never meet. That collapse IS
-    the measurement: #15671 is invisible until both files are read as filling
-    the same venv.
+    Keyed the same way `derived_bindings()` is, so a venv named two ways in two
+    files -- as the NPU role and the native playbook named theirs until the
+    playbook took the role (#24343) -- resolves to one entry rather than to two
+    that never meet. That collapse IS the measurement: #15671 is invisible until
+    both files are read as filling the same venv.
     """
     shapes: dict[str, set[str]] = {}
     for path, environment, shape in _edges().sources:
