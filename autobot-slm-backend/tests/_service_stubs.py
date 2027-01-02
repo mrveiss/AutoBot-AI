@@ -18,6 +18,7 @@ import sys
 import types
 
 from autobot_shared.paths import project_root
+from autobot_shared.security import redaction
 
 _BACKEND = project_root() / "autobot-slm-backend"
 
@@ -74,6 +75,8 @@ def load_role_settings(monkeypatch) -> types.ModuleType:
     ``_union_roles``: declared then detected roles, deduped, as the real one) are stubbed here.
     """
     stub_module(monkeypatch, "autobot_shared.logging_manager", get_logger=logging.getLogger)
+    # The real one, imported above: a caller may have stubbed ``autobot_shared`` as an empty package.
+    monkeypatch.setitem(sys.modules, redaction.__name__, redaction)
     stub_module(
         monkeypatch,
         "services.ansible_secrets",
