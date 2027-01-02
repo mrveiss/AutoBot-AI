@@ -77,14 +77,28 @@ def test_both_venv_keys_hash_the_install_code() -> None:
         assert _key_gaps(_step(name), key_var) == [], name
 
 
-def _publish_steps() -> list[dict]:
-    return [s for s in _steps() if '" publish ' in str(s.get("run", "")) or " publish " in str(s.get("run", ""))]
+def _publish_steps(steps: list[dict]) -> list[dict]:
+    """The steps that run a publish, whether or not the script path before the verb is quoted."""
+    return [s for s in steps if " publish " in str(s.get("run", ""))]
+
+
+def _unguarded_publishes(steps: list[dict]) -> list[str]:
+    return [s["name"] for s in _publish_steps(steps) if "inputs.trusted == 'true'" not in str(s.get("if", ""))]
+
+
+@pytest.mark.parametrize(
+    "command", ['bash "$HOST_CACHE" publish slm k', "bash scripts/ci/host_venv_cache.sh publish k"]
+)
+@pytest.mark.parametrize(
+    ("condition", "unguarded"), [("inputs.trusted == 'true'", []), ("always()", ["p"])], ids=["guarded", "unguarded"]
+)
+def test_the_unguarded_publish_detector(command: str, condition: str, unguarded: list[str]) -> None:
+    assert _unguarded_publishes([{"name": "p", "if": condition, "run": command}]) == unguarded
 
 
 def test_every_host_publish_step_is_gated_on_the_trusted_input() -> None:
-    publishing = _publish_steps()
-    assert len(publishing) >= 2, "the population (backend and SLM publish steps) must not read as empty"
-    assert [s["name"] for s in publishing if "inputs.trusted == 'true'" not in s["if"]] == []
+    assert len(_publish_steps(_steps())) >= 2, "the population (backend and SLM publish steps) must not read as empty"
+    assert _unguarded_publishes(_steps()) == []
 
 
 def _trust_expression() -> str:
@@ -161,6 +175,7 @@ _OWN_ROUTING = (
 #: Pool-capable callers that stay outside the publish path, each with why.
 _UNLOCKED_BY_DESIGN = {
     ("_gate-security.yml", "dependency-security"): "the audit venv: its own kind and key, one caller per run",
+    ("built-glob-guards.yml", "built-glob-guards"): _OWN_ROUTING,
     ("auto-fix-generated-types.yml", "autofix-types"): (
         "runs after run-generated-types fails: its backend job published the key if it got past setup, "
         "but on an SLM-only change that job is skipped, so this one can build its own copy"
@@ -220,3 +235,25 @@ def test_the_script_header_states_the_publish_boundary_the_action_enforces() -> 
     header = "".join(_SCRIPT.read_text(encoding="utf-8").splitlines(keepends=True)[:40])
     assert "publishes only from push-to-main and merge_group" not in header
     assert "same-repo workflow_dispatch" in header and "never a pull_request" in header.replace("\n# ", " ")
+
+
+def test_the_quality_tools_venv_is_published_only_by_a_trusted_run() -> None:
+    action = yaml.safe_load((_ROOT / ".github/actions/quality-tools-venv/action.yml").read_text(encoding="utf-8"))
+    assert action["inputs"]["trusted"]["default"] == "false"
+    steps = action["runs"]["steps"]
+    assert _publish_steps(steps), "the population (publish steps) must not read as empty"
+    assert _unguarded_publishes(steps) == []
+    gate = yaml.safe_load((_ROOT / ".github/workflows/_gate-code-quality.yml").read_text(encoding="utf-8"))
+    uses = [
+        s
+        for job in gate["jobs"].values()
+        for s in job.get("steps") or []
+        if str(s.get("uses", "")).endswith("quality-tools-venv")
+    ]
+    assert uses and {str(s["with"].get("trusted")) for s in uses} == {_INPUT}
+    (call,) = [
+        j
+        for j in yaml.safe_load(_CI.read_text(encoding="utf-8"))["jobs"].values()
+        if str(j.get("uses", "")).endswith("_gate-code-quality.yml")
+    ]
+    assert call["with"]["trusted"] == _VERDICT

@@ -339,7 +339,7 @@ class AutomatedTestingSuite:
         try:
             url = f"{self.backend_url}{endpoint}"
             timeout = aiohttp.ClientTimeout(total=10)
-            async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with aiohttp.ClientSession(timeout=timeout) as session:  # raw-session: one-shot, times the connect
                 async with session.get(url) as response:
                     await response.text()  # Consume response
                     duration = time.time() - start_time

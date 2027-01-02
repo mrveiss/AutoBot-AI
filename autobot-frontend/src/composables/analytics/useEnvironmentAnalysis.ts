@@ -27,6 +27,7 @@ const logger = createLogger('useEnvironmentAnalysis')
 interface EnvAnalysisRaw {
   status: string
   total_hardcoded_values?: number
+  message?: string
   high_priority_count?: number
   recommendations_count?: number
   categories?: Record<string, number>
@@ -80,6 +81,10 @@ export function useEnvironmentAnalysis(
           )
           return null
         }
+        // #17629: a failed or timed-out analysis is an error to show, not "no data".
+        if (raw.status === 'error' || raw.status === 'partial') {
+          throw new Error(raw.message || `Environment analysis ${raw.status}`)
+        }
         if (raw.status !== 'success') return null
         return {
           total_hardcoded_values: raw.total_hardcoded_values ?? 0,
@@ -90,6 +95,11 @@ export function useEnvironmentAnalysis(
           hardcoded_values: (raw.hardcoded_values ?? []) as EnvironmentAnalysisResult['hardcoded_values'],
           recommendations: (raw.recommendations ?? []) as EnvironmentAnalysisResult['recommendations'],
         }
+      },
+      // #17629: a refusal names its reason in the body (503: the analyzer is not available).
+      onResponse: async (response) => {
+        const body = (await response.json().catch(() => null)) as EnvAnalysisRaw | null
+        return body?.message
       },
       onSuccess: (_data, raw) => {
         if (raw.llm_filtering) {

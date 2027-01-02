@@ -45,7 +45,7 @@ async def _paired_worker_origins() -> List[str]:
     """Paired workers are internal origins, or the egress guard would refuse all but the configured one."""
     from services import npu_worker_manager
 
-    manager = npu_worker_manager._worker_manager
+    manager = npu_worker_manager.get_worker_manager.peek()
     return [] if manager is None else [w.config.url for w in await manager.get_healthy_workers_sorted()]
 
 
@@ -62,7 +62,7 @@ async def npu_worker_urls(configured_url: str) -> List[str]:
     from services import npu_worker_manager
 
     configured_url = configured_url.rstrip("/")
-    manager = npu_worker_manager._worker_manager
+    manager = npu_worker_manager.get_worker_manager.peek()
     if manager is None:
         return [configured_url]
     try:
@@ -110,8 +110,11 @@ async def post_inference_with_failover(
     for url, left in worker_attempts(await npu_worker_urls(configured_url), timeout_seconds):
         try:
             result = await _post_inference(url, request_data, left)
-            if request_data.get("task_type") == "embedding_generation" and result.get("mock") is not False:
-                raise RuntimeError("NPU worker returned a mock embedding or did not confirm its origin")
+            if (
+                request_data.get("task_type") in ("embedding_generation", "semantic_search")
+                and result.get("mock") is not False
+            ):
+                raise RuntimeError("NPU worker returned made-up vectors or did not confirm their origin")
             return result
         except Exception as exc:
             logger.warning("NPU worker %s failed: %s", url, exc)

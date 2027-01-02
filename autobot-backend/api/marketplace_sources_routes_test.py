@@ -61,8 +61,8 @@ def test_plugin_manager_wildcard_still_present():
     still exists — we did NOT fix the collision by removing the wildcard
     side, only by relocating marketplace_sources off the conflicting prefix.
     """
-    pytest.importorskip("plugin_manager")
-    from plugin_manager import router
+    pytest.importorskip("api.plugins")
+    from api.plugins import router
 
     paths = _registered_paths(router)
     assert any("/plugins/{plugin_name}" in p for p in paths), (

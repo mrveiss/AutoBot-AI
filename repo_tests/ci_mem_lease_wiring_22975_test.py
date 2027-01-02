@@ -17,7 +17,13 @@ _WF = repo_root() / ".github" / "workflows"
 _ACQUIRE = "Lease memory on the shared host (#22975)"
 _RELEASE = "Release the memory lease (#22975)"
 _SELF_HOSTED = "${{ runner.environment == 'self-hosted' }}"
-_SETTINGS = ("CI_MEM_POOL_MB", "CI_MEM_LEASE_POLL_S", "CI_MEM_LEASE_TIMEOUT_S", "CI_MEM_LEASE_MAX_AGE_S")
+_SETTINGS = (
+    "CI_MEM_POOL_MB",
+    "CI_MEM_LEASE_POLL_S",
+    "CI_MEM_LEASE_TIMEOUT_S",
+    "CI_MEM_LEASE_MAX_AGE_S",
+    "CI_MEM_PEAK_POLL_S",
+)
 #: the longest a job may wait for a lease (CI_MEM_LEASE_TIMEOUT_S default, minutes); the job budget adds it to the work bound
 _WAIT_MIN = 60
 #: (workflow, job, per-job MB variable, repository-variable default, work bound in minutes)

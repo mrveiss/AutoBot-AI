@@ -8,7 +8,6 @@ Code analysis functions for codebase analytics
 
 import ast
 import asyncio
-import json
 import re
 import threading
 from pathlib import Path
@@ -21,10 +20,12 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.missing_dep import optional_import
 from autobot_shared.status_enums import Severity
 from constants.network_constants import NetworkConstants
+from llm_shared.json_utils import extract_json_object
 from llm_shared.types import LLMType
 from services.llm_service import get_llm_service
 from type_defs.common import Metadata
 
+from .anti_pattern_instance import codebase_anti_pattern_detector
 from .bug_prediction_scope import run_bug_prediction_reporting
 from .problem_dedup import dedupe_same_location_problems
 
@@ -43,7 +44,6 @@ PerformanceAnalyzer = _pa["PerformanceAnalyzer"]  # type: ignore[assignment]
 _analyzers_available = bool(AntiPatternDetector)
 if not _analyzers_available:
     logger.warning("Code intelligence analyzers not available: %s", AntiPatternDetector)
-_anti_pattern_detector = None if _analyzers_available else AntiPatternDetector  # type: ignore[assignment]
 _performance_analyzer = None if _analyzers_available else PerformanceAnalyzer  # type: ignore[assignment]
 
 
@@ -943,16 +943,9 @@ def _run_anti_pattern_analysis(file_path: str) -> List[Dict]:
     """Run anti-pattern detection (Issue #398: extracted, Issue #662: thread-safe)."""
     if not _analyzers_available:
         return []
-    global _anti_pattern_detector
-
     problems = []
     try:
-        if _anti_pattern_detector is None:
-            with _analyzers_lock:
-                # Double-check after acquiring lock
-                if _anti_pattern_detector is None:
-                    _anti_pattern_detector = AntiPatternDetector()
-        result = _anti_pattern_detector.analyze_file(file_path)
+        result = codebase_anti_pattern_detector().analyze_file(file_path)
         # #6757: key is "anti_patterns" (list of dicts from .to_dict()); not
         # "patterns" (old wrong key) and not AntiPatternResult objects.
         for pattern in result.get("anti_patterns", []):
@@ -980,7 +973,6 @@ def _run_performance_analysis(file_path: str) -> List[Dict]:
     try:
         if _performance_analyzer is None:
             with _analyzers_lock:
-                # Double-check after acquiring lock
                 if _performance_analyzer is None:
                     _performance_analyzer = PerformanceAnalyzer()
         perf_issues = _performance_analyzer.analyze_file(file_path)
@@ -992,6 +984,7 @@ def _run_performance_analysis(file_path: str) -> List[Dict]:
                     "line": issue.line_start,
                     "description": issue.description,
                     "suggestion": issue.recommendation,
+                    **({} if issue.column is None else {"column": issue.column}),
                 }
             )
     except Exception as e:
@@ -1224,7 +1217,7 @@ def _extract_imports_from_node(node: ast.AST) -> List[str]:
     if isinstance(node, ast.Import):
         return [alias.name for alias in node.names]
     elif isinstance(node, ast.ImportFrom):
-        return [node.module or ""]
+        return [f"{'.' * node.level}{node.module or ''}:{alias.name}" for alias in node.names]  # #24541
     return []
 
 
@@ -1289,13 +1282,8 @@ def _analyze_content_lines(content: str, file_path: str) -> Tuple[List[Dict], Li
 
 def _parse_llm_json_response(result_text: str) -> Dict | None:
     """Parse JSON from LLM response text (Issue #398: extracted)."""
-    if result_text.startswith("{") and result_text.endswith("}"):
-        return json.loads(result_text)
-    # Try to find JSON object in response
-    json_match = _JSON_OBJECT_RE.search(result_text)
-    if json_match:
-        return json.loads(json_match.group())
-    return None
+    json_match = _JSON_OBJECT_RE.search(result_text)  # the object may stand in prose
+    return extract_json_object(json_match.group()) if json_match else None
 
 
 async def detect_hardcodes_and_debt_with_llm(

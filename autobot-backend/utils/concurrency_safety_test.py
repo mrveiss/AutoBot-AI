@@ -293,15 +293,19 @@ class TestChatSaveRace:
             for i in range(500)
         ]
 
-        start_time = time.time()
-        merged = await merge_messages(existing, new)
-        elapsed = time.time() - start_time
+        # The merge does no I/O, so its cost is the CPU time of this thread. The wall clock would also charge it for
+        # what else the machine runs (#15720, as in a2a/pii_pipeline_test.py); the best of five leaves out a pause.
+        costs = []
+        for _ in range(5):
+            started = time.thread_time()
+            merged = await merge_messages(existing, new)
+            costs.append(time.thread_time() - started)
 
         # Verify correctness
         assert len(merged) == 1500  # 1000 unique + 500 new
 
         # Verify performance (<50ms for 2000 message merge)
-        assert elapsed < 0.05, f"Merge took {elapsed:.3f}s, expected <0.05s"
+        assert min(costs) < 0.05, f"Merge took {min(costs):.3f}s of CPU time, expected <0.05s"
 
 
 # Test Integration: All Fixes Working Together

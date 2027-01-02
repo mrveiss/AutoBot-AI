@@ -41,6 +41,14 @@ async def test_equivalent_to_pattern_filter():
 
 
 @pytest.mark.asyncio
+async def test_any_key_stops_at_the_first_match():
+    r = CountingRedis(FIXTURE)
+    assert await redis_scan.any_key(r, "doc:*") is True
+    assert r.scan_calls == 1  # the whole walk takes two
+    assert await redis_scan.any_key(r, "absent:*") is False
+
+
+@pytest.mark.asyncio
 async def test_walk_is_two_calls_not_hundreds():
     # Breaks if `count=REDIS_SCAN_COUNT` is dropped from scan_iter: the default of 10
     # would make ceil(1610/10) = 161 calls per walk.

@@ -40,7 +40,7 @@ class PersistStrategy(Enum):
     """Controls which storage backend(s) receive the event."""
 
     MEMORY = "memory"  # LiveEventManager only: the channel's connected clients
-    BOTH = "both"  # EventManager and LiveEventManager: in-process listeners and the channel's clients
+    BOTH = "both"  # EventManager and LiveEventManager: persistence hook, in-process listeners, the channel's clients
     REDIS = "redis"  # LiveEventManager, durable: the channel's clients and its Redis replay window
 
 
@@ -103,16 +103,6 @@ class EventBus:
     def unsubscribe(self, event_type: str, listener: Callable[[Dict[str, Any]], Awaitable[None]]) -> None:
         """Unsubscribe a listener from EventManager events."""
         get_event_manager().unsubscribe(event_type, listener)
-
-    def register_ws_broadcast(
-        self, callback: Callable[[Dict[str, Any]], Awaitable[None]], close: Callable[..., Awaitable[None]] | None = None
-    ) -> None:
-        """Register one connection's broadcast callback (#14814); *close* runs when it is dropped (#23255)."""
-        get_event_manager().register_websocket_broadcast(callback, close)
-
-    def unregister_ws_broadcast(self, callback: Callable[[Dict[str, Any]], Awaitable[None]]) -> None:
-        """Unregister one connection's broadcast callback, leaving others intact (#14814)."""
-        get_event_manager().unregister_websocket_broadcast(callback)
 
     def register_persistence_hook(self, hook: Callable[[Dict[str, Any]], Awaitable[None]] | None) -> None:
         """Register the hook that durably records every published event (#14814)."""

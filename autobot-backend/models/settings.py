@@ -93,7 +93,7 @@ CONSOLIDATED_INTO = {
     "llm.openai_model": "autobot_shared.ssot_config.LLMConfig.default_model",
     "llm.huggingface_api_key": "autobot_shared.ssot_config.MiscConfig.huggingface_api_token",
     "llm.huggingface_model": "",
-    "redis.enabled": "autobot_shared.ssot_config.RedisConfig.enabled",
+    "redis.enabled": "",
     "redis.host": "autobot_shared.ssot_config.VMConfig.redis",
     "redis.port": "autobot_shared.ssot_config.PortConfig.redis",
     "redis.db": "autobot_shared.redis_management.types.DATABASE_MAPPING['main']",

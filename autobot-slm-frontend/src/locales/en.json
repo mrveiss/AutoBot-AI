@@ -2900,10 +2900,13 @@
         "saved": "Configuration saved",
         "applied": "Applied to {count} node(s)",
         "applyFailed": "Apply failed",
+        "torchNotPinned": "Apply failed on {nodes}: the speech worker there does not have the pinned torch version, so nothing was installed and the running worker was left as it is. Update the node, or run a full provision of the tts-worker role, while the torch download can be reached, then apply again.",
+        "otherNodesFailed": "The apply also failed on {nodes}, for another reason.",
         "failedToLoad": "Failed to load TTS worker configuration",
         "failedToSave": "Failed to save TTS worker configuration",
         "failedToApply": "Failed to apply TTS worker configuration",
         "saveBeforeApply": "Save the configuration before applying it",
+        "savedNotApplied": "Apply failed. The switch stays as saved, it is not confirmed on the nodes, and later updates will use it. {reason}",
         "retry": "Retry",
         "dismissError": "Dismiss error"
       },

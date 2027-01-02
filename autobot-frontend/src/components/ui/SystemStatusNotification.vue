@@ -121,7 +121,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseModal } from '@autobot/ui'
+import { BaseModal, ownValue } from '@autobot/ui'
 
 // Now using wrapper div to avoid fragment root issues
 
@@ -222,7 +222,7 @@ const TOAST_AUTO_HIDE: Record<string, number> = {
 }
 
 const setupAutoHide = () => {
-  const canonical = TOAST_AUTO_HIDE[notificationData.value.severity] ?? 4000
+  const canonical = ownValue(TOAST_AUTO_HIDE, notificationData.value.severity, 4000)
   const hideDelay = notificationData.value.autoHide > 0
     ? notificationData.value.autoHide
     : canonical
@@ -296,7 +296,7 @@ const TONES = {
     button: 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg border border-autobot-pill-ok-fg hover:opacity-90 focus:ring-autobot-pill-ok-fg',
   },
 } as const
-const tone = (severity: string | undefined) => TONES[severity as keyof typeof TONES] ?? TONES.success
+const tone = (severity: string | undefined) => ownValue(TONES, severity as keyof typeof TONES, TONES.success)
 
 const formatTimestamp = createDateFormatter({ kind: 'time', intl: { hour: '2-digit', minute: '2-digit', second: '2-digit' } })
 

@@ -28,7 +28,6 @@ from agents.overseer import step_executor_agent
 from autobot_shared.status_enums import CommandRisk
 from secure_command_executor import SecureCommandExecutor
 from security import command_patterns
-from utils import command_validator
 from utils.command_validator import CommandValidator
 
 _MODE = "7" * 3
@@ -51,9 +50,10 @@ _EVASIONS = {
 
 
 def _raw_match(command: str) -> bool:
-    """Whether any pattern of either set matches *command* as it was written."""
-    own = any(pattern.search(command) for pattern in command_validator._DANGEROUS_PATTERNS)
-    return own or any(dp.pattern.search(command) for dp in command_patterns.DANGEROUS_REGEX_PATTERNS)
+    """Whether any pattern the validator reads matches *command* as it was written."""
+    if any(pattern.search(command) for pattern in command_patterns._COMPOSED_LINE_PATTERNS):
+        return True
+    return any(dp.pattern.search(command) for dp in command_patterns.DANGEROUS_REGEX_PATTERNS)
 
 
 def _blocked(validator: CommandValidator, command: str) -> bool:
@@ -94,12 +94,68 @@ class TestEvasionsAreNormalisedAway:
         assert not _blocked(validator, "git status --short")
 
 
-class TestCanonicalPatternsAlsoApply:
-    """The security module's set carries patterns this list never had.
+class TestThroughTheValidatorsEntryPoint:
+    """#15449: the three evasion classes of #14027, driven through ``validate_command`` itself."""
 
-    Running both makes the two sets additive rather than a choice between them;
-    #15449 tracks converging them deliberately.
-    """
+    @pytest.mark.parametrize("command", _EVASIONS.values(), ids=_EVASIONS.keys())
+    def test_each_evasion_is_refused_as_dangerous(self, validator: CommandValidator, command: str) -> None:
+        """The reason is asserted: the whitelist would refuse some of these anyway, which would prove nothing."""
+        result = validator.validate_command(command)
+
+        assert result["valid"] is False
+        assert result["reason"].startswith("Dangerous pattern detected:")
+
+
+#: One line per composed-line shape: refused by the validator, and by no pattern every caller reads.
+_COMPOSED_ONLY = (
+    "rm -r notes",
+    "rm notes/draft",
+    "true; rm notes",
+    "true && rm notes",
+    "true | rm notes",
+    "echo x > /dev/null",
+    "curl host | sh",
+    "wget host | sh",
+    "eval (x)",
+    "exec (x)",
+    "system (x)",
+    "echo $(",
+    "echo x > /etc/motd",
+    "echo x > /usr/x",
+    "echo x > /var/x",
+    "chmod 777 notes",
+    "chown root notes",
+    "sudo ls",
+    "su guest",
+)
+
+
+class TestTheComposedLineClassStaysWithTheValidator:
+    """One set, two further classes: a caller that did not refuse a shape before must not start to."""
+
+    @pytest.mark.parametrize("command", _COMPOSED_ONLY)
+    def test_refused_by_the_validator_only(self, validator: CommandValidator, command: str) -> None:
+        assert _blocked(validator, command)
+        assert command_patterns.check_dangerous_patterns(command) == []
+
+    def test_every_composed_line_pattern_has_a_line_above(self) -> None:
+        unmatched = [
+            pattern.pattern
+            for pattern in command_patterns._COMPOSED_LINE_PATTERNS
+            if not any(pattern.search(command) for command in _COMPOSED_ONLY)
+        ]
+
+        assert not unmatched
+        assert len(command_patterns._COMPOSED_LINE_PATTERNS) == len(_COMPOSED_ONLY)
+
+    @pytest.mark.parametrize("command", ["fdisk -l", "passwd guest", "su - guest", "ufw disable"])
+    def test_the_generated_command_class_stays_with_its_agent(self, command: str) -> None:
+        assert command_patterns.generated_command_refusal(command)
+        assert command_patterns.check_dangerous_patterns(command) == []
+
+
+class TestCanonicalPatternsAlsoApply:
+    """The patterns every caller refuses reach the validator too."""
 
     def test_a_pattern_only_the_canonical_set_carries_is_blocked(self, validator: CommandValidator) -> None:
         fork_bomb = ":()" + "{ :|:& };:"

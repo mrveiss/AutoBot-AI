@@ -18,6 +18,7 @@ from fastapi.responses import StreamingResponse
 from api.chat_response_metadata import reply_metadata_of
 from autobot_shared.category_defaults import CategoryDefaults
 from autobot_shared.error_utils import safe_http_detail
+from autobot_shared.llm_provider_names import raised_refusal
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import resolve_principal_id
 from autobot_shared.time_utils import utc_timestamp
@@ -190,7 +191,8 @@ async def _stream_chat_workflow_messages(
 
     except Exception as e:
         logger.error("[%s] Streaming error: %s", request_id, e, exc_info=True)
-        evt = {"type": "error", "content": safe_http_detail(e, "stream_error"), "request_id": request_id}
+        content = raised_refusal(e) or safe_http_detail(e, "stream_error")
+        evt = {"type": "error", "content": content, "request_id": request_id}
         yield f"data: {json.dumps(evt)}\n\n"
 
 
@@ -332,7 +334,8 @@ async def _generate_llm_stream(message, chat_history_manager, llm_service, reque
         yield _sse({"type": "error", "content": exc.message, "timestamp": utc_timestamp()})
     except Exception as e:
         logger.error("Streaming error: %s", e)
-        yield _sse({"type": "error", "content": "Error generating response", "timestamp": utc_timestamp()})
+        content = raised_refusal(e) or "Error generating response"
+        yield _sse({"type": "error", "content": content, "timestamp": utc_timestamp()})
 
 
 async def stream_chat_response(

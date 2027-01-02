@@ -5,12 +5,15 @@ import { BaseButton } from '@autobot/ui'
 // Author: mrveiss
 
 /**
- * DevSpeedupView - code templates and action history
+ * DevSpeedupView - folder analyses, search index status, code templates and action history
  * Issue #902 - Developer Speedup Tools
  * Issue #1359: i18n string extraction
  */
 
-import { ref, computed } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
+import DevSpeedupAnalysis from '@/components/dev-speedup/DevSpeedupAnalysis.vue'
+import { useSourcesListEndpoint } from '@/composables/analytics/useSourcesListEndpoint'
 import { useDevSpeedup } from '@/composables/useDevSpeedup'
 import { createLogger } from '@/utils/debugUtils'
 import Icon from '@/components/ui/Icon.vue'
@@ -23,7 +26,76 @@ const {
   isLoading,
   error,
   fetchTemplates,
+  indexStatus,
+  indexStatusError,
+  isStatusLoading,
+  fetchStatus,
+  resetStatus,
+  indexBuild,
+  buildIndex,
+  resetBuild,
 } = useDevSpeedup({ autoFetch: true })
+
+// The source list is a cheap read; the status itself is only read when asked for.
+const { sources, loadSources, loading: sourcesLoading, error: sourcesError } = useSourcesListEndpoint()
+const statusSourceId = ref('')
+watch(statusSourceId, () => {
+  resetStatus()
+  resetBuild()
+})
+onMounted(loadSources)
+
+const { t } = useI18n()
+const building = computed(() => indexBuild.value.status === 'running')
+const hasIndex = computed(() => {
+  const index = indexStatus.value?.search_index
+  return !!(index?.total_files_indexed || index?.needs_rebuild)
+})
+
+/** The status in one line: the only part of the status that is read out. */
+const statusLine = computed(() => {
+  if (isStatusLoading.value) return t('views.devSpeedup.status.running')
+  if (indexStatusError.value) return t('views.devSpeedup.status.failed')
+  const index = indexStatus.value?.search_index
+  if (!index) return t('views.devSpeedup.status.notRun')
+  if (index.needs_rebuild) return t('views.devSpeedup.status.needsRebuild')
+  if (!index.total_files_indexed) return t('views.devSpeedup.status.noFiles')
+  return t('views.devSpeedup.status.filesIndexed', { count: index.total_files_indexed })
+})
+
+/** Sources whose build gave no answer in time: it may still run, so another is not offered before a status read. */
+const maybeBuilding = ref<string[]>([])
+const awaitingStatus = computed(() => maybeBuilding.value.includes(statusSourceId.value))
+
+const buildLine = computed(() => {
+  if (awaitingStatus.value) return t('views.devSpeedup.status.buildTimedOut')
+  const build = indexBuild.value
+  if (build.status === 'idle') return ''
+  if (build.status === 'running') return t('views.devSpeedup.status.building')
+  if (build.status === 'failed') return `${t('views.devSpeedup.status.buildFailed')} ${build.message}`.trim()
+  if (build.status !== 'done') return ''
+  if (!build.indexed && build.failed) return t('views.devSpeedup.status.buildAllFailed', { failed: build.failed })
+  return t('views.devSpeedup.status.built', { indexed: build.indexed, skipped: build.skipped, failed: build.failed })
+})
+
+/** A status that was read lets a build be offered again. */
+async function handleCheck() {
+  const source = statusSourceId.value
+  await fetchStatus(source)
+  if (!indexStatus.value || !maybeBuilding.value.includes(source)) return
+  maybeBuilding.value = maybeBuilding.value.filter((id) => id !== source)
+  resetBuild()
+}
+
+/** Build, then read the status again so the page shows what is there now. */
+async function handleBuild() {
+  const source = statusSourceId.value
+  await buildIndex(source)
+  if (indexBuild.value.status === 'timeout') maybeBuilding.value = [...maybeBuilding.value, source]
+  else await fetchStatus(source)
+}
+
+const indexedLanguages = computed(() => Object.entries(indexStatus.value?.search_index.languages ?? {}))
 
 const selectedCategory = ref<string | undefined>(undefined)
 
@@ -66,9 +138,51 @@ const templateCategories = computed(() => {
       </div>
     </div>
 
-    <!-- Templates -->
     <div class="tab-content">
       <div class="tab-panel">
+        <DevSpeedupAnalysis />
+
+        <!-- Search index status of one code source -->
+        <div class="card index-status">
+          <div class="card-body">
+            <h3 class="template-name">{{ $t('views.devSpeedup.status.title') }}</h3>
+            <p class="template-desc">{{ $t('views.devSpeedup.status.description') }}</p>
+            <div class="filter-row">
+              <select v-model="statusSourceId" class="field-select filter-select" :disabled="isStatusLoading || building" :aria-label="$t('views.devSpeedup.status.source')">
+                <option value="">{{ $t('views.devSpeedup.status.chooseSource') }}</option>
+                <option v-for="source in sources" :key="source.id" :value="source.id">{{ source.name }}</option>
+              </select>
+              <BaseButton size="sm" class="status-check" :disabled="!statusSourceId || isStatusLoading || building" @click="handleCheck">{{ $t('views.devSpeedup.status.check') }}</BaseButton>
+              <BaseButton v-if="!awaitingStatus" size="sm" variant="ghost" class="index-build" :disabled="!statusSourceId || isStatusLoading || building" @click="handleBuild">
+                {{ hasIndex ? $t('views.devSpeedup.status.buildAgain') : $t('views.devSpeedup.status.build') }}
+              </BaseButton>
+            </div>
+            <p v-if="sourcesError" class="template-vars" role="alert">{{ $t('views.devSpeedup.status.sourcesFailed') }}</p>
+            <p v-else-if="!sourcesLoading && sources.length === 0" class="template-vars">{{ $t('views.devSpeedup.status.noSources') }}</p>
+            <p class="template-vars">{{ $t('views.devSpeedup.status.buildNote') }}</p>
+            <p class="template-desc build-line" aria-live="polite">{{ buildLine }}</p>
+            <p class="template-desc status-line" aria-live="polite">{{ statusLine }}</p>
+            <template v-if="!isStatusLoading">
+              <div v-if="indexStatusError" class="alert alert-error">
+                <Icon name="exclamation-circle" />
+                <div class="alert-content">
+                  <p>{{ indexStatusError }}</p>
+                </div>
+              </div>
+              <template v-else-if="indexStatus">
+                <p class="template-desc">{{ indexStatus.capabilities.npu_acceleration ? $t('views.devSpeedup.status.npuAvailable') : $t('views.devSpeedup.status.npuUnavailable') }}</p>
+                <template v-if="indexStatus.search_index.total_files_indexed">
+                  <p class="template-desc">{{ $t('views.devSpeedup.status.cachedSearches', { count: indexStatus.search_index.cache_keys ?? 0 }) }}</p>
+                  <div class="template-tags">
+                    <span v-for="[language, count] in indexedLanguages" :key="language" class="badge badge-info">{{ language }}: {{ count }}</span>
+                  </div>
+                </template>
+              </template>
+            </template>
+          </div>
+        </div>
+
+        <!-- Templates -->
         <div class="card template-filter">
           <div class="card-body filter-row">
             <select v-model="selectedCategory" class="field-select filter-select">
