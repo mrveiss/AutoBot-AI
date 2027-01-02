@@ -146,7 +146,6 @@ autobot-backend/services/github_service_credential.py	imports-api	1
 autobot-backend/services/grounded_agent.py	imports-api	1
 autobot-backend/services/grounded_agent_models.py	imports-api	1
 autobot-backend/services/heartbeat_scheduler.py	imports-module	1
-autobot-backend/services/kb_folder_watcher.py	imports-api	1
 autobot-backend/services/knowledge/code_graph_provenance.py	imports-api	1
 autobot-backend/services/knowledge/code_graph_prune.py	imports-module	1
 autobot-backend/services/knowledge/code_graph_scope.py	imports-api	1

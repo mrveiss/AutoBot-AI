@@ -61733,18 +61733,12 @@ export interface components {
             retry_count: number;
             /** Retry Delay */
             retry_delay: number;
-            /**
-             * Scope
-             * @enum {string}
-             */
-            scope: "global" | "per_host";
+            /** Scope */
+            scope: ("global" | "per_host") | null;
             /** Target Hosts */
             target_hosts?: string[];
-            /**
-             * Syslog Protocol
-             * @enum {string}
-             */
-            syslog_protocol: "udp" | "tcp" | "tcp_tls";
+            /** Syslog Protocol */
+            syslog_protocol: ("udp" | "tcp" | "tcp_tls") | null;
             /** Ssl Verify */
             ssl_verify: boolean;
             /** Ssl Ca Cert */
@@ -61878,7 +61872,7 @@ export interface components {
             /** Failed Count */
             failed_count: number;
             /** Scope */
-            scope: string;
+            scope: ("global" | "per_host") | null;
         } & {
             [key: string]: unknown;
         };

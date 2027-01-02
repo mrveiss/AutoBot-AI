@@ -107,7 +107,6 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/knowledge_vectorization_test.py": 601,
     "autobot-backend/api/llm.py": 1013,
     "autobot-backend/api/llm_optimization.py": 724,
-    "autobot-backend/api/log_forwarding.py": 756,  # #18734: one served-destination helper (777 -> 761)
     "autobot-backend/api/logs.py": 1027,
     "autobot-backend/api/mcp_registry.py": 1150,
     "autobot-backend/api/memory.py": 1512,

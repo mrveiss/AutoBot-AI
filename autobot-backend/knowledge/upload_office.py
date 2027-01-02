@@ -55,7 +55,7 @@ def extract_office_upload(filename: str, file_content: bytes, ext: str) -> str:
 
     ``DocumentParser`` reads from a path, so the bytes land in a temp file carrying the
     *verified* suffix. Runs blocking work on purpose: the caller
-    (``api.knowledge._extract_file_content``) is already off the event loop in
+    (``knowledge.upload_content.extract_file_content``) is already off the event loop in
     ``asyncio.to_thread``.
 
     Raises:
