@@ -1,0 +1,291 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""The startup documentation index run is finished by one worker, and a run cut short is taken up (#24613)."""
+
+import asyncio
+import re
+import threading
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+import pytest_asyncio
+from fakeredis import FakeRedis, FakeServer
+from fakeredis.aioredis import FakeRedis as FakeAsyncRedis
+
+from autobot_shared.eventually import eventually
+from autobot_shared.leader_lease import LeaderLease
+from knowledge.backends import InMemoryClient
+from services.knowledge import doc_index_batches
+from services.knowledge import doc_index_lease as runs
+from services.knowledge import doc_indexer
+from services.knowledge.doc_indexer import IndexResult
+
+from .test_doc_indexer import _make_service
+
+STORE = "http://chroma.example:8000"
+OTHER = "/work/tree/data/chromadb"
+
+
+class _Cut(BaseException):
+    """The run ends here, as a cancel would end it."""
+
+
+class _Embedder:
+    """Stand-in model: notes which document each batch is of; *hook* may block or end the run there."""
+
+    def __init__(self) -> None:
+        self.asked: list[str] = []
+        self.hook = lambda _name: None
+
+    def get_text_embedding_batch(self, texts: list[str]) -> list[list[float]]:
+        name = re.search(r"(doc\d|second)", " ".join(texts)).group(1)
+        self.asked.append(name)
+        self.hook(name)
+        return [[0.1] * 8 for _ in texts]
+
+
+def _cut_at(wanted: str):
+    def _hook(name: str) -> None:
+        if name == wanted:
+            raise _Cut
+
+    return _hook
+
+
+def _empty_collection():
+    return InMemoryClient().get_or_create_collection("autobot_docs")
+
+
+@pytest.fixture
+def docs(tmp_path: Path, monkeypatch) -> list[Path]:
+    (tmp_path / "docs").mkdir()
+    paths = [tmp_path / "docs" / f"doc{n}.md" for n in range(3)]
+    for n, path in enumerate(paths):
+        path.write_text("# Doc\n\n" + f"doc{n} " * 80, encoding="utf-8")
+    monkeypatch.setattr(doc_indexer, "HASH_CACHE_FILE", tmp_path / "hashes.json")
+    monkeypatch.setattr(doc_indexer, "_select_files", lambda *_a, **_k: [(str(p), 1) for p in paths])
+    return paths
+
+
+@pytest.fixture
+def indexer(docs: list[Path]):
+    service = _make_service(root_dir=docs[0].parent.parent)
+    service._llm_service, service._needs_reindex, service._store = None, False, STORE
+    service._embed_model, service._collection = _Embedder(), _empty_collection()
+    service._run_kb_synthesis = AsyncMock()
+    return service
+
+
+@pytest.fixture
+def server() -> FakeServer:
+    return FakeServer()
+
+
+@pytest_asyncio.fixture
+async def redis(server: FakeServer):
+    client = FakeAsyncRedis(server=server)
+    yield client
+    await client.aclose()
+
+
+@pytest.fixture
+def factory(redis):
+    async def _factory(**_kwargs):
+        return redis
+
+    return _factory
+
+
+@pytest.fixture(autouse=True)
+def _no_pause(monkeypatch) -> None:
+    monkeypatch.setattr(runs, "RETRY_PAUSE_S", 0)
+
+
+def _lease(factory) -> LeaderLease:
+    return LeaderLease(runs.DOC_INDEX_RUN_KEY, refresh_s=0.01, client_factory=factory)
+
+
+def _finished() -> MagicMock:
+    indexer = MagicMock()
+    indexer.index_all = AsyncMock(return_value=IndexResult(success=1))
+    return indexer
+
+
+def _hashed() -> set[str]:
+    return {path for path, value in doc_indexer._load_hash_cache().items() if value}
+
+
+async def test_a_lost_lease_is_taken_up_and_only_missing_documents_are_embedded(
+    indexer, redis, factory, server
+) -> None:
+    reached, resume = threading.Event(), threading.Event()
+    model = indexer._embed_model
+
+    def _stand_still(name: str) -> None:
+        if name == "doc1" and not reached.is_set():
+            reached.set()
+            resume.wait(5)
+
+    model.hook = _stand_still
+    running = asyncio.create_task(runs.index_until_finished(indexer, factory, _lease(factory)))
+    try:
+        assert await asyncio.to_thread(reached.wait, 5)
+        await redis.set(runs.DOC_INDEX_RUN_KEY, "another-worker")
+        seen = FakeRedis(server=server)
+        await eventually(lambda: seen.hget(runs.state_key(), "ended_at"), watch=running)
+        await redis.delete(runs.DOC_INDEX_RUN_KEY)
+        result = await asyncio.wait_for(running, timeout=5)
+    finally:
+        resume.set()
+
+    assert model.asked == ["doc0", "doc1", "doc1", "doc2"]
+    assert (result.success, result.skipped) == (2, 1)
+    assert len(_hashed()) == 3
+    status = await runs.run_status(factory)
+    assert (status["complete"], status["attempts"], status["another_attempt_follows"]) == (True, 2, False)
+
+
+async def test_a_run_that_keeps_losing_the_lease_stops_at_the_bound(redis, factory, monkeypatch) -> None:
+    monkeypatch.setattr(runs, "RUN_ATTEMPTS", 3)
+
+    async def _loses(**_kwargs):
+        await redis.delete(runs.DOC_INDEX_RUN_KEY)
+        await asyncio.Event().wait()
+
+    indexer = MagicMock()
+    indexer.index_all = AsyncMock(side_effect=_loses)
+
+    assert await asyncio.wait_for(runs.index_until_finished(indexer, factory, _lease(factory)), 5) is None
+
+    status = await runs.run_status(factory)
+    assert (indexer.index_all.await_count, status["attempts"]) == (3, 3)
+    assert (status["complete"], status["another_attempt_follows"]) == (False, False)
+    assert status["ended_at"]
+
+    later = _finished()  # another worker of the same start shares the bound
+    assert await runs.index_until_finished(later, factory) is None
+    later.index_all.assert_not_awaited()
+
+
+async def test_another_error_is_tried_again_within_the_same_bound(factory) -> None:
+    indexer = MagicMock()
+    indexer.index_all = AsyncMock(side_effect=[ConnectionError("store restarting"), IndexResult(success=1)])
+
+    result = await runs.index_until_finished(indexer, factory)
+
+    assert result.success == 1 and indexer.index_all.await_count == 2
+
+
+async def test_a_refused_run_is_not_tried_again(factory) -> None:
+    indexer = MagicMock()
+    indexer.index_all = AsyncMock(return_value=IndexResult(total_files=2, errors=["the store moved"]))
+
+    assert await runs.index_until_finished(indexer, factory) is None
+
+    status = await runs.run_status(factory)
+    assert indexer.index_all.await_count == 1
+    assert (status["complete"], status["another_attempt_follows"]) == (False, False)
+
+
+async def test_a_waiting_worker_does_nothing_once_the_holder_finished(redis, factory, server) -> None:
+    await redis.set(runs.DOC_INDEX_RUN_KEY, "another-worker")
+    indexer = _finished()
+    waiting = asyncio.create_task(runs.index_until_finished(indexer, factory))
+    await redis.hset(runs.state_key(), "complete", "1")
+
+    assert await asyncio.wait_for(waiting, 5) is None
+    indexer.index_all.assert_not_awaited()
+
+
+async def test_a_waiting_worker_takes_over_from_a_holder_that_is_gone(redis, factory) -> None:
+    await redis.set(runs.DOC_INDEX_RUN_KEY, "another-worker")
+    indexer = _finished()
+    waiting = asyncio.create_task(runs.index_until_finished(indexer, factory))
+    await redis.delete(runs.DOC_INDEX_RUN_KEY)
+
+    assert (await asyncio.wait_for(waiting, 5)).success == 1
+
+
+async def test_with_no_redis_the_run_goes_ahead() -> None:
+    async def _silent(**_kwargs):
+        return None
+
+    indexer = _finished()
+
+    assert (await runs.index_until_finished(indexer, _silent)).success == 1
+    assert await runs.run_status(_silent) is None
+
+
+async def test_the_shutdown_ends_the_run_and_releases_the_lease(redis, factory) -> None:
+    begun = asyncio.Event()
+
+    async def _never_ends(**_kwargs):
+        begun.set()
+        await asyncio.Event().wait()
+
+    indexer = MagicMock()
+    indexer.index_all = AsyncMock(side_effect=_never_ends)
+    runs.start_index_run(runs.index_until_finished(indexer, factory))
+    await asyncio.wait_for(begun.wait(), 5)
+
+    await asyncio.wait_for(runs.stop_index_run(), 5)
+
+    assert runs._task.cancelled()
+    assert await redis.get(runs.DOC_INDEX_RUN_KEY) is None
+
+
+# --- a full re-index that was cut short goes on with the documents that are missing ---------------------------
+
+
+async def _cut_run(indexer, at: str, **run_args) -> None:
+    indexer._embed_model.hook = _cut_at(at)
+    with pytest.raises(_Cut):
+        await indexer.index_all(**run_args)
+    indexer._embed_model.hook = lambda _name: None
+    indexer._embed_model.asked.clear()
+
+
+async def test_into_an_emptied_store_the_old_hashes_are_not_believed(indexer) -> None:
+    await indexer.index_all()
+    indexer._collection = _empty_collection()  # also what a recreate for a new dimension leaves
+
+    await _cut_run(indexer, "doc1")
+    assert _hashed() == {"docs/doc0.md"}
+    await indexer.index_all()
+
+    assert indexer._embed_model.asked == ["doc1", "doc2"]
+
+
+async def test_lost_before_the_first_document_it_starts_with_all_of_them(indexer) -> None:
+    await indexer.index_all()
+    indexer._collection = _empty_collection()
+
+    await _cut_run(indexer, "doc0")
+    await indexer.index_all()
+
+    assert indexer._embed_model.asked == ["doc0", "doc1", "doc2"]
+
+
+async def test_a_forced_run_into_another_store_is_not_refused_the_next_time(indexer) -> None:
+    await indexer.index_all()
+    indexer._collection, indexer._store = _empty_collection(), OTHER
+
+    await _cut_run(indexer, "doc1", force=True)
+    result = await indexer.index_all()
+
+    assert result.errors == [] and indexer._embed_model.asked == ["doc1", "doc2"]
+
+
+async def test_a_document_stored_in_part_is_done_again(indexer, docs, monkeypatch) -> None:
+    monkeypatch.setattr(doc_index_batches, "BATCH_SIZE", 1)
+    await indexer.index_all()
+    text = "## One\n\n" + "doc0 " * 80 + "\n\n## Two\n\n" + "second " * 80
+    await asyncio.to_thread(docs[0].write_text, text, encoding="utf-8")
+
+    await _cut_run(indexer, "second")
+    await indexer.index_all()
+
+    assert indexer._embed_model.asked == ["doc0", "second"]

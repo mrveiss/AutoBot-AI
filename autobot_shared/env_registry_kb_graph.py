@@ -363,3 +363,42 @@ register_env_var(
         range=(1, 512),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_DOC_INDEX_RUN_ATTEMPTS",
+        type=int,
+        default=10,
+        description=(
+            "Times the startup documentation index run is started for one backend start before it is given up; "
+            "the workers share the count (services/knowledge/doc_index_lease.py, #24613)."
+        ),
+        component="knowledge",
+        range=(1, 100),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_DOC_INDEX_RETRY_PAUSE_S",
+        type=float,
+        default=60.0,
+        description=(
+            "Seconds between a documentation index run that ended early and the next attempt, and between "
+            "the looks of the other workers at it (#24613)."
+        ),
+        component="knowledge",
+        range=(1.0, 3600.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_DOC_INDEX_STATE_TTL_S",
+        type=int,
+        default=604800,
+        description=("Seconds the state of a backend start's documentation index run is kept in Redis (#24613)."),
+        component="knowledge",
+        range=(3600, 2592000),
+    )
+)

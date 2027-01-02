@@ -147,6 +147,7 @@ from knowledge_factory import get_or_create_knowledge_base
 from security.upload_filename_policy import is_safe_file, require_safe_upload
 from services.audit.audit import AuditAction, audit_record  # GH#8290 Phase 2
 from services.kb_wipe_request import request_kb_wipe
+from services.knowledge.doc_index_lease import run_status
 from services.knowledge.stats_service import fetch_kb_core_stats  # Issue #11554 canonical stats
 from utils.kb_validation import KB_READ_ERRORS, raise_kb_unavailable
 from utils.path_validation import contains_path_traversal
@@ -301,12 +302,10 @@ async def get_knowledge_stats(
             },
         )
 
-    # Issue #11554: fetch via canonical shared function so health/dashboard
-    # and this endpoint cannot independently diverge from kb.get_stats().
-    stats = await fetch_kb_core_stats(kb_to_use)
+    stats = await fetch_kb_core_stats(kb_to_use)  # #11554: shared with health/dashboard, so they cannot diverge
     stats["rag_available"] = RAG_AVAILABLE
 
-    return KnowledgeStatsResponse(**stats)
+    return KnowledgeStatsResponse(**stats, doc_index_run=await run_status())
 
 
 @router.get("/test_categories_main", response_model=TestCategoriesResponse)

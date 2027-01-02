@@ -10,16 +10,14 @@ reads them from another working directory. Only the embedding model and the stor
 
 import asyncio
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
-from autobot_shared.leader_lease import LeaderLease
 from knowledge.backends import InMemoryClient
 from knowledge.source_file import FILE_MISSING, FILE_UNKNOWN, NOT_A_FILE, source_file_state
 from knowledge.stale_filter import indexed_path
 from services.knowledge import doc_indexer
-from services.knowledge.doc_index_lease import index_alone
 from services.knowledge.doc_indexer import DocIndexerService
 from tasks import knowledge_tasks
 from tasks.knowledge_tasks import _cleanup_orphan_documents_async
@@ -189,27 +187,3 @@ async def test_a_file_restored_before_its_batch_keeps_its_entries(tmp_path, monk
     assert scan.ids
     assert knowledge_tasks._delete_orphans(service._collection, scan, service._root_dir) == (0, False)
     assert f"{FEATURES}/f0.md" in _files(service)
-
-
-class _Redis:
-    """The one call a contested lease makes: SET NX answers None when another owner holds the key."""
-
-    def __init__(self, taken: bool) -> None:
-        self.taken = taken
-
-    async def set(self, *_args, **_kwargs):
-        return None if self.taken else True
-
-
-@pytest.mark.parametrize(("client", "runs"), [(_Redis(taken=True), 0), (_Redis(taken=False), 1), (None, 1)])
-@pytest.mark.asyncio
-async def test_only_the_lease_holder_indexes_at_start(client, runs) -> None:
-    async def factory(**_kwargs):
-        return client
-
-    indexer = MagicMock()
-    indexer.index_all = AsyncMock(return_value=doc_indexer.IndexResult(success=1))
-
-    result = await index_alone(indexer, LeaderLease("test:24433", client_factory=factory))
-
-    assert (indexer.index_all.await_count, result.success) == (runs, runs)

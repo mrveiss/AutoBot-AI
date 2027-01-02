@@ -808,17 +808,17 @@ async def _init_kb_folder_watcher():
 
 
 async def _run_background_doc_indexing():
-    """Background task for documentation indexing (#1385, #1390).
+    """Background task for documentation indexing (#1385, #1390, #24613).
 
-    Runs as a fire-and-forget task so it doesn't block startup.
-    After indexing, patches HNSW pickle metadata so subsequent
-    PersistentClient instances can load the index correctly.
+    After the finished run, patches HNSW pickle metadata so PersistentClient instances load it.
     """
     try:
-        from services.knowledge.doc_index_lease import index_alone
+        from services.knowledge.doc_index_lease import index_until_finished
         from services.knowledge.doc_indexer import get_doc_indexer_service
 
-        result = await index_alone(get_doc_indexer_service())  # one worker, not all of them
+        result = await index_until_finished(get_doc_indexer_service())  # one worker, not all of them
+        if result is None:
+            return  # another worker finished the run, or it ran out of attempts
         logger.info(
             "Doc Index: done — %d indexed, %d skipped in %.1fs",
             result.success,
@@ -826,7 +826,6 @@ async def _run_background_doc_indexing():
             result.elapsed_seconds,
         )
 
-        # Fix HNSW pickle format after indexing (#1390)
         from autobot_shared.runtime_data_paths import chromadb_data_dir
         from utils.chromadb_store_repairs import repair_hnsw_pickles_locked
 
@@ -862,9 +861,10 @@ async def _auto_index_documentation():
             )
             return
 
-        # Fire-and-forget: run indexing in background so startup continues
-        logger.info("✅ [ 85%] Doc Index: Documentation missing, " "scheduling background indexing...")
-        asyncio.create_task(_run_background_doc_indexing())
+        logger.info("✅ [ 85%] Doc Index: Documentation missing, scheduling background indexing...")
+        from services.knowledge.doc_index_lease import start_index_run
+
+        start_index_run(_run_background_doc_indexing())  # the shutdown cancels it
 
     except Exception as index_error:
         logger.warning("Documentation auto-index failed (non-critical): %s", index_error)
