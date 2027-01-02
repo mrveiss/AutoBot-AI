@@ -369,11 +369,12 @@ class FastDocumentScanner:
         except Exception as file_error:
             logger.debug("Direct file read failed for %s: %s", file_path, file_error)
 
-            # Fallback to subprocess (slower but more reliable)
+            # Fallback to subprocess (slower but more reliable), for this file's own section
+            section = self._extract_section_from_path(safe_path)
             try:
                 result = (
                     subprocess.run(  # nosec B603 B607  # fixed 'man' binary; command comes from parsed man-page path
-                        ["man", command],
+                        ["man", section, command],
                         capture_output=True,
                         text=True,
                         encoding="utf-8",
@@ -384,7 +385,7 @@ class FastDocumentScanner:
                 if result.returncode == 0 and result.stdout:
                     return result.stdout
                 else:
-                    logger.warning(f"subprocess.run failed for 'man {command}': {result.stderr}")
+                    logger.warning(f"subprocess.run failed for 'man {section} {command}': {result.stderr}")
                     return None
 
             except subprocess.TimeoutExpired:

@@ -29,6 +29,7 @@ from autobot_shared.subprocess_reap import kill_and_reap
 from knowledge.document_ingest import chunk_fact_id, chunk_texts, chunks_held
 from knowledge.ingest_sanitize import sanitize_fact_content
 from knowledge.ingestion_visibility import INGESTED_DOCUMENT_VISIBILITY
+from knowledge.judged_write import JudgedFact, only_as_judged, read_judged, serve_stored_row
 from services.man_page_self_model import MAN_PAGE_TYPE, host_node_id, link_fields
 from utils.system_context import generate_unique_key, get_compatible_os_list, get_system_context
 
@@ -336,67 +337,83 @@ async def store_page_text(kb, content: str, metadata: dict) -> Optional[bool]:
 
     A known ``unique_key`` is answered ``duplicate`` whatever the text says, so a changed page updates its fact,
     unless a person edited it. None: no text written (already held, or the edit is kept); True: stored or
-    updated; False: failed.
+    updated; False: failed, or its vectors are not written. Such a page is offered again.
     """
     text = sanitize_fact_content(content, dict(metadata))[0]
-    marks = {TEXT_DIGEST: content_digest(text), TEXT_PENDING: False}
+    marks = {TEXT_DIGEST: content_digest(text), TEXT_PENDING: True}
     result = await kb.store_fact(content=content, metadata={**metadata, **marks}) or {}
     if result.get("status") != "duplicate":
-        return result.get("status") == "success"
-    fact = await asyncio.to_thread(kb.get_fact, result.get("fact_id"))
+        return await _finish_text(kb, result, result.get("fact_id", ""), text)
+    fact = await read_judged(kb, result.get("fact_id", ""))
     if fact is None:
         return False
     return await _refresh_page_fact(kb, fact, content, text)
 
 
-def may_replace_page_text(fact: dict, text: Optional[str]) -> bool:
+def may_replace_page_text(fact: JudgedFact, text: Optional[str]) -> bool:
     """The one rule for a held man-page fact (#24106): writing *text* over it loses no person's edit.
 
     True when it already says *text*, or says what ingestion last wrote. A fact stored before the digest may also
     take a new text when no update ever stamped it (an edit does; so do some automatic writers, and those facts
-    are kept). A *text* of None drops the fact, which that last case never allows.
+    are kept). A *text* of None drops the fact, which that last case never allows. Metadata that cannot be read
+    allows nothing.
     """
-    held = fact.get("metadata") or {}
-    if fact["content"] == text or held.get(TEXT_DIGEST) == content_digest(fact["content"]):
+    held = fact.metadata
+    if held is None:
+        return False
+    if fact.content == text or held.get(TEXT_DIGEST) == content_digest(fact.content):
         return True
     return text is not None and TEXT_DIGEST not in held and "updated_at" not in held
-
-
-async def _record_digest(kb, fact_id: str, text: str) -> bool:
-    """Record *text* as what ingestion wrote, so that a later change of the page may replace it."""
-    marked = await kb.update_fact(fact_id, metadata={TEXT_DIGEST: content_digest(text)}, touch=False)
-    return marked.get("status") == "success"
 
 
 def _log_kept(fact_id: str) -> None:
     logger.info("Man page fact %s keeps its text: edited since ingestion, or no record of what was", fact_id)
 
 
-async def _refresh_page_fact(kb, fact: dict, content: str, text: str) -> Optional[bool]:
+async def _refresh_page_fact(kb, fact: JudgedFact, content: str, text: str) -> Optional[bool]:
     """Bring a held page fact up to *text* (*content* sanitized); a text ingestion did not write is kept."""
-    fact_id, held = fact["fact_id"], fact.get("metadata") or {}
+    held = fact.metadata or {}
     if not may_replace_page_text(fact, text):
-        _log_kept(fact_id)
+        _log_kept(fact.fact_id)
         return None
-    if fact["content"] == text and not held.get(TEXT_PENDING):
-        if held.get(TEXT_DIGEST) == content_digest(text):
-            return None
-        # A fact stored before the digest, with this very text.
-        return None if await _record_digest(kb, fact_id, text) else False
-    return await _write_page_text(kb, fact_id, content, content_digest(text))
+    if fact.content != text or held.get(TEXT_PENDING):
+        return await _write_page_text(kb, fact, content, text)
+    if held.get(TEXT_DIGEST) == content_digest(text):
+        return None
+    # A fact stored before the digest, with this very text.
+    return None if await _record_text(kb, fact.fact_id, text) else False
 
 
-async def _write_page_text(kb, fact_id: str, content: str, digest: str) -> bool:
-    """Write the text with its digest and a pending mark; the mark is cleared only after the vectors.
+async def _write_page_text(kb, fact: JudgedFact, content: str, text: str) -> bool:
+    """Write the text, marked as pending, over nothing but the fact that was judged; else the page is offered again."""
+    marks = {TEXT_DIGEST: content_digest(text), TEXT_PENDING: True}
+    with only_as_judged({fact.fact_id: fact.row}):
+        updated = await kb.update_fact(fact.fact_id, content=content, metadata=marks, touch=False)
+    return await _finish_text(kb, updated, fact.fact_id, text)
 
-    A write that fails or is cancelled in between leaves the mark, so the next scan writes the page again.
-    """
-    marks = {TEXT_DIGEST: digest, TEXT_PENDING: True}
-    updated = await kb.update_fact(fact_id, content=content, metadata=marks, touch=False)
-    if updated.get("status") != "success":
+
+async def _finish_text(kb, written: dict, fact_id: str, text: str) -> bool:
+    """Clear the pending mark of a text that was *written* with its vectors; without them it stays (#24106)."""
+    if written.get("status") != "success" or written.get("search_stale"):
         return False
-    done = await kb.update_fact(fact_id, metadata={TEXT_PENDING: False}, touch=False)
-    return done.get("status") == "success"
+    return await _record_text(kb, fact_id, text)
+
+
+async def _record_text(kb, fact_id: str, text: str, pending: bool = False) -> bool:
+    """Record *text* as what ingestion wrote, and whether its vectors are still *pending*.
+
+    Only while the fact says it, before and after: a write that came in between has the last word and is served.
+    """
+    marks = {TEXT_DIGEST: content_digest(text), TEXT_PENDING: pending}
+    fact, marked = await read_judged(kb, fact_id), {}
+    if fact is not None and fact.content == text and fact.metadata is not None:
+        with only_as_judged({fact_id: fact.row}):
+            marked = await kb.update_fact(fact_id, metadata=marks, touch=False)
+        fact = await read_judged(kb, fact_id)
+    if fact is not None and fact.content != text:
+        await serve_stored_row(kb, fact_id)
+        return False
+    return marked.get("status") == "success"
 
 
 async def store_page_document(kb, content: str, metadata: dict, doc_id: str) -> dict:
@@ -404,22 +421,38 @@ async def store_page_document(kb, content: str, metadata: dict, doc_id: str) -> 
 
     ``status`` ``kept``: nothing was written.
     """
-    texts = [sanitize_fact_content(chunk, dict(metadata))[0] for chunk in chunk_texts(content)]
+    chunks = chunk_texts(content)
+    texts = [sanitize_fact_content(chunk, dict(metadata))[0] for chunk in chunks]
     ids = [chunk_fact_id(doc_id, index) for index in range(max(len(texts), await chunks_held(kb, doc_id)))]
+    before = {fact_id: await read_judged(kb, fact_id) for fact_id in ids}
     for fact_id, text in zip_longest(ids, texts):
-        fact = await asyncio.to_thread(kb.get_fact, fact_id)
+        fact = before[fact_id]
         if fact is not None and not may_replace_page_text(fact, text):
             _log_kept(fact_id)
             return {"status": "kept", "fact_id": fact_id}
-    result = await kb.add_document(content=content, metadata=metadata, doc_id=doc_id)
-    for fact_id, text in zip(ids, texts):
-        fact = await asyncio.to_thread(kb.get_fact, fact_id)
-        if fact is None or fact["content"] != text:
-            continue
-        recorded = (fact.get("metadata") or {}).get(TEXT_DIGEST) == content_digest(text)
-        if not recorded and not await _record_digest(kb, fact_id, text):
-            return {"status": "error", "message": "Could not record the ingested text"}
+    with only_as_judged({fact_id: held and held.row for fact_id, held in before.items()}):
+        result = await kb.add_document(content=content, metadata={**metadata, TEXT_PENDING: True}, doc_id=doc_id)
+    unfound = bool(result.get("search_stale"))
+    finished = [
+        await _finish_chunk(kb, before[fact_id], fact_id, chunk, text, unfound)
+        for fact_id, chunk, text in zip(ids, chunks, texts)
+    ]
+    if unfound or not all(finished):
+        return {"status": "error", "message": "The page or its vectors are not stored completely"}
     return result
+
+
+async def _finish_chunk(kb, before: Optional[JudgedFact], fact_id: str, chunk: str, text: str, unfound: bool) -> bool:
+    """:func:`_finish_text` for one chunk of a document; one that ``add_document`` did not get to is left alone."""
+    now = await read_judged(kb, fact_id)
+    if now is None or (now.content != text and before is not None and now.row == before.row):
+        return True  # the document's own status says that it is not complete
+    held = now.metadata or {}
+    if now.content == text and held.get(TEXT_PENDING) and before is not None and before.content == text:
+        return await _write_page_text(kb, now, chunk, text)  # an earlier run did not get to its vectors
+    if held.get(TEXT_DIGEST) == content_digest(text) and not held.get(TEXT_PENDING):
+        return True
+    return await _record_text(kb, fact_id, text, pending=unfound)
 
 
 async def _store_page(

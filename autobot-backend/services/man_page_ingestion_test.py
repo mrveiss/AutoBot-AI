@@ -5,11 +5,37 @@
 """The one man-page ingestion path keys every fact per host (#22272)."""
 
 import asyncio
+import json
 import socket
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
 from autobot_shared.content_digest import content_digest
+from knowledge.ingest_sanitize import sanitize_fact_content
 from services import man_page_ingestion as ingest
+
+
+@pytest.fixture(autouse=True)
+def _no_row_table(monkeypatch):
+    monkeypatch.setattr("knowledge.fact_store.load_fact", AsyncMock(return_value=None))
+
+
+def _storing_kb(*answers) -> MagicMock:
+    """A knowledge base that reads back what it stored; *answers* are the statuses of its stores, else success."""
+    held, left = {}, list(answers)
+
+    async def store(content, metadata):
+        status = left.pop(0) if left else "success"
+        if status == "success":
+            held["f"] = ({"content": sanitize_fact_content(content, {})[0], "metadata": "{}"}, dict(metadata))
+        return {"status": status, "fact_id": "f"}
+
+    return MagicMock(
+        store_fact=AsyncMock(side_effect=store),
+        update_fact=AsyncMock(return_value={"status": "success", "fact_id": "f"}),
+        _read_fact_for_write=AsyncMock(side_effect=held.get),
+    )
 
 
 def _ctx(machine_id: str) -> dict:
@@ -25,7 +51,7 @@ def _ctx(machine_id: str) -> dict:
 
 
 def _index(machine_id: str) -> list:
-    kb = MagicMock(store_fact=AsyncMock(return_value={"status": "success"}))
+    kb = _storing_kb()
     with (
         patch.object(ingest, "_get_man_content", AsyncMock(return_value="NAME ls")),
         patch.object(ingest, "_get_man_page_description", AsyncMock(return_value="list")),
@@ -91,8 +117,6 @@ def test_index_all_man_pages_returns_counts_without_a_subprocess():
 
 
 def test_index_all_man_pages_without_a_knowledge_base_raises():
-    import pytest
-
     with patch("knowledge_factory.get_knowledge_base_async", AsyncMock(return_value=None)):
         with pytest.raises(ingest.ManPageIndexingError):
             asyncio.run(ingest.index_all_man_pages())
@@ -107,7 +131,7 @@ def _stub_process(stdout: bytes = b"", returncode: int = 0) -> MagicMock:
 
 def test_a_command_with_no_section_one_page_is_indexed_under_the_resolved_section():
     """service(8) has no section-1 page: the stored key, section and title carry 8 (#22280)."""
-    kb = MagicMock(store_fact=AsyncMock(return_value={"status": "success"}))
+    kb = _storing_kb()
     process = _stub_process(b"/usr/share/man/man8/service.8.gz\n")
     with (
         patch.object(ingest.asyncio, "create_subprocess_exec", AsyncMock(return_value=process)),
@@ -131,8 +155,6 @@ def test_a_command_man_cannot_resolve_is_skipped_not_failed():
 
 
 def test_storage_failure_for_every_page_is_a_failed_run():
-    import pytest
-
     kb = MagicMock(store_fact=AsyncMock(side_effect=RuntimeError("down")))
     with (
         patch.object(ingest, "_get_man_content", AsyncMock(return_value="NAME ls")),
@@ -143,7 +165,7 @@ def test_storage_failure_for_every_page_is_a_failed_run():
 
 
 def test_partial_storage_failure_keeps_the_successful_writes():
-    kb = MagicMock(store_fact=AsyncMock(side_effect=[{"status": "success"}, {"status": "error"}]))
+    kb = _storing_kb("success", "error")
     with (
         patch.object(ingest, "_get_man_content", AsyncMock(return_value="NAME ls")),
         patch.object(ingest, "_get_man_page_description", AsyncMock(return_value="list")),
@@ -153,8 +175,6 @@ def test_partial_storage_failure_keeps_the_successful_writes():
 
 
 def test_a_cancelled_wait_kills_and_reaps_the_man_child_then_propagates():
-    import pytest
-
     process = _stub_process()
     process.returncode = None
     process.kill = MagicMock()
@@ -169,7 +189,7 @@ def test_a_fact_records_the_self_model_command_entity_it_describes():
     """#22272: the key is the SLM's, under the node id the host address maps to."""
     from autobot_shared.self_model_keys import entity_key
 
-    kb = MagicMock(store_fact=AsyncMock(return_value={"status": "success"}))
+    kb = _storing_kb()
     with (
         patch.object(ingest, "_get_man_content", AsyncMock(return_value="NAME ls")),
         patch.object(ingest, "_get_man_page_description", AsyncMock(return_value="list")),
@@ -222,11 +242,12 @@ def test_a_page_the_knowledge_base_already_holds_is_not_a_storage_failure():
     kb.store_fact = AsyncMock(
         side_effect=lambda content, metadata: sent.update(text=content) or {"status": "duplicate", "fact_id": "f1"}
     )
-    kb.get_fact = lambda fact_id: {
-        "fact_id": fact_id,
-        "content": sent["text"],
-        "metadata": {ingest.TEXT_DIGEST: content_digest(sent["text"])},
-    }
+
+    async def read(_fact_id):
+        metadata = {ingest.TEXT_DIGEST: content_digest(sent["text"])}
+        return {"content": sent["text"], "metadata": json.dumps(metadata)}, metadata
+
+    kb._read_fact_for_write = read
     with (
         patch.object(ingest, "_get_man_content", AsyncMock(return_value="NAME ls")),
         patch.object(ingest, "_get_man_page_description", AsyncMock(return_value="list")),
@@ -238,8 +259,7 @@ def test_a_page_the_knowledge_base_already_holds_is_not_a_storage_failure():
 
 
 def test_a_suffixed_section_is_fetched_as_itself_and_keyed_as_its_directory():
-    kb = MagicMock()
-    kb.store_fact = AsyncMock(return_value={"status": "success"})
+    kb = _storing_kb()
     content = AsyncMock(return_value="NAME Carp")
     with (
         patch.object(ingest, "_get_man_content", content),

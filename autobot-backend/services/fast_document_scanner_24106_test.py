@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import threading
 from types import SimpleNamespace
@@ -42,8 +43,9 @@ class _Kb:
         self.writes.append(key)
         return {"status": "success", "fact_id": key}
 
-    def get_fact(self, fact_id):
-        return {"fact_id": fact_id, "content": self.texts[fact_id], "metadata": dict(self.metadata[fact_id])}
+    async def _read_fact_for_write(self, fact_id):
+        metadata = dict(self.metadata[fact_id])
+        return {"content": self.texts[fact_id], "metadata": json.dumps(metadata)}, metadata
 
     async def update_fact(self, fact_id, content=None, metadata=None, *, touch=True):
         self.metadata[fact_id].update(metadata or {})
@@ -85,6 +87,12 @@ class _Redis:
 
     def expire(self, key, ttl):
         pass
+
+
+@pytest.fixture(autouse=True)
+def _no_row_table(monkeypatch):
+    """The stand-ins below answer from their Redis copy; ``man_page_overtaken_write_test.py`` has the rows."""
+    monkeypatch.setattr("knowledge.fact_store.load_fact", AsyncMock(return_value=None))
 
 
 @pytest.fixture
@@ -287,11 +295,16 @@ async def test_the_scan_task_records_only_what_was_stored(monkeypatch, pages):
     parsed = [{**entry, "content": entry["file_path"]} for entry in scan["changes"]["added"]]
 
     async def store_fact(content, metadata):
-        return {"status": "success" if content == str(pages[0]) else "error"}
+        return {"status": "success" if content == str(pages[0]) else "error", "fact_id": "f"}
 
-    counts = await knowledge_tasks._store_scan_results_to_kb(
-        SimpleNamespace(store_fact=store_fact), {"parsed_content": parsed}, scanner
+    held = {"content": sanitize_fact_content(str(pages[0]), {})[0], "metadata": "{}"}
+    kb = SimpleNamespace(
+        store_fact=store_fact,
+        _read_fact_for_write=AsyncMock(return_value=(held, {})),
+        update_fact=AsyncMock(return_value={"status": "success"}),
     )
+
+    counts = await knowledge_tasks._store_scan_results_to_kb(kb, {"parsed_content": parsed}, scanner)
 
     assert counts == (1, 1)
     assert _offered(scanner.scan_for_changes(machine_id="host")) == [str(pages[1])]
@@ -310,7 +323,7 @@ async def test_the_host_scan_records_only_what_was_vectorized(monkeypatch, pages
 
     kb = SimpleNamespace(
         add_document=add_document,
-        get_fact=lambda _fact_id: None,
+        _read_fact_for_write=AsyncMock(return_value=None),
         stored_chunk_count=AsyncMock(return_value=0),
         redis_client=_Redis(),
     )
@@ -424,9 +437,11 @@ class _DocKb:
     async def stored_chunk_count(self, doc_id):
         return len([fact_id for fact_id in self.facts if fact_id.startswith(doc_id)])
 
-    def get_fact(self, fact_id):
+    async def _read_fact_for_write(self, fact_id):
         fact = self.facts.get(fact_id)
-        return None if fact is None else {"fact_id": fact_id, **fact, "metadata": dict(fact["metadata"])}
+        if fact is None:
+            return None
+        return {"content": fact["content"], "metadata": json.dumps(fact["metadata"])}, dict(fact["metadata"])
 
     async def add_document(self, content, metadata, doc_id):
         self.facts = {
@@ -435,7 +450,7 @@ class _DocKb:
         }
         return {"status": "success", "fact_id": doc_id}
 
-    async def update_fact(self, fact_id, metadata, *, touch=True):
+    async def update_fact(self, fact_id, content=None, metadata=None, *, touch=True):
         self.facts[fact_id]["metadata"].update(metadata)
         return {"status": "success"}
 
@@ -518,3 +533,17 @@ def test_of_one_page_in_two_folders_only_the_first_is_offered(monkeypatch, tmp_p
     assert [entry["document_id"] for entry in first["changes"]["added"]] == ["man-printf"]
     copies[1].write_text("NAME printf, changed", encoding="utf-8")
     assert _offered(scanner.scan_for_changes(machine_id="host")) == []
+
+
+@pytest.mark.parametrize("section", ["1", "3"])
+def test_a_page_file_that_cannot_be_read_is_asked_from_man_by_its_section(monkeypatch, tmp_path, section):
+    page = tmp_path / f"man{section}" / f"printf.{section}.gz"
+    page.parent.mkdir()
+    page.write_text("not gzip", encoding="utf-8")
+    monkeypatch.setattr("autobot_shared.security.path_validator.validate_path", lambda path, **_kw: path)
+    asked = MagicMock(return_value=SimpleNamespace(returncode=0, stdout="NAME printf", stderr=""))
+    monkeypatch.setattr(fast_document_scanner.subprocess, "run", asked)
+
+    assert FastDocumentScanner(_Redis()).read_man_page_content(str(page), "printf") == "NAME printf"
+
+    assert asked.call_args.args[0] == ["man", section, "printf"]

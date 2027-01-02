@@ -704,15 +704,14 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         resolved_hash_content = hash_content if hash_content is not None else content
         await fact_store.persist_fact(fact_id, content, metadata, hash_content=resolved_hash_content)
         await self._project_fact_to_redis(fact_id, content, metadata, hash_content=resolved_hash_content)
-        await self._vectorize_fact_in_chromadb(fact_id, content, metadata)
+        vectorized = await self._vectorize_fact_in_chromadb(fact_id, content, metadata)
         if is_new:
             await asyncio.gather(self._increment_stat("total_facts"), self._increment_stat("total_vectors"))
         self._schedule_bm25_refresh()
-        # #13708 round 4: callers that need to do something ELSE with the content
-        # after storing it (bulk.py's backup restore is the one that does) must
-        # use what was actually persisted, not their own original copy -- the
-        # original may carry a credential this call just redacted out.
-        return {"status": "success", "fact_id": fact_id, "action": "created", "content": content}
+        # #13708 round 4: a caller that does something ELSE with the content after storing it (bulk.py's
+        # backup restore) must use what was persisted: its own copy may carry a credential redacted here.
+        stored = {"status": "success", "fact_id": fact_id, "action": "created", "content": content}
+        return stored if vectorized else {**stored, "search_stale": True}  # as carry_update_to_vectors says it
 
     @invalidates_fact_rows
     async def store_fact(
@@ -977,8 +976,8 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         """Decode Redis fact data from bytes (Issue #398: extracted)."""
         return {decode_redis_value(k): decode_redis_value(v) for k, v in fact_data.items()}
 
-    async def _revectorize_fact(self, fact_id: str, content: str, current_metadata: Dict) -> None:
-        """Re-vectorize fact after content update (Issue #398: extracted).
+    async def _revectorize_fact(self, fact_id: str, content: str, current_metadata: Dict) -> bool:
+        """Re-vectorize a fact after a content update (#398); False when its vector was not written.
 
         Issue #165: Uses NPU worker for hardware-accelerated embedding generation.
         Issue #8405: Routes add through VectorWriteBuffer when available.
@@ -991,19 +990,19 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         await delete_fact_vector(space.vector_store, fact_id)
         embedding = await embed_in_windows(_generate_embedding_with_npu_fallback, content, model_name=space.model)
 
-        # Issue #12312: The stale vector was already deleted above; if embedding
-        # generation failed the fact is now unvectorized. Record a queryable,
-        # retriable failure instead of silently dropping and logging success.
+        # #12312: the stale vector was already deleted above, so without an embedding the fact
+        # has none. Record a queryable, retriable failure.
         if not embedding:
             await self._record_failed_vectorization(
                 fact_id, "embedding generation returned an empty result (re-vectorize)"
             )
-            return
+            return False
 
         if not await self._write_vector(space, fact_id, embedding, content, sanitized_metadata, " (re-vectorize)"):
-            return
+            return False
         await self._mark_vectorization_succeeded(fact_id)
         logger.info("Re-vectorized updated fact %s", fact_id)
+        return True
 
     async def _sync_fact_metadata_in_chromadb(self, fact_id: str, metadata: Dict[str, Any]) -> bool:
         """Push a metadata-only change through to the ChromaDB vector store; ``False`` if its rows were not written.
