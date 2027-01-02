@@ -17,6 +17,7 @@ describe('summarizeSmells (#20493)', () => {
   it('counts an unrecognised severity as low so the severities add up to the total', () => {
     const s = summarizeSmells([smell('weird', 'a')])
     expect(Object.values(s.bySeverity).reduce((a, b) => a + b, 0)).toBe(s.total)
+    expect(s.bySeverity.low).toBe(1)
   })
 })
 

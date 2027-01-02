@@ -87,7 +87,7 @@ KNOWN_LARGE: dict[str, int] = {
     # source a helper and cannot be split; the exemption's own reason still holds.
     "install.sh": 1168,  # #18653: the uninstaller moved to scripts/uninstall.sh; single-file installer cannot be split
     "scripts/lib/hardcoded-value-rules.sh": 797,  # #18054: the baseline prune moved to hardcoded-value-prune.sh
-    "scripts/pr-preflight.sh": 811,
+    "scripts/pr-preflight.sh": 802,
 }
 
 
