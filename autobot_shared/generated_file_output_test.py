@@ -71,11 +71,11 @@ def test_a_concurrent_reader_never_sees_an_empty_or_partial_file(tmp_path: Path)
     versions = ["a\n" + "y" * 20000 + "\nend-a\n", "b\n" + "z" * 20000 + "\nend-b\n"]
     write_atomically(target, versions[0])
     stop = threading.Event()
-    seen: list[str] = []
+    seen: set[str] = set()  # distinct contents only: every read kept was hundreds of MB (#23051)
 
     def reader() -> None:
         while not stop.is_set():
-            seen.append(target.read_text(encoding="utf-8"))
+            seen.add(target.read_text(encoding="utf-8"))
 
     thread = threading.Thread(target=reader)
     thread.start()
