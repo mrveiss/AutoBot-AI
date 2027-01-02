@@ -32,6 +32,15 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         note="Deliberate exception. The challenge is single-use and TTL'd; the credential it "
         "issues is device_credentials, which is durable in Postgres.",
     ),
+    "mcp_client_tokens": Concept(
+        name="mcp_client_tokens",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/services/mcp_client_tokens.py",),
+        rebuilt_by="Nothing rebuilds them: only a digest of the secret is stored. An administrator mints a new token.",
+        note="Deliberate exception (#22818). Each record holds the digest, scopes, label and minter of a token that an "
+        "MCP client presents on every call. Losing them refuses every client until it gets a new token.",
+    ),
     "vnc_desktop_pin": Concept(
         name="vnc_desktop_pin",
         system_of_record=Store.REDIS,
@@ -41,6 +50,16 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         "(slm_vnc_registry._pick_desktop: hostname, then node id).",
         note="Deliberate exception. The pin is a preference for the last chosen desktop node, shared by "
         "every worker so a viewer and its controls agree; the nodes themselves are the SLM registry's.",
+    ),
+    "doc_index_run_state": Concept(
+        name="doc_index_run_state",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/services/knowledge/doc_index_lease.py",),
+        rebuilt_by="The next backend start counts and records its own run; which documents are indexed is in "
+        "the indexer's hash cache, not here.",
+        note="Ephemeral by design (#24613): attempts and outcome of one start's documentation index run, with a "
+        "TTL. Losing it lets the run be tried again and shows no run state.",
     ),
     "llm_provider_switch": Concept(
         name="llm_provider_switch",
@@ -169,6 +188,15 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         "tracks; startup reconciliation then marks a pending backup that no job holds as failed.",
         note="Which backups and nodes a backup or restore job of this process is working on (#24267, #24367). "
         "Process-local because the jobs are tasks of this process; a second worker would not see the holds.",
+    ),
+    "chat_running_turns": Concept(
+        name="chat_running_turns",
+        system_of_record=Store.PROCESS,
+        projections=(),
+        write_sites=("autobot-backend/chat_workflow/turn_registry.py",),
+        rebuilt_by="Nothing rebuilds it: a turn that runs when the process ends stops with it.",
+        note="The chat turns running in this process and what decides why one is cancelled (#17273, #16805). "
+        "They hold the turns' tasks, which are objects of this process; a second worker does not see them.",
     ),
     "pre_auth_lockout": Concept(
         name="pre_auth_lockout",
@@ -312,6 +340,15 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         "after a restart the load report no longer names it and only the log line remains.",
         note="What to undo when a package is unloaded, and what it could not clean up (#23844, #18023). The "
         "reversals undo registrations held in this process only. Per worker.",
+    ),
+    "chat_latest_message": Concept(
+        name="chat_latest_message",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/chat_workflow/turn_marks.py",),
+        rebuilt_by="The user's next message in the chat writes it again.",
+        note="Deliberate exception (#16805). Says which message of a user in a chat is the newest, so an "
+        "earlier one still waiting to start gives way. Kept ten minutes; the messages are in the chat history.",
     ),
     "transcriber_run_progress": Concept(
         name="transcriber_run_progress",

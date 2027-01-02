@@ -29,6 +29,7 @@ from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.leader_lease import LeaderLease, worker_identity
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_subscription import subscription_messages
 from autobot_shared.redis_utils import MS_PER_SECOND
 
 from .publisher import LLCEvent, LLCWebSocketPublisher
@@ -207,10 +208,11 @@ class LLCNotificationRouter:
                 raise
             except Exception as exc:
                 logger.warning("LLC router disconnected (%s), reconnecting in %ds", exc, _RECONNECT_DELAY)
-                try:
-                    await asyncio.wait_for(self._stop_event.wait(), timeout=_RECONNECT_DELAY)
-                except asyncio.TimeoutError:
-                    pass
+            # Also after a subscription that simply ended; a stop ends the wait at once.
+            try:
+                await asyncio.wait_for(self._stop_event.wait(), timeout=_RECONNECT_DELAY)
+            except asyncio.TimeoutError:
+                pass
 
     async def _subscribe_loop(self) -> None:
         redis = await get_async_redis_client(database="main")
@@ -223,9 +225,8 @@ class LLCNotificationRouter:
                 await pubsub.psubscribe(pattern)
             logger.info("LLC router subscribed to %d patterns", len(_PATTERNS))
 
-            async for message in pubsub.listen():
-                if self._stop_event.is_set():
-                    break
+            # A message published while the subscription was away is not stored anywhere, so it is not sent on.
+            async for message in subscription_messages(pubsub, stopped=self._stop_event.is_set):
                 if message["type"] not in ("pmessage", "message"):
                     continue
                 await self._dispatch(message)

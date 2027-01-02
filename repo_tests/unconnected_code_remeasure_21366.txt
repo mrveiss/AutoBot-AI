@@ -10,4 +10,3 @@ route:autobot-backend/api/codebase_analytics/endpoints/indexing.py:GET /index/st
 route:autobot-backend/api/envelope_secrets.py:DELETE /{secret_id}/share/{grantee}
 route:autobot-backend/api/envelope_secrets.py:GET
 route:autobot-backend/api/envelope_secrets.py:POST
-route:autobot-backend/api/voice.py:POST /clone-voice

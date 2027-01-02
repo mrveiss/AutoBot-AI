@@ -306,8 +306,8 @@ def test_the_npu_worker_venv_is_filled_only_from_its_manifest() -> None:
         tables.NPU,
     )
     assert not findings, (
-        "roles/npu-worker, playbooks/deploy-native-services.yml and update-all-nodes.yml all "
-        "fill this venv, and #15671 is the claim that they now read one manifest between "
+        "roles/npu-worker (which playbooks/deploy-native-services.yml includes) and "
+        "update-all-nodes.yml fill this venv, and #15671 is the claim that they read one manifest between "
         "them:\n  " + "\n  ".join(findings)
     )
 

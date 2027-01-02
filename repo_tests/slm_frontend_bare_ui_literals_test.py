@@ -84,6 +84,7 @@ from pathlib import Path
 import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
+from repo_tests._tracked import tracked_paths_under
 from repo_tests._ui_literal_scan import literals_in_source
 
 _SRC = Path("autobot-slm-frontend") / "src"
@@ -94,7 +95,7 @@ def _scan() -> tuple[list[str], int]:
     root = repo_root() / _SRC
     offenders: list[str] = []
     scanned = 0
-    for path in sorted(root.rglob("*.vue")):
+    for path in tracked_paths_under(root, "*.vue"):
         scanned += 1
         offenders.extend(literals_in_source(path.read_text(encoding="utf-8"), path.relative_to(root).as_posix()))
     return offenders, scanned
@@ -107,7 +108,7 @@ def _components(root: Path | None = None) -> list[Path]:
     `_reach.declare`'s contract for a `discover` callable (#16154).
     """
     src = (root or repo_root()) / _SRC
-    return sorted(src.rglob("*.vue")) if src.is_dir() else []
+    return tracked_paths_under(src, "*.vue")
 
 
 #: Migrated from a hand-rolled minimum-components constant of 100 (#15928, via

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 import uuid
 
 import pytest
@@ -99,6 +100,20 @@ def _use_redis(monkeypatch, server) -> None:
     monkeypatch.setattr(rl_mod, "get_async_redis_client", _client)
 
 
+def _take_redis_down(monkeypatch, limiter) -> None:
+    """Make Redis unreachable and give *limiter* its fail-open warning back (#22178).
+
+    The warning is logged at most once per interval per limiter object, and each limiter here is one per process,
+    so any earlier call without Redis (the browser status route reads the count) would leave nothing to assert on.
+    """
+
+    async def _down(database: str = "main"):
+        raise ConnectionError("redis down")
+
+    monkeypatch.setattr(rl_mod, "get_async_redis_client", _down)
+    monkeypatch.setattr(limiter, "_last_fail_open_warn", None)
+
+
 async def _outcome(call) -> str | None:
     """None if the handler returned normally (allowed); the 429 detail if it was rate limited.
 
@@ -153,15 +168,14 @@ async def test_two_workers_share_one_count(monkeypatch, server, module, call, li
 @pytest.mark.parametrize("module, call, limit_attr, default, detail", CASES)
 @pytest.mark.asyncio
 async def test_redis_down_fails_open(monkeypatch, caplog, module, call, limit_attr, default, detail):
-    async def _down(database: str = "main"):
-        raise ConnectionError("redis down")
-
-    monkeypatch.setattr(rl_mod, "get_async_redis_client", _down)
+    # As an earlier test leaves it: the warning of this interval already used.
+    monkeypatch.setattr(module._rate_limiter, "_last_fail_open_warn", time.monotonic())
+    _take_redis_down(monkeypatch, module._rate_limiter)
     monkeypatch.setattr(module, limit_attr, 1)
     with caplog.at_level(logging.WARNING):
         for _ in range(3):
             assert await _outcome(call) is None
-    assert any("redis down" in r.getMessage() or "fail" in r.getMessage().lower() for r in caplog.records)
+    assert any("window acquire error" in r.getMessage() and "fail-open" in r.getMessage() for r in caplog.records)
 
 
 @pytest.mark.asyncio
@@ -184,10 +198,7 @@ async def test_password_change_limit_is_global_and_429_text_unchanged(monkeypatc
 
 @pytest.mark.asyncio
 async def test_password_change_redis_down_fails_open(monkeypatch, caplog):
-    async def _down(database: str = "main"):
-        raise ConnectionError("redis down")
-
-    monkeypatch.setattr(rl_mod, "get_async_redis_client", _down)
+    _take_redis_down(monkeypatch, password_change._attempt_limiter)
     monkeypatch.setattr(password_change, "SESSION_MAX_ATTEMPTS", 1)
     with caplog.at_level(logging.WARNING):
         for _ in range(3):
@@ -199,11 +210,7 @@ async def test_password_change_redis_down_fails_open(monkeypatch, caplog):
 
 @pytest.mark.asyncio
 async def test_password_change_redis_error_log_never_carries_the_key(monkeypatch, caplog):
-    async def _down(database: str = "main"):
-        raise ConnectionError("redis down")
-
-    monkeypatch.setattr(rl_mod, "get_async_redis_client", _down)
-    monkeypatch.setattr(password_change._attempt_limiter, "_last_fail_open_warn", None)  # fresh warn window (#18617)
+    _take_redis_down(monkeypatch, password_change._attempt_limiter)
     with caplog.at_level(logging.WARNING):
         await password_change._count_attempt(_ACCOUNT, _ACCOUNT)
     assert [r for r in caplog.records if "window acquire error" in r.getMessage() and "fail-open" in r.getMessage()]

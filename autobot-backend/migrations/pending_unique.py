@@ -4,9 +4,9 @@
 # Author: mrveiss
 """A unique index over pending approvals that old duplicate rows cannot fail (#23552, #17038).
 
-The one home for revisions ``20261225_139`` and ``20261228_142``. Rows already duplicated are left exactly as they
-are: the index then covers only rows created after the newest surplus one, so an upgrade always completes and the
-predicate stays the same size however many there are.
+The one home for revisions ``20261225_139``, ``20261228_142`` and ``20270101_144``. Rows already duplicated are left
+exactly as they are: the index then covers only rows created after the newest surplus one, so an upgrade always
+completes and the predicate stays the same size however many there are.
 """
 
 from datetime import datetime, timezone

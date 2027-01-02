@@ -18,13 +18,20 @@ from __future__ import annotations
 
 import inspect
 import json
-from typing import Any, AsyncIterator, Dict, List, Optional
+from typing import Any, AsyncIterator, Dict, Iterator, List, Optional
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
+from api.compat_stream import (
+    ANTHROPIC_ERROR_EVENT,
+    failed_usage_fields,
+    record_quietly,
+    streamed_finish_reason,
+    text_until_failure,
+)
 from api.openai_compat import (
     _AUTO_MODEL_NAMES,
     _enforce_virtual_key,
@@ -40,7 +47,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from llm_shared import get_provider_registry
 from llm_shared.model_fallback_coordinator import get_fallback_coordinator
-from llm_shared.models import LLMRequest
+from llm_shared.models import INCOMPLETE_FINISH_REASON, LLMRequest
 from llm_shared.run_credentials import get_llm_principal, llm_principal_scope_for, stream_with_llm_principal
 from services.chat_budget_gate import enforce_chat_budget
 from services.llm_api_key_service import LLMApiKeyRecord, get_llm_api_key_service
@@ -125,7 +132,7 @@ def _extract_content_text(content: str | List[AnthropicContentBlock]) -> str:
 
 def _map_finish_reason(finish_reason: str | None) -> str:
     """Map provider finish_reason to Anthropic stop_reason vocabulary."""
-    if finish_reason in ("length", "max_tokens"):
+    if finish_reason in ("length", "max_tokens", INCOMPLETE_FINISH_REASON):
         return "max_tokens"
     if finish_reason in ("tool_calls", "tool_use"):
         return "tool_use"
@@ -149,27 +156,45 @@ def _build_llm_request(body: AnthropicRequest, resolved_model: str | None = None
         top_p=body.top_p if body.top_p is not None else 1.0,
         stop=body.stop_sequences,
         stream=body.stream,
+        usage_sink={},  # a streamed answer's finish reason comes back here (#24603)
     )
 
 
-async def _stream_generator_anthropic(
+async def _record_streamed_usage(
     provider,
-    llm_request: LLMRequest,
-    message_id: str,
     model_name: str,
-    *,
-    prompt_text: str = "",
-    api_key_record: LLMApiKeyRecord | None = None,
-) -> AsyncIterator[str]:
-    """Yield Anthropic SSE events for a streaming completion."""
-    completion_text_parts: List[str] = []
-    content_index = 0
+    api_key_record: LLMApiKeyRecord | None,
+    prompt_tokens: int,
+    completion_tokens: int,
+    cost_usd: float,
+    outcome: Dict[str, Any],
+) -> None:
+    """Record the spend and the usage of one streamed answer (helper for _stream_generator_anthropic)."""
+    if api_key_record is not None:
+        svc = get_llm_api_key_service()
+        await svc.record_spend(api_key_record, cost_usd)
+        await svc.publish_usage_event(api_key_record, model_name, prompt_tokens, completion_tokens, cost_usd)
+    # #16845: the per-key stream above is telemetry keyed by API key; budget policy
+    # reads LLMUsageRecords, and nothing on this path was writing one. Recorded
+    # unconditionally -- gateway traffic without an API key record still spends.
+    await record_token_usage(
+        provider=getattr(provider, "provider_name", "") or "",
+        model=model_name,
+        input_tokens=prompt_tokens,
+        output_tokens=completion_tokens,
+        endpoint="/v1/messages",
+        metadata=dict(ESTIMATED_TOKENS),
+        **outcome,
+    )
 
-    def _sse(event_type: str, data: dict) -> str:
-        return f"event: {event_type}\ndata: {json.dumps(data)}\n\n"
 
-    prompt_tokens = _estimate_tokens(prompt_text)
+def _sse(event_type: str, data: dict) -> str:
+    """One server-sent event in the Anthropic wire format."""
+    return f"event: {event_type}\ndata: {json.dumps(data)}\n\n"
 
+
+def _opening_events(message_id: str, model_name: str, prompt_tokens: int, content_index: int) -> Iterator[str]:
+    """Yield the events that come before the first text (helper for _stream_generator_anthropic)."""
     # message_start
     yield _sse(
         "message_start",
@@ -201,9 +226,27 @@ async def _stream_generator_anthropic(
     # ping — Anthropic sends these periodically; one is enough for clients
     yield _sse("ping", {"type": "ping"})
 
-    async for text_chunk in provider.stream_completion(llm_request):
-        if not text_chunk:
-            continue
+
+async def _stream_generator_anthropic(
+    provider,
+    llm_request: LLMRequest,
+    message_id: str,
+    model_name: str,
+    *,
+    prompt_text: str = "",
+    api_key_record: LLMApiKeyRecord | None = None,
+) -> AsyncIterator[str]:
+    """Yield Anthropic SSE events for a streaming completion."""
+    completion_text_parts: List[str] = []
+    content_index = 0
+
+    prompt_tokens = _estimate_tokens(prompt_text)
+
+    for event in _opening_events(message_id, model_name, prompt_tokens, content_index):
+        yield event
+
+    failures: List[Exception] = []
+    async for text_chunk in text_until_failure(provider.stream_completion(llm_request), failures):
         completion_text_parts.append(text_chunk)
         yield _sse(
             "content_block_delta",
@@ -214,44 +257,37 @@ async def _stream_generator_anthropic(
             },
         )
 
-    # content_block_stop
-    yield _sse("content_block_stop", {"type": "content_block_stop", "index": content_index})
+    if not failures:
+        yield _sse("content_block_stop", {"type": "content_block_stop", "index": content_index})
 
     completion_text = "".join(completion_text_parts)
     completion_tokens = _estimate_tokens(completion_text)
     tracker = get_cost_tracker()
     cost_usd = tracker.calculate_cost(model_name, prompt_tokens, completion_tokens)
 
+    async def record() -> None:
+        outcome = failed_usage_fields(failures)
+        await _record_streamed_usage(
+            provider, model_name, api_key_record, prompt_tokens, completion_tokens, cost_usd, outcome
+        )
+
+    if failures:
+        if completion_text_parts:  # before the error, on which clients hang up; no text is no spend
+            await record_quietly(record())
+        yield ANTHROPIC_ERROR_EVENT
+        return
+
     # message_delta — carries final stop_reason + output token count
     yield _sse(
         "message_delta",
         {
             "type": "message_delta",
-            "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+            "delta": {"stop_reason": _map_finish_reason(streamed_finish_reason(llm_request)), "stop_sequence": None},
             "usage": {"output_tokens": completion_tokens},
         },
     )
-
-    # message_stop
     yield _sse("message_stop", {"type": "message_stop"})
-
-    # Record per-key spend and publish usage event after stream completes
-    if api_key_record is not None:
-        svc = get_llm_api_key_service()
-        await svc.record_spend(api_key_record, cost_usd)
-        await svc.publish_usage_event(api_key_record, model_name, prompt_tokens, completion_tokens, cost_usd)
-
-    # #16845: the per-key stream above is telemetry keyed by API key; budget policy
-    # reads LLMUsageRecords, and nothing on this path was writing one. Recorded
-    # unconditionally -- gateway traffic without an API key record still spends.
-    await record_token_usage(
-        provider=getattr(provider, "provider_name", "") or "",
-        model=model_name,
-        input_tokens=prompt_tokens,
-        output_tokens=completion_tokens,
-        endpoint="/v1/messages",
-        metadata=dict(ESTIMATED_TOKENS),
-    )
+    await record()
 
 
 # ---------------------------------------------------------------------------

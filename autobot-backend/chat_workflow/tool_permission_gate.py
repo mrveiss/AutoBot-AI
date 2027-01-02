@@ -62,6 +62,7 @@ from autobot_shared.ai_lines import VERIFIED_USER_KEY
 from autobot_shared.logging_manager import get_logger
 from chat_workflow.llm_handler import _emit_before_tool_execute
 from chat_workflow.tool_dispatch_guards import MCP_BRIDGE_APPROVED_KEY, call_params
+from chat_workflow.turn_marks import write_finishes
 from chat_workflow.typed_values import PLACEHOLDER_REFUSAL, types_placeholder
 from services.mcp_admin_access import record_admin_tool
 from services.mcp_tool_routes import ADMIN_GATED_BRIDGES
@@ -79,6 +80,8 @@ def caller_identity(ctx: Any, session_id: str = "") -> dict[str, str | None]:
     return {"session_id": session_id or None, "user_id": user_id}
 
 
+# #16805: a bridge tool may write, so one that has begun is not cut off
+@write_finishes(lambda _dispatcher, tool_name, *_: tool_name)
 async def dispatch_bridge_call(
     dispatcher: Any, tool_name: str, arguments: dict, role: str, ctx: Any, session_id: str, call: Dict[str, Any]
 ) -> Dict[str, Any]:
