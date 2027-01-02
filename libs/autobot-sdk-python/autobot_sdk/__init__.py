@@ -11,10 +11,9 @@ Quick start::
 
     async def main():
         async with AutoBot() as bot:
-            sessions = await bot.sessions.list()
-            print(sessions.data)
+            return await bot.sessions.list()
 
-    asyncio.run(main())
+    sessions = asyncio.run(main())
 
 Auth: set AUTOBOT_API_TOKEN env var, or pass ``token=`` to AutoBot().
 
@@ -37,6 +36,7 @@ from .models import (
     KnowledgeAddResult,
     KnowledgeEntries,
     KnowledgeEntry,
+    KnowledgeIndexRunStatus,
     KnowledgeSearchResult,
     KnowledgeStats,
     Session,
@@ -71,6 +71,7 @@ __all__ = [
     "KnowledgeAddResult",
     "KnowledgeEntries",
     "KnowledgeEntry",
+    "KnowledgeIndexRunStatus",
     "KnowledgeSearchResult",
     "KnowledgeStats",
     "Session",

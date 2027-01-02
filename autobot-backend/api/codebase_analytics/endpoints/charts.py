@@ -66,7 +66,7 @@ async def _try_chromadb_aggregation(
                 {"source_id": require_source_id(source_id, "chart where-filter")},
             ]
         }
-        results = await read_rows_as_seen(code_collection, where_filter)
+        results = await read_rows_as_seen(code_collection, where_filter, source_id)
         tallies = (problem_types, severity_counts, race_conditions, file_problems)
         total = await run_in_analytics_executor(_aggregate_rows, results.get("metadatas", []), *tallies)
         logger.info("Aggregated chart data for %s problems", total)
