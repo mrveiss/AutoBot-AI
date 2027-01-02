@@ -85,6 +85,7 @@ def world(monkeypatch, tmp_path):
         "_mirror_llm_provider_key": AsyncMock(),
     }.items():
         monkeypatch.setattr(secrets_api, name, stand_in)
+    monkeypatch.setattr("api.secrets_delete_outcome.audit_secret_op", audit)
     return SimpleNamespace(manager=manager, signed_in=signed_in, audit=audit, record=record, denied=denied)
 
 
@@ -170,6 +171,7 @@ async def test_an_unreadable_store_is_a_fixed_failure(world, args):
 
 async def test_a_delete_whose_record_cannot_be_written_deletes_nothing(world, monkeypatch):
     monkeypatch.setattr(secrets_api, "audit_secret_op", secrets_audit.audit_secret_op)
+    monkeypatch.setattr("api.secrets_delete_outcome.audit_secret_op", secrets_audit.audit_secret_op)
     monkeypatch.setattr(secrets_audit, "_secret_event", AsyncMock())
     monkeypatch.setattr(secrets_audit, "record_audit_attempt", AsyncMock(side_effect=attempt_unrecorded()))
     monkeypatch.setattr(secrets_audit, "audit_log", AsyncMock(return_value=False))

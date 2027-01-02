@@ -22,7 +22,7 @@ from typing import Any
 
 from fastapi import HTTPException, Request, status
 
-from api.secrets_audit import remember_actor
+from api.secrets_audit import audit_secret_op, remember_actor
 from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.logging_manager import get_logger
 from services.audit.audit import AuditAction
@@ -36,10 +36,6 @@ from services.envelope_secrets_service import (
 from services.secret_names import ReservedSecretNameError, refuse_reserved_secret_name
 
 logger = get_logger(__name__)
-
-#: ``audit_secret_op``, passed in by the route so a test (or an operator) that replaces it on ``api.secrets``
-#: governs every record of the request.
-Audit = Callable[..., Awaitable[Any]]
 
 
 def _http_outcome(exc: HTTPException) -> tuple[AuditResult, str]:
@@ -168,7 +164,7 @@ def fixed_secret_error_for(exc: BaseException) -> HTTPException | None:
 
 
 async def record_delete_failure(
-    audit: Audit, secret_id: str, request: Request, exc: Exception, *, intent_recorded: bool
+    secret_id: str, request: Request, exc: Exception, *, intent_recorded: bool
 ) -> HTTPException:
     """Record the outcome of the failed delete *exc* and return the HTTP error the route raises.
 
@@ -178,7 +174,7 @@ async def record_delete_failure(
     if isinstance(exc, HTTPException) and not intent_recorded:
         return exc
     result, reason = outcome_for(exc)
-    await audit("DELETE", secret_id, request, result, reason=reason)
+    await audit_secret_op("DELETE", secret_id, request, result, reason=reason)
     if isinstance(exc, HTTPException):
         return exc
     known = error_for(exc)
@@ -205,23 +201,22 @@ async def audited_legacy_delete(
     request: Request,
     delete: Callable[[str], Awaitable[None]],
     *,
-    audit: Audit,
     record: Callable[..., Any],
     auth: Callable[[], Any],
 ) -> None:
     """Run *delete*, given the caller's user id, between the ``attempted`` record and its outcome (#20557).
 
-    *audit*, *record* and *auth* are the route module's ``audit_secret_op``, ``audit_record`` and
-    ``get_auth_middleware``. An unwritten first record stops the delete.
+    *record* and *auth* are the route module's ``audit_record`` and ``get_auth_middleware``. An unwritten first
+    record stops the delete.
     """
     intent_recorded = False
     try:
         user = auth().get_user_from_request(request)
         owner_id = remember_actor(request, user)
-        await audit("DELETE", secret_id, request, "attempted", required=True, phase="before_write")
+        await audit_secret_op("DELETE", secret_id, request, "attempted", required=True, phase="before_write")
         intent_recorded = True
         await delete(owner_id)
         _record_revocation(record, user, secret_id, request)
-        await audit("DELETE", secret_id, request, phase="completed")
+        await audit_secret_op("DELETE", secret_id, request, phase="completed")
     except Exception as exc:  # #21204: every failure leaves an outcome after the intent
-        raise await record_delete_failure(audit, secret_id, request, exc, intent_recorded=intent_recorded)
+        raise await record_delete_failure(secret_id, request, exc, intent_recorded=intent_recorded)

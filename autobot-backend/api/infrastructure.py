@@ -17,7 +17,6 @@ from typing import Any, Dict
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from api.schemas_system import InfrastructureHostsResponse
-from api.secrets_audit import audit_secret_op
 from api.secrets_delete_outcome import audited_legacy_delete
 from api.user_ssh_hosts import HostViewer, host_of, host_viewer, hosts_of
 from auth_middleware import check_admin_permission, get_auth_middleware
@@ -104,7 +103,5 @@ async def delete_infrastructure_host(
         if not await asyncio.to_thread(secrets_manager.delete_secret, host_id, chat_id=viewer.chat_id):
             raise HTTPException(status_code=404, detail="Infrastructure host not found")
 
-    await audited_legacy_delete(
-        host_id, http_request, delete_entry, audit=audit_secret_op, record=audit_record, auth=get_auth_middleware
-    )
+    await audited_legacy_delete(host_id, http_request, delete_entry, record=audit_record, auth=get_auth_middleware)
     return {"status": "success", "id": host_id}

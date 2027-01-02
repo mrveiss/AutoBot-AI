@@ -26,7 +26,7 @@ def _hosts(monkeypatch):
     """A store with a single known host, and no audit store behind the route."""
     entry = {"id": "h9", "name": "box", "type": "infrastructure_host"}
     monkeypatch.setattr(secrets_mod.secrets_manager, "list_secrets", lambda *a, **k: [entry])
-    monkeypatch.setattr(infra, "audit_secret_op", AsyncMock())
+    monkeypatch.setattr("api.secrets_delete_outcome.audit_secret_op", AsyncMock())
     monkeypatch.setattr(infra, "audit_record", MagicMock())
 
 
