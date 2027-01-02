@@ -1369,6 +1369,12 @@
         "maintainability": "Manutenibilidade",
         "documentation": "Documentação"
       }
+    },
+    "sources": {
+      "form": {
+        "credentialRefused": "A credencial selecionada não pode ser usada para esta fonte.",
+        "saveFailed": "Falha ao salvar: {error}"
+      }
     }
   },
   "knowledge": {
@@ -4816,7 +4822,8 @@
       "detachError": "Falha ao desanexar o repositório.",
       "syncError": "Falha ao acionar a sincronização.",
       "syncSuccess": "Sincronização iniciada.",
-      "copyClonePath": "Copiar caminho do espaço de trabalho"
+      "copyClonePath": "Copiar caminho do espaço de trabalho",
+      "credentialRefused": "A credencial selecionada não pode ser usada para esta fonte."
     },
     "lifecycle": {
       "active": "Ativo",

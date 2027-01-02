@@ -27,9 +27,11 @@ from autobot_shared.slm_credential_actions import (
     PROPOSAL_PATH,
     SLM_SECRET_MIGRATE,
     SLM_SECRET_REMOTE_COPY_REMOVE,
+    SLM_SSO_CONFIG_RESEAL,
     SSH_PASSWORD_DELETE,
     batch_id,
     claim_path,
+    sso_reseal_subject,
 )
 from testkit.fake_async_session import FakeAsyncSession
 
@@ -199,3 +201,14 @@ def test_the_route_files_keys_for_exactly_the_shared_keyed_actions(world) -> Non
     """The route's action objects and the schema's names are one set (#23199)."""
     route = sys.modules["api.internal_slm_credential_proposals"]  # imported by the fixture
     assert {action.name for action in route.KEYED} == KEYED_ACTIONS
+
+
+@pytest.mark.parametrize(
+    ("node_id", "expected"),
+    [(sso_reseal_subject("0123456789abcdef"), 201), ("sso-providers", 422), ("node-a", 422)],
+    ids=["bound-to-a-key", "no-key", "another-subject"],
+)
+def test_a_reseal_proposal_must_name_the_sso_provider_subject(world, node_id, expected) -> None:
+    body = {"action": SLM_SSO_CONFIG_RESEAL.name, "node_id": node_id}
+    assert world.client.post(PROPOSE, json=body, headers=KEY_HEADERS).status_code == expected
+    assert world.service.create_approval.await_count == (1 if expected == 201 else 0)

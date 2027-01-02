@@ -140,6 +140,9 @@ EXTERNAL_CALLER_PREFIXES: dict[str, str] = {
     # #22630: moving a legacy system secret into the SLM vault is an admin's explicit run after a human approval in
     # the Approvals inbox; the SLM secrets page links to it in the frontend half of the same group.
     "/api/secrets/migration": "an SLM administrator, over HTTP (no UI yet; the frontend half of #22630)",
+    # #20744: after a root-key rotation an admin proposes the SSO provider config re-seal, a human approves it in the
+    # Approvals inbox, and the admin runs it; no screen calls it.
+    "/api/sso-providers/config-reseal": "an SLM administrator, over HTTP after a root key rotation (no UI yet; #20744)",
     # #23198: ending or abandoning a root-key rotation is an admin's explicit step after rotating the SLM root key
     # (abort lifts the write block before any entry moved, finish ends a completed rotation); no screen calls it yet
     # and #23277 tracks one. The operator step is documented in docs/security/ENTERPRISE_SSO_ADMIN_RUNBOOK.md 5.4.

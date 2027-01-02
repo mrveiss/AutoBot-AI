@@ -1370,6 +1370,12 @@
         "maintainability": "Uzturamība",
         "documentation": "Dokumentācija"
       }
+    },
+    "sources": {
+      "form": {
+        "credentialRefused": "Izvēlētos piekļuves datus šim avotam nevar izmantot.",
+        "saveFailed": "Saglabāšana neizdevās: {error}"
+      }
     }
   },
   "knowledge": {
@@ -4481,6 +4487,9 @@
       "severity": "Nopietnība",
       "unavailable": "Atklājumu politika nav pieejama — skenēšanu nevar piedāvāt.",
       "forbidden": "Jums nav atļaujas skenēt šo projektu."
+    },
+    "repo": {
+      "credentialRefused": "Izvēlētos piekļuves datus šim avotam nevar izmantot."
     }
   },
   "admin": {

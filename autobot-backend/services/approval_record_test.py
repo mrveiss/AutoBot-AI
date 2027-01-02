@@ -14,7 +14,7 @@ from autobot_shared.time_utils import now_utc
 from models.approval import Approval, ApprovalSource
 from services import approval_execution
 from services.approval_gate_service import ApprovalGateService
-from services.approval_record_fields import payload_hash_of, record_fields
+from services.approval_record_fields import payload_hash_of, record_fields, stored_form
 from testkit.approval_chain import approval_chain  # noqa: F401 -- fixture
 from testkit.fake_async_session import FakeAsyncSession
 
@@ -170,6 +170,15 @@ class TestStoredMasked:
         )
 
         assert key not in approval.description
+
+    def test_the_identifiers_a_reader_looks_up_stay_readable(self):
+        name = "sk-" + "a1b2" * 8  # shaped like a key, and still the name of a skill  # pragma: allowlist secret
+        context = {"skill_id": name, "session_id": name, "experiment_id": name, "reason": f"enable {name}"}
+
+        stored = stored_form("skill_governance", None, context)[1]
+
+        assert [stored[key] for key in ("skill_id", "session_id", "experiment_id")] == [name] * 3
+        assert name not in stored["reason"]
 
     async def test_an_unsourced_approval_keeps_its_context_for_its_handler(self):
         context = {"session_id": "s1", "token": "x" * 12}

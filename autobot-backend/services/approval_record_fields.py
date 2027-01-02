@@ -24,6 +24,9 @@ from models.approval import ApprovalSource
 from services.approval_execution import is_registered_resume_source
 from services.approval_source_policy import is_admin_only_source
 
+#: Identifiers a reader looks the row up by. The server sets them, and they are stored as they are.
+IDENTIFIER_KEYS = ("skill_id", "session_id", "experiment_id")
+
 
 def payload_hash_of(payload: Any) -> str:
     """sha256 hex of *payload* in canonical JSON, so equal payloads hash equally."""
@@ -35,14 +38,15 @@ def stored_form(source: str | None, description: str | None, context: Dict[str, 
     """``(description, context)`` as a sourced approval stores them: credentials masked (#13421).
 
     The read routes return both as stored, so the server is the boundary. An unsourced approval is
-    left alone: its handlers read ``context`` back.
+    left alone: its handlers read ``context`` back. ``IDENTIFIER_KEYS`` of the context stay readable.
     """
     if source is None:
         return description, context
     if description:
         description = redact_content(redact_text(description))
     if context is not None:
-        context = redact_nested(context, MatchPolicy.BROAD, extra_scan=redact_text)
+        identifiers = {key: context[key] for key in IDENTIFIER_KEYS if key in context}
+        context = {**redact_nested(context, MatchPolicy.BROAD, extra_scan=redact_text), **identifiers}
     return description, context
 
 
