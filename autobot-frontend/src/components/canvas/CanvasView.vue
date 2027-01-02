@@ -41,7 +41,7 @@ import { useApiClient } from '@/plugins/api'
 import CanvasSplitLayout from './CanvasSplitLayout.vue'
 import CanvasPanel from './CanvasPanel.vue'
 import type { CanvasLayoutVariant } from '@/constants/canvas'
-import { toDocument, type ServerCanvas, type ServerCell } from '@/utils/canvasWire'
+import { toDocument } from '@/utils/canvasWire'
 import { createLogger } from '@/utils/debugUtils'
 import { coalescedRead } from '@/utils/coalescedRead'
 
@@ -72,7 +72,7 @@ async function saveCanvas(canvasId: string): Promise<boolean> {
   if (canvasId !== loadedId) return false
   const mine = generation
   for (const { localId, request } of store.pendingWrites().created) {
-    const cell = await api.post<ServerCell>(`/api/canvas/${canvasId}/cells`, request)
+    const cell = await api.call('post', '/api/canvas/{canvas_id}/cells', { path: { canvas_id: canvasId }, body: request })
     if (mine !== generation) return false
     store.adopt(localId, cell, request)
   }
@@ -97,7 +97,7 @@ async function rereadCells() {
     rereadOwed = true
     return
   }
-  const reply = await api.get<ServerCanvas>(`/api/canvas/${openedCanvasId}`)
+  const reply = await api.call('get', '/api/canvas/{canvas_id}', { path: { canvas_id: openedCanvasId } })
   if (loadedId !== openedCanvasId || props.canvasId !== openedCanvasId) return
   store.applyAgentCells(reply.cells)
 }
@@ -108,7 +108,7 @@ async function loadCanvas() {
   loadedId = null
   loadError.value = false
   try {
-    const reply = await api.get<ServerCanvas>(`/api/canvas/${id}`)
+    const reply = await api.call('get', '/api/canvas/{canvas_id}', { path: { canvas_id: id } })
     if (mine !== generation) return
     store.setCanvas(toDocument(reply, id))
     loadedId = id

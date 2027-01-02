@@ -9,8 +9,8 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import en from '@/i18n/locales/en.json'
 
-const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
-vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ get, post }) }))
+const { get, post, call } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), call: vi.fn() }))
+vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ get, post, call }) }))
 const subscribe = vi.hoisted(() => vi.fn(() => () => undefined))
 vi.mock('@/composables/useEventBus', () => ({ useEventBus: () => ({ subscribe }) }))
 
@@ -21,6 +21,7 @@ const resource = { uri: 'git://repo/commit/abc', name: 'Commit abc', mime_type: 
 
 async function open(reply: unknown) {
   post.mockResolvedValue(reply)
+  call.mockResolvedValue(reply) // the subscription (#24551)
   const wrapper = mount(McpResourceBrowser, {
     global: { plugins: [i18n], stubs: { BaseModal: { template: '<div><slot /></div>' } } },
   })
@@ -63,6 +64,9 @@ describe('McpResourceBrowser after a change (#24551)', () => {
     get.mockImplementation(async (url: string) => ({ success: true, resources: url.startsWith('/api/git/') ? [resource] : [] }))
     const w = await open({ success: true, content: 'old', channel: 'mcp:resource:abc' })
     expect(w.find('[data-testid="resource-changed"]').exists()).toBe(false)
+    expect(call).toHaveBeenCalledWith('post', '/api/git/mcp/resources/subscribe', {
+      body: { uri: resource.uri, session_id: expect.any(String) },
+    })
 
     const onEvent = (subscribe.mock.calls[0] as unknown[])[1] as () => void
     onEvent()

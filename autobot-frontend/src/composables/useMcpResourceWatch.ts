@@ -25,17 +25,18 @@ export function useMcpResourceWatch() {
   let stop: (() => void) | null = null
 
   // Each address is written out, so the API contract checks can match it to its route.
-  type Reply = { channel?: string; notifications?: boolean }
+  // The git and knowledge routes declare no reply model, so what a reply holds is checked where it is read.
+  type Reply = Record<string, unknown>
   type Body = { uri: string; session_id: string }
   const subscribeRoute: Record<McpBridge, (body: Body) => Promise<Reply>> = {
-    filesystem: (body) => api.post<Reply>('/api/filesystem/mcp/resources/subscribe', body),
-    git: (body) => api.post<Reply>('/api/git/mcp/resources/subscribe', body),
-    knowledge: (body) => api.post<Reply>('/api/knowledge/mcp/resources/subscribe', body),
+    filesystem: (body) => api.call('post', '/api/filesystem/mcp/resources/subscribe', { body }),
+    git: (body) => api.call('post', '/api/git/mcp/resources/subscribe', { body }),
+    knowledge: (body) => api.call('post', '/api/knowledge/mcp/resources/subscribe', { body }),
   }
   const unsubscribeRoute: Record<McpBridge, (body: Body) => Promise<unknown>> = {
-    filesystem: (body) => api.post<unknown>('/api/filesystem/mcp/resources/unsubscribe', body),
-    git: (body) => api.post<unknown>('/api/git/mcp/resources/unsubscribe', body),
-    knowledge: (body) => api.post<unknown>('/api/knowledge/mcp/resources/unsubscribe', body),
+    filesystem: (body) => api.call('post', '/api/filesystem/mcp/resources/unsubscribe', { body }),
+    git: (body) => api.call('post', '/api/git/mcp/resources/unsubscribe', { body }),
+    knowledge: (body) => api.call('post', '/api/knowledge/mcp/resources/unsubscribe', { body }),
   }
 
   function release(bridge: McpBridge, body: Body): void {
@@ -60,14 +61,15 @@ export function useMcpResourceWatch() {
     const body = { uri, session_id: crypto.randomUUID() }
     try {
       const reply = await subscribeRoute[bridge](body)
-      if (!reply?.channel) return
+      const channel = reply?.channel
+      if (typeof channel !== 'string' || !channel) return
       // The viewer moved on while the reply was on its way, or the server says no notice will come
       // (nothing publishes that resource's changes): end what was started.
       if (mine !== current || reply.notifications === false) return release(bridge, body)
       const mark = () => {
         changed.value = true
       }
-      const stopEvents = subscribe(reply.channel, mark, mark)
+      const stopEvents = subscribe(channel, mark, mark)
       stop = () => {
         stopEvents()
         release(bridge, body)
