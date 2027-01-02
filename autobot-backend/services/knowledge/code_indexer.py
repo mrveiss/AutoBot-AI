@@ -26,14 +26,14 @@ Supported languages: Python, JavaScript/TypeScript.
 
 import asyncio
 import hashlib
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, MutableSet
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from api.source_scope import require_source_id
-from autobot_shared.code_graph import ResolvedCall, compute_node_id, resolve_call
+from autobot_shared.code_graph import ResolvedCall, SuffixIndexedIds, compute_node_id, resolve_call
 from autobot_shared.logging_manager import get_logger
 from services.knowledge.code_call_sites import add_call_site
 from services.knowledge.code_graph_embeddings import edges_to_write, embedding_model_name, plan_node_vectors
@@ -60,6 +60,8 @@ from services.knowledge.code_graph_records import (
 )
 from services.knowledge.code_graph_refresh import refresh_write_args
 from services.knowledge.code_graph_scope import NODE_NAMESPACE_SEP, graph_where, scoped_module_path
+from services.knowledge.code_graph_shape_check import shape_of, shape_unchanged
+from services.knowledge.code_graph_walk import walk_with_context
 from services.knowledge.code_index_cache import CACHE_VERSION_KEY as _CACHE_VERSION_KEY  # noqa: F401  (re-exported)
 from services.knowledge.code_index_cache import SIGNATURE_KEY_PREFIX as _SIGNATURE_KEY_PREFIX
 from services.knowledge.code_index_cache import (
@@ -204,36 +206,25 @@ def _new_call_edge(
     }
 
 
-def _py_structural(node: Any, module_path: str, source_path: str, nodes: dict, current_class: str | None) -> None:
-    """Structural pass: record function/class nodes, tracking class scope (#13469).
+def _py_structural(root: Any, module_path: str, source_path: str, nodes: dict, current_class: str | None) -> None:
+    """Structural pass: record function/class nodes, tracking class scope (#13469), as ``_py_call_graph`` does."""
 
-    Fixes a pre-existing bug where class scope was tracked here but not by
-    ``_py_call_graph`` (below), so a method's node id and its call-graph
-    scope disagreed and its outgoing calls never attached to it — see
-    ``test_class_method_call_graph``, which failed on this before #13469.
-    """
-    if node.type == "function_definition":
+    def visit(node: Any, current_class: str | None) -> str | None:
+        if node.type not in ("function_definition", "class_definition"):
+            return current_class
         name_node = node.child_by_field_name("name")
-        if name_node:
-            name = name_node.text.decode("utf-8")
-            _store_node(node, name, module_path, source_path, nodes, "function", current_class)
-            for child in node.children:
-                _py_structural(child, module_path, source_path, nodes, current_class)
-            return
-    if node.type == "class_definition":
-        name_node = node.child_by_field_name("name")
-        if name_node:
-            class_name = name_node.text.decode("utf-8")
-            _store_node(node, class_name, module_path, source_path, nodes, "class", current_class)
-            for child in node.children:
-                _py_structural(child, module_path, source_path, nodes, class_name)
-            return
-    for child in node.children:
-        _py_structural(child, module_path, source_path, nodes, current_class)
+        if not name_node:
+            return current_class
+        name = name_node.text.decode("utf-8")
+        kind = "function" if node.type == "function_definition" else "class"
+        _store_node(node, name, module_path, source_path, nodes, kind, current_class)
+        return current_class if kind == "function" else name
+
+    walk_with_context(root, current_class, visit)
 
 
 def _py_call_graph(
-    node: Any,
+    root: Any,
     module_path: str,
     source_path: str,
     edges: list,
@@ -241,53 +232,44 @@ def _py_call_graph(
     current_scope: str | None,
     current_class: str | None,
 ) -> None:
-    """Call-graph pass: record raw call edges, now tracking class scope (#13469;
-    see the docstring on ``_py_structural`` for the bug this fixes)."""
-    if node.type == "function_definition":
-        name_node = node.child_by_field_name("name")
-        scope = (
-            _make_node_id(name_node.text.decode("utf-8"), module_path, current_class) if name_node else current_scope
-        )
-        for child in node.children:
-            _py_call_graph(child, module_path, source_path, edges, seen, scope, current_class)
-        return
-    if node.type == "class_definition":
-        name_node = node.child_by_field_name("name")
-        class_name = name_node.text.decode("utf-8") if name_node else current_class
-        for child in node.children:
-            _py_call_graph(child, module_path, source_path, edges, seen, current_scope, class_name)
-        return
-    if node.type == "call" and current_scope:
-        _record_call_edge(node, module_path, source_path, current_scope, current_class, edges, seen)
-    for child in node.children:
-        _py_call_graph(child, module_path, source_path, edges, seen, current_scope, current_class)
+    """Call-graph pass: record raw call edges, tracking function and class scope (#13469)."""
+
+    def visit(node: Any, context: tuple[str | None, str | None]) -> tuple[str | None, str | None]:
+        scope, klass = context
+        if node.type in ("function_definition", "class_definition"):
+            name_node = node.child_by_field_name("name")
+            if not name_node:
+                return context
+            name = name_node.text.decode("utf-8")
+            if node.type == "class_definition":
+                return scope, name
+            return _make_node_id(name, module_path, klass), klass
+        if node.type == "call" and scope:
+            _record_call_edge(node, module_path, source_path, scope, klass, edges, seen)
+        return context
+
+    walk_with_context(root, (current_scope, current_class), visit)
 
 
-def _js_structural(node: Any, module_path: str, source_path: str, nodes: dict, current_class: str | None) -> None:
-    """Structural pass for JS/TS/Vue. Fixes the same class-scope bug as ``_py_structural``:
-    the original never updated ``parent_scope`` when descending into a ``class_declaration``,
-    so JS/TS methods never nested under their class."""
-    if node.type in ("function_declaration", "arrow_function", "function_expression"):
+def _js_structural(root: Any, module_path: str, source_path: str, nodes: dict, current_class: str | None) -> None:
+    """Structural pass for JS/TS/Vue; methods nest under their class, as in ``_py_structural``."""
+
+    def visit(node: Any, current_class: str | None) -> str | None:
         name_node = node.child_by_field_name("name")
-        name = name_node.text.decode("utf-8") if name_node else f"anon_{node.start_point[0]}"
-        _store_node(node, name, module_path, source_path, nodes, "function", current_class)
-        for child in node.children:
-            _js_structural(child, module_path, source_path, nodes, current_class)
-        return
-    if node.type == "class_declaration":
-        name_node = node.child_by_field_name("name")
-        if name_node:
+        if node.type in ("function_declaration", "arrow_function", "function_expression"):
+            name = name_node.text.decode("utf-8") if name_node else f"anon_{node.start_point[0]}"
+            _store_node(node, name, module_path, source_path, nodes, "function", current_class)
+        elif node.type == "class_declaration" and name_node:
             class_name = name_node.text.decode("utf-8")
             _store_node(node, class_name, module_path, source_path, nodes, "class", current_class)
-            for child in node.children:
-                _js_structural(child, module_path, source_path, nodes, class_name)
-            return
-    for child in node.children:
-        _js_structural(child, module_path, source_path, nodes, current_class)
+            return class_name
+        return current_class
+
+    walk_with_context(root, current_class, visit)
 
 
 def _js_call_graph(
-    node: Any,
+    root: Any,
     module_path: str,
     source_path: str,
     edges: list,
@@ -296,24 +278,22 @@ def _js_call_graph(
     current_class: str | None,
 ) -> None:
     """Call-graph pass for JS/TS/Vue; mirrors ``_py_call_graph``."""
-    if node.type in ("function_declaration", "arrow_function", "function_expression"):
-        name_node = node.child_by_field_name("name")
-        scope = (
-            _make_node_id(name_node.text.decode("utf-8"), module_path, current_class) if name_node else current_scope
-        )
-        for child in node.children:
-            _js_call_graph(child, module_path, source_path, edges, seen, scope, current_class)
-        return
-    if node.type == "class_declaration":
-        name_node = node.child_by_field_name("name")
-        class_name = name_node.text.decode("utf-8") if name_node else current_class
-        for child in node.children:
-            _js_call_graph(child, module_path, source_path, edges, seen, current_scope, class_name)
-        return
-    if node.type == "call_expression" and current_scope:
-        _record_call_edge(node, module_path, source_path, current_scope, current_class, edges, seen)
-    for child in node.children:
-        _js_call_graph(child, module_path, source_path, edges, seen, current_scope, current_class)
+
+    def visit(node: Any, context: tuple[str | None, str | None]) -> tuple[str | None, str | None]:
+        scope, klass = context
+        if node.type in ("function_declaration", "arrow_function", "function_expression", "class_declaration"):
+            name_node = node.child_by_field_name("name")
+            if not name_node:
+                return context
+            name = name_node.text.decode("utf-8")
+            if node.type == "class_declaration":
+                return scope, name
+            return _make_node_id(name, module_path, klass), klass
+        if node.type == "call_expression" and scope:
+            _record_call_edge(node, module_path, source_path, scope, klass, edges, seen)
+        return context
+
+    walk_with_context(root, (current_scope, current_class), visit)
 
 
 def extract_javascript(source_path: str, content: bytes, source_id: str) -> dict:
@@ -406,7 +386,7 @@ class CodeIndexer:
         self._hash_cache: dict[str, str] = self._load_cache()
         # Node ids known to the collection plus everything indexed so far this run; lazily seeded (#13469) so
         # cross-file/cross-run call resolution does not require reprocessing every source file on every run.
-        self._known_ids: set[str] | None = None
+        self._known_ids: MutableSet[str] | None = None
         self._pruner = GraphPruner(  # #23514
             self._read, self._write, collection, self._source_id, self._forget_file, self._forget_hash
         )
@@ -459,7 +439,7 @@ class CodeIndexer:
         if result.failed or result.errors:
             self._forget_file(rel_path)  # a file with a failed write is not indexed: the next run retries it (#22435)
         else:
-            self._update_hash_cache(file_path, rel_path, extracted.get("shape"))
+            self._update_hash_cache(rel_path, extracted["hash"], extracted.get("shape"))
             if relink:
                 self._forget_hash(rel_path)
         return result
@@ -471,56 +451,36 @@ class CodeIndexer:
         None on skip/failure. Split from index_file() to keep it under 30 lines."""
         if not force:
             self._log_discarded_cache()
-            current_hash = self._compute_hash(file_path)
+            current_hash = await asyncio.to_thread(self._compute_hash, file_path)  # yields on a skip too (#22621)
             if current_hash and self._hash_cache.get(self._cache_key(rel_path)) == current_hash:
                 result.skipped += 1
                 return None
         try:
-            # #7467: was sync `Path(file_path).read_bytes()` blocking the event loop
-            # during code indexing of potentially-large source files.
-            content = await asyncio.to_thread(Path(file_path).read_bytes)
-        except OSError as e:
+            extracted = await asyncio.to_thread(self._parse_source, file_path, rel_path, _EXTRACTORS[ext], force)
+        except Exception:  # one file's failure must not end the run: traceback logged, file counted and retried
+            logger.exception("code_indexer: could not read or parse %s, continuing with the other files", rel_path)
             result.failed += 1
-            result.errors.append(str(e))
+            result.errors.append(f"{rel_path}: could not be read or parsed")
+            await drained(asyncio.to_thread(self._forget_file, rel_path))  # a forced rebuild leaves the old hash
             return None
-        extracted = _EXTRACTORS[ext](rel_path, content, self._source_id)
         if extracted.get("dep_error"):
             result.failed += 1
             result.errors.append(f"{rel_path}: missing dependency — {extracted['dep_error']}")
             return None
-        extracted["shape"] = self._shape_of(extracted)
-        extracted["shape_unchanged"] = not force and self._shape_unchanged(rel_path, extracted["shape"])
         return extracted
 
-    def _shape_unchanged(self, rel_path: str, current: str | None) -> bool:
-        """Whether *rel_path* produced exactly the graph shape stored last run.
+    def _parse_source(self, file_path: str, rel_path: str, extract: Callable[..., dict], force: bool) -> dict:
+        """Read, parse and fingerprint one file, in a worker thread (#22621): the hash is of the bytes parsed."""
+        content = Path(file_path).read_bytes()
+        extracted = extract(rel_path, content, self._source_id)
+        if not extracted.get("dep_error"):
+            extracted["hash"] = hashlib.sha256(content).hexdigest()
+            extracted["shape"] = self._shape_of(extracted)
+            stored = self._hash_cache.get(_SIGNATURE_KEY_PREFIX + self._cache_key(rel_path))
+            extracted["shape_unchanged"] = not force and shape_unchanged(stored, extracted["shape"])
+        return extracted
 
-        The import is deferred so ``code_indexer`` degrades rather than failing
-        to import if the ``code_intelligence`` package chain is unavailable in a
-        standalone worker context. Any import failure answers False — re-analyse.
-        """
-        try:
-            from code_intelligence.fingerprinting.graph_shape import shape_matches  # noqa: PLC0415
-        except Exception:  # pragma: no cover - defensive
-            return False
-        return shape_matches(self._hash_cache.get(_SIGNATURE_KEY_PREFIX + self._cache_key(rel_path)), current)
-
-    @staticmethod
-    def _shape_of(extracted: dict) -> str | None:
-        """Fingerprint the extractor's own output (#13509).
-
-        Language-agnostic on purpose: it reads the emitted nodes/edges rather
-        than re-parsing the source, so it cannot disagree with what gets
-        persisted the way an AST-derived signature did.
-        """
-        try:
-            from code_intelligence.fingerprinting.graph_shape import (  # noqa: PLC0415
-                compute_graph_shape_fingerprint,
-            )
-
-            return compute_graph_shape_fingerprint(extracted)
-        except Exception:
-            return None
+    _shape_of = staticmethod(shape_of)
 
     def _node_refresh_batch(self, nodes: list[dict], rel_path: str) -> tuple[list, list, list]:
         """Full node records for the skip path — everything but the embedding."""
@@ -630,8 +590,7 @@ class CodeIndexer:
         if any(dropped):
             self._save_cache()
 
-    def _update_hash_cache(self, file_path: str, rel_path: str, shape: str | None = None) -> None:
-        new_hash = self._compute_hash(file_path)
+    def _update_hash_cache(self, rel_path: str, new_hash: str, shape: str | None = None) -> None:
         if new_hash:
             self._hash_cache[self._cache_key(rel_path)] = new_hash
             # A missing fingerprint clears a stored one, so the next run takes the full path.
@@ -660,7 +619,7 @@ class CodeIndexer:
         """
         async with _get_cache_lock(str(self._cache_file)):
             # Reload cache and node ids inside the lock: this batch starts from a fresh snapshot (#4895, #13469).
-            self._hash_cache = self._load_cache()
+            self._hash_cache = await asyncio.to_thread(self._load_cache)
             await self._check_cache_against_graph()
             self._known_ids = await self._seed_known_ids_from_collection()
 
@@ -675,7 +634,7 @@ class CodeIndexer:
             finished = finish_reembedding(self._hash_cache, self._source_id, aggregate)
             await self._write_provenance(root_dir, aggregate, finished)
             if finished:
-                self._save_cache()
+                await self._save_cache_off_loop()
             message = "code_indexer: source %s force=%s: %d unit(s) embedded, %d kept their stored embedding"
             logger.info(message, self._source_id, force, aggregate.embedded, aggregate.reused)
             return aggregate
@@ -687,7 +646,7 @@ class CodeIndexer:
         previous = recorded.embedding_model if recorded else ""
         model = embedding_model_name(self._embed_model)
         if mark_embedding_model(self._hash_cache, self._source_id, model, previous, logger) or emptied:
-            self._save_cache()
+            await self._save_cache_off_loop()
 
     async def _embed_provenance(self, document: str) -> "list[float] | None":
         """Embed the provenance record, or None (logged) when the model fails.
@@ -829,7 +788,7 @@ class CodeIndexer:
         if self._known_ids is None:
             self._known_ids = await self._seed_known_ids_from_collection()
 
-    async def _seed_known_ids_from_collection(self) -> set[str]:
+    async def _seed_known_ids_from_collection(self) -> MutableSet[str]:
         """Return the set of node ids already upserted into the collection (#13469).
 
         Only THIS source's records seed it (#21010): the resolver's suffix scan walks these ids, so a
@@ -840,11 +799,11 @@ class CodeIndexer:
             where = graph_where(self._source_id, {"source": {"$eq": "autobot_code"}})
             fold = collect_ids_with("node_kind")
             return await fold_pages(
-                self._read, page_size=PAGE, fold=fold, initial=set(), where=where, include=["metadatas"]
+                self._read, page_size=PAGE, fold=fold, initial=SuffixIndexedIds(), where=where, include=["metadatas"]
             )
         except Exception as e:
             logger.warning("Could not seed known code-graph node ids from collection: %s", e)
-            return set()
+            return SuffixIndexedIds()
 
     async def _index_extraction(self, rel_path: str, extracted: dict, result: CodeIndexResult, reuse: bool) -> None:
         """Register nodes, upsert them, resolve their outgoing edges, upsert those too."""
@@ -900,7 +859,7 @@ class CodeIndexer:
             raise
         finally:
             if self._pacer.pending:
-                self._save_cache()
+                await self._save_cache_off_loop()
             self._late_edges = self._pacer = None
 
     def _forget_pending_late_files(self) -> None:
@@ -997,13 +956,17 @@ class CodeIndexer:
             self._pacer.restart()
 
     async def _save_cache_if_due(self) -> None:
-        """The paced save of a directory run, off the event loop; waited for even when cancelled."""
-        if not self._pacer.due():
-            return
+        """The paced save of a directory run."""
+        if self._pacer.due():
+            await self._save_cache_off_loop()
+
+    async def _save_cache_off_loop(self) -> None:
+        """Save a snapshot in a worker thread, under the same file lock; waited for even when cancelled."""
         args = (self._cache_file, dict(self._hash_cache), self._saved_cache, self._cache_version, logger)
 
         def save() -> None:  # the thread records what it wrote: a cancel must not leave the old baseline behind
             self._saved_cache = save_hash_cache(*args)
 
         await drained(asyncio.to_thread(save))
-        self._pacer.restart()
+        if self._pacer:
+            self._pacer.restart()

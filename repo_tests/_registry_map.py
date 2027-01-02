@@ -111,7 +111,6 @@ EXCLUDED: dict[str, str] = {
         "chains of sources to fetch content from; not in the first set of points"
     ),
     f"{_BACKEND}api/codebase_analytics/scanner.py::indexing_tasks": _STATE,
-    f"{_BACKEND}api/websockets.py::_canvas_streaming_tasks": _STATE,
     f"{_BACKEND}code_intelligence/python_files.py::_DISCOVERY_ROOTS": _STATE,
     f"{_BACKEND}api/system_health.py::_PROBES": "health checks of the base's subsystems; not in the first set",
     f"{_BACKEND}llm_shared/decisions.py::_BACKENDS": "backends for structured decisions; not in the first set",

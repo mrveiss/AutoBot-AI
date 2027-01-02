@@ -123,6 +123,13 @@ async def live_generations(client: Any) -> dict[str, str]:
     return {m["owner_source"]: m["live"] async for page in pages for m in page.get("metadatas") or []}
 
 
+def _collection_gone() -> type[Exception]:
+    """What a handle raises once its collection was removed: a client can still hold one (#24541)."""
+    from chromadb.errors import NotFoundError  # noqa: PLC0415 - chromadb is imported lazily (#3016)
+
+    return NotFoundError
+
+
 class RunRecords:
     """The runs collection, as the writer of run records uses it. A record the old collection still holds is read
     from there until the run's next write puts it here: copied, never removed by code."""
@@ -138,7 +145,12 @@ class RunRecords:
         if (got or {}).get("metadatas"):
             return got
         legacy = await self._legacy()
-        return got if legacy is None else await legacy.get(ids=ids, include=include)
+        if legacy is None:
+            return got
+        try:
+            return await legacy.get(ids=ids, include=include)
+        except _collection_gone():
+            return got
 
     async def upsert(self, ids: list, documents: list, metadatas: list) -> None:
         await self._runs.upsert(ids=ids, documents=documents, metadatas=metadatas)
@@ -147,4 +159,7 @@ class RunRecords:
         """Both homes: only an approved cleanup calls this, and a copy left behind would bring the record back."""
         await self._runs.delete(ids=ids)
         if (legacy := await self._legacy()) is not None:
-            await legacy.delete(ids=ids)
+            try:
+                await legacy.delete(ids=ids)
+            except _collection_gone():
+                return

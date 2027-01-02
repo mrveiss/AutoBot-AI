@@ -92,6 +92,17 @@ tts_redis_host: "{{ redis_host | default('127.0.0.1') }}"
 tts_redis_port: "{{ redis_port }}"
 tts_redis_password: ""
 
+# The check after a restart (#23316, tasks/verify_running.yml). The health route is waited for retries x delay seconds
+# (36 x 5 = 180), a try every delay; the last try may add one delay and its 10 s timeout, so 195 s at the most. The
+# SLM page and its proxy give the Apply request 300 s. Then: how many lines of the error log a failure shows, and
+# whether an answer without a speech model is a failure (tasks/main.yml says no where the download could not be made).
+tts_health_host: >-
+  {{ slm_loopback_ipv4 if tts_host == '0.0.0.0' else slm_loopback_ipv6 if tts_host == '::' else tts_host }}
+tts_health_retries: "{{ lookup('env', 'AUTOBOT_TTS_HEALTH_RETRIES') | default(36, true) }}"
+tts_health_delay: "{{ lookup('env', 'AUTOBOT_TTS_HEALTH_DELAY') | default(5, true) }}"
+tts_failure_log_lines: 10
+tts_health_needs_model: true
+
 # AudioSeal watermark on synthesized speech (#23316). Set by the SLM admin TTS Worker page: its stored
 # value is merged into every tts-worker run as the extra var `tts_watermark_enabled` (#23461).
 tts_watermark_enabled: false

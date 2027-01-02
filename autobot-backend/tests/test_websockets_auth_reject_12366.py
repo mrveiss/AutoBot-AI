@@ -4,7 +4,7 @@
 # Author: mrveiss
 """Auth-reject handshake convention for ``api/websockets.py`` (#12366).
 
-Standardizes ``/ws-test``, ``/ws``, and ``/ws/npu-workers`` on
+Standardizes ``/ws-test`` and ``/ws/npu-workers`` on
 accept-then-close (matching ``live_events.py``'s convention) instead of the
 old close-before-accept form (#2818), so an auth-rejected socket gets a real
 WS close frame (code 4001 + reason) rather than an HTTP 403 indistinguishable
@@ -69,7 +69,7 @@ def _verify_none(token: str | None) -> None:
     return None
 
 
-@pytest.mark.parametrize("path", ["/ws-test", "/ws", "/ws/npu-workers"])
+@pytest.mark.parametrize("path", ["/ws-test", "/ws/npu-workers"])
 def test_unauthenticated_ws_accepted_then_closed_4001(path: str) -> None:
     """No/invalid bearer -> connection accepted then closed with 4001 + reason,
     NOT a close-before-accept HTTP 403 (#12366)."""
@@ -90,3 +90,21 @@ def test_authenticated_ws_proceeds(path: str) -> None:
         with client.websocket_connect(f"{path}?token=smoke") as ws:
             frame = ws.receive_json()
         assert frame["type"] in ("connected", "connection_established", "initial_workers")
+
+
+def test_the_old_event_socket_is_not_served() -> None:
+    """#14822: events reach clients on ``/ws/live``; ``/ws`` is gone from this router."""
+    _repair_stubbed_packages()
+    from api.live_events import router as live_router
+    from api.websockets import router as websockets_router
+
+    assert "/ws" not in [route.path for route in websockets_router.routes]
+    assert "/ws/live" in [route.path for route in live_router.routes]
+
+
+def test_the_event_socket_has_its_own_service_auth_entry() -> None:
+    """#14822: /api/ws/live only; the entry no longer covers every /api/ws* path."""
+    from middleware.service_auth_enforcement import is_path_exempt
+
+    assert is_path_exempt("/api/ws/live") is True
+    assert is_path_exempt("/api/ws") is False

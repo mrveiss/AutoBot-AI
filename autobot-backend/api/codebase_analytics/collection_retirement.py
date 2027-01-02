@@ -29,6 +29,7 @@ from knowledge.code_generations import (
 )
 from utils.chroma_paging import METADATA_PAGE_SIZE, iter_collection_pages, iter_collection_pages_sync
 
+from . import run_status
 from .index_dedup import source_key
 from .index_fence import bound_run, fenced_write
 
@@ -63,7 +64,9 @@ async def switch_to_run_generation(source_id: str | None) -> bool:
     if name is None:
         return False
     runs, old = await _runs_and_pointer(await index_client(), source_id)
+    fence = bound_run()
     pointer = {"type": POINTER_TYPE, "owner_source": source_id, "live": name, "replaced": old.get("live", "")}
+    pointer["run_id"] = fence.task_id if fence else ""  # #24541: whose findings are shown
     await fenced_write(
         lambda: runs.upsert(
             ids=[pointer_id(source_id)], documents=[f"Live code index of {source_id}"], metadatas=[pointer]
@@ -127,6 +130,23 @@ async def purge_source_generations(source_id: str) -> None:
         await runs.delete(ids=[pointer_id(source_id)])
 
 
+async def purge_if_source_deleted(source_id: str | None) -> None:
+    """An index run ended: when a person deleted its source meanwhile, remove what the run wrote (#24541).
+
+    The delete does not wait for a run, so its own purge can run before the run's last write. Never
+    raises. A registry that cannot be read says nothing, and nothing is removed.
+    """
+    if not source_id or not is_nameable(source_id) or is_analysis_scope(source_id):
+        return  # a folder analysis has no registered source to delete
+    from .source_service import _purge_source_index  # noqa: PLC0415 - it imports this module
+
+    try:
+        if not await run_status._source_exists(source_id):
+            await _purge_source_index(source_id)
+    except Exception as exc:
+        logger.warning("Could not tell whether source %s still exists, nothing removed: %s", source_id, exc)
+
+
 class LegacyHoldings(NamedTuple):
     """Whose rows the old collection holds."""
 
@@ -160,9 +180,11 @@ async def _copy_run_records(client: Any, legacy: Any) -> None:
     pages = iter_collection_pages(
         legacy.get, page_size=METADATA_PAGE_SIZE, where={"type": "run_status"}, include=["metadatas", "documents"]
     )
-    async for page in pages:
-        # ``add`` leaves an id that is already there alone, so a newer record is never overwritten.
-        await runs.add(ids=page["ids"], documents=page["documents"], metadatas=page["metadatas"])
+    # #24541: a record removed between reading and adding its page would come back.
+    async with run_status.RECORD_LOCK:
+        async for page in pages:
+            # ``add`` leaves an id that is already there alone, so a newer record is never overwritten.
+            await runs.add(ids=page["ids"], documents=page["documents"], metadatas=page["metadatas"])
 
 
 def _drop_legacy_leased(judged: frozenset[str]) -> None:

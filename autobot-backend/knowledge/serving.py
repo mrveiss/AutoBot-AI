@@ -53,6 +53,10 @@ class ServingVerdict(str, Enum):
     UNPARSEABLE = "unparseable"
 
 
+#: The metadata fields holding a fact's trust state and its active flag.
+TRUST_FIELD = "verification_status"
+ACTIVE_FIELD = "is_active"
+
 #: The trust state that never serves -- decided, needs no further ruling (#18820).
 REJECTED_STATE = "rejected"
 
@@ -85,6 +89,9 @@ SUPERSEDED_FIELD = "superseded_pending"
 #: superseded facts; ``KB.search(include_quarantined=True)`` does NOT -- only ``include_unservable=True`` does.
 SUPERSEDED_WHERE: dict = {SUPERSEDED_FIELD: {"$ne": True}}
 
+#: Every metadata field whose value can keep a fact out of answers.
+SERVING_MARK_FIELDS = (TRUST_FIELD, SUPERSEDED_FIELD, ACTIVE_FIELD, VALIDITY_START_FIELD, *VALIDITY_END_FIELDS)
+
 #: Store kinds the superseded mark is written to; the flag's type differs between them.
 STORE_CHROMA = "chroma"
 STORE_REDIS = "redis"
@@ -97,8 +104,8 @@ def _trust_where(states: frozenset[str]) -> dict:
     """The vector-store clause excluding *states*; a fact with no status at all still passes."""
     ordered = sorted(states)
     if len(ordered) == 1:
-        return {"verification_status": {"$ne": ordered[0]}}
-    return {"verification_status": {"$nin": ordered}}
+        return {TRUST_FIELD: {"$ne": ordered[0]}}
+    return {TRUST_FIELD: {"$nin": ordered}}
 
 
 #: Store-side half of the predicate, AND-ed into the shared grounding filter.
@@ -155,7 +162,7 @@ def _trust_status(fact_like: Any) -> ServingVerdict | None:
     that is present but not text cannot be read as a trust state, so it fails closed like an
     unparseable validity bound. Any other text is an open vocabulary and is served.
     """
-    state = _fact_field(fact_like, "verification_status")
+    state = _fact_field(fact_like, TRUST_FIELD)
     if state is None:
         return None
     if not isinstance(state, str):
@@ -202,7 +209,7 @@ def not_superseded(fact_like: Any) -> bool:
 
 def _validity_status(fact_like: Any, at: datetime) -> ServingVerdict:
     """The validity verdict at *at*. An unparseable bound fails closed (#18829)."""
-    if _is_inactive(_fact_field(fact_like, "is_active")):
+    if _is_inactive(_fact_field(fact_like, ACTIVE_FIELD)):
         return ServingVerdict.INVALIDATED
     try:
         start = _instant(_fact_field(fact_like, VALIDITY_START_FIELD))

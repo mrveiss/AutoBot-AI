@@ -303,7 +303,7 @@ EXEMPT: dict[str, str] = {
 #: path -> occurrences permitted today. **This may only SHRINK.**
 #: No address appears here by design -- see the module docstring.
 BASELINE: dict[str, int] = {
-    "CHANGELOG.md": 11,
+    "CHANGELOG.md": 9,
     "autobot-backend/README.md": 1,
     "autobot-backend/skills/builtin/bugfix/SKILL.md": 3,
     "autobot-backend/tests/test_prompt_manager.py": 1,

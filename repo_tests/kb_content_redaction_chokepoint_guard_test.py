@@ -224,7 +224,7 @@ def _deref(node: ast.Call) -> tuple[str | None, list[ast.expr], list[ast.keyword
     routed through to_thread.
     """
     name = _attr_or_name(node.func)
-    if name == "to_thread" and node.args:
+    if name in ("to_thread", "claimed_write") and node.args:  # claimed_write: to_thread for a claimed entry
         deferred_name = _attr_or_name(node.args[0])
         if deferred_name is not None:
             return deferred_name, node.args[1:], node.keywords

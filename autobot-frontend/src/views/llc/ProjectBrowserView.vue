@@ -435,6 +435,7 @@ import Sparkline from '@/components/llc/Sparkline.vue'
 import { BaseAlert, BaseButton, BaseInput, BaseModal, ownValue } from '@autobot/ui'
 import ListEmptyState from '@/components/llc/ListEmptyState.vue'
 import { secretsApiClient } from '@/utils/SecretsApiClient'
+import { isCloneCredential, isCredentialRefusal } from '@/utils/sourceCredential'
 
 // GH#11271: finding proposal returned from the API.
 interface FindingProposal {
@@ -795,12 +796,11 @@ function normalizeRepo(raw: string): string {
 async function loadCredentials(): Promise<void> {
   credentialsError.value = false
   try {
-    const res = (await secretsApiClient.getSecrets({})) as { secrets?: CredentialOption[] }
-    const list = (res.secrets ?? []) as Array<{ id: string; name?: string; type?: string }>
-    credentialOptions.value = list.map(sec => ({
-      id: sec.id,
-      label: sec.type ? `${sec.name ?? sec.id} (${sec.type})` : (sec.name ?? sec.id),
-    }))
+    const res = (await secretsApiClient.getSecrets({})) as {
+      secrets?: Array<{ id: string; name?: string; type?: string }>
+    }
+    const usable = (res.secrets ?? []).filter(isCloneCredential)
+    credentialOptions.value = usable.map(sec => ({ id: sec.id, label: `${sec.name ?? sec.id} (${sec.type})` }))
   } catch (err) {
     logger.error('Failed to load credentials', err)
     credentialsError.value = true
@@ -845,9 +845,9 @@ async function submitAttach(): Promise<void> {
     // Surface the backend 422/error text instead of silently closing (#11129 repo-link bug 1).
     logger.error('Failed to attach repo', err)
     const detail = err instanceof Error ? err.message : ''
-    attachError.value = detail
-      ? t('llcBrowser.repo.attachErrorDetail', { detail })
-      : t('llcBrowser.repo.attachError')
+    if (isCredentialRefusal(err)) attachError.value = t('llcBrowser.repo.credentialRefused')
+    else if (detail) attachError.value = t('llcBrowser.repo.attachErrorDetail', { detail })
+    else attachError.value = t('llcBrowser.repo.attachError')
   } finally {
     attaching.value = false
   }

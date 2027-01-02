@@ -197,7 +197,7 @@ as active audit-logging infrastructure. Zero instantiations exist anywhere in th
 own package export; the repo's own test for this area explicitly states it "deliberately does not
 instantiate the manager." By contrast, the plugin capability system
 (`autobot_shared/plugin_sdk/capabilities.py:163 CapabilityChecker.check()`) genuinely raises and is
-called live from `plugin_manager.py:560,599,618` — real governance, correctly documented. See #16848.
+called live from `api/plugins.py` — real governance, correctly documented. See #16848.
 
 ### 15. Scaling — Not a control
 

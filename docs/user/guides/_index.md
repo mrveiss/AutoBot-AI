@@ -15,6 +15,7 @@ Step-by-step guides for AutoBot-AI end users.
 | --- | --- |
 | [[autoresearch-guide]] | How to use the AutoResearch feature |
 | [[chat-interface]] | Using the chat interface |
+| [[developer-tools]] | The Dev Tools page under Analytics (administrators) |
 | [[knowledge-management]] | Managing your knowledge base |
 | [[model-selection]] | Selecting and configuring AI models |
 | [[settings]] | Configuring your AutoBot-AI settings |

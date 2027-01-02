@@ -24,7 +24,7 @@ async def test_npu_embedding_response_rejects_mock(monkeypatch, mock):
     accelerator._get_optimal_npu_model = MagicMock(return_value="model")
     task = SimpleNamespace(task_type="embedding_generation", input_data={}, priority=1, timeout_seconds=1)
     if mock:
-        with pytest.raises(RuntimeError, match="mock embedding"):
+        with pytest.raises(RuntimeError, match="made-up vectors"):
             await accelerator._process_on_npu(task)
     else:
         assert (await accelerator._process_on_npu(task))["embedding"] == [1.0]

@@ -40,15 +40,7 @@ _VALID_LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 # Config keys that must resolve to a non-None value before serving requests.
 # Each entry is a dot-notation path checked via get_nested().
 # GH#9232: backend.server_host removed — defaults to 0.0.0.0 in config/defaults.py
-_REQUIRED_CONFIG_KEYS: List[str] = []
-
-# Config keys required only when a feature flag is enabled.
-# Each tuple is (required_key, guard_path, guard_enabled_value).
-# When the guard key is absent the default is to treat the feature as enabled
-# (backward-compatible behaviour for configs that predate the flag).
-_CONDITIONAL_REQUIRED_CONFIG_KEYS: List[tuple] = [
-    ("memory.redis.host", ["memory", "redis", "enabled"], True),
-]
+_REQUIRED_CONFIG_KEYS: List[str] = ["memory.redis.host"]  # Redis is a required service (#23734)
 
 
 @dataclass
@@ -122,23 +114,10 @@ _ENUM_CONFIG_PATHS: List[tuple] = [
 
 
 def _validate_required_keys(raw_config: Dict[str, Any], result: ConfigValidationResult) -> None:
-    """Check _REQUIRED_CONFIG_KEYS and the feature-gated conditional ones."""
+    """Check _REQUIRED_CONFIG_KEYS."""
     for dotted_key in _REQUIRED_CONFIG_KEYS:
         if _get_nested_value(raw_config, dotted_key.split(".")) is None:
             result.add_error(f"Required config key '{dotted_key}' is missing")
-
-    for required_key, guard_path, guard_enabled_value in _CONDITIONAL_REQUIRED_CONFIG_KEYS:
-        guard_value = _get_nested_value(raw_config, guard_path)
-        # Default to enabled when the guard key is absent (backward compat).
-        feature_enabled = guard_value if guard_value is not None else guard_enabled_value
-        if feature_enabled != guard_enabled_value:
-            continue
-        if _get_nested_value(raw_config, required_key.split(".")) is None:
-            result.add_error(
-                f"Required config key '{required_key}' is missing "
-                f"(required when {'.'.join(str(p) for p in guard_path)} "
-                f"is {guard_enabled_value!r})"
-            )
 
 
 def _validate_choice(value: Any, label: str, allowed: tuple, result: ConfigValidationResult) -> None:
@@ -290,8 +269,8 @@ class ValidationMixin:
 
         # Validate Redis configuration
         redis_config = status["redis_config"]
-        if redis_config.get("enabled", True) and not redis_config.get("host"):
-            status["issues"].append("Redis enabled but no host specified")
+        if not redis_config.get("host"):
+            status["issues"].append("No Redis host specified")
 
         return status
 

@@ -10,6 +10,8 @@ Analyzes codebase for hardcoded values that should be environment variables
 from __future__ import annotations
 
 import ast
+import asyncio
+import hashlib
 import json
 import re
 import sys
@@ -366,8 +368,7 @@ class EnvironmentAnalyzer(AsyncRedisAttributeMixin):
         self.config = config
 
         # Caching keys
-        self.HARDCODED_KEY = "env_analysis:hardcoded:{}"
-        self.RECOMMENDATIONS_KEY = "env_analysis:recommendations"
+        self.RECOMMENDATIONS_KEY = "env_analysis:recommendations:{}"  # one per analysed root (#17629)
 
         # Issue #632: Patterns to detect hardcoded values (focus on actionable items)
         # Aligned with shell script's priority on security-relevant patterns
@@ -421,7 +422,7 @@ class EnvironmentAnalyzer(AsyncRedisAttributeMixin):
         patterns = patterns or ["**/*.py"]
 
         # Clear previous analysis cache
-        await self._clear_cache()
+        await self._clear_cache(root_path)
 
         logger.info(f"Scanning for hardcoded values in {root_path}")
         hardcoded_values = await self._scan_for_hardcoded_values(root_path, patterns)
@@ -465,7 +466,7 @@ class EnvironmentAnalyzer(AsyncRedisAttributeMixin):
             )
 
         # Cache results
-        await self._cache_results(results)
+        await self._cache_results(results, root_path)
 
         logger.info(f"Environment analysis complete in {analysis_time:.2f}s")
         return results
@@ -478,6 +479,7 @@ class EnvironmentAnalyzer(AsyncRedisAttributeMixin):
         for pattern in patterns:
             for file_path in root.glob(pattern):
                 await self._process_file_for_values(file_path, hardcoded_values, root)
+                await asyncio.sleep(0)  # the scan is CPU-bound: let other requests and the deadline run (#17629)
 
         return hardcoded_values
 
@@ -526,9 +528,7 @@ class EnvironmentAnalyzer(AsyncRedisAttributeMixin):
 
     async def _scan_file_for_hardcoded_values(self, file_path: str) -> list[HardcodedValue]:
         """Scan a single file for hardcoded values"""
-
         hardcoded_values = []
-
         try:
             with open(file_path, "r", encoding="utf-8") as f:
                 content = f.read()
@@ -1252,39 +1252,36 @@ class EnvironmentAnalyzer(AsyncRedisAttributeMixin):
             "priority": rec.priority,
         }
 
-    async def _cache_results(self, results: dict[str, Any]):
-        """Cache analysis results in Redis"""
+    def _results_key(self, root_path: str) -> str:
+        """The stored results of ONE analysed root: two projects never share or clear each other's."""
+        return self.RECOMMENDATIONS_KEY.format(hashlib.sha256(str(Path(root_path).resolve()).encode()).hexdigest())
+
+    async def _cache_results(self, results: dict[str, Any], root_path: str):
+        """Cache one root's analysis results in Redis"""
         await self._ensure_redis()
         if self.redis_client:
             try:
-                key = self.RECOMMENDATIONS_KEY
+                key = self._results_key(root_path)
                 value = json.dumps(results, default=str)
                 await self.redis_client.setex(key, TTL_1_HOUR, value)  # 1 hour TTL
             except Exception as e:
                 logger.warning(f"Failed to cache results: {e}")
 
-    async def _clear_cache(self):
-        """Clear analysis cache"""
+    async def _clear_cache(self, root_path: str):
+        """Clear the stored results of one root"""
         await self._ensure_redis()
         if self.redis_client:
             try:
-                # Clear all analysis keys
-                cursor = 0
-                while True:
-                    cursor, keys = await self.redis_client.scan(cursor, match="env_analysis:*", count=100)
-                    if keys:
-                        await self.redis_client.delete(*keys)
-                    if cursor == 0:
-                        break
+                await self.redis_client.delete(self._results_key(root_path))
             except Exception as e:
                 logger.warning(f"Failed to clear cache: {e}")
 
-    async def get_cached_results(self) -> dict[str, Any | None]:
-        """Get cached analysis results"""
+    async def get_cached_results(self, root_path: str = ".") -> dict[str, Any] | None:
+        """Get the cached analysis results of one root"""
         await self._ensure_redis()
         if self.redis_client:
             try:
-                value = await self.redis_client.get(self.RECOMMENDATIONS_KEY)
+                value = await self.redis_client.get(self._results_key(root_path))
                 if value:
                     return json.loads(value)
             except Exception as e:

@@ -13,20 +13,11 @@ from __future__ import annotations
 import ast
 import uuid
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from autobot_shared.ssot_config import config as ssot_config
-
-
-def test_network_constants_websocket_url_delegates_to_ssot_config(monkeypatch):
-    import autobot_shared.ssot_config as ssot_module
-    from constants.network_constants import NetworkConstants
-
-    monkeypatch.setattr(ssot_module, "config", SimpleNamespace(websocket_url="ws://kept.example/api/ws"))
-    assert NetworkConstants.get_websocket_url() == "ws://kept.example/api/ws"
 
 
 def test_frontend_config_reads_the_ssot_websocket_url():

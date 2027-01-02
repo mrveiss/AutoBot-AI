@@ -63,6 +63,8 @@ class RealtimeCapabilities:
     supports_audio_output: bool = True
     #: provider emits per-turn token/audio usage for cost tracking
     supports_cost_tracking: bool = False
+    #: the server can end a call this provider opened
+    supports_hangup: bool = False
 
 
 @dataclass
@@ -79,6 +81,8 @@ class RealtimeNegotiation:
     media_type: str = "application/sdp"
     #: extra response headers (provider may surface ephemeral session ids etc.)
     headers: dict[str, str] = field(default_factory=dict)
+    #: the provider's id for the call, kept on the server; None where it names none
+    call_id: str | None = None
 
 
 class RealtimeVoiceProvider(ABC):
@@ -133,6 +137,14 @@ class RealtimeVoiceProvider(ABC):
             RealtimeProviderError: when the provider is unconfigured (status
                 503) or the upstream negotiation fails (status 502).
         """
+
+    async def end_call(self, call_id: str) -> None:
+        """End the call *call_id*; a call that is already over counts as ended.
+
+        Raises:
+            RealtimeProviderError: the call could not be ended, or this provider cannot end calls.
+        """
+        raise RealtimeProviderError("This voice provider cannot end calls", status=503)
 
     def describe(self) -> dict[str, Any]:
         """Return JSON-safe metadata (never credentials) for the providers API."""

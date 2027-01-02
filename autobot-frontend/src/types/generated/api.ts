@@ -61000,6 +61000,8 @@ export interface components {
             facts: unknown[];
             /** Total Returned */
             total_returned: number;
+            /** Total */
+            total: number;
         } & {
             [key: string]: unknown;
         };
@@ -61466,6 +61468,11 @@ export interface components {
             affected_count: number;
             /** Message */
             message: string;
+            /**
+             * Not Changed Count
+             * @default 0
+             */
+            not_changed_count: number;
         } & {
             [key: string]: unknown;
         };
@@ -61563,6 +61570,11 @@ export interface components {
             affected_count: number;
             /** Message */
             message: string;
+            /**
+             * Not Changed Count
+             * @default 0
+             */
+            not_changed_count: number;
         } & {
             [key: string]: unknown;
         };
@@ -61578,6 +61590,11 @@ export interface components {
             affected_count: number;
             /** Message */
             message: string;
+            /**
+             * Not Changed Count
+             * @default 0
+             */
+            not_changed_count: number;
         } & {
             [key: string]: unknown;
         };
@@ -65653,7 +65670,7 @@ export interface components {
             max_results: number;
             /**
              * Include Explanations
-             * @default true
+             * @default false
              */
             include_explanations: boolean;
             /** Language Filter */
