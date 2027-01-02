@@ -58,6 +58,7 @@ from chat_workflow.reflection_gate import evaluate_with_one_retry, reflection_up
 from chat_workflow.session_init_guard import missing_turn_state
 from chat_workflow.stall_escalation import add_stall_nodes, stall_mode
 from chat_workflow.state_messages import workflow_message_from_state
+from chat_workflow.stream_failure import stream_failed, turn_stream_failed
 from chat_workflow.stream_identity import stored_stream_marker
 from chat_workflow.tool_call_loop import (
     _LOOP_ABORT_THRESHOLD,
@@ -497,8 +498,7 @@ async def _generate_response_planned(
     # Issue #13295 (review B3): append unconditionally. iteration_count increments every pass, so a skipped append
     # would desync all_responses[idx] from iteration=idx+1 and misfile later tool output under the wrong prose.
     # (_build_final_response_entry already no-ops on empty content.)
-    all_responses = list(state.get("all_llm_responses", []))
-    all_responses.append(llm_response or "")
+    all_responses = [*state.get("all_llm_responses", []), llm_response or ""]
 
     tool_calls = tool_calls or []
     for tc in tool_calls:
@@ -531,7 +531,7 @@ async def _generate_response_planned(
             "verifier_verdicts": ctx.verifier_verdicts,  # #21843: one reading per call, planned and dispatched
         },
         stream_cb,
-        answered=llm_response is not None,
+        answered=llm_response is not None and not stream_failed(ctx.workflow_messages, iteration),  # #24603
     )
 
 
@@ -1031,7 +1031,7 @@ def route_after_generation(state: ChatState) -> str:
     reflect_on_response before persisting so the RLM evaluator
     can decide whether to refine the answer.
     """
-    if state.get("error"):
+    if state.get("error") or turn_stream_failed(state.get("workflow_messages")):  # #24603: nothing to reflect on
         return "persist_conversation"
 
     tool_calls = state.get("tool_calls", [])

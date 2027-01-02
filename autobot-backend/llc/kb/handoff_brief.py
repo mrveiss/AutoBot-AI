@@ -5,10 +5,12 @@
 """LLC HandoffBriefGenerator — AI→Human and Human→AI KB-powered briefs (GH#8239)."""
 
 import json
+import re
 from typing import Any, Dict, List, Optional
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import utc_timestamp
+from llm_shared.json_utils import extract_json_object
 from llm_shared.types import LLMType
 
 from .rag_assembler import AssemblerProfile, LLCRAGAssembler
@@ -94,13 +96,10 @@ class HandoffBriefGenerator:
                 return self._fallback_agent_to_human_brief()
 
             try:
-                brief_content = json.loads(response.content)
-            except json.JSONDecodeError:
-                try:
-                    brief_content = self._parse_llm_text_response(response.content)
-                except (ValueError, json.JSONDecodeError):
-                    logger.warning("Failed to parse LLM response as JSON, using fallback")
-                    return self._fallback_agent_to_human_brief()
+                brief_content = self._parse_llm_text_response(response.content)
+            except ValueError:  # JSONDecodeError included
+                logger.warning("Failed to parse LLM response as JSON, using fallback")
+                return self._fallback_agent_to_human_brief()
 
             return {
                 "completed": brief_content.get("completed", []),
@@ -183,13 +182,10 @@ class HandoffBriefGenerator:
                 return self._fallback_human_to_agent_brief(human_notes)
 
             try:
-                brief_content = json.loads(response.content)
-            except json.JSONDecodeError:
-                try:
-                    brief_content = self._parse_llm_text_response(response.content)
-                except (ValueError, json.JSONDecodeError):
-                    logger.warning("Failed to parse LLM response as JSON, using fallback")
-                    return self._fallback_human_to_agent_brief(human_notes)
+                brief_content = self._parse_llm_text_response(response.content)
+            except ValueError:  # JSONDecodeError included
+                logger.warning("Failed to parse LLM response as JSON, using fallback")
+                return self._fallback_human_to_agent_brief(human_notes)
 
             return {
                 "human_context": human_notes,
@@ -245,23 +241,20 @@ class HandoffBriefGenerator:
         }
 
     def _parse_llm_text_response(self, text: str) -> Dict[str, Any]:
-        """Attempt to extract JSON from LLM text when direct parse fails.
+        """The JSON object of an LLM reply: the whole reply, a fenced block, or an object inside prose.
 
-        Tries markdown code-fenced JSON (```json ... ```) and bare JSON
-        objects/arrays embedded in prose. Raises ValueError if no JSON found,
-        so the outer handler falls through to the appropriate fallback.
+        Raises ValueError if there is none, so the caller uses the fallback brief.
         """
-        import re
-
-        fence_match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
-        if fence_match:
-            return json.loads(fence_match.group(1))
-
-        obj_match = re.search(r"\{[^{}]*(?:\{[^{}]*\}[^{}]*)?\}", text, re.DOTALL)
-        if obj_match:
-            return json.loads(obj_match.group(0))
-
-        raise ValueError("No JSON object found in LLM text response")
+        try:
+            parsed = extract_json_object(text)
+        except json.JSONDecodeError:
+            obj_match = re.search(r"\{[^{}]*(?:\{[^{}]*\}[^{}]*)?\}", text, re.DOTALL)
+            if not obj_match:
+                raise ValueError("No JSON object found in LLM text response")
+            parsed = extract_json_object(obj_match.group(0))
+        if not isinstance(parsed, dict):
+            raise ValueError("LLM response is not a JSON object")
+        return parsed
 
 
 __all__ = ["HandoffBriefGenerator"]

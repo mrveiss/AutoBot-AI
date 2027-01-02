@@ -74,12 +74,13 @@ def _en_message_keys(root: Path | None = None) -> list[str]:
 #: -- because copying the old constant into `declare` would pin a number nobody
 #: had checked against this tree, which is the whole point of the migration.
 #:
-#: The floor is computed from the base commit (#19676), not pinned here.
+#: The floor is computed from the base commit (#19676), not pinned here. ``growth`` is how many keys one change may
+#: take away: retiring four unmounted views took 117 with them (#21661).
 REACH = declare(
     "slm-frontend-locale-keys",
     discover=_en_message_keys,
     what="message keys in autobot-slm-frontend's en.json",
-    growth=60,
+    growth=130,
 )
 
 

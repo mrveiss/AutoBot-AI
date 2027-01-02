@@ -335,12 +335,13 @@ def test_cold_start_seeded_beats_unseeded() -> None:
 
 
 @pytest.mark.asyncio
-async def test_get_seed_status_pages_a_collection_larger_than_one_page() -> None:
+async def test_get_seed_status_pages_a_collection_larger_than_one_page(monkeypatch) -> None:
     seeder = _make_seeder()
     coll_meta = MagicMock()
     coll_meta.name = "cognition_store"
     seeder._client.list_collections.return_value = [coll_meta]
-    # 1000 seeded rows = two full 500-row pages: the scan ends on an empty trailing page.
+    # 1000 seeded rows = two full pages: the scan ends on an empty trailing page.
+    monkeypatch.setattr("utils.chroma_paging.METADATA_PAGE_SIZE", 500)
     metas = [
         {"seeded": "true", "relative_path": f"p{i % 2}.md", "seeded_at": f"2026-01-{i % 28 + 1:02d}"}
         for i in range(1000)

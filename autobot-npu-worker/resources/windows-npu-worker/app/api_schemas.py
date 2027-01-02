@@ -42,6 +42,12 @@ class NPUTaskResponse(BaseModel):
     optimization_metrics: Dict[str, Any] | None = None
 
 
+class WorkerModelLoadRequest(BaseModel):
+    """Body of ``POST /models/load``, as the main host's client sends it (#24342)."""
+
+    model_id: str
+
+
 class PairRequest(BaseModel):
     """
     Issue #641: Request from main host to pair with this worker.

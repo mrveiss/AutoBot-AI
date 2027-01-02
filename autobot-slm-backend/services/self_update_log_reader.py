@@ -172,14 +172,21 @@ class SelfUpdateVerdict:
 
 
 def _read_tail(path: Path, max_bytes: int = MAX_LOG_BYTES) -> str | None:
-    """Return the last *max_bytes* of *path*, or None when it cannot be read."""
+    """Return the last *max_bytes* of *path*, or None when it cannot be read.
+
+    The run-start header is the first line of the file, so a longer log gets it back in front of the tail
+    (#23756): without it the log no longer says which run it is of.
+    """
     try:
         size = path.stat().st_size
         with path.open("r", encoding="utf-8", errors="replace") as fh:
+            header = ""
             if size > max_bytes:
+                first = fh.readline(max_bytes)
+                header = first if first.startswith(_RUN_HEADER) else ""
                 fh.seek(size - max_bytes)
                 fh.readline()  # discard the partial line the seek landed in
-            return fh.read()
+            return header + fh.read()
     except (OSError, ValueError) as exc:
         logger.warning("self-update log unreadable at %s: %s", path, exc)
         return None

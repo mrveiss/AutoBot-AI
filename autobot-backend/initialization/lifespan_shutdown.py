@@ -148,10 +148,14 @@ async def stop_connector_and_skill_schedulers(app: FastAPI, report: "_ShutdownRe
 
 
 async def drain_source_delete_cleanups(report: "_ShutdownReport") -> None:
-    """Let deleted code sources' cleanups finish while their stores are still up (#23514)."""
-    from api.codebase_analytics.source_service import drain_source_cleanups
+    """Codebase Analytics stops its scan and lets deleted sources' cleanups finish, stores still up (#14102, #23514)."""
 
-    await report.run("Source delete cleanup drain", drain_source_cleanups())
+    async def _stop() -> None:
+        from api.codebase_analytics.background_work import stop_background_work  # a failed import lands in the report
+
+        await stop_background_work()
+
+    await report.run("Codebase analytics background work stop", _stop())
 
 
 async def stop_vector_store_workers(app: FastAPI, report: "_ShutdownReport") -> None:
@@ -224,13 +228,11 @@ async def stop_gateway(app: FastAPI, report: "_ShutdownReport") -> None:
 
 async def stop_event_client_senders(report: "_ShutdownReport") -> None:
     """Cancel and await every per-client event writer task (#23255)."""
-    from event_manager import get_event_manager
     from live_event_manager import get_live_event_manager
 
     try:
-        # Each shutdown() drains its queued events (bounded by the send timeout) before stopping writers.
+        # shutdown() drains the queued events (bounded by the send timeout) before stopping the writers.
         await get_live_event_manager().shutdown()
-        await get_event_manager().shutdown()
         logger.info("✅ Event client senders stopped")
     except Exception as sender_error:
         report.failed("Event client sender shutdown", sender_error)
@@ -416,9 +418,14 @@ async def stop_background_loops(app: FastAPI, report: "_ShutdownReport") -> None
     await report.run("Code-graph backfill stop", backfill)
     # #23426: the startup IVFPQ build runs on its own task too.
     await report.run("IVFPQ build task cancel", _cancelled(lambda: [getattr(app.state, "ivfpq_build_task", None)]))
+    # #13421: the copy of older skill approvals reads the skills store, which is disposed after this step.
+    skill_copy = _cancelled(lambda: [getattr(app.state, "skill_approval_copy_task", None)])
+    await report.run("Skill approval copy task cancel", skill_copy)
     # #16965: cancel the presence-registry sync loop.
     presence = _cancelled(lambda: [getattr(app.state, "agent_presence_sync_task", None)])
     await report.run("Agent presence sync task cancel", presence)
+    sweeper = _cancelled(lambda: [getattr(app.state, "realtime_call_sweeper_task", None)])
+    await report.run("Realtime call sweeper task cancel", sweeper)
     # #19010: stop the Telegram poller and any polled replies still being generated.
     await report.run("Telegram poller task cancel", _cancelled(lambda: _telegram_tasks(app)))
 
@@ -467,9 +474,8 @@ async def dispose_skills_engine(report: "_ShutdownReport") -> None:
 
 
 async def stop_log_forwarder(report: "_ShutdownReport") -> None:
-    """Stop the log forwarder threads, if one was created."""
-    # Issue #11638: Stop log forwarder threads if one was created
-    # (off-loop: LogForwarder.stop() drains its queue synchronously)
+    """Stop log forwarding, if a forwarder was created."""
+    # Issue #11638: stop sends what is queued, within the send timeout
     try:
         from api.log_forwarding import stop_forwarder_if_running
 
@@ -479,7 +485,7 @@ async def stop_log_forwarder(report: "_ShutdownReport") -> None:
         report.failed("Log forwarder shutdown", _lf_err)
 
 
-async def stop_redis_dependent_loops(report: "_ShutdownReport") -> None:
+async def stop_redis_dependent_loops(app: FastAPI, report: "_ShutdownReport") -> None:
     """Stop the NPU worker manager loops and the desktop relay, before Redis closes."""
     # Issue #11638: Stop NPU worker manager health/failover/pulse tasks
     # (started by get_worker_manager() during _wire_npu_task_queue; these
@@ -506,6 +512,13 @@ async def stop_redis_dependent_loops(report: "_ShutdownReport") -> None:
         await stop_desktop_relay()
     except Exception as _dsm_err:
         report.failed("Desktop streaming relay shutdown", _dsm_err)
+
+    try:
+        from prompt_reload import stop_prompt_reload_listener
+
+        await stop_prompt_reload_listener(app)
+    except Exception as _prompt_err:
+        report.failed("Prompt reload listener shutdown", _prompt_err)
 
 
 async def shutdown_extensions(app: FastAPI, report: "_ShutdownReport") -> None:

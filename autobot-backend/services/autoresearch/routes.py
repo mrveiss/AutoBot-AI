@@ -14,7 +14,6 @@ from pydantic import BaseModel, Field
 
 from auth_middleware import check_admin_permission
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_constants import LLMDefaults
 from constants.error_constants import ERR_EXPERIMENT_NOT_FOUND, ERR_SESSION_NOT_FOUND
 from constants.ttl_constants import TTL_24_HOURS
@@ -53,10 +52,6 @@ class StartOptimizationRequest(BaseModel):
 class SubmitScoreRequest(BaseModel):
     score: int = Field(..., ge=0, le=10)
     comment: str = Field(default="", max_length=1000)
-
-
-class ApprovalDecisionRequest(BaseModel):
-    decision: str = Field(..., pattern=r"^(approved|rejected)\z")
 
 
 class SynthesizeRequest(BaseModel):
@@ -607,60 +602,6 @@ async def submit_variant_score(
     await redis.lpush(notify_key, "ready")
     await redis.expire(notify_key, TTL_24_HOURS)
     return {"status": "scored", "variant_id": variant_id, "score": body.score}
-
-
-# --- Approval Endpoints ---
-
-
-@router.get("/approvals/pending")
-async def list_pending_approvals(
-    request: Request,
-    _admin: bool = Depends(check_admin_permission),
-):
-    """List pending approval requests."""
-    import json as _json
-
-    from autobot_shared.redis_client import get_async_redis_client
-
-    redis = await get_async_redis_client(database="main")
-    approvals = []
-    async for key in redis.scan_iter("autoresearch:approval:pending:*"):
-        raw = await redis.get(key)
-        if raw:
-            data = _json.loads(decode_redis_value(raw))
-            key_str = decode_redis_value(key)
-            parts = key_str.split(":")
-            if len(parts) >= 5:
-                status_key = f"autoresearch:approval:status:{parts[3]}:{parts[4]}"
-                status_str = decode_redis_value(await redis.get(status_key)) or "unknown"
-                if status_str == "pending":
-                    data["status"] = "pending"
-                    approvals.append(data)
-    return {"approvals": approvals}
-
-
-@router.post("/approvals/{session_id}/{experiment_id}")
-async def submit_approval_decision(
-    request: Request,
-    session_id: str,
-    experiment_id: str,
-    body: ApprovalDecisionRequest,
-    _admin: bool = Depends(check_admin_permission),
-):
-    """Submit approve/reject decision for an experiment."""
-    from autobot_shared.redis_client import get_async_redis_client
-
-    redis = await get_async_redis_client(database="main")
-    status_key = f"autoresearch:approval:status:{session_id}:{experiment_id}"
-    current = await redis.get(status_key)
-    if current is None:
-        raise HTTPException(status_code=404, detail="Approval request not found")
-    await redis.set(status_key, body.decision, ex=TTL_24_HOURS)
-    return {
-        "session_id": session_id,
-        "experiment_id": experiment_id,
-        "decision": body.decision,
-    }
 
 
 # --- Knowledge Insights Endpoints ---

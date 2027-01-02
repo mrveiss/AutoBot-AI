@@ -25,6 +25,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from api.codebase_analytics.endpoints.shared import authorize_source_access
 from api.embedding_refusal import reraise_http_or_refusal
+from api.nl_code_explainer import CodeExplainer, ExplanationUnavailable, explain_results
 from api.schemas_knowledge import (
     NLCodeExplanationResponse,
     NLDomainsResponse,
@@ -49,9 +50,6 @@ logger = get_logger(__name__)
 _CAMEL_CASE_RE = re.compile(r"\b(?:[A-Z][a-z]{1,30}){2,10}\b")
 _SNAKE_CASE_RE = re.compile(r"\b[a-z]+(?:_[a-z]+)+\b")
 _QUOTED_STRING_RE = re.compile(r'"([^"]+)"|\'([^\']+)\'')
-_FUNC_DEF_RE = re.compile(r"def\s+(\w+)")
-_CLASS_DEF_RE = re.compile(r"class\s+(\w+)")
-_ASYNC_FUNC_RE = re.compile(r"async\s+def\s+(\w+)")
 
 # Issue #3355: prefix moved to router registry (feature_routers.py)
 router = APIRouter(tags=["natural-language-search", "code-search"], dependencies=[Depends(get_current_user)])
@@ -109,20 +107,6 @@ class ParsedQuery:
     search_terms: List[str]  # Optimized search terms
     confidence: float  # Confidence in parsing
     question_type: str  # "what", "where", "how", "why", etc.
-
-
-@dataclass
-class CodeExplanation:
-    """LLM-generated explanation for code."""
-
-    code_snippet: str
-    file_path: str
-    line_number: int
-    summary: str  # One-line summary
-    detailed_explanation: str  # Full explanation
-    purpose: str  # What the code does
-    key_concepts: List[str]  # Important concepts used
-    related_code: List[str]  # Related files/functions
 
 
 @dataclass
@@ -374,21 +358,6 @@ def _generate_intent_query(intent: CodeQueryIntent, entity: str) -> str | None:
     if template:
         return template.format(entity)
     return None
-
-
-async def _add_explanation_to_result(result_dict: Dict[str, Any], code_explainer: "CodeExplainer") -> None:
-    """Add LLM explanation to search result (Issue #315 - extracted)."""
-    try:
-        explanation = await code_explainer.explain_code(
-            result_dict["content"],
-            result_dict["file_path"],
-            result_dict["line_number"],
-        )
-        result_dict["summary"] = explanation.summary
-        result_dict["explanation"] = explanation.detailed_explanation
-        result_dict["key_concepts"] = explanation.key_concepts
-    except Exception as e:
-        logger.warning("Explanation generation failed: %s", e)
 
 
 # =============================================================================
@@ -804,172 +773,6 @@ class QuerySuggestionGenerator:
 
 
 # =============================================================================
-# Code Explainer
-# =============================================================================
-
-
-def _parse_llm_explanation_response(response: str) -> dict:
-    """Parse LLM explanation response into structured dict. (Issue #315 - extracted)"""
-    result = {"summary": "", "explanation": "", "purpose": "", "concepts": []}
-    # Line prefix to result key mapping
-    prefix_map = {
-        "SUMMARY:": "summary",
-        "EXPLANATION:": "explanation",
-        "PURPOSE:": "purpose",
-    }
-    for line in response.split("\n"):
-        for prefix, key in prefix_map.items():
-            if line.startswith(prefix):
-                result[key] = line.replace(prefix, "").strip()
-                break
-        if line.startswith("CONCEPTS:"):
-            result["concepts"] = [c.strip() for c in line.replace("CONCEPTS:", "").split(",")]
-    return result
-
-
-class CodeExplainer:
-    """Generates explanations for code snippets."""
-
-    def __init__(self):
-        """Initialize code explainer with LLM availability check."""
-        self.llm_available = self._check_llm_availability()
-
-    def _check_llm_availability(self) -> bool:
-        """Check if LLM is available for explanations."""
-        try:
-            pass
-
-            return True
-        except ImportError:
-            return False
-
-    async def explain_code(
-        self,
-        code_snippet: str,
-        file_path: str,
-        line_number: int,
-        context: str = "",
-    ) -> CodeExplanation:
-        """Generate explanation for a code snippet."""
-        # Try LLM-based explanation first
-        if self.llm_available:
-            try:
-                return await self._llm_explain(code_snippet, file_path, line_number, context)
-            except Exception as e:
-                logger.warning("LLM explanation failed: %s, using heuristic", e)
-
-        # Fall back to heuristic explanation
-        return self._heuristic_explain(code_snippet, file_path, line_number)
-
-    async def _llm_explain(
-        self,
-        code: str,
-        file_path: str,
-        line_number: int,
-        context: str,
-    ) -> CodeExplanation:
-        """Use LLM to explain code."""
-        from llm_manager import get_llm_manager
-
-        llm = get_llm_manager()
-
-        prompt = f"""Analyze this code snippet and provide a concise explanation.
-
-File: {file_path}
-Line: {line_number}
-
-Code:
-```
-{code[:1000]}
-```
-
-{f'Context: {context}' if context else ''}
-
-Provide:
-1. A one-line summary (max 100 chars)
-2. A detailed explanation (2-3 sentences)
-3. The main purpose
-4. Key concepts used (list 3-5)
-
-Format your response as:
-SUMMARY: <one-line summary>
-EXPLANATION: <detailed explanation>
-PURPOSE: <main purpose>
-CONCEPTS: <comma-separated list>
-"""
-
-        response = await llm.generate(prompt, max_tokens=500)
-
-        # Parse response using extracted helper (Issue #315 - reduced depth)
-        parsed = _parse_llm_explanation_response(response)
-
-        return CodeExplanation(
-            code_snippet=code[:500],
-            file_path=file_path,
-            line_number=line_number,
-            summary=parsed.get("summary") or "Code snippet",
-            detailed_explanation=parsed.get("explanation") or "No detailed explanation available",
-            purpose=parsed.get("purpose") or "Unknown purpose",
-            key_concepts=parsed.get("concepts") or ["code"],
-            related_code=[],
-        )
-
-    def _heuristic_explain(self, code: str, file_path: str, line_number: int) -> CodeExplanation:
-        """Generate heuristic explanation without LLM."""
-        summary = "Code snippet"
-        purpose = "Implementation code"
-        concepts = []
-
-        # Analyze code structure
-        if "def " in code:
-            match = _FUNC_DEF_RE.search(code)
-            if match:
-                func_name = match.group(1)
-                summary = f"Function definition: {func_name}"
-                purpose = f"Defines the {func_name} function"
-                concepts.append("function")
-
-        elif "class " in code:
-            match = _CLASS_DEF_RE.search(code)
-            if match:
-                class_name = match.group(1)
-                summary = f"Class definition: {class_name}"
-                purpose = f"Defines the {class_name} class"
-                concepts.append("class")
-
-        elif "async def " in code:
-            match = _ASYNC_FUNC_RE.search(code)
-            if match:
-                func_name = match.group(1)
-                summary = f"Async function: {func_name}"
-                purpose = f"Defines asynchronous function {func_name}"
-                concepts.extend(["async", "coroutine"])
-
-        # Detect patterns
-        if "try:" in code or "except" in code:
-            concepts.append("error handling")
-        if "await " in code:
-            concepts.append("async/await")
-        if "@" in code and "def" in code:
-            concepts.append("decorator")
-        if "import " in code or "from " in code:
-            concepts.append("imports")
-        if "return " in code:
-            concepts.append("return statement")
-
-        return CodeExplanation(
-            code_snippet=code[:500],
-            file_path=file_path,
-            line_number=line_number,
-            summary=summary,
-            detailed_explanation=f"This code is located in {file_path} at line {line_number}.",
-            purpose=purpose,
-            key_concepts=concepts or ["code"],
-            related_code=[],
-        )
-
-
-# =============================================================================
 # API Models
 # =============================================================================
 
@@ -1056,12 +859,10 @@ async def natural_language_search(request: NLSearchRequest, source_id: SourceIdQ
         except ImportError:
             search_results = []
 
-        results_with_explanations = []
-        for result in search_results:
-            result_dict = _convert_search_result_to_dict(result)
-            if request.include_explanations:
-                await _add_explanation_to_result(result_dict, _code_explainer)
-            results_with_explanations.append(SearchResultWithExplanation(**result_dict))
+        result_dicts = [_convert_search_result_to_dict(result) for result in search_results]
+        if request.include_explanations:
+            await explain_results(result_dicts, _code_explainer)
+        results_with_explanations = [SearchResultWithExplanation(**result) for result in result_dicts]
 
         suggestions = _suggestion_generator.generate_suggestions(parsed, search_results)
 
@@ -1154,7 +955,7 @@ async def explain_code_snippet(code: str, file_path: str = "<unknown>", line_num
     """
     Generate an explanation for a code snippet.
 
-    Uses LLM if available, otherwise falls back to heuristic analysis.
+    Answers 503 when no language model answers.
     """
     try:
         explanation = await _code_explainer.explain_code(code, file_path, line_number)
@@ -1169,6 +970,8 @@ async def explain_code_snippet(code: str, file_path: str = "<unknown>", line_num
             "key_concepts": explanation.key_concepts,
             "related_code": explanation.related_code,
         }
+    except ExplanationUnavailable as refusal:
+        raise HTTPException(status_code=503, detail=refusal.notice)
     except Exception as e:
         logger.error("Code explanation error: %s", e)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -1246,7 +1049,7 @@ async def probe_natural_language_search(
         return ComponentHealth(
             name="natural_language_search",
             status="ok",
-            data={"llm_available": bool(_code_explainer.llm_available)},
+            data={"llm_available": _code_explainer.llm_available},
         )
     except Exception as exc:
         return ComponentHealth(

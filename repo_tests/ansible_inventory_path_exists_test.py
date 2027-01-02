@@ -53,12 +53,9 @@ from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
 from tools.lint._comment_syntax import code_lines
+from tools.lint._scan_helpers import EmptyEnumeration, tracked_shell_scripts
 
 _REPO_ROOT = repo_root()
-
-#: Directories excluded from the sweep: not part of this checkout's own tree,
-#: or vendored. Matches slm_frontend_shell_publish_test.py's set.
-_EXCLUDED_PARTS = {"node_modules", ".worktrees", ".claude", ".git"}
 
 #: At least this many LIVE (non-echoed, literal-path) `ansible -i <path>`
 #: invocations exist in the tree today (autobot-slm-backend/ansible/deploy*.sh
@@ -101,27 +98,16 @@ def _ansible_inventory_refs(text: str) -> list[str]:
 
 
 def _shell_files(root: Path = _REPO_ROOT) -> list[Path]:
-    """Every tracked-tree shell script, addressed relative to *root*.
-
-    Exclusion is checked against the RELATIVE path: this checkout may itself
-    live under a `.worktrees/<name>/` directory, so filtering on the absolute
-    path's parts would exclude everything.
+    """Every tracked shell script, addressed relative to *root*.
 
     Takes a root so the declaration below can be driven against an empty
     directory by `reach_declarations_test`; without that, nothing can prove
     the floor fires (#15928).
     """
-    kept: list[Path] = []
-    for path in root.rglob("*.sh"):
-        if not path.is_file():
-            continue
-        rel_parts = path.relative_to(root).parts
-        if _EXCLUDED_PARTS.intersection(rel_parts):
-            continue
-        if any(part.startswith("venv") or part.endswith(".venv") for part in rel_parts):
-            continue
-        kept.append(path)
-    return sorted(kept)
+    try:
+        return [root / rel for rel in tracked_shell_scripts(root)]
+    except EmptyEnumeration:
+        return []
 
 
 #: MEASURED 2026-09-12 against this tree: 211 tracked shell scripts, 212 until

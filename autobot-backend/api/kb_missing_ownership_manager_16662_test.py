@@ -13,7 +13,7 @@ a knowledge base whose ``ownership_manager`` is ``None``.
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
@@ -28,30 +28,34 @@ def _kb_without_manager():
 
 
 async def _expect_503(module, call):
-    with patch.object(module, "get_or_create_knowledge_base", AsyncMock(return_value=_kb_without_manager())):
+    with patch.object(module, "get_or_create_knowledge_base", autospec=True, return_value=_kb_without_manager()):
         with pytest.raises(HTTPException) as err:
             await call()
     assert err.value.status_code == 503
 
 
 def _request():
-    request = MagicMock()
-    request.state.user = _USER
-    return request
+    return MagicMock()
+
+
+def _signed_in(module):
+    return patch.object(module, "resolve_human_user", autospec=True, return_value=_USER)
 
 
 @pytest.mark.asyncio
 async def test_my_facts_route_refuses_without_the_manager():
     from api import knowledge_ownership as mod
 
-    await _expect_503(mod, lambda: mod.get_my_facts(_request(), limit=10, offset=0, include_shared=True, _={}))
+    with _signed_in(mod):
+        await _expect_503(mod, lambda: mod.get_my_facts(_request(), limit=10, offset=0, include_shared=True, _={}))
 
 
 @pytest.mark.asyncio
 async def test_shared_with_me_route_refuses_without_the_manager():
     from api import knowledge_ownership as mod
 
-    await _expect_503(mod, lambda: mod.get_shared_facts(_request(), limit=10, offset=0, _={}))
+    with _signed_in(mod):
+        await _expect_503(mod, lambda: mod.get_shared_facts(_request(), limit=10, offset=0, _={}))
 
 
 @pytest.mark.asyncio

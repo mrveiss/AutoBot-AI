@@ -26,6 +26,7 @@ from pathlib import Path
 
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
+from repo_tests._tracked import tracked_paths_under
 
 from tools.lint._comment_syntax import code_text
 
@@ -99,7 +100,7 @@ def _population(root: Path) -> list[str]:
     return [
         p.relative_to(root).as_posix()
         for rel in _ROOTS
-        for p in sorted((root / rel).rglob("*"))
+        for p in tracked_paths_under(root / rel)
         if _TEST_FILE.search(p.name) and "node_modules" not in p.parts
     ]
 

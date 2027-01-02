@@ -389,6 +389,19 @@ def browser_target_allowed(ip: IPAddress, *, internal: bool = False) -> bool:
     return _ip_is_public(candidate, allow_private=True) and not _ip_is_public(candidate)
 
 
+def is_link_local_or_metadata(ip: IPAddress) -> bool:
+    """True for an address no log or data receiver lives on: link-local, cloud metadata, multicast, unspecified.
+
+    For a raw socket that may reach loopback and private hosts, so the full egress verdict does not apply (#24415).
+    """
+    candidates = (getattr(ip, "ipv4_mapped", None) or ip, embedded_ipv4(ip))
+    return any(
+        c.is_link_local or c.is_multicast or c.is_unspecified or c in _CLOUD_METADATA
+        for c in candidates
+        if c is not None and not c.is_loopback
+    )
+
+
 async def resolve_egress_addresses(
     host: str,
     *,
@@ -565,4 +578,5 @@ __all__ = [
     "host_matches",
     "browser_target_allowed",
     "resolve_egress_addresses",
+    "is_link_local_or_metadata",
 ]

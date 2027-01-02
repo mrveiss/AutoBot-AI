@@ -10,7 +10,7 @@ from .base_provider import BaseProvider
 
 
 def ephemeral_provider_classes() -> dict[str, type[BaseProvider]]:
-    """Name to class. Imported on use, so naming one provider's module does not load them all at start."""
+    """``provider_name`` to class. Imported on use, so naming one provider's module does not load them all at start."""
     from llm_shared.providers.anthropic import AnthropicProvider
     from llm_shared.providers.bedrock import BedrockProvider
     from llm_shared.providers.custom_openai import CustomOpenAIProvider
@@ -33,7 +33,7 @@ def ephemeral_provider_classes() -> dict[str, type[BaseProvider]]:
         "huggingface": HuggingFaceProvider,
         "custom_openai": CustomOpenAIProvider,
         "openrouter": OpenRouterProvider,
-        "nous_portal": NousPortalProvider,
+        "nous": NousPortalProvider,
         "vllm": VLLMBaseProvider,
         "vertexai": VertexAIProvider,
         "bedrock": BedrockProvider,

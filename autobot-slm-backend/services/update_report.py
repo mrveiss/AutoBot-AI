@@ -50,6 +50,11 @@ def _decoded(message: str) -> str:
         return message
 
 
+def output_warnings(output: str) -> list[str]:
+    """What Ansible's *output* says was left undone, decoded, redacted and bounded."""
+    return [_safe(_decoded(found)) for found in _WARNING_MESSAGE.findall(output)[:_WARNING_LIMIT]]
+
+
 def first_failure(log_text: str) -> dict[str, str] | None:
     """The task that failed first and its error; later failures usually follow from it."""
     failed = failed_tasks(log_text)
@@ -87,9 +92,10 @@ def build_update_report(
         "failed_hosts": verdict.failed_hosts,
         "unreachable_hosts": verdict.unreachable_hosts,
         "from_rotated_log": verdict.from_rotated_log,
+        "log_unreadable": source.unreadable,
         "summary": _safe(verdict.reason or ""),
         "failed_task": failure["task"] if failure else None,
         "error": failure["error"] if failure else None,
-        "warnings": [_safe(_decoded(found)) for found in _WARNING_MESSAGE.findall(source.text or "")[:_WARNING_LIMIT]],
+        "warnings": output_warnings(source.text or ""),
         "deploy_runs": [_deploy_run(run) for run in deploy_runs],
     }

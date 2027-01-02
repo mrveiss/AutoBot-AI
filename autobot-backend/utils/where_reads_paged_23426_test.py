@@ -201,11 +201,7 @@ async def test_stamp_entity_version_writes_nothing_when_the_history_read_fails()
 # --- services/knowledge/doc_index_orphans.py: the file's ids ------------------------------------------------------
 
 
-GATHER_PAGE = 500  # ``get_all_paginated``'s page size (the SQLite 999-variable limit, #1361)
-GATHER_SIZES = [1201, 1000, 0]  # a short last page, an exact multiple of the page, an empty collection
-
-
-@pytest.mark.parametrize("total", GATHER_SIZES)
+@pytest.mark.parametrize("total", SIZES)
 def test_ids_for_a_file_spans_pages(total):
     rows = [(f"id{i}", {"file_path": "a.md", "index_run": "r1"}, "") for i in range(total)]
     col = PagedCollection(rows + [("x", {"file_path": "b.md"}, "")])
@@ -214,8 +210,7 @@ def test_ids_for_a_file_spans_pages(total):
     assert _ids_for(col, "a.md", "r1") == {f"id{i}" for i in range(total)}
     assert _ids_for(col, "a.md", "never-written") == set()
     assert all(c["where"] == {"file_path": "a.md"} for c in col.calls)
-    per_scan = [GATHER_PAGE * k for k in range(total // GATHER_PAGE + 1)]
-    assert col.offsets() == per_scan * 3  # three scans: existing_ids and the two _ids_for calls
+    assert col.offsets() == _offsets(total) * 3  # three scans: existing_ids and the two _ids_for calls
 
 
 @pytest.mark.asyncio
@@ -228,7 +223,7 @@ async def test_drop_stale_chunks_scans_the_whole_file_before_it_deletes():
 
     assert dropped == 6
     assert sorted(col.deleted[0]) == [f"old{i}" for i in range(6)]
-    assert col.offsets() == [0]  # 7 rows fit one 500-row page
+    assert col.offsets() == _offsets(7)
 
 
 def test_ids_for_a_file_failure_mid_scan_raises_as_before():
@@ -322,7 +317,7 @@ async def test_an_empty_gather_still_carries_every_requested_field():
     assert set(await chroma_paging.gather_pages(empty.get)) == {"ids", "documents", "metadatas"}
 
 
-@pytest.mark.parametrize("total", GATHER_SIZES)
+@pytest.mark.parametrize("total", SIZES)
 def test_get_all_paginated_merges_every_page_in_order(total):
     from utils.chromadb_client import get_all_paginated
 
@@ -333,8 +328,8 @@ def test_get_all_paginated_merges_every_page_in_order(total):
     assert merged["ids"] == [f"id{i}" for i in range(total)]
     assert [m["n"] for m in merged["metadatas"]] == list(range(total))
     assert set(merged) == {"ids", "metadatas"}  # include defaults to ["metadatas"]
-    assert [c["offset"] for c in col.calls] == [GATHER_PAGE * k for k in range(total // GATHER_PAGE + 1)]
-    assert all(c["limit"] == GATHER_PAGE and c["where"] == {"k": "v"} for c in col.calls)
+    assert [c["offset"] for c in col.calls] == _offsets(total)
+    assert all(c["limit"] == PAGE and c["where"] == {"k": "v"} for c in col.calls)
 
 
 def test_get_all_paginated_empty_shape_keeps_every_field_callers_read():

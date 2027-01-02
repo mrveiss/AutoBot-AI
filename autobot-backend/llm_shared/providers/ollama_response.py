@@ -99,11 +99,12 @@ class OllamaResponseMixin:
             provider="ollama",
             processing_time=processing_time,
             request_id=request_id,
+            finish_reason=response.get("done_reason") or "stop",  # "length": cut by num_predict
             metadata=response.get("stats", {}),
             usage=response.get("usage") or ollama_usage(response) or {},  # #22123: a non-streamed body's own counts
             fallback_used=fallback_used,
             tool_calls=tool_calls,
-            error=error,
+            error=error or response.get("error"),  # an error inside the stream, after some text (#24603)
             # Issue #14211: populated by _process_stream_response for streamed
             # replies so the TTFT Prometheus histogram receives real samples.
             time_to_first_token_seconds=response.get("time_to_first_token_seconds"),

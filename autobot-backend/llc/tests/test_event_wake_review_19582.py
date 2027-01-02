@@ -43,7 +43,7 @@ _FRESH = timedelta(seconds=60)
 
 
 async def _old_run(factory, node: AgentOrgNode, status: str, age: timedelta) -> uuid.UUID:  # noqa: ANN001
-    """A tick's run of *node*, *age* old: started then for RUNNING, created then for QUEUED."""
+    """A tick's run of *node*, *age* old: started then for RUNNING, created and last changed then for QUEUED."""
     then = datetime.now(timezone.utc) - age
     started = then if status == LLCRunStatus.RUNNING.value else None
     async with factory() as session:
@@ -55,6 +55,7 @@ async def _old_run(factory, node: AgentOrgNode, status: str, age: timedelta) -> 
             status=status,
             started_at=started,
             created_at=then,
+            updated_at=then,
         )
         session.add(run)
         await session.commit()

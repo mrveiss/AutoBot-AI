@@ -13,7 +13,7 @@ import asyncio
 import json
 import uuid
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List
+from typing import TYPE_CHECKING, Any, Dict, List, Tuple
 
 from autobot_shared.logging_manager import get_logger
 from knowledge.ingestion_visibility import is_unowned
@@ -31,6 +31,11 @@ logger = get_logger(__name__)
 def _is_nobodys(metadata: Dict[str, Any]) -> bool:
     """True for a fact that no person, group or organisation owns and that is not private."""
     return is_unowned(metadata) and metadata.get("visibility") in (None, "", VisibilityLevel.SYSTEM)
+
+
+def _is_the_watchers(metadata: Dict[str, Any]) -> bool:
+    """True for what a watched folder stored and no person has taken over."""
+    return metadata.get("source") == WATCH_SOURCE and _is_nobodys(metadata)
 
 
 class DocumentsMixin:
@@ -145,6 +150,29 @@ class DocumentsMixin:
             new_id = str(uuid.uuid5(uuid.NAMESPACE_URL, new_id))
         return new_id
 
+    async def watched_file_facts(
+        self, folder_id: str, file_path: str
+    ) -> Tuple[List[List[Tuple[str, Dict[str, Any]]]], int]:
+        """What goes when a watched file goes, and how many facts stay because a person's by now (#24407).
+
+        One list per document, of ``(fact id, row as judged)``: a delete checks the owner at the delete, so each
+        row goes to ``delete_fact_if_unchanged`` (#24415).
+        """
+        from knowledge import fact_store  # lazy: pulls SQLAlchemy in
+
+        documents: Dict[str, List[str]] = {}
+        for fact_id, about in await fact_store.facts_of_watched_file(folder_id, file_path):
+            documents.setdefault(about.get("document_id") or fact_id, []).append(fact_id)
+        gone: List[List[Tuple[str, Dict[str, Any]]]] = []
+        kept = 0
+        for document, fact_ids in documents.items():
+            rows = [(i, row) for i in fact_ids if (row := await fact_store.load_fact(i)) is not None]
+            if not all(_is_the_watchers(row["metadata"]) for _, row in rows) or not await self._is_the_files(document):
+                kept += len(rows)
+            elif rows:
+                gone.append(rows)
+        return gone, kept
+
     async def _is_the_files(self, document: str) -> bool:
         """Whether a file's text may replace *document*: nothing stored under its ids is a person's.
 
@@ -155,7 +183,7 @@ class DocumentsMixin:
         from knowledge.document_ingest import chunk_id_prefix
 
         parts = await fact_store.metadata_of_document(document, chunk_id_prefix(document))
-        return all(about.get("source") == WATCH_SOURCE and _is_nobodys(about) for about in parts)
+        return all(_is_the_watchers(about) for about in parts)
 
     async def stored_chunk_count(self, doc_id: str) -> int:
         """How many chunks the document stored under *doc_id* says it has; 0 when there is none in chunks (#24057)."""

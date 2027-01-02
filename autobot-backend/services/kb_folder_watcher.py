@@ -30,8 +30,8 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.time_utils import utc_timestamp
-from services.kb_folder_events import KBFolderChangeHandler
-from services.kb_watch_ingest import ingest_stored, ingest_watched_file
+from services.kb_folder_events import KBFolderChangeHandler, take_quiet
+from services.kb_watch_ingest import ingest_stored, ingest_watched_file, read_watched_text, remove_watched_file
 
 logger = get_logger(__name__)
 
@@ -39,10 +39,18 @@ logger = get_logger(__name__)
 WATCH_FOLDERS_KEY = "kb:watch_folders"
 WATCH_FOLDER_CONFIG_PREFIX = "kb:watch_folder:"
 
-# Debounce settings
-BATCH_WINDOW_SECONDS = 5.0  # Batch multiple changes within this window
+# A file is read or removed once nothing has happened to it for this long.
+BATCH_WINDOW_SECONDS = 5.0
 
-# Supported file extensions
+# How long a stop waits for an Observer thread to end.
+_OBSERVER_JOIN_SECONDS = 5.0
+
+# What a write that did not finish leaves behind. A long text is written over the old one chunk by chunk.
+_EARLIER_VERSION = {
+    "partial": "the stored document now mixes earlier and new text",
+    "timeout": "the earlier version may be partly overwritten",
+    "error": "the earlier version may be partly overwritten",
+}
 
 
 class WatchFolderConfig:
@@ -68,6 +76,7 @@ class WatchFolderConfig:
         self.category = category
         self.tags = tags or []
         self.created_at = utc_timestamp()
+        self.watching_stopped = False  # of this process only: what an ended Observer still hands over is dropped
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
@@ -111,7 +120,7 @@ class KBFolderWatcherService:
         self._handlers: Dict[str, KBFolderChangeHandler] = {}  # folder_id -> Handler
         self._configs: Dict[str, WatchFolderConfig] = {}  # folder_id -> Config
         self._is_running = False
-        self._pending_changes: Dict[str, List[tuple]] = {}  # folder_id -> [(path, change_type)]
+        self._pending_changes: Dict[str, Dict[Path, tuple]] = {}  # folder_id -> {path: (change_type, seen)}
         self._change_lock = asyncio.Lock()
         self._processing_tasks: Dict[str, asyncio.Task] = {}
         # The loop the watchers were started on; the Observer threads need it to
@@ -285,6 +294,7 @@ class KBFolderWatcherService:
     async def _start_watching_folder(self, config: WatchFolderConfig) -> bool:
         """Start watching a specific folder."""
         try:
+            config.watching_stopped = False
             if config.folder_id in self._observers:
                 logger.info("Already watching folder: %s", config.folder_id)
                 return True
@@ -319,29 +329,41 @@ class KBFolderWatcherService:
             return False
 
     async def _stop_watching_folder(self, folder_id: str) -> None:
-        """Stop watching a specific folder."""
+        """Stop watching a specific folder, and drop what it still had to process.
+
+        Everything is taken out before the first await, so a start or a second stop meanwhile finds a clean slate.
+        """
         try:
-            if folder_id in self._observers:
-                observer = self._observers[folder_id]
+            config = self._configs.get(folder_id)
+            if config is not None:
+                config.watching_stopped = True
+            observer = self._observers.pop(folder_id, None)
+            self._handlers.pop(folder_id, None)
+            self._pending_changes.pop(folder_id, None)
+            task = self._processing_tasks.pop(folder_id, None)
+            if task is not None and not task.done():
+                task.cancel()
+
+            if observer is not None:
                 observer.stop()
-                observer.join(timeout=5.0)
-                del self._observers[folder_id]
-                del self._handlers[folder_id]
+                await asyncio.to_thread(observer.join, _OBSERVER_JOIN_SECONDS)
                 logger.info("Stopped watching folder: %s", folder_id)
 
-            # Cancel processing task if running
-            if folder_id in self._processing_tasks:
-                task = self._processing_tasks[folder_id]
-                if not task.done():
-                    task.cancel()
-                    try:
-                        await task
-                    except asyncio.CancelledError:
-                        pass
-                del self._processing_tasks[folder_id]
+            if task is not None:
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
 
         except Exception as e:
             logger.error("Error stopping watch folder %s: %s", folder_id, e)
+
+    def _watched_config(self, folder_id: str) -> WatchFolderConfig | None:
+        """The folder's configuration while it may be acted on: known, enabled and not stopped (#24415)."""
+        config = self._configs.get(folder_id)
+        if config is None or not config.enabled or config.watching_stopped:
+            return None
+        return config
 
     def dispatch_change(self, folder_id: str, file_path: Path, change_type: str) -> concurrent.futures.Future | None:
         """Hand a file event from an Observer thread to this service's loop.
@@ -365,28 +387,30 @@ class KBFolderWatcherService:
             change_type: Type of change (created, modified)
         """
         async with self._change_lock:
-            if folder_id not in self._pending_changes:
-                self._pending_changes[folder_id] = []
-            self._pending_changes[folder_id].append((file_path, change_type))
-
-        # Start batch processing if not already running
-        if folder_id not in self._processing_tasks or self._processing_tasks[folder_id].done():
-            self._processing_tasks[folder_id] = asyncio.create_task(self._process_pending_changes(folder_id))
+            if self._watched_config(folder_id) is None:
+                return
+            seen = asyncio.get_running_loop().time()
+            self._pending_changes.setdefault(folder_id, {})[file_path] = (change_type, seen)
+            # Under the lock the task ends under, so a change is never left without one.
+            if folder_id not in self._processing_tasks or self._processing_tasks[folder_id].done():
+                self._processing_tasks[folder_id] = asyncio.create_task(self._process_pending_changes(folder_id))
 
     async def _process_pending_changes(self, folder_id: str) -> None:
-        """Process pending file changes for a folder after batch window."""
-        await asyncio.sleep(BATCH_WINDOW_SECONDS)
-
-        async with self._change_lock:
-            if folder_id not in self._pending_changes or not self._pending_changes[folder_id]:
-                return
-
-            changes = list(self._pending_changes[folder_id])
-            self._pending_changes[folder_id] = []
-
-        # Process each change
-        for file_path, change_type in changes:
-            await self._process_single_change(folder_id, file_path, change_type)
+        """Process a folder's changes as their files fall quiet, until none is left (#24407)."""
+        while True:
+            async with self._change_lock:
+                pending = self._pending_changes.get(folder_id)
+                if not pending:
+                    self._processing_tasks.pop(folder_id, None)
+                    return
+                due, wait = take_quiet(pending, asyncio.get_running_loop().time(), BATCH_WINDOW_SECONDS)
+            if not due:
+                await asyncio.sleep(wait)
+            for file_path, change_type in due:
+                # Written to again while an earlier file was processed: it is no longer quiet and has its own turn.
+                if file_path in self._pending_changes.get(folder_id, {}):
+                    continue
+                await self._process_single_change(folder_id, file_path, change_type)
 
     def _record_error(self, folder_id: str, detail: str) -> None:
         """Count the failure and keep what it was.
@@ -403,7 +427,9 @@ class KBFolderWatcherService:
     async def _process_single_change(self, folder_id: str, file_path: Path, change_type: str) -> None:
         """Process a single file change by ingesting into KB."""
         try:
-            config = self._configs[folder_id]
+            config = self._watched_config(folder_id)
+            if config is None:
+                return
             logger.info(
                 "Processing KB file change: %s (%s) for folder %s",
                 file_path.name,
@@ -411,80 +437,71 @@ class KBFolderWatcherService:
                 folder_id,
             )
 
-            # #17546: a delete is dispatched precisely because the file is gone, so
-            # the existence check below would discard every one of them. Handled
-            # before it, and `change_type` is now branched on rather than logged --
-            # it reached here and appeared in one log string, which is the
-            # declared-vocabulary-with-no-consumer shape filed as #17693.
-            if change_type == "deleted":
+            # A save by rename or `rm` then `cp` reports a delete for a file that is there: what is on disk
+            # decides, not the last event (#17546, #24407).
+            if await asyncio.to_thread(file_path.exists):
+                await self._store_file(folder_id, config, file_path)
+            elif change_type == "deleted":
                 await self._remove_ingested_file(folder_id, file_path)
-                return
-
-            # Read file content
-            if not file_path.exists():
+            else:
                 logger.warning("File no longer exists: %s", file_path)
-                return
-
-            # Import the KB upload logic
-            from api.knowledge import _extract_text_content, _validate_file_upload
-
-            # Read file. Off the event loop: this handler runs inside the watcher's
-            # loop, and a watched folder may sit on a slow or remote filesystem (#7444).
-            file_content = await asyncio.to_thread(file_path.read_bytes)
-
-            # Validate
-            _validate_file_upload(file_path.name, len(file_content))
-
-            # Extract text
-            content = _extract_text_content(file_content, file_path.name)
-
-            if not content:
-                logger.warning("No content extracted from file: %s", file_path)
-                return
-
-            # Ingest into KB
-            result = await ingest_watched_file(folder_id, config, file_path, content)
-            if not ingest_stored(result):
-                detail = f"knowledge base rejected the write: {result.get('status')}: {result.get('message')}"
-                logger.error("KB ingest rejected for %s -- %s", file_path.name, detail)
-                self._record_error(folder_id, detail)
-                return
-
-            # Update stats
-            if folder_id in self._stats:
-                self._stats[folder_id]["files_ingested"] += 1
-                self._stats[folder_id]["last_change"] = utc_timestamp()
-
-            logger.info("Successfully ingested file: %s into collection %s", file_path.name, config.collection)
 
         except Exception as e:
             # exc_info: without the traceback, two AttributeErrors naming the same
             # attribute are one indistinguishable log line (#17531).
             logger.error("Error processing file change %s: %s", file_path, e, exc_info=True)
-            self._record_error(folder_id, f"{type(e).__name__}: {e}")
+            reason = f"{type(e).__name__}: {getattr(e, 'detail', None) or e}"
+            self._record_error(folder_id, f"{file_path.name} not stored, any earlier version is kept: {reason}")
+
+    async def _store_file(self, folder_id: str, config: WatchFolderConfig, file_path: Path) -> None:
+        """Store what the file holds now; one that holds no text any more takes its document with it."""
+        content, pages = await read_watched_text(config.path, file_path)
+        if not config.enabled or config.watching_stopped:  # disabled while the file was read
+            return
+        if not content:
+            logger.info("No text in %s: removing what was stored from it", file_path.name)
+            await self._remove_ingested_file(folder_id, file_path)
+            return
+
+        result = await ingest_watched_file(folder_id, config, file_path, content, pages)
+        if not ingest_stored(result):
+            status = result.get("status")
+            detail = (
+                f"{file_path.name} not stored, {_EARLIER_VERSION.get(status, 'any earlier version is kept')}: "
+                f"knowledge base rejected the write: {status}: {result.get('message')}"
+            )
+            logger.error("KB ingest rejected -- %s", detail)
+            self._record_error(folder_id, detail)
+            return
+
+        # Update stats
+        if folder_id in self._stats:
+            self._stats[folder_id]["files_ingested"] += 1
+            self._stats[folder_id]["last_change"] = utc_timestamp()
+
+        logger.info("Successfully ingested file: %s into collection %s", file_path.name, config.collection)
 
     async def _remove_ingested_file(self, folder_id: str, file_path: Path) -> None:
-        """Remove what a deleted or renamed watched file left in the Knowledge Base (#17546).
+        """Remove what a watched file left in the Knowledge Base, once it is gone or empty (#17546).
 
-        Every outcome is recorded. `not_found` is reported rather than passed over:
-        `search_by_metadata` scans a bounded prefix of fact keys, so "no document
-        records this path" and "the document exists beyond the scan" produce the same
-        empty list, and the second is a document that can no longer be removed by any
-        automatic path. A silent return would make an unremovable document
-        indistinguishable from a file that was never ingested.
+        Nothing stored (`not_found`) and only a person's documents left (`kept`) are not failures.
         """
-        from services.kb_watch_ingest import remove_watched_file
-
-        result = await remove_watched_file(file_path)
+        result = await remove_watched_file(folder_id, file_path)
         status = result.get("status")
 
-        if status == "removed":
+        if status in ("removed", "partly_removed"):
             if folder_id in self._stats:
                 self._stats[folder_id]["files_removed"] = (
                     self._stats[folder_id].get("files_removed", 0) + result["removed"]
                 )
                 self._stats[folder_id]["last_change"] = utc_timestamp()
-            logger.info("Removed %d KB document(s) for deleted file %s", result["removed"], file_path.name)
+            logger.info("Removed %d KB document(s) for file %s", result["removed"], file_path.name)
+            if status == "partly_removed":  # for a person to see: nothing comes back to the rest by itself
+                counts = f"{result['removed']} removed, {result['kept']} kept"
+                self._record_error(folder_id, f"{file_path.name} was removed only in part: {counts}")
+            return
+        if status in ("not_found", "kept"):
+            logger.info("Nothing of the watch folder's own to remove for %s (%s)", file_path.name, status)
             return
 
         detail = f"removing {file_path.name}: {result.get('message', status)}"

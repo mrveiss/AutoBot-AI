@@ -32,6 +32,7 @@ from chat_history import ChatHistoryManager
 from chat_workflow import ChatWorkflowManager
 from config.manager import default_ollama_url, get_config_manager
 from initialization.background_workers import start_background_workers
+from initialization.heartbeat_connections import connect_agent_controls, connect_budget_rules
 from initialization.mesh_reembed_startup import start_mesh_reembed_consumer
 from initialization.neural_mesh_wiring import wire_neural_mesh_components
 from initialization.speech_startup import register_speech_providers
@@ -39,6 +40,7 @@ from initialization.startup_error_file import persist_startup_error
 from initialization.system_knowledge_import import start_system_knowledge_import
 from knowledge_factory import get_or_create_knowledge_base
 from llm_shared.pricing.sync_cache_scheduler import start_pricing_cache_scheduler
+from prompt_reload import start_prompt_reload_listener
 from security_layer import SecurityLayer
 from services.slm_client import init_slm_client, shutdown_slm_client
 from type_defs.common import Metadata
@@ -428,12 +430,8 @@ async def _hydrate_llm_provider_keys() -> None:
     await asyncio.to_thread(get_provider_registry)  # #22417: the AWS credential lookup can wait on the network
 
 
-async def _init_telemetry_and_redis() -> None:
-    """Helper for initialize_critical_services. Ref: #1088.
-
-    Issue #881: Gateway skipped (testing event loop deadlock).
-    Issue #697: Instruments Redis and aiohttp with OpenTelemetry.
-    """
+async def _init_telemetry_and_redis(app: FastAPI) -> None:
+    """Phase 1 helper (#1088): Gateway skipped (#881); Redis and aiohttp instrumented (#697)."""
     # Issue #732: Initialize Gateway - CRITICAL
     # Issue #881: TEMP DISABLED - testing if Gateway blocks event loop
     logger.info("✅ [ 17%] Gateway: SKIPPED (testing event loop deadlock)")
@@ -456,6 +454,7 @@ async def _init_telemetry_and_redis() -> None:
 
     instrument_redis()
     instrument_aiohttp()
+    start_prompt_reload_listener(app)  # #24380: early, so a reload reaches a worker that is still starting
     logger.info("✅ [ 20%] Redis: Using centralized Redis client management (src.utils.redis_client)")
 
 
@@ -610,7 +609,7 @@ async def initialize_critical_services(app: FastAPI):
         await asyncio.gather(
             _init_security_layer(app),
             _init_database(),
-            _init_telemetry_and_redis(),
+            _init_telemetry_and_redis(app),
         )
 
         # --- Tier 1.5: LLM provider-key vault hydration (sequential, after DB) ---
@@ -873,36 +872,18 @@ async def _auto_index_documentation():
 
 async def _init_log_forwarding():
     """
-    Initialize log forwarding service if auto-start is enabled (NON-CRITICAL).
+    Start this worker's log forwarding supervisor (NON-CRITICAL).
 
-    Issue #553: Auto-starts log forwarding on backend startup if configured
-    via the GUI settings.
+    Issue #553: after a start of the service it forwards if auto-start is on
+    in the GUI settings; #24415: and it takes over from a worker that died.
     """
-    logger.info("✅ [ 86%] Log Forwarding: Checking auto-start configuration...")
+    logger.info("✅ [ 86%] Log Forwarding: Starting the supervisor...")
     try:
-        from api.log_forwarding import get_forwarder
+        from initialization.log_forwarding_autostart import start_configured_forwarder
 
-        forwarder = await get_forwarder()
-
-        if forwarder.auto_start and forwarder.destinations:
-            logger.info("✅ [ 86%] Log Forwarding: Auto-start enabled, starting service...")
-            success = forwarder.start()
-            if success:
-                logger.info(
-                    "✅ [ 86%%] Log Forwarding: Started with %d destination(s)",
-                    len(forwarder.destinations),
-                )
-            else:
-                logger.warning("⚠️ [ 86%] Log Forwarding: Failed to start (non-critical)")
-        elif forwarder.auto_start:
-            logger.info("✅ [ 86%] Log Forwarding: Auto-start enabled but no destinations configured")
-        else:
-            logger.info("✅ [ 86%] Log Forwarding: Auto-start disabled, skipping")
-
-    except ImportError as import_error:
-        logger.debug("Log forwarding not available: %s", import_error)
+        await start_configured_forwarder()
     except Exception as log_fwd_error:
-        logger.warning("Log forwarding initialization failed: %s", log_fwd_error)
+        logger.error("Log forwarding initialization failed: %s", log_fwd_error, exc_info=True)
 
 
 async def _init_llc_outbound_sync(app: FastAPI) -> None:
@@ -995,6 +976,7 @@ async def _init_heartbeat_scheduler(app: FastAPI) -> None:
     GH#8225: Prefers the LLC HeartbeatScheduler; falls back to legacy when
     the LLC package is unavailable, preventing duplicate sorted-set writes.
     """
+    connect_budget_rules()  # first, and for either scheduler (#24484)
     # GH#8225: Try LLC scheduler first; it owns llc:heartbeat:schedule.
     # Use get_heartbeat_scheduler() — same lazy_singleton instance used by API routes —
     # so cleanup_services.stop() drains tasks from both startup-fired and API-triggered runs.
@@ -1005,27 +987,24 @@ async def _init_heartbeat_scheduler(app: FastAPI) -> None:
         await llc_scheduler.start()
         app.state.heartbeat_scheduler = llc_scheduler
         logger.info("Heartbeat: LLC HeartbeatScheduler started")
-        return
     except Exception as llc_error:
         logger.warning("LLC heartbeat scheduler unavailable, falling back to legacy: %s", llc_error)
+    else:
+        connect_agent_controls(llc_scheduler)  # outside the try: its failure never starts the legacy one (#24484)
+        return
 
     logger.info("Heartbeat: Starting legacy heartbeat scheduler...")
     try:
         from api.heartbeat import configure_scheduler
+        from services.budget_policy import seed_default_policies
         from services.heartbeat_scheduler import HeartbeatScheduler
         from user_management.database import get_async_session_factory
 
-        session_factory = get_async_session_factory()
-        scheduler = HeartbeatScheduler(session_factory)
+        scheduler = HeartbeatScheduler(get_async_session_factory())
         await scheduler.start()
         app.state.heartbeat_scheduler = scheduler
         configure_scheduler(scheduler)
 
-        # Wire budget policy enforcement — must run after session factory is ready (GH#6470)
-        from services.budget_policy import configure_session_factory as _cfg_bp
-        from services.budget_policy import seed_default_policies
-
-        _cfg_bp(session_factory)
         try:
             await seed_default_policies()
         except Exception as bp_seed_err:
@@ -1531,8 +1510,8 @@ async def _wire_npu_task_queue() -> None:
 
         redis_client = await get_async_redis_client(database="main")
         worker_manager = await get_worker_manager(redis_client=redis_client)
-        task_queue = get_task_queue()
-        task_queue.npu_worker_manager = worker_manager
+        worker_manager.redis_client = worker_manager.redis_client or redis_client  # built while Redis was away
+        get_task_queue().npu_worker_manager = worker_manager
         logger.info("[ 98%%] NPU Task Queue: NPUWorkerManager wired — per-worker task tracking active")
     except Exception as e:
         logger.warning("NPU task queue wiring failed (per-worker tracking disabled): %s", e)
@@ -2119,7 +2098,7 @@ async def _drain_background_work(app: FastAPI, report: _ShutdownReport) -> None:
     await shutdown_steps.shutdown_agent_runtime(app, report)
     await shutdown_steps.dispose_skills_engine(report)
     await shutdown_steps.stop_log_forwarder(report)
-    await shutdown_steps.stop_redis_dependent_loops(report)
+    await shutdown_steps.stop_redis_dependent_loops(app, report)
 
 
 async def _release_shared_resources(app: FastAPI, report: _ShutdownReport) -> None:

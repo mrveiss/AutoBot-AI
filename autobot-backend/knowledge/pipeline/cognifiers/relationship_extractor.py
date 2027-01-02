@@ -18,13 +18,15 @@ from knowledge.pipeline.base import BaseCognifier, PipelineContext
 from knowledge.pipeline.cognifiers.llm_utils import (
     batched_chunk_extract,
     build_entity_map,
-    parse_llm_json_response,
+    parse_or_fallback,
+    reply_items,
 )
 from knowledge.pipeline.models.chunk import ProcessedChunk
 from knowledge.pipeline.models.entity import Entity
 from knowledge.pipeline.models.relationship import Relationship, RelationType
 from knowledge.pipeline.registry import TaskRegistry
 from llm_shared.admission import AdmissionPriority
+from llm_shared.json_utils import extract_json_object
 from llm_shared.response_failure import response_failed
 from llm_shared.types import LLMType
 from services.llm_service import get_llm_service
@@ -270,6 +272,7 @@ class RelationshipExtractor(BaseCognifier):
         return await batched_chunk_extract(
             chunks,
             llm=self.llm,
+            item_field="source",
             batch_prompt_template=RELATIONSHIP_EXTRACTION_BATCH_PROMPT,
             llm_type=LLMType.EXTRACTION,
             max_chunk_chars=config.cognifier_batch_max_chunk_chars,
@@ -314,8 +317,7 @@ class RelationshipExtractor(BaseCognifier):
             return []
         if response_failed(response, what="Relationship extraction"):
             return []
-        parsed = parse_llm_json_response(response.content, strict=True)
-        raw_rels = parsed if isinstance(parsed, list) else []
+        raw_rels = reply_items(extract_json_object(response.content), "source")
         return self._convert_to_relationships(raw_rels, chunk, entity_map)
 
     def _parse_llm_response(self, content: str) -> list:
@@ -326,10 +328,9 @@ class RelationshipExtractor(BaseCognifier):
             content: Raw LLM response text
 
         Returns:
-            Parsed list of relationship dicts, or empty list on failure
+            Parsed list of relationship dicts, empty when the text does not parse
         """
-        parsed = parse_llm_json_response(content)
-        return parsed if isinstance(parsed, list) else []
+        return reply_items(parse_or_fallback(content, []), "source")
 
     def _format_entity_list(self, entities: List[Entity], chunk: ProcessedChunk) -> str:
         """Format entity list for prompt (chunk-relevant only)."""
