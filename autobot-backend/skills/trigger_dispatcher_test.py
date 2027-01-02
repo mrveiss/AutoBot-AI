@@ -56,6 +56,11 @@ def registry(monkeypatch):
     ``get_skill_manager()`` would inherit whatever earlier tests registered and
     enabled.  Use this fixture rather than the factories.
     """
+
+    async def _no_store():
+        return None  # no stored flag of this machine overrides what a test switches on or off
+
+    monkeypatch.setattr("skills.manager._get_redis", _no_store)
     fresh = SkillRegistry()
     manager = SkillManager(registry=fresh)
     monkeypatch.setattr("skills.trigger_dispatcher.get_skill_registry", lambda: fresh)

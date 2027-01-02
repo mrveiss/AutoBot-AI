@@ -29,6 +29,7 @@ from events.bus import PersistStrategy, publish_event
 from security.command_patterns import (
     SENSITIVE_REDIRECT_PATHS,
     UNRESTRICTED_ROOT_COMMANDS,
+    generated_command_refusal,
     is_dangerous_command,
     is_persistent_session_command,
 )
@@ -128,9 +129,8 @@ class SystemCommandAgent(StandardizedAgent):
             self.llm_endpoint = None
             self.model_name = None
 
-        # Allowed-command set and dangerous patterns for LLM-generated command validation
+        # Allowed-command set for LLM-generated command validation
         self._allowed_commands = self._init_allowed_commands()
-        self._dangerous_patterns = self._init_dangerous_patterns()
 
         self.register_actions(
             {
@@ -652,31 +652,6 @@ class SystemCommandAgent(StandardizedAgent):
             | {"sort", "uniq", "wc", "awk", "sed", "cut"}
         )
 
-    def _init_dangerous_patterns(self) -> list:
-        """Initialize dangerous command pattern list for LLM-generated command validation."""
-        return [
-            r"rm\s+-rf\s+/",
-            r"rm\s+-rf\s+\*",
-            r":(){ :|:& };:",
-            r"dd\s+.*of=/dev/",
-            r"mkfs",
-            r"fdisk",
-            r"cfdisk",
-            r"iptables\s+-F",
-            r"ufw\s+disable",
-            r"firewall-cmd",
-            r"passwd",
-            r"usermod",
-            r"userdel",
-            r"groupdel",
-            r"chmod\s+777",
-            r"chmod\s+-R\s+777",
-            r"curl.*\|\s*bash",
-            r"wget.*\|\s*sh",
-            r"sudo\s+su\s*-",
-            r"su\s+-",
-        ]
-
     def _get_system_commands_prompt(self) -> str:
         """Security-focused system prompt for LLM command generation."""
         return (
@@ -767,13 +742,12 @@ class SystemCommandAgent(StandardizedAgent):
         """Validate a LLM-generated command against known dangerous patterns and allowed list."""
         if not command:
             return {"is_safe": False, "security_warning": "Empty command"}
-        for pattern in self._dangerous_patterns:
-            if re.search(pattern, command, re.IGNORECASE):
-                return {
-                    "is_safe": False,
-                    "security_warning": f"Dangerous pattern: {pattern}",
-                    "recommended_action": "reject",
-                }
+        if pattern := generated_command_refusal(command):
+            return {
+                "is_safe": False,
+                "security_warning": f"Dangerous pattern: {pattern}",
+                "recommended_action": "reject",
+            }
         try:
             parts = shlex.split(command)
             if not parts:

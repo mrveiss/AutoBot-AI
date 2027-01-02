@@ -273,8 +273,9 @@ AutoBot supports environment variable overrides using the `AUTOBOT_` prefix:
 | `AUTOBOT_ORCHESTRATOR_LLM` | `llm_config.orchestrator_llm` | Orchestrator LLM | `gpt-4` |
 | `AUTOBOT_REDIS_HOST` | `memory.redis.host` | Redis server host | `redis.example.com` |
 | `AUTOBOT_REDIS_PORT` | `memory.redis.port` | Redis server port | `6380` |
-| `AUTOBOT_REDIS_ENABLED` | `memory.redis.enabled` | Enable/disable Redis | `true` |
 | `AUTOBOT_USE_LANGCHAIN` | `orchestrator.use_langchain` | Enable LangChain | `true` |
+
+Redis is a required service and has no on/off setting. `AUTOBOT_REDIS_ENABLED` is retired: remove it from `.env`.
 
 ### Gateway Configuration
 
@@ -315,14 +316,14 @@ messages are not re-ingested:
 ```bash
 export AUTOBOT_BACKEND_PORT=8002
 export AUTOBOT_OLLAMA_HOST=http://localhost:11434
-export AUTOBOT_REDIS_ENABLED=true
+export AUTOBOT_REDIS_HOST=localhost
 ```
 
 **Windows:**
 ```cmd
 set AUTOBOT_BACKEND_PORT=8002
 set AUTOBOT_OLLAMA_HOST=http://localhost:11434
-set AUTOBOT_REDIS_ENABLED=true
+set AUTOBOT_REDIS_HOST=localhost
 ```
 
 **Docker Environment:**

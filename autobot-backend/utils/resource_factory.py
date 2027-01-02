@@ -143,7 +143,6 @@ class ResourceFactory:
             redis_config = config_manager.get_redis_config()
             chm = ChatHistoryManager(
                 history_file=config_manager.get_nested("data.chat_history_file", "data/chat_history.json"),
-                use_redis=redis_config.get("enabled", False),
                 redis_host=redis_config.get("host", NetworkConstants.LOCALHOST_NAME),
                 redis_port=redis_config.get("port", NetworkConstants.REDIS_PORT),
             )

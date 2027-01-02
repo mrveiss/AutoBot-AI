@@ -33,7 +33,6 @@ process autobot-backend/api/codebase_analytics/endpoints/duplicates.py:_duplicat
 process autobot-backend/api/codebase_analytics/endpoints/ownership.py:_ownership_analysis_cache
 process autobot-backend/api/codebase_analytics/endpoints/shared.py:_auto_index_inflight
 process autobot-backend/api/codebase_analytics/index_dedup.py:_keepalives
-process autobot-backend/api/codebase_analytics/index_dedup.py:_local_only
 process autobot-backend/api/codebase_analytics/index_dedup.py:_local_tasks
 process autobot-backend/api/codebase_analytics/index_dedup.py:_running
 process autobot-backend/api/codebase_analytics/progress_tracker.py:_failing_saves
@@ -62,7 +61,6 @@ process autobot-backend/api/vnc_manager.py:_macros
 process autobot-backend/api/vnc_manager.py:_recording_session
 process autobot-backend/api/vnc_manager.py:_session_states
 process autobot-backend/api/voice_bundle_helpers.py:_tool_count_cache
-process autobot-backend/api/websockets.py:_canvas_streaming_tasks
 process autobot-backend/api/websockets.py:_npu_worker_ws_clients
 process autobot-backend/api/workflow.py:pending_approvals
 process autobot-backend/cache/coordinator.py:CacheCoordinator._caches
@@ -92,10 +90,7 @@ process autobot-backend/dependencies.py:DependencyCache._cache
 process autobot-backend/desktop_streaming_manager.py:DesktopStreamingManager.session_clients
 process autobot-backend/desktop_streaming_manager.py:DesktopStreamingManager.websocket_clients
 process autobot-backend/enterprise_feature_manager.py:EnterpriseFeatureManager.features
-process autobot-backend/event_manager.py:EventManager._close_hooks
 process autobot-backend/event_manager.py:EventManager._listeners
-process autobot-backend/event_manager.py:EventManager._senders
-process autobot-backend/event_manager.py:EventManager._websocket_broadcast_callbacks
 process autobot-backend/events/channel_commands.py:ChannelCommandRegistry._handlers
 process autobot-backend/events/channel_stream.py:ChannelEventStream._memory_counters
 process autobot-backend/hardware_acceleration.py:HardwareAccelerationManager.available_devices
@@ -248,7 +243,6 @@ process autobot-backend/services/resource_visibility.py:_cache
 process autobot-backend/services/security_tool_parsers.py:ToolParserRegistry._parsers
 process autobot-backend/services/session_adaptive_reranker.py:_reranker_cache
 process autobot-backend/services/simple_pty.py:SimplePTYManager.sessions
-process autobot-backend/services/skill_management/skill_ranker.py:SkillRanker.skill_cache
 process autobot-backend/services/slm/deployment_bridge.py:DeploymentCoordinator.active_deployments
 process autobot-backend/services/slm_client.py:SLMClient._callbacks
 process autobot-backend/services/slm_client.py:ServiceDiscoveryCache._cache

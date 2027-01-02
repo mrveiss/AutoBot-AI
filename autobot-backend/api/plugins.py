@@ -11,11 +11,20 @@ Issue #730 - Plugin SDK for extensible tool architecture.
 """
 
 import threading
-from typing import Dict, List
+from typing import Dict
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
-from pydantic import BaseModel, Field
 
+from api.schemas_plugins import (
+    ApproveCapabilitiesRequest,
+    PluginCapabilitiesResponse,
+    PluginConfigUpdate,
+    PluginEnvStatusEntry,
+    PluginEnvStatusResponse,
+    PluginInstallGitRequest,
+    PluginInstallResponse,
+    PluginListResponse,
+)
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import with_error_handling
 from autobot_shared.error_utils import safe_http_detail
@@ -33,6 +42,7 @@ from autobot_shared.plugin_sdk.lifecycle import RestartRequired
 from autobot_shared.plugin_sdk.loader import validate_plugin_config
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
+from constants.threshold_constants import QueryDefaults
 from plugin_capability_audit_models import CapabilityAuditEntry, CapabilityAuditLogResponse
 from plugin_config_store import load_plugin_config as _load_plugin_config
 from plugin_config_store import save_plugin_config as _save_plugin_config
@@ -64,80 +74,6 @@ def get_plugin_loader() -> PluginLoader:
                     plugin_search_dirs(), plugin_credential_resolvers(), trusted_plugin_roots()
                 )
     return _plugin_loader
-
-
-class PluginConfigUpdate(BaseModel):
-    """Plugin configuration update request."""
-
-    config: Dict = Field(..., description="Plugin configuration")
-
-
-class PluginListResponse(BaseModel):
-    """List of plugins response."""
-
-    plugins: List[Dict] = Field(..., description="Plugin information list")
-    total: int = Field(..., description="Total plugin count")
-
-
-class PluginInstallGitRequest(BaseModel):
-    """Install a plugin from a Git URL."""
-
-    url: str = Field(..., description="HTTP(S) Git repository URL")
-    ref: str | None = Field(default=None, description="Branch or tag to clone (default: HEAD)")
-
-
-class PluginInstallResponse(BaseModel):
-    """Result of a plugin install operation."""
-
-    name: str = Field(..., description="Installed plugin name")
-    version: str = Field(..., description="Plugin version from manifest")
-    path: str = Field(..., description="Filesystem path where the plugin was installed")
-    source: str = Field(..., description="Install source: 'zip' or 'git'")
-    message: str = Field(..., description="Human-readable status message")
-
-
-class PluginEnvStatusEntry(BaseModel):
-    """Per-env-var status (never contains the actual value)."""
-
-    configured: bool
-    secret: bool
-    required: bool
-    description: str
-    docs_url: str | None = None
-    obtain_steps: List[str] = []
-
-
-class PluginEnvStatusResponse(BaseModel):
-    """Response for GET /plugins/{plugin_name}/env-status."""
-
-    plugin_name: str
-    env_vars: Dict[str, PluginEnvStatusEntry]
-
-
-class PluginCapabilitiesResponse(BaseModel):
-    """Response for GET /plugins/{plugin_name}/capabilities.
-
-    Shows required capabilities and current approval status.
-    Issue #9049.
-    """
-
-    plugin_name: str
-    trust_tier: str
-    required_capabilities: List[str]
-    granted_capabilities: List[str]
-    pending_approval: List[str]
-
-
-class ApproveCapabilitiesRequest(BaseModel):
-    """Request to approve plugin capabilities.
-
-    Issue #9049.
-    """
-
-    capabilities: List[str] = Field(
-        ...,
-        description="List of capability strings to approve (e.g. ['kb:read', 'llm:call'])",
-    )
 
 
 @router.post(
@@ -374,7 +310,7 @@ async def disable_plugin(
 @router.get("/plugins/audit", response_model=CapabilityAuditLogResponse)
 @with_error_handling(error_code_prefix="PLUGIN_AUDIT_GET")
 async def get_capability_audit_log(
-    limit: int = 100,
+    limit: int = QueryDefaults.KNOWLEDGE_DEFAULT_LIMIT,
     admin_check: bool = Depends(check_admin_permission),
 ) -> CapabilityAuditLogResponse:
     """
@@ -386,7 +322,7 @@ async def get_capability_audit_log(
     Issue #9049.
 
     Args:
-        limit: Maximum number of audit entries to return (default 100)
+        limit: Maximum number of audit entries to return
 
     Returns:
         List of audit entries ordered by timestamp descending
@@ -509,7 +445,7 @@ async def update_plugin_config(
         except PluginLoadError as exc:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail=str(exc),
+                detail=safe_http_detail(exc, "Plugin configuration does not match the plugin's config schema"),
             ) from exc
 
     # Update plugin config
@@ -621,7 +557,7 @@ async def approve_plugin_capabilities(
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Invalid capability: {exc}",
+            detail=safe_http_detail(exc, "Invalid capability requested"),
         ) from exc
 
     # Grant capabilities

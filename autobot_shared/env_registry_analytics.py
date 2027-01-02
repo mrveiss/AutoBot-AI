@@ -253,6 +253,20 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_VOICE_REALTIME_CALL_SWEEP_SECONDS",
+        type=float,
+        default=5.0,
+        description=(
+            "How often each backend worker looks for realtime voice calls that have reached their time limit and "
+            "ends them (voice_realtime_calls.py)."
+        ),
+        component="voice",
+        range=(1.0, 60.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_CODE_INTEL_ANALYSIS_TTL_SECONDS",
         type=int,
         default=2592000,
