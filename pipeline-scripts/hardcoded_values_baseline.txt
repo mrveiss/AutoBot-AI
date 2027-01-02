@@ -133,7 +133,6 @@
 1|other|autobot-backend/api/knowledge_metadata.py|10
 1|other|autobot-backend/api/knowledge_metadata.py|50
 2|other|autobot-backend/api/knowledge_ownership.py|50
-1|other|autobot-backend/api/knowledge_ownership.py|offset=0
 1|other|autobot-backend/api/knowledge_population.py|https://github.com/user/repo.git
 2|other|autobot-backend/api/knowledge_tags.py|offset=0
 1|other|autobot-backend/api/logs.py|100
