@@ -134,11 +134,11 @@ async def _async_client(agent: Any) -> Any:
     return agent.redis_async_client
 
 
-async def indexed_entries(agent: Any, source_id: str | None) -> AsyncIterator[Dict[str, Any]]:
-    """Every file entry of ONE source's index: SCAN for the keys, MGET in batches (#18999)."""
+async def indexed_entries(agent: Any, source_id: str | None, root: str | None = None) -> AsyncIterator[Dict[str, Any]]:
+    """The file entries of ONE source's index, under ``root`` if given: SCAN for keys, MGET in batches (#18999)."""
     scope = agent._scope(source_id)
     client = await _async_client(agent)
-    keys = await from_store(scan_keys(client, file_key_pattern(scope)))
+    keys = await from_store(scan_keys(client, file_key_pattern(scope, root)))
     batch = min(_MGET_BATCH, REDIS_SCAN_COUNT)
     for start in range(0, len(keys), batch):
         for raw in await from_store(client.mget(keys[start : start + batch])):
@@ -297,19 +297,19 @@ async def _files_under(
 ) -> AsyncIterator[Tuple[str, str, str | None]]:
     """One pass over the entries under ``root``, each path once."""
     seen: Set[str] = set()
-    async for entry in indexed_entries(agent, source_id):
+    async for entry in indexed_entries(agent, source_id, root):
         path = _path_under(entry, root)
         if path is None or path in seen:
             continue
         seen.add(path)
         counts.seen += 1
-        if _gone(path):
+        if await asyncio.to_thread(_gone, path):  # a stat can be slow: never on the event loop
             counts.removed += 1
             continue
         language = entry.get("language")
         if wanted is not None and not wanted(language):
             continue
-        if too_large(path):
+        if await asyncio.to_thread(too_large, path):
             counts.left_out_large += 1
             continue
         read = await read_entry(agent, entry)

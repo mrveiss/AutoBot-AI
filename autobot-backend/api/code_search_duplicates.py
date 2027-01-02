@@ -4,6 +4,14 @@
 # Author: mrveiss
 """Response builders for the code-search duplicate analytics."""
 
+import os
+
+
+def under_folder(results: list, folder: str) -> list:
+    """The results whose file lies under ``folder``; a semantic search covers the whole source."""
+    prefix = os.path.normpath(folder).rstrip(os.sep) + os.sep
+    return [r for r in results if os.path.normpath(r.file_path).startswith(prefix)]
+
 
 def build_duplicates_response(patterns_count: int, duplicate_candidates: list, root_path: str, source_id: str) -> dict:
     """
