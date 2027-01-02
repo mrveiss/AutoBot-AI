@@ -17,6 +17,7 @@ Issue #554: Enhanced with Vector/Redis/LLM infrastructure:
 """
 
 import ast
+import json
 import os
 from collections import defaultdict
 from pathlib import Path
@@ -116,6 +117,17 @@ CONTEXT_FIELD_PREFIXES = {
 
 # Source of truth directories (where constants should live)
 SOURCE_DIRS = {"src/constants", "backend/constants"}
+
+
+def _as_json_value(value: Any) -> Any:
+    """``value`` as JSON can carry it (#24632): ``...`` is no value, anything else JSON refuses is its text."""
+    if value is Ellipsis:
+        return None
+    try:
+        json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    except (TypeError, ValueError):  # bytes, complex, inf, a lone surrogate, an int too long to print
+        return hex(value) if isinstance(value, int) else ascii(value)
+    return value
 
 
 def _extract_constant_value(node: ast.AST) -> any:
@@ -235,6 +247,13 @@ class ConfigDuplicationDetector(_BaseClass):
         return False
 
     def _extract_value(self, node: ast.AST) -> any:
+        """The literal value of ``node`` as this detector hands it on, or None.
+
+        Every value passes :func:`_as_json_value` here and nowhere else.
+        """
+        return _as_json_value(self._literal_value(node))
+
+    def _literal_value(self, node: ast.AST) -> any:
         """
         Extract literal value from AST node.
 
@@ -253,8 +272,8 @@ class ConfigDuplicationDetector(_BaseClass):
 
         # Handle negative numbers separately
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
-            val = self._extract_value(node.operand)
-            return -val if val is not None else None
+            val = self._literal_value(node.operand)
+            return -val if isinstance(val, (int, float, complex)) else None
 
         return None
 

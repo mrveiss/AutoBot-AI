@@ -183,10 +183,11 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         system_of_record=Store.PROCESS,
         projections=(),
         write_sites=("autobot-backend/utils/chroma_shared_read.py",),
-        rebuilt_by="Nothing rebuilds it. A restart ends the running reads together with the requests that wait "
-        "for them; the next request starts a new read.",
-        note="Who waits for each running collection read, and the signal that stops it (#24586). Rows are never "
-        "kept here. Process-local because the reads and the waiting requests are tasks of this process.",
+        rebuilt_by="The next request reads the store again. A restart ends the running reads together with the "
+        "requests that wait for them.",
+        note="Who waits for each running collection read, and the signal that stops it (#24586); and, for a "
+        "bounded time, the findings of a completed run and the declaration ids in list order, one of each per "
+        "source (#24627). Process-local: each worker reads again what it does not hold.",
     ),
     "slm_backup_job_holds": Concept(
         name="slm_backup_job_holds",

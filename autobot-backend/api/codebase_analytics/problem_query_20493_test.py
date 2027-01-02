@@ -37,7 +37,7 @@ class _Collection(PagedCollection):
 def _paths_validated(root=Path(".")):
     """The file-existence check, which also checks the root it validates against."""
 
-    def existing(problems, validation_root):
+    def existing(problems, validation_root, _verdicts=None):
         assert validation_root == root, "paths are validated against the source's own root"
         return problems
 
@@ -45,12 +45,8 @@ def _paths_validated(root=Path(".")):
 
 
 class TestWhere:
-    def test_test_category_is_pushed_down(self):
-        assert {"file_category": "test"} in problem_where("s", None, "test")["$and"]
-
-    @pytest.mark.parametrize("category", ["code", "all", None])
-    def test_code_all_and_none_are_not_pushed_down(self, category):
-        assert "file_category" not in json.dumps(problem_where("s", None, category))
+    def test_the_store_is_asked_for_every_problem_row_of_the_source(self):
+        assert problem_where("s") == {"$and": [{"type": "problem"}, {"source_id": "s"}]}
 
     def test_junk_is_not_a_category(self):
         with pytest.raises(ValueError):
@@ -68,22 +64,24 @@ class TestSelect:
         assert select_category(rows, "all") == rows
 
 
-class TestFetchReachesTheWhere:
-    """#21782: ``problem_type`` and the source clause are not dropped between the route and the read."""
+class TestFetchNarrows:
+    """#21782: ``problem_type`` and the source clause are not dropped between the route and the answer."""
 
     @pytest.mark.asyncio
-    async def test_problem_type_and_source_reach_problem_where_and_the_fetch(self):
-        collection = _Collection([])
-        await stats_mod._fetch_problems_from_chromadb(collection, "race_condition", "src-1", Path("."), "test")
+    async def test_the_source_reaches_the_read_and_type_and_category_narrow_the_answer(self):
+        rows = [
+            _row("race_condition", category="test"),
+            _row("race_condition"),
+            _row("debug_code", category="test"),
+        ]
+        collection = _Collection(rows)
+        with _paths_validated():
+            out = await stats_mod._fetch_problems_from_chromadb(
+                collection, "race_condition", "src-1", Path("."), "test"
+            )
         assert collection.calls[0]["include"] == ["metadatas"]
-        clauses = collection.calls[0]["where"]["$and"]
-        assert {"source_id": "src-1"} in clauses
-        assert {"problem_type": "race_condition"} in clauses
-        assert {"file_category": "test"} in clauses
-
-    def test_problem_where_keeps_both_clauses(self):
-        clauses = problem_where("src-2", "debug_code", None)["$and"]
-        assert {"source_id": "src-2"} in clauses and {"problem_type": "debug_code"} in clauses
+        assert collection.calls[0]["where"] == problem_where("src-1")
+        assert [(p["type"], p["file_category"]) for p in out] == [("race_condition", "test")]
 
 
 class TestCategoryIsAppliedBeforeParsing:
@@ -164,7 +162,7 @@ class TestReportPathDedup:
         rows = [_row("long_function"), _row("code_smell_long_method", HIGH)]
         with (
             patch.object(report_mod, "get_code_collection", return_value=_Collection(rows)),
-            patch.object(report_mod, "filter_problems_by_file_existence", lambda p, _r: p),
+            patch.object(report_mod, "filter_problems_by_file_existence", lambda p, _r, _v=None: p),
         ):
             out = await report_mod._fetch_problems_from_chromadb("s", Path("."))
         assert [(p["type"], p["severity"]) for p in out] == [("long_function", HIGH)]

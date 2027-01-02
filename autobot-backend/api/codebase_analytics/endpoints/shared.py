@@ -9,7 +9,7 @@ Shared utilities and constants for codebase analytics endpoints
 import asyncio
 import os
 from pathlib import Path
-from typing import Awaitable, Callable
+from typing import Awaitable, Callable, Iterable, Mapping
 
 from fastapi import HTTPException, Response, status
 from starlette.requests import HTTPConnection
@@ -39,6 +39,7 @@ from autobot_shared.security.path_validator import (
     stays_in_root,
     validate_source_path,
 )
+from utils.chroma_shared_read import SharedRows
 from utils.file_categorization import SKIP_DIRS
 
 # Logger
@@ -59,6 +60,8 @@ __all__ = [
     "is_external_module",
     "authorize_source_access",
     "bind_root_to_source",
+    "checked_files",
+    "file_verdicts",
     "filter_problems_by_file_existence",
     "get_project_root",
     "refused_scan_path_message",
@@ -465,9 +468,39 @@ def resolve_git_repo_root() -> str:
     return str(candidate)
 
 
+def _file_in_source(file_path: str, base: Path, real_base: Path) -> bool:
+    """Whether ``file_path`` names something that exists inside the source, links followed."""
+    full_path = (base / file_path).resolve()
+    if not full_path.is_relative_to(real_base):
+        logger.debug("Path outside the source root: %s (resolved: %s)", file_path, full_path)
+        return False
+    if not full_path.exists():
+        logger.debug("No file at path: %s (resolved: %s)", file_path, full_path)
+        return False
+    return True
+
+
+def file_verdicts(rows: "Iterable[Mapping]", root_path: "Path | str | None" = None) -> dict[str, bool]:
+    """Each distinct ``file_path`` of ``rows``, looked up once, the base resolved once (#24627)."""
+    base = Path(root_path) if root_path else Path(resolve_git_repo_root())
+    real_base = base.resolve()
+    paths = {row.get("file_path", "") for row in rows}
+    return {path: _file_in_source(path, base, real_base) for path in paths if path}
+
+
+async def checked_files(rows: SharedRows, root_path: Path) -> dict[str, bool]:
+    """:func:`file_verdicts` for a shared read: its callers look the files up once between them."""
+    return await rows.once(("files", str(root_path)), _verdicts_of_read, root_path)
+
+
+def _verdicts_of_read(rows: SharedRows, root_path: Path) -> dict[str, bool]:
+    return file_verdicts(rows.get("metadatas", ()), root_path)
+
+
 def filter_problems_by_file_existence(
     problems: list[dict],
     root_path: "Path | str | None" = None,
+    verdicts: "Mapping[str, bool] | None" = None,
 ) -> list[dict]:
     """
     Filter LLM-indexed problems to only those whose file_path exists on disk.
@@ -485,6 +518,8 @@ def filter_problems_by_file_existence(
                   path string.
         root_path: Absolute base directory to resolve relative paths against.
                    Defaults to the project root when None or empty.
+        verdicts: ``file_verdicts`` already worked out for these paths; else
+                  they are looked up here.
 
     Returns:
         Filtered list containing only problems whose file_path exists.
@@ -493,7 +528,8 @@ def filter_problems_by_file_existence(
     if not problems:
         return problems
 
-    base = Path(root_path) if root_path else Path(resolve_git_repo_root())
+    if verdicts is None:
+        verdicts = file_verdicts(problems, root_path)
 
     validated: list[dict] = []
     dropped = 0
@@ -503,26 +539,10 @@ def filter_problems_by_file_existence(
         if not fp:
             # No file_path — keep as-is (cannot validate)
             validated.append({**problem, "file_verified": False})
-            continue
-
-        full_path = (base / fp).resolve()
-        if not full_path.is_relative_to(base.resolve()):
-            dropped += 1
-            logger.debug(
-                "Dropping problem with path traversal outside root: %s (resolved: %s)",
-                fp,
-                full_path,
-            )
-            continue
-        if full_path.exists():
+        elif verdicts[fp]:
             validated.append({**problem, "file_verified": True})
         else:
             dropped += 1
-            logger.debug(
-                "Dropping problem with non-existent file path: %s (resolved: %s)",
-                fp,
-                full_path,
-            )
 
     if dropped:
         logger.info(

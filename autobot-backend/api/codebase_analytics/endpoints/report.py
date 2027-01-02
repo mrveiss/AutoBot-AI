@@ -64,10 +64,7 @@ from ..storage import get_code_collection
 from .duplicates import _run_standard_analysis
 from .report_cross_language import CrossLanguageSection, stored_section
 from .scan_responses import ScanUnavailable
-from .shared import (
-    filter_problems_by_file_existence,
-    resolve_scan_root,
-)
+from .shared import checked_files, filter_problems_by_file_existence, resolve_scan_root
 
 logger = get_logger(__name__)
 
@@ -988,7 +985,7 @@ def _generate_pattern_analysis_section(
     return lines
 
 
-def _report_problems(metadatas, source_root: Path) -> List[Dict]:
+def _report_problems(metadatas, source_root: Path, verdicts: Dict[str, bool]) -> List[Dict]:
     """The stored rows as the report lists them, without paths the source does not hold (#2724)."""
     problems = [
         {
@@ -1005,7 +1002,8 @@ def _report_problems(metadatas, source_root: Path) -> List[Dict]:
     ]
     logger.info("Retrieved %s problems for report (pre-validation)", len(problems))
     # #20513: the source's own root, never AutoBot's tree as a stand-in.
-    problems = dedupe_same_location_problems(filter_problems_by_file_existence(problems, source_root))  # #20493
+    checked = filter_problems_by_file_existence(problems, source_root, verdicts)
+    problems = dedupe_same_location_problems(checked)  # #20493
     logger.info("Returning %s validated problems for report", len(problems))
     return problems
 
@@ -1024,8 +1022,9 @@ async def _fetch_problems_from_chromadb(source_id: str, source_root: Path) -> Li
         return []
 
     try:
-        results = await read_rows_as_seen(code_collection, where_filter)
-        return await run_in_analytics_executor(_report_problems, results.get("metadatas", []), source_root)
+        results = await read_rows_as_seen(code_collection, where_filter, source_id)
+        verdicts = await checked_files(results, source_root)  # #24627: shared with /problems
+        return await run_in_analytics_executor(_report_problems, results.get("metadatas", []), source_root, verdicts)
     except Exception as e:
         logger.error("Failed to fetch problems from ChromaDB: %s", e)
         return []
