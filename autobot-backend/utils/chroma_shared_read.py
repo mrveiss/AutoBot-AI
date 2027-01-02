@@ -15,7 +15,8 @@ only the await on it.  :func:`read_rows_shared` therefore
   that read stay, one read per slot, for ``KEEP_SECONDS`` at most and ``KEEP_SLOTS`` slots at
   most, and answer a caller with the same collection, filter and ``seen``.  A failed or
   stopped read is never kept.  A caller names a slot only when ``seen`` says the rows are
-  finished.  :func:`drop_kept_rows` empties a slot.  Each worker process keeps its own;
+  finished.  :func:`drop_kept_rows` empties a slot: no later caller joins a read that was
+  running for it, and nothing that started before is stored.  Each worker process keeps its own;
 * returns :class:`SharedRows`, whose :meth:`SharedRows.once` also shares what is worked out
   from the rows;
 * with :func:`worked_out_shared` keeps what was worked out instead of the rows, under the same
@@ -34,7 +35,7 @@ import asyncio
 import functools
 import json
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType, SimpleNamespace
 from typing import Any, Callable, Hashable, Iterator, Mapping
 
@@ -83,19 +84,25 @@ class SharedRows(Mapping[str, tuple]):
 
 @dataclass
 class _Audience:
-    """Who waits for one running read, the token that stops it, and the slot its rows go to."""
+    """Who waits for one running read, the token that stops it, and the slots it is read for."""
 
+    key: tuple[str, str, str]
     stop: threading.Event
     waiting: int = 0
-    keep_for: str | None = None
+    keep_for: str | None = None  # the slot that gets the rows
+    wanted_by: set[str] = field(default_factory=set)  # every slot a caller reads for
 
 
 _Key = tuple[str, str, str]
 _flight: SingleFlight[_Key, SharedRows] = SingleFlight()
 _audiences: dict[asyncio.Task, _Audience] = {}
 _kept: TTLCache[str, tuple[_Key, SharedRows]] = TTLCache(maxsize=KEEP_SLOTS, ttl=KEEP_SECONDS)
-#: What was worked out from a read, per slot; ``None`` while it is being worked out.
+#: What was worked out from a read, per slot; the caller's own claim while it is being worked out.
 _worked: TTLCache[str, tuple[_Key, Any]] = TTLCache(maxsize=KEEP_SLOTS, ttl=KEEP_SECONDS)
+
+
+class _Claim:
+    """One caller's hold on a slot while it works: only the holder stores its result there."""
 
 
 def _read_all(collection: Any, where: dict, stop: threading.Event) -> SharedRows:
@@ -124,7 +131,7 @@ def _start(key: _Key, collection: Any, where: dict) -> asyncio.Task:
     stop = threading.Event()
     read = functools.partial(run_in_analytics_executor, _read_all, collection, where, stop)
     task = _flight.start(key, read)
-    _audiences[task] = _Audience(stop)
+    _audiences[task] = _Audience(key, stop)
     task.add_done_callback(functools.partial(_finish, key))
     return task
 
@@ -156,9 +163,16 @@ async def read_rows_shared(collection: Any, where: dict, *, seen: str, keep_for:
     key, slot = _key_and_slot(collection, where, seen, keep_for)
     if slot is not None and (kept := _kept.get(slot)) and kept[0] == key:
         return kept[1]
+    return await _join(key, collection, where, keep_for=slot, wanted_by=slot)
+
+
+async def _join(key: _Key, collection: Any, where: dict, *, keep_for: str | None, wanted_by: str | None) -> SharedRows:
+    """Wait for the running read of *key*, started here when there is none."""
     task = _start(key, collection, where)
     audience = _audiences[task]
-    audience.keep_for = slot or audience.keep_for
+    audience.keep_for = keep_for or audience.keep_for
+    if wanted_by is not None:
+        audience.wanted_by.add(wanted_by)
     audience.waiting += 1
     try:
         await _flight.wait(task)
@@ -175,26 +189,29 @@ async def worked_out_shared(
     *work* runs in the analytics pool and does not return ``None``.
     """
     key, slot = _key_and_slot(collection, where, seen, keep_for)
+    claim = _Claim()
     if slot is not None:
         kept = _worked.get(slot)
-        if kept and kept[0] == key and kept[1] is not None:
+        if kept and kept[0] == key and not isinstance(kept[1], _Claim):
             return kept[1]
-        _worked[slot] = (key, None)  # dropping the slot while the work runs removes this
-    rows = await read_rows_shared(collection, where, seen=seen)
+        _worked[slot] = (key, claim)  # a drop or a later caller replaces it, and then nothing is stored here
+    rows = await _join(key, collection, where, keep_for=None, wanted_by=slot)
     result = await rows.once(work, work)
-    if slot is not None and (held := _worked.get(slot)) and held[0] == key:
+    if slot is not None and (held := _worked.get(slot)) and held[1] is claim:
         _worked[slot] = (key, result)
         asyncio.get_running_loop().call_later(KEEP_SECONDS, _worked.expire)
     return result
 
 
 def drop_kept_rows(slot: str) -> None:
-    """Forget what *slot* keeps, and keep nothing of a read for it that still runs."""
+    """Forget what *slot* keeps; a read running for it is joined by nobody new and stores nothing."""
     _kept.pop(slot, None)
     _worked.pop(slot, None)
-    for audience in _audiences.values():
-        if audience.keep_for == slot:
+    for task, audience in _audiences.items():
+        if slot in audience.wanted_by:
             audience.keep_for = None
+            if _flight.current(audience.key) is task:
+                _flight.forget(audience.key)
 
 
 __all__ = ["SharedRows", "drop_kept_rows", "read_rows_shared", "worked_out_shared"]

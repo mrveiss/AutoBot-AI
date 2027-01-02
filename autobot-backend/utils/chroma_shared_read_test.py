@@ -13,7 +13,7 @@ from fastapi import HTTPException
 from autobot_shared.error_boundaries import bounded
 from knowledge.backends.chromadb_adapter import ChromaDBCollection
 from utils import chroma_paging, chroma_shared_read
-from utils.chroma_shared_read import read_rows_shared
+from utils.chroma_shared_read import read_rows_shared, worked_out_shared
 
 WHERE = {"$and": [{"type": "problem"}, {"source_id": "s1"}]}
 PAGE = 500
@@ -238,8 +238,10 @@ async def test_a_caller_that_saw_another_state_gets_rows_read_after_it_asked():
 @pytest.fixture(autouse=True)
 def _nothing_kept():
     chroma_shared_read._kept.clear()
+    chroma_shared_read._worked.clear()
     yield
     chroma_shared_read._kept.clear()
+    chroma_shared_read._worked.clear()
 
 
 def _open(collection_id="c1", fail_first=False):
@@ -354,3 +356,59 @@ async def test_work_that_failed_is_done_again():
     with pytest.raises(OSError):
         await rows.once("check", work)
     assert await rows.once("check", work) == "done"
+
+
+@pytest.mark.asyncio
+async def test_a_caller_after_a_drop_does_not_join_the_read_that_was_running():
+    collection = _Gated()
+    before = asyncio.create_task(_kept_read(collection))
+    await asyncio.sleep(0)
+    assert await asyncio.to_thread(collection.entered.wait, 10)
+    chroma_shared_read.drop_kept_rows("s1")
+    after = asyncio.create_task(_kept_read(collection))
+    await asyncio.sleep(0)
+    collection.release.set()
+    old, new = await asyncio.gather(before, after)
+
+    assert old is not new
+    assert sorted(collection.offsets) == sorted(ALL_PAGES * 2)
+    assert chroma_shared_read._kept["s1"][1] is new
+
+
+def _work_out(collection, work, seen=SEEN):
+    return worked_out_shared(collection, WHERE, seen=seen, keep_for="s1", work=work)
+
+
+@pytest.mark.asyncio
+async def test_what_was_worked_out_is_kept_for_the_same_state_and_not_the_rows():
+    collection, runs = _open(), []
+
+    def work(rows):
+        runs.append(1)
+        return rows["metadatas"][0]["written"]
+
+    assert await _work_out(collection, work) == "before"
+    collection.written = "after"
+    assert await _work_out(collection, work) == "before"
+    assert await _work_out(collection, work, seen="run-2 completed") == "after"
+    assert len(runs) == 2 and "s1" not in chroma_shared_read._kept
+
+
+@pytest.mark.asyncio
+async def test_a_slot_dropped_while_the_work_runs_stores_nothing_of_it():
+    collection = _open()
+    entered, release = threading.Event(), threading.Event()
+
+    def held_up(rows):
+        entered.set()
+        assert release.wait(10), "the test never released the work"
+        return "old"
+
+    caller = asyncio.create_task(_work_out(collection, held_up))
+    assert await asyncio.to_thread(entered.wait, 10)
+    chroma_shared_read.drop_kept_rows("s1")
+    newer = await _work_out(collection, lambda rows: "new")
+    release.set()
+
+    assert (await caller, newer) == ("old", "new")
+    assert await _work_out(collection, lambda rows: "not asked") == "new"
