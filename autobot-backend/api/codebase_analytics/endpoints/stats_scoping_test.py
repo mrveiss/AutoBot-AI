@@ -11,13 +11,15 @@ resolved; #20513 removed that fallback, so the root is required and a source wit
 no checkout is a 404 from the route.
 """
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from tests.fixtures.paged_collection import PagedCollection
+
 
 class TestProblemsUseTheSourceRoot:
-    def test_path_validation_resolves_against_the_source_root(self, tmp_path):
+    async def test_path_validation_resolves_against_the_source_root(self, tmp_path):
         from api.codebase_analytics.endpoints import stats as stats_mod
 
         source_root = tmp_path / "proj"
@@ -27,12 +29,12 @@ class TestProblemsUseTheSourceRoot:
             captured["root"] = root
             return problems
 
-        with (
-            patch.object(stats_mod, "get_all_paginated", return_value={"metadatas": [{"file_path": "x.py"}]}),
-            patch.object(stats_mod, "filter_problems_by_file_existence", side_effect=fake_filter),
-        ):
-            stats_mod._fetch_problems_from_chromadb(
-                MagicMock(), problem_type=None, source_id="src1", source_root=source_root
+        with patch.object(stats_mod, "filter_problems_by_file_existence", side_effect=fake_filter):
+            await stats_mod._fetch_problems_from_chromadb(
+                PagedCollection([("id0", {"file_path": "x.py"}, "")], filter_where=False),
+                problem_type=None,
+                source_id="src1",
+                source_root=source_root,
             )
 
         assert captured["root"] == source_root
