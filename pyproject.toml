@@ -44,6 +44,9 @@ exclude = [
     # code_analysis/ is a standalone analysis tool with its own setup.py;
     # its src/ layout conflicts with the mypy module resolver. GH#7105.
     "autobot-backend/code_analysis/.*",
+    # The link to "." that scripts/hooks/post-checkout creates (untracked).
+    # Following it finds every module twice: 'Duplicate module named "a2a"' (#15345).
+    "^autobot-backend/backend/",
 ]
 
 # redis_client / message_bus use a dual async/sync
