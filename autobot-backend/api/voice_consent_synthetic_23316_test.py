@@ -17,12 +17,14 @@ import json
 import logging
 import types
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from fastapi import HTTPException, UploadFile
+from fastapi import FastAPI, HTTPException, UploadFile
+from fastapi.testclient import TestClient
 
 from api.voice_consent import VOICE_CONSENT_REQUIRED_CODE
+from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.testfile_names import is_test_filename
 from services.synthetic_audio import SYNTHETIC_AUDIO_HEADER, SYNTHETIC_AUDIO_VALUE
 from testkit.tts_worker_template import load_tts_worker_template
@@ -249,3 +251,26 @@ async def test_the_voice_websocket_marks_its_speech_at_tts_start():
         await _stream_chunks_pipelined(ws, "hello", asyncio.Event())
     start = next(m for m in sent if m["type"] == "tts_start")
     assert start[SYNTHETIC_AUDIO_HEADER] == SYNTHETIC_AUDIO_VALUE
+
+
+def test_the_screens_form_reaches_the_worker_call_and_returns_audio():
+    """The "try this voice" request reaches ``POST /voice/clone-voice`` in the form the screen sends it (#23397)."""
+    from api.voice import router
+
+    app = FastAPI()
+    app.include_router(router, prefix="/api/voice")
+    app.dependency_overrides[check_admin_permission] = lambda: True
+    app.dependency_overrides[get_current_user] = lambda: {"user_id": "u-7", "role": "admin"}
+    app.state.security_layer = MagicMock()
+    tts = MagicMock(clone_voice=AsyncMock(return_value=b"RIFF....WAVE"))
+    converted = patch("media.audio.reference_wav.to_reference_wav", AsyncMock(return_value=b"wav"))
+
+    with patch("services.speech_output.resolve_tts_provider", return_value=tts), converted:
+        response = TestClient(app).post(
+            "/api/voice/clone-voice",
+            data={"text": "Hello there", "consent_self": "false", "consent_speaker": "Ada Lovelace"},
+            files={"reference_audio": ("sample.wav", b"RIFF", "audio/wav")},
+        )
+
+    assert response.status_code == 200 and response.headers["content-type"] == "audio/wav"
+    tts.clone_voice.assert_awaited_once_with("Hello there", b"wav")
