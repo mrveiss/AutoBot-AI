@@ -9,6 +9,7 @@ import { describe, it, expect } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import en from '@/i18n/locales/en.json'
+import Icon from '@/components/ui/Icon.vue'
 import WorkflowRunner from '../WorkflowRunner.vue'
 
 const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages: { en } })
@@ -63,7 +64,7 @@ describe('WorkflowRunner select and start (#21043)', () => {
   it('shows a not-started workflow as pending with no progress, not running', () => {
     const w = mountRunner(SAVED)
     expect(w.find('.wf-status').classes()).toContain('pending')
-    expect(w.find('.wf-status .animate-spin').exists()).toBe(false)
+    expect(w.find('.wf-status').findComponent(Icon).props('name')).toBe('clock')
     expect(w.find('.wf-status').classes()).not.toContain('running')
     expect(w.find('.progress-bar-large .progress-fill').attributes('style')).toContain('width: 0%')
   })
