@@ -23,10 +23,9 @@ Design notes
   is refreshed once (handles key rotation) before giving up.
 - JWKS-unreachable returns ``None`` — the caller falls back to HS256 or raises
   401.  Verification failures (bad signature, expired, unknown kid, revoked
-  jti) are logged + None, never raised.  The one exception (#16412): when the
-  RS256 jti-revocation check itself cannot run because Redis errored,
-  ``verify_authority_token`` raises ``HTTPException`` (401) instead of
-  returning None -- see its docstring.
+  jti) are logged + None, never raised.  The exception: when a revocation check
+  cannot run because its store cannot answer, ``verify_authority_token`` raises
+  the shared 503 (``revocation_unavailable_error``) instead -- see its docstring.
 - The async HTTP fetch uses ``httpx.AsyncClient`` (already in requirements.txt);
   no new dependency is introduced.
 - The cache TTL is read from ``config.settings`` (``jwks_cache_ttl_seconds``),
@@ -40,7 +39,6 @@ import time
 from typing import Any, Dict, Optional
 
 import httpx
-from fastapi import HTTPException, status
 
 from autobot_shared.auth.jwt_core import JWTDecodeError, JWTExpiredError, _peek_alg, decode_jwt
 from autobot_shared.auth.permissions import is_admin_role
@@ -193,10 +191,9 @@ async def _rs256_jti_is_revoked(jti: str, *, context: str) -> bool:
         True if the jti is confirmed revoked.
 
     Raises:
-        HTTPException: 401 (matching ``get_current_user``'s normal
-            invalid-token response) when the check itself could not run
-            because Redis errored -- "could not check" must not be read as
-            "not revoked".
+        HTTPException: the shared 503 (``revocation_unavailable_error``) when
+            the check itself could not run because Redis errored -- "could not
+            check" must not be read as "not revoked".
     """
     from services.rs256_denylist import is_rs256_jti_revoked  # noqa: PLC0415
 
@@ -212,11 +209,7 @@ async def _rs256_jti_is_revoked(jti: str, *, context: str) -> bool:
             context,
             exc.__class__.__name__,
         )
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired token",
-            headers={"WWW-Authenticate": "Bearer"},
-        ) from exc
+        raise revocation_unavailable_error() from exc
 
 
 async def _rs256_user_is_revoked(claims: Dict[str, Any], *, context: str) -> bool:
@@ -247,13 +240,30 @@ async def _rs256_user_is_revoked(claims: Dict[str, Any], *, context: str) -> boo
         raise revocation_unavailable_error() from exc
 
 
+async def _admit_cached_claims(claims: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """*claims* from the token cache, or None when the token has expired or is revoked."""
+    if claims["exp"] <= time.time():
+        logger.warning("verify_authority_token: cached token has expired — rejecting")
+        return None
+    # Security (#10278): a cache hit must STILL honour revocation — otherwise a
+    # revoked-but-cached token would bypass the denylist until the cache TTL expires.
+    cached_jti = claims.get("jti")
+    if cached_jti and await _rs256_jti_is_revoked(cached_jti, context="cache hit"):
+        logger.warning("verify_authority_token: cached jti=%r is revoked — rejecting", cached_jti)
+        return None
+    if await _rs256_user_is_revoked(claims, context="cache hit"):
+        return None
+    logger.debug("verify_authority_token: cache hit (sub=%r)", claims.get("sub"))
+    return claims
+
+
 async def verify_authority_token(token: str) -> Optional[Dict[str, Any]]:
     """Verify an RS256 authority token via cached JWKS and return normalized claims.
 
     On most failures (JWKS unreachable, bad signature, expired, algorithm
     mismatch, or a confirmed-revoked jti) returns ``None`` rather than
-    raising.  The one exception is a jti-revocation check that could not run
-    at all (Redis error) -- see Raises below.
+    raising.  The exception is a revocation check that could not run at all
+    (Redis error) -- see Raises below.
 
     Caching (D1 #10158)
     -------------------
@@ -280,27 +290,18 @@ async def verify_authority_token(token: str) -> Optional[Dict[str, Any]]:
         Normalized claims dict, or ``None`` on verification failure.
 
     Raises:
-        HTTPException: 401 (matching ``get_current_user``'s normal
-            invalid-token response) when the jti-revocation check itself
-            cannot run -- ``is_rs256_jti_revoked`` raised because Redis
-            errored. Fail CLOSED (#16412, mirrors #16387): the caller must
-            not treat "could not check" as "not revoked".
+        HTTPException: the shared 503 (``revocation_unavailable_error``) when
+            the jti or user revocation check cannot run because Redis errored.
+            Fail CLOSED (#16412, mirrors #16387): the caller must not treat
+            "could not check" as "not revoked".
     """
     # D1 (#10158): check OIDC token claim cache before expensive JWKS verify
     from services.oidc_token_cache import cache_claims, get_cached_claims  # noqa: PLC0415
 
     cached = await get_cached_claims(token)
-    if cached is not None:
-        # Security (#10278): a cache hit must STILL honour revocation — otherwise a
-        # revoked-but-cached token would bypass the denylist until the cache TTL expires.
-        cached_jti = cached.get("jti")
-        if cached_jti and await _rs256_jti_is_revoked(cached_jti, context="cache hit"):
-            logger.warning("verify_authority_token: cached jti=%r is revoked — rejecting", cached_jti)
-            return None
-        if await _rs256_user_is_revoked(cached, context="cache hit"):
-            return None
-        logger.debug("verify_authority_token: cache hit (sub=%r)", cached.get("sub"))
-        return cached
+    # An entry without a readable ``exp`` is a miss: the token is then verified in full.
+    if cached is not None and isinstance(cached.get("exp"), (int, float)):
+        return await _admit_cached_claims(cached)
 
     from config import settings  # deferred: avoids circular import at module load
 

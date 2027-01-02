@@ -45,13 +45,27 @@ CLIENT_SEND_TIMEOUT_S = env_float_clamped("AUTOBOT_WS_CLIENT_SEND_TIMEOUT_S", 5.
 
 SendFn = Callable[[Any], Awaitable[None]]
 DropFn = Callable[["ClientSender", str], Awaitable[None]]
+PrepareFn = Callable[[Any], Awaitable[Any]]
 
 
 class ClientSender:
     """One client's bounded FIFO send queue and writer task."""
 
-    def __init__(self, send: SendFn, *, namespace: str, failure_reason: str, on_drop: DropFn) -> None:
+    def __init__(
+        self,
+        send: SendFn,
+        *,
+        namespace: str,
+        failure_reason: str,
+        on_drop: DropFn,
+        prepare: Optional[PrepareFn] = None,
+    ) -> None:
+        """*prepare*, when given, turns each queued message into what is sent; ``None`` from it sends nothing.
+
+        It runs outside the send timeout, so it bounds its own work and never raises.
+        """
         self._send = send
+        self._prepare = prepare
         self._namespace = namespace
         self._failure_reason = failure_reason
         self._on_drop = on_drop
@@ -91,7 +105,10 @@ class ClientSender:
         try:
             while True:
                 message = await self._queue.get()
-                await asyncio.wait_for(self._send(message), CLIENT_SEND_TIMEOUT_S)
+                if self._prepare is not None:
+                    message = await self._prepare(message)
+                if self._prepare is None or message is not None:
+                    await asyncio.wait_for(self._send(message), CLIENT_SEND_TIMEOUT_S)
                 if self._queue.empty():
                     self._idle.set()
         except asyncio.TimeoutError:

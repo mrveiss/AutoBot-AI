@@ -45,7 +45,7 @@ type Handler = (event: { event_type: string; payload: Record<string, unknown> })
 function cellEvent(overrides: Record<string, unknown> = {}) {
   return {
     event_type: 'canvas_cell',
-    payload: { cellId: 'cell-1', canvasId: 'cv-1', seq: 3, delta: 'hello', state: 'streaming', ...overrides },
+    payload: { cellId: 'cell-1', canvasId: 'cv-1', seq: 3, content: 'hello', state: 'streaming', ...overrides },
   }
 }
 
@@ -82,7 +82,7 @@ describe('useCanvasWebSocket (#17020)', () => {
     handler(cellEvent())
 
     expect(spy).toHaveBeenCalledWith(
-      expect.objectContaining({ cellId: 'cell-1', seq: 3, delta: 'hello', state: 'streaming' }),
+      expect.objectContaining({ cellId: 'cell-1', seq: 3, content: 'hello', state: 'streaming' }),
     )
   })
 
@@ -138,5 +138,35 @@ describe('useCanvasWebSocket (#17020)', () => {
     const api = useCanvasWebSocket('cv-1')
 
     expect(api.unsubscribe).toBe(unsubscribeFn)
+  })
+})
+
+describe('useCanvasWebSocket after lost events (#24556)', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    subscribe.mockReset()
+    subscribe.mockReturnValue(unsubscribeFn)
+  })
+
+  it('hands the resync listener to the canvas channel', () => {
+    const onResync = vi.fn()
+    useCanvasWebSocket('cv-1', onResync)
+    expect(subscribe.mock.calls[0][2]).toBe(onResync)
+  })
+
+  it("takes the server's agent cells and leaves the user's own", () => {
+    const store = useCanvasStore()
+    store.addCell('user')
+    const mine = store.cells[0].id
+    store.upsertStreamCell({ cellId: 'a1', seq: 1, content: 'half', state: 'partial' })
+
+    const served = { position: 0, type: 'text', state: 'complete', version: 2, created_at: 'x', updated_at: 'y' }
+    store.applyAgentCells([
+      { ...served, id: 'a1', owner: 'agent', content: 'whole' },
+      { ...served, id: 'a2', owner: 'agent', content: 'missed' },
+      { ...served, id: mine, owner: 'agent', content: 'not mine' },
+    ])
+
+    expect(store.cells.map(c => [c.id, c.content])).toEqual([[mine, ''], ['a1', 'whole'], ['a2', 'missed']])
   })
 })

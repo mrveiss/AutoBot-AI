@@ -7,8 +7,6 @@
 import pytest
 
 from api import analytics_code
-from api.codebase_analytics import problem_query
-from api.codebase_analytics.problem_query import source_problem_metadatas
 from services import semantic_query_cache
 from services.semantic_query_cache import SemanticQueryCache
 
@@ -75,31 +73,6 @@ def test_security_count_empty_none_and_failure(monkeypatch):
     assert _count(None, monkeypatch) is None
     with pytest.raises(ConnectionError):
         _count(_Collection(_metas(10), fail_at_call=2), monkeypatch)
-
-
-# --- problem_query.source_problem_metadatas (async; analytics_quality) ----------------------------------------
-
-
-async def test_problem_metadatas_multi_page_equals_unpaged_and_keeps_where(monkeypatch):
-    monkeypatch.setattr(problem_query, "METADATA_PAGE_SIZE", PAGE)
-    col = _Collection(_metas(10), is_async=True)
-    assert await source_problem_metadatas(col, "src") == _metas(10)
-    want = problem_query.problem_where("src")
-    assert [c["where"] for c in col.calls] == [want] * 3
-
-
-async def test_problem_metadatas_exact_multiple_no_duplicates(monkeypatch):
-    monkeypatch.setattr(problem_query, "METADATA_PAGE_SIZE", PAGE)
-    col = _Collection(_metas(8), is_async=True)
-    assert await source_problem_metadatas(col, "src") == _metas(8)
-    assert [c["offset"] for c in col.calls] == [0, 4, 8]
-
-
-async def test_problem_metadatas_empty_and_failure(monkeypatch):
-    monkeypatch.setattr(problem_query, "METADATA_PAGE_SIZE", PAGE)
-    assert await source_problem_metadatas(_Collection([], is_async=True), "src") == []
-    with pytest.raises(ConnectionError):
-        await source_problem_metadatas(_Collection(_metas(10), is_async=True, fail_at_call=2), "src")
 
 
 # --- SemanticQueryCache.clear ---------------------------------------------------------------------------------

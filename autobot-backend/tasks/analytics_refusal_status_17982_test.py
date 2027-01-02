@@ -106,6 +106,15 @@ def test_a_scan_that_examined_zero_files_is_not_completed():
     assert status["status"] == "failed" and "nothing scanned" in status["error"]
 
 
+def test_a_security_run_over_zero_files_is_not_a_score():
+    from tasks import analytics_tasks
+
+    with patch("code_intelligence.security.SecurityAnalyzer") as analyzer:
+        analyzer.return_value.get_summary.return_value = {"files_analyzed": 0}
+        status = _status_of(analytics_tasks.run_security_analysis, "/empty", "src")
+    assert status["status"] == "failed" and "nothing scanned" in status["error"]
+
+
 def test_a_background_timeout_is_a_failure_not_a_completed_partial_result():
     from tasks import analytics_tasks
 

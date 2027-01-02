@@ -79,7 +79,7 @@ export interface UseIndexingJobDeps {
   /** Refs that get cleared/updated during intermediate polling. */
   problemsReport: Ref<unknown[]>
   codebaseStats: Ref<Record<string, unknown> | null>
-  declarationAnalysis: Ref<unknown[]>
+  declarationPages: { reset: () => void }
   duplicateAnalysis: Ref<unknown[]>
   hardcodeAnalysis: Ref<unknown[]>
   chartData: Ref<unknown | null>
@@ -128,20 +128,20 @@ export function useIndexingJob(deps: UseIndexingJobDeps) {
     { withSourceId: deps.withSourceId },
   )
 
-  // The request context is the source key the request was made for: a late answer for a source
-  // that is no longer selected is dropped (the shared refs hold the new source's state).
+  // The request context says whether the request is outdated: its poll session has ended (the run is
+  // over, polling restarted, the page left) or another source is selected. Its answer is then dropped.
   const problemsPollEndpoint = useFetchEndpoint<
     { problems?: unknown[] },
     unknown[],
-    string
+    () => boolean
   >(
     {
       path: '/api/analytics/codebase/problems',
       scopeToSource: true,
       requireSource: true,
       pickData: (r) => r.problems ?? [],
-      onSuccess: (list, _raw, forSource) => {
-        if (forSource === deps.sourceKey()) deps.problemsReport.value = list
+      onSuccess: (list, _raw, outdated) => {
+        if (!outdated()) deps.problemsReport.value = list
       },
     },
     { withSourceId: deps.withSourceId },
@@ -150,15 +150,15 @@ export function useIndexingJob(deps: UseIndexingJobDeps) {
   const statsPollEndpoint = useFetchEndpoint<
     { stats?: Record<string, unknown> },
     Record<string, unknown>,
-    string
+    () => boolean
   >(
     {
       path: '/api/analytics/codebase/stats',
       scopeToSource: true,
       requireSource: true,
       pickData: (r) => r.stats ?? null,
-      onSuccess: (stats, _raw, forSource) => {
-        if (forSource === deps.sourceKey()) deps.codebaseStats.value = stats
+      onSuccess: (stats, _raw, outdated) => {
+        if (!outdated()) deps.codebaseStats.value = stats
       },
     },
     { withSourceId: deps.withSourceId },
@@ -279,6 +279,7 @@ export function useIndexingJob(deps: UseIndexingJobDeps) {
       deps.reportStatus(deps.t('analytics.codebase.status.indexingFailed', { error: errMsg }), 'indexingFailed')
       deps.notify(deps.t('analytics.codebase.notify.indexingFailed', { error: errMsg }), 'error')
     }
+    if (tracked && status !== 'completed') await pollIntermediateResults() // the poll that was still out is dropped
     if (isStale()) return // the page moved on while the follow-up ran: its job id is not ours to clear
     currentJobId.value = null
     await runStateRead
@@ -314,10 +315,10 @@ export function useIndexingJob(deps: UseIndexingJobDeps) {
   }
 
   const pollIntermediateResults = async () => {
-    // Silent: both endpoints write to deps refs via onSuccess, and errors
-    // are logged internally by the composable.
-    const forSource = deps.sourceKey()
-    await Promise.all([problemsPollEndpoint.load(undefined, forSource), statsPollEndpoint.load(undefined, forSource)])
+    // Silent: both endpoints write to deps refs via onSuccess; the composable logs errors.
+    const ended = pollSession.guard(), forSource = deps.sourceKey()
+    const outdated = () => ended() || forSource !== deps.sourceKey()
+    await Promise.all([problemsPollEndpoint.load(undefined, outdated), statsPollEndpoint.load(undefined, outdated)])
   }
 
   // --- Public API ---
@@ -535,7 +536,7 @@ export function useIndexingJob(deps: UseIndexingJobDeps) {
     // Clear previous analysis data
     deps.problemsReport.value = []
     deps.codebaseStats.value = null
-    deps.declarationAnalysis.value = []
+    deps.declarationPages.reset()
     clearDuplicateResults(deps.duplicateAnalysis)
     deps.hardcodeAnalysis.value = []
     deps.chartData.value = null

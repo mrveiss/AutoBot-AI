@@ -109,8 +109,11 @@ async def test_health_history_is_kept_per_source():
 
 @pytest.mark.asyncio
 async def test_the_problem_query_names_the_source():
-    collection = PagedCollection([], is_async=True)  # limit/offset asserted on every get (#23426)
-    with patch("api.codebase_analytics.storage.get_code_collection_async", AsyncMock(return_value=collection)):
+    collection = PagedCollection([])  # limit/offset asserted on every get (#23426)
+    with (
+        patch("api.codebase_analytics.storage.get_code_collection", return_value=collection),
+        patch("api.codebase_analytics.run_status.get_run_collection_async", AsyncMock(return_value=None)),
+    ):
         await mod._get_problems_from_chromadb(Path("/tmp/p"), "src-1")
     where = collection.calls[0]["where"]
     assert {"source_id": "src-1"} in where["$and"] and {"type": "problem"} in where["$and"]

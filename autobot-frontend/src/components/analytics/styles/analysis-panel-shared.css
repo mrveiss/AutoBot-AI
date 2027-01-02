@@ -3,30 +3,17 @@
  * AutoBot - AI-Powered Automation Platform
  * Author: mrveiss
  *
- * What the panels and sections of the code analysis screen have in common: toolbar, summary cards,
+ * What the panels and sections of the code analysis screen have in common: summary cards,
  * accordions, list rows and status pills (#10304, #24015). Each of them loads it with <style scoped src>,
  * before its own styles, so that a rule of its own wins. Colours: a panel is a card, what lies on it is the
  * quiet second surface, and a pill uses one of the theme's status pairs, which can be read in every theme.
  */
 
-/* Toolbar beside the heading */
-.total-count {
-  font-size: 0.8em;
-  color: var(--text-muted);
-}
-
-.section-export-buttons {
-  display: flex;
-  gap: var(--spacing-2);
-  margin-left: auto;
-}
-
-.refresh-btn,
-.export-btn,
 .rerun-btn {
   display: inline-flex;
   align-items: center;
   gap: var(--spacing-1);
+  min-height: var(--btn-height-sm);
   padding: var(--spacing-1) var(--spacing-2-5);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
@@ -37,17 +24,20 @@
   transition: background var(--duration-150) var(--ease-out);
 }
 
-.refresh-btn:hover:not(:disabled),
-.export-btn:hover:not(:disabled),
 .rerun-btn:hover:not(:disabled) {
   background: var(--bg-tertiary);
 }
 
-.refresh-btn:disabled,
-.export-btn:disabled,
 .rerun-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+/* A result that does not cover everything (#24591) */
+.partial-coverage {
+  margin: var(--spacing-0) var(--spacing-0) var(--spacing-2);
+  font-size: var(--text-xs);
+  color: var(--text-muted);
 }
 
 /* Takes the colour of the message it stands in, which can be a status pair */
@@ -67,33 +57,11 @@
   margin-bottom: var(--spacing-6);
 }
 
-.plain-section h3 {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-2-5);
-  margin-bottom: var(--spacing-4);
-  color: var(--text-primary);
-}
-
 .plain-section .section-content {
   padding: var(--spacing-4);
   background: var(--bg-card);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-lg);
-}
-
-/* States */
-.section-loading {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--spacing-2);
-  padding: var(--spacing-6);
-  background: var(--bg-tertiary);
-  border-radius: var(--radius-lg);
-  color: var(--text-secondary);
-  font-size: var(--text-sm);
 }
 
 .loading-state,
@@ -286,6 +254,7 @@
 
 /* Unified List Items */
 .list-item {
+  display: block; /* Tailwind's utility of this name makes it a bulleted item (#24015) */
   background: var(--bg-card);
   border-radius: var(--radius-lg);
   padding: var(--spacing-3-5) var(--spacing-4);

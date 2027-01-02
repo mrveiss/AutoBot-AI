@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from api.codebase_analytics import analyzers as analyzers_mod
+from api.codebase_analytics import problem_query
 from api.codebase_analytics.endpoints import report as report_mod
 from api.codebase_analytics.endpoints import stats as stats_mod
 from api.codebase_analytics.problem_dedup import dedupe_same_location_problems
@@ -46,11 +47,11 @@ async def test_both_survive_analysis_storage_and_the_problems_read(tmp_path):
     found = dedupe_same_location_problems(found, within_file=True)
     rows = [_prepare_problem_document(dict(p, file_path="two.py"), i, source_id="s")[2] for i, p in enumerate(found)]
     collection = object()
-    for mod in (stats_mod, report_mod):
+    for mod, reader in ((stats_mod, stats_mod), (report_mod, problem_query)):
         with (
             patch.object(mod, "get_code_collection", return_value=collection),
-            patch.object(mod, "read_rows_as_seen", AsyncMock(return_value=SharedRows({"metadatas": rows}))),
-            patch.object(mod, "filter_problems_by_file_existence", lambda problems, _root, _verdicts=None: problems),
+            patch.object(reader, "read_rows_as_seen", AsyncMock(return_value=SharedRows({"metadatas": rows}))),
+            patch.object(reader, "filter_problems_by_file_existence", lambda problems, _root, _verdicts=None: problems),
         ):
             if mod is stats_mod:
                 read = dedupe_same_location_problems(

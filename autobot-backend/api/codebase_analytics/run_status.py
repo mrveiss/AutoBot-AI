@@ -491,8 +491,8 @@ async def run_response_fields(source_id: str | None) -> dict:
     except Exception as exc:
         logger.warning("Run state unreadable for %s (#21003): %s", source_id, exc)
         run = None
-    completed = bool(run) and run["status"] == STATUS_COMPLETED
-    note_seen_run(run, (source_id or "") if completed else "")
+    ended = bool(run) and run["status"] in TERMINAL_STATUSES  # recorded as over: no writer is left (#20491)
+    note_seen_run(run, source_id if ended else None)
     return run_fields(run)
 
 

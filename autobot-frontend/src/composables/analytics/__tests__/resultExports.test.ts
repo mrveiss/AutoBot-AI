@@ -28,14 +28,9 @@ import { loadLocaleMessages } from '@/i18n'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { useCodebaseExport, type SectionType } from '../useCodebaseExport'
 import { useCodeIntelScores } from '../useCodeIntelScores'
-import {
-  buildCallGraphExport,
-  buildFindingsExport,
-  buildImportTreeExport,
-  buildPatternsExport,
-  buildScoresExport,
-  readDependencyRun,
-} from '../resultExports'
+import { buildFindingsExport, buildScoresExport, readDependencyRun } from '../resultExports'
+import { buildCallGraphExport, buildPatternExport } from '../sectionExportData'
+import { useSectionExports } from '../useSectionExports'
 import type { UseCodeIntelAnalysisDeps } from '../codeIntelTypes'
 
 const RAN_AT = '2027-01-01T10:00:00+00:00'
@@ -266,25 +261,38 @@ describe('dependency, impact and score exports (#24509)', () => {
 
 describe('exports of the views that hold part of a run (#24514)', () => {
   it('pattern rows lose quoted code, and the file says it holds fewer than were found', async () => {
-    const data = buildPatternsExport(
-      { analysis_summary: { total_patterns_found: 40 } },
-      { duplicates: [{ description: 'd', canonical_code: 'secret = 1' }], regex: [], complexity: [], refactoring: [] },
-    )
+    const data = buildPatternExport({
+      report: { analysis_summary: { total_patterns_found: 40 }, severity_distribution: { high: 1 } },
+      duplicates: [{ description: 'd', canonical_code: 'secret = 1' }],
+      regex: [], complexity: [], refactoring: [],
+    })
     expect(JSON.stringify(data?.duplicates)).not.toContain('secret')
-    expect(await exported('patterns', data, 'md')).toContain('This file holds 1 of 40.')
+    expect(data?.severity_distribution).toEqual({ high: 1 })
+    expect(await exported('pattern-analysis', data, 'md')).toContain('patterns: This file holds 1 of 40.')
   })
 
-  it('the import tree names how many files the server has', async () => {
-    const data = buildImportTreeExport([{ name: 'a', path: 'src/a.py' }], 700, 'atlas')
-    const md = await exported('import-tree', data, 'md')
-    expect(md).toContain('This file holds 1 of 700.')
-    expect(md).toContain('Atlas project (atlas)')
+  it('the call graph is exported when it has only functions nothing calls', () => {
+    const data = buildCallGraphExport(null, { orphaned_functions: 12 }, [{ full_name: 'a' }] as never)
+    expect(data?.shortfalls).toEqual([{ list: 'orphaned_functions', held: 1, found: 12 }])
   })
 
-  it('the call graph keeps the server totals of each list', () => {
-    const graph = { nodes: [{ full_name: 'a' }], edges: [], nodes_total: 900, edges_total: 3000 }
-    const data = buildCallGraphExport(graph, [], { orphaned_functions: 12 }, 'atlas')
-    expect(data?.found).toEqual({ functions: 900, calls: 3000, orphaned: 12 })
-    expect(data?.held).toEqual({ functions: 1, calls: 0, orphaned: 0 })
+  it('a file built from rows names the source they arrived for, not one selected later', async () => {
+    const selectedSource = ref({ id: 'atlas', name: 'Atlas project' })
+    const systemOverview = ref<object | null>(null)
+    const deps = {
+      selectedSource, systemOverview, declarationPages: {}, callGraphOrphaned: ref([]),
+      communicationPatterns: ref(null), codeQuality: ref(null), performanceMetrics: ref(null),
+      importTreeData: ref(null), callGraphData: ref(null), callGraphSummary: ref(null),
+      exportingReport: ref(false), progressStatus: ref(''), reportStatus: vi.fn(),
+      withSourceId: (u: string) => u, notify: vi.fn(), t: (key: string) => key,
+    }
+    const { handleExportSection } = useSectionExports(deps as unknown as Parameters<typeof useSectionExports>[0])
+    systemOverview.value = { active_connections: 2 }
+    selectedSource.value = { id: 'other', name: 'Other' }
+
+    saved.mockClear()
+    await handleExportSection('system-overview', 'json')
+
+    expect(JSON.parse(saved.mock.calls.at(-1)![0] as string)).toEqual({ active_connections: 2, source_id: 'atlas' })
   })
 })

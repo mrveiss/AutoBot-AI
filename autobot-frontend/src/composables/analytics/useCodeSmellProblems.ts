@@ -17,11 +17,26 @@ import { computed, ref } from 'vue'
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
 import { isCodeSmellType, type Problem } from './analyticsTypes'
 import { buildSmellsExport } from './codeSmellSummary'
+import { carryIndexRunTime, noteIndexRunTime } from './resultTimes'
 
 export const SMELL_CATEGORY_ALL = 'all'
 export const SMELL_CATEGORY_DEFAULT = 'code'
 export const SMELL_CATEGORIES = [SMELL_CATEGORY_DEFAULT, 'test', SMELL_CATEGORY_ALL] as const
 export type SmellCategory = (typeof SMELL_CATEGORIES)[number]
+
+const toPanelSmells = (problems: Problem[]) =>
+  problems
+    .filter((p) => isCodeSmellType(p.type))
+    .map((p) => ({
+      severity: p.severity,
+      description: p.description || p.message,
+      file_path: p.file_path,
+      line_number: p.line_number ?? p.line,
+      suggestion: p.suggestion,
+      smell_type: p.type,
+    }))
+
+interface SmellRequest { category: SmellCategory; source: string; seq: number }
 
 export function useCodeSmellProblems(withSourceId: (url: string) => string) {
   const smellCategory = ref<SmellCategory>(SMELL_CATEGORY_DEFAULT)
@@ -30,12 +45,12 @@ export function useCodeSmellProblems(withSourceId: (url: string) => string) {
   // the selection and runs ahead of it while a load is in flight.
   const loadedCategory = ref<SmellCategory>(SMELL_CATEGORY_DEFAULT)
 
-  // One request per category (#21784): a callback belongs to the request that made it, so a response
-  // that was superseded by a newer load (another category) is ignored instead of labelling its rows.
-  interface SmellRequest { category: SmellCategory; seq: number }
+  // One request per category and source (#21784, #20491): a callback belongs to the request that made it,
+  // so a response that a newer load superseded, or one of a source no longer selected, is ignored.
+  const source = () => withSourceId('/') // the selected source, as a request would be scoped now
   let latestSeq = 0
   let inFlight: { request: SmellRequest; done: Promise<void> } | null = null
-  const isCurrent = (r: SmellRequest) => r.seq === latestSeq
+  const isCurrent = (r: SmellRequest) => r.seq === latestSeq && r.source === source()
 
   const endpoint = useFetchEndpoint<{ status?: string; problems?: Problem[] }, Problem[], SmellRequest>(
     {
@@ -44,9 +59,9 @@ export function useCodeSmellProblems(withSourceId: (url: string) => string) {
       requireSource: true,
       label: 'Code smells endpoint',
       pickData: (raw) => (raw.status === 'no_data' ? [] : raw.problems ?? []),
-      onSuccess: (d, _raw, r) => {
+      onSuccess: (d, raw, r) => {
         if (!isCurrent(r)) return
-        smellProblems.value = d
+        smellProblems.value = noteIndexRunTime(d, raw)
         loadedCategory.value = r.category
       },
       // A failed load must not leave the previous category's findings on screen.
@@ -60,14 +75,14 @@ export function useCodeSmellProblems(withSourceId: (url: string) => string) {
   )
 
   /**
-   * Load the selected category. While a load of the SAME category is in flight its request is reused:
+   * Load the selected category. While a load of the SAME category and source is in flight its request is reused:
    * `useFetchEndpoint.load` cancels the previous request, so a refresh timer shorter than the response
    * time would otherwise cancel every request and the panel would never leave the previous category.
    */
   const loadSmellProblems = () => {
     const category = smellCategory.value
-    if (inFlight && inFlight.request.category === category) return inFlight.done
-    const request: SmellRequest = { category, seq: ++latestSeq }
+    if (inFlight?.request.category === category && inFlight.request.source === source()) return inFlight.done
+    const request: SmellRequest = { category, source: source(), seq: ++latestSeq }
     const done = endpoint
       .load(category === SMELL_CATEGORY_ALL ? undefined : { file_category: category }, request)
       .finally(() => {
@@ -88,18 +103,7 @@ export function useCodeSmellProblems(withSourceId: (url: string) => string) {
     await loadSmellProblems()
   }
 
-  const smellsForPanel = computed(() =>
-    smellProblems.value
-      .filter((p) => isCodeSmellType(p.type))
-      .map((p) => ({
-        severity: p.severity,
-        description: p.description || p.message,
-        file_path: p.file_path,
-        line_number: p.line_number ?? p.line,
-        suggestion: p.suggestion,
-        smell_type: p.type,
-      })),
-  )
+  const smellsForPanel = computed(() => carryIndexRunTime(smellProblems.value, toPanelSmells(smellProblems.value)))
 
   /** True while the rows on hand belong to another category than the selected one (a load is in flight). */
   const smellsStale = computed(() => loadedCategory.value !== smellCategory.value)

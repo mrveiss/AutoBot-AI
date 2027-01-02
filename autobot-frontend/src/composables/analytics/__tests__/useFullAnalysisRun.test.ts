@@ -26,7 +26,7 @@ function setup(indexing: (cancel: () => void) => void = () => {}) {
     notify: vi.fn(),
     t: (key: string) => key,
   })
-  run.patternAnalysisRef.value = { runAnalysis: async () => {} }
+  run.patternAnalysisRef.value = { runAnalysis: async () => {}, loadCachedData: async () => true }
   return { scanRunner, runCrossLanguageAnalysis, reportScanRun, ...run }
 }
 

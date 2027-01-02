@@ -32,17 +32,17 @@ import { useAnalyticsProgressState } from './useAnalyticsProgressState'
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
 import { clearDuplicateResults, duplicateSummary, readDuplicatePayload, type DuplicateScanState } from './duplicatePayload'
 import { useCodeSmellProblems } from './useCodeSmellProblems'
-import { toDeclarationPanelRows } from './declarationPanelRows'
+import { useDeclarationPages } from './useDeclarationPages'
 import { loadProjectRoot } from './projectRoot'
 import { useRunState } from './useRunState'
 import { useStaleResults } from './useStaleResults'
+import { followGoingRun, noteIndexRunTime } from './resultTimes'
 import { readDependencyRun, type DependencyExport } from './resultExports'
 import { readImportTree } from './importTreeTotal'
 import { runTimed } from '@/composables/api/useTimedNotify'
 import {
   type Problem,
   type DuplicateCode,
-  type Declaration,
   type HardcodedValue,
   type ChartData,
   type DependencyGraph,
@@ -84,6 +84,7 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
     loading: dependencyLoading,
     error: dependencyError,
     load: _loadDependencyTask,
+    follow: _followDependencyTask,
   } = useTaskLoader<DependencyExport>(
     `${getApiBase()}/analytics/codebase/analytics/dependencies`,
     (r) => readDependencyRun(r, sourceIdQuery.value.source_id),
@@ -94,6 +95,7 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
     loading: importTreeLoading,
     error: importTreeError,
     load: _loadImportTreeTask,
+    follow: _followImportTreeTask,
   } = useTaskLoader<ImportTreeNode[]>(
     `${getApiBase()}/analytics/codebase/analytics/import-tree`,
     (r) => (r.status === 'no_data' ? [] : readImportTree(r)),
@@ -104,7 +106,6 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
   )
   const scanRunner = useAnalyticsScanRunner()
 
-  // --- Reactive state ---
   const codebaseStats = ref<Record<string, unknown> | null>(null)
   const problemsReport = ref<Problem[]>([])
   const duplicateAnalysis = ref<DuplicateCode[]>([])
@@ -127,7 +128,7 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
     clearDuplicateResults(duplicateAnalysis)
     duplicateScanState.value = 'failed'
   }
-  const declarationAnalysis = ref<Declaration[]>([])
+  const declarationPages = useDeclarationPages(() => sourceIdQuery.value.source_id || '')
   const hardcodeAnalysis = ref<HardcodedValue[]>([])
   const unifiedReport = ref<UnifiedReportData | null>(null)
   const selectedCategory = ref('all')
@@ -138,7 +139,6 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
   const loadingProgress = reactive({ declarations: false, duplicates: false, hardcodes: false, problems: false })
 
   const showAllProblems = ref(false)
-  const showAllDeclarations = ref(false)
   const showAllDuplicates = ref(false)
   const progressPercent = ref(0)
   const progressStatus = ref('Ready')
@@ -156,7 +156,7 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
       scopeToSource: true, requireSource: true,
       label: 'Chart data endpoint',
       pickData: (raw) =>
-        raw.status === 'success' && raw.chart_data ? raw.chart_data : null,
+        raw.status === 'success' && raw.chart_data ? noteIndexRunTime(raw.chart_data, raw) : null,
       onSuccess: (d) =>
         logger.debug('Chart data loaded:', {
           problemTypes: d.problem_types?.length || 0,
@@ -230,20 +230,6 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
 
   // --- Silent loaders (populate array state, no toasts) ---
 
-  const declarationsSilent = useFetchEndpoint<
-    { status?: string; declarations?: Declaration[] },
-    Declaration[]
-  >(
-    {
-      path: '/api/analytics/codebase/declarations',
-      scopeToSource: true, requireSource: true,
-      label: 'Declarations endpoint',
-      pickData: (raw) => (raw.status === 'success' || raw.status === 'no_data' ? raw.declarations ?? [] : null),
-      onSuccess: (d) => { declarationAnalysis.value = d },
-    },
-    { withSourceId },
-  )
-
   const hardcodesSilent = useFetchEndpoint<
     { status?: string; hardcodes?: HardcodedValue[] },
     HardcodedValue[]
@@ -253,7 +239,7 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
       scopeToSource: true, requireSource: true,
       label: 'Hardcodes endpoint',
       pickData: (raw) => (raw.status === 'success' || raw.status === 'no_data' ? raw.hardcodes ?? [] : null),
-      onSuccess: (d) => { hardcodeAnalysis.value = d },
+      onSuccess: (d, raw) => { hardcodeAnalysis.value = noteIndexRunTime(d, raw) },
     },
     { withSourceId },
   )
@@ -275,7 +261,7 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
       label: 'Stats endpoint',
       pickData: (raw) =>
         raw.status === 'success' && raw.stats ? raw.stats : null,
-      onSuccess: (d, raw, forSource) => { if (forSource === deps.sourceIdParam.value) codebaseStats.value = d; runState.applyRunFields(raw, forSource) },
+      onSuccess: (d, raw, forSource) => { if (forSource === deps.sourceIdParam.value) codebaseStats.value = noteIndexRunTime(d, raw); runState.applyRunFields(raw, forSource) },
       onNoData: () => {
         codebaseStats.value = null
         logger.debug('No codebase stats - run indexing first')
@@ -294,7 +280,7 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
       scopeToSource: true, requireSource: true,
       label: 'Problems endpoint',
       pickData: (raw) => (raw.status === 'no_data' ? [] : raw.problems ?? []),
-      onSuccess: (d, raw, forSource) => { if (forSource === deps.sourceIdParam.value) problemsReport.value = d; runState.applyRunFields(raw, forSource) },
+      onSuccess: (d, raw, forSource) => { if (forSource === deps.sourceIdParam.value) problemsReport.value = noteIndexRunTime(d, raw); runState.applyRunFields(raw, forSource) },
     },
     { withSourceId },
   )
@@ -302,11 +288,10 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
   // #20493: the code-smell panel and its export share this one load.
   const smells = useCodeSmellProblems(withSourceId)
 
-  // The request context of the three cached loaders is the source asked for: the flag of the
-  // selected source is not set or cleared by a late answer for the previous one (#17982).
+  // The three cached loaders' context is the source asked for: a late answer changes no flag of another (#17982).
   const cachedDuplicatesEndpoint = useFetchEndpoint<unknown, unknown, string>(
     { path: '/api/analytics/codebase/duplicates/cached', scopeToSource: true, requireSource: true,
-      label: 'Cached duplicates endpoint', pickData: (raw) => raw, onError: failDuplicates,
+      label: 'Cached duplicates endpoint', pickData: (raw) => { void followGoingRun(raw, dupTask.follow, () => loadCachedDuplicates()); return raw }, onError: failDuplicates,
       onSuccess: (raw, _body, forSource) => { showDuplicates(raw); staleResults.markFromCached('duplicates', raw, forSource) },
       onNoData: (forSource) => { clearDuplicateResults(duplicateAnalysis); duplicateScanState.value = 'not_scanned'; staleResults.clear('duplicates', forSource) } },
     { withSourceId },
@@ -320,8 +305,8 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
       path: '/api/analytics/codebase/analytics/dependencies/cached',
       scopeToSource: true, requireSource: true,
       label: 'Cached dependencies endpoint',
-      pickData: (raw) => readDependencyRun(raw, sourceIdQuery.value.source_id) ?? null,
-      onSuccess: (d, raw, forSource) => { dependencyData.value = { ...d, run: { ...d.run, source_id: new URLSearchParams(forSource).get('source_id') ?? undefined } }; staleResults.markFromCached('dependencies', raw, forSource) }, onNoData: (forSource) => { dependencyData.value = null; staleResults.clear('dependencies', forSource) },
+      pickData: (raw) => { staleResults.seen('dependencies', raw); void followGoingRun(raw, _followDependencyTask, () => loadCachedDependencies()); return readDependencyRun(raw, sourceIdQuery.value.source_id) ?? null },
+      onSuccess: (d, raw, forSource) => { dependencyData.value = { ...d, run: { ...d.run, source_id: new URLSearchParams(forSource).get('source_id') ?? undefined } }; staleResults.markFromCached('dependencies', raw, forSource) }, onNoData: (forSource) => { dependencyData.value = null; staleResults.markSeen('dependencies', forSource) },
     },
     { withSourceId },
   )
@@ -334,8 +319,8 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
       path: '/api/analytics/codebase/analytics/import-tree/cached',
       scopeToSource: true, requireSource: true,
       label: 'Cached import tree endpoint',
-      pickData: (raw) => readImportTree(raw) ?? null,
-      onSuccess: (d, raw, forSource) => { importTreeData.value = d; staleResults.markFromCached('importTree', raw, forSource) }, onNoData: (forSource) => { importTreeData.value = null; staleResults.clear('importTree', forSource) },
+      pickData: (raw) => { staleResults.seen('importTree', raw); void followGoingRun(raw, _followImportTreeTask, () => loadCachedImportTree()); return readImportTree(raw) ?? null },
+      onSuccess: (d, raw, forSource) => { importTreeData.value = d; staleResults.markFromCached('importTree', raw, forSource) }, onNoData: (forSource) => { importTreeData.value = null; staleResults.markSeen('importTree', forSource) },
     },
     { withSourceId },
   )
@@ -349,16 +334,14 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
   const loadCachedDuplicates = () => cachedDuplicatesEndpoint.load(undefined, deps.sourceIdParam.value)
   const loadCachedDependencies = () => cachedDependenciesEndpoint.load(undefined, deps.sourceIdParam.value)
   const loadCachedImportTree = () => cachedImportTreeEndpoint.load(undefined, deps.sourceIdParam.value)
-  // #17758: both routes now REQUIRE source_id -- omitting it is a 422, not a
-  // repo-wide scan. `useTaskLoader.load(body, query)` takes the query record,
-  // and `sourceIdQuery` is the same one the `*/cached` fetchers already send.
+  // #17758: both routes REQUIRE source_id; `load(body, query)` takes the record the cached fetchers send.
   const loadDependencyData = () => { staleResults.clear('dependencies'); return _loadDependencyTask(undefined, sourceIdQuery.value) }
   const loadImportTreeData = () => { staleResults.clear('importTree'); return _loadImportTreeTask(undefined, sourceIdQuery.value) }
 
   const loadDeclarations = async () => {
     loadingProgress.declarations = true
     try {
-      await declarationsSilent.load()
+      await declarationPages.load()
     } finally {
       loadingProgress.declarations = false
     }
@@ -378,7 +361,8 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
     try {
       const ok = await dupTask.start(undefined, sourceIdQuery.value)
       if (ok && dupTask.result.value) applyDuplicates(dupTask.result.value)
-      else failDuplicates() // clears rows too: the panel checks length before scanState
+      else if (dupTask.gaveUp?.value) notify(dupTask.error.value ?? '', 'error') // the page stopped waiting: rows stay
+      else await (ok ? loadCachedDuplicates() : failDuplicates()) // a joined run may end without one; failing clears rows
     } catch (error: unknown) {
       failDuplicates()
       logger.error('Failed to load duplicates:', error)
@@ -439,9 +423,9 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
       'declarations',
       'analytics.codebase.status.processingDeclarations',
       async () => {
-        await declarationsSilent.load()
-        if (declarationsSilent.error.value) return null
-        return { count: declarationAnalysis.value.length }
+        await declarationPages.load()
+        if (declarationPages.error.value) return null
+        return { count: declarationPages.totals.value?.total || 0 }
       },
       'analytics.codebase.notify.declarationsFound',
       'analytics.codebase.notify.declarationsFailed',
@@ -486,7 +470,7 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
       !!(
         codebaseStats.value ||
         problemsReport.value.length > 0 ||
-        declarationAnalysis.value.length > 0 ||
+        !!declarationPages.totals.value?.total ||
         duplicateAnalysis.value.length > 0
       ),
   )
@@ -502,8 +486,6 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
       count: Array.isArray(categories[key]) ? categories[key].length : 0,
     }))
   })
-
-  const declarationsForPanel = computed(() => toDeclarationPanelRows(declarationAnalysis.value))
 
   // --- Scan orchestration ---
 
@@ -595,11 +577,11 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
     problemsReport,
     duplicateAnalysis,
     duplicateScanState,
-    declarationAnalysis,
+    declarationPages,
     hardcodeAnalysis,
     runState,
     // A failed load must not render as an empty ("none found") section.
-    problemsError: problemsEndpoint.error, declarationsError: declarationsSilent.error, hardcodesError: hardcodesSilent.error,
+    problemsError: problemsEndpoint.error, declarationsError: declarationPages.error, hardcodesError: hardcodesSilent.error,
     chartData: chartEndpoint.data,
     chartDataLoading: chartEndpoint.loading,
     chartDataError: chartEndpoint.error,
@@ -614,7 +596,6 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
     callGraphError: callGraphEndpoint.error,
     loadingProgress,
     showAllProblems,
-    showAllDeclarations,
     showAllDuplicates,
     progressPercent,
     progressStatus,
@@ -625,7 +606,6 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
     hasAnyResults,
     availableCategories,
     ...smells,
-    declarationsForPanel,
     // Data loaders
     loadChartData,
     loadUnifiedReport,

@@ -5,10 +5,15 @@
 <!-- Issue #13506: "what breaks if I change this" over the resolved code graph. -->
 <template>
   <div class="impact-panel analytics-section">
-    <h3>
-      <Icon name="sitemap" /> {{ $t('analytics.codebase.impact.title') }}
-      <SectionExportButtons v-if="lastRun" @export="(fmt) => emit('export', fmt)" />
-    </h3>
+    <AnalyticsSectionHeader
+      icon="sitemap"
+      :title="$t('analytics.codebase.impact.title')"
+      :loading="loading"
+      :refresh-reason="nodeId.trim() ? '' : $t('analytics.codebase.impact.needsNodeId')"
+      :export-reason="lastRun ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
+      @refresh="run"
+      @export="(fmt) => emit('export', fmt)"
+    />
     <p class="section-hint">{{ $t('analytics.codebase.impact.hint') }}</p>
 
     <!-- #21366: the code graph this panel reads has one trigger; it is here, beside the answer that needs it. -->
@@ -22,21 +27,18 @@
         :placeholder="$t('analytics.codebase.impact.nodeIdPlaceholder')"
         :aria-label="$t('analytics.codebase.impact.nodeIdLabel')"
       />
-      <button type="submit" class="action-btn primary" :disabled="loading || !nodeId.trim()">
-        <Icon :name="loading ? 'spinner' : 'search'" :class="{ 'fa-spin': loading }" />
+      <BaseButton type="submit" variant="primary" :loading="loading" :disabled="loading || !nodeId.trim()">
+        <template #icon-left><Icon name="search" /></template>
         {{ loading ? $t('analytics.codebase.impact.analyzing') : $t('analytics.codebase.impact.analyze') }}
-      </button>
+      </BaseButton>
     </form>
 
-    <div v-if="error" class="impact-error">
-      <Icon name="exclamation-triangle" />
-      <span>{{ error }}</span>
-    </div>
+    <SectionStatus v-if="loading || error" :loading="loading" :error="error" :has-content="!!result" @retry="run" />
 
     <!-- "The graph was never built" is a different answer from "no callers",
          and must not render as an empty result. -->
     <EmptyState
-      v-else-if="notIndexed"
+      v-if="notIndexed"
       icon="database"
       :title="$t('analytics.codebase.impact.notIndexedTitle')"
       :message="$t('analytics.codebase.impact.notIndexedBody')"
@@ -114,14 +116,18 @@
         </ul>
       </details>
     </div>
+
+    <EmptyState v-else-if="!loading && !error" icon="sitemap" :message="$t('analytics.codebase.sectionHeader.impactNotRun')" />
   </div>
 </template>
 
 <script setup lang="ts">
+import { BaseButton } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import CodeGraphRebuild from '@/components/analytics/CodeGraphRebuild.vue'
-import SectionExportButtons from '@/components/analytics/SectionExportButtons.vue'
+import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
+import SectionStatus from '@/components/analytics/SectionStatus.vue'
 import { ref, watch } from 'vue'
 import { useImpactAnalysis } from '@/composables/analytics/useImpactAnalysis'
 import type { ImpactRun } from '@/composables/analytics/resultExports'
@@ -148,12 +154,6 @@ async function run(): Promise<void> {
   padding: var(--spacing-md, 1rem) 0;
 }
 
-.impact-panel h3 {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-}
-
 .section-hint {
   color: var(--text-secondary);
   margin-bottom: var(--spacing-md, 1rem);
@@ -173,16 +173,6 @@ async function run(): Promise<void> {
   background: var(--color-bg);
   color: var(--text-primary);
   font-family: var(--font-mono, monospace);
-}
-
-.impact-error {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.75rem 1rem;
-  border: 1px solid var(--color-danger);
-  border-radius: 6px;
-  color: var(--alert-text);
 }
 
 /* Deliberately loud: this is the difference between a complete answer and a

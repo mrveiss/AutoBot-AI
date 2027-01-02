@@ -1,0 +1,13 @@
+/* Copyright 2025-2026 mrveiss
+ * SPDX-License-Identifier: Apache-2.0
+ * AutoBot - AI-Powered Automation Platform
+ * Author: mrveiss
+ *
+ * Which file a findings list is about, after "Scan File" (#24631). Loaded with <style scoped src>.
+ */
+.file-scope {
+  margin: var(--spacing-2) var(--spacing-0);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  word-break: break-all;
+}

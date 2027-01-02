@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref } from 'vue'
 
 const load = vi.fn(async (..._args: unknown[]) => undefined)
-type Ctx = { category: string; seq: number }
+type Ctx = { category: string; source: string; seq: number }
 let captured: {
   onError?: (message: string, err: unknown, ctx: Ctx) => void
   onSuccess?: (d: unknown[], raw: unknown, ctx: Ctx) => void
@@ -30,7 +30,7 @@ describe('useCodeSmellProblems category wiring (#20493)', () => {
   it('loads production code by default, sending file_category', async () => {
     const s = useCodeSmellProblems((u) => u)
     await s.loadSmellProblems()
-    expect(load).toHaveBeenCalledWith({ file_category: 'code' }, { category: expect.any(String), seq: expect.any(Number) })
+    expect(load).toHaveBeenCalledWith({ file_category: 'code' }, { category: expect.any(String), source: expect.any(String), seq: expect.any(Number) })
   })
 
   it('selecting a category reloads with that category', async () => {
@@ -39,7 +39,7 @@ describe('useCodeSmellProblems category wiring (#20493)', () => {
     succeed([ROW])
     await s.selectSmellCategory('test')
     expect(s.smellCategory.value).toBe('test')
-    expect(load).toHaveBeenCalledWith({ file_category: 'test' }, { category: expect.any(String), seq: expect.any(Number) })
+    expect(load).toHaveBeenCalledWith({ file_category: 'test' }, { category: expect.any(String), source: expect.any(String), seq: expect.any(Number) })
     succeed([{ ...ROW, file_path: 'a_test.py' }])
     expect(s.smellsForPanel.value.map((p) => p.file_path)).toEqual(['a_test.py'])
     expect(s.smellsExport.value.smells).toEqual(s.smellsForPanel.value)
@@ -48,7 +48,7 @@ describe('useCodeSmellProblems category wiring (#20493)', () => {
   it('the all category sends no file_category', async () => {
     const s = useCodeSmellProblems((u) => u)
     await s.selectSmellCategory('all')
-    expect(load).toHaveBeenCalledWith(undefined, { category: expect.any(String), seq: expect.any(Number) })
+    expect(load).toHaveBeenCalledWith(undefined, { category: expect.any(String), source: expect.any(String), seq: expect.any(Number) })
   })
 
   it('a failed load clears the previous findings', async () => {
@@ -144,6 +144,28 @@ describe('useCodeSmellProblems request handling (#21784)', () => {
     expect(s.smellsForPanel.value).toHaveLength(1)
     expect(s.smellsExport.value.file_category).toBe('test')
     expect(s.smellsStale.value).toBe(false)
+  })
+
+  it("a change of source starts its own request, and the old source's late answer is dropped", async () => {
+    let source = 's1'
+    slowLoad()
+    const s = useCodeSmellProblems((u) => `${u}?source_id=${source}`)
+    void s.loadSmellProblems() // request 0: s1, still out
+    source = 's2'
+    void s.loadSmellProblems() // request 1: s2
+    expect(load).toHaveBeenCalledTimes(2)
+    succeed([{ ...ROW, file_path: 's2.py' }], 1)
+    succeed([{ ...ROW, file_path: 's1.py' }], 0) // the first answer arrives last
+    expect(s.smellsForPanel.value.map((p) => p.file_path)).toEqual(['s2.py'])
+  })
+
+  it('an answer for a source no longer selected is dropped with no newer request', async () => {
+    let source = 's1'
+    const s = useCodeSmellProblems((u) => `${u}?source_id=${source}`)
+    await s.loadSmellProblems()
+    source = 's2'
+    succeed([ROW])
+    expect(s.smellsForPanel.value).toHaveLength(0)
   })
 
   it('a superseded failure does not clear the newer rows', async () => {

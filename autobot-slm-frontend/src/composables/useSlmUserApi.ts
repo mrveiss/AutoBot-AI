@@ -41,6 +41,7 @@ export type CreateUserPayload = CreateSlmUser['requestBody']['content']['applica
 export type SlmUserResponse = CreateSlmUser['responses'][201]['content']['application/json']
 export type RoleResponse = NonNullable<SlmUserResponse['roles']>[number]
 export type SlmUserListResponse = components['schemas']['UserListResponse']
+export type AutobotUserListResponse = components['schemas']['AutobotUserListResponse']
 export type PasswordChange = components['schemas']['PasswordChange']
 
 export type AutobotTeamResponse = components['schemas']['AutobotTeamResponse']
@@ -84,8 +85,8 @@ export function useSlmUserApi() {
   // AutoBot Application Users (remote AutoBot database)
   // ===========================================================================
 
-  async function getAutobotUsers(skip = 0, limit = 100): Promise<SlmUserListResponse> {
-    return slmApiClient.get<SlmUserListResponse>(withPaging('/autobot-users', skip, limit))
+  async function getAutobotUsers(skip = 0, limit = 100): Promise<AutobotUserListResponse> {
+    return slmApiClient.get<AutobotUserListResponse>(withPaging('/autobot-users', skip, limit))
   }
 
   async function createAutobotUser(data: CreateUserPayload): Promise<SlmUserResponse> {

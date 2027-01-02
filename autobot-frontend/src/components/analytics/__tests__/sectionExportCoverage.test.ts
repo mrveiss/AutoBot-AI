@@ -27,7 +27,6 @@ const NOT_A_RESULT = [
   'AddSourceModal', 'AnalyticsHeaderControls', 'AnalyticsProgressSection', 'BaseButton', 'CodebaseProjectHeader',
   'EmptyState', 'Icon', 'KnowledgeBaseOptIn', 'ShareSourceModal', 'SourceManager',
 ]
-
 /** Every component tag of the template with its attributes (a `>` inside quotes does not end it). */
 const tags = [...template.matchAll(/<([A-Z]\w*)\b(?:[^>"]|"[^"]*")*>/g)].map((m) => ({ name: m[1], tag: m[0] }))
 const sections = tags.filter(({ name }) => !NOT_A_RESULT.includes(name))
@@ -48,13 +47,14 @@ describe('every result section of Codebase Analytics can be exported (#24509)', 
 
   it.each(sections)('$name: the page exports it and it offers the buttons', ({ name, tag }) => {
     expect(tag).toMatch(/@export(-section)?="[^"]*(exportSection|handleExportSection)/)
-    expect(sourceOf(name)).toMatch(/<SectionExportButtons\b|emit\('export(-section)?'/)
+    expect(sourceOf(name)).toMatch(/<(AnalyticsSectionHeader|SectionExportButtons)\b|emit\('export(-section)?'/)
   })
 
   // #24514: a panel with several views under their own headers offers an export in each.
-  it.each(sections)('$name: every view with a header of its own offers the buttons', ({ name }) => {
-    const views = sourceOf(name).split('<script')[0].split('class="section-header"').slice(1)
-    if (views.length < 2) return
-    for (const view of views) expect(view.slice(0, view.indexOf('</div>'))).toMatch(/<SectionExportButtons\b/)
+  it.each(sections)('$name: every header that shows the buttons hands their event on', ({ name }) => {
+    const markup = sourceOf(name).split('<script')[0]
+    for (const [header] of markup.matchAll(/<AnalyticsSectionHeader\b(?:[^>"]|"[^"]*")*>/g)) {
+      expect(header).toMatch(/@export=|:exportable="false"/)
+    }
   })
 })

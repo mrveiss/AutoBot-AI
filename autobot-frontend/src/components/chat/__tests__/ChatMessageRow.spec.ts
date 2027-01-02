@@ -71,6 +71,15 @@ describe('ChatMessageRow', () => {
     expect(render(msg()).find('.status').exists()).toBe(false)
   })
 
+  it('offers no retry for a /secrets message, whose text is not what was typed (#24482)', () => {
+    const retryFor = (content: string) =>
+      mount(ChatMessageRow, {
+        props: { message: msg({ sender: 'user', status: 'error', content }) },
+        global: { plugins: [i18n], stubs: { ProviderFallbackChip: true } },
+      }).find('.retry-button').exists()
+    expect([retryFor('/secrets **********'), retryFor('hello')]).toEqual([false, true])
+  })
+
   it('shows the type badge for a typed message and none for a plain one', () => {
     expect(render(msg({ type: 'debug' })).text()).toContain('Debug')
     expect(render(msg()).find('[data-slot="badge"]').exists()).toBe(false)

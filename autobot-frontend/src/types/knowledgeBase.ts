@@ -29,6 +29,11 @@ export interface KnowledgeStats {
   // #15502: served by GET /knowledge_base/stats; the frontend holds no model name.
   embedding_model?: string
   embedding_dimensions?: number
+  // #22027: a reader who is not an administrator gets only the first three.
+  quality_status?: 'ok' | 'unavailable'
+  quality_score?: number | null
+  warnings_count?: number | null
+  quarantined_count?: number | null
 }
 
 // ============================================================================
@@ -440,6 +445,8 @@ export interface ConnectorHistoryEntry {
   updated: number | null
   deleted: number | null
   errors: string[] | number | null
+  /** Stored, but worth a look (#24294). Entries written before #24337 have none. */
+  warnings?: string[] | null
   duration_seconds: number | null
   sources_total: number | null
   sources_done: number | null

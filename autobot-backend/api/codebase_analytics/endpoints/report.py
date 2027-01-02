@@ -46,7 +46,7 @@ from utils.file_categorization import (
     FILE_CATEGORY_LOGS,
     FILE_CATEGORY_TEST,
 )
-from utils.io_executor import get_analytics_executor, run_in_analytics_executor
+from utils.io_executor import get_analytics_executor
 
 from ..api_endpoint_scanner import APIEndpointChecker
 from ..duplicate_detector import (  # noqa: F401
@@ -57,14 +57,13 @@ from ..duplicate_detector import (  # noqa: F401
     DuplicateCodeDetector,
 )
 from ..models import APIEndpointAnalysis
-from ..problem_dedup import dedupe_same_location_problems
-from ..run_marker import read_rows_as_seen
+from ..problem_query import listed_source_problems
 from ..run_status import report_response, run_response_fields
 from ..storage import get_code_collection
 from .duplicates import _run_standard_analysis
 from .report_cross_language import CrossLanguageSection, stored_section
 from .scan_responses import ScanUnavailable
-from .shared import checked_files, filter_problems_by_file_existence, resolve_scan_root
+from .shared import resolve_scan_root
 
 logger = get_logger(__name__)
 
@@ -985,46 +984,16 @@ def _generate_pattern_analysis_section(
     return lines
 
 
-def _report_problems(metadatas, source_root: Path, verdicts: Dict[str, bool]) -> List[Dict]:
-    """The stored rows as the report lists them, without paths the source does not hold (#2724)."""
-    problems = [
-        {
-            "type": metadata.get("problem_type", "unknown"),
-            "severity": metadata.get("severity", "low"),
-            "file_path": metadata.get("file_path", ""),
-            "file_category": metadata.get("file_category", FILE_CATEGORY_CODE),
-            "line_number": metadata.get("line_number"),
-            "description": metadata.get("description", ""),
-            "suggestion": metadata.get("suggestion", ""),
-            "column": metadata.get("column"),
-        }
-        for metadata in metadatas
-    ]
-    logger.info("Retrieved %s problems for report (pre-validation)", len(problems))
-    # #20513: the source's own root, never AutoBot's tree as a stand-in.
-    checked = filter_problems_by_file_existence(problems, source_root, verdicts)
-    problems = dedupe_same_location_problems(checked)  # #20493
-    logger.info("Returning %s validated problems for report", len(problems))
-    return problems
-
-
 async def _fetch_problems_from_chromadb(source_id: str, source_root: Path) -> List[Dict]:
     """The report's problems for one source (#1772); empty when the store cannot be read."""
     # Before the `try` below, which logs and swallows: a missing source is a caller bug.
-    where_filter = {
-        "$and": [
-            {"type": "problem"},
-            {"source_id": require_source_id(source_id, "report problems query")},
-        ]
-    }
+    source_id = require_source_id(source_id, "report problems query")
     code_collection = await asyncio.to_thread(get_code_collection, source_id)
     if not code_collection:
         return []
 
     try:
-        results = await read_rows_as_seen(code_collection, where_filter, source_id)
-        verdicts = await checked_files(results, source_root)  # #24627: shared with /problems
-        return await run_in_analytics_executor(_report_problems, results.get("metadatas", []), source_root, verdicts)
+        return await listed_source_problems(code_collection, source_id, source_root)
     except Exception as e:
         logger.error("Failed to fetch problems from ChromaDB: %s", e)
         return []

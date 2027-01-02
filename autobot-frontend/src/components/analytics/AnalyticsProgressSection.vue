@@ -263,7 +263,7 @@ function getPhaseIcon(status: string): IconName {
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
-  color: var(--chart-green);
+  color: var(--ok-fg);
   font-weight: var(--font-semibold);
 }
 
@@ -284,7 +284,7 @@ function getPhaseIcon(status: string): IconName {
 
 .progress-fill {
   height: 100%;
-  background: var(--color-success);
+  background: var(--bar);
   transition: width var(--duration-300) var(--ease-out);
   border-radius: var(--radius-default);
 }
@@ -305,10 +305,6 @@ function getPhaseIcon(status: string): IconName {
 
 .code-smells-progress {
   border-left: 4px solid var(--chart-pink);
-}
-
-.code-smells-progress .progress-fill {
-  background: var(--chart-purple);
 }
 
 .progress-status {
@@ -340,14 +336,14 @@ function getPhaseIcon(status: string): IconName {
 }
 
 .phase-item.phase-completed {
-  color: var(--chart-green);
-  background: var(--color-success-bg-hover);
+  color: var(--ok-fg);
+  background: var(--ok-bg);
   border: 1px solid var(--color-success-border);
 }
 
 .phase-item.phase-running {
-  color: var(--chart-blue);
-  background: var(--color-info-bg-hover);
+  color: var(--info-fg);
+  background: var(--info-bg);
   border: 1px solid rgba(59, 130, 246, 0.3);
 }
 
@@ -383,7 +379,7 @@ function getPhaseIcon(status: string): IconName {
 }
 
 .batch-count {
-  color: var(--chart-green);
+  color: var(--ok-fg);
   font-weight: var(--font-semibold);
   font-family: var(--font-mono);
 }
@@ -398,7 +394,7 @@ function getPhaseIcon(status: string): IconName {
 
 .batch-fill {
   height: 100%;
-  background: var(--color-success);
+  background: var(--bar);
   transition: width var(--duration-300) var(--ease-out);
   border-radius: var(--radius-default);
 }
@@ -423,7 +419,7 @@ function getPhaseIcon(status: string): IconName {
 }
 
 .live-stats .stat-item .icon {
-  color: var(--chart-blue);
+  color: var(--info-fg);
   width: 16px;
   height: 16px;
 }
@@ -462,7 +458,7 @@ function getPhaseIcon(status: string): IconName {
 }
 .scan-runner-progress .mini-progress-bar {
   height: 100%;
-  background: var(--color-purple);
+  background: var(--bar);
   transition: width var(--duration-300) var(--ease-out);
 }
 .scan-runner-items {

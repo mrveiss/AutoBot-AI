@@ -119,3 +119,9 @@ export function useVncControls(options: UseVncControlsOptions) {
 
   return { loading, error, mouseClick, keyboardType, specialKey, mouseScroll, mouseDrag, captureScreenshot, syncClipboard, sendCtrlAltDel }
 }
+
+/** What the toolbar asks of the desktop: the server routes above, or the client that draws it (#22144). */
+export type VncToolbarControls = Pick<
+  ReturnType<typeof useVncControls>,
+  'loading' | 'captureScreenshot' | 'keyboardType' | 'sendCtrlAltDel' | 'syncClipboard'
+>

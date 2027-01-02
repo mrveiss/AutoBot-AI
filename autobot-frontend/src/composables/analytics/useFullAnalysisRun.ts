@@ -12,6 +12,7 @@ const logger = createLogger('useFullAnalysisRun')
 
 interface PatternAnalysisComponent {
   runAnalysis: () => Promise<void>
+  loadCachedData: () => Promise<boolean>
   error?: string
 }
 

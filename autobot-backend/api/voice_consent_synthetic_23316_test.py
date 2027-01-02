@@ -269,7 +269,7 @@ def test_the_screens_form_reaches_the_worker_call_and_returns_audio():
         response = TestClient(app).post(
             "/api/voice/clone-voice",
             data={"text": "Hello there", "consent_self": "false", "consent_speaker": "Ada Lovelace"},
-            files={"reference_audio": ("sample.wav", b"RIFF", "audio/wav")},
+            files={"reference_audio": ("sample.wav", _wav(), "audio/wav")},
         )
 
     assert response.status_code == 200 and response.headers["content-type"] == "audio/wav"

@@ -58,10 +58,10 @@ async def create_slm_user(
             display_name=user_data.display_name,
             role_ids=user_data.role_ids,
         )
-        return UserResponse.model_validate(user)
     except Exception as e:
         logger.error("Failed to create SLM user: %s", e)
         raise fixed_refusal(status.HTTP_400_BAD_REQUEST) from e
+    return UserResponse.model_validate(user)
 
 
 @router.get("", response_model=UserListResponse)

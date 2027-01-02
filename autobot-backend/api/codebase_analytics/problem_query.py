@@ -2,19 +2,27 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""How `/problems` narrows and orders what it reads (#20493).
+"""How `/problems` narrows and orders what it reads (#20493), and the list the report and Code Quality count.
 
 The store is asked for all of one source's problem rows, and they are narrowed here, so the
-requests of one page share one read (#24627).
+requests of one page share one read (#24627, #24663).
 """
 
 from enum import Enum
+from pathlib import Path
 from typing import Any, Dict, List
 
+from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import Severity
-from utils.chroma_paging import METADATA_PAGE_SIZE, iter_collection_pages
+from utils.file_categorization import FILE_CATEGORY_CODE
+from utils.io_executor import run_in_analytics_executor
 
+from .endpoints.shared import checked_files, filter_problems_by_file_existence
 from .problem_dedup import dedupe_same_location_problems
+from .run_marker import read_rows_as_seen
+from .run_status import run_response_fields
+
+logger = get_logger(__name__)
 
 FILE_CATEGORY_FIELD = "file_category"
 
@@ -66,8 +74,35 @@ def ordered_problems(problems: List[Dict], problem_type: str | None) -> tuple[Li
     return listed, list({p.get("type", "unknown") for p in listed})
 
 
-async def source_problem_metadatas(collection: Any, source_id: str) -> List[Dict]:
-    """Every problem row's metadata for ONE source, read a page at a time (#23426)."""
-    where = problem_where(source_id)
-    pages = iter_collection_pages(collection.get, page_size=METADATA_PAGE_SIZE, where=where, include=["metadatas"])
-    return [meta async for page in pages for meta in page.get("metadatas") or []]
+def _listed_rows(metadatas, source_root: Path, verdicts: Dict[str, bool]) -> List[Dict]:
+    """The stored rows as listed findings: paths the source holds (#2724), one defect once (#20493)."""
+    problems = [
+        {
+            "type": metadata.get("problem_type", "unknown"),
+            "severity": metadata.get("severity", "low"),
+            "file_path": metadata.get("file_path", ""),
+            "file_category": metadata.get("file_category", FILE_CATEGORY_CODE),
+            "line_number": metadata.get("line_number"),
+            "description": metadata.get("description", ""),
+            "suggestion": metadata.get("suggestion", ""),
+            "column": metadata.get("column"),
+        }
+        for metadata in metadatas
+    ]
+    # #20513: the source's own root, never AutoBot's tree as a stand-in.
+    listed = dedupe_same_location_problems(filter_problems_by_file_existence(problems, source_root, verdicts))
+    logger.info("%s of %s stored findings are listed", len(listed), len(problems))
+    return listed
+
+
+async def listed_source_problems(collection: Any, source_id: str, source_root: Path) -> List[Dict]:
+    """One source's findings from the shared read; a failed read raises."""
+    results = await read_rows_as_seen(collection, problem_where(source_id), source_id)
+    verdicts = await checked_files(results, source_root)
+    return await run_in_analytics_executor(_listed_rows, results.get("metadatas", []), source_root, verdicts)
+
+
+async def current_source_problems(collection: Any, source_id: str, source_root: Path) -> List[Dict]:
+    """:func:`listed_source_problems` for a caller that has not read the run state itself (#24586)."""
+    await run_response_fields(source_id)
+    return await listed_source_problems(collection, source_id, source_root)

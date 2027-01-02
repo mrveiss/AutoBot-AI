@@ -93,6 +93,22 @@ async def _close_for_decode_error(websocket: WebSocket, exc: HTTPException) -> N
         await websocket.close(code=4001, reason="Invalid or expired token")
 
 
+async def read_websocket_session(token: str) -> dict | None:
+    """The principal *token* stands for on a websocket now: an admin session or the service token, else None.
+
+    Raises ``HTTPException`` as ``decode_token_async`` does (503 when the revocation check cannot run).
+    """
+    payload = await auth_service.decode_token_async(token)
+    # #18338: a session or the backend's service token -- never a token minted for another
+    # purpose, such as the MFA-pending temp token issued before the second factor.
+    if payload and is_purpose_bound(payload) and not is_service_token(payload):
+        return None
+    # #20628: admins only, as on every other route. The backend's service token is not a person.
+    if payload and not is_service_token(payload) and not is_admin_session(payload):
+        return None
+    return payload
+
+
 async def _authenticate_websocket_token(websocket: WebSocket) -> dict | None:
     """Authenticate a WebSocket connection.
 
@@ -123,18 +139,10 @@ async def _authenticate_websocket_token(websocket: WebSocket) -> dict | None:
         return None
 
     try:
-        payload = await auth_service.decode_token_async(token)
+        payload = await read_websocket_session(token)
     except HTTPException as exc:
         await _close_for_decode_error(websocket, exc)
         return None
-
-    # #18338: a session or the backend's service token -- never a token minted for another
-    # purpose, such as the MFA-pending temp token issued before the second factor.
-    if payload and is_purpose_bound(payload) and not is_service_token(payload):
-        payload = None
-    # #20628: admins only, as on every other route. The backend's service token is not a person.
-    if payload and not is_service_token(payload) and not is_admin_session(payload):
-        payload = None
 
     if not payload:
         _log_ws_reject_context(websocket, "invalid token")

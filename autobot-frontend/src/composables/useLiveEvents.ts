@@ -3,16 +3,11 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 /**
- * Live Events Composable (#2064)
+ * Live Events Composable (#2064): the event half of `useEventBus`; screens use `useEventBus`.
  *
- * @deprecated Use `useEventBus` from `@/composables/useEventBus` instead.
- * `useEventBus` is the canonical unified entry-point (#6488 Phase 2).
- * This composable is preserved for backward compatibility; migrate callers to
- * `useEventBus()` — the API is identical.
- *
- * Provides Vue-friendly access to the scoped LiveEventService for
- * channel-based real-time event streaming (agent:{id}, task:{id},
- * workflow:{id}, global).
+ * Connection state, subscriptions to the scoped LiveEventService (agent:{id}, task:{id},
+ * workflow:{id}, global), their removal on unmount, connect and disconnect. `useEventBus` builds on
+ * this and adds the resync listener.
  */
 
 import { computed, onUnmounted, getCurrentInstance, type ComputedRef } from 'vue'
@@ -103,9 +98,7 @@ export function useLiveEvents(): UseLiveEventsReturn {
       unsubscribers.forEach((unsub) => unsub())
     })
   } else {
-    logger.warn(
-      'useLiveEvents: Not inside Vue component, manual cleanup required',
-    )
+    logger.warn('Not inside a Vue component, manual cleanup required')
   }
 
   return {

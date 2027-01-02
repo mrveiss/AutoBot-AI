@@ -22,6 +22,15 @@ export { generateSectionMarkdown }
 /** Download content as a file: the kit's one save path (#20770). */
 const _downloadFile = saveTextFile
 
+/** A list held in part, which is read in full when it is exported (#24627). */
+interface PagedSource {
+  readAll: () => Promise<unknown>
+  exporting: Ref<boolean>
+}
+
+const isPaged = (source: unknown): source is PagedSource =>
+  !!source && typeof source === 'object' && 'readAll' in source
+
 /**
  * Composable providing codebase export functionality.
  * @param deps - Reactive state and utilities from the parent component
@@ -156,6 +165,20 @@ export function useCodebaseExport(deps: {
     return endpoint.data.value
   }
 
+  /** The whole list of a paged section; `undefined` when nothing is to be written. */
+  const _readAll = async (section: SectionType, source: PagedSource): Promise<unknown> => {
+    if (source.exporting.value) return undefined
+    try {
+      const whole = await source.readAll()
+      return whole === null ? undefined : whole
+    } catch (e) {
+      logger.error(`Export of ${section} stopped:`, e)
+      const error = e instanceof Error ? e.message : String(e)
+      deps.notify(deps.t('analytics.codebase.notify.sectionExportFailed', { section, error }), 'error')
+      return undefined
+    }
+  }
+
   /**
    * Export individual section data as MD or JSON. Issue #609.
    */
@@ -171,6 +194,10 @@ export function useCodebaseExport(deps: {
       data = await _fetchEnvironmentExportData(deps.sectionData[section]?.value)
     } else {
       data = deps.sectionData[section]?.value
+      if (isPaged(data)) {
+        data = await _readAll(section, data)
+        if (data === undefined) return
+      }
     }
 
     const scoped = data as { source_id?: string; run?: { source_id?: string } } | null | undefined
@@ -183,7 +210,7 @@ export function useCodebaseExport(deps: {
     }
 
     // Build filename from section type
-    const nameMap: Record<SectionType, string> = {
+    const nameMap: Partial<Record<SectionType, string>> = { // one not named here is its own file name
       'bug-prediction': 'bug-prediction', 'code-smells': 'code-smells',
       'problems': 'problems-report', 'duplicates': 'duplicate-analysis',
       'declarations': 'declarations', 'api-endpoints': 'api-endpoints',
@@ -192,10 +219,8 @@ export function useCodebaseExport(deps: {
       'statistics': 'codebase-statistics', 'ownership': 'ownership-analysis',
       'hardcodes': 'hardcoded-values', 'code-findings': 'code-intelligence-findings',
       'dependencies': 'dependencies', 'change-impact': 'change-impact',
-      'overview': 'overview-cards', 'patterns': 'pattern-analysis',
-      'import-tree': 'import-tree', 'call-graph': 'call-graph',
     }
-    const baseName = ownValue(nameMap, section, section)
+    const baseName = ownValue(nameMap, section, section) ?? section
     const ext = format === 'json' ? '.json' : '.md'
     const filename = `${baseName}-${timestamp}${ext}`
 

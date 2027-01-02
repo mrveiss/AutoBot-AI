@@ -4,23 +4,31 @@
   AutoBot - AI-Powered Automation Platform
   Author: mrveiss
 
-  The Markdown and JSON export buttons of one Codebase Analytics section (#24509).
+  The Markdown and JSON export buttons of one Codebase Analytics section (#24509). Off with a reason when
+  there is nothing to export (#24631).
 -->
 <template>
-  <div class="section-export-buttons">
-    <button type="button" class="export-btn" :title="$t('analytics.codebase.actions.exportMarkdown')" @click="emit('export', 'md')">
-      <Icon name="file-alt" /> MD
-    </button>
-    <button type="button" class="export-btn" :title="$t('analytics.codebase.actions.exportJson')" @click="emit('export', 'json')">
-      <Icon name="file-code" /> JSON
-    </button>
-  </div>
+  <SectionButton
+    class="export-btn"
+    icon="file-alt"
+    label="MD"
+    :reason="reason"
+    :title="reason || $t('analytics.codebase.actions.exportMarkdown')"
+    @click="emit('export', 'md')"
+  />
+  <SectionButton
+    class="export-btn"
+    icon="file-code"
+    label="JSON"
+    :reason="reason"
+    :title="reason || $t('analytics.codebase.actions.exportJson')"
+    @click="emit('export', 'json')"
+  />
 </template>
 
 <script setup lang="ts">
-import Icon from '@/components/ui/Icon.vue'
+import SectionButton from '@/components/analytics/SectionButton.vue'
 
+withDefaults(defineProps<{ reason?: string }>(), { reason: '' })
 const emit = defineEmits<{ export: [format: 'md' | 'json'] }>()
 </script>
-
-<style scoped src="@/components/analytics/styles/analysis-panel-shared.css"></style>

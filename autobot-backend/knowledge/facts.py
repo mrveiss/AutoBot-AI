@@ -16,17 +16,17 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Dict, List
 
-from autobot_shared.content_digest import fact_dedup_key
 from autobot_shared.env_utils import env_float, env_int
 from autobot_shared.fact_key_families import FACT_ORIGIN_SESSION_PREFIX, reserved_fact_id_error
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.redis_utils import HSET_IF_EXISTS_LUA, decode_redis_value
 from knowledge.category_quarantine import sync_fact_quarantine
 from knowledge.embedding_space_binding import current_space
 from knowledge.fact_aggregate import invalidates_fact_rows
 from knowledge.fact_claim import under_fact_claim
 from knowledge.fact_content_hash import FactContentHashMixin
 from knowledge.fact_delete import FACT_NOT_FOUND, FactDeleteMixin, delete_fact_vector
+from knowledge.fact_entries import write_fact_entries, write_fact_hash
 from knowledge.fact_projection import FactProjectionMixin
 from knowledge.fact_redis_codec import (  # noqa: F401 -- names stay patchable here
     _apply_usage_fields,
@@ -43,10 +43,10 @@ from knowledge.ingest_sanitize import (
 from knowledge.judged_write import metadata_to_update
 from knowledge.long_fact_embedding import embed_in_windows, window_metadata, with_window_metadata
 from knowledge.organization_write import own_organization
-from knowledge.ownership_index import index_ownership, ownership_changed, reindex_ownership
+from knowledge.ownership_index import ownership_changed, reindex_ownership
 from knowledge.quarantine import QuarantineAuditFailed, apply_quarantine, require_audit_actor, without_quarantine
 from knowledge.serving import SUPERSEDED_WHERE
-from knowledge.vector_metadata_sync import carry_update_to_vectors
+from knowledge.vector_metadata_sync import carry_update_to_vectors, saved_but_behind
 from knowledge.where_combine import and_where
 from knowledge.write_scope import guard_caller_metadata, reserved_category_error
 
@@ -486,7 +486,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             metadata: Fact metadata dict
             hash_content: raw, pre-redaction content the dedup content-hash keys
                 off instead (#13708 round 4) -- see _check_for_duplicates for why.
-                Defaults to `content` when not given (e.g. rebuild_fact_projections,
+                Defaults to `content` when not given (e.g. serve_what_is_stored,
                 re-deriving from what is already durably stored -- there is no
                 separate "raw original" to recover there).
         """
@@ -502,29 +502,8 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             },
         )
 
-        # Store content hash for deduplication
-        hash_source = hash_content if hash_content is not None else content
-        content_hash = fact_dedup_key(hash_source)
-        await asyncio.to_thread(self.redis_client.set, "content_hash:%s" % content_hash, fact_id)
-
-        # Store unique_key mapping if provided
-        if "unique_key" in metadata:
-            unique_key_name = "unique_key:man_page:%s" % metadata["unique_key"]
-            await asyncio.to_thread(self.redis_client.set, unique_key_name, fact_id)
-
-        # Issue #547: Track session-fact relationship for orphan cleanup
-        source_session_id = metadata.get("source_session_id")
-        if source_session_id:
-            await self._track_session_fact_relationship(source_session_id, fact_id)
-
-        # Issue #688: Track ownership indexes for user-based access control
-        owner_id = metadata.get("owner_id") or metadata.get("user_id")
-        if getattr(self, "ownership_manager", None):  # #16685: the base sets it to None
-            await index_ownership(self.ownership_manager, fact_id, metadata)  # #16663 org/group, #16693 SYSTEM
-        elif owner_id:
-            # Issue #689: Fallback simple tracking when ownership manager
-            # is not initialized
-            await asyncio.to_thread(self.redis_client.sadd, "user:facts:%s" % owner_id, fact_id)
+        hashed = hash_content if hash_content is not None else content
+        await write_fact_entries(self, fact_id, metadata, hashed)
 
     async def _record_failed_vectorization(self, fact_id: str, reason: str) -> None:
         """Record a vectorization failure as queryable, retriable state (Issue #12312).
@@ -548,14 +527,10 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         )
         try:
             fact_key = "fact:%s" % fact_id
-            await asyncio.to_thread(
-                self.redis_client.hset,
-                fact_key,
-                mapping={
-                    "vectorization_status": "failed",
-                    "vectorization_error": reason,
-                    "vectorization_failed_at": datetime.now(tz=timezone.utc).isoformat(),
-                },
+            failed_at = datetime.now(tz=timezone.utc).isoformat()
+            fields = ("vectorization_status", "failed", "vectorization_error", reason)
+            await asyncio.to_thread(  # not on a fact deleted meanwhile: that would bring its hash back
+                self.redis_client.eval, HSET_IF_EXISTS_LUA, 1, fact_key, *fields, "vectorization_failed_at", failed_at
             )
             await asyncio.to_thread(self.redis_client.sadd, PENDING_SET_KEY, fact_id)
         except Exception as exc:
@@ -579,14 +554,9 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         await self._record_vector_observation(fact_id)
         try:
             fact_key = "fact:%s" % fact_id
-            await asyncio.to_thread(
-                self.redis_client.hset,
-                fact_key,
-                mapping={
-                    "vectorization_status": "completed",
-                    "vectorized_at": datetime.now(tz=timezone.utc).isoformat(),
-                },
-            )
+            done_at = datetime.now(tz=timezone.utc).isoformat()
+            fields = ("vectorization_status", "completed", "vectorized_at", done_at)
+            await asyncio.to_thread(self.redis_client.eval, HSET_IF_EXISTS_LUA, 1, fact_key, *fields)
             await asyncio.to_thread(self.redis_client.srem, PENDING_SET_KEY, fact_id)
         except Exception as exc:
             logger.debug("Could not mark vectorization success for fact %s (non-critical): %s", fact_id, exc)
@@ -704,10 +674,11 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         # which is also update_fact()'s credential chokepoint (knowledge/ingest_sanitize.py).
         # Redacting again here would be a same-call-chain no-op, not defense in depth.
         resolved_hash_content = hash_content if hash_content is not None else content
-        await fact_store.persist_fact(fact_id, content, metadata, hash_content=resolved_hash_content)
+        inserted = await fact_store.persist_fact(fact_id, content, metadata, hash_content=resolved_hash_content)
         await self._project_fact_to_redis(fact_id, content, metadata, hash_content=resolved_hash_content)
         vectorized = await self._vectorize_fact_in_chromadb(fact_id, content, metadata)
-        if is_new:
+        # Counted once: not a text that replaces one (#23881), and only with the row this write added (#24338).
+        if is_new and inserted:
             await asyncio.gather(self._increment_stat("total_facts"), self._increment_stat("total_vectors"))
         self._schedule_bm25_refresh()
         # #13708 round 4: a caller that does something ELSE with the content after storing it (bulk.py's
@@ -1065,25 +1036,24 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             merge_update_metadata(current_metadata, metadata, touch=touch)
             # #15663: durable row first, then projection — an update that only reached Redis is one a restart undoes.
             if not await self._durable_update_or_adopt(
-                fact_id, decoded["content"], current_metadata, hash_content=raw_new_content
+                fact_id,
+                decoded["content"],
+                current_metadata,
+                hash_content=raw_new_content,
+                keep_content=content is None,
             ):
                 return {"status": "error", "message": FACT_NOT_FOUND, "fact_id": fact_id}
-            await asyncio.to_thread(
-                self.redis_client.hset,
-                fact_key,
-                mapping={
-                    "content": decoded["content"],
-                    "metadata": json.dumps(current_metadata),
-                    "timestamp": decoded.get("timestamp", ""),
-                },
-            )
-            await sync_fact_quarantine(self.redis(), fact_id)  # #21957, #21990: from the stored metadata
-            if ownership_changed(previous, current_metadata) and getattr(self, "ownership_manager", None):
-                await reindex_ownership(self.ownership_manager, fact_id, previous, current_metadata)
-
-            new_content = None if content is None else decoded["content"]
-            if stale := await carry_update_to_vectors(self, fact_id, new_content, current_metadata, metadata):
-                return stale
+            await write_fact_hash(self.redis_client, fact_key, decoded, current_metadata, keep_text=content is None)
+            try:  # the row and the hash hold the change now: what fails from here leaves it saved
+                await sync_fact_quarantine(self.redis(), fact_id)  # #21957, #21990: from the stored metadata
+                if ownership_changed(previous, current_metadata) and getattr(self, "ownership_manager", None):
+                    await reindex_ownership(self.ownership_manager, fact_id, previous, current_metadata)
+                new_content = None if content is None else decoded["content"]
+                if stale := await carry_update_to_vectors(self, fact_id, new_content, current_metadata, metadata):
+                    return stale
+            except Exception as e:
+                logger.error("Fact %s is saved, search was not updated: %s", fact_id, e)
+                return saved_but_behind(fact_id, metadata or {})
 
             return {"status": "success", "fact_id": fact_id, "action": "updated"}
 

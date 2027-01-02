@@ -79,12 +79,6 @@
   "6aa3a2eb",
   "9105bfc7"
  ],
- "autobot-frontend/src/components/analytics/CodebaseOverviewPanel.vue": [
-  "485afeef"
- ],
- "autobot-frontend/src/components/analytics/CodebaseSecurityPanel.vue": [
-  "7a606b5b"
- ],
  "autobot-frontend/src/components/analytics/LLMPatternDashboard.vue": [
   "0b34ceaf",
   "5a8cdae8",
@@ -454,14 +448,6 @@
   "c7997e24",
   "e15d156d",
   "ff48445e"
- ],
- "autobot-frontend/src/components/knowledge/connectors/ConnectorHistoryPanel.vue": [
-  "3b2fb91c",
-  "4dcc6993",
-  "61888893",
-  "6f7507e0",
-  "8fbdb817",
-  "ab9a13f3"
  ],
  "autobot-frontend/src/components/knowledge/web-research/CrawlTab.vue": [
   "dcd8b8ad"
