@@ -43,6 +43,8 @@ vi.mock('@/composables/usePreferences', () => ({
 
 vi.mock('@/utils/fetchWithAuth', () => ({ fetchWithAuth: vi.fn() }))
 
+vi.mock('@/utils/buildAuthenticatedWsUrl', () => ({ buildAuthenticatedWsSubprotocols: () => ['bearer', 't'] }))
+
 vi.mock('@/config/ssot-config', () => ({
   getApiBase: () => '/api',
   getBackendWsUrl: () => 'ws://test',

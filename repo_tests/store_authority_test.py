@@ -37,17 +37,14 @@ import ast
 from pathlib import Path
 
 from repo_tests._paths import repo_root
+from repo_tests._store_writes import _CANONICAL, _WRITES, _declared_write_sites, _is_test, _receiver
 
 from autobot_shared.store_authority import STORE_AUTHORITY, Store, system_of_record
-from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._comment_syntax import code_lines
 from tools.lint._scan_helpers import tracked_paths
 
 REPO_ROOT = repo_root()
-
-#: The table itself, which is the one module allowed to name every store.
-_CANONICAL = Path("autobot_shared/store_authority.py")
 
 #: Modules that durably write two stores and have not yet said which one wins.
 #: Shrink-only: an entry leaves when the concept is declared, and nothing may be
@@ -64,22 +61,6 @@ _BASELINE = Path(__file__).parent / "store_authority_baseline.txt"
 MAX_BASELINE_ENTRIES = 7
 
 
-# Methods that put bytes somewhere outliving the process, per store. Paired with
-# a receiver test because the names are generic: `add` is ChromaDB's writer, a
-# SQLAlchemy session's writer, and half the sets in the standard library.
-_WRITES: dict[Store, tuple[frozenset[str], tuple[str, ...]]] = {
-    Store.REDIS: (
-        frozenset({"hset", "hmset", "set", "setex", "sadd", "rpush", "lpush", "zadd", "xadd", "json_set"}),
-        ("redis", "pipe"),
-    ),
-    Store.CHROMADB: (
-        frozenset({"add", "upsert", "add_documents", "insert_nodes"}),
-        ("vector_store", "collection", "chroma"),
-    ),
-    Store.POSTGRES: (frozenset({"add", "add_all", "merge", "bulk_save_objects"}), ("session",)),
-    Store.DISK: (frozenset({"write_text", "write_bytes"}), ("path", "file")),
-}
-
 # Reach floor, not a census: it measures how far the walk gets, never how much it
 # finds. Declaring a concept must never trip it -- only a detector that has
 # quietly stopped reading the tree it claims to read.
@@ -91,20 +72,6 @@ _WRITES: dict[Store, tuple[frozenset[str], tuple[str, ...]]] = {
 # and every assertion below would pass on a tree the detector had stopped
 # reading. A floor over ``git ls-files`` would not notice; this one does.
 _MIN_MODULES_PARSED = 2000  # 5100+ parse today, well above the current tree
-
-
-def _receiver(node: ast.expr) -> str:
-    """Lower-cased dotted text of the object an attribute hangs off."""
-    parts: list[str] = []
-    cursor = node
-    while isinstance(cursor, ast.Attribute):
-        parts.append(cursor.attr)
-        cursor = cursor.value
-    if isinstance(cursor, ast.Name):
-        parts.append(cursor.id)
-    elif isinstance(cursor, ast.Call):
-        parts.append(_receiver(cursor.func) or "call")
-    return ".".join(reversed(parts)).lower()
 
 
 def _attribute_writes(node: ast.AST) -> tuple[str, str] | None:
@@ -138,19 +105,6 @@ def _tracked_python_files() -> list[Path]:
     return [REPO_ROOT / line for line in tracked_paths(REPO_ROOT, "*.py")]
 
 
-def _is_test(relative: str) -> bool:
-    """A test module, by this repo's conventions -- not by "test" appearing anywhere.
-
-    A substring check over the filename exempts production modules that merely
-    contain the word: ``env_registry_testing.py``, ``testing_pattern_analyzer.py``
-    and fifteen others in this tree. Any of them could write two durable stores
-    and never appear in :func:`dual_store_modules`, which is the regression this
-    file exists to catch.
-    """
-    path = Path(relative)
-    return is_test_filename(path.name, include_js=False) or "tests" in path.parts or path.parts[0] == "repo_tests"
-
-
 def dual_store_modules() -> dict[str, set[Store]]:
     """``repo-relative path -> the stores it writes`` for every module writing two."""
     found: dict[str, set[Store]] = {}
@@ -166,10 +120,6 @@ def dual_store_modules() -> dict[str, set[Store]]:
         if len(stores) >= 2:
             found[relative] = stores
     return found
-
-
-def _declared_write_sites() -> set[str]:
-    return {site for concept in STORE_AUTHORITY.values() for site in concept.write_sites}
 
 
 def baseline_entries() -> set[str]:
@@ -243,7 +193,7 @@ def test_the_detector_matches_the_shapes_it_claims_to():
 def test_every_declared_write_site_exists():
     """A renamed module must move its declaration, not orphan it."""
     missing = sorted(site for site in _declared_write_sites() if not (REPO_ROOT / site).is_file())
-    assert not missing, f"store_authority.py names write sites that do not exist: {missing}"
+    assert not missing, f"store_authority entries name write sites that do not exist: {missing}"
 
 
 def test_a_projection_is_never_the_system_of_record():
@@ -394,13 +344,13 @@ def test_no_undeclared_dual_store_module_exists():
     there -- and nothing told them a rule existed. This does.
 
     Fixing one is not a matter of deleting a write: name the concept in
-    ``autobot_shared/store_authority.py``, say which store is authoritative and
+    ``autobot_shared/store_authority_durable.py`` or ``_volatile.py``, say which store is authoritative and
     how the other copy is rebuilt from it, then list the module as a write site.
     """
     offenders = sorted(set(dual_store_modules()) - _declared_write_sites() - baseline_entries())
     assert not offenders, (
         "module durably writes two stores with no declared system of record -- declare the "
-        f"concept in {_CANONICAL} (#15663): {offenders}"
+        f"concept in autobot_shared/store_authority_durable.py or _volatile.py (#15663): {offenders}"
     )
 
 
@@ -417,7 +367,7 @@ def test_the_baseline_count_may_not_grow():
     assert count <= MAX_BASELINE_ENTRIES, (
         f"the store-authority baseline grew to {count} entries, over the recorded "
         f"ceiling of {MAX_BASELINE_ENTRIES}. Declare the concept in "
-        "autobot_shared/store_authority.py instead — lower this ceiling when an "
+        "autobot_shared/store_authority_durable.py or _volatile.py instead — lower this ceiling when an "
         "entry leaves, never raise it to let a new one in."
     )
 

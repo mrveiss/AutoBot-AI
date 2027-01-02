@@ -24,6 +24,8 @@ What remains here is shared infra reused across the new stack:
                         back-edge, transformers, mock_handler)
 """
 
+from autobot_shared.plugin_attribution import registering_for_host
+
 # Adapter registry (Issue #1403)
 from .adapters import AdapterBase, AdapterRegistry, get_adapter_registry
 
@@ -33,9 +35,10 @@ from .observability.otel_observer import OTELObserver
 from .observability.prometheus_observer import PrometheusObserver
 from .observability.tracing_registration import register_tracing_observers
 
-register(OTELObserver())
-register(PrometheusObserver())
-register_tracing_observers()
+with registering_for_host():  # the base's observers, whichever code imported this package first (#23844)
+    register(OTELObserver())
+    register(PrometheusObserver())
+    register_tracing_observers()
 
 # Provider registry and base (canonical imports for MVA-62 consolidation)
 # These were in llm_providers/ but are now consolidated in llm_shared

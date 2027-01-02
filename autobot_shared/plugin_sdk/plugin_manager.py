@@ -21,7 +21,7 @@ from autobot_shared.env_utils import env_float_clamped
 from .base import PluginManifest, PluginRegistry, PluginStatus
 from .enable_gate import EnableGate
 from .hooks import HookRegistry
-from .lifecycle import enable_attributed
+from .lifecycle import cleanup_failures, enable_attributed
 from .loader import PluginLoader, validate_plugin_config
 from .package_claims import claim_refusals
 from .package_order import hold_reason, parent_active, parents_first, plan_load_order
@@ -451,6 +451,8 @@ class PluginManager:
         report["conflicts"] = list(conflicts) if isinstance(conflicts, list) else []
         refused = self._load_report.get("refused", {})
         report["refused"] = dict(refused) if isinstance(refused, dict) else {}
+        if failures := cleanup_failures():
+            report["cleanup_failures"] = failures  # #18023: only when a plugin reported one
         return report
 
     def get_plugin_status(self) -> Dict[str, str]:
