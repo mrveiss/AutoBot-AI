@@ -21,7 +21,6 @@ this file existed.
 
 from __future__ import annotations
 
-import contextlib
 import pathlib
 import subprocess
 
@@ -35,51 +34,40 @@ _LIBRARY = '"""No entry point."""\n\n\ndef emit(msg):\n    print(msg)\n'
 _CLI = '"""An entry point."""\n\n\ndef main():\n    print("verdict")\n\n\nif __name__ == "__main__":\n    main()\n'
 
 
-def _run_hook(relative_path: str) -> subprocess.CompletedProcess[str]:
+def _run_hook(tree: pathlib.Path, name: str, body: str) -> subprocess.CompletedProcess[str]:
+    """Run the hook on ``scripts/<name>`` holding *body*, in *tree*.
+
+    The path has to start with ``scripts/``: the rule is about where a file is AND what it is. *tree* is a
+    temporary folder, never the checkout, where a parallel test would see the file appear (#24629).
+    """
+    probe = tree / "scripts" / name
+    probe.parent.mkdir(exist_ok=True)
+    probe.write_text(body, encoding="utf-8")
     return subprocess.run(  # noqa: S603
-        ["bash", str(_HOOK), relative_path],  # noqa: S607
+        ["bash", str(_HOOK), f"scripts/{name}"],  # noqa: S607
         capture_output=True,
         text=True,
-        cwd=repo_root(),
+        cwd=tree,
         check=False,
     )
 
 
-@contextlib.contextmanager
-def _with_probe(name: str, body: str):
-    """Write a probe under scripts/ and remove it again.
-
-    It has to live at a real `scripts/` path: the rule is about where a file is
-    AND what it is, so a probe in a temp directory would test neither half.
-    """
-    path = repo_root() / "scripts" / name
-    path.write_text(body, encoding="utf-8")
-    try:
-        yield path
-    finally:
-        path.unlink(missing_ok=True)
-
-
-def test_a_library_module_under_scripts_still_cannot_print():
+def test_a_library_module_under_scripts_still_cannot_print(tmp_path):
     """The control. An exemption that swallows everything passes every other test here."""
-    with _with_probe("_probe_16008_library.py", _LIBRARY):
-        result = _run_hook("scripts/_probe_16008_library.py")
-        assert "VIOLATION" in result.stdout, (
-            "the guard did not flag a print() in a library module under scripts/ -- "
-            f"the exemption is too wide and nothing below means anything:\n{result.stdout}"
-        )
+    result = _run_hook(tmp_path, "_probe_16008_library.py", _LIBRARY)
+    assert "VIOLATION" in result.stdout, (
+        "the guard did not flag a print() in a library module under scripts/ -- "
+        f"the exemption is too wide and nothing below means anything:\n{result.stdout}"
+    )
 
 
-def test_a_cli_entry_point_under_scripts_may_print():
+def test_a_cli_entry_point_under_scripts_may_print(tmp_path):
     """stdout IS a CLI tool's interface; a logger would make the tool unusable."""
-    with _with_probe("_probe_16008_cli.py", _CLI):
-        result = _run_hook("scripts/_probe_16008_cli.py")
-        assert (
-            "VIOLATION" not in result.stdout
-        ), f"a standalone CLI entry point was flagged for printing:\n{result.stdout}"
+    result = _run_hook(tmp_path, "_probe_16008_cli.py", _CLI)
+    assert "VIOLATION" not in result.stdout, f"a standalone CLI entry point was flagged for printing:\n{result.stdout}"
 
 
-def test_the_exemption_names_the_files_it_declined_to_scan():
+def test_the_exemption_names_the_files_it_declined_to_scan(tmp_path):
     """An exemption a reader never meets is the defect this replaced, not the fix.
 
     This is the assertion that fails on a subshell: the list is built inside
@@ -88,13 +76,11 @@ def test_the_exemption_names_the_files_it_declined_to_scan():
     exempted the file correctly and reported nothing at all -- indistinguishable,
     from outside, from the old invisible rule.
     """
-    with _with_probe("_probe_16008_cli.py", _CLI):
-        result = _run_hook("scripts/_probe_16008_cli.py")
-        assert "Not scanned" in result.stdout, f"the exemption was silent:\n{result.stdout}"
-        assert "_probe_16008_cli.py" in result.stdout, (
-            "the exemption did not name the file it applied to, so a reviewer "
-            f"cannot disagree with it:\n{result.stdout}"
-        )
+    result = _run_hook(tmp_path, "_probe_16008_cli.py", _CLI)
+    assert "Not scanned" in result.stdout, f"the exemption was silent:\n{result.stdout}"
+    assert "_probe_16008_cli.py" in result.stdout, (
+        f"the exemption did not name the file it applied to, so a reviewer cannot disagree with it:\n{result.stdout}"
+    )
 
 
 def _tracked_scripts() -> list[pathlib.Path]:
@@ -158,7 +144,7 @@ def emit(msg):
 '''
 
 
-def test_a_docstring_that_mentions_the_guard_does_not_earn_the_exemption():
+def test_a_docstring_that_mentions_the_guard_does_not_earn_the_exemption(tmp_path):
     """The predicate must parse, not match text (#16011's finding, inside its own fix).
 
     `grep -E '^if __name__ == .__main__.:'` reads raw text, so this module -- a
@@ -171,9 +157,8 @@ def test_a_docstring_that_mentions_the_guard_does_not_earn_the_exemption():
     exempt. A predicate that answers "no" to everything passes this test alone
     and reinstates the violation the exemption exists to avoid.
     """
-    with _with_probe("_probe_16008_decoy.py", _DOCSTRING_DECOY):
-        result = _run_hook("scripts/_probe_16008_decoy.py")
-        assert "VIOLATION" in result.stdout, (
-            "a module whose docstring merely mentions the __main__ guard was "
-            f"exempted, so its real print() call was never scanned:\n{result.stdout}"
-        )
+    result = _run_hook(tmp_path, "_probe_16008_decoy.py", _DOCSTRING_DECOY)
+    assert "VIOLATION" in result.stdout, (
+        "a module whose docstring merely mentions the __main__ guard was "
+        f"exempted, so its real print() call was never scanned:\n{result.stdout}"
+    )
