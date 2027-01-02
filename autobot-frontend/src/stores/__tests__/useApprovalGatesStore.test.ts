@@ -141,7 +141,7 @@ describe('useApprovalGatesStore overlapping reads (#20988)', () => {
 
   it('a read out when a decision is refused as changed cannot put the old row back', async () => {
     const old = held()
-    const current = { ...ROW, content_version: 'v2' }
+    const current = { ...ROW, status: 'pending', content_version: 'v2' }
     get.mockResolvedValueOnce([ROW]).mockReturnValueOnce(old.promise).mockResolvedValueOnce([current])
     post.mockRejectedValueOnce(new HttpError(409, 'changed', { detail: { message: 'm', content_version: 'v2', approval: current } }))
     const store = useApprovalGatesStore()
