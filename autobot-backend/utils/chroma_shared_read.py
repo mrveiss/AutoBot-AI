@@ -59,9 +59,9 @@ def _read_only(rows: Mapping[str, list]) -> Mapping[str, tuple]:
 def _read_all(collection: Any, where: dict, stop: threading.Event) -> Mapping[str, tuple]:
     """The blocking read; ``stop`` is looked at before each page."""
 
-    def _page(**kwargs: Any) -> Mapping[str, Any]:
+    def _page(limit: int, offset: int, **query: Any) -> Mapping[str, Any]:
         raise_if_cancelled(stop, what="collection read")
-        return collection.get(**kwargs)
+        return collection.get(limit=limit, offset=offset, **query)
 
     return _read_only(get_all_paginated(SimpleNamespace(get=_page), where=where, include=["metadatas"]))
 
