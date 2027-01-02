@@ -171,11 +171,18 @@ class OrganizationService(BaseService):
         logger.info("Created organization: %s (id=%s, slug=%s)", name, org.id, slug)
         return org
 
-    async def get_organization(self, org_id: uuid.UUID, *, include_deleted: bool = False) -> OrganizationCore | None:
-        """Get an organization by ID; None if absent, or soft-deleted unless *include_deleted* (#20443)."""
+    async def get_organization(
+        self, org_id: uuid.UUID, *, include_deleted: bool = False, for_update: bool = False
+    ) -> OrganizationCore | None:
+        """Get an organization by ID; None if absent, or soft-deleted unless *include_deleted* (#20443).
+
+        *for_update* locks the row until the transaction ends and reads it as it then is.
+        """
         query = select(self.organization_model).where(self.organization_model.id == org_id)
         if not include_deleted:
             query = query.where(self.organization_model.deleted_at.is_(None))
+        if for_update:
+            query = query.with_for_update(key_share=True).execution_options(populate_existing=True)
         return (await self.session.execute(query)).scalar_one_or_none()
 
     async def get_organization_by_slug(self, slug: str) -> OrganizationCore | None:
@@ -289,8 +296,7 @@ class OrganizationService(BaseService):
         """
         Deactivate an organization and, once it commits, void its members' earlier tokens (#20443).
 
-        A member added after this is not covered (see ``org_member_revocation``); reactivating
-        writes nothing, so the old tokens stay void.
+        A member added after this is not covered (see ``org_member_revocation``).
 
         Args:
             org_id: Organization ID to deactivate
@@ -298,16 +304,7 @@ class OrganizationService(BaseService):
         Returns:
             True if deactivated
         """
-        self._require_platform_admin()
-
-        org = await self.get_organization(org_id)
-        if not org:
-            raise OrganizationNotFoundError(f"Organization {org_id} not found")
-
-        org.is_active = False
-        org.updated_at = now_utc()
-        await self.session.flush()
-        defer_until_commit(self.session, MembershipEpochBump(org_id), scope=True)  # team lookups hide it (#20443)
+        await self._switch_organization(org_id, False)
         revocation = await queue_member_token_revocation(self.session, self.user_model, org_id)
         await self._audit_log(
             action=IdentityAuditAction.ORG_UPDATED,
@@ -319,6 +316,36 @@ class OrganizationService(BaseService):
 
         logger.info("Deactivated organization: %s", org_id)
         return True
+
+    async def activate_organization(self, org_id: uuid.UUID) -> bool:
+        """Turn an organization on again; raises ``OrganizationNotFoundError`` (#24094).
+
+        No token marker is written or removed, so the tokens that the deactivation voided stay void.
+        """
+        await self._switch_organization(org_id, True)
+        await self._audit_log(
+            action=IdentityAuditAction.ORG_UPDATED,
+            resource_type=AuditResourceType.ORGANIZATION,
+            resource_id=org_id,
+            org_id=org_id,
+            details={"action": "activated"},
+        )
+
+        logger.info("Activated organization: %s", org_id)
+        return True
+
+    async def _switch_organization(self, org_id: uuid.UUID, active: bool) -> None:
+        """Set ``is_active`` under a lock on the row, so that two opposite switches take turns (#24094)."""
+        self._require_platform_admin()
+
+        org = await self.get_organization(org_id, for_update=True)
+        if not org:
+            raise OrganizationNotFoundError(f"Organization {org_id} not found")
+
+        org.is_active = active
+        org.updated_at = now_utc()
+        await self.session.flush()
+        defer_until_commit(self.session, MembershipEpochBump(org_id), scope=True)  # team lookups follow it (#20443)
 
     async def before_deletion(self, org_id: uuid.UUID) -> None:
         """What packages on top of the base do, or forbid, before an organization goes. A backend that has any overrides
@@ -489,21 +516,7 @@ class OrganizationService(BaseService):
         settings: dict | None,
         max_users: int,
     ) -> OrganizationCore:
-        """
-        Build Organization entity with provided parameters.
-
-        Args:
-            name: Organization name
-            slug: URL-safe slug
-            description: Organization description
-            settings: Organization settings JSON
-            max_users: Maximum users allowed
-
-        Returns:
-            Organization instance ready for persistence
-
-        Issue #620.
-        """
+        """The new, active organization, ready to be added (#620)."""
         return self.organization_model(
             id=uuid.uuid4(),
             name=name,
@@ -522,21 +535,7 @@ class OrganizationService(BaseService):
         settings: dict | None,
         max_users: int | None,
     ) -> dict[str, dict[str, str | int | None]]:
-        """
-        Apply field updates to organization and track changes.
-
-        Args:
-            org: Organization instance to update
-            name: New name (optional)
-            description: New description (optional)
-            settings: New settings (optional)
-            max_users: New max users (optional)
-
-        Returns:
-            Dictionary of tracked changes for audit logging
-
-        Issue #620.
-        """
+        """Apply the given fields to *org*; return what changed, for the audit log (#620)."""
         changes: dict[str, dict[str, str | int | None]] = {}  # heterogeneous; inference locks it wrong (#15134)
 
         if name and name != org.name:

@@ -11,12 +11,11 @@ Issue #712: Extracted from security_analyzer.py for modularity.
 import ast
 from typing import Dict, List, Set
 
-from code_intelligence.shared.ast_names import get_source_segment
+from code_intelligence.shared.ast_names import get_call_name, get_source_segment
 
+from .call_rules import find_debug_enabled, find_insecure_random, find_path_traversal, find_weak_encryption
 from .constants import (
-    DEBUG_MODE_VARS,
     HTTP_METHODS,
-    INSECURE_RANDOM_FUNCS,
     LOAD_FUNCS,
     OWASP_MAPPING,
     PICKLE_MODULES,
@@ -28,6 +27,18 @@ from .constants import (
     VulnerabilityType,
 )
 from .finding import SecurityFinding
+from .secret_rules import find_hardcoded_secrets
+from .sql_rules import find_sql_injection
+
+_MODULE_RULES = (
+    find_hardcoded_secrets,
+    find_sql_injection,
+    find_path_traversal,
+    find_weak_encryption,
+    find_debug_enabled,
+    find_insecure_random,
+)
+_DEPENDENCIES = ("Depends", "Security")
 
 
 class SecurityASTVisitor(ast.NodeVisitor):
@@ -86,9 +97,10 @@ class SecurityASTVisitor(ast.NodeVisitor):
         self._check_subprocess_usage(node)
         self.generic_visit(node)
 
-    def visit_Assign(self, node: ast.Assign) -> None:
-        """Check assignments for security issues."""
-        self._check_debug_settings(node)
+    def visit_Module(self, node: ast.Module) -> None:
+        """Run the module-wide rules, then walk the calls and handlers."""
+        for rule in _MODULE_RULES:
+            self.findings.extend(rule(self.file_path, self.source_lines, node))
         self.generic_visit(node)
 
     def _check_function_security(self, node) -> None:
@@ -119,15 +131,20 @@ class SecurityASTVisitor(ast.NodeVisitor):
                 return True
         return False
 
-    def _has_type_annotations(self, node) -> bool:
-        """Check if function has type annotations."""
-        return any(arg.annotation for arg in node.args.args)
+    def _has_unvalidated_parameter(self, node) -> bool:
+        """A parameter that carries request input and has no annotation to validate it."""
+        arguments = node.args
+        positional = arguments.posonlyargs + arguments.args
+        defaults = [None] * (len(positional) - len(arguments.defaults)) + list(arguments.defaults)
+        for arg, default in [*zip(positional, defaults), *zip(arguments.kwonlyargs, arguments.kw_defaults)]:
+            injected = isinstance(default, ast.Call) and (get_call_name(default) or "").endswith(_DEPENDENCIES)
+            if arg.arg not in {"self", "cls"} and arg.annotation is None and not injected:
+                return True
+        return False
 
     def _check_input_validation(self, node) -> None:
         """Check if web handler validates input."""
-        has_validation = self._has_validation_call(node) or self._has_type_annotations(node)
-
-        if not has_validation:
+        if self._has_unvalidated_parameter(node) and not self._has_validation_call(node):
             code = self._get_source_segment(node.lineno, node.end_lineno or node.lineno)
             self.findings.append(
                 SecurityFinding(
@@ -177,7 +194,7 @@ class SecurityASTVisitor(ast.NodeVisitor):
         func = node.func
 
         if isinstance(func, ast.Attribute):
-            if func.attr in WEAK_HASH_ALGORITHMS:
+            if func.attr in WEAK_HASH_ALGORITHMS and not self._is_not_for_security(node):
                 msg, cwe = WEAK_HASH_ALGORITHMS[func.attr]
                 code = self._get_source_segment(node.lineno, node.lineno)
                 self.findings.append(
@@ -197,27 +214,12 @@ class SecurityASTVisitor(ast.NodeVisitor):
                     )
                 )
 
-            if func.attr in INSECURE_RANDOM_FUNCS:
-                module = self._get_module_name(func)
-                if module == "random":
-                    code = self._get_source_segment(node.lineno, node.lineno)
-                    self.findings.append(
-                        SecurityFinding(
-                            vulnerability_type=VulnerabilityType.INSECURE_RANDOM,
-                            severity=SecuritySeverity.LOW,
-                            file_path=self.file_path,
-                            line_start=node.lineno,
-                            line_end=node.lineno,
-                            description="random module is not cryptographically secure",
-                            recommendation="Use secrets module for security-sensitive randomness",
-                            owasp_category=OWASP_MAPPING[VulnerabilityType.INSECURE_RANDOM],
-                            cwe_id="CWE-330",
-                            current_code=code,
-                            secure_alternative="secrets.token_hex() or secrets.randbelow()",
-                            confidence=0.7,
-                            false_positive_risk="medium",
-                        )
-                    )
+    def _is_not_for_security(self, node: ast.Call) -> bool:
+        """``usedforsecurity=False``: the caller says the digest protects nothing."""
+        return any(
+            kw.arg == "usedforsecurity" and isinstance(kw.value, ast.Constant) and kw.value.value is False
+            for kw in node.keywords
+        )
 
     def _check_deserialization(self, node: ast.Call) -> None:
         """Check for insecure deserialization."""
@@ -291,31 +293,6 @@ class SecurityASTVisitor(ast.NodeVisitor):
                             )
                         )
                         break
-
-    def _check_debug_settings(self, node: ast.Assign) -> None:
-        """Check for debug mode enabled."""
-        for target in node.targets:
-            if isinstance(target, ast.Name):
-                if target.id.upper() in DEBUG_MODE_VARS:
-                    if self._is_truthy(node.value):
-                        code = self._get_source_segment(node.lineno, node.lineno)
-                        self.findings.append(
-                            SecurityFinding(
-                                vulnerability_type=VulnerabilityType.DEBUG_MODE_ENABLED,
-                                severity=SecuritySeverity.MEDIUM,
-                                file_path=self.file_path,
-                                line_start=node.lineno,
-                                line_end=node.lineno,
-                                description="Debug mode appears to be enabled",
-                                recommendation="Disable debug mode in production",
-                                owasp_category=OWASP_MAPPING[VulnerabilityType.DEBUG_MODE_ENABLED],
-                                cwe_id="CWE-489",
-                                current_code=code,
-                                secure_alternative="DEBUG = os.getenv('DEBUG', 'false').lower() == 'true'",
-                                confidence=0.7,
-                                false_positive_risk="medium",
-                            )
-                        )
 
     def _add_injection_finding(
         self,

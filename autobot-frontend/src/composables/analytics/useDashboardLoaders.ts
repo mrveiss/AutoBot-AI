@@ -13,42 +13,27 @@
  * Issue #1579: Extracted from CodebaseAnalytics.vue
  */
 
-import { ref } from 'vue'
+import { computed, ref, type Ref } from 'vue'
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
 import { createLogger } from '@/utils/debugUtils'
 import { buildCodeQuality } from './codeQualityOverview'
+import { keptProblemText } from './resultTimes'
+import { buildCommunicationPatterns, buildPerformanceMetrics, buildSystemOverview } from './dashboardFigures'
+import type { CommunicationPatternsData, PerformanceMetricsData, SystemOverviewData } from './dashboardFigures'
 import type { CodeQualityData } from './codeQualityOverview'
 
 const logger = createLogger('useDashboardLoaders')
 
-export interface SystemOverviewData {
-  api_requests_per_minute: number
-  average_response_time: number
-  active_connections: number
-  system_health: string
-}
-
-export interface CommunicationPatternsData {
-  websocket_connections: number
-  api_call_frequency: number
-  data_transfer_rate: number
-  unique_endpoints: number
-}
-
 export type { CodeQualityData } from './codeQualityOverview'
-
-export interface PerformanceMetricsData {
-  efficiency_score: number
-  memory_usage: number
-  cpu_usage: number
-  load_time: number
-}
+export type { CommunicationPatternsData, PerformanceMetricsData, SystemOverviewData } from './dashboardFigures'
 
 export interface UseDashboardLoadersDeps {
   /** Helper that appends ?source_id= to a URL. */
   withSourceId: (url: string) => string
   /** Additional refresh callbacks to run during refreshAllMetrics. */
   additionalRefreshCallbacks: () => Promise<void>[]
+  /** What the 30 s live timer reads besides the overview cards. */
+  liveReads?: () => Promise<unknown>[]
 }
 
 export function useDashboardLoaders(deps: UseDashboardLoadersDeps) {
@@ -119,141 +104,78 @@ export function useDashboardLoaders(deps: UseDashboardLoadersDeps) {
   })
 
   // #20491: a plain read of live metrics; the POST form queues a task on every page open.
-  const overviewEndpoint = useFetchEndpoint<Raw, Raw>({
-    path: '/api/analytics/dashboard/overview',
-    pickData: (r) => r,
-    label: 'System overview',
-  })
+  // One instance per card: a second load on a shared one would abort the first (#24631).
+  const overviewRead = () =>
+    useFetchEndpoint<Raw, Raw>({
+      path: '/api/analytics/dashboard/overview',
+      pickData: (r) => r,
+      label: 'System overview',
+    })
+  const overviewEndpoint = overviewRead()
+  const hostEndpoint = overviewRead()
 
+  const qualityEndpoints = [qualityHealthEndpoint, duplicatesEndpoint, debtSummaryEndpoint]
+  const performanceEndpoints = [performanceSummaryEndpoint, monitoringStatusEndpoint, hostEndpoint]
+  const firstError = (endpoints: { error: Ref<string> }[]) =>
+    computed(() => endpoints.map((e) => e.error.value).find(Boolean) ?? '')
+  const anyLoading = (endpoints: { loading: Ref<boolean> }[]) =>
+    computed(() => endpoints.some((e) => e.loading.value))
+
+  // #24631: a failed load leaves what the card shows; its `...Error` says that it failed.
   const loadSystemOverview = async () => {
-    try {
-      await overviewEndpoint.load()
-      if (overviewEndpoint.data.value) {
-        const result = overviewEndpoint.data.value
-
-        const commPatterns = (result.communication_patterns || {}) as Record<string, unknown>
-        const perfMetrics = (result.performance_metrics || {}) as Record<string, unknown>
-        const sysHealth = (result.system_health || {}) as Record<string, unknown>
-        const realtimeMetrics = (result.realtime_metrics || {}) as Record<string, unknown>
-
-        const totalCalls = (commPatterns.total_api_calls as number) || 0
-        const avgResponseTime = (commPatterns.avg_response_time as number)
-          || (perfMetrics.avg_response_time as number) || 0
-        const activeConns = (realtimeMetrics.active_connections as Record<string, unknown>)
-        const activeConnections = (sysHealth.active_connections as number)
-          || (activeConns?.value as number) || 0
-
-        let healthStatus = 'Unknown'
-        if (sysHealth.status) {
-          healthStatus = sysHealth.status as string
-        } else if (sysHealth.cpu_percent !== undefined) {
-          healthStatus = (sysHealth.cpu_percent as number) < 80 ? 'Healthy' : 'Warning'
-        }
-
-        systemOverview.value = {
-          api_requests_per_minute: totalCalls,
-          average_response_time: Math.round(avgResponseTime * 1000),
-          active_connections: activeConnections,
-          system_health: healthStatus,
-        }
-      }
-    } catch (error: unknown) {
-      logger.error('loadSystemOverview failed:', error)
-      systemOverview.value = null
-    }
+    await overviewEndpoint.load()
+    if (overviewEndpoint.error.value || !overviewEndpoint.data.value) return
+    systemOverview.value = buildSystemOverview(overviewEndpoint.data.value)
   }
 
   const loadCommunicationPatterns = async () => {
     await commPatternsEndpoint.load()
-    if (commPatternsEndpoint.error.value || !commPatternsEndpoint.data.value) {
-      communicationPatterns.value = null
-      return
-    }
-    const result = commPatternsEndpoint.data.value as Record<string, unknown>
-
-    const wsActivity = (result.websocket_activity as Record<string, unknown>) || {}
-    const apiPatterns = (result.api_patterns as Array<Record<string, unknown>>) || []
-    const totalCalls = (result.total_api_calls as number) || 0
-    const uniqueEndpoints = (result.unique_endpoints as number) || 0
-
-    const wsConnections = Object.keys(wsActivity).length || 0
-
-    const apiFrequency = apiPatterns.length > 0
-      ? Math.round(apiPatterns.reduce(
-        (sum: number, p) => sum + ((p.frequency as number) || 0), 0,
-      ) / Math.max(apiPatterns.length, 1))
-      : totalCalls
-
-    const avgResponseTime = (result.avg_response_time as number) || 0
-    const estimatedDataRate = Math.round((totalCalls * avgResponseTime * 10) / 100) / 10
-
-    communicationPatterns.value = {
-      websocket_connections: wsConnections,
-      api_call_frequency: apiFrequency,
-      data_transfer_rate: estimatedDataRate,
-      unique_endpoints: uniqueEndpoints,
-    }
+    if (commPatternsEndpoint.error.value) return
+    const result = commPatternsEndpoint.data.value
+    communicationPatterns.value = result ? buildCommunicationPatterns(result) : null
   }
 
+  /** Why the kept quality score is not shown, as its read says (#20491). */
+  const keptQualityProblem = ref('')
   const loadCodeQuality = async () => {
-    // Three parallel loads; each endpoint tolerates !ok silently by
-    // returning data.value = null. Downstream synthesis handles missing
-    // fields with `??` fallbacks.
-    await Promise.all([
-      qualityHealthEndpoint.load(),
-      duplicatesEndpoint.load(),
-      debtSummaryEndpoint.load(),
-    ])
-    const healthData = qualityHealthEndpoint.data.value as Record<string, unknown> | null
-    const duplicatesData = duplicatesEndpoint.data.value as Record<string, unknown> | null
-    const debtData = debtSummaryEndpoint.data.value as Record<string, unknown> | null
+    await Promise.all(qualityEndpoints.map((e) => e.load()))
+    const healthData = qualityHealthEndpoint.data.value
+    const debtData = debtSummaryEndpoint.data.value
+    // The endpoints keep their last data on failure, which may be another source's.
+    const current = (e: (typeof qualityEndpoints)[number]) => (e.error.value ? null : e.data.value)
 
+    // #24631: nothing answered, so the card keeps what it shows; the page remounts per source.
+    if (qualityEndpoints.every((e) => e.error.value)) return
+    const reason = current(qualityHealthEndpoint)?.reason
+    keptQualityProblem.value = reason ? keptProblemText(reason) : ''
     if (healthData?.status === 'no_data' && debtData?.status === 'no_data') {
       codeQuality.value = null
       logger.debug('No code quality data - run indexing first')
       return
     }
 
-    codeQuality.value = buildCodeQuality(healthData, duplicatesData, debtData)
+    codeQuality.value = buildCodeQuality(
+      current(qualityHealthEndpoint),
+      current(duplicatesEndpoint),
+      current(debtSummaryEndpoint),
+    )
   }
 
   const loadPerformanceMetrics = async () => {
-    // qualityHealthEndpoint is shared with loadCodeQuality — re-loading is
-    // cheap and keeps the two paths decoupled (caller doesn't have to know
-    // what the other already fetched).
-    await Promise.all([
-      performanceSummaryEndpoint.load(),
-      monitoringStatusEndpoint.load(),
-      qualityHealthEndpoint.load(),
-    ])
-    const summaryData = performanceSummaryEndpoint.data.value as Record<string, unknown> | null
-    const monitoringData = monitoringStatusEndpoint.data.value as Record<string, unknown> | null
-    const qualityData = qualityHealthEndpoint.data.value as Record<string, unknown> | null
-
-    if (summaryData?.status === 'no_data' && qualityData?.status === 'no_data') {
-      performanceMetrics.value = null
-      logger.debug('No performance metrics data - run indexing first')
-      return
-    }
-
-    const breakdown = (qualityData?.breakdown as Record<string, number>) || {}
-    const performanceScore = breakdown.performance || 0
-    const efficiencyScore =
-      (summaryData?.average_score as number) || performanceScore
-    const patternsEnabled = (summaryData?.patterns_enabled as number) || 0
-
-    performanceMetrics.value = {
-      efficiency_score: Math.round(efficiencyScore) || Math.round(performanceScore),
-      memory_usage: patternsEnabled > 0 ? patternsEnabled * 15 : 0,
-      cpu_usage: Math.round(100 - performanceScore),
-      load_time: monitoringData?.uptime_seconds
-        ? Math.round(monitoringData.uptime_seconds as number)
-        : 0,
-    }
+    await Promise.all(performanceEndpoints.map((e) => e.load()))
+    if (performanceEndpoints.every((e) => e.error.value)) return
+    const current = (e: (typeof performanceEndpoints)[number]) => (e.error.value ? null : e.data.value)
+    performanceMetrics.value = buildPerformanceMetrics(
+      current(performanceSummaryEndpoint),
+      current(monitoringStatusEndpoint),
+      current(hostEndpoint),
+    )
   }
 
+  // "Refresh All": the overview cards, and every stored read the page hands in (#20491).
   const refreshAllMetrics = async () => {
     await Promise.all([
+      loadSystemOverview(),
       loadCommunicationPatterns(),
       loadCodeQuality(),
       loadPerformanceMetrics(),
@@ -261,9 +183,20 @@ export function useDashboardLoaders(deps: UseDashboardLoadersDeps) {
     ])
   }
 
+  // #24631: the 30 s timer reads the live cards and statistics only, without a toast.
+  const refreshLiveMetrics = async () => {
+    await Promise.all([
+      loadSystemOverview(),
+      loadCommunicationPatterns(),
+      loadCodeQuality(),
+      loadPerformanceMetrics(),
+      ...(deps.liveReads?.() ?? []),
+    ])
+  }
+
   const toggleRealTime = () => {
     if (realTimeEnabled.value) {
-      refreshInterval.value = setInterval(refreshAllMetrics, 30000)
+      refreshInterval.value = setInterval(refreshLiveMetrics, 30000)
     } else {
       if (refreshInterval.value) {
         clearInterval(refreshInterval.value)
@@ -280,6 +213,14 @@ export function useDashboardLoaders(deps: UseDashboardLoadersDeps) {
     performanceMetrics,
     realTimeEnabled,
     refreshInterval,
+    systemOverviewError: firstError([overviewEndpoint]),
+    communicationPatternsError: firstError([commPatternsEndpoint]),
+    codeQualityError: computed(() => qualityEndpoints.map((e) => e.error.value).find(Boolean) || keptQualityProblem.value),
+    performanceMetricsError: firstError(performanceEndpoints),
+    systemOverviewLoading: anyLoading([overviewEndpoint]),
+    communicationPatternsLoading: anyLoading([commPatternsEndpoint]),
+    codeQualityLoading: anyLoading(qualityEndpoints),
+    performanceMetricsLoading: anyLoading(performanceEndpoints),
     // Functions
     loadSystemOverview,
     loadCommunicationPatterns,

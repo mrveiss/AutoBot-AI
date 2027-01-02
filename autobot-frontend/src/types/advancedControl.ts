@@ -43,7 +43,8 @@ export interface StreamingSession {
 
 export interface StreamingCapabilities {
   vnc_available: boolean;
-  novnc_available: boolean;
+  /** Whether the one VNC desktop serves its page; null when the fleet's registry could not be read (#22146). */
+  novnc_available: boolean | null;
   max_sessions: number;
   supported_resolutions: string[];
   supported_depths: number[];

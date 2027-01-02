@@ -10,8 +10,8 @@ The implementation lives in ``utils/`` because modules outside this package
 ``code_intelligence`` package is heavy/stubbed in the import-smoke environment,
 so traversing it raises ModuleNotFoundError for the submodule.
 
-This shim keeps the in-package import path working for
-``code_intelligence/security/analyzer.py`` (#12866).
+This shim keeps the in-package import path (#12866) working; ``code_intelligence.shared``
+re-exports it.
 """
 
 from utils.line_index import LineIndex

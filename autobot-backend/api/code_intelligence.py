@@ -67,7 +67,7 @@ from api.schemas_code import (
     SuggestionsResponse,
 )
 from api.schemas_common import DataResponse
-from api.source_scope import OptionalSourceIdQuery, SourceIdQuery, source_scoped_prefix
+from api.source_scope import OptionalSourceIdQuery, SourceIdQuery, last_finished_answer, source_scoped_prefix
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
@@ -83,7 +83,7 @@ from code_intelligence.performance_analyzer import (
     PerformanceAnalyzer,
     get_performance_issue_types,
 )
-from code_intelligence.redis_optimizer import OptimizationSeverity, RedisOptimizer
+from code_intelligence.redis_optimizer import OptimizationSeverity, RedisOptimizer, keep_suppressed_count
 from code_intelligence.security import (
     SecurityAnalyzer,
     get_vulnerability_types,
@@ -101,6 +101,7 @@ from utils.celery_task_status import (
     latest_task_status_or_503,
     store_latest_task_id,
 )
+from utils.last_analysis_results import AnalysisSection, remember_result, remember_unfiltered
 
 logger = get_logger(__name__)
 
@@ -552,7 +553,7 @@ def _filter_redis_results_by_severity(
         return results
 
     try:
-        return Severity.at_or_above(results, min_severity)
+        return keep_suppressed_count(results, Severity.at_or_above(results, min_severity))
     except ValueError:
         logger.warning("Invalid severity filter: %s", min_severity)
         return results
@@ -852,19 +853,18 @@ async def get_codebase_health_score(
         # Determine grade using extracted helper
         grade = get_grade_from_score(score)
 
-        return JSONResponse(
-            status_code=200,
-            content={
-                "status": "success",
-                "timestamp": datetime.now(tz=timezone.utc).isoformat(),
-                "source_id": source_id,
-                "health_score": round(score, 1),
-                "grade": grade,
-                "total_issues": len(report.anti_patterns),
-                "files_analyzed": report.total_files,
-                "severity_breakdown": report.severity_distribution,
-            },
-        )
+        content = {
+            "status": "success",
+            "timestamp": datetime.now(tz=timezone.utc).isoformat(),
+            "source_id": source_id,
+            "health_score": round(score, 1),
+            "grade": grade,
+            "total_issues": len(report.anti_patterns),
+            "files_analyzed": report.total_files,
+            "severity_breakdown": report.severity_distribution,
+        }
+        await remember_result(AnalysisSection.HEALTH_SCORE, source_id, content)
+        return JSONResponse(status_code=200, content=content)
 
     except Exception as e:
         logger.error("Health score calculation failed: %s", e)
@@ -926,8 +926,6 @@ async def analyze_redis_usage_endpoint(
     Identifies optimization opportunities including pipeline opportunities,
     Lua script candidates, data structure improvements, connection management
     patterns, and cache invalidation strategies.
-
-    Part of Issue #220 - Redis Operation Optimizer
     """
     root = str(await resolve_scan_root(source_id))
 
@@ -946,12 +944,24 @@ async def analyze_redis_usage_endpoint(
         optimizer.results = results
         summary = optimizer.get_summary()
         response_content = _build_redis_analysis_response(source_id, results, summary)
+        narrowed = (request.exclude_patterns, request.min_severity)
+        await remember_unfiltered(AnalysisSection.REDIS_FINDINGS, source_id, response_content, *narrowed)
 
         return JSONResponse(status_code=200, content=response_content)
 
     except Exception as e:
         logger.error("Redis analysis failed: %s", e)
         raise_internal_error("Redis analysis failed")
+
+
+async def _judged_file_findings(analyzer: Any, file_path: str) -> list:
+    """One file's findings; a file that was not judged is refused, as an empty answer would read as clean (#24524)."""
+    results = await asyncio.to_thread(analyzer.analyze_file, file_path)
+    if getattr(results, "rule_failed", False):
+        raise_internal_error("a rule failed on this file, so it was not judged")
+    if getattr(results, "files_not_analysed", 0):
+        raise_invalid_input("file_path", "the file could not be read as Python, so it was not judged")
+    return results
 
 
 @router.post("/redis/scan-file", response_model=DataResponse[RedisScanFileResultResponse])
@@ -976,10 +986,8 @@ async def scan_redis_file(
     if not os.path.realpath(file_path).endswith(".py"):
         raise_invalid_input("file_path", "only Python (.py) files are supported")
 
+    results = await _judged_file_findings(RedisOptimizer(), file_path)
     try:
-        optimizer = RedisOptimizer()
-        results = await asyncio.to_thread(optimizer.analyze_file, file_path)
-
         return JSONResponse(
             status_code=200,
             content={
@@ -1069,6 +1077,7 @@ async def get_redis_usage_health_score(
         )
         response_content = {**analysis, "source_id": source_id}
         _redis_health_cache[cache_key] = (time.monotonic(), response_content)
+        await remember_result(AnalysisSection.REDIS_HEALTH_SCORE, source_id, response_content)
         return JSONResponse(status_code=200, content=response_content)
 
     except asyncio.TimeoutError:
@@ -1141,7 +1150,6 @@ async def security_analyze(
     Analyze a codebase for security vulnerabilities.
 
     Issue #744: Requires admin authentication.
-    Issue #665: Refactored to use helper functions.
 
     Scans all Python files in the source's checkout for:
     - SQL injection patterns
@@ -1163,17 +1171,17 @@ async def security_analyze(
         results = _filter_results_by_severity(results, request.min_severity)
         summary = analyzer.get_summary()
 
-        return JSONResponse(
-            status_code=200,
-            content={
-                "status": "success",
-                "timestamp": datetime.now(tz=timezone.utc).isoformat(),
-                "source_id": source_id,
-                "summary": summary,
-                "findings": [r.to_dict() for r in results],
-                "total_findings": len(results),
-            },
-        )
+        content = {
+            "status": "success",
+            "timestamp": datetime.now(tz=timezone.utc).isoformat(),
+            "source_id": source_id,
+            "summary": summary,
+            "findings": [r.to_dict() for r in results],
+            "total_findings": len(results),
+        }
+        narrowed = (request.exclude_patterns, request.min_severity)
+        await remember_unfiltered(AnalysisSection.SECURITY_FINDINGS, source_id, content, *narrowed)
+        return JSONResponse(status_code=200, content=content)
 
     except Exception as e:
         logger.error("Security analysis failed: %s", e)
@@ -1201,17 +1209,11 @@ async def security_scan_file(
     if not os.path.realpath(file_path).endswith(".py"):
         raise_invalid_input("file_path", "only Python files (.py) are supported")
 
+    results = await _judged_file_findings(SecurityAnalyzer(), file_path)
     try:
-        analyzer = SecurityAnalyzer()
-        results = await asyncio.to_thread(analyzer.analyze_file, file_path)
-
-        # Group by vulnerability type
-        by_type = {}
+        by_type: Dict[str, list] = {}  # by vulnerability type
         for result in results:
-            vtype = result.vulnerability_type.value
-            if vtype not in by_type:
-                by_type[vtype] = []
-            by_type[vtype].append(result.to_dict())
+            by_type.setdefault(result.vulnerability_type.value, []).append(result.to_dict())
 
         return JSONResponse(
             status_code=200,
@@ -1404,17 +1406,17 @@ async def performance_analyze(
         results = _filter_results_by_severity(results, request.min_severity)
         summary = analyzer.get_summary()
 
-        return JSONResponse(
-            status_code=200,
-            content={
-                "status": "success",
-                "timestamp": datetime.now(tz=timezone.utc).isoformat(),
-                "source_id": source_id,
-                "summary": summary,
-                "findings": [r.to_dict() for r in results],
-                "total_findings": len(results),
-            },
-        )
+        content = {
+            "status": "success",
+            "timestamp": datetime.now(tz=timezone.utc).isoformat(),
+            "source_id": source_id,
+            "summary": summary,
+            "findings": [r.to_dict() for r in results],
+            "total_findings": len(results),
+        }
+        narrowed = (request.exclude_patterns, request.min_severity)
+        await remember_unfiltered(AnalysisSection.PERFORMANCE_FINDINGS, source_id, content, *narrowed)
+        return JSONResponse(status_code=200, content=content)
 
     except Exception as e:
         logger.error("Performance analysis failed: %s", e)
@@ -1442,17 +1444,11 @@ async def performance_scan_file(
     if not os.path.realpath(file_path).endswith(".py"):
         raise_invalid_input("file_path", "only Python files (.py) are supported")
 
+    results = await _judged_file_findings(PerformanceAnalyzer(), file_path)
     try:
-        analyzer = PerformanceAnalyzer()
-        results = await asyncio.to_thread(analyzer.analyze_file, file_path)
-
-        # Group by issue type
-        by_type = {}
+        by_type: Dict[str, list] = {}  # by issue type
         for result in results:
-            itype = result.issue_type.value
-            if itype not in by_type:
-                by_type[itype] = []
-            by_type[itype].append(result.to_dict())
+            by_type.setdefault(result.issue_type.value, []).append(result.to_dict())
 
         return JSONResponse(
             status_code=200,
@@ -1544,23 +1540,22 @@ async def get_performance_score(
         grade = summary["grade"]
         status = _get_performance_status_message(score)
 
-        return JSONResponse(
-            status_code=200,
-            content={
-                "status": "success",
-                "timestamp": datetime.now(tz=timezone.utc).isoformat(),
-                "source_id": source_id,
-                "performance_score": score,
-                "grade": grade,
-                "status_message": status,
-                "total_issues": summary["total_issues"],
-                "critical_issues": summary["critical_issues"],
-                "high_issues": summary["high_issues"],
-                "files_analyzed": summary["files_analyzed"],
-                "severity_breakdown": summary["by_severity"],
-                "top_issues": summary["top_issues"],
-            },
-        )
+        content = {
+            "status": "success",
+            "timestamp": datetime.now(tz=timezone.utc).isoformat(),
+            "source_id": source_id,
+            "performance_score": score,
+            "grade": grade,
+            "status_message": status,
+            "total_issues": summary["total_issues"],
+            "critical_issues": summary["critical_issues"],
+            "high_issues": summary["high_issues"],
+            "files_analyzed": summary["files_analyzed"],
+            "severity_breakdown": summary["by_severity"],
+            "top_issues": summary["top_issues"],
+        }
+        await remember_result(AnalysisSection.PERFORMANCE_SCORE, source_id, content)
+        return JSONResponse(status_code=200, content=content)
 
     except Exception as e:
         logger.error("Performance score calculation failed: %s", e)
@@ -1925,7 +1920,8 @@ async def get_cached_security_score(
             **cached["result"],
             "source_id": source_id,
         }
-    return {"status": "no_data"}
+    kept = await last_finished_answer(prefix, source_id, AnalysisSection.SECURITY_SCORE)  # #20491
+    return kept or {"status": "no_data"}
 
 
 @router.post("/security/score/analyze", response_model=StartTaskResponse)

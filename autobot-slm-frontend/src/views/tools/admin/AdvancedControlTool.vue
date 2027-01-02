@@ -172,7 +172,8 @@ async function onSessionAction(sessionId: string, action: AdvancedControlSession
   if (ok) await loadAll()
 }
 
-function yesNo(v: boolean | undefined): string {
+function yesNo(v: boolean | null | undefined): string {
+  if (v === null) return t('tools.admin.advancedControlTool.unknown')
   return v ? t('tools.admin.advancedControlTool.yes') : t('tools.admin.advancedControlTool.no')
 }
 const formatTime = createDateFormatter({ emptyText: '—' })

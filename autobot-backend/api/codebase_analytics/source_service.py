@@ -16,6 +16,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import SecretType
 from security.secrets_store_reader import secret_log_ref
 from utils.chroma_shared_read import drop_kept_rows
+from utils.last_analysis_results import forget_source
 
 from .source_models import CodeSource, SourceAccess, SourceStatus, SourceType
 from .source_paths import make_clone_path
@@ -162,6 +163,7 @@ async def _clean_up_after_delete(source_id: str, source_name: str) -> None:
     # #24541: again, now the record is gone: an index run may have written since the first purge.
     await _purge_source_index(source_id)
     await _purge_source_graph(source_id, source_name)
+    await forget_source(source_id)  # #20491
     await _propose_run_record_removal(source_id, source_name)
 
 

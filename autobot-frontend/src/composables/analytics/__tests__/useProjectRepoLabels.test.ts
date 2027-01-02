@@ -3,7 +3,7 @@
 // #23167: the analytics page is not a Company OS surface, so the project-label request names the selected company
 // explicitly and is not sent without one.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ref } from 'vue'
+import { nextTick, reactive, ref } from 'vue'
 
 const h = vi.hoisted(() => ({ get: vi.fn(), company: { value: 'co-1' } }))
 vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ get: h.get }) }))
@@ -19,7 +19,7 @@ beforeEach(() => {
     { id: 'p1', name: 'Alpha', code_source_id: 's1' },
     { id: 'p2', name: 'Beta', code_source_id: null },
   ])
-  h.company.value = 'co-1'
+  h.company = reactive({ value: 'co-1' })
 })
 
 describe('useProjectRepoLabels', () => {
@@ -50,5 +50,24 @@ describe('useProjectRepoLabels', () => {
     h.get.mockRejectedValue(new Error('down'))
     await loadProjectRepoMap()
     expect(codeSourceProjectMap.value).toEqual({ s1: 'Alpha' })
+  })
+
+  it('clears the labels of the previous company when another is selected (#24005)', async () => {
+    const { codeSourceProjectMap, loadProjectRepoMap } = useProjectRepoLabels(ref(null))
+    await loadProjectRepoMap()
+    h.company.value = 'co-2'
+    await nextTick()
+    expect(codeSourceProjectMap.value).toEqual({})
+  })
+
+  it('drops an answer that arrives after another company was selected (#24005)', async () => {
+    let answer: (items: unknown) => void = () => {}
+    h.get.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    const { codeSourceProjectMap, loadProjectRepoMap } = useProjectRepoLabels(ref(null))
+    const loading = loadProjectRepoMap()
+    h.company.value = 'co-2'
+    answer([{ id: 'p1', name: 'Alpha', code_source_id: 's1' }])
+    await loading
+    expect(codeSourceProjectMap.value).toEqual({})
   })
 })

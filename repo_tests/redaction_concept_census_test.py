@@ -487,6 +487,12 @@ _VOCABULARY_BASELINE: Dict[str, str] = {
     "autobot-backend/autobot_memory_graph/secrets.py": "enum of valid secret_type values for a graph entity",
     "autobot-backend/code_analysis/src/api_consistency_analyzer.py": "auth keywords read off route decorators",
     "autobot-backend/code_analysis/src/env_analyzer.py": "classifies hardcoded values found in analysed code",
+    "autobot-backend/code_intelligence/security/call_rules.py": (
+        "words in analysed code that make a predictable random value a finding"
+    ),
+    "autobot-backend/code_intelligence/security/secret_rules.py": (
+        "placeholder VALUES in analysed code that are no real password"
+    ),
     "autobot-backend/judges/security_risk_judge.py": "risk keywords in a file path the agent wants to touch",
     "autobot-backend/knowledge/search_quality.py": "query-expansion synonyms and topic keywords",
     "autobot-backend/llc/adapters/claude_code_subscription_adapter.py": "env vars STRIPPED to force subscription mode",

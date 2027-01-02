@@ -17,7 +17,6 @@ from code_intelligence.security import (  # noqa: F401
     OWASP_MAPPING,
     PLACEHOLDER_PATTERNS,
     SECRET_PATTERNS,
-    SQL_INJECTION_PATTERNS,
     WEAK_ENCRYPTION,
     WEAK_HASH_ALGORITHMS,
     SecurityAnalyzer,
@@ -40,7 +39,6 @@ __all__ = [
     "WEAK_ENCRYPTION",
     "PLACEHOLDER_PATTERNS",
     "SECRET_PATTERNS",
-    "SQL_INJECTION_PATTERNS",
     "COMMAND_INJECTION_PATTERNS",
     # Classes
     "SecurityFinding",

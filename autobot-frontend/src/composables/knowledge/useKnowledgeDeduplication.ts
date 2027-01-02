@@ -39,6 +39,8 @@ export interface DuplicateStats {
   total_duplicates: number
   duplicate_groups_found: number
   duplicates: DuplicateGroup[]
+  awaiting_confirmation?: number
+  awaiting_digest?: string | null
   status?: string
   [key: string]: unknown
 }
@@ -55,6 +57,8 @@ export interface OrphanStats {
   total_facts_checked: number
   orphaned_count: number
   orphaned_facts: OrphanedFact[]
+  awaiting_confirmation?: number
+  awaiting_digest?: string | null
   status?: string
   [key: string]: unknown
 }
@@ -62,7 +66,10 @@ export interface OrphanStats {
 interface DeduplicateActionResponse {
   status: string
   deleted_count?: number
-  message?: string
+  message?: string | null
+  not_deleted?: string[]
+  incomplete?: string[]
+  awaiting_confirmation?: number
   [key: string]: unknown
 }
 
@@ -78,6 +85,12 @@ export interface UseKnowledgeDeduplicationReturn {
   cleanupDuplicates: () => Promise<DeduplicateActionResponse>
   cleanupOrphans: () => Promise<DeduplicateActionResponse>
 }
+
+/** The number and digest the scan answered: the delete removes nothing unless they still name today's set. */
+const confirmation = (stats: { awaiting_confirmation?: number; awaiting_digest?: string | null }) => ({
+  confirm_count: stats.awaiting_confirmation ?? 0,
+  confirm_digest: stats.awaiting_digest ?? '',
+})
 
 const DEFAULT_DUPLICATE_STATS: DuplicateStats = {
   total_facts_scanned: 0,
@@ -122,17 +135,17 @@ export function useKnowledgeDeduplication(): UseKnowledgeDeduplicationReturn {
   // Pattern B: POST mutation — actual deduplication
   const cleanupDuplicates = (): Promise<DeduplicateActionResponse> =>
     cleanState.wrap(() =>
-      apiClient.post<DeduplicateActionResponse>(
-        `${getApiBase()}/knowledge-maintenance/deduplicate?dry_run=false`,
-      ),
+      apiClient.call('post', '/api/knowledge-maintenance/deduplicate', {
+        query: { dry_run: false, ...confirmation(duplicateStats.value) },
+      }),
     )
 
   // Pattern B: DELETE mutation — remove orphaned facts
   const cleanupOrphans = (): Promise<DeduplicateActionResponse> =>
     cleanState.wrap(() =>
-      apiClient.delete<DeduplicateActionResponse>(
-        `${getApiBase()}/knowledge-maintenance/orphans?dry_run=false`,
-      ),
+      apiClient.call('delete', '/api/knowledge-maintenance/orphans', {
+        query: { dry_run: false, ...confirmation(orphanStats.value) },
+      }),
     )
 
   return {

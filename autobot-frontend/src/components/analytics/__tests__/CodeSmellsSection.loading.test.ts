@@ -14,7 +14,7 @@ import en from '@/i18n/locales/en.json'
 import CodeSmellsSection from '../CodeSmellsSection.vue'
 
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
-const EmptyState = { props: ['message'], template: '<div class="empty-state">{{ message }}</div>' }
+const EmptyState = { props: ['message', 'description'], template: '<div class="empty-state">{{ message }}{{ description }}</div>' }
 const SMELL = { severity: 'high', description: 'too long', file_path: 'a.py', line_number: 3, smell_type: 'long_function' }
 
 const mountIt = (props: Record<string, unknown> = {}) =>
@@ -36,19 +36,19 @@ describe('CodeSmellsSection loading behaviour (#21784)', () => {
   it('the export buttons are enabled when idle', () => {
     const buttons = exportButtons(mountIt())
     expect(buttons).toHaveLength(2)
-    expect(buttons.every((b) => b.attributes('disabled') === undefined)).toBe(true)
+    expect(buttons.every((b) => b.attributes('aria-disabled') === undefined)).toBe(true)
   })
 
   it('the export buttons are disabled while a load is in flight', () => {
     const buttons = exportButtons(mountIt({ loading: true }))
     expect(buttons).toHaveLength(2)
-    expect(buttons.every((b) => b.attributes('disabled') !== undefined)).toBe(true)
+    expect(buttons.every((b) => b.attributes('aria-disabled') === 'true')).toBe(true)
   })
 
   it('the previous category rows are not shown, nor exportable, while the next category loads', () => {
     const w = mountIt({ loading: true, stale: true })
     expect(w.find('.section-content').exists()).toBe(false)
-    expect(exportButtons(w)).toHaveLength(0)
+    expect(exportButtons(w).every((b) => b.attributes('aria-disabled') === 'true')).toBe(true)
     expect(w.find('.empty-state').exists()).toBe(false)
   })
 

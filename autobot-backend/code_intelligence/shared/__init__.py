@@ -38,6 +38,7 @@ from code_intelligence.shared.file_cache import (
     get_python_files,
     invalidate_file_cache,
 )
+from code_intelligence.shared.line_index import LineIndex
 
 # Issue #686: Scoring utilities for consistent score calculation
 from code_intelligence.shared.scoring import (
@@ -52,6 +53,7 @@ from code_intelligence.shared.scoring import (
 )
 
 __all__ = [
+    "LineIndex",
     # Analyzer skeleton (Issue #12660)
     "BaseCodeAnalyzer",
     "DEFAULT_EXCLUDE_PATTERNS",

@@ -163,10 +163,10 @@ async function handleScan() {
 
 .btn-primary {
   padding: var(--spacing-2) var(--spacing-4);
-  background: var(--color-info-dark);
+  background: var(--color-primary);
   border: none;
   border-radius: var(--radius-md);
-  color: white;
+  color: var(--text-on-primary);
   cursor: pointer;
   display: flex;
   align-items: center;

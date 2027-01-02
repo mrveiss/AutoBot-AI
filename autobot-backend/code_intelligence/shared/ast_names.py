@@ -28,6 +28,12 @@ def get_call_name(node: ast.Call) -> str | None:
     return None
 
 
+def is_enum_class(node: ast.ClassDef) -> bool:
+    """True when a base is named like an enum or a flag; its members name kinds."""
+    bases = (base.attr if isinstance(base, ast.Attribute) else getattr(base, "id", "") for base in node.bases)
+    return any(base.endswith(("Enum", "Flag")) for base in bases)
+
+
 def get_source_segment(source_lines: List[str], start: int, end: int) -> str:
     """Source of lines *start* to *end* (1-based, inclusive), or ``""`` when out of range."""
     try:

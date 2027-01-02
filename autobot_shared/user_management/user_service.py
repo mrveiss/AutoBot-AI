@@ -118,6 +118,11 @@ class UserService(UserLifecycleMixin, UserAccessMixin):
         if role_ids:
             await self._assign_roles(user.id, role_ids)
 
+    async def _with_roles_loaded(self, user: UserCore) -> UserCore:
+        """*user*, read again with its roles; no tenant filter, as its organization may differ from the context's."""
+        query = self._user_with_roles().where(self.user_model.id == user.id)
+        return (await self.session.execute(query)).scalar_one()
+
     async def create_user(
         self,
         email: str,
@@ -128,7 +133,7 @@ class UserService(UserLifecycleMixin, UserAccessMixin):
         is_platform_admin: bool = False,
         role_ids: list[uuid.UUID] | None = None,
     ) -> UserCore:
-        """Create a user; *org_id* defaults to the tenant context's.
+        """Create a user; *org_id* defaults to the tenant context's. The returned row has its roles loaded (#24622).
 
         A user created without *password* cannot log in with one.
 
@@ -149,7 +154,7 @@ class UserService(UserLifecycleMixin, UserAccessMixin):
         await self._persist_user(user, role_ids, email, username)
         await self._log_user_creation(user, email, username, effective_org_id, is_platform_admin)
         logger.info("Created user: %s (id=%s)", username, user.id)
-        return user
+        return await self._with_roles_loaded(user)
 
     # -------------------------------------------------------------------------
     # Listing

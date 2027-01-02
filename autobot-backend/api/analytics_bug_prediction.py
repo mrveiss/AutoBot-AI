@@ -68,6 +68,7 @@ from constants.threshold_constants import TimingConstants
 from tasks.analytics_tasks import run_bug_prediction_analysis
 from utils.celery_task_status import get_latest_task_result, known_task_status_or_404, store_latest_task_id
 from utils.io_executor import run_in_analytics_executor
+from utils.last_analysis_results import AnalysisSection
 
 logger = get_logger(__name__)
 
@@ -87,8 +88,7 @@ _BATCH_SIZE = 50
 # Performance optimization: O(1) lookup for control flow keywords (Issue #326)
 CONTROL_FLOW_KEYWORDS = {"if ", "elif ", "else:", "try:", "except:", "for ", "while "}
 
-# Issue #380: Module-level tuple for function definition prefixes
-_FUNCTION_DEF_PREFIXES = ("def ", "async def ")
+_FUNCTION_DEF_PREFIXES = ("def ", "async def ")  # Issue #380
 
 
 def _build_file_risk_dict(
@@ -809,7 +809,7 @@ def _build_analysis_result(
 )
 async def get_cached_bug_prediction(source_id: SourceIdQuery):
     """Return the latest completed bug prediction result of ONE source (#1540, #18030)."""
-    return await cached_task_result(_REDIS_PREFIX, source_id)
+    return await cached_task_result(_REDIS_PREFIX, source_id, AnalysisSection.BUG_PREDICTION)
 
 
 @router.post("/analyze", response_model=BugPredictionAnalyzeResponse, dependencies=_SOURCE_ACCESS)

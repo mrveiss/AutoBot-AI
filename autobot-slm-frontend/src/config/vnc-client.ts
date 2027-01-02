@@ -4,43 +4,57 @@
 // Author: mrveiss
 
 /**
- * noVNC client URL and connect-probe settings for the fleet noVNC tool (#22144).
+ * How the fleet noVNC tool reaches a desktop (#22144).
  *
- * The URL scheme and authority come from the websocket_url the SLM API returns
- * for a fleet endpoint; only the client page path and query are configured here.
+ * The SLM relays a desktop on its own origin and lists only the relay's path, so the browser learns no node
+ * address. The relay takes the sign-in from the `bearer` subprotocol alone: an address ends up in access logs.
  */
 
-import { getEnvPositiveInt, getEnvRootPath } from '@autobot/ui'
+import { getEnvPositiveInt } from '@autobot/ui'
+import type { VncClientClass } from '@autobot/vnc'
+import { readSlmToken } from '@/utils/authStorage'
 
-/** Path of the noVNC client page on a websockify host. */
-export const VNC_CLIENT_PATH: string = getEnvRootPath(import.meta.env, 'VITE_VNC_CLIENT_PATH', '/vnc.html')
+/** The relay's default wait for a node (`AUTOBOT_VNC_PROXY_CONNECT_TIMEOUT_S`), after which it says so (ms). */
+export const VNC_RELAY_CONNECT_TIMEOUT_MS = 10_000
+/** What the page waits on top of that, for the relay's answer and the desktop's handshake (ms). */
+const VNC_CONNECT_MARGIN_MS = 5_000
 
-/** Query string that makes the embedded client connect and fit on load. */
-export const VNC_CLIENT_QUERY: string = import.meta.env.VITE_VNC_CLIENT_QUERY || 'autoconnect=true&resize=scale'
+/** How long the tool waits for a desktop to appear (ms): longer than the relay, whose answer it shows. */
+export const VNC_CONNECT_TIMEOUT_MS: number = getEnvPositiveInt(
+  import.meta.env,
+  'VITE_VNC_CONNECT_TIMEOUT_MS',
+  VNC_RELAY_CONNECT_TIMEOUT_MS + VNC_CONNECT_MARGIN_MS,
+)
 
-/** How long a connect probe waits for the endpoint's websocket to open (ms). */
-export const VNC_CONNECT_TIMEOUT_MS: number = getEnvPositiveInt(import.meta.env, 'VITE_VNC_CONNECT_TIMEOUT_MS', 8000)
-
-const WS_TO_HTTP: Record<string, string> = { 'wss:': 'https:', 'ws:': 'http:' }
-
-/** noVNC client page URL on the same host as an endpoint's websocket URL. */
-export function vncClientUrlFromWebsocket(websocketUrl: string): string {
-  const ws = new URL(websocketUrl)
-  const scheme = WS_TO_HTTP[ws.protocol]
-  if (!scheme) throw new Error(`Unsupported VNC websocket scheme: ${ws.protocol}`)
-  return `${scheme}//${ws.host}${VNC_CLIENT_PATH}?${VNC_CLIENT_QUERY}`
+/** The full address of the relay path the SLM returned, on the origin this page came from. */
+export function vncSocketUrl(path: string): string {
+  const url = new URL(path, window.location.href)
+  url.protocol = url.protocol.replace('http', 'ws')
+  return url.href
 }
 
-/** Open the endpoint's websocket for real; resolves once it is open, rejects on error or timeout. */
-export function probeVncWebsocket(
-  websocketUrl: string,
-  timeoutMs: number = VNC_CONNECT_TIMEOUT_MS,
-  factory: (url: string) => WebSocket = (url) => new WebSocket(url),
-): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    const socket = factory(websocketUrl)
-    const timer = setTimeout(() => { socket.close(); reject(new Error('timeout')) }, timeoutMs)
-    socket.onopen = () => { clearTimeout(timer); socket.close(); resolve() }
-    socket.onerror = () => { clearTimeout(timer); reject(new Error('connection failed')) }
-  })
+/** Opens the SLM's relay to a desktop, signed in. Without a sign-in the relay answers with its own refusal. */
+export function openVncSocket(path: string): WebSocket {
+  const token = readSlmToken()
+  return token ? new WebSocket(vncSocketUrl(path), ['bearer', token]) : new WebSocket(vncSocketUrl(path))
+}
+
+/** noVNC's client, loaded when the first desktop is opened. */
+export async function loadVncClient(): Promise<VncClientClass> {
+  return (await import('@novnc/novnc')).default
+}
+
+/** Translation keys for the relay's close codes (`api/vnc_proxy.py`). */
+const CLOSED_TEXT: Record<number, string> = {
+  4001: 'tools.admin.noVNCTool.closedSignIn',
+  4003: 'tools.admin.noVNCTool.closedForbidden',
+  4404: 'tools.admin.noVNCTool.closedNotFound',
+  1011: 'tools.admin.noVNCTool.closedUnreachable',
+  1013: 'tools.admin.noVNCTool.closedSessionUnchecked',
+}
+
+/** What to tell the user about a closed connection; *wasConnected* tells an ended session from a failed one. */
+export function closedTextKey(code: number | null, wasConnected: boolean): string {
+  const known = code === null ? undefined : CLOSED_TEXT[code]
+  return known ?? (wasConnected ? 'tools.admin.noVNCTool.connectionLost' : 'tools.admin.noVNCTool.connectFailed')
 }

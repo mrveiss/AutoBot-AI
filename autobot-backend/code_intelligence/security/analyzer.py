@@ -9,26 +9,40 @@ Issue #712: Extracted from security_analyzer.py for modularity.
 Issue #554: Includes semantic analysis via ChromaDB/Redis/LLM infrastructure.
 """
 
-import re
-from typing import Any, Callable, Dict, List
+from typing import Any, Dict, FrozenSet, Iterable, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import Severity
 from code_intelligence.shared.analysis_base import SIMILARITY_MEDIUM, BaseCodeAnalyzer
+from code_intelligence.shared.suppression import SECRET_RULE, SECURITY_RULE
 
-from ..shared.line_index import LineIndex
 from .ast_visitor import SecurityASTVisitor
-from .constants import (
-    OWASP_MAPPING,
-    PLACEHOLDER_PATTERNS,
-    WEAK_ENCRYPTION,
-    SecuritySeverity,
-    VulnerabilityType,
-)
+from .constants import VulnerabilityType
 from .finding import SecurityFinding
-from .patterns import SECRET_PATTERNS, SQL_INJECTION_PATTERNS
 
 logger = get_logger(__name__)
+
+_SECRET_TYPES = frozenset(
+    {
+        VulnerabilityType.HARDCODED_SECRET,
+        VulnerabilityType.HARDCODED_PASSWORD,
+        VulnerabilityType.HARDCODED_API_KEY,
+        VulnerabilityType.HARDCODED_TOKEN,
+        VulnerabilityType.JWT_WEAK_SECRET,
+    }
+)
+# Bandit numbers of the same checks; Ruff writes them with an ``S``.
+_BANDIT_CODES = {
+    **{vuln_type: (105, 106, 107) for vuln_type in _SECRET_TYPES},
+    VulnerabilityType.SQL_INJECTION: (608,),
+    VulnerabilityType.COMMAND_INJECTION: (102, 307, 602, 604, 605, 607),
+    VulnerabilityType.WEAK_HASH_ALGORITHM: (303, 324),
+    VulnerabilityType.WEAK_ENCRYPTION: (304, 413),
+    VulnerabilityType.INSECURE_RANDOM: (311,),
+    VulnerabilityType.PICKLE_USAGE: (301, 403),
+    VulnerabilityType.YAML_LOAD_UNSAFE: (506,),
+    VulnerabilityType.DEBUG_MODE_ENABLED: (201,),
+}
 
 
 class SecurityAnalyzer(BaseCodeAnalyzer):
@@ -38,185 +52,29 @@ class SecurityAnalyzer(BaseCodeAnalyzer):
     Issue #554: Now includes optional semantic analysis via ChromaDB/Redis/LLM
     infrastructure for detecting semantically similar security vulnerabilities.
     Issue #12660: The scan/cache skeleton (``__init__``, ``analyze_file``,
-    ``analyze_directory``, ``analyze_directory_async``, ``_regex_analysis``,
+    ``analyze_directory``, ``analyze_directory_async``,
     ``_should_exclude``, ``cache_analysis_results``, ``get_cached_analysis``)
     now lives in ``BaseCodeAnalyzer``; this class only provides the AST
-    visitor, the security-specific ``_check_*`` regex checkers, and the
-    security-shaped summary/report methods.
+    visitor, the suppression codes, and the security-shaped summary/report methods.
     """
 
     AST_VISITOR_CLASS = SecurityASTVisitor
     SEMANTIC_COLLECTION_NAME = "security_analysis_vectors"
     CACHE_PREFIX = "security_analysis"
 
-    def _check_hardcoded_secrets(self, file_path: str, content: str, lines: List[str]) -> List[SecurityFinding]:
-        """Check for hardcoded secrets."""
-        # #12866: build the offset->line map ONCE per file. The previous
-        # per-match `content[:start].count("\n")` was O(n*m) and held the
-        # GIL in C for the whole scan.
-        _line_index = LineIndex(content)
-        findings: List[SecurityFinding] = []
+    def _suppression_codes(self, finding: SecurityFinding) -> FrozenSet[str]:
+        """A security rule obeys ``# nosec`` and ``# noqa`` with its Bandit/Ruff code."""
+        bandit = _BANDIT_CODES.get(finding.vulnerability_type, ())
+        codes = {SECURITY_RULE, *(f"B{number}" for number in bandit), *(f"S{number}" for number in bandit)}
+        if finding.vulnerability_type in _SECRET_TYPES:
+            codes.add(SECRET_RULE)
+        return frozenset(codes)
 
-        for pattern, vuln_type, cwe_id in SECRET_PATTERNS:
-            for match in re.finditer(pattern, content):
-                line_num = _line_index.line_of(match.start())
-                code = lines[line_num - 1] if line_num <= len(lines) else ""
-
-                if "os.getenv" in code or "os.environ" in code:
-                    continue
-                if any(p in match.group().lower() for p in PLACEHOLDER_PATTERNS):
-                    continue
-
-                findings.append(
-                    SecurityFinding(
-                        vulnerability_type=vuln_type,
-                        severity=SecuritySeverity.HIGH,
-                        file_path=file_path,
-                        line_start=line_num,
-                        line_end=line_num,
-                        description="Potential hardcoded credential detected",
-                        recommendation="Use environment variables or secrets manager",
-                        owasp_category=OWASP_MAPPING[vuln_type],
-                        cwe_id=cwe_id,
-                        current_code=code.strip(),
-                        secure_alternative="os.getenv('SECRET_NAME') or use secrets manager",
-                        confidence=0.8,
-                        false_positive_risk="medium",
-                    )
-                )
-
-        return findings
-
-    def _check_sql_injection(self, file_path: str, content: str, lines: List[str]) -> List[SecurityFinding]:
-        """Check for SQL injection patterns."""
-        # #12866: build the offset->line map ONCE per file. The previous
-        # per-match `content[:start].count("\n")` was O(n*m) and held the
-        # GIL in C for the whole scan.
-        _line_index = LineIndex(content)
-        findings: List[SecurityFinding] = []
-
-        for pattern, description in SQL_INJECTION_PATTERNS:
-            for match in re.finditer(pattern, content, re.IGNORECASE):
-                line_num = _line_index.line_of(match.start())
-                code = lines[line_num - 1] if line_num <= len(lines) else ""
-
-                findings.append(
-                    SecurityFinding(
-                        vulnerability_type=VulnerabilityType.SQL_INJECTION,
-                        severity=SecuritySeverity.CRITICAL,
-                        file_path=file_path,
-                        line_start=line_num,
-                        line_end=line_num,
-                        description=f"Potential SQL injection: {description}",
-                        recommendation="Use parameterized queries",
-                        owasp_category=OWASP_MAPPING[VulnerabilityType.SQL_INJECTION],
-                        cwe_id="CWE-89",
-                        current_code=code.strip(),
-                        secure_alternative='cursor.execute("SELECT * FROM users WHERE id = ?", (user_id,))',
-                        confidence=0.85,
-                    )
-                )
-
-        return findings
-
-    def _check_path_traversal(self, file_path: str, content: str, lines: List[str]) -> List[SecurityFinding]:
-        """Check for path traversal vulnerabilities."""
-        # #12866: build the offset->line map ONCE per file. The previous
-        # per-match `content[:start].count("\n")` was O(n*m) and held the
-        # GIL in C for the whole scan.
-        _line_index = LineIndex(content)
-        findings: List[SecurityFinding] = []
-        path_traversal_pattern = r'open\s*\(\s*[^)]*\+[^)]*\)|open\s*\(\s*f["\']'
-
-        for match in re.finditer(path_traversal_pattern, content):
-            line_num = _line_index.line_of(match.start())
-            code = lines[line_num - 1] if line_num <= len(lines) else ""
-
-            context_start = max(0, line_num - 3)
-            context_end = min(len(lines), line_num + 1)
-            context = "\n".join(lines[context_start:context_end])
-            if "os.path.abspath" in context or "secure" in context.lower():
-                continue
-
-            findings.append(
-                SecurityFinding(
-                    vulnerability_type=VulnerabilityType.PATH_TRAVERSAL,
-                    severity=SecuritySeverity.HIGH,
-                    file_path=file_path,
-                    line_start=line_num,
-                    line_end=line_num,
-                    description="Potential path traversal vulnerability",
-                    recommendation="Validate and sanitize file paths",
-                    owasp_category=OWASP_MAPPING[VulnerabilityType.PATH_TRAVERSAL],
-                    cwe_id="CWE-22",
-                    current_code=code.strip(),
-                    secure_alternative="os.path.abspath() and check against allowed directory",
-                    confidence=0.7,
-                    false_positive_risk="medium",
-                )
-            )
-
-        return findings
-
-    # Issue #12362: Map import-statement module names to the WEAK_ENCRYPTION
-    # constants.py key. WEAK_ENCRYPTION was already defined (des/3des/rc4/
-    # blowfish -> message/CWE) but never wired to a check — mirrors the
-    # legacy code_analysis.src.security_analyzer's "insecure_crypto" category
-    # (that analyzer's regex flagged bare `DES|RC4|MD4` substrings; this
-    # scopes detection to actual cipher-module imports for lower noise).
-    _WEAK_ENCRYPTION_IMPORT_PATTERN = re.compile(
-        r"(?:from\s+Crypto\.Cipher\s+import\s+(?P<from_name>DES3|DES|ARC4|Blowfish)\b"
-        r"|Crypto\.Cipher\.(?P<attr_name>DES3|DES|ARC4|Blowfish)\b)"
-    )
-    _WEAK_ENCRYPTION_MODULE_TO_KEY = {
-        "DES3": "3des",
-        "DES": "des",
-        "ARC4": "rc4",
-        "Blowfish": "blowfish",
-    }
-
-    def _check_weak_encryption(self, file_path: str, content: str, lines: List[str]) -> List[SecurityFinding]:
-        """Check for weak/broken symmetric encryption algorithm usage."""
-        # #12866: build the offset->line map ONCE per file. The previous
-        # per-match `content[:start].count("\n")` was O(n*m) and held the
-        # GIL in C for the whole scan.
-        _line_index = LineIndex(content)
-        findings: List[SecurityFinding] = []
-
-        for match in self._WEAK_ENCRYPTION_IMPORT_PATTERN.finditer(content):
-            module_name = match.group("from_name") or match.group("attr_name")
-            key = self._WEAK_ENCRYPTION_MODULE_TO_KEY[module_name]
-            msg, cwe_id = WEAK_ENCRYPTION[key]
-            line_num = _line_index.line_of(match.start())
-            code = lines[line_num - 1] if line_num <= len(lines) else ""
-
-            findings.append(
-                SecurityFinding(
-                    vulnerability_type=VulnerabilityType.WEAK_ENCRYPTION,
-                    severity=SecuritySeverity.HIGH,
-                    file_path=file_path,
-                    line_start=line_num,
-                    line_end=line_num,
-                    description=f"Weak encryption algorithm: {module_name}. {msg}",
-                    recommendation="Use AES-256-GCM via cryptography.hazmat.primitives.ciphers",
-                    owasp_category=OWASP_MAPPING[VulnerabilityType.WEAK_ENCRYPTION],
-                    cwe_id=cwe_id,
-                    current_code=code.strip(),
-                    secure_alternative="from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes",
-                    confidence=0.85,
-                )
-            )
-
-        return findings
-
-    def _get_checkers(self) -> List[Callable[[str, str, List[str]], List[SecurityFinding]]]:
-        """Ordered regex checkers run by ``BaseCodeAnalyzer._regex_analysis``."""
-        return [
-            self._check_hardcoded_secrets,
-            self._check_sql_injection,
-            self._check_path_traversal,
-            self._check_weak_encryption,
-        ]
+    def _suppression_lines(self, finding: SecurityFinding) -> Iterable[int]:
+        """A finding about a whole handler is suppressed at its first line only."""
+        if finding.vulnerability_type == VulnerabilityType.MISSING_INPUT_VALIDATION:
+            return (finding.line_start,)
+        return super()._suppression_lines(finding)
 
     def get_summary(self) -> Dict[str, Any]:
         """Get summary of security findings."""
@@ -256,6 +114,8 @@ class SecurityAnalyzer(BaseCodeAnalyzer):
             "high_issues": high_count,
             "files_analyzed": files_analyzed,
             "files_with_issues": len(set(f.file_path for f in self.results)),
+            "suppressed_findings": getattr(self.results, "suppressed_findings", 0),
+            "files_not_analysed": getattr(self.results, "files_not_analysed", 0),
         }
 
     def _get_risk_level(self, score: int) -> str:

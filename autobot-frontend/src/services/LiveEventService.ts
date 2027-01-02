@@ -33,7 +33,8 @@ export interface LiveEvent {
   type: 'live_event'
   channel: string
   event_type: string
-  event_id: number
+  /** Absent when the server delivered the event without knowing its number. */
+  event_id?: number
   payload: Record<string, unknown>
 }
 
@@ -261,7 +262,7 @@ class LiveEventService {
     // #14818: advance the marker before dispatch. Guard against going backwards
     // — a replayed batch must never lower the high-water mark.
     const previous = this.lastEventIds.get(event.channel)
-    if (previous === undefined || event.event_id > previous) {
+    if (event.event_id !== undefined && (previous === undefined || event.event_id > previous)) {
       this.lastEventIds.set(event.channel, event.event_id)
     }
 

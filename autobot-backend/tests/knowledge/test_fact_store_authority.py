@@ -130,9 +130,14 @@ async def test_every_redis_key_is_rebuilt_from_the_rows():
     """Rule 2, executable: the projection is reconstructible, so losing it is cheap."""
     kb = FactsFakeKB()
     projected = []
+    rows = {"a": ("first", {"category": "one"}), "b": ("second", {"category": "two"})}
 
-    async def _project(fact_id, content, metadata):
+    async def _project(_kb, fact_id, content, metadata):
         projected.append((fact_id, content, metadata.get("category")))
+
+    async def _while_stored(fact_id, then):
+        await then(*rows[fact_id])
+        return True
 
     async def _batches(batch_size=500):  # noqa: ARG001 - signature parity with fact_store
         yield [
@@ -142,11 +147,12 @@ async def test_every_redis_key_is_rebuilt_from_the_rows():
 
     with (
         patch("knowledge.fact_store.iter_facts", new=_batches),
-        patch.object(facts_module.FactsMixin, "_project_fact_to_redis", new=AsyncMock(side_effect=_project)),
+        patch("knowledge.fact_store.while_stored", new=_while_stored),
+        patch("knowledge.fact_projection.add_missing_projection", new=AsyncMock(side_effect=_project)),
     ):
         result = await kb.rebuild_fact_projections()
 
-    assert result == {"status": "success", "rebuilt": 2}
+    assert result == {"status": "success", "rebuilt": 2, "failed": 0}
     assert projected == [("a", "first", "one"), ("b", "second", "two")]
 
 
@@ -190,6 +196,8 @@ async def test_a_concurrent_delete_is_not_counted_twice():
     with (
         patch("knowledge.fact_projection.asyncio.to_thread", side_effect=_passthrough),
         patch("knowledge.fact_store.delete_fact", new=AsyncMock(return_value=False)),
+        patch("knowledge.fact_store.load_fact", new=AsyncMock(return_value=None)),
+        patch("knowledge.fact_store.while_stored", new=AsyncMock(return_value=False)),
         patch.object(
             facts_module.FactsMixin,
             "_read_fact_for_write",

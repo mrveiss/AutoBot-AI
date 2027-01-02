@@ -3029,8 +3029,7 @@
               + groups['database'] | default([])) | unique
              | map('extract', hostvars, 'node_cert_report') | select('defined') | list }}
         node_ca_lines: >-
-          {{ (groups['slm_server'] | default([]) + groups['infrastructure'] | default([])
-              + groups['database'] | default([])) | unique
+          {{ (groups['slm_server'] | default([]) + groups['infrastructure'] | default([]) + groups['database'] | default([])) | unique
              | map('extract', hostvars, 'node_ca_report') | select('defined') | list }}
         redis_address_lines: >-
           {{ (groups['all'] | default([]) | map('extract', hostvars, 'fleet_redis_problem') | select('defined')
@@ -3060,6 +3059,7 @@
           - "  Fleet CA: {{ node_ca_lines | default([]) | join(' | ') or 'not looked at' }}"
           - "  SLM signing key: {{ slm_service_key_lines | default([]) | join(' | ') or 'not looked at' }}"
           - "  Venv recovery: {{ groups['all'] | default([]) | map('extract', hostvars, 'venv_recover_errors') | select('defined') | flatten | join(' | ') or 'no failure recorded' }}"
+          - "  SLM access to user tables: {{ groups['backend'] | default([]) | map('extract', hostvars, 'slm_access_report') | select('defined') | join(' | ') or 'nothing missing was reported' }}"
           - "  GPU torch: {{ groups['backend'] | default([]) | map('extract', hostvars, 'gpu_torch_report') | select('defined') | join(' | ') or 'nothing to report' }}"
           - "  Speech packages: {{ groups['infrastructure'] | default([]) | map('extract', hostvars, 'tts_packages_report') | select('defined') | join(' | ') or 'not looked at' }}"
           - "  Grafana dashboards: {% for host in (groups['slm_server'] | default([]) + groups['monitoring_vm'] | default([])) | unique %}{{ hostvars[host].grafana_dashboards_report | default(host ~ ': not looked at') }}{{ ' | ' if not loop.last else '' }}{% else %}not looked at{% endfor %}"

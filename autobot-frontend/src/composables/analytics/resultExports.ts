@@ -23,6 +23,12 @@ import type { CodeHealthScore, CodeSuggestion, QualityScore } from '@/composable
 
 export type FindingsList = 'security' | 'performance' | 'redis'
 
+export const FINDINGS_LIST_LABELS: Record<FindingsList, string> = {
+  security: 'analytics.codebase.intelligence.securityFindings',
+  performance: 'analytics.codebase.intelligence.performanceIssues',
+  redis: 'analytics.codebase.intelligence.redisOptimizations',
+}
+
 export type AnyFinding = SecurityFindingDetail | PerformanceFindingDetail | RedisOptimization
 
 /** What one findings run said about itself. */
@@ -32,6 +38,8 @@ export interface FindingsRunMeta {
   /** How many findings the run says it found; the file holds `held` of them. */
   found?: number
   files_analyzed?: number
+  /** The one file a "Scan File" run read; absent for a run over the whole source. */
+  file?: string
   /** The last run of this list failed; `ran_at` and the rows are then those of an earlier one. */
   failed?: boolean
 }

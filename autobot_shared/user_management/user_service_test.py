@@ -134,6 +134,7 @@ async def test_create_user_does_not_apply_the_username_pattern(name):
     svc._check_duplicate_user = AsyncMock()
     svc._persist_user = AsyncMock()
     svc._log_user_creation = AsyncMock()
+    svc._with_roles_loaded = AsyncMock()
     await svc.create_user(email="a@example.com", username=name)
     svc._persist_user.assert_awaited_once()
 

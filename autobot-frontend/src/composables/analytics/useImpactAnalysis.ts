@@ -104,8 +104,11 @@ export function useImpactAnalysis({ withSourceId }: UseImpactAnalysisOptions) {
 
     loading.value = true
     error.value = null
-    result.value = null
-    lastRun.value = null
+    // #24631: a re-run of the same walk keeps its last answer; another node's does not stand in for it.
+    if (lastRun.value?.node_id !== id || lastRun.value.source_id !== sourceId) {
+      result.value = null
+      lastRun.value = null
+    }
 
     try {
       const depth = maxDepth !== undefined ? { max_depth: maxDepth } : {}

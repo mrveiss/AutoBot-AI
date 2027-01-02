@@ -38,7 +38,11 @@ Pure YAML inspection — no Ansible runtime needed.
 
 from pathlib import Path
 
+import jinja2
 import yaml
+
+from autobot_shared import postgres_identity
+from migrations import slm_access
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 ANSIBLE_ROOT = REPO_ROOT / "autobot-slm-backend" / "ansible"
@@ -215,6 +219,38 @@ def test_shared_migration_sequence_is_ordered():
     assert (
         backup_idx < baseline_idx < upgrade_idx
     ), "migrate_backend_db.yml: must run backup -> baseline -> upgrade head in order"
+
+
+def test_the_slm_gets_its_table_rights_after_the_upgrade_and_a_missing_one_is_told():
+    """Only then do the tables exist, and both playbooks run the sequence, a first install too."""
+    tasks = yaml.safe_load(MIGRATE_TASKS.read_text(encoding="utf-8"))
+    texts = [_task_text(task) for task in tasks]
+    upgrade = next(i for i, text in enumerate(texts) if "upgrade head" in text)
+    grant = next(i for i, text in enumerate(texts) if "-m migrations.slm_access" in text)
+    assert upgrade < grant
+    kept, told = tasks[grant + 1], tasks[grant + 2]
+    assert all(tasks[grant]["register"] in task["when"] for task in (kept, told))
+    assert "slm_access_report" in kept["ansible.builtin.set_fact"]
+    assert "slm_access_report" in told["ansible.builtin.debug"]["msg"]
+
+
+def test_an_slm_role_of_another_name_gets_the_rights_and_an_unknown_one_reaches_the_summary():
+    """The name was not passed on: a server with another one ended with "nothing to grant" and told nobody."""
+    grant, kept = _slm_access_tasks()
+    named = jinja2.Template(grant["environment"]["SLM_POSTGRES_USER"])
+    assert named.render(db_user="slm_other") == "slm_other"
+    assert named.render() == postgres_identity.SLM_DB_ROLE
+    for code in (slm_access.EXIT_INCOMPLETE, slm_access.EXIT_NO_SLM_ROLE):
+        assert str(code) in grant["failed_when"] and str(code) in kept["when"]
+    summary = next(task for _, task in _playbook_tasks(UPDATE_PLAYBOOK) if task.get("name") == "Display update summary")
+    assert any("'slm_access_report'" in line for line in summary["debug"]["msg"])
+
+
+def _slm_access_tasks() -> tuple[dict, dict]:
+    """The task that grants the SLM's rights, and the one that keeps its findings for the summary."""
+    tasks = yaml.safe_load(MIGRATE_TASKS.read_text(encoding="utf-8"))
+    grant = next(i for i, task in enumerate(tasks) if "-m migrations.slm_access" in _task_text(task))
+    return tasks[grant], tasks[grant + 1]
 
 
 # --- #10045: fail-closed backup contract --------------------------------------

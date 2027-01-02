@@ -202,7 +202,7 @@
           <span class="status-label">{{ t('advancedControl.streaming.capVncAvailable') }}</span>
         </div>
         <div class="status-card">
-          <span class="status-value">{{ streamingCapabilities.novnc_available ? t('common.yes') : t('common.no') }}</span>
+          <span class="status-value">{{ healthLabel(streamingCapabilities.novnc_available) }}</span>
           <span class="status-label">{{ t('advancedControl.streaming.capNovncAvailable') }}</span>
         </div>
         <div class="status-card">

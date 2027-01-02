@@ -8,10 +8,13 @@ SecurityFinding dataclass for security analysis results.
 Issue #712: Extracted from security_analyzer.py for modularity.
 """
 
+import ast
 from dataclasses import dataclass, field
 from typing import Any, Dict, List
 
-from .constants import SecuritySeverity, VulnerabilityType
+from code_intelligence.shared.ast_names import get_source_segment
+
+from .constants import OWASP_MAPPING, SecuritySeverity, VulnerabilityType
 
 
 @dataclass
@@ -51,3 +54,33 @@ class SecurityFinding:
             "false_positive_risk": self.false_positive_risk,
             "references": self.references,
         }
+
+
+def build_security_finding(
+    file_path: str,
+    lines: List[str],
+    node: ast.AST,
+    vuln_type: VulnerabilityType,
+    severity: SecuritySeverity,
+    description: str,
+    recommendation: str,
+    cwe_id: str,
+    confidence: float,
+    **extra: Any,
+) -> SecurityFinding:
+    """A finding located at *node*."""
+    end = node.end_lineno or node.lineno
+    extra.setdefault("current_code", get_source_segment(lines, node.lineno, node.lineno).strip())
+    return SecurityFinding(
+        vulnerability_type=vuln_type,
+        severity=severity,
+        file_path=file_path,
+        line_start=node.lineno,
+        line_end=end,
+        description=description,
+        recommendation=recommendation,
+        owasp_category=OWASP_MAPPING[vuln_type],
+        cwe_id=cwe_id,
+        confidence=confidence,
+        **extra,
+    )

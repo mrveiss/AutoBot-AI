@@ -161,6 +161,19 @@ describe('the log of a service', () => {
     expect(wrapper.text()).toContain('Page 2 of 2')
   })
 
+  it('tells a time of the line itself from one of a line before it, and from none', async () => {
+    const timestamp = '2026-07-23T10:00:00Z'
+    answerLog = (query) => logOf(query, { total: 3, entries: [
+      { line_number: 3, timestamp, timestamp_inherited: true, severity: null, message: 'a traceback line' },
+      { line_number: 2, timestamp, timestamp_inherited: false, severity: 'ERROR', message: 'the failure' },
+      { line_number: 1, timestamp: null, timestamp_inherited: false, severity: null, message: 'the first line' },
+    ] })
+    await choose(L.node, 'n-core')
+    const times = wrapper.get('[data-testid="app-log-entries"]').findAll('tbody tr').map((row) => row.get('td').text())
+    expect(times[1]).toMatch(/\d/)
+    expect(times).toEqual([`after ${times[1]}`, times[1], '—'])
+  })
+
   it('without a file to read says that, not that nothing was logged', async () => {
     answerLog = (query) => logOf(query, { entries: [], total: 0, log_available: false })
     await choose(L.node, 'n-core')

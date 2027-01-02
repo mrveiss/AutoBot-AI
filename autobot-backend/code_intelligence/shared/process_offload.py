@@ -20,8 +20,8 @@ at 4 s intervals:
 while a calm window minutes later served 12/12 in 0.020-0.036 s. The endpoint is
 not slow; the process stalls in bursts. ``py-spy`` caught the cause mid-stall:
 
-    _check_sql_injection (code_intelligence/security/analyzer.py)
-    _regex_analysis      (code_intelligence/shared/analysis_base.py)
+    the SQL injection check (code_intelligence/security/)
+    the per-file scan     (code_intelligence/shared/analysis_base.py)
     analyze_directory    (code_intelligence/shared/analysis_base.py)
     run                  (concurrent/futures/thread.py)
 

@@ -18,6 +18,14 @@ import psutil
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _desktop_page_served(monkeypatch):
+    """The desktop node's answer (#22146): these tests ask about other parts of the status."""
+    from api import desktop_page_availability
+
+    monkeypatch.setattr(desktop_page_availability, "probe_vnc_status", AsyncMock(return_value={"accessible": True}))
+
+
 @pytest.mark.asyncio
 async def test_system_status_uptime_is_duration_not_boot_epoch():
     from api.advanced_control import get_system_status

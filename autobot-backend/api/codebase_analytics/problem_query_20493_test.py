@@ -12,6 +12,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from api.codebase_analytics import problem_query
 from api.codebase_analytics.endpoints import stats as stats_mod
 from api.codebase_analytics.problem_query import ProblemCategory, problem_where, select_category
 from autobot_shared.status_enums import Severity
@@ -162,7 +163,7 @@ class TestReportPathDedup:
         rows = [_row("long_function"), _row("code_smell_long_method", HIGH)]
         with (
             patch.object(report_mod, "get_code_collection", return_value=_Collection(rows)),
-            patch.object(report_mod, "filter_problems_by_file_existence", lambda p, _r, _v=None: p),
+            patch.object(problem_query, "filter_problems_by_file_existence", lambda p, _r, _v=None: p),
         ):
             out = await report_mod._fetch_problems_from_chromadb("s", Path("."))
         assert [(p["type"], p["severity"]) for p in out] == [("long_function", HIGH)]

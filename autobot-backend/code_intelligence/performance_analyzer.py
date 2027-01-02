@@ -31,10 +31,7 @@ DEPRECATED: Import directly from code_intelligence.performance_analysis instead.
 
 # Re-export everything from the new package for backward compatibility
 from code_intelligence.performance_analysis import (  # Types; Pattern constants; AST visitor; Analyzer
-    BLOCKING_IO_FALSE_POSITIVES,
-    BLOCKING_IO_OPERATIONS,
     BLOCKING_IO_PATTERNS_HIGH_CONFIDENCE,
-    BLOCKING_IO_PATTERNS_MEDIUM_CONFIDENCE,
     COMPLEXITY_LEVELS,
     DB_OBJECTS,
     DB_OPERATIONS,
@@ -43,7 +40,6 @@ from code_intelligence.performance_analysis import (  # Types; Pattern constants
     DB_OPERATIONS_HIGH_CONFIDENCE,
     HTTP_OPERATIONS,
     LEGACY_DB_OPERATIONS,
-    SAFE_PATTERNS,
     PerformanceAnalyzer,
     PerformanceASTVisitor,
     PerformanceIssue,
@@ -65,10 +61,6 @@ __all__ = [
     "COMPLEXITY_LEVELS",
     # Pattern constants
     "BLOCKING_IO_PATTERNS_HIGH_CONFIDENCE",
-    "BLOCKING_IO_PATTERNS_MEDIUM_CONFIDENCE",
-    "SAFE_PATTERNS",
-    "BLOCKING_IO_OPERATIONS",
-    "BLOCKING_IO_FALSE_POSITIVES",
     "DB_OPERATIONS_HIGH_CONFIDENCE",
     "DB_OPERATIONS_CONTEXTUAL",
     "DB_OPERATIONS_FALSE_POSITIVES",

@@ -61,10 +61,15 @@ const total = computed(() => log.value?.total ?? 0)
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PER_PAGE)))
 const rows = computed<TableRow[]>(() => (log.value?.entries ?? []).map((entry) => ({ ...entry })))
 const columns = computed<BaseTableColumn[]>(() => [
-  { key: 'timestamp', label: t(`${NS}.time`), formatter: (value) => formatFleetDateTime(value as string | null, '—') },
+  { key: 'timestamp', label: t(`${NS}.time`) },
   { key: 'severity', label: t(`${NS}.severity`) },
   { key: 'message', label: t(`${NS}.message`), monospace: true, wrap: true },
 ])
+/** A line without a time of its own shows the time of the line before it, as the moment after which it was written. */
+function timeOf(row: TableRow): string {
+  const time = formatFleetDateTime(row.timestamp as string | null, '—')
+  return row.timestamp_inherited ? t(`${NS}.timeAfter`, { time }) : time
+}
 const severityOf = (value: unknown) => SEVERITIES.find((known) => known.value === value)
 
 /** The log may have become shorter than the page asked for: then its last page is read. */
@@ -181,6 +186,7 @@ onMounted(() => { void fleetStore.fetchNodes() })
       :aria-label="t(`${NS}.applicationLogs`)"
       :loading="loading" :loading-label="t(`${NS}.loadingLogs`)" :empty-title="t(`${NS}.noLogsFound`)"
     >
+      <template #cell-timestamp="{ row }">{{ timeOf(row) }}</template>
       <template #cell-severity="{ value }">
         <BaseBadge v-if="severityOf(value)" size="sm" :rounded="false" :variant="severityOf(value)?.variant">{{ t(`${NS}.${severityOf(value)?.label}`) }}</BaseBadge>
       </template>

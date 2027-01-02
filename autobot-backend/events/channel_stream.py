@@ -45,6 +45,13 @@ from constants.event_stream_constants import (
 
 logger = get_logger(__name__)
 
+# KEYS: lost-write marker. ARGV: event id, marker lifetime. Sets the marker only to a higher id.
+_RAISE_MARKER = """
+if tonumber(ARGV[1]) > tonumber(redis.call('GET', KEYS[1]) or '0') then
+  redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
+end
+"""
+
 
 @dataclass
 class ReplayResult:
@@ -58,6 +65,8 @@ class ReplayResult:
     events: List[Dict[str, Any]] = field(default_factory=list)
     resync_required: bool = False
     reason: str | None = None
+    #: Events up to this number are the caller's already; a late relayed copy is skipped (#24508).
+    floor: int = 0
 
 
 class ChannelEventStream:
@@ -100,6 +109,11 @@ class ChannelEventStream:
     @staticmethod
     def _stream_key(channel: str) -> str:
         return f"{CHANNEL_STREAM_KEY_PREFIX}{channel}"
+
+    @classmethod
+    def keys(cls, channel: str) -> tuple[str, str, str]:
+        """The sequence, replay stream and lost-write keys of ``channel``, for the relay's scripts (#24508)."""
+        return cls._seq_key(channel), cls._stream_key(channel), cls._broken_key(channel)
 
     @staticmethod
     def _broken_key(channel: str) -> str:
@@ -167,17 +181,17 @@ class ChannelEventStream:
         if redis_client is None:
             return
         try:
-            key = self._broken_key(channel)
-            # SETNX keeps the *lowest* failed id: a client below it cannot be
-            # served a complete history, one above it is unaffected.
-            await redis_client.setnx(key, str(event_id))
-            await redis_client.expire(key, CHANNEL_STREAM_TTL_SECONDS)
+            # The marker is the highest lost id: a client below it cannot be served a
+            # complete history. A later loss raises it, as the relay's scripts do.
+            await redis_client.eval(
+                _RAISE_MARKER, 1, self._broken_key(channel), str(event_id), CHANNEL_STREAM_TTL_SECONDS
+            )
         except Exception as exc:
             # Cannot record the hole. Fail loud rather than leave a silent gap.
             logger.error("Could not mark replay broken on %s: %s", channel, exc)
 
     async def _broken_from(self, channel: str) -> int | None:
-        """Lowest event id known to be missing from the replay window, if any."""
+        """Highest event id known to be missing from the replay window, if any."""
         redis_client = await self._get_redis()
         if redis_client is None:
             return None
@@ -240,7 +254,16 @@ class ChannelEventStream:
         if lowest_retained is not None and last_event_id > 0 and lowest_retained > last_event_id + 1:
             return ReplayResult(resync_required=True, reason="gap_exceeds_retention")
 
-        return ReplayResult(events=decoded)
+        return ReplayResult(events=decoded, floor=await self._held_up_to(redis_client, channel, last_event_id))
+
+    async def _held_up_to(self, redis_client: Any, channel: str, last_event_id: int) -> int:
+        """*last_event_id*, but never past the sequence: after a lost sequence, new numbers start low."""
+        try:
+            raw = await redis_client.get(self._seq_key(channel))
+            return min(last_event_id, int(decode_redis_value(raw) or 0))
+        except Exception as exc:
+            logger.debug("Reading the sequence of %s failed: %s", channel, type(exc).__name__)
+            return 0
 
     @staticmethod
     def _field(fields: Any, name: str) -> str | None:

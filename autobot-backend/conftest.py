@@ -643,7 +643,7 @@ _real_load_and_bind("code_intelligence.code_generation.types", _cg / "types.py")
 if "code_intelligence.shared" not in sys.modules:
     sys.modules["code_intelligence.shared"] = _make_pkg_stub("code_intelligence.shared")
 # ast_names too (#18132): redis_optimizer and two ast_visitor modules import it at module level
-for _leaf in ("scoring", "ast_names"):
+for _leaf in ("scoring", "ast_names", "scope_walk", "suppression"):
     _real_load_and_bind(f"code_intelligence.shared.{_leaf}", backend_root / f"code_intelligence/shared/{_leaf}.py")
 
 # code_intelligence.fingerprinting.* real-load (#13509) — services/knowledge/code_indexer.py
@@ -721,11 +721,11 @@ sys.modules["code_intelligence.anti_pattern_detector"] = _ci_anti_stub
 # and code_intelligence.shared.scoring — it bypasses code_intelligence/__init__.py, which
 # stays stubbed. _real_load_and_bind falls back to a package stub if the load ever fails,
 # so import-time behaviour for api/*.py is never worse than the old hand-written stub.
-# #21004: merge_conflict_resolver imports the canonical code_intelligence.python_files, so that
-# leaf is real-loaded first (the real package __init__ stays unexecuted).
-# #13181: redis_optimizer and precommit_analyzer too, as api/ route modules bind their names at import.
-for _leaf in ("python_files", "merge_conflict_resolver", "redis_optimizer", "precommit_analyzer"):
-    _real_load_and_bind(f"code_intelligence.{_leaf}", backend_root / "code_intelligence" / f"{_leaf}.py")
+# #21004/#13181/#24524: rules before optimizer: a from-import that must load one also runs code_intelligence/__init__.
+_rules = [f"redis_analysis/{m}" for m in ("__init__", "batching_rules", "flow_rules", "usage_rules")]
+for _leaf in (*_rules, "python_files", "merge_conflict_resolver", "redis_optimizer", "precommit_analyzer"):
+    _name = f"code_intelligence/{_leaf}".removesuffix("/__init__").replace("/", ".")
+    _real_load_and_bind(_name, backend_root / f"code_intelligence/{_leaf}.py")
 
 # NOTE (#13111): every entry below that also owns a colocated ``<name>_test.py`` is
 # real-loaded again by code_intelligence/conftest.py, which runs after this file and
