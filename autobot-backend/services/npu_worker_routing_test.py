@@ -24,7 +24,10 @@ def _worker(url, status="online", priority=5, load=0):
 
 
 def _registry(*workers):
-    return SimpleNamespace(get_healthy_workers_sorted=AsyncMock(return_value=list(workers)))
+    return SimpleNamespace(
+        get_healthy_workers_sorted=AsyncMock(return_value=list(workers)),
+        list_workers=AsyncMock(return_value=list(workers)),
+    )
 
 
 @contextmanager
@@ -130,6 +133,10 @@ async def test_a_paired_worker_is_an_internal_origin_for_the_egress_guard():
         assert await npu_worker_routing._paired_worker_origins() == ["http://paired.test:8081"]
     with _this_process_runs(None):
         assert await npu_worker_routing._paired_worker_origins() == []
+    unhealthy = _registry(_worker("http://down.test:8081", status="error"))
+    unhealthy.get_healthy_workers_sorted.return_value = []  # a load or a log level still goes to it (#24465)
+    with _this_process_runs(unhealthy):
+        assert await npu_worker_routing._paired_worker_origins() == ["http://down.test:8081"]
 
 
 @pytest.mark.asyncio

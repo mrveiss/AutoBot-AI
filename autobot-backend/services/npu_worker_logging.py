@@ -5,7 +5,8 @@
 """How the backend reads and sets an NPU worker's log level, at ``/config/logging`` (#24450).
 
 The setting is signed as pairing is (#16658): the Windows worker takes it from the paired main host only. A worker's
-refusal is passed on to the administrator.
+refusal is passed on to the administrator. Requests are egress-checked (#17576): a registered worker is an internal
+origin, and httpx follows no redirect.
 """
 
 import json
@@ -13,8 +14,11 @@ from typing import Any, Dict
 
 import httpx
 
+from autobot_shared.egress_allowlist import invalidate_internal_origin_cache
 from autobot_shared.env_utils import env_float_clamped
+from autobot_shared.http_egress_guard import assert_egress_policy
 from autobot_shared.logging_manager import get_logger
+from services import npu_worker_routing  # noqa: F401  (registers the paired workers as internal origins)
 from services.npu_worker_pairing import pairing_headers
 from utils.catalog_http_exceptions import raise_internal_error, raise_invalid_input
 
@@ -58,7 +62,9 @@ async def _pairing_instance(client: httpx.AsyncClient, base: str) -> str:
 
     A worker whose preload failed answers ``/health`` with 503, and gives it all the same.
     """
-    response = await client.get(f"{base}/health")
+    url = f"{base}/health"
+    await assert_egress_policy(url)
+    response = await client.get(url)
     if response.status_code not in (200, 503):
         raise_internal_error(f"Worker returned error: {response.status_code}")
     try:
@@ -70,18 +76,22 @@ async def _pairing_instance(client: httpx.AsyncClient, base: str) -> str:
 
 async def read_worker_log_level(worker_url: str) -> Dict[str, Any]:
     """The level the worker at *worker_url* logs at."""
+    url = f"{worker_url.rstrip('/')}{_PATH}"
+    invalidate_internal_origin_cache()  # a worker registered a moment ago is not in the cached origins yet
+    await assert_egress_policy(url)
     async with _client() as client:
-        # pending #18257: node-registry provider / admin-only pairing to a registered node
-        return _answer(await client.get(f"{worker_url.rstrip('/')}{_PATH}"))
+        return _answer(await client.get(url))
 
 
 async def change_worker_log_level(worker_url: str, level: str) -> Dict[str, Any]:
     """Set the level the worker at *worker_url* logs at."""
     base = worker_url.rstrip("/")
+    url = f"{base}{_PATH}"
     body = json.dumps({"level": level}).encode("utf-8")
+    invalidate_internal_origin_cache()  # as in read_worker_log_level
     async with _client() as client:
-        # pending #18257: node-registry provider / admin-only pairing to a registered node
         headers = await pairing_headers(_PATH, body, await _pairing_instance(client, base), method="PUT")
-        result = _answer(await client.put(f"{base}{_PATH}", content=body, headers=headers))
+        await assert_egress_policy(url)
+        result = _answer(await client.put(url, content=body, headers=headers))
     logger.info("Set log level to %s on the worker at %s", level, base)
     return result

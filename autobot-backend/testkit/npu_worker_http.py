@@ -58,8 +58,8 @@ class WorkerHttp:
         return await self._send("POST", url, json, data, headers)
 
     async def _send(self, method: str, url: str, body, data: bytes | None = None, headers=None) -> _Answer:
-        transport = httpx.ASGITransport(app=self.app, raise_app_exceptions=False)
-        async with httpx.AsyncClient(transport=transport) as client:
+        # inline, so that the egress sweep sees a client that opens no socket (#18765)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app, raise_app_exceptions=False)) as client:
             response = await client.request(method, url, json=body, content=data, headers=headers)
         self.calls.append((method, urlsplit(url).path, response.status_code))
         return _Answer(response)

@@ -11,6 +11,7 @@ The Windows worker reads ``task_type``, ``model_name`` and ``input_data``; the c
 import json
 from typing import Any, Awaitable, Callable, Dict, List, Tuple
 
+from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.npu_worker_report import reported_task_types
 from autobot_shared.ssot_constants import LLMDefaults
 
@@ -97,10 +98,12 @@ def register_worker_signer(sign: SignRequest) -> None:
 async def post_model_load(http_client: Any, endpoint: str, payload: Dict[str, Any]) -> Dict[str, Any]:
     """``POST /models/load``, signed over the bytes sent for a worker that gives a ``pairing_instance``.
 
-    The Windows worker accepts it only so; the container worker gives none and checks nobody.
+    The Windows worker accepts it only so; the container worker gives none and checks nobody. The endpoint is one the
+    server was configured with, never a requester's, so the egress policy is ``EGRESS_POLICY`` (#17576).
     """
     # No redirect is followed: the signed body would go to a host that was not asked for
-    async with await http_client.get(f"{endpoint}/health", allow_redirects=False) as health:
+    health_url = f"{endpoint}/health"
+    async with await http_client.get(health_url, allow_redirects=False, guard_egress=EGRESS_POLICY) as health:
         if 300 <= health.status < 400:
             return _load_failed("The worker answered with a redirect")
         instance = (await health.json()).get("pairing_instance") or ""  # also given while it answers 503
@@ -109,7 +112,9 @@ async def post_model_load(http_client: Any, endpoint: str, payload: Dict[str, An
     if instance and _sign:
         headers = await _sign("/models/load", body, instance)
     url = f"{endpoint}/models/load"
-    async with await http_client.post(url, data=body, headers=headers, allow_redirects=False) as response:
+    async with await http_client.post(
+        url, data=body, headers=headers, allow_redirects=False, guard_egress=EGRESS_POLICY
+    ) as response:
         if 300 <= response.status < 400:
             return _load_failed("The worker answered with a redirect")
         answer = await response.json()

@@ -44,11 +44,14 @@ def _spread(workers: List[Any]) -> List[Any]:
 
 
 async def _paired_worker_origins() -> List[str]:
-    """Paired workers are internal origins, or the egress guard would refuse all but the configured one."""
+    """Registered workers are internal origins, or the egress guard would refuse all but the configured one.
+
+    All of them, not only the healthy: a model load and a log level also go to a worker that is not (#24465).
+    """
     from services import npu_worker_manager
 
     manager = npu_worker_manager.get_worker_manager.peek()
-    return [] if manager is None else [w.config.url for w in await manager.get_healthy_workers_sorted()]
+    return [] if manager is None else [w.config.url for w in await manager.list_workers()]
 
 
 register_internal_origin_provider(_paired_worker_origins)

@@ -31,6 +31,7 @@ import yaml
 if TYPE_CHECKING:  # backend-only type, annotation-only usage
     from utils.service_client import ServiceHTTPClient
 
+from autobot_shared.egress_allowlist import register_internal_origin_source
 from autobot_shared.http_client import HTTPClientManager, get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.npu import worker_requests as wire
@@ -388,6 +389,8 @@ class NPUWorkerPool:
 
         # Load initial configuration
         self._load_workers()
+        # The operator's own workers: a model load is egress-checked (#17576) and must reach them
+        register_internal_origin_source(lambda: [config["url"] for config in self._worker_configs.values()])
 
     def _load_workers(self) -> None:
         """Load workers from configuration file."""

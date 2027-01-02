@@ -14,7 +14,8 @@ import pytest
 from fastapi import FastAPI, HTTPException
 
 from api import npu_workers
-from services import npu_worker_logging, npu_worker_pairing
+from autobot_shared import egress_allowlist
+from services import npu_worker_logging, npu_worker_manager, npu_worker_pairing, npu_worker_routing
 from testkit.npu_worker_http import container_worker, windows_worker, windows_worker_modules
 
 _URL = "http://worker:1"
@@ -22,19 +23,31 @@ _KEY = "ab" * 32
 
 
 @contextmanager
-def _reached(app):
-    """The backend's routes reach *app* as the worker registered under *_URL*."""
+def _reached(app, listed: bool = True):
+    """The backend's routes reach *app* as the worker registered under *_URL*.
+
+    The egress guard learns of it from the registry, as it does in the product; ``listed=False`` leaves it out.
+    """
     registered = SimpleNamespace(config=SimpleNamespace(url=_URL))
-    manager = SimpleNamespace(get_worker=AsyncMock(return_value=registered))
+    manager = SimpleNamespace(
+        get_worker=AsyncMock(return_value=registered),
+        list_workers=AsyncMock(return_value=[registered] if listed else []),
+    )
+    # another test's reset drops the registration made at import
+    egress_allowlist.register_internal_origin_provider(npu_worker_routing._paired_worker_origins)
 
     def _client() -> httpx.AsyncClient:
         return httpx.AsyncClient(transport=httpx.ASGITransport(app=app))
 
-    with (
-        patch.object(npu_workers, "get_worker_manager", AsyncMock(return_value=manager)),
-        patch.object(npu_worker_logging, "_client", _client),
-    ):
-        yield
+    npu_worker_manager.get_worker_manager.set_for_test(manager)
+    try:
+        with (
+            patch.object(npu_workers, "get_worker_manager", AsyncMock(return_value=manager)),
+            patch.object(npu_worker_logging, "_client", _client),
+        ):
+            yield
+    finally:
+        npu_worker_manager.get_worker_manager.set_for_test(None)
 
 
 @pytest.fixture(autouse=True)
@@ -121,3 +134,12 @@ async def test_a_worker_without_its_key_has_its_reason_passed_on(monkeypatch):
         await npu_workers.set_worker_log_level(admin_check=True, worker_id="w1", level="DEBUG")
 
     assert refused.value.status_code == 400 and "Copy the backend's npu-worker.env" in str(refused.value.detail)
+
+
+async def test_an_address_the_registry_does_not_hold_is_sent_nothing(monkeypatch):
+    _keys(monkeypatch, _KEY)
+    with _reached(windows_worker().app, listed=False), pytest.raises(HTTPException) as refused:
+        await npu_workers.set_worker_log_level(admin_check=True, worker_id="w1", level="DEBUG")
+
+    assert refused.value.status_code == 500
+    assert logging.getLogger().level == logging.INFO
