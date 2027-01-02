@@ -21,7 +21,7 @@ import aiohttp
 from autobot_shared.chat_model_context import chat_context_options, chat_keep_alive_field
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.message_content import content_text, image_data, is_image_part
+from autobot_shared.message_content import content_text, image_data, image_parts
 from autobot_shared.ollama_urls import ollama_chat_url
 from autobot_shared.secret_redaction import redact_url_userinfo
 from autobot_shared.ssot_config import config as _ssot_config
@@ -47,11 +47,14 @@ def _caller_chain() -> str:
 
 
 def _as_ollama_message(message: dict) -> dict:
-    """*message* as ``/api/chat`` takes it: content is text, and the images are base64 strings beside it."""
+    """*message* as ``/api/chat`` takes it: content is text, and the images are base64 strings beside it.
+
+    The images the message already lists come first, then those of its content parts, in order.
+    """
     content = message.get("content")
     if not isinstance(content, list):
         return message
-    images = [image_data(part)[1] for part in content if is_image_part(part)]
+    images = [*(message.get("images") or ()), *(image_data(part)[1] for part in image_parts([message]))]
     return {**message, "content": content_text(content), **({"images": images} if images else {})}
 
 

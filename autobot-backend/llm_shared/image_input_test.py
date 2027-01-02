@@ -4,7 +4,8 @@
 # Author: mrveiss
 """One canonical image part: who may be sent it, what each provider really sends for it, and how it is counted.
 
-1. The gate: an image goes to a local model or to the one selected hosted provider, and only to a model that reads it.
+1. The gate: an image goes to a local model or to the one selected provider, and only to a model that reads it. The
+   address a provider calls says whether it is local.
 2. The wire: every provider is driven with the same request up to its own client, which is replaced by a recorder that
    refuses the call once it has the payload, so the assertions are about the request that would be sent.
 3. Everything around it: an image counts as one fixed token cost, is never cached, and never appears in a trace or in
@@ -30,7 +31,8 @@ from autobot_shared import message_content as mc
 from autobot_shared.message_content import IMAGE_TOKEN_ESTIMATE, image_part
 from autobot_shared.ssot_constants import MISTRAL_NEMO
 from autobot_shared.ssot_hosted_models import HUGGINGFACE_LLAMA32_3B_INSTRUCT, hosted_default_model
-from llm_shared import model_param_registry
+from autobot_shared.url_safety import LOOPBACK, PRIVATE, PUBLIC
+from llm_shared import model_param_registry, provider_egress
 from llm_shared.allowed_providers import only_external
 from llm_shared.base_provider import BaseProvider
 from llm_shared.model_param_registry import apply_prompt_prefix
@@ -38,10 +40,11 @@ from llm_shared.models import LLMRequest, LLMResponse, LLMSettings
 from llm_shared.observability import tracing_policy
 from llm_shared.provider_egress import IMAGE_REFUSED_KEY, ImageInputRefused, assert_request_allowed
 from llm_shared.providers.anthropic import AnthropicProvider
+from llm_shared.providers.anthropic_format import split_system_and_chat
 from llm_shared.providers.bedrock import BedrockProvider
 from llm_shared.providers.huggingface import HuggingFaceProvider
 from llm_shared.providers.mistral import MistralProvider
-from llm_shared.providers.ollama import OllamaRequestExecutor
+from llm_shared.providers.ollama import OllamaRequestExecutor, _as_ollama_message
 from llm_shared.providers.ollama_provider import OllamaProvider
 from llm_shared.providers.openai import OpenAIProvider
 from llm_shared.providers.vertexai import VertexAIProvider
@@ -122,11 +125,82 @@ async def test_an_image_reaches_only_the_selected_hosted_provider():
     assert refused.metadata[IMAGE_REFUSED_KEY] is True and no_chunks == [] and other.sdk_calls == 0
 
 
+class _SeeingAt(_Seeing):
+    """One with an address of its own."""
+
+    def _resolve_base_url(self) -> str:
+        return "http://model-server.test"
+
+
+def _points_to(monkeypatch, locality: str) -> None:
+    """Every address a provider is asked about resolves to *locality* and is on no allowlist."""
+    monkeypatch.setattr(provider_egress, "url_locality_async", AsyncMock(return_value=locality))
+    monkeypatch.setattr(provider_egress, "resolve_url_addresses_async", AsyncMock(return_value=["an address"]))
+    monkeypatch.setattr(provider_egress, "is_internal_origin", AsyncMock(return_value=False))
+
+
 @pytest.mark.asyncio
-async def test_a_local_provider_gets_an_image_whoever_is_selected():
-    provider = _Seeing("ollama")
-    response, chunks = await _answers(provider)
+@pytest.mark.parametrize("name", ["ollama", "custom_openai"])
+@pytest.mark.parametrize("locality", [LOOPBACK, PRIVATE])
+async def test_a_provider_at_a_private_address_gets_an_image_whoever_is_selected(monkeypatch, name, locality):
+    _points_to(monkeypatch, locality)
+    with only_external("anthropic"):
+        response, chunks = await _answers(_SeeingAt(name))
     assert response.error is None and chunks == ["chunk"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["ollama", "custom_openai"])
+async def test_a_provider_at_a_public_address_gets_an_image_only_when_it_is_selected(monkeypatch, name):
+    _points_to(monkeypatch, PUBLIC)
+    other, selected = _SeeingAt(name), _SeeingAt(name)
+    with only_external("anthropic"):
+        refused, no_chunks = await _answers(other)
+    with only_external(name):
+        sent, chunks = await _answers(selected)
+    assert refused.metadata[IMAGE_REFUSED_KEY] is True and no_chunks == [] and other.sdk_calls == 0
+    assert sent.error is None and chunks == ["chunk"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("address", "allowlisted"),
+    [("http://0.0.0.0:11434", False), ("http://[::]:11434", False), ("http://model-server.test", True)],
+)
+async def test_an_address_the_switch_treats_as_internal_is_local_for_images_too(monkeypatch, address, allowlisted):
+    """One definition for both: the unspecified address is this machine, and an allowlisted origin is internal."""
+    _points_to(monkeypatch, PUBLIC)
+    monkeypatch.setattr(provider_egress, "is_internal_origin", AsyncMock(return_value=allowlisted))
+    monkeypatch.setattr(_SeeingAt, "_resolve_base_url", lambda self: address)
+    with only_external("anthropic"):
+        response, chunks = await _answers(_SeeingAt("ollama"))
+    assert response.error is None and chunks == ["chunk"]
+    assert await provider_egress._endpoint_is_external(address) is False
+
+
+@pytest.mark.asyncio
+async def test_a_local_provider_without_an_address_of_its_own_is_known_by_name():
+    response, chunks = await _answers(_Seeing("ollama"))
+    assert response.error is None and chunks == ["chunk"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("url", ["https://pictures.example.test/a.png", "data:text/plain;base64,aGk="])
+async def test_an_image_that_is_not_embedded_reaches_no_provider(url):
+    provider = _Seeing("openai")
+    request = LLMRequest(messages=[{"role": "user", "content": [{"type": "image_url", "image_url": {"url": url}}]}])
+    with only_external("openai"):
+        response = await provider.chat_completion(request)
+    assert response.metadata[IMAGE_REFUSED_KEY] is True and "must be embedded" in response.error
+    assert url not in response.error and provider.sdk_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_an_image_inside_a_tool_result_passes_the_same_gate():
+    provider = _Seeing("openai")
+    result = {"type": "tool_result", "tool_use_id": "t1", "content": [image_part("aGk=")]}
+    response = await provider.chat_completion(LLMRequest(messages=[{"role": "user", "content": [result]}]))
+    assert response.metadata[IMAGE_REFUSED_KEY] is True and provider.sdk_calls == 0
 
 
 @pytest.mark.asyncio
@@ -177,6 +251,7 @@ def _openai_client() -> MagicMock:
 
 @pytest.mark.asyncio
 async def test_openai_gets_the_part_as_it_is(monkeypatch) -> None:
+    """The canonical part is this API's own shape: the gate lets it through and nothing converts it."""
     provider, client = OpenAIProvider(settings={"api_key": "k"}), _openai_client()
     monkeypatch.setattr(provider, "_request_client", AsyncMock(return_value=client))
     await _send(provider, _request(hosted_default_model("openai")))
@@ -261,6 +336,8 @@ async def test_nova_on_bedrock_gets_its_own_image_block(monkeypatch) -> None:
     image = {"image": {"format": "png", "source": {"bytes": _B64}}}
     assert body["messages"] == [{"role": "user", "content": [{"text": "what is this?"}, image]}]
     assert body["system"] == [{"text": "Be brief."}]
+    in_parts = LLMRequest(messages=[{"role": "system", "content": [_TEXT]}])  # a system message takes text only
+    assert BedrockProvider(settings={})._build_nova_request(in_parts)["system"] == [{"text": "what is this?"}]
 
 
 def test_ollama_gets_text_with_the_raw_base64_beside_it() -> None:
@@ -271,6 +348,30 @@ def test_ollama_gets_text_with_the_raw_base64_beside_it() -> None:
     assert data["messages"] == [_MESSAGES[0], {"role": "user", "content": "what is this?", "images": [_B64]}]
 
 
+def test_ollama_gets_the_images_a_message_lists_and_then_those_of_its_parts() -> None:
+    message = {"role": "user", "content": [image_part("Qg=="), _TEXT, image_part("Qw==")], "images": ["QQ=="]}
+    assert _as_ollama_message(message)["images"] == ["QQ==", "Qg==", "Qw=="]
+    assert _as_ollama_message({**message, "content": "look"}) == {**message, "content": "look"}
+
+
+def _tool_result(image: dict) -> dict:
+    return {"type": "tool_result", "tool_use_id": "t1", "content": [_TEXT, image]}
+
+
+def test_an_image_inside_a_tool_result_reaches_each_wire_format() -> None:
+    content = [_tool_result(image_part(_B64))]
+    message = {"role": "user", "content": content}
+    assert split_system_and_chat([message])[1] == [{"role": "user", "content": [_tool_result(_ANTHROPIC_BLOCK)]}]
+    nova = BedrockProvider(settings={})._build_nova_request(LLMRequest(messages=[message]))
+    assert nova["messages"][0]["content"] == [
+        {"text": "what is this?"},
+        {"image": {"format": "png", "source": {"bytes": _B64}}},
+    ]
+    part = SimpleNamespace(from_text=lambda text: text, from_data=lambda data, mime_type: (mime_type, data))
+    assert VertexAIProvider._gemini_parts(part, content) == ["what is this?", ("image/png", _PIXELS)]
+    assert _as_ollama_message(message)["images"] == [_B64]
+
+
 # --- a model that cannot read an image -------------------------------------------------------------------------------
 
 
@@ -278,6 +379,7 @@ def _ollama(monkeypatch, *, reads: bool) -> OllamaProvider:
     async def _supports(model: str, endpoint: str) -> bool:
         return reads
 
+    _points_to(monkeypatch, LOOPBACK)
     module = importlib.import_module("llm_shared.providers.ollama_provider")
     monkeypatch.setattr(module, "resolve_model_supports_vision", _supports)
     return OllamaProvider(settings={"base_url": "http://ollama.test"})
@@ -437,6 +539,17 @@ def test_an_image_that_is_not_embedded_is_refused(url: str) -> None:
         mc.image_data({"type": "image_url", "image_url": {"url": url}})
 
 
+def test_an_image_is_read_from_the_field_that_is_sent() -> None:
+    """A part may hold more than the field of its own type; only that field reaches a provider."""
+    source, remote = {"type": "base64", "data": _LARGE_B64}, "https://pictures.example.test/a.png"
+    with pytest.raises(ValueError, match="embedded"):
+        mc.image_data({"type": "image_url", "image_url": {"url": remote}, "source": source})
+    with pytest.raises(ValueError, match="embedded"):
+        mc.image_data({"type": "image", "source": {**source, "type": "url", "url": remote}})
+    with pytest.raises(ValueError, match="embedded"):
+        mc.image_data({"type": "image", "image_url": {"url": f"data:image/png;base64,{_LARGE_B64}"}})
+
+
 @pytest.mark.parametrize(
     ("content", "text"),
     [
@@ -462,6 +575,16 @@ def test_images_are_counted_as_parts_and_in_a_messages_own_list() -> None:
     assert mc.image_count([{"role": "user", "content": "look", "images": [_LARGE_B64, _LARGE_B64]}]) == 2
     assert mc.image_count([{"role": "user", "content": "no image"}]) == 0
     assert mc.image_tokens(_READ_MESSAGES) == mc.IMAGE_TOKEN_ESTIMATE
+
+
+def test_an_image_inside_a_tool_result_is_counted_and_left_out_like_any_other() -> None:
+    nested = [{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": _READ_PARTS}]}]
+    assert mc.image_count(nested) == 1
+    assert mc.content_chars(nested[0]["content"]) == mc.IMAGE_TOKEN_ESTIMATE * 4
+    (kept,) = mc.messages_without_images(nested)
+    assert _LARGE_B64 not in repr(kept)
+    assert kept["content"][0]["content"] == [_READ_PARTS[0], {"type": "text", "text": mc.IMAGE_OMITTED}]
+    assert mc.image_count(nested) == 1
 
 
 def test_messages_without_images_keep_everything_else_and_leave_the_original_alone() -> None:

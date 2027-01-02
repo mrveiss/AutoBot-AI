@@ -44,7 +44,7 @@ from chat_workflow.reply_persistence import (
 from chat_workflow.step_collapse import render_history
 from chat_workflow.step_guidance import latest_step_guidance, return_code_line
 from chat_workflow.step_outcome import executed_count, not_run_note
-from chat_workflow.stream_failure import failed_stream_items, stamp_reply_flags, stopped_pass
+from chat_workflow.stream_failure import failed_stream_items, stamp_reply_flags, stopped_pass, with_break_reported
 from chat_workflow.stream_identity import (
     stream_identity_marker,
     streamed_prose_identity,
@@ -64,7 +64,7 @@ from chat_workflow.typed_values import mask_replies
 from constants.api_constants import PATH_OLLAMA_GENERATE
 from constants.ttl_constants import TTL_24_HOURS
 from llm_shared.run_credentials import llm_principal_scope_for
-from llm_shared.vision_capability import model_name_suggests_vision, resolve_model_supports_vision
+from llm_shared.vision_capability import model_name_suggests_vision
 from services.tool_output_filter import cap_unmatched_output, get_tool_output_filter
 from slash_command_handler import get_slash_command_handler
 
@@ -86,7 +86,7 @@ from .models import (
 from .output_offload import offload_oversized_output
 from .plan_runner import open_for_ctx
 from .prompt_window import chat_request_options, image_fits_budget, note_prompt_eval
-from .reasoning_kwargs import build_reasoning_api_kwargs
+from .reasoning_kwargs import build_reasoning_api_kwargs, screenshot_for_model
 from .session_handler import SessionHandlerMixin
 from .session_role import resolve_auth_role, stamp_verified_identity
 from .thought_markers import detect_content_type, find_last_tag_positions, find_new_segment_start, may_change_segment
@@ -133,8 +133,8 @@ VISION_TOOL_LOOKBACK_MESSAGES = env_int("CHAT_VISION_TOOL_LOOKBACK_MESSAGES", de
 # The one fixed per-image token cost, used here to gate attachment against the context budget.
 VISION_IMAGE_TOKEN_ESTIMATE = IMAGE_TOKEN_ESTIMATE
 
-# Vision gate (#21770): the runtime's reported capabilities decide; the name patterns are only the
-# fallback. Both live in llm_shared/vision_capability.py; this alias keeps the historical import name.
+# The name patterns of llm_shared/vision_capability.py, for a payload built without a verdict; a pass of the chat loop
+# has one (reasoning_kwargs.screenshot_for_model). This alias keeps the historical import name.
 _model_supports_vision = model_name_suggests_vision
 
 
@@ -2007,7 +2007,7 @@ before summarizing.
         """
         llm_response = ""
         async for chunk_msg, llm_response, is_done, _ in self._stream_llm_response(
-            response, selected_model, terminal_session_id, used_knowledge, rag_citations
+            with_break_reported(response), selected_model, terminal_session_id, used_knowledge, rag_citations
         ):
             if chunk_msg:
                 yield chunk_msg
@@ -2030,7 +2030,7 @@ before summarizing.
         image_b64: str | None = None,
     ):
         """One LLM iteration: yields chunks, then (llm_response, tool_calls) (#620). ``image_b64`` (#11538) is
-        gated on vision support and attached in the shape ``ollama_endpoint`` consumes — see _attach_vision_payload.
+        one ``screenshot_for_model`` let through, attached in the shape the endpoint reads (_attach_vision_payload).
 
         Spend exemption (#16924): records no LLM spend. True only while ``ollama_endpoint`` is self-hosted inference
         with no per-token bill; pointed at a metered endpoint, this must record via ``services.llm_usage_recording``.
@@ -2039,7 +2039,6 @@ before summarizing.
             yield refusal
             yield (None, None)
             return
-        vision_capable = await resolve_model_supports_vision(selected_model, ollama_endpoint) if image_b64 else None
         payload = self._get_llm_request_payload(
             selected_model,
             current_prompt,
@@ -2047,7 +2046,7 @@ before summarizing.
             api_kwargs=api_kwargs,
             image_b64=image_b64,
             ollama_endpoint=ollama_endpoint,
-            vision_capable=vision_capable,
+            vision_capable=True,
         )
         llm_response = ""
 
@@ -2290,9 +2289,11 @@ before summarizing.
         api_kwargs = await build_reasoning_api_kwargs(
             ctx.context, ctx.selected_model, ctx.ollama_endpoint, ctx.session_id
         )
-        # Issue #11538: thread the most recent browser/VNC screenshot (last
-        # VISION_TOOL_LOOKBACK_MESSAGES tool results) into this iteration's payload.
-        latest_screenshot = _extract_latest_tool_screenshot(ctx.execution_history)
+        # #11538: the latest browser/VNC screenshot of the last VISION_TOOL_LOOKBACK_MESSAGES tool results, if it may go
+        screenshot = _extract_latest_tool_screenshot(ctx.execution_history)
+        latest_screenshot, notices = await screenshot_for_model(ctx, screenshot)
+        for notice in notices:
+            yield notice
         # Prune older screenshots now that this iteration has read the window —
         # nothing outside it is ever consulted again (#11538 MINOR: retention).
         _prune_stale_screenshots(ctx.execution_history)

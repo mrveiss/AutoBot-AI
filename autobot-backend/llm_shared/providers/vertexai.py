@@ -34,7 +34,7 @@ from typing import Any, AsyncIterator, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
-from autobot_shared.message_content import content_text, image_data, is_image_part
+from autobot_shared.message_content import content_text, flat_parts, image_data, is_image_part
 from autobot_shared.ssot_claude_models import CLAUDE_VERTEX_IDS
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import (
@@ -267,11 +267,11 @@ class VertexAIProvider(BaseProvider):
 
     @staticmethod
     def _gemini_parts(part_cls: Any, content: Any) -> list:
-        """One message's Gemini parts: its text, and each image as inline data."""
+        """One message's Gemini parts: its text, and each image as inline data, also one inside a tool result."""
         if not isinstance(content, list):
             return [part_cls.from_text(content)]
         parts = []
-        for part in content:
+        for part in flat_parts(content):
             if is_image_part(part):
                 media_type, data = image_data(part)
                 parts.append(part_cls.from_data(data=base64.b64decode(data), mime_type=media_type))

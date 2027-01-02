@@ -13,12 +13,16 @@ fails here.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
+from types import SimpleNamespace
 from typing import Any, Dict, List
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from autobot_shared.ssot_hosted_models import hosted_default_model
 from llm_shared.models import LLMRequest, LLMSettings, ToolDefinition
 from llm_shared.providers.anthropic import AnthropicProvider
 from llm_shared.providers.anthropic_format import split_system_and_chat
@@ -187,3 +191,61 @@ def test_ollama_payload(messages, tools) -> None:
     assert _j(data["messages"]) == _j(_as_ollama_takes_them(messages))
     assert _j(data.get("tools")) == _j(_legacy_openai_tools(tools) if tools else None)
     assert data.get("tool_choice") == (choice if tools else None)
+
+
+# --- Bedrock's SDK blocks: no call of it runs on the event loop --------------------------------------------------------
+
+
+class _BedrockSdk:
+    """A Bedrock client that notes the thread of every blocking step and whether its stream was closed."""
+
+    def __init__(self) -> None:
+        self.threads: list[int] = []
+        self.closed = threading.Event()
+
+    def _noted(self, value: Any) -> Any:
+        self.threads.append(threading.get_ident())
+        return value
+
+    def _events(self):
+        for text in ("a", "b"):
+            delta = {"type": "content_block_delta", "delta": {"type": "text_delta", "text": text}}
+            yield self._noted({"chunk": {"bytes": json.dumps(delta).encode()}})
+
+    def invoke_model(self, **_call: Any) -> Dict[str, Any]:
+        answer = json.dumps({"content": [{"type": "text", "text": "ok"}]}).encode()
+        return self._noted({"body": SimpleNamespace(read=lambda: self._noted(answer))})
+
+    def invoke_model_with_response_stream(self, **_call: Any) -> Dict[str, Any]:
+        body = MagicMock(close=self.closed.set)
+        body.__iter__.side_effect = self._events
+        return self._noted({"body": body})
+
+
+def _bedrock(monkeypatch) -> tuple[BedrockProvider, _BedrockSdk, LLMRequest]:
+    provider, sdk = BedrockProvider(settings={}), _BedrockSdk()
+    monkeypatch.setattr(provider, "_ensure_runtime_client", lambda *a, **k: sdk)
+    messages = [{"role": "user", "content": "hi"}]
+    return provider, sdk, LLMRequest(messages=messages, model_name=hosted_default_model("bedrock"))
+
+
+@pytest.mark.asyncio
+async def test_a_bedrock_call_never_blocks_the_event_loop(monkeypatch) -> None:
+    provider, sdk, request = _bedrock(monkeypatch)
+
+    response = await provider._chat_completion_impl(request)
+    chunks = [text async for text in provider.stream_completion(request)]
+
+    assert (response.content, chunks) == ("ok", ["a", "b"])
+    assert len(sdk.threads) == 5 and threading.get_ident() not in sdk.threads
+
+
+@pytest.mark.asyncio
+async def test_a_bedrock_stream_is_closed_when_its_reader_is_gone(monkeypatch) -> None:
+    provider, sdk, request = _bedrock(monkeypatch)
+
+    stream = provider.stream_completion(request)
+    assert await anext(stream) == "a" and not sdk.closed.is_set()
+    await stream.aclose()
+
+    assert await asyncio.to_thread(sdk.closed.wait, 5), "the connection stays open after the reader is gone"

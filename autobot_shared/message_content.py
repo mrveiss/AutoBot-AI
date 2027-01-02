@@ -11,7 +11,7 @@ a message reads it through this module, so an image counts as one fixed estimate
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, Tuple
+from typing import Any, Dict, Iterable, Iterator, Tuple
 
 from autobot_shared.env_utils import env_int
 
@@ -35,10 +35,15 @@ def image_part(image_b64: str, media_type: str = "image/png") -> Dict[str, Any]:
 
 
 def image_data(part: Dict[str, Any]) -> Tuple[str, str]:
-    """``(media type, base64 text)`` of an image part; ``ValueError`` when the image is not embedded in it."""
-    source = part.get("source") or {}
-    if source.get("data"):  # the Anthropic block
-        return source.get("media_type") or "image/png", source["data"]
+    """``(media type, base64 text)`` of an image part; ``ValueError`` when the image is not embedded in it.
+
+    Only the field that belongs to the part's type is read: it is the one a provider is sent.
+    """
+    if part.get("type") == "image":  # the Anthropic block; its source says itself whether it holds the image
+        source = part.get("source") or {}
+        if source.get("type", "base64") == "base64" and source.get("data"):
+            return source.get("media_type") or "image/png", source["data"]
+        raise ValueError("An image must be embedded in the message as base64 data.")
     url = str((part.get("image_url") or {}).get("url") or "")
     header, separator, data = url.partition(";base64,")
     if not separator or not header.startswith("data:image/"):
@@ -49,6 +54,23 @@ def image_data(part: Dict[str, Any]) -> Tuple[str, str]:
 def is_image_part(part: Any) -> bool:
     """Whether one content part is an image."""
     return isinstance(part, dict) and part.get("type") in _IMAGE_PART_TYPES
+
+
+def flat_parts(content: Any) -> Iterator[Any]:
+    """The parts of a part list in order; a part that holds a part list of its own (a tool result) gives those."""
+    for part in content if isinstance(content, list) else ():
+        nested = part.get("content") if isinstance(part, dict) and not is_image_part(part) else None
+        if isinstance(nested, list):
+            yield from flat_parts(nested)
+        else:
+            yield part
+
+
+def image_parts(messages: Iterable[Any]) -> Iterator[Dict[str, Any]]:
+    """Every image content part of *messages*, also one inside a tool result."""
+    for message in messages:
+        if isinstance(message, dict):
+            yield from filter(is_image_part, flat_parts(message.get("content")))
 
 
 def content_text(content: Any) -> str:
@@ -70,7 +92,7 @@ def content_text(content: Any) -> str:
 
 
 def _images_in(content: Any) -> int:
-    return sum(map(is_image_part, content)) if isinstance(content, list) else 0
+    return sum(map(is_image_part, flat_parts(content)))
 
 
 def content_chars(content: Any) -> int:
@@ -94,14 +116,21 @@ def image_chars(messages: Iterable[Any]) -> int:
     return image_count(messages) * _IMAGE_CHARS
 
 
+def _without_image_parts(holder: Any) -> Any:
+    """*holder* (a message, or a part with parts of its own) with a marker in the place of every image part."""
+    if not isinstance(holder, dict) or not isinstance(holder.get("content"), list):
+        return holder
+    omitted = {"type": "text", "text": IMAGE_OMITTED}
+    return {
+        **holder,
+        "content": [omitted if is_image_part(part) else _without_image_parts(part) for part in holder["content"]],
+    }
+
+
 def _without_images(message: Any) -> Any:
     if not isinstance(message, dict):
         return message
-    kept = {name: value for name, value in message.items() if name != "images"}
-    if isinstance(kept.get("content"), list):
-        omitted = {"type": "text", "text": IMAGE_OMITTED}
-        kept["content"] = [omitted if is_image_part(part) else part for part in kept["content"]]
-    return kept
+    return _without_image_parts({name: value for name, value in message.items() if name != "images"})
 
 
 def messages_without_images(messages: Any) -> Any:

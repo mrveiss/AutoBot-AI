@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Per-iteration provider kwargs for thinking mode and reasoning effort (#8993, #9017).
+"""What one pass of the chat loop adds to its request: thinking mode, reasoning effort (#8993, #9017), a screenshot.
 
 Moved out of ``manager.py`` unchanged in behaviour, to make room under that file's size
 ceiling for the failover seam (#19753): the module only ever shrinks.
@@ -10,17 +10,64 @@ ceiling for the failover seam (#19753): the module only ever shrinks.
 
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any, Dict, List
 
+from async_chat_workflow import WorkflowMessage
 from autobot_shared.ai_lines import VERIFIED_USER_KEY
 from autobot_shared.chat_model_context import chat_think_field, note_chat_turn_think, note_session_thinking
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.message_content import image_part
+from constants.threshold_constants import CategoryDefaults
+from llm_shared.allowed_providers import only_external
+from llm_shared.models import LLMRequest
+from llm_shared.provider_egress import ImageAddressUnresolved, ImageInputRefused, assert_images_allowed
 from llm_shared.providers.anthropic_request import thinking_request_kwargs
+from llm_shared.providers.ollama_provider import OllamaProvider
 from llm_shared.providers.reasoning_effort import map_effort_to_provider_params
 from llm_shared.types import LLMType
 from llm_shared.vision_capability import resolve_model_supports_thinking
+from services.llm_fallback_chain import chosen_llm_provider
+
+from .attachment_context import NOTICE_TYPE, persist_notices
 
 logger = get_logger(__name__)
+
+_SCREENSHOT_KEY = "base64_image"  # where a tool result keeps its screenshot
+_SCREENSHOT_REFUSED_KEY = "screenshot_not_sent"  # on a tool result of this turn whose screenshot was taken out
+
+
+async def _image_refusal(ctx: Any, image_b64: str) -> ImageInputRefused | None:
+    """Why the provider layer's image rule keeps the image from the model this pass posts to; None when it may go."""
+    provider = OllamaProvider(settings={"base_url": ctx.ollama_endpoint})
+    message: Dict[str, Any] = {"role": CategoryDefaults.ROLE_USER, "content": [image_part(image_b64)]}
+    try:
+        with only_external(chosen_llm_provider()):
+            await assert_images_allowed(provider, LLMRequest(messages=[message], model_name=ctx.selected_model))
+    except ImageInputRefused as exc:
+        logger.warning("No screenshot in the chat request: %s", exc)
+        return exc
+    return None
+
+
+async def screenshot_for_model(ctx: Any, image_b64: str | None) -> tuple[str | None, List[WorkflowMessage]]:
+    """``(the screenshot this pass may send, the notice that says why it sends none)``.
+
+    The chat loop posts its own request, so it asks the provider layer's image rule here. A refused screenshot is
+    taken out of the turn's tool results: no later pass sends it, and the person is told once per turn.
+    """
+    refusal = await _image_refusal(ctx, image_b64) if image_b64 else None
+    if refusal is None:
+        return image_b64, []
+    told = any(_SCREENSHOT_REFUSED_KEY in step for step in ctx.execution_history)
+    for step in ctx.execution_history:
+        if step.pop(_SCREENSHOT_KEY, None):
+            step[_SCREENSHOT_REFUSED_KEY] = True
+    if told:
+        return None, []
+    code = "screenshot_unresolved" if isinstance(refusal, ImageAddressUnresolved) else "screenshot"
+    notices = [WorkflowMessage(type=NOTICE_TYPE, content=refusal.args[0], metadata={"code": code})]
+    await persist_notices(ctx.session_id, notices)
+    return None, notices
 
 
 def effort_context(requested: str | None, user_id: str | None) -> Dict[str, Any]:
