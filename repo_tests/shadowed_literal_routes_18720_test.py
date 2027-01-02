@@ -89,7 +89,7 @@ def first_match(routes: list[OrderedRoute], method: str, url: str) -> OrderedRou
 #: (app, method, concrete URL, the template that must win, module that must own it)
 _LITERALS = [
     (_BACKEND, "POST", "/api/chats/embed/message", "/api/chats/embed/message", "api.chat_embed"),
-    (_BACKEND, "GET", "/api/plugins/audit", "/api/plugins/audit", "plugin_manager"),
+    (_BACKEND, "GET", "/api/plugins/audit", "/api/plugins/audit", "api.plugins"),
     (_BACKEND, "GET", "/api/batch-jobs/status", "/api/batch-jobs/status", "api.batch_jobs"),
     (_BACKEND, "GET", "/api/batch-jobs/chat-init", "/api/batch-jobs/chat-init", "api.batch_jobs"),
     (_BACKEND, "GET", "/api/vnc-proxy/desktop/status", "/api/vnc-proxy/{vnc_type}/status", "api.vnc_proxy"),

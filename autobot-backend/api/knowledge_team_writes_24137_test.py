@@ -28,6 +28,7 @@ from knowledge.facts import FactsMixin
 from knowledge.organization_write import organization_checked_writes
 from knowledge.retrieval_invalidation import invalidates_retrieval_caches
 from knowledge.write_scope import KbWriteDenied, caller_write_scope
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 from tests.helpers._storing_kb import StoringFakeKB
 
 _ORG, _OTHER_ORG, _TEAM, _OTHER_TEAM = (str(uuid.UUID(int=n)) for n in range(1, 5))
@@ -142,8 +143,10 @@ async def _unshare_route(kb):
 
 async def _visibility_route(kb):
     request = MagicMock()
-    request.state.user = {"user_id": "u1"}
-    with patch.object(ownership_api, "get_or_create_knowledge_base", AsyncMock(return_value=kb)):
+    with (
+        patch.object(ownership_api, "get_or_create_knowledge_base", autospec=True, return_value=kb),
+        patch.object(ownership_api, "resolve_human_user", autospec=True, return_value={"user_id": "u1"}),
+    ):
         body = SimpleNamespace(visibility="private")
         await ownership_api.update_fact_visibility("f1", body, request, _={})
 

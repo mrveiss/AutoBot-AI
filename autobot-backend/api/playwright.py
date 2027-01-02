@@ -42,6 +42,7 @@ from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
 from constants.network_constants import NetworkConstants, ServiceURLs
+from llm_shared.json_utils import extract_json_object
 from research_browser_manager import get_research_browser_manager
 from services.browser_url_guard import ACCESS_OPERATOR
 from services.playwright_service import (
@@ -781,8 +782,6 @@ async def ai_propose_regions(request: SnapshotWithRegionsRequest):
     which regions match the user's goal. Returns matched PageRegion objects with
     AI-generated labels. (MVA-1380 / GH#5136 Phase 3)
     """
-    import json as _json
-
     from modern_ai_integration import get_modern_ai_integration
 
     manager = get_research_browser_manager()
@@ -829,13 +828,7 @@ async def ai_propose_regions(request: SnapshotWithRegionsRequest):
     # 4. Parse LLM output — expect [{selector, label}]
     proposed_pairs: list = []
     try:
-        content = response.content.strip()
-        # Strip markdown fences if present
-        if content.startswith("```"):
-            content = content.split("```")[1]
-            if content.startswith("json"):
-                content = content[4:]
-        proposed_pairs = _json.loads(content)
+        proposed_pairs = extract_json_object(response.content.strip())
         if not isinstance(proposed_pairs, list):
             proposed_pairs = []
     except Exception as exc:

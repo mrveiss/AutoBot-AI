@@ -217,9 +217,9 @@ class TestAutoBotConfig:
 
         with patch.dict(os.environ, {}, clear=True):
             config = AutoBotConfig(_env_file=None)
-            # websocket_url uses ws:// scheme and /api/ws path
+            # websocket_url uses ws:// scheme and names the event socket, /api/ws/live (#14822)
             assert config.websocket_url.startswith("ws://")
-            assert config.websocket_url.endswith("/api/ws")
+            assert config.websocket_url.endswith("/api/ws/live")
 
     def test_get_service_url(self) -> None:
         """Test the get_service_url helper method."""

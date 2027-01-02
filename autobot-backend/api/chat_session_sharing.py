@@ -114,15 +114,16 @@ async def _share_session_facts(
     share_with: list[str],
     shared_by: str,
     knowledge_facts: list[str] | None,
+    current_user: Dict,
 ) -> Dict:
-    """Share KB facts from a session with other users (#689)."""
+    """Share KB facts from a session with other users (#689); only facts *current_user* may write."""
     kb_manager = getattr(request.app.state, "kb_manager", None)
     if not kb_manager:
         return {"shared_count": 0, "errors": ["KB manager unavailable"]}
     fact_ids = knowledge_facts or await kb_manager.get_facts_by_session(session_id)
     if not fact_ids:
         return {"shared_count": 0, "errors": []}
-    return await kb_manager.share_facts(fact_ids, share_with, shared_by)
+    return await kb_manager.share_facts(fact_ids, share_with, shared_by, current_user)
 
 
 @router.post("/chat/sessions/{session_id}/share", response_model=DataResponse[SessionShareData])
@@ -154,7 +155,12 @@ async def share_session(
     facts_result = None
     if share_data.include_knowledge:
         facts_result = await _share_session_facts(
-            request, session_id, share_data.share_with, actor["username"], share_data.knowledge_facts
+            request,
+            session_id,
+            share_data.share_with,
+            actor["username"],
+            share_data.knowledge_facts,
+            ownership.get("user_data") or {},
         )
     return create_chat_response(
         data={

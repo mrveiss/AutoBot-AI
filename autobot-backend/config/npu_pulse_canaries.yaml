@@ -21,7 +21,7 @@ defaults:
   unhealthy_after_failures: 5
   # p95 latency window — number of recent pulses to keep per worker
   latency_window: 20
-  # p95 latency must stay within this multiplier of the pool median
+  # A passed probe whose p95 latency is over this multiple of the pool median is logged; it marks nothing
   latency_throttle_multiplier: 3.0
   # MVA-1399: heartbeat reachability — max seconds since last_heartbeat before
   # treating the worker as unreachable.  0 disables the check entirely.

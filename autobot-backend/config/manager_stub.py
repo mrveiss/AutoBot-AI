@@ -122,7 +122,6 @@ def _get_redis_config():
     from autobot_shared.redis_management.database_names import database_number
 
     return {
-        "enabled": _ssot_config.redis.enabled,
         "host": _ssot_config.vm.redis,
         "port": int(_ssot_config.port.redis),
         "password": _ssot_config.redis.password,

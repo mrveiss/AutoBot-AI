@@ -204,11 +204,14 @@ def test_performance_target(mock_redis) -> None:
     import time
 
     mock_redis.return_value = MagicMock()
-    analyzer = ContextAnalyzer()
 
-    start = time.time()
-    analyzer.analyze(SAMPLE_CODE, cursor_line=10, cursor_position=0)
-    elapsed_ms = (time.time() - start) * 1000
+    # The CPU time of this thread, not the wall clock: that one also counts what else the machine runs (#15720).
+    costs_ms = []
+    for _ in range(5):
+        analyzer = ContextAnalyzer()
+        started = time.thread_time()
+        analyzer.analyze(SAMPLE_CODE, cursor_line=10, cursor_position=0)
+        costs_ms.append((time.thread_time() - started) * 1000)
 
     # Should complete within 20ms target
-    assert elapsed_ms < 100, f"Analysis took {elapsed_ms}ms, expected <100ms"
+    assert min(costs_ms) < 100, f"Analysis took {min(costs_ms)}ms of CPU time, expected <100ms"
