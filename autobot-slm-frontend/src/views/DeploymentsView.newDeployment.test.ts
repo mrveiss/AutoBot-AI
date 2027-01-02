@@ -21,6 +21,7 @@ const h = vi.hoisted(() => ({
   nodes: [] as Record<string, unknown>[],
   roles: null as Record<string, unknown>[] | null,
   nodeReadFails: false,
+  nodeReadHeld: null as Promise<void> | null,
 }))
 
 // Plain functions rather than `vi.fn`s: the suite runs with `mockReset: true`.
@@ -30,6 +31,7 @@ vi.mock('@/composables/useSlmApi', () => ({
     getBlueGreenDeployments: async () => ({ deployments: [] }),
     getRoleOwners: async () => ({}),
     getNodes: async () => {
+      await h.nodeReadHeld
       if (h.nodeReadFails) throw new Error('node list unavailable')
       return [...h.nodes]
     },
@@ -102,6 +104,7 @@ describe('DeploymentsView new deployment dialog (#21629)', () => {
     setActivePinia(createPinia())
     h.nodes = []
     h.nodeReadFails = false
+    h.nodeReadHeld = null
     h.roles = [role('backend', ['database']), role('database')]
   })
 
@@ -127,6 +130,69 @@ describe('DeploymentsView new deployment dialog (#21629)', () => {
 
     expect(vm.newDeployment.node_id).toBe('node-new')
     expect(wrapper.get('select').element.value).toBe('node-new')
+  })
+
+  it.each([
+    ['another target was chosen', 'node-a'],
+    ['the dialog was closed and opened again', ''],
+  ])('does not select a registered node when %s during the refresh', async (change, expected) => {
+    h.nodes = [node('node-a', 'online')]
+    const { wrapper, vm } = await openDialog()
+    await wrapper.get('[data-testid="deploy-add-node"]').trigger('click')
+    let release: () => void = () => {}
+    h.nodeReadHeld = new Promise<void>((resolve) => (release = resolve))
+    h.nodes = [node('node-a', 'online'), node('node-new', 'pending')]
+    await wrapper.get('[data-testid="stub-register"]').trigger('click')
+
+    if (change === 'another target was chosen') await wrapper.get('select').setValue('node-a')
+    else {
+      vm.showWizard = false
+      await flushPromises()
+      vm.showWizard = true
+      await flushPromises()
+    }
+    release()
+    await flushPromises()
+
+    expect(vm.newDeployment.node_id).toBe(expected)
+  })
+
+  it('says the role list may be out of date when it cannot be read again', async () => {
+    const { wrapper, vm } = await openDialog()
+    const notice = '[data-testid="roles-may-be-old"]'
+    const reopen = async () => {
+      vm.showWizard = false
+      await flushPromises()
+      vm.showWizard = true
+      await flushPromises()
+    }
+    expect(wrapper.find(notice).exists()).toBe(false)
+
+    h.roles = null
+    await reopen()
+    expect(wrapper.get(notice).text()).toContain(en.deploymentsView.roleListMayBeOld)
+    expect(wrapper.text()).toContain('database role')
+
+    h.roles = [role('database')]
+    await reopen()
+    expect(wrapper.find(notice).exists()).toBe(false)
+  })
+
+  it.each([
+    ['a chain', []],
+    ['a cycle', ['backend']],
+  ])('follows %s of dependencies when choosing and when taking out', async (_name, back) => {
+    h.roles = [role('backend', ['database']), role('database', ['storage']), role('storage', back), role('frontend')]
+    const { wrapper, vm } = await openDialog()
+    const click = (name: string) =>
+      wrapper.findAll('div.cursor-pointer').find((d) => d.text().includes(`${name} role`))!.trigger('click')
+
+    await click('frontend')
+    await click('backend')
+    expect(vm.newDeployment.roles).toEqual(['frontend', 'backend', 'database', 'storage'])
+
+    await click('storage')
+    expect(vm.newDeployment.roles).toEqual(['frontend'])
   })
 
   it('reads the nodes and roles again each time it opens', async () => {

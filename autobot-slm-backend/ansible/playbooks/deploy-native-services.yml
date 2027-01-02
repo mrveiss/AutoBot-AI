@@ -10,14 +10,13 @@
   become: true
   gather_facts: true
 
-  # #15687: the deployed source root was written as a literal at twenty sites
-  # across these plays. Ansible vars are per-play, so it is stated once here and
-  # aliased into every other play -- YAML resolves the anchor, and
-  # `scripts/check_ansible_file_references.py` resolves it too, so the twenty
-  # references stay inside that guard's population rather than silently leaving
-  # it (which is how #13744 would become undetectable again).
+  # #15687: stated once and aliased into every play (vars are per-play); the anchor keeps the references
+  # visible to `scripts/check_ansible_file_references.py`, which resolves it too (#13744).
   vars: &deploy_paths
     deployed_src_root: "{{ autobot.base_dir }}/src"
+    # The tree on the controller that the source syncs send, named as the other playbooks name it. `synchronize`
+    # runs no shell, so a shell expansion in `src` would stay as written (#24343).
+    controller_src_root: "{{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}"
 
   tasks:
     # #24343: a tagged run (`--tags npu`) prepares the hosts of that group only, never every node.
@@ -421,14 +420,28 @@
 
     - name: Copy AutoBot source code for NPU Worker
       synchronize:
-        src: ${AUTOBOT_PROJECT_ROOT:-{{ autobot.base_dir }}/code_source}/
+        src: "{{ controller_src_root }}/"
         dest: "{{ deployed_src_root }}/"
         delete: false
         recursive: true
         owner: false
         group: false
-        rsync_opts:
+        # Source only: no history, built files, settings or stored data of the controller (#24343).
+        rsync_opts: &source_sync_opts
           - "--chmod=o-w"  # #19503
+          - "--exclude=.git"
+          - "--exclude=.worktrees"
+          - "--exclude=__pycache__"
+          - "--exclude=*.pyc"
+          - "--exclude=node_modules"
+          - "--exclude=venv"
+          - "--exclude=dist"
+          - "--exclude=logs"
+          - "--exclude=data"
+          - "--exclude=.env"
+          - "--exclude=*.env"
+          - "--exclude=.env.*"
+          - "--exclude=.envrc"
       delegate_to: localhost
 
     - name: Set ownership of source code for NPU Worker
@@ -493,14 +506,13 @@
 
     - name: Copy AutoBot source code
       synchronize:
-        src: ${AUTOBOT_PROJECT_ROOT:-{{ autobot.base_dir }}/code_source}/
+        src: "{{ controller_src_root }}/"
         dest: "{{ deployed_src_root }}/"
         delete: false
         recursive: true
         owner: false
         group: false
-        rsync_opts:
-          - "--chmod=o-w"  # #19503
+        rsync_opts: *source_sync_opts
       delegate_to: localhost
 
     - name: Set ownership of source code
@@ -647,14 +659,13 @@
 
     - name: Copy AutoBot source code
       synchronize:
-        src: ${AUTOBOT_PROJECT_ROOT:-{{ autobot.base_dir }}/code_source}/
+        src: "{{ controller_src_root }}/"
         dest: "{{ deployed_src_root }}/"
         delete: false
         recursive: true
         owner: false
         group: false
-        rsync_opts:
-          - "--chmod=o-w"  # #19503
+        rsync_opts: *source_sync_opts
       delegate_to: localhost
 
     - name: Set ownership of source code

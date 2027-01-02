@@ -106,6 +106,51 @@ describe('saving a choice', () => {
   })
 })
 
+describe('saves that overlap', () => {
+  it('are sent one after the other, so the account ends with the last one', async () => {
+    apiGet.mockResolvedValue(answer(null))
+    const { prefs } = await signIn('ann')
+    let finish: (value: unknown) => void = () => {}
+    apiPatch.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+
+    await prefs.setLanguage('de')
+    prefs.resetPreferences()
+    await flushPromises()
+    expect(saved()).toEqual([{ ui_language: 'de' }])
+
+    finish({})
+    await flushPromises()
+    expect(saved()).toEqual([{ ui_language: 'de' }, { ui_language: null }])
+  })
+})
+
+describe('a reset made on another device', () => {
+  it('drops a language this device took from the account, at the next sign-in', async () => {
+    apiGet.mockResolvedValue(answer('de'))
+    await signIn('ann')
+    apiGet.mockResolvedValue(answer(null))
+    const { prefs } = await signIn('ann')
+
+    expect(prefs.language.value).toBe('fr')
+    expect(storedKey()).toBeNull()
+    expect(saved()).toEqual([])
+  })
+
+  it.each([
+    ['drops a language this device saved to the account', true, 'fr'],
+    ['keeps a language that never reached the account', false, 'de'],
+  ])('%s', async (_name, saves, expected) => {
+    apiGet.mockResolvedValue(answer(null))
+    const first = await signIn('ann')
+    if (!saves) apiPatch.mockRejectedValue(new Error('down'))
+    await first.prefs.setLanguage('de')
+    await flushPromises()
+    const { prefs } = await signIn('ann')
+
+    expect(prefs.language.value).toBe(expected)
+  })
+})
+
 describe('another person in the same browser', () => {
   it.each([
     ['who never chose', () => Promise.resolve(answer(null))],

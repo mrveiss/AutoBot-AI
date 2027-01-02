@@ -13,13 +13,14 @@ import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AddNodeModal from '@/components/AddNodeModal.vue'
 import { useDeployRoles } from '@/composables/useDeployRoles'
+import { useDeployTarget } from '@/composables/useDeployTarget'
 import { deploymentStatusClass as getStatusClass, deploymentStatusIcon as getStatusIcon } from '@/utils/deploymentStatus'
 import { useSlmApi } from '@/composables/useSlmApi'
 import { useSlmWebSocket } from '@/composables/useSlmWebSocket'
 import { useFleetStore } from '@/stores/fleet'
 import { formatFleetDateTime } from '@/composables/useTimezone'
 import { errorText } from '@/utils/errorText'
-import type { Deployment, BlueGreenDeployment, BlueGreenDeploymentCreate, BlueGreenStatus, NodeRole, SLMNode } from '@/types/slm'
+import type { Deployment, BlueGreenDeployment, BlueGreenDeploymentCreate, BlueGreenStatus, NodeRole } from '@/types/slm'
 import { BaseAlert, BaseModal, useToast, createLogger, ownValue } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
@@ -28,7 +29,7 @@ const logger = createLogger('DeploymentsView')
 const api = useSlmApi()
 const ws = useSlmWebSocket()
 const fleetStore = useFleetStore()
-const { roles: deployRoles, loadRoles, toggled } = useDeployRoles()
+const { roles: deployRoles, rolesMayBeOld, loadRoles, toggled } = useDeployRoles()
 const route = useRoute()
 const router = useRouter()
 
@@ -98,6 +99,7 @@ const newDeployment = ref<{
 })
 const isCreatingDeployment = ref(false)
 const showAddNode = ref(false)
+const { handleNodeAdded } = useDeployTarget(showWizard, newDeployment)
 
 // Standard stats
 const standardStats = computed(() => ({
@@ -565,15 +567,6 @@ function resetDeploymentForm(): void {
 function toggleDeploymentRole(role: string): void {
   if (isCreatingDeployment.value) return
   newDeployment.value.roles = toggled(newDeployment.value.roles, role)
-}
-
-/** A node registered from the deploy dialog becomes its target (#21629). */
-async function handleNodeAdded(node: unknown): Promise<void> {
-  const added = node as SLMNode
-  await fleetStore.fetchNodes().catch((err) => logger.warn('Failed to refresh nodes:', err))
-  // A refresh that failed or does not list it yet must not leave the target without a node.
-  if (!fleetStore.getNode(added.node_id)) fleetStore.setNodeLocal(added)
-  newDeployment.value.node_id = added.node_id
 }
 
 // ===== SHARED HELPERS =====
@@ -1164,6 +1157,7 @@ function getNodeHostname(nodeId: string): string {
         <!-- Roles Selection by Category -->
         <div>
           <label class="block text-sm font-medium text-autobot-text-secondary mb-2">{{ $t('deploymentsView.rolesToDeploy') }}</label>
+          <BaseAlert v-if="rolesMayBeOld" variant="warning" size="compact" class="mb-2" data-testid="roles-may-be-old" :message="$t('deploymentsView.roleListMayBeOld')" />
           <p v-if="availableRoles.length === 0" class="text-sm text-autobot-text-tertiary">
             {{ $t('deploymentsView.loadingAvailableRoles') }}
           </p>
@@ -1318,6 +1312,7 @@ function getNodeHostname(nodeId: string): string {
         <!-- Roles Selection -->
         <div>
           <label class="block text-sm font-medium text-autobot-text-secondary mb-2">{{ $t('deploymentsView.rolesToMigrate') }}</label>
+          <BaseAlert v-if="rolesMayBeOld" variant="warning" size="compact" class="mb-2" data-testid="roles-may-be-old" :message="$t('deploymentsView.roleListMayBeOld')" />
           <div class="flex flex-wrap gap-2">
             <button
               v-for="role in availableRoles"

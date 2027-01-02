@@ -133,10 +133,13 @@ export async function applyLocale(locale: string): Promise<boolean> {
   return true
 }
 
-/** Show a chosen locale and store it as the choice; resolves and throws as applyLocale() does. */
-export async function setLocale(locale: string): Promise<boolean> {
+/**
+ * Show a chosen locale and store it as the choice; resolves and throws as applyLocale() does.
+ * `mayStore` is asked after the load, right before the write.
+ */
+export async function setLocale(locale: string, mayStore: () => boolean = () => true): Promise<boolean> {
   const applied = await applyLocale(locale)
-  if (applied) localStorage.setItem(LOCALE_STORAGE_KEY, locale)
+  if (applied && mayStore()) localStorage.setItem(LOCALE_STORAGE_KEY, locale)
   return applied
 }
 

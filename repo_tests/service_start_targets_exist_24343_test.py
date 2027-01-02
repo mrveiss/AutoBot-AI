@@ -8,7 +8,9 @@
 Read: every ``ExecStart*=`` line in the playbooks, roles and templates under ``autobot-slm-backend/ansible``
 and in every tracked ``*.service`` / ``*.service.j2`` file. A ``-m a.b`` target needs a tracked
 ``a/b.py`` or ``a/b/__main__.py`` under any directory; a ``.py`` / ``.js`` target needs a tracked file of
-that name, or its ``.j2`` template. It does not read which ``PYTHONPATH`` or folder the unit runs with.
+that name, or its ``.j2`` template. Folders are not compared: units name deployed paths, mostly through
+variables, so a file of the same name anywhere in the repository satisfies a script target. It does not
+read which ``PYTHONPATH`` or folder the unit runs with.
 """
 
 from __future__ import annotations
@@ -145,6 +147,16 @@ def test_the_native_playbook_takes_the_npu_worker_from_its_role() -> None:
     assert role["vars"]["host_roles_known"] is False, "the role's wrong-node clean-up must remove nothing here"
     assert role["vars"]["npu_retire_legacy_dirs"] is False, "nor may its legacy clean-up"
     assert "autobot-npu-worker.service" not in text and "autobot-ai-stack.service" not in text
+
+
+def test_the_native_playbook_copies_source_only_and_from_a_path_it_can_read() -> None:
+    """``synchronize`` runs no shell, so ``${...}`` in ``src`` stays as written; settings and data stay behind."""
+    text = (_ROOT / _ANSIBLE / "playbooks" / "deploy-native-services.yml").read_text(encoding="utf-8")
+    copies = [task["synchronize"] for play in yaml.safe_load(text) for task in play["tasks"] if "synchronize" in task]
+    assert len(copies) == 3, "the sweep no longer finds the source copies"
+    assert {copy["src"] for copy in copies} == {"{{ controller_src_root }}/"}
+    for copy in copies:
+        assert {f"--exclude={name}" for name in (".git", "data", ".env", "*.env", ".env.*")} <= set(copy["rsync_opts"])
 
 
 def test_a_tagged_run_prepares_only_the_hosts_of_that_group() -> None:

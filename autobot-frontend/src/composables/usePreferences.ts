@@ -17,7 +17,8 @@ import { applyLocale, forgetStoredLocale, setLocale, startingLocale } from '@/i1
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import {
-  languageOwner, readAccountLanguage, rememberLanguageOwner, writeAccountLanguage,
+  languageOnAccount, languageOwner, readAccountLanguage, rememberLanguageOnAccount, rememberLanguageOwner,
+  writeAccountLanguage,
 } from '@/composables/accountLanguage'
 import { getApiBase } from '@/config/ssot-config'
 import { useUiMode, type UiMode, type UiStart } from '@/composables/useUiMode'
@@ -121,8 +122,8 @@ function adoptStartingLanguage(saved?: string): void {
 /** Show the language, storing it only when chosen; English, unstored, if its file will not load. */
 async function showLanguage(): Promise<void> {
   try {
-    const store = languageChosen.value && !anotherPersonTookOver()
-    await (store ? setLocale : applyLocale)(language.value)
+    if (languageChosen.value) await setLocale(language.value, () => !anotherPersonTookOver())
+    else await applyLocale(language.value)
   } catch (error) {
     logger.warn('Language could not be loaded, showing English', error)
     language.value = 'en'
@@ -136,10 +137,9 @@ async function showLanguage(): Promise<void> {
  * In a tab another person has taken over it is only shown.
  */
 async function keepLanguage(code: string): Promise<boolean> {
-  const showOnly = anotherPersonTookOver()
   let applied: boolean
   try {
-    applied = await (showOnly ? applyLocale : setLocale)(code)
+    applied = await setLocale(code, () => !anotherPersonTookOver())
   } catch (error) {
     // This request may have overtaken one still loading: ask for the current language again.
     void showLanguage()
@@ -150,17 +150,28 @@ async function keepLanguage(code: string): Promise<boolean> {
   languageChosen.value = true
   _preferenceLanguage = code
   savePreferences()
-  if (!showOnly) rememberLanguageOwner(_account)
+  // Asked again here: another tab may have signed someone in while the file loaded.
+  if (!anotherPersonTookOver()) rememberLanguageOwner(_account)
   return true
 }
 
 /** Drop the language this device holds, so the browser's decides again. */
 function dropDeviceLanguage(): void {
   forgetStoredLocale()
+  rememberLanguageOnAccount(null)
   rememberLanguageOwner(_account)
   adoptStartingLanguage()
   void showLanguage()
   savePreferences()
+}
+
+/**
+ * The account holds no language. A device value that it did hold was reset elsewhere and is
+ * dropped; one that never reached the account stays.
+ */
+function dropResetLanguage(): void {
+  const wasOnAccount = languageChosen.value && language.value === languageOnAccount()
+  if (wasOnAccount && !anotherPersonTookOver()) dropDeviceLanguage()
 }
 
 /**
@@ -179,9 +190,9 @@ async function loadLanguageFromAccount(account: string, opts: { freshSignIn?: bo
   const choices = _languageChoices
   const stored = await readAccountLanguage()
   if (stored === undefined || choices !== _languageChoices || _account !== account) return
-  // Nothing on the account: a value chosen before it was kept there stays here, not uploaded.
   try {
-    if (stored) await keepLanguage(stored)
+    if (!stored) dropResetLanguage()
+    else if ((await keepLanguage(stored)) && !anotherPersonTookOver()) rememberLanguageOnAccount(stored)
   } catch (error) {
     logger.warn('Account language could not be applied', error)
   }
@@ -472,7 +483,7 @@ export function usePreferences() {
   async function setLanguage(code: string): Promise<boolean> {
     _languageChoices++
     if (!(await keepLanguage(code))) return false
-    if (_account && !anotherPersonTookOver()) void writeAccountLanguage(code)
+    if (_account && !anotherPersonTookOver()) void writeAccountLanguage(code, _account)
     return true
   }
 
@@ -492,7 +503,7 @@ export function usePreferences() {
     if (anotherPersonTookOver()) savePreferences()
     else {
       dropDeviceLanguage()
-      if (_account) void writeAccountLanguage(null)
+      if (_account) void writeAccountLanguage(null, _account)
     }
     logger.debug('Preferences reset to defaults')
   }

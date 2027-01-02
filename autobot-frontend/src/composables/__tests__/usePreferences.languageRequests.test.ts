@@ -127,6 +127,27 @@ describe('overlapping requests', () => {
   })
 })
 
+describe('another person signing in while a file loads', () => {
+  it('leaves the stored language, its owner and both accounts to them', async () => {
+    const { prefs } = await signedInVisit()
+    loads.held.add('de')
+    const choice = prefs.setLanguage('de')
+    // The other tab, signing bob in, writes the shared storage.
+    localStorage.setItem('autobot-language-owner', 'bob')
+    localStorage.setItem('autobot-language', 'lv')
+    localStorage.setItem('autobot-preferences', JSON.stringify({ language: 'lv' }))
+    finishLoad('de')
+    await expect(choice).resolves.toBe(true)
+    await flushPromises()
+
+    expect(htmlAttr('lang')).toBe('de')
+    expect(storedKey()).toBe('lv')
+    expect(savedPreferences().language).toBe('lv')
+    expect(localStorage.getItem('autobot-language-owner')).toBe('bob')
+    expect(toldAccount()).toEqual([])
+  })
+})
+
 describe('a file that cannot be loaded', () => {
   it('is neither shown, stored nor sent to the account, and is tried again later', async () => {
     const { i18n, prefs } = await signedInVisit()

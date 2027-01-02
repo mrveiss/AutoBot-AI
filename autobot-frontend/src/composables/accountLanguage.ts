@@ -17,6 +17,10 @@ import { createLogger } from '@/utils/debugUtils'
 const logger = createLogger('accountLanguage')
 
 const OWNER_STORAGE_KEY = 'autobot-language-owner'
+const ON_ACCOUNT_STORAGE_KEY = 'autobot-language-on-account'
+
+// One write at a time, in the order asked, so that the account ends with the last one.
+let writes: Promise<void> = Promise.resolve()
 
 /** Who chose the language this device holds; null when nobody signed in did. */
 export function languageOwner(): string | null {
@@ -26,6 +30,16 @@ export function languageOwner(): string | null {
 export function rememberLanguageOwner(account: string | null): void {
   if (account) localStorage.setItem(OWNER_STORAGE_KEY, account)
   else localStorage.removeItem(OWNER_STORAGE_KEY)
+}
+
+/** The language the account was last seen to hold, as taken or saved by this device. */
+export function languageOnAccount(): string | null {
+  return localStorage.getItem(ON_ACCOUNT_STORAGE_KEY)
+}
+
+export function rememberLanguageOnAccount(code: string | null): void {
+  if (code) localStorage.setItem(ON_ACCOUNT_STORAGE_KEY, code)
+  else localStorage.removeItem(ON_ACCOUNT_STORAGE_KEY)
 }
 
 /**
@@ -45,12 +59,22 @@ export async function readAccountLanguage(): Promise<string | null | undefined> 
   }
 }
 
-/** Save the signed-in person's choice; null forgets it. A failure keeps the device's choice. */
-export async function writeAccountLanguage(code: string | null): Promise<void> {
+/** Save the signed-in person's choice after any earlier save; null forgets it. */
+export function writeAccountLanguage(code: string | null, account: string): Promise<void> {
+  writes = writes.then(() => sendAccountLanguage(code, account))
+  return writes
+}
+
+/** A failure keeps the device's choice, and never rejects, so that later saves still go. */
+async function sendAccountLanguage(code: string | null, account: string): Promise<void> {
+  const owner = languageOwner()
+  // Another person signed in while this waited its turn: the request would now be theirs.
+  if (owner && owner !== account) return
   try {
     // Cast: the route is a partial PATCH, but the generated body type requires every defaulted field.
     const body = { ui_language: code } as components['schemas']['UserPreferences']
     await apiClient.call('patch', '/api/users/me/preferences', { body })
+    if (languageOwner() === account) rememberLanguageOnAccount(code)
   } catch (error) {
     logger.warn('Could not save the language to the account', error)
   }
