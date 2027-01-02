@@ -65654,7 +65654,7 @@ export interface components {
             max_results: number;
             /**
              * Include Explanations
-             * @default true
+             * @default false
              */
             include_explanations: boolean;
             /** Language Filter */
