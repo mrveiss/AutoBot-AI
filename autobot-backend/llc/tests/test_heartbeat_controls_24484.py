@@ -232,6 +232,16 @@ async def test_only_a_wakeup_that_would_never_be_run_is_refused(factory, control
     assert await controls.wakeup_refusal("nobody") == NOT_RUNNABLE
 
 
+@pytest.mark.parametrize(
+    ("of_the_organisation", "refusal"), [("terminated", AGENT_TERMINATED), ("paused", None), ("on_leave", None)]
+)
+async def test_a_wakeup_of_an_agent_its_organisation_terminated_is_refused(
+    factory, controls, of_the_organisation, refusal  # noqa: ANN001
+) -> None:
+    node = await _agent(factory, ACTIVE, status=of_the_organisation)
+    assert await controls.wakeup_refusal(node.agent_id) == refusal
+
+
 async def test_the_route_answers_409_for_a_wakeup_that_would_never_be_run(factory, controls) -> None:  # noqa: ANN001
     node = await _agent(factory, TERMINATED)
     with pytest.raises(HTTPException) as refused:

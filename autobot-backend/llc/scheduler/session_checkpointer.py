@@ -11,7 +11,7 @@ On startup, :func:`recover_incomplete_runs` is called BEFORE the heartbeat
 scheduler begins dispatching.  For each ``status='running'`` run it:
   1. Marks run ``interrupted``
   2. Releases every work-item checkout the run made (the DB row and its Redis fence), returning an
-     unfinished item to ``ready`` with its assignee
+     unfinished item to ``ready`` with its assignee, and the run's workspace lease
   3. Re-queues agent in ``llc:heartbeat:schedule`` sorted set at score=now
 
 Each poll does the same for a run a stopped process left ``queued`` (:func:`recover_orphaned_queued_runs`).
@@ -37,6 +37,7 @@ from ..models.enums import LLCRunStatus
 from ..models.heartbeat_run import LLCHeartbeatRun
 from ..services.run_checkouts import ReleasedCheckout, ReleaseWhy, drop_released_fences, release_checkouts_for_run
 from ..services.run_liveness import stall_cutoff
+from .run_workspace import release_run_workspace
 
 logger = get_logger(__name__)
 
@@ -182,11 +183,16 @@ async def _acquire_recovery_lease() -> bool:
 
 
 async def _interrupt_run(session, run: LLCHeartbeatRun) -> list[ReleasedCheckout]:  # noqa: ANN001 - AsyncSession
-    """Mark *run* interrupted and release every checkout it made, in the caller's (savepoint) transaction."""
+    """Mark *run* interrupted and release its checkouts and its workspace, in the caller's (savepoint) transaction.
+
+    The workspace too: no sweep looks at a run that has ended, so its agent would be refused until the lease is over.
+    """
     run.status = LLCRunStatus.INTERRUPTED.value
     run.finished_at = datetime.now(tz=timezone.utc)
     session.add(run)
-    return await release_checkouts_for_run(session, run, _RECOVERY_RELEASE)
+    released = await release_checkouts_for_run(session, run, _RECOVERY_RELEASE)
+    await release_run_workspace(session, run.id, run.status)
+    return released
 
 
 async def _recover_runs(session, runs: list[LLCHeartbeatRun]) -> None:  # noqa: ANN001 - AsyncSession

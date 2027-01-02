@@ -47,11 +47,11 @@ def bound_values(statement: Any) -> list:
 
 
 class RoutedSession(FakeAsyncSession):
-    """Answers ``LLCHeartbeatRun`` statements with *runs* and ``LLCWorkItem`` ones by run id and company."""
+    """Answers ``LLCHeartbeatRun`` statements with *runs*, ``LLCWorkItem`` ones by run id and company, leases by run."""
 
-    def __init__(self, runs: list, items: list) -> None:
+    def __init__(self, runs: list, items: list, leases: list | tuple = ()) -> None:
         super().__init__(assign_ids=uuid.uuid4, default_result=FakeResult([]))
-        self.runs, self.items = runs, items
+        self.runs, self.items, self.leases = runs, items, leases
 
     async def execute(self, statement: Any, *args: Any, **kwargs: Any) -> FakeResult:
         self.statements.append(statement)
@@ -62,6 +62,9 @@ class RoutedSession(FakeAsyncSession):
         if entity == "LLCWorkItem":
             bound = bound_values(statement)
             return FakeResult([i for i in self.items if i.checkout_run_id in bound and i.company_id in bound])
+        if entity == "LLCWorkspaceLease":
+            bound = bound_values(statement)
+            return FakeResult([x for x in self.leases if x.heartbeat_run_id in bound and x.released_at is None])
         return FakeResult([])
 
 

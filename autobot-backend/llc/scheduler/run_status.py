@@ -89,12 +89,16 @@ async def active_run(session: AsyncSession, agent_id: str) -> Optional[LLCHeartb
 
 
 async def claims_back_off(session: AsyncSession, agent_id: str) -> bool:
-    """Whether the agent has to wait: its provider refused the newest run, or the newest ones failed unclaimed.
+    """Whether the agent has to wait: its provider's rate limit is not over, or its newest runs failed unclaimed.
 
-    A rate-limited run names the end of its wait (``retry_after``). A run that failed before its claim has no
-    ``started_at``: the claim that writes it was rolled back. That wait doubles with each one in a row, and any other
-    run ends the row. Read from the stored runs, so every worker sees the same wait.
+    A rate-limited run names the end of its wait (``retry_after``), and that holds whatever run was made after it. A
+    run that failed before its claim has no ``started_at``: the claim that writes it was rolled back. That wait doubles
+    with each one in a row, and any other run ends the row. Read from the stored runs, so every worker sees the same
+    wait.
     """
+    limited, not_over = (LLCRunStatus.RATE_LIMITED.value,), LLCHeartbeatRun.retry_after > now_utc()
+    if await latest_run_in(session, agent_id, limited, not_over) is not None:
+        return True
     result = await session.execute(
         select(LLCHeartbeatRun.id, LLCHeartbeatRun.status, LLCHeartbeatRun.started_at)
         .where(LLCHeartbeatRun.agent_id == agent_id)
@@ -102,8 +106,6 @@ async def claims_back_off(session: AsyncSession, agent_id: str) -> bool:
         .limit(_CLAIM_FAILURES_COUNTED)
     )
     newest = result.all()
-    if newest and newest[0].status == LLCRunStatus.RATE_LIMITED.value:
-        return await _is_run(session, newest[0].id, LLCHeartbeatRun.retry_after > now_utc())
     unclaimed = list(takewhile(lambda r: r.status == LLCRunStatus.FAILED.value and r.started_at is None, newest))
     if not unclaimed:
         return False

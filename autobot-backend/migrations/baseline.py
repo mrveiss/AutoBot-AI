@@ -419,6 +419,7 @@ def autogenerate_diff_empty(url: str) -> bool:
         from sqlalchemy import MetaData
 
         import canvas.models  # noqa: F401 — registers canvas tables on Base
+        import models.heartbeat  # noqa: F401 — registers the heartbeat tables (#24484)
         import models.process_run  # noqa: F401 — registers process_runs et al.
         import user_management.models  # noqa: F401 — registers all UM models
         from llc.models.activity import LLCBase
