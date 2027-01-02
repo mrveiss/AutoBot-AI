@@ -8,7 +8,6 @@ Shared utilities and constants for codebase analytics endpoints
 
 import asyncio
 import os
-from logging import Logger
 from pathlib import Path
 from typing import Awaitable, Callable
 
@@ -35,7 +34,6 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import project_root
 from autobot_shared.security.path_http import require_contained_relative_path
 from autobot_shared.security.path_validator import enters_code_sources, stays_in_root, validate_source_path
-from autobot_shared.security.redaction import sanitize_log_value
 from utils.file_categorization import SKIP_DIRS
 
 # Logger
@@ -58,7 +56,7 @@ __all__ = [
     "bind_root_to_source",
     "filter_problems_by_file_existence",
     "get_project_root",
-    "log_refused_scan_path",
+    "refused_scan_path_message",
     "require_source_access",
     "resolve_git_repo_root",
     "resolve_scan_root",
@@ -69,29 +67,34 @@ __all__ = [
 
 
 def _escapes_root(path: str, scan_root: str) -> bool:
-    """True only when ``path`` climbs OUT of ``scan_root`` after normalising (#13602)."""
-    try:
-        resolved = Path(path).resolve()
-        root = Path(scan_root).resolve()
-    except (OSError, ValueError):
-        return True
-    if resolved == root or root in resolved.parents:
-        return False
-    # Inside the root before normalising but outside after => it climbed out.
-    return ".." in Path(path).parts
+    """True only when ``path`` is inside ``scan_root`` at some point and its ``..`` lead OUT of it (#13602).
+
+    A relative path starts at the root. Read from the text, with no file system
+    call, so it is safe on the event loop; links are not followed.
+    """
+    root = Path(os.path.normpath(scan_root)).parts
+    at: list[str] = []
+    entered = inside = False
+    for part in Path(scan_root, path).parts:
+        if part != "..":
+            at.append(part)
+        elif len(at) > 1:
+            at.pop()
+        inside = tuple(at[: len(root)]) == root
+        entered = entered or inside
+    return entered and not inside
 
 
-def log_refused_scan_path(path: str, scan_root: str, log: Logger) -> None:
-    """Log a refused analysis path as what it is (#13602).
+def refused_scan_path_message(path: str, scan_root: str) -> str:
+    """What to log for a refused analysis path (#13602); the caller sanitises it, as it can hold the path.
 
-    A path that climbs out of the source's folder is logged as a traversal
-    attempt, with the requested path. A path that is merely outside it is logged
-    as that, with no path. The folder itself is never logged.
+    A path that climbs out of the source's folder is a traversal attempt and is
+    named. A path that is merely outside it is that, and is not named. The folder
+    itself is never named.
     """
     if _escapes_root(path, scan_root):
-        log.warning("Path traversal attempt blocked: %s", sanitize_log_value(path))
-    else:
-        log.warning("Rejected a path outside the resolved scan root for this source")
+        return f"Path traversal attempt blocked: {path}"
+    return "Rejected a path outside the resolved scan root for this source"
 
 
 async def resolve_source_root(source_id: "str | None") -> "Path | None":

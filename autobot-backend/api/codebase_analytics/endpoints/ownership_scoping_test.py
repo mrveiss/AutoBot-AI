@@ -188,7 +188,7 @@ class TestOrdinaryUseIsNotLoggedAsAnAttack:
         with caplog.at_level(logging.INFO):
             own_mod._validate_path_security(str(clone), str(project_root))
 
-        assert str(clone) not in " ".join(r.message % r.args if r.args else r.message for r in caplog.records)
+        assert str(clone) not in " ".join(r.getMessage() for r in caplog.records)
 
 
 class TestEnvironmentAnalysisLogsTheSameRule:
@@ -232,6 +232,19 @@ class TestEscapeDiscriminator:
     def test_a_different_absolute_root_is_a_mismatch_not_an_escape(self, two_roots):
         project_root, clone = two_roots
         assert shared._escapes_root(str(clone), str(project_root)) is False
+
+    @pytest.mark.parametrize(
+        "path,escapes",
+        [
+            ("/other/sub/../file", False),
+            ("/project-two/../file", False),
+            ("/other/../project/../file", True),
+            ("../file", True),
+            ("sub/file", False),
+        ],
+    )
+    def test_a_path_that_never_was_inside_does_not_climb_out(self, path, escapes):
+        assert shared._escapes_root(path, "/project") is escapes
 
 
 async def _none_cache(*_args, **_kwargs):

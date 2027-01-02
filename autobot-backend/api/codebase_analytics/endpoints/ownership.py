@@ -24,7 +24,7 @@ from api.source_scope import SourceIdQuery, require_source_id
 from autobot_shared.error_boundaries import ROUTE_DEADLINE_GRACE, ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
 
-from .shared import log_refused_scan_path
+from .shared import refused_scan_path_message
 
 logger = get_logger(__name__)
 
@@ -82,12 +82,13 @@ def _validate_path_security(path: str, project_root: str) -> JSONResponse | None
         JSONResponse error if validation fails, None if valid
     """
     from autobot_shared.security.path_validator import validate_source_path
+    from autobot_shared.security.redaction import sanitize_log_value
 
     try:
         validate_source_path(path, project_root, opened_as_sent=True)
         return None
     except ValueError:
-        log_refused_scan_path(path, project_root, logger)
+        logger.warning("%s", sanitize_log_value(refused_scan_path_message(path, project_root)))
         return JSONResponse(
             {
                 "status": "error",
@@ -321,7 +322,7 @@ async def get_ownership_analysis(
     if not path:
         path = scan_root
 
-    error_response = _validate_path_security(path, scan_root)
+    error_response = await asyncio.to_thread(_validate_path_security, path, scan_root)
     if error_response:
         return error_response
 
@@ -394,7 +395,7 @@ async def get_expertise_scores(
         path = scan_root
 
     # Security: Validate path is within the resolved scan root
-    error_response = _validate_path_security(path, scan_root)
+    error_response = await asyncio.to_thread(_validate_path_security, path, scan_root)
     if error_response:
         return error_response
 
@@ -455,7 +456,7 @@ async def get_knowledge_gaps(
         path = scan_root
 
     # Security: Validate path is within the resolved scan root
-    error_response = _validate_path_security(path, scan_root)
+    error_response = await asyncio.to_thread(_validate_path_security, path, scan_root)
     if error_response:
         return error_response
 

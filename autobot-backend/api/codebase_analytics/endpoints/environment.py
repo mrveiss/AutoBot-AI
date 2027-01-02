@@ -23,7 +23,7 @@ from autobot_shared.ssot_config import QUALITY_MODEL
 from autobot_shared.status_enums import Severity
 
 from ..analyzers import normalize_hardcode_record
-from .shared import log_refused_scan_path, resolve_scan_root
+from .shared import refused_scan_path_message, resolve_scan_root
 
 logger = get_logger(__name__)
 
@@ -63,12 +63,13 @@ def _validate_env_path_security(path: str, project_root: str) -> JSONResponse | 
         JSONResponse error if validation fails, None if valid
     """
     from autobot_shared.security.path_validator import validate_source_path
+    from autobot_shared.security.redaction import sanitize_log_value
 
     try:
         validate_source_path(path, project_root, opened_as_sent=True)
         return None
     except ValueError:
-        log_refused_scan_path(path, project_root, logger)
+        logger.warning("%s", sanitize_log_value(refused_scan_path_message(path, project_root)))
         return JSONResponse(
             {
                 "status": "error",
@@ -397,7 +398,7 @@ async def get_environment_analysis(
     if not path:
         path = scan_root
 
-    error_response = _validate_env_path_security(path, scan_root)
+    error_response = await asyncio.to_thread(_validate_env_path_security, path, scan_root)
     if error_response:
         return error_response
 
@@ -458,7 +459,7 @@ async def get_env_recommendations(
     if not path:
         path = scan_root
 
-    error_response = _validate_env_path_security(path, scan_root)
+    error_response = await asyncio.to_thread(_validate_env_path_security, path, scan_root)
     if error_response:
         return error_response
 
