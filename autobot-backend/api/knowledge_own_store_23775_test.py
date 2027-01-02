@@ -9,6 +9,7 @@ because ``conftest.py`` stubs ``chromadb``. The same rule runs on real stores in
 ``repo_tests/knowledge_own_store_23775_test.py``.
 """
 
+import uuid
 from types import SimpleNamespace
 
 import pytest
@@ -36,6 +37,7 @@ _REAL_OWN_NAMES = own_store.own_collection_names  # the fixture replaces it
 class _Collection:
     def __init__(self, name, ids):
         self.name, self.ids, self.metadata = name, list(ids), {}
+        self.id = uuid.uuid4()
 
     def count(self):
         return len(self.ids)

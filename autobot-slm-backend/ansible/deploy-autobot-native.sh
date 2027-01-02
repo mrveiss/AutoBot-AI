@@ -142,7 +142,7 @@ setup_ssh_keys() {
 setup_vms() {
     log "INFO" "Setting up VM infrastructure..."
     ansible-playbook -i inventory/production.yml playbooks/setup-vm-names-and-lvm.yml --limit "!autobot-host" &>/dev/null
-    log "SUCCESS" "VMs configured with hostnames and expanded LVM"
+    log "SUCCESS" "VMs configured with hostnames and root volume sizes from the inventory"
 }
 
 deploy_services() {
