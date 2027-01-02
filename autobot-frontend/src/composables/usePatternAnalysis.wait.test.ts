@@ -14,7 +14,7 @@ vi.mock('@/config/AppConfig.js', () => ({ default: { getServiceUrl: vi.fn(async 
 
 import apiClient from '@/utils/ApiClient'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
-import { TASK_WAIT_MAX_MS } from '@/composables/taskWait'
+import { TASK_PICKUP_MAX_MS, TASK_WAIT_MAX_MS } from '@/composables/taskWait'
 import { usePatternAnalysis } from '@/composables/usePatternAnalysis'
 
 const answer = (body: unknown) => new Response(JSON.stringify(body))
@@ -114,6 +114,68 @@ describe('usePatternAnalysis when the page is opened again (#20491)', () => {
 
     expect(await joined).toBe(true)
     expect(vi.mocked(fetchWithAuth).mock.calls.some(([url]) => String(url).endsWith('/patterns/analyze'))).toBe(false)
+    vi.useRealTimers()
+  })
+
+  const followed = async (status: string) => {
+    vi.useFakeTimers()
+    vi.mocked(fetchWithAuth).mockReset()
+    vi.mocked(fetchWithAuth).mockImplementation(async () => answer({ status, task_id: 't5', result: report }))
+    return open({ status: 'success', result: report, latest_run: 'running', latest_task_id: 't4' })
+  }
+  const posted = () => vi.mocked(fetchWithAuth).mock.calls.some(([url]) => String(url).endsWith('/patterns/analyze'))
+
+  it.each([
+    ['is not taken up', 'pending', TASK_PICKUP_MAX_MS, 'not taken up within 10 minutes'],
+    ['runs past the wait', 'running', TASK_WAIT_MAX_MS, 'stopped waiting after 60 minutes'],
+  ])('resolves false for "Analyze" on a followed run that %s', async (_case, status, limit, text) => {
+    const analysis = await followed(status)
+    const joined = analysis.analyzePatterns(undefined) // PatternAnalysis.vue emits nothing on false
+    await vi.advanceTimersByTimeAsync(limit + 10_000)
+
+    expect(await joined).toBe(false)
+    expect(analysis.error.value).toContain(text)
+    expect(posted()).toBe(false)
+    vi.useRealTimers()
+  })
+
+  it.each([
+    ['a sub-path', 'pkg', {}],
+    ['a detector off', undefined, { enableRegex: false }],
+  ])('posts "Analyze" of %s during a follow', async (_case, subPath, options) => {
+    const analysis = await followed('running')
+    let late = (_answer: Response) => {}
+    vi.mocked(fetchWithAuth).mockImplementation(async (url) =>
+      String(url).endsWith('/status/t4')
+        ? new Promise<Response>((resolve) => { late = resolve })
+        : answer({ status: 'running', task_id: 't5' }),
+    )
+    await vi.advanceTimersByTimeAsync(2500) // the followed run has been asked for
+    void analysis.analyzePatterns(subPath, options)
+    await vi.advanceTimersByTimeAsync(5000)
+    late(answer({ status: 'completed', result: { ...report, duplicate_patterns: [] } }))
+    await vi.advanceTimersByTimeAsync(5000)
+
+    expect(posted()).toBe(true)
+    expect(analysis.analyzing.value).toBe(true) // the late answer of the followed run ends nothing
+    expect(analysis.duplicatePatterns.value).toEqual(report.duplicate_patterns)
+    vi.useRealTimers()
+  })
+
+  it('drops what was said of the kept run once a new run sends findings', async () => {
+    vi.mocked(apiClient.call).mockResolvedValue({ status: 'too_large' } as never)
+    vi.mocked(apiClient.get).mockResolvedValue({ has_cached_data: false } as never)
+    vi.useFakeTimers()
+    vi.mocked(fetchWithAuth).mockImplementation(async () =>
+      answer({ status: 'running', task_id: 't6', partial_results: { regex: [{ description: 'r' }] } }),
+    )
+    const analysis = effectScope().run(() => usePatternAnalysis((url) => `${url}?source_id=a`))!
+    await analysis.getCachedSummary()
+    expect(analysis.reportTime.value?.error).toContain('too large')
+    void analysis.analyzePatterns(undefined)
+    await vi.advanceTimersByTimeAsync(5000)
+
+    expect(analysis.reportTime.value?.error).toBeUndefined()
     vi.useRealTimers()
   })
 })

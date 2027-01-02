@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import asyncio
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import FastAPI
@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 import auth_middleware
 from api.codebase_analytics import source_storage
-from api.codebase_analytics.endpoints import last_results
+from api.codebase_analytics.endpoints import last_results, pattern_analysis, shared
 from api.codebase_analytics.router import router
 from api.codebase_analytics.source_models import CodeSource, SourceAccess
 from utils import celery_task_status
@@ -111,3 +111,23 @@ def test_the_answer_is_encoded_off_the_event_loop(call, monkeypatch):
     call(return_value=None)
 
     assert seen == ["worker"]
+
+
+@pytest.mark.parametrize(
+    "narrowed,named", [({}, True), ({"path": "pkg"}, False), ({"enable_regex_detection": False}, False)]
+)
+def test_only_a_whole_pattern_run_is_named(monkeypatch, narrowed, named):
+    async def path_in(_source_id, path):
+        return f"/srv/s1/{path}" if path else "/srv/s1"
+
+    store = AsyncMock()
+    monkeypatch.setattr(pattern_analysis, "scan_path_in_source", path_in)
+    monkeypatch.setattr(pattern_analysis, "store_latest_task_id", store)
+    monkeypatch.setattr(pattern_analysis, "run_pattern_analysis", MagicMock(**{"delay.return_value.id": "task-1"}))
+    monkeypatch.setattr(pattern_analysis, "get_current_user", AsyncMock(return_value={"id": "alice"}))
+    monkeypatch.setattr(shared, "authorize_source_access", AsyncMock())
+    request = pattern_analysis.PatternAnalysisRequest(source_id="s1", **narrowed)
+
+    asyncio.run(pattern_analysis.start_pattern_analysis(request, object()))
+
+    assert store.await_count == int(named)

@@ -25,7 +25,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.worker_loop import run_in_worker_loop
 from celery_app import celery_app
 from tasks.pattern_checkpoint import checkpoint_options, load_path_checkpoint, save_path_checkpoint
-from utils.last_analysis_results import AnalysisSection, names_whole_root, remember_result
+from utils.last_analysis_results import AnalysisSection, covers_whole_source, remember_result
 
 logger = get_logger(__name__)
 
@@ -383,8 +383,7 @@ def run_pattern_analysis(self, request_data: dict) -> dict:
         result = report.to_dict()
         await save_path_checkpoint(scan_dir, result, request.source_id, checkpoint_options(request))
         root = (await _scan_root_or_refusal(request.source_id))[0]
-        every = all(v for k, v in request_data.items() if k.startswith("enable_"))  # a detector off narrows it
-        return {**result, "whole_source": bool(root) and every and await names_whole_root(scan_dir, str(root))}
+        return {**result, "whole_source": await covers_whole_source(request_data, scan_dir, str(root or ""))}
 
     keeping = _kept(AnalysisSection.PATTERN_SUMMARY, request.source_id, _work(), lambda r: r.get("whole_source"))
     return _wrap(_run_async(keeping), started)

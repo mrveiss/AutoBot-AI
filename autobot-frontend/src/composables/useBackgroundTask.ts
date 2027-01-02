@@ -109,10 +109,15 @@ export function useBackgroundTask(baseUrl: string, clearStuckUrl?: string) {
 
   /** The run going on this instance, started or followed; a second start joins it. */
   let going: Promise<boolean> | null = null
+  let joined = false // a start joined this run, so its end is told as a started run's
+  const gaveUp = ref(false) // the page stopped waiting, and said so
 
   const start = (body?: Record<string, unknown>, query?: Record<string, string>): Promise<boolean> => {
     // #1432, #20491: one run per section at a time, so nothing is posted twice.
-    if (running.value && going) return going
+    if (running.value && going) {
+      joined = true
+      return going
+    }
     return (going = post(body, query))
   }
 
@@ -133,6 +138,7 @@ export function useBackgroundTask(baseUrl: string, clearStuckUrl?: string) {
     const signal = _startController.signal
 
     running.value = true
+    joined = gaveUp.value = false
     progress.value = 0
     currentStep.value = null
     error.value = null
@@ -174,10 +180,10 @@ export function useBackgroundTask(baseUrl: string, clearStuckUrl?: string) {
       taskId.value = data.task_id
       taskStatus.value = { ...data, progress: 0, current_step: null, result: null }
 
-      const pollResult = await poll(data.task_id)
+      let outcome = await poll(data.task_id)
 
       // Auto-retry once if orphaned: clear stuck tasks and start fresh
-      if (pollResult === 'orphaned' && resolvedClearUrl) {
+      if (outcome === 'orphaned' && resolvedClearUrl) {
         logger.info('Task orphaned, clearing stuck tasks and retrying…')
         wasInterrupted.value = false
         error.value = null
@@ -202,10 +208,10 @@ export function useBackgroundTask(baseUrl: string, clearStuckUrl?: string) {
         }
         taskId.value = retryData.task_id
         taskStatus.value = { ...retryData, progress: 0, current_step: null, result: null }
-        await poll(retryData.task_id)
+        outcome = await poll(retryData.task_id)
       }
 
-      return !error.value
+      return outcome === 'completed'
     } catch (e: unknown) {
       if (e instanceof DOMException && e.name === 'AbortError') {
         running.value = false
@@ -240,7 +246,9 @@ export function useBackgroundTask(baseUrl: string, clearStuckUrl?: string) {
         if (!resolved) { resolved = true; resolve(outcome) }
       }
 
-      const unseenTooLong = pickupLimit(followed, (message) => { error.value = message; running.value = false })
+      const silent = () => followed && !joined
+      const giveUp = (message: string | null) => { error.value = message; gaveUp.value = message !== null; running.value = false }
+      const unseenTooLong = pickupLimit(silent, giveUp)
 
       const poller = usePollingJob<PollResult>(
         async () => {
@@ -301,7 +309,7 @@ export function useBackgroundTask(baseUrl: string, clearStuckUrl?: string) {
           }
         },
         {
-          ...taskWaitOptions((message) => { error.value = followed ? null : message; running.value = false; settle('error') }),
+          ...taskWaitOptions((message) => { giveUp(silent() ? null : message); settle('error') }),
           isComplete: (r) => r.done,
           onDone: (r) => settle(r.outcome as 'completed' | 'failed' | 'orphaned' | 'error'),
         }
@@ -320,17 +328,18 @@ export function useBackgroundTask(baseUrl: string, clearStuckUrl?: string) {
     running.value = true
     error.value = null
     wasInterrupted.value = false
+    joined = gaveUp.value = false
     result.value = null
     taskStatus.value = null
     taskId.value = id
-    going = poll(id, true).then(() => !error.value)
+    going = poll(id, true).then((outcome) => outcome === 'completed')
     await going
     return !gone
   }
 
   /** Reset all state. */
   const reset = () => {
-    running.value = false
+    running.value = gaveUp.value = false
     progress.value = 0
     currentStep.value = null
     error.value = null
@@ -355,6 +364,7 @@ export function useBackgroundTask(baseUrl: string, clearStuckUrl?: string) {
     result,
     taskId,
     taskStatus,
+    gaveUp,
     start,
     follow,
     reset,

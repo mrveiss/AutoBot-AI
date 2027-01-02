@@ -264,6 +264,12 @@ async def names_whole_root(path: str, root: str) -> bool:
     return await asyncio.to_thread(os.path.realpath, path) == await asyncio.to_thread(os.path.realpath, root)
 
 
+async def covers_whole_source(run: dict, scan_dir: str, root: str) -> bool:
+    """Whether a pattern run reads the source's whole *root* with no detector off."""
+    every = all(value for name, value in run.items() if name.startswith("enable_"))
+    return bool(root) and every and await names_whole_root(scan_dir, root)
+
+
 async def remember_unfiltered(section: AnalysisSection, source_id: str, payload: dict, *filters: Any) -> None:
     """:func:`remember_result` for a request that may narrow its answer: kept only when no filter is set."""
     if not any(filters):

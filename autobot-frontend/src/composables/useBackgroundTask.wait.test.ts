@@ -161,6 +161,47 @@ describe('a run that nobody has taken up (#20491)', () => {
     expect(await task.follow('t1')).toBe(false)
   })
 
+  it.each([
+    ['is never seen', 404, TASK_PICKUP_MAX_MS, 'not taken up within 10 minutes'],
+    ['runs past the wait', 'running', TASK_WAIT_MAX_MS, 'stopped waiting after 60 minutes'],
+  ])('ends a start that joined a followed run which %s as a started one', async (_case, answer, limit, text) => {
+    state = answer
+    const task = startTask()
+    void task.follow('t1')
+    const joined = task.start()
+    await vi.advanceTimersByTimeAsync((limit as number) + 10_000)
+
+    expect(await joined).toBe(false)
+    expect(task.error.value).toContain(text)
+    expect(posts()).toBe(0)
+  })
+
+  it('ends an unbroken "pending" answer at the pickup limit', async () => {
+    state = 'pending'
+    const task = startTask()
+    const outcome = task.start()
+    await vi.advanceTimersByTimeAsync(TASK_PICKUP_MAX_MS + 10_000)
+
+    expect(await outcome).toBe(false)
+    expect(task.error.value).toContain('not taken up within 10 minutes')
+  })
+
+  it('counts the pickup limit anew after another answer', async () => {
+    state = 'pending'
+    const task = startTask()
+    void task.start()
+    await vi.advanceTimersByTimeAsync(TASK_PICKUP_MAX_MS - 60_000)
+    state = 'running'
+    await vi.advanceTimersByTimeAsync(5000)
+    state = 'pending'
+    await vi.advanceTimersByTimeAsync(TASK_PICKUP_MAX_MS - 60_000)
+    expect(task.running.value).toBe(true)
+    await vi.advanceTimersByTimeAsync(120_000)
+
+    expect(task.running.value).toBe(false)
+    expect(task.error.value).toContain('not taken up within 10 minutes')
+  })
+
   it('lets a load during a follow join it: nothing is posted, the result stays and then the new one shows', async () => {
     const loader = effectScope().run(() => useTaskLoader<number>('/api/analytics/example', (r) => r.n as number))!
     loader.data.value = 7

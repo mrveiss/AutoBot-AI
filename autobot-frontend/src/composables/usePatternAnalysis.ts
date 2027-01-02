@@ -174,7 +174,6 @@ export function usePatternAnalysis(withSourceId: (url: string) => string) {
 
   const { selectedSourceId, hasSource } = usePatternSourceScope(withSourceId)
 
-  // Reactive state
   const { isLoading: loading, wrap } = useLoadingState()
   const analyzing = ref(false)
   const error = ref<string | null>(null)
@@ -206,7 +205,9 @@ export function usePatternAnalysis(withSourceId: (url: string) => string) {
   let _analyzeController: AbortController | null = null
   let _pollController: AbortController | null = null
   let gone = false // the page was left, as a change of source does
-  let followed: Promise<unknown> | null = null // the followed run, which a start joins
+  let followed: Promise<boolean> | null = null // the followed run, which a start of the whole source joins
+  let joined = false // such a start is waiting, so the run's end is told as a started run's
+  let dropped: string | null = null // a followed run that a narrowed start replaced
 
   type Section = 'duplicates' | 'regex' | 'complexity' | 'refactoring'
   const { isExpanded: isSectionExpanded, toggle: toggleSection } = useExpansion<Section>()
@@ -254,7 +255,11 @@ export function usePatternAnalysis(withSourceId: (url: string) => string) {
       runInBackground = true
     } = options
 
-    if (followed) return followed.then(() => !error.value)
+    if (followed && !subPath && enableRegex && enableComplexity && enableDuplicates) {
+      joined = true
+      return followed
+    }
+    if (followed) [followed, dropped] = [null, currentTaskId.value]
     const sourceId = selectedSourceId()
     if (!sourceId) {
       logger.debug('No source selected; skipping pattern analysis')
@@ -264,6 +269,7 @@ export function usePatternAnalysis(withSourceId: (url: string) => string) {
     analyzing.value = true
     error.value = null
     wasInterrupted.value = false
+    reportTime.value = undefined // what it said is not about this run
 
     _analyzeController?.abort()
     _analyzeController = new AbortController()
@@ -279,7 +285,7 @@ export function usePatternAnalysis(withSourceId: (url: string) => string) {
           ...(subPath ? { path: subPath } : {}),
           enable_regex_detection: enableRegex,
           enable_complexity_analysis: enableComplexity,
-          enable_duplicate_detection: enableDuplicates,
+          enable_clone_detection: enableDuplicates,
           similarity_threshold: similarityThreshold,
           run_in_background: background
         }),
@@ -372,13 +378,14 @@ export function usePatternAnalysis(withSourceId: (url: string) => string) {
         if (!resolved) { resolved = true; resolve(result) }
       }
 
-      // The fetcher returns a sentinel object that isComplete can inspect
       type PollResult = { done: boolean; outcome: 'completed' | 'failed' | 'orphaned' | 'error' | 'running' }
 
-      const unseenTooLong = pickupLimit(onlyFollowed, (message) => { error.value = message; analyzing.value = false })
+      const silent = () => onlyFollowed && !joined
+      const unseenTooLong = pickupLimit(silent, (message) => { error.value = message; analyzing.value = false })
+      const over = (): PollResult | null => (gone || taskId === dropped ? { done: true, outcome: 'error' } : null)
       const poller = usePollingJob<PollResult>(
         async () => {
-          if (gone) return { done: true, outcome: 'error' }
+          if (over()) return over()!
           try {
             const backendUrl = await getBackendUrl()
             _pollController?.abort()
@@ -391,19 +398,17 @@ export function usePatternAnalysis(withSourceId: (url: string) => string) {
               throw new Error(`Status check failed: ${response.statusText}`)
             }
             const data: AnalysisTaskStatus = await response.json()
-            consecutiveErrors = 0 // Reset on successful fetch
+            if (over()) return over()! // a late answer of a run that another replaced
+            consecutiveErrors = 0
             taskStatus.value = data
             if (unseenTooLong(data.status === 'pending')) return { done: true, outcome: 'error' }
-
             if (data.partial_results && data.status === 'running') {
               const pr = data.partial_results
               if (pr.regex?.length) regexOpportunities.value = pr.regex
               if (pr.complexity?.length) complexityHotspots.value = pr.complexity
               if (pr.modularization?.length || pr.other_patterns?.length) {
-                // #9724: partial results stream loose GenericPattern rows;
-                // normalize them to the RefactoringSuggestion shape the UI
-                // renders (PatternAnalysis.vue called .toLowerCase() on a
-                // missing estimated_effort and crashed mid-stream).
+                // #9724: partial results stream loose GenericPattern rows; normalize them to the
+                // RefactoringSuggestion shape the UI renders.
                 refactoringSuggestions.value = [
                   ...(pr.modularization || []),
                   ...(pr.other_patterns || []),
@@ -434,6 +439,7 @@ export function usePatternAnalysis(withSourceId: (url: string) => string) {
                   modularization_suggestions: pr.modularization || [],
                   other_patterns: pr.other_patterns || [],
                 }
+                reportTime.value = undefined // the partial report replaced what it described
               }
             }
 
@@ -457,6 +463,7 @@ export function usePatternAnalysis(withSourceId: (url: string) => string) {
 
             return { done: false, outcome: 'running' }
           } catch (e: unknown) {
+            if (over()) return over()!
             if (e instanceof DOMException && e.name === 'AbortError') {
               analyzing.value = false
               return { done: true, outcome: 'error' }
@@ -475,7 +482,7 @@ export function usePatternAnalysis(withSourceId: (url: string) => string) {
           }
         },
         {
-          ...taskWaitOptions((message) => { error.value = onlyFollowed ? null : message; analyzing.value = false; settle('error') }),
+          ...taskWaitOptions((message) => { error.value = silent() ? null : message; analyzing.value = false; settle('error') }),
           isComplete: (r) => r.done,
           onDone: (r) => settle(r.outcome as 'completed' | 'failed' | 'orphaned' | 'error'),
         }
@@ -490,9 +497,10 @@ export function usePatternAnalysis(withSourceId: (url: string) => string) {
     if (gone || analyzing.value || currentTaskId.value === taskId) return false
     analyzing.value = true
     currentTaskId.value = taskId
-    const run = pollTaskStatus(taskId, true).finally(() => (followed = null))
+    joined = false
+    const run = pollTaskStatus(taskId, true).then((outcome) => outcome === 'completed').finally(() => (followed = null))
     followed = run
-    return (await run) !== 'completed' && !gone // true: read the stored answer again
+    return !(await run) && !gone && taskId !== dropped // true: read the stored answer again
   }
 
   /** The kept full run, else the cached summary from ChromaDB (#208); `raise` for callers with no fallback to report a failed read (#17651). */
@@ -543,15 +551,12 @@ export function usePatternAnalysis(withSourceId: (url: string) => string) {
   const getSummary = async (path?: string): Promise<void> => {
     error.value = null
     await wrap(async () => {
-      // First try to get cached summary (fast path)
       const hasCached = await getCachedSummary()
       if (hasCached) {
         return
       }
 
-      // Fall back to background task analysis (#1332)
-      // The sync GET /patterns/summary runs analysis inline and times out
-      // on large codebases. Use POST /patterns/summary/analyze instead.
+      // #1332: the sync GET /patterns/summary times out on large codebases, so the run is queued.
       const sourceId = selectedSourceId()
       if (!sourceId) return
       const query = { source_id: sourceId, ...(path ? { path } : {}) }
@@ -723,7 +728,6 @@ export function usePatternAnalysis(withSourceId: (url: string) => string) {
   const loadCachedData = async (): Promise<boolean> => {
     error.value = null
     return wrap(async () => {
-      // Load summary and stats in parallel from cache
       const [hasCachedSummary] = await Promise.all([getCachedSummary(true), getStorageStats()])
 
       return hasCachedSummary
@@ -783,7 +787,6 @@ export function usePatternAnalysis(withSourceId: (url: string) => string) {
   }
 
   return {
-    // State
     loading,
     analyzing,
     error,
@@ -800,12 +803,10 @@ export function usePatternAnalysis(withSourceId: (url: string) => string) {
     isSectionExpanded,
     toggleSection,
 
-    // Computed
     totalPatterns,
     severityCounts,
     hasResults,
 
-    // Methods
     analyzePatterns,
     getSummary,
     getCachedSummary,
