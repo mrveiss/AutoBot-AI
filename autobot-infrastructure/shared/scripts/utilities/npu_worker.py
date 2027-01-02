@@ -38,7 +38,7 @@ PENDING_QUEUE = "npu_tasks_pending"
 PROCESSING_QUEUE = "npu_tasks_processing"
 COMPLETED_QUEUE = "npu_tasks_completed"
 FAILED_QUEUE = "npu_tasks_failed"
-# Well below the shared client's socket timeout (5 s): a block as long as that can time out on the client after the
+# Well below the shared client's 5 s socket timeout: a block as long as that can time out on the client after the
 # server has already moved a task
 TAKE_BLOCK_S = 1
 # Publishes a task's outcome only while its processing entry is there, and removes the entry in the same step, so a

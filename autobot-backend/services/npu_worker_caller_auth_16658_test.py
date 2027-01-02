@@ -51,6 +51,9 @@ class _Worker(_pairing.WorkerPairingMixin, _WORKER["worker_routes"].WorkerRoutes
     async def load_and_optimize_model(self, name, optimization_level):
         self.optimized.append(name)
 
+    def _is_simulated(self, _model_name):
+        return True  # no model behind the routes
+
 
 @pytest.fixture(autouse=True)
 def _worker_side(monkeypatch: pytest.MonkeyPatch, tmp_path) -> Iterator[None]:
