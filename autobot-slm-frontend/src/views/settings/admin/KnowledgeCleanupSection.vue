@@ -24,7 +24,7 @@ import {
   type EmptyCollectionsReport,
   type UnscopedCodeGraphReport,
 } from '@/composables/useKnowledgeCleanupApi'
-import { BaseAlert, BaseButton, BaseTable, type BaseTableColumn, createLogger } from '@autobot/ui'
+import { BaseAlert, BaseButton, BaseTable, type BaseTableColumn, createLogger, ownValue } from '@autobot/ui'
 
 const logger = createLogger('KnowledgeCleanupSection')
 const api = useKnowledgeCleanupApi()
@@ -289,11 +289,11 @@ onMounted(refresh)
         :actions-label="$t('dataHygiene.knowledge.collections.action')"
       >
         <template #actions="{ row }">
-          <BaseButton size="sm" :loading="collectionProposing[String(row.name)]" @click="proposeDelete(String(row.name))">
+          <BaseButton size="sm" :loading="ownValue(collectionProposing, String(row.name), false)" @click="proposeDelete(String(row.name))">
             {{ $t('dataHygiene.knowledge.propose') }}
           </BaseButton>
           <p
-            v-if="collectionResults[String(row.name)]"
+            v-if="ownValue(collectionResults, String(row.name), null)"
             class="text-xs mt-1"
             :class="collectionResults[String(row.name)].ok ? 'text-autobot-success' : 'text-autobot-error'"
           >

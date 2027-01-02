@@ -105,7 +105,7 @@ async function openDetail(skill: SkillInfo): Promise<void> {
   await fetchSkillDetail(skill.name)
   showDetail.value = true
   if (selectedSkill.value) {
-    configEditing.value = { ...selectedSkill.value.current_config }
+    configEditing.value = Object.assign(Object.create(null), selectedSkill.value.current_config)
   }
 }
 

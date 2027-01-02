@@ -699,9 +699,8 @@ async function applyPatternPrefs(): Promise<void> {
     if (prefs) {
       // Apply backend preferences
       for (const p of patterns.value) {
-        if (prefs[p.id]) {
-          p.enabled = prefs[p.id].enabled;
-        }
+        const pref = ownValue(prefs, p.id, null);
+        if (pref) p.enabled = pref.enabled;
       }
       logger.debug('Loaded pattern preferences from backend');
       return;

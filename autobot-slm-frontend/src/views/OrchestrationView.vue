@@ -87,7 +87,7 @@ async function fetchRoleOwners(): Promise<void> {
 }
 
 function getRoleOwnerLabel(roleName: string): string {
-  const ownerId = roleOwners.value[roleName]
+  const ownerId = ownValue(roleOwners.value, roleName, '')
   if (!ownerId) return ''
   const node = orchestration.fleetStore.nodeList.find(
     (n) => n.node_id === ownerId,
@@ -389,7 +389,7 @@ function warnIfNothingWillDeploy(unreachable?: string[]): void {
 
 async function assignRoleToNode(nodeId: string, roleName: string): Promise<void> {
   // Warn if role is already assigned to another node (#1389)
-  const currentOwner = roleOwners.value[roleName]
+  const currentOwner = ownValue(roleOwners.value, roleName, '')
   if (currentOwner && currentOwner !== nodeId) {
     const ownerLabel = getRoleOwnerLabel(roleName)
     const confirmed = confirm(

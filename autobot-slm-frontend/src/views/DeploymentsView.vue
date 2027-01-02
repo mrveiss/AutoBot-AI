@@ -40,7 +40,7 @@ async function fetchRoleOwners(): Promise<void> {
 }
 
 function getRoleOwnerHostname(roleName: string): string {
-  const ownerId = roleOwners.value[roleName]
+  const ownerId = ownValue(roleOwners.value, roleName, '')
   if (!ownerId) return ''
   const node = fleetStore.nodeList.find((n) => n.node_id === ownerId)
   return node ? node.hostname : ownerId
