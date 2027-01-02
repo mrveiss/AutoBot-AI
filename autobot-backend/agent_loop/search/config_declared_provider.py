@@ -233,6 +233,7 @@ class ConfigDeclaredSearchProvider(WebSearchProvider):
         except SSRFError as exc:
             raise RuntimeError(f"source {self._definition.name!r} blocked by SSRF guard: {exc}") from exc
 
+        # raw-session: SSRF-pinned connector; the pooled session cannot take one per request
         async with aiohttp.ClientSession(**session_kwargs) as session:
             async with session.get(
                 self._definition.base_url,
