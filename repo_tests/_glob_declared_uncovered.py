@@ -459,6 +459,8 @@ EXPLICIT_GLOB_DECLARATIONS: dict[tuple[str, str], tuple[str, ...]] = {
     # ``glob`` is a parameter: another guard's declaration, matched against the tracked files. It is recorded
     # under the guard that declares it.
     ("repo_tests/_glob_prefix_reads.py", "f'**/{glob}'"): (),
+    # `p` is a parameter: another guard's pattern, recorded under that guard.
+    ("repo_tests/_tracked.py", "f'*/{p}'"): (),
     # The keys of ``_ALLOWED``, a dict.
     ("repo_tests/one_static_data_copy_18556_test.py", "f'*{name}'"): (
         "*error_messages.yaml",
