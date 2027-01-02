@@ -394,6 +394,16 @@ async def test_the_person_can_approve_their_own_personal_change_and_it_is_flagge
 
 
 @pytest.mark.asyncio
+async def test_a_person_whose_id_looks_like_a_key_approves_their_own_change_and_asks_only_once(factory):
+    person = uuid.UUID("74e9871e-c21f-4185-bfc6-a9ad03325b05")
+    approval_id = _propose_mine(_me_client(factory, person)).json()["approval_id"]
+    assert _propose_mine(_me_client(factory, person)).json()["approval_id"] == approval_id
+    assert _approve(_gates_client(factory, person), approval_id).status_code == 200
+    [row] = await _rows(factory, LLCAiLine)
+    assert (row.scope_kind, row.company_id) == ("user", person)
+
+
+@pytest.mark.asyncio
 async def test_a_personal_self_approval_on_the_generic_route_passes_the_review_with_no_company(factory):
     """The decider review runs before the commit too, and a personal scope has no company or second admin to ask."""
     approval_id = _propose_mine(_me_client(factory, MEMBER)).json()["approval_id"]
