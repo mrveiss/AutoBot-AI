@@ -31,26 +31,30 @@ from __future__ import annotations
 
 import asyncio
 import time
+from dataclasses import replace
 from typing import Any, Dict, List, Optional
 
 from autobot_shared.credential_gated_registry import (
     CredentialGatedRegistry,
     gated_registry_singleton,
 )
-from autobot_shared.env_utils import env_float
 from autobot_shared.llm_provider_candidates import (
     build_candidate_selection,
     describe_exclusions,
     describe_exhaustion,
 )
+from autobot_shared.llm_provider_names import former_provider_name
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.plugin_attribution import registering_for_host
 from llm_shared.model_param_registry import apply_model_defaults, apply_prompt_prefix
 from llm_shared.models import LLMRequest
 from prepared_facts import ProviderRuntimeFact
 
 from .allowed_providers import only_allowed
 from .base_provider import BaseProvider
+from .npu_pipeline_dispatch import NpuPipelineDispatch
 from .provider_degradation import AllCredentialsNeedReauthError, get_degradation_store
+from .provider_ownership import ProviderOwnership
 
 logger = get_logger(__name__)
 
@@ -65,15 +69,11 @@ from .run_credentials import (  # noqa: E402,F401
 # Cache health results for 30 s to avoid a health check on every request.
 _HEALTH_CACHE_TTL = 30.0
 
-# Multiplier applied to baseline single-worker TTFT when evaluating whether
-# cross-worker hop latency makes pipeline dispatch too expensive (MVA-1099).
-_NPU_PIPELINE_MAX_LATENCY_MULTIPLIER: float = env_float("NPU_PIPELINE_MAX_LATENCY_MULTIPLIER", 2.0)
-
 # Provider name used for the NPU worker pool.
 _NPU_POOL_PROVIDER_NAME = "npu_pool"
 
 
-class ProviderRegistry(CredentialGatedRegistry[BaseProvider]):
+class ProviderRegistry(ProviderOwnership, NpuPipelineDispatch, CredentialGatedRegistry[BaseProvider]):
     """
     Manages the set of available LLM providers with fallback and per-conversation
     overrides.
@@ -91,6 +91,7 @@ class ProviderRegistry(CredentialGatedRegistry[BaseProvider]):
         self._health_cache: Dict[str, tuple[bool, float]] = {}
         self._health_lock = asyncio.Lock()
         self._initialized = False
+        self._init_ownership()
         self._provider_facts: Dict[str, ProviderRuntimeFact] = {}
         # Optional PipelineDispatcher wired in by set_npu_pipeline_dispatcher() (MVA-1099).
         self._npu_pipeline_dispatcher: Optional[Any] = None
@@ -110,12 +111,15 @@ class ProviderRegistry(CredentialGatedRegistry[BaseProvider]):
         name = provider.provider_name
         if not name:
             raise ValueError("Provider must set provider_name before registration.")
+        owner = self._claim_provider(name)
         self._store_entry(name, provider)
+        self._record_owner(name, owner)
         self._provider_facts[name] = ProviderRuntimeFact.build_at_startup(name, provider)
         logger.info("Registered provider: %s", name)
 
     def unregister(self, name: str) -> None:
         """Remove a provider from the registry."""
+        self._release_owner(name)
         if name in self._providers:
             del self._providers[name]
             self._health_cache.pop(name, None)
@@ -186,6 +190,8 @@ class ProviderRegistry(CredentialGatedRegistry[BaseProvider]):
         except Exception as exc:
             logger.warning("Health check for %s raised: %s", name, exc)
             available = False
+        if self._providers.get(name) is not provider:  # removed or replaced meanwhile: the answer is about neither
+            return False
         # #11498: is_available() is a cheap ping that can pass while completions
         # consistently fail. If this provider's completion breaker is OPEN and
         # still cooling, treat it as unavailable so selection routes to the
@@ -211,11 +217,13 @@ class ProviderRegistry(CredentialGatedRegistry[BaseProvider]):
 
         Returns a dict of {provider_name: is_available}.
         """
+        await self._refresh_ownership()
+        names = list(self.usable_providers())
         results = await asyncio.gather(
-            *[self._check_health_cached(n) for n in self._providers],
+            *[self._check_health_cached(n) for n in names],
             return_exceptions=False,
         )
-        return dict(zip(self._providers.keys(), results))
+        return dict(zip(names, results))
 
     # ------------------------------------------------------------------
     # Model parameter injection (#3257)
@@ -247,86 +255,6 @@ class ProviderRegistry(CredentialGatedRegistry[BaseProvider]):
         return request
 
     # ------------------------------------------------------------------
-    # NPU pipeline dispatch (MVA-1099)
-    # ------------------------------------------------------------------
-
-    def set_npu_pipeline_dispatcher(self, dispatcher: Any, *, enabled: bool = True) -> None:
-        """Attach a PipelineDispatcher and enable pipeline routing for oversized models."""
-        self._npu_pipeline_dispatcher = dispatcher
-        self._npu_pipeline_enabled = enabled
-        logger.info("NPU pipeline dispatcher registered (enabled=%s)", enabled)
-
-    async def _probe_hop_latency_ms(self) -> float:
-        """Return estimated cross-worker hop latency in ms from the dispatcher's workers.
-
-        Falls back to 0.0 when the dispatcher has fewer than two online workers.
-        """
-        if self._npu_pipeline_dispatcher is None:
-            return 0.0
-        from services.npu_pipeline.pipeline_dispatcher import PipelineWorkerState as WS
-
-        online = [w for w in self._npu_pipeline_dispatcher.workers if w.state == WS.ONLINE]
-        if len(online) < 2:
-            return 0.0
-        # Simulate a single cross-worker transfer to get the representative latency.
-        try:
-            latency = await self._npu_pipeline_dispatcher._simulate_layer_transfer(online[0], online[1])
-        except Exception as exc:
-            logger.debug("hop latency probe failed: %s", exc)
-            return 0.0
-        return latency
-
-    async def _should_use_npu_pipeline(
-        self,
-        request: LLMRequest | None,
-        baseline_ttft_ms: float = 500.0,
-    ) -> bool:
-        """Return True when pipeline dispatch is appropriate for *request*.
-
-        Conditions (all must hold):
-        - Pipeline is enabled via :meth:`set_npu_pipeline_dispatcher`
-        - *request* carries a ``npu_model_bytes`` metadata key larger than the
-          maximum single-worker VRAM in the registered dispatcher pool
-        - Estimated cross-worker hop latency would not inflate TTFT beyond
-          ``NPU_PIPELINE_MAX_LATENCY_MULTIPLIER × baseline_ttft_ms``
-        """
-        if not self._npu_pipeline_enabled or self._npu_pipeline_dispatcher is None:
-            return False
-        if request is None:
-            return False
-
-        model_bytes: int = request.metadata.get("npu_model_bytes", 0)
-        if model_bytes <= 0:
-            return False
-
-        from services.npu_pipeline.pipeline_dispatcher import PipelineWorkerState as WS
-
-        online = [w for w in self._npu_pipeline_dispatcher.workers if w.state == WS.ONLINE]
-        if not online:
-            return False
-
-        max_single_vram = max(w.vram_bytes for w in online)
-        if model_bytes <= max_single_vram:
-            # Model fits on a single worker — no need for pipeline.
-            return False
-
-        # Latency guard: don't pipeline if hop cost exceeds the threshold.
-        hop_ms = await self._probe_hop_latency_ms()
-        # Each pipeline stage adds one hop; there are len(online)-1 hops total.
-        total_hop_ms = hop_ms * max(0, len(online) - 1)
-        threshold_ms = _NPU_PIPELINE_MAX_LATENCY_MULTIPLIER * baseline_ttft_ms
-        if total_hop_ms > threshold_ms:
-            logger.warning(
-                "NPU pipeline hop latency %.1f ms exceeds threshold %.1f ms — "
-                "falling back to single-worker dispatch",
-                total_hop_ms,
-                threshold_ms,
-            )
-            return False
-
-        return True
-
-    # ------------------------------------------------------------------
     # Provider selection
     # ------------------------------------------------------------------
 
@@ -346,7 +274,8 @@ class ProviderRegistry(CredentialGatedRegistry[BaseProvider]):
         """
         from llm_shared.ephemeral_providers import ephemeral_provider_classes
 
-        provider_class = ephemeral_provider_classes().get(provider_name)
+        classes = ephemeral_provider_classes()  # one is still listed under the name it had before a rename
+        provider_class = classes.get(provider_name) or classes.get(former_provider_name(provider_name))
         if provider_class is None:
             logger.warning("Unknown provider for ephemeral instantiation: %s", provider_name)
             return None
@@ -364,25 +293,23 @@ class ProviderRegistry(CredentialGatedRegistry[BaseProvider]):
             return None
 
     async def get_provider(self, name: str) -> BaseProvider | None:
-        """Return the named provider if registered and available, else None.
+        """The named provider if registered and available, else None.
 
         A run's own settings for *name* give a provider built from them, or None when they cannot build one.
         """
-        # Check for runtime credential override (GH#9037)
-        run_ctx = get_run_credentials()
-        if run_ctx:
-            runtime_creds = run_ctx.get_credentials(name)
-            if runtime_creds:
-                # Create ephemeral provider with runtime credentials
-                ephemeral = self._create_ephemeral_provider(name, runtime_creds)
-                if ephemeral:
-                    logger.debug(
-                        "Using ephemeral provider %s with runtime credentials",
-                        name,
-                    )
-                    return ephemeral
-                return None  # never the operator's provider for a run that brought its own (#22652)
+        name = self.current_name(name)
+        run_ctx = get_run_credentials()  # runtime credential override (GH#9037)
+        runtime_creds = run_ctx.get_credentials(name) if run_ctx else None
+        if runtime_creds:
+            ephemeral = self._create_ephemeral_provider(name, runtime_creds)
+            if ephemeral:
+                logger.debug("Using ephemeral provider %s with runtime credentials", name)
+            return ephemeral or None  # never the operator's provider for a run that brought its own (#22652)
 
+        await self._refresh_ownership()
+        if why := self.held_reason(name):
+            logger.warning("Provider %s belongs to %s", name, why)
+            return None
         provider = self._providers.get(name)
         if provider is None:
             logger.debug("Provider not found: %s", name)
@@ -390,7 +317,8 @@ class ProviderRegistry(CredentialGatedRegistry[BaseProvider]):
         if not await self._check_health_cached(name):
             logger.warning("Provider %s is unavailable", name)
             return None
-        return provider
+        # Its package may have been disabled or unloaded, or the name registered anew, during the check above.
+        return provider if self._providers.get(name) is provider and not self.held_reason(name) else None
 
     @staticmethod
     async def _screen_candidates(candidates: List[str], model_name: str | None) -> tuple[List[str], set[str], bool]:
@@ -415,14 +343,28 @@ class ProviderRegistry(CredentialGatedRegistry[BaseProvider]):
         return selectable, degraded, all_degraded
 
     async def _candidate_selection(self, provider_name: str | None, conversation_id: str | None, org_id: str | None):
-        """The candidates in priority order (rules in autobot_shared/llm_provider_candidates.py)."""
-        return build_candidate_selection(
+        """The candidates in priority order (rules in autobot_shared/llm_provider_candidates.py).
+
+        Also says whether a refusal was logged, which leaves no candidates.
+        """
+        await self._refresh_ownership()
+        provider_name = self.current_name(provider_name)
+        pinned = self.current_name(self._conversation_overrides.get(conversation_id)) if conversation_id else None
+        org_preference = self.current_name(await self._resolve_org_provider(org_id))  # Issue #4451
+        selection = build_candidate_selection(
             explicit=provider_name,
-            conversation_preference=(self._conversation_overrides.get(conversation_id) if conversation_id else None),
-            org_preference=await self._resolve_org_provider(org_id),  # Issue #4451
+            conversation_preference=pinned,
+            org_preference=org_preference,
             chain=self._fallback_chain,
             registered=self._providers,
         )
+        # A provider the request or conversation named is refused when it cannot be given; an organisation's
+        # preference only when a package holds it (#17223 decides the rest).
+        named = provider_name or pinned
+        why = self.refusal_for(named or (org_preference if self.held_reason(org_preference) else None))
+        if why:
+            logger.error("%s", why)
+        return replace(selection, candidates=[] if why else self._offered(selection.candidates)), bool(why)
 
     async def operator_candidates(
         self, provider_name: str | None = None, conversation_id: str | None = None, model_name: str | None = None
@@ -431,16 +373,16 @@ class ProviderRegistry(CredentialGatedRegistry[BaseProvider]):
 
         Without those that need re-auth, and those a run brought its own settings for: neither is ever given.
         """
-        selection = await self._candidate_selection(provider_name, conversation_id, None)
+        selection, _ = await self._candidate_selection(provider_name, conversation_id, None)
         run_ctx = get_run_credentials()
         degradation = get_degradation_store()
-        return [
-            self._providers[name]
+        asked = [
+            name
             for name in only_allowed(selection.candidates)
-            if name in self._providers
-            and not (run_ctx and run_ctx.get_credentials(name))
-            and not await degradation.needs_reauth(name, model_name)
+            if not (run_ctx and run_ctx.get_credentials(name)) and not await degradation.needs_reauth(name, model_name)
         ]
+        # A package may have been disabled or unloaded during those awaits.
+        return [provider for name in self._offered(asked) if (provider := self._providers.get(name)) is not None]
 
     async def get_provider_for_request(
         self,
@@ -471,7 +413,7 @@ class ProviderRegistry(CredentialGatedRegistry[BaseProvider]):
         retrying it is a guaranteed failed round-trip; callers can tell it apart from
         the capacity-style ``None``.
         """
-        selection = await self._candidate_selection(provider_name, conversation_id, org_id)
+        selection, refused = await self._candidate_selection(provider_name, conversation_id, org_id)
         candidates: List[str] = only_allowed(selection.candidates)  # private content: see allowed_providers
         if held_out := describe_exclusions(selection):
             logger.debug("%s", held_out)
@@ -514,7 +456,8 @@ class ProviderRegistry(CredentialGatedRegistry[BaseProvider]):
                     return self._npu_pipeline_dispatcher  # type: ignore[return-value]
                 return provider
 
-        logger.error("%s", describe_exhaustion(selection))
+        if not refused:  # the refusal already said why
+            logger.error("%s", describe_exhaustion(selection))
         return None
 
     # ------------------------------------------------------------------
@@ -527,11 +470,12 @@ class ProviderRegistry(CredentialGatedRegistry[BaseProvider]):
         This is the public accessor for ``_providers``; callers should use this
         instead of accessing the private attribute directly.
         """
-        return self._get_entry(name)
+        return None if self.held_reason(name) else self._get_entry(name)
 
     def get_provider_facts(self) -> Dict[str, ProviderRuntimeFact]:
         """Return a snapshot of pre-computed provider capability facts (#7370)."""
-        return dict(self._provider_facts)
+        held = self.held_names()
+        return {name: fact for name, fact in self._provider_facts.items() if name not in held}
 
     def list_providers(self) -> List[Dict[str, object]]:
         """Return a serialisable summary of registered providers."""
@@ -540,13 +484,13 @@ class ProviderRegistry(CredentialGatedRegistry[BaseProvider]):
                 "name": name,
                 "class": type(p).__name__,
             }
-            for name, p in self._providers.items()
+            for name, p in self.usable_providers().items()
         ]
 
     def get_stats(self) -> Dict[str, object]:
         """Aggregate stats across all registered providers."""
         return {
-            "providers": {n: p.get_stats() for n, p in self._providers.items()},
+            "providers": {n: p.get_stats() for n, p in self.usable_providers().items()},
             "fallback_chain": list(self._fallback_chain),
         }
 
@@ -572,20 +516,30 @@ def _populate_default_providers(registry: ProviderRegistry) -> None:
     from autobot_shared.llm_provider_order import apply_configured_order
     from llm_shared.providers.bootstrap import register_default_providers
 
-    registry.set_fallback_chain(apply_configured_order(register_default_providers(registry)))
+    with registering_for_host():  # the base's providers, whichever code asked for the registry first
+        registry.set_fallback_chain(apply_configured_order(register_default_providers(registry)))
 
 
 # ---------------------------------------------------------------------------
 # Singleton accessor
 # ---------------------------------------------------------------------------
 
+
 # Process-level ProviderRegistry singleton: the first caller triggers lazy
 # initialisation of default providers from the SSOT config. Population
 # failures are logged, never raised (see gated_registry_singleton, #11664).
+def _skip_unregistered_hops(registry: ProviderRegistry) -> None:
+    """The shipped fallback chains skip what the process's registry cannot reach (#23844)."""
+    from llm_shared.fallback_chain import get_fallback_chain_manager
+
+    get_fallback_chain_manager().skip_unregistered(registry.can_reach)
+
+
 get_provider_registry = gated_registry_singleton(
     ProviderRegistry,
     _populate_default_providers,
     log=logger,
+    post_populate=_skip_unregistered_hops,
 )
 
 

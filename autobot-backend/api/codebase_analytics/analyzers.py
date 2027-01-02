@@ -980,7 +980,6 @@ def _run_performance_analysis(file_path: str) -> List[Dict]:
     try:
         if _performance_analyzer is None:
             with _analyzers_lock:
-                # Double-check after acquiring lock
                 if _performance_analyzer is None:
                     _performance_analyzer = PerformanceAnalyzer()
         perf_issues = _performance_analyzer.analyze_file(file_path)
@@ -992,6 +991,7 @@ def _run_performance_analysis(file_path: str) -> List[Dict]:
                     "line": issue.line_start,
                     "description": issue.description,
                     "suggestion": issue.recommendation,
+                    **({} if issue.column is None else {"column": issue.column}),
                 }
             )
     except Exception as e:

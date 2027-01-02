@@ -19,6 +19,9 @@ TRUE_CACHES: dict[str, str] = {
     "process autobot-backend/tools/tool_records.py:_cache": (
         "views derived from the tool declarations in the code; the first access after a start builds them again"
     ),
+    "process autobot_shared/llm_provider_names.py:_KNOWN_NAMES": (
+        "provider names safe to repeat in a message; registering the providers at the next start adds them again"
+    ),
     "redis ?autobot-backend/tools/description_compressor.py": (
         "compressed tool descriptions under a hash of the tool spec, with a TTL; a miss compresses it again. "
         "The entry covers every unreadable key of this module, so a new one here has to be a cache too"

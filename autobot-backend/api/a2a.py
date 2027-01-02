@@ -361,28 +361,29 @@ async def _task_event_generator(task_id: str, manager):
     # (Intentional: if a state_change event also arrives via pub/sub in
     # this window, clients will receive the state twice — that is safe
     # because state_change events are idempotent.)
-    current = manager.get_task(task_id)
-    if current is None:
-        yield 'data: {"event":"error","message":"Task expired"}\n\n'
-        await _close_pubsub(pubsub, channel)
-        return
-    initial_payload = json.dumps(
-        {
-            "event": "state_change",
-            "state": current.status.state.value,
-            "task_id": task_id,
-        }
-    )
-    yield f"data: {initial_payload}\n\n"
-    if current.status.state.value in _A2A_TERMINAL_STATES:
-        await _close_pubsub(pubsub, channel)
-        return
-
-    # Feed pub/sub messages into an asyncio.Queue so we can apply a
-    # heartbeat timeout without blocking the event loop.
-    queue = new_sse_queue()
-    reader_task = asyncio.create_task(_pubsub_reader(pubsub, queue, task_id))
+    # Every yield is inside the ``try``: a client that leaves after any frame
+    # still gets the pub/sub connection closed (#21969).
+    reader_task = None
     try:
+        current = manager.get_task(task_id)
+        if current is None:
+            yield 'data: {"event":"error","message":"Task expired"}\n\n'
+            return
+        initial_payload = json.dumps(
+            {
+                "event": "state_change",
+                "state": current.status.state.value,
+                "task_id": task_id,
+            }
+        )
+        yield f"data: {initial_payload}\n\n"
+        if current.status.state.value in _A2A_TERMINAL_STATES:
+            return
+
+        # Feed pub/sub messages into an asyncio.Queue so we can apply a
+        # heartbeat timeout without blocking the event loop.
+        queue = new_sse_queue()
+        reader_task = asyncio.create_task(_pubsub_reader(pubsub, queue, task_id))
         while True:
             try:
                 item = await asyncio.wait_for(queue.get(), timeout=15.0)
@@ -393,11 +394,12 @@ async def _task_event_generator(task_id: str, manager):
                 break
             yield f"data: {item}\n\n"
     finally:
-        reader_task.cancel()
-        try:
-            await reader_task
-        except asyncio.CancelledError:
-            pass
+        if reader_task is not None:
+            reader_task.cancel()
+            try:
+                await reader_task
+            except asyncio.CancelledError:
+                pass
         await _close_pubsub(pubsub, channel)
 
 

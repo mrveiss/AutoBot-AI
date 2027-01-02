@@ -55,9 +55,20 @@ def _cycle_from(graph: Graph, start: str) -> List[str] | None:
     return None
 
 
+def plugin_form_refusal(manifest: PluginManifest) -> str | None:
+    """Why *manifest* cannot be a plugin of a plugin directory or an install: what it declares, or has no code."""
+    if manifest.provides:
+        return "declares connection points (provides), which only a package inside the backend can fill"
+    if not manifest.entry_point:
+        return "has no entry_point, so the plugin loader has nothing to load"
+    return None
+
+
 def _own_refusal(manifest: PluginManifest, graph: Graph, invalid: Mapping[str, str]) -> str | None:
     """Why this package is refused for itself: its contract version, a cycle, or a name nothing provides."""
     if reason := base_version_refusal(manifest.base_version):
+        return reason
+    if reason := plugin_form_refusal(manifest):
         return reason
     if cycle := _cycle_from(graph, manifest.name):
         return f"is in a dependency cycle: {' -> '.join(cycle)}"
