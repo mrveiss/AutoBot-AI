@@ -17,11 +17,12 @@ the claim classifier, claim verifier and conflict resolver.
 
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 from uuid import uuid4
 
 from api.knowledge_grounding_models import Conflict
-from services.knowledge_grounding_models import Claim, VerifiedClaim
+from autobot_shared.status_enums import Severity
+from services.knowledge_grounding_models import Claim, ClaimStatus, VerifiedClaim
 
 
 @dataclass
@@ -51,6 +52,7 @@ class GroundedResponse:
     causal_trace: CausalTrace | None = None
     confidence_overall: float = 0.0  # Average of verified claims
     requires_human_review: bool = False
+    claim_extraction_failed: bool = False  # #24275: the claims could not be extracted, unlike none found
     timestamp: float = field(default_factory=time.time)
     metadata: Dict[str, Any] = field(default_factory=dict)
 
@@ -93,6 +95,25 @@ class GroundedResponse:
             ],
             "confidence_overall": round(self.confidence_overall, 3),
             "requires_human_review": self.requires_human_review,
+            "claim_extraction_failed": self.claim_extraction_failed,
             "timestamp": self.timestamp,
             "causal_trace": self.causal_trace.trace_id if self.causal_trace else None,
         }
+
+
+def partition_claims(
+    checked: List[Tuple[Claim, VerifiedClaim]],
+) -> Tuple[List[VerifiedClaim], List[Claim], List[Conflict]]:
+    """Split classified claims into verified, unverified and conflicts with the knowledge base."""
+    verified_claims, unverified_claims, conflicts = [], [], []
+    for claim, verified in checked:
+        # UNKNOWN = not found in KB / needs research: it counts as unverified (#11834).
+        if verified.kb_status in (ClaimStatus.UNVERIFIABLE, ClaimStatus.UNKNOWN):
+            unverified_claims.append(claim)
+        elif verified.kb_status == ClaimStatus.CONTRADICTS:
+            description = f"Claim contradicts KB: {claim.claim_text}"
+            conflicts.append(Conflict(claim_1_id=claim.claim_id, description=description, severity=Severity.HIGH.value))
+            unverified_claims.append(claim)
+        else:
+            verified_claims.append(verified)
+    return verified_claims, unverified_claims, conflicts

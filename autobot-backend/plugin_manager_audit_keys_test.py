@@ -32,7 +32,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-import plugin_manager
+from api import plugins as plugin_manager
 from autobot_shared.plugin_sdk.capabilities import (
     CapabilityChecker,
     CapabilityContext,

@@ -134,7 +134,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/validation_dashboard.py": 662,
     "autobot-backend/api/vnc_manager.py": 1354,
     "autobot-backend/api/vnc_mcp.py": 759,
-    "autobot-backend/api/websockets.py": 1117,  # #16457: accepts routed through websocket_subprotocol.accept_websocket
+    "autobot-backend/api/websockets.py": 704,  # #14822: the old event socket removed
     "autobot-backend/api/workflow.py": 912,
     "autobot-backend/auth_middleware.py": 996,  # #16457: bearer parsing moved to websocket_subprotocol.py; #19061
     "autobot-backend/autobot_memory_graph/property_graph.py": 628,
@@ -275,7 +275,6 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/performance_benchmarks_test.py": 661,
     "autobot-backend/phase_progression_manager.py": 850,  # #17089: dedup threshold
     "autobot-backend/planner/planner.py": 877,
-    "autobot-backend/plugin_manager.py": 654,
     "autobot-backend/project_state_manager.py": 998,
     "autobot-backend/prompt_manager.py": 1451,
     "autobot-backend/protocols/agent_communication.py": 645,

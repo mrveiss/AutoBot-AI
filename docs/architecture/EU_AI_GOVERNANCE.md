@@ -78,7 +78,7 @@ management-system standard with its own separate certification path.
 | AIMS-relevant area | What exists today | Evidence |
 |---|---|---|
 | Governance & audit trail | Same compliance manager as the EU AI Act section above — audit logging, retention, consent tracking | `autobot-backend/security/enterprise/compliance_manager.py` |
-| Risk-scoped access control | A capability-scoped plugin system with trust tiers, an approval flow, and an audit log — the closest thing to an AI-risk-gated process today, though scoped to plugins, not every AI decision the platform makes | `autobot_shared/plugin_sdk/capabilities.py`, `autobot-backend/plugin_manager.py` |
+| Risk-scoped access control | A capability-scoped plugin system with trust tiers, an approval flow, and an audit log — the closest thing to an AI-risk-gated process today, though scoped to plugins, not every AI decision the platform makes | `autobot_shared/plugin_sdk/capabilities.py`, `autobot-backend/api/plugins.py` |
 | Provider routing as risk mitigation | Fallback across LLM providers reduces single-vendor operational risk | `autobot-backend/llm_shared/provider_registry.py` |
 
 **Missing for a real AIMS:** no documented AI policy, no AI-specific risk register, no tracked

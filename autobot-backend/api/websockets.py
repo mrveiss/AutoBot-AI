@@ -5,13 +5,13 @@
 """
 WebSocket API Router for AutoBot
 
-This module handles WebSocket connections for real-time event streaming
-between the backend and frontend clients.
+The test and NPU-worker sockets, and the persistence of published events to chat
+history. Events reach clients on ``/api/ws/live`` (``api/live_events.py``).
 """
 
 import asyncio
 import json
-import uuid
+import threading
 from typing import Callable, Dict, Optional, Tuple
 
 from fastapi import APIRouter, WebSocket
@@ -22,11 +22,10 @@ from auth_middleware import authenticate_websocket
 from autobot_shared.client_disconnect import PEER_CLOSED_ERRORS, log_client_disconnect
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.websocket_subprotocol import accept_websocket
 from chat_history.message_schema import NOTICE_MESSAGE_TYPES
 from events.bus import get_event_bus
-from events.client_sender import log_broadcast_send_failure
-from security.session_company import connection_company, session_in_company
-from type_defs.common import BROADCAST_EVENT_TYPES, SKIP_WEBSOCKET_PERSISTENCE_TYPES
+from type_defs.common import SKIP_WEBSOCKET_PERSISTENCE_TYPES
 
 logger = get_logger(__name__)
 router = APIRouter()
@@ -297,34 +296,6 @@ def _format_event_for_chat(message_type: str, raw_data: dict) -> Tuple[str | Non
     return None, "system"
 
 
-async def register_canvas_streaming_task(canvas_id: str, cell_id: str, task: asyncio.Task) -> None:
-    """Register a canvas cell streaming task for cancellation support (MVA-370).
-
-    Args:
-        canvas_id: The canvas ID
-        cell_id: The cell ID
-        task: The asyncio.Task for the streaming operation
-    """
-    async with _canvas_tasks_lock:
-        key = (canvas_id, cell_id)
-        _canvas_streaming_tasks[key] = task
-        logger.debug(f"Registered streaming task for canvas {canvas_id}, cell {cell_id}")
-
-
-async def unregister_canvas_streaming_task(canvas_id: str, cell_id: str) -> None:
-    """Unregister a canvas cell streaming task (MVA-370).
-
-    Args:
-        canvas_id: The canvas ID
-        cell_id: The cell ID
-    """
-    async with _canvas_tasks_lock:
-        key = (canvas_id, cell_id)
-        if key in _canvas_streaming_tasks:
-            del _canvas_streaming_tasks[key]
-            logger.debug(f"Unregistered streaming task for canvas {canvas_id}, cell {cell_id}")
-
-
 def get_canvas_cell_event(cell_id: str, seq: int, content: str, state: str, canvas_id: Optional[str] = None) -> dict:
     """Create a canvas_cell WebSocket event (MVA-370).
 
@@ -350,109 +321,6 @@ def get_canvas_cell_event(cell_id: str, seq: int, content: str, state: str, canv
     }
 
 
-async def _handle_canvas_cancel(data: dict, current_user_id: str) -> None:
-    """Handle canvas_cancel message from client (MVA-370).
-
-    Cancels the streaming task for the specified cell. Verifies that the
-    requesting user owns the cell before cancelling (MVA-362 security fix).
-
-    Args:
-        data: The message data with cellId
-        current_user_id: Authenticated user ID from the WebSocket session
-    """
-    try:
-        cell_id = data.get("cellId")
-        canvas_id = data.get("canvasId")
-
-        if not cell_id:
-            logger.warning("canvas_cancel message missing cellId")
-            return
-
-        # Validate cellId format before DB lookup
-        try:
-            cell_uuid = uuid.UUID(cell_id)
-        except ValueError:
-            logger.warning("canvas_cancel: invalid cellId format")
-            return
-
-        # Verify ownership: only the cell owner may cancel their streaming task
-        from sqlalchemy import select
-
-        from canvas.models import CanvasCell
-        from user_management.database import db_session_context
-
-        async with db_session_context() as session:
-            result = await session.execute(select(CanvasCell).where(CanvasCell.id == cell_uuid))
-            cell = result.scalar_one_or_none()
-
-        if cell is None or cell.user_id != current_user_id:
-            logger.warning(
-                "canvas_cancel: forbidden - cell %s not owned by user %s",
-                cell_id,
-                current_user_id,
-            )
-            return
-
-        # Try to find and cancel the streaming task
-        async with _canvas_tasks_lock:
-            # Search through all tasks for this cell
-            keys_to_remove = [
-                k for k in _canvas_streaming_tasks.keys() if k[1] == cell_id and (not canvas_id or k[0] == canvas_id)
-            ]
-
-            for key in keys_to_remove:
-                task = _canvas_streaming_tasks[key]
-                if not task.done():
-                    task.cancel()
-                    logger.info(f"Cancelled streaming task for cell {cell_id}")
-                del _canvas_streaming_tasks[key]
-    except Exception as e:
-        logger.error(f"Error handling canvas_cancel: {e}")
-
-
-async def _handle_command_approval(websocket: WebSocket, data: dict, user: dict) -> None:
-    """Handle command approval message from frontend (Issue #336 - extracted helper).
-
-    Args:
-        websocket: The WebSocket connection
-        data: The command approval data
-        user: The connection's verified user -- the only approver (#17052)
-    """
-    logger.info("Received command approval via WebSocket: %s", data)
-
-    terminal_session_id = data.get("terminal_session_id")
-    if not terminal_session_id:
-        logger.warning("Received approval message without terminal_session_id")
-        return
-
-    approved = data.get("approved", False)
-    try:
-        from api.agent_terminal_access import approve_over_websocket
-
-        result = await approve_over_websocket(data, user)
-
-        logger.info("Command approval result: %s", result.get("status"))
-
-        await websocket.send_json(
-            {
-                "type": "approval_processed",
-                "payload": {
-                    "terminal_session_id": terminal_session_id,
-                    "approved": approved,
-                    "result": result,
-                },
-            }
-        )
-    except Exception as approval_error:
-        logger.error("Error processing approval: %s", approval_error, exc_info=True)
-        await websocket.send_json(
-            {
-                "type": "approval_error",
-                "payload": {"error": str(approval_error)},
-            }
-        )
-
-
 async def _add_to_chat_history(chat_history_manager, message_type: str, raw_data: dict) -> None:
     """Add message to chat history if conditions are met (Issue #315 - extracted).
 
@@ -463,8 +331,8 @@ async def _add_to_chat_history(chat_history_manager, message_type: str, raw_data
     """
     text, sender = _format_event_for_chat(message_type, raw_data)
 
-    # Issue #14342: the event payload is the only session context a broadcast
-    # event carries (the /ws connection itself is not session-scoped). Route
+    # Issue #14342: the event payload is the only session context a published
+    # event carries here. Route
     # on it when the producer set it; fall back to the default bucket
     # otherwise, same as before, instead of always mixing every session in.
     session_id = raw_data.get("session_id") if isinstance(raw_data, dict) else None
@@ -513,149 +381,6 @@ def register_chat_history_persistence() -> None:
         logger.error("Failed to register chat-history persistence hook: %s", e)
 
 
-async def _event_is_for_user(event_data: dict, current_user_id: str, owner_cache: dict, company=None) -> bool:
-    """Decide whether one broadcast event may be shown to this connection.
-
-    Issue #14814 made ``/ws`` delivery additive so several clients could receive
-    events. That fixed delivery but widened an existing leak: this endpoint has
-    no channel scoping, so every connected client would otherwise see every
-    ``PersistStrategy.BOTH`` event, including other users' sessions.
-
-    Scoping rules, in order:
-
-    * an explicit ``user_id`` in the payload must match this connection;
-    * a ``session_id``/``chat_id``/``conversation_id`` resolving to a session this user owns (#17428);
-    * anything else is WITHHELD unless its ``type`` is declared in
-      ``BROADCAST_EVENT_TYPES`` -- infrastructure telemetry with no tenant.
-
-    Fails **closed** (#17428, owner ruling): an unresolvable owner withholds,
-    and a broadcast is a declaration a reviewer sees rather than a default.
-    """
-    payload = event_data.get("payload") or {}
-    if not isinstance(payload, dict):
-        return True
-
-    claimed_user = payload.get("user_id")
-    if claimed_user is not None:
-        return str(claimed_user) == current_user_id
-
-    session_id = next((payload[k] for k in ("session_id", "chat_id", "conversation_id") if payload.get(k)), None)
-    if not session_id:
-        return event_data.get("type") in BROADCAST_EVENT_TYPES
-
-    session_id = str(session_id)
-    if session_id in owner_cache:
-        return owner_cache[session_id]
-
-    allowed = False
-    try:
-        from utils.resource_factory import ResourceFactory
-
-        manager = ResourceFactory.get_initialized_chat_history_manager()
-        if manager is not None:
-            owner = await manager.get_session_owner(session_id)
-            # #17428: unresolved owner withholds unless the type is declared.
-            declared = event_data.get("type") in BROADCAST_EVENT_TYPES
-            allowed = declared if owner is None else str(owner) == current_user_id
-            if allowed and owner is not None and company is not None:  # #21997: another company's chat is withheld
-                allowed = await session_in_company(manager, session_id, company)
-    except Exception as exc:
-        logger.warning("Could not resolve session owner for %s, withholding: %s", session_id, exc)
-        allowed = False
-
-    owner_cache[session_id] = allowed
-    return allowed
-
-
-async def _create_broadcast_event_handler(websocket: WebSocket, chat_history_manager, current_user_id="", company=None):
-    """Create broadcast event handler function (Issue #315 - extracted).
-
-    *company* is the connection's active company (#21997); events of a chat in another one are withheld.
-    """
-    # Per-connection memo so a burst on one session costs a single lookup.
-    owner_cache: dict[str, bool] = {}
-
-    async def broadcast_event(event_data: dict):
-        """Send one event to this WebSocket client.
-
-        #14814: persistence deliberately does NOT happen here.  It used to,
-        which meant chat history was only written as a side effect of a client
-        being attached — with no client, events were never persisted at all.
-        History is now written once at publish time, independently of delivery.
-        """
-        try:
-            # #14814 follow-up: this endpoint has no channel scoping, so filter
-            # per event rather than shipping every user's traffic to everyone.
-            if not await _event_is_for_user(event_data, current_user_id, owner_cache, company):
-                return
-            await websocket.send_json(event_data)
-        except Exception as e:
-            log_broadcast_send_failure(e)
-            raise  # #23255: the ClientSender must see the failure to drop and close this client
-
-    return broadcast_event
-
-
-async def _websocket_message_receive_loop(websocket: WebSocket, current_user_id: str, user: dict) -> None:
-    """Main message receive loop for WebSocket (Issue #315 - extracted).
-
-    Args:
-        websocket: The WebSocket connection
-        current_user_id: Authenticated user ID for ownership checks
-        user: The verified user dict, for decisions that need more than an id (#17052)
-    """
-    while True:
-        # Check connection state before each operation
-        if websocket.client_state != WebSocketState.CONNECTED:
-            logger.info(f"WebSocket state changed to {websocket.client_state}, ending loop")
-            break
-
-        try:
-            # ROOT CAUSE FIX: Replace timeout with natural message receive
-            message = await websocket.receive_text()
-            # No timeout needed - WebSocketDisconnect will be raised on disconnect
-        except PEER_CLOSED_ERRORS as e:
-            log_client_disconnect(logger, e, "_websocket_message_receive_loop")
-            break
-        except Exception as e:
-            logger.error("Error receiving message: %s", e)
-            # Check if it's a connection error vs other error
-            if "connection" in str(e).lower() or "closed" in str(e).lower():
-                logger.info("Connection-related error detected, ending WebSocket loop")
-                break
-            else:
-                # Other errors, continue trying
-                continue
-
-        # Issue #336: Use extracted helper for message handling
-        await _handle_websocket_message(websocket, message, current_user_id, user)
-
-
-async def _handle_websocket_message(websocket: WebSocket, message: str, current_user_id: str, user: dict) -> None:
-    """Handle incoming WebSocket message (Issue #336 - extracted helper).
-
-    Args:
-        websocket: The WebSocket connection
-        message: The raw message string
-        current_user_id: Authenticated user ID from the WebSocket session
-        user: The verified user dict from the WebSocket session
-    """
-    try:
-        data = json.loads(message)
-        msg_type = data.get("type")
-
-        if msg_type == "user_message":
-            logger.debug("Received user message via WebSocket: %s", data)
-        elif msg_type == "pong":
-            logger.debug("Received pong from client")
-        elif msg_type == "command_approval":
-            await _handle_command_approval(websocket, data, user)
-        elif msg_type == "canvas_cancel":
-            await _handle_canvas_cancel(data, current_user_id)
-    except json.JSONDecodeError:
-        logger.warning("Received invalid JSON via WebSocket: %s", message)
-
-
 # Connected WebSocket clients for NPU workers
 _npu_worker_ws_clients: list[WebSocket] = []
 _npu_events_subscribed = False
@@ -664,17 +389,7 @@ _npu_events_subscribed = False
 _ws_clients_lock = asyncio.Lock()
 
 # Lock for thread-safe access to _npu_events_subscribed (Issue #513 - race condition fix)
-import threading
-
-from autobot_shared.websocket_subprotocol import accept_websocket
-
 _npu_events_lock = threading.Lock()
-
-
-# MVA-370: Canvas cell streaming task registry
-# Tracks active streaming tasks by (canvas_id, cell_id) -> Task
-_canvas_streaming_tasks: Dict[tuple, asyncio.Task] = {}
-_canvas_tasks_lock = asyncio.Lock()
 
 
 @router.websocket("/ws-test")
@@ -716,134 +431,6 @@ async def websocket_test_endpoint(websocket: WebSocket):
         logger.error("Test WebSocket error: %s", e)
     finally:
         logger.info("Test WebSocket disconnected")
-
-
-def _get_chat_history_manager(websocket: WebSocket):
-    """
-    Get chat_history_manager from WebSocket app.state.
-
-    Issue #665: Extracted from websocket_endpoint to reduce function length.
-
-    Args:
-        websocket: WebSocket connection
-
-    Returns:
-        chat_history_manager or None if not available
-    """
-    try:
-        if hasattr(websocket.scope.get("app"), "state"):
-            manager = getattr(websocket.scope["app"].state, "chat_history_manager", None)
-            if manager:
-                logger.info("Successfully accessed chat_history_manager from app.state")
-            else:
-                logger.warning("chat_history_manager not available in app.state")
-            return manager
-        logger.warning("app.state not available in WebSocket scope")
-        return None
-    except Exception as e:
-        logger.error("Failed to access chat_history_manager: %s", e)
-        return None
-
-
-def _register_event_manager_broadcast(broadcast_event: Callable, websocket: WebSocket) -> None:
-    """
-    Register this connection's broadcast callback with the event manager.
-
-    Issue #665: Extracted from websocket_endpoint to reduce function length.
-    Issue #14814: additive registration — registering a second client no longer
-    displaces the first.
-    """
-    try:
-        get_event_bus().register_ws_broadcast(broadcast_event, websocket.close)
-        logger.info("Registered WebSocket broadcast with event manager")
-    except Exception as e:
-        logger.warning("Failed to register WebSocket broadcast, continuing: %s", e)
-
-
-def _unregister_event_manager_broadcast(broadcast_event: Callable) -> None:
-    """
-    Unregister only *this* connection's broadcast callback.
-
-    Issue #665: Extracted from websocket_endpoint to reduce function length.
-    Issue #14814: this used to clear the single global callback, so one client
-    disconnecting silenced every other client that was still connected.
-    """
-    try:
-        get_event_bus().unregister_ws_broadcast(broadcast_event)
-        logger.info("WebSocket broadcast unregistered from event manager")
-    except Exception as e:
-        logger.error("Error during event manager cleanup: %s", e)
-
-
-@router.websocket("/ws")
-@with_error_handling(
-    category=ErrorCategory.SERVER_ERROR,
-    operation="websocket_endpoint",
-    error_code_prefix="WEBSOCKETS",
-)
-async def websocket_endpoint(websocket: WebSocket):
-    """
-    WebSocket endpoint for real-time event stream between backend and frontend.
-
-    DEPRECATED (#14822): ``/api/ws/live`` is the canonical event socket. It
-    subscribes per channel and fans out per client, where this endpoint
-    broadcasts every event to every connected client with no scoping. The
-    AutoBot frontend moved to ``/ws/live``; this route remains for external or
-    pinned clients and is no longer the model new work should target.
-
-    Issue #665: Refactored to use extracted helper methods.
-    Issue #2818: Authenticate before accepting connection.
-    Issue #14814: broadcast registration is per-connection, so several clients
-    can be attached at once.
-    """
-    if not await enforce_ws_origin(websocket):
-        return
-    # Issue #2818: Authenticate before accepting connection. Issue #12366: accept-then-close on rejection so the
-    # client gets a real close frame (code + reason) instead of an HTTP 403 indistinguishable from a missing route.
-    user = await authenticate_websocket(websocket)
-    if user is None:
-        await accept_websocket(websocket)
-        await websocket.close(code=4001, reason="Authentication required")
-        return
-    if (company := await connection_company(websocket, user)) is None:  # #21997: the active company, once
-        return
-
-    # Extract stable user ID for ownership checks (mirrors canvas.py _user_id())
-    current_user_id: str = user.get("user_id") or user.get("id") or user.get("username", "")
-
-    try:
-        await accept_websocket(websocket)
-        logger.info("WebSocket connected from client: %s", websocket.client)
-
-        await websocket.send_json(
-            {
-                "type": "connection_established",
-                "payload": {"message": "WebSocket connected successfully"},
-            }
-        )
-    except Exception as e:
-        logger.error("Failed to accept WebSocket connection: %s", e, exc_info=True)
-        return
-
-    # Issue #665: Use helper for chat history manager access
-    chat_history_manager = _get_chat_history_manager(websocket)
-
-    broadcast_event = await _create_broadcast_event_handler(websocket, chat_history_manager, current_user_id, company)
-
-    # Issue #665: Use helper for event manager registration
-    _register_event_manager_broadcast(broadcast_event, websocket)
-
-    try:
-        await _websocket_message_receive_loop(websocket, current_user_id, user)
-    except PEER_CLOSED_ERRORS as disconnect:
-        log_client_disconnect(logger, disconnect, "websocket_endpoint")
-    except Exception as e:
-        logger.error("WebSocket error: %s", e, exc_info=True)
-    finally:
-        # Issue #665: Use helper for cleanup
-        # Issue #14814: unregister this connection only, never the global slot.
-        _unregister_event_manager_broadcast(broadcast_event)
-        logger.info("WebSocket connection cleanup completed")
 
 
 @router.websocket("/ws/npu-workers")

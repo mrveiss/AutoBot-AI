@@ -24,8 +24,8 @@ and it is shared by code: the same interactive-human predicate and the verified
 caller as the recorded approver.
 
 This module also holds the process-wide ``AgentTerminalService`` singleton, so
-the REST routes, the host-selection sub-router, the WebSocket approval path and
-the chat workflow all act on one instance.
+the REST routes, the host-selection sub-router and the chat workflow all act on
+one instance.
 """
 
 import threading
@@ -41,7 +41,6 @@ from autobot_shared.redis_client import get_redis_client
 from constants.error_constants import ERR_SESSION_NOT_FOUND
 from services.agent_terminal import AgentTerminalService
 from services.agent_terminal.conversation_owner import ConversationNotOwnedError
-from services.agent_terminal.decision_session import already_decided
 from services.agent_terminal.redis_usability import usable_redis
 
 logger = get_logger(__name__)
@@ -174,18 +173,3 @@ def session_for_terminal_id(sessions: Iterable[Any], terminal_session_id: Option
         if terminal_session_id in (session.pty_session_id, session.session_id):
             return session
     return None
-
-
-async def approve_over_websocket(data: Mapping[str, Any], user: Mapping[str, Any]) -> dict:
-    """The WebSocket twin of ``POST /sessions/{id}/approve`` (#17052): same person, owner and approver."""
-    session_id = data.get("terminal_session_id")
-    require_interactive_human(user, f"agent terminal decision on session {session_id}")
-    service = get_agent_terminal_service(redis_client=get_redis_client())
-    await require_session_access(service, session_id, user)
-    result = await service.approve_command(
-        session_id=session_id,
-        approved=data.get("approved", False),
-        user_id=verified_actor(user, data.get("user_id")),
-    )
-    # #19951: the route answers an already-decided approval with HTTP 409; a socket has no status, so it carries it.
-    return {**result, "status_code": 409} if already_decided(result) else result

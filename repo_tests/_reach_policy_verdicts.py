@@ -32,6 +32,12 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         "nor a recorded reason; that is the whole class, so there is no larger file class to take a share of, and "
         "every PR adds Python files, which an exact floor would fail.",
     ),
+    "network-constant-reads": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Every tracked .py file (#24221), swept for an undefined network name; that is the whole class, so there "
+        "is no larger file class to take a share of, and every PR adds Python files, which an exact floor would fail.",
+    ),
     "decode-redis-value-one-home": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
@@ -280,6 +286,12 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         ABSOLUTE,
         "SUBSET_DRIFTS",
         "Non-test source is a subset of tracked .py under three judging packages; the test-file share drifts.",
+    ),
+    "env-alias-census": (
+        ABSOLUTE,
+        "NOT_PATHS",
+        "AUTOBOT_* alias names parsed from the ssot*.py sources; no file enumeration measures names. The allowance "
+        "covers one alias retired for good (AUTOBOT_REDIS_ENABLED, #17274).",
     ),
     "env-file-family-18555-scan": (
         ABSOLUTE,

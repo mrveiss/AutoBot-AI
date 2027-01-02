@@ -155,7 +155,7 @@ async def test_extract_claims_invalid_json(grounded_agent, mock_app):
         "Some response",
     )
 
-    assert claims == []
+    assert claims is None
 
 
 @pytest.mark.asyncio
@@ -170,7 +170,7 @@ async def test_extract_claims_llm_error(grounded_agent):
         "Response",
     )
 
-    assert claims == []
+    assert claims is None
 
 
 # ===== CLAIM CLASSIFICATION TESTS =====

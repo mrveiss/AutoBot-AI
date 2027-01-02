@@ -6,9 +6,13 @@ This guide provides comprehensive WebSocket integration patterns for real-time c
 ## WebSocket Endpoints
 
 ### Primary Endpoints
-- **Main WebSocket**: `wss://<backend-ip>:8443/ws`
+- **Event WebSocket**: `wss://<backend-ip>:8443/api/ws/live`
 - **Test WebSocket**: `wss://<backend-ip>:8443/ws-test`
 - **Health Check**: `wss://<backend-ip>:8443/ws/health`
+
+Subscribe to a channel after connecting (`{"action": "subscribe", "channel": "global"}`). An event arrives as
+`{"type": "live_event", "channel": ..., "event_type": ..., "event_id": ..., "payload": ...}`; the event names below
+are its `event_type`. The protocol is described in `autobot-backend/api/live_events.py`.
 
 ## Message Formats
 
