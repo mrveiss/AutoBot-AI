@@ -48,7 +48,7 @@ CANCEL_CHECK_INTERVAL = 200
 
 # Backend patterns for FastAPI route decorators
 _ROUTER_DECORATOR_RE = re.compile(
-    r'@(?:router|app)\.(get|post|put|delete|patch)\s*\(\s*[\'"]([^\'"]+)[\'"]',
+    r'@(?:router|app)\.(get|post|put|delete|patch)\s*\(\s*[\'"]([^\'"]*)[\'"]',
     re.IGNORECASE,
 )
 
@@ -157,6 +157,27 @@ def find_backend_dir(project_root: Path) -> Path:
         with_api = with_api or candidate
 
     return with_registry or with_api or project_root
+
+
+def _declared_router_prefixes(tree: ast.AST) -> Dict[str, str]:
+    """``{name: prefix}`` for each ``name = APIRouter(...)`` in *tree*.
+
+    One file can declare several routers (``llc/api/runs.py``), each serving its
+    routes under its own prefix, so one prefix per file is not enough (#12745).
+    """
+    prefixes: Dict[str, str] = {}
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Assign, ast.AnnAssign)) or not isinstance(node.value, ast.Call):
+            continue
+        func = node.value.func
+        if getattr(func, "id", getattr(func, "attr", None)) != "APIRouter":
+            continue
+        declared = next((k.value for k in node.value.keywords if k.arg == "prefix"), None)
+        literal = isinstance(declared, ast.Constant) and isinstance(declared.value, str)
+        for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+            if isinstance(target, ast.Name):
+                prefixes[target.id] = declared.value.rstrip("/") if literal else ""
+    return prefixes
 
 
 class BackendEndpointScanner:
@@ -795,41 +816,35 @@ class BackendEndpointScanner:
                 # Fall back to regex
                 endpoints.extend(self._scan_with_regex(content, file_path))
 
-            # Get the module prefix from router registry (includes /api)
-            module_prefix = self._get_module_prefix(file_path)
-
-            # Get file-level router prefix (from APIRouter(prefix=...))
-            file_prefix = self._get_file_router_prefix(content)
-
-            # Apply prefixes to build full API path
-            for ep in endpoints:
-                # Start with the endpoint path from decorator
-                endpoint_path = ep.path
-
-                # Apply file-level router prefix if present
-                if file_prefix and not endpoint_path.startswith(file_prefix):
-                    endpoint_path = file_prefix + endpoint_path
-                    ep.router_prefix = file_prefix
-
-                # Apply module prefix if path doesn't already have /api
-                if not endpoint_path.startswith("/api"):
-                    ep.path = module_prefix + endpoint_path
-                else:
-                    ep.path = endpoint_path
-
-                # Store the full router prefix for reference
-                if ep.router_prefix is None:
-                    ep.router_prefix = module_prefix
+            self._apply_prefixes(endpoints, file_path, content)
 
         except Exception as e:
             logger.debug("Error scanning file %s: %s", file_path, e)
 
         return endpoints
 
+    def _apply_prefixes(self, endpoints: List[APIEndpointItem], file_path: Path, content: str) -> None:
+        """Turn each declared route path into the path it is served at."""
+        module_prefix = self._get_module_prefix(file_path)  # from the router registry, includes /api
+        file_prefix = self._get_file_router_prefix(content)
+
+        for ep in endpoints:
+            # The prefix of the route's own router; the file's only when the reader could not tell.
+            prefix = file_prefix if ep.router_prefix is None else ep.router_prefix
+            path = ep.path
+            if prefix and not path.startswith(prefix):
+                path = prefix + path
+            # A whole segment: "/api-keys" is not under "/api".
+            if path != "/api" and not path.startswith("/api/"):
+                path = module_prefix + path
+            ep.path = path
+            ep.router_prefix = prefix or module_prefix
+
     def _scan_with_ast(self, tree: ast.AST, file_path: Path, lines: List[str]) -> List[APIEndpointItem]:
         """Scan using AST for accurate decorator detection."""
         endpoints: List[APIEndpointItem] = []
         relative_path = str(file_path.relative_to(self.project_root))
+        router_prefixes = _declared_router_prefixes(tree)
 
         for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -838,6 +853,8 @@ class BackendEndpointScanner:
             for decorator in node.decorator_list:
                 endpoint = self._parse_decorator(decorator, node, relative_path)
                 if endpoint:
+                    router = getattr(decorator.func.value, "id", None)
+                    endpoint.router_prefix = router_prefixes.get(router)
                     endpoints.append(endpoint)
 
         return endpoints
@@ -862,10 +879,11 @@ class BackendEndpointScanner:
                 path = None
                 if decorator.args:
                     first_arg = decorator.args[0]
-                    if isinstance(first_arg, ast.Constant):
-                        path = str(first_arg.value)
+                    if isinstance(first_arg, ast.Constant) and isinstance(first_arg.value, str):
+                        path = first_arg.value
 
-                if path:
+                # "" is a declared path (the router's prefix itself); None is one that cannot be read.
+                if path is not None:
                     return APIEndpointItem(
                         method=method,
                         path=path,
