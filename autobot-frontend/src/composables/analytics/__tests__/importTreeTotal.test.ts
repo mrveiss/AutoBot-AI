@@ -18,6 +18,16 @@ describe('importTreeTotal (#24473)', () => {
     expect(importTreeTotal(reactive(listed))).toBe(10800)
   })
 
+  it('keeps the count when the body it reads is itself reactive (#24541)', () => {
+    // A background scan hands over a reactive body: the total was stored under the proxy and never found.
+    const body = reactive({
+      status: 'success',
+      import_tree: [{ name: 'm', path: 'm.py' }],
+      summary: { total_files: 10800 },
+    })
+    expect(importTreeTotal(readImportTree(body)!)).toBe(10800)
+  })
+
   it('counts the list itself when the body names no total, and reads nothing from a refusal', () => {
     expect(importTreeTotal(readImportTree({ status: 'success', import_tree: [] })!)).toBe(0)
     expect(readImportTree({ status: 'error' })).toBeUndefined()

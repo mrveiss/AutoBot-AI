@@ -1887,6 +1887,29 @@
         "startFailed": "Could not start the code graph rebuild. Please try again.",
         "statusLost": "Lost track of the rebuild: its status could not be read. Check again in a moment."
       },
+      "export": {
+        "source": "Source",
+        "ranAt": "Time of the run",
+        "notReported": "not reported",
+        "held": "This file holds {held} of {found}.",
+        "filesAnalyzed": "Files analyzed",
+        "count": "Count",
+        "file": "File",
+        "line": "Line",
+        "function": "Function",
+        "modules": "Modules in the loop",
+        "package": "Package",
+        "imports": "Imports",
+        "score": "Score",
+        "value": "Value",
+        "grade": "Grade",
+        "title": "Title",
+        "historyLimited": "Only the newest {count} stored analyses are listed.",
+        "snippetsLeftOut": "Code snippets are left out of this file.",
+        "runFailed": "The last run of this list failed.",
+        "earlierRows": "The rows below are from the earlier run of {time}.",
+        "notIncluded": "Not in this file"
+      },
       "impact": {
         "title": "Impact Analysis",
         "hint": "What transitively calls a node — use it before changing or removing one.",
@@ -2333,7 +2356,9 @@
         "namePlaceholder": "e.g. AutoBot Main",
         "repoPlaceholder": "owner/repository",
         "branchPlaceholder": "main",
-        "localPathPlaceholder": "/home/user/projects/myapp"
+        "localPathPlaceholder": "/home/user/projects/myapp",
+        "credentialRefused": "The selected credential cannot be used for this source.",
+        "saveFailed": "Save failed: {error}"
       }
     },
     "codeGeneration": {
@@ -10906,7 +10931,8 @@
       "credentialNone": "None (public repo)",
       "credentialHelp": "Pick a stored credential for private repos. Public repos need none.",
       "credentialLoadError": "Could not load credentials.",
-      "attachErrorDetail": "Failed to attach repository: {detail}"
+      "attachErrorDetail": "Failed to attach repository: {detail}",
+      "credentialRefused": "The selected credential cannot be used for this source."
     },
     "lifecycle": {
       "active": "Active",

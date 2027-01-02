@@ -1536,7 +1536,9 @@
         "cancel": "Abbrechen",
         "saving": "Speichere...",
         "namePlaceholder": "Quellname eingeben",
-        "branchPlaceholder": "Branch eingeben"
+        "branchPlaceholder": "Branch eingeben",
+        "credentialRefused": "Die ausgewählten Zugangsdaten können für diese Quelle nicht verwendet werden.",
+        "saveFailed": "Speichern fehlgeschlagen: {error}"
       }
     },
     "codeGeneration": {
@@ -5627,7 +5629,8 @@
       "detachError": "Repository konnte nicht getrennt werden.",
       "syncError": "Synchronisierung konnte nicht ausgelöst werden.",
       "syncSuccess": "Synchronisierung gestartet.",
-      "copyClonePath": "Arbeitsbereich-Pfad kopieren"
+      "copyClonePath": "Arbeitsbereich-Pfad kopieren",
+      "credentialRefused": "Die ausgewählten Zugangsdaten können für diese Quelle nicht verwendet werden."
     },
     "lifecycle": {
       "active": "Aktiv",
