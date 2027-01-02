@@ -30,7 +30,7 @@ WHAT THIS CANNOT SEE
   one candidate per mount, and the router's own ``APIRouter(prefix=...)`` is never dropped, since
   FastAPI always applies it (#20910). The mounts are the registry's, including nested
   ``include_router`` mounts and a package entry's router chain (``__init__`` -> ``router.py`` ->
-  ``endpoints/*.py``, followed by ``_unconnected_mounts``, #21428). A backend with no registry (the SLM)
+  ``endpoints/*.py``, followed by ``router_mounts``, #21428). A backend with no registry (the SLM)
   is read from its app's ``include_router`` graph by ``_unconnected_app_mounts``: ``main.py``'s
   ``prefix=`` and every nested include (``/api/monitoring`` + ``/gpu``), with what that cannot see listed
   there. A router no mount reaches (unmounted, or a mount neither reader resolves) is judged at its own
@@ -67,9 +67,9 @@ from repo_tests._unconnected_app_mounts import app_mounts
 from repo_tests._unconnected_clients import client_calls
 from repo_tests._unconnected_common import Tree
 from repo_tests._unconnected_helper_calls import helper_calls, reached_by_helper
-from repo_tests._unconnected_mounts import package_mounts
 from repo_tests._unconnected_prose import blank_mentions
 
+from autobot_shared.api_routing.router_mounts import package_mounts
 from tools.lint._comment_syntax import code_lines
 
 ROUTE_ROOTS = ("autobot-backend", "autobot-slm-backend")
@@ -249,7 +249,7 @@ class Audit:
             for child, prefixes in routing.module_included_router_files(base, module_file, prefix).items():
                 _merge_prefixes(by_abs, child, prefixes)
         # a registry entry naming a package: its router is built by a module of the package, not its __init__ (#21428)
-        for child, prefixes in package_mounts(base, routing, entries).items():
+        for child, prefixes in package_mounts(base, entries).items():
             _merge_prefixes(by_abs, child, prefixes)
         return {Path(p).relative_to(self.root).as_posix(): ps for p, ps in by_abs.items()}
 

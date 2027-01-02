@@ -48,6 +48,10 @@ backend:
   # publishes `code-quality` green for an audit that never ran.
   - '**/*.md'
   - '**/*.json'
+  # #24628: the same guard refuses a fixed private address in these; dashboard .json is matched above.
+  - '**/*.ini'
+  - '**/*.ps1'
+  - 'autobot-backend/skills/builtin/**'
   # #17353: generic, mirroring '**/*.py' above. The shell size ratchet's
   # --audit-ceilings step lives in `code-quality`, which only runs when this
   # filter says so. Without a generic entry, 4 of the 10 grandfathered files

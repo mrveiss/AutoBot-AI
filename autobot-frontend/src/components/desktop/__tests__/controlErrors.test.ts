@@ -40,6 +40,10 @@ describe('stable desktop error codes', () => {
     expect(controlErrorText({ message: 'boom', code: 'new_code' }, t)).toBe('boom')
     expect(controlErrorText({ message: 'boom' }, t)).toBe('boom')
   })
+
+  it('a code named like an object member falls back to the response message (#24005)', () => {
+    expect(controlErrorText({ message: 'boom', code: 'constructor' }, t)).toBe('boom')
+  })
 })
 
 describe('Secrets save with the create-422 object detail', () => {
