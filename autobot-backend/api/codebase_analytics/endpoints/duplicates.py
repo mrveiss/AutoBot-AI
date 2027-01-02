@@ -78,7 +78,8 @@ logger = get_logger(__name__)
 # completion for a result nobody will read.
 _duplicate_scan_lock = threading.Lock()
 _scan_holder: ScanHolder | None = None
-_duplicate_scan_cancel: threading.Event | None = None
+# Held while the lock and its holder are taken or read together, so a stop reaches the scan that holds the lock.
+_scan_state = threading.Lock()
 
 router = APIRouter()
 
@@ -113,8 +114,11 @@ async def _run_semantic_analysis(project_root: str, min_similarity: float):
         return None
 
 
-def _take_scan_lock() -> threading.Lock:
+def _take_scan_lock(cancel_token: threading.Event | None = None) -> threading.Lock:
     """Take the single-flight lock, or raise ``ScanBusy`` saying how long it has been held.
+
+    ``cancel_token`` stops the scan the lock is taken for; lock and token are
+    recorded in one step under ``_scan_state``, as ``stop_duplicate_scan`` reads them.
 
     #18013: a lock whose holder was told to stop but never exited is reclaimed
     once ``ORPHAN_LEASE_SECONDS`` has passed. Release is deliberately deferred to
@@ -125,22 +129,20 @@ def _take_scan_lock() -> threading.Lock:
     """
     global _duplicate_scan_lock, _scan_holder
     now = time.monotonic()
-    lock = _duplicate_scan_lock
-    if not lock.acquire(blocking=False):
-        holder = _scan_holder
-        leaked = (
-            holder is not None and holder.orphaned_at is not None and now - holder.orphaned_at > ORPHAN_LEASE_SECONDS
-        )
-        if not leaked:
-            raise ScanBusy(None if holder is None else now - holder.started)
-        logger.error(
-            "Duplicate scan lock reclaimed: the abandoned scan has not exited %.0fs after it was told to stop",
-            now - holder.orphaned_at,
-        )
-        lock = _duplicate_scan_lock = threading.Lock()
-        lock.acquire()
-    _scan_holder = ScanHolder(started=now)
-    return lock
+    with _scan_state:
+        if not _duplicate_scan_lock.acquire(blocking=False):
+            holder = _scan_holder
+            orphaned_at = None if holder is None else holder.orphaned_at
+            if orphaned_at is None or now - orphaned_at <= ORPHAN_LEASE_SECONDS:
+                raise ScanBusy(None if holder is None else now - holder.started)
+            logger.error(
+                "Duplicate scan lock reclaimed: the abandoned scan has not exited %.0fs after it was told to stop",
+                now - orphaned_at,
+            )
+            _duplicate_scan_lock = threading.Lock()
+            _duplicate_scan_lock.acquire()
+        _scan_holder = ScanHolder(started=now, cancel_token=cancel_token)
+        return _duplicate_scan_lock
 
 
 def _abandon_scan(lock: threading.Lock, future, cancel_token, reason: str) -> None:
@@ -154,11 +156,13 @@ def _abandon_scan(lock: threading.Lock, future, cancel_token, reason: str) -> No
 def stop_duplicate_scan() -> None:
     """Tell the scan in flight to stop: a step of server shutdown (#14102).
 
-    The lock is held exactly while ``_duplicate_scan_cancel`` belongs to a scan
-    that has not exited, so the token of a finished scan is never signalled.
+    The lock is held until its scan has exited, so the token of a finished scan
+    stops no later one. A semantic scan runs in its own request and ends with it.
     """
-    if _duplicate_scan_cancel is not None and _duplicate_scan_lock.locked():
-        signal_cancel_token("duplicate_detection", _duplicate_scan_cancel, "server shutdown")
+    with _scan_state:
+        token = _scan_holder.cancel_token if _scan_holder is not None and _duplicate_scan_lock.locked() else None
+    if token is not None:
+        signal_cancel_token("duplicate_detection", token, "server shutdown")
 
 
 async def _run_standard_analysis(project_root: str, min_similarity: float, background: bool = False):
@@ -179,12 +183,10 @@ async def _run_standard_analysis(project_root: str, min_similarity: float, backg
     call-site-specific: releasing it only once the orphaned thread exits is this
     endpoint's own bookkeeping.
     """
-    global _duplicate_scan_cancel
-
-    lock = _take_scan_lock()
+    cancel_token = new_cancel_token()
+    lock = _take_scan_lock(cancel_token)
     deadline = BACKGROUND_SCAN_TIMEOUT_SECONDS if background else AnalyticsConfig.DUPLICATE_DETECTION_TIMEOUT
     released = False
-    cancel_token = new_cancel_token()
     # Issue #1233: dedicated analytics executor, so a scan cannot starve the default pool.
     future, _ = submit_cancellable(
         get_analytics_executor(),
@@ -196,7 +198,6 @@ async def _run_standard_analysis(project_root: str, min_similarity: float, backg
         operation="duplicate_detection",
         cancel_token=cancel_token,
     )
-    _duplicate_scan_cancel = cancel_token
     try:
         analysis = await asyncio.wait_for(asyncio.shield(future), timeout=deadline)
         lock.release()

@@ -16,6 +16,7 @@ stays visibly a pair: a third outcome is added next to these, not as a second
 ``None``.
 """
 
+import threading
 from dataclasses import dataclass
 
 from autobot_shared.env_utils import env_float
@@ -63,10 +64,11 @@ class ScanStopped(ScanUnavailable):
 
 @dataclass
 class ScanHolder:
-    """Who holds the single-flight lock, kept so a refusal can say for how long."""
+    """Who holds the single-flight lock: since when, and the token that stops its scan."""
 
     started: float
     orphaned_at: float | None = None
+    cancel_token: threading.Event | None = None
 
 
 def build_timeout_response(deadline_seconds: float) -> dict:

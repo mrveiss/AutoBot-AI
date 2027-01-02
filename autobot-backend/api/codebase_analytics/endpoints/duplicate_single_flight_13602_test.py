@@ -24,6 +24,7 @@ stacking.
 from __future__ import annotations
 
 import asyncio
+import sys
 import threading
 
 import pytest
@@ -33,6 +34,7 @@ import api.codebase_analytics.endpoints.report as report_mod
 from api.codebase_analytics import background_work
 from api.codebase_analytics.endpoints.scan_responses import response_for
 from initialization import lifespan_shutdown
+from initialization.lifespan import _ShutdownReport
 
 
 @pytest.fixture(autouse=True)
@@ -327,6 +329,29 @@ class TestServerShutdownStopsTheScan:
         with pytest.raises(RuntimeError):
             await background_work.stop_background_work()
         assert drained == [True]
+
+    @pytest.mark.asyncio
+    async def test_a_failed_import_is_reported_and_the_shutdown_goes_on(self, monkeypatch):
+        monkeypatch.setitem(sys.modules, "api.codebase_analytics.background_work", None)
+        report = _ShutdownReport()
+
+        await lifespan_shutdown.drain_source_delete_cleanups(report)
+
+        assert report.failed_steps == ["Codebase analytics background work stop"]
+
+    @pytest.mark.asyncio
+    async def test_the_scan_that_just_took_the_lock_is_the_one_told_to_stop(self):
+        """A scan is stoppable from the moment it holds the lock, before its work is submitted."""
+        finished, running = threading.Event(), threading.Event()
+        dup_mod._take_scan_lock(finished).release()
+        lock = dup_mod._take_scan_lock(running)
+        try:
+            dup_mod.stop_duplicate_scan()
+        finally:
+            lock.release()
+
+        assert running.is_set()
+        assert not finished.is_set()
 
     @pytest.mark.asyncio
     async def test_the_token_of_a_finished_scan_is_left_alone(self, monkeypatch, tmp_path):
