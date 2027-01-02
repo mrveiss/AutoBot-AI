@@ -31,6 +31,11 @@ cannot produce a *complete* history — the marker has aged out of the retention
 window, or the durable stream is unavailable — it sends ``resync`` instead of a
 partial replay.  A partial history delivered as if it were whole is precisely
 the silent data loss this protocol addition exists to prevent.
+
+With several backend processes (#24508) an event reaches a subscriber whichever
+process published it (``events/live_relay.py``).  A process that lost Redis and
+comes back sends ``resync`` (reason ``relay_interrupted``) for each channel its
+clients follow.
 """
 
 import asyncio
@@ -191,6 +196,35 @@ async def _authorize_llc_channel(channel: str, user_payload: dict) -> bool:
         return False
 
 
+def _held_workflow_access(workflow_id: str, user_payload: dict) -> bool | None:
+    """The automation service's answer for a workflow it holds, else ``None``; an error denies (#24500)."""
+    try:
+        from services.workflow_automation.routes import get_workflow_manager
+        from services.workflow_automation.workflow_ownership import may_watch_workflow
+
+        # peek: a subscription never builds the manager; before it exists, it holds no workflow.
+        return may_watch_workflow(get_workflow_manager.peek(), workflow_id, user_payload)
+    except Exception:
+        logger.exception("Workflow channel authorization failed for %s", workflow_id)
+        return False
+
+
+async def _recorded_workflow_access(workflow_id: str, user_payload: dict) -> bool | None:
+    """The answer for a workflow another process holds, from the owner it recorded (#24508).
+
+    ``None`` means no owner is recorded, so this rule has nothing to say. An unreadable record denies.
+    """
+    try:
+        from services.workflow_automation.owner_record import recorded_workflow_owner
+        from services.workflow_automation.workflow_ownership import may_watch_owned
+
+        owner = await recorded_workflow_owner(workflow_id)
+        return None if owner is None else may_watch_owned(owner, user_payload)
+    except Exception as exc:
+        logger.warning("Reading the owner of workflow %s failed: %s", workflow_id, type(exc).__name__)
+        return False
+
+
 async def _authorize_resource_channel(channel: str, user_payload: dict) -> bool:
     """Authorize ``workflow:``/``heartbeat:``/``task:`` subscriptions (#11396).
 
@@ -198,8 +232,10 @@ async def _authorize_resource_channel(channel: str, user_payload: dict) -> bool:
     subscribe to any id (cross-tenant leak, latent today since nothing publishes
     to them yet). Per-resource owner resolution, admins bypass, fails closed:
 
-    - ``workflow:{id}`` — the caller must hold ``view`` permission on that
-      workflow (``WorkflowPermissionService.check_permission``, viewer+).
+    - ``workflow:{id}`` — for a workflow the automation service holds, in this
+      process or (by its recorded owner, #24508) another, the status routes'
+      rule: its owner (#24500). For any other id, ``view``
+      permission (``WorkflowPermissionService.check_permission``, viewer+).
     - ``heartbeat:{id}`` — resolve ``LLCHeartbeatRun.company_id`` and require
       company membership (mirrors the ``board:`` resolver).
     - ``task:{id}`` — no ownership store exists for task ids, so non-admins are
@@ -207,12 +243,18 @@ async def _authorize_resource_channel(channel: str, user_payload: dict) -> bool:
     """
     if _is_admin(user_payload):
         return True
+    prefix, _, ident = channel.partition(":")
+    if prefix == "workflow" and ident:
+        held = _held_workflow_access(ident, user_payload)
+        if held is None:
+            held = await _recorded_workflow_access(ident, user_payload)
+        if held is not None:
+            return held
     user_id = (
         resolve_principal_id(user_payload) or ""
     )  # the workflow ACL subject is the principal id, never a username (#22180)
     if not user_id:
         return False
-    prefix, _, ident = channel.partition(":")
     if not ident:
         return False
     if prefix == "task":
@@ -287,6 +329,10 @@ async def _authorize_channel(channel: str, user_payload: dict | None) -> bool:
     paths from drifting — a second copy of the rules is how one of them ends up
     weaker than the other.
     """
+    if channel.startswith("mcp:"):  # before the next line: an unknown channel is refused for every caller
+        from api.mcp_channel_access import may_follow_mcp_channel
+
+        return await may_follow_mcp_channel(channel, user_payload)
     if not user_payload:
         return True
     if channel.startswith("agent:"):
@@ -379,31 +425,39 @@ async def _handle_subscribe(
     if not await _authorize_channel(channel, user_payload):
         await _send_error(ws, f"Not authorized to subscribe to {channel}")
         return
+    resuming = last_event_id > 0
+    if resuming:  # before subscribing, so no live event gets ahead of the replay (#24508)
+        get_event_bus().hold_ws(ws, channel)
     ok = await get_event_bus().subscribe_ws(ws, channel)
     if not ok:
+        if resuming:
+            get_event_bus().release_ws(ws, channel, 0, [])
         await _send_error(ws, f"Invalid channel: {channel}")
         return
 
     # #14818: subscribe first, then replay.  Doing it in this order means events
-    # published *during* the replay are delivered live rather than falling into
-    # a second gap between the replay read and the subscription taking effect.
-    replayed = 0
-    if last_event_id > 0:
+    # published *during* the replay are held and sent after it rather than falling
+    # into a second gap between the replay read and the subscription taking effect.
+    replayed = await _replay_missed(ws, channel, last_event_id) if resuming else 0
+
+    await ws.send_json({"type": "subscribed", "channel": channel, "replayed": replayed})
+
+
+async def _replay_missed(ws: WebSocket, channel: str, last_event_id: int) -> int:
+    """Send what *ws* missed, or ``resync``; then release the held live events. Returns the number sent."""
+    sent: list = []
+    floor = 0
+    try:
         result = await get_channel_event_stream().replay_since(channel, last_event_id)
         if result.resync_required:
-            await ws.send_json(
-                {
-                    "type": "resync",
-                    "channel": channel,
-                    "reason": result.reason or "unknown",
-                }
-            )
+            await ws.send_json({"type": "resync", "channel": channel, "reason": result.reason or "unknown"})
         else:
             for message in result.events:
                 await ws.send_json(message)
-            replayed = len(result.events)
-
-    await ws.send_json({"type": "subscribed", "channel": channel, "replayed": replayed})
+            sent, floor = result.events, result.floor
+    finally:
+        get_event_bus().release_ws(ws, channel, floor, sent)
+    return len(sent)
 
 
 async def _handle_unsubscribe(ws: WebSocket, channel: str) -> None:

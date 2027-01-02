@@ -89,7 +89,7 @@ def kb(monkeypatch):
     session = FakeAsyncSession()
     monkeypatch.setattr("knowledge.fact_store.get_async_session_factory", lambda: lambda: session)
     monkeypatch.setattr("knowledge.fact_store._note_for_embedding_switch", AsyncMock())
-    monkeypatch.setattr("knowledge.facts.index_ownership", AsyncMock())
+    monkeypatch.setattr("knowledge.fact_entries.index_ownership", AsyncMock())
     monkeypatch.setattr(document_ingest, "chunk_plain_text", lambda text, _tokens: text.split("|"))
     return _PageKb(session.rows)
 

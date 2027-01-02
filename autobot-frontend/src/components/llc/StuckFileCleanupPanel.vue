@@ -27,6 +27,7 @@
             class="w-full"
             :open="details.isOpen(item)"
             :content="{ approval_type: item.approval_type, risk_tier: item.risk_tier, context: item.context }"
+            :comments="item.comments"
             @toggle="details.toggle(item.id)"
           />
           <p v-if="!details.wasOpened(item.id)" :id="`removal-reason-${item.id}`" class="w-full text-sm text-secondary">{{ $t('approvals.details.openToApprove') }}</p>

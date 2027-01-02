@@ -155,6 +155,8 @@ export function useLlcCompanyNotices(companyId: Ref<string | null | undefined>):
     (id) => {
       stop()
       isDuplicate = createNoticeDeduper(LLC_NOTICE_DEDUPE_MS)
+      // No resync listener (#24556): a notice is a passing toast. There is no stored list of notices to
+      // read again; the figures and badges they speak of are read again by their own screens.
       unsubscribe = id ? live.subscribe(`company:${id}`, onEvent) : null
     },
     { immediate: true },

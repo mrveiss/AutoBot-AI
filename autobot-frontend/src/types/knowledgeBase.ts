@@ -440,6 +440,8 @@ export interface ConnectorHistoryEntry {
   updated: number | null
   deleted: number | null
   errors: string[] | number | null
+  /** Stored, but worth a look (#24294). Entries written before #24337 have none. */
+  warnings?: string[] | null
   duration_seconds: number | null
   sources_total: number | null
   sources_done: number | null

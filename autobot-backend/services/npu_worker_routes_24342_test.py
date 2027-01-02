@@ -7,16 +7,20 @@
 The real client runs against the Windows worker's routes and against the container worker's server.
 """
 
+import asyncio
 import inspect
 import re
+from unittest.mock import AsyncMock
 
 import pytest
 
-from autobot_shared.npu import integration
+from autobot_shared.npu import integration, worker_requests
 from npu_integration import NPUWorkerClient
+from services import npu_worker_pairing
 from testkit.npu_worker_http import (
     LetterManager,
     WorkerHttp,
+    add_model_file,
     container_worker,
     windows_worker,
     windows_worker_modules,
@@ -24,6 +28,12 @@ from testkit.npu_worker_http import (
 
 _MODEL = "nomic-embed-text"
 _NOT_TAKEN = {404, 405, 422}
+
+
+@pytest.fixture(autouse=True)
+def _a_service_key(monkeypatch):
+    """A load is signed since #24440; the backend's key store stays out of these tests."""
+    monkeypatch.setattr(npu_worker_pairing, "_npu_worker_key", AsyncMock(return_value="x" * 64))
 
 
 def _client(app) -> tuple[NPUWorkerClient, WorkerHttp]:
@@ -47,7 +57,8 @@ async def _every_call(client: NPUWorkerClient) -> dict:
 
 
 def _check_paths(http: WorkerHttp) -> None:
-    sent = set(re.findall(r"npu_endpoint\}(/[a-z_/]+)", inspect.getsource(integration)))
+    source = inspect.getsource(integration) + inspect.getsource(worker_requests)
+    sent = set(re.findall(r"endpoint\}(/[a-z_/]+)", source))
     assert {path for _, path, _ in http.calls} == sent, "a path the client sends is not asked here"
     assert [call for call in http.calls if call[2] in _NOT_TAKEN] == []
 
@@ -89,22 +100,28 @@ async def test_a_simulating_windows_worker_marks_its_batch_and_its_load(_in_the_
     assert answers["models"]["supported_models"]
 
 
-async def test_an_unsigned_load_is_refused(_in_the_windows_worker):
+async def test_an_unsigned_load_is_refused(monkeypatch, _in_the_windows_worker):
+    monkeypatch.setattr(worker_requests, "_sign", None)  # as a sender without the workers' key
     worker = _windows_app(LetterManager(), signed=False)
     client, http = _client(worker.app)
 
     await client.load_model(_MODEL)
 
-    assert http.calls[0][2] in (401, 503)  # 503 on a worker that has no key yet
+    assert http.calls[-1][2] in (401, 503)  # 503 on a worker that has no key yet
     assert worker.loaded_models == {}
 
 
 async def test_the_container_worker_takes_every_request(monkeypatch, tmp_path):
     server, _ = container_worker(monkeypatch, tmp_path)
+    await asyncio.to_thread(add_model_file, tmp_path, _MODEL)
     client, http = _client(server.app)
 
     answers = await _every_call(client)
 
     _check_paths(http)
-    assert {status for _, _, status in http.calls} == {200}
-    assert answers["batch"] == {"success": False, "error": "The worker returned no embedding", "unsupported": True}
+    assert {path for _, path, status in http.calls if status != 200} == {"/inference"}  # it makes no text (#24449)
+    assert [answers[name] for name in ("text", "knowledge")] == [
+        worker_requests.not_taken("text_analysis"),
+        worker_requests.not_taken("knowledge_processing"),
+    ]
+    assert answers["batch"] == worker_requests.not_taken("embedding_batch")  # it says it makes no vectors

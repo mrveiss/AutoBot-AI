@@ -11,6 +11,7 @@ import { ref, computed, watch, onScopeDispose } from 'vue'
 // GH#9062: migrated from useGlobalWebSocket — captcha events flow through the
 // LiveEventManager (global channel), so useEventBus is the correct subscriber.
 import { useEventBus } from '@/composables/useEventBus'
+import { coalescedRead } from '@/utils/coalescedRead'
 import { isHttpError, ownValue } from '@autobot/ui'
 import apiClient from '@/utils/ApiClient'
 import { useUserStore } from '@/stores/useUserStore'
@@ -156,7 +157,7 @@ export function useCaptchaStatus() {
       handleCaptchaTimeout(event as unknown as { payload: { captcha_id: string } })
     else if (event.event_type === 'captcha_resolved')
       handleCaptchaResolved(event as unknown as { payload: { captcha_id: string } })
-  })
+  }, coalescedRead(() => (userStore.isAuthenticated ? loadPendingCaptchas() : undefined))) // resync (#24556)
 
   // --------------------------------------------------------------------------
   // Computed

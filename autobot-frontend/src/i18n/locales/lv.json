@@ -1386,7 +1386,9 @@
   "knowledge": {
     "mcpResources": {
       "noContent": "Satura nav",
-      "readFailed": "Neizdevās ielādēt resursa saturu."
+      "readFailed": "Neizdevās ielādēt resursa saturu.",
+      "changed": "Šis resurss kopš atvēršanas, iespējams, ir mainījies.",
+      "reload": "Ielādēt vēlreiz"
     },
     "title": "Zināšanu bāze",
     "upload": {
@@ -1805,7 +1807,36 @@
       },
       "reasonUnknown": "iemesls nav norādīts"
     },
+    "projectionRepair": {
+      "title": "Atjaunot faktu ierakstus",
+      "description": "Pievieno no datubāzes saglabāto faktu trūkstošos meklēšanas ierakstus, sarakstus un vektorus un izlabo skaitītājus. Saglabātais teksts un metadati netiek mainīti, un nekas netiek dzēsts.",
+      "start": "Atjaunot",
+      "alreadyRunning": "Atjaunošana jau notiek.",
+      "requestFailed": "Atjaunošanu neizdevās veikt.",
+      "restored": "Apstrādātie fakti: {count}",
+      "failed": "Fakti, ko neizdevās atjaunot: {count}",
+      "counters": {
+        "consistent": "Skaitītāji jau bija pareizi.",
+        "corrected": "Skaitītāji ir izlaboti.",
+        "unchecked": "Skaitītājus neizdevās pārbaudīt."
+      },
+      "notRestored": "No datubāzes nevar atjaunot:",
+      "kinds": {
+        "category_membership": "Kurā kategorijā fakts bija ievietots",
+        "access_lists": "Īpašnieka, kopīgotos, organizācijas un grupu sarakstus"
+      }
+    },
     "connectors": {
+      "history": {
+        "title": "Sinhronizācijas vēsture",
+        "running": "Notiek",
+        "sources": "Avoti: {done} / {total}",
+        "failedSources": "Neizdevās: {count}",
+        "errorCount": "Kļūdas: {count}",
+        "warningCount": "Brīdinājumi: {count}",
+        "errorsHeading": "Kļūdas",
+        "warningsHeading": "Brīdinājumi"
+      },
       "syncNotStarted": "The sync didn't start. This connector may already be syncing; try again when it finishes.",
       "title": "Avotu savienotāji",
       "addConnector": "Pievienot savienotāju",

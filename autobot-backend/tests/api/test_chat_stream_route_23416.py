@@ -22,6 +22,12 @@ from llm_shared.types import LLMType
 _USAGE = {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10}
 
 
+@pytest.fixture(autouse=True)
+def _own_chat(monkeypatch):
+    """The routes' ownership check (#24482) is not what these tests drive."""
+    monkeypatch.setattr("api.chat.validate_chat_ownership", AsyncMock(return_value={}))
+
+
 class _FakeLLMService:
     """``LLMService.stream``: yields text only; model and usage come back through ``usage_sink``."""
 

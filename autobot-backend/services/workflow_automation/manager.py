@@ -29,6 +29,7 @@ from .models import (
     WorkflowControlRequest,
     WorkflowStep,
 )
+from .owner_record import OwnerRecordRenewal, record_workflow_owner
 from .templates import AutomationStepTemplateManager
 from .versioning import INITIAL_VERSION_NOTE, evict_workflow_lock, hold_workflow_lock, record_version
 from .workflow_ownership import is_owner_or_admin
@@ -66,7 +67,8 @@ class WorkflowAutomationManager:
         self.completed_workflows: Dict[str, ActiveWorkflow] = {}
 
         # Composition: delegate to specialized components
-        self.messenger = WorkflowMessenger()
+        self.messenger = WorkflowMessenger(self)  # #24505: notices follow the ownership of its workflows
+        self._owner_records = OwnerRecordRenewal(self)  # #24508
         # Issue #3101: Wire notification service into executor.
         self._notification_service = NotificationService()
         self.executor = WorkflowExecutor(
@@ -223,6 +225,8 @@ class WorkflowAutomationManager:
             logger.warning("Workflow %s created with no owner: admin-only, no user secrets", workflow_id)
 
         self.active_workflows[workflow_id] = workflow
+        await record_workflow_owner(workflow_id, owner_id)  # #24508: other processes check the channel by it
+        self.messenger.linked_relay().every_ping("workflow-owners", self._owner_records.renew)
 
         # Snapshot initial state for rollback/audit (#2145); edits record theirs through the same hook (#20711)
         async with hold_workflow_lock(workflow_id):  # a concurrent notification edit takes the same lock

@@ -2198,7 +2198,9 @@
   "knowledge": {
     "mcpResources": {
       "noContent": "No hay contenido disponible",
-      "readFailed": "No se pudo cargar el contenido del recurso."
+      "readFailed": "No se pudo cargar el contenido del recurso.",
+      "changed": "Es posible que este recurso haya cambiado desde que lo abrió.",
+      "reload": "Volver a cargar"
     },
     "title": "Base de conocimientos",
     "upload": {
@@ -2731,7 +2733,36 @@
       },
       "reasonUnknown": "motivo no informado"
     },
+    "projectionRepair": {
+      "title": "Reconstruir las entradas de hechos",
+      "description": "Añade desde la base de datos las entradas de búsqueda, listas y vectores que falten de los hechos guardados y corrige los contadores. El texto y los metadatos guardados no cambian y no se elimina nada.",
+      "start": "Reconstruir",
+      "alreadyRunning": "Ya hay una reconstrucción en curso.",
+      "requestFailed": "No se pudo ejecutar la reconstrucción.",
+      "restored": "Hechos procesados: {count}",
+      "failed": "Hechos que no se pudieron restaurar: {count}",
+      "counters": {
+        "consistent": "Los contadores ya eran correctos.",
+        "corrected": "Los contadores se corrigieron.",
+        "unchecked": "No se pudieron comprobar los contadores."
+      },
+      "notRestored": "No se puede restaurar desde la base de datos:",
+      "kinds": {
+        "category_membership": "La categoría en la que se puso un hecho",
+        "access_lists": "Listas del propietario, compartidos, organización y grupos"
+      }
+    },
     "connectors": {
+      "history": {
+        "title": "Historial de sincronización",
+        "running": "En curso",
+        "sources": "{done} / {total} fuentes",
+        "failedSources": "Con fallo: {count}",
+        "errorCount": "Errores: {count}",
+        "warningCount": "Advertencias: {count}",
+        "errorsHeading": "Errores",
+        "warningsHeading": "Advertencias"
+      },
       "syncNotStarted": "The sync didn't start. This connector may already be syncing; try again when it finishes.",
       "title": "Conectores de fuentes",
       "addConnector": "Añadir conector",
