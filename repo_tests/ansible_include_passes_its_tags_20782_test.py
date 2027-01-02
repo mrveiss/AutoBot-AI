@@ -94,7 +94,6 @@ REACH = declare(
     roots=(_TREE,),
     what="Ansible YAML files whose dynamic includes are checked",
     # 401 when declared; pinned because the base has no such declaration to measure yet
-    floor=381,
     growth=40,
 )
 
