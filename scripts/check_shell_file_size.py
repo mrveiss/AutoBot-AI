@@ -80,14 +80,14 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-infrastructure/shared/scripts/deployment/validate_access_control.sh": 659,
     "autobot-infrastructure/shared/scripts/install-bare-metal.sh": 882,
     "autobot-infrastructure/shared/scripts/install-slm.sh": 822,
-    "autobot-slm-backend/ansible/deploy.sh": 712,
+    "autobot-slm-backend/ansible/deploy.sh": 711,
     # #17929: +41 for the /dev/tty prompt helper. The documented `curl | sudo bash`
     # aborted silently at the password prompt -- stdin is the script pipe, `read`
     # got EOF, `set -e` killed it. The file is delivered BY curl, so it cannot
     # source a helper and cannot be split; the exemption's own reason still holds.
     "install.sh": 1168,  # #18653: the uninstaller moved to scripts/uninstall.sh; single-file installer cannot be split
     "scripts/lib/hardcoded-value-rules.sh": 797,  # #18054: the baseline prune moved to hardcoded-value-prune.sh
-    "scripts/pr-preflight.sh": 811,
+    "scripts/pr-preflight.sh": 802,
 }
 
 

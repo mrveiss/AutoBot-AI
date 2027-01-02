@@ -19,14 +19,13 @@ Completion can only be judged after the fact, on a later start.
 from __future__ import annotations
 
 import re
-from bisect import bisect_right
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterator
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import redact_content, redact_text
+from services.ansible_utils import failed_tasks
 
 logger = get_logger(__name__)
 
@@ -36,18 +35,8 @@ _PLAY_HEADER = re.compile(r"^PLAY \[(?P<name>[^\]]*)\]", re.MULTILINE)
 _NODES_OFFLINE = re.compile(r"NODES OFFLINE AFTER UPDATE:\s+(\d+)\s+of\s+(\d+)")  # #20250: update-all-nodes.yml
 _PLAY_RECAP = re.compile(r"^PLAY RECAP", re.MULTILINE)
 TASK_LINE = re.compile(r"^TASK \[(?P<name>.*?)\] \*+\s*$", re.MULTILINE)
-# What a failure can belong to: a handler (a service restart, say) fails under its own header, not a TASK one.
-STEP_LINE = re.compile(r"^(?:TASK|RUNNING HANDLER) \[(?P<name>.*?)\] \*+\s*$", re.MULTILINE)
 # RECAP lines look like: host : ok=12 changed=3 unreachable=0 failed=0 skipped=1
 _RECAP_COUNTS = re.compile(r"\b(?P<key>failed|unreachable)=(?P<count>\d+)")
-#: A failed task (`fatal: [host]: FAILED! => {...}`) or one failed item of a loop (`failed: [host] (item=x) => {...}`).
-#: The record is JSON on one line; an `assert` prints it over several, closed by a `}` at the line start.
-_FAILURE_LINE = re.compile(
-    r"^(?:fatal|failed): \[(?P<host>[^\]]+)\](?:: FAILED!| (?P<item>\(item=.*?\))) => "
-    r"(?P<detail>\{\n(?: .*\n)*\}|.*)$",
-    re.MULTILINE,
-)
-_IGNORED = "...ignoring"  # the callback's own line under a failure that `ignore_errors` let pass
 
 # Read a bounded tail: these logs can be large, and everything the verdict needs
 # (play headers and the recap) is cheap to find without holding the whole file.
@@ -112,42 +101,6 @@ STATE_UNKNOWN = "unknown"
 # Last run each no-recap state was reported for, so a status endpoint polled
 # every ~15 s says it once per run rather than once per poll (5,350 lines, #19770).
 _reported_runs: dict[str, str] = {}
-
-
-def _was_ignored(log_text: str, failure: re.Match[str], task_end: int) -> bool:
-    """True when `ignore_errors` let it pass: said right after the record, or for a loop once all its items ran."""
-    if failure.group("item"):
-        return f"\n{_IGNORED}" in log_text[failure.end() : task_end]
-    return log_text.startswith(f"\n{_IGNORED}", failure.end())
-
-
-def _host_recap(log_text: str, host: str, start: int) -> re.Match[str] | None:
-    """The host's next line in a play recap, which counts its failures without the ignored and rescued ones."""
-    return re.compile(rf"^{re.escape(host)}\s+: ok=\d+.*\bfailed=(\d+)", re.MULTILINE).search(log_text, start)
-
-
-def _real_failures(log_text: str, tasks: list[re.Match[str]]) -> Iterator[tuple[int, re.Match[str]]]:
-    """Each failure that nothing handled, with the number of its task (-1 when the log names none) (#23661).
-
-    A rescued failure looks like a real one. The recap tells them apart by count: a real failure ends the
-    host's run, so of the host's failed tasks only the last ``failed=`` ones are real. Without a recap the
-    run was cut, and every failure that was not ignored counts.
-    """
-    starts = [task.start() for task in tasks] + [len(log_text)]
-    runs: dict[tuple[str, int], dict[int, re.Match[str]]] = {}
-    counted: dict[tuple[str, int], int] = {}
-    for failure in _FAILURE_LINE.finditer(log_text):
-        number = bisect_right(starts, failure.start()) - 1
-        if _was_ignored(log_text, failure, starts[number + 1]):
-            continue
-        host = failure.group("host").split(" -> ")[0]
-        recap = _host_recap(log_text, host, failure.end())
-        run = (host, recap.start() if recap else -1)
-        runs.setdefault(run, {}).setdefault(number, failure)  # the items of one loop are one failed task
-        if recap:
-            counted[run] = int(recap.group(1))
-    for run, failed in runs.items():
-        yield from list(failed.items())[max(0, len(failed) - counted.get(run, len(failed))) :]
 
 
 @dataclass
@@ -319,9 +272,8 @@ def _run_is_at_or_after(run_started_at: str | None, not_before: str | None) -> b
 
 def _first_failed_task(text: str) -> str | None:
     """The name of the task or handler that failed first, or None when the log does not name one."""
-    tasks = list(STEP_LINE.finditer(text))
-    found = min(_real_failures(text, tasks), key=lambda real: real[1].start(), default=None)
-    return tasks[found[0]].group("name") if found and found[0] >= 0 else None
+    failed = next((found for found in failed_tasks(text) if not found.unreachable), None)
+    return (failed.task or None) if failed else None
 
 
 def read_self_update_verdict(
@@ -376,7 +328,6 @@ def read_self_update_verdict(
 
     offline = _NODES_OFFLINE.findall(text)
     nodes_offline, nodes_total = (int(offline[-1][0]), int(offline[-1][1])) if offline else (0, 0)
-    tasks = list(TASK_LINE.finditer(text))
     verdict = SelfUpdateVerdict(
         failed_task=_first_failed_task(text) if failed else None,
         nodes_offline=nodes_offline,
@@ -390,7 +341,7 @@ def read_self_update_verdict(
         rotated_log_mtime=source.rotated_age,
         run_started_at=run_started_at,
         run_alive=run_alive,
-        last_task=tasks[-1].group("name") if tasks else None,
+        last_task=tasks[-1].group("name") if (tasks := list(TASK_LINE.finditer(text))) else None,
     )
     verdict.reason = _describe(verdict)
     _log_verdict(verdict)

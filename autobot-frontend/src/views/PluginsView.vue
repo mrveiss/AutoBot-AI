@@ -235,15 +235,10 @@
 
       <!-- Discover Tab -->
       <div v-if="!isMarketplaceActive && activeTab === 'discover'">
+        <RefusedPackages v-if="!loading" :packages="refused" />
+
         <div v-if="loading" class="loading-state">
-          <svg class="spinner" fill="none" viewBox="0 0 24 24">
-            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-            <path
-              class="opacity-75"
-              fill="currentColor"
-              d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
-            />
-          </svg>
+          <BaseSpinner />
           <span>{{ $t('views.plugins.discoveringPlugins') }}</span>
         </div>
 
@@ -429,12 +424,13 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { BaseModal, BaseButton } from '@autobot/ui'
+import { BaseModal, BaseButton, BaseSpinner } from '@autobot/ui'
 import { usePlugins, type PluginInfo, type PluginManifest } from '@/composables/usePlugins'
 import Icon from '@/components/ui/Icon.vue'
 import PluginInstallModal from '@/components/plugins/PluginInstallModal.vue'
 import CapabilityApprovalDialog from '@/components/plugins/CapabilityApprovalDialog.vue'
 import CapabilityAuditLog from '@/components/plugins/CapabilityAuditLog.vue'
+import RefusedPackages from '@/components/plugins/RefusedPackages.vue'
 import TrustTierBadge from '@/components/plugins/TrustTierBadge.vue'
 import SchemaForm, { type JsonSchema } from '@/components/plugins/SchemaForm.vue'
 
@@ -445,6 +441,7 @@ const isMarketplaceActive = computed(() => route.path.startsWith('/plugins/marke
 const {
   plugins,
   discovered,
+  refused,
   loading,
   error,
   listPlugins,

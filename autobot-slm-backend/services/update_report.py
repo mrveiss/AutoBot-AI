@@ -18,12 +18,8 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from autobot_shared.secret_redaction import redact_content, redact_text
-from services.self_update_log_reader import (
-    STEP_LINE,
-    _read_log_text,
-    _real_failures,
-    read_self_update_verdict,
-)
+from services.ansible_utils import failed_tasks
+from services.self_update_log_reader import _read_log_text, read_self_update_verdict
 
 _ERROR_LIMIT = 2000
 #: A step that could not be done but did not fail the update prints its message with this prefix.
@@ -56,14 +52,12 @@ def _decoded(message: str) -> str:
 
 def first_failure(log_text: str) -> dict[str, str] | None:
     """The task that failed first and its error; later failures usually follow from it."""
-    tasks = list(STEP_LINE.finditer(log_text))
-    found = min(_real_failures(log_text, tasks), key=lambda real: real[1].start(), default=None)
-    if found is None:
+    failed = failed_tasks(log_text)
+    if not failed:
         return None
-    number, failure = found
     return {
-        "task": _safe(tasks[number].group("name")) if number >= 0 else "unknown",
-        "error": _safe(_error_text(failure.group("detail"))),
+        "task": _safe(failed[0].task) if failed[0].task else "unknown",
+        "error": _safe(_error_text(failed[0].detail)),
     }
 
 
