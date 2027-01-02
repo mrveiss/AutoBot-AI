@@ -320,3 +320,28 @@ async def test_a_cache_that_cannot_be_cleared_is_a_503(redis, monkeypatch):
         await clp.clear_cross_language_cache(source_id="A")
 
     assert refused.value.status_code == 503 and _RAW_CAUSE not in str(refused.value.detail)
+
+
+async def test_a_timed_out_run_is_still_named_after_a_reload(redis, celery_states, enqueued):
+    task_id = (await _start())["task_id"]
+    celery_states[task_id] = ("SUCCESS", {"status": "error", "message": runs.TIMED_OUT_MESSAGE})
+    await runs.note_run_outcome("A", False, timed_out=True)
+
+    assert (await _start())["task_id"] != task_id, "a run that timed out does not keep the source"
+    await runs.note_run_outcome("A", False, timed_out=True)
+    await runs.release_analysis("A", await runs.analysis_holder("A"))
+    assert (await _summary())["last_run_problem"] == "timed_out"
+
+
+async def test_the_lifetimes_follow_the_limits(redis, celery_states, enqueued, monkeypatch):
+    monkeypatch.setattr(runs, "RESULT_SECONDS", 120)
+    task_id = (await _start())["task_id"]
+    longest_run = runs.QUEUE_SECONDS + runs.RUN_TIMEOUT_SECONDS
+    assert await redis.ttl(runs._record_key(task_id)) > longest_run
+    assert await redis.ttl(runs._outcome_key("A")) > longest_run, "a started run is not forgotten early"
+
+    await runs.publish_result("A", task_id)
+    await runs.note_run_outcome("A", True)
+
+    (pointer,) = await redis.keys("*latest_task_id")
+    assert await redis.ttl(pointer) <= 120 and await redis.ttl(runs._outcome_key("A")) <= 120

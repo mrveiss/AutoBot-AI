@@ -173,6 +173,7 @@ describe('useCrossLanguageAnalysis scan task (#22612)', () => {
   it.each([
     ['failed', 'analytics.codebase.crossLanguage.scanFailed'],
     ['unfinished', 'analytics.codebase.crossLanguage.scanUnfinished'],
+    ['timed_out', 'analytics.codebase.crossLanguage.scanFailed (systemStatus.state.timeout)'],
   ])('says a %s last run above the earlier result, and retry runs it again', async (problem, message) => {
     const { api } = mount()
     fetchWithAuth.mockImplementation(async (url: string) => {
@@ -188,6 +189,22 @@ describe('useCrossLanguageAnalysis scan task (#22612)', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(starts()).toBe(1)
     expect(api.crossLanguageError.value).toBe('')
+  })
+
+  it.each([
+    [403, 'common.permissionDenied.message'],
+    [404, 'analytics.codebase.crossLanguage.scanLost'],
+  ])('ends the following at once on a %s from the status route', async (code, message) => {
+    const { api } = mount()
+    fetchWithAuth.mockImplementation(async (url: string) =>
+      url.includes('/analyze') ? ok({ task_id: 't1' }) : { ...ok({}), ok: false, status: code },
+    )
+    const run = api.runCrossLanguageAnalysis()
+    await vi.advanceTimersByTimeAsync(0)
+    await run
+    expect(api.crossLanguageError.value).toBe(message)
+    expect(api.loadingCrossLanguage.value).toBe(false)
+    expect(statusReads()).toBe(1)
   })
 
   it('keeps following through an outage of a minute', async () => {

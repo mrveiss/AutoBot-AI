@@ -38,7 +38,14 @@ interface CrossLanguageSummaryRaw {
   summary?: Record<string, unknown>
   message?: string
   running_task_id?: string | null
-  last_run_problem?: 'failed' | 'unfinished' | null
+  last_run_problem?: 'failed' | 'timed_out' | 'unfinished' | null
+}
+
+/** One followed scan: whether it may still write on the panel, and how its task ended. */
+interface ScanRun {
+  replaced: () => boolean
+  elsewhere: () => boolean
+  problem: string
 }
 
 function _mapCrossLanguageSummary(
@@ -153,12 +160,19 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
   )
 
   const loadingCrossLanguage = computed(() => scanning.value || summaryEndpoint.loading.value)
+  /** What the panel says about a scan that ended without a result. */
+  const scanProblem = (outcome: 'failed' | 'timedOut' | 'forbidden' | 'lost'): string => {
+    if (outcome === 'lost') return t('analytics.codebase.crossLanguage.scanLost')
+    if (outcome === 'forbidden') return t('common.permissionDenied.message')
+    const failed = t('analytics.codebase.crossLanguage.scanFailed')
+    return outcome === 'timedOut' ? `${failed} (${t('systemStatus.state.timeout')})` : failed
+  }
+
   /** A run that ended badly while nobody followed it (the summary says which). */
   const lastRunText = computed(() => {
     if (scanning.value || !lastRunProblem.value) return ''
-    return lastRunProblem.value === 'failed'
-      ? t('analytics.codebase.crossLanguage.scanFailed')
-      : t('analytics.codebase.crossLanguage.scanUnfinished')
+    if (lastRunProblem.value === 'unfinished') return t('analytics.codebase.crossLanguage.scanUnfinished')
+    return scanProblem(lastRunProblem.value === 'timed_out' ? 'timedOut' : 'failed')
   })
   const crossLanguageError = computed(
     () => scanError.value || summaryEndpoint.error.value || lastRunText.value,
@@ -304,11 +318,44 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
     return taskId
   }
 
-  /** What the panel says about a scan that ended without a result. */
-  const scanProblem = (outcome: 'failed' | 'timedOut' | 'lost'): string => {
-    if (outcome === 'lost') return t('analytics.codebase.crossLanguage.scanLost')
-    const failed = t('analytics.codebase.crossLanguage.scanFailed')
-    return outcome === 'timedOut' ? `${failed} (${t('systemStatus.state.timeout')})` : failed
+  const newScanRun = (source: string): ScanRun => {
+    const number = ++latestRun
+    // A scan writes on the panel only while it is the latest one and its source is still read.
+    return { replaced: () => number !== latestRun, elsewhere: () => withSourceId('') !== source, problem: '' }
+  }
+
+  const showScanStarting = () => {
+    scanning.value = true
+    scanError.value = ''
+    scanLost = false
+    lastRunProblem.value = null
+  }
+
+  /** Follow the task *begin* names; throws when it ended without a result. */
+  const followScan = async (run: ScanRun, begin: () => Promise<string>) => {
+    const taskId = await begin()
+    if (run.replaced() || run.elsewhere()) return 'stopped' as const
+    const outcome = await scan.follow(taskId)
+    scanLost = outcome === 'lost' // its task may still run: a later read follows it again
+    if (outcome !== 'stopped' && !scanLost) endedTaskId = taskId
+    if (outcome === 'stopped' || outcome === 'completed') return outcome
+    run.problem = scanProblem(outcome)
+    throw new Error(run.problem)
+  }
+
+  const onScanEnded = async (run: ScanRun, outcome: 'completed' | 'stopped', time: number) => {
+    if (!run.replaced()) scanning.value = false // not when another source's scan replaced this one
+    if (outcome === 'stopped') return
+    notify(t('analytics.codebase.notify.crossLanguageScanComplete', { time }), 'success')
+    await getCrossLanguageAnalysis()
+  }
+
+  const onScanFailed = (run: ScanRun, error: string, time: number) => {
+    if (run.replaced()) return
+    scanning.value = false
+    if (run.elsewhere()) return
+    scanError.value = run.problem || t('analytics.codebase.crossLanguage.scanFailed')
+    notify(t('analytics.codebase.notify.crossLanguageScanFailed', { error, time }), 'error')
   }
 
   /** Show the scan as running until its task ends; a failed or lost one stays on screen. */
@@ -316,52 +363,12 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
     // Asked again while this source's scan runs ("Analyze all" during a scan): the same one.
     const source = withSourceId('')
     if (scanning.value && tracking?.source === source) return tracking.done
-    const run = ++latestRun
-    // A scan writes on the panel only while it is the latest one and its source is still read.
-    const replaced = () => run !== latestRun
-    const elsewhere = () => withSourceId('') !== source
-    let problem = '' // how the task ended; a scan that never got one says only that it failed
-    scanning.value = true
-    scanError.value = ''
-    scanLost = false
-    lastRunProblem.value = null
+    const run = newScanRun(source)
+    showScanStarting()
     const done = runTimed(
-      async () => {
-        const taskId = await begin()
-        if (replaced() || elsewhere()) return 'stopped' as const
-        const outcome = await scan.follow(taskId)
-        scanLost = outcome === 'lost' // its task may still run: a later read follows it again
-        if (outcome !== 'stopped' && !scanLost) endedTaskId = taskId
-        if (outcome === 'failed' || outcome === 'timedOut' || outcome === 'lost') {
-          problem = scanProblem(outcome)
-          throw new Error(problem)
-        }
-        return outcome
-      },
-      async (outcome, responseTime) => {
-        if (!replaced()) scanning.value = false // not when another source's scan replaced this one
-        if (outcome === 'stopped') return
-        notify(
-          t('analytics.codebase.notify.crossLanguageScanComplete', {
-            time: responseTime,
-          }),
-          'success',
-        )
-        await getCrossLanguageAnalysis()
-      },
-      (message, responseTime) => {
-        if (replaced()) return
-        scanning.value = false
-        if (elsewhere()) return
-        scanError.value = problem || t('analytics.codebase.crossLanguage.scanFailed')
-        notify(
-          t('analytics.codebase.notify.crossLanguageScanFailed', {
-            error: message,
-            time: responseTime,
-          }),
-          'error',
-        )
-      },
+      () => followScan(run, begin),
+      (outcome, time) => onScanEnded(run, outcome, time),
+      (message, time) => onScanFailed(run, message, time),
     )
     tracking = { source, done }
     return done
@@ -369,7 +376,7 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
 
   const runCrossLanguageAnalysis = () => trackScan(startScan)
 
-  /** The panel's retry and refresh: a scan that failed is run again, else the results are re-read. */
+  /** The panel's Retry: a scan that failed is run again, else the results are re-read. */
   const retryCrossLanguage = () =>
     scanError.value || lastRunProblem.value ? runCrossLanguageAnalysis() : getCrossLanguageAnalysis()
 

@@ -168,7 +168,7 @@ async def get_cross_language_summary(
     """
     analysis = await _stored_analysis(source_id)
     running_task_id = await _read_store(runs.analysis_holder(source_id))
-    # "failed", "unfinished" or None: how the last run ended; nothing is said while one is going.
+    # "failed", "timed_out", "unfinished" or None: how the last run ended; nothing is said while one is going.
     problem = None if running_task_id else await _read_store(runs.last_run_problem(source_id))
     if analysis is None:
         # Return empty status instead of auto-running full analysis

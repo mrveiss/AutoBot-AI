@@ -18,11 +18,12 @@ from utils import cross_language_runs as runs
 logger = get_logger(__name__)
 
 _NONE_STORED = (
-    "No stored cross-language analysis for this source: none has succeeded, or the last one is older than "
-    "24 hours. Nothing is said here about mismatches; run the analysis on the Cross-Language panel."
+    "No stored cross-language analysis for this source: none has succeeded, or the last one is no longer "
+    "kept. Nothing is said here about mismatches; run the analysis on the Cross-Language panel."
 )
 _PROBLEMS = {
     "failed": "**The last cross-language analysis run failed.** Its cause is in the server log.",
+    "timed_out": "**The last cross-language analysis run timed out.** It reached its time limit.",
     "unfinished": "**The last cross-language analysis run did not finish.** It was stopped or lost.",
 }
 _UNREADABLE = "The stored cross-language analysis could not be read. Nothing is said here about mismatches."

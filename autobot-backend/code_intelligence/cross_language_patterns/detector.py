@@ -69,6 +69,10 @@ EMBEDDING_BATCH_CONCURRENCY = 10  # Max concurrent embedding requests
 EMBEDDING_BATCH_SIZE = 50  # Process embeddings in batches of this size
 
 
+class ScanTimedOut(TimeoutError):
+    """The file scan reached the caller's time limit: there is no result to keep."""
+
+
 class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
     """
     Detects patterns across multiple programming languages.
@@ -89,6 +93,7 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
         use_cache: bool = True,
         source_id: str | None = None,
         scan_limit_s: float | None = None,
+        semantic_limit_s: float | None = None,
     ):
         """
         Initialize the detector.
@@ -103,11 +108,13 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
                 project's cross-language patterns when they share a fallback
                 ChromaDB path (e.g. AutoBot's own root).
             scan_limit_s: The caller's own time limit. The file scan stops at it (#22621).
+            semantic_limit_s: Limit of the semantic step alone; the other findings are kept past it.
         """
         self.project_root = Path(project_root) if project_root else Path.cwd()
         self.use_llm = use_llm
         self.use_cache = use_cache
         self.scan_limit_s = scan_limit_s
+        self.semantic_limit_s = semantic_limit_s
         space = index_embedding_space(PATTERNS_COLLECTION)  # #18143: the index's model, not the active one
         self.embedding_model = space.model_id
         # Issue #12356: scope tag for chroma metadata/query and embedding cache.
@@ -954,7 +961,7 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
         deadline = None if self.scan_limit_s is None else time.time() + self.scan_limit_s
         scan = await run_isolated(CrossLanguageScan, init, "scan", deadline)
         if scan.timed_out:
-            raise TimeoutError(f"the file scan did not finish within {self.scan_limit_s:.0f}s")
+            raise ScanTimedOut(f"the file scan did not finish within {self.scan_limit_s:.0f}s")
         analysis.python_files_analyzed = scan.python_files
         analysis.typescript_files_analyzed = scan.typescript_files
         analysis.vue_files_analyzed = scan.vue_files
@@ -979,9 +986,18 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
         analysis.api_contract_mismatches = await self._find_api_contract_mismatches(python_patterns, all_ts_patterns)
 
         if self.use_llm:
-            analysis.pattern_matches = await self._find_semantic_matches(python_patterns, all_ts_patterns)
+            analysis.pattern_matches = await self._semantic_matches_in_time(python_patterns, all_ts_patterns)
         else:
             self._note_failure("Semantic comparison not run")
+
+    async def _semantic_matches_in_time(self, python_patterns: list, ts_patterns: list) -> List[CrossLangMatch]:
+        """The semantic step under its own limit, so that a slow one does not lose the other findings (#22612)."""
+        try:
+            step = self._find_semantic_matches(python_patterns, ts_patterns)
+            return await asyncio.wait_for(step, timeout=self.semantic_limit_s)
+        except (asyncio.TimeoutError, TimeoutError):
+            self._note_failure("Semantic comparison did not finish in its time limit")
+            return []
 
     async def _run_pattern_detection(self, analysis: CrossLanguageAnalysis) -> tuple[list, list]:
         """
@@ -1078,6 +1094,8 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
                 analysis.analysis_time_ms,
             )
 
+        except ScanTimedOut:
+            raise  # the caller says "timed out", not "failed"
         except Exception as e:
             logger.error("Analysis failed: %s", e, exc_info=True)
             analysis.errors.append(f"Analysis failed: {type(e).__name__}")

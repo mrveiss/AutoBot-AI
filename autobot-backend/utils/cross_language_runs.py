@@ -43,6 +43,7 @@ from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_constants import TTL_1_HOUR, TTL_24_HOURS
 from utils.celery_task_status import (
+    capped_to_result_life,
     celery_result_to_status,
     get_latest_task_result,
     read_latest_task_result,
@@ -67,6 +68,17 @@ _RENEWALS_PER_LEASE = 4
 RUN_TIMEOUT_SECONDS = env_int_clamped(
     "AUTOBOT_CROSS_LANGUAGE_TIMEOUT_SECONDS", TTL_1_HOUR, min_v=60, max_v=6 * TTL_1_HOUR
 )
+
+#: Bound on the semantic step alone: when it expires, the other findings are kept.
+SEMANTIC_TIMEOUT_SECONDS = env_int_clamped(
+    "AUTOBOT_CROSS_LANGUAGE_SEMANTIC_SECONDS", RUN_TIMEOUT_SECONDS // 2, min_v=10, max_v=RUN_TIMEOUT_SECONDS * 3 // 4
+)
+#: How long a result pointer and the last outcome are kept; cut to Celery's result life where they are written.
+RESULT_SECONDS = env_int_clamped(
+    "AUTOBOT_CROSS_LANGUAGE_RESULT_SECONDS", TTL_24_HOURS, min_v=60, max_v=30 * TTL_24_HOURS
+)
+#: A task's record and published mark outlast its wait for a worker and its run.
+RECORD_SECONDS = QUEUE_SECONDS + RUN_TIMEOUT_SECONDS + TTL_1_HOUR
 
 #: The only words a client is told about a failed run; the cause is in the worker log.
 FAILED_MESSAGE = "Cross-language analysis failed"
@@ -131,7 +143,7 @@ async def _is_over(source_id: str, task_id: str) -> bool:
         return state in states.READY_STATES
     if await (await _redis()).get(_published_key(task_id)):
         return True
-    return await _run_state(source_id) in ("completed", "failed")
+    return await _run_state(source_id) in ("completed", "failed", "timed_out")
 
 
 async def claim_analysis(source_id: str) -> Tuple[str, bool]:
@@ -139,7 +151,7 @@ async def claim_analysis(source_id: str) -> Tuple[str, bool]:
     task_id = str(uuid.uuid4())
     try:
         # The record first: whoever sees the claim must be able to look the task up.
-        await (await _redis()).set(_record_key(task_id), source_id, ex=TTL_24_HOURS)
+        await (await _redis()).set(_record_key(task_id), source_id, ex=RECORD_SECONDS)
         outcome = await _take(source_id, task_id, LEASE_SECONDS)
         if isinstance(outcome, ClaimConflict) and await _is_over(source_id, outcome.holder.task_id):
             # Its task ended without giving the claim back (killed, revoked, or the release failed).
@@ -256,8 +268,9 @@ async def publish_result(source_id: str, task_id: str) -> bool:
     False, and logged, when that could not be written: the status route then reports the run as failed.
     """
     try:
-        if await store_latest_task_id(source_scoped_prefix(RESULT_PREFIX, source_id), task_id):
-            await (await _redis()).set(_published_key(task_id), source_id, ex=TTL_24_HOURS)
+        prefix = source_scoped_prefix(RESULT_PREFIX, source_id)
+        if await store_latest_task_id(prefix, task_id, RESULT_SECONDS):
+            await (await _redis()).set(_published_key(task_id), source_id, ex=RECORD_SECONDS)
             return True
     except Exception as exc:
         logger.error("Cross-language result of task %s not marked: %s", task_id, type(exc).__name__)
@@ -270,8 +283,11 @@ def _outcome_key(source_id: str) -> str:
 
 
 async def _note_run_state(source_id: str, state: str) -> None:
+    ttl_s = capped_to_result_life(RESULT_SECONDS)
+    if state == "started":
+        ttl_s = max(ttl_s, RECORD_SECONDS)  # a killed run is told apart for as long as its record lives
     try:
-        await (await _redis()).set(_outcome_key(source_id), state, ex=TTL_24_HOURS)
+        await (await _redis()).set(_outcome_key(source_id), state, ex=ttl_s)
     except Exception as exc:
         logger.warning("Cross-language run state not noted: %s", type(exc).__name__)
 
@@ -280,13 +296,14 @@ async def _run_state(source_id: str) -> "str | None":
     return decode_redis_value(await (await _redis()).get(_outcome_key(source_id)))
 
 
-async def note_run_outcome(source_id: str, succeeded: bool) -> None:
+async def note_run_outcome(source_id: str, succeeded: bool, *, timed_out: bool = False) -> None:
     """Note how *source_id*'s last run ended, for the report (#24520). A failure to note it is logged."""
-    await _note_run_state(source_id, "completed" if succeeded else "failed")
+    problem = "timed_out" if timed_out else "failed"
+    await _note_run_state(source_id, "completed" if succeeded else problem)
 
 
 async def last_run_problem(source_id: str) -> "str | None":
-    """``failed``, ``unfinished`` or None for the last run of *source_id*.
+    """``failed``, ``timed_out``, ``unfinished`` or None for the last run of *source_id*.
 
     ``unfinished``: it was started, noted no end and holds no claim any more (killed, over its hard
     limit, revoked, or expired in the queue).
@@ -296,7 +313,7 @@ async def last_run_problem(source_id: str) -> "str | None":
         state = await _run_state(source_id)  # a run that just ended noted its end before releasing
         if state == "started":
             return "unfinished"
-    return "failed" if state == "failed" else None
+    return state if state in ("failed", "timed_out") else None
 
 
 async def latest_analysis(source_id: str, *, strict: bool = False) -> "Dict[str, Any] | None":

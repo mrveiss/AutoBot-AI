@@ -54,9 +54,8 @@ register_env_var(
         type=int,
         default=5000,
         description=(
-            "Maximum duplicate clusters a scan RETURNS (0 = unlimited). The count and the "
-            "statistics always describe every cluster found; the analysis reports "
-            "`truncated` when the list is shorter (#18067)."
+            "Maximum duplicate clusters a scan RETURNS (0 = unlimited). The count and the statistics always "
+            "describe every cluster found; the analysis reports `truncated` when the list is shorter (#18067)."
         ),
         component="backend",
     )
@@ -312,9 +311,8 @@ register_env_var(
         type=int,
         default=256,
         description=(
-            "Longest filename (characters) a code-intelligence analysis request may carry; never below 6, "
-            "the length of the stored name inline "
-            "(code_intelligence_analysis_store.py, #18748)."
+            "Longest filename (characters) a code-intelligence analysis request may carry; never below 6, the "
+            "length of the stored name inline (code_intelligence_analysis_store.py, #18748)."
         ),
         component="analytics",
         range=(6, 1024),
@@ -568,33 +566,33 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_CROSS_LANGUAGE_SEMANTIC_SECONDS",
+        type=int,
+        default=1800,
+        description="Longest the semantic comparison may take; default half the run limit, at most three quarters.",
+        component="analytics",
+        range=(10, 16200),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CROSS_LANGUAGE_RESULT_SECONDS",
+        type=int,
+        default=86400,
+        description="Seconds a cross-language result and run outcome are kept; no longer than Celery keeps results.",
+        component="analytics",
+        range=(60, 2592000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_CODE_ANALYSIS_MAX_FILE_BYTES",
         type=int,
         default=1_000_000,
         description="A larger file is left out of code analyses and counted as left out (#24409).",
         component="analytics",
         range=(1_000, 100_000_000),
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_LAST_ANALYSIS_RESULT_TTL_SECONDS",
-        type=int,
-        default=7_776_000,
-        component="analytics",
-        range=(3600, 31_536_000),
-        description="Seconds the last finished result of each code analysis is kept; each run renews it (#20491).",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_LAST_ANALYSIS_RESULT_MAX_BYTES",
-        type=int,
-        default=33_554_432,
-        component="analytics",
-        range=(1024, 268_435_456),
-        description="An analysis result above this size (as JSON) is not kept; the reader is told (#20491).",
     )
 )
