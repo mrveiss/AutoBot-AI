@@ -28,7 +28,6 @@ process autobot-backend/api/analytics_quality.py:QualityWebSocketHub.active_conn
 process autobot-backend/api/code_intelligence.py:_redis_health_cache
 process autobot-backend/api/codebase_analytics/bug_prediction_scope.py:_cache
 process autobot-backend/api/codebase_analytics/endpoints/api_endpoints.py:_analysis_cache
-process autobot-backend/api/codebase_analytics/endpoints/cross_language_patterns.py:_analysis_cache
 process autobot-backend/api/codebase_analytics/endpoints/duplicates.py:_duplicate_cache
 process autobot-backend/api/codebase_analytics/endpoints/ownership.py:_ownership_analysis_cache
 process autobot-backend/api/codebase_analytics/endpoints/shared.py:_auto_index_inflight
@@ -68,7 +67,6 @@ process autobot-backend/chat_history/session_lease.py:_local_holder
 process autobot-backend/chat_history/session_lease.py:_local_waiters
 process autobot-backend/chat_workflow/attachment_extract.py:_cache
 process autobot-backend/chat_workflow/tool_timing.py:_open_calls
-process autobot-backend/chat_workflow/turn_control.py:_Registry.turns
 process autobot-backend/code_analysis/src/anti_pattern_detector.py:_AST_CACHE
 process autobot-backend/code_intelligence/conversation_analysis/classifiers.py:ConversationIntentClassifier._compiled_patterns
 process autobot-backend/code_intelligence/conversation_analysis/classifiers.py:ResponseClassifier._compiled_patterns

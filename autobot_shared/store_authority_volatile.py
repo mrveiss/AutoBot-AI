@@ -51,6 +51,16 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         note="Deliberate exception. The pin is a preference for the last chosen desktop node, shared by "
         "every worker so a viewer and its controls agree; the nodes themselves are the SLM registry's.",
     ),
+    "doc_index_run_state": Concept(
+        name="doc_index_run_state",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/services/knowledge/doc_index_lease.py",),
+        rebuilt_by="The next backend start counts and records its own run; which documents are indexed is in "
+        "the indexer's hash cache, not here.",
+        note="Ephemeral by design (#24613): attempts and outcome of one start's documentation index run, with a "
+        "TTL. Losing it lets the run be tried again and shows no run state.",
+    ),
     "llm_provider_switch": Concept(
         name="llm_provider_switch",
         system_of_record=Store.REDIS,
@@ -164,10 +174,11 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         system_of_record=Store.PROCESS,
         projections=(),
         write_sites=("autobot-backend/utils/chroma_shared_read.py",),
-        rebuilt_by="Nothing rebuilds it. A restart ends the running reads together with the requests that wait "
-        "for them; the next request starts a new read.",
-        note="Who waits for each running collection read, and the signal that stops it (#24586). Rows are never "
-        "kept here. Process-local because the reads and the waiting requests are tasks of this process.",
+        rebuilt_by="The next request reads the store again. A restart ends the running reads together with the "
+        "requests that wait for them.",
+        note="Who waits for each running collection read, and the signal that stops it (#24586); and, for a "
+        "bounded time, the findings of a completed run and the declaration ids in list order, one of each per "
+        "source (#24627). Process-local: each worker reads again what it does not hold.",
     ),
     "slm_backup_job_holds": Concept(
         name="slm_backup_job_holds",
@@ -178,6 +189,15 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         "tracks; startup reconciliation then marks a pending backup that no job holds as failed.",
         note="Which backups and nodes a backup or restore job of this process is working on (#24267, #24367). "
         "Process-local because the jobs are tasks of this process; a second worker would not see the holds.",
+    ),
+    "chat_running_turns": Concept(
+        name="chat_running_turns",
+        system_of_record=Store.PROCESS,
+        projections=(),
+        write_sites=("autobot-backend/chat_workflow/turn_registry.py",),
+        rebuilt_by="Nothing rebuilds it: a turn that runs when the process ends stops with it.",
+        note="The chat turns running in this process and what decides why one is cancelled (#17273, #16805). "
+        "They hold the turns' tasks, which are objects of this process; a second worker does not see them.",
     ),
     "pre_auth_lockout": Concept(
         name="pre_auth_lockout",
@@ -322,6 +342,15 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         note="What to undo when a package is unloaded, and what it could not clean up (#23844, #18023). The "
         "reversals undo registrations held in this process only. Per worker.",
     ),
+    "chat_latest_message": Concept(
+        name="chat_latest_message",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/chat_workflow/turn_marks.py",),
+        rebuilt_by="The user's next message in the chat writes it again.",
+        note="Deliberate exception (#16805). Says which message of a user in a chat is the newest, so an "
+        "earlier one still waiting to start gives way. Kept ten minutes; the messages are in the chat history.",
+    ),
     "transcriber_run_progress": Concept(
         name="transcriber_run_progress",
         system_of_record=Store.REDIS,
@@ -332,5 +361,15 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         note="Stage and share done of one transcription run, keyed by recording and run id (#18746). Ephemeral "
         "by design: it means nothing once the run ends, and expires after "
         "AUTOBOT_TRANSCRIBER_PROGRESS_TTL_SECONDS.",
+    ),
+    "cross_language_runs": Concept(
+        name="cross_language_runs",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/utils/cross_language_runs.py",),
+        rebuilt_by="Running the cross-language analysis again writes the task record, the marks and the result.",
+        note="Deliberate exception (#22612). Which source a task belongs to, whether its result was published and "
+        "how the last run ended, each kept for 24 hours. The findings are derived from the source tree. The "
+        "latest-task pointer is written through utils/celery_task_status.py, which other analyses share.",
     ),
 }

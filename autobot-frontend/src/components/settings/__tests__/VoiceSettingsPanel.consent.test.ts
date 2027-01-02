@@ -85,6 +85,15 @@ describe('VoiceSettingsPanel consent (#23316)', () => {
     expect(submit(wrapper).attributes('disabled')).toBeDefined()
   })
 
+  it('hands the chosen recording and the attestation to "try this voice" (#23397)', async () => {
+    const wrapper = await openFilledDialog()
+    await wrapper.find('fieldset input[type="checkbox"]').setValue(true)
+
+    const tryOut = wrapper.findComponent({ name: 'VoiceCloneTryOut' })
+    expect(tryOut.props()).toMatchObject({ filename: 'sample.wav', consent: { self: true } })
+    expect(tryOut.props('audio')).toBeInstanceOf(File)
+  })
+
   it('sends a self attestation when the voice is the creator\'s own', async () => {
     const wrapper = await openFilledDialog()
     await wrapper.find('fieldset input[type="checkbox"]').setValue(true)

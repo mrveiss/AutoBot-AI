@@ -75,7 +75,7 @@ class TestStreamChunksPipelined:
         chunks = [b"wav-1", b"wav-2", b"wav-3"]
         fake_client = _FakeTTSClient(chunks)
 
-        with patch("api.voice_stream.get_tts_client", return_value=fake_client):
+        with patch("services.speech_output.resolve_tts_provider", return_value=fake_client):
             await _stream_chunks_pipelined(ws, "hello world", asyncio.Event())
 
         types = [m["type"] for m in ws.sent]
@@ -90,7 +90,7 @@ class TestStreamChunksPipelined:
     async def test_empty_text_sends_start_and_end_only_no_worker_call(self):
         ws = _FakeWebSocket()
 
-        with patch("api.voice_stream.get_tts_client") as mock_get_client:
+        with patch("services.speech_output.resolve_tts_provider") as mock_get_client:
             await _stream_chunks_pipelined(ws, "", asyncio.Event())
 
         assert [m["type"] for m in ws.sent] == ["tts_start", "tts_end"]
@@ -106,7 +106,7 @@ class TestStreamChunksPipelined:
         closed_flag = {"closed": False}
         fake_client = _FakeTTSClient(chunks, cancel_event=cancel_event, cancel_after=2, closed_flag=closed_flag)
 
-        with patch("api.voice_stream.get_tts_client", return_value=fake_client):
+        with patch("services.speech_output.resolve_tts_provider", return_value=fake_client):
             await _stream_chunks_pipelined(ws, "hello world", cancel_event)
 
         audio_msgs = [m for m in ws.sent if m["type"] == "tts_audio"]
@@ -125,7 +125,7 @@ class TestStreamChunksPipelined:
                 return _gen()
 
         ws = _FakeWebSocket()
-        with patch("api.voice_stream.get_tts_client", return_value=_FailingClient()):
+        with patch("services.speech_output.resolve_tts_provider", return_value=_FailingClient()):
             await _stream_chunks_pipelined(ws, "hello", asyncio.Event())
 
         types = [m["type"] for m in ws.sent]
@@ -145,7 +145,7 @@ class TestStreamChunksPipelined:
                 return _gen()
 
         ws = _FakeWebSocket()
-        with patch("api.voice_stream.get_tts_client", return_value=_DeadClient()):
+        with patch("services.speech_output.resolve_tts_provider", return_value=_DeadClient()):
             await _stream_chunks_pipelined(ws, "hello", asyncio.Event())
 
         assert [m["type"] for m in ws.sent] == ["tts_start", "error", "tts_end"]
@@ -163,7 +163,7 @@ class TestStreamedWavIsMarked:
             out.writeframes(b"\x01\x00" * 240)
         ws = _FakeWebSocket()
 
-        with patch("api.voice_stream.get_tts_client", return_value=_FakeTTSClient([buffer.getvalue()])):
+        with patch("services.speech_output.resolve_tts_provider", return_value=_FakeTTSClient([buffer.getvalue()])):
             await _stream_chunks_pipelined(ws, "hello", asyncio.Event())
 
         sent = base64.b64decode(ws.sent[1]["data"])
@@ -176,7 +176,7 @@ class TestStreamedWavIsMarked:
     async def test_a_stream_with_no_audio_says_none_was_sent(self, chunks):
         ws = _FakeWebSocket()
 
-        with patch("api.voice_stream.get_tts_client", return_value=_FakeTTSClient(chunks)):
+        with patch("services.speech_output.resolve_tts_provider", return_value=_FakeTTSClient(chunks)):
             await _stream_chunks_pipelined(ws, "hello", asyncio.Event())
 
         assert [m["type"] for m in ws.sent] == ["tts_start", "error", "tts_end"]
@@ -193,7 +193,7 @@ class TestTtsQueueWorker:
         queue: asyncio.Queue = asyncio.Queue()
         await queue.put(("hello", "alba", "en"))
 
-        with patch("api.voice_stream.get_tts_client", return_value=fake_client):
+        with patch("services.speech_output.resolve_tts_provider", return_value=fake_client):
             worker_task = asyncio.create_task(_tts_queue_worker(ws, queue, cancel_event))
             await eventually(lambda: any(m["type"] == "tts_end" for m in ws.sent), watch=worker_task)
             worker_task.cancel()
@@ -284,9 +284,9 @@ class TestSentenceIdIsEchoed:
     async def test_every_answer_about_a_sentence_carries_its_id(self):
         ws = _FakeWebSocket()
 
-        with patch("api.voice_stream.get_tts_client", return_value=_FakeTTSClient([b"wav-1"])):
+        with patch("services.speech_output.resolve_tts_provider", return_value=_FakeTTSClient([b"wav-1"])):
             await _stream_chunks_pipelined(ws, "hello", asyncio.Event(), ref={"sentence_id": "7"})
-        with patch("api.voice_stream.get_tts_client", return_value=_FakeTTSClient([])):
+        with patch("services.speech_output.resolve_tts_provider", return_value=_FakeTTSClient([])):
             await _stream_chunks_pipelined(ws, "hello", asyncio.Event(), ref={"sentence_id": "8"})
 
         assert [(m["type"], m["sentence_id"]) for m in ws.sent] == [
@@ -337,8 +337,8 @@ class TestSpeakReplacesSpeak:
 
         ctx = {"cancel_tts": asyncio.Event(), "tts_task": None, "set_state": set_state, "get_state": lambda: state[0]}
         with (
-            patch("api.voice_stream.get_tts_client", return_value=_HeldClient()),
-            patch("api.voice_stream.resolve_voice_id", return_value=""),
+            patch("services.speech_output.resolve_tts_provider", return_value=_HeldClient()),
+            patch("services.speech_output.resolve_voice_id", return_value=""),
         ):
             first = await _handle_ws_message({"type": "speak", "text": "first", "sentence_id": "1"}, ws, ctx)
             await eventually(lambda: any(m["type"] == "tts_audio" for m in ws.sent), watch=first)
@@ -380,8 +380,8 @@ class TestSpeakReplacesSpeak:
 
         ctx = {"cancel_tts": asyncio.Event(), "tts_task": None, "set_state": set_state, "get_state": lambda: state[0]}
         with (
-            patch("api.voice_stream.get_tts_client", return_value=_HeldClient()),
-            patch("api.voice_stream.resolve_voice_id", return_value=""),
+            patch("services.speech_output.resolve_tts_provider", return_value=_HeldClient()),
+            patch("services.speech_output.resolve_voice_id", return_value=""),
         ):
             first = await _handle_ws_message({"type": "speak", "text": "first", "sentence_id": "1"}, ws, ctx)
             await eventually(lambda: any(m["type"] == "tts_audio" for m in ws.sent), watch=first)

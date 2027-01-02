@@ -132,8 +132,10 @@ async def test_the_owner_cancels_a_running_turn_and_a_second_cancel_is_a_noop(mo
 
     assert state["cancelled"] is True and turn.task.cancelled()
     assert first.status_code == 200
-    assert first.json()["data"] == {"session_id": "alices-chat", "status": "cancelled", "cancelled_turns": 1}
-    assert again.json()["data"] == {"session_id": "alices-chat", "status": "no_active_turn", "cancelled_turns": 0}
+    expected = {"session_id": "alices-chat", "status": "cancelled", "cancelled_turns": 1, "finishing": False}
+    assert first.json()["data"] == expected
+    expected = {"session_id": "alices-chat", "status": "no_active_turn", "cancelled_turns": 0, "finishing": False}
+    assert again.json()["data"] == expected
 
 
 @pytest.mark.asyncio
@@ -153,7 +155,8 @@ async def test_an_unreachable_bus_says_unconfirmed_not_no_active_turn(monkeypatc
 
     response = await _post("alices-chat")
 
-    assert response.json()["data"] == {"session_id": "alices-chat", "status": "unconfirmed", "cancelled_turns": 0}
+    expected = {"session_id": "alices-chat", "status": "unconfirmed", "cancelled_turns": 0, "finishing": False}
+    assert response.json()["data"] == expected
 
 
 @pytest.mark.asyncio

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Who may use each route of ``api/voice.py``'s router (#24385).
+"""Who may use each route of the ``/voice`` router, ``api/voice.py``'s with ``api/voice_synthesis.py`` in it (#24385).
 
 The real gates run: ``check_admin_permission``, ``get_current_user`` and ``SecurityLayer.check_permission``.
 Only who is signed in, the speech services and the audit writes are stood in for.
@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 import auth_middleware
 from api import voice_access
 from api.voice import router as voice_router
+from autobot_shared.api_routing.router_routes import effective_routes
 from security_layer import SecurityLayer
 from services.tts_client import TTSClient
 from testkit.canonical_gate import no_user_middleware, real_admin_gate
@@ -35,6 +36,7 @@ SPEECH = [
     ("post", "/speak", {"data": {"text": "hello"}}),
     ("post", "/synthesize", {"data": {"text": "hello"}}),
     ("post", "/transcribe", {"files": "audio"}),
+    ("get", "/limits", {}),
 ]
 ADMIN_ONLY = [
     ("post", "/listen", {}),
@@ -80,10 +82,11 @@ def _voice_api(role: str | None, wav: bytes):
         with (
             patch.object(load_real_auth_middleware(), "resolve_human_user", AsyncMock(return_value=user)),
             patch("auth_rbac.audit_role_denied"),
-            patch("api.voice.resolve_tts_provider", return_value=tts),
-            patch("api.voice.resolve_voice_id", return_value="alba"),
+            patch("services.speech_output.resolve_tts_provider", return_value=tts),
+            patch("services.speech_output.resolve_voice_id", return_value="alba"),
             patch("api.voice_access.get_personality_manager", return_value=manager),
             patch("api.voice.attested_reference", AsyncMock(return_value=(wav, {"self_clone": True}))),
+            patch("api.voice_synthesis.attested_reference", AsyncMock(return_value=(wav, {"self_clone": True}))),
             patch(
                 "api.voice._transcribe_with_whisper",
                 AsyncMock(return_value={"text": "t", "language": "en", "confidence": 0.9}),
@@ -100,8 +103,24 @@ def _call(client: TestClient, wav: bytes, method: str, path: str, kwargs: dict):
 
 
 #: (signed-in role, answer); None is a request without a login.
-RIGHT_HOLDERS = [("user", 200), ("editor", 200), ("admin", 200), ("readonly", 403), (None, 401)]
-ADMINS_ONLY = [("user", 403), ("editor", 403), ("readonly", 403), (None, 401), ("admin", 200)]
+RIGHT_HOLDERS = [
+    ("user", 200),
+    ("editor", 200),
+    ("operator", 200),
+    ("developer", 200),
+    ("admin", 200),
+    ("readonly", 403),
+    (None, 401),
+]
+ADMINS_ONLY = [
+    ("user", 403),
+    ("editor", 403),
+    ("operator", 403),
+    ("developer", 403),
+    ("readonly", 403),
+    (None, 401),
+    ("admin", 200),
+]
 
 
 @pytest.mark.parametrize("role, status", RIGHT_HOLDERS)
@@ -193,22 +212,24 @@ def test_every_route_states_its_own_gate() -> None:
     admin = auth_middleware.check_admin_permission
     signed_in = auth_middleware.get_current_user
     listing = voice_access.require_voice_list
+    speaker = voice_access.require_speaker
     expected = {
         ("POST", "/listen"): {admin, signed_in},
         ("POST", "/speak"): {signed_in},
         ("POST", "/synthesize"): {signed_in},
         ("POST", "/clone-voice"): {admin, signed_in},
+        ("GET", "/limits"): {speaker, signed_in},
         ("GET", "/voices"): {listing, signed_in},
         ("POST", "/voices/create"): {admin, signed_in},
         ("DELETE", "/voices/{voice_id}"): {admin},
         ("POST", "/transcribe"): {signed_in},
     }
     assert not voice_router.dependencies
-    gates = {admin, signed_in, listing}
+    gates = {admin, signed_in, listing, speaker}
     stated = {
-        (method, route.path): gates & _gates(route.dependant)
-        for route in voice_router.routes
-        for method in route.methods
+        (method, mounted.path): gates & _gates(mounted.route.dependant)
+        for mounted in effective_routes(voice_router)
+        for method in mounted.methods
     }
     assert stated == expected
 

@@ -1105,7 +1105,12 @@
         "dryViolation": "Violación SECO",
         "semanticPatternMatches": "Coincidencias de patrones semánticos",
         "aiDetected": "IA detectada",
-        "noData": "No hay datos de análisis entre idiomas. Haga clic en Análisis completo para analizar."
+        "noData": "No hay datos de análisis entre idiomas. Haga clic en Análisis completo para analizar.",
+        "scanFailed": "El análisis entre lenguajes ha fallado.",
+        "scanLost": "No se conoce el estado del análisis entre lenguajes: no se pudo encontrar ni leer su estado. Puede que siga en ejecución.",
+        "scanUnfinished": "El último análisis entre lenguajes no terminó. Se detuvo o se perdió.",
+        "incomplete": "La comparación semántica está incompleta: {reasons}",
+        "sectionUnread": "No se pudo leer «{section}»."
       },
       "bugPrediction": {
         "title": "Análisis de predicción de errores",

@@ -134,6 +134,10 @@ Monitoring VM (<reserved-ip>)
 
    # Edit and set monitoring_vm host
    vim autobot-slm-backend/ansible/inventory-migration.ini
+
+   # The inventory reads the SLM server's address from SLM_HOST: set it in the shell that runs the
+   # playbook, or write the address as ansible_host on the slm-server line instead
+   export SLM_HOST=<slm-manager-ip>
    ```
 
 3. **Verify connectivity:**

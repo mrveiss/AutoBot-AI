@@ -120,13 +120,21 @@ def _tree(rel: str) -> ast.Module:
 
 
 def test_doc_indexer_has_one_writer_whose_metadata_has_no_collection_key():
-    rel = "autobot-backend/services/knowledge/doc_indexer.py"
-    tree = _tree(rel)
+    tree = _tree("autobot-backend/services/knowledge/doc_index_batches.py")
     writes = [n for n in ast.walk(tree) if isinstance(n, ast.Attribute) and n.attr in ("upsert", "add", "update")]
-    on_collection = [n for n in writes if isinstance(n.value, ast.Attribute) and n.value.attr == "_collection"]
+    on_collection = [n for n in writes if isinstance(n.value, ast.Name) and n.value.id == "collection"]
+    service = _tree("autobot-backend/services/knowledge/doc_indexer.py")
+    assert not [
+        n
+        for n in ast.walk(service)
+        if isinstance(n, ast.Attribute)
+        and n.attr in ("upsert", "add")
+        and isinstance(n.value, ast.Attribute)
+        and n.value.attr == "_collection"
+    ]
     assert len(on_collection) == 1
 
-    index_chunk = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_index_chunk")
+    index_chunk = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_piece_for_chunk")
     literal = next(
         n.value
         for n in ast.walk(index_chunk)

@@ -89,7 +89,7 @@ async def test_the_detector_sends_the_scan_to_the_isolated_process(tmp_path, mon
 
 
 @pytest.mark.asyncio
-async def test_a_scan_that_runs_out_of_time_is_an_error_not_a_partial_result(tmp_path, monkeypatch):
+async def test_a_scan_that_runs_out_of_time_raises_and_keeps_no_partial_result(tmp_path, monkeypatch):
     async def isolated(cls, init_kwargs, method_name, *args):
         return getattr(cls(**init_kwargs), method_name)(*args)
 
@@ -98,7 +98,5 @@ async def test_a_scan_that_runs_out_of_time_is_an_error_not_a_partial_result(tmp
         project_root=str(_project(tmp_path)), use_llm=False, use_cache=False, scan_limit_s=0
     )
 
-    analysis = await detector.run_analysis()
-
-    assert analysis.errors and "did not finish" in analysis.errors[0]
-    assert analysis.total_patterns == 0
+    with pytest.raises(detector_module.FileScanTimedOut, match="did not finish"):
+        await detector.run_analysis()

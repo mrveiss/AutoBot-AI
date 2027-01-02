@@ -26,7 +26,7 @@ already exist, only the new embeddings will be added"; the per-id decision is in
 ``get`` returns when ``include`` asks for ``"embeddings"``.
 
 ``rows`` is a list of ``(id, metadata, document)`` (``(id, metadata, document, embedding)`` once added).
-``where`` matches flat equality, ``{"$eq": v}`` and ``{"$and": [...]}`` clauses over the metadata,
+``where`` matches flat equality, ``{"$eq": v}``, ``{"$in": [...]}`` and ``{"$and": [...]}`` clauses over the metadata,
 unless ``filter_where=False`` (for a test whose old fake ignored ``where`` and ``ids``).
 ``is_async=True`` makes ``get``/``add``/``delete``/``update`` awaitable, like the async collection wrappers.
 """
@@ -42,8 +42,11 @@ def _matches(meta: dict, where: dict | None) -> bool:
     if "$and" in where:
         return all(_matches(meta, clause) for clause in where["$and"])
     for key, cond in where.items():
-        want = cond["$eq"] if isinstance(cond, dict) and "$eq" in cond else cond
-        if (meta or {}).get(key) != want:
+        value = (meta or {}).get(key)
+        if isinstance(cond, dict) and "$in" in cond:
+            if value not in cond["$in"]:
+                return False
+        elif value != (cond["$eq"] if isinstance(cond, dict) and "$eq" in cond else cond):
             return False
     return True
 

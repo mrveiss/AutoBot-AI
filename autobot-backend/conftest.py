@@ -45,6 +45,7 @@ from testkit.redis_standin import ScopedRedisClient, import_real_redis_client, w
 from testkit.requirements_report import pytest_report_header  # noqa: F401 -- pytest hook
 from testkit.singleton_state import fake_session_lease, reset_feature_flags_singleton  # noqa: F401 -- autouse
 from testkit.torch_stub import configure_absent_torch_stub, install_absent_torch_stubs
+from testkit.turn_claims import fake_turn_claims  # noqa: F401 -- autouse (#16805)
 from testkit.workspace_registries import empty_workspace_registries  # noqa: F401 -- autouse (#23221)
 
 # Stub chromadb before it is imported. chromadb hangs at import time on
@@ -64,10 +65,8 @@ for _chromadb_mod in [
     "chromadb.config",
     "chromadb.telemetry",
     "chromadb.telemetry.opentelemetry",
-    # #13920: production code catches chromadb.errors.NotFoundError to tell
-    # "this collection does not exist" from every other failure. Without this
-    # entry the stub has no such submodule and the import raises inside the
-    # method under test.
+    # #13920: production code catches chromadb.errors.NotFoundError to tell "this collection does not exist"
+    # from every other failure. Without this entry the import raises inside the method under test.
     "chromadb.errors",
 ]:
     if _chromadb_mod not in sys.modules:
@@ -769,11 +768,11 @@ for _ci_sub in [
     if _ci_sub not in sys.modules:
         sys.modules[_ci_sub] = _make_pkg_stub(_ci_sub)
 
-# cross_language_patterns stub — endpoints/cross_language_patterns.py imports
-# CrossLanguagePatternDetector at module level; without this stub, all
-# api.codebase_analytics colocated tests fail to collect (#11129).
+# cross_language_patterns stub — endpoints/cross_language_patterns.py imports the detector at module level
+# (#11129); the stub fronts the real directory, so the extractors stay importable from api/ tests (#12745).
 if "code_intelligence.cross_language_patterns" not in sys.modules:
-    _ci_clp_stub = _make_pkg_stub("code_intelligence.cross_language_patterns")
+    _clp_dir = backend_root / "code_intelligence" / "cross_language_patterns"
+    _ci_clp_stub = _make_pkg_stub("code_intelligence.cross_language_patterns", _clp_dir)
     _ci_clp_stub.CrossLanguagePatternDetector = MagicMock()  # type: ignore[attr-defined]
     sys.modules["code_intelligence.cross_language_patterns"] = _ci_clp_stub
 

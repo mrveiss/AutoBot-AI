@@ -47,13 +47,10 @@ def test_population_builders_write_system():
 def test_the_documentation_index_writes_system():
     """The live documentation writer since #1385; the grant is what makes it readable by every user."""
     from knowledge.platform_docs import PLATFORM_DOCS_GRANT
-    from services.knowledge.doc_indexer import DocIndexerService
+    from services.knowledge.doc_index_batches import pieces_for, store_batch
 
-    svc = DocIndexerService.__new__(DocIndexerService)
-    svc._embed_model = MagicMock()
-    svc._embed_model.get_text_embedding.return_value = [0.1]
-    svc._collection = MagicMock()
-    svc._model_name = "test-model"
+    svc = MagicMock()
+    svc._embed_model.get_text_embedding_batch.return_value = [[0.1]]
     chunk = {
         "content": "text",
         "section": "Intro",
@@ -63,7 +60,7 @@ def test_the_documentation_index_writes_system():
         "category": "guides",
         "title": "Guide",
     }
-    assert svc._index_chunk(chunk, 0, 1, "docs/guide.md", [], 2) is True
+    assert store_batch(svc, "docs/guide.md", pieces_for([chunk], "docs/guide.md", [], 2, ""))
     metadata = svc._collection.upsert.call_args.kwargs["metadatas"][0]
     assert metadata["visibility"] == "system"
     assert metadata["access_level"] == PLATFORM_DOCS_GRANT["access_level"]
