@@ -69,6 +69,7 @@ describe('CodebaseCrossLanguagePanel with a failed scan (#22612)', () => {
 
   it('does not call a failed first scan "no data"', () => {
     const wrapper = panel({ loading: false, error: 'scan failed', analysis: null })
-    expect(wrapper.findComponent({ name: 'EmptyState' }).exists()).toBe(false)
+    expect(wrapper.find('[data-testid="section-failed"]').exists()).toBe(true)
+    expect(wrapper.html()).not.toContain(en.analytics.codebase.crossLanguage.noData)
   })
 })
