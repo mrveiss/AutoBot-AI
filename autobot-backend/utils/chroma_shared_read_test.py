@@ -11,12 +11,19 @@ import pytest
 from fastapi import HTTPException
 
 from autobot_shared.error_boundaries import bounded
-from utils import chroma_shared_read
+from utils import chroma_paging, chroma_shared_read
 from utils.chroma_shared_read import read_rows_shared
 
 WHERE = {"$and": [{"type": "problem"}, {"source_id": "s1"}]}
+PAGE = 500
 ROWS = 1200  # three pages
 ALL_PAGES = [0, 500, 1000]
+
+
+@pytest.fixture(autouse=True)
+def _pages(monkeypatch):
+    """The reader takes the configured page size when it is called."""
+    monkeypatch.setattr(chroma_paging, "METADATA_PAGE_SIZE", PAGE)
 
 
 class _Gated:
