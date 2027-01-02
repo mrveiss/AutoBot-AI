@@ -86,17 +86,20 @@ async def test_controls_that_cannot_be_connected_answer_503_and_start_no_other_s
     with pytest.raises(HTTPException) as unconnected:
         heartbeat._get_scheduler()
     assert unconnected.value.status_code == 503
+    assert get_heartbeat_scheduler()._after_poll is None  # no run starts that nobody could stop
     assert budget_policy._session_factory is boot.factory
 
 
 @pytest.mark.asyncio
-async def test_budget_rules_that_cannot_be_connected_stop_nothing_else(boot, monkeypatch):
-    monkeypatch.setattr(budget_policy, "configure_session_factory", MagicMock(side_effect=RuntimeError("broken")))
+async def test_budget_rules_without_a_database_at_the_start_stop_nothing_else_and_ask_again(boot, monkeypatch):
+    asked = MagicMock(side_effect=[RuntimeError("not there yet"), boot.factory, boot.factory])
+    monkeypatch.setattr("user_management.database.get_async_session_factory", asked)
 
     await boot.start()
 
     boot.legacy_start.assert_not_awaited()
     assert isinstance(heartbeat._get_scheduler(), DelegatedHeartbeat)
+    assert budget_policy._sessions() is boot.factory
 
 
 @pytest.mark.asyncio

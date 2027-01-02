@@ -88,17 +88,30 @@ async def active_run(session: AsyncSession, agent_id: str) -> Optional[LLCHeartb
     return await latest_run_in(session, agent_id, ACTIVE_RUN_STATUSES, is_live())
 
 
-async def claims_back_off(session: AsyncSession, agent_id: str) -> bool:
-    """Whether the agent has to wait: its provider's rate limit is not over, or its newest runs failed unclaimed.
-
-    A rate-limited run names the end of its wait (``retry_after``), and that holds whatever run was made after it. A
-    run that failed before its claim has no ``started_at``: the claim that writes it was rolled back. That wait doubles
-    with each one in a row, and any other run ends the row. Read from the stored runs, so every worker sees the same
-    wait.
-    """
+async def _open_rate_limit(session: AsyncSession, agent_id: str) -> Optional[LLCHeartbeatRun]:
+    """The run whose provider asked for a wait that is not over (``retry_after``), whatever run was made after it."""
     limited, not_over = (LLCRunStatus.RATE_LIMITED.value,), LLCHeartbeatRun.retry_after > now_utc()
-    if await latest_run_in(session, agent_id, limited, not_over) is not None:
-        return True
+    return await latest_run_in(session, agent_id, limited, not_over)
+
+
+async def rate_limit_is_open(session: AsyncSession, agent_id: str) -> bool:
+    """Whether the agent's provider asked it to wait and that time is not over."""
+    return await _open_rate_limit(session, agent_id) is not None
+
+
+async def rate_limited_run_of(session: AsyncSession, agent_id: str) -> Optional[LLCHeartbeatRun]:
+    """The rate-limited run the schedule waits for or resumes: one whose wait is not over, else the newest."""
+    waiting = await _open_rate_limit(session, agent_id)
+    return waiting or await latest_run_in(session, agent_id, (LLCRunStatus.RATE_LIMITED.value,))
+
+
+async def claims_back_off(session: AsyncSession, agent_id: str) -> bool:
+    """Whether the agent has to wait because its newest runs failed unclaimed.
+
+    A run that failed before its claim has no ``started_at``: the claim that writes it was rolled back. That wait
+    doubles with each one in a row, and any other run ends the row. Read from the stored runs, so every worker sees the
+    same wait.
+    """
     result = await session.execute(
         select(LLCHeartbeatRun.id, LLCHeartbeatRun.status, LLCHeartbeatRun.started_at)
         .where(LLCHeartbeatRun.agent_id == agent_id)
@@ -278,12 +291,15 @@ async def _claim_or_supersede(session: AsyncSession, run_id: UUID) -> int:
 
 
 async def _mark_failed(factory: Any, run_id: UUID, exc: Exception) -> None:
-    """Write FAILED for a run whose RUNNING claim raised; a second failure is only logged."""
+    """Write FAILED for a run whose RUNNING claim raised; a second failure is only logged.
+
+    Only while it is QUEUED or RUNNING: one that was cancelled or recovered in the meantime keeps that (#24484).
+    """
     try:
         async with factory() as session:
             await session.execute(
                 update(LLCHeartbeatRun)
-                .where(LLCHeartbeatRun.id == run_id)
+                .where(LLCHeartbeatRun.id == run_id, LLCHeartbeatRun.status.in_(ACTIVE_RUN_STATUSES))
                 .values(status=LLCRunStatus.FAILED.value, finished_at=datetime.now(tz=timezone.utc), error=str(exc))
             )
             await session.commit()

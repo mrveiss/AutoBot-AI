@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.failure_description import describe_failure
 
-from .run_status import active_run, claims_back_off
+from .run_status import active_run, claims_back_off, rate_limit_is_open
 
 logger = get_logger(__name__)
 
@@ -43,8 +43,12 @@ class ControlledRunner:
         """Whether the agent has a live QUEUED or RUNNING run."""
         return await active_run(session, agent_id) is not None
 
+    async def waits_for_provider(self, session: AsyncSession, agent_id: str) -> bool:
+        """Whether the agent's provider asked it to wait and that time is not over."""
+        return await rate_limit_is_open(session, agent_id)
+
     async def backs_off(self, session: AsyncSession, agent_id: str) -> bool:
-        """Whether the agent has to wait, after runs that failed before they started or a rate limit."""
+        """Whether the agent has to wait, after runs that failed before they started."""
         return await claims_back_off(session, agent_id)
 
 

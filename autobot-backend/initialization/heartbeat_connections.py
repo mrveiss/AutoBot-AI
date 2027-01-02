@@ -29,7 +29,9 @@ def connect_budget_rules() -> None:
 
         configure_session_factory(get_async_session_factory())
     except Exception as exc:
-        logger.error("Heartbeat: a budget rule cannot pause an agent, the connection failed: %s", describe_failure(exc))
+        logger.error(
+            "Heartbeat: the budget rules have no database yet, each pause asks again: %s", describe_failure(exc)
+        )
 
 
 def connect_agent_controls(runner: "AgentRunner") -> None:
@@ -43,7 +45,7 @@ def connect_agent_controls(runner: "AgentRunner") -> None:
         from user_management.database import get_async_session_factory
 
         controls = DelegatedHeartbeat(get_async_session_factory(), runner)
+        configure_scheduler(controls)  # first: the poll starts nothing while the controls answer 503
         runner.after_each_poll(controls.start_pending)
-        configure_scheduler(controls)
     except Exception as exc:
         logger.error("Heartbeat: the agent controls answer 503, the connection failed: %s", describe_failure(exc))

@@ -108,7 +108,7 @@ class Harness:
 
     def budget_pause(self) -> bool:
         """What a budget's pause writes; its own session and audit are tested in ``budget_policy_pause_test``."""
-        return budget_policy._write_pause(self.session, self.state, AGENT, "over budget", BUDGET)
+        return budget_policy._write_pause(self.state, "over budget", BUDGET)
 
     async def budget_resume(self):
         return await budget_policies.resume_paused_agent(AGENT, True, ADMIN, self.session, self.scheduler)

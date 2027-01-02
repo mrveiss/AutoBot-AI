@@ -27,7 +27,8 @@ logger = get_logger(__name__)
 NOT_RUNNABLE = "Agent cannot be run: the scheduler that runs agents does not know it"
 BUSY = "Agent is already running, so it cannot be run now"
 NOTHING_PENDING = "no wakeup request is pending"
-BACKING_OFF = "its last runs failed before they started, or its provider asked it to wait"
+BACKING_OFF = "its last runs failed before they started"
+RATE_LIMITED = "The provider asked this agent to wait, so it cannot be run yet"
 
 
 class AgentRunner(Protocol):
@@ -36,8 +37,11 @@ class AgentRunner(Protocol):
     async def is_busy(self, session: AsyncSession, agent_id: str) -> bool:
         """Whether the agent has a run that waits or is in progress."""
 
+    async def waits_for_provider(self, session: AsyncSession, agent_id: str) -> bool:
+        """Whether the agent's provider asked it to wait and that time is not over."""
+
     async def backs_off(self, session: AsyncSession, agent_id: str) -> bool:
-        """Whether the agent has to wait, after runs that failed before they started or a rate limit."""
+        """Whether the agent has to wait, after runs that failed before they started."""
 
     async def trigger_manual(self, session: AsyncSession, agent_id: str) -> Tuple[Any, Dict[str, Any]]:
         """Add one run to *session*; the run and the agent's settings. ``ValueError`` when the agent may not run."""
@@ -131,8 +135,8 @@ class DelegatedHeartbeat(HeartbeatScheduler):
         """Start one run, or return why not.
 
         *only_pending* is the start that nobody waits for: it needs a request, does not wait for a locked state row
-        (the poll that calls it is the only one), and waits after runs that failed before they started and after a rate
-        limit.
+        (the poll that calls it is the only one), and waits after runs that failed before they started. The wait a
+        provider asked for holds for every start.
 
         The state row stays locked until the run is committed: a pause either comes first and is seen, or waits for
         it, and a second call sees the first one's run. The request only names its run here. The claim that makes the
@@ -147,6 +151,8 @@ class DelegatedHeartbeat(HeartbeatScheduler):
             request = await _next_wakeup(session, agent_id)
             if request is None and only_pending:
                 return NOTHING_PENDING
+            if await self._runner.waits_for_provider(session, agent_id):
+                return RATE_LIMITED
             if only_pending and await self._runner.backs_off(session, agent_id):
                 return BACKING_OFF
             try:
@@ -163,4 +169,4 @@ class DelegatedHeartbeat(HeartbeatScheduler):
         return None
 
 
-__all__ = ["AgentRunner", "BUSY", "DelegatedHeartbeat", "NOT_RUNNABLE"]
+__all__ = ["AgentRunner", "BUSY", "DelegatedHeartbeat", "NOT_RUNNABLE", "RATE_LIMITED"]
