@@ -317,6 +317,12 @@
     },
     "truncation": {
       "showingOf": "מוצגים {shown} מתוך {total}"
+    },
+    "sources": {
+      "form": {
+        "credentialRefused": "לא ניתן להשתמש בפרטי הגישה שנבחרו עבור מקור זה.",
+        "saveFailed": "השמירה נכשלה: {error}"
+      }
     }
   },
   "knowledge": {
@@ -1797,6 +1803,9 @@
       "severity": "חומרה",
       "unavailable": "מדיניות הממצאים אינה זמינה — לא ניתן להציע סריקה.",
       "forbidden": "אין לך הרשאה לסרוק פרויקט זה."
+    },
+    "repo": {
+      "credentialRefused": "לא ניתן להשתמש בפרטי הגישה שנבחרו עבור מקור זה."
     }
   },
   "admin": {

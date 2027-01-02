@@ -159,6 +159,7 @@ export interface DependencySummary {
   total_import_relationships?: number
   external_dependency_count?: number
   circular_dependency_count?: number
+  circular_dependency_search_complete?: boolean
 }
 
 export interface DependencyGraph {

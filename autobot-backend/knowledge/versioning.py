@@ -207,9 +207,6 @@ class VersioningMixin:
     async def _apply_version_to_fact(self, fact_id: str, target_version: Dict[str, Any]) -> bool:
         """Apply version content to fact (Issue #398: extracted)."""
         fact_key = f"fact:{fact_id}"
-        exists = await asyncio.to_thread(self.redis_client.exists, fact_key)
-        if not exists:
-            return False
         # #13708: a version recorded before this fix (or by any path that bypassed
         # sanitize_fact_content) can carry a raw credential -- reverting to it must
         # not push that back into the live Redis projection. Idempotent no-op on a
@@ -219,6 +216,8 @@ class VersioningMixin:
         # as a new version -- a local-only redaction left that second write raw.
         target_version["content"] = redact_content(target_version["content"])
         async with fact_claim(fact_id):
+            if not await asyncio.to_thread(self.redis_client.exists, fact_key):
+                return False  # asked inside the claim: a revert works on an entry that exists
             stored = await asyncio.to_thread(self.redis_client.hget, fact_key, "metadata")
             # A revert keeps the entry's current permissions and state marks (#24316): they are left out of what is
             # written, and ``update_fact`` keeps what a change does not name.

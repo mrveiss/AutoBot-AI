@@ -72,8 +72,10 @@ async def apply_preset(body: ApplyPresetRequest) -> DataResponse:
 
     All Redis key writes are issued inside a single MULTI/EXEC pipeline
     (``transaction=True``), so a partial failure leaves no half-written
-    state in Redis (#6577). In-memory skill state is rolled back via
-    compensating actions if the Redis transaction fails.
+    state in Redis (#6577). Skills this run switched on are switched off
+    again if enabling stops with an error, or the Redis transaction fails or
+    Redis is not available. A skill that could not be enabled
+    is listed with its reason under ``applied.skills_refused`` (#24534).
     """
     preset = get_preset(body.preset_name)
     if preset is None:
@@ -85,12 +87,13 @@ async def apply_preset(body: ApplyPresetRequest) -> DataResponse:
     system_prompt: str = merged.get("system_prompt", "")
     llm_tier: str = merged.get("llm_tier", "balanced")
 
-    # --- Skills first (in-memory state; compensating rollback needed on failure) ---
-    skill_rollback: list[tuple[Any, ...]] = []
+    # --- Skills first (stored on their own; compensating rollback needed on failure) ---
+    skill_rollback: list[str] = []
     try:
-        activated_skills = await _activate_skills(skill_names, skill_rollback)
+        activated_skills, refused_skills = await _activate_skills(skill_names, skill_rollback)
     except Exception as exc:
         logger.error("Skill activation failed for '%s': %s", body.preset_name, exc)
+        await _rollback_skills(skill_rollback)
         raise HTTPException(
             status_code=500,
             detail=safe_http_detail(exc, f"Failed to activate skills for preset '{body.preset_name}'"),
@@ -110,16 +113,12 @@ async def apply_preset(body: ApplyPresetRequest) -> DataResponse:
         from autobot_shared.redis_client import get_async_redis_client
 
         redis = await get_async_redis_client(database="main")
-        if redis:
-            pipe = redis.pipeline(transaction=True)
-            for key, value in redis_writes.items():
-                pipe.set(key, value)
-            await pipe.execute()
-        else:
-            logger.warning(
-                "Redis unavailable — skipping config persistence for preset '%s'",
-                body.preset_name,
-            )
+        if not redis:
+            raise ConnectionError("Redis is not available")  # a preset applied in part is rolled back
+        pipe = redis.pipeline(transaction=True)
+        for key, value in redis_writes.items():
+            pipe.set(key, value)
+        await pipe.execute()
     except Exception as exc:
         logger.error(
             "Redis transaction failed for preset '%s': %s — rolling back skills",
@@ -139,6 +138,7 @@ async def apply_preset(body: ApplyPresetRequest) -> DataResponse:
             "applied": {
                 "agents": agent_ids,
                 "skills": activated_skills,
+                "skills_refused": refused_skills,
                 "config": {"system_prompt": "applied", "llm_tier": llm_tier},
             },
         }
@@ -178,44 +178,41 @@ async def onboarding_status() -> OnboardingStatus:
 # ---------------------------------------------------------------------------
 
 
-async def _activate_skills(skill_names: list[str], rollback_stack: list) -> list[str]:
-    """Activate each skill via SkillManager; register rollback for each."""
-    try:
-        from skills.manager import get_skill_manager
+async def _activate_skills(skill_names: list[str], rollback_stack: list) -> tuple[list[str], dict[str, str]]:
+    """Enable a preset's skills through the one write path, ``SkillManager.set_enabled`` (#24534).
 
-        manager = get_skill_manager()
-        await manager.initialize()
-    except Exception as exc:
-        logger.warning("SkillManager unavailable (%s) — skipping skill activation", exc)
-        return []
+    Returns the skills now enabled, and the refused ones with the reason. *rollback_stack* gets, for each enabled
+    one, what ``_rollback_skills`` needs to put it back: name, stored flag before, and whether it was on.
+    """
+    from skills.manager import STATE_NOT_SAVED, get_skill_manager
 
+    manager = get_skill_manager()
+    await manager.refresh_state()
     activated: list[str] = []
+    refused: dict[str, str] = {}
     for skill_name in skill_names:
+        skill = manager.registry.get(skill_name)
+        was_enabled = bool(skill and skill.enabled)
         try:
-            skill = manager.registry.get(skill_name)
-            if skill:
-                prev_state = skill.enabled
-                skill.enabled = True
-                rollback_stack.append(("skill_enabled", manager, skill_name, prev_state))
-                activated.append(skill_name)
-                logger.debug("Activated skill: %s", skill_name)
-            else:
-                logger.debug("Skill '%s' not found in registry — skipping", skill_name)
-        except Exception as exc:
-            logger.warning("Could not activate skill '%s': %s (continuing)", skill_name, exc)
-
-    return activated
+            recorded = await manager.recorded_enabled(skill_name)
+        except Exception as exc:  # without the old value it could not be put back
+            logger.warning("Stored state of preset skill %s unreadable: %s", skill_name, type(exc).__name__)
+            refused[skill_name] = STATE_NOT_SAVED
+            continue
+        result = await manager.set_enabled(skill_name, True)
+        if not result["success"]:
+            refused[skill_name] = result["error"]
+            logger.warning("Preset skill %s was not enabled: %s", skill_name, result["error"])
+            continue
+        activated.append(skill_name)
+        rollback_stack.append((skill_name, recorded, was_enabled))
+    return activated, refused
 
 
 async def _rollback_skills(rollback_stack: list) -> None:
-    """Restore in-memory skill state via compensating actions."""
-    for entry in reversed(rollback_stack):
-        action = entry[0]
-        try:
-            if action == "skill_enabled":
-                _, manager, skill_name, prev_state = entry
-                skill = manager.registry.get(skill_name)
-                if skill:
-                    skill.enabled = prev_state
-        except Exception as exc:
-            logger.error("Skill rollback step failed (%s): %s", action, exc)
+    """Put each skill back as it was; one with no stored flag before is left with none, not with "disabled"."""
+    from skills.manager import get_skill_manager
+
+    for skill_name, recorded, was_enabled in reversed(rollback_stack):
+        if not await get_skill_manager().restore_enabled(skill_name, recorded, was_enabled):
+            logger.error("Skill %s could not be rolled back", skill_name)

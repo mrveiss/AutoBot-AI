@@ -224,8 +224,8 @@ class RegressionReport:
             # claim about the ones that could be judged.
             lines.append("")
             lines.append(
-                f"> {self.total_unmeasured} trajectory/ies could not be scored — the evaluator returned "
-                "no verdict. Their tool and status checks still count; their quality scores assert nothing."
+                f"> {self.total_unmeasured} trajectory/ies could not be scored; each line below gives its reason. "
+                "A tool or status check that did run still counts; their quality scores assert nothing."
             )
         lines.append("")
         lines.append("| Task class | Regressions | Improvements | Unchanged | Unmeasured |")

@@ -37,6 +37,7 @@ class InferenceHarness(WorkerInferenceMixin):
     _use_real_inference = True
     _model_manager = FailingModelManager()
     _allow_mock_inference = False
+    loaded_models: dict = {}
 
 
 def test_real_inference_failure_is_not_replaced_with_mock_vector():

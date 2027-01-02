@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
-from knowledge.fact_claim import FactNotWritten, fact_claim, fact_refusal
+from knowledge.fact_claim import FactNotWritten, claimed_write, fact_claim, fact_refusal
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_entries import save_fact_change, with_search_note
 from knowledge.fact_stream import facts_page_by_id
@@ -64,7 +64,7 @@ class TagsMixin(TagStyleMixin):
             before = set(await self._held_tags(fact_id) or ())
             after = sorted(change(before))
             behind = await save_fact_change(self, fact_id, {"tags": after})
-            await asyncio.gather(*[asyncio.to_thread(index_op, f"tag:{tag}", fact_id) for tag in tags])
+            await asyncio.gather(*[claimed_write(index_op, f"tag:{tag}", fact_id) for tag in tags])
         return after, sorted(before ^ set(after)), behind
 
     async def add_tags_to_fact(self, fact_id: str, tags: List[str]) -> Dict[str, Any]:
@@ -294,10 +294,10 @@ class TagsMixin(TagStyleMixin):
                 new = tags - set(sources) | ({target} if target else set())
                 if await save_fact_change(self, fact_id, {"tags": sorted(new)}):
                     behind.append(fact_id)
-                if target:
-                    await asyncio.to_thread(self.redis_client.sadd, f"tag:{target}", fact_id)
+            if target and (moved or target in tags):  # also when a repeat finds the entry already moved
+                await claimed_write(self.redis_client.sadd, f"tag:{target}", fact_id)
             for source in sources:
-                await asyncio.to_thread(self.redis_client.srem, f"tag:{source}", fact_id)
+                await claimed_write(self.redis_client.srem, f"tag:{source}", fact_id)
         return moved
 
     def _tag_change_outcome(

@@ -116,6 +116,7 @@ def test_every_allowed_type_reaches_the_release_notes(tree, monkeypatch, kind):
     notes = (tree.parent / "v9.9.9.md").read_text(encoding="utf-8")
     assert f"#### {compile_changelog.TYPE_LABELS[kind]}" in notes
     assert f"A {kind} entry." in notes
+    assert notes.endswith("\n") and not notes.endswith("\n\n")
     assert (tree.parent / "v9.9.9" / "fragments" / "5-entry.md").exists()
     assert [p.name for p in tree.iterdir()] == ["TEMPLATE.md"]
 

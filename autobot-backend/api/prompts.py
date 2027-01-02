@@ -281,6 +281,14 @@ async def get_prompts(admin_check: bool = Depends(check_admin_permission)):
         raise HTTPException(status_code=500, detail="Error getting prompts")
 
 
+async def forget_prompt_listing() -> None:
+    """Drop this worker's cached prompt listing, so the next request reads the files again."""
+    global _prompts_cache, _cache_timestamp
+    async with _cache_lock:
+        _prompts_cache = None
+        _cache_timestamp = 0
+
+
 @router.post("/cache/clear", response_model=PromptsCacheClearResponse)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -292,10 +300,7 @@ async def clear_prompts_cache(admin_check: bool = Depends(check_admin_permission
 
     Issue #744: Requires admin authentication.
     """
-    global _prompts_cache, _cache_timestamp
-    async with _cache_lock:
-        _prompts_cache = None
-        _cache_timestamp = 0
+    await forget_prompt_listing()
     logger.info("Prompts cache cleared")
     return {"status": "success", "message": "Prompts cache cleared"}
 

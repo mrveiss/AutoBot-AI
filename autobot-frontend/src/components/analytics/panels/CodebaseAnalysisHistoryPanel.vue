@@ -97,6 +97,7 @@ import type { ComparisonResult } from '@/composables/useCodeIntelligence'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import { createDateFormatter } from '@/utils/formatHelpers'
+import type { StoredAnalyses } from '@/composables/analytics/resultExports'
 
 const { t } = useI18n()
 const { confirm } = useConfirmDialog()
@@ -104,6 +105,10 @@ const {
   analysisHistory, trends, error,
   getAnalysisHistory, deleteAnalysis, getTrends, compareCode, clearErrors,
 } = useCodeIntelligence()
+
+// The section's export holds the stored analyses too (#24509).
+const emit = defineEmits<{ loaded: [stored: StoredAnalyses] }>()
+watch([analysisHistory, trends], () => emit('loaded', { analyses: analysisHistory.value, trends: trends.value }))
 
 const file1 = ref('')
 const file2 = ref('')

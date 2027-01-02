@@ -8,6 +8,7 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import fakeredis
 import pytest
 
 from api.codebase_analytics import code_graph_queries as cgq
@@ -21,13 +22,11 @@ def _source(source_id, clone_path):
 
 
 @pytest.fixture(autouse=True)
-def _no_redis(monkeypatch):
-    """Redis disabled by config: the only case where the claim is process-local (enabled but unreachable is
-    CONTENDED, #22435, and would skip every source); no test needs a live one."""
-    monkeypatch.setattr("api.codebase_analytics.index_dedup.config.redis.enabled", False)
-    monkeypatch.setattr("api.codebase_analytics.index_dedup.get_async_redis_client", AsyncMock(return_value=None))
+def _claim_store(monkeypatch):
+    """Claims go to an in-memory Redis: without a client every claim is refused (#22435)."""
+    redis = fakeredis.FakeAsyncRedis(server=fakeredis.FakeServer(), decode_responses=True)
+    monkeypatch.setattr("api.codebase_analytics.index_dedup.get_async_redis_client", AsyncMock(return_value=redis))
     monkeypatch.setattr("api.codebase_analytics.index_dedup._running", {})
-    monkeypatch.setattr("api.codebase_analytics.index_dedup._local_only", {})
 
 
 @pytest.fixture

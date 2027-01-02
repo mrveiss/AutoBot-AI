@@ -61017,6 +61017,21 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** KnowledgeOrganizationCleanupResponse */
+        KnowledgeOrganizationCleanupResponse: {
+            /** Success */
+            success: boolean;
+            /** Organization Id */
+            organization_id: string;
+            /** Retention Days */
+            retention_days: number;
+            /** Deleted Count */
+            deleted_count: number;
+            /** Cutoff Date */
+            cutoff_date: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** KnowledgeOrganizationPolicyResponse */
         KnowledgeOrganizationPolicyResponse: {
             /** Default Visibility */
@@ -65667,7 +65682,7 @@ export interface components {
             max_results: number;
             /**
              * Include Explanations
-             * @default true
+             * @default false
              */
             include_explanations: boolean;
             /** Language Filter */

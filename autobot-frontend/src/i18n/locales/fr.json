@@ -1529,7 +1529,9 @@
         "cancel": "Annuler",
         "saving": "Enregistrement...",
         "namePlaceholder": "Saisir le nom de la source",
-        "branchPlaceholder": "Saisir la branche"
+        "branchPlaceholder": "Saisir la branche",
+        "credentialRefused": "L'identifiant sélectionné ne peut pas être utilisé pour cette source.",
+        "saveFailed": "Échec de l'enregistrement : {error}"
       }
     },
     "codeQuality": {
@@ -5147,7 +5149,8 @@
       "detachError": "Échec du détachement du dépôt.",
       "syncError": "Échec du déclenchement de la synchronisation.",
       "syncSuccess": "Synchronisation démarrée.",
-      "copyClonePath": "Copier le chemin de l'espace de travail"
+      "copyClonePath": "Copier le chemin de l'espace de travail",
+      "credentialRefused": "L'identifiant sélectionné ne peut pas être utilisé pour cette source."
     },
     "lifecycle": {
       "active": "Actif",
