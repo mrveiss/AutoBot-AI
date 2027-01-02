@@ -73,7 +73,6 @@ process autobot-backend/chat_history/session_lease.py:_local_holder
 process autobot-backend/chat_history/session_lease.py:_local_waiters
 process autobot-backend/chat_workflow/attachment_extract.py:_cache
 process autobot-backend/chat_workflow/tool_timing.py:_open_calls
-process autobot-backend/chat_workflow/turn_registry.py:_Registry.turns
 process autobot-backend/chat_workflow/vision_capability.py:_cache
 process autobot-backend/code_analysis/src/anti_pattern_detector.py:_AST_CACHE
 process autobot-backend/code_intelligence/conversation_analysis/classifiers.py:ConversationIntentClassifier._compiled_patterns

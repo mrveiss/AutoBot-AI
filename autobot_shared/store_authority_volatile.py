@@ -160,6 +160,15 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         note="Which backups and nodes a backup or restore job of this process is working on (#24267, #24367). "
         "Process-local because the jobs are tasks of this process; a second worker would not see the holds.",
     ),
+    "chat_running_turns": Concept(
+        name="chat_running_turns",
+        system_of_record=Store.PROCESS,
+        projections=(),
+        write_sites=("autobot-backend/chat_workflow/turn_registry.py",),
+        rebuilt_by="Nothing rebuilds it: a turn that runs when the process ends stops with it.",
+        note="The chat turns running in this process and what decides why one is cancelled (#17273, #16805). "
+        "They hold the turns' tasks, which are objects of this process; a second worker does not see them.",
+    ),
     "pre_auth_lockout": Concept(
         name="pre_auth_lockout",
         system_of_record=Store.REDIS,
