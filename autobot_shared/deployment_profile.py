@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The one home of the environment / deployment-mode / debug settings (#19315, #19316).
+"""The one home of the environment / deployment-mode / debug / AI Stack settings (#19315, #19316).
 
 ``AUTOBOT_ENVIRONMENT`` is the canonical name of the deployment environment. ``AUTOBOT_ENV`` is
 the older short spelling of the SAME setting: it is read only when ``AUTOBOT_ENVIRONMENT`` is unset,
@@ -39,9 +39,11 @@ ENVIRONMENT_ALIAS_VAR = "AUTOBOT_ENV"
 DEPLOYMENT_MODE_VAR = "AUTOBOT_DEPLOYMENT_MODE"
 #: Debug switch; ``"true"``/``"false"`` as written in env files.
 DEBUG_VAR = "AUTOBOT_DEBUG"
+#: Whether the backend connects to an AI Stack; on unless the profile ships none (#19826).
+AI_STACK_VAR = "AUTOBOT_AI_STACK_ENABLED"
 
 #: Every variable a profile may set; the guard pins every writer of these names.
-PROFILE_VARS = (ENVIRONMENT_VAR, ENVIRONMENT_ALIAS_VAR, DEPLOYMENT_MODE_VAR, DEBUG_VAR)
+PROFILE_VARS = (ENVIRONMENT_VAR, ENVIRONMENT_ALIAS_VAR, DEPLOYMENT_MODE_VAR, DEBUG_VAR, AI_STACK_VAR)
 
 #: The profile a missing value resolves to.
 DEFAULT_PROFILE = "production"
@@ -50,11 +52,17 @@ DEFAULT_PROFILE = "production"
 #: Every deployment mode here is a ``DeploymentMode`` member or empty (auto-detect); a guard checks it (#19316).
 PROFILES: dict[str, dict[str, str]] = {
     # What an unset value resolves to. Mode "" = auto-detect (container -> docker_local, else local).
-    "production": {ENVIRONMENT_VAR: "production", DEPLOYMENT_MODE_VAR: "", DEBUG_VAR: "false"},
+    "production": {
+        ENVIRONMENT_VAR: "production",
+        DEPLOYMENT_MODE_VAR: "",
+        DEBUG_VAR: "false",
+        AI_STACK_VAR: "true",
+    },
     # The ansible fleet: backend.env.j2 writes the environment explicitly and leaves the mode to detection.
     "fleet": {ENVIRONMENT_VAR: "production"},
-    # One host, production: docker-compose.yml and the Dockerfiles (environment only; the container
-    # is detected as docker_local) and install-bare-metal.sh (environment and mode).
+    # docker-compose.yml: the container is detected as docker_local, and no AI Stack ships with it.
+    "docker-compose": {ENVIRONMENT_VAR: "production", AI_STACK_VAR: "false"},
+    # One host, production: the Dockerfiles (environment only) and install-bare-metal.sh (environment and mode).
     "single-host": {ENVIRONMENT_VAR: "production", DEPLOYMENT_MODE_VAR: "local"},
     # Developer checkout: .env.example and docker-compose.override.example.yml.
     "development": {ENVIRONMENT_VAR: "development", DEPLOYMENT_MODE_VAR: "local", DEBUG_VAR: "true"},
@@ -72,6 +80,7 @@ DEFAULTS: dict[str, str] = PROFILES[DEFAULT_PROFILE]
 ENVIRONMENT_DEFAULT = DEFAULTS[ENVIRONMENT_VAR]
 DEPLOYMENT_MODE_DEFAULT = DEFAULTS[DEPLOYMENT_MODE_VAR]
 DEBUG_DEFAULT = DEFAULTS[DEBUG_VAR] == "true"
+AI_STACK_DEFAULT = DEFAULTS[AI_STACK_VAR] == "true"
 #: Names the environment is read from, canonical first (pydantic ``AliasChoices`` order).
 ENV_NAMES = (ENVIRONMENT_VAR, ENVIRONMENT_ALIAS_VAR)
 

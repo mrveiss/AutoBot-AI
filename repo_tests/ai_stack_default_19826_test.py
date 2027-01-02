@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""``AUTOBOT_AI_STACK_ENABLED`` is on by default, and off where docker-compose.yml ships no AI Stack (#19826).
+"""Every default of ``AUTOBOT_AI_STACK_ENABLED`` agrees with the one profile table (#19826).
 
-The two values differ on purpose. A change to either one fails here, so they cannot drift apart unnoticed.
+``deployment_profile.PROFILES`` says it is on unless set, and off in the docker-compose profile, which ships no AI
+Stack. The SSOT field takes its default from the table; a compose file cannot import it, so it is compared here.
 """
 
 from __future__ import annotations
@@ -12,9 +13,10 @@ from __future__ import annotations
 import yaml
 from repo_tests._paths import repo_root
 
+from autobot_shared import deployment_profile as profile
 from autobot_shared.ssot_config import MiscConfig
 
-_VARIABLE = "AUTOBOT_AI_STACK_ENABLED"
+_VARIABLE = profile.AI_STACK_VAR
 
 
 def compose_values(text: str) -> dict[str, str]:
@@ -28,15 +30,16 @@ def compose_values(text: str) -> dict[str, str]:
     return found
 
 
-def test_the_default_is_on() -> None:
+def test_the_default_is_the_profile_table_s_and_is_on() -> None:
     field = next(f for f in MiscConfig.model_fields.values() if f.alias == _VARIABLE)
-    assert field.default is True
+    assert field.default is profile.AI_STACK_DEFAULT is True
 
 
-def test_every_compose_service_that_sets_it_defaults_to_off() -> None:
+def test_every_compose_service_that_sets_it_agrees_with_its_profile() -> None:
     values = compose_values((repo_root() / "docker-compose.yml").read_text(encoding="utf-8"))
     assert len(values) == 3, f"expected the three backend services, found {sorted(values)}"
-    assert set(values.values()) == {f"${{{_VARIABLE}:-false}}"}, values
+    assert profile.PROFILES["docker-compose"][_VARIABLE] == "false", "compose ships no AI Stack"
+    assert set(values.values()) == {f"${{{_VARIABLE}:-{profile.PROFILES['docker-compose'][_VARIABLE]}}}"}, values
 
 
 def test_a_changed_compose_value_is_seen() -> None:

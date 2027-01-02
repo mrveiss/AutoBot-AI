@@ -50,7 +50,7 @@ PROFILE_CARRIERS: dict[str, tuple[str, ...]] = {
     ".env.localhost": ("dev-localhost",),
     ".env.native-vm": ("dev-native-vm",),
     "autobot-slm-backend/ansible/roles/backend/templates/backend.env.j2": ("fleet",),
-    "docker-compose.yml": ("single-host",),
+    "docker-compose.yml": ("docker-compose",),
     "docker/backend/Dockerfile": ("single-host",),
     "docker/slm/Dockerfile": ("single-host",),
     "autobot-infrastructure/shared/scripts/install-bare-metal.sh": ("single-host",),
@@ -169,7 +169,7 @@ WRITES = declare(
     "deployment-profile-writers-19315",
     discover=profile_writes,
     growth=10,
-    what="literal assignments of AUTOBOT_ENVIRONMENT/ENV/DEPLOYMENT_MODE/DEBUG",
+    what="literal assignments of AUTOBOT_ENVIRONMENT/ENV/DEPLOYMENT_MODE/DEBUG/AI_STACK_ENABLED",
 )
 
 
@@ -317,6 +317,7 @@ def test_contrast_a_mode_only_a_document_names_is_seen() -> None:
         'import os\nX = os.getenv("AUTOBOT_ENV", "development")\n',
         'import os\nX = os.environ.get("AUTOBOT_ENVIRONMENT", "production")\n',
         'D = Field(default=True, alias="AUTOBOT_DEBUG")\n',
+        'A = Field(default=True, alias="AUTOBOT_AI_STACK_ENABLED")\n',
         'S = EnvVarSpec(name="AUTOBOT_DEPLOYMENT_MODE", type=str, default="distributed")\n',
     ],
 )

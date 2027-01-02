@@ -1380,7 +1380,7 @@ class MiscConfig(RedactedSettings, MiscSplitSettings):
     autoresearch_staged_eval_fraction: float = Field(default=0.3, alias="AUTOBOT_AUTORESEARCH_STAGED_EVAL_FRACTION")
     autoresearch_staged_eval_threshold: float = Field(default=0.5, alias="AUTOBOT_AUTORESEARCH_STAGED_EVAL_THRESHOLD")
     autoresearch_timeout: int = Field(default=600, alias="AUTOBOT_AUTORESEARCH_TIMEOUT")
-    ai_stack_enabled: bool = Field(default=True, alias="AUTOBOT_AI_STACK_ENABLED")
+    ai_stack_enabled: bool = Field(default=_profile.AI_STACK_DEFAULT, alias="AUTOBOT_AI_STACK_ENABLED")
     allow_unapproved_sudo: bool = Field(
         default=False,
         alias="AUTOBOT_ALLOW_UNAPPROVED_SUDO",
