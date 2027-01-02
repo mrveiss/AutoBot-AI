@@ -236,7 +236,7 @@ function getPhaseIcon(status: string): IconName {
 <style scoped>
 .progress-container {
   background: var(--bg-secondary);
-  border-radius: var(--radius-lg);
+  border-radius: var(--card-radius);
   padding: var(--spacing-4);
   margin-bottom: var(--spacing-6);
   border: 1px solid var(--border-default);

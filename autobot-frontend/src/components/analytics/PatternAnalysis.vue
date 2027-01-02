@@ -462,7 +462,7 @@ defineExpose({
 
 .pattern-analysis-section {
   background: var(--bg-card);
-  border-radius: var(--radius-lg);
+  border-radius: var(--card-radius);
   padding: var(--spacing-4);
   margin-bottom: var(--spacing-4);
 }

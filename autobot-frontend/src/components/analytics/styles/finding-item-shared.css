@@ -9,7 +9,7 @@
 
 .finding-item {
   background: var(--bg-secondary);
-  border-radius: var(--radius-lg);
+  border-radius: var(--card-radius);
   padding: var(--spacing-3-5) var(--spacing-4);
   margin-bottom: var(--spacing-2-5);
   border-left: 4px solid var(--text-tertiary);

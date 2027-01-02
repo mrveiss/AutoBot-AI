@@ -330,7 +330,7 @@ function formatFactorName(factor: string): string {
   margin-top: var(--spacing-8);
   padding: var(--spacing-6);
   background: var(--bg-card);
-  border-radius: var(--radius-xl);
+  border-radius: var(--card-radius);
   border: 1px solid var(--border-default);
   contain: layout style;}
 
@@ -387,7 +387,7 @@ function formatFactorName(factor: string): string {
 .environment-analysis-section .recommendation-item {
   padding: var(--spacing-3-5);
   background: var(--bg-secondary);
-  border-radius: var(--radius-lg);
+  border-radius: var(--card-radius);
   margin-bottom: var(--spacing-2-5);
   border-left: 4px solid var(--text-tertiary);
 }

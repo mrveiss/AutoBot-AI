@@ -120,7 +120,7 @@ const emit = defineEmits<{
 <style scoped>
 .analytics-header {
   background: var(--bg-card);
-  border-radius: var(--radius-xl);
+  border-radius: var(--card-radius);
   padding: var(--spacing-5);
   margin-bottom: var(--spacing-6);
   box-shadow: var(--shadow-lg);

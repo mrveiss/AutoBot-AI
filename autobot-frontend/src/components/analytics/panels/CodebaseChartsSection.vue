@@ -331,7 +331,7 @@ function getCategoryIcon(categoryId: string): IconName {
   margin-top: var(--spacing-8);
   padding: var(--spacing-6);
   background: var(--bg-card);
-  border-radius: var(--radius-xl);
+  border-radius: var(--card-radius);
   border: 1px solid var(--border-default);
   contain: layout style;}
 
@@ -379,7 +379,7 @@ function getCategoryIcon(categoryId: string): IconName {
   margin-top: var(--spacing-8);
   padding: var(--spacing-6);
   background: var(--bg-card);
-  border-radius: var(--radius-xl);
+  border-radius: var(--card-radius);
   border: 1px solid var(--border-default);
 }
 
@@ -527,7 +527,7 @@ function getCategoryIcon(categoryId: string): IconName {
   margin-top: var(--spacing-8);
   padding: var(--spacing-6);
   background: var(--bg-card);
-  border-radius: var(--radius-xl);
+  border-radius: var(--card-radius);
   border: 1px solid var(--border-default);
 }
 </style>

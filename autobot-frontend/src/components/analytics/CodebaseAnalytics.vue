@@ -921,9 +921,7 @@ onUnmounted(() => {
   /* #10750 C2: fill scrolling parent; drop inner overflow to avoid double scroll */
   min-height: 100%;
   overflow-x: hidden;
-  /* One card radius on this screen, the mockup's, for its own cards and the kit's (#24015) */
-  --radius-lg: var(--card-radius);
-  --radius-xl: var(--card-radius);
+  /* The kit's cards take the card radius of the screen's own, the mockup's (#24015) */
   --aui-radius-lg: var(--card-radius);
 }
 
@@ -938,7 +936,7 @@ onUnmounted(() => {
   margin-top: var(--spacing-6);
   padding: var(--spacing-5);
   background: var(--bg-secondary);
-  border-radius: var(--radius-xl);
+  border-radius: var(--card-radius);
   border: 1px solid var(--bg-tertiary);
 }
 
