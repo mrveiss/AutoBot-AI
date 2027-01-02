@@ -11,7 +11,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from api.schemas_knowledge_repair import ProjectionRepairResponse
+from api.schemas_knowledge_repair import ProjectionRepairRequest, ProjectionRepairResponse
 from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.leader_lease import LeaderLease
@@ -30,9 +30,14 @@ _LEASE_KEY = "knowledge:projection-repair:lease"
     operation="rebuild_fact_projections",
     error_code_prefix="KNOWLEDGE_MAINTENANCE",
 )
-async def start_projection_repair(req: Request, admin_check: bool = Depends(check_admin_permission)):
+async def start_projection_repair(
+    req: Request,
+    request_data: ProjectionRepairRequest | None = None,
+    admin_check: bool = Depends(check_admin_permission),
+):
     """Add the missing lookup entries and lists of stored facts and correct the counters. Deletes nothing.
 
+    A fact Redis does not hold is restored only when ``confirm_restore`` states how many there are.
     409 while another rebuild runs.
     """
     kb = await get_or_create_knowledge_base(req.app, force_refresh=False)
@@ -44,4 +49,5 @@ async def start_projection_repair(req: Request, admin_check: bool = Depends(chec
         raise HTTPException(status_code=503, detail="Whether a rebuild is running cannot be told right now")
     if not held:
         raise HTTPException(status_code=409, detail="A rebuild is already running")
-    return await lease.run_while_held(lambda: repair_fact_projections(kb))
+    confirmed = request_data.confirm_restore if request_data else None
+    return await lease.run_while_held(lambda: repair_fact_projections(kb, confirmed))

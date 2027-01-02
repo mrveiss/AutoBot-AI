@@ -26,7 +26,7 @@ from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
-from knowledge.fact_aggregate import invalidates_fact_rows
+from knowledge.fact_delete import delete_facts_still_judged
 from knowledge.ownership import VisibilityLevel
 from knowledge.search_filters import parse_fact_metadata
 from knowledge_factory import get_or_create_knowledge_base
@@ -267,44 +267,18 @@ async def get_organization_knowledge_stats(request: Request, current_user: Dict 
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@invalidates_fact_rows
 async def _delete_expired_facts(kb, fact_ids: list, cutoff_date) -> int:
-    """Delete facts whose creation date precedes cutoff_date.
-
-    Helper for cleanup_organization_knowledge. Ref: #1088.
-    """
+    """Delete facts whose creation date precedes cutoff_date, row and vectors included. Ref: #1088, #24338."""
     from autobot_shared.time_utils import parse_utc_iso
-    from background_vectorization import PENDING_SET_KEY  # local, as in facts.py: it imports the KB stack
 
-    deleted_count = 0
-    for fact_id in fact_ids:
-        fact_data = await kb.redis().hgetall(f"fact:{fact_id}")
-        if not fact_data:
-            continue
-
-        metadata_raw = fact_data.get(b"metadata") or fact_data.get("metadata")
-        if not metadata_raw:
-            continue
-
-        metadata_raw = decode_redis_value(metadata_raw)
-        metadata = parse_fact_metadata(fact_id, metadata_raw)
-
-        created_at_str = metadata.get("created_at")
-        if not created_at_str:
-            continue
-
+    def _expired(fact_id: str, raw_metadata: str) -> bool:
+        created_at = parse_fact_metadata(fact_id, raw_metadata).get("created_at")
         try:
-            created_at = parse_utc_iso(created_at_str)
-            if created_at < cutoff_date:
-                await kb.ownership_manager.cleanup_ownership_indexes(fact_id, metadata)
-                await kb.redis().delete(f"fact:{fact_id}")
-                await kb.redis().srem(PENDING_SET_KEY, fact_id)  # #21522: nothing left to vectorize
-                deleted_count += 1
+            return bool(created_at) and parse_utc_iso(created_at) < cutoff_date
         except (ValueError, TypeError):
-            # Skip if date parsing fails
-            pass
+            return False  # an unreadable date is not an old one
 
-    return deleted_count
+    return await delete_facts_still_judged(kb, fact_ids, _expired)
 
 
 @router.delete("/cleanup", response_model=KnowledgeOrganizationCleanupResponse)

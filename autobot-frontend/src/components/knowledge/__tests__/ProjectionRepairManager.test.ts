@@ -11,6 +11,11 @@ import apiClient from '@/utils/ApiClient'
 
 vi.mock('@/utils/ApiClient', () => ({ default: { call: vi.fn() } }))
 
+const confirm = vi.fn()
+vi.mock('@/composables/useConfirmDialog', () => ({ useConfirmDialog: () => ({ confirm }) }))
+
+const REPORT = { status: 'success', rebuilt: 1, failed: 0, counters: 'consistent', not_rebuilt: [] }
+
 async function started() {
   const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
   const wrapper = mount(ProjectionRepairManager, { global: { plugins: [i18n] } })
@@ -51,5 +56,37 @@ describe('ProjectionRepairManager', () => {
 
     expect(wrapper.find('[data-testid="projection-repair-error"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="projection-repair-report"]').exists()).toBe(false)
+  })
+
+  it('asks before restoring facts Redis does not hold, and again when their number changed', async () => {
+    vi.mocked(apiClient.call)
+      .mockResolvedValueOnce({ ...REPORT, awaiting_confirmation: 3 })
+      .mockResolvedValueOnce({ ...REPORT, awaiting_confirmation: 2 })
+      .mockResolvedValueOnce({ ...REPORT, awaiting_confirmation: 0 })
+    confirm.mockResolvedValue(true)
+
+    await started()
+
+    expect(confirm).toHaveBeenCalledTimes(2)
+    const sent = vi.mocked(apiClient.call).mock.calls.slice(1).map((call) => call[2])
+    expect(sent).toEqual([{ body: { confirm_restore: 3 } }, { body: { confirm_restore: 2 } }])
+  })
+
+  it('says that the vector count was not checked', async () => {
+    vi.mocked(apiClient.call).mockResolvedValue({ ...REPORT, vectors_checked: false, awaiting_confirmation: 0 })
+
+    const report = (await started()).find('[data-testid="projection-repair-report"]').text()
+
+    expect(report).toContain(en.knowledge.projectionRepair.vectorsNotChecked)
+  })
+
+  it('sends no confirmation when the administrator declines', async () => {
+    vi.mocked(apiClient.call).mockResolvedValue({ ...REPORT, awaiting_confirmation: 3 })
+    confirm.mockResolvedValue(false)
+
+    const report = (await started()).find('[data-testid="projection-repair-report"]').text()
+
+    expect(apiClient.call).toHaveBeenCalledTimes(1)
+    expect(report).toContain('until you confirm them: 3')
   })
 })

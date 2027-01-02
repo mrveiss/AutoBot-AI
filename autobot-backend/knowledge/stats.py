@@ -157,15 +157,18 @@ class StatsMixin:
         """Count actual facts via Redis scan (Issue #398: extracted)."""
         return sum([1 async for key in self.redis().scan_iter(match=FACT_KEY_PATTERN, count=1000) if is_fact_key(key)])
 
-    def _count_actual_vectors(self) -> int:
-        """The vectors ChromaDB holds. Raises when it cannot be asked: that is no count of zero (#24338)."""
-        return self.vector_store._collection.count()
+    def _count_actual_vectors(self) -> int | None:
+        """The vectors ChromaDB holds; ``None`` when no store can be asked (it is absent, did not start or fails)."""
+        try:
+            return None if self.vector_store is None else self.vector_store._collection.count()
+        except Exception as e:  # no count of zero (#24338)
+            logger.warning("The vector store cannot be asked, its counters are left as they are: %s", e)
+            return None
 
-    async def _correct_stats_drift(self, stored: dict, unreadable: set, actual_facts: int, actual_vectors: int) -> None:
-        """Move each counter by its drift from *stored*, so what is counted after that read is not lost (#24338).
-
-        One in *unreadable* has no value to move from: it is set to what was counted."""
-        vectors = dict.fromkeys(("total_vectors", "total_documents", "total_chunks"), actual_vectors)
+    async def _correct_stats_drift(self, stored: dict, unreadable: set, actual_facts: int, actual_vectors) -> None:
+        """Move each counter by its drift from *stored* (#24338); one in *unreadable* is set to what was counted."""
+        counted = ("total_vectors", "total_documents", "total_chunks") if actual_vectors is not None else ()
+        vectors = dict.fromkeys(counted, actual_vectors)
         for field, actual in {"total_facts": actual_facts, **vectors}.items():
             if field in unreadable:
                 await self.redis().hset(self._stats_key, field, actual)
@@ -179,11 +182,11 @@ class StatsMixin:
         stored_facts: int,
         actual_facts: int,
         stored_vectors: int,
-        actual_vectors: int,
+        actual_vectors: int | None,
     ) -> dict:
         """Build consistency check result dict (Issue #398: extracted)."""
         fact_drift = actual_facts - stored_facts
-        vector_drift = actual_vectors - stored_vectors
+        vector_drift = 0 if actual_vectors is None else actual_vectors - stored_vectors
         return {
             "status": ("consistent" if fact_drift == 0 and vector_drift == 0 else "drift_detected"),
             "stored_facts": stored_facts,

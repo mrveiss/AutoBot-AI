@@ -346,6 +346,27 @@ async def count_facts(*conditions) -> int:
         return int(found.scalar_one())
 
 
+async def database_now() -> datetime:
+    """The time by the database's clock, which is what sets ``created_at``."""
+    factory = get_async_session_factory()
+    async with factory() as session:
+        return (await session.execute(select(func.now()))).scalar_one()
+
+
+async def count_facts_through(ceiling: datetime) -> int:
+    """How many facts were recorded up to *ceiling*: what a wipe planned then would remove (#21048)."""
+    return await count_facts(KnowledgeFact.created_at <= ceiling)
+
+
+async def delete_facts_through(ceiling: datetime) -> int:
+    """Remove every row recorded up to *ceiling*, for the approved knowledge wipe (#21048); how many went."""
+    factory = get_async_session_factory()
+    async with factory() as session:
+        result = await session.execute(sql_delete(KnowledgeFact).where(KnowledgeFact.created_at <= ceiling))
+        await session.commit()
+    return result.rowcount
+
+
 async def iter_facts(batch_size: int = 500, *, where: tuple = ()) -> AsyncIterator[List[Dict[str, Any]]]:
     """Every fact recorded when iteration began, oldest first, a batch at a time.
 

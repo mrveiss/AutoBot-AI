@@ -45,7 +45,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
 from constants.path_constants import PATH
 from constants.threshold_constants import CategoryDefaults, QueryDefaults
-from knowledge.fact_delete import FACT_NOT_FOUND
+from knowledge.fact_delete import FACT_NOT_FOUND, delete_facts_still_judged
 from knowledge.fact_stream import scan_fact_keys
 from knowledge.ingestion_visibility import INGESTED_DOCUMENT_VISIBILITY
 from knowledge.organization_write import organization_checked_writes, require_writable_ownership
@@ -869,22 +869,10 @@ async def cleanup_orphaned_facts(
     if not dry_run:
         logger.info("Deleting %s orphaned facts...", len(orphaned_facts))
 
-        fact_keys = [f["fact_key"] for f in orphaned_facts]
-
-        # Issue #361 - avoid blocking - delete orphans in thread pool
-        def _delete_orphan_batches():
-            from background_vectorization import PENDING_SET_KEY  # local, as in facts.py: it imports the KB stack
-
-            count = 0
-            batch_size = 100
-            for i in range(0, len(fact_keys), batch_size):
-                batch = fact_keys[i : i + batch_size]
-                kb.redis_client.delete(*batch)
-                kb.redis_client.srem(PENDING_SET_KEY, *[key.removeprefix("fact:") for key in batch])  # #21522
-                count += len(batch)
-            return count
-
-        deleted_count = await asyncio.to_thread(_delete_orphan_batches)
+        ids = [f["fact_key"].removeprefix("fact:") for f in orphaned_facts]
+        deleted_count = await delete_facts_still_judged(
+            kb, ids, lambda fact_id, raw: _check_orphaned_fact(f"fact:{fact_id}", raw)[1]
+        )
 
         logger.info("Deleted %s orphaned facts", deleted_count)
 
