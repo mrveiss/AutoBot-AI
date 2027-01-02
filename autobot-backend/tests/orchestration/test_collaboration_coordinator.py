@@ -31,12 +31,10 @@ class _Replay(QueuePubSub):
     def __init__(self, messages: list):
         super().__init__()
         self.left = len(messages)
+        self.subscribe = AsyncMock(side_effect=self.channels.append)  # the test gives every message
         self.unsubscribe = AsyncMock()
         for message in messages:
             self.queue.put_nowait(message)
-
-    async def subscribe(self, channel):
-        self.channels.append(channel)  # the test gives every message, confirmations too
 
     async def get_message(self, ignore_subscribe_messages=False, timeout=0.0):
         message = await super().get_message(timeout=timeout)

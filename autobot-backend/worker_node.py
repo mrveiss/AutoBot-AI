@@ -440,16 +440,16 @@ class WorkerNode:
     async def _listen_on_redis(self):
         """Take tasks from the legacy channel; each blocking step runs in a thread."""
         pubsub = self.redis_client.pubsub()
-        await asyncio.to_thread(pubsub.subscribe, LEGACY_TASK_CHANNEL)
-        logger.warning(
-            "Worker %s subscribed to the legacy channel '%s'; nothing publishes to it, so no task will arrive",
-            self.worker_id,
-            LEGACY_TASK_CHANNEL,
-        )
         stop = threading.Event()  # a cancelled await leaves its thread waiting; this ends that wait
         messages = subscription_messages_sync(pubsub, stopped=stop.is_set)
-        step = None
+        step = asyncio.ensure_future(asyncio.to_thread(pubsub.subscribe, LEGACY_TASK_CHANNEL))
         try:
+            await asyncio.shield(step)
+            logger.warning(
+                "Worker %s subscribed to the legacy channel '%s'; nothing publishes to it, so no task will arrive",
+                self.worker_id,
+                LEGACY_TASK_CHANNEL,
+            )
             while True:
                 step = asyncio.ensure_future(asyncio.to_thread(next, messages, None))
                 if (message := await asyncio.shield(step)) is None:
@@ -461,9 +461,14 @@ class WorkerNode:
                     fire_and_forget(self._process_and_respond(task_payload), name="worker-task-process")
         finally:
             stop.set()
-            if step is not None:  # the thread still reads: close only after it has ended, within one wait
-                await asyncio.gather(step, return_exceptions=True)
-            await asyncio.to_thread(pubsub.close)
+            closing = self._close_after_step(pubsub, step)
+            await asyncio.shield(fire_and_forget(closing, name="worker-legacy-listener-close"))
+
+    @staticmethod
+    async def _close_after_step(pubsub, step):
+        """Close only after the thread of *step* has ended; one more cancel of the listener does not stop this."""
+        await asyncio.gather(step, return_exceptions=True)
+        await asyncio.to_thread(pubsub.close)
 
     async def _process_and_respond(self, task_payload: Dict[str, Any]):
         """

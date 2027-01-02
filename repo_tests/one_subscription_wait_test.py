@@ -5,10 +5,10 @@
 """Subscription messages are waited for in one place: ``autobot_shared/redis_subscription.py`` (#24624).
 
 Refused in every tracked Python file outside tests: a ``.listen()`` without arguments, which is a pub/sub
-``listen``, and a pubsub's own ``get_message``, ``parse_response`` and ``run_in_thread`` anywhere but in the
-helper. What is not seen: these three on a pubsub whose name lacks "pubsub" (``get_message`` with ``timeout`` or
-``run_in_thread`` with ``sleep_time`` still is), a method taken as a value or through ``getattr``, code in test
-files and in ``tests`` folders, and code that is not Python.
+``listen`` unless its object is named as a socket ("sock"), and a pubsub's own ``get_message``, ``parse_response``
+and ``run_in_thread`` anywhere but in the helper. What is not seen: these three on a pubsub whose name lacks
+"pubsub" (``get_message`` with ``timeout`` or ``run_in_thread`` with ``sleep_time`` still is), a method
+taken as a value or through ``getattr``, code in test files and in ``tests`` folders, and code that is not Python.
 """
 
 from __future__ import annotations
@@ -45,7 +45,8 @@ def _refused_call(call: ast.Call, path: str) -> bool:
     if not isinstance(call.func, ast.Attribute):
         return False
     if call.func.attr == "listen":
-        return not call.args and not call.keywords
+        named_socket = "sock" in _receiver_name(call.func.value).lower()
+        return not named_socket and not call.args and not call.keywords
     if call.func.attr not in _OWN_WAITS or path == _HELPER:
         return False
     own_keyword = any(keyword.arg in _OWN_WAITS[call.func.attr] for keyword in call.keywords)
@@ -126,6 +127,7 @@ def test_a_planted_wait_is_refused(tmp_path, line):
     "path,line",
     [
         ("service.py", "sock.listen(5)"),
+        ("service.py", "self._server_socket.listen()"),
         ("service.py", "await bus.get_message('id-1')"),
         ("service.py", "parser.parse_response(reply)"),
         ("service.py", "async for m in subscription_messages(pubsub): pass"),
@@ -133,7 +135,16 @@ def test_a_planted_wait_is_refused(tmp_path, line):
         ("tests/helpers/stand_in.py", "await pubsub.get_message(timeout=1)"),
         (_HELPER, "await pubsub.get_message(timeout=1)"),
     ],
-    ids=["socket", "message-by-id", "other-parser", "helper-use", "test-file", "test-helper", "the-helper"],
+    ids=[
+        "socket",
+        "socket-default-backlog",
+        "message-by-id",
+        "other-parser",
+        "helper-use",
+        "test-file",
+        "test-helper",
+        "the-helper",
+    ],
 )
 def test_what_is_not_a_second_wait_passes(tmp_path, path, line):
     assert _planted(tmp_path, path, line) == []
