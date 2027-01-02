@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import inspect
 import json
-from typing import Any, AsyncIterator, Dict, List, Optional
+from typing import Any, AsyncIterator, Dict, Iterator, List, Optional
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
@@ -188,24 +188,13 @@ async def _record_streamed_usage(
     )
 
 
-async def _stream_generator_anthropic(
-    provider,
-    llm_request: LLMRequest,
-    message_id: str,
-    model_name: str,
-    *,
-    prompt_text: str = "",
-    api_key_record: LLMApiKeyRecord | None = None,
-) -> AsyncIterator[str]:
-    """Yield Anthropic SSE events for a streaming completion."""
-    completion_text_parts: List[str] = []
-    content_index = 0
+def _sse(event_type: str, data: dict) -> str:
+    """One server-sent event in the Anthropic wire format."""
+    return f"event: {event_type}\ndata: {json.dumps(data)}\n\n"
 
-    def _sse(event_type: str, data: dict) -> str:
-        return f"event: {event_type}\ndata: {json.dumps(data)}\n\n"
 
-    prompt_tokens = _estimate_tokens(prompt_text)
-
+def _opening_events(message_id: str, model_name: str, prompt_tokens: int, content_index: int) -> Iterator[str]:
+    """Yield the events that come before the first text (helper for _stream_generator_anthropic)."""
     # message_start
     yield _sse(
         "message_start",
@@ -236,6 +225,25 @@ async def _stream_generator_anthropic(
 
     # ping — Anthropic sends these periodically; one is enough for clients
     yield _sse("ping", {"type": "ping"})
+
+
+async def _stream_generator_anthropic(
+    provider,
+    llm_request: LLMRequest,
+    message_id: str,
+    model_name: str,
+    *,
+    prompt_text: str = "",
+    api_key_record: LLMApiKeyRecord | None = None,
+) -> AsyncIterator[str]:
+    """Yield Anthropic SSE events for a streaming completion."""
+    completion_text_parts: List[str] = []
+    content_index = 0
+
+    prompt_tokens = _estimate_tokens(prompt_text)
+
+    for event in _opening_events(message_id, model_name, prompt_tokens, content_index):
+        yield event
 
     failures: List[Exception] = []
     async for text_chunk in text_until_failure(provider.stream_completion(llm_request), failures):
