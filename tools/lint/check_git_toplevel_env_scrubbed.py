@@ -231,7 +231,7 @@ INHERITED_ENV_MESSAGE = (
     "this gate existed: #13882/#13983, #15176, #15245/#15303, #15777 (#15783)."
 )
 
-from _git_scrub_allowlist import ALLOWLIST  # noqa: E402
+from _git_scrub_allowlist import ALLOWLIST, INDEX_READS  # noqa: E402
 
 from autobot_shared.testfile_names import is_test_filename  # noqa: E402
 
@@ -440,8 +440,9 @@ def scan_shell(path: Path, repo_root: Path) -> List[Tuple[int, str]]:
     except (OSError, UnicodeDecodeError):
         return []
     findings: List[Tuple[int, str]] = []
+    index_read = INDEX_READS.get(rel, "")
     for line_no, line in code_lines("\n".join(lines)):
-        if SHELL_LS_FILES_CALL.search(line):
+        if SHELL_LS_FILES_CALL.search(line.replace(index_read, "")):
             findings.append(
                 (
                     line_no,

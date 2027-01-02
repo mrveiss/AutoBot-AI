@@ -40,6 +40,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from _git_scrub_allowlist import INDEX_READS  # noqa: E402
 from _scan_helpers import (  # noqa: E402
     GitEnumerationFailed,
     has_shell_shebang,
@@ -188,6 +189,19 @@ class TestTheGateSeesWhatItNowReaches:
             encoding="utf-8",
         )
         assert scan_shell(hook, tmp_path) == []
+
+
+@pytest.mark.parametrize("rel", sorted(INDEX_READS))
+def test_only_the_recorded_index_read_is_allowed_in_a_hook(rel: str, tmp_path) -> None:
+    """The record names a call, not a file: a second raw call in the same hook is a finding."""
+    text = (REPO_ROOT / rel).read_text(encoding="utf-8")
+    assert INDEX_READS[rel] in text, "the recorded call is gone; remove the entry"
+    assert scan_shell(REPO_ROOT / rel, REPO_ROOT) == []
+
+    planted = tmp_path / rel
+    planted.parent.mkdir(parents=True)
+    planted.write_text(f"{text}\ngit ls-files docs\n", encoding="utf-8")
+    assert len(scan_shell(planted, tmp_path)) == 1
 
 
 def test_the_real_pre_push_hook_no_longer_takes_the_bare_call() -> None:

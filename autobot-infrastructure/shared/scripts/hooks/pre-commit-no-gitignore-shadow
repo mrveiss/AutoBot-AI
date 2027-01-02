@@ -146,7 +146,8 @@ main() {
 
     local violations=0
     local tracked
-    tracked="$(git_tracked_files .)"
+    # Raw on purpose: the index being committed, which GIT_INDEX_FILE names (_git_scrub_allowlist.py, INDEX_READS).
+    tracked="$(git ls-files)"
     [ -z "$tracked" ] && exit 0
 
     local shadows path matched
