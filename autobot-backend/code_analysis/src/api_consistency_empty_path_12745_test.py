@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import importlib
 import pathlib
-import sys
 
 _SRC = pathlib.Path(__file__).resolve().parent
 
@@ -17,7 +16,6 @@ _SRC = pathlib.Path(__file__).resolve().parent
 def test_a_route_declared_with_the_empty_path_is_listed(monkeypatch):
     for entry in (_SRC.parents[2], _SRC.parents[1], _SRC):
         monkeypatch.syspath_prepend(str(entry))
-    sys.modules.pop("api_consistency_analyzer", None)
     analyzer = importlib.import_module("api_consistency_analyzer").APIConsistencyAnalyzer()
     source = '@router.post("")\nasync def create(): ...\n'
 
