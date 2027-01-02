@@ -9,6 +9,8 @@ the migrations never created: migration 093 omitted the ``created_at`` / ``updat
 ``Base`` adds, ``release_for_run`` selected both, and every heartbeat run failed at its
 finish step on a migrated database while every test passed.
 
+Nor can SQLite see a time column without a time zone, which PostgreSQL's driver refuses ``now_utc()`` for (#24504).
+
 Needs the disposable Postgres the migration gate provides (skipped without it).
 """
 
@@ -16,7 +18,7 @@ import uuid
 from datetime import timedelta
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import DateTime, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from autobot_shared.time_utils import now_utc
@@ -44,7 +46,13 @@ def orm_column_drift(tables, migrated: dict[str, set[str]]) -> tuple[dict[str, l
 def _orm_tables():
     import canvas.models  # noqa: F401
     import llc.models  # noqa: F401
+    import models.chat_shared_link  # noqa: F401
+    import models.collaboration_event  # noqa: F401
+    import models.heartbeat  # noqa: F401
+    import models.knowledge_fact  # noqa: F401
+    import models.mobile_device  # noqa: F401
     import models.process_run  # noqa: F401
+    import models.workflow  # noqa: F401
     import user_management.models  # noqa: F401
     from models.push_subscription import PushSubscription  # noqa: F401
     from user_management.models import Base
@@ -69,6 +77,29 @@ def test_llc_workspace_leases_is_an_orm_table_the_guard_compares():
     assert "llc_workspace_leases" in names
     _, compared = orm_column_drift(tables, {t.name: {c.name for c in t.columns} for t in tables})
     assert "llc_workspace_leases" in compared and len(compared) == len(names)
+
+
+def test_every_orm_time_column_holds_a_time_zone():
+    """#24504: the code writes ``now_utc()``, and the driver refuses it for a column without a time zone."""
+    times = {
+        f"{table.name}.{column.name}": column.type.timezone
+        for table in _orm_tables()
+        for column in table.columns
+        if isinstance(column.type, DateTime)
+    }
+    # The last five are from models the ``models`` package does not import: each is loaded by name.
+    for column in (
+        "agent_runtime_state.paused_at",
+        "heartbeat_runs.started_at",
+        "agent_wakeup_requests.consumed_at",
+        "chat_shared_links.expires_at",
+        "collaboration_events.timestamp",
+        "desktop_mobile_devices.last_seen_at",
+        "knowledge_facts.vector_seen_at",
+        "workflows.created_at",
+    ):
+        assert column in times, f"{column} was not checked"
+    assert [name for name, has_zone in times.items() if not has_zone] == []
 
 
 async def _migrated_columns(engine) -> dict[str, set[str]]:
@@ -126,6 +157,38 @@ async def test_release_for_run_runs_against_a_migrated_schema(fresh_db_url):
             assert fetched[0].created_at is not None and fetched[0].updated_at is not None
     finally:
         await engine.dispose()
+
+
+@requires_postgres
+async def test_the_heartbeat_tables_store_the_times_the_code_writes(fresh_db_url):
+    """#24504: a pause, an error, a run and a consumed wakeup, in a migrated schema."""
+    from models.heartbeat import AgentRuntimeState, AgentWakeupRequest, HeartbeatRun
+
+    assert run_alembic(["upgrade", "head"], fresh_db_url).returncode == 0
+    now, state_id = now_utc(), uuid.uuid4()
+    state = AgentRuntimeState(id=state_id, agent_id="a1", last_heartbeat_at=now, paused_at=now, error_at=now)
+    run = HeartbeatRun(id=uuid.uuid4(), agent_id="a1", runtime_state_id=state_id, started_at=now, finished_at=now)
+    request = AgentWakeupRequest(id=uuid.uuid4(), agent_id="a1", runtime_state_id=state_id, consumed_at=now)
+    engine = create_async_engine(fresh_db_url)
+    try:
+        async with AsyncSession(engine) as session:
+            session.add(state)
+            await session.flush()
+            session.add_all([run, request])
+            await session.commit()
+        async with engine.connect() as conn:
+            stored = [
+                *(
+                    await conn.execute(text("SELECT last_heartbeat_at, paused_at, error_at FROM agent_runtime_state"))
+                ).one(),
+                *(await conn.execute(text("SELECT started_at, finished_at FROM heartbeat_runs"))).one(),
+                *(await conn.execute(text("SELECT consumed_at FROM agent_wakeup_requests"))).one(),
+            ]
+            (created,) = (await conn.execute(text("SELECT created_at FROM heartbeat_runs"))).one()
+    finally:
+        await engine.dispose()
+    assert stored == [now] * 6
+    assert abs(created - now) < timedelta(hours=1)
 
 
 @requires_postgres

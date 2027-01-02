@@ -41,7 +41,7 @@ from repo_tests._paths import repo_root
 _MONITORING = repo_root() / "autobot-monitoring"
 
 # The glob the ansible monitoring role copies into Prometheus's rules/ directory
-# (roles/monitoring/tasks/prometheus.yml). Anything matching it must parse as a
+# (roles/monitoring/tasks/prometheus_rules.yml). Anything matching it must parse as a
 # rule file or Prometheus will not start.
 _DEPLOYED_RULE_GLOB = "alerts-*.yml"
 _TEST_SUITE_GLOB = "*.promtool-test.yml"

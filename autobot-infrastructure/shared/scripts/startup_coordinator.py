@@ -26,27 +26,24 @@ from typing import Dict, List, Optional, Set
 import aiohttp
 import psutil
 
-# Import centralized Redis client and network constants
-
 # Runs from any directory with no PYTHONPATH: put the repository root on the path for
 # `autobot_shared` (#18289).
 import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
-
-from autobot_shared.network_constants import NetworkConstants, ServiceURLs  # noqa: E402
-
-from autobot_shared.generated_file_output import exclusive_file_lock  # noqa: E402
-from autobot_shared.process_group import ProcessGroupSurvivedError, process_start_id, stop_process_group  # noqa: E402
-from autobot_shared.log_dir import FirstWriteFileHandler, resolve_logs_dir  # noqa: E402
-from autobot_shared.redis_client import get_async_redis_client  # noqa: E402
-from autobot_shared.redis_management.endpoint import resolve_redis_endpoint  # noqa: E402
-from autobot_shared.ssot_constants import TimingConstants  # noqa: E402
-from startup_state import (
+from startup_state import (  # noqa: E402
     adopt_ready_dependencies,
     blocked_by_earlier_run,
     forget_state_if_idle,
     stop_recorded,
     write_state,
-)  # noqa: E402
+)
+
+from autobot_shared.generated_file_output import exclusive_file_lock  # noqa: E402
+from autobot_shared.log_dir import FirstWriteFileHandler, resolve_logs_dir  # noqa: E402
+from autobot_shared.network_constants import NetworkConstants, ServiceURLs  # noqa: E402
+from autobot_shared.process_group import ProcessGroupSurvivedError, process_start_id, stop_process_group  # noqa: E402
+from autobot_shared.redis_client import get_async_redis_client  # noqa: E402
+from autobot_shared.redis_management.endpoint import resolve_redis_endpoint  # noqa: E402
+from autobot_shared.ssot_constants import TimingConstants  # noqa: E402
 
 # Configure logging
 logging.basicConfig(
@@ -229,6 +226,7 @@ class StartupCoordinator:
         if component.health_url.startswith("http"):
             # Issue #359: Use async HTTP client instead of blocking requests
             timeout = aiohttp.ClientTimeout(total=self.health_check_timeout)
+            # raw-session: health probe: a new connection each time shows the process now running accepts one
             async with aiohttp.ClientSession(timeout=timeout) as session:
                 async with session.get(component.health_url) as response:
                     return response.status == 200

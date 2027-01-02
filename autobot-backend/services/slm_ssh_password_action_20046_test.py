@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import uuid
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
@@ -13,6 +14,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from api import internal_slm_credential_proposals as proposals
+from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.slm_credential_actions import PROPOSAL_PATH, SSH_PASSWORD_DELETE
 from models.approval import ApprovalStatus
 from services import approval_execution
@@ -212,30 +214,15 @@ class _Resp:
             raise self._body
         return self._body
 
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc):
-        return False
-
 
 def _slm_answers(monkeypatch, response: _Resp) -> None:
     monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", _KEY)
 
-    class _Session:
-        def __init__(self, *a, **k):
-            pass
+    @asynccontextmanager
+    async def tracked_request(method, url, **kwargs):
+        yield response
 
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *exc):
-            return False
-
-        def delete(self, *a, **k):
-            return response
-
-    monkeypatch.setattr(action.aiohttp, "ClientSession", _Session)
+    monkeypatch.setattr(action, "get_http_client", lambda: MagicMock(tracked_request=tracked_request))
 
 
 @pytest.mark.parametrize(
@@ -258,3 +245,39 @@ async def test_a_misrouted_404_is_a_failure_not_a_missing_node(monkeypatch, resp
     _slm_answers(monkeypatch, response)
     with pytest.raises(RuntimeError, match="wrong place"):
         await action._delete_in_slm("node-a", "approval")
+
+
+# --- the request itself, on the pooled client (#12979) ----------------------
+
+
+def _pooled(status: int, body: dict) -> tuple[MagicMock, list]:
+    """A stand-in for the pooled client: records each tracked request and answers it."""
+    calls: list = []
+    response = MagicMock(status=status, json=AsyncMock(return_value=body))
+
+    @asynccontextmanager
+    async def tracked_request(method, url, **kwargs):
+        calls.append((method, url, kwargs))
+        yield response
+
+    return MagicMock(tracked_request=tracked_request), calls
+
+
+async def test_the_slm_call_carries_the_key_timeout_and_policy_on_this_request_only(monkeypatch) -> None:
+    monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", "k" * 32)
+    client, calls = _pooled(200, {"deleted": True})
+    with patch.object(action, "get_http_client", return_value=client):
+        assert await action._delete_in_slm("node-a", "approval-1") is True
+    ((method, url, kwargs),) = calls
+    assert method == "DELETE" and url.startswith(action.slm_direct_url()) and "node-a" in url
+    assert kwargs["headers"] == action.node_proxy.internal_headers() and "k" * 32 in kwargs["headers"].values()
+    assert kwargs["params"] == {action.APPROVAL_QUERY: "approval-1"}
+    assert kwargs["timeout"].total >= action.node_proxy.node_timeout()
+    assert kwargs["allow_redirects"] is False and kwargs["guard_egress"] is EGRESS_POLICY
+
+
+async def test_a_refusing_slm_is_raised(monkeypatch) -> None:
+    monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", "k" * 32)
+    client, _ = _pooled(500, {})
+    with patch.object(action, "get_http_client", return_value=client), pytest.raises(RuntimeError, match="HTTP 500"):
+        await action._delete_in_slm("node-a", "approval-1")

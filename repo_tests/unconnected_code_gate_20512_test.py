@@ -219,7 +219,7 @@ def _frozen_keys() -> set[str]:
 
 def _additions_beyond_the_base(current: dict[str, str], base: str, frozen: set[str]) -> list[str]:
     """Baseline keys absent from *base* that the frozen re-measure does not name. The issue an entry links never matters."""
-    old_keys = uc.parse_baseline(base)
+    old_keys = uc.with_moves(uc.parse_baseline(base), repo_root())
     return sorted(k for k in current if k not in old_keys and k.rstrip() not in frozen)
 
 
@@ -309,7 +309,7 @@ def test_the_baseline_states_what_it_cannot_see() -> None:
 
 _MODULE = {"autobot-backend/pkg/planted.py": "VALUE = 1\n"}
 #: A package's own declaration that its module fills a connection point (#23842).
-_DECLARED = {"autobot-backend/pkg/connection_points.json": '{"planted.point": "pkg.planted:VALUE"}\n'}
+_DECLARED = {"autobot-backend/pkg/plugin.json": '{"provides": {"planted.point": {"target": "pkg.planted:VALUE"}}}\n'}
 _HOOK = {"autobot-backend/api/planted_hook.py": _ROUTER.format(prefix="webhooks", verb="post", path="planted")}
 _QUEUE = {"autobot-backend/services/planted_queue.py": 'async def put(r, x):\n    await r.lpush("planted:work", x)\n'}
 #: A class that runs one Lua command on the key its method is given.
@@ -400,6 +400,18 @@ def test_a_role_file_needs_both_its_deploying_task_and_its_importing_template(tm
     assert _fired(tmp_path, {**module, **template}) == alone
 
 
+def test_a_deployed_module_needs_its_task_file_and_a_script_beside_it(tmp_path: Path) -> None:
+    base = "autobot-slm-backend/ansible/_shared"
+    main = 'if __name__ == "__main__":\n    pass\n'
+    module = {f"{base}/files/planted.py": "VALUE = 1\n", f"{base}/files/stray.py": "VALUE = 2\n"}
+    script = {f"{base}/files/run.py": f"import planted\n{main}"}
+    task = {f"{base}/tasks/send.yml": "loop:\n  - planted.py\n  - stray.py\n  - run.py\n"}
+    stray, planted = (f"module:{base}/files/{n}.py" for n in ("stray", "planted"))
+    assert _fired(tmp_path, {**module, **script, **task}) == {stray}
+    assert _fired(tmp_path, {**module, **script}) == {stray, planted}
+    assert _fired(tmp_path, {**module, **task}) == {stray, planted}
+
+
 @pytest.mark.parametrize(
     ("label", "files", "decoy", "kind"),
     [
@@ -414,7 +426,7 @@ def test_a_role_file_needs_both_its_deploying_task_and_its_importing_template(tm
             "a declaration by another package",
             _MODULE,
             {
-                "autobot-backend/other/connection_points.json": _DECLARED["autobot-backend/pkg/connection_points.json"],
+                "autobot-backend/other/plugin.json": _DECLARED["autobot-backend/pkg/plugin.json"],
                 "scripts/use.py": 'P = "planted.point"\n',
             },
             "module:",

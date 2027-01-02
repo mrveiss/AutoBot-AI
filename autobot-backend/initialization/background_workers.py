@@ -127,12 +127,26 @@ async def start_background_workers(app: FastAPI) -> None:
 
     await start_conversation_file_cleanup_scheduler(app)
     await adopt_chat_shares()
+    start_skill_approval_copy(app)
     from initialization.code_graph_backfill import start_code_graph_backfill
 
     start_code_graph_backfill(app)  # #21010: refill the per-source graph
     from initialization.ivfpq_warmup import start_ivfpq_build
 
     start_ivfpq_build(app)  # #23426: the one place the IVFPQ indexes are built, paged and persisted
+    start_realtime_call_sweeper(app)
+
+
+def start_realtime_call_sweeper(app: FastAPI) -> None:
+    """Start the loop that ends realtime voice calls at their time limit; every worker runs one."""
+    try:
+        from services.voice_realtime_calls import get_voice_realtime_calls
+
+        app.state.realtime_call_sweeper_task = asyncio.create_task(
+            get_voice_realtime_calls().run(), name="realtime-call-sweeper"
+        )
+    except Exception:
+        logger.exception("Realtime call sweeper NOT started; calls are not ended at their time limit by this worker")
 
 
 async def adopt_chat_shares() -> None:
@@ -147,6 +161,26 @@ async def adopt_chat_shares() -> None:
         await adopt_redis_shares(await get_redis_client(async_client=True, database="main"))
     except Exception:
         logger.exception("Chat share adoption deferred to first use; old Redis-only shares keep their TTL until then")
+
+
+def start_skill_approval_copy(app: FastAPI) -> None:
+    """Run the copy of older skill approvals beside the start, which does not wait for it."""
+    app.state.skill_approval_copy_task = asyncio.create_task(
+        copy_skill_approvals_into_record(), name="skill-approval-copy"
+    )
+
+
+async def copy_skill_approvals_into_record() -> None:
+    """Copy older pending skill approvals into the approval record (#13421).
+
+    Non-fatal, and safe to repeat: a row that could not be copied is tried again at the next start.
+    """
+    try:
+        from skills.approval_rows import copy_pending_skill_approvals
+
+        await copy_pending_skill_approvals()
+    except Exception:
+        logger.exception("Pending skill approvals were not copied into the approval record; tried again next start")
 
 
 async def start_schedule_reconciler(app: FastAPI) -> None:
@@ -179,6 +213,7 @@ async def start_telegram_poller(app: FastAPI) -> None:
 __all__ = [
     "start_background_workers",
     "start_doc_sync_queue_worker",
+    "start_realtime_call_sweeper",
     "start_schedule_reconciler",
     "start_telegram_poller",
     "start_vector_reconciler",

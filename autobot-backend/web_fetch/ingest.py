@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from autobot_shared.log_url import url_without_query
 from autobot_shared.logging_manager import get_logger
+from knowledge.source_file import WEB_ENTRY_PREFIX
 
 logger = get_logger(__name__)
 
@@ -43,7 +44,8 @@ async def ingest_markdown(
         title:    Optional page title for metadata enrichment.
 
     Returns:
-        True when at least one chunk was successfully stored, False otherwise
+        True when at least one chunk was stored and neither the model nor the store
+        refused a piece for another reason than its length; False otherwise
         (also when the content firewall refused the text).
 
     The function is intentionally fire-and-continue: any ChromaDB errors are
@@ -172,7 +174,7 @@ def _url_to_rel_path(url: str) -> str:
     parsed = urlparse(url)
     host = parsed.netloc or "unknown"
     path = (parsed.path or "").strip("/") or "index"
-    return f"web/{host}/{path}"
+    return f"{WEB_ENTRY_PREFIX}{host}/{path}"
 
 
 def _prepend_title(markdown: str, title: str) -> str:

@@ -51,29 +51,49 @@ def stale_access(written: bool, fact_id: str, update: Dict[str, Any]) -> Optiona
     return {"status": "error", "message": _STALE_MESSAGE, "fact_id": fact_id, "search_stale": True}
 
 
+#: Said with ``search_stale`` when a change is saved and what search reads could not be brought up to date.
+SEARCH_BEHIND = "Saved; search has not been updated yet."
+
+
+def saved_but_behind(fact_id: str, update: Dict[str, Any]) -> Dict[str, Any]:
+    """``update_fact``'s answer when a step after the save failed: :func:`stale_access`'s, where access was sent."""
+    behind = {"status": "error", "message": SEARCH_BEHIND, "fact_id": fact_id, "search_stale": True}
+    return stale_access(False, fact_id, update) or behind
+
+
+def _done_but_behind(fact_id: str, update: Dict[str, Any]) -> Dict[str, Any]:
+    """The update is done and a vector write did not take: ``success`` with ``search_stale``, :func:`stale_access`'s
+    error instead where access was sent."""
+    done = {"status": "success", "fact_id": fact_id, "action": "updated"}
+    return stale_access(False, fact_id, update) or {**done, "search_stale": True, "message": SEARCH_BEHIND}
+
+
 async def carry_update_to_vectors(
     kb: Any, fact_id: str, content: Optional[str], metadata: Dict[str, Any], update: Optional[Dict[str, Any]]
 ) -> Optional[Dict[str, Any]]:
-    """Write a fact's update to its vector rows; the :func:`stale_access` error if search is left behind.
+    """Write a fact's update to its vector rows; the answer that says so if search is left behind, else ``None``.
 
     *content* is the new text (``None``: unchanged, so nothing is re-embedded), *metadata* the fact's whole
-    metadata after the merge, *update* what the caller sent.
+    metadata after the merge, *update* what the caller sent. A new text whose vector was not written is a success
+    that says ``search_stale``: the text is stored, and search does not find it yet.
     """
+    unfound = {"status": "success", "fact_id": fact_id, "action": "updated", "search_stale": True}
     if not kb.vector_store:
-        return None
+        return None if content is None else unfound
     if content is not None:
         try:
-            await kb._revectorize_fact(fact_id, content, metadata)
+            # False: the old vector is gone and no new one was written (#24336)
+            return None if await kb._revectorize_fact(fact_id, content, metadata) else unfound
         except Exception:
             if stale := stale_access(False, fact_id, update or {}):
                 logger.warning("Fact %s could not be re-vectorized; search is left behind", fact_id, exc_info=True)
                 return stale
             raise
-        return None
     if update is None:
         return None
     # #12623: content unchanged, metadata changed -- a filtered search only sees it on the rows.
-    return stale_access(await kb._sync_fact_metadata_in_chromadb(fact_id, metadata), fact_id, update)
+    written = await kb._sync_fact_metadata_in_chromadb(fact_id, metadata)
+    return _done_but_behind(fact_id, update) if written is False else None
 
 
 def _with_node_copy(row: Dict[str, Any], changes: Dict[str, Any]) -> Dict[str, Any]:

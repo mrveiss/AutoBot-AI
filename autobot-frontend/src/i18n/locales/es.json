@@ -674,10 +674,10 @@
     "reset": "Restablecer los valores predeterminados",
     "appearanceDesc": "Personalice la apariencia de su espacio de trabajo",
     "voiceDesc": "Configurar voz de texto a voz y perfiles de voz",
-    "languageDesc": "Elija su idioma preferido para la interfaz y las respuestas de IA",
+    "languageDesc": "Elija su idioma preferido para la interfaz y las conversaciones de voz",
     "languageTitle": "Preferencias de idioma",
     "languageSelect": "Idioma de la interfaz",
-    "languageHint": "Seleccione su idioma preferido. La interfaz cambiará inmediatamente si hay traducciones disponibles. Las respuestas de la IA también utilizarán este lenguaje.",
+    "languageHint": "Seleccione su idioma preferido. La interfaz cambia de inmediato y la elección se guarda en su cuenta. En las conversaciones de voz, excepto en el modo en tiempo real, se pide al asistente que responda en este idioma. El chat escrito sigue el idioma definido en la personalidad del asistente.",
     "languageChanged": "Idioma actualizado exitosamente",
     "languageChangeFailed": "No se pudo actualizar el idioma",
     "apiKeys": {
@@ -818,6 +818,8 @@
     "confirmDeleteVoice": "¿Eliminar la voz \"{name}\"?",
     "languageVoicesActive": "Voces específicas del idioma {count} configuradas",
     "confirmDeleteVoiceTitle": "Eliminar perfil de voz",
+    "voiceNotOffered": "Esa voz no está disponible para usted, así que se usa la voz predeterminada.",
+    "speechNotPermitted": "Su cuenta no tiene permiso para usar la voz.",
     "tapToEnableAudio": "Toca en cualquier lugar para habilitar la reproducción de audio",
     "speech": {
       "url": "un enlace",
@@ -1103,7 +1105,12 @@
         "dryViolation": "Violación SECO",
         "semanticPatternMatches": "Coincidencias de patrones semánticos",
         "aiDetected": "IA detectada",
-        "noData": "No hay datos de análisis entre idiomas. Haga clic en Análisis completo para analizar."
+        "noData": "No hay datos de análisis entre idiomas. Haga clic en Análisis completo para analizar.",
+        "scanFailed": "El análisis entre lenguajes ha fallado.",
+        "scanLost": "No se conoce el estado del análisis entre lenguajes: no se pudo encontrar ni leer su estado. Puede que siga en ejecución.",
+        "scanUnfinished": "El último análisis entre lenguajes no terminó. Se detuvo o se perdió.",
+        "incomplete": "La comparación semántica está incompleta: {reasons}",
+        "sectionUnread": "No se pudo leer «{section}»."
       },
       "bugPrediction": {
         "title": "Análisis de predicción de errores",
@@ -1550,7 +1557,9 @@
         "cancel": "Cancelar",
         "saving": "Guardando...",
         "namePlaceholder": "Introducir nombre de fuente",
-        "branchPlaceholder": "Introducir rama"
+        "branchPlaceholder": "Introducir rama",
+        "credentialRefused": "La credencial seleccionada no se puede usar para esta fuente.",
+        "saveFailed": "Error al guardar: {error}"
       }
     },
     "codeGeneration": {
@@ -2189,7 +2198,9 @@
   "knowledge": {
     "mcpResources": {
       "noContent": "No hay contenido disponible",
-      "readFailed": "No se pudo cargar el contenido del recurso."
+      "readFailed": "No se pudo cargar el contenido del recurso.",
+      "changed": "Es posible que este recurso haya cambiado desde que lo abrió.",
+      "reload": "Volver a cargar"
     },
     "title": "Base de conocimientos",
     "upload": {
@@ -2722,7 +2733,36 @@
       },
       "reasonUnknown": "motivo no informado"
     },
+    "projectionRepair": {
+      "title": "Reconstruir las entradas de hechos",
+      "description": "Añade desde la base de datos las entradas de búsqueda, listas y vectores que falten de los hechos guardados y corrige los contadores. El texto y los metadatos guardados no cambian y no se elimina nada.",
+      "start": "Reconstruir",
+      "alreadyRunning": "Ya hay una reconstrucción en curso.",
+      "requestFailed": "No se pudo ejecutar la reconstrucción.",
+      "restored": "Hechos procesados: {count}",
+      "failed": "Hechos que no se pudieron restaurar: {count}",
+      "counters": {
+        "consistent": "Los contadores ya eran correctos.",
+        "corrected": "Los contadores se corrigieron.",
+        "unchecked": "No se pudieron comprobar los contadores."
+      },
+      "notRestored": "No se puede restaurar desde la base de datos:",
+      "kinds": {
+        "category_membership": "La categoría en la que se puso un hecho",
+        "access_lists": "Listas del propietario, compartidos, organización y grupos"
+      }
+    },
     "connectors": {
+      "history": {
+        "title": "Historial de sincronización",
+        "running": "En curso",
+        "sources": "{done} / {total} fuentes",
+        "failedSources": "Con fallo: {count}",
+        "errorCount": "Errores: {count}",
+        "warningCount": "Advertencias: {count}",
+        "errorsHeading": "Errores",
+        "warningsHeading": "Advertencias"
+      },
       "syncNotStarted": "The sync didn't start. This connector may already be syncing; try again when it finishes.",
       "title": "Conectores de fuentes",
       "addConnector": "Añadir conector",
@@ -3103,6 +3143,18 @@
     },
     "chromaExplorer": {
       "subtitle": "Explorar y buscar colecciones de vectores"
+    },
+    "healthSummary": {
+      "qualityScore": "Puntuación de calidad",
+      "warnings": "Advertencias",
+      "unavailable": "No disponible",
+      "notAssessed": "Sin evaluar",
+      "warningsTip": "Hechos que requieren atención: no se sirven, sin vectorizar, desactualizados, sin su fuente o duplicados. Cada uno cuenta una vez.",
+      "quarantinedTip": "En cuarentena, contados aparte: {count}."
+    },
+    "qualityScore": {
+      "title": "Puntuación de calidad: {score}%",
+      "notAssessed": "Sin evaluar"
     }
   },
   "workflow": {
@@ -5608,7 +5660,8 @@
       "detachError": "No se pudo desvincular el repositorio.",
       "syncError": "No se pudo iniciar la sincronización.",
       "syncSuccess": "Sincronización iniciada.",
-      "copyClonePath": "Copiar ruta del espacio de trabajo"
+      "copyClonePath": "Copiar ruta del espacio de trabajo",
+      "credentialRefused": "La credencial seleccionada no se puede usar para esta fuente."
     },
     "lifecycle": {
       "active": "Activo",
@@ -6269,6 +6322,16 @@
       "empty": "Aún no hay grabaciones.",
       "emptyHint": "Suba un archivo de audio o vídeo para empezar a transcribir.",
       "viewTranscript": "Ver transcripción",
+      "progress": {
+        "label": "Progreso del procesamiento",
+        "percent": "{percent} %",
+        "stage": {
+          "reading": "Leyendo el audio",
+          "separating": "Separando hablantes",
+          "transcribing": "Transcribiendo",
+          "saving": "Guardando"
+        }
+      },
       "status": {
         "pending": "Pendiente",
         "processing": "Procesando",
@@ -6536,6 +6599,13 @@
     },
     "requester": {
       "named": "{id} (se identifica como: {name})"
+    }
+  },
+  "autoResearch": {
+    "errors": {
+      "decisionClosed": "Esta solicitud caducó o ya se decidió. La lista se ha actualizado.",
+      "decisionRefused": "No tienes permiso para decidir esta solicitud.",
+      "decisionFailed": "No se pudo registrar la decisión."
     }
   }
 }

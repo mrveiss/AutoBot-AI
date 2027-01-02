@@ -40,7 +40,7 @@ class PersistStrategy(Enum):
     """Controls which storage backend(s) receive the event."""
 
     MEMORY = "memory"  # LiveEventManager only: the channel's connected clients
-    BOTH = "both"  # EventManager and LiveEventManager: in-process listeners and the channel's clients
+    BOTH = "both"  # EventManager and LiveEventManager: persistence hook, in-process listeners, the channel's clients
     REDIS = "redis"  # LiveEventManager, durable: the channel's clients and its Redis replay window
 
 
@@ -92,6 +92,14 @@ class EventBus:
         """Unsubscribe a WebSocket client from a channel."""
         await get_live_event_manager().unsubscribe(ws, channel)
 
+    def hold_ws(self, ws: WebSocket, channel: str) -> None:
+        """Hold back a channel's live events for a client that is about to replay it (#24508)."""
+        get_live_event_manager().hold(ws, channel)
+
+    def release_ws(self, ws: WebSocket, channel: str, floor: int, replayed: list) -> None:
+        """End :meth:`hold_ws`; *replayed* is what was sent, *floor* the number the client already had."""
+        get_live_event_manager().release(ws, channel, floor, replayed)
+
     async def remove_client(self, ws: WebSocket) -> None:
         """Remove a disconnected client from all LiveEventManager channels."""
         await get_live_event_manager().remove_client(ws)
@@ -103,16 +111,6 @@ class EventBus:
     def unsubscribe(self, event_type: str, listener: Callable[[Dict[str, Any]], Awaitable[None]]) -> None:
         """Unsubscribe a listener from EventManager events."""
         get_event_manager().unsubscribe(event_type, listener)
-
-    def register_ws_broadcast(
-        self, callback: Callable[[Dict[str, Any]], Awaitable[None]], close: Callable[..., Awaitable[None]] | None = None
-    ) -> None:
-        """Register one connection's broadcast callback (#14814); *close* runs when it is dropped (#23255)."""
-        get_event_manager().register_websocket_broadcast(callback, close)
-
-    def unregister_ws_broadcast(self, callback: Callable[[Dict[str, Any]], Awaitable[None]]) -> None:
-        """Unregister one connection's broadcast callback, leaving others intact (#14814)."""
-        get_event_manager().unregister_websocket_broadcast(callback)
 
     def register_persistence_hook(self, hook: Callable[[Dict[str, Any]], Awaitable[None]] | None) -> None:
         """Register the hook that durably records every published event (#14814)."""

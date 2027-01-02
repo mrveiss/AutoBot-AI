@@ -39,12 +39,14 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from autobot_shared.env_utils import env_flag
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.singleton_factory import SHUTDOWN_SETUP_WAIT_SECONDS, async_lazy_singleton
 from autobot_shared.workflow import ExecutionStrategy
 from config.manager import get_config_manager as _get_config_manager
 from constants.threshold_constants import LLMDefaults, TimingConstants
 from diagnostics import get_performance_diagnostics
 from events.bus import PersistStrategy
 from events.bus import publish_event as _publish_event
+from llm_shared.models import THINK_OFF_IF_CAPABLE
 from memory import LongTermMemoryManager
 
 # Issue #5040 / #10666 B3: multi-agent imports (consolidated into orchestration)
@@ -394,8 +396,11 @@ class Orchestrator(_DeprecatedRequestMixin):
                 model_name=model_name,
                 max_tokens=LLMDefaults.MINIMAL_MAX_TOKENS,
                 provider_name=OLLAMA_ONLY,  # health-checked just before; a switch must not stop startup (#23730)
+                metadata={THINK_OFF_IF_CAPABLE: True},  # the few probe tokens are for the answer, not reasoning
+                use_cache=False,  # the model must answer now, not an earlier start's stored reply
             )
-            return not response.error and bool(response.content)
+            # Cut at the token limit before any text: the model ran (some cannot switch thinking off).
+            return not response.error and (bool(response.content) or response.finish_reason == "length")
         except Exception as e:
             logger.debug("Model test failed for %s: %s", model_name, e)
             return False
@@ -405,9 +410,7 @@ class Orchestrator(_DeprecatedRequestMixin):
             logger.info("✅ Orchestrator model '%s' is working", self.config.orchestrator_llm_model)
             return
         logger.warning("⚠️ Orchestrator model '%s' test failed", self.config.orchestrator_llm_model)
-        # #13162: was the module-level singleton, which silently ignored an
-        # injected ConfigManager — the fallback model came from global config
-        # even when the caller supplied its own.
+        # The injected ConfigManager's default, not the global one (#13162).
         fallback_model = self.config_manager.get_default_llm_model()
         if await self._validate_llm_model(fallback_model):
             logger.info("✅ Using fallback model: %s", fallback_model)
@@ -423,10 +426,7 @@ class Orchestrator(_DeprecatedRequestMixin):
                 self.memory_manager.initialize(),
                 self.agent_manager.initialize(),
             )
-            # is_provider_healthy returns (is_healthy, error_message_or_None);
-            # tuple is always truthy, so the prior `if not <tuple>:` guard
-            # never fired and ollama-down failures fell through to the
-            # less-specific model validation step.
+            # Returns (is_healthy, error_or_None): unpack it, the tuple itself is always truthy.
             ollama_connected, ollama_error = await self.llm_service.is_provider_healthy(provider_name="ollama")
             if not ollama_connected:
                 raise Exception(f"Failed to connect to Ollama: {ollama_error or 'unknown error'}")
@@ -1029,36 +1029,36 @@ class Orchestrator(_DeprecatedRequestMixin):
 # ============================================================================
 
 
-async def create_and_execute_workflow(goal: str, context: Dict[str, Any] | None = None) -> Dict[str, Any]:
-    """Create and execute a multi-agent workflow plan.
-
-    Issue #5040: Replaces enhanced_orchestration.create_and_execute_workflow.
-    """
+async def create_and_execute_workflow(
+    goal: str, context: Dict[str, Any] | None = None, max_parallel_tasks: int | None = None
+) -> Dict[str, Any]:
+    """Create and execute a multi-agent workflow plan (#5040); *max_parallel_tasks* is this run's own (#24510)."""
     orch = get_orchestrator_sync()
     plan = await orch.create_workflow_plan(goal, context)
+    plan.metadata["max_parallel_tasks"] = max_parallel_tasks
     return await orch.execute_workflow(plan)
 
 
 _orchestrator_instance = None
-_orchestrator_lock = asyncio.Lock()
 
 
-async def get_orchestrator() -> Orchestrator:
-    global _orchestrator_instance
-    if _orchestrator_instance is None:
-        async with _orchestrator_lock:
-            if _orchestrator_instance is None:
-                _orchestrator_instance = Orchestrator()
-                await _orchestrator_instance.initialize()
-    return _orchestrator_instance
+async def _initialized_orchestrator() -> Orchestrator:
+    """The shared instance, initialised; the sync accessor may have built it already (#24257)."""
+    orchestrator = get_orchestrator_sync()
+    await orchestrator.initialize()
+    return orchestrator
+
+
+get_orchestrator = async_lazy_singleton(_initialized_orchestrator)
 
 
 async def shutdown_orchestrator():
     global _orchestrator_instance
-    async with _orchestrator_lock:
-        if _orchestrator_instance:
-            await _orchestrator_instance.shutdown()
-            _orchestrator_instance = None
+    await get_orchestrator.drain(SHUTDOWN_SETUP_WAIT_SECONDS)  # a set-up under way would subscribe after this
+    if _orchestrator_instance:
+        await _orchestrator_instance.shutdown()
+        _orchestrator_instance = None
+    await get_orchestrator.reset()
 
 
 _sync_instance_lock = __import__("threading").Lock()
@@ -1067,8 +1067,7 @@ _sync_instance_lock = __import__("threading").Lock()
 def get_orchestrator_sync() -> Orchestrator:
     """Return the shared Orchestrator singleton (sync-safe).
 
-    Issue #3393: sync accessor.  Use async get_orchestrator() when inside an
-    async context and the fully-initialised instance is needed.
+    Issue #3393: in async code that needs it initialised, use get_orchestrator().
     """
     global _orchestrator_instance
     if _orchestrator_instance is None:

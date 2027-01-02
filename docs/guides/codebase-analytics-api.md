@@ -1339,6 +1339,20 @@ Clear all codebase analytics data from Redis.
 }
 ```
 
+### Cross-language analysis (a background task)
+
+All under `/api/analytics/codebase/cross-language`, all with `?source_id=`.
+
+| Route | Answer |
+|-------|--------|
+| `POST /analyze` | `{"status": "running", "task_id": ..., "already_running": false}` at once. While a run of the source is going, its task id comes back with `already_running: true`. |
+| `GET /status/{task_id}` | `running` (`stage`: `queued` or `analyzing`), `completed` (the results are read through the other routes), `failed` (a fixed sentence; `reason: "timeout"` when it ran out of time) or `unknown` (never existed, expired, another source's, or its process died). |
+| `GET /summary` | The last successful analysis, and `running_task_id` when one is going. |
+
+The analysis runs on the Celery `analytics` queue. One run may take up to `AUTOBOT_CROSS_LANGUAGE_TIMEOUT_SECONDS` (1 hour). A task that waits longer than `AUTOBOT_CROSS_LANGUAGE_QUEUE_SECONDS` (1 hour) for a worker is discarded and does not run. The semantic comparison has its own limit, `AUTOBOT_CROSS_LANGUAGE_SEMANTIC_SECONDS` (half the run limit, at most three quarters of it); past it the run completes with the other findings and names the step in `incomplete`. A successful result stays readable for `AUTOBOT_CROSS_LANGUAGE_RESULT_SECONDS` (24 hours), and never longer than Celery keeps task results.
+
+The summary route also returns `last_run_problem`: `failed`, `timed_out`, `unfinished` (the run noted no end and is no longer running) or `null`. It is `null` while a run is going and after a newer success.
+
 ---
 
 ## 7. Code Source Registry
@@ -1410,7 +1424,7 @@ Register a new code source. GitHub sources are auto-synced on creation.
 | `source_type` | string | yes | `"github"` or `"local"` |
 | `repo` | string | yes | GitHub `owner/repo` or local absolute path |
 | `branch` | string | no | Branch to clone (default: `main`) |
-| `credential_id` | string | no | Secrets manager ID for auth token |
+| `credential_id` | string | no | Secrets manager ID of a `token` or `api_key` entry the caller may read; checked before it is stored (#24471) |
 | `access` | string | no | `"private"` or `"shared"` |
 
 ### GET /sources/{source_id}
@@ -1420,6 +1434,8 @@ Retrieve a single source by ID.
 ### PUT /sources/{source_id}
 
 Update an existing source. Accepts `name`, `branch`, `credential_id`, `access`.
+
+A new `credential_id` that does not pass the check is answered with `400` and the code `source_credential_refused`, on this route and on `POST /sources`.
 
 ### DELETE /sources/{source_id}
 
@@ -2081,7 +2097,7 @@ ChromaDB operations from the main FastAPI process. This prevents SIGSEGV
 crashes that occur when ChromaDB's C++ internals run in a forked process.
 
 Key configuration:
-- **Hard timeout:** 30 minutes (`_SUBPROCESS_HARD_TIMEOUT`)
+- **Hard timeout:** the absolute maximum of one run, 24 hours by default (`AUTOBOT_INDEXING_HARD_TIMEOUT`)
 - **Progress timeout:** 5 minutes without progress = stale
   (`_SUBPROCESS_PROGRESS_TIMEOUT`)
 - **Watchdog interval:** 30 seconds (`_SUBPROCESS_WATCHDOG_INTERVAL`)

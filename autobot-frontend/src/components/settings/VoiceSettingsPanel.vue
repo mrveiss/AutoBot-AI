@@ -77,13 +77,13 @@ VoiceSettingsPanel.vue - Voice profile selection and management (#1054)
           {{ voice.builtin ? $t('voice.builtIn') : $t('voice.custom') }}
         </span>
         <span
-          v-if="!voice.builtin && !voice.consent"
+          v-if="userStore.isAdmin && !voice.builtin && !voice.consent"
           class="voice-badge bg-[var(--color-warning-bg)] text-autobot-warning"
         >
           {{ $t('voice.consent.notRecorded') }}
         </span>
         <button
-          v-if="!voice.builtin"
+          v-if="userStore.isAdmin && !voice.builtin"
           class="delete-btn"
           :title="$t('voice.deleteVoice')"
           @click.prevent="handleDelete(voice.id, voice.name)"
@@ -113,8 +113,8 @@ VoiceSettingsPanel.vue - Voice profile selection and management (#1054)
     <div v-if="errorKey" class="error-msg" role="alert">{{ $t(errorKey) }}</div>
     <div v-else-if="error" class="error-msg" role="alert">{{ error }}</div>
 
-    <!-- Add Voice -->
-    <div class="add-voice-section">
+    <!-- Add Voice: an administrator's (#24385) -->
+    <div v-if="userStore.isAdmin" class="add-voice-section">
       <button class="add-voice-btn" @click="showAddDialog = true">
         <Icon name="plus" /> {{ $t('voice.addVoiceProfile') }}
       </button>
@@ -171,6 +171,7 @@ VoiceSettingsPanel.vue - Voice profile selection and management (#1054)
           </template>
           <p :id="consentHintId" class="mb-0 mt-[var(--spacing-xs)] text-xs text-autobot-text-tertiary">{{ $t('voice.consent.hint') }}</p>
         </fieldset>
+        <VoiceCloneTryOut :audio="audioFile" :filename="audioFileName" :consent="consent" />
         <div class="dialog-actions">
           <button class="cancel-btn" @click="closeDialog">{{ $t('common.cancel') }}</button>
           <button
@@ -189,10 +190,12 @@ VoiceSettingsPanel.vue - Voice profile selection and management (#1054)
 <script setup lang="ts">
 import Icon from '@/components/ui/Icon.vue'
 import VoiceBundleInfo from '@/views/voice/VoiceBundleInfo.vue'
+import VoiceCloneTryOut from '@/components/settings/VoiceCloneTryOut.vue'
 import { ref, computed, onMounted, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useVoiceProfiles, type ConsentAttestation } from '@/composables/useVoiceProfiles'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
+import { useUserStore } from '@/stores/useUserStore'
 import { createLogger } from '@/utils/debugUtils'
 import { recordingName } from '@/utils/recordingName'
 import { browserSpeechChosen, setBrowserSpeechChosen } from '@/composables/browserSpeech'
@@ -201,6 +204,7 @@ import { micAudioProcessing, openMicStream, setMicAudioProcessing } from '@/comp
 const logger = createLogger('VoiceSettingsPanel')
 const { t } = useI18n()
 const { confirm } = useConfirmDialog()
+const userStore = useUserStore()
 
 const {
   voices,

@@ -56,9 +56,8 @@ register_env_var(
         type=int,
         default=5000,
         description=(
-            "Maximum duplicate clusters a scan RETURNS (0 = unlimited). The count and the "
-            "statistics always describe every cluster found; the analysis reports "
-            "`truncated` when the list is shorter (#18067)."
+            "Maximum duplicate clusters a scan RETURNS (0 = unlimited). The count and the statistics always "
+            "describe every cluster found; the analysis reports `truncated` when the list is shorter (#18067)."
         ),
         component="backend",
     )
@@ -71,7 +70,7 @@ register_env_var(
         name="AUTOBOT_INDEXING_ABANDON_GRACE_SECONDS",
         type=int,
         default=300,
-        description="Seconds past the hard timeout before a still-running indexing run reads as abandoned.",
+        description="Slack past the progress window or the hard timeout before a running indexing run reads as gone.",
         component="analytics",
         range=(30, 86400),
     )
@@ -81,8 +80,8 @@ register_env_var(
     EnvVarSpec(
         name="AUTOBOT_INDEXING_HARD_TIMEOUT",
         type=int,
-        default=1800,
-        description="Seconds a codebase indexing subprocess may run in total before it is killed.",
+        default=86400,
+        description="Absolute maximum of one indexing run, in seconds; a run that stops reporting ends long before.",
         component="analytics",
         range=(60, 86400),
     )
@@ -107,6 +106,17 @@ register_env_var(
         description="Seconds between the indexing watchdog's progress checks.",
         component="analytics",
         range=(1, 300),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_INDEXING_MIN_WRITE_RATE",
+        type=int,
+        default=5,
+        description="Slowest vector-store write speed, in items per second, one indexing write is sized for (#18055).",
+        component="analytics",
+        range=(1, 10000),
     )
 )
 
@@ -242,6 +252,20 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_VOICE_REALTIME_CALL_SWEEP_SECONDS",
+        type=float,
+        default=5.0,
+        description=(
+            "How often each backend worker looks for realtime voice calls that have reached their time limit and "
+            "ends them (voice_realtime_calls.py)."
+        ),
+        component="voice",
+        range=(1.0, 60.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_CODE_INTEL_ANALYSIS_TTL_SECONDS",
         type=int,
         default=2592000,
@@ -289,9 +313,8 @@ register_env_var(
         type=int,
         default=256,
         description=(
-            "Longest filename (characters) a code-intelligence analysis request may carry; never below 6, "
-            "the length of the stored name inline "
-            "(code_intelligence_analysis_store.py, #18748)."
+            "Longest filename (characters) a code-intelligence analysis request may carry; never below 6, the "
+            "length of the stored name inline (code_intelligence_analysis_store.py, #18748)."
         ),
         component="analytics",
         range=(6, 1024),
@@ -505,5 +528,73 @@ register_env_var(
         description="Seconds a per-root anti-pattern report is kept; matches the debt result lifetime (#22359).",
         component="backend",
         range=(1, 31104000),
+    )
+)
+
+# --- cross-language analysis run (#22612) -------------------------------------
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CROSS_LANGUAGE_LEASE_SECONDS",
+        type=int,
+        default=120,
+        description="Seconds a running cross-language analysis keeps its source after its last renewal.",
+        component="analytics",
+        range=(20, 3600),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CROSS_LANGUAGE_TIMEOUT_SECONDS",
+        type=int,
+        default=3600,
+        description="Longest one cross-language analysis may run (scan and model calls) before it fails as timed out.",
+        component="analytics",
+        range=(60, 21600),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CROSS_LANGUAGE_QUEUE_SECONDS",
+        type=int,
+        default=3600,
+        description="Seconds a cross-language analysis may wait for a Celery worker before it counts as lost.",
+        component="analytics",
+        range=(60, 86400),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CROSS_LANGUAGE_SEMANTIC_SECONDS",
+        type=int,
+        default=1800,
+        description="Longest the semantic comparison may take; default half the run limit, at most three quarters.",
+        component="analytics",
+        range=(10, 16200),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CROSS_LANGUAGE_RESULT_SECONDS",
+        type=int,
+        default=86400,
+        description="Seconds a cross-language result and run outcome are kept; no longer than Celery keeps results.",
+        component="analytics",
+        range=(60, 2592000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODE_ANALYSIS_MAX_FILE_BYTES",
+        type=int,
+        default=1_000_000,
+        description="A larger file is left out of code analyses and counted as left out (#24409).",
+        component="analytics",
+        range=(1_000, 100_000_000),
     )
 )

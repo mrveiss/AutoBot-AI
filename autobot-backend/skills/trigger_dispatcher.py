@@ -100,6 +100,7 @@ async def emit_skill_trigger(event: str, params: Dict[str, Any]) -> List[Dict[st
     guards its own call, since that conversion is the callee's promise, not this
     function's.
     """
+    await get_skill_manager().refresh_state()
     targets = resolve_trigger_targets(event)
     if not targets:
         logger.debug("No enabled skill is dispatchable on trigger '%s'", event)

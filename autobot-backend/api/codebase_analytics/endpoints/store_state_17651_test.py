@@ -111,7 +111,7 @@ async def _problems(collection, **kwargs):
     with (
         patch.object(stats_mod, "get_code_collection", return_value=collection),
         patch.object(stats_mod, "resolve_scan_root", new=AsyncMock(return_value=Path("."))),
-        patch.object(stats_mod, "filter_problems_by_file_existence", side_effect=lambda p, _r: p),
+        patch.object(stats_mod, "filter_problems_by_file_existence", side_effect=lambda p, _r, _v=None: p),
     ):
         return await stats_mod.get_codebase_problems(source_id="s1", **kwargs)
 
@@ -154,7 +154,9 @@ def _opened_path(module, opener, tmp_path):
 
 def test_analytics_store_path_comes_from_the_one_helper(tmp_path):
     """The path is the shared helper's, not a second spelling (#18143, #17651)."""
-    assert _opened_path(analytics_storage, analytics_storage.get_code_collection, tmp_path) == str(tmp_path / "store")
+    assert _opened_path(analytics_storage, lambda: analytics_storage.get_code_collection("src"), tmp_path) == str(
+        tmp_path / "store"
+    )
 
 
 def test_no_analytics_module_spells_the_store_path_itself():

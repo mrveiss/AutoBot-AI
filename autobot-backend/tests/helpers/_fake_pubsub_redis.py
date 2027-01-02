@@ -8,30 +8,26 @@
 the bus's "how many acks to wait for" depends on that number being real.
 """
 
-import asyncio
+from autobot_shared.testkit.fake_pubsub import QueuePubSub
 
 
-class FakePubSub:
+class FakePubSub(QueuePubSub):
     def __init__(self, redis):
+        super().__init__()
         self._redis = redis
-        self._queue = asyncio.Queue()
-        self._channels = []
 
     async def subscribe(self, channel):
-        self._redis.subscribers.setdefault(channel, []).append(self._queue)
-        self._channels.append(channel)
+        self._redis.subscribers.setdefault(channel, []).append(self.queue)
+        await super().subscribe(channel)
 
     async def unsubscribe(self, channel):
         queues = self._redis.subscribers.get(channel, [])
-        if self._queue in queues:
-            queues.remove(self._queue)
-
-    async def listen(self):
-        while True:
-            yield await self._queue.get()
+        if self.queue in queues:
+            queues.remove(self.queue)
+        await super().unsubscribe(channel)
 
     async def aclose(self):
-        for channel in list(self._channels):
+        for channel in list(self.channels):
             await self.unsubscribe(channel)
 
 

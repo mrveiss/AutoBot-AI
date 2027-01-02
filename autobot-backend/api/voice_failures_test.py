@@ -12,10 +12,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.requests import ClientDisconnect
 
-from api.voice import _framed_audio_chunks
 from api.voice import router as voice_router
 from api.voice_failures import SPEECH_UNAVAILABLE_CODE, with_first_chunk
-from auth_middleware import get_current_user
+from api.voice_synthesis import _framed_audio_chunks
+from auth_middleware import check_admin_permission, get_current_user
 from services.tts_client import UNKNOWN_VOICE_DETAIL, TTSClient, TTSVoiceNotFound, TTSWorkerUnavailable
 from services.tts_stream_framing import STREAM_VOICE_NOT_FOUND_CODE, TTSStreamFailed, read_stream_frames
 from testkit.tts_worker_template import render_template
@@ -28,7 +28,7 @@ def _app() -> FastAPI:
     """The voice routes, with the caller let in."""
     app = FastAPI()
     app.include_router(voice_router, prefix="/api/voice")
-    app.dependency_overrides[voice_router.dependencies[0].dependency] = lambda: True
+    app.dependency_overrides[check_admin_permission] = lambda: True
     app.dependency_overrides[get_current_user] = lambda: {"role": "admin"}
     app.state.security_layer = types.SimpleNamespace(check_permission=lambda *_a: True, audit_log=lambda *_a: None)
     return app
@@ -43,7 +43,7 @@ def _post(route: str, error: Exception, data: dict | None = None, files: dict | 
     tts.synthesize.side_effect = error
     tts.stream_or_synthesize.side_effect = _stream
     tts.create_voice.side_effect = error
-    with patch("api.voice.resolve_tts_provider", return_value=tts):
+    with patch("services.speech_output.resolve_tts_provider", return_value=tts):
         client = TestClient(_app(), raise_server_exceptions=False)
         return client.post(f"/api/voice/{route}", data={"text": "hi", "voice_id": "alba", **(data or {})}, files=files)
 
@@ -139,7 +139,7 @@ def test_the_voice_list_route_is_the_coded_503_while_the_service_is_unavailable(
         worker.tracked_request.side_effect = aiohttp.ClientConnectionError(_ERROR_TEXT)
     with (
         patch("services.tts_client.get_http_client", return_value=worker),
-        patch("api.voice.resolve_tts_provider", return_value=TTSClient()),
+        patch("services.speech_output.resolve_tts_provider", return_value=TTSClient()),
     ):
         response = TestClient(_app(), raise_server_exceptions=False).get("/api/voice/voices")
 
@@ -159,7 +159,7 @@ async def test_a_cut_off_frame_is_a_stream_failure():
 
 
 def test_creating_a_voice_while_the_worker_is_down_is_the_coded_503():
-    with patch("api.voice.attested_reference", AsyncMock(return_value=(b"RIFF", {}))):
+    with patch("api.voice_synthesis.attested_reference", AsyncMock(return_value=(b"RIFF", {}))):
         response = _post(
             "voices/create",
             aiohttp.ClientConnectionError(_ERROR_TEXT),
@@ -221,7 +221,7 @@ async def test_an_empty_clip_is_not_framed_as_audio(clips, framed):
 
     tts = create_autospec(TTSClient, instance=True, spec_set=True)
     tts.stream_or_synthesize.side_effect = _stream
-    with patch("api.voice.resolve_tts_provider", return_value=tts):
+    with patch("services.speech_output.resolve_tts_provider", return_value=tts):
         assert [chunk async for chunk in _framed_audio_chunks("hi", "alba", "en")] == framed
 
 
@@ -229,7 +229,7 @@ async def test_an_empty_clip_is_not_framed_as_audio(clips, framed):
 def test_an_address_that_serves_no_speech_routes_is_the_coded_503(stream):
     with (
         patch("services.tts_client.get_http_client", return_value=_worker_answering(404, "Not Found")),
-        patch("api.voice.resolve_tts_provider", return_value=TTSClient()),
+        patch("services.speech_output.resolve_tts_provider", return_value=TTSClient()),
     ):
         client = TestClient(_app(), raise_server_exceptions=False)
         response = client.post("/api/voice/synthesize", data={"text": "hi", "voice_id": "alba", "stream": stream})

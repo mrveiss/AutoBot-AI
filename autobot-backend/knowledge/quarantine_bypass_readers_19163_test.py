@@ -120,13 +120,21 @@ def _tree(rel: str) -> ast.Module:
 
 
 def test_doc_indexer_has_one_writer_whose_metadata_has_no_collection_key():
-    rel = "autobot-backend/services/knowledge/doc_indexer.py"
-    tree = _tree(rel)
+    tree = _tree("autobot-backend/services/knowledge/doc_index_batches.py")
     writes = [n for n in ast.walk(tree) if isinstance(n, ast.Attribute) and n.attr in ("upsert", "add", "update")]
-    on_collection = [n for n in writes if isinstance(n.value, ast.Attribute) and n.value.attr == "_collection"]
+    on_collection = [n for n in writes if isinstance(n.value, ast.Name) and n.value.id == "collection"]
+    service = _tree("autobot-backend/services/knowledge/doc_indexer.py")
+    assert not [
+        n
+        for n in ast.walk(service)
+        if isinstance(n, ast.Attribute)
+        and n.attr in ("upsert", "add")
+        and isinstance(n.value, ast.Attribute)
+        and n.value.attr == "_collection"
+    ]
     assert len(on_collection) == 1
 
-    index_chunk = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_index_chunk")
+    index_chunk = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_piece_for_chunk")
     literal = next(
         n.value
         for n in ast.walk(index_chunk)
@@ -143,9 +151,21 @@ def test_rag_benchmarks_reads_only_in_process_ephemeral_collections():
     openers = ("get_async_default_client", "get_async_chromadb_client", "PersistentClient", "HttpClient", "chromadb.")
     for opener in openers:
         assert opener not in source, f"it opens a store itself: {opener}"
-    caller = (_REPO / "autobot-backend/api/knowledge_rag.py").read_text(encoding="utf-8")
-    assert "run_benchmark_suite(collection," in caller
-    assert "client = chromadb.EphemeralClient()\n    collection = client.create_collection(" in caller
+
+
+def test_the_rag_route_hands_the_benchmark_the_collection_of_an_in_process_client_only():
+    tree = _tree("autobot-backend/api/knowledge_rag.py")
+    by_function = [
+        [(ast.unparse(call.func), call.args) for call in ast.walk(function) if isinstance(call, ast.Call)]
+        for function in tree.body
+        if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef))
+    ]
+    (calls,) = [calls for calls in by_function if "run_benchmark_suite" in [name for name, _ in calls]]
+
+    # Everything in that function that opens a store or takes a collection, by any client or helper.
+    opened = sorted(name for name, _ in calls if "client" in name.rsplit(".", 1)[-1].lower() or "collection" in name)
+    assert opened == ["chromadb.EphemeralClient", "client.create_collection", "collection.add"]
+    assert [ast.unparse(args[0]) for name, args in calls if name == "run_benchmark_suite"] == ["collection"]
 
 
 def test_every_proof_names_an_existing_reader():

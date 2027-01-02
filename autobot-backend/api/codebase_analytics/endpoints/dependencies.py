@@ -8,10 +8,11 @@ Dependency analysis endpoints
 
 import ast
 import asyncio
+import functools
+import threading
 from pathlib import Path
-from typing import Dict, List, Set
+from typing import Dict, List, Set, Tuple
 
-import aiofiles
 from fastapi import APIRouter, Depends
 
 from api.codebase_analytics.task_routes import add_clear_stuck_route
@@ -22,14 +23,17 @@ from api.source_scope import (
     source_scoped_prefix,
 )
 from auth_middleware import get_current_user
-from autobot_shared.code_graph import import_from_targets, module_path_from_rel_path
+from autobot_shared.code_graph import import_from_targets, module_path_from_rel_path, resolve_import_from_module
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.release_info import describe_analyzed_tree
 from tasks.analytics_tasks import run_dependency_analysis
+from utils.cancel_tokens import new_cancel_token, raise_if_cancelled, run_cancellable
 from utils.celery_task_status import known_task_status_or_404, store_latest_task_id
-from utils.chromadb_client import get_all_paginated
+from utils.io_executor import run_in_analytics_executor
 
+from ..import_graph import find_import_loops, iter_import_statements, read_source_tree
+from ..run_marker import read_rows_as_seen
 from ..run_status import with_run_state
 from ..storage import get_code_collection
 from .shared import COMMON_THIRD_PARTY, STDLIB_MODULES, resolve_scan_root, source_python_files
@@ -49,6 +53,18 @@ def _importer_module_path(rel_path: str) -> str:
     return module_path_from_rel_path(rel_path).replace("-", "_")
 
 
+def _reaches_top(node: ast.ImportFrom, module_path: str | None) -> bool:
+    """A relative import that reaches exactly the top of the source, which the shared resolver refuses (#24541)."""
+    return bool(node.level and module_path) and node.level == len(module_path.split("."))
+
+
+def _from_targets(node: ast.ImportFrom, module_path: str | None) -> List[str]:
+    """``import_from_targets``, also for a relative import that reaches the top of the source."""
+    if not _reaches_top(node, module_path):
+        return import_from_targets(node, module_path)
+    return [node.module] if node.module else [a.name for a in node.names if a.name != "*"]
+
+
 def _extract_imports_from_ast(tree: ast.AST, stdlib_modules: set, module_path: str | None = None) -> tuple:
     """Extract import names and external dependencies from AST (Issue #315).
 
@@ -58,15 +74,15 @@ def _extract_imports_from_ast(tree: ast.AST, stdlib_modules: set, module_path: s
     file_imports = []
     external_deps = {}
 
-    for node in ast.walk(tree):
+    for node, _at_load in iter_import_statements(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 module_name = alias.name.split(".")[0]
                 file_imports.append(module_name)
                 if module_name not in stdlib_modules:
                     external_deps[module_name] = external_deps.get(module_name, 0) + 1
-        elif isinstance(node, ast.ImportFrom):
-            for target in import_from_targets(node, module_path):
+        else:
+            for target in _from_targets(node, module_path):
                 module_name = target.split(".")[0]
                 file_imports.append(target)
                 if not node.level and module_name not in stdlib_modules:
@@ -80,53 +96,28 @@ def _extract_imports_from_ast(tree: ast.AST, stdlib_modules: set, module_path: s
 # =====================================================================
 
 
-def _get_type_checking_lines(tree: ast.AST) -> Set[int]:
-    """Identify line numbers inside TYPE_CHECKING blocks (#1197)."""
-    tc_lines: Set[int] = set()
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.If):
-            continue
-        test = node.test
-        is_tc = (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (
-            isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
-        )
-        if is_tc:
-            for child in ast.walk(node):
-                if hasattr(child, "lineno"):
-                    tc_lines.add(child.lineno)
-    return tc_lines
+def _extract_runtime_imports(tree: ast.AST, module_path: str | None = None) -> List[Tuple[str, bool]]:
+    """Imports that run at module load, as ``(target, may_be_package_member)``.
 
-
-def _extract_runtime_imports(tree: ast.AST, module_path: str | None = None) -> List[str]:
-    """Extract module-level imports only, excluding deferred/function-scoped.
-
-    Walks the AST but skips FunctionDef/AsyncFunctionDef bodies, since
-    imports inside functions are deferred and don't create circular
-    dependency risks at module-load time. (#1197, #1210)
+    A deferred or ``TYPE_CHECKING`` import creates no load-time loop (#1197, #1210).
+    ``from pkg import name`` targets ``pkg.name``, which may be a submodule or a name
+    defined in ``pkg`` itself (#24473).
     """
-    tc_lines = _get_type_checking_lines(tree)
-    imports: List[str] = []
-
-    # scope-walk: imports run at load time, class bodies and compound statements included
-    def _walk_module_level(node: ast.AST) -> None:
-        for child in ast.iter_child_nodes(node):
-            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            if isinstance(child, ast.Import):
-                for alias in child.names:
-                    top = alias.name.split(".")[0]
-                    if child.lineno not in tc_lines and top not in _EXTERNAL_MODULES:
-                        imports.append(alias.name)
-            elif isinstance(child, ast.ImportFrom):
-                for target in import_from_targets(child, module_path):
-                    top = target.split(".")[0]
-                    if child.lineno not in tc_lines and (child.level or top not in _EXTERNAL_MODULES):
-                        imports.append(target)
-            else:
-                _walk_module_level(child)
-
-    _walk_module_level(tree)
-    return list(set(imports))
+    imports: Set[Tuple[str, bool]] = set()
+    for node, at_load in iter_import_statements(tree):
+        if not at_load:
+            continue
+        if isinstance(node, ast.Import):
+            imports.update((a.name, False) for a in node.names if a.name.split(".")[0] not in _EXTERNAL_MODULES)
+            continue
+        top = _reaches_top(node, module_path)
+        base = (node.module or "") if top else resolve_import_from_module(node, module_path)
+        if base is None or (not node.level and base.split(".")[0] in _EXTERNAL_MODULES):
+            continue
+        names = [a.name for a in node.names if a.name != "*"]
+        targets = [(f"{base}.{n}" if base else n, True) for n in names]
+        imports.update(targets or ([(base, False)] if base else []))
+    return list(imports)
 
 
 def _build_module_index(modules: Dict[str, Dict]) -> Dict[str, str]:
@@ -171,51 +162,33 @@ def _build_module_index(modules: Dict[str, Dict]) -> Dict[str, str]:
     return index
 
 
-def _resolve_import(import_name: str, module_index: Dict[str, str]) -> str | None:
-    """Resolve an import name to a known project file path (#1197)."""
-    if import_name in module_index:
-        return module_index[import_name]
-    parts = import_name.split(".")
-    for i in range(len(parts) - 1, 0, -1):
-        candidate = ".".join(parts[:i])
-        if candidate in module_index:
-            return module_index[candidate]
+def _own_roots(source: str, module_index: Dict[str, str]) -> List[str]:
+    """Dotted folders an import of *source* is looked up in first, nearest first (#24473).
+
+    The top folder, and every folder above the file that is not a package: a source holds
+    several services with modules of the same name, each imported from its own root.
+    """
+    parts = [p.replace("-", "_") for p in Path(source).parts[:-1]]
+    folders = [".".join(parts[:i]) for i in range(len(parts), 0, -1)]
+    return [f for f in folders if "." not in f or not module_index.get(f, "").endswith("__init__.py")]
+
+
+def _resolve_import(
+    import_name: str, module_index: Dict[str, str], member_of_package: bool = False, source: str = ""
+) -> str | None:
+    """The project file an import of *source* loads, or ``None`` when it is not a file of the source.
+
+    A missing dotted module is never credited to its package's ``__init__.py`` (#24473). With
+    ``member_of_package``, the last part may be a name defined in the package itself.
+    """
+    names = [import_name]
+    if member_of_package and "." in import_name:
+        names.append(import_name.rsplit(".", 1)[0])
+    for prefix in [f"{root}." for root in _own_roots(source, module_index)] + [""]:
+        for name in names:
+            if prefix + name in module_index:
+                return module_index[prefix + name]
     return None
-
-
-def _find_cycles_dfs(graph: Dict[str, Set[str]], max_length: int = 5) -> List[Dict]:
-    """Find unique cycles in a directed graph using DFS (#1197)."""
-    cycles: List[Dict] = []
-    seen: Set[tuple] = set()
-
-    def _dfs(start: str, node: str, path: List[str], depth: int):
-        if depth > max_length:
-            return
-        for neighbor in graph.get(node, set()):
-            if neighbor == start and len(path) > 1:
-                raw = path[:]
-                min_i = min(range(len(raw)), key=lambda i: raw[i])
-                norm = tuple(raw[min_i:] + raw[:min_i])
-                if norm not in seen:
-                    seen.add(norm)
-                    severity = "high" if len(path) <= 2 else "medium" if len(path) <= 4 else "low"
-                    cycle_path = path + [start]
-                    cycles.append(
-                        {
-                            "cycle": cycle_path,
-                            "modules": cycle_path,
-                            "length": len(path),
-                            "severity": severity,
-                        }
-                    )
-                return
-            if neighbor not in set(path):
-                _dfs(start, neighbor, path + [neighbor], depth + 1)
-
-    for node in graph:
-        _dfs(node, node, [node], 0)
-
-    return sorted(cycles, key=lambda c: c["length"])[:50]
 
 
 def _process_chromadb_metadata(metadata: dict, modules: Dict[str, Dict], seen_files: set) -> None:
@@ -249,43 +222,29 @@ def _process_chromadb_metadata(metadata: dict, modules: Dict[str, Dict], seen_fi
         modules[file_path]["classes"] += 1
 
 
-async def _read_file_content(py_file: Path) -> str | None:
-    """Read file content safely with aiofiles (Issue #315)."""
-    try:
-        async with aiofiles.open(py_file, "r", encoding="utf-8") as f:
-            return await f.read()
-    except OSError as e:
-        logger.debug("Failed to read file %s: %s", py_file, e)
-        return None
+def _detect_circular_deps(runtime_rels: List[Dict], module_index: Dict[str, str]) -> Tuple[List[Dict], bool]:
+    """Resolve the load-time imports to files and find the loops among them (#1197).
 
-
-def _detect_circular_deps(runtime_rels: List[Dict], module_index: Dict[str, str]) -> List[Dict]:
-    """Detect circular dependencies with DFS and module resolution (#1197).
-
-    Resolves import targets to file paths using module_index, builds a
-    directed graph, and finds all cycles up to length 5.
-
-    Replaces the previous mutual-import-only detection which was broken
-    due to source/target namespace mismatch (file paths vs import names).
+    Returns every loop found, and whether the search finished (#24473).
     """
     graph: Dict[str, Set[str]] = {}
     for rel in runtime_rels:
         source = rel["source"]
-        target_path = _resolve_import(rel["target"], module_index)
+        target_path = _resolve_import(rel["target"], module_index, rel.get("member", False), source)
         if target_path and target_path != source:
             graph.setdefault(source, set()).add(target_path)
 
-    return _find_cycles_dfs(graph, max_length=5)
+    return find_import_loops(graph, max_depth=5)
 
 
-async def _analyze_file_imports(
+def _analyze_file_imports(
     py_file: Path,
     project_root: Path,
     modules: Dict[str, Dict],
     import_relationships: List[Dict],
     external_deps: Dict[str, int],
     runtime_rels: List[Dict],
-) -> None:
+) -> bool:
     """
     Analyze imports from a single Python file and update data structures.
 
@@ -299,6 +258,9 @@ async def _analyze_file_imports(
         import_relationships: List to update with import relationships
         external_deps: Dict to update with external dependency counts
         runtime_rels: List to update with runtime-only import edges
+
+    Returns:
+        Whether the file was read and parsed
     """
     rel_path = str(py_file.relative_to(project_root))
     if rel_path not in modules:
@@ -311,15 +273,9 @@ async def _analyze_file_imports(
             "imports": [],
         }
 
-    content = await _read_file_content(py_file)
-    if content is None:
-        return
-
-    try:
-        tree = ast.parse(content)
-    except SyntaxError:
-        logger.debug("Syntax error parsing %s", py_file)
-        return
+    tree = read_source_tree(py_file)
+    if tree is None:
+        return False
 
     module_path = _importer_module_path(rel_path)
     file_imports, file_ext_deps = _extract_imports_from_ast(tree, STDLIB_MODULES, module_path)
@@ -333,16 +289,18 @@ async def _analyze_file_imports(
         import_relationships.append({"source": rel_path, "target": imp, "type": "import"})
 
     # Runtime-only imports for circular detection (#1197)
-    for imp in _extract_runtime_imports(tree, module_path):
-        runtime_rels.append({"source": rel_path, "target": imp})
+    for imp, member in _extract_runtime_imports(tree, module_path):
+        runtime_rels.append({"source": rel_path, "target": imp, "member": member})
+    return True
 
 
 def _build_visualization_graph(
     modules: Dict[str, Dict],
     import_relationships: List[Dict],
     external_deps: Dict[str, int],
-    circular_deps: List[Dict],
+    circular: Tuple[List[Dict], bool],
     analyzed_tree: Dict[str, str | None],
+    file_counts: Dict[str, int],
 ) -> Dict:
     """
     Build graph structure and response dict for visualization.
@@ -353,12 +311,14 @@ def _build_visualization_graph(
         modules: Module information dict
         import_relationships: List of import relationships
         external_deps: External dependency counts
-        circular_deps: Detected circular dependencies
+        circular: Every loop found, and whether the search finished
         analyzed_tree: Which tree was scanned (#17583)
+        file_counts: Python files found and read (#24473)
 
     Returns:
         Complete response dictionary
     """
+    circular_deps, search_complete = circular
     nodes = []
     edges = []
 
@@ -391,16 +351,33 @@ def _build_visualization_graph(
             "modules": list(modules.values()),
             "import_relationships": import_relationships[:1000],  # Limit for UI
             "graph": {"nodes": nodes[:500], "edges": edges[:2000]},
-            "circular_dependencies": circular_deps,
+            "circular_dependencies": circular_deps[:50],
             "external_dependencies": sorted_external[:50],
             "summary": {
                 "total_modules": len(modules),
                 "total_import_relationships": len(import_relationships),
                 "circular_dependency_count": len(circular_deps),
                 "external_dependency_count": len(external_deps),
+                "circular_dependency_search_complete": search_complete,
+                **file_counts,
             },
         },
     }
+
+
+def _graph_of_scan(
+    runtime_rels: List[Dict],
+    modules: Dict[str, Dict],
+    import_relationships: List[Dict],
+    external_deps: Dict[str, int],
+    analyzed_tree: Dict[str, str | None],
+    file_counts: Dict[str, int],
+) -> Dict:
+    """The answer built from a finished scan: the module index, the loops in it (#1197) and the graph."""
+    circular = _detect_circular_deps(runtime_rels, _build_module_index(modules))
+    return _build_visualization_graph(
+        modules, import_relationships, external_deps, circular, analyzed_tree, file_counts
+    )
 
 
 async def _load_modules_from_chromadb(
@@ -424,17 +401,19 @@ async def _load_modules_from_chromadb(
     try:
         type_filter = {"type": {"$in": ["function", "class"]}}
         where = {"$and": [type_filter, {"source_id": source_id}]}
-        results = get_all_paginated(
-            code_collection,
-            where=where,
-            include=["metadatas"],
-        )
-        seen_files: set = set()
-        for metadata in results.get("metadatas", []):
-            _process_chromadb_metadata(metadata, modules, seen_files)
+        results = await read_rows_as_seen(code_collection, where)
+        # #24541: the pass over every row blocks too, so it does not run on the event loop.
+        await run_in_analytics_executor(_modules_from_rows, results.get("metadatas", []), modules)
         logger.info("Found %s modules in ChromaDB", len(modules))
     except Exception as chroma_error:
         logger.warning("ChromaDB query failed: %s", chroma_error)
+
+
+def _modules_from_rows(rows, modules: Dict[str, Dict]) -> None:
+    """Add the module of every stored row to *modules*."""
+    seen_files: set = set()
+    for metadata in rows:
+        _process_chromadb_metadata(metadata, modules, seen_files)
 
 
 async def _scan_filesystem_imports(
@@ -443,26 +422,30 @@ async def _scan_filesystem_imports(
     import_relationships: List[Dict],
     external_deps: Dict[str, int],
     runtime_rels: List[Dict],
-) -> Dict[str, str | None]:
-    """Helper for get_dependencies. Scan filesystem Python files for imports.
+) -> Tuple[Dict[str, str | None], Dict[str, int]]:
+    """Helper for get_dependencies. Scan every Python file of the source for imports.
 
     Ref: #1088. Issue #1197: also collects runtime_rels for circular detection.
-    Returns which tree was scanned (#17583).
+    Returns which tree was scanned (#17583) and how many files were found and read (#24473).
     """
-    python_files = await asyncio.to_thread(source_python_files, project_root)  # Issue #358 - avoid blocking
-    # Prioritize source directories over infrastructure/tooling (#1197)
-    _priority = {"autobot-backend", "autobot_shared"}
-    python_files.sort(key=lambda f: 0 if _priority & set(f.parts) else 1)
-    for py_file in python_files[:1500]:  # Cover all backend+shared files
-        await _analyze_file_imports(
-            py_file,
-            project_root,
-            modules,
-            import_relationships,
-            external_deps,
-            runtime_rels,
-        )
-    return await asyncio.to_thread(describe_analyzed_tree, project_root)
+
+    def _read_one(f: Path, token: threading.Event) -> bool:
+        raise_if_cancelled(token, what="dependency scan")  # the caller has gone: stop here (#24473)
+        return _analyze_file_imports(f, project_root, modules, import_relationships, external_deps, runtime_rels)
+
+    def _scan(token: threading.Event) -> Dict[str, int]:
+        python_files = source_python_files(project_root)
+        # Source directories first (#1197): they take the short module names before tooling does
+        _priority = {"autobot-backend", "autobot_shared"}
+        python_files.sort(key=lambda f: 0 if _priority & set(f.parts) else 1)
+        files_read = sum(_read_one(f, token) for f in python_files)
+        return {"files_found": len(python_files), "files_read": files_read}
+
+    token = new_cancel_token()
+    file_counts = await run_cancellable(  # off the event loop (#358), stopped when abandoned
+        None, functools.partial(_scan, token), operation="dependency_scan", cancel_token=token
+    )
+    return await asyncio.to_thread(describe_analyzed_tree, project_root), file_counts
 
 
 @router.get("/analytics/dependencies")
@@ -492,7 +475,7 @@ async def get_dependencies(
     - circular_dependencies: Detected circular import issues
     - external_dependencies: Third-party package dependencies
     """
-    code_collection = await asyncio.to_thread(get_code_collection)
+    code_collection = await asyncio.to_thread(get_code_collection, source_id)
     modules: Dict[str, Dict] = {}
     import_relationships: List[Dict] = []
     external_deps: Dict[str, int] = {}
@@ -502,7 +485,7 @@ async def get_dependencies(
         await _load_modules_from_chromadb(code_collection, modules, source_id=source_id)
 
     project_root = await resolve_scan_root(source_id)
-    analyzed_tree = await _scan_filesystem_imports(
+    analyzed_tree, file_counts = await _scan_filesystem_imports(
         project_root,
         modules,
         import_relationships,
@@ -510,10 +493,10 @@ async def get_dependencies(
         runtime_rels,
     )
 
-    # Build module index and detect circular imports (#1197)
-    module_index = _build_module_index(modules)
-    circular_deps = _detect_circular_deps(runtime_rels, module_index)
-    graph = _build_visualization_graph(modules, import_relationships, external_deps, circular_deps, analyzed_tree)
+    # #24541: index, loop search and graph are all CPU work over every file.
+    graph = await asyncio.to_thread(
+        _graph_of_scan, runtime_rels, modules, import_relationships, external_deps, analyzed_tree, file_counts
+    )
     return {**graph, "source_id": source_id}
 
 

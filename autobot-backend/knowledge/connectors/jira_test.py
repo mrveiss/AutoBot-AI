@@ -85,7 +85,6 @@ class TestJiraConnectorDiscovery:
     async def test_discover_sources(self, jira_config):
         connector = JiraConnector(jira_config)
         search_body = {
-            "total": 1,
             "issues": [
                 {
                     "key": "ABC-1",
@@ -107,7 +106,7 @@ class TestJiraConnectorDiscovery:
 
     @pytest.mark.asyncio
     async def test_discover_sources_paginates(self, jira_config):
-        """_search() must follow startAt batches until total is reached (#10538)."""
+        """_search() follows ``nextPageToken`` until there is none (#10538, #24333)."""
         connector = JiraConnector(jira_config)
         connector._page_size = 1
 
@@ -117,8 +116,8 @@ class TestJiraConnectorDiscovery:
                 "fields": {"summary": key, "project": {"key": "ABC"}, "updated": updated},
             }
 
-        page1 = {"total": 2, "issues": [_issue("ABC-1", "2026-01-01T00:00:00.000+0000")]}
-        page2 = {"total": 2, "issues": [_issue("ABC-2", "2026-01-02T00:00:00.000+0000")]}
+        page1 = {"issues": [_issue("ABC-1", "2026-01-01T00:00:00.000+0000")], "nextPageToken": "t2", "isLast": False}
+        page2 = {"issues": [_issue("ABC-2", "2026-01-02T00:00:00.000+0000")], "isLast": True}
         with patch.object(connector, "_post", new_callable=AsyncMock) as mock_post:
             mock_post.side_effect = [
                 {"status_code": 200, "body": page1},
@@ -127,6 +126,11 @@ class TestJiraConnectorDiscovery:
             sources = await connector.discover_sources()
 
         assert mock_post.call_count == 2
+        first, second = (call.args for call in mock_post.call_args_list)
+        assert first[0] == second[0] == "/rest/api/3/search/jql"
+        assert "nextPageToken" not in first[1] and "startAt" not in first[1]
+        assert second[1]["nextPageToken"] == "t2"
+        assert second[1]["fields"] == ["summary", "status", "project", "updated", "comment"]
         assert {s.source_id for s in sources} == {
             "jira:test-jira-1:issue:ABC-1",
             "jira:test-jira-1:issue:ABC-2",
@@ -187,7 +191,6 @@ class TestJiraConnectorChangeDetection:
     async def test_detect_changes_initial_sync(self, jira_config):
         connector = JiraConnector(jira_config)
         search_body = {
-            "total": 1,
             "issues": [
                 {"key": "ABC-1", "fields": {"updated": "2026-01-01T00:00:00.000+0000"}},
             ],

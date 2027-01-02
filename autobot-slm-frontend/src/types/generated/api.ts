@@ -5029,6 +5029,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sso-providers/config-reseal/proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["propose_provider_config_reseal_api_sso_providers_config_reseal_proposals_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sso-providers/config-reseal/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["run_provider_config_reseal_api_sso_providers_config_reseal_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sso-providers/health": {
         parameters: {
             query?: never;
@@ -8794,6 +8826,8 @@ export interface components {
             models?: string[];
             /** Npuavailable */
             npuAvailable?: boolean | null;
+            /** Tasktypes */
+            taskTypes?: string[] | null;
             /** Utilization */
             utilization?: number | null;
         } & {
@@ -9590,6 +9624,8 @@ export interface components {
             node_id: string;
             /** Success */
             success: boolean;
+            /** Warnings */
+            warnings?: string[];
         } & {
             [key: string]: unknown;
         };
@@ -10913,6 +10949,40 @@ export interface components {
             name?: string | null;
             /** Org Id */
             org_id?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SSOResealProposalResponse */
+        SSOResealProposalResponse: {
+            /** Approval Id */
+            approval_id: string;
+            /** Created */
+            created: boolean;
+            /** Status */
+            status: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SSOResealResponse */
+        SSOResealResponse: {
+            /** Failed */
+            failed: string[];
+            /** Resealed */
+            resealed: number;
+            /** Unchanged */
+            unchanged: number;
+            /** Unrecorded */
+            unrecorded: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SSOResealRunRequest */
+        SSOResealRunRequest: {
+            /**
+             * Approval Id
+             * Format: uuid
+             */
+            approval_id: string;
         } & {
             [key: string]: unknown;
         };
@@ -12500,6 +12570,8 @@ export interface components {
              * @default pending
              */
             status: string;
+            /** Warnings */
+            warnings?: string[];
         } & {
             [key: string]: unknown;
         };
@@ -12743,6 +12815,54 @@ export interface components {
             state: "waiting" | "running" | "quiet" | "exited_without_recap" | "finished" | "unknown";
             /** Task */
             task?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** UpdateReport */
+        UpdateReport: {
+            /** Deploy Runs */
+            deploy_runs: components["schemas"]["UpdateReportDeploy"][];
+            /** Error */
+            error?: string | null;
+            /** Failed Hosts */
+            failed_hosts: number;
+            /** Failed Task */
+            failed_task?: string | null;
+            /** Finished */
+            finished: boolean;
+            /** From Rotated Log */
+            from_rotated_log: boolean;
+            /** Last Stage */
+            last_stage?: string | null;
+            /** Log Present */
+            log_present: boolean;
+            /** Log Unreadable */
+            log_unreadable: boolean;
+            /** Run Started At */
+            run_started_at?: string | null;
+            /** Summary */
+            summary: string;
+            /** Target Commit */
+            target_commit?: string | null;
+            /** Unreachable Hosts */
+            unreachable_hosts: number;
+            /** Warnings */
+            warnings: string[];
+        } & {
+            [key: string]: unknown;
+        };
+        /** UpdateReportDeploy */
+        UpdateReportDeploy: {
+            /** Error */
+            error?: string | null;
+            /** Node Id */
+            node_id: string;
+            /** Roles */
+            roles: string[];
+            /** Started At */
+            started_at?: string | null;
+            /** Status */
+            status: string;
         } & {
             [key: string]: unknown;
         };
@@ -15948,9 +16068,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["UpdateReport"];
                 };
             };
             422: {
@@ -24350,6 +24468,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SSOProviderResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    propose_provider_config_reseal_api_sso_providers_config_reseal_proposals_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SSOResealProposalResponse"];
+                };
+            };
+        };
+    };
+    run_provider_config_reseal_api_sso_providers_config_reseal_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SSOResealRunRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SSOResealResponse"];
                 };
             };
             422: {

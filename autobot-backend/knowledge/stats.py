@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Callable, Dict, List
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.redis_utils import FLOORED_ADD_LUA, decode_redis_value
 from autobot_shared.status_enums import Severity
 from autobot_shared.time_utils import parse_utc_iso
 from knowledge.fact_stream import FACT_KEY_PATTERN, is_fact_key
@@ -68,8 +68,8 @@ class StatsMixin:
         """Atomically decrement a stats counter field (prevents negative values)."""
         if self.redis_ready():
             try:
-                # Use hincrby with negative value for atomic decrement
-                await self.redis().hincrby(self._stats_key, field, -amount)
+                # One step with the floor: two deletes of one fact must not leave a count below zero (#24338)
+                await self.redis().eval(FLOORED_ADD_LUA, 1, self._stats_key, field, -amount)
                 logger.debug("Decremented %s by %d", field, amount)
             except Exception as e:
                 logger.warning("Failed to decrement stat %s: %s", field, e)
@@ -89,31 +89,28 @@ class StatsMixin:
     _METADATA_FIELDS = frozenset({"initialized_at", "last_corrected"})
 
     async def _get_all_stats(self) -> dict:
-        """Get all stats counters as dict (O(1)).
-
-        Returns:
-            Dict with counter fields as integers. Metadata fields (initialized_at,
-            last_corrected) are excluded as they contain timestamp strings.
-        """
+        """All counter fields as integers (O(1)), without the timestamp fields; empty when they cannot be read."""
         if self.redis_ready():
             try:
-                stats = await self.redis().hgetall(self._stats_key)
-                result = {}
-                for k, v in stats.items():
-                    key = decode_redis_value(k)
-                    # Skip metadata fields that contain timestamps, not counters
-                    if key in self._METADATA_FIELDS:
-                        continue
-                    try:
-                        result[key] = int(decode_redis_value(v))
-                    except (ValueError, TypeError):
-                        # Log and skip fields that can't be converted to int
-                        logger.warning("Stats field '%s' has non-integer value: %r", key, decode_redis_value(v))
-                        continue
-                return result
+                return (await self._read_counters())[0]
             except Exception as e:
                 logger.warning("Failed to get all stats: %s", e)
         return {}
+
+    async def _read_counters(self) -> tuple[dict, set]:
+        """``(counters, names of those that hold no whole number)``. Raises when they cannot be read (#24338)."""
+        result, unreadable = {}, set()
+        for k, v in (await self.redis().hgetall(self._stats_key)).items():
+            key = decode_redis_value(k)
+            # Skip metadata fields that contain timestamps, not counters
+            if key in self._METADATA_FIELDS:
+                continue
+            try:
+                result[key] = int(decode_redis_value(v))
+            except (ValueError, TypeError):
+                logger.warning("Stats field '%s' has non-integer value: %r", key, decode_redis_value(v))
+                unreadable.add(key)
+        return result, unreadable
 
     async def _set_initial_counters(self, fact_count: int, vector_count: int) -> None:
         """Set initial counter values in Redis (Issue #398: extracted)."""
@@ -147,7 +144,7 @@ class StatsMixin:
             vector_count = 0
             if self.vector_store:
                 try:
-                    vector_count = self.vector_store._collection.count()
+                    vector_count = await asyncio.to_thread(self.vector_store._collection.count)
                 except Exception as e:
                     logger.debug("Could not get vector count: %s", e)
 
@@ -160,28 +157,24 @@ class StatsMixin:
         """Count actual facts via Redis scan (Issue #398: extracted)."""
         return sum([1 async for key in self.redis().scan_iter(match=FACT_KEY_PATTERN, count=1000) if is_fact_key(key)])
 
-    def _count_actual_vectors(self) -> int:
-        """Count actual vectors from ChromaDB (Issue #398: extracted)."""
-        if not self.vector_store:
-            return 0
+    async def _count_actual_vectors(self) -> int | None:
+        """The vectors ChromaDB holds; ``None`` when no store can be asked (it is absent, did not start or fails)."""
         try:
-            return self.vector_store._collection.count()
-        except Exception as e:
-            logger.debug("Could not get actual vector count: %s", e)
-            return 0
+            return None if self.vector_store is None else await asyncio.to_thread(self.vector_store._collection.count)
+        except Exception as e:  # no count of zero (#24338)
+            logger.warning("The vector store cannot be asked, its counters are left as they are: %s", e)
+            return None
 
-    async def _correct_stats_drift(self, actual_facts: int, actual_vectors: int) -> None:
-        """Correct stats counters to actual values (Issue #398: extracted)."""
-        await self.redis().hset(
-            self._stats_key,
-            mapping={
-                "total_facts": actual_facts,
-                "total_vectors": actual_vectors,
-                "total_documents": actual_vectors,
-                "total_chunks": actual_vectors,
-                "last_corrected": datetime.now(tz=timezone.utc).isoformat(),
-            },
-        )
+    async def _correct_stats_drift(self, stored: dict, unreadable: set, actual_facts: int, actual_vectors) -> None:
+        """Move each counter by its drift from *stored* (#24338); one in *unreadable* is set to what was counted."""
+        counted = ("total_vectors", "total_documents", "total_chunks") if actual_vectors is not None else ()
+        vectors = dict.fromkeys(counted, actual_vectors)
+        for field, actual in {"total_facts": actual_facts, **vectors}.items():
+            if field in unreadable:
+                await self.redis().hset(self._stats_key, field, actual)
+            else:
+                await self.redis().eval(FLOORED_ADD_LUA, 1, self._stats_key, field, actual - stored.get(field, 0))
+        await self.redis().hset(self._stats_key, "last_corrected", datetime.now(tz=timezone.utc).isoformat())
         logger.info("Stats counters corrected to actual values")
 
     def _build_consistency_result(
@@ -189,11 +182,11 @@ class StatsMixin:
         stored_facts: int,
         actual_facts: int,
         stored_vectors: int,
-        actual_vectors: int,
+        actual_vectors: int | None,
     ) -> dict:
         """Build consistency check result dict (Issue #398: extracted)."""
         fact_drift = actual_facts - stored_facts
-        vector_drift = actual_vectors - stored_vectors
+        vector_drift = 0 if actual_vectors is None else actual_vectors - stored_vectors
         return {
             "status": ("consistent" if fact_drift == 0 and vector_drift == 0 else "drift_detected"),
             "stored_facts": stored_facts,
@@ -212,16 +205,23 @@ class StatsMixin:
             return {"status": "error", "message": "Redis not available"}
 
         try:
-            counters = await self._get_all_stats()
+            counters, unreadable = await self._read_counters()
+        except Exception as e:  # nothing to take a difference from: correcting would add the counts on top
+            logger.warning("Stats counters could not be read, not corrected: %s", e)
+            return {"status": "unchecked", "message": "The stats counters could not be read"}
+
+        try:
             stored_facts = counters.get("total_facts", 0)
             stored_vectors = counters.get("total_vectors", 0)
 
             actual_facts = await self._count_actual_facts()
-            actual_vectors = self._count_actual_vectors()
+            actual_vectors = await self._count_actual_vectors()
 
             result = self._build_consistency_result(stored_facts, actual_facts, stored_vectors, actual_vectors)
             is_consistent = result.pop("is_consistent")
 
+            if unreadable:
+                result["status"], is_consistent = "drift_detected", False
             if not is_consistent:
                 logger.warning(
                     "Stats counter drift detected: facts=%+d, vectors=%+d",
@@ -229,7 +229,7 @@ class StatsMixin:
                     result["vector_drift"],
                 )
                 if auto_correct:
-                    await self._correct_stats_drift(actual_facts, actual_vectors)
+                    await self._correct_stats_drift(counters, unreadable, actual_facts, actual_vectors)
                     result["corrected"] = True
             else:
                 logger.info("Stats counters are consistent with actual data")
@@ -273,7 +273,7 @@ class StatsMixin:
 
         try:
             chroma_collection = self.vector_store._collection
-            vector_count = chroma_collection.count()
+            vector_count = await asyncio.to_thread(chroma_collection.count)
             stats["index_available"] = True
             stats["indexed_documents"] = vector_count
             stats["chromadb_collection"] = self.chromadb_collection
@@ -313,7 +313,7 @@ class StatsMixin:
             return 0, 0
         try:
             chroma_collection = self.vector_store._collection
-            vector_count = chroma_collection.count()
+            vector_count = await asyncio.to_thread(chroma_collection.count)
             return 0, vector_count
         except Exception as e:
             logger.error("Error getting ChromaDB count: %s", e)
@@ -550,7 +550,7 @@ class StatsMixin:
                 "recommendations": [],
             }
 
-            facts = await self.get_all_facts()
+            facts = await self.get_all_facts(raise_on_error=True)
             if not facts:
                 metrics["overall_score"] = 100.0
                 metrics["message"] = "No facts to analyze"
@@ -571,7 +571,7 @@ class StatsMixin:
             logger.error("Error calculating data quality metrics: %s", e)
             return {
                 "status": "error",
-                "message": str(e),
+                "message": "Data quality metrics are unavailable",
                 "generated_at": datetime.now(tz=timezone.utc).isoformat(),
             }
 

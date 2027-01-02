@@ -26,6 +26,7 @@ from autobot_shared.env_utils import env_flag, env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.tool_catalogue import APPROVAL_CATEGORY_TOOLS, BROWSER_TOOLS
 from autobot_shared.tool_spec import CATEGORY_WEB_RESEARCH, LOCATION_BACKEND, declares_tool
+from chat_workflow.approval_messages import log_polling_status, runs_command, waiting_message
 from chat_workflow.browser_tool_handler import (
     extract_browser_image,
     format_browser_action_text,
@@ -86,6 +87,7 @@ from chat_workflow.tool_dispatch_guards import (
     unknown_tool_error,
 )
 from chat_workflow.tool_permission_gate import caller_identity, dispatch_bridge_call, note_refused, permission_denial
+from chat_workflow.turn_marks import finish_write_if, mark_turn
 from chat_workflow.web_search_results import WEB_SEARCH_MAX_RESULTS as _SEARCH_MAX
 from chat_workflow.web_search_results import (
     blocked_search,
@@ -1280,6 +1282,9 @@ class ToolHandlerMixin(InterpretationTurnMixin, ModuleToolMixin):
                 text[:500],
             )
 
+    _build_waiting_message = staticmethod(waiting_message)  # approval_messages
+
+    @runs_command  # #16805: begun, it is finished; held and never shown, it is withdrawn
     async def _execute_terminal_command(
         self,
         session_id: str,
@@ -1424,6 +1429,8 @@ class ToolHandlerMixin(InterpretationTurnMixin, ModuleToolMixin):
         description: str,
     ) -> WorkflowMessage:
         """Build the approval request WorkflowMessage."""
+        mark_turn("unshown", None)  # #16805: the person gets the card, so a cancel no longer withdraws it
+        mark_turn("awaiting_approval")  # and a new message leaves this turn waiting
         return WorkflowMessage(
             type="command_approval_request",
             content=result.get("approval_ui_message", "Command requires approval"),
@@ -1437,29 +1444,6 @@ class ToolHandlerMixin(InterpretationTurnMixin, ModuleToolMixin):
                 "conversation_id": session_id,
                 "command_id": result.get("command_id"),
             },
-        )
-
-    def _build_waiting_message(self, command: str, result: dict[str, Any]) -> WorkflowMessage:
-        """Build the waiting for approval WorkflowMessage."""
-        return WorkflowMessage(
-            type="response",
-            content=(
-                f"\n\n⏳ Waiting for your approval to execute: `{command}`\n"
-                f"Risk level: {result.get('risk')}\n"
-                f"Reasons: {', '.join(result.get('reasons', []))}\n"
-            ),
-            metadata={"message_type": "approval_waiting", "command": command},
-        )
-
-    def _log_polling_status(self, poll_count: int, session_info: dict[str, Any] | None, elapsed_time: float) -> None:
-        """Log periodic polling status updates. Issue #620."""
-        if poll_count % 20 != 0:
-            return
-        pending = session_info.get("pending_approval") is not None if session_info else "NO SESSION"
-        logger.info(
-            "Still waiting for approval... (elapsed: %.1fs, pending: %s)",
-            elapsed_time,
-            pending,
         )
 
     async def _poll_for_approval(
@@ -1490,7 +1474,7 @@ class ToolHandlerMixin(InterpretationTurnMixin, ModuleToolMixin):
 
                 try:
                     session_info = await self.terminal_tool.get_session_info(terminal_session_id)
-                    self._log_polling_status(poll_count, session_info, elapsed_time)
+                    log_polling_status(poll_count, session_info, elapsed_time)
 
                     result_data, status_msg, should_break = self._check_approval_completion(
                         session_info, command, elapsed_time, max_wait_time
@@ -1508,6 +1492,7 @@ class ToolHandlerMixin(InterpretationTurnMixin, ModuleToolMixin):
             # timeout, decision, an exception, or the consumer closing this generator early (GeneratorExit runs
             # finally). A leaked token makes the command's worker wait out its hand-off deadline for a turn
             # that is no longer listening.
+            mark_turn("awaiting_approval", False)
             await self._end_interpretation_turn(terminal_session_id, command_id, turn_token)
 
     async def _handle_pending_approval(
@@ -2427,7 +2412,7 @@ class ToolHandlerMixin(InterpretationTurnMixin, ModuleToolMixin):
             "extract_structured_data": self._exec_extract_structured_data,
         }
         try:
-            result = await _handlers[tool_name](params)
+            result = await finish_write_if(params.get("ingest"), _handlers[tool_name](params), "web ingest")
             execution_results.append({"tool": tool_name, "status": "success", "output": result})
             yield WorkflowMessage(
                 type="command_output",
@@ -3174,7 +3159,10 @@ class ToolHandlerMixin(InterpretationTurnMixin, ModuleToolMixin):
 
         See ``compose_tool_handler.poll_compose_approval`` for the full behavior.
         """
-        return await poll_compose_approval(approval_id)
+        try:
+            return await poll_compose_approval(approval_id)
+        finally:  # a wait that failed must not leave the turn unreplaceable (#16805)
+            mark_turn("awaiting_approval", False)
 
     async def _persist_compose_approval(self, program: str, shim_snapshot: list[str], session_id: str) -> "str | None":
         """Persist a WORKFLOW_GATE Approval carrying program + shims + budgets (GH#11568).
@@ -3258,6 +3246,7 @@ class ToolHandlerMixin(InterpretationTurnMixin, ModuleToolMixin):
         shim_snapshot = self._compose_shim_snapshot(agent_id)
         approval_id = await self._approve_compose(program, shim_snapshot, session_id)
         if approval_id is not None:
+            mark_turn("awaiting_approval")
             yield self._compose_gate_request_msg(approval_id, shim_snapshot)
             status = await self._poll_compose_approval(approval_id)
             if status != "approved":

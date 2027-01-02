@@ -26,6 +26,7 @@ from knowledge_sync_replacement import SYNC_INGEST_ROUTE, is_replaceable
 from models.approval import Approval
 from services import approval_execution
 from services.approval_gate_service import ApprovalGateService
+from testkit.approval_chain import approval_chain  # noqa: F401 -- fixture
 from testkit.fake_approval_session import ApprovalClaimSession
 
 
@@ -59,13 +60,9 @@ def _is_other_pending_select(statement):
     return "approvals.context" in sql and "->>" in sql
 
 
-def _install_fakes(monkeypatch, session, kb, audited, events):
+def _install_fakes(monkeypatch, session, kb, events):
     async def _record(event):
         events.append(event)
-        return True
-
-    async def _audit(operation, **kwargs):
-        audited.append((operation, kwargs))
         return True
 
     @asynccontextmanager
@@ -78,10 +75,7 @@ def _install_fakes(monkeypatch, session, kb, audited, events):
     async def _pending(service, action, key, value):
         return next((o for o in session.added if isinstance(o, Approval) and o.context.get(key) == value), None)
 
-    monkeypatch.setattr(approval_execution, "_REGISTRY", {})
-    monkeypatch.setattr(approval_execution, "_PROPOSERS", {})
     monkeypatch.setattr(approval_execution, "_DECLINED_HANDLERS", {})
-    monkeypatch.setattr(ApprovalGateService, "_notify", AsyncMock())
 
     real_execute = session.execute
 
@@ -94,10 +88,6 @@ def _install_fakes(monkeypatch, session, kb, audited, events):
         return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: rows))
 
     monkeypatch.setattr(session, "execute", _execute)
-    # Audit happens in these two modules (proposal rows, dispatcher failures); the removal rows go through
-    # ``services.audit.audit.record`` below, so the removals module itself has no ``audit_log`` to patch.
-    monkeypatch.setattr(approval_execution, "audit_log", _audit)
-    monkeypatch.setattr("services.kb_cleanup_proposals.audit_log", _audit)
     monkeypatch.setattr("services.audit.audit.record", _record)
     monkeypatch.setattr("services.kb_cleanup_proposals.find_pending_proposal", _pending)
     monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: _factory_session)
@@ -105,17 +95,20 @@ def _install_fakes(monkeypatch, session, kb, audited, events):
 
 
 @pytest.fixture
-def world(monkeypatch):
+def world(approval_chain, monkeypatch):  # noqa: F811
     """One approval session, one fake KB, an audit log, and the real registered executor."""
     session = ApprovalClaimSession()
     kb = MagicMock()
     kb.get_fact = MagicMock(return_value={"content": "x", "metadata": {}})
     kb.delete_fact = AsyncMock(return_value={"status": "success"})
     kb.update_fact = AsyncMock(return_value={"status": "success"})
-    audited, events = [], []
-    _install_fakes(monkeypatch, session, kb, audited, events)
+    events = []
+    _install_fakes(monkeypatch, session, kb, events)
+    # Proposal rows are audited here (the dispatcher's failures by the shared fixture); the removal rows go
+    # through ``services.audit.audit.record``, so the removals module itself has no ``audit_log`` to patch.
+    approval_chain.capture_audit("services.kb_cleanup_proposals.audit_log")
     removals.register_sync_removal()
-    return MagicMock(session=session, kb=kb, audited=audited, events=events)
+    return MagicMock(session=session, kb=kb, audited=approval_chain.audited, events=events)
 
 
 DECIDER = uuid.uuid4()
@@ -468,7 +461,7 @@ async def test_expiry_and_withdrawal_release_the_facts(tmp_path, world, how):
     _stored(world, f1={"superseded_pending": True})
     service = ApprovalGateService(world.session)
     if how == "expire":
-        await service._expire_if_pending(approval.id)
+        await service.expire_if_pending(approval.id)
     else:
         await service.withdraw(approval.id)
     world.kb.update_fact.assert_awaited_once_with("f1", metadata={"superseded_pending": False}, touch=False)

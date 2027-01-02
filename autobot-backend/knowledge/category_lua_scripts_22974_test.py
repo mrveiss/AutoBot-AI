@@ -12,7 +12,7 @@ lupa) over the same scenarios as the fake, and both must return the same value a
 import fakeredis.aioredis as fakeredis_async
 import pytest
 
-from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.redis_utils import HSET_IF_EXISTS_LUA, decode_redis_value
 from knowledge import category_quarantine as cq
 from testkit.read_path_fakes_16665 import SetRedis
 
@@ -24,8 +24,8 @@ MEMBERSHIP_ARGS = (FACT, FACTS, HELD, COUNT)
 
 #: (id, script, keys, argv, seed hashes, seed sets, expected reply)
 SCENARIOS = [
-    ("set-missing-hash", cq._SET_CATEGORY_LUA, [FACT], ["c1"], {}, {}, 0),
-    ("set-existing-hash", cq._SET_CATEGORY_LUA, [FACT], ["c1"], {FACT: {"content": "x"}}, {}, 1),
+    ("set-missing-hash", HSET_IF_EXISTS_LUA, [FACT], ["category_id", "c1"], {}, {}, 0),
+    ("set-existing-hash", HSET_IF_EXISTS_LUA, [FACT], ["category_id", "c1"], {FACT: {"content": "x"}}, {}, 1),
     ("member-moved", cq._MEMBERSHIP_LUA, MEMBERSHIP_ARGS, ["c1", "f1", "1"], {FACT: {"category_id": "c2"}}, {}, 0),
     ("member-no-hash", cq._MEMBERSHIP_LUA, MEMBERSHIP_ARGS, ["c1", "f1", "1"], {}, {}, 0),
     ("member-join-held", cq._MEMBERSHIP_LUA, MEMBERSHIP_ARGS, ["c1", "f1", "1"], {FACT: {"category_id": "c1"}}, {}, 1),
@@ -46,6 +46,34 @@ SCENARIOS = [
         {FACT: {"category_id": "c1"}, COUNT: {"fact_count": "4"}},
         {FACTS: {"f1"}},
         1,
+    ),
+    (
+        "leave-counts-once",
+        cq._LEAVE_LUA,
+        MEMBERSHIP_ARGS,
+        ["c1", "f1"],
+        {COUNT: {"fact_count": "3"}},
+        {FACTS: {"f1", "f2"}, HELD: {"f1"}},
+        1,
+    ),
+    ("leave-not-a-member", cq._LEAVE_LUA, MEMBERSHIP_ARGS, ["c1", "f1"], {COUNT: {"fact_count": "3"}}, {}, 1),
+    (
+        "leave-moved",
+        cq._LEAVE_LUA,
+        MEMBERSHIP_ARGS,
+        ["c1", "f1"],
+        {FACT: {"category_id": "c2"}, COUNT: {"fact_count": "0"}},
+        {FACTS: {"f1"}},
+        1,
+    ),
+    (
+        "leave-refused-for-a-newer-fact",
+        cq._LEAVE_LUA,
+        MEMBERSHIP_ARGS,
+        ["c1", "f1"],
+        {FACT: {"category_id": "c1"}, COUNT: {"fact_count": "1"}},
+        {FACTS: {"f1"}, HELD: {"f1"}},
+        0,
     ),
     ("floor-missing-field", cq._FLOOR_DECR_LUA, [COUNT], ["fact_count"], {}, {}, None),
     ("floor-at-zero", cq._FLOOR_DECR_LUA, [COUNT], ["fact_count"], {COUNT: {"fact_count": "0"}}, {}, 0),
@@ -111,13 +139,29 @@ async def test_real_script_and_fake_agree(real, scenario):
 
 async def test_set_category_never_recreates_a_deleted_hash(real):
     """Without the EXISTS guard, an assign after a delete would leave a stub hash holding only category_id."""
-    assert await real.eval(cq._SET_CATEGORY_LUA, 1, FACT, "c1") == 0
+    assert await real.eval(HSET_IF_EXISTS_LUA, 1, FACT, "category_id", "c1") == 0
     assert await real.exists(FACT) == 0
+
+
+@pytest.mark.parametrize("stored_again", [True, False])
+async def test_a_deleted_fact_takes_no_entry_from_one_stored_again_in_the_category(real, stored_again):
+    """#24249: the delete took the earlier hash; the one that is there by now may name the same category."""
+    members = cq.FACTS_KEY.format("c1")
+    await real.sadd(members, "f1", "f2")
+    await real.hset(COUNT, "fact_count", 2)
+    if stored_again:
+        await real.hset(FACT, "category_id", "c1")
+
+    await cq.unindex_deleted_fact(real, "f1", "c1")
+
+    assert await real.smembers(members) == ({"f1", "f2"} if stored_again else {"f2"})
+    assert await real.hget(COUNT, "fact_count") == ("2" if stored_again else "1")
 
 
 async def test_take_hash_returns_the_category_it_deleted(real):
-    """``_TAKE_HASH_LUA`` is not mirrored by the fake; its real behaviour is pinned here."""
+    """``_TAKE_HASH_AS_READ_LUA`` is not mirrored by the fake; its real behaviour is pinned here."""
     await real.hset(FACT, mapping={"category_id": "c1", "content": "x"})
-    assert await real.eval(cq._TAKE_HASH_LUA, 1, FACT) == [1, "c1"]
+    assert await real.eval(cq._TAKE_HASH_AS_READ_LUA, 1, FACT, "other", "") == [-1, None]
+    assert await real.eval(cq._TAKE_HASH_AS_READ_LUA, 1, FACT, "x", "") == [1, "c1"]
     assert await real.exists(FACT) == 0
-    assert await real.eval(cq._TAKE_HASH_LUA, 1, FACT) == [0, None]
+    assert await real.eval(cq._TAKE_HASH_AS_READ_LUA, 1, FACT, "x", "") == [0, None]

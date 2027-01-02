@@ -27,13 +27,12 @@ logger = logging.getLogger(__name__)
 
 # Drop-site namespaces and reasons (#17287). One distinct reason per site so
 # the counter can tell "no drops" from "nobody counted".
-DROP_NS_EVENTS = "events"
 DROP_NS_LIVE_EVENTS = "live_events"
 DROP_NS_GATEWAY = "gateway"
 DROP_NS_LLC = "llc"
 DROP_NS_LONG_RUNNING = "long_running_operations"
 DROP_NS_QUEUES = "queues"  # #23256: bounded hot-path queues (see autobot_shared.bounded_queue)
-DROP_REASON_BROADCAST_CALLBACK_FAILED = "broadcast_callback_failed"
+DROP_NS_WORKFLOW_NOTICES = "workflow_notices"  # #24505: the workflow session socket
 DROP_REASON_CLIENT_SEND_FAILED = "client_send_failed"
 DROP_REASON_QUEUE_FULL = "queue_full"
 DROP_REASON_NOTIFICATION_REDIS_UNAVAILABLE = "notification_redis_unavailable"

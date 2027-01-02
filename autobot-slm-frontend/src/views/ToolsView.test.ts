@@ -226,6 +226,53 @@ describe('ToolsView remote-exec transport', () => {
     expect(alert).not.toContain('HTTP 502')
   })
 
+  it("prints a node's health, and the backend's detail when it is refused (#21629)", async () => {
+    const wrapper = await mountTools()
+    const vm = wrapper.vm as unknown as {
+      selectedNode: string
+      selectTool: (id: string) => void
+      runHealthCheck: () => Promise<void>
+    }
+    vm.selectTool('health-check')
+    vm.selectedNode = 'node-a'
+    const health = { status: 'degraded', cpu_percent: 12.34, memory_percent: 5, disk_percent: 6, services: [] }
+    fetchMock.mockResolvedValue(jsonResponse(health))
+    await vm.runHealthCheck()
+    await flushPromises()
+
+    expect(callTo(fetchMock, '/nodes/node-a/health').url).toContain('/api/nodes/node-a/health')
+    expect(wrapper.text()).toContain('12.3')
+
+    fetchMock.mockResolvedValue(jsonResponse({ detail: 'Node not found' }, 404))
+    await vm.runHealthCheck()
+    await flushPromises()
+
+    expect(wrapper.get('[role="alert"]').text()).toContain('Node not found')
+  })
+
+  // Carried over from the removed FleetToolsTab's spec (#15640, #21629).
+  it.each([
+    ['an empty journal', '', true],
+    ['a journal with lines', 'listening on the configured port', false],
+  ])('says "No logs available" only for an empty journal: %s', async (_case, logs, empty) => {
+    const wrapper = await mountTools()
+    fetchMock.mockResolvedValue(jsonResponse({ service_name: 'redis', node_id: 'node-a', logs, lines_returned: 1 }))
+    const vm = wrapper.vm as unknown as {
+      selectedNode: string
+      selectedService: string
+      selectTool: (id: string) => void
+      getServiceLogs: () => Promise<void>
+    }
+    vm.selectTool('log-viewer')
+    vm.selectedNode = 'node-a'
+    vm.selectedService = 'redis'
+    await vm.getServiceLogs()
+    await flushPromises()
+
+    expect(wrapper.text().includes('No logs available')).toBe(empty)
+    expect(wrapper.text()).toContain(logs)
+  })
+
   it('leaves the SSH user and port to the backend when the node has none (#23436)', async () => {
     const wrapper = await mountTools()
     const fleet = useFleetStore()
@@ -281,11 +328,11 @@ describe('ToolsView remote-exec transport', () => {
     }
   })
 
-  it('gives the service-log fetch the long budget too, now that it shares useNodeServices with FleetToolsTab (#16256)', async () => {
+  it('gives the service-log fetch the long budget too, now that it goes through useNodeServices (#16256)', async () => {
     // The log fetch used to build its own raw request with the long budget
-    // inline. It now goes through useNodeServices -> useSlmApi.getServiceLogs,
-    // same as FleetToolsTab -- this proves that path still carries the budget,
-    // not the client's 30s default, for this view too.
+    // inline. It now goes through useNodeServices -> useSlmApi.getServiceLogs --
+    // this proves that path still carries the budget, not the client's 30s
+    // default, for this view too.
     vi.useFakeTimers()
     try {
       sessionStorage.setItem(TOKEN_KEY, 'tools-token')

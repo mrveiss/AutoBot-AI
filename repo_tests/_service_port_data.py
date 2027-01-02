@@ -18,6 +18,8 @@ _SCRIPTS = "autobot-infrastructure/shared/scripts"
 _NPU_DOCKER = "autobot-infrastructure/autobot-npu-worker/docker"
 _TRACKER_TS = "autobot-infrastructure/shared/mcp/tools/mcp-autobot-tracker/src/constants/network.ts"
 _GENERATED_TS = "autobot-frontend/src/types/_generated/ssotConstants.ts"
+_SLM_GENERATED_TS = "autobot-slm-frontend/src/types/_generated/ssotConstants.ts"
+_NPU_UNIT = "autobot-infrastructure/autobot-npu-worker/templates/autobot-npu-worker.service"
 #: The ``port:`` of a ``npu-worker:`` block in a deployment file.
 _SERVICE_BLOCK = r"^  npu-worker:\n(?:    .*\n)*?    port: (\d+)$"
 #: The default of the registered variable ``{}``.
@@ -123,6 +125,14 @@ PINNED: tuple[Pin, ...] = (
     Pin("npu", ".env.example", r"^AUTOBOT_NPU_WORKER_URL=http://YOUR_NPU_WORKER_IP:(\d+)$", 1),
     Pin("npu", _GENERATED_TS, r"^\s+npu: (\d+),$", 1),
     Pin("vnc", _GENERATED_TS, r"^\s+vnc: (\d+),$", 1),
+    Pin("npu", _SLM_GENERATED_TS, r"^\s+npu: (\d+),$", 1),
+    Pin("vnc", _SLM_GENERATED_TS, r"^\s+vnc: (\d+),$", 1),
+    # #19487: the unit template, the root script and the environment templates cannot import.
+    Pin("npu", _NPU_UNIT, r"^\s*--port (\d+) \\$", 1),
+    Pin("npu", "run_agent.sh", r"localhost:(\d+)/health", 1),
+    Pin("npu", ".env.base", r"^AUTOBOT_NPU_WORKER_PORT=(\d+)$", 1),
+    Pin("vnc", ".env.base", r"^AUTOBOT_VNC_PORT=(\d+)$", 1),
+    Pin("npu", ".env.localhost", r"^AUTOBOT_NPU_WORKER_URL=\S+:(\d+)$", 1),
     Pin("npu", _TRACKER_TS, r"'NPU_WORKER_PORT', '(\d+)'", 1),
     Pin("vnc", _TRACKER_TS, r"'VNC_PORT', '(\d+)'", 1),
     Pin("vnc", "autobot-frontend/vite.config.js", r"VITE_DESKTOP_VNC_PORT \|\| '(\d+)'", 1),
@@ -200,7 +210,6 @@ KNOWN: dict[int, dict[str, tuple[int, str]]] = {
             3,
             "the container side of a port published as npu_worker_port",
         ),
-        f"{_ANSIBLE}/playbooks/deploy-native-services.yml": (5, _PLAY),
         f"{_ANSIBLE}/playbooks/enroll-node.yml": (1, "the play's own role-to-ports table"),
         f"{_ANSIBLE}/playbooks/health-check.yml": (3, "the fallback of npu_port where no inventory supplies it"),
         f"{_ANSIBLE}/playbooks/system-update.yml": (1, _PLAY),

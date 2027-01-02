@@ -18,6 +18,13 @@ ABSOLUTE = "ABSOLUTE"
 CONVERTIBLE = "CONVERTIBLE"
 
 _A_TO_M: dict[str, tuple[str, str, str]] = {
+    "approval-waiting-rooms": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Every tracked non-test .py file of the three backend trees (#13421), swept for waiting state kept outside "
+        "the approvals table; that is the whole class, so there is no larger file class to take a share of, and "
+        "every PR adds Python files, which an exact floor would fail.",
+    ),
     "load-module-one-home-22192": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
@@ -31,6 +38,12 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         "Every tracked non-test .py file (#23400), swept for a SQLite connect with neither the canonical pragmas "
         "nor a recorded reason; that is the whole class, so there is no larger file class to take a share of, and "
         "every PR adds Python files, which an exact floor would fail.",
+    ),
+    "network-constant-reads": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Every tracked .py file (#24221), swept for an undefined network name; that is the whole class, so there "
+        "is no larger file class to take a share of, and every PR adds Python files, which an exact floor would fail.",
     ),
     "decode-redis-value-one-home": (
         ABSOLUTE,
@@ -120,6 +133,12 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         "SUBSET_DRIFTS",
         "Tracked Python only, a subset of all tracked files; the non-Python share grows at its own rate, "
         "so a share of all tracked files would sink with nothing wrong.",
+    ),
+    "one-subscription-wait-sweep": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Non-test Python only, a subset of all tracked Python; the test share grows at its own rate, "
+        "so a share of the tracked files would sink with nothing wrong.",
     ),
     "log-once-hand-rolled-sweep-21071": (
         ABSOLUTE,
@@ -281,6 +300,12 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         "SUBSET_DRIFTS",
         "Non-test source is a subset of tracked .py under three judging packages; the test-file share drifts.",
     ),
+    "env-alias-census": (
+        ABSOLUTE,
+        "NOT_PATHS",
+        "AUTOBOT_* alias names parsed from the ssot*.py sources; no file enumeration measures names. The allowance "
+        "covers one alias retired for good (AUTOBOT_REDIS_ENABLED, #17274).",
+    ),
     "env-file-family-18555-scan": (
         ABSOLUTE,
         "FIXED_INVENTORY",
@@ -325,6 +350,11 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         ABSOLUTE,
         "SUBSET_DRIFTS",
         "Both GUIs' component, view and composable .ts/.vue, excluding tests, against all tracked frontend source.",
+    ),
+    "frontend-hand-rolled-modal-overlay-scan": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Both GUIs' .vue under src, excluding tests, against all tracked frontend source; the other types drift.",
     ),
     "frontend-hand-rolled-file-save-scan": (
         ABSOLUTE,

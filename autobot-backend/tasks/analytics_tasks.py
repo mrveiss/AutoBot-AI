@@ -194,33 +194,17 @@ def run_import_tree_analysis(self, source_id: "str | None" = None) -> dict:
     _progress(self, "Scanning project files", 10.0, started)
 
     async def _work():
-        from typing import Dict, List
-
-        from api.codebase_analytics.endpoints.import_tree import (
-            _analyze_file_imports,
-            _build_import_tree,
-            _build_module_to_file_mapping,
-            _build_summary,
-            source_python_files,
-        )
+        from api.codebase_analytics.endpoints.import_tree import _import_tree_result, _scan_import_files
 
         root, refusal = await _scan_root_or_refusal(source_id)
         if refusal is not None:
             return refusal
-        project_root = Path(root)
-        python_files = await asyncio.to_thread(source_python_files, project_root)
-
-        file_imports: Dict[str, List[Dict]] = {}
-        file_imported_by: Dict[str, List[Dict]] = {}
-        module_to_file = _build_module_to_file_mapping(python_files, project_root)
 
         _progress(self, "Analyzing file imports", 50.0, started)
-        for py_file in python_files[:500]:
-            await _analyze_file_imports(py_file, project_root, module_to_file, file_imports, file_imported_by)
+        scanned = await asyncio.to_thread(_scan_import_files, Path(root))
 
         _progress(self, "Building import tree", 80.0, started)
-        import_tree = _build_import_tree(file_imports, file_imported_by)
-        return {"status": "success", "import_tree": import_tree, "summary": _build_summary(import_tree)}
+        return {"status": "success", **_import_tree_result(*scanned)}
 
     return _wrap(_run_async(_work()), started)
 
@@ -287,7 +271,7 @@ def run_dependency_analysis(self, source_id: "str | None" = None) -> dict:
         )
         from api.codebase_analytics.storage import get_code_collection
 
-        code_collection = await asyncio.to_thread(get_code_collection)
+        code_collection = await asyncio.to_thread(get_code_collection, source_id)
         modules: Dict[str, Dict] = {}
         import_relationships: List[Dict] = []
         external_deps: Dict[str, int] = {}
@@ -310,14 +294,16 @@ def run_dependency_analysis(self, source_id: "str | None" = None) -> dict:
         # scanned the wrong tree in
         # production independently of any scoping question.
         project_root = root
-        tree = await _scan_filesystem_imports(project_root, modules, import_relationships, external_deps, runtime_rels)
+        tree, counts = await _scan_filesystem_imports(
+            project_root, modules, import_relationships, external_deps, runtime_rels
+        )
 
         _progress(self, "Detecting circular dependencies", 70.0, started)
         module_index = _build_module_index(modules)
-        circular_deps = _detect_circular_deps(runtime_rels, module_index)
+        circular = _detect_circular_deps(runtime_rels, module_index)
 
         _progress(self, "Building visualization", 90.0, started)
-        return _build_visualization_graph(modules, import_relationships, external_deps, circular_deps, tree)
+        return _build_visualization_graph(modules, import_relationships, external_deps, circular, tree, counts)
 
     return _wrap(_run_async(_work()), started)
 
@@ -399,7 +385,7 @@ def run_pattern_analysis(self, request_data: dict) -> dict:
 
 @celery_app.task(bind=True, name="analytics.run_bug_prediction_analysis")
 @_binds_task_id
-def run_bug_prediction_analysis(self, source_id: str, include_pattern: str, limit: int) -> dict:
+def run_bug_prediction_analysis(self, source_id: str, include_pattern: str | None, limit: int | None) -> dict:
     """Celery wrapper for bug prediction background analysis of ONE source (#6505, #18030)."""
     started = datetime.now(tz=timezone.utc).isoformat()
     _progress(self, "Gathering file data", 5.0, started)

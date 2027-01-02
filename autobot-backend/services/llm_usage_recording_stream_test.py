@@ -23,6 +23,7 @@ from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 import pytest
 
+from autobot_shared.message_content import IMAGE_TOKEN_ESTIMATE
 from llm_shared.models import LLMRequest
 from services.llm_cost_tracker import LLMCostTracker
 from services.llm_usage_recording import (
@@ -213,10 +214,10 @@ async def test_chat_compare_records_each_models_spend_against_the_caller(tracker
 
     provider = _StreamingProvider()
     with patch("llm_shared.get_provider_registry", return_value=_Registry(provider)):
-        stream = chat_compare._stream_single_model("fake/model-a", [{"role": "user", "content": "hi"}], "alice")
+        stream = chat_compare._stream_single_model("ollama/model-a", [{"role": "user", "content": "hi"}], "alice")
         events = await _drain(stream)
 
-    assert events[-1] == chat_compare._sse({"model": "fake/model-a", "done": True})
+    assert events[-1] == chat_compare._sse({"model": "ollama/model-a", "done": True})
     kwargs = _recorded(tracker)
     assert (kwargs["user_id"], kwargs["model"], kwargs["endpoint"]) == ("alice", "model-a", "/api/chat/compare")
 
@@ -366,7 +367,7 @@ async def test_a_second_cancel_during_recording_does_not_lose_the_record(tracker
 
 
 @pytest.mark.asyncio
-async def test_list_form_content_counts_its_text_parts_not_their_repr(tracker) -> None:
+async def test_list_form_content_counts_its_text_and_a_fixed_cost_per_image(tracker) -> None:
     text = "describe this picture please"
     multipart = [{"type": "text", "text": text}, {"type": "image_url", "image_url": {"url": "data:" + "A" * 4000}}]
     plain = LLMRequest(messages=[{"role": "user", "content": text}])
@@ -375,7 +376,7 @@ async def test_list_form_content_counts_its_text_parts_not_their_repr(tracker) -
     await _drain(recorded_stream(_StreamingProvider(), parts))
 
     first, second = (call.kwargs["input_tokens"] for call in tracker.track_usage.await_args_list)
-    assert first == second
+    assert second == first + IMAGE_TOKEN_ESTIMATE
 
 
 @pytest.mark.asyncio

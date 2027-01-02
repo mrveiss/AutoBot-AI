@@ -45,23 +45,27 @@ CLIENT_SEND_TIMEOUT_S = env_float_clamped("AUTOBOT_WS_CLIENT_SEND_TIMEOUT_S", 5.
 
 SendFn = Callable[[Any], Awaitable[None]]
 DropFn = Callable[["ClientSender", str], Awaitable[None]]
-
-
-def log_broadcast_send_failure(exc: Exception) -> None:
-    """Log a failed broadcast send as lost-connection (info) or unexpected (error); the caller re-raises (#23255)."""
-    if not isinstance(exc, RuntimeError):
-        logger.error("Unexpected error in WebSocket broadcast: %s", exc)
-    elif "websocket" in str(exc).lower() or "connection" in str(exc).lower():
-        logger.info("WebSocket connection lost during broadcast: %s", exc)
-    else:
-        logger.error("Runtime error in WebSocket broadcast: %s", exc)
+PrepareFn = Callable[[Any], Awaitable[Any]]
 
 
 class ClientSender:
     """One client's bounded FIFO send queue and writer task."""
 
-    def __init__(self, send: SendFn, *, namespace: str, failure_reason: str, on_drop: DropFn) -> None:
+    def __init__(
+        self,
+        send: SendFn,
+        *,
+        namespace: str,
+        failure_reason: str,
+        on_drop: DropFn,
+        prepare: Optional[PrepareFn] = None,
+    ) -> None:
+        """*prepare*, when given, turns each queued message into what is sent; ``None`` from it sends nothing.
+
+        It runs outside the send timeout, so it bounds its own work and never raises.
+        """
         self._send = send
+        self._prepare = prepare
         self._namespace = namespace
         self._failure_reason = failure_reason
         self._on_drop = on_drop
@@ -101,7 +105,10 @@ class ClientSender:
         try:
             while True:
                 message = await self._queue.get()
-                await asyncio.wait_for(self._send(message), CLIENT_SEND_TIMEOUT_S)
+                if self._prepare is not None:
+                    message = await self._prepare(message)
+                if self._prepare is None or message is not None:
+                    await asyncio.wait_for(self._send(message), CLIENT_SEND_TIMEOUT_S)
                 if self._queue.empty():
                     self._idle.set()
         except asyncio.TimeoutError:

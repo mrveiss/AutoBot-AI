@@ -20,6 +20,7 @@ import jinja2
 import yaml
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
+from repo_tests._tracked import tracked_paths_under
 
 ANSIBLE = repo_root() / "autobot-slm-backend" / "ansible"
 GROUP_VARS_ALL = ANSIBLE / "inventory" / "group_vars" / "all.yml"
@@ -29,8 +30,8 @@ REACH_ANSIBLE_FILES = declare(
     "ansible-files-scanned-for-slm-port",
     discover=lambda root: [
         p.relative_to(root).as_posix()
-        for p in (root / "autobot-slm-backend" / "ansible").rglob("*")
-        if p.suffix in _SUFFIXES and p.is_file()
+        for p in tracked_paths_under(root / "autobot-slm-backend" / "ansible")
+        if p.suffix in _SUFFIXES
     ],
     roots=("autobot-slm-backend/ansible",),
     growth=40,
@@ -40,8 +41,8 @@ REACH_ANSIBLE_FILES = declare(
 
 
 def _ansible_texts():
-    for path in ANSIBLE.rglob("*"):
-        if path.suffix in _SUFFIXES and path.is_file():
+    for path in tracked_paths_under(ANSIBLE):
+        if path.suffix in _SUFFIXES:
             yield path, path.read_text(encoding="utf-8", errors="replace")
 
 

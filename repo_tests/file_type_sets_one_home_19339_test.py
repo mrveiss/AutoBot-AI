@@ -29,6 +29,7 @@ from pathlib import Path
 import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
+from repo_tests._tracked import tracked_paths_under
 
 from tools.lint import _parse_cache as parse_cache
 
@@ -53,7 +54,7 @@ _WRAPPERS = frozenset({"set", "frozenset", "tuple", "list"})
 def _modules(root: Path) -> list[Path]:
     return sorted(
         p
-        for p in (root / _ROOT).rglob("*.py")
+        for p in tracked_paths_under(root / _ROOT, "*.py")
         if not {"tests", "__pycache__", "venv", ".venv", "node_modules"} & set(p.parts)
         and not p.name.endswith("_test.py")
         and not p.name.startswith("test_")
@@ -79,20 +80,24 @@ def _target_names(target: ast.AST) -> list[str]:
     return [target.attr] if isinstance(target, ast.Attribute) else []
 
 
-def _is_string_literal_collection(node: ast.AST | None) -> bool:
-    """A set/tuple/list literal of 2+ string constants, directly, inside ``frozenset(...)`` and kin, or a
-    ``|`` union of two such literals (a union with a name, ``SKIP_DIRS | {...}``, is a derivation). A literal that spreads (``[*sorted(SKIP_DIRS), "x"]``) derives from the
-    home and is not a copy."""
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
-        return _is_string_literal_collection(node.left) and _is_string_literal_collection(node.right)
+def _literal_strings(node: ast.AST | None) -> list[str] | None:
+    """The strings of a set/tuple/list literal, directly, inside ``frozenset(...)`` and kin, or of a ``|``
+    union whose every operand is one. ``None`` means not a literal: a union with a name
+    (``SKIP_DIRS | {...}``) or a literal that spreads (``[*sorted(SKIP_DIRS), "x"]``) derives from the home."""
     if isinstance(node, ast.Call) and getattr(node.func, "id", "") in _WRAPPERS and len(node.args) == 1:
         node = node.args[0]
-    if not isinstance(node, ast.Set | ast.Tuple | ast.List):
-        return False
-    if any(isinstance(e, ast.Starred) for e in node.elts):
-        return False
-    strings = [e for e in node.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)]
-    return len(strings) >= 2
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        left, right = _literal_strings(node.left), _literal_strings(node.right)
+        return None if left is None or right is None else left + right
+    if not isinstance(node, ast.Set | ast.Tuple | ast.List) or any(isinstance(e, ast.Starred) for e in node.elts):
+        return None
+    return [e.value for e in node.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)]
+
+
+def _is_string_literal_collection(node: ast.AST | None) -> bool:
+    """A literal collection or union of literals holding 2+ string constants in all."""
+    strings = _literal_strings(node)
+    return strings is not None and len(strings) >= 2
 
 
 def literal_copies(source: str, rel: str) -> list[str]:
@@ -178,6 +183,9 @@ def _targets(node: ast.AST) -> list[ast.AST]:
         "self.skip_dirs = {'a', 'b'}\n",
         "def f():\n    skip_dirs = {'node_modules', 'dist'}\n",
         "DEFAULT_EXCLUDE_DIRS = frozenset(['a', 'b']) | {'c', 'd'}\n",
+        "X_SKIP_DIRS = frozenset({'a', 'b'}) | {'c'}\n",
+        "X_SKIP_DIRS = {'a'} | {'b'}\n",
+        "X_SKIP_DIRS = frozenset({'a'} | {'b'})\n",
         "_IGNORED_DIRS = frozenset({'node_modules', '.git'})\n",
         "DEFAULT_IGNORE_PATTERNS = ['__pycache__', '*.pyc']\n",
         "DEFAULT_SKIP_PATTERNS = ['x', 'y']\n",
@@ -203,6 +211,9 @@ def test_each_restated_literal_shape_is_flagged(source: str) -> None:
         "OTHER_NAMES = {'node_modules', '.git'}\n",
         "DEFAULT_EXCLUDE_PATTERNS = [*sorted(SKIP_DIRS), '*.pyc', '*.pyo']\n",
         "_SKIP_DIRS = SKIP_DIRS | {'a', 'b'}\n",
+        "_SKIP_DIRS = SKIP_DIRS | {'x'}\n",
+        "_SKIP_DIRS = frozenset(SKIP_DIRS) | {'x'}\n",
+        "_SKIP_DIRS = {'a'} | SKIP_DIRS | {'b'}\n",
         "EXCLUDE_PATTERNS = ['a', 'b']\n",
         # negative controls for the widened ``\w*NON_CODE_\w*`` rule: no ``NON_CODE_`` token in the name
         "NONCODE_NAMES = {'archive', 'backup'}\n",

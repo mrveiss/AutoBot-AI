@@ -14,9 +14,9 @@ This module ships inside the standalone Windows package: PyInstaller's
 here may import ``autobot_shared`` — it is not on the worker's disk.
 """
 
-from typing import Any, Dict
+from typing import Any, Dict, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 
 # Pydantic models
@@ -40,6 +40,26 @@ class NPUTaskResponse(BaseModel):
     error: str | None = None
     processing_time_ms: float | None = None
     optimization_metrics: Dict[str, Any] | None = None
+
+
+class WorkerModelSettings(BaseModel):
+    """A model's configuration on this worker: it can apply none, so any is refused and not dropped (#24440)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class WorkerModelLoadRequest(BaseModel):
+    """Body of ``POST /models/load``, as the main host's client sends it (#24342)."""
+
+    model_id: str
+    # Sent as ``model_config``, a name pydantic keeps for itself
+    settings: WorkerModelSettings = Field(default_factory=WorkerModelSettings, alias="model_config")
+
+
+class WorkerLogLevel(BaseModel):
+    """Body of ``PUT /config/logging``: one of the level names ``logging`` has (#24450)."""
+
+    level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
 
 class PairRequest(BaseModel):

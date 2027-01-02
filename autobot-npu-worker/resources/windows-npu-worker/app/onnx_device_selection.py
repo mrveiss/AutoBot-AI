@@ -17,8 +17,10 @@ here may import ``autobot_shared`` — it is not on the worker's disk.
 """
 
 import logging
+import threading
 from typing import List
 
+from device_kind import listed_device
 from worker_settings import DEFAULT_NPU_THREADS, get_device_priority, get_parallel_device_config
 
 logger = logging.getLogger(__name__)
@@ -29,12 +31,21 @@ class OpenVINODeviceSelectionMixin:
 
     #: OpenVINO gave no list of devices, so whatever it is asked to run on is a guess (#24280).
     _devices_unlisted = False
+    #: What OpenVINO listed at detection; None when it listed nothing. No later call lists again (#24371): the
+    #: selection is made once too, so a device that appears or goes is seen after a restart of the worker.
+    _listed_devices: List[str] | None = None
+
+    #: Held while detecting, so that threads that ask at the same time list the devices once (#24371).
+    _detection_lock = threading.Lock()
 
     def _initialize_onnx_runtime(self):
-        """Lazy initialize ONNX Runtime and detect available providers"""
-        if self._initialized:
-            return
+        """Detect the providers and devices once. It blocks: call it from a thread, not from the event loop."""
+        with self._detection_lock:
+            if not self._initialized:
+                self._detect_runtime()
 
+    def _detect_runtime(self):
+        """Lazy initialize ONNX Runtime and detect available providers"""
         try:
             import onnxruntime as ort
 
@@ -80,6 +91,7 @@ class OpenVINODeviceSelectionMixin:
             core = Core()
             available_devices = core.available_devices
             logger.info(f"OpenVINO available devices: {available_devices}")
+            self._listed_devices = list(available_devices)
             if not available_devices:
                 raise RuntimeError("OpenVINO listed no device")  # handled below: no list, so nothing is known
 
@@ -99,8 +111,9 @@ class OpenVINODeviceSelectionMixin:
             logger.info(f"Device priority from config: {device_priority}")
 
             selected = False
-            for preferred_device in device_priority:
-                if preferred_device in available_devices:
+            for wanted in device_priority:
+                preferred_device = listed_device(wanted, available_devices)
+                if preferred_device:
                     self._selected_device = preferred_device
                     self._openvino_device = preferred_device
                     device_name = self._device_full_names.get(preferred_device, preferred_device)
@@ -163,13 +176,7 @@ class OpenVINODeviceSelectionMixin:
             # Parallel mode disabled, use default device
             return self._openvino_device
 
-        # Get available devices
-        try:
-            from openvino import Core
-
-            available_devices = Core().available_devices
-        except Exception:
-            available_devices = ["CPU"]
+        available_devices = ["CPU"] if self._listed_devices is None else self._listed_devices
 
         # Select device based on model type
         if model_type == "embedding":
@@ -180,14 +187,16 @@ class OpenVINODeviceSelectionMixin:
             preferred = None
 
         # Check if preferred device is available
-        if preferred and preferred in available_devices:
-            logger.info(f"Using {preferred} for {model_type} workload (parallel mode)")
-            return preferred
+        chosen = listed_device(preferred, available_devices)
+        if chosen:
+            logger.info(f"Using {chosen} for {model_type} workload (parallel mode)")
+            return chosen
 
         # Fallback to default device
         fallback = parallel_config.get("fallback_device", "CPU")
-        if fallback in available_devices:
-            return fallback
+        chosen = listed_device(fallback, available_devices)
+        if chosen:
+            return chosen
 
         return self._openvino_device
 

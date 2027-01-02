@@ -40,7 +40,6 @@ REACH = declare(
     roots=(_TREE,),
     what="Ansible YAML files whose modules name a collection",
     # 405 when declared; pinned because the base has no such declaration to measure yet
-    floor=385,
     growth=40,
 )
 

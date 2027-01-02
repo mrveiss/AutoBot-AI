@@ -20,7 +20,7 @@ vi.mock('@/plugins/api', () => ({
   useApiClient: () => ({ get: llcGet, post: vi.fn() }),
 }))
 vi.mock('@/composables/llc/useLlcCompanyContext', () => ({ useLlcCompanyContext: () => ({ resolveCompanyId: async () => 'c1' }) }))
-vi.mock('@/composables/useLiveEvents', () => ({ useLiveEvents: () => ({ subscribe: vi.fn() }) }))
+vi.mock('@/composables/useEventBus', () => ({ useEventBus: () => ({ subscribe: vi.fn() }) }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('@/composables/useConfirmDialog', () => ({ useConfirmDialog: () => ({ confirm: async () => true }) }))
 // Imported at collection, not inside the first test (see #18833).

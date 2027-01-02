@@ -8,9 +8,9 @@ The response models declare every field the routes return, so the published Open
 contract is the shape the frontends read.
 """
 
-from typing import Any, Dict, List, Literal
+from typing import Any, Dict, List, Literal, get_args
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
 # ---------------------------------------------------------------------------
 # log_forwarding.py schemas  (Issue #5912)
@@ -25,7 +25,7 @@ LogFwdSyslogProtocol = Literal["udp", "tcp", "tcp_tls"]
 class LogForwardingDestinationItem(BaseModel):
     """One destination in list/detail responses (#18734).
 
-    `DestinationConfig.to_dict_sanitized()` (scripts/logging/log_forwarder.py) plus the
+    `DestinationConfig.to_dict_sanitized()` (services/log_forwarding/destination_config.py) plus the
     health fields. Every field is declared so the OpenAPI contract, and the frontends'
     generated types, carry the real shape. Credentials arrive masked and are named
     `*_masked`: a response model never names a stored credential (#17865).
@@ -35,9 +35,11 @@ class LogForwardingDestinationItem(BaseModel):
     type: LogFwdType
     enabled: bool
     url: str | None = None
-    api_key_masked: str | None = Field(None, description="The stored API key as '****' + its last 4 characters")
+    api_key_masked: str | None = Field(
+        None, description="A fixed placeholder when an API key is stored; no part of the key"
+    )
     username: str | None = None
-    password_masked: str | None = Field(None, description="'****' when a password is stored")
+    password_masked: str | None = Field(None, description="A fixed placeholder when a password is stored")
     index: str | None = None
     file_path: str | None = None
     min_level: str
@@ -45,9 +47,11 @@ class LogForwardingDestinationItem(BaseModel):
     batch_timeout: float
     retry_count: int
     retry_delay: float
-    scope: LogFwdScope
+    scope: LogFwdScope | None = Field(..., description="Null when the saved value is not a known one")
     target_hosts: List[str] = Field(default_factory=list)
-    syslog_protocol: LogFwdSyslogProtocol
+    syslog_protocol: LogFwdSyslogProtocol | None = Field(
+        ..., description="Null when the saved value is not a known one"
+    )
     ssl_verify: bool
     ssl_ca_cert: str | None = None
     ssl_client_cert: str | None = None
@@ -69,7 +73,19 @@ class LogForwardingDestinationsListResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class LogFwdDestinationCreate(BaseModel):
+class _KnownChoices(BaseModel):
+    """An unknown scope or syslog protocol is refused; the published type stays a string."""
+
+    @field_validator("scope", "syslog_protocol", check_fields=False)
+    @classmethod
+    def _known_choice(cls, value: str | None, info: ValidationInfo) -> str | None:
+        allowed = get_args(LogFwdScope if info.field_name == "scope" else LogFwdSyslogProtocol)
+        if value is not None and value not in allowed:
+            raise ValueError(f"{info.field_name} is one of: {', '.join(allowed)}")
+        return value
+
+
+class LogFwdDestinationCreate(_KnownChoices):
     name: str = Field(..., description="Unique name for the destination")
     type: str = Field(
         ...,
@@ -96,7 +112,7 @@ class LogFwdDestinationCreate(BaseModel):
     ssl_client_key: str | None = Field(None, description="Path to client key")
 
 
-class LogFwdDestinationUpdate(BaseModel):
+class LogFwdDestinationUpdate(_KnownChoices):
     enabled: bool | None = None
     url: str | None = None
     api_key: str | None = None
@@ -105,10 +121,10 @@ class LogFwdDestinationUpdate(BaseModel):
     index: str | None = None
     file_path: str | None = None
     min_level: str | None = None
-    batch_size: int | None = None
-    batch_timeout: float | None = None
-    retry_count: int | None = None
-    retry_delay: float | None = None
+    batch_size: int | None = Field(None, ge=1, le=1000)
+    batch_timeout: float | None = Field(None, ge=0.1, le=60.0)
+    retry_count: int | None = Field(None, ge=0, le=10)
+    retry_delay: float | None = Field(None, ge=0.1, le=30.0)
     scope: str | None = None
     target_hosts: List[str] | None = None
     syslog_protocol: str | None = None
@@ -116,26 +132,6 @@ class LogFwdDestinationUpdate(BaseModel):
     ssl_ca_cert: str | None = None
     ssl_client_cert: str | None = None
     ssl_client_key: str | None = None
-
-
-class LogFwdDestinationResponse(BaseModel):
-    name: str
-    type: str
-    enabled: bool
-    url: str | None
-    index: str | None
-    file_path: str | None
-    min_level: str
-    batch_size: int
-    batch_timeout: float
-    scope: str
-    target_hosts: List[str]
-    syslog_protocol: str
-    ssl_verify: bool
-    healthy: bool
-    last_error: str | None
-    sent_count: int
-    failed_count: int
 
 
 class LogFwdMessageResponse(BaseModel):
@@ -169,7 +165,7 @@ class LogFwdDestinationStatusItem(BaseModel):
     last_error: str | None = None
     sent_count: int
     failed_count: int
-    scope: str
+    scope: LogFwdScope | None = Field(..., description="Null when the saved value is not a known one")
 
 
 class LogFwdStatusResponse(BaseModel):

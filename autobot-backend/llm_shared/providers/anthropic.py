@@ -48,6 +48,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional
 
 from autobot_shared.env_utils import env_raw
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.message_content import content_chars
 from autobot_shared.ssot_claude_models import CLAUDE_MODEL_IDS, requires_adaptive_thinking
 
 # ---------------------------------------------------------------------------
@@ -200,7 +201,7 @@ async def _record_adapter_send(
     try:
         await adapter.record_send_result(
             context_type=context_type,
-            content_len=sum(len(m.get("content", "")) for m in request.messages if isinstance(m, dict)),
+            content_len=sum(content_chars(m.get("content")) for m in request.messages if isinstance(m, dict)),
             response_time=response_time,
             **outcome,
         )
@@ -260,6 +261,7 @@ class AnthropicProvider(BaseProvider):
     """
 
     provider_name = ProviderType.ANTHROPIC.value
+    image_input = True  # as an image block: anthropic_format
     # #17305: `output_config.format` enforces a supplied JSON Schema; it has
     # no schema-less variant, so a bare flag maps to nothing native here.
     structured_output_mode = StructuredOutputMode.JSON_SCHEMA
@@ -526,7 +528,9 @@ class AnthropicProvider(BaseProvider):
                 try:
                     await _stream_adapter.record_send_result(
                         context_type=_stream_context_type,
-                        content_len=sum(len(m.get("content", "")) for m in request.messages if isinstance(m, dict)),
+                        content_len=sum(
+                            content_chars(m.get("content")) for m in request.messages if isinstance(m, dict)
+                        ),
                         response_time=time.time() - _stream_start,
                         success=True,
                     )

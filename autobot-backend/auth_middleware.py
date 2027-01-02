@@ -71,15 +71,14 @@ class AuthenticationMiddleware:
     def _init_session_storage(self):
         """Initialize Redis session storage using centralized client management"""
         try:
-            if ssot_config.redis.enabled:
-                from autobot_shared.redis_client import get_redis_client
+            from autobot_shared.redis_client import get_redis_client
 
-                # Use sessions database for authentication sessions
-                # REFACTORED: Use centralized Redis client management
-                self.redis_client = get_redis_client(database="sessions", async_client=False)
-                # Test connection
-                self.redis_client.ping()
-                logger.info("Redis session storage initialized with centralized client management")
+            # Use sessions database for authentication sessions
+            # REFACTORED: Use centralized Redis client management
+            self.redis_client = get_redis_client(database="sessions", async_client=False)
+            # Test connection
+            self.redis_client.ping()
+            logger.info("Redis session storage initialized with centralized client management")
         except Exception as e:
             logger.warning(f"Failed to initialize Redis session storage, using in-memory: {e}")
             self.redis_client = None
@@ -987,7 +986,7 @@ async def authenticate_websocket(websocket) -> dict | None:
                     "auth_method": "jwt_websocket",
                     "login_token": is_login_token(token_data),  # #17052: WS approvals need a person too
                 }
-                result.update({k: token_data[k] for k in ("user_id", "org_id") if token_data.get(k) is not None})
+                result.update({k: token_data[k] for k in ("user_id", "org_id", "sub") if token_data.get(k) is not None})
                 return result
         except Exception:
             logger.warning("WebSocket JWT authentication failed")

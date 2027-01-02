@@ -17,17 +17,19 @@ from api.analytics_shared import no_data_response
 from api.source_scope import CROSS_SOURCE_OPENAPI, SourceIdQuery, require_source_id
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.status_enums import Severity
-from utils.chromadb_client import get_all_paginated
+from utils.io_executor import run_in_analytics_executor
 
 from ..analyzers import normalize_hardcode_record
-from ..problem_dedup import dedupe_same_location_problems, normalise_line
-from ..problem_query import ProblemCategory, problem_where, select_category
-from ..run_status import with_run_state
+from ..answer_timing import note_rows, timed
+from ..problem_dedup import normalise_line
+from ..problem_query import ProblemCategory, ordered_problems, problem_where, select_problems
+from ..run_marker import read_rows_as_seen
+from ..run_status import with_large_run_state, with_run_state
 from ..storage import get_code_collection, get_redis_connection
 from .indexing import current_job_body
 from .shared import (
     _in_memory_storage,
+    checked_files,
     filter_problems_by_file_existence,
     resolve_scan_root,
 )
@@ -151,7 +153,7 @@ async def get_codebase_stats(source_id: SourceIdQuery):
 
 async def _stored_stats_body(source_id: str, active_task: dict | None):
     """The stored statistics of one source, marked ``indexing`` while *active_task* runs (#665)."""
-    code_collection = await asyncio.to_thread(get_code_collection)
+    code_collection = await asyncio.to_thread(get_code_collection, source_id)
 
     if not code_collection:
         if active_task:
@@ -341,7 +343,9 @@ async def get_hardcoded_values(
 
 def _parse_problem_metadata(metadata: dict) -> dict:
     """Parse problem from metadata. (Issue #315 - extracted)"""
+    column = {"column": metadata["column"]} if "column" in metadata else {}  # #21129
     return {
+        **column,
         "type": metadata.get("problem_type", ""),
         "severity": metadata.get("severity", ""),
         "file_path": metadata.get("file_path", ""),
@@ -352,7 +356,18 @@ def _parse_problem_metadata(metadata: dict) -> dict:
     }
 
 
-def _fetch_problems_from_chromadb(
+def _problems_from_rows(
+    rows, problem_type: str | None, file_category: str | None, source_root: Path, verdicts: dict
+) -> list:
+    """The stored rows as the asked-for problems, without paths the source does not hold."""
+    # #21782: narrow on the raw rows first, so a row of another category is never parsed.
+    problems = [_parse_problem_metadata(m) for m in select_problems(rows, problem_type, file_category)]
+    # Issue #2724: Validate file paths against the indexed repository root.
+    # #20513: the source's own root, never AutoBot's tree as a stand-in.
+    return filter_problems_by_file_existence(problems, source_root, verdicts)
+
+
+async def _fetch_problems_from_chromadb(
     code_collection,
     problem_type: str | None,
     source_id: str,
@@ -364,14 +379,16 @@ def _fetch_problems_from_chromadb(
     Issue #2724: File paths are validated against source_root before returning.
     ``file_category`` narrows by category (#20493, see ``problem_query``).
     """
-    where_filter = problem_where(require_source_id(source_id, "problems query"), problem_type, file_category)
-    results = get_all_paginated(code_collection, where=where_filter, include=["metadatas"])
-    # #21782: narrow by category on the raw rows first, so a row of another category is never parsed.
-    problems = [_parse_problem_metadata(m) for m in select_category(results.get("metadatas", []), file_category)]
-
-    # Issue #2724: Validate file paths against the indexed repository root.
-    # #20513: the source's own root, never AutoBot's tree as a stand-in.
-    return filter_problems_by_file_existence(problems, source_root)
+    where_filter = problem_where(require_source_id(source_id, "problems query"))
+    with timed("read"):
+        results = await read_rows_as_seen(code_collection, where_filter, source_id)
+    rows = results.get("metadatas", [])
+    note_rows(len(rows))
+    with timed("work"):
+        verdicts = await checked_files(results, source_root)
+        return await run_in_analytics_executor(
+            _problems_from_rows, rows, problem_type, file_category, source_root, verdicts
+        )
 
 
 async def _fetch_problems_from_redis(problem_type: str | None, source_id: str) -> tuple:
@@ -525,7 +542,7 @@ async def reset_embedding_stats_endpoint() -> JSONResponse:
     operation="get_codebase_problems",
     error_code_prefix="CODEBASE",
 )
-@with_run_state
+@with_large_run_state
 async def get_codebase_problems(
     source_id: SourceIdQuery,
     problem_type: str | None = None,
@@ -535,7 +552,7 @@ async def get_codebase_problems(
     # Issue #2724 / #2760: resolve the source root here (async) so the sync fetch can validate paths.
     source_root = await resolve_scan_root(source_id)
 
-    code_collection = await asyncio.to_thread(get_code_collection)
+    code_collection = await asyncio.to_thread(get_code_collection, source_id)
     storage_type = "chromadb"
 
     # Issue #1759: Problems are stored to ChromaDB only (not Redis). An unreadable
@@ -545,28 +562,20 @@ async def get_codebase_problems(
         logger.error("problems: the code index store could not be opened")
         raise store_unavailable()
     try:
-        all_problems = await asyncio.to_thread(
-            _fetch_problems_from_chromadb,
+        all_problems = await _fetch_problems_from_chromadb(
             code_collection,
             problem_type,
             source_id=source_id,
             source_root=source_root,
             file_category=file_category.value if file_category else None,
         )
-        all_problems = dedupe_same_location_problems(all_problems)  # #20493, route only
+        with timed("work"):  # route only: other readers get the fetched list as it is
+            all_problems, types = await run_in_analytics_executor(ordered_problems, all_problems, problem_type)
         state = await asyncio.to_thread(index_state, code_collection, source_id, bool(all_problems))
     except Exception as store_error:
         logger.error("problems: the code index store read failed: %s", store_error)
         raise store_unavailable() from store_error
     logger.info("Retrieved %s problems from ChromaDB", len(all_problems))
-
-    severity_order = {s.value: i for i, s in enumerate(reversed(Severity.triage_ladder()))}
-    all_problems.sort(
-        key=lambda x: (
-            severity_order.get(x.get("severity", "low"), 3),
-            x.get("file_path", ""),
-        )
-    )
 
     return {
         "status": "success",
@@ -574,6 +583,6 @@ async def get_codebase_problems(
         **state,
         "problems": all_problems,
         "total_count": len(all_problems),
-        "problem_types": list(set(p.get("type", "unknown") for p in all_problems)),
+        "problem_types": types,
         "storage_type": storage_type,
     }

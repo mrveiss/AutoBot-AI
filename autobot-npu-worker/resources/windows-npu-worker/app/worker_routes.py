@@ -15,17 +15,19 @@ This module ships inside the standalone Windows package: PyInstaller's
 here may import ``autobot_shared`` — it is not on the worker's disk.
 """
 
+import asyncio
 import logging
 import time
 import uuid
 from datetime import datetime
 from typing import Any, Dict, List
 
-from api_schemas import NPUTaskRequest, NPUTaskResponse
+from api_schemas import NPUTaskRequest, NPUTaskResponse, WorkerLogLevel, WorkerModelLoadRequest
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
+from inference_threads import STOPPING, WorkerStopping
 from worker_caller_auth import INSTANCE, MAIN_HOST_ONLY
-from worker_settings import DEFAULT_PORT, DEFAULT_SEMANTIC_SEARCH_TOP_K, config
+from worker_settings import DEFAULT_PORT, DEFAULT_SEMANTIC_SEARCH_TOP_K, SUPPORTED_MODELS, TASK_TYPES, config
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +60,21 @@ class WorkerRoutesMixin:
         self._register_device_routes()
         self._register_inference_routes()
         self._register_model_routes()
+        self._register_log_level_routes()
+
+    def _register_log_level_routes(self):
+        """``GET`` and ``PUT /config/logging``: the level this worker logs at, until it restarts (#24450)."""
+
+        @self.app.get("/config/logging")
+        async def read_level():
+            return {"level": logging.getLevelName(logging.getLogger().getEffectiveLevel())}
+
+        @self.app.put("/config/logging", dependencies=MAIN_HOST_ONLY)
+        async def change_level(request: WorkerLogLevel):
+            logging.getLogger().setLevel(request.level)
+            logging.getLogger("uvicorn.error").setLevel(request.level)  # uvicorn gave it a level of its own
+            logger.warning("The main host set the log level to %s", request.level)
+            return {"level": request.level}
 
     def _register_lifecycle_events(self):
         """Register FastAPI startup and shutdown event handlers."""
@@ -87,9 +104,12 @@ class WorkerRoutesMixin:
                 "npu_available": self.npu_available,
                 "npu_present": self.npu_present,
                 "loaded_models": list(self.loaded_models.keys()),
+                "task_types": list(TASK_TYPES),  # the main host sends no other (#24440)
                 "device": self.device_in_use(),
                 "measured": await self.measured(),
                 "stats": stats,
+                # With measured.queue_depth: whether a busy worker gets on with its work
+                "model_calls": getattr(getattr(self, "_inference_threads", None), "finished", 0),
                 "optimization_config": self.npu_optimization,
                 "timestamp": datetime.now().isoformat(),
                 "paired": self.pairing_status.get("paired", False),
@@ -115,6 +135,7 @@ class WorkerRoutesMixin:
                 "loaded_models": {
                     name: {
                         "device": info.get("device"),
+                        "real_inference": not self._is_simulated(name),
                         "estimated_size_mb": info.get("size_mb", 0),
                         "load_time": info.get("load_time", "unknown"),
                         "last_used": info.get("last_used", "never"),
@@ -156,7 +177,7 @@ class WorkerRoutesMixin:
 
             if self._model_manager is not None:
                 try:
-                    manager_info = self._model_manager.get_device_info()
+                    manager_info = await asyncio.to_thread(self._model_manager.get_device_info)
                     info["model_manager"] = manager_info
                     info["available_providers"] = manager_info.get("available_providers", [])
                     info["directml_available"] = manager_info.get("directml_available", False)
@@ -172,7 +193,7 @@ class WorkerRoutesMixin:
             info["loaded_models"] = {
                 name: {
                     "device": model_info.get("device"),
-                    "real_inference": model_info.get("real_inference", False),
+                    "real_inference": not self._is_simulated(name),
                     "optimized_for_npu": model_info.get("optimized_for_npu", False),
                     "backend": model_info.get("backend", "Unknown"),
                 }
@@ -229,8 +250,9 @@ class WorkerRoutesMixin:
         task_id = str(uuid.uuid4())
         try:
             start_time = time.time()
-            async with self.task_stats.task():
+            async with self.task_stats.task() as counted:
                 result = await self.process_task(task_id, request.dict())
+                counted.simulated = result.get("mock", False)
             processing_time = (time.time() - start_time) * 1000
 
             return NPUTaskResponse(
@@ -239,6 +261,8 @@ class WorkerRoutesMixin:
                 result=result,
                 processing_time_ms=processing_time,
             )
+        except WorkerStopping as e:
+            raise HTTPException(status_code=503, detail=STOPPING) from e
         except Exception as e:
             logger.error(f"Inference failed for task {task_id}: {e}")
             raise HTTPException(status_code=500, detail="Inference failed") from e
@@ -257,14 +281,14 @@ class WorkerRoutesMixin:
         """
         try:
             start_time = time.time()
-            async with self.task_stats.task():
+            async with self.task_stats.task() as counted:
                 embeddings, mock, device = await self._generate_npu_embeddings_with_origin(
                     texts, model_name, use_cache, optimization_level
                 )
+                counted.simulated = mock
             processing_time = (time.time() - start_time) * 1000
 
-            model_info = self.loaded_models.get(model_name, {})
-            real_inference = model_info.get("real_inference", False)
+            real_inference = not self._is_simulated(model_name)
 
             return {
                 "embeddings": embeddings,
@@ -276,6 +300,8 @@ class WorkerRoutesMixin:
                 "real_inference": real_inference,
                 "cache_utilized": use_cache,
             }
+        except WorkerStopping as e:
+            raise HTTPException(status_code=503, detail=STOPPING) from e
         except Exception as e:
             logger.error(f"Embedding generation failed: {e}")
             raise HTTPException(status_code=500, detail="Embedding generation failed") from e
@@ -291,7 +317,7 @@ class WorkerRoutesMixin:
         """Handle POST /search/semantic — perform semantic similarity search."""
         try:
             start_time = time.time()
-            async with self.task_stats.task():
+            async with self.task_stats.task() as counted:
                 results, mock, device = await self.perform_semantic_search(
                     query_text,
                     document_embeddings,
@@ -299,6 +325,7 @@ class WorkerRoutesMixin:
                     top_k,
                     similarity_threshold,
                 )
+                counted.simulated = mock
             processing_time = (time.time() - start_time) * 1000
 
             return {
@@ -310,12 +337,35 @@ class WorkerRoutesMixin:
                 "processing_time_ms": processing_time,
                 "device": device,
             }
+        except WorkerStopping as e:
+            raise HTTPException(status_code=503, detail=STOPPING) from e
         except Exception as e:
             logger.error(f"Semantic search failed: {e}")
             raise HTTPException(status_code=500, detail="Semantic search failed")
 
+    def _register_model_listing_routes(self):
+        """``GET /models`` and ``POST /models/load``, the names the main host's client uses (#24342)."""
+
+        @self.app.get("/models")
+        async def models():
+            loaded = {
+                name: {"real_inference": not self._is_simulated(name), "device": record.get("device")}
+                for name, record in self.loaded_models.items()
+            }
+            return {"loaded_models": loaded, "supported_models": list(SUPPORTED_MODELS)}
+
+        @self.app.post("/models/load", dependencies=MAIN_HOST_ONLY)
+        async def load(request: WorkerModelLoadRequest):
+            try:
+                await self.load_and_optimize_model(request.model_id)
+            except Exception as e:
+                logger.error("Model load failed for %s: %s", request.model_id, e)
+                raise HTTPException(status_code=500, detail="Model load failed") from e
+            return {"status": "success", "model_id": request.model_id, "mock": self._is_simulated(request.model_id)}
+
     def _register_model_routes(self):
-        """Register /model/optimize and /performance/benchmark routes."""
+        """Register the model routes and /performance/benchmark."""
+        self._register_model_listing_routes()
 
         @self.app.post("/model/optimize", dependencies=MAIN_HOST_ONLY)
         async def optimize_model(model_name: str, optimization_level: str = "balanced"):
@@ -326,6 +376,7 @@ class WorkerRoutesMixin:
                     "status": "success",
                     "model": model_name,
                     "optimization_level": optimization_level,
+                    "mock": self._is_simulated(model_name),
                     "optimized_for_npu": self.loaded_models.get(model_name, {}).get("optimized_for_npu", False),
                 }
             except Exception as e:

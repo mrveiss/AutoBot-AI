@@ -1,0 +1,229 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+#
+# Restore the transcriber's database and recordings from a node backup (#24151).
+#
+# It writes only where nothing is stored (#17038): a database with rows and every file that is there
+# are kept as they are, and only what was lost is put back; with nothing lost the restore is refused. The
+# empty store the backend creates at startup is renamed to `<name>.before-restore` and a corrupt
+# database to `<name>.corrupt-<date>`, never removed. Everything that can refuse the restore is
+# checked before the backend and its worker are stopped.
+#
+# A run that is stopped part way (also by cancelling it, which skips `always`) leaves a record in
+# `restore_record_dir`, which only root can write. Running it again with the same backup_path
+# finishes the restore and starts the services that the first run stopped.
+#
+# Run from the SLM's infrastructure playbooks (`restore-transcriber-store`) with
+#   target_host: <host>   backup_path: <install root>/backups/<node>-<epoch>
+---
+
+- name: Restore the Transcriber Store
+  hosts: "{{ target_host }}"
+  become: true
+  gather_facts: true
+
+  vars_files:
+    - _shared/vars/transcriber_store.yml
+
+  vars:
+    transcriber_record: "{{ restore_record_dir }}/record.json"
+
+  tasks:
+    - name: Check that a backup is named
+      ansible.builtin.assert:
+        that: backup_path | default('') | length > 0
+        fail_msg: "Set backup_path to one node backup's folder"
+
+    - name: Look for the backup folder
+      ansible.builtin.stat:
+        path: "{{ backup_path }}"
+      register: transcriber_backup_folder
+
+    - name: Refuse a backup_path that is no backup folder
+      ansible.builtin.fail:
+        msg: "{{ backup_path }} is not a folder on this node"
+      when: not (transcriber_backup_folder.stat.isdir | default(false))
+
+    - name: Look at the backup
+      ansible.builtin.stat:
+        path: "{{ backup_path }}/{{ item }}"
+      loop:
+        - transcriber.FAILED
+        - transcriber/store.json
+        - transcriber.NONE
+        - transcriber.SUSPECT
+      register: transcriber_in_backup
+
+    - name: Refuse a backup whose transcriber part failed
+      ansible.builtin.fail:
+        msg: "{{ backup_path }} is marked transcriber.FAILED; it is not a backup of the transcriber"
+      when: transcriber_in_backup.results[0].stat.exists
+
+    - name: Refuse a backup without a transcriber part
+      ansible.builtin.fail:
+        msg: >-
+          {{ backup_path }} has no transcriber part and does not record that the node had no store;
+          name a backup that holds transcriber/store.json
+      when:
+        - not transcriber_in_backup.results[1].stat.exists
+        - not transcriber_in_backup.results[2].stat.exists
+
+    - name: Say that this backup holds no transcriber data
+      ansible.builtin.debug:
+        msg: >-
+          {{ backup_path }} holds no transcriber data: it records that the node had no store.
+          Nothing is restored.
+      when:
+        - not transcriber_in_backup.results[1].stat.exists
+        - transcriber_in_backup.results[2].stat.exists
+
+    - name: Warn that this backup holds less than expected
+      ansible.builtin.debug:
+        msg: "{{ backup_path }} is marked transcriber.SUSPECT; an older backup may hold more"
+      when: transcriber_in_backup.results[3].stat.exists
+
+    - name: Say that a check run restores nothing
+      ansible.builtin.debug:
+        msg: "Check mode: nothing is checked, stopped or restored"
+      when: ansible_check_mode
+
+    - name: Restore
+      when: transcriber_in_backup.results[1].stat.exists and not ansible_check_mode
+      block:
+        - name: Send the transcriber store tool
+          ansible.builtin.include_tasks: _shared/tasks/transcriber_store_ship.yml
+
+        - name: Name the tool
+          ansible.builtin.set_fact:
+            transcriber_restore_tool:
+              - python3
+              - -B
+              - "{{ transcriber_tool.path }}/transcriber_store_restore.py"
+              # Names this run: the tool's folder is its own. A later run takes the record over from it.
+              - "--run={{ transcriber_tool.path }}"
+
+        - name: Ask systemd about the services that use the store
+          ansible.builtin.command:
+            argv: >-
+              {{ ['systemctl', 'show', '--property=Id,LoadState,ActiveState,UnitFileState']
+              + (transcriber_services | map('regex_replace', '$', '.service') | list) }}
+          register: transcriber_units
+          changed_when: false
+
+        - name: Restore, and start the services again whatever happens
+          block:
+            - name: Record the services to start again, with those an earlier run stopped
+              ansible.builtin.command:
+                argv: >-
+                  {{ transcriber_restore_tool + ['note-services', '--record=' ~ transcriber_record,
+                  '--unit-states=' ~ (transcriber_units.stdout | b64encode)] }}
+              register: transcriber_noted
+              changed_when: true
+
+            - name: Name the services to stop and to start again
+              ansible.builtin.set_fact:
+                transcriber_plan: "{{ transcriber_noted.stdout_lines | last | from_json }}"
+
+            - name: Find where this host's transcriber keeps its data
+              ansible.builtin.include_tasks: _shared/tasks/transcriber_store_locate.yml
+
+            - name: Check the backup and the destinations before anything is stopped
+              ansible.builtin.command:
+                argv: >-
+                  {{ transcriber_restore_tool + ['check-restore', '--record=' ~ transcriber_record,
+                  '--places=' ~ (transcriber_places | to_json | b64encode), '--backup=' ~ backup_path,
+                  '--owner=' ~ transcriber_service_user, '--handover-dir=' ~ transcriber_handover_dir,
+                  '--min-free-gb=' ~ transcriber_min_free_gb,
+                  '--buffer-percent=' ~ transcriber_buffer_percent] }}
+              register: transcriber_checked
+              changed_when: false
+
+            - name: Say what would be restored
+              ansible.builtin.debug:
+                msg: "{{ transcriber_checked.stdout_lines }}"
+
+            - name: Say what to do if this run stops part way
+              ansible.builtin.debug:
+                msg: >-
+                  If this run is cancelled or stops: run restore-transcriber-store again with
+                  backup_path={{ backup_path }}. It finishes the restore and starts the services.
+                  By hand: {{ transcriber_record }} lists each staged copy, destination and set-aside
+                  name; then: systemctl start {{ transcriber_plan.start | join(' ') }}
+
+            - name: Remember that services are being stopped
+              ansible.builtin.set_fact:
+                transcriber_stopping: true
+
+            - name: Stop the services that use the store
+              ansible.builtin.systemd:
+                name: "{{ item }}"
+                state: stopped
+              loop: "{{ transcriber_plan.stop }}"
+
+            - name: Look again now that nothing writes to the store
+              ansible.builtin.include_tasks: _shared/tasks/transcriber_store_locate.yml
+
+            - name: Restore the database and recordings
+              ansible.builtin.command:
+                argv: >-
+                  {{ transcriber_restore_tool + ['restore', '--record=' ~ transcriber_record,
+                  '--places=' ~ (transcriber_places | to_json | b64encode), '--backup=' ~ backup_path,
+                  '--owner=' ~ transcriber_service_user, '--handover-dir=' ~ transcriber_handover_dir,
+                  '--min-free-gb=' ~ transcriber_min_free_gb,
+                  '--buffer-percent=' ~ transcriber_buffer_percent] }}
+              register: transcriber_restore
+              changed_when: true
+
+            - name: Report
+              ansible.builtin.debug:
+                msg: "{{ transcriber_restore.stdout_lines }}"
+
+          always:
+            # The record goes only after the services are up: a run cut off in between leaves it, and the
+            # next run starts them.
+            - name: See whether the store is whole
+              ansible.builtin.command:
+                argv: "{{ transcriber_restore_tool + ['status', '--record=' ~ transcriber_record] }}"
+              register: transcriber_state
+              changed_when: false
+              failed_when: false  # the services come first; a later task fails on it
+
+            # Nothing was stopped when the restore was refused, unless an earlier run had stopped them.
+            # Only a positive answer starts them: a state that could not be read is not a whole store.
+            - name: Start the services again, only when the store is whole
+              ansible.builtin.systemd:
+                name: "{{ item }}"
+                state: started
+              loop: "{{ (transcriber_plan | default({})).start | default([]) }}"
+              when:
+                - transcriber_state.stdout == 'WHOLE'
+                - transcriber_stopping | default(false) or transcriber_plan.earlier
+
+            - name: Close the record when no staged copy is waiting
+              ansible.builtin.command:
+                argv: "{{ transcriber_restore_tool + ['close', '--record=' ~ transcriber_record] }}"
+              register: transcriber_closed
+              changed_when: false
+              when: transcriber_state.stdout == 'WHOLE'
+
+            - name: Report what is left
+              ansible.builtin.debug:
+                msg: >-
+                  {{ transcriber_closed.stdout_lines if transcriber_state.stdout == 'WHOLE'
+                  else transcriber_state.stdout_lines }}
+
+            - name: Fail when the state of the store could not be read
+              ansible.builtin.fail:
+                msg: >-
+                  The services were not started, as the state of the store is not known. Run the restore again with
+                  backup_path={{ backup_path }}. {{ transcriber_state.stdout }}
+              when: transcriber_state.rc != 0
+
+      always:
+        - name: Remove the transcriber store tool
+          ansible.builtin.file:
+            path: "{{ transcriber_tool.path }}"
+            state: absent
+          when: transcriber_tool.path is defined

@@ -117,7 +117,7 @@ export function useMultiModelCompare(): UseMultiModelCompareReturn {
       fetchResponse = await fetchWithAuth(url, { // fetchWithAuth retained: ReadableStream SSE streaming + AbortController signal — exempt from Wave 5 (#6224)
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt, models: targetModels }),
+        body: JSON.stringify({ prompt, models: targetModels, provider_qualified: true }),
         signal,
       })
     } catch (err) {

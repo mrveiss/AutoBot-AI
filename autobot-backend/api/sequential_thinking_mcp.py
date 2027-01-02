@@ -24,7 +24,6 @@ from api.schemas_common import MAX_THOUGHT_COUNT
 from api.schemas_workflows import (
     SequentialThinkingClearData,
     SequentialThinkingMCPTool,
-    SequentialThinkingMCPToolsResponse,
     SequentialThinkingRequest,
     SequentialThinkingResponse,
     SequentialThinkingSessionListResponse,
@@ -129,7 +128,7 @@ SEQUENTIAL_THINKING_MCP_TOOL_DEFINITION = (
 )
 
 
-@router.get("/mcp/tools", response_model=SequentialThinkingMCPToolsResponse)
+@router.get("/mcp/tools", response_model=List[SequentialThinkingMCPTool])
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="get_sequential_thinking_mcp_tools",

@@ -131,14 +131,14 @@ import { useI18n } from 'vue-i18n'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
 import Icon from '@/components/ui/Icon.vue'
 import { useModal } from '@/composables/useModal'
-import { BaseButton, BaseModal } from '@autobot/ui'
+import { BaseButton, BaseModal, ownValue } from '@autobot/ui'
 import { createLogger } from '@/utils/debugUtils'
 import { useCommandPermissions } from '@/composables/useCommandPermissions'
 import { approvalErrorMessage } from '@/utils/approvalResult'
 
 const logger = createLogger('CommandPermissionDialog')
 const { t } = useI18n()
-const { isProcessing, error, errorApprove, errorComment, approveOrDeny, postComment } = useCommandPermissions()
+const { isProcessing, error, errorApprove, errorComment, approveOrDeny } = useCommandPermissions()
 
 const props = defineProps<{
   show?: boolean
@@ -153,7 +153,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'approved', payload: { command: string; result: unknown; rememberChoice: boolean }): void
   (e: 'denied', payload: { command: string; reason: string }): void
-  (e: 'commented', payload: { command: string; comment: string; response: unknown }): void
+  (e: 'commented', payload: { command: string; comment: string }): void
   (e: 'close'): void
 }>()
 
@@ -226,19 +226,15 @@ const handleDeny = async () => {
 
 const handleComment = () => { showCommentInput.value = true }
 
-const submitComment = async () => {
+// The page denies the command first and then sends the comment: the reply waits for that decision, and no other
+// message of the chat is worked on until it is made (#16805). The page also closes the dialog, once the command is
+// denied: until then the comment stays here, to be sent again.
+const submitComment = () => {
   if (!commentText.value.trim()) {
     errorComment.value = new Error(t('ui.commandPermission.enterComment'))
     return
   }
-  try {
-    const response = await postComment(props.chatId, `Command feedback: ${commentText.value}`)
-    emit('commented', { command: props.command ?? '', comment: commentText.value, response })
-    closeDialog()
-  } catch (err) {
-    errorComment.value = err instanceof Error ? err : new Error(String(err))
-    logger.error('Comment submission error:', err)
-  }
+  emit('commented', { command: props.command ?? '', comment: commentText.value })
 }
 
 const cancelComment = () => {
@@ -271,7 +267,7 @@ watch(() => props.show, (newValue) => {
 
 const getRiskVariant = (riskLevel: string): 'success' | 'warning' | 'info' | 'primary' | 'secondary' | 'error' | undefined => {
   const variantMap: Record<string, 'success' | 'warning' | 'error' | 'secondary'> = { LOW: 'success', MEDIUM: 'warning', HIGH: 'error', CRITICAL: 'error' }
-  return variantMap[riskLevel] ?? 'secondary'
+  return ownValue(variantMap, riskLevel, 'secondary')
 }
 </script>
 

@@ -28,6 +28,8 @@ _ROUTES = [
     ("GET", "/knowledge/chroma/collections/docs", None),
     ("GET", "/knowledge/chroma/collections/docs/documents", None),
     ("POST", "/knowledge/chroma/collections/docs/search", {"query": "q"}),
+    ("POST", "/knowledge/chroma/collections/docs/projection", {"method": "pca"}),
+    ("GET", "/knowledge/chroma/collections/docs/documents/a/neighbours", None),
     ("GET", "/knowledge/chroma/empty-collections", None),
     ("POST", "/knowledge/chroma/empty-collections/cleanup-requests", {"collection": "docs"}),
 ]

@@ -26,6 +26,7 @@ Config keys (under ``ConnectorConfig.config``):
                                       Default [".gdoc", ".gsheet", ".pdf", ".docx", ".md"].
 """
 
+import asyncio
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
@@ -33,12 +34,12 @@ import aiohttp
 
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.secret_redaction import redact_content
 from autobot_shared.time_utils import now_utc, parse_utc_iso
 from knowledge.connectors.base import VENDOR_API_EGRESS
 from knowledge.connectors.content_extraction import extract_pdf_document as _extract_pdf_document
 from knowledge.connectors.content_extraction import extract_text_from_docx as _extract_text_from_docx
 from knowledge.connectors.drive_base import DriveConnector
+from knowledge.connectors.listing import list_by_cursor, record_of
 from knowledge.connectors.models import (
     ChangeInfo,
     ConnectorConfig,
@@ -60,6 +61,10 @@ _DEFAULT_MAX_FILE_SIZE = 100 * 1024 * 1024
 # Google Drive native MIME types
 _GDOC_MIME = "application/vnd.google-apps.document"
 _GSHEET_MIME = "application/vnd.google-apps.spreadsheet"
+_FOLDER_MIME = "application/vnd.google-apps.folder"
+
+# What a listing asks for of each file
+_FILE_FIELDS = "id,name,mimeType,size,modifiedTime,webViewLink,parents,driveId"
 
 # Issue #12659: _load_ts()/_store_ts()/_classify_change() moved to
 # AbstractConnector (byte-identical to onedrive.py's copies). This connector's
@@ -114,23 +119,17 @@ class GoogleDriveConnector(DriveConnector):
 
     async def fetch_content(self, source_id: str) -> ContentResult | None:
         """Fetch and extract text content for a Google Drive file by ID."""
-        # source_id format: "gdrive:{connector_id}:file:{file_id}"
-        parts = source_id.split(":")
-        if len(parts) != 4 or parts[0] != "gdrive" or parts[2] != "file":
-            self.logger.error("Invalid source_id format: %s", source_id)
+        file_id = self._file_id_of(source_id)
+        if file_id is None:
             return None
-
-        file_id = parts[3]
 
         # Get file metadata first
         metadata_url = f"{self._api_base}/files/{file_id}"
-        params = {
-            "fields": "id,name,mimeType,size,modifiedTime,webViewLink,parents,driveId",
-            "supportsAllDrives": "true",
-        }
+        params = {"fields": _FILE_FIELDS, "supportsAllDrives": "true"}
         metadata_result = await self._drive_request("GET", metadata_url, params=params)
 
-        if metadata_result.get("status_code") != 200:
+        file_meta = record_of(metadata_result, "name", "mimeType")
+        if file_meta is None:
             self.logger.error(
                 "Failed to fetch Google Drive file metadata %s: HTTP %s",
                 file_id,
@@ -138,96 +137,20 @@ class GoogleDriveConnector(DriveConnector):
             )
             return None
 
-        file_meta = metadata_result.get("body", {})
-        file_name = file_meta.get("name", "")
-        mime_type = file_meta.get("mimeType", "")
+        file_name = file_meta["name"]
+        mime_type = file_meta["mimeType"]
         file_ext = self._get_file_extension(file_name, mime_type).lower()
 
-        # Download or export file content
-        text = ""
-        extracted_pdf = None
         if mime_type == _GDOC_MIME:
-            # Export Google Doc as plain text
-            export_url = f"{self._api_base}/files/{file_id}/export"
-            export_params = {"mimeType": "text/plain"}
-            download_result = await self._drive_request("GET", export_url, params=export_params, raw_content=True)
-            if download_result.get("status_code") == 200:
-                content_bytes = download_result.get("content", b"")
-                try:
-                    text = content_bytes.decode("utf-8")
-                except UnicodeDecodeError:
-                    self.logger.warning("Failed to decode Google Doc %s as UTF-8", file_id)
-                    text = content_bytes.decode("utf-8", errors="replace")
+            text = await self._exported_text(file_id, "text/plain", "Google Doc")
         elif mime_type == _GSHEET_MIME:
-            # Export Google Sheet as CSV
-            export_url = f"{self._api_base}/files/{file_id}/export"
-            export_params = {"mimeType": "text/csv"}
-            download_result = await self._drive_request("GET", export_url, params=export_params, raw_content=True)
-            if download_result.get("status_code") == 200:
-                content_bytes = download_result.get("content", b"")
-                try:
-                    text = content_bytes.decode("utf-8")
-                except UnicodeDecodeError:
-                    self.logger.warning("Failed to decode Google Sheet %s as UTF-8", file_id)
-                    text = content_bytes.decode("utf-8", errors="replace")
+            text = await self._exported_text(file_id, "text/csv", "Google Sheet")
         else:
-            # Download regular file
-            download_url = f"{self._api_base}/files/{file_id}"
-            download_params = {"alt": "media", "supportsAllDrives": "true"}
-            download_result = await self._drive_request("GET", download_url, params=download_params, raw_content=True)
-
-            if download_result.get("status_code") != 200:
-                self.logger.error(
-                    "Failed to download Google Drive file %s: HTTP %s",
-                    file_id,
-                    download_result.get("status_code"),
-                )
-                return None
-
-            content_bytes = download_result.get("content", b"")
-
-            # Extract text based on file type
-            if file_ext == ".docx":
-                text = _extract_text_from_docx(content_bytes)
-            elif file_ext == ".pdf":
-                extracted_pdf = _extract_pdf_document(content_bytes)
-                text = extracted_pdf.text if extracted_pdf else ""
-            elif file_ext in [".md", ".txt"]:
-                try:
-                    text = content_bytes.decode("utf-8")
-                except UnicodeDecodeError:
-                    self.logger.warning("Failed to decode text file %s as UTF-8", file_id)
-                    text = content_bytes.decode("utf-8", errors="replace")
-            else:
-                self.logger.warning("Unsupported file type for %s: %s", file_id, file_ext)
-                return None
-
-        if extracted_pdf is not None and not extracted_pdf.has_usable_text_layer:
-            # #13884 finding 1: a page-number stamp or Bates number on every
-            # page passes the ``not text.strip()`` check below, so the scan
-            # would otherwise reach the KB as an unsearchable document.
-            self.logger.warning(
-                "Skipping %s (%s): no usable text layer — the document is scanned or " "image-only and needs OCR.",
-                file_name,
-                file_id,
-            )
+            text = await self._file_text(file_id, file_name, file_ext)
+        if text is not None:
+            text = self._with_header(text, file_name, file_id, file_meta.get("webViewLink", ""))
+        if text is None:
             return None
-
-        if not text.strip():
-            # #13884: this was logger.debug, so a sync over a folder of scanned
-            # PDFs skipped every file and reported nothing at all. The skip is
-            # correct; its invisibility was not. Kept format-agnostic here —
-            # OCR is only the fix for a scan, not for a blank .md (#13884).
-            self.logger.warning(
-                "Skipping %s (%s): no text could be extracted.",
-                file_name,
-                file_id,
-            )
-            return None
-
-        # Add file header (redact_content is idempotent -- extract_text_from_docx already redacts its branch, #13708)
-        header = f"# {file_name}\n\nFile: {file_meta.get('webViewLink', '')}\n\n"
-        text = header + redact_content(text)
 
         # Update stored timestamp
         last_modified = file_meta.get("modifiedTime", "")
@@ -255,6 +178,42 @@ class GoogleDriveConnector(DriveConnector):
             },
         )
 
+    async def _exported_text(self, file_id: str, as_type: str, kind: str) -> str:
+        """A Google Doc or Sheet, which has no file of its own, exported as *as_type*; empty when that is refused."""
+        url = f"{self._api_base}/files/{file_id}/export"
+        result = await self._drive_request("GET", url, params={"mimeType": as_type}, raw_content=True)
+        if result.get("status_code") != 200:
+            return ""
+        return self._decoded(result.get("content", b""), "%s %s" % (kind, file_id))
+
+    async def _file_text(self, file_id: str, file_name: str, file_ext: str) -> str | None:
+        """Download a file and extract its text; None when that is not possible, which the log explains."""
+        url = f"{self._api_base}/files/{file_id}"
+        params = {"alt": "media", "supportsAllDrives": "true"}
+        download_result = await self._drive_request("GET", url, params=params, raw_content=True)
+        if download_result.get("status_code") != 200:
+            self.logger.error(
+                "Failed to download Google Drive file %s: HTTP %s",
+                file_id,
+                download_result.get("status_code"),
+            )
+            return None
+
+        content_bytes = download_result.get("content", b"")
+        # In a thread, as the file server connector: parsing a large file in the loop stops every request (#24403).
+        return await asyncio.to_thread(self._text_by_type, content_bytes, file_id, file_name, file_ext)
+
+    def _text_by_type(self, content_bytes: bytes, file_id: str, file_name: str, file_ext: str) -> str | None:
+        """The text of a downloaded file; None for a type or a scan that gives none. Blocking."""
+        if file_ext == ".docx":
+            return _extract_text_from_docx(content_bytes)
+        if file_ext == ".pdf":
+            return self._usable_pdf_text(_extract_pdf_document(content_bytes), file_name, file_id)
+        if file_ext in [".md", ".txt"]:
+            return self._decoded(content_bytes, "text file %s" % file_id)
+        self.logger.warning("Unsupported file type for %s: %s", file_id, file_ext)
+        return None
+
     async def detect_changes(self, since: datetime | None = None) -> List[ChangeInfo]:
         """Return ChangeInfo for files added or modified since *since*.
 
@@ -271,8 +230,6 @@ class GoogleDriveConnector(DriveConnector):
 
     async def _list_all_files(self) -> List[Dict[str, Any]]:
         """List all files in the configured drive/folder (with pagination)."""
-        files: List[Dict[str, Any]] = []
-
         # Build query
         query_parts = []
 
@@ -287,73 +244,15 @@ class GoogleDriveConnector(DriveConnector):
             query_parts.append("'root' in parents")
 
         # Only files (not folders for now, we'll handle subfolders separately)
-        query_parts.append("mimeType != 'application/vnd.google-apps.folder'")
+        query_parts.append(f"mimeType != '{_FOLDER_MIME}'")
 
         # Not trashed
         query_parts.append("trashed = false")
 
         query = " and ".join(query_parts)
 
-        # API parameters
-        params = {
-            "q": query,
-            "fields": "nextPageToken,files(id,name,mimeType,size,modifiedTime,webViewLink,parents,driveId)",
-            "pageSize": "100",
-            "supportsAllDrives": "true",
-            "includeItemsFromAllDrives": "true",
-        }
-
-        if self._source_type == "shared" and self._drive_id:
-            params["driveId"] = self._drive_id
-            params["corpora"] = "drive"
-
-        # Fetch all pages
-        page_token = None
-        while True:
-            if page_token:
-                params["pageToken"] = page_token
-
-            url = f"{self._api_base}/files"
-            result = await self._drive_request("GET", url, params=params)
-
-            if result.get("status_code") != 200:
-                self.logger.error(
-                    "Failed to list Google Drive files: HTTP %s",
-                    result.get("status_code"),
-                )
-                break
-
-            body = result.get("body", {})
-            items = body.get("files", [])
-
-            for item in items:
-                # Check file size
-                size = int(item.get("size", 0))
-                if size > self._max_file_size:
-                    self.logger.debug(
-                        "Skipping file %s (size %d exceeds max %d)",
-                        item.get("name"),
-                        size,
-                        self._max_file_size,
-                    )
-                    continue
-
-                # Check file extension
-                file_name = item.get("name", "")
-                mime_type = item.get("mimeType", "")
-                file_ext = self._get_file_extension(file_name, mime_type).lower()
-                if file_ext in self._supported_extensions:
-                    files.append(item)
-                else:
-                    self.logger.debug(
-                        "Skipping file %s (extension %s not supported)",
-                        file_name,
-                        file_ext,
-                    )
-
-            page_token = body.get("nextPageToken")
-            if not page_token:
-                break
+        what = "files of %s" % (self._folder_id or "the whole drive")
+        files = self._readable(await self._list_drive(query, _FILE_FIELDS, what))
 
         # Recursively list subfolders if enabled
         if self._sync_subfolders:
@@ -378,121 +277,63 @@ class GoogleDriveConnector(DriveConnector):
             query_parts.append("'root' in parents")
 
         # Only folders
-        query_parts.append("mimeType = 'application/vnd.google-apps.folder'")
+        query_parts.append(f"mimeType = '{_FOLDER_MIME}'")
         query_parts.append("trashed = false")
 
         query = " and ".join(query_parts)
+        folders = await self._list_drive(query, "id", "subfolders of %s" % (self._folder_id or "the root"))
 
-        params = {
-            "q": query,
-            "fields": "nextPageToken,files(id)",
-            "pageSize": "100",
-            "supportsAllDrives": "true",
-            "includeItemsFromAllDrives": "true",
-        }
-
-        if self._source_type == "shared" and self._drive_id:
-            params["driveId"] = self._drive_id
-            params["corpora"] = "drive"
-
-        # Fetch all folder pages
-        page_token = None
-        while True:
-            if page_token:
-                params["pageToken"] = page_token
-
-            url = f"{self._api_base}/files"
-            result = await self._drive_request("GET", url, params=params)
-
-            if result.get("status_code") != 200:
-                self.logger.warning(
-                    "Failed to list subfolders: HTTP %s",
-                    result.get("status_code"),
-                )
-                break
-
-            body = result.get("body", {})
-            folders = body.get("files", [])
-
-            # Recursively list each folder
-            for folder in folders:
-                folder_id = folder.get("id", "")
-                if folder_id:
-                    folder_files = await self._list_folder_files(folder_id)
-                    files.extend(folder_files)
-
-            page_token = body.get("nextPageToken")
-            if not page_token:
-                break
+        # Recursively list each folder
+        for folder in folders:
+            if folder_id := folder.get("id", ""):
+                files.extend(await self._list_folder_files(folder_id))
 
         return files
 
     async def _list_folder_files(self, folder_id: str) -> List[Dict[str, Any]]:
         """List all files in a specific folder (recursively)."""
-        files: List[Dict[str, Any]] = []
-
-        # Build query for files in this folder
         query = f"'{folder_id}' in parents and trashed = false"
+        items = await self._list_drive(query, _FILE_FIELDS, "folder %s" % folder_id)
+        files = self._readable([item for item in items if item.get("mimeType") != _FOLDER_MIME])
+        for item in items:
+            if item.get("mimeType") == _FOLDER_MIME and item.get("id"):
+                files.extend(await self._list_folder_files(item["id"]))
 
-        params = {
+        return files
+
+    async def _list_drive(self, query: str, fields: str, what: str) -> List[Dict[str, Any]]:
+        """Every entry that *query* finds, page after page, with these *fields* of each."""
+        asked = {
             "q": query,
-            "fields": "nextPageToken,files(id,name,mimeType,size,modifiedTime,webViewLink,parents,driveId)",
+            "fields": "nextPageToken,files(%s)" % fields,
             "pageSize": "100",
             "supportsAllDrives": "true",
             "includeItemsFromAllDrives": "true",
         }
-
         if self._source_type == "shared" and self._drive_id:
-            params["driveId"] = self._drive_id
-            params["corpora"] = "drive"
+            asked["driveId"] = self._drive_id
+            asked["corpora"] = "drive"
 
-        # Fetch all pages
-        page_token = None
-        while True:
-            if page_token:
-                params["pageToken"] = page_token
+        async def _ask(token: Any) -> Dict[str, Any]:
+            params = {**asked, **({"pageToken": token} if token else {})}
+            return await self._drive_request("GET", f"{self._api_base}/files", params=params)
 
-            url = f"{self._api_base}/files"
-            result = await self._drive_request("GET", url, params=params)
+        return await list_by_cursor(
+            self.logger, "Google Drive %s" % what, _ask, "files", lambda body, _token: body.get("nextPageToken") or None
+        )
 
-            if result.get("status_code") != 200:
-                self.logger.warning(
-                    "Failed to list folder %s: HTTP %s",
-                    folder_id,
-                    result.get("status_code"),
-                )
-                break
-
-            body = result.get("body", {})
-            items = body.get("files", [])
-
-            for item in items:
-                mime_type = item.get("mimeType", "")
-
-                # Skip folders (we'll handle them separately)
-                if mime_type == "application/vnd.google-apps.folder":
-                    # Recursively list subfolder
-                    subfolder_id = item.get("id", "")
-                    if subfolder_id:
-                        subfolder_files = await self._list_folder_files(subfolder_id)
-                        files.extend(subfolder_files)
-                    continue
-
-                # Check file size
-                size = int(item.get("size", 0))
-                if size > self._max_file_size:
-                    continue
-
-                # Check file extension
-                file_name = item.get("name", "")
-                file_ext = self._get_file_extension(file_name, mime_type).lower()
-                if file_ext in self._supported_extensions:
-                    files.append(item)
-
-            page_token = body.get("nextPageToken")
-            if not page_token:
-                break
-
+    def _readable(self, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Those of *items* that are neither too large nor of a type that is not read."""
+        files: List[Dict[str, Any]] = []
+        for item in items:
+            name, size = item.get("name", ""), int(item.get("size", 0))
+            file_ext = self._get_file_extension(name, item.get("mimeType", "")).lower()
+            if size > self._max_file_size:
+                self.logger.debug("Skipping file %s (size %d exceeds max %d)", name, size, self._max_file_size)
+            elif file_ext not in self._supported_extensions:
+                self.logger.debug("Skipping file %s (extension %s not supported)", name, file_ext)
+            else:
+                files.append(item)
         return files
 
     def _file_to_source_info(self, file_item: Dict[str, Any]) -> SourceInfo | None:

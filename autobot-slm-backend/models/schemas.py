@@ -364,7 +364,7 @@ class BackupResponse(BaseModel):
     @computed_field
     @property
     def restorable(self) -> bool:
-        return BackupServiceType.is_restorable(self.service_type)
+        return not self.error and BackupServiceType.is_restorable(self.service_type)
 
 
 class BackupListResponse(BaseModel):
@@ -1590,15 +1590,6 @@ class NodeSyncRequest(BaseModel):
 
     restart: bool = True
     strategy: str = Field(default="graceful", pattern=r"^(immediate|graceful|manual)\z")
-
-
-class NodeSyncResponse(BaseModel):
-    """Response from node sync operation."""
-
-    success: bool
-    message: str
-    node_id: str
-    job_id: str | None = None
 
 
 class FleetSyncRequest(BaseModel):

@@ -20,18 +20,18 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 # conftest.py stubs celery when it isn't installed in the dev venv.
+from knowledge.doc_orphans import scan_orphans
 from tasks.knowledge_tasks import (
     _CLEANUP_EXCLUDE_PATTERNS,
     _cleanup_files_older_than,
     _cleanup_orphan_documents_async,
-    _collect_orphan_doc_ids,
     _is_excluded,
     _run_async_in_loop,
 )
 from tests.fixtures.paged_collection import PagedCollection
 
 # ---------------------------------------------------------------------------
-# _collect_orphan_doc_ids
+# scan_orphans (knowledge/doc_orphans.py)
 # ---------------------------------------------------------------------------
 
 
@@ -42,48 +42,34 @@ def _fake_collection(ids: list[str], metadatas: list[dict]) -> MagicMock:
     return coll
 
 
-def test_collect_orphan_doc_ids_identifies_missing_paths(tmp_path):
-    existing = tmp_path / "present.md"
-    existing.write_text("hello", encoding="utf-8")
-    missing = tmp_path / "gone.md"  # never created
+def test_scan_orphans_identifies_missing_paths(tmp_path):
+    (tmp_path / "present.md").write_text("hello", encoding="utf-8")
+    coll = _fake_collection(["doc-present", "doc-missing"], [{"file_path": "present.md"}, {"file_path": "gone.md"}])
 
-    ids = ["doc-present", "doc-missing"]
-    metadatas = [
-        {"file_path": str(existing)},
-        {"file_path": str(missing)},
-    ]
-    coll = _fake_collection(ids, metadatas)
+    scan = scan_orphans(coll, tmp_path)
 
-    orphan_ids, orphan_paths, scanned = _collect_orphan_doc_ids(coll)
-
-    assert scanned == 2
-    assert orphan_ids == ["doc-missing"]
-    assert orphan_paths == [str(missing)]
+    assert (scan.scanned, scan.judged) == (2, 2)
+    assert scan.ids == ["doc-missing"]
+    assert scan.paths == ["gone.md"]
 
 
-def test_collect_orphan_doc_ids_handles_legacy_path_key(tmp_path):
-    missing = tmp_path / "legacy-gone.md"
-    ids = ["legacy-doc"]
-    metadatas = [{"path": str(missing)}]  # legacy key, not file_path
-    coll = _fake_collection(ids, metadatas)
+def test_scan_orphans_handles_legacy_path_key(tmp_path):
+    (tmp_path / "other.md").write_text("x", encoding="utf-8")
+    missing = str(tmp_path / "legacy-gone.md")
+    coll = _fake_collection(["legacy-doc"], [{"path": missing}])
 
-    orphan_ids, orphan_paths, scanned = _collect_orphan_doc_ids(coll)
+    scan = scan_orphans(coll, tmp_path)
 
-    assert scanned == 1
-    assert orphan_ids == ["legacy-doc"]
-    assert orphan_paths == [str(missing)]
+    assert scan.ids == ["legacy-doc"]
+    assert scan.paths == [missing]
 
 
-def test_collect_orphan_doc_ids_skips_entries_without_path():
-    ids = ["no-meta", "empty-meta"]
-    metadatas = [None, {}]
-    coll = _fake_collection(ids, metadatas)
+def test_scan_orphans_skips_entries_without_path(tmp_path):
+    coll = _fake_collection(["no-meta", "empty-meta"], [None, {}])
 
-    orphan_ids, orphan_paths, scanned = _collect_orphan_doc_ids(coll)
+    scan = scan_orphans(coll, tmp_path)
 
-    assert scanned == 2
-    assert orphan_ids == []
-    assert orphan_paths == []
+    assert (scan.scanned, scan.judged, scan.ids) == (2, 0, [])
 
 
 # ---------------------------------------------------------------------------
@@ -91,20 +77,22 @@ def test_collect_orphan_doc_ids_skips_entries_without_path():
 # ---------------------------------------------------------------------------
 
 
-def _make_service_with_collection(collection: MagicMock) -> MagicMock:
+def _make_service_with_collection(collection: MagicMock, root: Path) -> MagicMock:
     """Return a MagicMock DocIndexerService exposing an initialised collection."""
     svc = MagicMock()
     svc._initialized = True
     svc._collection = collection
+    svc._root_dir = root
     return svc
 
 
 def test_cleanup_orphan_documents_async_dry_run_does_not_delete(tmp_path):
+    (tmp_path / "kept.md").write_text("ok", encoding="utf-8")
     missing = tmp_path / "missing.md"
     ids = ["orphan-1"]
     metadatas = [{"file_path": str(missing)}]
     coll = _fake_collection(ids, metadatas)
-    svc = _make_service_with_collection(coll)
+    svc = _make_service_with_collection(coll, tmp_path)
 
     with patch(
         "services.knowledge.doc_indexer.get_doc_indexer_service",
@@ -128,7 +116,7 @@ def test_cleanup_orphan_documents_async_deletes_orphans(tmp_path):
     ids = ["keeper", "orphan"]
     metadatas = [{"file_path": str(kept)}, {"file_path": str(gone)}]
     coll = _fake_collection(ids, metadatas)
-    svc = _make_service_with_collection(coll)
+    svc = _make_service_with_collection(coll, tmp_path)
 
     with patch(
         "services.knowledge.doc_indexer.get_doc_indexer_service",
@@ -383,10 +371,13 @@ async def test_run_man_page_indexing_uses_the_return_value_not_stdout():
     from tasks import man_page_indexing
 
     counts = {"commands_scanned": 9, "commands_indexed": 8, "storage_failed": 2, "total_facts": 40, "total_vectors": 39}
+    counts.update(without_vectors=3, overtaken=1)
     with patch.object(man_page_indexing, "index_all_man_pages", AsyncMock(return_value=counts)):
         result = await man_page_indexing.run_man_page_indexing()
     assert result["status"] == "success"
     assert (result["commands_indexed"], result["storage_failed"], result["total_facts"]) == (8, 2, 40)
+    assert (result["without_vectors"], result["overtaken"]) == (3, 1)
+    assert "3 pages yet" in result["message"]
 
 
 @pytest.mark.asyncio

@@ -18,17 +18,21 @@ import os
 import re
 import stat
 from collections.abc import Iterator, Mapping
+from itertools import groupby
 
 #: How much of a file is read. A certificate chain in front of the key fits; a listing reads this once per file.
 HEAD_BYTES = 32 * 1024
 
 _BREAK = rb"(?:[ \t\r\n]|\\+[rn])"
 _BASE64 = rb"(?:[A-Za-z0-9+/]|\\+/)"  # JSON may write the slash as ``\/``
+#: The two armour lines of a private key, shared by the file check below and by anything that reads a stream.
+_BEGIN_LINE = r"-----BEGIN (?:[A-Z0-9]+ ){0,3}PRIVATE KEY(?: BLOCK)?-----"
+_END_LINE = r"-----END (?:[A-Z0-9]+ ){0,3}PRIVATE KEY(?: BLOCK)?-----"
 #: PEM, OpenSSH and PGP armour, anywhere in the text: a chain or a comment can come first, and a JSON or YAML file
 #: can hold the key as a value. The line break may be written as ``\n``. What follows has to look like a key or its
 #: headers, so a program or a document that only names the armour is not a key.
 _ARMOUR = re.compile(
-    rb"-----BEGIN (?:[A-Z0-9]+ ){0,3}PRIVATE KEY(?: BLOCK)?-----"
+    _BEGIN_LINE.encode("ascii")
     + _BREAK
     + rb"*(?:"
     + _BASE64
@@ -59,24 +63,69 @@ _PGP_PACKET = re.compile(
 #: A JSON Web Key names its kind, and the member that makes it private: ``d``, ``priv`` or, for a shared key, ``k``.
 #: The quotes may be escaped, as in a key that is itself a JSON string.
 _JWK_KIND = rb'"kty\\*"\s*:\s*\\*"(?:(?P<pair>RSA|EC|OKP|AKP)|(?P<shared>oct))\\*"'
-_JWK = re.compile(rb"(?P<brace>[{}]+)|" + _JWK_KIND + rb'|"(?:(?P<d>d|priv)|(?P<k>k))\\*"\s*:\s*\\*"[A-Za-z0-9_-]{20}')
+_JWK = re.compile(
+    _JWK_KIND
+    + rb'|"(?:(?P<d>d|priv)|(?P<k>k))\\*"\s*:\s*\\*"[A-Za-z0-9_-]{20}[^"\\\r\n]*(?:\\*")?'
+    # A string, skipped whole so that what it says opens no object. It is one only where JSON can end it.
+    + rb'|(?<!\\)"(?![^"\r\n]*\{\s*\\)(?:[^"\\\r\n]|\\.)*"(?=\s*(?:[:,}\]]|$))'
+    + rb"|(?P<open>\{)|(?P<close>\}(?:\"(?=\s*[,}\]]))?)"
+)
+_JWK_PRIVATE = re.compile(r"[A-Za-z0-9_-]{20}")
+#: A line inside an armoured key that is kept line by line: base64, a header, or nothing.
+_KEY_LINE = re.compile(r"[A-Za-z0-9+/=\\]*|[A-Za-z][A-Za-z-]{2,30}: .*")
+_BEGINS_KEY = re.compile(_BEGIN_LINE + r"\Z")
+#: The least base64, over its lines, that makes the lines after a header a key's body, and the shortest line that
+#: counts towards it.
+_BODY_CHARS = 32
+_BODY_LINE_CHARS = 16
 #: Java's two keystores and KeePass.
 _KEYSTORES = (b"\xfe\xed\xfe\xed\x00\x00\x00", b"\xce\xce\xce\xce\x00\x00\x00", b"\x03\xd9\xa2\x9a")
+
+
+def armour_markers() -> tuple[re.Pattern[str], re.Pattern[str]]:
+    """The patterns of a private key's BEGIN and END lines, for text."""
+    return re.compile(_BEGIN_LINE), re.compile(_END_LINE)
+
+
+def ends_inside_key(text: str) -> bool:
+    """True when the last private key block begun in ``text`` was not ended."""
+    begin, end = armour_markers()
+    begins = [match.start() for match in begin.finditer(text)]
+    ends = [match.start() for match in end.finditer(text)]
+    return bool(begins) and (not ends or begins[-1] > ends[-1])
 
 
 def _holds_private_jwk(text: bytes) -> bool:
     """Whether one object names its kind and holds the private member; the parts of two objects do not make a key."""
     if not re.search(_JWK_KIND, text):
         return False
-    seen: set[str | None] = set()
+    if (verdict := _judged_as_json(text)) is not None:
+        return verdict
+    objects: list[set[str]] = [set()]  # the members seen of each object that is open
     for part in _JWK.finditer(text):
-        if part.lastgroup == "brace":
-            seen.clear()
-            continue
-        seen.add(part.lastgroup)
-        if seen >= {"pair", "d"} or seen >= {"shared", "k"}:
-            return True
+        if part.lastgroup == "open":
+            objects.append(set())
+        elif part.lastgroup == "close":
+            objects.pop()
+            objects = objects or [set()]
+        elif part.lastgroup:
+            seen = objects[-1]
+            seen.add(part.lastgroup)
+            if seen >= {"pair", "d"} or seen >= {"shared", "k"}:
+                return True
     return False
+
+
+def _judged_as_json(text: bytes) -> bool | None:
+    """:func:`value_holds_key` of *text* when all of it is one JSON object or list, else None."""
+    document = text.decode("utf-8", errors="replace").lstrip("\ufeff \t\r\n")
+    try:
+        parsed, end = json.JSONDecoder().raw_decode(document)
+        if isinstance(parsed, (dict, list)) and document[end:].strip() in ("", "-"):  # "-": see value_holds_key
+            return value_holds_key(parsed)
+    except (ValueError, RecursionError):
+        return None
+    return None
 
 
 def is_key_material(head: bytes) -> bool:
@@ -86,23 +135,75 @@ def is_key_material(head: bytes) -> bool:
     return bool(_OTHER_TEXT.match(head) or _ARMOUR.search(head)) or _holds_private_jwk(head)
 
 
-def _strings_in(value: object) -> Iterator[str]:
-    if isinstance(value, str):
-        yield value
-    elif isinstance(value, Mapping):
-        for part in value.values():
-            yield from _strings_in(part)
-    elif isinstance(value, (list, tuple)):
-        yield "\n".join(part for part in value if isinstance(part, str))  # a key may be kept line by line
-        for part in value:
-            yield from _strings_in(part)
+def _is_private_jwk(members: Mapping) -> bool:
+    """Whether *members*, one object's own, are those of a private or shared JSON Web Key."""
+    kind = members.get("kty")
+    names = ("k",) if kind == "oct" else ("d", "priv") if kind in ("RSA", "EC", "OKP", "AKP") else ()
+    return any(isinstance(value := members.get(name), str) and _JWK_PRIVATE.match(value) for name in names)
+
+
+def _is_body_line(line: str) -> bool:
+    """Whether *line* reads as base64 of a key and not as a word: long, and not all lower or title case."""
+    return (
+        len(line) >= _BODY_LINE_CHARS
+        and " " not in line
+        and not (line.isalpha() and (line.islower() or line.istitle()))
+    )
+
+
+def _key_blocks(parts: list[str]) -> Iterator[str]:
+    """The armoured keys that *parts* hold as one text, one line after the other."""
+    lines = [line.strip() for part in parts for line in part.splitlines() or [""]]
+    for start, line in enumerate(lines):
+        if not _BEGINS_KEY.search(line):
+            continue
+        body = []
+        for following in lines[start + 1 :]:
+            if not _KEY_LINE.fullmatch(following):
+                break
+            body.append(following)
+        if sum(len(one) for one in body if _is_body_line(one)) >= _BODY_CHARS:
+            yield "\n".join([line, *body])
+
+
+def _text_runs(parts: list | tuple) -> Iterator[list[str]]:
+    """The parts of a list that are texts, each run of neighbours by itself."""
+    return (list(run) for is_text, run in groupby(parts, key=lambda part: isinstance(part, str)) if is_text)
+
+
+def _lines_hold_jwk(lines: list[str]) -> bool:
+    """Whether *lines* are an object kept line by line, with whatever stands around it, that is a private key.
+
+    Only that is asked of the joined text: an armour is judged by :func:`_key_blocks`.
+    """
+    return any("{" in line for line in lines) and _holds_private_jwk("\n".join(lines).encode("utf-8", errors="replace"))
 
 
 def value_holds_key(value: object) -> bool:
-    """Whether a string in *value* is a private key, or an object in it is a JSON Web Key."""
-    texts = [*_strings_in(value), json.dumps(value, default=str)]
-    # The last line: a value is whole, so an armour with nothing after it is a mention, not a key that was cut off.
-    return any(is_key_material(f"{text}\n-".encode("utf-8", errors="replace")) for text in texts)
+    """Whether a string in *value* is a private key, or an object in it is a JSON Web Key; at any depth."""
+    pending, seen = [value], set()
+    while pending:
+        item = pending.pop()
+        if isinstance(item, (Mapping, list, tuple, set, frozenset)):
+            if id(item) in seen:
+                continue
+            seen.add(id(item))
+        if isinstance(item, Mapping):
+            if _is_private_jwk(item):
+                return True
+            pending.extend(part for pair in item.items() for part in pair)
+        elif isinstance(item, (list, tuple, set, frozenset)):
+            if isinstance(item, (list, tuple)):
+                for lines in _text_runs(item):
+                    if _lines_hold_jwk(lines):
+                        return True
+                    pending.extend(_key_blocks(lines))
+            pending.extend(item)
+        elif item is not None and not isinstance(item, (bool, int, float)):
+            # A value is whole, so an armour with nothing after it is a mention, not a cut off key: hence the "-".
+            if is_key_material(f"{item}\n-".encode("utf-8", errors="replace")):
+                return True
+    return False
 
 
 def holds_key_material(path: str | os.PathLike[str]) -> bool:

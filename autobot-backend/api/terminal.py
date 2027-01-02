@@ -163,9 +163,6 @@ from api.terminal_ssh import (
     ssh_terminal_manager,
 )
 
-# Tool management router, extracted from this file (#185).
-from api.terminal_tools import router as tools_router
-
 # Import handler classes (extracted from this file - Issue #210)
 from api.terminal_workspace import require_terminal_chat_owner, terminal_principal
 
@@ -198,10 +195,6 @@ _ADMIN_COMMAND_TIMEOUT_S = 30.0  # one value for the wait and its timeout messag
 # connection and refuses a socket whose caller may not use the terminal, also on a route added later (#14963).
 router = APIRouter(tags=["terminal"], dependencies=[Depends(require_ws_terminal)])
 admin_router = APIRouter(dependencies=[Depends(check_admin_permission)])
-
-
-# On `admin_router` (#15084): they run system commands and carry no gate of their own.
-admin_router.include_router(tools_router, prefix="/terminal")
 
 
 # REST API Endpoints
@@ -898,7 +891,7 @@ async def ssh_terminal_websocket(
         await websocket.close(code=1008, reason="Admin role required for infrastructure SSH access")
         return
 
-    if not await resolve_ssh_host_id(host_id):
+    if not await resolve_ssh_host_id(user, host_id, conversation_id):
         logger.warning(
             "SSH terminal WebSocket rejected: unknown host_id %s (user %s)",
             host_id,

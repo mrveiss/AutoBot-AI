@@ -36,6 +36,8 @@ import { toDeclarationPanelRows } from './declarationPanelRows'
 import { loadProjectRoot } from './projectRoot'
 import { useRunState } from './useRunState'
 import { useStaleResults } from './useStaleResults'
+import { readDependencyRun, type DependencyExport } from './resultExports'
+import { readImportTree } from './importTreeTotal'
 import { runTimed } from '@/composables/api/useTimedNotify'
 import {
   type Problem,
@@ -82,12 +84,9 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
     loading: dependencyLoading,
     error: dependencyError,
     load: _loadDependencyTask,
-  } = useTaskLoader<DependencyGraph>(
+  } = useTaskLoader<DependencyExport>(
     `${getApiBase()}/analytics/codebase/analytics/dependencies`,
-    (r) =>
-      r.status === 'success' && r.dependency_data
-        ? (r.dependency_data as unknown as DependencyGraph)
-        : undefined,
+    (r) => readDependencyRun(r, sourceIdQuery.value.source_id),
   )
 
   const {
@@ -97,12 +96,7 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
     load: _loadImportTreeTask,
   } = useTaskLoader<ImportTreeNode[]>(
     `${getApiBase()}/analytics/codebase/analytics/import-tree`,
-    (r) => {
-      if (r.status === 'success' && r.import_tree) {
-        return r.import_tree as unknown as ImportTreeNode[]
-      }
-      return r.status === 'no_data' ? ([] as ImportTreeNode[]) : undefined
-    },
+    (r) => (r.status === 'no_data' ? [] : readImportTree(r)),
   )
 
   const dupTask = useBackgroundTask(
@@ -320,17 +314,14 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
 
   const cachedDependenciesEndpoint = useFetchEndpoint<
     { status: string; dependency_data?: unknown },
-    DependencyGraph, string
+    DependencyExport, string
   >(
     {
       path: '/api/analytics/codebase/analytics/dependencies/cached',
       scopeToSource: true, requireSource: true,
       label: 'Cached dependencies endpoint',
-      pickData: (raw) =>
-        raw.status === 'success' && raw.dependency_data
-          ? (raw.dependency_data as DependencyGraph)
-          : null,
-      onSuccess: (d, raw, forSource) => { dependencyData.value = d; staleResults.markFromCached('dependencies', raw, forSource) }, onNoData: (forSource) => { dependencyData.value = null; staleResults.clear('dependencies', forSource) },
+      pickData: (raw) => readDependencyRun(raw, sourceIdQuery.value.source_id) ?? null,
+      onSuccess: (d, raw, forSource) => { dependencyData.value = { ...d, run: { ...d.run, source_id: new URLSearchParams(forSource).get('source_id') ?? undefined } }; staleResults.markFromCached('dependencies', raw, forSource) }, onNoData: (forSource) => { dependencyData.value = null; staleResults.clear('dependencies', forSource) },
     },
     { withSourceId },
   )
@@ -343,10 +334,7 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
       path: '/api/analytics/codebase/analytics/import-tree/cached',
       scopeToSource: true, requireSource: true,
       label: 'Cached import tree endpoint',
-      pickData: (raw) =>
-        raw.status === 'success' && raw.import_tree
-          ? (raw.import_tree as ImportTreeNode[])
-          : null,
+      pickData: (raw) => readImportTree(raw) ?? null,
       onSuccess: (d, raw, forSource) => { importTreeData.value = d; staleResults.markFromCached('importTree', raw, forSource) }, onNoData: (forSource) => { importTreeData.value = null; staleResults.clear('importTree', forSource) },
     },
     { withSourceId },

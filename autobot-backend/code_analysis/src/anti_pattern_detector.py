@@ -21,18 +21,20 @@ Each anti-pattern includes:
 
 import ast
 import asyncio
+import copy
 import re
 import time
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Set, Tuple
+from typing import Any, Callable, Dict, List, Set, Tuple
 
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.code_graph import import_from_targets, module_path_from_file
 from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.repo_path import to_repo_relative
+from autobot_shared.security.path_validator import stays_in_root
 from autobot_shared.status_enums import Severity  # #7253: consolidated onto canonical (#6689)
 from code_analysis.src.anti_pattern_cache import (
     ANTI_PATTERN_CACHE_KEY,
@@ -41,6 +43,7 @@ from code_analysis.src.anti_pattern_cache import (
     latest_report_key,
     root_report_key,
 )
+from code_analysis.src.anti_pattern_per_file import analyze_one_file
 from utils.file_categorization import SKIP_DIRS
 
 # Anti-pattern severity → 0-100 integer score. Kept as a module-level helper
@@ -593,6 +596,7 @@ class AntiPatternDetector:
         """
         # Issue #6758: Clear AST cache at start of new scan run
         clear_ast_cache()
+        run = self._with_empty_index()  # a shared detector keeps no index of the scanned tree (#22621)
 
         # Default-arg handling: same `is None` discipline as analyze() (#6734)
         if patterns is None:
@@ -600,16 +604,16 @@ class AntiPatternDetector:
         if exclude_patterns is None:
             exclude_patterns = _DEFAULT_EXCLUDE_PATTERNS
 
-        await self._parse_codebase(root_path, patterns, exclude_patterns)
+        await run._parse_codebase(root_path, patterns, exclude_patterns)
 
         results: List[AntiPatternInstance] = []
-        results.extend(await self._detect_lsp_violations())
-        results.extend(await self._detect_duplicate_enums())
-        results.extend(await self._detect_duplicate_class_shapes())
+        results.extend(await run._detect_lsp_violations())
+        results.extend(await run._detect_duplicate_enums())
+        results.extend(await run._detect_duplicate_class_shapes())
         # Issue #6871: include unwired-tracker findings in the cross-file pass
-        results.extend(await self._detect_unwired_trackers(root_path))
+        results.extend(await run._detect_unwired_trackers(root_path))
         # Issue #6748: repeated Vue reactive boilerplate
-        results.extend(await self._detect_composable_opportunities(root_path))
+        results.extend(await run._detect_composable_opportunities(root_path))
         return results
 
     async def _parse_codebase(self, root_path: str, patterns: List[str], exclude_patterns: List[str]) -> None:
@@ -676,16 +680,18 @@ class AntiPatternDetector:
         Issue #510: Accepts frozenset for O(1) membership check.
         """
         path_str = "/" + self._path_for_exclusion(file_path, root).lstrip("/")
-        return any(pattern in path_str for pattern in exclude_patterns)
+        return any(p in path_str for p in exclude_patterns) or (root is not None and not stays_in_root(file_path, root))
 
-    async def _parse_file(self, file_path: str) -> ModuleInfo | None:
+    async def _parse_file(
+        self, file_path: str, parse: Callable[[str, str], ast.AST] = get_or_parse_ast
+    ) -> ModuleInfo | None:
         """Parse a single Python file"""
         try:
             with open(file_path, "r", encoding="utf-8") as f:
                 content = f.read()
 
-            # Issue #6758: Use cache to avoid re-parsing in cross-file pass
-            tree = get_or_parse_ast(file_path, content)
+            # Issue #6758: the cross-file pass parses through the cache
+            tree = parse(file_path, content)
             module_name = Path(file_path).stem
 
             importer = module_path_from_file(file_path)
@@ -2019,13 +2025,7 @@ class AntiPatternDetector:
 
         # Separate candidates (files with issue refs) from the full corpus.
         # We build a lookup: stem → set of files that import it (by stem name).
-        stem_to_importers: dict = {}
-        for f in py_files:
-            stem = f.stem
-            if stem in self._AMBIGUOUS_STEMS:
-                continue
-            if stem not in stem_to_importers:
-                stem_to_importers[stem] = set()
+        stem_to_importers: dict = {f.stem: set() for f in py_files if f.stem not in self._AMBIGUOUS_STEMS}
 
         await self._index_importers(py_files, stem_to_importers)
 
@@ -2088,7 +2088,7 @@ class AntiPatternDetector:
 
         sig_to_files: Dict[str, List[str]] = {}
         for vue_file in sorted(frontend_root.rglob("*.vue")):
-            if any(part in _COMPOSABLE_EXCL_DIRS for part in vue_file.parts):
+            if any(p in _COMPOSABLE_EXCL_DIRS for p in vue_file.parts) or not stays_in_root(vue_file, frontend_root):
                 continue
             sig = self._vue_file_signature(vue_file)
             if not sig:
@@ -2357,58 +2357,15 @@ class AntiPatternDetector:
                 logger.warning(f"Failed to retrieve cached results: {e}")
         return None
 
+    def _with_empty_index(self) -> "AntiPatternDetector":
+        """This detector with its own empty index: nothing constructed, nothing shared with another run (#22621)."""
+        run = copy.copy(self)
+        run.modules, run.classes, run.all_defined_names = {}, {}, set()
+        return run
+
     def analyze_file(self, file_path: str) -> Dict[str, Any]:
-        """Per-file analysis compatibility shim (#6757).
-
-        Runs the per-file detectors (god_class, feature_envy, long_method,
-        long_parameter_list, lazy_class) on a single file without the
-        cross-file rules that require a whole-codebase index.
-
-        Returns a dict compatible with the legacy ``code_intelligence``
-        per-file analyzer shape expected by callers in ``analyzers.py`` and
-        ``code_evolution_miner.py``.
-        """
-        import asyncio
-
-        async def _inner() -> List[AntiPatternInstance]:
-            clear_ast_cache()
-            detector = AntiPatternDetector()
-            module_info = await detector._parse_file(file_path)
-            if not module_info:
-                return []
-            detector.modules = {module_info.name: module_info}
-            detector.classes = {f"{module_info.name}.{cls.name}": cls for cls in module_info.classes}
-            detector.all_defined_names = {cls.name for cls in module_info.classes}
-            detector.all_defined_names.update(module_info.functions)
-
-            patterns: List[AntiPatternInstance] = []
-            patterns.extend(await detector._detect_god_classes())
-            patterns.extend(await detector._detect_feature_envy())
-            patterns.extend(await detector._detect_long_methods())
-            patterns.extend(await detector._detect_long_parameter_lists())
-            patterns.extend(await detector._detect_lazy_classes())
-            return patterns
-
-        try:
-            loop = asyncio.new_event_loop()
-            try:
-                patterns = loop.run_until_complete(_inner())
-            finally:
-                loop.close()
-        except Exception as exc:
-            logger.error("analyze_file error for %s: %s", file_path, exc)
-            patterns = []
-
-        summary: Dict[str, int] = {}
-        for p in patterns:
-            k = p.pattern_type.value
-            summary[k] = summary.get(k, 0) + 1
-
-        return {
-            "file_path": file_path,
-            "anti_patterns": [p.to_dict() for p in patterns],
-            "summary": summary,
-        }
+        """The per-file rules over one file (#6757), in the shape ``analyzers.py`` and the evolution miner read."""
+        return analyze_one_file(self._with_empty_index(), file_path)
 
 
 # Convenience function for CLI usage

@@ -22,6 +22,12 @@ from llm_shared.types import LLMType
 _USAGE = {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10}
 
 
+@pytest.fixture(autouse=True)
+def _own_chat(monkeypatch):
+    """The routes' ownership check (#24482) is not what these tests drive."""
+    monkeypatch.setattr("api.chat.validate_chat_ownership", AsyncMock(return_value={}))
+
+
 class _FakeLLMService:
     """``LLMService.stream``: yields text only; model and usage come back through ``usage_sink``."""
 
@@ -50,6 +56,7 @@ def _post(llm: _FakeLLMService, **extra_patches) -> tuple[list[dict], list[dict]
 
     manager = AsyncMock(get_session=AsyncMock(return_value={}))
     with (
+        patch("api.chat.validate_chat_ownership", new=AsyncMock(return_value={})),
         patch("api.chat.get_chat_history_manager", return_value=manager),
         patch("api.chat.get_llm_service", return_value=llm),
         patch("api.chat._validate_session_id"),
@@ -100,6 +107,7 @@ def test_an_unknown_provider_is_a_422_not_a_200_stream_with_an_error_event():
     app.dependency_overrides[get_current_user] = lambda: {"user_id": "u-1"}
     unknown = HTTPException(status_code=422, detail="unknown provider")
     with (
+        patch("api.chat.validate_chat_ownership", new=AsyncMock(return_value={})),
         patch("api.chat.get_chat_history_manager", return_value=AsyncMock()),
         patch("api.chat.get_llm_service", return_value=_FakeLLMService(["x"])),
         patch("api.chat._validate_session_id"),
@@ -162,3 +170,30 @@ class TestGenerateLlmStreamWiring:
         assert seen == [context]
         assert any('"type": "end"' in e for e in events)
         assert not any('"type": "error"' in e for e in events)
+
+
+def test_the_reason_a_reply_ended_is_not_stored_among_its_token_counts():
+    class _Cut(_FakeLLMService):
+        async def stream(self, messages, **kwargs):
+            yield "Hel"
+            kwargs["usage_sink"].update({"model": "llama-test", "done_reason": "length", **_USAGE})
+
+    events, stored = _post(_Cut([]))
+
+    assert events[-1]["type"] == "end"
+    assert stored[0]["metadata"]["usage"] == _USAGE
+
+
+def test_text_sent_before_an_error_is_stored_marked_and_the_stream_says_so():
+    """#24603: the half answer stays in the history, marked as incomplete."""
+
+    class _Breaking(_FakeLLMService):
+        async def stream(self, messages, **kwargs):
+            yield "Hel"
+            raise RuntimeError("model runner stopped")
+
+    events, stored = _post(_Breaking([]))
+
+    assert [e["type"] for e in events][-2:] == ["chunk", "error"]
+    assert "incomplete" in events[-1]["content"] and events[-1]["metadata"]["finish_reason"] == "incomplete"
+    assert [(m["content"], m["metadata"]["finish_reason"]) for m in stored] == [("Hel", "incomplete")]

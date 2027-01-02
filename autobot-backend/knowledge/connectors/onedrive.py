@@ -28,6 +28,7 @@ Config keys (under ``ConnectorConfig.config``):
                                       Default [".docx", ".xlsx", ".pdf", ".pptx", ".md"].
 """
 
+import asyncio
 import io
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -38,13 +39,13 @@ import aiohttp
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
-from autobot_shared.secret_redaction import redact_content
 from autobot_shared.time_utils import now_utc, parse_utc_iso
 from knowledge.connectors.base import VENDOR_API_EGRESS
 from knowledge.connectors.content_extraction import extract_pdf_document as _extract_pdf_document
 from knowledge.connectors.content_extraction import extract_text_from_docx as _extract_text_from_docx
 from knowledge.connectors.drive_base import DriveConnector
 from knowledge.connectors.egress import next_link_on_base
+from knowledge.connectors.listing import list_by_cursor, record_of
 from knowledge.connectors.models import (
     ChangeInfo,
     ConnectorConfig,
@@ -166,20 +167,17 @@ class OneDriveConnector(DriveConnector):
 
     async def fetch_content(self, source_id: str) -> ContentResult | None:
         """Fetch and extract text content for a OneDrive file by ID."""
-        # source_id format: "onedrive:{connector_id}:file:{file_id}"
-        parts = source_id.split(":")
-        if len(parts) != 4 or parts[0] != "onedrive" or parts[2] != "file":
-            self.logger.error("Invalid source_id format: %s", source_id)
+        file_id = self._file_id_of(source_id)
+        if file_id is None:
             return None
-
-        file_id = parts[3]
 
         # Get file metadata first
         drive_url = await self._get_drive_url()
         metadata_url = f"{drive_url}/items/{file_id}"
         metadata_result = await self._graph_request("GET", metadata_url)
 
-        if metadata_result.get("status_code") != 200:
+        file_meta = record_of(metadata_result, "name")
+        if file_meta is None:
             self.logger.error(
                 "Failed to fetch OneDrive file metadata %s: HTTP %s",
                 file_id,
@@ -187,72 +185,14 @@ class OneDriveConnector(DriveConnector):
             )
             return None
 
-        file_meta = metadata_result.get("body", {})
-        file_name = file_meta.get("name", "")
+        file_name = file_meta["name"]
         file_ext = self._get_file_extension(file_name).lower()
 
-        # Download file content
-        download_url = f"{metadata_url}/content"
-        download_result = await self._graph_request("GET", download_url, raw_content=True)
-
-        if download_result.get("status_code") != 200:
-            self.logger.error(
-                "Failed to download OneDrive file %s: HTTP %s",
-                file_id,
-                download_result.get("status_code"),
-            )
+        text = await self._file_text(f"{metadata_url}/content", file_id, file_name, file_ext)
+        if text is not None:
+            text = self._with_header(text, file_name, file_id, file_meta.get("webUrl", ""))
+        if text is None:
             return None
-
-        content_bytes = download_result.get("content", b"")
-
-        # Extract text based on file type
-        text = ""
-        extracted_pdf = None
-        if file_ext == ".docx":
-            text = _extract_text_from_docx(content_bytes)
-        elif file_ext == ".xlsx":
-            text = _extract_text_from_xlsx(content_bytes)
-        elif file_ext == ".pdf":
-            extracted_pdf = _extract_pdf_document(content_bytes)
-            text = extracted_pdf.text if extracted_pdf else ""
-        elif file_ext == ".pptx":
-            text = _extract_text_from_pptx(content_bytes)
-        elif file_ext in [".md", ".txt"]:
-            try:
-                text = content_bytes.decode("utf-8")
-            except UnicodeDecodeError:
-                self.logger.warning("Failed to decode text file %s as UTF-8", file_id)
-                text = content_bytes.decode("utf-8", errors="replace")
-        else:
-            self.logger.warning("Unsupported file extension for %s: %s", file_id, file_ext)
-            return None
-
-        if extracted_pdf is not None and not extracted_pdf.has_usable_text_layer:
-            # #13884 finding 1: a page-number stamp or Bates number on every
-            # page passes the ``not text.strip()`` check below, so the scan
-            # would otherwise reach the KB as an unsearchable document.
-            self.logger.warning(
-                "Skipping %s (%s): no usable text layer — the document is scanned or " "image-only and needs OCR.",
-                file_name,
-                file_id,
-            )
-            return None
-
-        if not text.strip():
-            # #13884: this was logger.debug, so a sync over a folder of scanned
-            # PDFs skipped every file and reported nothing at all. The skip is
-            # correct; its invisibility was not. Kept format-agnostic here —
-            # OCR is only the fix for a scan, not for a blank .md (#13884).
-            self.logger.warning(
-                "Skipping %s (%s): no text could be extracted.",
-                file_name,
-                file_id,
-            )
-            return None
-
-        # Add file header (redact_content is idempotent -- extract_text_from_docx already redacts its branch, #13708)
-        header = f"# {file_name}\n\nFile: {file_meta.get('webUrl', '')}\n\n"
-        text = header + redact_content(text)
 
         # Update stored timestamp
         last_modified = file_meta.get("lastModifiedDateTime", "")
@@ -277,6 +217,36 @@ class OneDriveConnector(DriveConnector):
             },
         )
 
+    async def _file_text(self, download_url: str, file_id: str, file_name: str, file_ext: str) -> str | None:
+        """Download a file and extract its text; None when that is not possible, which the log explains."""
+        download_result = await self._graph_request("GET", download_url, raw_content=True)
+        if download_result.get("status_code") != 200:
+            self.logger.error(
+                "Failed to download OneDrive file %s: HTTP %s",
+                file_id,
+                download_result.get("status_code"),
+            )
+            return None
+
+        content_bytes = download_result.get("content", b"")
+        # In a thread, as the file server connector: parsing a large file in the loop stops every request (#24403).
+        return await asyncio.to_thread(self._text_by_type, content_bytes, file_id, file_name, file_ext)
+
+    def _text_by_type(self, content_bytes: bytes, file_id: str, file_name: str, file_ext: str) -> str | None:
+        """The text of a downloaded file; None for a type or a scan that gives none. Blocking."""
+        if file_ext == ".docx":
+            return _extract_text_from_docx(content_bytes)
+        if file_ext == ".xlsx":
+            return _extract_text_from_xlsx(content_bytes)
+        if file_ext == ".pdf":
+            return self._usable_pdf_text(_extract_pdf_document(content_bytes), file_name, file_id)
+        if file_ext == ".pptx":
+            return _extract_text_from_pptx(content_bytes)
+        if file_ext in [".md", ".txt"]:
+            return self._decoded(content_bytes, "text file %s" % file_id)
+        self.logger.warning("Unsupported file extension for %s: %s", file_id, file_ext)
+        return None
+
     async def detect_changes(self, since: datetime | None = None) -> List[ChangeInfo]:
         """Return ChangeInfo for files added or modified since *since*.
 
@@ -295,17 +265,13 @@ class OneDriveConnector(DriveConnector):
         AbstractConnector._load_ts().
         """
         try:
-            from autobot_shared.redis_client import get_redis_client
+            from autobot_shared.redis_client import get_async_redis_client
 
-            redis = get_redis_client(database="knowledge")
+            redis = await get_async_redis_client(database="knowledge")
             if redis is None:
                 self.logger.warning("Redis client unavailable for load_ts")
                 return None
-            key = self._ts_redis_key(source_id)
-            value = redis.get(key)
-            if hasattr(value, "__await__"):
-                value = await value
-            text = decode_redis_value(value)
+            text = decode_redis_value(await redis.getex(self._ts_redis_key(source_id), ex=_REDIS_TS_TTL))
             return text if isinstance(text, str) else None
         except Exception as exc:
             self.logger.warning("Redis load_ts failed for %s: %s", source_id, exc)
@@ -314,16 +280,13 @@ class OneDriveConnector(DriveConnector):
     async def _write_ts(self, source_id: str, ts: str) -> None:
         """Store last-modified timestamp for a source in Redis (Issue #12659 override)."""
         try:
-            from autobot_shared.redis_client import get_redis_client
+            from autobot_shared.redis_client import get_async_redis_client
 
-            redis = get_redis_client(database="knowledge")
+            redis = await get_async_redis_client(database="knowledge")
             if redis is None:
                 self.logger.warning("Redis client unavailable for store_ts")
                 return
-            key = self._ts_redis_key(source_id)
-            result = redis.set(key, ts, ex=_REDIS_TS_TTL)
-            if hasattr(result, "__await__"):
-                await result
+            await redis.set(self._ts_redis_key(source_id), ts, ex=_REDIS_TS_TTL)
         except Exception as exc:
             self.logger.warning("Redis store_ts failed for %s: %s", source_id, exc)
 
@@ -360,91 +323,42 @@ class OneDriveConnector(DriveConnector):
             encoded_path = quote(self._folder_path.strip("/"), safe="")
             folder_url = f"{drive_url}/root:/{encoded_path}:/children"
 
-        files: List[Dict[str, Any]] = []
-        next_url = folder_url
-
-        while next_url:
-            result = await self._graph_request("GET", next_url)
-            if result.get("status_code") != 200:
-                self.logger.error(
-                    "Failed to list OneDrive files: HTTP %s",
-                    result.get("status_code"),
-                )
-                break
-
-            body = result.get("body", {})
-            items = body.get("value", [])
-
-            for item in items:
-                if "file" in item:  # It's a file, not a folder
-                    # Check file size
-                    size = item.get("size", 0)
-                    if size > self._max_file_size:
-                        self.logger.debug(
-                            "Skipping file %s (size %d exceeds max %d)",
-                            item.get("name"),
-                            size,
-                            self._max_file_size,
-                        )
-                        continue
-
-                    # Check file extension
-                    file_name = item.get("name", "")
-                    file_ext = self._get_file_extension(file_name).lower()
-                    if file_ext in self._supported_extensions:
-                        files.append(item)
-                    else:
-                        self.logger.debug(
-                            "Skipping file %s (extension %s not supported)",
-                            file_name,
-                            file_ext,
-                        )
-                elif "folder" in item and self._sync_subfolders:
-                    # Recursively list subfolder
-                    subfolder_files = await self._list_folder_recursive(item.get("id", ""))
-                    files.extend(subfolder_files)
-
-            next_url = next_link_on_base(body.get("@odata.nextLink"), self._graph_url, self.logger)
-
-        return files
+        return await self._list_folder(folder_url, self._folder_path)
 
     async def _list_folder_recursive(self, folder_id: str) -> List[Dict[str, Any]]:
         """Recursively list all files in a folder by ID."""
-        drive_url = await self._get_drive_url()
-        folder_url = f"{drive_url}/items/{folder_id}/children"
+        return await self._list_folder(f"{await self._get_drive_url()}/items/{folder_id}/children", folder_id)
+
+    async def _list_folder(self, folder_url: str, name: str) -> List[Dict[str, Any]]:
+        """The files at *folder_url* that can be read, and with ``sync_subfolders`` those below it."""
+        what = "OneDrive folder %s" % name
+
+        def _next_url(body: Any, _url: Any) -> str | None:  # a link that is refused notes the gap itself
+            return next_link_on_base(body.get("@odata.nextLink"), self._graph_url, self.logger, what)
+
+        items = await list_by_cursor(
+            self.logger, what, lambda url: self._graph_request("GET", url or folder_url), "value", _next_url
+        )
         files: List[Dict[str, Any]] = []
-        next_url = folder_url
-
-        while next_url:
-            result = await self._graph_request("GET", next_url)
-            if result.get("status_code") != 200:
-                self.logger.warning(
-                    "Failed to list folder %s: HTTP %s",
-                    folder_id,
-                    result.get("status_code"),
-                )
-                break
-
-            body = result.get("body", {})
-            items = body.get("value", [])
-
-            for item in items:
-                if "file" in item:
-                    size = item.get("size", 0)
-                    if size > self._max_file_size:
-                        continue
-
-                    file_name = item.get("name", "")
-                    file_ext = self._get_file_extension(file_name).lower()
-                    if file_ext in self._supported_extensions:
-                        files.append(item)
-                elif "folder" in item and self._sync_subfolders:
-                    subfolder_files = await self._list_folder_recursive(item.get("id", ""))
-                    files.extend(subfolder_files)
-
-            next_url = next_link_on_base(body.get("@odata.nextLink"), self._graph_url, self.logger)
-
+        for item in items:
+            if "file" in item:  # It's a file, not a folder
+                if self._is_readable(item):
+                    files.append(item)
+            elif "folder" in item and self._sync_subfolders:
+                files.extend(await self._list_folder_recursive(item.get("id", "")))
         return files
+
+    def _is_readable(self, item: Dict[str, Any]) -> bool:
+        """Whether the file is neither too large nor of a type that is not read."""
+        name, size = item.get("name", ""), item.get("size", 0)
+        file_ext = self._get_file_extension(name).lower()
+        if size > self._max_file_size:
+            self.logger.debug("Skipping file %s (size %d exceeds max %d)", name, size, self._max_file_size)
+            return False
+        if file_ext not in self._supported_extensions:
+            self.logger.debug("Skipping file %s (extension %s not supported)", name, file_ext)
+            return False
+        return True
 
     def _file_to_source_info(self, file_item: Dict[str, Any]) -> SourceInfo | None:
         """Convert a Graph API file item to SourceInfo."""

@@ -43,7 +43,6 @@ autobot-backend/api/redis_mcp/rbac.py	env-read-outside-ssot	1
 autobot-backend/api/secrets_system_vault.py	imports-module	6
 autobot-backend/api/source_scope.py	imports-module	1
 autobot-backend/api/system_startup_state.py	imports-module	1
-autobot-backend/api/task_workspace_ws.py	env-read-outside-ssot	1
 autobot-backend/api/terminal_workspace.py	imports-module	1
 autobot-backend/api/user_management/dependencies.py	imports-module	1
 autobot-backend/backup/scheduler.py	env-read-outside-ssot	1
@@ -55,7 +54,6 @@ autobot-backend/chat_workflow/code_exec/ast_guard.py	env-read-outside-ssot	2
 autobot-backend/chat_workflow/code_exec/tool_policy.py	env-read-outside-ssot	1
 autobot-backend/chat_workflow/reasoning_kwargs.py	imports-api	1
 autobot-backend/chat_workflow/tool_handler.py	imports-api	3
-autobot-backend/chat_workflow/vision_capability.py	env-read-outside-ssot	1
 autobot-backend/chat_workflow/web_search_results.py	imports-api	1
 autobot-backend/cli/agent_wiki.py	env-read-outside-ssot	1
 autobot-backend/cli/doctor.py	env-read-outside-ssot	4
@@ -148,7 +146,6 @@ autobot-backend/services/github_service_credential.py	imports-api	1
 autobot-backend/services/grounded_agent.py	imports-api	1
 autobot-backend/services/grounded_agent_models.py	imports-api	1
 autobot-backend/services/heartbeat_scheduler.py	imports-module	1
-autobot-backend/services/kb_folder_watcher.py	imports-api	1
 autobot-backend/services/knowledge/code_graph_provenance.py	imports-api	1
 autobot-backend/services/knowledge/code_graph_prune.py	imports-module	1
 autobot-backend/services/knowledge/code_graph_scope.py	imports-api	1
@@ -181,7 +178,7 @@ autobot-backend/services/terminal_completion_service.py	env-read-outside-ssot	1
 autobot-backend/services/terminal_secrets_service.py	env-read-outside-ssot	1
 autobot-backend/services/terminal_websocket/audit.py	imports-api	1
 autobot-backend/services/terminal_websocket/security.py	imports-api	1
-autobot-backend/services/tool_output_filter.py	env-read-outside-ssot	2
+autobot-backend/services/tool_output_filter.py	env-read-outside-ssot	1
 autobot-backend/services/trigger_secrets.py	imports-module	4
 autobot-backend/services/vault_bound_key.py	env-read-outside-ssot	1
 autobot-backend/services/workflow_automation/read_routes.py	imports-api	1
