@@ -19,7 +19,7 @@
 }
 
 /* A note about the result, not a failure */
-.section-status-compact--note {
+.section-status-compact[role='status'] {
   border-color: var(--info-fg);
   color: var(--info-fg);
 }

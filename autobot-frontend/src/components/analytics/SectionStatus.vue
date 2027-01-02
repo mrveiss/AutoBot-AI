@@ -12,7 +12,6 @@
     <div
       v-if="error && !loading"
       class="section-status-compact"
-      :class="{ 'section-status-compact--note': note }"
       :role="note ? 'status' : 'alert'"
       :data-testid="note ? 'section-note' : 'section-failed'"
     >
