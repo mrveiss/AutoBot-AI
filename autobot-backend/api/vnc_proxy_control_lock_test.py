@@ -25,6 +25,7 @@ from api.vnc_proxy import (
     get_desktop_control_status,
     release_desktop_control,
 )
+from testkit.fresh_secrets_manager import fresh_secrets_manager  # noqa: F401 -- autouse
 
 
 @pytest.mark.usefixtures("secrets_hosts")
