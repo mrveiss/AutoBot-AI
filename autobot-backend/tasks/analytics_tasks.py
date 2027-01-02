@@ -25,6 +25,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.worker_loop import run_in_worker_loop
 from celery_app import celery_app
 from tasks.pattern_checkpoint import checkpoint_options, load_path_checkpoint, save_path_checkpoint
+from utils.last_analysis_results import AnalysisSection, covers_whole_source, remember_result
 
 logger = get_logger(__name__)
 
@@ -133,6 +134,17 @@ def _wrap(result: object, started: str) -> dict:
     }
 
 
+async def _kept(section: AnalysisSection, source_id: "str | None", work, covers_source=lambda result: True):
+    """Await *work* and keep a finished answer as the section's last result; a refusal is not kept (#20491).
+
+    ``covers_source`` is asked with the answer: one that a parameter narrowed is not kept.
+    """
+    result = await work
+    if result.get("status") not in ("error", "no_data") and covers_source(result):
+        await remember_result(section, source_id, result)
+    return result
+
+
 # ---------------------------------------------------------------------------
 # 1. Import tree (api/codebase_analytics/endpoints/import_tree.py)
 # ---------------------------------------------------------------------------
@@ -206,7 +218,7 @@ def run_import_tree_analysis(self, source_id: "str | None" = None) -> dict:
         _progress(self, "Building import tree", 80.0, started)
         return {"status": "success", **_import_tree_result(*scanned)}
 
-    return _wrap(_run_async(_work()), started)
+    return _wrap(_run_async(_kept(AnalysisSection.IMPORT_TREE, source_id, _work())), started)
 
 
 # ---------------------------------------------------------------------------
@@ -241,7 +253,7 @@ def run_duplicate_analysis(self, source_id: "str | None" = None) -> dict:
         _progress(self, "Processing results", 80.0, started)
         return _process_and_cache_analysis(analysis, project_root, source_id=source_id)
 
-    return _wrap(_run_async(_work()), started)
+    return _wrap(_run_async(_kept(AnalysisSection.DUPLICATES, source_id, _work())), started)
 
 
 # ---------------------------------------------------------------------------
@@ -305,7 +317,7 @@ def run_dependency_analysis(self, source_id: "str | None" = None) -> dict:
         _progress(self, "Building visualization", 90.0, started)
         return _build_visualization_graph(modules, import_relationships, external_deps, circular, tree, counts)
 
-    return _wrap(_run_async(_work()), started)
+    return _wrap(_run_async(_kept(AnalysisSection.DEPENDENCIES, source_id, _work())), started)
 
 
 # ---------------------------------------------------------------------------
@@ -318,9 +330,8 @@ def run_dependency_analysis(self, source_id: "str | None" = None) -> dict:
 def run_pattern_analysis(self, request_data: dict) -> dict:
     """Celery wrapper for pattern analysis background job (#6505, GH#8439).
 
-    GH#8439: saves a path-scoped checkpoint after successful completion so
-    that a retry (new task ID, same path) can resume from the cached result
-    instead of restarting from zero.
+    GH#8439: a finished run saves a path-scoped checkpoint, so a retry (new task ID, same path)
+    resumes from it. A run of the whole source with every detector is the kept result (#20491).
     """
     from api.codebase_analytics.endpoints.pattern_analysis import (
         _ANALYSIS_TIMEOUT,
@@ -340,12 +351,11 @@ def run_pattern_analysis(self, request_data: dict) -> dict:
         if refusal is not None:
             return refusal
 
-        # Resume from checkpoint if analysis for this path was recently completed.
         saved = await load_path_checkpoint(scan_dir, request.source_id, checkpoint_options(request))
         if saved:
             logger.info("run_pattern_analysis: resuming from checkpoint for path %s", scan_dir)
             _progress(self, "Loaded from checkpoint", 100.0, started)
-            return saved
+            return saved  # not kept again: the run that made it kept it, with its own time
 
         async def _on_progress(step: str, progress: float) -> None:
             _progress(self, step, progress, started)
@@ -356,8 +366,7 @@ def run_pattern_analysis(self, request_data: dict) -> dict:
             enable_regex_detection=request.enable_regex_detection,
             enable_complexity_analysis=request.enable_complexity_analysis,
             similarity_threshold=request.similarity_threshold,
-            # Issue #12384: tag every stored pattern with the requester's
-            # source_id so the read-side endpoints can scope queries to it.
+            # Issue #12384: stored patterns carry the requester's source_id, so reads can scope to it.
             source_id=request.source_id,
             # Findings are written only after the post-scan containment check below passes (#20513).
             enable_embedding_storage=False,
@@ -373,9 +382,11 @@ def run_pattern_analysis(self, request_data: dict) -> dict:
         await analyzer._store_patterns(report)
         result = report.to_dict()
         await save_path_checkpoint(scan_dir, result, request.source_id, checkpoint_options(request))
-        return result
+        root = (await _scan_root_or_refusal(request.source_id))[0]
+        return {**result, "whole_source": await covers_whole_source(request_data, scan_dir, str(root or ""))}
 
-    return _wrap(_run_async(_work()), started)
+    keeping = _kept(AnalysisSection.PATTERN_SUMMARY, request.source_id, _work(), lambda r: r.get("whole_source"))
+    return _wrap(_run_async(keeping), started)
 
 
 # ---------------------------------------------------------------------------
@@ -398,7 +409,12 @@ def run_bug_prediction_analysis(self, source_id: str, include_pattern: str | Non
         _progress(self, "Finalizing results", 95.0, started)
         return result
 
-    return _wrap(_run_async(_work()), started)
+    return _wrap(
+        _run_async(
+            _kept(AnalysisSection.BUG_PREDICTION, source_id, _work(), lambda result: result.get("whole_source"))
+        ),
+        started,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -426,6 +442,8 @@ def run_security_analysis(self, path: str, source_id: str | None = None) -> dict
         await asyncio.to_thread(analyzer.analyze_directory)
         _progress(self, "Calculating security score", 80.0, started)
         summary = analyzer.get_summary()
+        if summary["files_analyzed"] == 0:  # "examined nothing" is not a score (#17982)
+            return {"status": "error", "message": "no source files found under the scan root; nothing scanned"}
         score = summary["security_score"]
         return {
             "status": "success",
@@ -443,7 +461,7 @@ def run_security_analysis(self, path: str, source_id: str | None = None) -> dict
             "owasp_breakdown": summary["by_owasp_category"],
         }
 
-    return _wrap(_run_async(_work()), started)
+    return _wrap(_run_async(_kept(AnalysisSection.SECURITY_SCORE, source_id, _work())), started)
 
 
 # ---------------------------------------------------------------------------
@@ -577,4 +595,4 @@ def run_pattern_summary_analysis(self, path: str, source_id: str) -> dict:
             "complexity_score": report.complexity_score,
         }
 
-    return _wrap(_run_async(_work()), started)
+    return _wrap(_run_async(_work()), started)  # counts only: the full run is what is kept (#20491)

@@ -597,7 +597,7 @@ Provisioned by: `deploy-slm-manager.yml` (includes `postgresql` Ansible role)
 |----------|-------|---------|
 | `slm` | `slm_app` | SLM Manager primary data (nodes, roles, sessions, audit log) |
 | `slm_users` | `slm_app` | SLM user accounts |
-| `autobot_users` | `slm_app` | Shared user accounts (future cross-service) |
+| `autobot_users` | `slm_app`; the tables belong to the backend's role | The main app's users, roles and teams, which the SLM lists and manages. The rights of `slm_app` on those tables come from `python -m migrations.slm_access`, run after the backend's migration |
 
 Schema applied by: `alembic upgrade head` inside the SLM backend venv
 Credentials file: `/etc/autobot/db-credentials.env` (prefix `SLM_DB_`)

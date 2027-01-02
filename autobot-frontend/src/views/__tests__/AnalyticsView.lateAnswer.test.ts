@@ -34,6 +34,15 @@ vi.mock('@/utils/fetchWithAuth', () => ({
       })
     }),
 }))
+vi.mock('@/utils/ApiClient', async (importOriginal) => {
+  const real = await importOriginal<{ default: object }>()
+  // The declarations are read through the typed client; hold those answers too.
+  Object.assign(real.default, {
+    call: (_method: string, path: string, init: { query: { source_id: string } }) =>
+      new Promise((resolve) => held.push({ url: `${path}?source_id=${init.query.source_id}`, settle: resolve })),
+  })
+  return real
+})
 vi.mock('@/config/AppConfig.js', () => ({
   default: { getServiceUrl: () => Promise.resolve('http://backend'), getApiUrl: () => Promise.resolve('http://backend/api') },
 }))
@@ -65,7 +74,8 @@ function answerFor(url: string, source: string): unknown {
     return { status: 'success', problems: [{ severity: 'low', type: 't', message: `problem-${tag}`, file_path: 'f.py' }] }
   }
   if (url.includes('/codebase/declarations')) {
-    return { status: 'success', declarations: [{ type: 'function', name: `decl-${tag}`, file_path: 'f.py' }] }
+    const declarations = [{ type: 'function', name: `decl-${tag}`, file_path: 'f.py' }]
+    return { status: 'success', declarations, total_count: 1, functions: 1, next_offset: null }
   }
   return { status: 'no_data' }
 }
@@ -98,7 +108,7 @@ const ProjectPage = defineComponent({
       h('pre', JSON.stringify({
         stats: f.codebaseStats.value,
         problems: f.problemsReport.value,
-        declarations: f.declarationAnalysis.value,
+        declarations: f.declarationPages.groups.function.rows,
         duplicates: f.duplicateAnalysis.value,
         dependencies: f.dependencyData.value,
         importTree: f.importTreeData.value,

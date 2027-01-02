@@ -20,6 +20,7 @@ orchestration.execution_strategies (issue #10666 B3).
 """
 
 import asyncio
+from dataclasses import replace
 from typing import Any, Dict
 
 from autobot_shared.logging_manager import get_logger
@@ -51,6 +52,7 @@ class ExecutionStrategyHandler:
         """Initialize with shared deps; lazily construct strategy instances."""
         self.max_parallel_tasks = max_parallel_tasks
         self.resource_semaphore = resource_semaphore
+        self._deps = deps
         shared_args = (deps.execute_single_task, max_parallel_tasks, resource_semaphore)
 
         # Construct per-strategy instances with their specific dependencies
@@ -69,9 +71,34 @@ class ExecutionStrategyHandler:
         }
 
     async def execute_by_strategy(self, plan: WorkflowPlan) -> Dict[str, Any]:
-        """Execute workflow based on its strategy (Issue #315: extracted)."""
+        """Execute workflow based on its strategy (Issue #315: extracted).
+
+        ``plan.metadata["max_parallel_tasks"]`` lowers the limit for this run only
+        (#24510); it can never raise it above this handler's own.
+        """
+        limit = plan.metadata.get("max_parallel_tasks")
+        if limit and limit < self.max_parallel_tasks:
+            return await self._for_one_run(limit).execute_by_strategy(plan)
         handler = self._strategies.get(plan.strategy, self._strategies[ExecutionStrategy.ADAPTIVE])
         return await handler.execute(plan)
+
+    def _for_one_run(self, limit: int) -> "ExecutionStrategyHandler":
+        """A handler holding one run to *limit* tasks, inside the shared semaphore (#24510).
+
+        The run's slot is taken before the shared one, never the other way round,
+        so runs cannot deadlock each other. Every strategy goes through it, those
+        that gather their tasks without counting included.
+        """
+        run_slots = asyncio.Semaphore(limit)
+        execute = self._deps.execute_single_task
+
+        async def in_a_run_slot(task, context):
+            async with run_slots:
+                return await execute(task, context)
+
+        return ExecutionStrategyHandler(
+            limit, self.resource_semaphore, replace(self._deps, execute_single_task=in_a_run_slot)
+        )
 
 
 __all__ = ["ExecutionStrategyHandler"]

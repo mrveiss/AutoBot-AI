@@ -9,7 +9,9 @@ import EmptyState from '@/components/ui/EmptyState.vue'
 import DependencyTreemap from '@/components/charts/DependencyTreemap.vue'
 import ModuleImportsChart from '@/components/charts/ModuleImportsChart.vue'
 import Icon from '@/components/ui/Icon.vue'
-import SectionExportButtons from '@/components/analytics/SectionExportButtons.vue'
+import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
+import SectionButton from '@/components/analytics/SectionButton.vue'
+import SectionStatus from '@/components/analytics/SectionStatus.vue'
 
 // Lazy-load Cytoscape-based components to defer ~300KB library loading
 const ImportTreeChart = defineAsyncComponent(() => import('@/components/charts/ImportTreeChart.vue'))
@@ -76,6 +78,8 @@ interface OrphanedFunction {
 }
 
 interface Props {
+  /** Why a run over the source cannot start (no source); empty when it can. */
+  scanReason?: string
   dependencyData: DependencyGraph | null
   dependencyLoading: boolean
   dependencyError: string
@@ -87,6 +91,9 @@ interface Props {
   callGraphOrphaned: OrphanedFunction[]
   callGraphLoading: boolean
   callGraphError: string
+  /** A read of the stored result is under way. */
+  dependencyRefreshing?: boolean
+  importTreeRefreshing?: boolean
 }
 
 const props = defineProps<Props>()
@@ -98,6 +105,10 @@ const emit = defineEmits<{
   'load-dependency-data': []
   export: [format: 'md' | 'json']
   'load-import-tree': []
+  'refresh-dependency-data': []
+  'refresh-import-tree': []
+  'export-import-tree': [format: 'md' | 'json']
+  'export-call-graph': [format: 'md' | 'json']
   'load-call-graph': []
   'file-navigate': [filePath: string]
   'function-select': [functionId: string]
@@ -107,28 +118,32 @@ const emit = defineEmits<{
 <template>
   <!-- Dependency Analysis Section -->
   <div class="dependency-section">
-    <div class="section-header">
-      <h3><Icon name="project-diagram" /> {{ $t('analytics.codebase.dependencies.title') }}</h3>
-      <SectionExportButtons v-if="dependencyData" @export="(fmt) => emit('export', fmt)" />
-      <button @click="emit('load-dependency-data')" class="refresh-btn" :disabled="dependencyLoading">
-        <Icon :name="dependencyLoading ? 'spinner' : 'sync-alt'" :spin="dependencyLoading" />
-      </button>
-    </div>
+    <AnalyticsSectionHeader
+      icon="project-diagram" result-of="dependencies"
+      :title="$t('analytics.codebase.dependencies.title')"
+      :loading="dependencyLoading || dependencyRefreshing"
+      :export-reason="dependencyData ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
+      :refresh-reason="scanReason"
+      @refresh="emit('refresh-dependency-data')"
+      @export="(fmt) => emit('export', fmt)"
+    >
+      <template #actions>
+        <SectionButton
+          class="section-scan-btn"
+          icon="search"
+          :label="$t('analytics.codebase.sectionHeader.newScan')"
+          :reason="scanReason"
+          :disabled="dependencyLoading"
+          @click="emit('load-dependency-data')"
+        />
+      </template>
+    </AnalyticsSectionHeader>
 
     <StaleResultNotice kind="dependencies" />
 
-    <div v-if="dependencyLoading" class="charts-loading">
-      <Icon name="spinner" :spin="true" />
-      <span>{{ $t('analytics.codebase.dependencies.analyzing') }}</span>
-    </div>
+    <SectionStatus v-if="dependencyLoading || dependencyError" :loading="dependencyLoading" :error="dependencyError" :has-content="!!dependencyData" @retry="emit('load-dependency-data')" />
 
-    <div v-else-if="dependencyError" class="charts-error">
-      <Icon name="exclamation-triangle" />
-      <span>{{ dependencyError }}</span>
-      <BaseButton variant="link" size="sm" @click="emit('load-dependency-data')">{{ $t('analytics.codebase.actions.retry') }}</BaseButton>
-    </div>
-
-    <div v-else-if="dependencyData" class="dependency-grid">
+    <div v-if="dependencyData" class="dependency-grid">
       <!-- Summary Stats -->
       <div v-if="dependencyData.summary" class="chart-summary">
         <div class="summary-stat">
@@ -220,12 +235,12 @@ const emit = defineEmits<{
     </div>
 
     <EmptyState
-      v-else
+      v-else-if="!dependencyLoading && !dependencyError"
       icon="project-diagram"
       :message="$t('analytics.codebase.dependencies.noData')"
     >
       <template #actions>
-        <BaseButton variant="success" @click="emit('load-dependency-data')" :disabled="dependencyLoading">
+        <BaseButton variant="success" @click="emit('load-dependency-data')" :disabled="dependencyLoading || !!scanReason" :title="scanReason || undefined">
           <Icon name="project-diagram" /> {{ $t('analytics.codebase.dependencies.analyze') }}
         </BaseButton>
       </template>
@@ -234,25 +249,31 @@ const emit = defineEmits<{
 
   <!-- Import Tree Section -->
   <div class="import-tree-section">
-    <div class="section-header">
-      <h3><Icon name="sitemap" /> {{ $t('analytics.codebase.importTree.title') }}</h3>
-      <button @click="emit('load-import-tree')" class="refresh-btn" :disabled="importTreeLoading">
-        <Icon :name="importTreeLoading ? 'spinner' : 'sync-alt'" :spin="importTreeLoading" />
-        {{ importTreeLoading ? $t('analytics.codebase.actions.loading') : $t('analytics.codebase.actions.refresh') }}
-      </button>
-    </div>
+    <AnalyticsSectionHeader
+      icon="sitemap" result-of="importTree"
+      :title="$t('analytics.codebase.importTree.title')"
+      :loading="importTreeLoading || importTreeRefreshing"
+      :export-reason="importTreeData?.length ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
+      :refresh-reason="scanReason"
+      @refresh="emit('refresh-import-tree')"
+      @export="(fmt) => emit('export-import-tree', fmt)"
+    >
+      <template #actions>
+        <SectionButton
+          class="section-scan-btn"
+          icon="search"
+          :label="$t('analytics.codebase.sectionHeader.newScan')"
+          :reason="scanReason"
+          :disabled="importTreeLoading"
+          @click="emit('load-import-tree')"
+        />
+      </template>
+    </AnalyticsSectionHeader>
 
     <StaleResultNotice kind="importTree" />
 
-    <!-- Error state -->
-    <div v-if="importTreeError" class="section-error">
-      <Icon name="exclamation-triangle" />
-      <span>{{ importTreeError }}</span>
-      <BaseButton variant="link" size="sm" @click="emit('load-import-tree')">{{ $t('analytics.codebase.actions.retry') }}</BaseButton>
-    </div>
-
-    <!-- Import Tree Content with Suspense -->
-    <div v-else-if="importTreeData && importTreeData.length > 0" class="import-tree-content">
+    <SectionStatus v-if="importTreeLoading || importTreeError" :loading="importTreeLoading" :error="importTreeError" :has-content="!!importTreeData?.length" @retry="emit('load-import-tree')" />
+    <div v-if="importTreeData && importTreeData.length > 0" class="import-tree-content">
       <TruncationNotice :shown="importTreeData.length" :total="importTreeTotal(importTreeData)" server-limited />
       <Suspense>
         <template #default>
@@ -261,8 +282,6 @@ const emit = defineEmits<{
             :title="$t('analytics.codebase.charts.fileImportRelationships')"
             :subtitle="$t('analytics.codebase.charts.clickToExpandImports')"
             :height="500"
-            :loading="importTreeLoading"
-            :error="importTreeError"
             @navigate="(path: string) => emit('file-navigate', path)"
           />
         </template>
@@ -277,13 +296,12 @@ const emit = defineEmits<{
 
     <!-- Empty state -->
     <EmptyState
-      v-else-if="!importTreeLoading"
+      v-else-if="!importTreeLoading && !importTreeError"
       icon="sitemap"
       :message="$t('analytics.codebase.importTree.noData')"
-      variant="info"
     >
       <template #actions>
-        <BaseButton variant="success" @click="emit('load-import-tree')" :disabled="importTreeLoading">
+        <BaseButton variant="success" @click="emit('load-import-tree')" :disabled="importTreeLoading || !!scanReason" :title="scanReason || undefined">
           <Icon name="sitemap" /> {{ $t('analytics.codebase.importTree.analyze') }}
         </BaseButton>
       </template>
@@ -292,23 +310,20 @@ const emit = defineEmits<{
 
   <!-- Function Call Graph Section -->
   <div class="call-graph-section">
-    <div class="section-header">
-      <h3><Icon name="project-diagram" /> {{ $t('analytics.codebase.callGraph.title') }}</h3>
-      <button @click="emit('load-call-graph')" class="refresh-btn" :disabled="callGraphLoading">
-        <Icon :name="callGraphLoading ? 'spinner' : 'sync-alt'" :spin="callGraphLoading" />
-        {{ callGraphLoading ? $t('analytics.codebase.actions.loading') : $t('analytics.codebase.actions.refresh') }}
-      </button>
-    </div>
+    <AnalyticsSectionHeader
+      icon="project-diagram" result-of="call_graph"
+      :title="$t('analytics.codebase.callGraph.title')"
+      :loading="callGraphLoading"
+      :export-reason="callGraphData?.nodes?.length ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
+      :refresh-reason="scanReason"
+      @refresh="emit('load-call-graph')"
+      @export="(fmt) => emit('export-call-graph', fmt)"
+    />
 
-    <!-- Error state -->
-    <div v-if="callGraphError" class="section-error">
-      <Icon name="exclamation-triangle" />
-      <span>{{ callGraphError }}</span>
-      <BaseButton variant="link" size="sm" @click="emit('load-call-graph')">{{ $t('analytics.codebase.actions.retry') }}</BaseButton>
-    </div>
+    <SectionStatus v-if="callGraphLoading || callGraphError" :loading="callGraphLoading" :error="callGraphError" :has-content="!!callGraphData?.nodes?.length" @retry="emit('load-call-graph')" />
 
     <!-- Call Graph Content with Suspense -->
-    <div v-else-if="callGraphData && callGraphData.nodes?.length > 0" class="call-graph-content">
+    <div v-if="callGraphData && callGraphData.nodes?.length > 0" class="call-graph-content">
       <Suspense>
         <template #default>
           <FunctionCallGraph
@@ -318,8 +333,6 @@ const emit = defineEmits<{
             :title="$t('analytics.codebase.charts.functionCallRelationships')"
             :subtitle="$t('analytics.codebase.charts.viewFunctionCalls')"
             :height="600"
-            :loading="callGraphLoading"
-            :error="callGraphError"
             @select="(id: string) => emit('function-select', id)"
           />
         </template>
@@ -334,13 +347,12 @@ const emit = defineEmits<{
 
     <!-- Empty state -->
     <EmptyState
-      v-else-if="!callGraphLoading"
+      v-else-if="!callGraphLoading && !callGraphError"
       icon="project-diagram"
       :message="$t('analytics.codebase.callGraph.noData')"
-      variant="info"
     >
       <template #actions>
-        <BaseButton variant="success" @click="emit('load-call-graph')" :disabled="callGraphLoading">
+        <BaseButton variant="success" @click="emit('load-call-graph')" :disabled="callGraphLoading || !!scanReason" :title="scanReason || undefined">
           <Icon name="project-diagram" /> {{ $t('analytics.codebase.callGraph.analyze') }}
         </BaseButton>
       </template>
@@ -351,33 +363,6 @@ const emit = defineEmits<{
 <style scoped src="@/components/analytics/styles/panel-dependencies-charts-shared.css"></style>
 
 <style scoped>
-.refresh-btn {
-  background: var(--bg-card);
-  border: 1px solid var(--border-default);
-  color: var(--text-primary);
-  padding: var(--spacing-1-5) var(--spacing-2);
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  transition: all var(--duration-200);
-}
-
-.refresh-btn:hover {
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-}
-
-/* Charts loading / error shared states */
-.charts-loading,
-.charts-error {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  min-height: 200px;
-  gap: var(--spacing-3);
-  color: var(--text-muted);
-}
-
 /* Chart summary grid */
 .chart-summary {
   display: grid;

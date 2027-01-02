@@ -4,6 +4,7 @@
 # Author: mrveiss
 """The ``memory.chromadb`` settings take effect, and a new path never hides existing vectors (#23767)."""
 
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -138,6 +139,9 @@ def wipe(default_store, monkeypatch):
     monkeypatch.setattr("config.manager.get_config_manager", lambda: _manager(**settings))
     monkeypatch.setattr(kb_wipe_chroma, "read_embedding_space_strict", lambda: None)
     monkeypatch.setattr(kb_wipe_action, "plan_redis", lambda *_a, **_k: [])
+    planned_at = datetime(2026, 11, 8, 8, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr("knowledge.fact_store.database_now", AsyncMock(return_value=planned_at))
+    monkeypatch.setattr("knowledge.fact_store.count_facts_through", AsyncMock(return_value=0))
     return settings
 
 
@@ -156,7 +160,8 @@ async def test_a_wipe_is_refused_where_the_knowledge_base_would_not_start(defaul
     """Both when it is planned and, for an approved plan, before anything is deleted."""
     wipe.update(settings)
     default_store.vectors["autobot_memory"] = 7
-    approval = SimpleNamespace(id="a-1", context={"plan": {"databases": [], "chroma_collections": []}})
+    plan = {"fact_rows": 0, "fact_rows_through": "2026-11-08T08:00:00+00:00", "databases": [], "chroma_collections": []}
+    approval = SimpleNamespace(id="a-1", context={"plan": plan})
     with pytest.raises(chroma_settings.VectorsWouldBeHidden):
         await kb_wipe_action.plan_kb_wipe()
     with pytest.raises(chroma_settings.VectorsWouldBeHidden):

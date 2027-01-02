@@ -109,6 +109,7 @@ class TestIntelligentAgentStreamAuthentication:
         with (
             _patch_auth({"username": "alice", "role": "user"}),
             patch("api.intelligent_agent.get_agent", new=AsyncMock(return_value=fake_agent)) as mock_get_agent,
+            patch("api.intelligent_agent.goal_denied", return_value=None),  # the permission check (#24482)
         ):
             client = _client()
             with client.websocket_connect(f"{_PATH}?token=real") as ws:

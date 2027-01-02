@@ -19,6 +19,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _desktop_page_served(monkeypatch):
+    """The desktop node's answer (#22146): these tests ask about other parts of the status."""
+    from api import desktop_page_availability
+
+    monkeypatch.setattr(desktop_page_availability, "probe_vnc_status", AsyncMock(return_value={"accessible": True}))
+
+
 def _streaming_mock(vnc_available=True, novnc_available=True):
     streaming = MagicMock()
     streaming.vnc_manager.vnc_available = vnc_available

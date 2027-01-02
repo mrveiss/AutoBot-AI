@@ -144,7 +144,7 @@ _CASES = {
     "VNC password in use": (
         _SLM + "api/vnc_proxy.py",
         "vnc_websocket_proxy",
-        {"_authorize": AsyncMock(return_value=_USER), "_relay_to_node": AsyncMock(side_effect=_fails)},
+        {"_authorize": AsyncMock(return_value=_USER), "_relay_while_allowed": AsyncMock(side_effect=_fails)},
         (SimpleNamespace(close=AsyncMock()), "c1"),
     ),
     "Telegram bot token in the address": (

@@ -193,6 +193,56 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_VNC_PROXY_SESSION_CHECK_INTERVAL_S",
+        type=int,
+        default=30,
+        description=(
+            "Seconds between two checks of the session while the SLM backend's desktop relay runs "
+            "(autobot-slm-backend/api/vnc_proxy.py)."
+        ),
+        component="desktop",
+        range=(1, 60),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VNC_PROXY_SESSION_CHECK_TIMEOUT_S",
+        type=int,
+        default=10,
+        description=("Longest one session check of the SLM backend's desktop relay may take, in seconds."),
+        component="desktop",
+        range=(1, 30),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VNC_PROXY_SESSION_CHECK_RETRY_DELAY_S",
+        type=int,
+        default=5,
+        description=(
+            "Seconds after a session check that could not be read until the SLM backend's desktop relay looks "
+            "again; when that check fails too, the relay closes."
+        ),
+        component="desktop",
+        range=(1, 30),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VNC_PROXY_CLOSE_TIMEOUT_S",
+        type=int,
+        default=1,
+        description=("Seconds the SLM backend's desktop relay waits for each side to close before it stops waiting."),
+        component="desktop",
+        range=(1, 10),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_VNC_RELAY_HANDSHAKE_TIMEOUT_S",
         type=int,
         default=15,
@@ -228,7 +278,7 @@ register_env_var(
         description=(
             "Path of the noVNC client page on a websockify host (config.port.vnc_client_path). The backend "
             "proxy route and upstream fetch/probe (api/vnc_proxy.py) and the ssot vnc_url/browser_vnc_url use it; "
-            "sync-env.sh maps it to VITE_VNC_CLIENT_PATH for both frontends."
+            "sync-env.sh maps it to VITE_VNC_CLIENT_PATH for the main frontend (the SLM draws the desktop itself)."
         ),
         component="desktop",
     )

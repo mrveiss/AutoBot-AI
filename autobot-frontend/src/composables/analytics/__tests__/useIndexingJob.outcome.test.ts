@@ -25,7 +25,7 @@ function deps(): UseIndexingJobDeps {
     reportStatus: vi.fn(), selectedSource: ref({ id: 'autobot' }),
     withSourceId: (url: string) => `${url}?source_id=autobot`, sourceKey: () => 'source_id=autobot',
     notify: vi.fn(), t: (key: string) => key, problemsReport: ref([]), codebaseStats: ref(null),
-    declarationAnalysis: ref([]), duplicateAnalysis: ref([]), hardcodeAnalysis: ref([]), chartData: ref(null),
+    declarationPages: { reset: () => undefined }, duplicateAnalysis: ref([]), hardcodeAnalysis: ref([]), chartData: ref(null),
     runState: { loadRunState: vi.fn(async () => {}), run: ref(null), readFailed: ref(false) },
     showKnowledgeBaseOptIn: ref(false), onIndexComplete: vi.fn(async () => {}), storageKeyPath: 'k',
   } as unknown as UseIndexingJobDeps

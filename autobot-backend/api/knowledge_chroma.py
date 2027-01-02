@@ -21,14 +21,19 @@ from api.schemas_knowledge_chroma import (
     CollectionDetailResponse,
     CollectionListResponse,
     CollectionMetadata,
+    CollectionProjectionRequest,
+    CollectionProjectionResponse,
     DocumentListResponse,
+    NeighbourListResponse,
     SearchResultItem,
 )
-from auth_middleware import check_admin_permission
+from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.error_utils import safe_http_detail
 from autobot_shared.logging_manager import get_logger
 from knowledge.own_store import OWN_STORE_UNAVAILABLE, OwnStoreUnavailable, explorer_view
+from knowledge.vector_view import map_collection, nearest_rows
+from knowledge_factory import get_or_create_knowledge_base
 from utils.async_chromadb_client import get_async_chromadb_client
 from utils.catalog_http_exceptions import raise_service_unavailable
 
@@ -365,3 +370,61 @@ async def search_collection(
             status_code=500,
             detail=safe_http_detail(e, "ChromaDB search error"),
         )
+
+
+async def _vector_context(name: str, request: Request) -> tuple:
+    """The client, the collection and the knowledge base whose ownership rule decides what is read."""
+    kb = await get_or_create_knowledge_base(request.app, force_refresh=False)
+    if kb is None:
+        raise_service_unavailable(context="Knowledge base not available")
+    client = await _explorer_client()
+    try:
+        return client, await client.get_collection(name), kb
+    except OwnStoreUnavailable:
+        raise_service_unavailable(context=OWN_STORE_UNAVAILABLE)
+    except Exception as e:
+        if _is_collection_not_found(e):
+            raise HTTPException(status_code=404, detail=f"Collection '{name}' not found")
+        logger.error("Failed to open collection %s: %s", name, e)
+        raise HTTPException(status_code=500, detail=safe_http_detail(e, "ChromaDB error"))
+
+
+@router.post("/collections/{name}/projection", response_model=CollectionProjectionResponse)
+@with_error_handling(
+    category=ErrorCategory.SERVER_ERROR,
+    operation="project_chroma_collection",
+    error_code_prefix="CHROMA",
+)
+async def project_chroma_collection(
+    name: str,
+    body: CollectionProjectionRequest,
+    request: Request,
+    _: bool = Depends(check_admin_permission),
+    current_user: dict = Depends(get_current_user),
+) -> CollectionProjectionResponse:
+    """Two-dimensional coordinates for a capped sample of a collection (#17570). Reads only."""
+    client, collection, kb = await _vector_context(name, request)
+    found = await map_collection(collection, body.method, kb, current_user)
+    return CollectionProjectionResponse(**found, error=_store_note(client))
+
+
+@router.get("/collections/{name}/documents/{doc_id:path}/neighbours", response_model=NeighbourListResponse)
+@with_error_handling(
+    category=ErrorCategory.SERVER_ERROR,
+    operation="list_chroma_neighbours",
+    error_code_prefix="CHROMA",
+)
+async def list_chroma_neighbours(
+    name: str,
+    doc_id: str,
+    request: Request,
+    k: int = Query(10, ge=1, le=50, description="Neighbours to return"),
+    _: bool = Depends(check_admin_permission),
+    current_user: dict = Depends(get_current_user),
+) -> NeighbourListResponse:
+    """The nearest rows to one row, with distances, closest first (#17570). Reads only."""
+    client, collection, kb = await _vector_context(name, request)
+    nearest = await nearest_rows(collection, doc_id, k, kb, current_user)
+    if nearest is None:  # absent, quarantined and not the caller's to read get one answer (#18220)
+        raise HTTPException(status_code=404, detail="Document not found")
+    return NeighbourListResponse(id=doc_id, neighbours=nearest, error=_store_note(client))

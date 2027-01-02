@@ -127,7 +127,7 @@ async def test_a_token_issued_after_the_marker_and_another_users_marker_are_admi
 
 @pytest.mark.asyncio
 async def test_a_cached_claim_set_is_refused_once_the_redis_marker_is_written(key_pair, markers):
-    cached = {"sub": "alice", "username": "alice", "iat": int(time.time()) - 60, "authority_token": True}
+    cached = {"sub": "alice", "username": "alice", "iat": int(time.time()) - 60, "exp": 2**40}
     await markers.in_redis("alice")
     with patch.object(_cache, "get_cached_claims", AsyncMock(return_value=cached)):
         assert await jwks_verifier.verify_authority_token("cached-token") is None
@@ -144,7 +144,7 @@ async def test_redis_that_cannot_answer_denies_with_the_shared_503_whatever_the_
 @pytest.mark.asyncio
 @pytest.mark.parametrize("missing", ["username", "iat"])
 async def test_a_cached_claim_set_without_a_username_or_iat_is_refused(key_pair, markers, missing):
-    cached = {"sub": "alice", "username": "alice", "iat": int(time.time()) - 60, "authority_token": True}
+    cached = {"sub": "alice", "username": "alice", "iat": int(time.time()) - 60, "exp": 2**40}
     cached[missing] = None
     with patch.object(_cache, "get_cached_claims", AsyncMock(return_value=cached)):
         assert await jwks_verifier.verify_authority_token("cached-token") is None

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { ref, watch } from 'vue'
 import { createLogger } from '@/utils/debugUtils'
+import { ownValue } from '@autobot/ui'
 
 // Create scoped logger for useDisplaySettings
 const logger = createLogger('useDisplaySettings')
@@ -62,7 +63,7 @@ watch(displaySettings, (newSettings) => {
 
 export function useDisplaySettings() {
   const getSetting = (key: keyof DisplaySettings): boolean => {
-    return displaySettings.value[key] ?? false
+    return ownValue(displaySettings.value, key, false)
   }
 
   const setSetting = (key: keyof DisplaySettings, value: boolean) => {

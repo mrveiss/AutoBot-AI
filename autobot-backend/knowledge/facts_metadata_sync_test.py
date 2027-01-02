@@ -164,7 +164,7 @@ async def test_an_access_change_with_new_content_is_reported_when_the_old_row_st
     plain = await kb.update_fact("fact-1", content="newer", metadata={"title": "t"})
 
     assert access["search_stale"] is True
-    assert plain == {"status": "error", "message": "Knowledge operation failed"}
+    assert plain["search_stale"] is True and plain["message"] == "Saved; search has not been updated yet."
 
 
 @pytest.mark.parametrize("vectors", ["written", "not written", "no store"])

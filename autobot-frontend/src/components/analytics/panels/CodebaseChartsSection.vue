@@ -7,27 +7,16 @@
   <div>
     <!-- Codebase Statistics -->
     <div class="stats-section">
-      <h3>
-        <Icon name="chart-pie" /> {{ $t('analytics.codebase.stats.title') }}
-        <div class="section-export-buttons">
-          <button
-            @click="emit('export-section', 'statistics', 'md')"
-            class="export-btn"
-            :disabled="!codebaseStats"
-            :title="$t('analytics.codebase.actions.exportMarkdown')"
-          >
-            <Icon name="file-alt" /> MD
-          </button>
-          <button
-            @click="emit('export-section', 'statistics', 'json')"
-            class="export-btn"
-            :disabled="!codebaseStats"
-            :title="$t('analytics.codebase.actions.exportJson')"
-          >
-            <Icon name="file-code" /> JSON
-          </button>
-        </div>
-      </h3>
+      <AnalyticsSectionHeader
+        icon="chart-pie"
+        :title="$t('analytics.codebase.stats.title')"
+        :loading="statsLoading"
+        :completed-at="indexRunTime(codebaseStats)"
+        :export-reason="codebaseStats ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
+        @refresh="emit('refresh-stats')"
+        @export="(fmt) => emit('export-section', 'statistics', fmt)"
+      />
+      <SectionStatus v-if="statsLoading" loading :has-content="!!codebaseStats" />
       <div v-if="codebaseStats" class="stats-grid">
         <BaseCard scrollable variant="elevated" size="sm">
           <div class="stat-value">{{ codebaseStats.total_files || 0 }}</div>
@@ -47,7 +36,7 @@
         </BaseCard>
       </div>
       <EmptyState
-        v-else
+        v-else-if="!statsLoading"
         icon="chart-bar"
         :message="$t('analytics.codebase.stats.noData')"
       />
@@ -55,27 +44,24 @@
 
     <!-- Analytics Charts Section -->
     <div class="charts-section">
-      <div class="section-header">
-        <h3><Icon name="chart-bar" /> {{ $t('analytics.codebase.problems.title') }}</h3>
-        <div class="section-header-actions">
-          <button
+      <AnalyticsSectionHeader
+        icon="chart-bar"
+        :title="$t('analytics.codebase.problems.title')"
+        :loading="chartDataLoading"
+        :completed-at="indexRunTime(chartData)"
+        :export-reason="chartData ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
+        @refresh="emit('load-chart-data')"
+        @export="(fmt) => emit('export-section', 'problem-analytics', fmt)"
+      >
+        <template #actions>
+          <SectionButton
+            icon="layer-group"
+            :label="$t('analytics.codebase.problems.loadReport')"
+            :loading="unifiedReportLoading"
             @click="emit('load-unified-report')"
-            class="refresh-btn"
-            :disabled="unifiedReportLoading"
-            :title="$t('analytics.codebase.problems.loadReport')"
-          >
-            <Icon :name="unifiedReportLoading ? 'spinner' : 'layer-group'" :spin="unifiedReportLoading" />
-          </button>
-          <button
-            @click="emit('load-chart-data')"
-            class="refresh-btn"
-            :disabled="chartDataLoading"
-            :title="$t('analytics.codebase.actions.refreshCharts')"
-          >
-            <Icon :name="chartDataLoading ? 'spinner' : 'sync-alt'" :spin="chartDataLoading" />
-          </button>
-        </div>
-      </div>
+          />
+        </template>
+      </AnalyticsSectionHeader>
 
       <!-- Category Filter Tabs -->
       <div class="category-tabs" v-if="availableCategories.length > 0 || chartData">
@@ -112,20 +98,8 @@
         </button>
       </div>
 
-      <div v-if="chartDataLoading" class="charts-loading">
-        <Icon name="spinner" class="animate-spin" />
-        <span>{{ $t('analytics.codebase.problems.loadingChartData') }}</span>
-      </div>
-
-      <div v-else-if="chartDataError" class="charts-error">
-        <Icon name="exclamation-triangle" />
-        <span>{{ chartDataError }}</span>
-        <button @click="emit('load-chart-data')" class="btn-link">
-          {{ $t('analytics.codebase.actions.retry') }}
-        </button>
-      </div>
-
-      <div v-else-if="chartData" class="charts-grid">
+      <SectionStatus v-if="chartDataLoading || chartDataError" :loading="chartDataLoading" :error="chartDataError" :has-content="!!chartData" @retry="emit('load-chart-data')" />
+      <div v-if="chartData" class="charts-grid">
         <!-- Summary Stats -->
         <div v-if="chartData.summary" class="chart-summary">
           <div class="summary-stat">
@@ -210,7 +184,7 @@
       </div>
 
       <EmptyState
-        v-else
+        v-else-if="!chartDataLoading && !chartDataError"
         icon="chart-area"
         :message="$t('analytics.codebase.problems.noChartData')"
       >
@@ -230,6 +204,10 @@ import type { IconName } from '@/components/ui/Icon.vue'
 import Icon from '@/components/ui/Icon.vue'
 import { computed } from 'vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
+import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
+import { indexRunTime } from '@/composables/analytics/resultTimes'
+import SectionButton from '@/components/analytics/SectionButton.vue'
+import SectionStatus from '@/components/analytics/SectionStatus.vue'
 import {
   ProblemTypesChart,
   SeverityBarChart,
@@ -268,6 +246,7 @@ interface AvailableCategory {
 
 const props = defineProps<{
   codebaseStats: Record<string, unknown> | null
+  statsLoading?: boolean
   chartData: ChartData | null
   chartDataLoading: boolean
   chartDataError: string
@@ -281,6 +260,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   'export-section': [section: string, format: 'md' | 'json']
   'load-unified-report': []
+  'refresh-stats': []
   'load-chart-data': []
   'update:selected-category': [value: string]
   'index-codebase': []
@@ -335,31 +315,10 @@ function getCategoryIcon(categoryId: string): IconName {
   border: 1px solid var(--border-default);
   contain: layout style;}
 
-.stats-section h3 {
-  margin: var(--spacing-0) var(--spacing-0) var(--spacing-5) var(--spacing-0);
-  color: var(--text-secondary);
-  font-size: var(--text-xl);
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-2);
-}
-
-.stats-section h3 .icon {
-  color: var(--chart-green);
-}
-
 .stats-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: var(--spacing-4);
-}
-
-.section-export-buttons {
-  display: flex;
-  gap: var(--spacing-2);
-  align-items: center;
 }
 
 /* Responsive stats grid */
@@ -381,35 +340,6 @@ function getCategoryIcon(categoryId: string): IconName {
   background: var(--bg-card);
   border-radius: var(--radius-xl);
   border: 1px solid var(--border-default);
-}
-
-.charts-section .section-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: var(--spacing-5);
-  padding-bottom: var(--spacing-3);
-  border-bottom: 1px solid var(--border-default);
-}
-
-.charts-section .section-header h3 {
-  margin: var(--spacing-0);
-  color: var(--text-secondary);
-  font-size: var(--text-xl);
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-}
-
-.charts-section .section-header h3 .icon {
-  color: var(--chart-blue);
-}
-
-.section-header-actions {
-  display: flex;
-  gap: var(--spacing-2);
-  align-items: center;
 }
 
 /* Category Filter Tabs */
@@ -475,7 +405,6 @@ function getCategoryIcon(categoryId: string): IconName {
   color: inherit;
 }
 
-.charts-loading,
 .charts-error {
   display: flex;
   flex-direction: column;

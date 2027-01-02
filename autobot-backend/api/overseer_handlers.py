@@ -32,6 +32,7 @@ from autobot_shared.client_disconnect import PEER_CLOSED_ERRORS
 from autobot_shared.env_utils import env_float
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from chat_command_gate import commands_refused
 from chat_history import ChatHistoryManager
 from security.session_ownership import build_owner_metadata
 from services.agent_terminal.session_workspace import release_workspace_hold
@@ -412,7 +413,9 @@ class OverseerWebSocketHandler:
         if msg_type == "query":
             query = data.get("query", "")
             context = data.get("context")
-            if query:
+            if refused := commands_refused(query):  # #24482: no planner, no log line
+                await self.send_json({"type": "error", "error": refused, "message": refused})
+            elif query:
                 if self._current_task and not self._current_task.done():
                     await self.send_json(
                         {
@@ -533,6 +536,8 @@ async def submit_query(
     Issue #744: Requires authenticated user. #17009: and ownership of the session.
     """
     await _require_session_owner(request, session_id, current_user)
+    if refused := commands_refused(query):  # #24482
+        return {"success": False, "error": refused}
     try:
         # Get or create overseer
         if session_id in _active_overseers:

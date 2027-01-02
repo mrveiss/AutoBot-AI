@@ -27,6 +27,7 @@ from fastapi.responses import JSONResponse
 from api.agent_events import BROADCAST_CHANNEL, owner_channel, publish_event_safe, publish_goal_events
 from api.agent_kb_context import _enhance_context_with_kb
 from api.agent_local_registry import merged_agent_roster
+from api.goal_permission import check_goal_permission as _check_goal_permission
 from api.schemas_agent import (
     AgentCommandApprovalResponse,
     AgentCommandExecuteResponse,
@@ -53,6 +54,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.subprocess_reap import kill_and_reap
 from autobot_shared.time_utils import utc_timestamp
+from chat_command_gate import masked_model_input, refuse_command
 from constants.threshold_constants import TimingConstants
 from dependencies import provide_config_manager, provide_knowledge_base
 from exceptions import InternalError, SubprocessError
@@ -524,31 +526,6 @@ def _record_goal_metrics(task_start_time: float, status: str) -> None:
     )
 
 
-def _check_goal_permission(security_layer, user_role: str, goal: str) -> JSONResponse | None:
-    """
-    Check if user has permission to submit a goal.
-
-    Issue #620.
-
-    Args:
-        security_layer: Security layer for permission checks
-        user_role: User's role
-        goal: Goal string for audit logging
-
-    Returns:
-        JSONResponse with error if permission denied, None if permitted
-    """
-    if not security_layer.check_permission(user_role, "allow_goal_submission"):
-        security_layer.audit_log(
-            "submit_goal",
-            user_role,
-            "denied",
-            {"goal": goal, "reason": "permission_denied"},
-        )
-        return JSONResponse(status_code=403, content={"message": "Permission denied to submit goal"})
-    return None
-
-
 async def _handle_goal_result(
     security_layer,
     user_role: str,
@@ -680,11 +657,12 @@ async def receive_goal(
     user_role = role_value(current_user.get("role"))  # #22143: never the payload
 
     # Check permission (Issue #620: uses helper)
+    refuse_command(goal)  # #24482: before an audit log or an event
     permission_error = _check_goal_permission(security_layer, user_role, goal)
     if permission_error:
         return permission_error
 
-    logging.info(f"Received goal via API: {goal}")
+    logging.info("Received goal via API")
 
     # Publish events (Issue #620: uses helper; #17354: to the caller, not all of them)
     channel = owner_channel(current_user)
@@ -990,6 +968,8 @@ async def execute_orchestrated_goal(
     Issue #398: refactored.
     Issue #744: Requires authenticated user.
     """
+    refuse_command(payload.goal)  # #24482
+    payload.context = masked_model_input(payload.context)
     ai_client = await get_ai_stack_client()
 
     # Get available agents
@@ -1053,6 +1033,7 @@ async def coordinate_multi_agent_task(
 
     Issue #744: Requires authenticated user.
     """
+    refuse_command(payload.task)  # #24482
     try:
         ai_client = await get_ai_stack_client()
 

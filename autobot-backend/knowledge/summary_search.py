@@ -72,36 +72,31 @@ class SummarySearchService:
 
         Returns:
             Dictionary with document and section summaries
+
+        Raises when the summaries cannot be read (#17612).
         """
-        try:
-            collection = await self.client.get_collection(name=self.collection_name)
+        collection = await self._stored_collection()
+        if collection is None:
+            return {"document_id": str(document_id), "document_summary": [], "section_summaries": []}
 
-            # Get document-level summary
-            doc_results = await gather_pages(collection.get, where=self._visible_where(str(document_id), "document"))
+        # Get document-level summary
+        doc_results = await gather_pages(collection.get, where=self._visible_where(str(document_id), "document"))
 
-            # Get section-level summaries
-            section_results = await gather_pages(collection.get, where=self._visible_where(str(document_id), "section"))
+        # Get section-level summaries
+        section_results = await gather_pages(collection.get, where=self._visible_where(str(document_id), "section"))
 
-            overview = {
-                "document_id": str(document_id),
-                "document_summary": self._format_get_results(doc_results),
-                "section_summaries": self._format_get_results(section_results),
-            }
+        overview = {
+            "document_id": str(document_id),
+            "document_summary": self._format_get_results(doc_results),
+            "section_summaries": self._format_get_results(section_results),
+        }
 
-            logger.info(
-                "Retrieved overview for document %s: %s sections",
-                document_id,
-                len(overview["section_summaries"]),
-            )
-            return overview
-
-        except Exception as e:
-            logger.error("Document overview retrieval failed: %s", e)
-            return {
-                "document_id": str(document_id),
-                "document_summary": None,
-                "section_summaries": [],
-            }
+        logger.info(
+            "Retrieved overview for document %s: %s sections",
+            document_id,
+            len(overview["section_summaries"]),
+        )
+        return overview
 
     async def drill_down(self, summary_id: UUID) -> dict:
         """
@@ -112,41 +107,49 @@ class SummarySearchService:
 
         Returns:
             Dictionary with summary and its children/chunks
+
+        Raises when the summaries cannot be read (#17612).
         """
-        try:
-            collection = await self.client.get_collection(name=self.collection_name)
-
-            # Get the summary
-            summary_results = await collection.get(ids=[str(summary_id)])
-
-            if not summary_results["ids"] or self._is_withheld(summary_results):
-                logger.warning("Summary not found: %s", summary_id)
-                return {"summary": None, "children": []}
-
-            summary = self._format_get_results(summary_results)[0]
-
-            # Get child summaries
-            child_where = without_quarantine({"parent_summary_id": str(summary_id)})
-            child_results = await gather_pages(collection.get, where=child_where)
-
-            children = self._format_get_results(child_results)
-
-            result = {
-                "summary": summary,
-                "children": children,
-                "level": summary["metadata"].get("level"),
-            }
-
-            logger.info(
-                "Drill down from %s: %s children",
-                summary_id,
-                len(children),
-            )
-            return result
-
-        except Exception as e:
-            logger.error("Drill down failed: %s", e)
+        collection = await self._stored_collection()
+        if collection is None:
             return {"summary": None, "children": []}
+
+        # Get the summary
+        summary_results = await collection.get(ids=[str(summary_id)])
+
+        if not summary_results["ids"] or self._is_withheld(summary_results):
+            logger.warning("Summary not found: %s", summary_id)
+            return {"summary": None, "children": []}
+
+        summary = self._format_get_results(summary_results)[0]
+
+        # Get child summaries
+        child_where = without_quarantine({"parent_summary_id": str(summary_id)})
+        child_results = await gather_pages(collection.get, where=child_where)
+
+        children = self._format_get_results(child_results)
+
+        result = {
+            "summary": summary,
+            "children": children,
+            "level": summary["metadata"].get("level"),
+        }
+
+        logger.info(
+            "Drill down from %s: %s children",
+            summary_id,
+            len(children),
+        )
+        return result
+
+    async def _stored_collection(self):
+        """The summary collection; None when none was ever stored. Raises when that cannot be told."""
+        try:
+            return await self.client.get_collection(name=self.collection_name)
+        except ValueError:
+            if await self.client.get_collection_or_none(self.collection_name) is None:
+                return None
+            raise
 
     @staticmethod
     def _visible_where(document_id: str, level: str) -> dict:

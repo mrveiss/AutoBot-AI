@@ -20,6 +20,10 @@
       </div>
     </div>
 
+    <div v-if="notices.length" class="error-state" role="status" data-testid="deduplication-notices">
+      <p v-for="notice in notices" :key="notice">{{ notice }}</p>
+    </div>
+
     <!-- Scanning State -->
     <div v-if="scanning && !scanned" class="scanning-state">
       <Icon name="spinner" class="animate-spin" />
@@ -167,6 +171,9 @@
             </BaseButton>
           </div>
         </div>
+        <p v-else-if="orphanStats.status === 'stopped'" class="error-state" data-testid="orphan-scan-stopped">
+          {{ $t('knowledge.deduplication.orphanScanStopped') }}
+        </p>
         <EmptyState
           v-else
           icon="check-circle"
@@ -215,11 +222,23 @@ const scanning = isScanning
 const cleaning = isCleaning
 const scanned = ref(false)
 const error = ref<string | null>(null)
+const notices = ref<string[]>([])
+
+// What a clean-up did not do, in words; shown above the fresh scan.
+const noticesOf = (data: Awaited<ReturnType<typeof apiCleanupDuplicates>>): string[] => {
+  const found: string[] = []
+  if (data.status === 'stopped') found.push(t('knowledge.deduplication.orphanScanStopped'))
+  else if (data.awaiting_confirmation) found.push(t('knowledge.deduplication.setChanged'))
+  if (data.not_deleted?.length) found.push(t('knowledge.deduplication.notDeleted', { count: data.not_deleted.length }))
+  if (data.incomplete?.length) found.push(t('knowledge.deduplication.incomplete', { count: data.incomplete.length }))
+  return found
+}
 
 // Scan for both duplicates and orphans
 const scanForIssues = async () => {
   scanned.value = false
   error.value = null
+  notices.value = []
 
   try {
     const dupData = await scanDuplicates()
@@ -228,7 +247,7 @@ const scanForIssues = async () => {
     }
 
     const orphanData = await scanOrphans()
-    if (orphanData.status !== 'success') {
+    if (orphanData.status !== 'success' && orphanData.status !== 'stopped') {
       throw new Error('Failed to scan for orphans')
     }
 
@@ -249,9 +268,10 @@ const cleanupDuplicates = async () => {
 
   try {
     const data = await apiCleanupDuplicates()
-    if (data.status === 'success') {
-      logger.info(`Successfully removed ${data.deleted_count} duplicates`)
+    if (data.status === 'success' || data.status === 'stopped') {
+      logger.info(`Removed ${data.deleted_count} duplicates`)
       await scanForIssues()
+      notices.value = noticesOf(data)
     } else {
       error.value = `Failed to remove duplicates: ${data.message || 'Unknown error'}`
     }
@@ -271,9 +291,10 @@ const cleanupOrphans = async () => {
 
   try {
     const data = await apiCleanupOrphans()
-    if (data.status === 'success') {
-      logger.info(`Successfully removed ${data.deleted_count} orphans`)
+    if (data.status === 'success' || data.status === 'stopped') {
+      logger.info(`Removed ${data.deleted_count} orphans`)
       await scanForIssues()
+      notices.value = noticesOf(data)
     } else {
       error.value = `Failed to remove orphans: ${data.message || 'Unknown error'}`
     }

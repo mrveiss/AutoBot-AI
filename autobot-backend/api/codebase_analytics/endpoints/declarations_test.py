@@ -208,3 +208,17 @@ def test_a_page_outside_its_bounds_is_refused(params):
     response = TestClient(app).get("/declarations", params={"source_id": "s1", **params})
 
     assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "status,reread", [("failed", 0), ("cancelled", 0), ("killed", 0), ("running", 1), ("abandoned", 1)]
+)
+async def test_pages_after_an_ended_run_reuse_the_first_read(_store, completed_run, status, reread):
+    completed_run.return_value = _run(status)
+    await _ask(limit=2)
+    _store.calls.clear()
+
+    await _ask(limit=2, offset=2)
+
+    assert len(_store.reads()[0]) == reread

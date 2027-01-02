@@ -60,6 +60,11 @@ class FakeRedis:
     async def get(self, key):
         return self.plain.get(key)
 
+    async def eval(self, _script, _numkeys, key, value, _ttl):
+        """The one script the stream runs: raise the lost-write marker, never lower it."""
+        if int(value) > int(self.plain.get(key) or 0):
+            self.plain[key] = value
+
 
 @pytest.fixture
 def stream():
@@ -261,3 +266,13 @@ async def test_by_design_gaps_do_not_trigger_a_resync(stream):
     result = await stream.replay_since("chat:c1", 1)
 
     assert not result.resync_required, "a by-design gap was mistaken for data loss"
+
+
+@pytest.mark.asyncio
+async def test_a_later_lost_write_raises_the_marker(stream):
+    """A client between two lost writes is not served a history with the second one missing."""
+    await stream._mark_broken("chat:c1", 4)
+    await stream._mark_broken("chat:c1", 9)
+    await stream._mark_broken("chat:c1", 6)
+
+    assert await stream._broken_from("chat:c1") == 9

@@ -264,6 +264,8 @@ export function useReasoningTrace(
     }
   }
 
+  // No resync listener (#24556): the trace shows the steps of the turn as they happen. The steps are not
+  // stored for reading back, so there is nothing to read again.
   function bindSession(id: string | null | undefined): void {
     unsubscribeChannel?.()
     unsubscribeChannel = id ? liveEventService.subscribe(`session:${id}`, handleLiveEvent) : null

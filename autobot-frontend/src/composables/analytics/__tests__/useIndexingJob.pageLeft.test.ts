@@ -37,7 +37,7 @@ function deps(): UseIndexingJobDeps {
     t: (key: string) => key,
     problemsReport: ref([]),
     codebaseStats: ref(null),
-    declarationAnalysis: ref([]),
+    declarationPages: { reset: () => undefined },
     duplicateAnalysis: ref([]),
     hardcodeAnalysis: ref([]),
     chartData: ref(null),
