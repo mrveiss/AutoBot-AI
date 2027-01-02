@@ -12,6 +12,7 @@ import sys
 import time
 from pathlib import Path
 
+import jinja2
 import pytest
 import yaml
 from repo_tests._transcriber_store_24151 import FILES, entries, names, tasks, text, tool
@@ -373,3 +374,40 @@ def test_a_backend_that_cannot_be_asked_is_not_a_host_without_one() -> None:
         "could not be located"
         in locate["Transcriber store | Fail when the store cannot be located"]["ansible.builtin.fail"]["msg"]
     )
+
+
+def test_each_run_asks_the_node_for_its_time() -> None:
+    order = names("backup-node-data.yml")
+    assert order[0] == "Take the time of this run"
+    asked = tasks("backup-node-data.yml")[order[0]]
+    assert asked["register"] == "backup_clock" and asked["check_mode"] is False
+    variables = yaml.safe_load(text("backup-node-data.yml"))[0]["vars"]
+    assert "backup_clock" in variables["backup_timestamp"]
+    assert "date_time" not in text("backup-node-data.yml")  # a cached fact names an earlier run's folder
+
+
+def test_the_space_check_renders_when_the_store_was_not_located() -> None:
+    argv = tasks("backup-node-data.yml")["Check the space for all parts before writing"]["ansible.builtin.command"]
+    env = jinja2.Environment(autoescape=False, undefined=jinja2.StrictUndefined)  # noqa: S701 - not markup
+    env.filters["bool"] = bool
+    env.filters["regex_replace"] = lambda value, pattern, new: re.sub(pattern, new, value)
+    expression = argv["argv"].strip().removeprefix("{{").removesuffix("}}")
+    known = dict.fromkeys(["backup_dir", "backup_chromadb_dir", "node_cert_dir"], "/x")
+    known.update(dict.fromkeys(["transcriber_min_free_gb", "transcriber_buffer_percent"], 1))
+    template = env.from_string("{{ (" + expression + ") | tojson }}")
+    said = json.loads(
+        template.render(**known, space_estimate_percent=100, include_models=False, autobot={"base_dir": "/x"})
+    )
+    assert "space" in said and not any(item.startswith("--store=") for item in said)
+
+
+def test_a_moved_store_does_not_let_the_only_copy_go(tmp_path: Path) -> None:
+    node_backups = _folders(tmp_path, ("web-1", True), ("web-2", True), ("web-3", True), ("web-4", True))
+    _listed(node_backups / "web-1", ["a.wav"], [])
+    for number in (2, 3, 4):
+        _listed(node_backups / f"web-{number}", [], [])
+        listing = {"parts": [], "missing_recordings": ["/moved/a.wav"]}
+        (node_backups / f"web-{number}" / "transcriber" / "store.json").write_text(json.dumps(listing), "utf-8")
+        os.utime(node_backups / f"web-{number}", (_OLD, _OLD))
+    _retention().prune_node_backups(node_backups, "web", 30, 2)
+    assert "web-1" in entries(node_backups)

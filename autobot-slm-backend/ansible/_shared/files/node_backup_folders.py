@@ -49,14 +49,14 @@ def is_complete(folder: Path) -> bool:
 
 
 def _recordings(folder: Path) -> tuple[set[str], set[str]] | None:
-    """``(files held, recordings lacking)`` of the transcriber in *folder*; None when its list cannot be read."""
+    """``(files held, recordings lacking)`` of the transcriber in *folder*; None when its list cannot be read.
+
+    Both by file name alone: a move of the store rewrites the paths the database holds, not the names.
+    """
     try:
         listing = json.loads((folder / _TRANSCRIBER_LIST).read_text(encoding="utf-8"))
-        held = {os.path.realpath(Path(part["source"]) / name) for part in listing["parts"] for name in part["files"]}
-        lacking = listing["missing_recordings"]
-        if not all(map(os.path.isabs, lacking)):
-            return None  # a relative name cannot be matched with a file that is held
-        return held, set(map(os.path.realpath, lacking))
+        held = {os.path.basename(name) for part in listing["parts"] for name in part["files"]}
+        return held, set(map(os.path.basename, listing["missing_recordings"]))
     except FileNotFoundError:
         return set(), set()
     except (OSError, ValueError, KeyError, TypeError):

@@ -19,7 +19,9 @@
     # No variable here refers to itself: Ansible stops with "recursive loop detected" when it is not sent.
     # backup_dir, include_models and postgres_user come from -e (the catalog) or from here; -e wins.
     backup_dir: "{{ autobot.base_dir }}/backups"
-    backup_timestamp: "{{ ansible_facts['date_time'].epoch }}"
+    # Both from backup_clock, which the first task registers once: one value for the whole run.
+    backup_timestamp: "{{ backup_clock.stdout.split()[0] }}"
+    backup_taken_at: "{{ backup_clock.stdout.split()[1] }}"
     backup_name: "{{ target_host }}-{{ backup_timestamp }}"
     backup_path: "{{ backup_dir }}/{{ backup_name }}"
     include_models: true
@@ -40,9 +42,20 @@
     transcriber_suspect: false
 
   tasks:
+    # Asked of the node in each run: ansible.cfg keeps gathered date facts for a day, and a folder named from
+    # one of those is the folder of an earlier run.
+    - name: Take the time of this run
+      ansible.builtin.command:
+        argv: [date, -u, '+%s %Y-%m-%dT%H:%M:%SZ']
+      register: backup_clock
+      changed_when: false
+      check_mode: false
+
     # =========================================================================
     # RETENTION AND SPACE, before anything is written (#24151)
     # =========================================================================
+    # Pruning comes before the copy: it removes only what enough newer complete backups cover, and on a full
+    # disk it is what makes room.
     - name: Prune backups older than retention period
       ansible.builtin.command:
         argv:
@@ -83,14 +96,15 @@
           autobot.base_dir ~ '/autobot-backend/data', autobot.base_dir ~ '/autobot-slm-backend/data']
           + ([autobot.base_dir ~ '/llm-models'] if include_models | bool else [])
           + ((transcriber_places | default({})).stores | default([]) | map(attribute='path') | list)
-          + ([(transcriber_places | default({})).uploads, (transcriber_places | default({})).database]
-             | select | list)
+          + ([(transcriber_places | default({})).uploads | default(''),
+             (transcriber_places | default({})).database | default('')] | select | list)
           + ['--sqlite-root=' ~ autobot.base_dir ~ '/autobot-backend/data',
           '--sqlite-root=' ~ autobot.base_dir ~ '/autobot-slm-backend/data',
           '--plain-file=/var/lib/grafana/grafana.db', '--plain-file=/var/lib/redis/appendonly.aof']
           + ((transcriber_places | default({})).stores | default([]) | map(attribute='path')
              | map('regex_replace', '^', '--store=') | list)
-          + ([(transcriber_places | default({})).uploads] | select | map('regex_replace', '^', '--store=') | list)
+          + ([(transcriber_places | default({})).uploads | default('')]
+             | select | map('regex_replace', '^', '--store=') | list)
           + ((transcriber_places | default({})).databases | default([])
              | map('regex_replace', '^', '--not-plain=') | list) }}
         stdin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/_shared/files/node_backup_folders.py') }}"
@@ -124,7 +138,7 @@
           # Backup Manifest
           hostname: {{ ansible_facts['hostname'] }}
           ip_address: {{ ansible_facts['default_ipv4'].address }}
-          timestamp: {{ ansible_facts['date_time'].iso8601 }}
+          timestamp: {{ backup_taken_at }}
           backup_name: {{ backup_name }}
           os: {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}
           components: []
@@ -450,7 +464,7 @@
     - name: Mark the backup complete
       ansible.builtin.copy:
         dest: "{{ backup_path }}/BACKUP.COMPLETE"
-        content: "{{ ansible_facts['date_time'].iso8601 }}\n"
+        content: "{{ backup_taken_at }}\n"
         mode: '0640'
       when: backup_failed_parts | length == 0
 

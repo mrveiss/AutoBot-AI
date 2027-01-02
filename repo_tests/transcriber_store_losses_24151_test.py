@@ -91,6 +91,20 @@ def test_a_loss_since_the_backup_before_is_suspect_until_it_is_accepted(tmp_path
     assert back_up(tmp_path, places(store), "node-5")[1].startswith("BACKED UP:")
 
 
+def test_a_recording_lost_in_a_moved_store_is_still_named_as_lost(tmp_path: Path) -> None:
+    old, new = tmp_path / "data" / "transcriber", tmp_path / "moved" / "transcriber"
+    make_store(old, "a.wav").close()
+    back_up(tmp_path, places(old), "node-1")
+    new.parent.mkdir()
+    old.rename(new)
+    with contextlib.closing(sqlite3.connect(new / "transcriber.db")) as db:
+        db.execute("UPDATE recordings SET filepath = ?", (str(new / "uploads" / "a.wav"),))
+        db.commit()
+    (new / "uploads" / "a.wav").unlink()
+    _, message = back_up(tmp_path, places(new), "node-2")
+    assert "1 recording(s) that node-1 holds are not on disk any more" in message
+
+
 def test_a_replaced_disk_with_one_new_recording_is_suspect(tmp_path: Path) -> None:
     store = tmp_path / "data" / "transcriber"
     make_store(store, "old.wav").close()

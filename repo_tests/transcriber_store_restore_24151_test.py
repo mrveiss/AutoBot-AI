@@ -257,3 +257,7 @@ def test_a_run_that_another_has_taken_over_moves_and_starts_nothing(tmp_path: Pa
     assert helper.close(record, "first").startswith("KEPT") and record.exists()
     assert helper.restore(places(store), dest, record, _OWNER, 0, 0, run="second").startswith("RESTORED:")
     assert helper.status(record, "second") == "WHOLE"
+    assert helper.close(record, "second") == "CLOSED"
+    assert helper.status(record, "first").startswith("SUPERSEDED")  # a record that is gone is no leave to go on
+    with pytest.raises(helper.StoreError, match="taken over"):
+        helper.restore(places(store), dest, record, _OWNER, 0, 0, run="first")

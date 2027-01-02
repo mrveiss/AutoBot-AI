@@ -185,8 +185,8 @@ def _refuse_other_backup(entry: dict, backup_path: Path) -> None:
 
 
 def _superseded(entry: dict, run: str) -> bool:
-    """True when a later run noted its services: what this run located may be out of date."""
-    return entry.get("run", run) != run
+    """True when the record is not this run's: a later run noted its services, or has closed the record since."""
+    return bool(run) and entry.get("run") != run
 
 
 def _refuse_superseded(entry: dict, run: str) -> None:

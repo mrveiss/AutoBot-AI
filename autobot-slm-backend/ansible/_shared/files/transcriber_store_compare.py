@@ -11,7 +11,6 @@ later run is compared with, and it does not count as complete, so it pushes no o
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
 import node_backup_folders as folders
@@ -115,7 +114,8 @@ def suspicions(dest: Path, manifest: dict) -> list[str]:
     # A replaced disk: the new store may already hold a new recording, but none of the earlier files.
     if (held := _other_files(before)) and not held & _other_files(manifest):
         reasons.append(f"none of the {len(held)} file(s) that {older.name} holds is in this backup")
-    held_before = set(map(os.path.realpath, _copied(before)))
-    if lost := set(map(os.path.realpath, manifest["missing_recordings"])) & held_before:
+    # By file name: a move of the store rewrites the paths the database holds.
+    held_before = {Path(path).name for path in _copied(before)}
+    if lost := {Path(path).name for path in manifest["missing_recordings"]} & held_before:
         reasons.append(f"{len(lost)} recording(s) that {older.name} holds are not on disk any more")
     return reasons

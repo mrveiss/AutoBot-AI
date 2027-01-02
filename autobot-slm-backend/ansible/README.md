@@ -320,7 +320,7 @@ move backups elsewhere (those without `BACKUP.COMPLETE` first), or point `backup
 **Complete and pruning.** A run in which every part succeeded writes `BACKUP.COMPLETE`. A folder older than
 `backup_retention_days` (default 30, 0 disables) is removed, at the start of a run, only when at least
 `backup_keep_complete` (default 2) newer complete backups of the same node cover it: none of them lacks a recording
-that it holds. The newest complete backup with every recording its database names stays too. Such folders are named in
+that it holds, told by file name. The newest complete backup with every recording its database names stays too, but after a run with `transcriber_store_emptied=true` the emptied or replaced store counts as having every recording, so earlier backups can then be pruned. Such folders are named in
 a `WARNING:` line; restore the missing recordings, or remove the folders by hand once they are not wanted. A folder
 with `BACKUP.INCOMPLETE` is never complete. A run that is not complete writes `BACKUP.INCOMPLETE`
 naming the parts; while that holds back pruning, the next run says so and names them.
