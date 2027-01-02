@@ -77,14 +77,20 @@ unrecorded, and an unparseable rule source each make `audit()` report -- and
 in CI. `test_the_baseline_stores_no_address` is the load-bearing one: it fails
 if any line of this module matches the pattern it guards.
 
+ANY FIXED PRIVATE ADDRESS (#24628). In Grafana dashboard JSON, ``*.ini``,
+``*.ps1`` and the built-in skills, every RFC 1918 address is refused, not only
+the fleet range, and there is no baseline: what these files name is the machine
+of one installation, so it comes from a query, a parameter or a setting.
+
 Exit code:
   0 -- clean
-  1 -- a new file, a grown count, or a stale baseline entry
+  1 -- a new file, a grown count, a stale baseline entry, or a fixed private address
 """
 
 from __future__ import annotations
 
 import argparse
+import collections
 import pathlib
 import re
 import sys
@@ -305,7 +311,6 @@ EXEMPT: dict[str, str] = {
 BASELINE: dict[str, int] = {
     "CHANGELOG.md": 9,
     "autobot-backend/README.md": 1,
-    "autobot-backend/skills/builtin/bugfix/SKILL.md": 3,
     "autobot-backend/tests/test_prompt_manager.py": 1,
     "autobot-browser-worker/README.md": 1,
     "autobot-frontend/README.md": 1,
@@ -316,30 +321,20 @@ BASELINE: dict[str, int] = {
     "autobot-frontend/src/composables/useConnectionTester.examples.md": 12,
     "autobot-infrastructure/README.md": 7,
     "autobot-infrastructure/autobot-ai-stack/README.md": 2,
-    "autobot-infrastructure/autobot-ai-stack/templates/autobot-ai-stack.service": 1,
     "autobot-infrastructure/autobot-backend/README.md": 8,
     "autobot-infrastructure/autobot-browser-worker/README.md": 2,
-    "autobot-infrastructure/autobot-browser-worker/templates/autobot-browser-worker.service": 1,
     "autobot-infrastructure/autobot-database/README.md": 4,
-    "autobot-infrastructure/autobot-database/templates/autobot-chromadb.service": 1,
-    "autobot-infrastructure/autobot-database/templates/autobot-postgres.service": 1,
-    "autobot-infrastructure/autobot-database/templates/autobot-redis.service": 1,
     "autobot-infrastructure/autobot-frontend/README.md": 5,
     "autobot-infrastructure/autobot-monitoring/README.md": 6,
     "autobot-infrastructure/autobot-npu-worker/README.md": 3,
-    "autobot-infrastructure/autobot-npu-worker/templates/autobot-npu-worker.service": 1,
     "autobot-infrastructure/autobot-ollama/README.md": 6,
-    "autobot-infrastructure/autobot-ollama/templates/autobot-ollama.service": 1,
     "autobot-infrastructure/autobot-shared/README.md": 4,
     "autobot-infrastructure/autobot-slm-agent/README.md": 2,
     "autobot-infrastructure/autobot-slm-backend/README.md": 4,
     "autobot-infrastructure/autobot-slm-database/README.md": 3,
     "autobot-infrastructure/autobot-slm-frontend/README.md": 4,
-    "autobot-infrastructure/shared/config/grafana/dashboards/autobot-multi-machine.json": 44,
-    "autobot-infrastructure/shared/config/grafana/grafana.ini": 1,
     "autobot-infrastructure/shared/mcp/tools/mcp-autobot-tracker/test_conversation.json": 1,
     "autobot-infrastructure/shared/scripts/bulletproof-frontend/README.md": 2,
-    "autobot-infrastructure/shared/scripts/systemd/slm-admin-ui.service": 1,
     "autobot-infrastructure/shared/scripts/utilities/README-SECURITY.md": 4,
     "autobot-infrastructure/shared/tests/KNOWLEDGE_MANAGER_TESTS_README.md": 1,
     "autobot-infrastructure/shared/tests/README_AGENT_OPTIMIZATION_TESTS.md": 1,
@@ -353,7 +348,6 @@ BASELINE: dict[str, int] = {
     "autobot-npu-worker/resources/windows-npu-worker/PACKAGE_INFO.txt": 7,
     "autobot-npu-worker/resources/windows-npu-worker/QUICK_START.md": 6,
     "autobot-npu-worker/resources/windows-npu-worker/README.md": 7,
-    "autobot-npu-worker/resources/windows-npu-worker/scripts/check-health.ps1": 2,
     "autobot-slm-backend/QUICK_REFERENCE.md": 2,
     "autobot-slm-backend/README.md": 4,
     "autobot-slm-backend/README_NEW_ENDPOINTS.md": 3,
@@ -362,7 +356,6 @@ BASELINE: dict[str, int] = {
     "autobot-slm-backend/ansible/README-BACKEND-DEADLOCK-FIX.md": 1,
     "autobot-slm-backend/ansible/README-PLAYBOOKS.md": 32,
     "autobot-slm-backend/ansible/ROLE_STRUCTURE_README.md": 12,
-    "autobot-slm-backend/ansible/inventory-grafana-migration.ini": 6,
     "autobot-slm-backend/ansible/inventory/dynamic/README.md": 3,
     "autobot-slm-backend/ansible/playbooks/README-backend-fixes.md": 1,
     "autobot-slm-backend/ansible/roles/distributed_setup/README.md": 1,
@@ -374,11 +367,78 @@ BASELINE: dict[str, int] = {
     "autobot-slm-frontend/README.md": 4,
     "autobot-tts-worker/README.md": 1,  # #17782: the second was an internal address in the arch diagram
     "changelog/v0.4.0.md": 9,
-    "check-grafana-health.sh": 2,
-    "context7.json": 2,
     "pipeline-scripts/hardcoded_values_baseline.txt": 5,
     "scripts/autobot-ctl": 1,
 }
+
+
+#: #24628: the file kinds that may hold no fixed private address at all, each with the
+#: fewest files its sweep must reach (an empty sweep asserts nothing).
+PRIVATE_ADDRESS_KINDS: dict[str, tuple[re.Pattern[str], int]] = {
+    "dashboard JSON": (re.compile(r"(?:^|/)grafana/(?:.*/)?dashboards/.*\.json$"), 10),
+    ".ini": (re.compile(r"\.ini$"), 3),
+    ".ps1": (re.compile(r"\.ps1$"), 5),
+    "built-in skill": (re.compile(r"^autobot-backend/skills/builtin/"), 10),
+}
+#: Four dotted numbers and no fifth: a version such as ``10.2.0`` is not one.
+_DOTTED_QUAD = re.compile(r"(?<![\w.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?!\w|\.\d)")
+#: A backslash or PowerShell backtick escape, or a percent escape: each ends what stood before it.
+_ESCAPED_SPACE = re.compile(r"\\+(?:[nrtbf]|u[0-9A-Fa-f]{4})|`[nrt0abefv]|%[0-9A-Fa-f]{2}")
+_ESCAPED_DOT = re.compile(r"\\+\.|%2[Ee]")
+
+
+def _without_address_escapes(line: str) -> str:
+    """*line* with an escaped line break, tab or character as a space, and the escaped dot of a pattern as a dot."""
+    return _ESCAPED_SPACE.sub(" ", _ESCAPED_DOT.sub(".", line))
+
+
+def is_private_address(octets: tuple[int, int, int, int]) -> bool:
+    """RFC 1918 only: loopback and the documentation ranges are not in it."""
+    if max(octets) > 255:
+        return False
+    first, second = octets[0], octets[1]
+    return first == 10 or (first == 172 and 16 <= second <= 31) or (first == 192 and second == 168)
+
+
+def _private_count(line: str) -> int:
+    """How many private addresses *line* holds, read as written and unescaped: a percent escape can eat one."""
+    written, unescaped = (
+        collections.Counter(tuple(int(part) for part in match.groups()) for match in _DOTTED_QUAD.finditer(form))
+        for form in (line, _without_address_escapes(line))
+    )
+    return sum(count for octets, count in (written | unescaped).items() if is_private_address(octets))
+
+
+def private_address_lines(text: str) -> list[int]:
+    """The line number of every fixed private address in *text*."""
+    return [number for number, line in enumerate(text.splitlines(), start=1) for _ in range(_private_count(line))]
+
+
+def _private_findings(root: pathlib.Path, rel: str) -> list[str]:
+    """Problems in one file of a refused kind. A file that cannot be read is one."""
+    try:
+        text = scannable_text(root / rel)
+    except OSError as exc:
+        return [f"{rel}: could not be read ({type(exc).__name__}), so it was not scanned"]
+    if text is None:
+        return [f"{rel}: holds a NUL byte, so it was not scanned; save it as UTF-8"]
+    return [
+        f"{rel}:{number}: a fixed private address; take it from a query, a parameter or a setting (#24628)"
+        for number in private_address_lines(text)
+    ]
+
+
+def private_address_problems(base: pathlib.Path | None = None) -> list[str]:
+    """Every fixed private address in the refused kinds, and every kind the sweep no longer reaches."""
+    root = base or repo_root()
+    tracked = tracked_files(root)
+    problems: list[str] = []
+    for kind, (pattern, floor) in PRIVATE_ADDRESS_KINDS.items():
+        files = [rel for rel in tracked if pattern.search(rel)]
+        if len(files) < floor:
+            problems.append(f"reached only {len(files)} {kind} file(s), below the floor of {floor}")
+        problems += [problem for rel in files for problem in _private_findings(root, rel)]
+    return problems
 
 
 #: #16258: the web client's source names no build variable that holds a server address.
@@ -406,7 +466,7 @@ def client_host_reads(base: pathlib.Path | None = None) -> list[str]:
 def audit(base: pathlib.Path | None = None) -> tuple[list[str], int]:
     """(problems, files reached)."""
     counts, reached, unreadable = uncovered_counts(base)
-    problems: list[str] = client_host_reads(base)
+    problems: list[str] = client_host_reads(base) + private_address_problems(base)
 
     for entry in unreadable:
         problems.append(

@@ -1,5 +1,5 @@
 # AutoBot Ollama - Systemd Service Unit
-# Deploys to: 172.16.168.20 (Main VM with GPU access)
+# Deploys to: the node that runs Ollama (GPU access)
 # Runs local Ollama LLM service
 #
 # Note: Ollama is an OPTIONAL assignable role - only deploy if GPU is available

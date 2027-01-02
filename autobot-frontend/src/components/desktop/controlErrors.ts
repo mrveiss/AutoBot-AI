@@ -3,6 +3,8 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 
+import { ownValue } from '@autobot/ui'
+
 /** The backend's stable desktop-control error codes (api/vnc_host_target.py) mapped to i18n keys (#22191). */
 export const CONTROL_ERROR_KEYS: Record<string, string> = {
   vnc_credential_missing: 'desktop.interface.vncCredentialMissing',
@@ -18,6 +20,6 @@ export function controlErrorText(
   result: { message: string; code?: string },
   t: (key: string) => string
 ): string {
-  const key = result.code ? CONTROL_ERROR_KEYS[result.code] : undefined
+  const key = ownValue(CONTROL_ERROR_KEYS, result.code, undefined)
   return key ? t(key) : result.message
 }

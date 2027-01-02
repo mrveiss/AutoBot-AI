@@ -56,6 +56,7 @@ from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from services.ansible_extra_vars import port_vars
 from services.fleet_redis import fleet_redis_vars
 from services.inventory_files import _write_inventory_file, write_temp_extra_vars, write_temp_inventory  # noqa: F401
+from services.inventory_node_name import node_name_vars
 
 logger = logging.getLogger(__name__)
 
@@ -425,16 +426,14 @@ def _build_hostvars(node: Any, local_ip_check: Any) -> dict:
         "ansible_user": effective_ssh_user(node.ssh_user),
         "ansible_port": effective_ssh_port(node.ssh_port),
         "slm_node_id": node.node_id,
+        **node_name_vars(node),
         # #9965: stamp the node's assigned role tokens so role_active_facts can
         # activate roles via node_roles, not group membership alone. Group-based
         # activation silently skips roles whose inventory group isn't the one
         # role_*_active checks (e.g. tts-worker -> npu_worker group, but
         # role_tts_worker_active checks node_roles only) — so optional assigned
-        # roles never deploy.
-        # #14460: browser-service used to be the other example here, mapped to
-        # a `browser_automation` group while role_browser_active reads
-        # browser/browser_worker. That mismatch is fixed at the source in
-        # ROLE_ANSIBLE_GROUPS rather than left for this stamp to paper over.
+        # roles never deploy. #14460: browser-service's group mismatch is fixed
+        # at the source in ROLE_ANSIBLE_GROUPS, not papered over by this stamp.
         "node_roles": _union_roles(node),
         # #14560: declared-only counterpart. role_active_facts.yml's five
         # PRIVILEGED facts (backend, frontend, ai_stack, npu_worker, browser)

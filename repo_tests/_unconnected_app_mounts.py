@@ -18,7 +18,7 @@ the app root, composing at every level::
     parent's mount + parent's own ``APIRouter(prefix=)`` + ``include_router(prefix=)``
 
 The child's own prefix is NOT in the returned value (the caller adds it from the child's file), the same
-contract as ``router_prefixes.module_included_router_files`` and ``_unconnected_mounts``.
+contract as ``router_prefixes.module_included_router_files`` and ``router_mounts``.
 
 WHAT THIS CANNOT SEE
 --------------------

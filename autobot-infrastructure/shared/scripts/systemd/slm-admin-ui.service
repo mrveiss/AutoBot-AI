@@ -3,7 +3,7 @@
 # Author: mrveiss
 #
 # SLM Admin UI Service (Vue/Vite Dev Server)
-# Deployed on: 172.16.168.19 (SLM Manager)
+# Deployed on: the SLM manager node
 # Port: 5174
 
 [Unit]

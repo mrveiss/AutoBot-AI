@@ -33,6 +33,7 @@ from config import settings
 from services.auth import get_current_user
 from services.database import db_service
 from services.inventory_builder import _DECLARED_ONLY_GROUPS, _declared_roles, groups_for_role_tokens
+from services.inventory_node_name import node_name_vars
 from services.llm_placement import llm_infra_vars
 from services.playbook_executor import get_playbook_executor
 from services.provision_progress import PROVISION_STALE_SECONDS, handle_provision_result
@@ -337,14 +338,13 @@ def _build_host_entries(
             "ansible_host": node.ip_address,
             "ansible_user": effective_ssh_user(node.ssh_user),
             "slm_node_id": node.node_id,
+            **node_name_vars(node),
         }
         if node.ip_address in local_ips:
             host_vars["ansible_connection"] = "local"
         if node.ssh_port and node.ssh_port != DEFAULT_SSH_PORT:
             host_vars["ansible_port"] = node.ssh_port
-        # Issue #9283: Sanitize inventory name to avoid Ansible warnings
-        raw_name = node.ansible_target  # #1814
-        inventory_name = _sanitize_ansible_name(raw_name)
+        inventory_name = _sanitize_ansible_name(node.ansible_target)  # #1814, #9283
         hosts[inventory_name] = host_vars
         node_id_to_hostname[node.node_id] = inventory_name
         node_id_to_ip[node.node_id] = node.ip_address

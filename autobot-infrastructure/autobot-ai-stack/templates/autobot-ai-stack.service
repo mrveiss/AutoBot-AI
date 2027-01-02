@@ -1,5 +1,5 @@
 # AutoBot AI Stack - Systemd Service Unit
-# Deploys to: 172.16.168.24 (AI Stack VM)
+# Deploys to: the AI stack node
 # Runs LlamaIndex, RAG pipelines, and AI processing services
 #
 # Installation:

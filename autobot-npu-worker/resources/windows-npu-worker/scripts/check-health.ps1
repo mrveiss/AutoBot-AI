@@ -3,7 +3,9 @@
 param(
     [switch]$Detailed,
     [switch]$Benchmark,
-    [int]$Port = 8082
+    [int]$Port = 8082,
+    [string]$BackendHost = $env:AUTOBOT_BACKEND_HOST,
+    [string]$RedisHost = $env:AUTOBOT_REDIS_HOST
 )
 
 $ErrorActionPreference = "SilentlyContinue"
@@ -158,23 +160,23 @@ Write-Host ""
 Write-Info "Checking network connectivity..."
 
 # Check backend
-$backendHost = "172.16.168.20"
 $backendPort = 8001
-$backendTest = Test-NetConnection -ComputerName $backendHost -Port $backendPort -WarningAction SilentlyContinue
-if ($backendTest.TcpTestSucceeded) {
-    Write-Success "Backend: Reachable ($backendHost:$backendPort)"
+if (-not $BackendHost) {
+    Write-Warning "Backend: Not checked (pass -BackendHost or set AUTOBOT_BACKEND_HOST)"
+} elseif ((Test-NetConnection -ComputerName $BackendHost -Port $backendPort -WarningAction SilentlyContinue).TcpTestSucceeded) {
+    Write-Success "Backend: Reachable (${BackendHost}:$backendPort)"
 } else {
-    Write-Warning "Backend: Not reachable ($backendHost:$backendPort)"
+    Write-Warning "Backend: Not reachable (${BackendHost}:$backendPort)"
 }
 
 # Check Redis
-$redisHost = "172.16.168.23"
 $redisPort = 6379
-$redisTest = Test-NetConnection -ComputerName $redisHost -Port $redisPort -WarningAction SilentlyContinue
-if ($redisTest.TcpTestSucceeded) {
-    Write-Success "Redis: Reachable ($redisHost:$redisPort)"
+if (-not $RedisHost) {
+    Write-Warning "Redis: Not checked (pass -RedisHost or set AUTOBOT_REDIS_HOST)"
+} elseif ((Test-NetConnection -ComputerName $RedisHost -Port $redisPort -WarningAction SilentlyContinue).TcpTestSucceeded) {
+    Write-Success "Redis: Reachable (${RedisHost}:$redisPort)"
 } else {
-    Write-Warning "Redis: Not reachable ($redisHost:$redisPort)"
+    Write-Warning "Redis: Not reachable (${RedisHost}:$redisPort)"
 }
 
 Write-Host ""
