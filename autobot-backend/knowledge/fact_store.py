@@ -29,6 +29,7 @@ from autobot_shared.content_digest import fact_dedup_key
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.store_authority import Store, system_of_record
 from knowledge.change_events import ADDED, REMOVED, UPDATED, note_fact_change
+from knowledge.judged_write import FactChanged, is_judged, judged_row
 from models.knowledge_fact import KnowledgeFact
 from user_management.database import get_async_session_factory
 
@@ -72,6 +73,16 @@ def _row_values(content: str, metadata: Dict[str, Any], *, hash_content: str | N
     }
 
 
+async def _row_to_write(session: Any, fact_id: str) -> KnowledgeFact | None:
+    """The row a write goes over. One that was judged first is locked, and refused once it holds something else."""
+    if not is_judged(fact_id):
+        return await session.get(KnowledgeFact, fact_id)
+    row = await session.get(KnowledgeFact, fact_id, with_for_update=True)
+    if not _is_as_checked(row, judged_row(fact_id)):
+        raise FactChanged("the fact changed after it was judged; nothing was written")
+    return row
+
+
 async def persist_fact(
     fact_id: str,
     content: str,
@@ -88,7 +99,7 @@ async def persist_fact(
     """
     factory = get_async_session_factory()
     async with factory() as session:
-        row = await session.get(KnowledgeFact, fact_id)
+        row = await _row_to_write(session, fact_id)
         row_values = _row_values(content, metadata, hash_content=hash_content)
         inserted = row is None
         before = _metadata_for_event(row)
@@ -141,7 +152,7 @@ async def update_fact(
     """
     factory = get_async_session_factory()
     async with factory() as session:
-        row = await session.get(KnowledgeFact, fact_id)
+        row = await _row_to_write(session, fact_id)
         if row is None:
             return False
         before = _metadata_for_event(row)

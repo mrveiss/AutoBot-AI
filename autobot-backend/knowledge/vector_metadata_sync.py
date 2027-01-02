@@ -74,20 +74,21 @@ async def carry_update_to_vectors(
     """Write a fact's update to its vector rows; the answer that says so if search is left behind, else ``None``.
 
     *content* is the new text (``None``: unchanged, so nothing is re-embedded), *metadata* the fact's whole
-    metadata after the merge, *update* what the caller sent.
+    metadata after the merge, *update* what the caller sent. A new text whose vector was not written is a success
+    that says ``search_stale``: the text is stored, and search does not find it yet.
     """
+    unfound = {"status": "success", "fact_id": fact_id, "action": "updated", "search_stale": True}
     if not kb.vector_store:
-        return None
+        return None if content is None else unfound
     if content is not None:
         try:
             # False: the old vector is gone and no new one was written (#24336)
-            written = await kb._revectorize_fact(fact_id, content, metadata)
+            return None if await kb._revectorize_fact(fact_id, content, metadata) else unfound
         except Exception:
             if stale := stale_access(False, fact_id, update or {}):
                 logger.warning("Fact %s could not be re-vectorized; search is left behind", fact_id, exc_info=True)
                 return stale
             raise
-        return _done_but_behind(fact_id, update or {}) if written is False else None
     if update is None:
         return None
     # #12623: content unchanged, metadata changed -- a filtered search only sees it on the rows.

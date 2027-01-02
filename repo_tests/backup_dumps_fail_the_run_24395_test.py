@@ -11,6 +11,7 @@ stand-ins for ``su`` and ``redis-cli``: the nightly script of the postgresql rol
 
 from __future__ import annotations
 
+import base64
 import gzip
 import os
 import shutil
@@ -25,6 +26,7 @@ from repo_tests._paths import repo_root
 _ANSIBLE = repo_root() / "autobot-slm-backend" / "ansible"
 _NIGHTLY = _ANSIBLE / "roles" / "postgresql" / "templates" / "autobot-pg-backup.sh.j2"
 _NODE_BACKUP = _ANSIBLE / "backup-node-data.yml"
+_VERIFY = _ANSIBLE / "verify-backup-restore.yml"
 _BASH = shutil.which("bash")
 
 pytestmark = pytest.mark.skipif(_BASH is None, reason="bash is required to run the rendered scripts")
@@ -163,12 +165,76 @@ def test_the_redis_step_sends_the_credential_of_the_node_and_not_in_its_argument
     assert arguments == f"-p 6390 --user default --rdb {tmp_path}/dump.rdb"
 
 
-def test_no_step_of_the_dumps_hides_its_failure():
+def test_no_rescue_swallows_a_failed_dump():
     for name in ("Backup PostgreSQL databases", "Backup Redis data"):
-        block = _block(name)
-        assert "rescue" not in block
-        for task in [block, *block["block"]]:
-            assert not {"ignore_errors", "failed_when"} & task.keys(), task["name"]
+        assert "rescue" not in _block(name)
+
+
+#: Each dump step, the name its result is registered under, and that result when the step failed.
+_DUMP_STEPS = [
+    ("Backup PostgreSQL databases", "Create PostgreSQL backup", "pg_backup", {"rc": 1}),
+    ("Backup Redis data", "Take a new Redis snapshot", "redis_save", {"failed": True}),
+    ("Backup Redis data", "Copy the append-only file", "redis_copy", {"failed": True}),
+]
+_FINAL = "Fail when a database dump is not in this backup"
+
+
+def _the_run_fails(**results: dict) -> bool:
+    """Name the failed parts as the playbook does from *results*, then ask the final task's condition about them."""
+    env = jinja2.Environment(autoescape=False, undefined=jinja2.StrictUndefined)  # noqa: S701 - not markup
+    env.tests["failed"] = lambda result: bool(result.get("failed"))
+    env.filters["intersect"] = lambda left, right: [item for item in left if item in right]
+    named_parts = _block("Name the parts that did not succeed")["ansible.builtin.set_fact"]["backup_failed_parts"]
+    state = {"transcriber_backup_failed": False, "transcriber_suspect": False}
+    state.update({"pg_backup": {"rc": 0}, "config_archives": {}, "tls_archive": {}}, **results)
+    parts = env.compile_expression(named_parts.strip().removeprefix("{{").removesuffix("}}"))(**state)
+    return env.compile_expression(_block(_FINAL)["when"])(backup_failed_parts=parts)
+
+
+@pytest.mark.parametrize(("block", "step", "register", "failed"), _DUMP_STEPS)
+def test_a_failed_dump_step_fails_the_run(block, step, register, failed):
+    assert named(_block(block)["block"], step)["register"] == register
+
+    assert _the_run_fails(**{register: failed}) is True
+
+
+def test_contrast_the_run_does_not_fail_for_a_dump_when_every_dump_worked():
+    assert _the_run_fails() is False
+    assert _the_run_fails(tls_archive={"failed": True}) is False
+
+
+def test_the_final_failure_comes_last_and_is_not_softened():
+    (play,) = load_tasks(_NODE_BACKUP)
+    order = [task["name"] for task in play["tasks"]]
+    for earlier in ("Create manifest file", "Generate checksums for all backup files", "Display backup summary"):
+        assert order.index(earlier) < order.index(_FINAL)
+    final = _block(_FINAL)
+    assert "ansible.builtin.fail" in final
+    assert not {"ignore_errors", "failed_when"} & final.keys()
+
+
+@pytest.mark.parametrize(
+    ("recorded", "fails"),
+    [
+        ("postgresql\n", True),
+        ("transcriber, redis files\n", True),
+        ("transcriber, tls certificates\n", False),
+        (None, False),
+    ],
+)
+def test_a_backup_that_names_a_failed_dump_does_not_pass_the_restore_check(recorded, fails):
+    """A dump cut off half way still unpacks and holds a CREATE ROLE line, and a missing one is not looked for."""
+    (play,) = load_tasks(_VERIFY)
+    steps = named(play["tasks"], "Verify backup restorability")["block"]
+    check = named(steps, "Fail a backup that lacks a database dump")
+    env = jinja2.Environment(autoescape=False, undefined=jinja2.StrictUndefined)  # noqa: S701 - not markup
+    env.filters["b64decode"] = lambda text: base64.b64decode(text).decode("utf-8")
+    env.filters["intersect"] = lambda left, right: [item for item in left if item in right]
+    read = {} if recorded is None else {"content": base64.b64encode(recorded.encode("utf-8")).decode("ascii")}
+    parts = env.compile_expression(check["vars"]["failed_parts"].removeprefix("{{").removesuffix("}}"))
+
+    assert "ansible.builtin.fail" in check
+    assert env.compile_expression(check["when"])(failed_parts=parts(incomplete_parts=read)) is fails
 
 
 @pytest.mark.parametrize(("stack", "plain", "runs"), [(True, False, True), (False, True, True), (False, False, False)])

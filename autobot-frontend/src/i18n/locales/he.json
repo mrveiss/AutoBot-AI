@@ -2343,6 +2343,15 @@
       "empty": "אין עדיין הקלטות.",
       "emptyHint": "העלו קובץ שמע או וידאו כדי להתחיל בתמלול.",
       "viewTranscript": "הצגת התמלול",
+      "progress": {
+        "label": "התקדמות העיבוד",
+        "stage": {
+          "reading": "קריאת השמע",
+          "separating": "הפרדת הדוברים",
+          "transcribing": "תמלול",
+          "saving": "שמירה"
+        }
+      },
       "status": {
         "pending": "ממתין",
         "processing": "בעיבוד",

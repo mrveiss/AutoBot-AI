@@ -15,6 +15,7 @@
  * (`@/types/generated/api`), never hand-declared.
  */
 
+import { REMOTE_EXEC_TIMEOUT_MS } from '@/constants/api-timeouts'
 import slmApiClient from '@/utils/ApiClient'
 import type { components } from '@/types/generated/api'
 
@@ -34,7 +35,8 @@ export function useTtsWorkerConfigApi() {
 
   async function applyToNodes(nodeIds?: string[]): Promise<TtsWorkerApplyResponse> {
     const body: TtsWorkerApplyRequest = { node_ids: nodeIds || null }
-    return slmApiClient.call('post', '/api/settings/admin/tts-worker/apply', { body })
+    // Apply runs a playbook and waits for the worker to come up, well past the client's default.
+    return slmApiClient.call('post', '/api/settings/admin/tts-worker/apply', { body, timeout: REMOTE_EXEC_TIMEOUT_MS })
   }
 
   return { getConfig, saveConfig, applyToNodes }

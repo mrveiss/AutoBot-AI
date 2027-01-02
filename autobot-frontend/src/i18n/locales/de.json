@@ -6307,6 +6307,16 @@
       "empty": "Noch keine Aufnahmen.",
       "emptyHint": "Laden Sie eine Audio- oder Videodatei hoch, um mit der Transkription zu beginnen.",
       "viewTranscript": "Transkript ansehen",
+      "progress": {
+        "label": "Verarbeitungsfortschritt",
+        "percent": "{percent} %",
+        "stage": {
+          "reading": "Audio wird gelesen",
+          "separating": "Sprecher werden getrennt",
+          "transcribing": "Wird transkribiert",
+          "saving": "Wird gespeichert"
+        }
+      },
       "status": {
         "pending": "Wartend",
         "processing": "In Bearbeitung",

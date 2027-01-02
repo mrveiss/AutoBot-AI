@@ -33,9 +33,10 @@ _SLUG = "ceo-acme"
 
 
 @pytest.fixture(autouse=True)
-def _organization_is_on(monkeypatch):
-    """The sessions here have no organizations; what a deactivated one means is tested with #24103."""
+def _nothing_else_stops_it(monkeypatch):
+    """The sessions here have no organizations (tested with #24103) and no heartbeat states (with #24484)."""
     monkeypatch.setattr(f"{_GATE}._organization_off_reason", AsyncMock(return_value=None))
+    monkeypatch.setattr(f"{_GATE}._heartbeat_stopped_reason", AsyncMock(return_value=None))
 
 
 def _redis(*paused_keys: str) -> AsyncMock:
