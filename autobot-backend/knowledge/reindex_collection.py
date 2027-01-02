@@ -25,7 +25,14 @@ from knowledge.ingest_sanitize import sanitize_fact_content
 from knowledge.long_fact_embedding import embed_in_windows, window_metadata
 from knowledge.own_store import is_separate_store, own_store_path
 from knowledge.pipeline.models.chunk import ProcessedChunk
-from knowledge.reindex_source import Fetch, ReadChunk, read_chunks, unchanged
+from knowledge.reindex_source import (
+    CONTEXT_GROUP_FIELD,
+    Fetch,
+    ReadChunk,
+    context_group,
+    read_chunks,
+    unchanged,
+)
 from knowledge.retrieval_invalidation import invalidates_retrieval_caches
 from knowledge.utils import sanitize_metadata_for_chromadb
 
@@ -129,6 +136,12 @@ def _text_to_embed(chunk: ProcessedChunk, read: ReadChunk) -> str | None:
     return f"{context}\n\n{original}"
 
 
+def _written_metadata(read: ReadChunk, text: str) -> dict:
+    """The row keys an enriched chunk gets; an update of its fact reads them to tell whether the context holds."""
+    marks = {"has_context": True, CONTEXT_GROUP_FIELD: context_group(read.record)}
+    return sanitize_metadata_for_chromadb({**marks, **window_metadata(text)})
+
+
 async def _embeddings(texts: list[str], model: str) -> list:
     """One vector per text, made as the knowledge base embeds a fact; an empty one marks a failure."""
     from knowledge.facts import _generate_embedding_with_npu_fallback
@@ -140,12 +153,13 @@ async def _embeddings(texts: list[str], model: str) -> list:
 async def write_enriched_chunks(collection: Any, enriched: list, fetch: Fetch) -> tuple[int, int]:
     """Re-embed *enriched* ``(chunk as read, enriched chunk)`` pairs with context; return ``(written, changed)``.
 
-    Each is embedded as context plus text, with the knowledge base's model. Only the vector, ``has_context``
-    and the window keys are written: the stored text stays, and no generated text is stored. A chunk or fact
-    that changed since it was read is left alone. For the others it is all or none: when one embedding cannot
-    be made, or is not as long as the stored vector, nothing is written. The write is ``update``, which cannot
-    bring a deleted chunk back; it runs under the collection's shared write lease and takes no fact claim
-    (``knowledge.fact_claim``), so a change between the re-read and the write is not excluded.
+    Each is embedded as context plus text, with the knowledge base's model. Only the vector, ``has_context``,
+    the group the context was written for and the window keys are written: the stored text stays, and no
+    generated text is stored. A chunk or fact that changed since it was read is left alone. For the others it
+    is all or none: when one embedding cannot be made, or is not as long as the stored vector, nothing is
+    written. The write is ``update``, which cannot bring a deleted chunk back; it runs under the collection's
+    shared write lease and takes no fact claim (``knowledge.fact_claim``), so a change between the re-read and
+    the write is not excluded.
     """
     ready = [(read, text) for read, chunk in enriched if (text := _text_to_embed(chunk, read))]
     if not ready:
@@ -166,9 +180,7 @@ async def write_enriched_chunks(collection: Any, enriched: list, fetch: Fetch) -
         return 0, changed
     await collection.update(
         ids=[read.row_id for read, _, _ in kept],
-        metadatas=[
-            sanitize_metadata_for_chromadb({"has_context": True, **window_metadata(text)}) for _, text, _ in kept
-        ],
+        metadatas=[_written_metadata(read, text) for read, text, _ in kept],
         embeddings=[vector for _, _, vector in kept],
     )
     return len(kept), changed

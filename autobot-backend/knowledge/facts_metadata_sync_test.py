@@ -24,6 +24,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from knowledge.facts import FactsMixin
+from knowledge.reindex_source import context_group
 from knowledge.vector_metadata_sync import SEARCH_FILTER_KEYS, stale_access
 from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 
@@ -178,7 +179,19 @@ async def test_a_new_text_without_its_vector_is_a_success_that_says_search_is_be
     result = await kb.update_fact("fact-1", content="new")
 
     behind = {} if vectors == "written" else {"search_stale": True}
+    assert bool(result.pop("message", "")) is (vectors != "written")  # a share answers with it
     assert result == {"status": "success", "fact_id": "fact-1", "action": "updated", **behind}
+
+
+def _vector_row(kb: _KB, context_for: dict | None) -> None:
+    """The fact's row; *context_for* is the metadata a reindex wrote its context for, ``None`` for no context."""
+    row = {} if context_for is None else {"has_context": True, "context_group": context_group(context_for)}
+    found = {"ids": ["fact-1"], "metadatas": [row]}
+    empty = {"ids": [], "metadatas": []}
+    kb.vector_store._collection.get.side_effect = lambda ids=None, **_: found if ids else empty
+
+
+_CHUNK = {"visibility": "system", "document_id": "doc-1"}
 
 
 @pytest.mark.asyncio
@@ -187,9 +200,10 @@ async def test_a_new_text_without_its_vector_is_a_success_that_says_search_is_be
     [{"visibility": "private"}, {"document_id": "doc-2"}, {"shared_with": ["u2"]}],
     ids=lambda c: next(iter(c)),
 )
-async def test_a_document_chunk_that_leaves_its_group_is_embedded_again_from_its_own_text(change):
+async def test_a_chunk_with_context_that_leaves_its_group_is_embedded_again_from_its_own_text(change):
     """#23802: the context in its embedding was written for the document and the readers it had before."""
-    kb = _KB({"visibility": "system", "document_id": "doc-1"})
+    kb = _KB(_CHUNK)
+    _vector_row(kb, _CHUNK)
     kb._revectorize_fact = AsyncMock()
 
     assert (await kb.update_fact("fact-1", metadata=change))["status"] == "success"
@@ -201,19 +215,34 @@ async def test_a_document_chunk_that_leaves_its_group_is_embedded_again_from_its
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "stored, change",
-    [
-        ({"visibility": "system", "document_id": "doc-1"}, {"title": "renamed"}),
-        ({"visibility": "system"}, {"visibility": "private"}),
-        ({"visibility": "system", "document_id": "None"}, {"visibility": "private"}),
-    ],
-    ids=["same group", "no document", "document id of a fact without one"],
+    "context_for, change",
+    [(None, {"visibility": "private"}), (None, {"document_id": "doc-2"}), (_CHUNK, {"title": "renamed"})],
+    ids=["no context, other readers", "no context, other document", "context, same group"],
 )
-async def test_an_update_that_leaves_the_context_valid_embeds_nothing(stored, change):
-    kb = _KB(stored)
+async def test_an_update_that_outdates_no_context_only_syncs_the_metadata(context_for, change):
+    kb = _KB(_CHUNK)
+    _vector_row(kb, context_for)
     kb._revectorize_fact = AsyncMock()
 
     assert (await kb.update_fact("fact-1", metadata=change))["status"] == "success"
 
     kb._revectorize_fact.assert_not_awaited()
     kb.vector_store._collection.update.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_a_change_of_readers_sent_again_after_a_failed_embedding_embeds_again():
+    """The stored metadata already holds the new readers; the row still says whom its context was written for."""
+    kb = _KB(_CHUNK)
+    _vector_row(kb, _CHUNK)
+    kb._revectorize_fact = AsyncMock(side_effect=[RuntimeError("store down"), True])
+    change = {"visibility": "private"}
+
+    first = await kb.update_fact("fact-1", metadata=change)
+    stored = json.dumps({**_CHUNK, **change}).encode("utf-8")
+    kb.redis_client.hgetall.return_value = {**kb.redis_client.hgetall.return_value, b"metadata": stored}
+    second = await kb.update_fact("fact-1", metadata=change)
+
+    assert first["search_stale"] and second["status"] == "success"
+    assert kb._revectorize_fact.await_count == 2
+    kb.vector_store._collection.update.assert_not_called()  # the row was not given the new readers

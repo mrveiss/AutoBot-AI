@@ -22,6 +22,7 @@ from api import knowledge_vectorization as vectorization
 from autobot_shared.ssot_config import config
 from knowledge import fact_store, facts, reindex_collection, retrieval_invalidation
 from knowledge.pipeline.cognifiers import context_generator
+from knowledge.reindex_source import context_group
 from knowledge.schemas import ReindexWithContextRequest
 
 pytestmark = pytest.mark.asyncio
@@ -154,7 +155,11 @@ async def test_only_the_vector_and_the_new_keys_are_written(monkeypatch):
 
     (written,) = collection.writes
     assert set(written) == {"ids", "metadatas", "embeddings"}  # the stored text is not sent
-    assert written["metadatas"] == [{"has_context": True}]  # and no generated text
+    (row,) = written["metadatas"]
+    assert row == {
+        "has_context": True,
+        "context_group": context_group(next(iter(collection.facts.values()))["metadata"]),
+    }
     assert written["embeddings"] == [[1.0, 2.0, 3.0]]
     embed.assert_awaited_once_with("context alpha\n\nalpha", model_name="kb-model")
 
@@ -532,7 +537,7 @@ async def test_the_generated_context_is_redacted_before_it_is_embedded(monkeypat
     await _task_error()
 
     (written,) = collection.writes
-    assert written["metadatas"] == [{"has_context": True}]
+    assert set(written["metadatas"][0]) == {"has_context", "context_group"}
     embed.assert_awaited_once_with("[redacted] alpha\n\nalpha", model_name="kb-model")
 
 

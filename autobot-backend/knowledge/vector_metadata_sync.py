@@ -11,13 +11,15 @@ those is left alone and counted in the log. A row written through llama-index ca
 metadata in ``_node_content``, which is what a node read back through llama-index shows; both are updated.
 """
 
+import asyncio
 import json
 from typing import Any, Dict, Optional
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from knowledge.ownership_index import OWNER_KEYS, OWNERSHIP_KEYS
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
-from knowledge.reindex_source import document_of, group_key
+from knowledge.reindex_source import CONTEXT_GROUP_FIELD, context_group
 from knowledge.serving import VALIDITY_END_FIELDS, VALIDITY_START_FIELD
 from knowledge.vector_repair import FACT_ID_METADATA_KEYS
 from utils.chroma_paging import METADATA_PAGE_SIZE, iter_collection_pages_sync
@@ -40,6 +42,12 @@ _STALE_MESSAGE = (
     "If this message comes back, save the text of the fact again: that rebuilds its search entry."
 )
 
+#: What a saved change says when its vector was not written.
+_UNFOUND_MESSAGE = (
+    "The change is saved, but search does not find this entry yet. "
+    "If this does not pass, save the text of the entry again."
+)
+
 
 def stale_access(written: bool, fact_id: str, update: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """``update_fact``'s error when *update* sets what search filters on and the vector rows were not *written*.
@@ -52,21 +60,40 @@ def stale_access(written: bool, fact_id: str, update: Dict[str, Any]) -> Optiona
     return {"status": "error", "message": _STALE_MESSAGE, "fact_id": fact_id, "search_stale": True}
 
 
-def context_outdated(previous: Dict[str, Any], current: Dict[str, Any]) -> bool:
-    """Whether a fact's stored embedding may rest on context it no longer shares (#23802).
+def context_outdated(row: Dict[str, Any], current: Dict[str, Any]) -> bool:
+    """Whether a vector row holds a context that was not written for *current*'s document and readers (#23802).
 
-    A reindex writes the context of a document's chunk from the chunks in the same group: same document, same
-    readers. A chunk that leaves its group is embedded again from its own text. A fact without a document never
-    gets a context.
+    A reindex writes the context of a document's chunk from the chunks in the same group, and records the group
+    on the row. The record stays until the row is replaced, so an update sent again after a failed embedding
+    still finds it. A row without a context is never outdated.
     """
-    return bool(document_of(previous)) and group_key(previous) != group_key(current)
+    return bool(row.get("has_context")) and row.get(CONTEXT_GROUP_FIELD) != context_group(current)
 
 
-def content_to_embed(
-    submitted: Optional[str], stored: str, previous: Dict[str, Any], current: Dict[str, Any]
+def _holds_outdated_context(collection: Any, fact_id: str, current: Dict[str, Any]) -> bool:
+    rows = _rows_where(collection, {"fact_id": fact_id})
+    rows.update(_rows(collection.get(ids=[fact_id], include=["metadatas"])))
+    return any(context_outdated(row or {}, current) for row in rows.values())
+
+
+async def content_to_embed(
+    kb: Any, fact_id: str, submitted: Optional[str], stored: str, current: Dict[str, Any]
 ) -> Optional[str]:
-    """The text an update has to embed: *stored* for a new text or outdated context, else ``None``."""
-    return stored if submitted is not None or context_outdated(previous, current) else None
+    """The text an update has to embed: *stored* for a new text or an outdated context, else ``None``.
+
+    Rows that cannot be read give ``None``: the metadata sync that follows uses the same store and reports its
+    own failure, and a row keeps the record of its group for a later update.
+    """
+    if submitted is not None:
+        return stored
+    if not kb.vector_store:
+        return None
+    try:
+        outdated = await asyncio.to_thread(_holds_outdated_context, kb.vector_store._collection, fact_id, current)
+    except Exception as exc:
+        logger.warning("Fact %s: its vector rows could not be read: %s", fact_id, describe_failure(exc))
+        return None
+    return stored if outdated else None
 
 
 async def carry_update_to_vectors(
@@ -76,10 +103,11 @@ async def carry_update_to_vectors(
 
     *content* is the text to embed (``None``: neither it nor its context changed, so nothing is re-embedded),
     *metadata* the fact's whole metadata after the merge, *update* what the caller sent. A text that had to be
-    embedded and whose vector was not written is a success that says ``search_stale``: the text is stored, and
-    search does not find it yet.
+    embedded and whose vector was not written is a success that says ``search_stale`` with a fixed ``message``:
+    the text is stored, and search does not find it yet.
     """
     unfound = {"status": "success", "fact_id": fact_id, "action": "updated", "search_stale": True}
+    unfound["message"] = _UNFOUND_MESSAGE
     if not kb.vector_store:
         return None if content is None else unfound
     if content is not None:

@@ -1081,7 +1081,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             if ownership_changed(previous, current_metadata) and getattr(self, "ownership_manager", None):
                 await reindex_ownership(self.ownership_manager, fact_id, previous, current_metadata)
 
-            new_content = content_to_embed(content, decoded["content"], previous, current_metadata)  # #23802
+            new_content = await content_to_embed(self, fact_id, content, decoded["content"], current_metadata)
             if stale := await carry_update_to_vectors(self, fact_id, new_content, current_metadata, metadata):
                 return stale
 

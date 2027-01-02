@@ -12,8 +12,10 @@ no source relationship.
 
 from __future__ import annotations
 
+import json
 from typing import Any, Awaitable, Callable, NamedTuple
 
+from autobot_shared.content_digest import content_digest
 from knowledge.ownership import AccessLevel, VisibilityLevel
 from knowledge.quarantine import is_quarantined
 from knowledge.serving import is_servable
@@ -28,6 +30,9 @@ SKIP_NO_DOCUMENT = "no_document"
 SKIP_QUARANTINED = "quarantined"
 SKIP_WITHHELD = "withheld"
 SKIP_CHANGED = "changed_during_run"
+
+#: The key of a vector row that says which group its context was written for (:func:`context_group`).
+CONTEXT_GROUP_FIELD = "context_group"
 
 
 class ReadChunk(NamedTuple):
@@ -94,6 +99,11 @@ def group_key(metadata: dict) -> tuple:
         tuple(sorted(decode_id_list(metadata.get("group_ids")))),
         document_of(metadata),
     )
+
+
+def context_group(metadata: dict) -> str:
+    """:func:`group_key` of *metadata*, in the form a vector row holds it."""
+    return content_digest(json.dumps(group_key(metadata)))
 
 
 def chunk_skip_reason(chunk: ReadChunk) -> str | None:
