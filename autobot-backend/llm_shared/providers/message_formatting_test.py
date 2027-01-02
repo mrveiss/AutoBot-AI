@@ -251,11 +251,9 @@ async def test_a_bedrock_stream_is_closed_when_its_reader_is_gone(monkeypatch) -
     assert await asyncio.to_thread(sdk.closed.wait, 5), "the connection stays open after the reader is gone"
 
 
-@pytest.mark.asyncio
-async def test_a_bedrock_stream_that_arrives_after_cancellation_is_closed(monkeypatch) -> None:
-    provider, sdk, request = _bedrock(monkeypatch)
+async def _leave_during_the_call(provider, sdk, request, answer) -> None:
+    """Cancel the reader while the SDK call is under way, then let the call end with *answer*."""
     called, release = threading.Event(), threading.Event()
-    answer = sdk.invoke_model_with_response_stream
 
     def held(**call: Any) -> Dict[str, Any]:
         called.set()
@@ -270,4 +268,25 @@ async def test_a_bedrock_stream_that_arrives_after_cancellation_is_closed(monkey
         await reader  # the cancellation does not wait for the SDK
     release.set()
 
+
+@pytest.mark.asyncio
+async def test_a_bedrock_stream_that_arrives_after_cancellation_is_closed(monkeypatch) -> None:
+    provider, sdk, request = _bedrock(monkeypatch)
+
+    await _leave_during_the_call(provider, sdk, request, sdk.invoke_model_with_response_stream)
+
     assert await asyncio.to_thread(sdk.closed.wait, 5), "the late response stays open"
+
+
+@pytest.mark.asyncio
+async def test_a_bedrock_call_that_fails_after_cancellation_is_not_reported_by_the_loop(monkeypatch) -> None:
+    provider, sdk, request = _bedrock(monkeypatch)
+    reported: List[Dict[str, Any]] = []
+    asyncio.get_running_loop().set_exception_handler(lambda _loop, context: reported.append(context))
+
+    await _leave_during_the_call(provider, sdk, request, MagicMock(side_effect=RuntimeError("late failure")))
+    others = asyncio.all_tasks() - {asyncio.current_task()}
+    assert others, "the SDK call is no longer under way"
+    await asyncio.wait(others, timeout=5)
+
+    assert reported == []

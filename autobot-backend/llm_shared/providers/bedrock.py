@@ -539,7 +539,8 @@ class BedrockProvider(BaseProvider):
                     accept="application/json",
                 )
             )
-            events = iter((await asyncio.shield(invocation)).get("body") or ())  # shield: a late body is closed too
+            await asyncio.wait([invocation])  # leaves the call running when the reader goes: a late body is closed too
+            events = iter(invocation.result().get("body") or ())
             while (event := await asyncio.to_thread(next, events, None)) is not None:  # each event is a blocking read
                 chunk = event.get("chunk")
                 if chunk and (text := self._stream_chunk_text(family_id, json.loads(chunk["bytes"].decode()))):
