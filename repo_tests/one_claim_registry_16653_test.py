@@ -115,6 +115,11 @@ _ALLOWED: dict[str, tuple[int, str]] = {
         "writer, for the ordinary grant and an approved proposal alike. The key is the ownership record itself, "
         "not a work lease.",
     ),
+    "autobot-backend/services/voice_realtime_calls.py": (
+        1,
+        "#7421 -- one worker at a time ends a call that is due: a short SET NX EX around a single hang-up, released "
+        "by compare-and-delete. It lapses by itself so another worker retries; no subtree and no renewal.",
+    ),
     "autobot-backend/services/agent_terminal/pending_claim.py": (
         2,
         "one pending approval per terminal session (#20059): a slot on a record, not a work claim with subtree overlap",
