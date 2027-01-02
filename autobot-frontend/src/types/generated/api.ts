@@ -49276,7 +49276,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "slm_node_ssh_password_delete" | "slm_backend_internal_key_realign" | "slm_secret_vault_migrate" | "slm_secret_remote_copy_remove";
+            action: "slm_node_ssh_password_delete" | "slm_backend_internal_key_realign" | "slm_secret_vault_migrate" | "slm_secret_remote_copy_remove" | "slm_sso_config_reseal";
             /** Node Id */
             node_id: string;
             /** Keys */
@@ -49299,7 +49299,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "slm_node_ssh_password_delete" | "slm_backend_internal_key_realign" | "slm_secret_vault_migrate" | "slm_secret_remote_copy_remove";
+            action: "slm_node_ssh_password_delete" | "slm_backend_internal_key_realign" | "slm_secret_vault_migrate" | "slm_secret_remote_copy_remove" | "slm_sso_config_reseal";
             /** Node Id */
             node_id: string;
             /**
@@ -49321,7 +49321,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "slm_node_ssh_password_delete" | "slm_backend_internal_key_realign" | "slm_secret_vault_migrate" | "slm_secret_remote_copy_remove";
+            action: "slm_node_ssh_password_delete" | "slm_backend_internal_key_realign" | "slm_secret_vault_migrate" | "slm_secret_remote_copy_remove" | "slm_sso_config_reseal";
             /** Node Id */
             node_id: string;
             /** Keys */
@@ -73840,8 +73840,17 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** SequentialThinkingMCPToolsResponse */
-        SequentialThinkingMCPToolsResponse: {
+        /** SequentialThinkingMCPTool */
+        SequentialThinkingMCPTool: {
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Input Schema */
+            input_schema: {
+                [key: string]: unknown;
+            };
+        } & {
             [key: string]: unknown;
         };
         /** SequentialThinkingRequest */
@@ -101031,7 +101040,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SequentialThinkingMCPToolsResponse"];
+                    "application/json": components["schemas"]["SequentialThinkingMCPTool"][];
                 };
             };
         };
