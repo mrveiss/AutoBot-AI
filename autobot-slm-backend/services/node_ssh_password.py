@@ -13,27 +13,21 @@ up (ADR-012): a failed proposal is logged and enrollment carries on.
 from __future__ import annotations
 
 import uuid
-from typing import Any
 
-import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from autobot_shared import node_proxy
-from autobot_shared.http_egress_guard import EgressBlockedError, assert_egress_policy
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.slm_credential_actions import (
     NODE_NOT_FOUND_DETAIL,
     PROPOSAL_PATH,
     SPLIT_DEPLOYMENT_MESSAGE,
     SSH_PASSWORD_DELETE,
-    claim_path,
     is_split_without_tls,
 )
-from autobot_shared.slm_service_key import SigningKeyMissing
-from config import settings
 from models.database import Node
 from services.node_ssh_key_probe import key_auth_and_sudo_work
+from services.slm_approval_client import ApprovalRefused, claim_at_queue, post_to_queue
 
 logger = get_logger(__name__)
 
@@ -44,6 +38,15 @@ _PASSWORD_KEYS = ("ssh_password", "ssh_password_encrypted")  # nosec B105  # pra
 def has_stored_password(node: Node) -> bool:
     """Whether *node* holds an SSH password; reads the key's presence, never the value."""
     return bool((node.extra_data or {}).get("ssh_password"))
+
+
+async def _proposal_refusal(node_id: str) -> str | None:
+    """Propose the deletion at the backend's queue; ``None`` when it was accepted, else why it was not."""
+    try:
+        response = await post_to_queue(PROPOSAL_PATH, {"action": SSH_PASSWORD_DELETE.name, "node_id": node_id})
+    except ApprovalRefused as exc:
+        return exc.reason
+    return None if response.is_success else f"backend answered HTTP {response.status_code}"
 
 
 async def propose_password_deletion(node: Node) -> bool:
@@ -67,34 +70,8 @@ async def propose_password_deletion(node: Node) -> bool:
             node.node_id,
         )
         return False
-    base_url = node_proxy.resolve_node_url(settings.authority_base_url)
-    if not base_url or not node_proxy.can_call_internal_routes():
-        logger.warning(
-            "Deletion of node %s's stored SSH password not proposed: backend URL or a key unset", node.node_id
-        )
-        return False
-    body: dict[str, Any] = {"action": SSH_PASSWORD_DELETE.name, "node_id": node.node_id}
-    url = f"{base_url}{PROPOSAL_PATH}"
-    try:
-        await assert_egress_policy(url)  # #17576: the backend's address comes from config, still checked
-        async with node_proxy.node_client() as client:
-            response = await client.post(
-                url, json=body, headers=node_proxy.signed_internal_headers("POST", PROPOSAL_PATH)
-            )
-        response.raise_for_status()
-    except (
-        httpx.HTTPError,
-        EgressBlockedError,
-        SigningKeyMissing,
-    ) as exc:  # enrollment has committed: this never raises out
-        if isinstance(exc, EgressBlockedError):
-            reason = "the backend's address is refused by the egress policy"
-        elif isinstance(exc, SigningKeyMissing):  # gone since the check above; the request was not sent
-            reason = "the signing key is unset"
-        elif isinstance(exc, httpx.HTTPStatusError):
-            reason = f"backend answered HTTP {exc.response.status_code}"
-        else:
-            reason = node_proxy.classify_transport_error(exc).reason
+    reason = await _proposal_refusal(node.node_id)
+    if reason is not None:  # enrollment has committed: this never raises out
         logger.error(
             "Deletion of node %s's stored SSH password not proposed (%s); a later enrollment proposes again",
             node.node_id,
@@ -116,34 +93,6 @@ class DeletionRefused(Exception):
         super().__init__(reason)
         self.status_code = status_code
         self.reason = reason
-
-
-async def _claim_approval(approval_id: uuid.UUID, node_id: str) -> None:
-    """Have the backend verify the approval is a human's, for this node, and unused -- and spend it."""
-    base_url = node_proxy.resolve_node_url(settings.authority_base_url)
-    if not base_url or not node_proxy.can_call_internal_routes():
-        raise DeletionRefused(503, "the backend cannot be asked to verify the approval")
-    path = claim_path(str(approval_id))
-    url = f"{base_url}{path}"
-    try:
-        await assert_egress_policy(url)  # #17576
-        async with node_proxy.node_client() as client:
-            response = await client.post(
-                url,
-                json={"action": SSH_PASSWORD_DELETE.name, "node_id": node_id},
-                headers=node_proxy.signed_internal_headers("POST", path),
-            )
-    except SigningKeyMissing as exc:  # gone since the check above; the request was not sent
-        raise DeletionRefused(503, "the backend cannot be asked to verify the approval") from exc
-    except EgressBlockedError as exc:
-        raise DeletionRefused(503, "the backend's address is refused by the egress policy") from exc
-    except httpx.HTTPError as exc:
-        reason = node_proxy.classify_transport_error(exc).reason
-        raise DeletionRefused(503, f"the backend could not be reached to verify the approval ({reason})")
-    if response.status_code != 200:
-        raise DeletionRefused(
-            403 if response.status_code == 403 else 503, "the approval does not authorize this deletion"
-        )
 
 
 async def _audit(db: AsyncSession, node_id: str, approval_id: uuid.UUID, phase: str, success: bool = True) -> None:
@@ -226,11 +175,11 @@ async def delete_stored_password(db: AsyncSession, node_id: str, approval_id: uu
         await _audit_best_effort(db, node_id, approval_id, "failed", False)
         raise
     try:
-        await _claim_approval(approval_id, node_id)
-    except DeletionRefused:
+        await claim_at_queue(SSH_PASSWORD_DELETE.name, approval_id, {"node_id": node_id})
+    except ApprovalRefused as exc:
         await db.rollback()  # the staged removal is dropped: a refused claim deletes nothing
         await _audit_best_effort(db, node_id, approval_id, "refused", False)
-        raise
+        raise DeletionRefused(exc.status_code, exc.reason) from exc
     try:
         await db.commit()
     except Exception:

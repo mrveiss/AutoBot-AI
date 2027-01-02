@@ -13,6 +13,10 @@ import pytest
 from autobot_shared.user_management.legacy_email_scan import REWRITE_ACTION
 from services import legacy_email_approval as approval
 
+ApprovalRefused = approval.ApprovalRefused
+#: Where the shared claim function reads its POST helper from.
+_CLIENT_GLOBALS = approval.claim_at_queue.__globals__
+
 _ID = str(uuid.uuid4())
 _USER_A, _USER_B = uuid.uuid4(), uuid.uuid4()
 
@@ -31,16 +35,19 @@ def _session(prior: list | None = None) -> MagicMock:
 async def _verify(
     answer: object, prior: list | None = None, ids: tuple = (_USER_A,), claim: object | None = None
 ) -> AsyncMock:
-    """Run verify_approval with the backend's GET answer, then its claim answer (200 unless *claim* says otherwise)."""
-    claimed = claim if claim is not None else _answer()
-    call = AsyncMock(side_effect=[answer, claimed])
+    """Run verify_approval with the backend's GET answer, then its claim answer (200 unless *claim* says otherwise).
+
+    The claim runs the real shared ``claim_at_queue``; only its POST is stood in for. Returns that POST.
+    """
+    post = AsyncMock(side_effect=[claim if claim is not None else _answer()])
     with (
-        patch.object(approval, "call_main_backend", call),
+        patch.object(approval, "call_main_backend", AsyncMock(side_effect=[answer])),
         patch.object(approval, "assert_egress_policy", AsyncMock()),
         patch.object(approval, "backend_url", return_value="https://backend.invalid"),
+        patch.dict(_CLIENT_GLOBALS, {"post_to_queue": post}),
     ):
         await approval.verify_approval(_session(prior), _ID, list(ids))
-    return call
+    return post
 
 
 @pytest.mark.asyncio
@@ -118,26 +125,22 @@ async def test_a_second_claim_409_refuses_403() -> None:
 
 @pytest.mark.asyncio
 async def test_the_approval_is_claimed_by_post_after_the_checks_pass() -> None:
-    call = await _verify(_answer())
-    assert [c.args[0] for c in call.await_args_list] == ["GET", "POST"]
-    assert call.await_args_list[1].args[1].endswith(f"legacy-email-approvals/{_ID}/claim")
+    """#22653: through the shared ``claim_at_queue``, at this approval kind's own path."""
+    post = await _verify(_answer())
+    post.assert_awaited_once_with(f"/api/internal/slm/legacy-email-approvals/{_ID}/claim", {"action": REWRITE_ACTION})
 
 
 @pytest.mark.asyncio
 async def test_a_mismatch_is_refused_before_anything_is_claimed() -> None:
-    with pytest.raises(approval.RewriteRefused):
-        call = AsyncMock(side_effect=[_answer(status="pending")])
-        with (
-            patch.object(approval, "call_main_backend", call),
-            patch.object(approval, "assert_egress_policy", AsyncMock()),
-            patch.object(approval, "backend_url", return_value="https://backend.invalid"),
-        ):
-            await approval.verify_approval(_session(), _ID, [_USER_A])
-    assert call.await_count == 1
+    claim = AsyncMock()
+    with patch.object(approval, "claim_at_queue", claim), pytest.raises(approval.RewriteRefused):
+        await _verify(_answer(status="pending"))
+    claim.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_an_unclaimable_approval_refuses_503() -> None:
+@pytest.mark.parametrize("claim", [_answer(500), _answer(403), ApprovalRefused(503, "not reached")])
+async def test_an_unclaimable_approval_refuses_503(claim: object) -> None:
     with pytest.raises(approval.RewriteRefused) as refused:
-        await _verify(_answer(), claim=_answer(500))
-    assert refused.value.status_code == 503
+        await _verify(_answer(), claim=claim)
+    assert (refused.value.status_code, refused.value.reason) == (503, "the approval could not be claimed")

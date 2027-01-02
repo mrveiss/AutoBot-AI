@@ -34,6 +34,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_constants import QueryDefaults
 from constants.rag_graph_constants import RAG_GRAPH_TRAVERSAL_DEPTH, RAG_RELATION_DEPTH
+from knowledge.change_events import ADDED, REMOVED, note_fact_relation_change
 from knowledge.fact_delete import FACT_NOT_FOUND
 
 logger = get_logger(__name__)
@@ -156,6 +157,7 @@ class RelationsMixin:
         pipe.rpush(out_key, json.dumps(out_entry))
         pipe.rpush(in_key, json.dumps(in_entry))
         await pipe.execute()
+        note_fact_relation_change(source_fact_id, relation_type, target_fact_id, ADDED)
 
         logger.info(
             "KB relation created: %s --[%s]--> %s",
@@ -210,6 +212,8 @@ class RelationsMixin:
                 "success": False,
                 "message": "No matching relation found",
             }
+        named = canonical_relation_type(relation_type) if relation_type else "*"  # as the graph shows it
+        note_fact_relation_change(source_fact_id, named, target_fact_id, REMOVED)
         return {"success": True, "removed": removed}
 
     async def get_fact_relations(

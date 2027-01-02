@@ -34,6 +34,7 @@ from autobot_shared.user_management.revocation_outcome import (
     MEMBERSHIP_INCOMPLETE_MESSAGE,
     REVOCATION_INCOMPLETE_MESSAGE,
 )
+from autobot_shared.user_management.user_service_errors import DuplicateUserError
 from testkit.fake_async_session import FakeAsyncSession
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -409,3 +410,46 @@ async def test_deprovisioning_answers_a_scim_503_when_the_membership_bump_fails_
     assert response.status_code == 503
     assert response.json()["detail"]["detail"] == MEMBERSHIP_INCOMPLETE_MESSAGE
     assert user.is_active is False and session.commits == 1
+
+
+def _pair(field):
+    async def conflict(self, *_args, **_changes):
+        raise DuplicateUserError(f"{field} matches several accounts", field=field)
+
+    return conflict
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("lookup", "expression", "field"),
+    [
+        ("get_user_by_username", 'userName eq "BOB"', "username"),
+        ("get_user_by_email", 'emails.value eq "BOB@x.io"', "email"),
+    ],
+)
+async def test_a_filter_that_matches_a_case_variant_pair_is_a_scim_409(monkeypatch, lookup, expression, field):
+    """#22504: the IdP is told of the conflict in the SCIM error shape, and no account is named in the answer."""
+    _session, transport = _client(_user(), monkeypatch)
+    monkeypatch.setattr(scim.UserService, lookup, _pair(field))
+
+    response = await _call(transport, "GET", "/scim/v2/Users", params={"filter": expression})
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == {
+        "schemas": [provisioning.SCIM_ERROR_SCHEMA],
+        "detail": f"More than one account would match this {field}",
+        "status": "409",
+        "scimType": "uniqueness",
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_put_that_would_make_a_pair_is_a_scim_409_that_commits_nothing(store, monkeypatch):
+    """#22504"""
+    session, transport = _client(user := _user(), monkeypatch)
+    monkeypatch.setattr(scim.UserService, "update_user", _pair("email"))
+
+    response = await _call(transport, "PUT", f"/scim/v2/Users/{user.id}", json=_put_inactive())
+
+    assert response.status_code == 409 and response.json()["detail"]["scimType"] == "uniqueness"
+    assert session.commits == 0 and store.tries == []

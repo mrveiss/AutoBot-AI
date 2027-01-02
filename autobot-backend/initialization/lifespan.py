@@ -269,7 +269,7 @@ async def _check_env_drift() -> None:
         from autobot_shared.env_drift_detector import check_env_drift
 
         # #12782: pass this backend's OWN .env; the detector's walk-up guess misses it in the
-        # deployed layout (<root>/autobot-backend/.env) and reports every SSOT key drifted.
+        # deployed layout (<root>/autobot-backend/.env) and compares some other file.
         # parents[1] is the backend root in BOTH layouts (<backend-root>/initialization/lifespan.py).
         backend_env = Path(__file__).resolve().parents[1] / ".env"
         report = check_env_drift(str(backend_env))
@@ -281,10 +281,8 @@ async def _check_env_drift() -> None:
                 report.summary(),
             )
         else:
-            logger.info(
-                "env drift check passed: all %d SSOT keys present in .env",
-                len(report.ssot_keys),
-            )
+            # The detector has already logged the counts.
+            logger.info("env drift check passed: no required key missing, no unknown key")
     except Exception as exc:
         logger.warning("env drift check failed (non-critical): %s", exc)
     if report is not None:
@@ -2190,12 +2188,10 @@ def create_lifespan_manager():
         configure_logging()
         logger.info("🚀 AutoBot Backend starting up...")
 
-        # #13738: the interpreter floor and free-disk gate ran nowhere. The
-        # floor is load-bearing — autobot_shared/poll_loop_scheduler.py calls
-        # asyncio.Task.cancelling() with no fallback, so below it every LLC
-        # poll loop dies after one tick with an AttributeError nothing
-        # retrieves (#13727). This is the first thing after logging so the
-        # failure is legible: refusing to boot beats degrading silently.
+        # #13738: the interpreter floor and free-disk gate ran nowhere. The floor is load-bearing —
+        # autobot_shared/poll_loop_scheduler.py calls asyncio.Task.cancelling() with no fallback, so below it every
+        # LLC poll loop dies after one tick with an AttributeError nothing retrieves (#13727). This is the first
+        # thing after logging so the failure is legible: refusing to boot beats degrading silently.
         from startup_validator import enforce_system_requirements
 
         enforce_system_requirements()
@@ -2208,8 +2204,7 @@ def create_lifespan_manager():
 
         verify_integrity_at_startup()
 
-        # Create bounded thread pool executor to prevent thread explosion
-        # This replaces the default unbounded asyncio executor
+        # A bounded thread pool replaces asyncio's unbounded default, to prevent thread explosion
         _executor = ThreadPoolExecutor(max_workers=MAX_WORKER_THREADS, thread_name_prefix="autobot_worker")
         loop = asyncio.get_running_loop()
         loop.set_default_executor(_executor)
@@ -2219,6 +2214,9 @@ def create_lifespan_manager():
         from initialization.main_loop import register_main_loops
 
         register_main_loops(asyncio.get_running_loop())
+        from live_event_manager import get_live_event_manager
+
+        get_live_event_manager().relay.start()  # hear the other processes' live events (#24508); shutdown stops it
 
         # Phase 1: Critical initialization (BLOCKING)
         await initialize_critical_services(app)

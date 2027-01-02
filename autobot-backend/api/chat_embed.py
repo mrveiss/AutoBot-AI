@@ -39,6 +39,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.proxy_utils import get_client_ip
 from autobot_shared.rate_limiter import RateLimiter
 from autobot_shared.ssot_constants import CategoryDefaults
+from chat_command_gate import commands_refused
 from security.chat_message_safety import scan_chat_message
 
 logger = get_logger(__name__)
@@ -209,6 +210,13 @@ async def embed_message(
     message = body.message.strip()
     if not message:
         return JSONResponse({"content": ""}, status_code=200)
+
+    if refused := commands_refused(message):  # #24482: the widget's sender is not signed in
+        if "text/event-stream" in accept:
+            events = [f"data: {json.dumps({'content': refused})}\n\n", "data: [DONE]\n\n"]
+            headers = {"Access-Control-Allow-Origin": acao}
+            return StreamingResponse(iter(events), media_type="text/event-stream", headers=headers)
+        return JSONResponse({"content": refused}, headers={"Access-Control-Allow-Origin": acao})
 
     # #19786: this unauthenticated route is a chat entry point like the ones in api/chat.py. The scan
     # sits before the branch, so no path reaches the model with the raw message.

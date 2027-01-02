@@ -13,6 +13,7 @@ import logging
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.auth.permissions import Permission
@@ -25,7 +26,7 @@ from autobot_shared.user_management.revocation_outcome import (
 )
 from autobot_shared.user_management.user_service_errors import DuplicateUserError, UserNotFoundError
 from services.auth import require_permission
-from user_management.database import get_autobot_db
+from user_management.database import get_autobot_db, reraise_database_fault
 from user_management.schemas.user import (
     PasswordChange,
     UserCreate,
@@ -38,6 +39,24 @@ from user_management.services.autobot_database_user_service import AutobotDataba
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/autobot-users", tags=["autobot-users"])
+
+
+class AutobotUserListResponse(UserListResponse):
+    """A page of AutoBot users, and how many stored on that page could not be read."""
+
+    unreadable: int = 0
+
+
+def _readable_users(users: list) -> list[UserResponse]:
+    """The users that can be shown. One with a damaged record is left out and logged, and hides no other."""
+    readable = []
+    for user in users:
+        try:
+            readable.append(UserResponse.model_validate(user))
+        except ValidationError as exc:
+            fields = sorted({str(error["loc"][0]) for error in exc.errors() if error["loc"]})
+            logger.error("AutoBot user %s cannot be read: %s", user.id, ", ".join(fields))
+    return readable
 
 
 @router.post("", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
@@ -59,31 +78,30 @@ async def create_autobot_user(
             display_name=user_data.display_name,
             role_ids=user_data.role_ids,
         )
-        return UserResponse.model_validate(user)
     except Exception as e:
+        reraise_database_fault(e)
         logger.error("Failed to create AutoBot user: %s", e)
         raise fixed_refusal(status.HTTP_400_BAD_REQUEST) from e
+    return UserResponse.model_validate(user)
 
 
-@router.get("", response_model=UserListResponse)
+@router.get("", response_model=AutobotUserListResponse)
 async def list_autobot_users(
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=1000),
     search: str = Query(None),
     current_user: dict = Depends(require_permission(Permission.ADMIN_USERS_WRITE)),
     db: AsyncSession = Depends(get_autobot_db),
-) -> UserListResponse:
+) -> AutobotUserListResponse:
     """List AutoBot application users with pagination and search."""
     logger.info("Listing AutoBot users (skip=%d, limit=%d, search=%s)", skip, limit, search)
     context = TenantContext(is_platform_admin=True)
     user_service = AutobotDatabaseUserService(db, context)
 
     users, total = await user_service.list_users(limit=limit, offset=skip, search=search)
-    return UserListResponse(
-        users=[UserResponse.model_validate(user) for user in users],
-        total=total,
-        limit=limit,
-        offset=skip,
+    readable = _readable_users(users)
+    return AutobotUserListResponse(
+        users=readable, total=total, limit=limit, offset=skip, unreadable=len(users) - len(readable)
     )
 
 
@@ -164,6 +182,7 @@ async def delete_autobot_user(
     except last_platform_admin.LastPlatformAdminError as exc:  # #21018: before the catch-all, which answers 404
         raise await last_platform_admin.refuse_last_platform_admin(db, exc) from exc
     except Exception as e:
+        reraise_database_fault(e)
         logger.error("Failed to delete AutoBot user: %s", e)
         raise fixed_refusal(status.HTTP_404_NOT_FOUND) from e
 

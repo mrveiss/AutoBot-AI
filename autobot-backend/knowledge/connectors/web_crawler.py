@@ -387,6 +387,8 @@ class WebCrawlerConnector(CheckedPageText, AbstractConnector):
             result.status = "success" if not result.errors else "partial"
             if result.status == "success":
                 await self._clear_checkpoint()
+            else:
+                await self._forget_versionless()  # only a cut-off run is resumed (#24392)
             self.logger.info(
                 "WebCrawlerConnector sync complete: %d pages fetched, %d ingested, %d errors",
                 len(fetched),
@@ -397,6 +399,7 @@ class WebCrawlerConnector(CheckedPageText, AbstractConnector):
             self.logger.error("WebCrawlerConnector sync failed: %s", exc)
             result.errors.append(str(exc))
             result.status = "failed"
+            await self._forget_versionless()
         finally:
             result.completed_at = _dt.utcnow()
         return result

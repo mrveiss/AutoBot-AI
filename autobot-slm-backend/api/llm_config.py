@@ -290,7 +290,9 @@ async def _delete_dropped_keys(
         removed = [await delete_provider_vault_row(n, e, actor=actor, db=db) for n, e in dropped]
         for (name, entry), row_removed in zip(dropped, removed):
             found: list[uuid.UUID] = []
-            await delete_provider_legacy_copy(name, entry, vault_row_removed=row_removed, actor=actor, deferred=found)
+            await delete_provider_legacy_copy(
+                name, entry, vault_row_removed=row_removed, actor=actor, db=db, deferred=found
+            )
             copies.extend((name, copy_id) for copy_id in found)
     except (SlmVaultError, VaultClientError) as exc:
         logger.error("LLM config save: removing a dropped provider's key failed: %s", type(exc).__name__)

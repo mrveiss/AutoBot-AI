@@ -355,6 +355,8 @@ def test_the_vault_import_proposal_route_is_pending_and_copies_nothing(import_ru
     assert approval.status == "pending" and approval.approval_type == "destructive_action"
     assert approval.context == {"action": "connector_vault_import", "scope": "legacy_credential_store"}
     assert "deleted" in approval.description and import_runs == [], "proposing copies nothing (#17038)"
+    assert approval.title == "Copy unexpired connector credentials into the vault"
+    assert "connector credentials that have not expired" in approval.description, "what the import takes (#22647)"
 
 
 @pytest.mark.asyncio
@@ -403,12 +405,13 @@ async def test_a_second_vault_import_proposal_returns_the_pending_one(import_run
 async def test_the_import_reports_counts_only_and_never_a_failure_detail(monkeypatch):
     from types import SimpleNamespace
 
-    committed = []
+    committed, asked = [], {}
 
     async def _commit():
         committed.append(True)
 
     async def _importer(session, **kwargs):
+        asked.update(kwargs)
         return SimpleNamespace(imported=1, skipped_existing=2, failed=["row-9: decrypt failed (secret-detail)"])
 
     monkeypatch.setattr("autobot_shared.secrets_envelope.load_root_key", lambda: b"k")
@@ -418,6 +421,7 @@ async def test_the_import_reports_counts_only_and_never_a_failure_detail(monkeyp
     )
     done, reason = await vault_import.import_legacy_credentials(SimpleNamespace(commit=_commit))
     assert done is False and reason == "1 added, 2 already in the vault, 1 failed" and committed == [True]
+    assert asked["name_prefix"] == "connector:"  # #22647: no other kind of legacy secret is copied
 
 
 @pytest.mark.asyncio

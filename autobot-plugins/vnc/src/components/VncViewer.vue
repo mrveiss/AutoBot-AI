@@ -18,6 +18,9 @@
       </div>
     </div>
 
+    <!-- The app's own drawing of the desktop (#22144) -->
+    <slot v-else-if="$slots.screen" name="screen" />
+
     <!-- External host (no embed proxy) -->
     <div v-else-if="!canEmbed" class="vnc-state-overlay">
       <svg class="vnc-idle-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">

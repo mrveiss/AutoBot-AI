@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock, Mock
 from fastapi import HTTPException
 
 from api import advanced_control as control_api
+from api import desktop_page_availability
 from tests._behaviour_app import behaviour_client, build_app
 
 #: Where the advanced-control router is mounted in these tests.
@@ -90,6 +91,7 @@ def install_advanced_control_doubles(monkeypatch) -> SimpleNamespace:
     monkeypatch.setattr(control_api, "get_takeover_manager", lambda: ns.takeover)
     monkeypatch.setattr(control_api, "get_task_tracker", lambda: tracker)
     monkeypatch.setattr(control_api, "execute_emergency_stop", ns.emergency)
+    monkeypatch.setattr(desktop_page_availability, "probe_vnc_status", AsyncMock(return_value={"accessible": True}))
     return ns
 
 

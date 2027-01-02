@@ -11,20 +11,19 @@ assert against inert mock chains instead of the real ORM/schema contracts
 (tests/services/test_node_ansible_target_11717.py, #11224/#11478), this module
 swaps in the REAL sqlalchemy + models modules at import time, binds what it
 needs, then restores the stubs so sibling test files are unaffected.  The
-swap is re-activated around runtime work (in-memory engine creation,
-``api.nodes`` import) via ``real_modules_swapped`` — SQLAlchemy lazy-loads
+swap is re-activated around runtime work (in-memory engine creation)
+through ``real_modules_swapped`` — SQLAlchemy lazy-loads
 dialect machinery through ``sys.modules`` at ``create_engine()`` time, which
 would otherwise resolve into the restored MagicMock stubs.
 """
 
-import importlib
 import sys
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "api"))
-from _real_orm_import import build_real_modules, real_modules_swapped  # noqa: E402
+from _real_orm_import import build_real_modules, import_modules_with_real_orm, real_modules_swapped  # noqa: E402
 
 _REAL_MODULES = build_real_modules(("models.database", "models.schemas"))
 _real_md = _REAL_MODULES["models.database"]
@@ -297,14 +296,10 @@ class TestHasFailedAutobotService:
         """Import and call the function under test.
 
         api/nodes.py imports sqlalchemy.exc and models.schemas at module
-        scope; import it inside the real-module swap so those resolve to the
-        real packages instead of the root-conftest MagicMock stubs (#11737).
+        scope; import it against the real packages instead of the root-conftest
+        MagicMock stubs (#11737), leaving nothing in sys.modules (#23158).
         """
-        with real_modules_swapped(_REAL_MODULES):
-            try:
-                module = importlib.import_module("api.nodes")
-            finally:
-                sys.modules.pop("services.node_events", None)  # do not leak real-model binding (#17856)
+        (module,) = import_modules_with_real_orm(("api.nodes",))
         return module._has_failed_autobot_service(extra_data)
 
     def test_returns_false_when_extra_data_is_none(self):

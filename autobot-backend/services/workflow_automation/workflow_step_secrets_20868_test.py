@@ -25,7 +25,7 @@ def service(monkeypatch):
     """A real service whose store holds one secret, and the store handle to change it."""
     store = {"TOKEN": _VALUE}
     svc = WorkflowSecretService(secrets_service=SimpleNamespace())
-    monkeypatch.setattr(svc, "get_secret_value", lambda name, owner: store.get(name))
+    monkeypatch.setattr(svc, "get_secret_value", lambda name, owner, _workflow: store.get(name))
     monkeypatch.setattr(command_step, "get_workflow_secret_service", lambda: svc)
     monkeypatch.setattr(executor, "get_workflow_secret_service", lambda: svc)
     return svc, store

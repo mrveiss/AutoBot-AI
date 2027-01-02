@@ -139,13 +139,13 @@ def _line(rendered: str, name: str) -> str:
 
 def test_the_rendered_env_names_the_llm_node_on_a_split_install() -> None:
     rendered = _full_backend_env(backend_ollama_host=_LLM, backend_ollama_port=11434)
-    assert _line(rendered, "AUTOBOT_LLM_ENDPOINT") == f"AUTOBOT_LLM_ENDPOINT=http://{_LLM}:11434"
+    assert _line(rendered, "AUTOBOT_CHAT_ENDPOINT") == f"AUTOBOT_CHAT_ENDPOINT=http://{_LLM}:11434"
     assert _line(rendered, "AUTOBOT_OLLAMA_HOST") == f"AUTOBOT_OLLAMA_HOST={_LLM}"
 
 
 def test_the_rendered_env_stays_on_loopback_on_a_single_node() -> None:
     rendered = _full_backend_env()
-    assert _line(rendered, "AUTOBOT_LLM_ENDPOINT") == "AUTOBOT_LLM_ENDPOINT=http://127.0.0.1:11434"
+    assert _line(rendered, "AUTOBOT_CHAT_ENDPOINT") == "AUTOBOT_CHAT_ENDPOINT=http://127.0.0.1:11434"
     assert _line(rendered, "AUTOBOT_OLLAMA_HOST") == "AUTOBOT_OLLAMA_HOST=127.0.0.1"
     assert "AUTOBOT_OLLAMA_ENDPOINT=" not in rendered
 
@@ -165,7 +165,7 @@ def test_the_rendered_env_stays_on_loopback_on_a_single_node() -> None:
 def test_only_the_endpoint_set_names_one_server(endpoint: str, host: str, port: str) -> None:
     """#24268: the endpoint was written beside a loopback ``AUTOBOT_OLLAMA_HOST``, which the backend dialled."""
     rendered = _full_backend_env(backend_llm_endpoint=endpoint)
-    assert _line(rendered, "AUTOBOT_LLM_ENDPOINT") == f"AUTOBOT_LLM_ENDPOINT={endpoint}"
+    assert _line(rendered, "AUTOBOT_CHAT_ENDPOINT") == f"AUTOBOT_CHAT_ENDPOINT={endpoint}"
     assert _line(rendered, "AUTOBOT_OLLAMA_ENDPOINT") == f"AUTOBOT_OLLAMA_ENDPOINT={endpoint}"
     assert _line(rendered, "AUTOBOT_OLLAMA_HOST") == f"AUTOBOT_OLLAMA_HOST={host}"
     assert _line(rendered, "AUTOBOT_OLLAMA_PORT") == f"AUTOBOT_OLLAMA_PORT={port}"

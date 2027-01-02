@@ -71,7 +71,7 @@ const emit = defineEmits<{
   reject: [id: string]
 }>()
 
-const trustLevels = ref<Record<string, string>>({})
+const trustLevels = ref<Record<string, string>>(Object.create(null))
 
 function handleApprove(id: string): void {
   emit('approve', id, ownValue(trustLevels.value, id, 'monitored'))

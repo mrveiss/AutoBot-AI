@@ -128,6 +128,7 @@ function findingLines(rows: FindingRow[]): string {
 
 function findingsListMd(run: FindingsRun): string {
   let md = `## ${t(LIST_LABEL[run.list])}\n\n${runLines(run.source_id, run.ran_at)}`
+  if (run.file) md += `- **${x('scannedFile')}:** ${cell(run.file)}\n`
   if (run.files_analyzed !== undefined) md += `- **${x('filesAnalyzed')}:** ${run.files_analyzed}\n`
   if (run.failed) {
     md += `\n**${x('runFailed')}**\n\n`

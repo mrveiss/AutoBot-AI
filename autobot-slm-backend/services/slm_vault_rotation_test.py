@@ -277,7 +277,7 @@ def test_a_writer_that_read_no_marker_commits_before_the_marker_can_and_is_rewra
     audit = vault.module._audit
 
     async def paused_audit(*args, **kwargs):
-        if args[1] == vault.module.OP_REWRAP:  # the rewrap's own audit passes through: only the writer pauses
+        if args[2] == vault.module.OP_REWRAP:  # the rewrap's own audit passes through: only the writer pauses
             return await audit(*args, **kwargs)
         events.append("writer read no marker")
         await gate.wait()  # the writer is between its marker read and its commit

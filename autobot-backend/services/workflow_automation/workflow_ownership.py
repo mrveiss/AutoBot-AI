@@ -16,6 +16,8 @@ used by both the recording paths and the checking paths, rather than each site
 picking its own claim out of the user dict.
 """
 
+from types import SimpleNamespace
+
 from fastapi import HTTPException
 
 from autobot_shared.auth.permissions import is_admin_role
@@ -64,6 +66,21 @@ def require_owner_or_admin(workflow, user: dict | None) -> None:
     raise HTTPException(status_code=403, detail="Not authorized for this workflow")
 
 
+def _stored_workflow(manager, workflow_id: str):
+    """The active or completed workflow of that id, or ``None``."""
+    return manager.active_workflows.get(workflow_id) or manager.completed_workflows.get(workflow_id)
+
+
+def holds_workflow(manager, workflow_id: str) -> bool:
+    """Whether *manager* has the workflow, active or completed."""
+    return _stored_workflow(manager, workflow_id) is not None
+
+
+def recorded_owner(manager, workflow_id: str) -> str | None:
+    """The owner the stored workflow records; ``None`` (nobody) when it has none or is not stored."""
+    return getattr(_stored_workflow(manager, workflow_id), "owner_id", None) or None
+
+
 def find_workflow(manager, workflow_id: str, user: dict | None = None):
     """Look up a workflow in the active or completed store, ownership-checked.
 
@@ -72,9 +89,33 @@ def find_workflow(manager, workflow_id: str, user: dict | None = None):
     ownership rule has one implementation (#17014); passing ``user=None`` keeps the
     lookup-only behaviour for internal callers that have already authorised.
     """
-    workflow = manager.active_workflows.get(workflow_id) or manager.completed_workflows.get(workflow_id)
+    workflow = _stored_workflow(manager, workflow_id)
     if workflow is None:
         raise HTTPException(status_code=404, detail=ERR_WORKFLOW_NOT_FOUND)
     if user is not None:
         require_owner_or_admin(workflow, user)
     return workflow
+
+
+def may_watch_workflow(manager, workflow_id: str, socket_user: dict) -> bool | None:
+    """Whether *socket_user* may follow the live channel of a workflow *manager* holds (#24500).
+
+    The rule is :func:`is_owner_or_admin`, the one the status routes apply. ``None`` means there is no
+    manager or it does not hold the workflow, so this rule has nothing to say about the id.
+
+    A WebSocket principal carries ``sub`` only when the token does. The HTTP principal falls back to the
+    username (``AuthenticationMiddleware._extract_user_from_jwt``), and the same fallback is applied here,
+    so one token names the same owner on both transports.
+    """
+    if manager is None:
+        return None
+    workflow = _stored_workflow(manager, workflow_id)
+    if workflow is None:
+        return None
+    return may_watch_owned(workflow.owner_id, socket_user)
+
+
+def may_watch_owned(owner_id: str | None, socket_user: dict) -> bool:
+    """:func:`may_watch_workflow`'s rule, for a process that knows a workflow's owner but not the workflow."""
+    subject = socket_user.get("sub") or socket_user.get("username")
+    return is_owner_or_admin(SimpleNamespace(owner_id=owner_id), {**socket_user, "sub": subject})

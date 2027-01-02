@@ -38,6 +38,7 @@ describe("ds-status-colour-text (#24016)", () => {
     ["a declaration after a comment", "/* saved */ color: var(--color-success);"],
     ["an arbitrary value of the older name", "text-(--success-color)"],
     ["an arbitrary value with its type, once", "text-[color:var(--aui-color-info)]"],
+    ["a declaration after a string that opens a comment", "g = 'src /*.vue';\ncolor: var(--color-info);\n/* end */"],
   ])("TRIPS on %s", (_name, text) => {
     expect(count(text)).toBe(1);
   });

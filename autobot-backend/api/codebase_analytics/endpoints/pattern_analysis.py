@@ -31,6 +31,7 @@ from constants.threshold_constants import QueryDefaults
 from constants.ttl_constants import TIMEOUT_TASK_ANALYSIS, TTL_24_HOURS
 from tasks.analytics_tasks import run_pattern_analysis, run_pattern_summary_analysis
 from utils.celery_task_status import celery_result_to_status, store_latest_task_id
+from utils.last_analysis_results import covers_whole_source
 
 from ..code_graph_queries import find_similar_code
 from .shared import scan_path_in_source, tag_source
@@ -107,19 +108,18 @@ async def _clear_checkpoint(task_id: str) -> None:
 @bounded(60.0)
 async def start_pattern_analysis(request: PatternAnalysisRequest, http_request: Request) -> PatternAnalysisStatus:
     """Enqueue code pattern analysis as a Celery task (GH#6505, GH#8436)."""
-    # #12375: source_id arrives in the request BODY here, so the router-level
-    # require_source_access dependency (which reads path/query params only)
-    # cannot gate it. Authorize the caller against it in-handler, mirroring the
-    # index endpoint, so one admin cannot scope a task to another's private source.
+    # #12375: source_id is in the BODY, which the router's require_source_access does not read, so the
+    # caller is authorized against it here, as the index endpoint does.
     from .shared import authorize_source_access  # noqa: PLC0415
 
     user = await get_current_user(http_request)
     await authorize_source_access(request.source_id, user)
 
-    # The task reads an absolute directory; the API takes one relative to the source.
-    scan_path = await scan_path_in_source(request.source_id, request.path)
-    celery_result = run_pattern_analysis.delay({**request.model_dump(), "path": scan_path})
-    await store_latest_task_id(source_scoped_prefix(_REDIS_PREFIX, request.source_id), celery_result.id)
+    data = {**request.model_dump(), "path": await scan_path_in_source(request.source_id, request.path)}
+    whole = await covers_whole_source(data, data["path"], await scan_path_in_source(request.source_id, None))
+    celery_result = run_pattern_analysis.delay(data)  # ``path`` is absolute here; the API takes a relative one
+    if whole:  # only such a run is named to a page that is opened later (#20491)
+        await store_latest_task_id(source_scoped_prefix(_REDIS_PREFIX, request.source_id), celery_result.id)
     return PatternAnalysisStatus(task_id=celery_result.id, status="pending", progress=0.0)
 
 

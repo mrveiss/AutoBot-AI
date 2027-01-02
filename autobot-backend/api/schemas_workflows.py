@@ -1389,13 +1389,6 @@ class WorkflowAuditLogEntry(BaseModel):
 _WORKFLOW_SECRET_NAME_RE = re.compile(r"^[a-zA-Z0-9_\-\.]+$")
 
 
-def _validate_workflow_secret_name(name: str) -> str:
-    """Reject names containing characters outside the safe set. Issue #2153."""
-    if not _WORKFLOW_SECRET_NAME_RE.match(name):
-        raise ValueError("Secret name must contain only alphanumeric characters, " "underscores, hyphens, and dots")
-    return name
-
-
 class WorkflowSecretCreateRequest(BaseModel):
     """Request body for creating a workflow secret. Issue #2303: owner_id derived from auth."""
 
@@ -1408,8 +1401,10 @@ class WorkflowSecretCreateRequest(BaseModel):
     @field_validator("name")
     @classmethod
     def validate_name(cls, v: str) -> str:
-        """Reject unsafe characters in the secret name."""
-        return _validate_workflow_secret_name(v)
+        """Reject names containing characters outside the safe set. Issue #2153."""
+        if not _WORKFLOW_SECRET_NAME_RE.match(v):
+            raise ValueError("Secret name must contain only alphanumeric characters, underscores, hyphens, and dots")
+        return v
 
 
 class WorkflowSecretUpdateRequest(BaseModel):
@@ -1425,6 +1420,7 @@ class WorkflowSecretMetadata(BaseModel):
     name: str
     secret_type: str
     scope: str
+    workflow_id: str | None = None
     created_at: str | None = None
     updated_at: str | None = None
     description: str | None = None
@@ -2227,7 +2223,7 @@ class WorkflowRequest(BaseModel):
     goal: str
     strategy: str | None = None
     context: dict | None = None
-    max_parallel_tasks: int | None = 5
+    max_parallel_tasks: int | None = Field(default=None, ge=1)  # this run's own (#24510)
 
 
 class AgentRecommendationRequest(BaseModel):

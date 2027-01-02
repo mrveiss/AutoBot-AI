@@ -10,13 +10,14 @@ import { describe, it, expect } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import DeclarationsSection from '../DeclarationsSection.vue'
+import { DECLARATION_TYPES, useDeclarationPages, type DeclarationType } from '@/composables/analytics/useDeclarationPages'
 
 interface Declaration {
   name: string
   file_path: string
   line_number: number
   is_exported: boolean
-  declaration_type?: string
+  type: DeclarationType
 }
 
 const i18n = createI18n({
@@ -34,6 +35,7 @@ const i18n = createI18n({
           title: 'Declarations',
           total: 'Total',
           exported: 'exported',
+          exporting: 'Reading the whole list',
           emptyMessage: 'No declarations detected',
           types: {
             function: 'Functions',
@@ -57,9 +59,24 @@ const i18n = createI18n({
   },
 })
 
-const mountSection = (declarations: Declaration[] = [], loading = false) =>
+/** A pages object that holds `declarations`; without a source it requests nothing. */
+const pagesOf = (declarations: Declaration[], totals: Partial<Record<DeclarationType, number>> = {}) => {
+  const pages = useDeclarationPages(() => '')
+  const held = (type: DeclarationType) => declarations.filter((d) => d.type === type)
+  const count = (type: DeclarationType) => (type in totals ? Number(totals[type]) : held(type).length)
+  for (const type of DECLARATION_TYPES) Object.assign(pages.groups[type], { rows: held(type), loaded: true })
+  pages.totals.value = {
+    total: DECLARATION_TYPES.reduce((sum, type) => sum + count(type), 0),
+    functions: count('function'),
+    classes: count('class'),
+    variables: count('variable'),
+  }
+  return pages
+}
+
+const mountSection = (declarations: Declaration[] = [], loading = false, pages = pagesOf(declarations)) =>
   mount(DeclarationsSection, {
-    props: { declarations, loading },
+    props: { pages, loading },
     global: {
       plugins: [i18n],
       stubs: { EmptyState: { template: '<div class="empty-state" />' } },
@@ -71,7 +88,7 @@ const makeDecl = (overrides: Partial<Declaration> = {}): Declaration => ({
   file_path: 'src/x.ts',
   line_number: 10,
   is_exported: false,
-  declaration_type: 'function',
+  type: 'function',
   ...overrides,
 })
 
@@ -83,18 +100,16 @@ describe('DeclarationsSection (#5369)', () => {
       expect(w.find('.section-content').exists()).toBe(false)
     })
 
-    it('renders spinner when loading=true', () => {
+    it('renders the loading state when loading with no declarations', () => {
       const w = mountSection([], true)
-      expect(w.find('.section-loading').exists()).toBe(true)
-      expect(w.find('.empty-state').exists()).toBe(false)
-      // Icon.vue renders an SVG with `icon-spin` (no FontAwesome classes)
-      expect(w.find('.icon-spin').exists()).toBe(true)
+      expect(w.find('[data-testid="section-loading"]').exists()).toBe(true)
+      expect(w.find('.section-content').exists()).toBe(false)
     })
 
-    it('renders spinner (not empty-state) with declarations when loading=true', () => {
+    it('keeps the declarations on screen while they load again', () => {
       const w = mountSection([makeDecl()], true)
-      expect(w.find('.section-loading').exists()).toBe(true)
-      expect(w.find('.section-content').exists()).toBe(false)
+      expect(w.find('.section-content').exists()).toBe(true)
+      expect(w.find('[data-testid="section-loading"]').exists()).toBe(false)
     })
 
     it('renders summary cards + accordion when populated', () => {
@@ -105,12 +120,12 @@ describe('DeclarationsSection (#5369)', () => {
   })
 
   describe('type grouping', () => {
-    it('creates one summary card per distinct declaration_type', () => {
+    it('creates one summary card per type that has declarations', () => {
       const items = [
-        makeDecl({ declaration_type: 'function', name: 'f1' }),
-        makeDecl({ declaration_type: 'function', name: 'f2' }),
-        makeDecl({ declaration_type: 'class', name: 'C1' }),
-        makeDecl({ declaration_type: 'variable', name: 'v1' }),
+        makeDecl({ type: 'function', name: 'f1' }),
+        makeDecl({ type: 'function', name: 'f2' }),
+        makeDecl({ type: 'class', name: 'C1' }),
+        makeDecl({ type: 'variable', name: 'v1' }),
       ]
       const w = mountSection(items)
       // Total card + 3 type cards = 4
@@ -119,18 +134,33 @@ describe('DeclarationsSection (#5369)', () => {
 
     it('totals to the full declaration count', () => {
       const items = [
-        makeDecl({ declaration_type: 'function', name: 'f1' }),
-        makeDecl({ declaration_type: 'class', name: 'C1' }),
+        makeDecl({ type: 'function', name: 'f1' }),
+        makeDecl({ type: 'class', name: 'C1' }),
       ]
       const w = mountSection(items)
       expect(w.find('.summary-card.total .summary-value').text()).toBe('2')
     })
 
     it('shows exported badge when group has exported declarations', () => {
-      const items = [makeDecl({ is_exported: true, declaration_type: 'function' })]
+      const items = [makeDecl({ is_exported: true, type: 'function' })]
       const w = mountSection(items)
       // Header badge should be rendered
       expect(w.find('.export-badge').exists()).toBe(true)
+    })
+  })
+
+  describe('totals (#24627)', () => {
+    it('counts by the totals of the source, not by the rows held', () => {
+      const w = mountSection([], false, pagesOf([makeDecl()], { function: 175000, class: 3 }))
+      expect(w.find('.summary-card.total .summary-value').text()).toBe((175003).toLocaleString())
+      expect(w.findAll('.header-count')[0].text()).toBe(`(${(175000).toLocaleString()})`)
+    })
+
+    it('says no exported count for a type held in part', () => {
+      const w = mountSection([], false, pagesOf([makeDecl({ is_exported: true })], { function: 2 }))
+      const pages = w.props('pages')
+      pages.groups.function.nextOffset = 1
+      return w.vm.$nextTick().then(() => expect(w.find('.header-badges .export-badge').exists()).toBe(false))
     })
   })
 
@@ -153,7 +183,7 @@ describe('DeclarationsSection (#5369)', () => {
   describe('show more (#12741)', () => {
     it('is a button that reveals the next rows and keeps the count accurate', async () => {
       const items = Array.from({ length: 35 }, (_, i) =>
-        makeDecl({ declaration_type: 'function', name: `f${i}`, line_number: i }),
+        makeDecl({ type: 'function', name: `f${i}`, line_number: i }),
       )
       const w = mountSection(items)
       const header = w.find('.accordion-header')

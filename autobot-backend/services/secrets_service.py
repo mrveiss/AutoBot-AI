@@ -10,7 +10,7 @@ Handles secure storage, retrieval, and management of secrets with dual-scope sup
 import json
 import sqlite3
 from pathlib import Path
-from typing import Dict, List
+from typing import Callable, Dict, List
 from uuid import uuid4
 
 from cryptography.fernet import Fernet
@@ -250,16 +250,25 @@ class SecretsService:
         metadata: Dict | None = None,
         created_by: str | None = None,
         secret_id: str | None = None,
+        claim: Callable[[sqlite3.Cursor], Dict | None] | None = None,
     ) -> Metadata:
-        """Create a new secret with encryption"""
+        """Create a new secret with encryption.
+
+        *claim* runs in the same write transaction, before the insert: it raises to refuse the name, and what it
+        returns is added to the answer.
+        """
         secret_id = secret_id or str(uuid4())
         encrypted_value = self._encrypt_value(value)
         now = now_utc().isoformat()
+        claimed = None
 
         conn = sqlite3.connect(self.db_path)  # sqlite-defaults: secrets store: WAL, FK and NORMAL are unsafe
         cursor = conn.cursor()
 
         try:
+            if claim is not None:
+                cursor.execute("BEGIN IMMEDIATE")  # the write lock first, so what it reads stays true
+                claimed = claim(cursor)
             cursor.execute(
                 _INSERT_SECRET_SQL,
                 (
@@ -278,22 +287,12 @@ class SecretsService:
                 ),
             )
 
-            # Add audit log entry
             self._audit_action(cursor, secret_id, "created", created_by)
-
             conn.commit()
-
-            return self._build_secret_result(
-                secret_id,
-                name,
-                description,
-                secret_type,
-                scope,
-                chat_id,
-                now,
-                expires_at,
+            result = self._build_secret_result(
+                secret_id, name, description, secret_type, scope, chat_id, now, expires_at
             )
-
+            return {**result, **(claimed or {})}
         except sqlite3.IntegrityError:
             conn.rollback()
             raise ValueError(f"A secret with this name already exists in scope '{scope}' for chat '{chat_id}'")
@@ -487,19 +486,19 @@ class SecretsService:
         expires_at: str | None = None,
         metadata: Dict | None = None,
         updated_by: str | None = None,
+        owned_by: str | None = None,
     ) -> bool:
-        """Update an existing secret"""
+        """Update an existing secret; with *owned_by*, only while that person is its recorded owner"""
         updates, params = self._build_update_params(name, description, value, expires_at, metadata)
         if not updates:
             return False
 
-        # Add timestamp and secret_id
         updates.append("updated_at = ?")
-        params.append(now_utc().isoformat())
-        params.append(secret_id)
-
+        params += [now_utc().isoformat(), secret_id]
         query = f"UPDATE secrets SET {', '.join(updates)} WHERE id = ? AND is_active = 1"  # nosec B608  # column names
-
+        if owned_by is not None:
+            query += " AND created_by = ?"
+            params.append(owned_by)
         conn = sqlite3.connect(self.db_path)  # sqlite-defaults: secrets store: WAL, FK and NORMAL are unsafe
         cursor = conn.cursor()
 
@@ -518,29 +517,28 @@ class SecretsService:
         secret_id: str,
         hard_delete: bool = False,
         deleted_by: str | None = None,
+        owned_by: str | None = None,
     ) -> bool:
-        """Delete or deactivate a secret"""
+        """Delete or deactivate a secret; with *owned_by*, only while that person is its recorded owner"""
+        if hard_delete:
+            action, query, params = "deleted", "DELETE FROM secrets WHERE id = ?", [secret_id]
+        else:
+            action, params = "deactivated", [now_utc().isoformat(), secret_id]
+            query = "UPDATE secrets SET is_active = 0, updated_at = ? WHERE id = ? AND is_active = 1"
+        if owned_by is not None:
+            query += " AND created_by = ?"
+            params.append(owned_by)
         conn = sqlite3.connect(self.db_path)  # sqlite-defaults: secrets store: WAL, FK and NORMAL are unsafe
         cursor = conn.cursor()
-
-        if hard_delete:
-            cursor.execute("DELETE FROM secrets WHERE id = ?", (secret_id,))
-            action = "deleted"
-        else:
-            cursor.execute(
-                "UPDATE secrets SET is_active = 0, updated_at = ? WHERE id = ? AND is_active = 1",
-                (now_utc().isoformat(), secret_id),
-            ),
-            action = "deactivated"
-
-        if cursor.rowcount > 0:
+        try:
+            cursor.execute(query, params)
+            if cursor.rowcount == 0:
+                return False
             self._audit_action(cursor, secret_id, action, deleted_by)
             conn.commit()
-            conn.close()
             return True
-
-        conn.close()
-        return False
+        finally:
+            conn.close()
 
     def transfer_secret(
         self,

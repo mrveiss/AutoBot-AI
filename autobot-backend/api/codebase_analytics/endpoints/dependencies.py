@@ -31,6 +31,7 @@ from tasks.analytics_tasks import run_dependency_analysis
 from utils.cancel_tokens import new_cancel_token, raise_if_cancelled, run_cancellable
 from utils.celery_task_status import known_task_status_or_404, store_latest_task_id
 from utils.io_executor import run_in_analytics_executor
+from utils.last_analysis_results import AnalysisSection
 
 from ..import_graph import find_import_loops, iter_import_statements, read_source_tree
 from ..run_marker import read_rows_as_seen
@@ -509,7 +510,7 @@ async def get_dependencies(
 @bounded(60.0)
 async def get_cached_dependency_result(source_id: SourceIdQuery):
     """Return the latest completed dependency analysis result (#1540)."""
-    return await cached_task_result(DEPENDENCIES_TASK_PREFIX, source_id)
+    return await cached_task_result(DEPENDENCIES_TASK_PREFIX, source_id, AnalysisSection.DEPENDENCIES)
 
 
 @router.post("/analytics/dependencies/analyze")

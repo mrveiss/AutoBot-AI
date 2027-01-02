@@ -60,7 +60,7 @@ async def drop_stale_pending(session: AsyncSession, name: str, actor: str) -> bo
     if stale is None:
         return False
     await slm_vault._remove(session, stale)
-    await slm_vault._audit(pending_name(name), slm_vault.OP_DELETE, actor)
+    await slm_vault._audit(session, pending_name(name), slm_vault.OP_DELETE, actor)
     return True
 
 
@@ -106,5 +106,5 @@ async def promote_pending(
         slm_vault._seal_into(row, slm_vault._open(staged_row))
         await slm_vault._remove(session, staged_row)
         await session.flush()
-        await slm_vault._audit(name, slm_vault.OP_PROMOTE, actor)
+        await slm_vault._audit(session, name, slm_vault.OP_PROMOTE, actor)
         return row.secret_id

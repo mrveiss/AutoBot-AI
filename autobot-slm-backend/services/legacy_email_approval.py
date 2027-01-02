@@ -28,6 +28,7 @@ from autobot_shared.user_management.legacy_email_scan import (
 )
 from models.database import SlmNodeAuditLog
 from services.main_backend_client import MainBackendUnavailable, backend_url, call_main_backend
+from services.slm_approval_client import ApprovalRefused, claim_at_queue
 
 logger = get_logger(__name__)
 
@@ -100,17 +101,13 @@ def _claim_refusal(response: object) -> str:
 
 async def _claim_approval(approval_id: str) -> None:
     """Spend the approval at the backend; a 409 (already spent) or any other answer refuses the rewrite."""
-    path = APPROVAL_CLAIM_PATH_TEMPLATE.format(approval_id=approval_id)
     try:
-        await assert_egress_policy(f"{backend_url().rstrip('/')}{path}")  # #17576
-        response = await call_main_backend("POST", path.removeprefix("/api/"), service="Legacy email rewrite")
-    except (MainBackendUnavailable, EgressBlockedError) as exc:
-        logger.error("legacy email rewrite refused: the backend could not claim the approval (%s)", type(exc).__name__)
+        await claim_at_queue(REWRITE_ACTION, approval_id, {}, APPROVAL_CLAIM_PATH_TEMPLATE)
+    except ApprovalRefused as exc:
+        if exc.answer is not None and exc.answer.status_code == 409:
+            raise RewriteRefused(403, _claim_refusal(exc.answer)) from exc
+        logger.error("legacy email rewrite refused: the approval could not be claimed (%s)", exc.reason)
         raise RewriteRefused(503, "the approval could not be claimed") from exc
-    if response.status_code == 409:
-        raise RewriteRefused(403, _claim_refusal(response))
-    if response.status_code != 200:
-        raise RewriteRefused(503, "the approval could not be claimed")
 
 
 async def verify_approval(audit_db: AsyncSession, approval_id: str, user_ids: list[uuid.UUID]) -> None:

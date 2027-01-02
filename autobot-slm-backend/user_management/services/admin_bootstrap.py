@@ -13,6 +13,7 @@ hashed by ``create_user``; it is never logged.
 from __future__ import annotations
 
 import uuid
+from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,6 +24,9 @@ from autobot_shared.user_management.user_service_errors import DuplicateUserErro
 from user_management.models.role import Role
 from user_management.services.base_service import TenantContext
 from user_management.services.user_service import UserService
+
+if TYPE_CHECKING:
+    from user_management.models.user import User
 
 logger = get_logger(__name__)
 
@@ -38,6 +42,20 @@ async def admin_role_ids(session: AsyncSession) -> list[uuid.UUID]:
     result = await session.execute(select(Role.id).where(Role.name == _ADMIN_ROLE_NAME, Role.is_system.is_(True)))
     role_id = result.scalars().first()
     return [role_id] if role_id is not None else []
+
+
+async def find_startup_admin(session: AsyncSession, username: str) -> tuple[User | None, bool]:
+    """The admin named *username*, and whether the name is ambiguous: accounts that differ only in case (#22504).
+
+    An ambiguous name is logged and startup goes on. The caller then neither syncs a password nor creates an
+    admin; a person decides which account stays.
+    """
+    service = UserService(session, TenantContext(is_platform_admin=True))
+    try:
+        return await service.get_user_by_username(username), False
+    except DuplicateUserError:
+        logger.error("Several accounts match the SLM admin name %r by case and none exactly: none was used", username)
+        return None, True
 
 
 async def create_admin_user(

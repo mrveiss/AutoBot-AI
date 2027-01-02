@@ -28,7 +28,7 @@ from services.workflow_secret_service import StepSecrets
 
 from . import routes
 from .models import ActiveWorkflow, AutomationMode, WorkflowStep
-from .workflow_ownership import caller_id, is_owner_or_admin
+from .workflow_ownership import caller_id, is_owner_or_admin, recorded_owner
 from .ws_endpoint import may_control
 
 ALICE = {"username": "alice", "user_id": "u-alice", "role": "user"}
@@ -130,6 +130,13 @@ def test_unowned_workflow_is_admin_only_not_open_to_everyone():
     assert is_owner_or_admin(unowned, ALICE) is False
     assert is_owner_or_admin(unowned, BOB) is False
     assert is_owner_or_admin(unowned, ADMIN) is True
+
+
+def test_the_recorded_owner_is_the_stored_workflows_or_nobody():
+    manager = _Manager(_workflow("u-alice"))
+    assert recorded_owner(manager, "wf-1") == "u-alice"
+    manager.completed_workflows = {"wf-2": _workflow("u-bob", "wf-2"), "wf-3": _workflow("", "wf-3")}
+    assert [recorded_owner(manager, w) for w in ("wf-2", "wf-3", "wf-4")] == ["u-bob", None, None]
 
 
 def test_renamed_user_keeps_access():
@@ -292,7 +299,7 @@ def test_secret_resolution_without_an_owner_resolves_nothing(monkeypatch):
     monkeypatch.setattr(
         executor,
         "get_workflow_secret_service",
-        lambda: SimpleNamespace(resolve_secrets=lambda c, o: called.append(o) or (c, StepSecrets())),
+        lambda: SimpleNamespace(resolve_secrets=lambda c, o, _workflow: called.append(o) or (c, StepSecrets())),
     )
 
     command, injected = executor._resolve_command_secrets("echo ${secrets.TOKEN}", None)
@@ -310,7 +317,7 @@ def test_secret_resolution_with_an_owner_still_uses_it(monkeypatch):
         executor,
         "get_workflow_secret_service",
         lambda: SimpleNamespace(
-            resolve_secrets=lambda c, o: (seen.append(o), ("resolved", StepSecrets({"TOKEN": "v"})))[1]
+            resolve_secrets=lambda c, o, _workflow: (seen.append(o), ("resolved", StepSecrets({"TOKEN": "v"})))[1]
         ),
     )
 

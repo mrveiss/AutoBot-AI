@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from autobot_shared.egress_allowlist import invalidate_internal_origin_cache, register_internal_origin_provider
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.failure_description import describe_failure
+from autobot_shared.tls import fleet_ca_path, get_internal_tls_context
 from autobot_shared.vnc_relay import VNC_UPSTREAM_SCHEME, websockify_url
 from config import settings
 from models.database import Node, NodeCredential
@@ -55,15 +56,20 @@ def vnc_proxy_path(credential_id: str) -> str:
 
 
 def upstream_ssl_context() -> ssl.SSLContext:
-    """TLS policy for the node's ``--ssl-only`` websockify: the SLM's existing node-call policy.
+    """TLS policy for the node's ``--ssl-only`` websockify: verified, against the fleet's own CA.
 
-    The default context verifies the node certificate against the system trust store (which is where a
-    fleet CA is installed, or named by ``SSL_CERT_FILE``). ``SLM_VERIFY_SSL=false`` -- dev and test
-    installs with self-signed certificates only (#2852) -- turns verification off, exactly as the
-    reconciler and blue/green health checks do for the same nodes.
+    Nodes have their certificate from the fleet CA. An update puts that CA's certificate next to the node's own
+    (``place_fleet_ca.yml``) and into no system trust store, so with the default context alone every node was
+    refused and the desktop never showed. Without that file the shared context falls back to the system's
+    store. Only ``SLM_VERIFY_SSL=false`` -- dev and test installs with self-signed certificates (#2852) --
+    turns verification off, as the reconciler and blue/green health checks do for the same nodes. The shared
+    context's own ``AUTOBOT_SKIP_TLS_VERIFY`` does not apply here.
     """
-    ctx = ssl.create_default_context()
-    if not settings.verify_ssl:
+    ctx = get_internal_tls_context(ca_path=fleet_ca_path())
+    if settings.verify_ssl:
+        ctx.verify_mode = ssl.CERT_REQUIRED
+        ctx.check_hostname = True
+    else:
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
     return ctx

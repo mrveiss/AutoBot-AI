@@ -8,7 +8,7 @@
         <h2 class="page-title">{{ t('adminUsers.title') }}</h2>
         <p class="page-subtitle">{{ t('adminUsers.subtitle') }}</p>
       </div>
-      <div class="header-actions">
+      <div v-if="tab === 'users'" class="header-actions">
         <BaseButton size="sm" @click="showCreateModal = true">
           <Icon name="user-plus" />
           {{ t('adminUsers.addUser') }}
@@ -20,127 +20,133 @@
       </div>
     </div>
 
-    <div v-if="error" class="error-banner">
-      <Icon name="exclamation-circle" />
-      <span>{{ error }}</span>
-      <button class="btn-dismiss" :aria-label="$t('common.dismiss')" @click="error = null"><Icon name="times" /></button>
-    </div>
+    <BaseTabs v-model="tab" :items="tabs" :label="t('adminUsers.tabsLabel')">
+      <template #panel-users>
+        <div v-if="error" class="error-banner">
+          <Icon name="exclamation-circle" />
+          <span>{{ error }}</span>
+          <button class="btn-dismiss" :aria-label="$t('common.dismiss')" @click="error = null"><Icon name="times" /></button>
+        </div>
 
-    <!-- Search bar -->
-    <div class="search-bar">
-      <Icon name="search" class="search-icon" />
-      <input
-        v-model="searchQuery"
-        type="text"
-        class="search-input"
+        <!-- Search bar -->
+        <div class="search-bar">
+          <Icon name="search" class="search-icon" />
+          <input
+            v-model="searchQuery"
+            type="text"
+            class="search-input"
 :placeholder="t('adminUsers.searchPlaceholder')"
-        @input="debouncedSearch"
-      />
-    </div>
+            @input="debouncedSearch"
+          />
+        </div>
 
-    <!-- Users table -->
-    <div class="table-section">
-      <div v-if="loading && users.length === 0" class="loading-state">
-        <Icon name="sync-alt" :spin="true" /> {{ t('adminUsers.loading') }}
-      </div>
+        <!-- Users table -->
+        <div class="table-section">
+          <div v-if="loading && users.length === 0" class="loading-state">
+            <Icon name="sync-alt" :spin="true" /> {{ t('adminUsers.loading') }}
+          </div>
 
-      <table v-else class="data-table">
-        <thead>
-          <tr>
-            <th>{{ t('adminUsers.colUsername') }}</th>
-            <th>{{ t('adminUsers.colEmail') }}</th>
-            <th>{{ t('adminUsers.colDisplayName') }}</th>
-            <th>{{ t('adminUsers.colRole') }}</th>
-            <th v-if="canSetAdmin">{{ t('adminUsers.colAdmin') }}</th>
-            <th>{{ t('adminUsers.colVoiceBundle') }}</th>
-            <th>{{ t('adminUsers.colStatus') }}</th>
-            <th>{{ t('adminUsers.colActions') }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="user in users" :key="user.id">
-            <td class="username-cell">
-              <span class="username">{{ user.username }}</span>
-              <span v-if="user.is_platform_admin" class="badge badge-admin">{{ t('adminUsers.adminBadge') }}</span>
-            </td>
-            <td>{{ user.email }}</td>
-            <td>{{ user.display_name || t('adminUsers.displayNameNotSet') }}</td>
-            <!-- #20670: the role changes permissions only; admin status has its own control -->
-            <td><UserRoleSelect :user="user" @changed="onAccessChanged" /></td>
-            <td v-if="canSetAdmin">
-              <AdminStatusControl :user="user" :is-self="user.username === userStore.currentUser?.username" @changed="onAccessChanged" />
-            </td>
-            <td class="bundle-cell">
-              <span v-if="userBundles[user.id] !== undefined" class="badge badge-bundle">
-                {{ userBundles[user.id] ? VOICE_BUNDLE_LABELS[userBundles[user.id]!] : '—' }}
-              </span>
-              <Icon v-else name="sync-alt" :spin="true" class="bundle-loading" />
-            </td>
-            <td>
-              <span class="badge" :class="user.is_active ? 'badge-active' : 'badge-inactive'">
-                {{ user.is_active ? t('adminUsers.statusActive') : t('adminUsers.statusInactive') }}
-              </span>
-            </td>
-            <td class="actions-cell">
-              <button
-                v-if="user.is_active"
-                class="btn-icon btn-warning"
+          <table v-else class="data-table">
+            <thead>
+              <tr>
+                <th>{{ t('adminUsers.colUsername') }}</th>
+                <th>{{ t('adminUsers.colEmail') }}</th>
+                <th>{{ t('adminUsers.colDisplayName') }}</th>
+                <th>{{ t('adminUsers.colRole') }}</th>
+                <th v-if="canSetAdmin">{{ t('adminUsers.colAdmin') }}</th>
+                <th>{{ t('adminUsers.colVoiceBundle') }}</th>
+                <th>{{ t('adminUsers.colStatus') }}</th>
+                <th>{{ t('adminUsers.colActions') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="user in users" :key="user.id">
+                <td class="username-cell">
+                  <span class="username">{{ user.username }}</span>
+                  <span v-if="user.is_platform_admin" class="badge badge-admin">{{ t('adminUsers.adminBadge') }}</span>
+                </td>
+                <td>{{ user.email }}</td>
+                <td>{{ user.display_name || t('adminUsers.displayNameNotSet') }}</td>
+                <!-- #20670: the role changes permissions only; admin status has its own control -->
+                <td><UserRoleSelect :user="user" @changed="onAccessChanged" /></td>
+                <td v-if="canSetAdmin">
+                  <AdminStatusControl :user="user" :is-self="user.username === userStore.currentUser?.username" @changed="onAccessChanged" />
+                </td>
+                <td class="bundle-cell">
+                  <span v-if="userBundles[user.id] !== undefined" class="badge badge-bundle">
+                    {{ userBundles[user.id] ? VOICE_BUNDLE_LABELS[userBundles[user.id]!] : '—' }}
+                  </span>
+                  <Icon v-else name="sync-alt" :spin="true" class="bundle-loading" />
+                </td>
+                <td>
+                  <span class="badge" :class="user.is_active ? 'badge-active' : 'badge-inactive'">
+                    {{ user.is_active ? t('adminUsers.statusActive') : t('adminUsers.statusInactive') }}
+                  </span>
+                </td>
+                <td class="actions-cell">
+                  <button
+                    v-if="user.is_active"
+                    class="btn-icon btn-warning"
 :title="t('adminUsers.titleDeactivate')"
-                @click="toggleActive(user, false)"
-              >
-                <Icon name="ban" />
-              </button>
-              <button
-                v-else
-                class="btn-icon btn-success"
+                    @click="toggleActive(user, false)"
+                  >
+                    <Icon name="ban" />
+                  </button>
+                  <button
+                    v-else
+                    class="btn-icon btn-success"
 :title="t('adminUsers.titleActivate')"
-                @click="toggleActive(user, true)"
-              >
-                <Icon name="check-circle" />
-              </button>
-              <button
-                class="btn-icon btn-info"
+                    @click="toggleActive(user, true)"
+                  >
+                    <Icon name="check-circle" />
+                  </button>
+                  <button
+                    class="btn-icon btn-info"
 :title="t('adminUsers.titleAssignBundle')"
-                @click="openBundleModal(user)"
-              >
-                <Icon name="microphone" />
-              </button>
-              <button
-                class="btn-icon btn-danger"
+                    @click="openBundleModal(user)"
+                  >
+                    <Icon name="microphone" />
+                  </button>
+                  <button
+                    class="btn-icon btn-danger"
 :title="t('common.delete')"
-                @click="confirmDelete(user)"
-              >
-                <Icon name="trash" />
-              </button>
-            </td>
-          </tr>
-          <tr v-if="!loading && users.length === 0">
-            <td :colspan="canSetAdmin ? 8 : 7" class="empty-row">{{ t('adminUsers.empty') }}</td>
-          </tr>
-        </tbody>
-      </table>
+                    @click="confirmDelete(user)"
+                  >
+                    <Icon name="trash" />
+                  </button>
+                </td>
+              </tr>
+              <tr v-if="!loading && users.length === 0">
+                <td :colspan="canSetAdmin ? 8 : 7" class="empty-row">{{ t('adminUsers.empty') }}</td>
+              </tr>
+            </tbody>
+          </table>
 
-      <!-- Pagination -->
-      <div v-if="total > pageSize" class="pagination">
-        <button
-          :disabled="page === 0"
-          class="btn-page"
-          :aria-label="$t('common.previous')"
-          @click="changePage(-1)"
-        >
-          <Icon name="chevron-left" />
-        </button>
-        <span class="page-info">{{ page + 1 }} / {{ totalPages }}</span>
-        <button
-          :disabled="page >= totalPages - 1"
-          class="btn-page"
-          :aria-label="$t('common.next')"
-          @click="changePage(1)"
-        >
-          <Icon name="chevron-right" />
-        </button>
-      </div>
-    </div>
+          <!-- Pagination -->
+          <div v-if="total > pageSize" class="pagination">
+            <button
+              :disabled="page === 0"
+              class="btn-page"
+              :aria-label="$t('common.previous')"
+              @click="changePage(-1)"
+            >
+              <Icon name="chevron-left" />
+            </button>
+            <span class="page-info">{{ page + 1 }} / {{ totalPages }}</span>
+            <button
+              :disabled="page >= totalPages - 1"
+              class="btn-page"
+              :aria-label="$t('common.next')"
+              @click="changePage(1)"
+            >
+              <Icon name="chevron-right" />
+            </button>
+          </div>
+        </div>
+      </template>
+      <template #panel-organizations><OrganizationsPanel :changes="organizationChanges" /></template>
+      <template #panel-teams><TeamsPanel /></template>
+    </BaseTabs>
 
     <!-- Create User Modal -->
     <BaseModal
@@ -239,9 +245,12 @@ import { createLogger } from '@/utils/debugUtils'
 import apiClient from '@/utils/ApiClient'
 import Icon from '@/components/ui/Icon.vue'
 import AdminStatusControl from '@/components/admin/AdminStatusControl.vue'
+import OrganizationsPanel from '@/components/admin/OrganizationsPanel.vue'
+import { useOrganizationChanges } from '@/composables/useOrganizationsAdmin'
+import TeamsPanel from '@/components/admin/TeamsPanel.vue'
 import UserRoleSelect from '@/components/admin/UserRoleSelect.vue'
 import { useUserStore } from '@/stores/useUserStore'
-import { BaseModal, HttpError, BaseButton } from '@autobot/ui'
+import { BaseModal, BaseTabs, HttpError, BaseButton } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 import {
   useAdminVoiceBundle,
@@ -255,6 +264,11 @@ const logger = createLogger('AdminUsersView')
 const userStore = useUserStore()
 // The admin-status control is offered to platform admins only, the same JWT test the route applies (#20670).
 const canSetAdmin = computed(() => userStore.isAdmin)
+// Every organization and team route is for platform admins too (#22216).
+const tab = ref('users')
+const organizationChanges = useOrganizationChanges() // outlives the tab's panel
+const tabs = computed(() => (canSetAdmin.value ? ['users', 'organizations', 'teams'] : ['users'])
+  .map((value) => ({ value, label: t(`adminUsers.tabs.${value}`) })))
 
 interface UserRecord {
   id: string
@@ -272,7 +286,6 @@ interface NewUserForm {
   password: string
   display_name: string
 }
-
 
 const users = ref<UserRecord[]>([])
 const total = ref(0)
@@ -294,14 +307,18 @@ const { saving: bundleSaving, saveError: bundleError, assignBundle, getUserBundl
 const userBundles = ref<Record<string, VoiceBundleName | null | undefined>>({})
 const bundleTarget = ref<UserRecord | null>(null)
 const newBundleName = ref<VoiceBundleName | null>(null)
-// Stale-result guard: unique symbol per openBundleModal call — survives same-user reopen.
-// A string userId guard fails when the modal is closed and reopened for the same user:
-// both opens share the same id, so the stale first fetch passes the guard and overwrites
-// newBundleName with its result (coercing null to string or vice versa).
+// Stale-result guard: a new symbol for every openBundleModal call; see there.
 const bundleModalFetchToken = ref<symbol | null>(null)
 const bundleModalLoading = ref(false)
 
 const totalPages = computed(() => Math.ceil(total.value / pageSize))
+
+/** Throws what the server said when it did not accept the request. */
+async function throwIfRefused(res: Response): Promise<void> {
+  if (res.ok) return
+  const body = await res.json().catch(() => ({}))
+  throw HttpError.withDetail(res.status, res.statusText, (body as { detail?: string }).detail)
+}
 
 async function loadUsers(): Promise<void> {
   loading.value = true
@@ -315,10 +332,7 @@ async function loadUsers(): Promise<void> {
       params.set('search', searchQuery.value.trim())
     }
     const res = await apiClient.rawRequest(`/api/user-management/users?${params}`)
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}))
-      throw HttpError.withDetail(res.status, res.statusText, (body as { detail?: string }).detail)
-    }
+    await throwIfRefused(res)
     const data = await res.json() as { users: UserRecord[]; total: number }
     users.value = data.users
     total.value = data.total
@@ -351,8 +365,7 @@ function openBundleModal(user: UserRecord): void {
     bundleModalFetchToken.value = null
     return
   }
-  // Cache miss: loadUserBundles fetch is still in flight. Issue a targeted fetch so
-  // the modal shows the real current value rather than defaulting to null.
+  // Cache miss: loadUserBundles is still reading, so read this one for the modal to show the stored value.
   // Use a Symbol token (not user.id) as the stale-result guard: a string id fails
   // when the modal is closed and reopened for the same user — both calls share the
   // same id so the first fetch's result passes the guard and overwrites newBundleName.
@@ -416,13 +429,8 @@ async function onAccessChanged(failure: string | null): Promise<void> {
 async function toggleActive(user: UserRecord, activate: boolean): Promise<void> {
   const action = activate ? 'activate' : 'deactivate'
   try {
-    const res = await apiClient.rawRequest(`/api/user-management/users/${user.id}/${action}`, {
-      method: 'POST',
-    })
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}))
-      throw HttpError.withDetail(res.status, res.statusText, (body as { detail?: string }).detail)
-    }
+    const res = await apiClient.rawRequest(`/api/user-management/users/${user.id}/${action}`, { method: 'POST' })
+    await throwIfRefused(res)
     await loadUsers()
   } catch (err) {
     logger.error(`Failed to ${action} user:`, err)
@@ -437,13 +445,8 @@ function confirmDelete(user: UserRecord): void {
 async function deleteUser(): Promise<void> {
   if (!deleteTarget.value) return
   try {
-    const res = await apiClient.rawRequest(`/api/user-management/users/${deleteTarget.value.id}`, {
-      method: 'DELETE',
-    })
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}))
-      throw HttpError.withDetail(res.status, res.statusText, (body as { detail?: string }).detail)
-    }
+    const res = await apiClient.rawRequest(`/api/user-management/users/${deleteTarget.value.id}`, { method: 'DELETE' })
+    await throwIfRefused(res)
     deleteTarget.value = null
     await loadUsers()
   } catch (err) {
@@ -466,10 +469,7 @@ async function createUser(): Promise<void> {
         display_name: newUser.value.display_name || undefined,
       },
     })
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}))
-      throw HttpError.withDetail(res.status, res.statusText, (body as { detail?: string }).detail)
-    }
+    await throwIfRefused(res)
     showCreateModal.value = false
     newUser.value = { email: '', username: '', password: '', display_name: '' }
     await loadUsers()

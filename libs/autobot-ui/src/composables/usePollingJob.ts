@@ -43,6 +43,12 @@ export interface UsePollingJobOptions<T> {
   maxAttempts?: number
   /** Callback fired once when `isComplete` returns true. */
   onDone?: (data: T) => void
+  /**
+   * Callback fired once when `maxAttempts` is reached without a terminal state, after polling
+   * stopped, with the last answer (`null` if none). Not fired by `stop()`, by the
+   * consecutive-error stop, or when `onDone` fired on the last attempt.
+   */
+  onExhausted?: (last: T | null) => void
   /** Return true to stop polling (terminal state reached). Default: never complete. */
   isComplete?: (data: T) => boolean
   /**
@@ -83,6 +89,7 @@ export function usePollingJob<T>(
   const {
     maxAttempts = 60,
     onDone,
+    onExhausted,
     isComplete,
     consecutiveErrorLimit
   } = options
@@ -143,6 +150,7 @@ export function usePollingJob<T>(
     if (attempts.value >= maxAttempts) {
       logger.info(`polling reached maxAttempts (${maxAttempts}), stopping`)
       stop()
+      onExhausted?.(data.value)
     }
   }
 

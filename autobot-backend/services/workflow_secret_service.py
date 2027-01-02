@@ -14,14 +14,16 @@ Issue #2153 — Secret management for workflow credentials.
 
 import re
 import sqlite3
-from typing import Dict, FrozenSet, List, Mapping, NoReturn
+from typing import Dict, FrozenSet, Iterable, List, Mapping, NoReturn
 
 from cryptography.fernet import InvalidToken
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import LOG_MASK
 from autobot_shared.singleton_factory import lazy_singleton
+from services.secrets_audit_store import REASON_NOT_FOUND
 from services.secrets_service import SecretsService, get_secrets_service
+from services.workflow_secret_row import NewSecret, claim_name, stored_secret_metadata
 
 logger = get_logger(__name__)
 
@@ -40,6 +42,21 @@ REDACTED = LOG_MASK  # the one in-text mask (#19337)
 #: ``json.JSONDecodeError`` and ``UnicodeDecodeError``) and a value its key cannot decrypt (``InvalidToken``).
 #: Anything else is a defect, not an unreadable store, and propagates.
 SECRET_STORE_ERRORS = (sqlite3.Error, OSError, ValueError, InvalidToken)
+
+
+class SecretNameAmbiguous(LookupError):
+    """A change by name fits secrets of more than one workflow, and the caller named none.
+
+    *workflow_ids* are those of the caller's own entries; the list cannot show them when all have expired.
+    """
+
+    def __init__(self, workflow_ids: Iterable[str]) -> None:
+        self.public_detail = (
+            "More than one of your secrets has this name. Give the workflow_id of the one to change, "
+            "or an empty workflow_id for the one used by all workflows. "
+            f"It is stored for: {', '.join(sorted(workflow_id or 'all workflows' for workflow_id in workflow_ids))}."
+        )
+        super().__init__(self.public_detail)
 
 
 class StepSecrets:
@@ -109,8 +126,9 @@ class WorkflowSecretService:
 
         SecretsService uses chat_id for sub-scope isolation; we store the
         workflow_id there when scope=workflow. (Issue #2153)
+        An empty id is no workflow: the secret is for all of them.
         """
-        return workflow_id
+        return workflow_id or None
 
     # ------------------------------------------------------------------
     # CRUD
@@ -124,9 +142,13 @@ class WorkflowSecretService:
         secret_type: str = "api_key",  # nosec B107  # secret_type category, not a password
         workflow_id: str | None = None,
         description: str | None = None,
+        workflow_owner_id: str | None = None,
     ) -> Dict:
         """
         Store an encrypted workflow secret.
+
+        A deleted or expired row of this name and workflow is set aside, unchanged but for its name, when
+        *owner_id* stored it or owns the workflow; ``set_aside_id`` in the answer is then that row's id.
 
         Args:
             name: Identifier used in ${secrets.NAME} references.
@@ -135,20 +157,27 @@ class WorkflowSecretService:
             secret_type: Category (api_key, token, password, etc.).
             workflow_id: If provided, the secret is scoped to that workflow.
             description: Optional human-readable description.
+            workflow_owner_id: The owner the stored workflow records, never the request's claim; None is nobody.
 
         Returns:
             Metadata dict (no value field — never returned after creation).
 
+        Raises ``ValueError`` when *owner_id* already has an unexpired secret of this name and workflow, and
+        ``SecretNameHeld`` (a ``ValueError``) when another stored row holds the name for the workflow.
+
         Issue #2153.
         """
+        chat_id = self._build_chat_id(workflow_id)
+        new = NewSecret(name, WORKFLOW_SCOPE, chat_id, owner_id)
         result = self._svc.create_secret(
             name=name,
             secret_type=secret_type,
             value=value,
             scope=WORKFLOW_SCOPE,
-            chat_id=self._build_chat_id(workflow_id),
+            chat_id=chat_id,
             description=description,
             created_by=owner_id,
+            claim=lambda cursor: claim_name(cursor, new, workflow_owner_id),
         )
         logger.info(
             "Workflow secret created: owner=%s workflow=%s",
@@ -181,94 +210,157 @@ class WorkflowSecretService:
             scope=WORKFLOW_SCOPE,
             chat_id=self._build_chat_id(workflow_id),
         )
-        # Filter by owner_id using the created_by field that SecretsService
-        # returns in list results.  This is the authoritative ownership check
-        # at this layer — not a hint. (Issue #2321)
-        return [r for r in rows if r.get("created_by") == owner_id]
+        return self._owned(rows, owner_id)
 
-    def get_secret_value(self, name: str, owner_id: str) -> str | None:
+    @staticmethod
+    def _owned(rows: List[Dict], owner_id: str) -> List[Dict]:
+        """The one ownership rule (#2321): a row belongs to the principal id in ``created_by``, or to nobody."""
+        return [row for row in rows if owner_id and row.get("created_by") == owner_id]
+
+    def _mine(self, name: str, owner_id: str, *, include_expired: bool) -> List[Dict]:
+        """*owner_id*'s stored secrets called *name*, newest first, as the store lists them.
+
+        Of several for one workflow a run and an update both take the last one, the oldest, on purpose: a later
+        duplicate must not change which value a workflow runs with.
         """
-        Retrieve and decrypt a secret value by name.
+        rows = self._svc.list_secrets(scope=WORKFLOW_SCOPE, include_expired=include_expired)
+        return [row for row in self._owned(rows, owner_id) if row["name"] == name]
+
+    def _of_workflow(self, rows: List[Dict], workflow_id: str | None) -> List[Dict]:
+        """The rows stored for exactly this workflow; no id means the rows for all workflows."""
+        return [row for row in rows if self._build_chat_id(row["chat_id"]) == self._build_chat_id(workflow_id)]
+
+    def _for_change(self, rows: List[Dict], workflow_id: str | None) -> List[Dict]:
+        """The rows a change by name means: *workflow_id*'s (empty: the ones for all workflows).
+
+        ``None`` is a caller who named no workflow: fine for a name stored once, else ``SecretNameAmbiguous``.
+        """
+        if workflow_id is not None:
+            return self._of_workflow(rows, workflow_id)
+        if len(stored_for := {row["chat_id"] or "" for row in rows}) > 1:
+            raise SecretNameAmbiguous(stored_for)
+        return rows
+
+    def _for_run(self, name: str, owner_id: str, workflow_id: str | None) -> Dict | None:
+        """The row a run of *workflow_id* uses: the one stored for it, else the one for all workflows."""
+        # With none unexpired, an expired one is still found, so the store records why it was refused.
+        for include_expired in (False, True):
+            mine = self._mine(name, owner_id, include_expired=include_expired)
+            if fitting := self._of_workflow(mine, workflow_id) or self._of_workflow(mine, None):
+                return fitting[-1]
+        return None
+
+    def get_secret_value(self, name: str, owner_id: str, workflow_id: str | None = None) -> str | None:
+        """
+        Retrieve and decrypt the secret value a run uses: its workflow's own secret, else the one for all workflows.
 
         SECURITY: this result must NEVER be logged or returned in API responses.
 
         Args:
             name: Secret name.
-            owner_id: Requesting user — used for audit trail only at this layer.
+            owner_id: Principal id of the person the secret must belong to.
+            workflow_id: The running workflow. Another workflow's secret is never used.
 
         Returns:
-            Plaintext secret value, or None if not found.
+            Plaintext secret value, or None when that person has no such secret.
 
         Issue #2153.
         """
-        secret = self._svc.get_secret(
-            name=name,
-            scope=WORKFLOW_SCOPE,
-            include_value=True,
-            accessed_by=f"workflow_resolver:{owner_id}",
-        )
-        if secret is None:
+        accessed_by = f"workflow_resolver:{owner_id}"
+        row = self._for_run(name, owner_id, workflow_id)
+        if row is None:
+            self._svc.record_access_failure(
+                REASON_NOT_FOUND,
+                name=name,
+                scope=WORKFLOW_SCOPE,
+                chat_id=self._build_chat_id(workflow_id),
+                accessed_by=accessed_by,
+            )
             return None
-        return secret.get("value")
+        secret = self._svc.get_secret(secret_id=row["id"], include_value=True, accessed_by=accessed_by)
+        return secret["value"] if secret and self._owned([secret], owner_id) else None
 
-    def update_secret(self, name: str, new_value: str, owner_id: str) -> bool:
+    def update_secret(self, name: str, new_value: str, owner_id: str, workflow_id: str | None = None) -> bool:
         """
         Replace the encrypted value of an existing secret.
 
         Args:
             name: Secret name to update.
             new_value: New plaintext value — encrypted before storage.
-            owner_id: Requesting user — used for audit trail.
+            owner_id: Principal id of the person the secret must belong to.
+            workflow_id: The workflow the secret was stored for; empty for the one used by all workflows.
 
         Returns:
-            True if the secret was found and updated, False otherwise.
+            True if that person's secret was updated, False when they have none of that name.
+
+        Raises ``SecretNameAmbiguous`` when no workflow is named and the name is stored for more than one.
 
         Issue #2153.
         """
-        existing = self._svc.get_secret(
-            name=name,
-            scope=WORKFLOW_SCOPE,
-            include_value=False,
-        )
-        if existing is None:
+        existing = self._for_change(self._mine(name, owner_id, include_expired=False), workflow_id)
+        if not existing:
             logger.warning("update_secret: secret not found owner=%s", owner_id)
             return False
         updated = self._svc.update_secret(
-            secret_id=existing["id"],
+            secret_id=existing[-1]["id"],
             value=new_value,
             updated_by=owner_id,
+            owned_by=owner_id,
         )
         if updated:
             logger.info("Workflow secret updated: owner=%s", owner_id)
         return updated
 
-    def delete_secret(self, name: str, owner_id: str) -> bool:
+    def delete_secret(self, name: str, owner_id: str, workflow_id: str | None = None) -> bool:
         """
-        Deactivate a workflow secret by name.
+        Deactivate the person's secret of this name for one workflow, with that workflow's expired entries.
+
+        The store records each one. An entry of another workflow stays.
 
         Args:
             name: Secret name.
-            owner_id: Requesting user — used for audit trail.
+            owner_id: Principal id of the person the secret must belong to.
+            workflow_id: The workflow the secret was stored for; empty for the one used by all workflows.
 
         Returns:
-            True if deleted, False if not found.
+            True if that person's secret was deleted, False when they have none of that name.
+
+        Raises ``SecretNameAmbiguous`` when no workflow is named and the name is stored for more than one.
 
         Issue #2153.
         """
-        existing = self._svc.get_secret(
-            name=name,
-            scope=WORKFLOW_SCOPE,
-            include_value=False,
-        )
-        if existing is None:
+        mine = self._mine(name, owner_id, include_expired=True)
+        if workflow_id is None:  # the unexpired ones decide which workflow is meant, else the expired ones
+            judged = self._for_change(self._mine(name, owner_id, include_expired=False) or mine, None)
+            workflow_id = judged[0]["chat_id"] if judged else None
+        mine = self._of_workflow(mine, workflow_id)
+        if not mine:
+            self._svc.record_access_failure(REASON_NOT_FOUND, name=name, scope=WORKFLOW_SCOPE, accessed_by=owner_id)
             return False
-        deleted = self._svc.delete_secret(
-            secret_id=existing["id"],
-            deleted_by=owner_id,
+        deleted = sum(
+            self._svc.delete_secret(secret_id=row["id"], deleted_by=owner_id, owned_by=owner_id) for row in mine
         )
         if deleted:
-            logger.info("Workflow secret deleted: owner=%s", owner_id)
-        return deleted
+            logger.info("Workflow secret deleted: owner=%s count=%d", owner_id, deleted)
+        return deleted > 0
+
+    # ------------------------------------------------------------------
+    # Administrator view (the caller has checked the role)
+    # ------------------------------------------------------------------
+
+    def list_for_administrator(self) -> List[Dict]:
+        """Metadata of every stored workflow secret, whoever owns it; never a value."""
+        return stored_secret_metadata(self._svc.db_path, WORKFLOW_SCOPE)
+
+    def find_for_administrator(self, secret_id: str) -> Dict | None:
+        """The metadata of one workflow secret, or ``None`` when the id is not one."""
+        return next(iter(stored_secret_metadata(self._svc.db_path, WORKFLOW_SCOPE, secret_id)), None)
+
+    def deactivate_for_administrator(self, secret_id: str, administrator_id: str) -> bool:
+        """Deactivate one workflow secret by id; the row stays. False when it is not one or already inactive."""
+        if self.find_for_administrator(secret_id) is None:
+            return False
+        return self._svc.delete_secret(secret_id=secret_id, deleted_by=administrator_id)
 
     # ------------------------------------------------------------------
     # Secret resolution
@@ -278,10 +370,11 @@ class WorkflowSecretService:
         """Return all unique secret names referenced in text. Issue #2153."""
         return list(dict.fromkeys(_SECRET_REF_RE.findall(text)))
 
-    def resolve_secrets(self, text: str, owner_id: str) -> tuple[str, StepSecrets]:
+    def resolve_secrets(self, text: str, owner_id: str, workflow_id: str = "") -> tuple[str, StepSecrets]:
         """
         Replace every ${secrets.NAME} token in *text* with its plaintext value.
 
+        Only *owner_id*'s own secrets are used: the one stored for *workflow_id*, else the one for all workflows.
         Tokens that reference an unknown or expired secret are left unchanged
         so that downstream execution fails visibly rather than silently.
 
@@ -290,7 +383,8 @@ class WorkflowSecretService:
 
         Args:
             text: Command string potentially containing ${secrets.NAME} tokens.
-            owner_id: User on whose behalf resolution is performed.
+            owner_id: Principal id of the person the run belongs to.
+            workflow_id: The running workflow; also named in the log line about tokens left in place.
 
         Returns:
             Tuple of (resolved_text, step_secrets). ``step_secrets`` holds the values
@@ -302,13 +396,19 @@ class WorkflowSecretService:
         """
         injected: Dict[str, str] = {}
         resolved = text
-        for name in self._collect_referenced_names(text):
-            value = self.get_secret_value(name, owner_id)
+        names = self._collect_referenced_names(text)
+        for name in names:
+            value = self.get_secret_value(name, owner_id, workflow_id)
             if value is None:
-                logger.warning("resolve_secrets: a referenced secret was not found owner=%s -- token left", owner_id)
                 continue
             resolved = resolved.replace(f"${{secrets.{name}}}", value)
             injected[name] = value
+        if left := len(names) - len(injected):
+            logger.warning(
+                "Workflow %s: %d secret reference(s) left in place, the workflow's owner has no usable secret for it",
+                workflow_id or "unknown",
+                left,
+            )
         return resolved, StepSecrets(injected)
 
     def redact_secrets(self, text: str, secrets: StepSecrets) -> str:

@@ -27,17 +27,25 @@ Updated: 2025-12-06 - Refactored to fix Feature Envy with Command pattern
 import asyncio
 import re
 from abc import ABC, abstractmethod
+from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Dict, List
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER
 from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.singleton_factory import lazy_singleton
+from slash_command_text import command_text
 
 logger = get_logger(__name__)
+
+ASSESSMENT_REFUSED = (
+    "❌ The chat's assessment commands follow the same rules as their page; nothing was read or changed."
+)
+ASSESSMENT_FAILED = "❌ The assessment command failed. The reason is in the server log."
+#: The request of the person whose chat turn is running; None (no signed-in request) is not admitted.
+assessment_caller: ContextVar = ContextVar("slash_assessment_caller", default=None)
 
 # Issue #380: Module-level cached category info to avoid repeated dict creation
 _CATEGORY_INFO: Dict[str, str] = {
@@ -335,7 +343,7 @@ class HelpCommand(Command):
 **Secrets Management:**
   • `/secrets list` - List all accessible secrets
   • `/secrets add <name> <type> <value>` - Add a secret
-  • `/secrets show <name>` - View a secret's value
+  • `/secrets show <name>` - View a secret's details
   • `/secrets delete <name>` - Delete a secret
   • `/secrets transfer <name>` - Transfer to general scope
 
@@ -457,7 +465,7 @@ class ScanCommand(Command):
             return SlashCommandResult(
                 success=False,
                 command_type=CommandType.SCAN,
-                content=f"❌ Failed to create assessment: {e}\n\nPlease check the logs for details.",
+                content=ASSESSMENT_FAILED,
             )
 
     def _show_usage(self) -> SlashCommandResult:
@@ -597,7 +605,7 @@ class SecurityCommand(Command):
             return SlashCommandResult(
                 success=False,
                 command_type=CommandType.SECURITY,
-                content=f"❌ Security command failed: {e}",
+                content=ASSESSMENT_FAILED,
             )
 
     def _show_usage(self) -> SlashCommandResult:
@@ -917,587 +925,6 @@ class SecurityPhasesSubcommand(Command):
         return "\n".join(lines)
 
 
-# ============================================================================
-# Secrets Command Implementation (Issue #211)
-# ============================================================================
-
-
-class SecretsCommand(Command):
-    """Secrets management command - Issue #211."""
-
-    def __init__(self, args: str | None, chat_id: str | None = None):
-        """Initialize secrets command with subcommand arguments."""
-        self.args = args
-        self.chat_id = chat_id
-
-    def _get_subcommand_handlers(self, sub_args: str | None) -> dict:
-        """Get subcommand handler mapping. Issue #620."""
-        from api.secrets import secrets_manager
-
-        return {
-            "list": lambda: SecretsListSubcommand(secrets_manager, self.chat_id).execute(),
-            "add": lambda: SecretsAddSubcommand(secrets_manager, sub_args, self.chat_id).execute(),
-            "show": lambda: SecretsShowSubcommand(secrets_manager, sub_args, self.chat_id).execute(),
-            "delete": lambda: SecretsDeleteSubcommand(secrets_manager, sub_args, self.chat_id).execute(),
-            "transfer": lambda: SecretsTransferSubcommand(secrets_manager, sub_args, self.chat_id).execute(),
-            "types": lambda: SecretsTypesSubcommand().execute(),
-        }
-
-    def _unknown_subcommand_result(self, subcommand: str) -> SlashCommandResult:
-        """Build result for unknown subcommand. Issue #620."""
-        return SlashCommandResult(
-            success=False,
-            command_type=CommandType.SECRETS,
-            content=f"❓ Unknown subcommand: `{subcommand}`\n\nUse `/secrets` for available commands.",
-        )
-
-    async def execute(self) -> SlashCommandResult:
-        """Execute /secrets command. Issue #620."""
-        if not self.args:
-            return self._show_usage()
-
-        parts = self.args.strip().split(maxsplit=1)
-        subcommand = parts[0].lower()
-        sub_args = parts[1] if len(parts) > 1 else None
-
-        try:
-            handlers = self._get_subcommand_handlers(sub_args)
-            handler = handlers.get(subcommand)
-            if handler:
-                return await handler()
-            return self._unknown_subcommand_result(subcommand)
-        except Exception as e:
-            logger.error("Secrets command failed: %s", describe_failure(e))
-            return SlashCommandResult(
-                success=False,
-                command_type=CommandType.SECRETS,
-                content="❌ The secrets command failed. The reason is in the server log.",
-            )
-
-    def _show_usage(self) -> SlashCommandResult:
-        """Show secrets command usage."""
-        content = """## 🔐 Secrets Management Commands
-
-**Usage:** `/secrets <subcommand> [options]`
-
-**Subcommands:**
-
-| Command | Description |
-|---------|-------------|
-| `/secrets list` | List all accessible secrets |
-| `/secrets add <name> <type> <value>` | Add a new secret |
-| `/secrets show <name>` | Show a secret's value |
-| `/secrets delete <name>` | Delete a secret |
-| `/secrets transfer <name> [to-general]` | Transfer secret scope |
-| `/secrets types` | Show available secret types |
-
-**Secret Types:**
-  • `ssh_key` - SSH private/public keys
-  • `password` - Passwords and passphrases
-  • `api_key` - API keys for services
-  • `token` - Authentication tokens
-  • `certificate` - X.509 certificates
-  • `database_url` - Database connection strings
-
-**Examples:**
-  • `/secrets add my-api-key api_key sk-xxx...` - Add an API key
-  • `/secrets list` - List all secrets
-  • `/secrets show my-api-key` - View secret value
-  • `/secrets transfer my-api-key to-general` - Move to general scope
-
-**Scopes:**
-  • **Chat-scoped**: Only accessible in current conversation (default)
-  • **General**: Accessible across all conversations"""
-
-        return SlashCommandResult(
-            success=True,
-            command_type=CommandType.SECRETS,
-            content=content,
-        )
-
-
-class SecretsListSubcommand(Command):
-    """List accessible secrets."""
-
-    def __init__(self, manager, chat_id: str | None):
-        """Initialize list subcommand with secrets manager."""
-        self.manager = manager
-        self.chat_id = chat_id
-
-    async def execute(self) -> SlashCommandResult:
-        """List accessible secrets."""
-        secrets = self.manager.list_secrets(chat_id=self.chat_id)
-
-        if not secrets:
-            content = self._format_empty_list()
-        else:
-            content = self._format_secrets_list(secrets)
-
-        return SlashCommandResult(
-            success=True,
-            command_type=CommandType.SECRETS,
-            content=content,
-        )
-
-    def _format_empty_list(self) -> str:
-        """Format empty secrets list message."""
-        return """## 🔐 Your Secrets
-
-No secrets found.
-
-**Add a secret:**
-  • `/secrets add <name> <type> <value>`
-  • Example: `/secrets add my-key api_key sk-xxx...`"""
-
-    def _format_secrets_list(self, secrets: list) -> str:
-        """Format secrets list display."""
-        lines = [
-            "## 🔐 Your Secrets",
-            "",
-            f"Found {len(secrets)} secret(s):",
-            "",
-        ]
-
-        type_emojis = {
-            "ssh_key": "🔑",
-            "password": "🔒",  # nosec B105  # UI emoji mapping for secret type labels, not a password
-            "api_key": "🔌",
-            "token": "🎫",  # nosec B105  # UI emoji mapping for token type label, not a credential
-            "certificate": "📜",
-            "database_url": "🗄️",
-            "other": "📦",
-        }
-
-        for s in secrets[:15]:
-            emoji = type_emojis.get(s.get("type", "other"), "📦")
-            scope = "💬" if s.get("scope") == "chat" else "🌐"
-            name = s.get("name", "unknown")
-            secret_type = s.get("type", "unknown")
-            lines.append(f"  {emoji} `{name}` ({secret_type}) {scope}")
-
-        if len(secrets) > 15:
-            lines.append(f"  ... and {len(secrets) - 15} more")
-
-        lines.extend(
-            [
-                "",
-                "**Scope:** 💬 = Chat-scoped, 🌐 = General",
-                "",
-                "**Commands:**",
-                "  • `/secrets show <name>` - View value",
-                "  • `/secrets delete <name>` - Remove secret",
-            ]
-        )
-
-        return "\n".join(lines)
-
-
-class SecretsAddSubcommand(Command):
-    """Add a new secret."""
-
-    # Issue #620: Class constant for valid secret types
-    VALID_SECRET_TYPES = [
-        "ssh_key",
-        "password",
-        "api_key",
-        "token",
-        "certificate",
-        "database_url",
-        "other",
-    ]
-
-    def __init__(self, manager, args: str | None, chat_id: str | None):
-        """Initialize add subcommand with manager and arguments."""
-        self.manager = manager
-        self.args = args
-        self.chat_id = chat_id
-
-    def _parse_and_validate_args(self) -> SlashCommandResult | None:
-        """
-        Parse and validate arguments for add command.
-
-        Issue #620: Extracted from execute to reduce function length.
-
-        Returns:
-            SlashCommandResult on error, None on success (sets self._parsed_args)
-        """
-        if not self.args:
-            return SlashCommandResult(
-                success=False,
-                command_type=CommandType.SECRETS,
-                content=(
-                    "❌ Usage: `/secrets add <name> <type> <value>`\n\n"
-                    "Example: `/secrets add my-key api_key sk-xxx...`"
-                ),
-            )
-
-        parts = self.args.split(maxsplit=2)
-        if len(parts) < 3:
-            return SlashCommandResult(
-                success=False,
-                command_type=CommandType.SECRETS,
-                content="❌ Missing arguments. Usage: `/secrets add <name> <type> <value>`",
-            )
-
-        name, secret_type, value = parts
-
-        if secret_type not in self.VALID_SECRET_TYPES:
-            return SlashCommandResult(
-                success=False,
-                command_type=CommandType.SECRETS,
-                content=(f"❌ Invalid type `{secret_type}`.\n\n" f"Valid types: {', '.join(self.VALID_SECRET_TYPES)}"),
-            )
-
-        self._parsed_name = name
-        self._parsed_type = secret_type
-        self._parsed_value = value
-        return None
-
-    def _build_success_response(self, name: str, secret_type: str, scope) -> SlashCommandResult:
-        """
-        Build success response for secret creation.
-
-        Issue #620: Extracted from execute to reduce function length.
-        """
-        from api.secrets import ChatSecretScope
-
-        scope_text = "chat-scoped 💬" if scope == ChatSecretScope.CHAT else "general 🌐"
-        return SlashCommandResult(
-            success=True,
-            command_type=CommandType.SECRETS,
-            content=f"""## ✅ Secret Created
-
-**Name:** `{name}`
-**Type:** {secret_type}
-**Scope:** {scope_text}
-
-Your secret has been securely encrypted and stored.
-
-**Next steps:**
-  • `/secrets list` - View all secrets
-  • `/secrets show {name}` - View the value""",
-        )
-
-    async def execute(self) -> SlashCommandResult:
-        """Add a new secret. Issue #620: Refactored to use helper methods."""
-        # Validate and parse arguments - Issue #620
-        validation_error = self._parse_and_validate_args()
-        if validation_error:
-            return validation_error
-
-        try:
-            from api.secrets import ChatSecretScope, SecretCreateRequest
-            from autobot_shared.status_enums import SecretType
-
-            scope = ChatSecretScope.CHAT if self.chat_id else ChatSecretScope.GENERAL
-            request = SecretCreateRequest(
-                name=self._parsed_name,
-                type=SecretType(self._parsed_type),
-                scope=scope,
-                value=self._parsed_value,
-                chat_id=self.chat_id,
-                description="Created via /secrets add command",
-            )
-
-            self.manager.create_secret(request)
-            return self._build_success_response(self._parsed_name, self._parsed_type, scope)
-
-        except Exception as e:  # its text can carry the value: a validation error quotes its input (#21900)
-            from api.secrets_delete_outcome import public_reason
-
-            logger.error("Failed to create secret: %s", describe_failure(e))
-            invalid = "Check its name (letters, digits, `_`, `-` and `.` only) and the length of its value."
-            other = invalid if isinstance(e, ValueError) else "The reason is in the server log."
-            reason = public_reason(e) or other
-            return SlashCommandResult(
-                success=False,
-                command_type=CommandType.SECRETS,
-                content=f"❌ The secret could not be created. {reason}",
-            )
-
-
-class SecretsShowSubcommand(Command):
-    """Show a secret's value."""
-
-    def __init__(self, manager, secret_name: str | None, chat_id: str | None):
-        """Initialize show subcommand."""
-        self.manager = manager
-        self.secret_name = secret_name
-        self.chat_id = chat_id
-
-    def _find_secret_by_name(self, secret_name: str) -> dict | None:
-        """
-        Find a secret by name from accessible secrets.
-
-        Issue #620.
-        """
-        secrets = self.manager.list_secrets(chat_id=self.chat_id)
-        for s in secrets:
-            if s.get("name") == secret_name:
-                return s
-        return None
-
-    def _mask_secret_value(self, value: str) -> str:
-        """
-        Mask a secret value for safe display.
-
-        Issue #620.
-        """
-        return REDACTED_PLACEHOLDER if value else "(empty)"
-
-    def _format_secret_display(self, full_secret: dict) -> str:
-        """
-        Format secret details for display output.
-
-        Issue #620.
-        """
-        masked = self._mask_secret_value(full_secret.get("value", ""))
-        description = full_secret.get("description", "")
-        desc_line = f"\n**Description:** {description}" if description else ""
-        scope_text = "Chat" if full_secret.get("scope") == "chat" else "General"
-
-        return f"""## 🔐 Secret: {self.secret_name}
-
-**Type:** {full_secret.get('type', 'unknown')}
-**Scope:** {scope_text}
-**Value (masked):** `{masked}`{desc_line}
-
-💡 Use `/secrets copy {self.secret_name}` to copy the full value to clipboard.
-📋 The full value is NOT displayed to protect against chat history exposure."""
-
-    async def execute(self) -> SlashCommandResult:
-        """Show a secret's value. Issue #620: Refactored using Extract Method."""
-        if not self.secret_name:
-            return SlashCommandResult(
-                success=False,
-                command_type=CommandType.SECRETS,
-                content="❌ Please provide a secret name: `/secrets show <name>`",
-            )
-
-        target_secret = self._find_secret_by_name(self.secret_name)
-        if not target_secret:
-            return SlashCommandResult(
-                success=False,
-                command_type=CommandType.SECRETS,
-                content=f"❌ Secret not found: `{self.secret_name}`",
-            )
-
-        try:
-            full_secret = self.manager.get_secret(target_secret["id"], chat_id=self.chat_id)
-            if not full_secret:
-                return SlashCommandResult(
-                    success=False,
-                    command_type=CommandType.SECRETS,
-                    content=f"❌ Could not retrieve secret: `{self.secret_name}`",
-                )
-
-            return SlashCommandResult(
-                success=True,
-                command_type=CommandType.SECRETS,
-                content=self._format_secret_display(full_secret),
-            )
-
-        except PermissionError:
-            return SlashCommandResult(
-                success=False,
-                command_type=CommandType.SECRETS,
-                content=f"❌ Access denied to secret: `{self.secret_name}`",
-            )
-
-
-class SecretsDeleteSubcommand(Command):
-    """Delete a secret."""
-
-    def __init__(self, manager, secret_name: str | None, chat_id: str | None):
-        """Initialize delete subcommand."""
-        self.manager = manager
-        self.secret_name = secret_name
-        self.chat_id = chat_id
-
-    def _find_secret_by_name(self) -> dict | None:
-        """
-        Find a secret by name from accessible secrets.
-
-        Issue #620.
-        """
-        secrets = self.manager.list_secrets(chat_id=self.chat_id)
-        for s in secrets:
-            if s.get("name") == self.secret_name:
-                return s
-        return None
-
-    def _build_delete_result(self, success: bool) -> SlashCommandResult:
-        """
-        Build result for delete operation based on success status.
-
-        Issue #620.
-        """
-        if success:
-            return SlashCommandResult(
-                success=True,
-                command_type=CommandType.SECRETS,
-                content=(f"## ✅ Secret Deleted\n\n" f"`{self.secret_name}` has been permanently removed."),
-            )
-        return SlashCommandResult(
-            success=False,
-            command_type=CommandType.SECRETS,
-            content=f"❌ Failed to delete secret: `{self.secret_name}`",
-        )
-
-    async def execute(self) -> SlashCommandResult:
-        """Delete a secret. Issue #620."""
-        if not self.secret_name:
-            return SlashCommandResult(
-                success=False,
-                command_type=CommandType.SECRETS,
-                content="❌ Please provide a secret name: `/secrets delete <name>`",
-            )
-
-        target_secret = self._find_secret_by_name()
-        if not target_secret:
-            return SlashCommandResult(
-                success=False,
-                command_type=CommandType.SECRETS,
-                content=f"❌ Secret not found: `{self.secret_name}`",
-            )
-
-        try:
-            success = self.manager.delete_secret(target_secret["id"], chat_id=self.chat_id)
-            return self._build_delete_result(success)
-        except PermissionError:
-            return SlashCommandResult(
-                success=False,
-                command_type=CommandType.SECRETS,
-                content=f"❌ Access denied: Cannot delete `{self.secret_name}`",
-            )
-
-
-class SecretsTransferSubcommand(Command):
-    """Transfer a secret between scopes."""
-
-    def __init__(self, manager, args: str | None, chat_id: str | None):
-        """Initialize transfer subcommand."""
-        self.manager = manager
-        self.args = args
-        self.chat_id = chat_id
-
-    def _find_secret_by_name(self, secret_name: str) -> dict | None:
-        """
-        Find a secret by name from accessible secrets.
-
-        Issue #620.
-        """
-        secrets = self.manager.list_secrets(chat_id=self.chat_id)
-        for s in secrets:
-            if s.get("name") == secret_name:
-                return s
-        return None
-
-    def _build_transfer_request(self, target_secret: dict, target_scope_str: str):
-        """
-        Build a SecretTransferRequest for the given scope.
-
-        Issue #620.
-
-        Returns:
-            Tuple of (SecretTransferRequest, scope_display_text)
-        """
-        from api.secrets import ChatSecretScope, SecretTransferRequest
-
-        if target_scope_str == "to-general":
-            new_scope = ChatSecretScope.GENERAL
-            scope_text = "General 🌐"
-        else:
-            new_scope = ChatSecretScope.CHAT
-            scope_text = "Chat 💬"
-
-        request = SecretTransferRequest(
-            secret_ids=[target_secret["id"]],
-            target_scope=new_scope,
-            target_chat_id=self.chat_id if new_scope == ChatSecretScope.CHAT else None,
-        )
-        return request, scope_text
-
-    async def execute(self) -> SlashCommandResult:
-        """Transfer a secret between scopes. Issue #620: Refactored using Extract Method."""
-        if not self.args:
-            return SlashCommandResult(
-                success=False,
-                command_type=CommandType.SECRETS,
-                content="❌ Usage: `/secrets transfer <name> [to-general|to-chat]`",
-            )
-
-        parts = self.args.split()
-        secret_name = parts[0]
-        target_scope_str = parts[1] if len(parts) > 1 else "to-general"
-
-        target_secret = self._find_secret_by_name(secret_name)
-        if not target_secret:
-            return SlashCommandResult(
-                success=False,
-                command_type=CommandType.SECRETS,
-                content=f"❌ Secret not found: `{secret_name}`",
-            )
-
-        try:
-            request, scope_text = self._build_transfer_request(target_secret, target_scope_str)
-            result = self.manager.transfer_secrets(request, chat_id=self.chat_id)
-
-            if result.get("transferred"):
-                return SlashCommandResult(
-                    success=True,
-                    command_type=CommandType.SECRETS,
-                    content=f"## ✅ Secret Transferred\n\n`{secret_name}` is now {scope_text}.",
-                )
-            return SlashCommandResult(
-                success=False,
-                command_type=CommandType.SECRETS,
-                content=f"❌ Failed to transfer secret: {result.get('failed', [])}",
-            )
-
-        except Exception as e:
-            logger.error("Failed to transfer secret: %s", describe_failure(e))
-            return SlashCommandResult(
-                success=False,
-                command_type=CommandType.SECRETS,
-                content="❌ The secret could not be transferred. The reason is in the server log.",
-            )
-
-
-class SecretsTypesSubcommand(Command):
-    """Show available secret types."""
-
-    async def execute(self) -> SlashCommandResult:
-        """Show available secret types."""
-        content = """## 🔐 Secret Types
-
-| Type | Description | Use Case |
-|------|-------------|----------|
-| `ssh_key` | SSH private/public keys | Remote server access |
-| `password` | Passwords & passphrases | Authentication |
-| `api_key` | API keys for services | External API access |
-| `token` | Authentication tokens | OAuth, JWT tokens |
-| `certificate` | X.509 certificates | TLS/SSL, signing |
-| `database_url` | Database connection strings | Database access |
-| `other` | Other sensitive data | Custom use |
-
-**Usage:**
-```
-/secrets add <name> <type> <value>
-```
-
-**Examples:**
-  • `/secrets add openai-key api_key sk-xxx...`
-  • `/secrets add server-ssh ssh_key "-----BEGIN..."`
-  • `/secrets add db-prod database_url postgres://...`"""
-
-        return SlashCommandResult(
-            success=True,
-            command_type=CommandType.SECRETS,
-            content=content,
-        )
-
-
 class UnknownCommand(Command):
     """Handler for unknown commands."""
 
@@ -1535,7 +962,7 @@ class SlashCommandHandler:
             docs_base_path: Base path to documentation directory
         """
         self.docs_base_path = Path(docs_base_path)
-        self._command_pattern = re.compile(r"^/(\w+)(?:\s+(.*))?$", re.IGNORECASE)
+        self._command_pattern = re.compile(r"^/(\w+)(?:@\w+)?(?:\s+(.*))?$", re.IGNORECASE)
 
         # Documentation category mappings
         self.doc_categories = {
@@ -1563,9 +990,9 @@ class SlashCommandHandler:
         Returns:
             True if the message starts with '/' and matches command pattern
         """
-        if not message or not message.strip():
+        if not message or not command_text(message):
             return False
-        return bool(self._command_pattern.match(message.strip()))
+        return bool(self._command_pattern.match(command_text(message)))
 
     def parse_command(self, message: str) -> tuple:
         """
@@ -1577,7 +1004,7 @@ class SlashCommandHandler:
         Returns:
             Tuple of (CommandType, argument_string or None)
         """
-        match = self._command_pattern.match(message.strip())
+        match = self._command_pattern.match(command_text(message))
         if not match:
             return CommandType.UNKNOWN, None
 
@@ -1635,9 +1062,9 @@ class SlashCommandHandler:
             CommandType.DOCS: lambda args: DocsCommand(args, self.docs_base_path, self.doc_categories),
             CommandType.HELP: lambda args: HelpCommand(),
             CommandType.STATUS: lambda args: StatusCommand(),
-            CommandType.SCAN: lambda args: ScanCommand(args),
-            CommandType.SECURITY: lambda args: SecurityCommand(args),
-            CommandType.SECRETS: lambda args: SecretsCommand(args, chat_id),
+            CommandType.SCAN: lambda args: _AssessmentCommand(ScanCommand(args), CommandType.SCAN),
+            CommandType.SECURITY: lambda args: _AssessmentCommand(SecurityCommand(args), CommandType.SECURITY),
+            CommandType.SECRETS: lambda args: _secrets_command(args, chat_id),
         }
 
     def _create_command(
@@ -1656,6 +1083,32 @@ class SlashCommandHandler:
         if cmd_type in factories:
             return factories[cmd_type](args)
         return UnknownCommand()
+
+
+class _AssessmentCommand(Command):
+    """``/scan`` and ``/security`` run for whoever their REST routes admit, and for nobody else."""
+
+    def __init__(self, command: Command, command_type: CommandType):
+        self.command = command
+        self.command_type = command_type
+
+    async def execute(self) -> SlashCommandResult:
+        from auth_middleware import check_admin_permission
+
+        request = assessment_caller.get()
+        try:
+            if request is not None and await check_admin_permission(request):
+                return await self.command.execute()
+        except Exception as exc:  # noqa: BLE001 -- a caller that cannot be established is not admitted
+            logger.warning("Assessment command refused: %s", describe_failure(exc))
+        return SlashCommandResult(success=False, command_type=self.command_type, content=ASSESSMENT_REFUSED)
+
+
+def _secrets_command(args: str | None, chat_id: str | None) -> Command:
+    """``/secrets`` with no caller, so it is refused: a caller comes only from a chat request (#24470)."""
+    from slash_secrets_command import SecretsCommand  # it builds on this module's Command
+
+    return SecretsCommand(args, chat_id)
 
 
 # Module-level instance for easy access (thread-safe)

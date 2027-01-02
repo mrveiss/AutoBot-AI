@@ -3,7 +3,7 @@
 import { readFile } from "node:fs/promises";
 
 import { makeDiagnostic } from "../diagnostic.mjs";
-import { relPath } from "../kit.mjs";
+import { findOutsideComments, relPath } from "../kit.mjs";
 
 export const RULE_ID = "fe-table-lookup-fallback";
 export const ISSUE = "#24005";
@@ -48,7 +48,6 @@ const UPPER_CASE = /^_?[A-Z][A-Z0-9_]+$/;
 //: A number or a fixed name is no key from outside.
 const FIXED_KEY = /^\s*(?:\d+|'[^']*'|"[^"]*"|[\w$.]*(?:[iI]ndex|\.length\s*-\s*1)(?:\.value)?)\s*$/;
 const LINE_WAIVER = /canonical:\s*ignore\s+fe-table-lookup-fallback\b/;
-const COMMENT_LINE = /^\s*(?:\*|\/\/|\/\*|<!--)/;
 const NOT_SHIPPED = /\.(?:test|spec|stories|examples)\.m?[jt]s$|\/__tests__\/|\/src\/test\/|\/generated\/|\/_generated\//;
 
 //: `const ROWS = [`, `const ROWS: readonly Row[] = [`: a list is read by number. See `listsOf`.
@@ -91,14 +90,10 @@ function tablesOf(text) {
 export function findHits(text) {
   const tables = tablesOf(text);
   const lists = listsOf(text);
-  const lines = text.split("\n");
-  return [...text.matchAll(LOOKUP)].flatMap((m) => {
-    if (!(tables.has(m[1]) || (UPPER_CASE.test(m[1]) && !lists.has(m[1]))) || FIXED_KEY.test(m[2])) return [];
-    const before = text.slice(0, m.index).split("\n");
-    const idx = before.length - 1;
-    if (COMMENT_LINE.test(lines[idx]) || LINE_WAIVER.test(lines[idx])) return [];
-    return [{ idx, col: before.at(-1).length, line: lines[idx] }];
-  });
+  const isTable = (name) => tables.has(name) || (UPPER_CASE.test(name) && !lists.has(name));
+  return findOutsideComments(text, [LOOKUP], LINE_WAIVER).filter(
+    ({ match: [, table, key] }) => isTable(table) && !FIXED_KEY.test(key),
+  );
 }
 
 export async function check(filePath) {

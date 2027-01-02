@@ -44,7 +44,7 @@ function build(
     t: (key: string) => key,
     problemsReport: ref([]),
     codebaseStats: ref(null),
-    declarationAnalysis: ref([]),
+    declarationPages: { reset: () => undefined },
     duplicateAnalysis: ref([]),
     hardcodeAnalysis: ref([]),
     chartData: ref(null),
@@ -454,6 +454,49 @@ describe('a source switch while a job is tracked (#20513)', () => {
       expect(deps.problemsReport.value).toEqual([{ from: 'b' }])
       expect(deps.codebaseStats.value).toEqual({ from: 'b' })
       expect(job.currentJobId.value).toBeNull()
+    } finally {
+      job.stopJobPolling()
+    }
+  })
+
+  it('a progress poll still out when the run completes does not replace the newer rows', async () => {
+    const bodies = { a: RUNNING_A as unknown, b: IDLE_B }
+    const { job, deps, holds } = rig(bodies)
+    try {
+      const progress = deferred()
+      holds['problems:a'] = progress.promise
+      holds['stats:a'] = progress.promise
+      const inflight = job.pollJobStatus()
+      await settle()
+      bodies.a = DONE_A
+      await job.pollJobStatus()
+      deps.problemsReport.value = [{ from: 'completed run' }]
+      deps.codebaseStats.value = { from: 'completed run' }
+      progress.resolve()
+      await inflight
+      await settle()
+      expect(deps.problemsReport.value).toEqual([{ from: 'completed run' }])
+      expect(deps.codebaseStats.value).toEqual({ from: 'completed run' })
+    } finally {
+      job.stopJobPolling()
+    }
+  })
+
+  it.each(['failed', 'cancelled'])('reads the problems and statistics again when the run ends %s with a progress poll still out', async (status) => {
+    const bodies = { a: RUNNING_A as unknown, b: IDLE_B }
+    const { job, deps, holds } = rig(bodies)
+    try {
+      holds['problems:a'] = deferred().promise // never answered
+      holds['stats:a'] = deferred().promise
+      void job.pollJobStatus()
+      await settle()
+      delete holds['problems:a']
+      delete holds['stats:a']
+      bodies.a = { ...DONE_A, status }
+      await job.pollJobStatus()
+      await settle()
+      expect(deps.problemsReport.value).toEqual([{ from: 'a' }])
+      expect(callsTo('/codebase/stats')).toHaveLength(2)
     } finally {
       job.stopJobPolling()
     }

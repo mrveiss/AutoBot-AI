@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""#18395, #22420: the bootstrap admin is committed by the helper, for a caller whose session never commits."""
+"""The bootstrap admin: found at startup, or created and committed by the helper (#18395, #22420, #22504)."""
 
 import importlib.util
 import sys
@@ -73,3 +73,24 @@ async def test_an_unseeded_admin_role_warns_and_still_creates_the_admin() -> Non
         assert await _create(session, create) is True
     warned.assert_called_once()
     assert create.await_args.kwargs["role_ids"] == []
+
+
+async def _find(lookup: AsyncMock) -> tuple:
+    with patch.object(bootstrap, "UserService", return_value=SimpleNamespace(get_user_by_username=lookup)):
+        return await bootstrap.find_startup_admin(_session([]), "Admin")
+
+
+@pytest.mark.asyncio
+async def test_an_ambiguous_admin_name_is_logged_and_does_not_stop_startup() -> None:
+    """#22504: two accounts differ only in case; neither is picked, and the caller is told not to create a third."""
+    pair = DuplicateUserError("Username 'Admin' matches several accounts", "username")
+    with patch.object(bootstrap.logger, "error") as logged:
+        assert await _find(AsyncMock(side_effect=pair)) == (None, True)
+    logged.assert_called_once()
+    assert "Admin" in logged.call_args.args
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("found", [None, SimpleNamespace(username="Admin")])
+async def test_an_unambiguous_admin_name_answers_the_lookup(found) -> None:
+    assert await _find(AsyncMock(return_value=found)) == (found, False)

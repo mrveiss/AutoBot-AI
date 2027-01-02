@@ -12,6 +12,29 @@
 > master-key / PBKDF2 design as the target, not current behavior. Tracked in
 > [#9894](https://github.com/mrveiss/AutoBot-AI/issues/9894).
 
+## Chat commands (`/secrets`)
+
+`/secrets list|add|show|delete|transfer|types` call the Secrets routes' own functions (`autobot-backend/slash_secrets_command.py`, #24470):
+
+- The chat and the Secrets page share one implementation: the caller is the person signed in on the chat request, and the administrator check, rate limit, ownership, name rules, audit records and delete rule are the routes'. A turn without such a request is refused.
+- A command that looks a secret up by name also records the list, and asks for the Secrets page when several secrets share the name.
+- No reply shows a value; `show` points to the Secrets page.
+- On `POST /chats/{id}/message` and `POST /chat/direct`, a `/secrets` command is taken as typed, answered without a model, and stored and logged with the value masked.
+- The browser shows `/secrets **********` while it waits, then takes over the text the server stored (the reply's `user_message_text`). A saved copy of a chat (`POST /chats/{id}/save`) is masked the same way.
+
+### Slash commands on other ways in (#24482)
+
+Commands run on the chat's workflow routes only; the rules are in `autobot-backend/chat_command_gate.py`.
+
+- A command AutoBot has (`/secrets`, or a word `parse_command` knows) is answered with "Commands that start with `/` are not available here", and is not stored or sent to a model, on: the other chat routes (`/chat`, `/chat/message`, `/chat/stream`, `/chat/compare`, the AI Stack chat routes), the embed widget, Telegram and WhatsApp, the overseer, the event WebSocket, the resume route's free text, the goal and task routes (`/agent/goal` and its orchestrated and coordinated forms, the intelligent agent routes, A2A tasks), the orchestration execute and plan routes, and workflow creation from chat. A line that only begins like one ("/tmp is full") is an ordinary message there.
+- The OpenAI and Anthropic compatible APIs refuse `/secrets` only, when it is the newest user turn; the client's other commands are its own. A `/secrets` line in an older turn is masked before the conversation reaches a model, so the client can go on. The AI Stack integration chat masks its `context` and `chat_history` the same way.
+- A saved copy of a chat and an imported conversation are stored with `/secrets` lines masked.
+- With the Overseer switched on, the chat sends a command AutoBot has the ordinary way, where it runs.
+- A command is read at the beginning of a message, unseen characters before it included; the server and the browser share the table of cases `chat_command_cases_24482.json`.
+- The browser offers no retry for a `/secrets` message, because the stored text is not what was typed.
+
+The chat's assessment commands (`/scan`, `/security`) follow the same rules as their page. The chat routes that take the chat's id in the request body apply the same check as `/chats/{id}/message`, which follows the configured enforcement mode; a chat that has no file yet gets its owner written to its file with its first message, after every refusal. The intelligent agent and orchestration goal routes ask the same permission as `/agent/goal`.
+
 ## Overview
 
 The AutoBot system requires a comprehensive secrets management system to securely handle SSH keys, passwords, API keys, and other sensitive credentials needed for agents to access resources. This system must support both GUI-based management and chat-scoped secrets with proper isolation and transfer capabilities.
@@ -285,6 +308,13 @@ class SecretAccessControl:
         return self.has_shared_permission(user_id, secret.id)
 ```
 
+**Hosts kept as secrets** (`autobot-backend/api/user_ssh_hosts.py`, the one reader): the host list, the
+SSH terminal and the Desktop controls look a host up with the caller and the chat they are in. A chat-scoped
+host resolves in its own chat only, and its VNC password is read in the host's own scope. The Desktop and
+host-list routes take the chat as the `chat_id` query parameter, and only from an administrator; the terminal
+socket takes `conversation_id`. Deleting a host through `DELETE /api/infrastructure/hosts/{id}` writes the same
+audit record as deleting a secret.
+
 #### 3. Audit Logging
 ```python
 async def log_secret_access(secret_id: str, user_id: str, action: str,
@@ -479,7 +509,7 @@ Common rules for all four:
 | [`json_secrets_importer.py`](../../autobot-backend/services/json_secrets_importer.py) | Legacy JSON file store (`secrets.json`, behind `api/secrets.py`) to the System vault. Rows carry no owner, so every row gets the fixed system owner. | The file's own key (`secrets.key`) builds the `Fernet`. | `import_json_secrets(session, *, secrets_path, fernet, root_key)` |
 | [`legacy_secrets_migrator.py`](../../autobot-backend/services/legacy_secrets_migrator.py) | In place: legacy Fernet rows of the PostgreSQL `secrets` table to envelope crypto, same row id. `encrypted_value` is kept until a later cleanup. | Legacy `AUTOBOT_SECRETS_KEY` builds the `Fernet`. | `migrate_pg_legacy_secrets(session, *, fernet, root_key)` |
 | [`llc_secrets_importer.py`](../../autobot-backend/services/llc_secrets_importer.py) | Active rows of the legacy `llc_secrets` table (per-company HKDF plus Fernet) to envelope rows owned by the company vault. Revoked rows are not imported. | `LLC_SECRET_MASTER_KEY` bytes as `master_key`. | `import_llc_secrets(session, *, master_key, root_key)` |
-| [`sqlite_secrets_importer.py`](../../autobot-backend/services/sqlite_secrets_importer.py) | Legacy SQLite `secrets` table (`secrets.db`) to envelope rows owned by each creator's user vault. Rows whose `created_by` is missing or does not parse as a UUID are not imported and are listed in `failed`, never given an invented owner. The check is the UUID syntax only: a well-formed id that matches no user is imported, so reconcile the owner ids against the users table before the cutover. | The legacy service's own cipher builds the `Fernet`: `AUTOBOT_SECRETS_KEY` (or `security.secrets_key`) when set, otherwise the shared key file beside `secrets.db`, so take the key the legacy `SecretsService` actually initialised with rather than assuming the variable is set. The SQLite file path is `sqlite_path`. | `import_sqlite_secrets(session, *, sqlite_path, fernet, root_key)` |
+| [`sqlite_secrets_importer.py`](../../autobot-backend/services/sqlite_secrets_importer.py) | Legacy SQLite `secrets` table (`secrets.db`) to envelope rows owned by each creator's user vault. Rows whose `created_by` is missing or does not parse as a UUID are not imported and are listed in `failed`, never given an invented owner. The check is the UUID syntax only: a well-formed id that matches no user is imported, so reconcile the owner ids against the users table before the cutover. | The legacy service's own cipher builds the `Fernet`: `AUTOBOT_SECRETS_KEY` (or `security.secrets_key`) when set, otherwise the shared key file beside `secrets.db`, so take the key the legacy `SecretsService` actually initialised with rather than assuming the variable is set. The SQLite file path is `sqlite_path`. | `import_sqlite_secrets(session, *, sqlite_path, fernet, root_key, name_prefix=None)` |
 
 Verification: the call shape and the expected report for each tool are the tests under
 `autobot-backend/tests/migrations/` (`test_json_secrets_importer.py`, `test_legacy_secrets_migrator.py`,
@@ -489,11 +519,12 @@ reconcile the counts against the rows each tool actually reads; the reports do n
 - **JSON:** a `secrets_path` that does not exist is read as an empty source, not as an error (`_read_rows` returns
   `{}`), so a mistyped path yields `total` 0 and no `failed` rows. Verify that the file exists before importing.
   `total` is every entry of the file; reconcile it against `imported`, `skipped_existing` and `failed`.
-- **SQLite:** only active rows (`is_active = 1`) are read, so `total` counts those; reconcile `total` against
-  `imported`, `skipped_existing` and `failed`. Inactive rows are outside the report. After an approved run
-  (`connector_vault_import`) the approval carries only the three counts ("added", "already in the vault", "failed"),
+- **SQLite:** only active rows (`is_active = 1`) that are not past `expires_at` are read, so `total` counts those;
+  reconcile `total` against `imported`, `skipped_existing` and `failed`. Inactive and expired rows are outside the
+  report. `name_prefix` limits a run to names that start with it; the approved run (`connector_vault_import`) passes
+  `connector:`, so it copies connector credentials only. After that run the approval carries only the three counts ("added", "already in the vault", "failed"),
   not `total` and not the failed row ids or reasons (the latter can carry decrypt errors). Their sum is `total`, since
-  every active row lands in exactly one of them. To see which rows still fail, call `import_sqlite_secrets` yourself in a
+  every row read lands in exactly one of them. To see which rows still fail, call `import_sqlite_secrets` yourself in a
   maintenance step and read `report.failed`; the import is additive and idempotent, so that second run is safe. This
   list shows only rows that fail again: a row that fails during the approved run and imports on the second call
   appears in no report, and the approval keeps only its count.

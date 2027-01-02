@@ -86,6 +86,22 @@ def test_a_retired_key_warns_and_is_never_refused_while_an_unknown_key_still_is(
     assert only_retired.retired_keys == [retired] and not only_retired.refused
 
 
+def test_the_per_agent_model_and_endpoint_keys_are_a_closed_list() -> None:
+    """#22121: declared for each agent with a tier; a misspelt agent or suffix is still unknown."""
+    names = unknown.declared_env_names()
+    assert {"AUTOBOT_KB_LIBRARIAN_MODEL", "AUTOBOT_SENTIMENT_ANALYSIS_ENDPOINT"} <= names
+    env = {"AUTOBOT_CHTA_MODEL": "x", "AUTOBOT_CHAT_ENDPIONT": "x", "AUTOBOT_CHAT_ENDPOINT": "x"}
+    assert det._find_unknown_keys(names, env) == ["AUTOBOT_CHAT_ENDPIONT", "AUTOBOT_CHTA_MODEL"]
+    assert unknown.suggest_key("AUTOBOT_CHTA_MODEL", names) == "AUTOBOT_CHAT_MODEL"
+
+
+def test_the_keys_the_backend_template_stopped_writing_are_retired_and_never_unknown() -> None:
+    gone = {"AUTOBOT_LLM_ENDPOINT", "AUTOBOT_LIBRARIAN_ASSISTANT_MODEL", "AUTOBOT_LIBRARIAN_ASSISTANT_ENDPOINT"}
+    assert {key for key, issue in unknown.RETIRED_ENV_KEYS.items() if issue == 22121} == gone
+    assert det._find_unknown_keys(unknown.declared_env_names(), dict.fromkeys(gone, "x")) == []
+    assert not unknown.declared_env_names() & set(unknown.RETIRED_ENV_KEYS)
+
+
 def test_the_redis_on_off_key_is_retired_and_no_longer_declared() -> None:
     """#23734: Redis is required; an old ``.env`` carrying the key still starts."""
     assert unknown.is_retired_key("AUTOBOT_REDIS_ENABLED")

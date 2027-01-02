@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 from autobot_shared import secrets_envelope
 from services import secrets_service, sqlite_secrets_importer  # module imports: resolved at call time (patchable)
 from services.approval_execution import register_post_approval_action
+from services.credential_write import CONNECTOR_NAME_PREFIX
 from services.kb_cleanup_proposals import record_cleanup_outcome
 
 if TYPE_CHECKING:
@@ -36,14 +37,18 @@ RESOURCE = "credential_store:legacy"
 
 
 async def import_legacy_credentials(session: "AsyncSession") -> tuple[bool, str]:
-    """Add every not-yet-imported legacy credential to the vault; ``(done, reason)`` with counts only."""
+    """Add each unexpired legacy connector credential the vault lacks; ``(done, reason)`` with counts only."""
     try:
         root_key = secrets_envelope.load_root_key()
     except RuntimeError:
         return False, "the vault root key is not configured on this deployment"
     legacy = secrets_service.get_secrets_service()
     report = await sqlite_secrets_importer.import_sqlite_secrets(
-        session, sqlite_path=legacy.db_path, fernet=legacy.cipher, root_key=root_key
+        session,
+        sqlite_path=legacy.db_path,
+        fernet=legacy.cipher,
+        root_key=root_key,
+        name_prefix=CONNECTOR_NAME_PREFIX,  # the approval covers connector credentials and nothing else
     )
     await session.commit()
     # Counts only: the importer's per-row failure text can carry decrypt errors, so it is never copied out.

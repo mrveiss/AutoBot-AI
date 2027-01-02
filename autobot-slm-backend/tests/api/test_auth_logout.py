@@ -253,6 +253,21 @@ class TestBuildEndSessionUrl:
 
 
 class TestGetUserSsoLink:
+    @pytest.fixture(autouse=True)
+    def account(self, monkeypatch):
+        """The one account lookup every SLM session goes through (#22504)."""
+        lookup = AsyncMock(return_value=MagicMock())
+        monkeypatch.setattr(_router_ns["auth_service"], "get_user_by_username", lookup)
+        return lookup
+
+    @pytest.mark.asyncio
+    async def test_an_account_the_lookup_refuses_has_no_link_and_is_not_queried(self, account):
+        account.return_value = None
+        mock_db = MagicMock(execute=AsyncMock())
+        assert await _get_user_sso_link(mock_db, "ambiguous") is None
+        account.assert_awaited_once_with(mock_db, "ambiguous")
+        mock_db.execute.assert_not_awaited()
+
     @pytest.mark.asyncio
     async def test_returns_none_when_no_link(self):
         mock_db = MagicMock()

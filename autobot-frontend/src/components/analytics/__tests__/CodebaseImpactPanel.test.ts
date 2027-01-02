@@ -124,7 +124,7 @@ describe('CodebaseImpactPanel', () => {
     await analyze(wrapper)
 
     expect(wrapper.find('.empty-state').text()).toContain('No callers found')
-    expect(wrapper.find('.impact-error').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="section-failed"]').exists()).toBe(false)
   })
 
   it('surfaces a failed request instead of an empty result', async () => {
@@ -133,7 +133,7 @@ describe('CodebaseImpactPanel', () => {
 
     await analyze(wrapper)
 
-    expect(wrapper.find('.impact-error').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="section-failed"]').exists()).toBe(true)
     expect(wrapper.find('.impact-summary').exists()).toBe(false)
   })
 
@@ -163,6 +163,6 @@ describe('CodebaseImpactPanel', () => {
     await analyze(wrapper)
 
     expect(get).not.toHaveBeenCalled()
-    expect(wrapper.find('.impact-error').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="section-failed"]').exists()).toBe(true)
   })
 })

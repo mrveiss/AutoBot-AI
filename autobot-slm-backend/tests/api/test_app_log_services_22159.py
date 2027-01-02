@@ -14,6 +14,7 @@ from __future__ import annotations
 import secrets
 import sys
 import types
+from datetime import timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -87,6 +88,7 @@ async def test_a_log_is_read_only_on_a_node_that_has_the_service(session):
     with (
         patch.object(_api, "_require_online_node", AsyncMock()),
         patch.object(_api, "_tail_app_log_file", tail),
+        patch.object(_api, "_node_time_zone", AsyncMock(return_value=timezone.utc)),
     ):
         response = await _api._get_app_logs_core(session, "n-ai", "tts-worker")
         assert [entry.message for entry in response.entries] == ["a line"]

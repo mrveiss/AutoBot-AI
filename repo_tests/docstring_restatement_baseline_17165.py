@@ -253,7 +253,7 @@ KNOWN_RESTATEMENTS: dict[str, frozenset[str]] = {
             "VNCCredentialUpdate",
         }
     ),
-    "autobot-slm-backend/services/auth.py": frozenset({"get_user_by_username", "hash_password"}),
+    "autobot-slm-backend/services/auth.py": frozenset({"hash_password"}),
     "autobot-slm-backend/user_management/schemas/mfa.py": frozenset({"MFASetupResponse"}),
     "autobot-slm-backend/user_management/services/sso_service.py": frozenset({"SSOProviderNotFoundError"}),
     "autobot_shared/logging_manager.py": frozenset(

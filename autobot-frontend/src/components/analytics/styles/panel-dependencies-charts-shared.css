@@ -8,11 +8,6 @@
  * order-independent and identical to inlining.
  */
 
-.charts-loading i {
-  font-size: 32px;
-  color: var(--chart-blue);
-}
-
 .charts-error i {
   font-size: 32px;
   color: var(--alert-text);
@@ -79,29 +74,6 @@
   .summary-value {
     font-size: var(--text-2xl);
   }
-}
-
-.dependency-section .section-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: var(--spacing-5);
-  padding-bottom: var(--spacing-3);
-  border-bottom: 1px solid var(--border-default);
-}
-
-.dependency-section .section-header h3 {
-  margin: var(--spacing-0);
-  color: var(--text-secondary);
-  font-size: var(--text-xl);
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-}
-
-.dependency-section .section-header h3 i {
-  color: var(--chart-purple);
 }
 
 .dependency-grid {
@@ -171,7 +143,7 @@
 }
 
 .external-deps-table h4 i {
-  color: var(--chart-teal);
+  color: var(--info-fg);
 }
 
 .deps-table-content {
@@ -217,47 +189,6 @@
   border: 1px solid var(--border-default);
 }
 
-.import-tree-section .section-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: var(--spacing-5);
-}
-
-.import-tree-section .section-header h3 {
-  margin: var(--spacing-0);
-  color: var(--text-secondary);
-  font-size: 1.1rem;
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-}
-
-.import-tree-section .section-header h3 i {
-  color: var(--chart-teal);
-}
-
-.import-tree-section .section-error {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-  padding: var(--spacing-3);
-  background: var(--bad-bg);
-  border: var(--pill-b);
-  border-radius: var(--radius-lg);
-  color: var(--bad-fg);
-}
-
-.import-tree-section .section-error i {
-  color: inherit;
-}
-
-.import-tree-section .section-error button,
-.import-tree-section .section-error button:hover {
-  color: inherit;
-}
-
 .import-tree-content {
   margin-top: var(--spacing-4);
 }
@@ -269,47 +200,6 @@
   background: var(--bg-card);
   border-radius: var(--radius-xl);
   border: 1px solid var(--border-default);
-}
-
-.call-graph-section .section-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: var(--spacing-5);
-}
-
-.call-graph-section .section-header h3 {
-  margin: var(--spacing-0);
-  color: var(--text-secondary);
-  font-size: 1.1rem;
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-}
-
-.call-graph-section .section-header h3 i {
-  color: var(--chart-purple);
-}
-
-.call-graph-section .section-error {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-  padding: var(--spacing-3);
-  background: var(--bad-bg);
-  border: var(--pill-b);
-  border-radius: var(--radius-lg);
-  color: var(--bad-fg);
-}
-
-.call-graph-section .section-error i {
-  color: inherit;
-}
-
-.call-graph-section .section-error button,
-.call-graph-section .section-error button:hover {
-  color: inherit;
 }
 
 .call-graph-content {

@@ -89,7 +89,7 @@ describe('useSlmApi.getAppLogs (#11302)', () => {
   it('returns the parsed AppLogsResponse from the backend', async () => {
     const backendResponse = {
       entries: [
-        { line_number: 1, timestamp: '2026-07-23T10:00:00+00:00', severity: 'ERROR', message: 'boom' },
+        { line_number: 1, timestamp: '2026-07-23T10:00:00+00:00', timestamp_inherited: false, severity: 'ERROR', message: 'boom' },
       ],
       total: 1,
       page: 1,

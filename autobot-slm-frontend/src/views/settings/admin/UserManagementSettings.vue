@@ -16,10 +16,7 @@ import { useI18n } from 'vue-i18n'
 import { formatFleetDateTime } from '@/composables/useTimezone'
 import { useAuthStore } from '@/stores/auth'
 import { getSlmApiBase } from '@/config/ssot-config'
-import {
-  useAutobotApi,
-  autobotApiErrorMessage,
-} from '@/composables/useAutobotApi'
+import { useAutobotApi, autobotApiErrorMessage } from '@/composables/useAutobotApi'
 import {
   useSlmUserApi,
   type SlmUserResponse,
@@ -51,6 +48,7 @@ const activeTab = ref<'slm-admins' | 'autobot-users' | 'teams' | 'sso'>('slm-adm
 // User list state
 const slmUsers = ref<SlmUserResponse[]>([])
 const autobotUsers = ref<SlmUserResponse[]>([])
+const unreadableUsers = ref(0)
 const teams = ref<AutobotTeamResponse[]>([])
 const ssoProviders = ref<SSOProviderResponse[]>([])
 const selectedUser = ref<SlmUserResponse | null>(null)
@@ -144,6 +142,7 @@ async function loadAutobotUsers(): Promise<void> {
   try {
     const response = await slmApi.getAutobotUsers()
     autobotUsers.value = response.users
+    unreadableUsers.value = response.unreadable
   } catch (e) {
     error.value = e instanceof Error ? e.message : t('settings.admin.userManagementSettings.failedToLoadAutobotUsers')
   }
@@ -621,6 +620,7 @@ watch(() => authStore.user, (newUser: typeof authStore.user) => {
             {{ $t('settings.admin.userManagementSettings.addUser') }}
           </button>
         </div>
+        <BaseAlert v-if="unreadableUsers" variant="warning" class="mb-4" :message="$t('settings.admin.userManagementSettings.unreadableUsers', { count: unreadableUsers }, unreadableUsers)" />
 
         <div class="overflow-x-auto">
           <table class="w-full">

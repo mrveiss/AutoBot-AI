@@ -20,7 +20,6 @@ from autobot_shared.auth.internal_api_key import require_internal_api_key
 from autobot_shared.logging_manager import get_logger
 from models.schemas_stale_sync_files import StaleFileResult, StaleFilesRemovalResponse
 from services.database import get_db
-from services.main_backend_client import MainBackendUnavailable
 from services.stale_sync_files import StaleRefused, remove_approved
 
 logger = get_logger(__name__)
@@ -38,8 +37,6 @@ async def remove_node_stale_sync_files(
     except StaleRefused as refusal:
         logger.warning("Stale-file removal for node %s refused: %s", node_id, refusal.reason)
         raise HTTPException(refusal.status_code, refusal.reason)
-    except MainBackendUnavailable as unavailable:
-        raise HTTPException(unavailable.status_code, unavailable.detail)
     return StaleFilesRemovalResponse(
         node_id=node_id,
         approval_id=str(approval_id),

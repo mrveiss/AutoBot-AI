@@ -34,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.secrets_envelope import derive_vault_key, seal, wrap_dek
 from autobot_shared.secrets_vault import VaultKind, VaultRef
+from autobot_shared.time_utils import parse_utc_iso
 from models.secret import Secret
 from models.secret_grant import SecretGrant
 from services.legacy_secrets_migrator import existing_markers
@@ -54,15 +55,29 @@ class ImportReport:
     failed: list[str] = field(default_factory=list)
 
 
-def _read_active_rows(sqlite_path: str) -> list[dict]:
-    """Read active rows from the legacy SQLite secrets store (sync, one-shot)."""
+#: The rows an import reads: active, and not past their expiry. A row whose expiry SQLite cannot parse is read and
+#: flagged ``bad_expiry``, so it is reported as failed and not left out of the counts.
+_ACTIVE_ROWS = (
+    "SELECT id, name, description, secret_type, encrypted_value, scope, chat_id, created_by, expires_at, "
+    "(expires_at IS NOT NULL AND datetime(expires_at) IS NULL) AS bad_expiry "
+    "FROM secrets WHERE is_active = 1 "
+    "AND (expires_at IS NULL OR datetime(expires_at) IS NULL OR datetime(expires_at) > datetime('now'))"
+)
+
+
+def _read_active_rows(sqlite_path: str, name_prefix: str | None = None) -> list[dict]:
+    """Read active rows that are not expired from the legacy SQLite secrets store (sync, one-shot).
+
+    With *name_prefix*, only rows whose name starts with it, compared as written: no wildcard, no case folding.
+    """
+    query = _ACTIVE_ROWS
+    params: tuple[int | str, ...] = ()
+    if name_prefix is not None:
+        query, params = f"{query} AND substr(name, 1, ?) = ?", (len(name_prefix), name_prefix)
     conn = sqlite3.connect(sqlite_path)  # sqlite-defaults: secrets store: WAL, FK and NORMAL are unsafe
     try:
         conn.row_factory = sqlite3.Row
-        cur = conn.execute(
-            "SELECT id, name, description, secret_type, encrypted_value, scope, chat_id, created_by "
-            "FROM secrets WHERE is_active = 1"
-        )
+        cur = conn.execute(query, params)
         return [dict(r) for r in cur.fetchall()]
     finally:
         conn.close()
@@ -79,6 +94,7 @@ def _build_secret_grant(row: dict, plaintext: bytes, owner: uuid.UUID, root_key:
     sid = str(new_id)
     vault = VaultRef(VaultKind.USER, str(owner))
     sealed, dek = seal(plaintext, secret_id=sid)
+    expiry = row.get("expires_at")
     wrapped = wrap_dek(dek, derive_vault_key(root_key, vault.to_str()), vault.to_str(), secret_id=sid)
     secret = Secret(
         id=new_id,
@@ -90,6 +106,7 @@ def _build_secret_grant(row: dict, plaintext: bytes, owner: uuid.UUID, root_key:
         sealed_value=sealed.to_dict(),
         version=1,
         description=row.get("description"),
+        expires_at=parse_utc_iso(expiry) if expiry else None,
         extra_data={_MARKER: str(row["id"]), "legacy_scope": row.get("scope"), "legacy_chat_id": row.get("chat_id")},
     )
     grant = SecretGrant(secret_id=new_id, grantee=vault.to_str(), wrapped_dek=wrapped.to_dict(), created_by=owner)
@@ -97,17 +114,23 @@ def _build_secret_grant(row: dict, plaintext: bytes, owner: uuid.UUID, root_key:
 
 
 async def import_sqlite_secrets(
-    session: AsyncSession, *, sqlite_path: str, fernet: "Fernet | MultiFernet", root_key: bytes
+    session: AsyncSession,
+    *,
+    sqlite_path: str,
+    fernet: "Fernet | MultiFernet",
+    root_key: bytes,
+    name_prefix: str | None = None,
 ) -> ImportReport:
     """Import the legacy SQLite secrets store into the unified store. Returns a reconciliation report.
 
     ``fernet`` is a ``cryptography.fernet.Fernet`` built from the legacy ``AUTOBOT_SECRETS_KEY``;
-    ``root_key`` is the envelope root key. See the module docstring for the transaction contract.
+    ``root_key`` is the envelope root key; ``name_prefix`` limits the import to one kind of credential
+    (every name without it). See the module docstring for the transaction contract.
     """
     from cryptography.fernet import InvalidToken
 
     report = ImportReport()
-    rows = _read_active_rows(sqlite_path)
+    rows = _read_active_rows(sqlite_path, name_prefix)
     report.total = len(rows)
     already = await _existing_markers(session)
 
@@ -115,6 +138,9 @@ async def import_sqlite_secrets(
         src = str(row["id"])
         if src in already:
             report.skipped_existing += 1
+            continue
+        if row["bad_expiry"]:
+            report.failed.append(f"{src}: expiry is not a date")
             continue
         owner_raw = row.get("created_by")
         if not owner_raw:
@@ -143,7 +169,7 @@ async def import_sqlite_secrets(
                 session.add(grant)
                 await session.flush()
             report.imported += 1
-        except SQLAlchemyError as exc:
+        except (SQLAlchemyError, ValueError) as exc:  # ValueError: an expiry that is not a date
             report.failed.append(f"{src}: persist failed ({exc})")
 
     return report

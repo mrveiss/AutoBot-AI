@@ -10,9 +10,15 @@ import asyncio
 from typing import TYPE_CHECKING
 
 from autobot_shared.content_digest import fact_dedup_key
+from autobot_shared.redis_utils import COMPARE_AND_DELETE_LUA
 
 if TYPE_CHECKING:
     import redis
+
+
+async def drop_fact_mapping(redis_client: "redis.Redis", key: str, fact_id: str) -> None:
+    """Remove the lookup mapping *key* only while it leads to *fact_id*, asked and done in one step (#24402)."""
+    await asyncio.to_thread(redis_client.eval, COMPARE_AND_DELETE_LUA, 1, key, fact_id)
 
 
 class FactContentHashMixin:
@@ -33,6 +39,6 @@ class FactContentHashMixin:
         """
         if old_content:
             old_hash = fact_dedup_key(old_content)
-            await asyncio.to_thread(self.redis_client.delete, "content_hash:%s" % old_hash)
+            await drop_fact_mapping(self.redis_client, "content_hash:%s" % old_hash, fact_id)
         new_hash = fact_dedup_key(new_content)
         await asyncio.to_thread(self.redis_client.set, "content_hash:%s" % new_hash, fact_id)

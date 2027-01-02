@@ -32,7 +32,7 @@ export interface UseAnalyticsDebugDeps {
   progressPercent: Ref<number>
   codebaseStats: Ref<Record<string, unknown> | null>
   problemsReport: Ref<Array<{ severity: string; [key: string]: unknown }>>
-  declarationAnalysis: Ref<unknown[]>
+  declarationPages: { totals: Ref<{ total: number } | null> }
   duplicateAnalysis: Ref<unknown[]>
   stopJobPolling: () => void
   /** Adds the selected source's id to a URL; the source-scoped analytics routes require it (#20513). */
@@ -62,7 +62,7 @@ export function useAnalyticsDebug(deps: UseAnalyticsDebugDeps) {
     progressPercent,
     codebaseStats,
     problemsReport,
-    declarationAnalysis,
+    declarationPages,
     duplicateAnalysis,
     stopJobPolling,
     withSourceId,
@@ -176,7 +176,7 @@ export function useAnalyticsDebug(deps: UseAnalyticsDebugDeps) {
       rootPath: rootPath.value,
       currentJobId: currentJobId.value,
       problems: problemsReport.value?.length || 0,
-      declarations: declarationAnalysis.value?.length || 0,
+      declarations: declarationPages.totals.value?.total || 0,
       duplicates: duplicateAnalysis.value?.length || 0,
       stats: codebaseStats.value ? 'Available' : 'Not loaded',
     }

@@ -8,7 +8,7 @@ Registers under ``KnownProbes.SECRETS_STORE``. The probe reports:
   - "ok"       - the store was read
   - "degraded" - the store could not be read
 
-Why this probe exists at all. ``_load_secrets_hosts`` used to answer a store
+Why this probe exists at all. The hosts loader used to answer a store
 failure with ``[]``, which is indistinguishable from "the operator has
 configured no hosts": the UI rendered an empty, healthy-looking list and
 nothing anywhere said the store was broken. That call site now raises

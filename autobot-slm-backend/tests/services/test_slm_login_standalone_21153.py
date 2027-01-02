@@ -16,6 +16,7 @@ import secrets
 import sys
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import NonCallableMock
 
 import pytest
@@ -23,6 +24,7 @@ import pytest
 from autobot_shared.user_management.base_service import TenantContext
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "api"))
+from _real_auth_import import load_real_auth  # noqa: E402
 from _real_orm_import import (  # noqa: E402
     REAL_MODULES,
     USER_SERVICE_BASE_LAYER,
@@ -54,6 +56,7 @@ _BY_NAME = dict(zip(_IMPORT_NAMES, _LOADED))
 User = _BY_NAME["user_management.models.user"].User
 UserService = _BY_NAME["autobot_shared.user_management.user_service"].UserService
 main_backend_client = _BY_NAME["services.main_backend_client"]
+_AUTH = load_real_auth(secrets.token_urlsafe(32))
 
 with real_modules_swapped():
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -123,6 +126,75 @@ async def test_login_works_from_the_local_copy_with_the_main_app_unreachable(ses
     assert user is not None and user.username == "admin" and user.is_platform_admin
     assert by_email is not None and by_email.id == user.id
     assert main_app_down == []
+
+
+async def _session_account(db, monkeypatch, name):
+    """What the real ``services.auth`` lookup of a session's account answers, over the real user service."""
+    service = SimpleNamespace(UserService=_SlmUserService)
+    monkeypatch.setitem(sys.modules, "user_management.services.user_service", service)
+    return await _AUTH.auth_service.get_user_by_username(db, name)
+
+
+@pytest.mark.asyncio
+async def test_a_session_account_is_the_one_with_exactly_that_username(session, monkeypatch):
+    """#22504: a token names one account; another spelling of its name is nobody, with or without a twin."""
+    for name in ("Bob", "bob", "carol"):
+        session.add(User(id=uuid.uuid4(), username=name, email=f"{name}-{uuid.uuid4()}@example.test", is_active=True))
+    await session.commit()
+
+    assert (await _session_account(session, monkeypatch, "Bob")).username == "Bob"
+    assert (await _session_account(session, monkeypatch, "bob")).username == "bob"
+    assert await _session_account(session, monkeypatch, "BOB") is None
+    assert (await _session_account(session, monkeypatch, "carol")).username == "carol"
+    assert await _session_account(session, monkeypatch, "Carol") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("name", "variants"),
+    [
+        ("\u039f\u0394\u039f\u03a3", ("\u03bf\u03b4\u03bf\u03c2", "\u03bf\u03b4\u03bf\u03c3")),
+        ("\u0130lker", ("ilker", "\u0130LKER")),
+    ],
+    ids=("final-sigma", "dotted-capital-i"),
+)
+async def test_a_name_whose_lower_case_differs_between_languages_is_found_by_its_token(
+    session, monkeypatch, main_app_down, name, variants
+):
+    """The token carries the stored username; the database compares it as written."""
+    svc = await _seed_admin(session)
+    session.add(
+        User(
+            id=uuid.uuid4(),
+            username=name,
+            email="other@example.test",
+            password_hash=svc.hash_password(_PASSWORD),
+            is_active=True,
+        )
+    )
+    await session.commit()
+
+    signed_in = await svc.authenticate("other@example.test", _PASSWORD)
+
+    assert signed_in is not None and signed_in.username == name
+    assert (await _session_account(session, monkeypatch, signed_in.username)).id == signed_in.id
+    for variant in variants:
+        assert await _session_account(session, monkeypatch, variant) is None
+
+
+@pytest.mark.parametrize(
+    "rel",
+    ("api/auth.py", "api/mfa.py", "api/api_keys.py", "services/auth.py", "user_management/services/sso_service.py"),
+)
+def test_no_session_route_matches_a_username_by_its_own_query(rel):
+    """#22504: the one query is the user service's; a second query would be a second policy."""
+    tree = ast.parse((_SLM / rel).read_text(encoding="utf-8"))
+    own = [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Compare) and ast.unparse(node.left).endswith("User.username")
+    ]
+    assert own == []
 
 
 _SHARED = "autobot_shared.user_management."

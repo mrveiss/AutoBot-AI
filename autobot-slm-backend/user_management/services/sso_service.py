@@ -543,11 +543,11 @@ class SSOService(BaseService):
     async def get_saml_name_id_for_user(self, username: str) -> tuple[Any | None, SSOProvider | None]:
         """Return (NameID object, provider) for the first active SAML link of *username*.
 
-        Returns (None, None) when the user has no active SAML SSO link.
+        Returns (None, None) when the user has no active SAML SSO link, or no account has exactly that username.
         """
-        from user_management.models.user import User as _User  # noqa: PLC0415
+        from user_management.services.user_service import UserService  # noqa: PLC0415
 
-        if Saml2Client is None:
+        if Saml2Client is None or not (user := await UserService(self.session).get_user_by_username_exact(username)):
             return None, None
 
         from saml2.saml import NameID  # noqa: PLC0415
@@ -555,9 +555,8 @@ class SSOService(BaseService):
         result = await self.session.execute(
             select(UserSSOLink)
             .join(SSOProvider, UserSSOLink.provider_id == SSOProvider.id)
-            .join(_User, UserSSOLink.user_id == _User.id)
             .where(
-                _User.username == username,
+                UserSSOLink.user_id == user.id,
                 SSOProvider.provider_type == "saml",
                 SSOProvider.is_active.is_(True),
             )

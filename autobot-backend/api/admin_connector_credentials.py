@@ -151,11 +151,12 @@ async def _create_vault_import_proposal(
     return await service.create_approval(
         **cleanup_proposal(
             current_user,
-            title="Copy legacy stored credentials into the vault",
+            title="Copy unexpired connector credentials into the vault",
             description=(
                 "The vault is the canonical credential store; credentials saved before that are still read from "
-                "the legacy store. Approving adds a vault copy of each one that has none. No legacy credential "
-                "is deleted or changed, and the legacy store stays the fallback."
+                "the legacy store. Approving copies the connector credentials that have not expired and have no "
+                "vault copy yet, and nothing else. No legacy credential is deleted or changed, and the legacy "
+                "store stays the fallback."
             ),
             context={"action": CONNECTOR_VAULT_IMPORT, SCOPE_KEY: SCOPE},
             approval_id=approval_id,

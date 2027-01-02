@@ -191,7 +191,9 @@ def test_the_log_names_the_cause_and_not_the_value(case, caplog) -> None:
 @pytest.mark.parametrize("name", ["create_api_key", "update_api_key", "revoke_api_key"])
 def test_a_refused_api_key_request_does_not_log_the_key(name, caplog) -> None:
     """The refusals are our own sentences, so they stay readable; a key named in one is masked all the same."""
-    run, scope = _handler(_SLM + "api/api_keys.py", name, {})
+    run, scope = _handler(
+        _SLM + "api/api_keys.py", name, {"auth_service": SimpleNamespace(get_user_by_username=AsyncMock())}
+    )
     refusal = scope["APIKeyServiceError"](f"refused api_key={VALUE}")
     methods = {f"{verb}_key": AsyncMock(side_effect=refusal) for verb in ("create", "update", "revoke")}
     scope["APIKeyService"].return_value = SimpleNamespace(**methods)

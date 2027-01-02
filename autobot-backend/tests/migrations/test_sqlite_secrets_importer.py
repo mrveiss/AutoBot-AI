@@ -12,12 +12,14 @@ EnvelopeSecretsService owned by the creator's user vault.
 import base64
 import sqlite3
 import uuid
+from datetime import timedelta
 
 import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from autobot_shared.secrets_vault import VaultKind, VaultRef
+from autobot_shared.time_utils import now_utc
 from services.envelope_secrets_service import EnvelopeSecretsService
 from services.sqlite_secrets_importer import import_sqlite_secrets
 from tests.migrations.conftest import requires_postgres, run_alembic
@@ -36,12 +38,12 @@ def _make_db(path: str, rows: list[dict]) -> None:
     conn.execute(
         "CREATE TABLE secrets (id TEXT PRIMARY KEY, name TEXT, description TEXT, secret_type TEXT, "
         "encrypted_value TEXT NOT NULL, scope TEXT DEFAULT 'general', chat_id TEXT, created_by TEXT, "
-        "is_active INTEGER DEFAULT 1)"
+        "expires_at TEXT, is_active INTEGER DEFAULT 1)"
     )
     for r in rows:
         conn.execute(
-            "INSERT INTO secrets (id, name, secret_type, encrypted_value, scope, created_by, is_active) "
-            "VALUES (?,?,?,?,?,?,?)",
+            "INSERT INTO secrets (id, name, secret_type, encrypted_value, scope, created_by, expires_at, is_active) "
+            "VALUES (?,?,?,?,?,?,?,?)",
             (
                 r["id"],
                 r["name"],
@@ -49,6 +51,7 @@ def _make_db(path: str, rows: list[dict]) -> None:
                 _FERNET.encrypt(r["value"]).decode("utf-8"),
                 r.get("scope", "general"),
                 r.get("created_by"),
+                r.get("expires_at"),
                 r.get("is_active", 1),
             ),
         )
@@ -93,6 +96,34 @@ async def test_imports_and_envelope_readable(session, tmp_path):
     assert alice_secrets[0].extra_data["imported_from_sqlite"] == "s1"
 
 
+async def test_only_unexpired_rows_with_the_prefix_are_imported(session, tmp_path):
+    """#22647"""
+    db = str(tmp_path / "secrets.db")
+    owner, expiry = {"created_by": str(_ALICE)}, now_utc() + timedelta(days=1)
+    _make_db(
+        db,
+        [
+            {"id": "c1", "name": "connector:a:auth", "value": b"v1", "expires_at": expiry.isoformat(), **owner},
+            {
+                "id": "c2",
+                "name": "connector:b:auth",
+                "value": b"v2",
+                "expires_at": "2020-01-01T00:00:00+00:00",
+                **owner,
+            },
+            {"id": "other", "name": "deploy-key", "value": b"v3", **owner},
+        ],
+    )
+    report = await import_sqlite_secrets(
+        session, sqlite_path=db, fernet=_FERNET, root_key=_ROOT, name_prefix="connector:"
+    )
+    await session.commit()
+    assert report.total == 1 and report.imported == 1 and report.failed == []
+    alice = {VaultRef(VaultKind.USER, str(_ALICE))}
+    stored = await EnvelopeSecretsService(root_key=_ROOT).list_for_vaults(session, accessible_vaults=alice)
+    assert [(row.name, row.expires_at) for row in stored] == [("connector:a:auth", expiry)]
+
+
 async def test_idempotent_skips_already_imported(session, tmp_path):
     db = str(tmp_path / "secrets.db")
     _make_db(db, [{"id": "s1", "name": "k", "value": b"v", "created_by": str(_ALICE)}])
@@ -124,7 +155,8 @@ async def test_bad_ciphertext_reported(session, tmp_path):
     conn = sqlite3.connect(db)
     conn.execute(
         "CREATE TABLE secrets (id TEXT PRIMARY KEY, name TEXT, description TEXT, secret_type TEXT, "
-        "encrypted_value TEXT NOT NULL, scope TEXT, chat_id TEXT, created_by TEXT, is_active INTEGER DEFAULT 1)"
+        "encrypted_value TEXT NOT NULL, scope TEXT, chat_id TEXT, created_by TEXT, "
+        "expires_at TEXT, is_active INTEGER DEFAULT 1)"
     )
     conn.execute(
         "INSERT INTO secrets (id, name, secret_type, encrypted_value, created_by, is_active) VALUES (?,?,?,?,?,1)",
@@ -157,7 +189,8 @@ async def test_null_ciphertext_skipped(session, tmp_path):
     conn = sqlite3.connect(db)
     conn.execute(
         "CREATE TABLE secrets (id TEXT PRIMARY KEY, name TEXT, description TEXT, secret_type TEXT, "
-        "encrypted_value TEXT, scope TEXT, chat_id TEXT, created_by TEXT, is_active INTEGER DEFAULT 1)"
+        "encrypted_value TEXT, scope TEXT, chat_id TEXT, created_by TEXT, "
+        "expires_at TEXT, is_active INTEGER DEFAULT 1)"
     )
     conn.execute(
         "INSERT INTO secrets (id, name, secret_type, encrypted_value, created_by, is_active) VALUES (?,?,?,?,?,1)",
