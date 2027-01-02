@@ -361,7 +361,7 @@ export function useAnalyticsDataFetchers(deps: UseAnalyticsDataFetchersDeps) {
     try {
       const ok = await dupTask.start(undefined, sourceIdQuery.value)
       if (ok && dupTask.result.value) applyDuplicates(dupTask.result.value)
-      else if (dupTask.taskStatus.value?.status === 'pending' && dupTask.error.value) notify(dupTask.error.value, 'error') // never taken up: rows stay
+      else if (dupTask.gaveUp?.value) notify(dupTask.error.value ?? '', 'error') // the page stopped waiting: rows stay
       else await (ok ? loadCachedDuplicates() : failDuplicates()) // a joined run may end without one; failing clears rows
     } catch (error: unknown) {
       failDuplicates()
