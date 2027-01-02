@@ -59,6 +59,18 @@ describe('DesktopInterface blocked desktop VM', () => {
     }
   })
 
+  it('offers the four toolbar actions only while a desktop is shown', async () => {
+    blockedKey.mockResolvedValueOnce('desktop.interface.desktopVmUnavailable').mockResolvedValue(null)
+    const wrapper = mountIt()
+    const disabled = () => wrapper.findAll('button.touch-action-btn').map(b => b.attributes('disabled') !== undefined)
+    await flushPromises()
+    expect(disabled()).toEqual([true, true, true, true])
+    await wrapper.vm.$.setupState.reconnect()
+    await flushPromises()
+    expect(disabled()).toEqual([false, false, false, false])
+    wrapper.unmount()
+  })
+
   it('a blocked result from a superseded load never overwrites the newer one', async () => {
     let releaseFirst!: (v: string | null) => void
     blockedKey.mockImplementationOnce(() => new Promise(res => { releaseFirst = res })).mockResolvedValue(null)

@@ -103,6 +103,7 @@
           size="sm"
           @click="takeScreenshot"
           :title="$t('desktop.interface.screenshot')"
+          :disabled="!vncUrl"
           class="touch-action-btn"
         >
           📷 {{ $t('desktop.interface.screenshot') }}
@@ -112,6 +113,7 @@
           size="sm"
           @click="showTypeDialog = true"
           :title="$t('desktop.interface.typeText')"
+          :disabled="!vncUrl"
           class="touch-action-btn"
         >
           ⌨️ {{ $t('desktop.interface.typeText') }}
@@ -121,6 +123,7 @@
           size="sm"
           @click="sendCtrlAltDel"
           :title="$t('desktop.interface.ctrlAltDel')"
+          :disabled="!vncUrl"
           class="touch-action-btn"
         >
           🔴 {{ $t('desktop.interface.ctrlAltDel') }}
@@ -130,6 +133,7 @@
           size="sm"
           @click="pasteFromClipboard"
           :title="$t('desktop.interface.paste')"
+          :disabled="!vncUrl"
           class="touch-action-btn"
         >
           📋 {{ $t('desktop.interface.paste') }}

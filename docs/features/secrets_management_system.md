@@ -289,14 +289,12 @@ class SecretAccessControl:
 SSH terminal and the Desktop controls look a host up with the caller and the chat they are in. A chat-scoped
 host resolves in its own chat only, and its VNC password is read in the host's own scope. The Desktop and
 host-list routes take the chat as the `chat_id` query parameter, and only from an administrator; the terminal
-socket takes `conversation_id`. Deleting a host through `DELETE /api/infrastructure/hosts/{id}` writes the same
-audit record as deleting a secret.
+socket takes `conversation_id`. Both delete routes, for a host and for a secret, share one code path.
 
 The chat page sends its chat with the host list, and the Desktop with every request about a chat-scoped host. The
 Desktop and the terminal both drop such a host when the chat changes. For the desktop VM the Desktop also sends
 `node_id`, the node its viewer connected to; a control for any other node is refused with 409 `desktop_moved` and
-the page asks for a reconnect (#22311). A request without `node_id` acts on the current desktop VM. The control
-lock follows the same rule as opening the desktop.
+the page asks for a reconnect (#22311). A request without `node_id` acts on the current desktop VM.
 
 **The two VNC ports of a saved host** (#24495): `vnc_port` is the raw VNC (RFB) port, which the Desktop controls
 connect to. `novnc_port` is the web (noVNC) port, which the viewer loads; it is optional, and without it the

@@ -8927,7 +8927,7 @@
       "hostVncUnavailable": "This host has no VNC capability or port in Secrets.",
       "desktopVmUnavailable": "No VNC desktop is registered, so the desktop VM is not available.",
       "registryUnavailable": "The desktop registry could not be read. Try again shortly.",
-      "desktopMoved": "The desktop moved to another machine. Reconnect to continue."
+      "desktopMoved": "The desktop is no longer on this machine. Reconnect to continue."
     },
     "popoutBrowser": {
       "title": "Research Browser",
