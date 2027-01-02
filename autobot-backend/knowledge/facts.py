@@ -39,6 +39,7 @@ from knowledge.ingest_sanitize import (
     sanitize_fact_content,
     sanitize_update_metadata,
 )
+from knowledge.judged_write import metadata_to_update
 from knowledge.long_fact_embedding import embed_in_windows, window_metadata, with_window_metadata
 from knowledge.organization_write import own_organization
 from knowledge.ownership_index import index_ownership, ownership_changed, reindex_ownership
@@ -1041,6 +1042,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
                 return {"status": "error", "message": FACT_NOT_FOUND, "fact_id": fact_id}
             decoded, current_metadata = current
             previous = await guard_update(self, fact_id, current_metadata)  # #16663 filed-under now; #19517
+            current_metadata = metadata_to_update(fact_id, current_metadata)
             metadata = await own_organization(metadata, current_metadata)  # #24050: before the first write
             if refused := reserved_category_error(metadata, current_metadata):  # #22348
                 return refused
@@ -1048,9 +1050,8 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             # _durable_update_or_adopt/fact_store hash the (unchanged) stored content instead.
             raw_new_content = None
             if content is not None:
-                # #13708 round 4: same reasoning as store_fact -- the new dedup hash must
-                # key on what the caller submitted, not the redacted text two different
-                # secrets would otherwise collide on.
+                # #13708 round 4: same reasoning as store_fact -- the new dedup hash must key on what
+                # the caller submitted, not the redacted text two different secrets would otherwise collide on.
                 raw_new_content = content
                 content, _ = sanitize_fact_content(content, current_metadata)  # keeps the fact's own route
                 # Issue #1375: Refresh dedup key + fingerprint on content change

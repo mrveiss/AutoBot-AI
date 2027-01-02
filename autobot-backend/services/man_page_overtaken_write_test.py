@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import json
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -162,6 +163,27 @@ async def test_an_edited_title_is_not_lost_to_a_page_judged_before_it(kb):
     await _page(kb, "second edition")
 
     assert kb.row(fact_id).metadata_json["title"] == "renamed"
+
+
+@pytest.mark.parametrize("edition,outcome", [("second edition", PageWrite.STORED), ("first edition", PageWrite.HELD)])
+@pytest.mark.asyncio
+async def test_what_only_the_row_holds_outlives_a_write_of_the_page(kb, monkeypatch, edition, outcome):
+    """The copy is older than the row and no date says so; ``first edition`` only records the marks."""
+    reindexed = AsyncMock()
+    monkeypatch.setattr("knowledge.facts.reindex_ownership", reindexed)
+    await _page(kb, "first edition")
+    fact_id = _only_fact(kb)
+    marks = (man_page_store.TEXT_DIGEST, man_page_store.TEXT_PENDING)
+    older = {key: value for key, value in kb.row(fact_id).metadata_json.items() if key not in marks}
+    kb.redis_client.hset(f"fact:{fact_id}", {"metadata": json.dumps({**older, "tags": ["mine"]})})
+    kb.row(fact_id).metadata_json = {**older, "visibility": "private", "node_id": "n1"}
+
+    assert await _page(kb, edition) is outcome
+
+    held = kb.row(fact_id).metadata_json
+    assert (held["visibility"], held["node_id"], held["tags"]) == ("private", "n1", ["mine"])
+    assert json.loads(kb.redis_client.hgetall(f"fact:{fact_id}")["metadata"]) == held
+    reindexed.assert_awaited_once()  # the fact was still filed under the older visibility
 
 
 @pytest.mark.parametrize("new", ["one|second edition", "one"], ids=["chunk-rewritten", "chunk-dropped"])

@@ -12,7 +12,14 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from knowledge import fact_store
-from knowledge.judged_write import FactChanged, is_judged, only_as_judged, read_judged, serve_stored_row
+from knowledge.judged_write import (
+    FactChanged,
+    is_judged,
+    metadata_to_update,
+    only_as_judged,
+    read_judged,
+    serve_stored_row,
+)
 from models.knowledge_fact import KnowledgeFact
 from testkit.fake_async_session import FakeAsyncSession
 
@@ -103,6 +110,22 @@ async def test_metadata_that_cannot_be_trusted_is_none(monkeypatch, kb, row, met
     fact = await read_judged(kb, "f")
 
     assert (fact.metadata, fact.row) == (metadata, row)
+
+
+_COPY = {"visibility": "system", "tags": ["mine"], "shared_by": "someone"}
+_NEWER = {**_ROW, "metadata": {"visibility": "private", "tags": ["generated"], "node": "n1"}}
+_BOTH = {"visibility": "private", "tags": ["mine"], "shared_by": "someone", "node": "n1"}
+
+
+async def test_the_row_decides_and_what_only_the_copy_holds_stays(monkeypatch):
+    monkeypatch.setattr(fact_store, "load_fact", AsyncMock(return_value=_NEWER))
+
+    assert (await read_judged(_kb(raw="{}", metadata=_COPY), "f")).metadata == _BOTH
+    with only_as_judged({"f": _NEWER, "no row": None}):
+        assert metadata_to_update("f", _COPY) == _BOTH
+        assert metadata_to_update("no row", _COPY) == _COPY
+        assert metadata_to_update("other", _COPY) == _COPY
+    assert metadata_to_update("f", _COPY) == _COPY
 
 
 async def test_a_fact_that_is_nowhere_is_none(monkeypatch):

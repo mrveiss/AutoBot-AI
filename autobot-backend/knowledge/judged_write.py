@@ -70,8 +70,25 @@ def _readable(raw: Any, row: Optional[Dict[str, Any]]) -> bool:
         return False
 
 
+def _over_the_copy(row: Optional[Dict[str, Any]], copied: Dict[str, Any]) -> Dict[str, Any]:
+    """The metadata of *row*; what only the Redis copy holds stays, and so do its tags, which are edited only there."""
+    if row is None:
+        return copied
+    tags = {"tags": copied["tags"]} if "tags" in copied else {}
+    return {**copied, **row["metadata"], **tags}
+
+
+def metadata_to_update(fact_id: str, copied: Dict[str, Any]) -> Dict[str, Any]:
+    """What an update of *fact_id* merges its keys into; *copied* is the metadata of the fact's Redis copy.
+
+    For a judged fact it is the judged row's: the write is refused unless the locked row is that one, so a key the
+    write does not name keeps the value the row has.
+    """
+    return _over_the_copy(judged_row(fact_id), copied) if is_judged(fact_id) else copied
+
+
 def _says_the_same(row: Dict[str, Any], content: str, metadata: Dict[str, Any]) -> bool:
-    """Whether the copy holds the row's text and is not behind its metadata: an update merges into the copy's."""
+    """Whether the copy holds the row's text and is not known to be older than it."""
     held = row["metadata"]
     behind = str(metadata.get("updated_at") or "") < str(held.get("updated_at") or "")
     return row["content"] == content and not behind and (bool(metadata) or not held)
@@ -89,8 +106,8 @@ async def read_judged(kb: Any, fact_id: str) -> Optional[JudgedFact]:
     content = decoded.get("content", "")
     readable = _readable(decoded.get("metadata"), row)
     if not readable or (row is not None and not _says_the_same(row, content, metadata)):
-        metadata = None
-    return JudgedFact(fact_id, content if row is None else row["content"], metadata, row)
+        return JudgedFact(fact_id, content if row is None else row["content"], None, row)
+    return JudgedFact(fact_id, content, _over_the_copy(row, metadata), row)
 
 
 async def serve_stored_row(kb: Any, fact_id: str) -> None:
