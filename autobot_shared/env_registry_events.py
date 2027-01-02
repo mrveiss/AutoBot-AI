@@ -310,3 +310,29 @@ register_env_var(
         range=(1, 100000),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CHAT_TURN_WRITE_WAIT_SECONDS",
+        type=float,
+        default=90.0,
+        description=(
+            "How long a cancelled chat turn waits for a write that has begun (chat_workflow/turn_marks.py, "
+            "#16805). Past it the write goes on by itself and the chat stays closed to new turns until it ends."
+        ),
+        component="events",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CHAT_TURN_SLOT_WAIT_SECONDS",
+        type=float,
+        default=100.0,
+        description=(
+            "How long a new chat turn waits for an earlier one that may still be writing before it is refused "
+            "(chat_workflow/thread_slot.py, #16805)."
+        ),
+        component="events",
+    )
+)

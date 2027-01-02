@@ -807,31 +807,28 @@ async def _init_kb_folder_watcher():
         logger.warning("KB folder watcher failed: %s", watcher_error)
 
 
-async def _run_background_doc_indexing():
-    """Background task for documentation indexing (#1385, #1390).
+async def _after_doc_index_attempt(result) -> None:
+    """Log how the attempt ended and patch HNSW pickle metadata, so PersistentClient instances load it (#1390)."""
+    from services.knowledge.doc_index_lease import log_run_end
 
-    Runs as a fire-and-forget task so it doesn't block startup.
-    After indexing, patches HNSW pickle metadata so subsequent
-    PersistentClient instances can load the index correctly.
-    """
+    log_run_end(result)
     try:
-        from services.knowledge.doc_index_lease import index_alone
-        from services.knowledge.doc_indexer import get_doc_indexer_service
-
-        result = await index_alone(get_doc_indexer_service())  # one worker, not all of them
-        logger.info(
-            "Doc Index: done — %d indexed, %d skipped in %.1fs",
-            result.success,
-            result.skipped,
-            result.elapsed_seconds,
-        )
-
-        # Fix HNSW pickle format after indexing (#1390)
         from autobot_shared.runtime_data_paths import chromadb_data_dir
         from utils.chromadb_store_repairs import repair_hnsw_pickles_locked
 
         chroma_path = chromadb_data_dir()
         await asyncio.to_thread(repair_hnsw_pickles_locked, chroma_path)  # flock wait + fsync: off the loop
+    except Exception as e:
+        logger.warning("Doc Index: HNSW metadata not repaired (non-critical): %s", e)
+
+
+async def _run_background_doc_indexing():
+    """Background task for documentation indexing: one worker indexes, not all of them (#1385, #24613)."""
+    try:
+        from services.knowledge.doc_index_lease import index_until_finished
+        from services.knowledge.doc_indexer import get_doc_indexer_service
+
+        await index_until_finished(get_doc_indexer_service(), after_attempt=_after_doc_index_attempt)
     except Exception as e:
         logger.warning("Background doc indexing failed (non-critical): %s", e)
 
@@ -862,9 +859,10 @@ async def _auto_index_documentation():
             )
             return
 
-        # Fire-and-forget: run indexing in background so startup continues
-        logger.info("✅ [ 85%] Doc Index: Documentation missing, " "scheduling background indexing...")
-        asyncio.create_task(_run_background_doc_indexing())
+        logger.info("✅ [ 85%] Doc Index: Documentation missing, scheduling background indexing...")
+        from services.knowledge.doc_index_lease import start_index_run
+
+        start_index_run(_run_background_doc_indexing())  # the shutdown cancels it
 
     except Exception as index_error:
         logger.warning("Documentation auto-index failed (non-critical): %s", index_error)
@@ -872,36 +870,18 @@ async def _auto_index_documentation():
 
 async def _init_log_forwarding():
     """
-    Initialize log forwarding service if auto-start is enabled (NON-CRITICAL).
+    Start this worker's log forwarding supervisor (NON-CRITICAL).
 
-    Issue #553: Auto-starts log forwarding on backend startup if configured
-    via the GUI settings.
+    Issue #553: after a start of the service it forwards if auto-start is on
+    in the GUI settings; #24415: and it takes over from a worker that died.
     """
-    logger.info("✅ [ 86%] Log Forwarding: Checking auto-start configuration...")
+    logger.info("✅ [ 86%] Log Forwarding: Starting the supervisor...")
     try:
-        from api.log_forwarding import get_forwarder
+        from initialization.log_forwarding_autostart import start_configured_forwarder
 
-        forwarder = await get_forwarder()
-
-        if forwarder.auto_start and forwarder.destinations:
-            logger.info("✅ [ 86%] Log Forwarding: Auto-start enabled, starting service...")
-            success = forwarder.start()
-            if success:
-                logger.info(
-                    "✅ [ 86%%] Log Forwarding: Started with %d destination(s)",
-                    len(forwarder.destinations),
-                )
-            else:
-                logger.warning("⚠️ [ 86%] Log Forwarding: Failed to start (non-critical)")
-        elif forwarder.auto_start:
-            logger.info("✅ [ 86%] Log Forwarding: Auto-start enabled but no destinations configured")
-        else:
-            logger.info("✅ [ 86%] Log Forwarding: Auto-start disabled, skipping")
-
-    except ImportError as import_error:
-        logger.debug("Log forwarding not available: %s", import_error)
+        await start_configured_forwarder()
     except Exception as log_fwd_error:
-        logger.warning("Log forwarding initialization failed: %s", log_fwd_error)
+        logger.error("Log forwarding initialization failed: %s", log_fwd_error, exc_info=True)
 
 
 async def _init_llc_outbound_sync(app: FastAPI) -> None:

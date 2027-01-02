@@ -82,6 +82,9 @@ EXTERNAL_CALLER_PREFIXES: dict[str, str] = {
     # #21048: the knowledge-wipe preview and proposal are called by an administrator over HTTP; there is no
     # UI for it yet. The operator script raises the same proposal directly through the same service.
     "/api/admin/knowledge-wipe": "an administrator, over HTTP (no UI yet)",
+    # #13421: the experiment approvals are rows of the approval record and the screens use /approval-gates.
+    # These two addresses stay for an administrator's own scripts (docs/user/guides/autoresearch-guide.md).
+    "/api/autoresearch/approvals": "an administrator, over HTTP; the screens use /api/approval-gates",
     # #22614: the env-held provider-key listing and the migration proposal are called by an administrator over HTTP.
     # The POST only creates a PENDING approval; nothing moves into the vault until a human approves it (#17038).
     "/api/admin/provider-keys": (

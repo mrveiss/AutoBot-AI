@@ -71,4 +71,4 @@ async def test_a_failed_document_is_not_cached(tmp_path: Path, monkeypatch) -> N
 
     assert result.failed == 1
     saved = json.loads(await asyncio.to_thread(cache.read_text, encoding="utf-8")) if cache.exists() else {}
-    assert "docs/a.md" not in saved
+    assert saved.get("docs/a.md") == "", "kept, so its old rows are served, and marked to be done again"

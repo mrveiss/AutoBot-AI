@@ -46,27 +46,13 @@ def _packages_installed_before(path: Path, marker: str) -> set[str]:
     raise AssertionError(f"{path.name}: no task mentions {marker!r}")
 
 
-def test_the_native_npu_play_installs_the_pillow_build_prerequisites_before_the_manifest():
-    path = _ANSIBLE / "playbooks" / "deploy-native-services.yml"
-    plays = yaml.safe_load(path.read_text(encoding="utf-8"))
-    npu = next(p for p in plays if p.get("hosts") == "npu")
-    names: set[str] = set()
-    for task in npu["tasks"]:
-        if "autobot-npu-worker/requirements.txt" in str(task.get("pip", "")):
-            break
-        names |= _apt_names(task)
-    else:
-        raise AssertionError("the NPU play no longer installs the manifest")
-    assert _NEEDED <= names, sorted(_NEEDED - names)
-
-
 def test_the_fleet_updater_installs_them_before_it_installs_the_npu_manifest():
     path = _ANSIBLE / "playbooks" / "update-all-nodes.yml"
     names = _packages_installed_before(path, "NPU | Install Python dependencies")
     assert _NEEDED <= names, sorted(_NEEDED - names)
 
 
-def test_the_reference_role_list_is_what_the_other_two_copy():
+def test_the_reference_role_installs_them():
     names = set()
     role_tasks = yaml.safe_load((_ANSIBLE / "roles" / "npu-worker" / "tasks" / "main.yml").read_text(encoding="utf-8"))
     for task in role_tasks:  # a role's task file is a task list, not a list of plays

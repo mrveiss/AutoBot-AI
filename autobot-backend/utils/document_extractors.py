@@ -96,7 +96,7 @@ class DocumentExtractor:
         "pdf": [".pdf"],
         "docx": sorted(DOCX_EXTENSIONS),  # legacy .doc is not docx (#19339)
         # #16785: .csv joins this group -- the GUI upload path (api/knowledge.py
-        # _extract_file_content) treats it as plain text too, not a table format.
+        # extract_file_content) treats it as plain text too, not a table format.
         "text": [".txt", ".md", ".rst", ".markdown", ".text", ".csv"],
         # #14333: spreadsheets, presentations and OpenDocument formats, parsed by
         # DocumentParser. Listed here so get_supported_extensions() and
@@ -258,7 +258,7 @@ class DocumentExtractor:
         - .docx: Microsoft Word documents (python-docx); legacy .doc via DocumentParser (needs textract)
         - .txt, .md, .rst, .markdown, .text, .csv: Plain text
         - .json: re-serialised with indent=2 (#16785)
-        - .html: sanitised via api.knowledge._sanitize_html_content (#16785)
+        - .html: sanitised via knowledge.upload_content.sanitize_html_content (#16785)
         - .xlsx, .ppt, .pptx, .odt, .ods, .odp, .odg, .doc: via DocumentParser
 
         Args:
@@ -357,13 +357,11 @@ class DocumentExtractor:
     async def extract_from_html(file_path: str | Path) -> str:
         """Extract text from an HTML file via the GUI upload path's sanitiser (#16785).
 
-        Reuses api.knowledge._sanitize_html_content rather than a second
-        sanitiser. Imported at call time: this module is reusable by any
-        component, and api.knowledge (a FastAPI router module) is not a
-        dependency a plain-text extraction should carry for callers who never
-        touch HTML.
+        Reuses knowledge.upload_content.sanitize_html_content rather than a second
+        sanitiser. Imported at call time, so a caller who never touches HTML
+        does not load it.
         """
-        from api.knowledge import _sanitize_html_content
+        from knowledge.upload_content import sanitize_html_content
 
         file_path = Path(file_path)
         if not await asyncio.to_thread(file_path.exists):
@@ -371,7 +369,7 @@ class DocumentExtractor:
 
         async with aiofiles.open(file_path, "rb") as f:
             raw = await f.read()
-        content, _title = _sanitize_html_content(raw.decode("utf-8", errors="replace"))
+        content, _title = sanitize_html_content(raw.decode("utf-8", errors="replace"))
         return content
 
     @staticmethod

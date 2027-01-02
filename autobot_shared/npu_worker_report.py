@@ -24,6 +24,8 @@ LOADED_MODELS = "loaded_models"
 #: Whether the worker found an NPU when it listed the devices; null when it could not list them. ``npu_available`` is an
 #: older name with another meaning: the Windows worker sets it for a GPU too, and both send false after a failed search.
 NPU_PRESENT = "npu_present"
+#: The kinds of task the worker takes. An empty list says it takes none; an older worker sends no list.
+TASK_TYPES = "task_types"
 
 #: Every figure a worker may report. The unit is part of the name.
 FIGURES = (
@@ -72,6 +74,12 @@ def reported_loaded_models(answer: Mapping[str, Any]) -> list[str]:
     """The names of the loaded models; none for a worker that reports only how many there are."""
     names = answer.get(LOADED_MODELS)
     return [name for name in names if isinstance(name, str)] if isinstance(names, list) else []
+
+
+def reported_task_types(answer: Mapping[str, Any]) -> list[str] | None:
+    """The kinds of task the worker lists; empty when it takes none, and None when it sends no list (older worker)."""
+    names = answer.get(TASK_TYPES)
+    return [name for name in names if isinstance(name, str)] if isinstance(names, list) else None
 
 
 def device(answer: Mapping[str, Any]) -> str | None:

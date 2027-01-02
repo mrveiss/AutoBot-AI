@@ -69,28 +69,26 @@ class _Link:
 
     def pubsub(self):
         pubsub = self.client.pubsub()
-        pubsub.listen = self._breakable(pubsub.listen)
+        pubsub.get_message = self._breakable(pubsub.get_message)
         return pubsub
 
-    def _breakable(self, listen):
-        async def frames():
-            source = listen()
-            while True:
-                frame, cut = asyncio.ensure_future(anext(source)), asyncio.ensure_future(self.cut.wait())
-                try:
-                    done, _pending = await asyncio.wait({frame, cut}, return_when=asyncio.FIRST_COMPLETED)
-                finally:
-                    for waiting in (frame, cut):
-                        if not waiting.done():
-                            waiting.cancel()
-                if cut in done:
-                    self.cut.clear()
-                    raise ConnectionError("cut")
-                await self.delivering.wait()
-                if not self.mute:
-                    yield frame.result()
+    def _breakable(self, get_message):
+        async def one(*args, **kwargs):
+            frame = asyncio.ensure_future(get_message(*args, **kwargs))
+            cut = asyncio.ensure_future(self.cut.wait())
+            try:
+                done, _pending = await asyncio.wait({frame, cut}, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for waiting in (frame, cut):
+                    if not waiting.done():
+                        waiting.cancel()
+            if cut in done:
+                self.cut.clear()
+                raise ConnectionError("cut")
+            await self.delivering.wait()
+            return None if self.mute else frame.result()
 
-        return frames
+        return one
 
 
 def _ws(send_json=None):

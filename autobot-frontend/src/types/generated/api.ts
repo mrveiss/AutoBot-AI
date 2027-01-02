@@ -6980,16 +6980,16 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/voice/clone-voice": {
+    "/api/voice/limits": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["voice_limits_api_api_voice_limits_get"];
         put?: never;
-        post: operations["voice_clone_api_api_voice_clone_voice_post"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -7039,6 +7039,22 @@ export interface paths {
         put?: never;
         post?: never;
         delete: operations["voice_delete_api_api_voice_voices__voice_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/voice/clone-voice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["voice_clone_api_api_voice_clone_voice_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -14526,6 +14542,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["run_cross_language_analysis_api_analytics_codebase_cross_language_analyze_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analytics/codebase/cross-language/status/{task_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_cross_language_status_api_analytics_codebase_cross_language_status__task_id__get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -31684,38 +31716,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/autoresearch/approvals/pending": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["list_pending_approvals_api_autoresearch_approvals_pending_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/autoresearch/approvals/{session_id}/{experiment_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["submit_approval_decision_api_autoresearch_approvals__session_id___experiment_id__post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/autoresearch/insights": {
         parameters: {
             query?: never;
@@ -31758,6 +31758,38 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["trigger_synthesis_api_autoresearch_insights_synthesize_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/autoresearch/approvals/pending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_pending_approvals_api_autoresearch_approvals_pending_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/autoresearch/approvals/{session_id}/{experiment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["submit_approval_decision_api_autoresearch_approvals__session_id___experiment_id__post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -36660,6 +36692,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mcp/token-rekey": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["mcp_token_rekey_status_api_mcp_token_rekey_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mcp/token-rekey/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["propose_mcp_token_rekey_api_mcp_token_rekey_requests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/chat/completions": {
         parameters: {
             query?: never;
@@ -40507,6 +40571,17 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** ApprovalDecisionRecorded */
+        ApprovalDecisionRecorded: {
+            /** Session Id */
+            session_id: string;
+            /** Experiment Id */
+            experiment_id: string;
+            /** Decision */
+            decision: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** ApprovalDecisionRequest */
         ApprovalDecisionRequest: {
             /** Decision */
@@ -40614,6 +40689,15 @@ export interface components {
             payload: {
                 [key: string]: unknown;
             };
+        } & {
+            [key: string]: unknown;
+        };
+        /** ApprovalRequestList */
+        ApprovalRequestList: {
+            /** Approvals */
+            approvals: {
+                [key: string]: unknown;
+            }[];
         } & {
             [key: string]: unknown;
         };
@@ -53310,6 +53394,21 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** DocIndexRunStatus */
+        DocIndexRunStatus: {
+            /** Attempts */
+            attempts: number;
+            /** Running */
+            running: boolean;
+            /** Complete */
+            complete: boolean;
+            /** Ended At */
+            ended_at?: string | null;
+            /** Another Attempt Follows */
+            another_attempt_follows: boolean;
+        } & {
+            [key: string]: unknown;
+        };
         /** DockerContainerSpec */
         DockerContainerSpec: {
             /** Name */
@@ -53524,6 +53623,7 @@ export interface components {
              */
             success: boolean;
             stats?: components["schemas"]["DocsStatsEnvelope"];
+            doc_index_run?: components["schemas"]["DocIndexRunStatus"] | null;
         } & {
             [key: string]: unknown;
         };
@@ -60176,6 +60276,7 @@ export interface components {
             vectorization_stats?: {
                 [key: string]: unknown;
             } | null;
+            doc_index_run?: components["schemas"]["DocIndexRunStatus"] | null;
         } & {
             [key: string]: unknown;
         };
@@ -61681,18 +61782,12 @@ export interface components {
             retry_count: number;
             /** Retry Delay */
             retry_delay: number;
-            /**
-             * Scope
-             * @enum {string}
-             */
-            scope: "global" | "per_host";
+            /** Scope */
+            scope: ("global" | "per_host") | null;
             /** Target Hosts */
             target_hosts?: string[];
-            /**
-             * Syslog Protocol
-             * @enum {string}
-             */
-            syslog_protocol: "udp" | "tcp" | "tcp_tls";
+            /** Syslog Protocol */
+            syslog_protocol: ("udp" | "tcp" | "tcp_tls") | null;
             /** Ssl Verify */
             ssl_verify: boolean;
             /** Ssl Ca Cert */
@@ -61826,7 +61921,7 @@ export interface components {
             /** Failed Count */
             failed_count: number;
             /** Scope */
-            scope: string;
+            scope: ("global" | "per_host") | null;
         } & {
             [key: string]: unknown;
         };
@@ -77239,6 +77334,8 @@ export interface components {
             last_used: number | null;
             /** Masked Secret */
             masked_secret: string;
+            /** Mint Again */
+            mint_again: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -77782,6 +77879,11 @@ export interface components {
             status: "cancelled" | "no_active_turn" | "unconfirmed";
             /** Cancelled Turns */
             cancelled_turns: number;
+            /**
+             * Finishing
+             * @default false
+             */
+            finishing: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -78465,6 +78567,8 @@ export interface components {
              * @default default
              */
             theme_variant: string;
+            /** Ui Language */
+            ui_language?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -79444,6 +79548,13 @@ export interface components {
         VoiceDeleteResponse: {
             /** Deleted */
             deleted: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** VoiceLimitsResponse */
+        VoiceLimitsResponse: {
+            /** Max Text Chars */
+            max_text_chars: number;
         } & {
             [key: string]: unknown;
         };
@@ -80787,11 +80898,8 @@ export interface components {
             context?: {
                 [key: string]: unknown;
             } | null;
-            /**
-             * Max Parallel Tasks
-             * @default 5
-             */
-            max_parallel_tasks: number | null;
+            /** Max Parallel Tasks */
+            max_parallel_tasks?: number | null;
         } & {
             [key: string]: unknown;
         };
@@ -95333,6 +95441,12 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -95364,38 +95478,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    voice_clone_api_api_voice_clone_voice_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "multipart/form-data": components["schemas"]["Body_voice_clone_api_api_voice_clone_voice_post"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            400: {
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -95407,6 +95490,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    voice_limits_api_api_voice_limits_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceLimitsResponse"];
                 };
             };
         };
@@ -95495,6 +95597,49 @@ export interface operations {
                 content?: never;
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    voice_clone_api_api_voice_clone_voice_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_voice_clone_api_api_voice_clone_voice_post"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -109454,6 +109599,37 @@ export interface operations {
             };
             header?: never;
             path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_cross_language_status_api_analytics_codebase_cross_language_status__task_id__get: {
+        parameters: {
+            query: {
+                source_id: string;
+            };
+            header?: never;
+            path: {
+                task_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -141610,59 +141786,6 @@ export interface operations {
             };
         };
     };
-    list_pending_approvals_api_autoresearch_approvals_pending_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-        };
-    };
-    submit_approval_decision_api_autoresearch_approvals__session_id___experiment_id__post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                session_id: string;
-                experiment_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ApprovalDecisionRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     list_insights_api_autoresearch_insights_get: {
         parameters: {
             query?: {
@@ -141742,6 +141865,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_pending_approvals_api_autoresearch_approvals_pending_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalRequestList"];
+                };
+            };
+        };
+    };
+    submit_approval_decision_api_autoresearch_approvals__session_id___experiment_id__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                experiment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApprovalDecisionRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalDecisionRecorded"];
                 };
             };
             422: {
@@ -143469,7 +143645,9 @@ export interface operations {
     };
     cancel_chat_turn_api_chat_sessions__session_id__turn_cancel_post: {
         parameters: {
-            query?: never;
+            query?: {
+                scope?: "chat" | "own";
+            };
             header?: never;
             path: {
                 session_id: string;
@@ -154087,6 +154265,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mcp_token_rekey_status_api_mcp_token_rekey_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CleanupStatus"];
+                };
+            };
+        };
+    };
+    propose_mcp_token_rekey_api_mcp_token_rekey_requests_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CleanupRequestResponse"];
                 };
             };
         };

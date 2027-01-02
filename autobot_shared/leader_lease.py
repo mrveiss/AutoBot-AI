@@ -29,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import os
 import socket
+import time
 import uuid
 from typing import Any, Awaitable, Callable, Optional, TypeVar
 
@@ -90,6 +91,7 @@ class LeaderLease:
         self.worker_id = worker_id or worker_identity()
         self.label = label or key
         self._is_leader = False
+        self.held_until = 0.0  # time.monotonic(): up to here the key is this worker's, as far as it was told
         self._client_factory = client_factory
 
     async def _client(self) -> Any:
@@ -133,7 +135,10 @@ class LeaderLease:
         None: Redis did not answer. Leadership is left as it was, since the key still names this
         worker until its TTL runs out; the caller decides how long to keep trying.
         """
+        asked_at = time.monotonic()  # before the request, so never later than what it stores
         state = await self._attempt()
+        if state:
+            self.held_until = asked_at + self.ttl_ms / 1000
         if state is not None:
             self._is_leader = state
         return state

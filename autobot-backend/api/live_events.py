@@ -238,8 +238,8 @@ async def _authorize_resource_channel(channel: str, user_payload: dict) -> bool:
       permission (``WorkflowPermissionService.check_permission``, viewer+).
     - ``heartbeat:{id}`` — resolve ``LLCHeartbeatRun.company_id`` and require
       company membership (mirrors the ``board:`` resolver).
-    - ``task:{id}`` — no ownership store exists for task ids (and no publisher
-      or frontend consumer today), so non-admins are DENIED until one does.
+    - ``task:{id}`` — no ownership store exists for task ids, so non-admins are
+      DENIED until one does. ``security/content_firewall.py`` publishes there.
     """
     if _is_admin(user_payload):
         return True

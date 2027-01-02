@@ -41,7 +41,8 @@ from croniter import CroniterBadDateError, croniter
 
 from autobot_shared.cron_expression import INVALID_CRON_ERROR_CODE, log_stored_cron_findings, validate_cron_expression
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_client import get_async_redis_client, get_redis_client
+from autobot_shared.redis_subscription import close_subscription, subscription_messages
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import now_utc
 from autobot_shared.webhook_signature import verify_webhook_signature
@@ -196,6 +197,19 @@ def _evaluate_conditions(conditions: List[Dict[str, Any]], payload: Dict[str, An
 # ---------------------------------------------------------------------------
 # Cron next-run (croniter, via the shared 5-field validator -- #18449, #18432)
 # ---------------------------------------------------------------------------
+
+
+def _message_payload(raw: Any, stamp: Dict[str, str]) -> Dict[str, Any]:
+    """The payload of one published message, with *stamp* for the keys it does not bring itself."""
+    try:
+        payload = json.loads(raw) if isinstance(raw, (str, bytes)) else {"data": raw}
+    except (json.JSONDecodeError, TypeError):
+        payload = {"raw": str(raw)}
+    if not isinstance(payload, dict):  # valid JSON that is a list, a number or a string
+        payload = {"data": payload}
+    for key, value in stamp.items():
+        payload.setdefault(key, value)
+    return payload
 
 
 def next_cron_run(expression: str, after: datetime | None = None) -> datetime:
@@ -538,7 +552,7 @@ class TriggerService:
                 await asyncio.sleep(max(delay, 0))
 
                 # Reload to pick up any enable/disable changes
-                current = await self._load_trigger(tdef.id)
+                current = await self._read_trigger(tdef.id)
                 if current is None or not current.enabled:
                     logger.info("Cron trigger %s disabled — stopping loop", tdef.id)
                     return
@@ -561,41 +575,49 @@ class TriggerService:
             return
 
         logger.info("PubSub loop started: trigger=%s channel=%s", tdef.id, channel)
+        await self._channel_loop(tdef, channel, "PubSub", {"trigger_type": "redis_pubsub", "channel": channel})
 
+    async def _channel_loop(self, tdef: TriggerDefinition, channel: str, kind: str, stamp: Dict[str, str]) -> None:
+        """Fire on the messages of *channel* until the trigger is disabled; after a loss, subscribe again later.
+
+        A message published while nothing was subscribed is not stored, so that trigger run does not happen.
+        """
         while True:
             try:
-                redis = get_redis_client(database="main")
-                pubsub = redis.pubsub()
-                pubsub.subscribe(channel)
-                logger.debug("PubSub trigger %s: subscribed to '%s'", tdef.id, channel)
-
-                for message in pubsub.listen():
-                    if message["type"] != "message":
-                        continue
-
-                    current = await self._load_trigger(tdef.id)
-                    if current is None or not current.enabled:
-                        logger.info("PubSub trigger %s disabled — stopping loop", tdef.id)
-                        pubsub.unsubscribe(channel)
-                        return
-
-                    try:
-                        raw_data = message["data"]
-                        payload = json.loads(raw_data) if isinstance(raw_data, (str, bytes)) else {"data": raw_data}
-                    except (json.JSONDecodeError, TypeError):
-                        payload = {"raw": str(message["data"])}
-
-                    payload.setdefault("trigger_type", "redis_pubsub")
-                    payload.setdefault("channel", channel)
-
-                    await self.fire_trigger(tdef.id, payload)
-
+                if await self._fire_from_channel(tdef, channel, kind, stamp):
+                    return
+                logger.warning("%s trigger %s: subscription ended, subscribing again", kind, tdef.id)
             except asyncio.CancelledError:
-                logger.info("PubSub loop cancelled: trigger=%s", tdef.id)
+                logger.info("%s loop cancelled: trigger=%s", kind, tdef.id)
                 return
             except Exception:
-                logger.exception("PubSub loop error for trigger %s (will reconnect in 30s)", tdef.id)
-                await asyncio.sleep(TimingConstants.ERROR_RECOVERY_LONG_DELAY)
+                logger.exception("%s loop error for trigger %s (will reconnect in 30s)", kind, tdef.id)
+            await asyncio.sleep(TimingConstants.ERROR_RECOVERY_LONG_DELAY)
+
+    async def _fire_from_channel(self, tdef: TriggerDefinition, channel: str, kind: str, stamp: Dict[str, str]) -> bool:
+        """Serve one subscription; True when the trigger is disabled, False when the subscription ended."""
+        redis = await get_async_redis_client(database="main")
+        if redis is None:
+            raise RuntimeError("Redis unavailable")
+        pubsub = redis.pubsub()
+        try:
+            await pubsub.subscribe(channel)
+            logger.debug("%s trigger %s: subscribed to '%s'", kind, tdef.id, channel)
+            async for message in subscription_messages(pubsub):
+                if message["type"] != "message":
+                    continue
+                try:
+                    current = await self._read_trigger(tdef.id)
+                except Exception:
+                    logger.exception("%s trigger %s could not be read; this message does not fire it", kind, tdef.id)
+                    continue
+                if current is None or not current.enabled:
+                    logger.info("%s trigger %s disabled — stopping loop", kind, tdef.id)
+                    return True
+                await self.fire_trigger(tdef.id, _message_payload(message["data"], stamp))
+            return False
+        finally:
+            await close_subscription(pubsub, f"{kind} trigger")
 
     async def _file_watch_loop(self, tdef: TriggerDefinition) -> None:
         """Poll a Redis key for file-change notifications."""
@@ -619,7 +641,7 @@ class TriggerService:
             try:
                 await asyncio.sleep(poll_interval)
 
-                current = await self._load_trigger(tdef.id)
+                current = await self._read_trigger(tdef.id)
                 if current is None or not current.enabled:
                     logger.info("FileWatch trigger %s disabled — stopping loop", tdef.id)
                     return
@@ -664,42 +686,7 @@ class TriggerService:
             channel,
         )
 
-        while True:
-            try:
-                redis = get_redis_client(database="main")
-                pubsub = redis.pubsub()
-                pubsub.subscribe(channel)
-
-                for message in pubsub.listen():
-                    if message["type"] != "message":
-                        continue
-
-                    current = await self._load_trigger(tdef.id)
-                    if current is None or not current.enabled:
-                        logger.info("AgentEvent trigger %s disabled — stopping", tdef.id)
-                        pubsub.unsubscribe(channel)
-                        return
-
-                    try:
-                        raw_data = message["data"]
-                        payload = json.loads(raw_data) if isinstance(raw_data, (str, bytes)) else {"data": raw_data}
-                    except (json.JSONDecodeError, TypeError):
-                        payload = {"raw": str(message["data"])}
-
-                    payload.setdefault("trigger_type", "agent_event")
-                    payload.setdefault("event_name", event_name)
-
-                    await self.fire_trigger(tdef.id, payload)
-
-            except asyncio.CancelledError:
-                logger.info("AgentEvent loop cancelled: trigger=%s", tdef.id)
-                return
-            except Exception:
-                logger.exception(
-                    "AgentEvent loop error for trigger %s (will reconnect in 30s)",
-                    tdef.id,
-                )
-                await asyncio.sleep(TimingConstants.ERROR_RECOVERY_LONG_DELAY)
+        await self._channel_loop(tdef, channel, "AgentEvent", {"trigger_type": "agent_event", "event_name": event_name})
 
     # ------------------------------------------------------------------
     # Internal — launch & persistence
@@ -742,16 +729,17 @@ class TriggerService:
             logger.warning("_update_fire_metadata failed for %s: %s", trigger_id, exc)
 
     async def _load_trigger(self, trigger_id: str) -> TriggerDefinition | None:
-        """Load and deserialise a single TriggerDefinition from Redis."""
+        """The stored trigger; None when it is not there, and also when it cannot be read."""
         try:
-            redis = get_redis_client(database="workflows")
-            raw = redis.get(f"{_KEY_PREFIX}{trigger_id}")
-            if not raw:
-                return None
-            return TriggerDefinition.from_dict(json.loads(raw))
+            return await self._read_trigger(trigger_id)
         except Exception as exc:
             logger.error("_load_trigger %s failed: %s", trigger_id, exc)
             return None
+
+    async def _read_trigger(self, trigger_id: str) -> TriggerDefinition | None:
+        """The stored trigger, None only when it is not there: a failed read must not end a trigger's loop."""
+        raw = get_redis_client(database="workflows").get(f"{_KEY_PREFIX}{trigger_id}")
+        return TriggerDefinition.from_dict(json.loads(raw)) if raw else None
 
     async def _load_all_triggers(self) -> List[TriggerDefinition]:
         """Load all persisted TriggerDefinitions from Redis."""

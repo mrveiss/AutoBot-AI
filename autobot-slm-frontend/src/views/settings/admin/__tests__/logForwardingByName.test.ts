@@ -148,6 +148,25 @@ describe('Log Forwarding edit mode details', () => {
     return api.updateLogForwardingDestination.mock.calls[0][1]
   }
 
+  it('an edit sends only what was changed, and an emptied field as null (#24415)', async () => {
+    const wrapper = await openEdit()
+    await wrapper.get('[data-test="field-url"]').setValue('')
+    expect(await save(wrapper)).toEqual({ url: null })
+  })
+
+  it('an edit with nothing changed sends no field (#24415)', async () => {
+    expect(await save(await openEdit())).toEqual({})
+  })
+
+  it('an unknown saved protocol shows nothing chosen, and any choice is sent (#24415)', async () => {
+    api.getLogForwardingDestination.mockResolvedValue(served('alpha', { type: 'syslog', syslog_protocol: null }))
+    const wrapper = await openEdit()
+    const protocol = wrapper.findAll('select').find((s) => s.find('option[value="tcp_tls"]').exists())!
+    expect((protocol.element as HTMLSelectElement).selectedIndex).toBe(-1)
+    await protocol.setValue('tcp_tls')
+    expect(await save(wrapper)).toEqual({ syslog_protocol: 'tcp_tls' })
+  })
+
   it('type is not editable in edit mode', async () => {
     const wrapper = await openEdit()
     expect(wrapper.findAll('select')[0].attributes('disabled')).toBeDefined()

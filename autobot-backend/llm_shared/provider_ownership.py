@@ -33,10 +33,11 @@ _OLD_NAMES = frozenset({"lmstudio"})
 
 
 def _base_names() -> frozenset[str]:
-    """Names the base knows, registered or not: no package may take one (#23844)."""
+    """Names the base knows, registered or not, and the older ones they had: no package may take one (#23844)."""
     from llm_shared.ephemeral_providers import ephemeral_provider_classes
 
-    return frozenset(ephemeral_provider_classes()) | {p.value for p in LLMProvider} | {"npu_pool"}
+    names = frozenset(ephemeral_provider_classes()) | {p.value for p in LLMProvider} | {"npu_pool"}
+    return names | {former for name in names if (former := former_provider_name(name))}
 
 
 def names_a_provider(registry: Any, name: str) -> bool:

@@ -53,6 +53,7 @@ from redis.exceptions import NoPermissionError, RedisError, ResponseError
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once, rearm_once
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_subscription import subscription_messages
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import TTL_1_MINUTE
@@ -381,7 +382,7 @@ class LiveEventRelay:
             await self._close(pubsub)
 
     async def _read(self, pubsub: Any) -> None:
-        async for frame in pubsub.listen():
+        async for frame in subscription_messages(pubsub):
             self._answered.set()
             if frame.get("type") == "subscribe":
                 await self._joined()

@@ -950,13 +950,16 @@ async def publish_redis_alert(alert_data: dict):
 **Subscribing to alerts from another service:**
 
 ```python
+from autobot_shared.redis_subscription import subscription_messages
+
+
 async def listen_for_alerts():
     """Subscribe to Redis alert channel."""
     redis = await get_redis_client(async_client=True, database="main")
     pubsub = redis.pubsub()
     await pubsub.subscribe("system_alerts")
 
-    async for message in pubsub.listen():
+    async for message in subscription_messages(pubsub):
         if message["type"] == "message":
             alert = json.loads(message["data"])
             print(f"Alert received: [{alert['severity']}] {alert['message']}")

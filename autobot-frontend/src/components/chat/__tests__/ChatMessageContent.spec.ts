@@ -31,6 +31,12 @@ const render = (message: ChatMessage, props: Record<string, unknown> = {}) =>
   mount(ChatMessageContent, { props: { message, ...props }, global: { plugins: [i18n], stubs } })
 
 describe('ChatMessageContent', () => {
+  it('says under the text that an answer which stopped early is incomplete (#24603)', () => {
+    const w = render(msg({ metadata: { finish_reason: 'incomplete' } }))
+    expect(w.find('p[role="status"]').text()).toBe(en.chat.message.incompleteAnswer)
+    expect(render(msg({ metadata: {} })).find('p[role="status"]').exists()).toBe(false)
+  })
+
   it.each([
     [{ type: 'overseer_plan', metadata: { plan: {} } }, '.plan'],
     [{ type: 'human_question' }, '.question'],

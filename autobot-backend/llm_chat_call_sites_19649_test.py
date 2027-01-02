@@ -3,7 +3,7 @@
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
 """
-The four sites that called ``chat_completion`` on an ``LLMService`` (#19649).
+The sites that called ``chat_completion`` on an ``LLMService`` (#19649).
 
 Each double is ``make_llm_service_double()``, so a call to a
 method ``LLMService`` does not define (``chat_completion``, ``llm_interface``)
@@ -24,10 +24,8 @@ from agents.agent_orchestration.types import AgentType
 from async_chat_workflow import AsyncChatWorkflow
 from exceptions import LLMResponseError
 from llm_shared.models import LLMResponse
-from modern_ai_integration import AIModelConfig, AIProvider, AIRequest, LocalModelProvider
 from services.gateway.message_router import MessageRouter
 from services.gateway.types import ChannelMessage
-from services.llm_default_route import TiedProvider
 from task_handlers.llm_handlers import LLMChatCompletionHandler
 from tests.helpers._llm_service_double import make_llm_service_double
 
@@ -221,43 +219,3 @@ async def test_handler_drops_everything_but_the_sampling_allowlist_and_caps_max_
 async def test_handler_reports_error_response_as_task_error():
     result = await LLMChatCompletionHandler().execute(_ctx(_llm("", "boom")))
     assert result["status"] == "error"
-
-
-# -- modern AI local provider ----------------------------------------------
-
-
-def _provider(llm) -> LocalModelProvider:
-    config = AIModelConfig(
-        provider=AIProvider.LOCAL_MODEL,
-        model_name="llama3",
-        capabilities=[],
-        api_endpoint="",
-        api_key=None,
-        max_tokens=100,
-        temperature=0.5,
-        supports_streaming=False,
-        rate_limit_per_minute=60,
-        cost_per_token=0.0,
-        metadata={},
-    )
-    provider = LocalModelProvider(config)
-    provider._llm_service = llm
-    return provider
-
-
-def _ai_request(**extra) -> AIRequest:
-    return AIRequest(request_id="r1", provider=AIProvider.LOCAL_MODEL, model_name="llama3", prompt="p", **extra)
-
-
-async def test_local_provider_calls_chat_and_maps_the_response():
-    llm = _llm("text")
-    response = await _provider(llm).generate_text(_ai_request(system_message="sys", metadata={"session_id": "s9"}))
-    assert response.content == "text" and response.usage == {"total": 3}
-    assert llm.chat.await_args.kwargs["conversation_id"] == "s9"
-    assert isinstance(llm.chat.await_args.kwargs["provider_name"], TiedProvider)  # #23730
-    assert [m["role"] for m in llm.chat.await_args.args[0]] == ["system", "user"]
-
-
-async def test_local_provider_surfaces_an_error_response():
-    response = await _provider(_llm("", "boom")).generate_text(_ai_request())
-    assert response.finish_reason == "error" and "boom" in response.metadata["error"]

@@ -856,7 +856,7 @@ class ServiceMonitorVMsResponse(BaseModel):
 class InfrastructureHostItem(BaseModel):
     """A single infrastructure host entry.
 
-    Derived from _load_secrets_hosts() in infrastructure.py.
+    Derived from hosts_of() in user_ssh_hosts.py.
     """
 
     id: str

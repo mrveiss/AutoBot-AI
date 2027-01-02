@@ -14,6 +14,7 @@ from typing import Any, Callable, Dict
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_subscription import subscription_messages
 
 logger = get_logger("collaboration_coordinator")
 
@@ -52,7 +53,7 @@ class CollaborationCoordinator:
         await pubsub.subscribe(collab_channel)
         shared_context: Dict[str, Any] = {}
         try:
-            async for message in pubsub.listen():
+            async for message in subscription_messages(pubsub):
                 if message["type"] != "message":
                     continue
                 try:

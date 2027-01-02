@@ -43,7 +43,7 @@ def world(monkeypatch, tmp_path):
         queued.append(task_id)
         return SimpleNamespace(id=task_id)
 
-    def result_of(task_id):
+    def result_of(task_id, app=None):
         state, info = tasks.get(task_id, ("PENDING", None))  # Celery: an unknown id is PENDING too
         return SimpleNamespace(id=task_id, state=state, info=info)
 
@@ -76,7 +76,7 @@ async def test_a_scan_that_finishes_during_a_read_is_not_queued_again(world, mon
     await _read()
     states = [("STARTED", None), ("SUCCESS", {"result": {"source_id": "src-a", "security_score": 71}})]
 
-    def finishing(task_id):  # done between one look and the next
+    def finishing(task_id, app=None):  # done between one look and the next
         state, info = states.pop(0) if len(states) > 1 else states[0]
         return SimpleNamespace(id=task_id, state=state, info=info)
 
@@ -145,7 +145,7 @@ def test_the_stored_task_id_always_has_a_lifetime_redis_takes(monkeypatch, kept_
     assert celery_task_status._latest_task_key_ttl() == seconds
 
 
-def _no_backend(_task_id):
+def _no_backend(_task_id, app=None):
     """A task whose result backend does not answer."""
 
     class _Result:
@@ -216,7 +216,7 @@ async def test_the_broker_and_the_result_backend_are_asked_off_the_loop(world, m
         return SimpleNamespace(id="scan-1")
 
     monkeypatch.setattr(mod.run_security_analysis, "delay", delay)
-    monkeypatch.setattr(celery_task_status, "AsyncResult", lambda _task_id: _Result())
+    monkeypatch.setattr(celery_task_status, "AsyncResult", lambda _task_id, app=None: _Result())
 
     await _read()
     await _read()
