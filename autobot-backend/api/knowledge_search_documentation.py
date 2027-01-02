@@ -16,6 +16,7 @@ Endpoints:
 - GET /multi-source/documentation/stats  - Documentation index statistics
 """
 
+import asyncio
 import threading
 from typing import Any, Dict, List
 
@@ -143,7 +144,7 @@ async def search_documentation(
         n_results: Maximum results to return
         score_threshold: Minimum relevance score (0-1)
     """
-    doc_searcher = get_documentation_searcher()
+    doc_searcher = await asyncio.to_thread(get_documentation_searcher)  # first call opens the store
 
     if not doc_searcher:
         return {
@@ -153,10 +154,8 @@ async def search_documentation(
         }
 
     try:
-        results = doc_searcher.search(
-            query=query,
-            n_results=n_results,
-            score_threshold=score_threshold,
+        results = await asyncio.to_thread(
+            doc_searcher.search, query=query, n_results=n_results, score_threshold=score_threshold
         )
 
         return {
@@ -188,7 +187,7 @@ async def documentation_stats():
 
     Returns document count and indexing status.
     """
-    doc_searcher = get_documentation_searcher()
+    doc_searcher = await asyncio.to_thread(get_documentation_searcher)  # first call opens the store
 
     if not doc_searcher or not doc_searcher._collection:
         return {
@@ -199,7 +198,7 @@ async def documentation_stats():
         }
 
     try:
-        doc_count = doc_searcher._collection.count()
+        doc_count = await asyncio.to_thread(doc_searcher._collection.count)
 
         return {
             "success": True,

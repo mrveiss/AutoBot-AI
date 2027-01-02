@@ -66,5 +66,6 @@ def test_the_enabled_switch_does_not_end_an_automatic_pause(status, enabled):
 
 def test_the_enabled_switch_works_after_a_persons_pause():
     state = _state("alice")
+    state.pre_pause_status = HeartbeatStatus.DISABLED.value
     state.heartbeat_enabled = True
-    assert (state.status, state.paused_by) == (HeartbeatStatus.ACTIVE.value, None)
+    assert (state.status, state.paused_by, state.pre_pause_status) == (HeartbeatStatus.ACTIVE.value, None, None)

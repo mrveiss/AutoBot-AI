@@ -9,6 +9,7 @@ import asyncio
 import inspect
 import json
 import threading
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -131,17 +132,16 @@ async def test_the_store_is_read_and_the_graph_built_off_the_event_loop(tmp_path
     """#24541: both blocked the event loop on a large source."""
     threads = []
 
-    def _rows(*_args, **_kwargs):
+    def _rows(**_kwargs):
         threads.append(threading.current_thread())
-        return {"metadatas": []}
+        return {"ids": [], "metadatas": []}
 
     def _index(_modules):
         threads.append(threading.current_thread())
         return {}
 
     with (
-        patch.object(dependencies, "get_code_collection", return_value=object()),
-        patch.object(dependencies, "get_all_paginated", _rows),
+        patch.object(dependencies, "get_code_collection", return_value=SimpleNamespace(get=_rows)),
         patch.object(dependencies, "_build_module_index", _index),
         patch.object(dependencies, "resolve_scan_root", AsyncMock(return_value=tmp_path)),
     ):

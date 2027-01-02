@@ -35,6 +35,7 @@ def _state(route: str):
         paused_by="principal-1" if paused else None,
         paused_reason="old" if paused else None,
         paused_at="then" if paused else None,
+        pre_pause_status=HeartbeatStatus.ACTIVE.value if paused else None,
         control_id="earlier-control",
         heartbeat_interval_seconds=60,
     )

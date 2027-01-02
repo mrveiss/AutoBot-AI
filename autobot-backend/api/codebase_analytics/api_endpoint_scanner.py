@@ -287,7 +287,7 @@ class BackendEndpointScanner:
                 self._parse_config_tuple_registry(file_path)
 
         # Issue #552: Scan API files for include_router patterns to handle nested routers
-        # e.g., knowledge.py includes knowledge_vectorization and knowledge_maintenance
+        # e.g., knowledge.py includes knowledge_vectorization and knowledge_boards
         self._scan_include_router_patterns()
 
         logger.debug("Collected %d module prefix mappings", len(self._module_prefix_map))
@@ -361,8 +361,8 @@ class BackendEndpointScanner:
         """
         # Issue #552: Only inherit parent prefix if module doesn't have
         # its own standalone registration (e.g., in feature_routers.py).
-        # This prevents dual-mounted routers (like knowledge_maintenance)
-        # from being incorrectly mapped to parent's prefix.
+        # This keeps a router that has its own registration from being
+        # mapped to a parent's prefix.
         if child_module not in self._module_prefix_map:
             # Child inherits parent's prefix
             # Note: The child's own APIRouter(prefix=...) is handled separately
@@ -503,7 +503,7 @@ class BackendEndpointScanner:
         Scan API files for include_router patterns to map nested routers.
 
         Issue #552: Handles cases like:
-        - knowledge.py includes knowledge_vectorization.py and knowledge_maintenance.py
+        - knowledge.py includes knowledge_vectorization.py and knowledge_boards.py
         - chat.py includes chat_sessions.py
         - analytics.py includes analytics_cost.py (which has its own prefix="/cost")
 

@@ -29,6 +29,7 @@ async def run_man_page_indexing() -> dict:
     except ManPageIndexingError as exc:
         logger.error("System knowledge refresh could not run: %s", exc)
         return {"status": "failed", "error": str(exc), "message": "Knowledge refresh failed"}
+    unfound = counts["without_vectors"]
     logger.info(
         "System knowledge refresh complete: %d commands indexed, %d total facts",
         counts["commands_indexed"],
@@ -38,6 +39,9 @@ async def run_man_page_indexing() -> dict:
         "status": "success",
         "commands_indexed": counts["commands_indexed"],
         "storage_failed": counts["storage_failed"],
+        "without_vectors": unfound,
+        "overtaken": counts["overtaken"],
         "total_facts": counts["total_facts"],
-        "message": "System knowledge refreshed successfully",
+        "message": "System knowledge refreshed successfully"
+        + (f"; search does not find {unfound} pages yet: their vectors are missing" if unfound else ""),
     }

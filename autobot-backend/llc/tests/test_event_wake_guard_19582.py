@@ -49,7 +49,12 @@ _SOURCE_NAMERS = {
     "llc/services/comment_wake_service.py",
 }
 _RUN_CONSTRUCTORS = {"llc/scheduler/heartbeat_scheduler.py", "llc/services/replay_service.py"}
-_DISPATCH_RUN_CALLERS = {"llc/scheduler/event_wake.py", "llc/api/agents.py", "llc/api/replay.py"}
+_DISPATCH_RUN_CALLERS = {
+    "llc/scheduler/event_wake.py",
+    "llc/api/agents.py",
+    "llc/api/replay.py",
+    "services/delegated_heartbeat.py",  # #24484: the manual trigger and the wakeup under /api/heartbeat
+}
 
 
 def _backend_modules() -> Iterator[Tuple[str, Path]]:
