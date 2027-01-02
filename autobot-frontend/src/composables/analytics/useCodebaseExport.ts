@@ -192,6 +192,8 @@ export function useCodebaseExport(deps: {
       'statistics': 'codebase-statistics', 'ownership': 'ownership-analysis',
       'hardcodes': 'hardcoded-values', 'code-findings': 'code-intelligence-findings',
       'dependencies': 'dependencies', 'change-impact': 'change-impact',
+      'overview': 'overview-cards', 'patterns': 'pattern-analysis',
+      'import-tree': 'import-tree', 'call-graph': 'call-graph',
     }
     const baseName = ownValue(nameMap, section, section)
     const ext = format === 'json' ? '.json' : '.md'

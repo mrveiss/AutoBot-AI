@@ -27,12 +27,10 @@ const NOT_A_RESULT = [
   'AddSourceModal', 'AnalyticsHeaderControls', 'AnalyticsProgressSection', 'BaseButton', 'CodebaseProjectHeader',
   'EmptyState', 'Icon', 'KnowledgeBaseOptIn', 'ShareSourceModal', 'SourceManager',
 ]
-/** Result views whose export is still to be built: #24514. */
-const PENDING = ['CodebaseOverviewPanel', 'PatternAnalysis']
 
 /** Every component tag of the template with its attributes (a `>` inside quotes does not end it). */
 const tags = [...template.matchAll(/<([A-Z]\w*)\b(?:[^>"]|"[^"]*")*>/g)].map((m) => ({ name: m[1], tag: m[0] }))
-const sections = tags.filter(({ name }) => !NOT_A_RESULT.includes(name) && !PENDING.includes(name))
+const sections = tags.filter(({ name }) => !NOT_A_RESULT.includes(name))
 
 function sourceOf(name: string): string {
   const path = page.match(new RegExp(`import ${name} from '@/([^']+\\.vue)'`))?.[1]
@@ -53,9 +51,10 @@ describe('every result section of Codebase Analytics can be exported (#24509)', 
     expect(sourceOf(name)).toMatch(/<SectionExportButtons\b|emit\('export(-section)?'/)
   })
 
-  it.each(PENDING)('%s: is still on the page without an export', (name) => {
-    const found = tags.find((t) => t.name === name)
-    expect(found, `${name} left the page: remove it from PENDING`).toBeDefined()
-    expect(found!.tag, `${name} has an export: remove it from PENDING`).not.toContain('@export')
+  // #24514: a panel with several views under their own headers offers an export in each.
+  it.each(sections)('$name: every view with a header of its own offers the buttons', ({ name }) => {
+    const views = sourceOf(name).split('<script')[0].split('class="section-header"').slice(1)
+    if (views.length < 2) return
+    for (const view of views) expect(view.slice(0, view.indexOf('</div>'))).toMatch(/<SectionExportButtons\b/)
   })
 })

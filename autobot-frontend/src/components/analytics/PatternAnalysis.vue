@@ -3,6 +3,7 @@
     <h3>
       <Icon name="puzzle-piece" /> {{ $t('analytics.patterns.title') }}
       <span v-if="totalPatterns > 0" class="total-count">({{ $t('analytics.patterns.patternsCount', { count: totalPatterns }) }})</span>
+      <SectionExportButtons v-if="hasResults" @export="(fmt) => emit('export', fmt)" />
       <button @click="runAnalysis" :disabled="analyzing || !rootPath" class="section-action-btn">
         <Icon :name="analyzing ? 'spinner' : 'search'" :spin="analyzing" />
         {{ analyzing ? $t('analytics.patterns.analyzing') : $t('analytics.patterns.analyzePatterns') }}
@@ -259,10 +260,13 @@
 import Icon from '@/components/ui/Icon.vue'
 import { EmptyState, useShowMore } from '@autobot/ui'
 import TruncationNotice from './TruncationNotice.vue'
-import { watch, onMounted, reactive } from 'vue'
+import SectionExportButtons from './SectionExportButtons.vue'
+import { buildPatternsExport, type PatternsExport } from '@/composables/analytics/resultExports'
+import { computed, watch, onMounted, reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
-import { usePatternAnalysis, type PatternAnalysisReport, type CodeLocation } from '@/composables/usePatternAnalysis'
+import { usePatternAnalysis, type PatternAnalysisReport } from '@/composables/usePatternAnalysis'
+import { formatLocation, getMetricClass, truncateCode } from '@/composables/analytics/patternDisplay'
 import { createDateFormatter } from '@/utils/formatHelpers'
 
 const { t } = useI18n()
@@ -275,6 +279,8 @@ const props = defineProps<{ rootPath: string; autoLoad?: boolean; withSourceId: 
 const emit = defineEmits<{
   (e: 'analysis-complete', report: PatternAnalysisReport): void
   (e: 'error', message: string): void
+  (e: 'results', run: PatternsExport | null): void
+  (e: 'export', format: 'md' | 'json'): void
 }>()
 
 // Use composable
@@ -312,6 +318,17 @@ const PAGE_SIZE = 20
 const NESTED_STEP = 3
 const { visible, shown, showMore } = useShowMore(PAGE_SIZE, () => [duplicatePatterns.value, regexOpportunities.value, complexityHotspots.value, refactoringSuggestions.value])
 
+// #24514: the page exports what this panel holds.
+const exportData = computed(() =>
+  buildPatternsExport(analysisReport.value, {
+    duplicates: duplicatePatterns.value,
+    regex: regexOpportunities.value,
+    complexity: complexityHotspots.value,
+    refactoring: refactoringSuggestions.value,
+  }),
+)
+watch(exportData, (run) => emit('results', run), { immediate: true })
+
 // Track which sections have been loaded (lazy loading)
 const sectionsLoaded = reactive({
   duplicates: false,
@@ -344,42 +361,7 @@ const clearStorage = async () => {
   }
 }
 
-// Utility functions
-const truncateCode = (code: string, maxLength: number = 100): string => {
-  if (!code) return ''
-  return code.length > maxLength ? code.substring(0, maxLength) + '...' : code
-}
-
-const formatLocation = (loc: CodeLocation | null | undefined): string => {
-  if (!loc) return 'N/A'
-  let result = `${loc.file_path}:${loc.start_line}`
-  if (loc.function_name) result += ` (${loc.function_name})`
-  return result
-}
-
 const formatTimestamp = createDateFormatter()
-
-const getMetricClass = (value: number, type: string): string => {
-  if (type === 'cc') {
-    if (value <= 5) return 'metric-good'
-    if (value <= 10) return 'metric-moderate'
-    if (value <= 20) return 'metric-warning'
-    return 'metric-critical'
-  }
-  if (type === 'cognitive') {
-    if (value <= 10) return 'metric-good'
-    if (value <= 20) return 'metric-moderate'
-    if (value <= 40) return 'metric-warning'
-    return 'metric-critical'
-  }
-  if (type === 'mi') {
-    if (value >= 80) return 'metric-good'
-    if (value >= 65) return 'metric-moderate'
-    if (value >= 50) return 'metric-warning'
-    return 'metric-critical'
-  }
-  return ''
-}
 
 // Watch for error
 watch(error, (newError) => {

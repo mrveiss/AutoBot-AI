@@ -1,4 +1,7 @@
 <template>
+  <div v-if="systemOverview || communicationPatterns || codeQuality || performanceMetrics" class="overview-export">
+    <SectionExportButtons @export="(fmt) => emit('export', fmt)" />
+  </div>
   <!-- Enhanced Analytics Dashboard Cards -->
   <div class="enhanced-analytics-grid">
       <!-- System Overview -->
@@ -159,6 +162,7 @@
 <script setup lang="ts">
 import { BaseCard } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
+import SectionExportButtons from '@/components/analytics/SectionExportButtons.vue'
 import { useI18n } from 'vue-i18n'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import { createLogger } from '@/utils/debugUtils'
@@ -210,6 +214,7 @@ const emit = defineEmits<{
   'load-communication-patterns': []
   'load-code-quality': []
   'load-performance-metrics': []
+  export: [format: 'md' | 'json']
 }>()
 
 const getHealthClass = (health: string | undefined): string => {
@@ -241,6 +246,11 @@ const getQualityClass = (score: number | null): string => {
 </script>
 
 <style scoped>
+.overview-export {
+  display: flex;
+  justify-content: flex-end;
+}
+
 .enhanced-analytics-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));

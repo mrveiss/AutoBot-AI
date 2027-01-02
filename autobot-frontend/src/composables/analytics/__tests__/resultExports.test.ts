@@ -28,7 +28,14 @@ import { loadLocaleMessages } from '@/i18n'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { useCodebaseExport, type SectionType } from '../useCodebaseExport'
 import { useCodeIntelScores } from '../useCodeIntelScores'
-import { buildFindingsExport, buildScoresExport, readDependencyRun } from '../resultExports'
+import {
+  buildCallGraphExport,
+  buildFindingsExport,
+  buildImportTreeExport,
+  buildPatternsExport,
+  buildScoresExport,
+  readDependencyRun,
+} from '../resultExports'
 import type { UseCodeIntelAnalysisDeps } from '../codeIntelTypes'
 
 const RAN_AT = '2027-01-01T10:00:00+00:00'
@@ -254,5 +261,30 @@ describe('dependency, impact and score exports (#24509)', () => {
     expect(md).toContain('Only the newest 50 stored analyses are listed.')
     expect(md).toContain('security message 0')
     expect(md).toContain('Atlas project (atlas)')
+  })
+})
+
+describe('exports of the views that hold part of a run (#24514)', () => {
+  it('pattern rows lose quoted code, and the file says it holds fewer than were found', async () => {
+    const data = buildPatternsExport(
+      { analysis_summary: { total_patterns_found: 40 } },
+      { duplicates: [{ description: 'd', canonical_code: 'secret = 1' }], regex: [], complexity: [], refactoring: [] },
+    )
+    expect(JSON.stringify(data?.duplicates)).not.toContain('secret')
+    expect(await exported('patterns', data, 'md')).toContain('This file holds 1 of 40.')
+  })
+
+  it('the import tree names how many files the server has', async () => {
+    const data = buildImportTreeExport([{ name: 'a', path: 'src/a.py' }], 700, 'atlas')
+    const md = await exported('import-tree', data, 'md')
+    expect(md).toContain('This file holds 1 of 700.')
+    expect(md).toContain('Atlas project (atlas)')
+  })
+
+  it('the call graph keeps the server totals of each list', () => {
+    const graph = { nodes: [{ full_name: 'a' }], edges: [], nodes_total: 900, edges_total: 3000 }
+    const data = buildCallGraphExport(graph, [], { orphaned_functions: 12 }, 'atlas')
+    expect(data?.found).toEqual({ functions: 900, calls: 3000, orphaned: 12 })
+    expect(data?.held).toEqual({ functions: 1, calls: 0, orphaned: 0 })
   })
 })

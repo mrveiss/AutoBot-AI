@@ -97,6 +97,8 @@ const { visible, shown, showMore } = useShowMore(10, () => props.dependencyData)
 const emit = defineEmits<{
   'load-dependency-data': []
   export: [format: 'md' | 'json']
+  'export-import-tree': [format: 'md' | 'json']
+  'export-call-graph': [format: 'md' | 'json']
   'load-import-tree': []
   'load-call-graph': []
   'file-navigate': [filePath: string]
@@ -236,6 +238,7 @@ const emit = defineEmits<{
   <div class="import-tree-section">
     <div class="section-header">
       <h3><Icon name="sitemap" /> {{ $t('analytics.codebase.importTree.title') }}</h3>
+      <SectionExportButtons v-if="importTreeData.length > 0" @export="(fmt) => emit('export-import-tree', fmt)" />
       <button @click="emit('load-import-tree')" class="refresh-btn" :disabled="importTreeLoading">
         <Icon :name="importTreeLoading ? 'spinner' : 'sync-alt'" :spin="importTreeLoading" />
         {{ importTreeLoading ? $t('analytics.codebase.actions.loading') : $t('analytics.codebase.actions.refresh') }}
@@ -294,6 +297,10 @@ const emit = defineEmits<{
   <div class="call-graph-section">
     <div class="section-header">
       <h3><Icon name="project-diagram" /> {{ $t('analytics.codebase.callGraph.title') }}</h3>
+      <SectionExportButtons
+        v-if="callGraphData?.nodes?.length || callGraphOrphaned.length"
+        @export="(fmt) => emit('export-call-graph', fmt)"
+      />
       <button @click="emit('load-call-graph')" class="refresh-btn" :disabled="callGraphLoading">
         <Icon :name="callGraphLoading ? 'spinner' : 'sync-alt'" :spin="callGraphLoading" />
         {{ callGraphLoading ? $t('analytics.codebase.actions.loading') : $t('analytics.codebase.actions.refresh') }}

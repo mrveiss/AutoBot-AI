@@ -73,6 +73,7 @@
       @load-communication-patterns="loadCommunicationPatterns"
       @load-code-quality="loadCodeQuality"
       @load-performance-metrics="loadPerformanceMetrics"
+      @export="(fmt: string) => exportSection('overview', fmt as 'md' | 'json')"
     />
 
     <!-- Traditional Analytics Section -->
@@ -126,6 +127,8 @@
         @file-navigate="handleFileNavigate"
         @function-select="handleFunctionSelect"
         @export="(fmt: string) => exportSection('dependencies', fmt as 'md' | 'json')"
+        @export-import-tree="(fmt: string) => exportSection('import-tree', fmt as 'md' | 'json')"
+        @export-call-graph="(fmt: string) => exportSection('call-graph', fmt as 'md' | 'json')"
       />
 
       <!-- Issue #1579: Problems Report extracted to ProblemsReportSection -->
@@ -209,6 +212,8 @@
         :with-source-id="withSourceId"
         @analysis-complete="onPatternAnalysisComplete"
         @error="onPatternAnalysisError"
+        @results="keepPatterns"
+        @export="(fmt: string) => exportSection('patterns', fmt as 'md' | 'json')"
       />
 
       <!-- Issue #538: Config Duplicates Detection Section (#1469: extracted to CodebaseConfigDuplicatesPanel) -->
@@ -425,6 +430,7 @@ import PatternAnalysis from '@/components/analytics/PatternAnalysis.vue'
 import KnowledgeBaseOptIn from '@/components/analytics/KnowledgeBaseOptIn.vue'
 import { useNotificationBus } from '@/composables/useNotificationBus'
 import { useCodebaseExport, type SectionType } from '@/composables/analytics/useCodebaseExport'
+import { usePanelExports } from '@/composables/analytics/usePanelExports'
 import type { ScanDefinition } from '@/composables/useAnalyticsScanRunner'
 import type { PatternAnalysisReport } from '@/composables/usePatternAnalysis'
 import { useIndexingJob } from '@/composables/analytics/useIndexingJob'
@@ -758,6 +764,11 @@ const {
 // Composable 7: Export (pre-existing)
 // =============================================
 const impactRun = ref<ImpactRun | null>(null)
+const { overviewExport, importTreeExport, callGraphExport, patternsExport, keepPatterns } = usePanelExports({
+  sourceId: () => selectedSource.value?.id,
+  systemOverview, communicationPatterns, codeQuality, performanceMetrics,
+  importTreeData, callGraphData, callGraphOrphaned, callGraphSummary,
+})
 const { exportReport, exportSection } = useCodebaseExport({
   sourceName: (id) => (selectedSource.value?.id === id ? selectedSource.value?.name : undefined),
   sectionData: {
@@ -777,6 +788,10 @@ const { exportReport, exportSection } = useCodebaseExport({
     'statistics': codebaseStats as Ref<unknown>,
     'ownership': ownershipAnalysis as Ref<unknown>,
     'hardcodes': hardcodeAnalysis as Ref<unknown>,
+    'overview': overviewExport as Ref<unknown>,
+    'patterns': patternsExport as Ref<unknown>,
+    'import-tree': importTreeExport as Ref<unknown>,
+    'call-graph': callGraphExport as Ref<unknown>,
   },
   exportingReport,
   progressStatus, reportStatus,

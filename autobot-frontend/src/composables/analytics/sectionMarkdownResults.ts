@@ -4,19 +4,24 @@
 // Author: mrveiss
 
 /**
- * Markdown for the code intelligence findings, dependency, change impact and score exports (#24509).
+ * Markdown for the code intelligence findings, dependency, change impact and score exports (#24509), and
+ * for the overview, pattern, import tree and call graph exports (#24514).
  * Rows are collected in arrays and joined once, so that thousands of findings are written in one pass.
  */
 import { ownValue } from '@autobot/ui'
 import i18n from '@/i18n'
 import type {
   AnyFinding,
+  CallGraphExport,
   CodeFindingsExport,
   DependencyExport,
   FindingsList,
   FindingsRun,
   ImpactRun,
+  ImportTreeExport,
   IntelligenceScoresExport,
+  OverviewExport,
+  PatternsExport,
 } from './resultExports'
 
 type Params = Record<string, string | number>
@@ -339,4 +344,107 @@ export function generateScoresMd(data: IntelligenceScoresExport): string {
     )
   }
   return md + data.findings.map(findingsListMd).join('')
+}
+
+/** The cards as the page labels them: `[card, [field, label, unit]]`. */
+const OVERVIEW_CARDS: Array<[keyof OverviewExport & string, string, Array<[string, string, string?]>]> = [
+  ['system', 'overview', [
+    ['api_requests_per_minute', 'apiRequestsPerMin'], ['average_response_time', 'avgResponseTime', 'ms'],
+    ['active_connections', 'activeConnections'], ['system_health', 'systemHealth'],
+  ]],
+  ['communication', 'communication', [
+    ['websocket_connections', 'websocketConnections'], ['api_call_frequency', 'apiCallFrequency', '/min'],
+    ['data_transfer_rate', 'dataTransferRate', ' KB/s'], ['unique_endpoints', 'uniqueEndpoints'],
+  ]],
+  ['quality', 'quality', [
+    ['overall_score', 'overallScore'], ['testability', 'testability'], ['code_duplicates', 'codeDuplicates'],
+    ['technical_debt', 'technicalDebt', 'h'],
+  ]],
+  ['performance', 'performance', [
+    ['efficiency_score', 'efficiency', '%'], ['memory_usage', 'memoryUsage', 'MB'], ['cpu_usage', 'cpuUsage', '%'],
+    ['load_time', 'loadTime', 'ms'],
+  ]],
+]
+
+export function generateOverviewMd(data: OverviewExport): string {
+  let md = `${sourceLine(data.source_id, data.source_name)}\n`
+  for (const [card, group, fields] of OVERVIEW_CARDS) {
+    const values = data[card as 'system'] as Record<string, unknown> | null
+    if (!values) continue
+    const label = (key: string) => t(`analytics.codebase.${group}.${key}`)
+    const shown = (field: string, unit = '') => {
+      const value = values[field]
+      return value === null || value === undefined ? t('analytics.codebase.quality.notAvailable') : `${value}${unit}`
+    }
+    md += `## ${label('title')}\n\n`
+    md += table([x('title'), x('value')], fields.map(([field, key, unit]) => [label(key), shown(field, unit)]))
+  }
+  return md
+}
+
+const heldLine = (held: number, found: number): string => `${x('held', { held, found })}\n\n`
+
+export function generateImportTreeMd(data: ImportTreeExport): string {
+  const names = (entries: unknown): string =>
+    ((entries ?? []) as Array<string | { module?: string; file?: string }>)
+      .map((e) => (typeof e === 'string' ? e : (e.module ?? e.file)))
+      .join(', ')
+  const importers = (entries: unknown): string =>
+    ((entries ?? []) as Array<{ file?: string }>).map((e) => e.file).join(', ')
+  const rows = data.files.map((f) => [f.path, names(f.imports), importers((f as { imported_by?: unknown }).imported_by)])
+  const head = `${sourceLine(data.source_id, data.source_name)}\n${heldLine(data.held, data.found)}`
+  return head + table([x('file'), x('imports'), x('importedBy')], rows)
+}
+
+export function generateCallGraphMd(data: CallGraphExport): string {
+  const section = (key: 'functions' | 'calls' | 'orphaned') =>
+    `## ${x(key)}\n\n${heldLine(data.held[key], data.found[key])}`
+  const functionRows = (rows: CallGraphExport['functions']) =>
+    table(
+      [x('function'), x('file'), x('line')],
+      rows.map((f) => [f.full_name ?? f.name, f.file, f.line]),
+    )
+  let md = sourceLine(data.source_id, data.source_name)
+  if (data.files_total !== undefined) {
+    md += `- **${x('filesAnalyzed')}:** ${data.files_scanned ?? 0}/${data.files_total}\n`
+  }
+  md += `\n${section('functions')}${functionRows(data.functions)}${section('calls')}`
+  md += table([x('caller'), x('callee'), x('line')], data.calls.map((c) => [c.from, c.to ?? c.to_name, c.line]))
+  return md + section('orphaned') + functionRows(data.orphaned)
+}
+
+type PatternRow = Record<string, unknown> & {
+  locations?: Array<{ file_path: string; start_line: number }>
+  affected_locations?: Array<{ file_path: string; start_line: number }>
+}
+
+const places = (row: PatternRow): string =>
+  (row.locations ?? row.affected_locations ?? []).map((l) => `${l.file_path}:${l.start_line}`).join(', ')
+
+export function generatePatternsMd(data: PatternsExport): string {
+  const p = (key: string) => t(`analytics.patterns.${key}`)
+  const severity = t('analytics.findings.table.severity')
+  const message = t('analytics.findings.table.message')
+  const advice = t('analytics.findings.table.recommendation')
+  const location = p('location')
+  const list = (title: string, rows: object[], columns: string[], cells: (r: PatternRow) => unknown[]) =>
+    rows.length ? `## ${title} (${rows.length})\n\n${table(columns, (rows as PatternRow[]).map(cells))}` : ''
+
+  let md = `${sourceLine(data.source_id, data.source_name)}\n${x('snippetsLeftOut')}\n\n`
+  md += heldLine(data.held, data.found)
+  md += table([severity, x('count')], Object.entries(data.severity_distribution))
+  md += list(p('duplicateCode'), data.duplicates, [severity, message, advice, location], (r) => [
+    r.severity, r.description, r.suggestion, places(r),
+  ])
+  md += list(p('regexOpportunities'), data.regex, [severity, message, p('suggested'), location], (r) => [
+    r.severity, r.description, r.suggested_regex, places(r),
+  ])
+  const metrics = [p('cc'), p('cognitive'), p('mi'), p('nesting')]
+  md += list(p('complexityHotspots'), data.complexity, [location, severity, ...metrics], (r) => [
+    places(r), r.severity, r.cyclomatic_complexity, r.cognitive_complexity, r.maintainability_index, r.nesting_depth,
+  ])
+  md += list(p('refactoringSuggestions'), data.refactoring, [severity, x('title'), message, location], (r) => [
+    r.severity, r.title, r.description, places(r),
+  ])
+  return md
 }

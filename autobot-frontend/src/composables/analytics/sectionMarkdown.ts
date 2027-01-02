@@ -22,8 +22,26 @@ import type {
   ApiEndpointInfo,
 } from '@/composables/analytics/codeIntelTypes'
 import type { SmellsExport } from '@/composables/analytics/codeSmellSummary'
-import type { CodeFindingsExport, DependencyExport, ImpactRun, IntelligenceScoresExport } from './resultExports'
-import { generateCodeFindingsMd, generateDependenciesMd, generateImpactMd, generateScoresMd } from './sectionMarkdownResults'
+import type {
+  CallGraphExport,
+  CodeFindingsExport,
+  DependencyExport,
+  ImpactRun,
+  ImportTreeExport,
+  IntelligenceScoresExport,
+  OverviewExport,
+  PatternsExport,
+} from './resultExports'
+import {
+  generateCallGraphMd,
+  generateCodeFindingsMd,
+  generateDependenciesMd,
+  generateImpactMd,
+  generateImportTreeMd,
+  generateOverviewMd,
+  generatePatternsMd,
+  generateScoresMd,
+} from './sectionMarkdownResults'
 
 export type SectionType = keyof SectionDataMap
 
@@ -86,6 +104,10 @@ export interface SectionDataMap {
   'statistics': Record<string, unknown>
   'ownership': OwnershipExportData
   'hardcodes': HardcodedValue[]
+  'overview': OverviewExport
+  'patterns': PatternsExport
+  'import-tree': ImportTreeExport
+  'call-graph': CallGraphExport
 }
 
 // --- Per-section markdown generators (#1588: Extract Method) ---
@@ -386,6 +408,10 @@ const sectionGenerators: { [S in SectionType]: (data: SectionDataMap[S]) => stri
   'change-impact': generateImpactMd,
   'ownership': _generateOwnershipMd,
   'hardcodes': _generateHardcodesMd,
+  'overview': generateOverviewMd,
+  'patterns': generatePatternsMd,
+  'import-tree': generateImportTreeMd,
+  'call-graph': generateCallGraphMd,
 }
 
 /**

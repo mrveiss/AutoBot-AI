@@ -16,7 +16,7 @@
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
 import { ref, type Ref } from 'vue'
 
 const saved = vi.hoisted(() => vi.fn())
@@ -35,6 +35,7 @@ vi.mock('@/composables/api/useFetchEndpoint', () => ({
   }),
 }))
 
+import { loadLocaleMessages } from '@/i18n'
 import { useCodebaseExport, type SectionType } from '../useCodebaseExport'
 import { buildSmellsExport } from '../codeSmellSummary'
 
@@ -102,6 +103,27 @@ const DATA: Record<SectionType, unknown> = {
     knowledge_gaps: [{ risk_level: 'high', area: 'src/mark-gap', description: 'd' }],
   },
   'hardcodes': [{ file: 'src/mark-hc.py', line: 5, value: 'v', type: 'url', severity: 'high' }],
+  'overview': {
+    system: { api_requests_per_minute: 9173, average_response_time: 4, active_connections: 2, system_health: 'Healthy' },
+    communication: null, quality: null, performance: null,
+  },
+  'patterns': {
+    omitted_fields: [], found: 5, held: 1, severity_distribution: { high: 1 },
+    duplicates: [{
+      severity: 'high', description: 'mark pattern', suggestion: 's',
+      locations: [{ file_path: 'src/mark-pattern.py', start_line: 2 }],
+    }],
+    regex: [], complexity: [], refactoring: [],
+  },
+  'import-tree': {
+    held: 1, found: 3,
+    files: [{ path: 'src/mark-tree.py', imports: [{ module: 'os' }], imported_by: [{ file: 'src/a.py' }] }],
+  },
+  'call-graph': {
+    held: { functions: 1, calls: 1, orphaned: 0 }, found: { functions: 1, calls: 1, orphaned: 0 },
+    functions: [{ full_name: 'pkg.mark_call', file: 'src/c.py', line: 1 }],
+    calls: [{ from: 'pkg.mark_call', to: 'pkg.other', line: 2 }], orphaned: [],
+  },
 }
 
 /** A string only the displayed rows put into the markdown. */
@@ -122,6 +144,10 @@ const MARKER: Record<SectionType, string> = {
   'statistics': '| Total Files | 7 |',
   'ownership': 'Mark Author',
   'hardcodes': 'src/mark-hc.py',
+  'overview': '| 9173 |',
+  'patterns': 'src/mark-pattern.py:2',
+  'import-tree': '| src/mark-tree.py | os | src/a.py |',
+  'call-graph': '| pkg.mark_call | pkg.other | 2 |',
 }
 
 const SECTIONS = Object.keys(DATA) as SectionType[]
@@ -142,6 +168,8 @@ function makeExport() {
   })
   return { ...api, notify }
 }
+
+beforeAll(() => loadLocaleMessages('en'))
 
 describe('section export carries the displayed data (#20492)', () => {
   beforeEach(() => { saved.mockClear() })
@@ -212,6 +240,11 @@ describe('every exporting panel exports from the data it renders (#20492)', () =
     'dependencies': { prop: 'dependency-data', source: 'dependencyData' },
     // the panel owns its query and result, and hands the run up (`@run`)
     'change-impact': { prop: 'with-source-id', source: 'withSourceId' },
+    'overview': { prop: 'system-overview', source: 'systemOverview' },
+    'import-tree': { prop: 'import-tree-data', source: 'importTreeData ?? []' },
+    'call-graph': { prop: 'call-graph-data', source: 'callGraphData' },
+    // the panel loads its own rows and hands them up (`@results`)
+    'patterns': { prop: 'with-source-id', source: 'withSourceId' },
   }
 
   it('the page exports every section this test covers, and no other', () => {
@@ -242,7 +275,10 @@ describe('every exporting panel exports from the data it renders (#20492)', () =
     expect(bindingOf(tagOf(call), prop)).toEqual([source])
     // the export reads that source, or (for a derived one) a value built from it
     const reads = exportedFrom.get(section)
-    const DERIVED = ['smellsExport', 'declarationAnalysis', 'codeFindingsExport', 'intelligenceScoresExport', 'impactRun']
+    const DERIVED = [
+      'smellsExport', 'declarationAnalysis', 'codeFindingsExport',
+      'intelligenceScoresExport', 'impactRun', 'overviewExport', 'importTreeExport', 'callGraphExport', 'patternsExport',
+    ]
     if (reads !== source) expect(DERIVED).toContain(reads)
   })
 

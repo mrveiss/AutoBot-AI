@@ -1908,7 +1908,13 @@
         "snippetsLeftOut": "Code snippets are left out of this file.",
         "runFailed": "The last run of this list failed.",
         "earlierRows": "The rows below are from the earlier run of {time}.",
-        "notIncluded": "Not in this file"
+        "notIncluded": "Not in this file",
+        "importedBy": "Imported by",
+        "caller": "Caller",
+        "callee": "Callee",
+        "functions": "Functions",
+        "calls": "Calls",
+        "orphaned": "Orphaned functions"
       },
       "impact": {
         "title": "Impact Analysis",
