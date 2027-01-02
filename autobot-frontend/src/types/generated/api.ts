@@ -80898,11 +80898,8 @@ export interface components {
             context?: {
                 [key: string]: unknown;
             } | null;
-            /**
-             * Max Parallel Tasks
-             * @default 5
-             */
-            max_parallel_tasks: number | null;
+            /** Max Parallel Tasks */
+            max_parallel_tasks?: number | null;
         } & {
             [key: string]: unknown;
         };

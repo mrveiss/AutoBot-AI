@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The audit outcome of a failed ``DELETE /api/secrets/{id}``, and the HTTP error it maps to (#21204).
+"""The audit record of a delete from the secrets file store, and the HTTP error a failed one maps to (#21204).
+
+:func:`audited_legacy_delete` is that record, for every route that deletes such an entry (#19510).
 
 The route records ``attempted`` before it writes. Every way the delete then fails must leave an outcome
 record after it, or the trail reads as a bare intent: ``denied`` for a refusal (permission, dependents, any
@@ -20,8 +22,10 @@ from typing import Any
 
 from fastapi import HTTPException, Request, status
 
+from api.secrets_audit import audit_secret_op, remember_actor
 from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.logging_manager import get_logger
+from services.audit.audit import AuditAction
 from services.audit_logger import AuditResult
 from services.envelope_secrets_service import (
     AmbiguousSecretError,
@@ -32,10 +36,6 @@ from services.envelope_secrets_service import (
 from services.secret_names import ReservedSecretNameError, refuse_reserved_secret_name
 
 logger = get_logger(__name__)
-
-#: ``audit_secret_op``, passed in by the route so a test (or an operator) that replaces it on ``api.secrets``
-#: governs every record of the request.
-Audit = Callable[..., Awaitable[Any]]
 
 
 def _http_outcome(exc: HTTPException) -> tuple[AuditResult, str]:
@@ -136,10 +136,12 @@ def error_for(exc: BaseException) -> HTTPException | None:
 def public_reason(exc: BaseException) -> str | None:
     """The fixed text a chat reply may show for *exc*, or None when only the log may say more (#21900).
 
-    An ``HTTPException`` counts only with a coded detail (``{"code", "message"}``, such as the missing fields of an
-    infrastructure host): its message is fixed, while a plain detail could be any text.
+    An ``HTTPException`` counts with one of the fixed 409 texts, or with a coded detail (``{"code", "message"}``, such
+    as the missing fields of an infrastructure host): its message is fixed, while a plain detail could be any text.
     """
     if isinstance(exc, HTTPException):
+        if exc.detail in _CONFLICT_DETAIL.values():
+            return exc.detail
         coded = exc.detail if isinstance(exc.detail, dict) else {}
         return coded.get("message") if "code" in coded else None
     known = error_for(exc)
@@ -162,7 +164,7 @@ def fixed_secret_error_for(exc: BaseException) -> HTTPException | None:
 
 
 async def record_delete_failure(
-    audit: Audit, secret_id: str, request: Request, exc: Exception, *, intent_recorded: bool
+    secret_id: str, request: Request, exc: Exception, *, intent_recorded: bool
 ) -> HTTPException:
     """Record the outcome of the failed delete *exc* and return the HTTP error the route raises.
 
@@ -172,7 +174,7 @@ async def record_delete_failure(
     if isinstance(exc, HTTPException) and not intent_recorded:
         return exc
     result, reason = outcome_for(exc)
-    await audit("DELETE", secret_id, request, result, reason=reason)
+    await audit_secret_op("DELETE", secret_id, request, result, reason=reason)
     if isinstance(exc, HTTPException):
         return exc
     known = error_for(exc)
@@ -180,3 +182,41 @@ async def record_delete_failure(
         return known
     logger.error("Failed to delete secret: %s", type(exc).__name__)
     return HTTPException(status_code=500, detail="Failed to delete secret")
+
+
+def _record_revocation(record: Callable[..., Any], user: dict | None, secret_id: str, request: Request) -> None:
+    record(
+        user_id=str((user or {}).get("user_id", "unknown")),
+        action=AuditAction.API_KEY_REVOKE,
+        resource_type="secret",
+        resource_id=secret_id,
+        ip_address=request.client.host if request.client else "unknown",
+        session_id=None,
+        outcome="success",
+    )
+
+
+async def audited_legacy_delete(
+    secret_id: str,
+    request: Request,
+    delete: Callable[[str], Awaitable[None]],
+    *,
+    record: Callable[..., Any],
+    auth: Callable[[], Any],
+) -> None:
+    """Run *delete*, given the caller's user id, between the ``attempted`` record and its outcome (#20557).
+
+    *record* and *auth* are the route module's ``audit_record`` and ``get_auth_middleware``. An unwritten first
+    record stops the delete.
+    """
+    intent_recorded = False
+    try:
+        user = auth().get_user_from_request(request)
+        owner_id = remember_actor(request, user)
+        await audit_secret_op("DELETE", secret_id, request, "attempted", required=True, phase="before_write")
+        intent_recorded = True
+        await delete(owner_id)
+        _record_revocation(record, user, secret_id, request)
+        await audit_secret_op("DELETE", secret_id, request, phase="completed")
+    except Exception as exc:  # #21204: every failure leaves an outcome after the intent
+        raise await record_delete_failure(secret_id, request, exc, intent_recorded=intent_recorded)

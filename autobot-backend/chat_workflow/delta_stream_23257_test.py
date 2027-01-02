@@ -28,6 +28,12 @@ SPLIT_CHUNKS = ["Hello [NO", "TE]wrapped te", "xt[/NO", "TE] and more [OK] done.
 SPLIT_CLEANED = "Hello wrapped text and more [OK] done."
 
 
+@pytest.fixture(autouse=True)
+def _own_chat(monkeypatch):
+    """The routes' ownership check (#24482) is not what these tests drive."""
+    monkeypatch.setattr("api.chat.validate_chat_ownership", AsyncMock(return_value={}))
+
+
 def _frames(chunks, delta):
     """Frames a reply of *chunks* yields in the given mode, plus the closing frames the SSE layer adds."""
     msg = StreamingMessage(type="response")
@@ -220,8 +226,9 @@ async def test_sse_without_opt_in_is_cumulative_and_has_no_final_frame():
 
 
 async def test_legacy_chat_stream_sends_the_shared_sse_headers():
+    message = chat_api.ChatMessage(content="hi", session_id="chat-1")
     with patch("api.chat._prepare_turn", new=AsyncMock(return_value=None)):  # the turn is prepared before the stream
-        response = await chat_api.stream_chat_response(None, None, None, "req")
+        response = await chat_api.stream_chat_response(message, None, None, "req")
     assert response.headers["x-accel-buffering"] == "no"
     assert all(response.headers[k.lower()] == v for k, v in SSE_HEADERS.items())
 

@@ -103,3 +103,17 @@ async def test_the_strict_path_denies_an_existing_ownerless_session(store, metho
 async def test_the_store_answers_from_the_real_file(store) -> None:
     assert await session_file_exists(store, "exists") is True
     assert await session_file_exists(store, "absent") is False
+
+
+def _store_under_the_older_name(directory) -> None:
+    (directory / "chat_older.json").write_text(json.dumps({"metadata": {}}), encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_a_file_under_the_older_name_exists_too(store, tmp_path) -> None:
+    """#24482: ``chat_{id}.json`` is the same session, so an ownerless one is nobody's to claim."""
+    _store_under_the_older_name(tmp_path)
+
+    assert await session_file_exists(store, "older") is True
+    with pytest.raises(HTTPException):
+        await unowned_access("older", _USER, _request("POST"))

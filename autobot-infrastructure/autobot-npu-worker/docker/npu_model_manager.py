@@ -6,6 +6,9 @@
 NPU Model Manager
 Manages AI models optimized for Intel NPU acceleration.
 
+A model is loaded when OpenVINO compiled its file, and only then; nothing stands in for one. The worker turns no model
+output into text: it holds no tokenizer for a model and runs no generation loop, so every inference is refused (#24449).
+
 Issue #1944: Implements airllm-style prefetch/overlap I/O pattern using a
 ThreadPoolExecutor to load the next model while the current one is executing on
 the NPU, overlapping disk I/O and OpenVINO compilation with inference.
@@ -19,13 +22,11 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 try:
-    import numpy as np
     from openvino.runtime import Core
 
     OPENVINO_AVAILABLE = True
 except ImportError:
     OPENVINO_AVAILABLE = False
-    np = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +34,22 @@ logger = logging.getLogger(__name__)
 # One thread is sufficient: compilation is a single serialised operation per
 # model and we only ever prefetch one model at a time.
 _PREFETCH_THREAD_COUNT = 1
+
+
+class ModelPathRefused(ValueError):
+    """A load that names a file outside the model folder (#24440)."""
+
+
+class ModelNotLoaded(Exception):
+    """A model that did not load; ``reason`` is fixed text a caller may be told (#24449)."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+#: Why /inference answers with an error for a loaded model.
+NO_TEXT = "This worker cannot turn a model's output into text"
 
 
 class NPUModelManager:
@@ -72,10 +89,7 @@ class NPUModelManager:
 
         # What measured() reports (#24126)
         self._started_at: float = time.monotonic()
-        self._answered: int = 0
         self._failed: int = 0
-        self._in_work: int = 0
-        self._answered_ms: float = 0.0
 
         self._initialize_openvino()
 
@@ -142,17 +156,18 @@ class NPUModelManager:
         Load and compile a model synchronously (called from thread pool).
 
         Issue #1944: This is the blocking I/O+CPU work that is overlapped with
-        NPU inference via the prefetch pipeline.  Delegates to
-        _compile_model_for_device when an IR file is found; returns a stub
-        entry otherwise so callers always get a usable dict.
+        NPU inference via the prefetch pipeline.  Raises :class:`ModelNotLoaded`
+        when there is nothing to compile it with, or no file to compile.
         """
+        if model_config.get("model_path"):  # refused with or without OpenVINO
+            self._in_model_dir(model_config["model_path"])
+
         if not OPENVINO_AVAILABLE or self.core is None:
-            return self._make_stub_model_entry(model_id, model_config)
+            raise ModelNotLoaded("OpenVINO is not available on this worker")
 
         model_path = self._resolve_model_path(model_id, model_config)
         if model_path is None:
-            logger.debug("No IR file for %s, using stub entry", model_id)
-            return self._make_stub_model_entry(model_id, model_config)
+            raise ModelNotLoaded("There is no file for this model in the model folder")
 
         return self._compile_model_for_device(model_id, model_path, model_config)
 
@@ -167,7 +182,7 @@ class NPUModelManager:
         """
         explicit = model_config.get("model_path")
         if explicit:
-            p = Path(explicit)
+            p = self._in_model_dir(explicit)
             if p.exists():
                 return p
             logger.warning("Explicit model_path not found: %s", p)
@@ -177,23 +192,22 @@ class NPUModelManager:
             self.model_cache_dir / f"{model_id}.xml",
         ]
         for candidate in candidates:
-            if candidate.exists():
-                return candidate
+            resolved = self._in_model_dir(candidate)  # the model ID comes from the request too: folder first
+            if resolved.exists():
+                return resolved
 
         return None
 
-    def _make_stub_model_entry(self, model_id: str, model_config: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        Return a stub model entry used when OpenVINO is unavailable or the IR
-        file is absent.  Inference will use the simulated path.
-        """
-        return {
-            "config": model_config,
-            "device": self.get_optimal_device(),
-            "compiled_model": None,
-            "loaded_at": time.monotonic(),
-            "inference_count": 0,
-        }
+    def _in_model_dir(self, path: Any) -> Path:
+        """*path* resolved, symlinks and ``..`` included, when it lies in the model folder."""
+        try:
+            resolved = Path(path).resolve()
+            inside = resolved.is_relative_to(self.model_cache_dir.resolve())
+        except (TypeError, ValueError, OSError) as e:
+            raise ModelPathRefused("not a path") from e
+        if not inside:
+            raise ModelPathRefused("outside the model folder")
+        return resolved
 
     # ------------------------------------------------------------------
     # Async public API
@@ -225,7 +239,7 @@ class NPUModelManager:
         Issue #1944: If a background prefetch for this model is in-flight or
         complete, we await it rather than starting a new compilation.  This
         converts what would be a serial load-then-infer into an overlapped
-        pipeline.
+        pipeline.  Raises :class:`ModelNotLoaded` or :class:`ModelPathRefused`.
         """
         if model_id in self.loaded_models:
             logger.info("Model %s already loaded", model_id)
@@ -236,9 +250,11 @@ class NPUModelManager:
             self.loaded_models[model_id] = entry
             logger.info("Loaded model %s on device %s", model_id, entry["device"])
             return True
+        except (ModelNotLoaded, ModelPathRefused):
+            raise  # what the server answers with
         except Exception as e:
             logger.error("Failed to load model %s: %s", model_id, e)
-            return False
+            raise ModelNotLoaded("The model could not be compiled") from e
 
     async def _await_prefetch_future(self, model_id: str, future: "Future[Dict[str, Any]]") -> Dict[str, Any]:
         """
@@ -325,98 +341,12 @@ class NPUModelManager:
     # Inference
     # ------------------------------------------------------------------
 
-    async def inference(self, model_id: str, input_text: str, **kwargs) -> Dict[str, Any]:
-        """Run inference on the NPU, returning result with timing metrics.
-
-        Issue #1944: Callers should invoke prefetch_model() for the *next*
-        model before awaiting this coroutine so compilation overlaps with
-        NPU execution time.
-        """
+    async def inference(self, model_id: str) -> Dict[str, Any]:
+        """The reason there is no answer, which the server gives as an error; counted as a failed request."""
+        self._failed += 1
         if model_id not in self.loaded_models:
-            logger.error("Model %s not loaded", model_id)
-            self._failed += 1
             return {"error": f"Model {model_id} not loaded"}
-
-        model_info = self.loaded_models[model_id]
-        model_info["inference_count"] += 1
-        device = model_info["device"]
-        compiled = model_info.get("compiled_model")
-        logger.debug("Running inference on %s for model %s", device, model_id)
-        t0 = time.monotonic()
-        self._in_work += 1
-        try:
-            result = await self._run_inference_on_device(compiled, device, input_text, model_info, **kwargs)
-        except Exception:
-            self._failed += 1
-            raise
-        finally:
-            self._in_work -= 1
-        elapsed_ms = (time.monotonic() - t0) * 1000
-        if compiled is not None:  # without a compiled model the time is simulated, and nothing was inferred
-            self._answered += 1
-            self._answered_ms += elapsed_ms
-        return {
-            "model_id": model_id,
-            "device": device,
-            "response": result,
-            "inference_time_ms": elapsed_ms,
-            "inference_count": model_info["inference_count"],
-        }
-
-    async def _run_inference_on_device(
-        self,
-        compiled: Any,
-        device: str,
-        input_text: str,
-        model_info: Dict[str, Any],
-        **kwargs,
-    ) -> str:
-        """
-        Execute inference, dispatching real OpenVINO calls to the thread pool.
-
-        When a real compiled model is present the blocking infer() call runs in
-        the executor so the event loop remains responsive.  When only a stub is
-        available (no IR file) the method simulates latency with asyncio.sleep.
-        """
-        if compiled is not None:
-            loop = asyncio.get_event_loop()
-            raw_output = await loop.run_in_executor(
-                self._executor,
-                self._infer_sync,
-                compiled,
-                input_text,
-                kwargs,
-            )
-            return raw_output
-
-        # Stub path: simulate device latency without blocking the loop
-        simulated_ms = 100 if device == "NPU" else 300
-        await asyncio.sleep(simulated_ms / 1000)
-        return f"NPU inference response for: {input_text[:50]}..."
-
-    def _infer_sync(self, compiled: Any, input_text: str, kwargs: Dict[str, Any]) -> str:
-        """
-        Run a single synchronous inference pass (called from thread pool).
-
-        Builds a minimal numpy input tensor, executes the compiled model, and
-        decodes the first output tensor to a Python string.  The exact input
-        schema depends on the exported model; this implementation handles the
-        common single-input sequence case.
-
-        Called only when OpenVINO is available (compiled is non-None), so numpy
-        is guaranteed to be importable.
-        """
-        if np is None:
-            raise RuntimeError("numpy unavailable — OpenVINO import failed")
-        try:
-            infer_req = compiled.create_infer_request()
-            input_tensor = np.array([[ord(c) for c in input_text[:512]]], dtype=np.int64)
-            infer_req.infer({0: input_tensor})
-            output = infer_req.get_output_tensor(0).data
-            return str(output.flatten()[:20].tolist())
-        except Exception as e:
-            logger.error("OpenVINO infer_sync failed: %s", e)
-            raise
+        return {"error": NO_TEXT}
 
     # ------------------------------------------------------------------
     # Status and metrics
@@ -440,20 +370,16 @@ class NPUModelManager:
         }
 
     def device_in_use(self) -> Optional[str]:
-        """The device a loaded model runs on, or None while no model was compiled for one."""
+        """The device a loaded model was compiled for, or None while there is no such model."""
         return next((m["device"] for m in self.loaded_models.values() if m["compiled_model"] is not None), None)
 
     def measured(self) -> Dict[str, float]:
-        """Only what this process counted or timed; what it cannot measure is left out (#24126)."""
-        figures = {
-            "inference_count": self._answered,
+        """Only what this process counted; it answers no inference, so it has no time to report (#24126, #24449)."""
+        return {
+            "inference_count": 0,
             "failed_count": self._failed,
-            "queue_depth": self._in_work,
             "uptime_seconds": round(time.monotonic() - self._started_at, 1),
         }
-        if self._answered:
-            figures["average_inference_time_ms"] = self._answered_ms / self._answered
-        return figures
 
     def _get_prefetch_metrics(self) -> Dict[str, Any]:
         """Return Issue #1944 prefetch pipeline metrics."""
