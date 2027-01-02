@@ -5,9 +5,9 @@
 """Resolve the host a chat Desktop control acts on (#22145).
 
 The target comes ONLY from the user's /secrets ``infrastructure_host`` entries,
-through the one resolver terminal_ssh already uses
-(``api.infrastructure.get_secrets_host``). A fleet node id, an unknown id or a
-host without VNC is refused; there is no fallback to AutoBot's own display.
+through the one lookup terminal_ssh also uses (``api.user_ssh_hosts``), which
+takes the caller and their chat. A fleet node id, an unknown id or a host
+without VNC is refused; there is no fallback to AutoBot's own display.
 """
 
 import asyncio
@@ -15,8 +15,8 @@ from dataclasses import dataclass
 
 from fastapi import HTTPException
 
-from api.infrastructure import get_secrets_host
 from api.infrastructure_host_rules import host_fields_detail, missing_host_fields
+from api.user_ssh_hosts import HostViewer, host_of, vnc_password_of
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from security.secrets_store_errors import SecretsStoreUnavailable
@@ -32,9 +32,6 @@ logger = get_logger(__name__)
 # Picker id of AutoBot's own desktop VM (owner 2026-11-24: the chat Desktop offers it next to the user's
 # /secrets hosts). Distinct from any secret id; mirrored by DESKTOP_VM_HOST_ID in the frontend vnc-client.ts.
 DESKTOP_VM_HOST_ID = "autobot-desktop-vm"
-
-# Metadata key on the companion secret that holds a host's VNC password.
-VNC_COMPANION_HOST_KEY = "vnc_host_id"
 
 # Stable error code the UI maps to its own i18n text.
 VNC_AUTH_MISSING = "vnc_credential_missing"
@@ -52,24 +49,9 @@ class VncTarget:
     password: bytes
 
 
-def _read_vnc_password(host_id: str) -> bytes | None:
-    """Blocking: the stored VNC password of *host_id* (a ``password`` secret linked by metadata), or None."""
-    from api.secrets import get_secrets_manager
-
-    for entry in get_secrets_manager().list_secrets():
-        if entry.get("type") != "password":
-            continue
-        if (entry.get("metadata") or {}).get(VNC_COMPANION_HOST_KEY) != host_id:
-            continue
-        secret = get_secrets_manager().get_secret(entry["id"])
-        if secret and secret.get("value"):
-            return str(secret["value"]).encode("utf-8")
-    return None
-
-
-async def _vnc_password_for(host_id: str) -> bytes:
+async def _vnc_password_for(viewer: HostViewer, host_id: str) -> bytes:
     """The host's VNC password, read off the event loop; fails closed with a stable error code when absent."""
-    password = await asyncio.to_thread(_read_vnc_password, host_id)
+    password = await asyncio.to_thread(vnc_password_of, viewer.user, host_id, viewer.chat_id)
     if password is None:
         raise HTTPException(
             status_code=422,
@@ -78,9 +60,9 @@ async def _vnc_password_for(host_id: str) -> bytes:
     return password
 
 
-def _checked_host(host_id: str) -> dict:
+def _checked_host(viewer: HostViewer, host_id: str) -> dict:
     try:
-        host = get_secrets_host(host_id) if host_id else None
+        host = host_of(viewer.user, host_id, viewer.chat_id) if host_id else None
     except SecretsStoreUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     if host is None:
@@ -99,14 +81,14 @@ def _checked_host(host_id: str) -> dict:
     return host
 
 
-def resolve_host_id(host_id: str) -> str:
+def resolve_host_id(viewer: HostViewer, host_id: str) -> str:
     """Validate that *host_id* is the desktop VM or a VNC-capable /secrets host; return it unchanged.
 
     Any other id (another fleet node, a stale or empty id) is refused with 404.
     """
     if host_id == DESKTOP_VM_HOST_ID:
         return host_id
-    return _checked_host(host_id)["id"]
+    return _checked_host(viewer, host_id)["id"]
 
 
 @dataclass(frozen=True)
@@ -171,9 +153,10 @@ async def _desktop_vm_target() -> VncTarget:
     return VncTarget(DESKTOP_VM_HOST_ID, vm.host, vm.rfb_port, await desktop_vm_password(vm))
 
 
-async def resolve_vnc_target(host_id: str) -> VncTarget:
+async def resolve_vnc_target(viewer: HostViewer, host_id: str) -> VncTarget:
     """Address, RFB port and password of the selected desktop VM or /secrets host."""
     if host_id == DESKTOP_VM_HOST_ID:
         return await _desktop_vm_target()
-    host = _checked_host(host_id)
-    return VncTarget(host["id"], host["host"], int(host["vnc_port"]), await _vnc_password_for(host["id"]))
+    host = _checked_host(viewer, host_id)
+    password = await _vnc_password_for(viewer, host["id"])
+    return VncTarget(host["id"], host["host"], int(host["vnc_port"]), password)

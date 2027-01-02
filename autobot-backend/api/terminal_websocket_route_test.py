@@ -46,10 +46,12 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, WebSock
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from api.secrets import get_secrets_manager
 from api.terminal import check_admin_permission
 from api.terminal import router as terminal_router
 from api.terminal import session_manager, ssh_terminal_manager
 from services.terminal_session_store import SessionConfigStore
+from testkit.fresh_secrets_manager import fresh_secrets_manager  # noqa: F401 -- autouse
 
 _original_accept = WebSocket.accept
 
@@ -264,7 +266,7 @@ class TestSshTerminalWebsocketRouteHandshake:
 
     #14991 AC2: host_id is resolved against the real infrastructure-host
     registry (``resolve_ssh_host_id``, api/terminal_ssh.py -- patched at its
-    source, ``api.infrastructure._load_secrets_hosts``, not mocked away, so
+    source, the secrets store's ``list_secrets``, not mocked away, so
     the route-level resolution path itself is exercised). Per-admin host
     scoping is NOT covered here: no ownership model ties an admin to a
     subset of hosts anywhere in the codebase (#14964, open, unimplemented),
@@ -273,7 +275,7 @@ class TestSshTerminalWebsocketRouteHandshake:
 
     @staticmethod
     def _known_hosts():
-        return [{"id": "prod-host-1", "name": "prod-host-1"}]
+        return [{"id": "prod-host-1", "name": "prod-host-1", "type": "infrastructure_host"}]
 
     def test_authenticated_admin_connects(self, terminal_client):
         fake_terminal = MagicMock()
@@ -284,7 +286,7 @@ class TestSshTerminalWebsocketRouteHandshake:
                 "auth_middleware.authenticate_websocket",
                 new=AsyncMock(return_value={"username": "admin-bob", "role": "admin"}),
             ),
-            patch("api.infrastructure._load_secrets_hosts", return_value=self._known_hosts()),
+            patch.object(get_secrets_manager(), "list_secrets", return_value=self._known_hosts()),
             patch("api.terminal._setup_ssh_terminal", new=AsyncMock(return_value=fake_terminal)),
             patch.object(ssh_terminal_manager, "close_session", new=AsyncMock()),
             _accept_spy() as calls,
@@ -293,6 +295,34 @@ class TestSshTerminalWebsocketRouteHandshake:
                 pass
 
         assert len(calls) == 1
+
+    @pytest.mark.parametrize(("chat", "accepted"), [("chat-a", 1), ("chat-b", 0)])
+    def test_a_chat_scoped_host_opens_in_its_own_chat_only(self, terminal_client, chat, accepted):
+        """#22312: ``conversation_id`` is the chat the host is looked up in."""
+        entry = {"id": "chat-host", "type": "infrastructure_host", "scope": "chat", "chat_id": "chat-a"}
+
+        def list_secrets(chat_id=None, scope=None):
+            return [entry] if chat_id == entry["chat_id"] else []
+
+        fake_terminal = MagicMock()
+        fake_terminal.start = AsyncMock(return_value=False)
+        with (
+            patch(
+                "auth_middleware.authenticate_websocket",
+                new=AsyncMock(return_value={"username": "admin-bob", "role": "admin"}),
+            ),
+            patch.object(get_secrets_manager(), "list_secrets", new=list_secrets),
+            patch("api.terminal._setup_ssh_terminal", new=AsyncMock(return_value=fake_terminal)),
+            patch.object(ssh_terminal_manager, "close_session", new=AsyncMock()),
+            _accept_spy() as calls,
+        ):
+            try:
+                with terminal_client.websocket_connect(f"/ws/ssh/chat-host?conversation_id={chat}"):
+                    pass
+            except WebSocketDisconnect:
+                pass
+
+        assert len(calls) == accepted
 
     def test_unauthenticated_caller_is_refused_not_500(self, terminal_client):
         with _no_ws_credentials(), _accept_spy() as calls:
@@ -319,7 +349,7 @@ class TestSshTerminalWebsocketRouteHandshake:
                 "auth_middleware.authenticate_websocket",
                 new=AsyncMock(return_value={"username": "admin-bob", "role": "admin"}),
             ),
-            patch("api.infrastructure._load_secrets_hosts", return_value=self._known_hosts()),
+            patch.object(get_secrets_manager(), "list_secrets", return_value=self._known_hosts()),
             patch("api.terminal._setup_ssh_terminal", new=AsyncMock()) as mock_setup,
             caplog.at_level(logging.WARNING, logger="api.terminal"),
             _accept_spy() as calls,
@@ -344,7 +374,7 @@ class TestSshTerminalWebsocketRouteHandshake:
                 "auth_middleware.authenticate_websocket",
                 new=AsyncMock(return_value={"username": "alice", "role": "user"}),
             ),
-            patch("api.infrastructure._load_secrets_hosts", return_value=self._known_hosts()),
+            patch.object(get_secrets_manager(), "list_secrets", return_value=self._known_hosts()),
             patch("api.terminal._setup_ssh_terminal", new=AsyncMock()) as mock_setup,
             caplog.at_level(logging.WARNING, logger="api.terminal"),
             _accept_spy() as calls,

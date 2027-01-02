@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from api import analytics_bug_prediction as mod
+from api.analytics_bug_prediction_coverage import find_files
 from api.analytics_bug_prediction_scope_test import _client
 
 _STORED = {
@@ -61,9 +62,9 @@ def test_a_bad_include_pattern_is_422_at_the_route(pattern):
 @pytest.mark.parametrize("pattern", ["/etc/*", "../*.py", "a\x00b"])
 def test_the_walk_refuses_a_bad_pattern_instead_of_swallowing_it(pattern, tmp_path: Path):
     with pytest.raises(ValueError):
-        mod._find_files_sync(tmp_path, pattern, 10)
+        find_files(tmp_path, pattern, 10)
 
 
 def test_a_relative_glob_still_walks(tmp_path: Path):
     (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
-    assert [p.name for p in mod._find_files_sync(tmp_path, "**/*.py", 10)] == ["a.py"]
+    assert [p.name for p in find_files(tmp_path, "**/*.py", 10)[0]] == ["a.py"]

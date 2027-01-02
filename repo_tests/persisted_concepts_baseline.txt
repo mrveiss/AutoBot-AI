@@ -28,7 +28,6 @@ process autobot-backend/api/analytics_quality.py:QualityWebSocketHub.active_conn
 process autobot-backend/api/code_intelligence.py:_redis_health_cache
 process autobot-backend/api/codebase_analytics/bug_prediction_scope.py:_cache
 process autobot-backend/api/codebase_analytics/endpoints/api_endpoints.py:_analysis_cache
-process autobot-backend/api/codebase_analytics/endpoints/cross_language_patterns.py:_analysis_cache
 process autobot-backend/api/codebase_analytics/endpoints/duplicates.py:_duplicate_cache
 process autobot-backend/api/codebase_analytics/endpoints/ownership.py:_ownership_analysis_cache
 process autobot-backend/api/codebase_analytics/endpoints/shared.py:_auto_index_inflight
@@ -68,7 +67,6 @@ process autobot-backend/chat_history/session_lease.py:_local_holder
 process autobot-backend/chat_history/session_lease.py:_local_waiters
 process autobot-backend/chat_workflow/attachment_extract.py:_cache
 process autobot-backend/chat_workflow/tool_timing.py:_open_calls
-process autobot-backend/chat_workflow/turn_control.py:_Registry.turns
 process autobot-backend/code_analysis/src/anti_pattern_detector.py:_AST_CACHE
 process autobot-backend/code_intelligence/conversation_analysis/classifiers.py:ConversationIntentClassifier._compiled_patterns
 process autobot-backend/code_intelligence/conversation_analysis/classifiers.py:ResponseClassifier._compiled_patterns
@@ -113,10 +111,6 @@ process autobot-backend/knowledge/search_quality.py:SearchAnalytics.failed_queri
 process autobot-backend/knowledge/search_quality.py:SearchAnalytics.query_counts
 process autobot-backend/knowledge/stale_filter.py:_cache
 process autobot-backend/knowledge/tiering.py:CollectionTierManager._entries
-process autobot-backend/live_event_manager.py:LiveEventManager._client_channels
-process autobot-backend/live_event_manager.py:LiveEventManager._dropping
-process autobot-backend/live_event_manager.py:LiveEventManager._senders
-process autobot-backend/live_event_manager.py:LiveEventManager._subscriptions
 process autobot-backend/llc/adapters/base.py:_registry
 process autobot-backend/llc/deps.py:_SERVICE_DEPS
 process autobot-backend/llc/deps.py:_SINGLETON_FACTORIES
@@ -221,9 +215,6 @@ process autobot-backend/services/load_balancer.py:NPULoadBalancer._workers
 process autobot-backend/services/mcp_dispatch.py:MCPDispatcher._rbac_shadow_seen
 process autobot-backend/services/mcp_external_bridge.py:MCPExternalBridge._registry
 process autobot-backend/services/mcp_isolated_runtime.py:IsolatedBridgeRegistry._clients
-process autobot-backend/services/mcp_subscription_manager.py:MCPSubscriptionManager._file_watchers
-process autobot-backend/services/mcp_subscription_manager.py:MCPSubscriptionManager._session_subscriptions
-process autobot-backend/services/mcp_subscription_manager.py:MCPSubscriptionManager._subscriptions
 process autobot-backend/services/nl_database_service.py:NLDatabaseService._trained_schemas
 process autobot-backend/services/orphan_storage.py:_REGISTRY
 process autobot-backend/services/permission_matcher.py:PermissionMatcher.allow_rules

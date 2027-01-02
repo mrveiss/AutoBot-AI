@@ -16,12 +16,13 @@ callables. This overrides exactly the object the router module bound with the
 real function from ``real_auth_middleware``, and controls only the identity
 the real code reads.
 
-``_load_secrets_hosts`` is patched directly so these tests are only about the
-auth gate, not the secrets-store data layer underneath it.
+The secrets store's listing is patched so these tests are only about the auth
+gate, not the secrets-store data layer underneath it.
 """
 
 from types import SimpleNamespace
 from typing import Dict, Tuple
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import FastAPI
@@ -45,6 +46,12 @@ _HOST = {
     "description": "",
     "capabilities": ["ssh"],
 }
+_ENTRY = {
+    "id": _HOST["id"],
+    "name": _HOST["name"],
+    "type": "infrastructure_host",
+    "metadata": {"host": _HOST["host"], "username": _HOST["username"], "capabilities": _HOST["capabilities"]},
+}
 
 _ROUTES: Dict[str, Tuple[str, str]] = {
     "get": ("GET", "/api/infrastructure/hosts"),
@@ -64,7 +71,8 @@ def client(real_auth_middleware, monkeypatch):
     identity = SimpleNamespace(user=None)
     middleware = SimpleNamespace(get_user_from_request=lambda _request: identity.user)
     monkeypatch.setattr(real_auth_middleware, "get_auth_middleware", lambda: middleware)
-    monkeypatch.setattr(infrastructure_api, "_load_secrets_hosts", lambda: [_HOST])
+    monkeypatch.setattr(secrets_api.get_secrets_manager(), "list_secrets", lambda *a, **k: [_ENTRY])
+    monkeypatch.setattr(infrastructure_api, "audit_secret_op", AsyncMock())
 
     app = _app()
     app.dependency_overrides[infrastructure_api.check_admin_permission] = real_auth_middleware.check_admin_permission
@@ -99,7 +107,7 @@ def test_an_admin_lists_hosts(client) -> None:
 def test_an_admin_deletes_a_host(client, monkeypatch) -> None:
     test_client, identity = client
     identity.user = dict(_ADMIN_USER)
-    monkeypatch.setattr(secrets_api.get_secrets_manager(), "delete_secret", lambda _host_id: True)
+    monkeypatch.setattr(secrets_api.get_secrets_manager(), "delete_secret", lambda _host_id, **_kwargs: True)
 
     response = test_client.delete("/api/infrastructure/hosts/host-1")
 

@@ -15,7 +15,8 @@ from __future__ import annotations
 PROVEN_NO_QUARANTINED_ROWS: dict[str, str] = {
     "autobot-backend/services/knowledge/doc_indexer.py": (
         "DocIndexerService.search reads the 'autobot_docs' collection. Its only writer is "
-        "DocIndexerService._index_chunk (the metadata dict literal), which indexes files under docs/ "
+        "doc_index_batches._upsert_rows, with the metadata dict literal of _piece_for_chunk there, "
+        "for files under docs/ "
         "with a fixed key set that has no 'collection' key; research findings land in the KB fact store "
         "(ResearchOrchestrator), never in 'autobot_docs'. A row without the marker is not quarantined."
     ),

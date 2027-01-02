@@ -23,9 +23,8 @@ End-to-end resume flow:
 
 Failure modes are tolerated:
 
-- Redis unavailable / disabled → resumer never starts; no error.
-- Subscriber loop crashes → logged, loop exits gracefully; existing
-  blocked plans require manual resume via try_resume_blocked_plan.
+- Redis unavailable, or the subscription ends or fails → after a pause it
+  subscribes again and tries every blocked plan once.
 - Per-plan resume failure → logged, other plans still attempted.
 - Cancellation (clean shutdown) → loop exits without raising.
 
@@ -41,7 +40,9 @@ import json
 from typing import Any
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_subscription import close_subscription, subscription_messages
 from autobot_shared.redis_utils import decode_redis_value
+from constants.threshold_constants import TimingConstants
 from skills.skill_promotion_publisher import CHANNEL_SKILL_PROMOTED
 
 logger = get_logger(__name__)
@@ -84,50 +85,49 @@ class BlockedPlanResumer:
         self._task = None
 
     async def _listen_loop(self) -> None:
-        """Connect to Redis pub-sub and dispatch events until cancelled."""
+        """Follow the promotions until stopped; after a loss, subscribe again later."""
         try:
             from autobot_shared.redis_client import get_async_redis_client
         except ImportError:
             logger.debug("redis_client unavailable; resumer disabled")
             return
 
-        try:
-            client = await get_async_redis_client(database="main")
-        except Exception as exc:
-            logger.warning("resumer: redis client unavailable: %s", exc)
-            return
-        if client is None:
-            logger.debug("Redis disabled; resumer not started")
-            return
+        missed = False  # events published while nothing was subscribed here
+        while not self._stopping:
+            try:
+                client = await get_async_redis_client(database="main")
+                if client is None:
+                    logger.debug("resumer: no Redis connection")
+                else:
+                    await self._follow(client, missed)
+            except asyncio.CancelledError:
+                logger.debug("resumer loop cancelled")
+                return
+            except Exception as exc:
+                logger.warning("resumer: subscription lost, subscribing again later: %s", exc)
+            missed = True
+            await asyncio.sleep(TimingConstants.ERROR_RECOVERY_LONG_DELAY)
 
+    async def _follow(self, client: Any, missed: bool) -> None:
+        """Serve one subscription until it ends."""
         pubsub = client.pubsub()
         try:
             await pubsub.subscribe(CHANNEL_SKILL_PROMOTED)
             logger.info("blocked-plan resumer subscribed to %s", CHANNEL_SKILL_PROMOTED)
-            async for message in pubsub.listen():
-                if self._stopping:
-                    break
-                if message.get("type") != "message":
-                    continue
-                await self._handle_event(message.get("data"))
-        except asyncio.CancelledError:
-            logger.debug("resumer loop cancelled")
-        except Exception as exc:
-            logger.warning("resumer loop ended unexpectedly: %s", exc)
+            await self._consume(pubsub, missed)
         finally:
-            try:
-                await pubsub.unsubscribe(CHANNEL_SKILL_PROMOTED)
-            except Exception:
-                pass
-            try:
-                if hasattr(pubsub, "aclose"):
-                    await pubsub.aclose()
-                elif hasattr(pubsub, "close"):
-                    close_result = pubsub.close()
-                    if asyncio.iscoroutine(close_result):
-                        await close_result
-            except Exception:
-                pass
+            await close_subscription(pubsub, "blocked-plan resumer")
+
+    async def _consume(self, pubsub: Any, missed: bool) -> None:
+        """Handle each event; with *missed*, and when renewed, try the blocked plans once for what was not heard."""
+        async for message in subscription_messages(pubsub, stopped=lambda: self._stopping):
+            if message.get("type") == "subscribe":
+                if missed:
+                    logger.warning("resumer: subscribed again; trying the blocked plans")
+                    await self._resume_blocked()
+                missed = True
+            if message.get("type") == "message":
+                await self._handle_event(message.get("data"))
 
     async def _handle_event(self, raw_data: Any) -> None:
         """Decode a skill_promoted message and trigger try_resume on every
@@ -140,7 +140,10 @@ class BlockedPlanResumer:
 
         skill_name = payload.get("skill_name") if isinstance(payload, dict) else None
         logger.debug("resumer: skill_promoted received for skill=%s", skill_name)
+        await self._resume_blocked(skill_name)
 
+    async def _resume_blocked(self, skill_name: str | None = None) -> None:
+        """Try every blocked plan; one that fails does not stop the others."""
         # Snapshot blocked plan IDs so concurrent execute_workflow calls
         # can't grow the iteration set mid-loop.
         blocked_plan_ids = [

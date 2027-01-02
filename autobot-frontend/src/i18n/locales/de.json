@@ -1092,7 +1092,12 @@
         "dryViolation": "DRY-Verstoß",
         "semanticPatternMatches": "Semantische Musterübereinstimmungen",
         "aiDetected": "KI erkannt",
-        "noData": "Keine sprachübergreifenden Analysedaten. Klicken Sie zur Analyse auf „Vollständiger Scan“."
+        "noData": "Keine sprachübergreifenden Analysedaten. Klicken Sie zur Analyse auf „Vollständiger Scan“.",
+        "scanFailed": "Die sprachübergreifende Analyse ist fehlgeschlagen.",
+        "scanLost": "Der Stand der sprachübergreifenden Analyse ist unbekannt: Ihr Status konnte nicht gefunden oder gelesen werden. Möglicherweise läuft sie noch.",
+        "scanUnfinished": "Die letzte sprachübergreifende Analyse wurde nicht abgeschlossen. Sie wurde angehalten oder ging verloren.",
+        "incomplete": "Der semantische Vergleich ist unvollständig: {reasons}",
+        "sectionUnread": "„{section}“ konnte nicht gelesen werden."
       },
       "bugPrediction": {
         "title": "Fehlervorhersageanalyse",
@@ -2172,7 +2177,9 @@
   "knowledge": {
     "mcpResources": {
       "noContent": "Kein Inhalt vorhanden",
-      "readFailed": "Der Inhalt der Ressource konnte nicht geladen werden."
+      "readFailed": "Der Inhalt der Ressource konnte nicht geladen werden.",
+      "changed": "Diese Ressource wurde möglicherweise geändert, seit Sie sie geöffnet haben.",
+      "reload": "Neu laden"
     },
     "title": "Wissensdatenbank",
     "upload": {
@@ -2694,7 +2701,36 @@
       },
       "reasonUnknown": "kein Grund gemeldet"
     },
+    "projectionRepair": {
+      "title": "Fakteneinträge neu aufbauen",
+      "description": "Ergänzt aus der Datenbank fehlende Sucheinträge, Listen und Vektoren gespeicherter Fakten und korrigiert die Zähler. Gespeicherter Text und Metadaten werden nicht geändert, und nichts wird gelöscht.",
+      "start": "Neu aufbauen",
+      "alreadyRunning": "Eine Wiederherstellung läuft bereits.",
+      "requestFailed": "Der Neuaufbau konnte nicht ausgeführt werden.",
+      "restored": "Verarbeitete Fakten: {count}",
+      "failed": "Nicht wiederherstellbare Fakten: {count}",
+      "counters": {
+        "consistent": "Die Zähler stimmten bereits.",
+        "corrected": "Die Zähler wurden korrigiert.",
+        "unchecked": "Die Zähler konnten nicht geprüft werden."
+      },
+      "notRestored": "Aus der Datenbank nicht wiederherstellbar:",
+      "kinds": {
+        "category_membership": "In welche Kategorie ein Fakt eingeordnet wurde",
+        "access_lists": "Listen für Eigentümer, Freigaben, Organisation und Gruppen"
+      }
+    },
     "connectors": {
+      "history": {
+        "title": "Synchronisierungsverlauf",
+        "running": "Läuft",
+        "sources": "{done} / {total} Quellen",
+        "failedSources": "{count} fehlgeschlagen",
+        "errorCount": "Fehler: {count}",
+        "warningCount": "Warnungen: {count}",
+        "errorsHeading": "Fehler",
+        "warningsHeading": "Warnungen"
+      },
       "syncNotStarted": "The sync didn't start. This connector may already be syncing; try again when it finishes.",
       "title": "Quell-Konnektoren",
       "addConnector": "Konnektor hinzufügen",
@@ -3173,6 +3209,18 @@
     },
     "chromaExplorer": {
       "subtitle": "Vektorsammlungen durchsuchen und erkunden"
+    },
+    "healthSummary": {
+      "qualityScore": "Qualitätswert",
+      "warnings": "Warnungen",
+      "unavailable": "Nicht verfügbar",
+      "notAssessed": "Nicht bewertet",
+      "warningsTip": "Fakten, die Aufmerksamkeit brauchen: nicht ausgeliefert, nicht vektorisiert, veraltet, Quelle weg oder doppelt. Jeder zählt einmal.",
+      "quarantinedTip": "In Quarantäne, getrennt gezählt: {count}."
+    },
+    "qualityScore": {
+      "title": "Qualitätswert: {score}%",
+      "notAssessed": "Nicht bewertet"
     }
   },
   "workflow": {

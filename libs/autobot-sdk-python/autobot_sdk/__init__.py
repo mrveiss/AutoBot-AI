@@ -12,7 +12,7 @@ Quick start::
     async def main():
         async with AutoBot() as bot:
             sessions = await bot.sessions.list()
-            print(sessions.data)
+            print(sessions.data)  # noqa: print
 
     asyncio.run(main())
 
@@ -37,6 +37,7 @@ from .models import (
     KnowledgeAddResult,
     KnowledgeEntries,
     KnowledgeEntry,
+    KnowledgeIndexRunStatus,
     KnowledgeSearchResult,
     KnowledgeStats,
     Session,
@@ -71,6 +72,7 @@ __all__ = [
     "KnowledgeAddResult",
     "KnowledgeEntries",
     "KnowledgeEntry",
+    "KnowledgeIndexRunStatus",
     "KnowledgeSearchResult",
     "KnowledgeStats",
     "Session",

@@ -15,6 +15,7 @@ from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import SecretType
 from security.secrets_store_reader import secret_log_ref
+from utils.chroma_shared_read import drop_kept_rows
 
 from .source_models import CodeSource, SourceAccess, SourceStatus, SourceType
 from .source_paths import make_clone_path
@@ -186,6 +187,7 @@ async def _purge_source_index(source_id: str) -> bool:
         from .collection_retirement import purge_source_generations  # noqa: PLC0415
 
         await purge_source_generations(source_id)
+        drop_kept_rows(source_id)  # #24627
     except Exception as exc:  # noqa: BLE001 — reported to the caller, which keeps the record
         logger.error("ChromaDB purge for source %s failed: %s", source_id, exc, exc_info=True)
         return False

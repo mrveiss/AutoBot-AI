@@ -1103,7 +1103,12 @@
         "dryViolation": "SUCHE naruszenie",
         "semanticPatternMatches": "Dopasowania wzorców semantycznych",
         "aiDetected": "Wykryto sztuczną inteligencję",
-        "noData": "Brak danych do analizy międzyjęzykowej. Kliknij opcję Pełne skanowanie, aby przeprowadzić analizę."
+        "noData": "Brak danych do analizy międzyjęzykowej. Kliknij opcję Pełne skanowanie, aby przeprowadzić analizę.",
+        "scanFailed": "Analiza międzyjęzykowa nie powiodła się.",
+        "scanLost": "Stan analizy międzyjęzykowej nie jest znany: nie udało się go znaleźć ani odczytać. Być może analiza nadal trwa.",
+        "scanUnfinished": "Ostatnia analiza międzyjęzykowa nie została ukończona. Została zatrzymana lub utracona.",
+        "incomplete": "Porównanie semantyczne jest niepełne: {reasons}",
+        "sectionUnread": "Nie udało się odczytać „{section}”."
       },
       "bugPrediction": {
         "title": "Analiza przewidywania błędów",
@@ -1377,7 +1382,9 @@
   "knowledge": {
     "mcpResources": {
       "noContent": "Brak treści",
-      "readFailed": "Nie udało się wczytać zawartości zasobu."
+      "readFailed": "Nie udało się wczytać zawartości zasobu.",
+      "changed": "Ten zasób mógł się zmienić od czasu otwarcia.",
+      "reload": "Wczytaj ponownie"
     },
     "title": "Baza wiedzy",
     "upload": {
@@ -1908,7 +1915,36 @@
       },
       "reasonUnknown": "nie podano przyczyny"
     },
+    "projectionRepair": {
+      "title": "Odbuduj wpisy faktów",
+      "description": "Dodaje z bazy danych brakujące wpisy wyszukiwania, listy i wektory zapisanych faktów oraz poprawia liczniki. Zapisany tekst i metadane nie są zmieniane i nic nie jest usuwane.",
+      "start": "Odbuduj",
+      "alreadyRunning": "Odbudowa już trwa.",
+      "requestFailed": "Nie udało się przeprowadzić odbudowy.",
+      "restored": "Przetworzone fakty: {count}",
+      "failed": "Fakty, których nie udało się przywrócić: {count}",
+      "counters": {
+        "consistent": "Liczniki były już poprawne.",
+        "corrected": "Liczniki zostały poprawione.",
+        "unchecked": "Nie udało się sprawdzić liczników."
+      },
+      "notRestored": "Nie da się przywrócić z bazy danych:",
+      "kinds": {
+        "category_membership": "Kategoria, w której umieszczono fakt",
+        "access_lists": "Listy właściciela, udostępnionych, organizacji i grup"
+      }
+    },
     "connectors": {
+      "history": {
+        "title": "Historia synchronizacji",
+        "running": "W toku",
+        "sources": "Źródła: {done} / {total}",
+        "failedSources": "Nieudane: {count}",
+        "errorCount": "Błędy: {count}",
+        "warningCount": "Ostrzeżenia: {count}",
+        "errorsHeading": "Błędy",
+        "warningsHeading": "Ostrzeżenia"
+      },
       "syncNotStarted": "The sync didn't start. This connector may already be syncing; try again when it finishes.",
       "title": "Konektory źródeł",
       "addConnector": "Dodaj konektor",
@@ -2314,6 +2350,18 @@
     },
     "chromaExplorer": {
       "subtitle": "Przeglądaj i przeszukuj kolekcje wektorów"
+    },
+    "healthSummary": {
+      "qualityScore": "Ocena jakości",
+      "warnings": "Ostrzeżenia",
+      "unavailable": "Niedostępne",
+      "notAssessed": "Nie oceniono",
+      "warningsTip": "Fakty wymagające uwagi: nieudostępniane, bez wektorów, nieaktualne, bez źródła lub zduplikowane. Każdy liczony jest raz.",
+      "quarantinedTip": "W kwarantannie, liczone osobno: {count}."
+    },
+    "qualityScore": {
+      "title": "Ocena jakości: {score}%",
+      "notAssessed": "Nie oceniono"
     }
   },
   "workflow": {

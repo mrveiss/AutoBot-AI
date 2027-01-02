@@ -49,7 +49,7 @@ from api.schemas_code import (
     SubscribeResourceRequest,
     UnsubscribeResourceRequest,
 )
-from auth_middleware import check_admin_permission
+from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.git_probe import start_git
@@ -60,6 +60,7 @@ from autobot_shared.security.path_validator import validate_path
 from autobot_shared.subprocess_reap import kill_and_reap
 from autobot_shared.time_utils import now_utc
 from services.mcp_bridge_manifest import MCPBridgeManifest
+from services.mcp_resource_channels import mcp_resource_channel, subscriber_key
 from services.tool_output_filter import get_tool_output_filter
 from type_defs.common import Metadata
 
@@ -1062,6 +1063,7 @@ async def read_git_resource(request: Metadata) -> Metadata:
 async def subscribe_git_resource(
     request: SubscribeResourceRequest,
     admin_check: bool = Depends(check_admin_permission),
+    current_user: dict = Depends(get_current_user),
 ) -> Metadata:
     """
     Subscribe to git resource change notifications.
@@ -1088,16 +1090,12 @@ async def subscribe_git_resource(
     _allowed_resource(request.uri)
 
     # Subscribe via subscription manager
-    success = await get_mcp_subscription_manager().subscribe(request.session_id, request.uri)
+    success = await get_mcp_subscription_manager().subscribe(subscriber_key(current_user, request), request.uri)
 
     if not success:
         raise HTTPException(status_code=500, detail="Failed to create subscription")
 
-    # Generate channel name for WebSocket subscription
-    import hashlib
-
-    uri_hash = hashlib.sha256(request.uri.encode()).hexdigest()[:16]
-    channel = f"mcp:resource:{uri_hash}"
+    channel = mcp_resource_channel(request.uri)
 
     logger.info(
         "Created git subscription: session=%s, uri=%s, channel=%s",
@@ -1111,7 +1109,8 @@ async def subscribe_git_resource(
         "uri": request.uri,
         "session_id": request.session_id,
         "channel": channel,
-        "message": f"Subscribed to {request.uri}. Connect to WebSocket at /ws/live and subscribe to channel: {channel}",
+        "notifications": False,  # nothing calls publish_change for git:// resources yet
+        "message": f"Registered on channel {channel}; git changes are not published yet, so no notification comes",
     }
 
 
@@ -1124,6 +1123,7 @@ async def subscribe_git_resource(
 async def unsubscribe_git_resource(
     request: UnsubscribeResourceRequest,
     admin_check: bool = Depends(check_admin_permission),
+    current_user: dict = Depends(get_current_user),
 ) -> Metadata:
     """
     Unsubscribe from git resource change notifications.
@@ -1143,7 +1143,7 @@ async def unsubscribe_git_resource(
     _allowed_resource(request.uri)
 
     # Unsubscribe via subscription manager
-    success = await get_mcp_subscription_manager().unsubscribe(request.session_id, request.uri)
+    success = await get_mcp_subscription_manager().unsubscribe(subscriber_key(current_user, request), request.uri)
 
     if not success:
         raise HTTPException(status_code=500, detail="Failed to remove subscription")

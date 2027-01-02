@@ -25,9 +25,6 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import Severity
 from code_intelligence.bug_predictor import BugPredictor, PredictionResult
 
-# Issue #244: Cross-Language Pattern Detection
-from code_intelligence.cross_language_patterns import CrossLanguageAnalysis, CrossLanguagePatternDetector
-
 # Issue #208: Code Pattern Detection & Optimization
 from code_intelligence.pattern_analysis import CodePatternAnalyzer, PatternAnalysisReport
 from constants.ttl_constants import TIMEOUT_HTTP_LONG
@@ -65,11 +62,9 @@ from ..run_marker import read_rows_as_seen
 from ..run_status import report_response, run_response_fields
 from ..storage import get_code_collection
 from .duplicates import _run_standard_analysis
+from .report_cross_language import CrossLanguageSection, stored_section
 from .scan_responses import ScanUnavailable
-from .shared import (
-    filter_problems_by_file_existence,
-    resolve_scan_root,
-)
+from .shared import checked_files, filter_problems_by_file_existence, resolve_scan_root
 
 logger = get_logger(__name__)
 
@@ -802,186 +797,6 @@ def _get_severity_color(severity: str) -> str:
     }.get(severity.lower(), "⚪")
 
 
-def _generate_cross_language_overview(analysis: CrossLanguageAnalysis) -> List[str]:
-    """Generate cross-language analysis overview section."""
-    total_files = analysis.python_files_analyzed + analysis.typescript_files_analyzed + analysis.vue_files_analyzed
-
-    lines = [
-        "### Overview",
-        "",
-        "| Metric | Value |",
-        "|--------|-------|",
-        f"| Python Files | {analysis.python_files_analyzed} |",
-        f"| TypeScript Files | {analysis.typescript_files_analyzed} |",
-        f"| Vue Files | {analysis.vue_files_analyzed} |",
-        f"| Total Files | {total_files} |",
-        f"| Patterns Detected | {analysis.total_patterns} |",
-        f"| DTO Mismatches | {len(analysis.dto_mismatches)} |",
-        f"| API Mismatches | {len(analysis.api_contract_mismatches)} |",
-        f"| Validation Duplications | {len(analysis.validation_duplications)} |",
-        f"| Semantic Matches | {len(analysis.pattern_matches)} |",
-        "",
-    ]
-    return lines
-
-
-def _generate_dto_mismatches_section(analysis: CrossLanguageAnalysis) -> List[str]:
-    """Generate DTO mismatches section for report."""
-    if not analysis.dto_mismatches:
-        return []
-
-    lines = [
-        "### 🔴 DTO/Type Mismatches",
-        "",
-        "> Fields or types that differ between Python models and TypeScript interfaces.",
-        "",
-        "| Type | Field | Mismatch | Recommendation |",
-        "|------|-------|----------|----------------|",
-    ]
-
-    for m in analysis.dto_mismatches[:15]:
-        lines.append(f"| `{m.backend_type}` | `{m.field_name}` | {m.mismatch_type} | {m.recommendation[:50]}... |")
-
-    if len(analysis.dto_mismatches) > 15:
-        lines.append(f"| ... | *{len(analysis.dto_mismatches) - 15} more* | | |")
-
-    lines.append("")
-    return lines
-
-
-def _generate_api_mismatches_section(analysis: CrossLanguageAnalysis) -> List[str]:
-    """Generate API contract mismatches section for report."""
-    if not analysis.api_contract_mismatches:
-        return []
-
-    orphaned = [m for m in analysis.api_contract_mismatches if m.mismatch_type == "orphaned_endpoint"]
-    missing = [m for m in analysis.api_contract_mismatches if m.mismatch_type == "missing_endpoint"]
-
-    lines = [
-        "### 🟠 API Contract Mismatches",
-        "",
-    ]
-
-    if missing:
-        lines.extend(
-            [
-                "#### Missing Endpoints (Called but not defined)",
-                "",
-                "> Frontend calls endpoints that don't exist in the backend.",
-                "",
-                "| Method | Path | Called From |",
-                "|--------|------|-------------|",
-            ]
-        )
-        for m in missing[:10]:
-            loc = m.frontend_location
-            file_info = f"`{loc.file_path}:{loc.line_start}`" if loc else "Unknown"
-            lines.append(f"| {m.http_method} | `{m.endpoint_path}` | {file_info} |")
-        if len(missing) > 10:
-            lines.append(f"| ... | *{len(missing) - 10} more* | |")
-        lines.append("")
-
-    if orphaned:
-        lines.extend(
-            [
-                "#### Orphaned Endpoints (Defined but not called)",
-                "",
-                "> Backend endpoints with no frontend usage.",
-                "",
-                "| Method | Path | Defined In |",
-                "|--------|------|------------|",
-            ]
-        )
-        for m in orphaned[:10]:
-            loc = m.backend_location
-            file_info = f"`{loc.file_path}:{loc.line_start}`" if loc else "Unknown"
-            lines.append(f"| {m.http_method} | `{m.endpoint_path}` | {file_info} |")
-        if len(orphaned) > 10:
-            lines.append(f"| ... | *{len(orphaned) - 10} more* | |")
-        lines.append("")
-
-    return lines
-
-
-def _generate_validation_duplications_section(
-    analysis: CrossLanguageAnalysis,
-) -> List[str]:
-    """Generate validation duplications section for report."""
-    if not analysis.validation_duplications:
-        return []
-
-    lines = [
-        "### 🟡 Validation Logic Duplications",
-        "",
-        "> Same validation rules implemented in both Python and TypeScript.",
-        "",
-        "| Validation Type | Python Location | TypeScript Location |",
-        "|-----------------|-----------------|---------------------|",
-    ]
-
-    for v in analysis.validation_duplications[:10]:
-        py_loc = f"`{v.python_location.file_path}:{v.python_location.line_start}`" if v.python_location else "N/A"
-        ts_loc = (
-            f"`{v.typescript_location.file_path}:{v.typescript_location.line_start}`"
-            if v.typescript_location
-            else "N/A"
-        )
-        lines.append(f"| {v.validation_type} | {py_loc} | {ts_loc} |")
-
-    if len(analysis.validation_duplications) > 10:
-        lines.append(f"| ... | *{len(analysis.validation_duplications) - 10} more* | |")
-
-    lines.extend(
-        [
-            "",
-            "**Recommendation:** Consider using a shared validation schema "
-            "(e.g., JSON Schema, Zod) to ensure consistency.",
-            "",
-        ]
-    )
-
-    return lines
-
-
-def _generate_semantic_matches_section(analysis: CrossLanguageAnalysis) -> List[str]:
-    """Generate semantic pattern matches section for report."""
-    if not analysis.pattern_matches:
-        return []
-
-    # Filter high-similarity matches
-    high_similarity = [m for m in analysis.pattern_matches if m.similarity_score >= 0.8]
-
-    if not high_similarity:
-        return []
-
-    lines = [
-        "### 🔵 Semantic Pattern Matches",
-        "",
-        "> Similar code patterns detected across Python and TypeScript using AI embeddings.",
-        "",
-        "| Similarity | Python Pattern | TypeScript Pattern |",
-        "|------------|----------------|-------------------|",
-    ]
-
-    for m in high_similarity[:10]:
-        py_name = m.metadata.get("python_name", "Unknown") if m.metadata else "Unknown"
-        ts_name = m.metadata.get("typescript_name", "Unknown") if m.metadata else "Unknown"
-        lines.append(f"| {m.similarity_score:.0%} | `{py_name}` | `{ts_name}` |")
-
-    if len(high_similarity) > 10:
-        lines.append(f"| ... | *{len(high_similarity) - 10} more* | |")
-
-    lines.extend(
-        [
-            "",
-            "**Note:** High semantic similarity may indicate duplicated business logic that could be consolidated.",
-            "",
-        ]
-    )
-
-    return lines
-
-
 def _generate_pattern_overview(report: PatternAnalysisReport) -> List[str]:
     """Generate pattern analysis overview table (Issue #560: extracted)."""
     return [
@@ -1170,68 +985,7 @@ def _generate_pattern_analysis_section(
     return lines
 
 
-def _generate_cross_language_section(
-    analysis: CrossLanguageAnalysis | None,
-) -> List[str]:
-    """
-    Generate the Cross-Language Pattern Analysis section for the report (Issue #244).
-
-    Args:
-        analysis: CrossLanguageAnalysis from CrossLanguagePatternDetector
-
-    Returns:
-        List of markdown lines for the cross-language section
-    """
-    if not analysis:
-        return []
-
-    # Skip if no findings
-    has_findings = (
-        analysis.dto_mismatches
-        or analysis.api_contract_mismatches
-        or analysis.validation_duplications
-        or analysis.pattern_matches
-    )
-
-    if not has_findings:
-        return []
-
-    lines = [
-        "## 🌐 Cross-Language Pattern Analysis",
-        "",
-        "> **Analysis of patterns across Python (backend) and TypeScript/Vue (frontend).**",
-        "",
-    ]
-
-    lines.extend(_generate_cross_language_overview(analysis))
-    lines.extend(_generate_dto_mismatches_section(analysis))
-    lines.extend(_generate_api_mismatches_section(analysis))
-    lines.extend(_generate_validation_duplications_section(analysis))
-    lines.extend(_generate_semantic_matches_section(analysis))
-
-    # Summary statistics
-    critical_count = analysis.critical_issues
-    high_count = analysis.high_issues
-
-    if critical_count > 0 or high_count > 0:
-        lines.extend(
-            [
-                "### Issue Summary",
-                "",
-                f"- 🔴 **Critical Issues:** {critical_count}",
-                f"- 🟠 **High Issues:** {high_count}",
-                f"- 🟡 **Medium Issues:** {analysis.medium_issues}",
-                f"- 🟢 **Low Issues:** {analysis.low_issues}",
-                "",
-            ]
-        )
-
-    lines.extend(["---", ""])
-
-    return lines
-
-
-def _report_problems(metadatas, source_root: Path) -> List[Dict]:
+def _report_problems(metadatas, source_root: Path, verdicts: Dict[str, bool]) -> List[Dict]:
     """The stored rows as the report lists them, without paths the source does not hold (#2724)."""
     problems = [
         {
@@ -1248,7 +1002,8 @@ def _report_problems(metadatas, source_root: Path) -> List[Dict]:
     ]
     logger.info("Retrieved %s problems for report (pre-validation)", len(problems))
     # #20513: the source's own root, never AutoBot's tree as a stand-in.
-    problems = dedupe_same_location_problems(filter_problems_by_file_existence(problems, source_root))  # #20493
+    checked = filter_problems_by_file_existence(problems, source_root, verdicts)
+    problems = dedupe_same_location_problems(checked)  # #20493
     logger.info("Returning %s validated problems for report", len(problems))
     return problems
 
@@ -1267,8 +1022,9 @@ async def _fetch_problems_from_chromadb(source_id: str, source_root: Path) -> Li
         return []
 
     try:
-        results = await read_rows_as_seen(code_collection, where_filter)
-        return await run_in_analytics_executor(_report_problems, results.get("metadatas", []), source_root)
+        results = await read_rows_as_seen(code_collection, where_filter, source_id)
+        verdicts = await checked_files(results, source_root)  # #24627: shared with /problems
+        return await run_in_analytics_executor(_report_problems, results.get("metadatas", []), source_root, verdicts)
     except Exception as e:
         logger.error("Failed to fetch problems from ChromaDB: %s", e)
         return []
@@ -1337,7 +1093,7 @@ def _build_analysis_task_list(
         tasks.append(
             (
                 "cross_language",
-                _get_cross_language_analysis(source_id=source_id, project_root=scan_root),
+                _get_cross_language_analysis(source_id=source_id),
                 TIMEOUT_HTTP_LONG + ANALYSIS_DEADLINE_GRACE,
             )
         )
@@ -1448,7 +1204,7 @@ def _build_empty_report_header() -> List[str]:
 def _check_has_analyses(
     api_endpoint_analysis: APIEndpointAnalysis | None,
     duplicate_analysis: DuplicateAnalysis | None,
-    cross_language_analysis: CrossLanguageAnalysis | None,
+    cross_language_analysis: CrossLanguageSection | None,
     pattern_analysis: PatternAnalysisReport | None,
     bug_prediction: PredictionResult | None,
 ) -> bool:
@@ -1469,7 +1225,7 @@ def _check_has_analyses(
 def _generate_empty_report_with_analyses(
     api_endpoint_analysis: APIEndpointAnalysis | None,
     duplicate_analysis: DuplicateAnalysis | None,
-    cross_language_analysis: CrossLanguageAnalysis | None,
+    cross_language_analysis: CrossLanguageSection | None,
     pattern_analysis: PatternAnalysisReport | None,
     bug_prediction: PredictionResult | None,
 ) -> str:
@@ -1485,8 +1241,8 @@ def _generate_empty_report_with_analyses(
         lines.extend(_generate_api_endpoint_section(api_endpoint_analysis))
     if duplicate_analysis and duplicate_analysis.total_duplicates > 0:
         lines.extend(_generate_duplicate_code_section(duplicate_analysis))
-    if cross_language_analysis and cross_language_analysis.total_patterns > 0:
-        lines.extend(_generate_cross_language_section(cross_language_analysis))
+    if cross_language_analysis:  # written even with nothing found: it says why (#24520)
+        lines.extend(cross_language_analysis.lines)
     if pattern_analysis and pattern_analysis.total_patterns > 0:
         lines.extend(_generate_pattern_analysis_section(pattern_analysis))
     if bug_prediction and bug_prediction.analyzed_files > 0:
@@ -1506,50 +1262,9 @@ def _generate_empty_report_with_analyses(
     return "\n".join(lines)
 
 
-async def _get_cross_language_analysis(
-    source_id: str,
-    project_root: Path,
-) -> CrossLanguageAnalysis | None:
-    """
-    Get cross-language pattern analysis for the project (Issue #244).
-
-    Issue #12372: Scope the scan and ChromaDB pattern tag to the requested
-    source (mirrors the #12356/#12374 fix already applied to the dedicated
-    cross-language-patterns endpoints) so a report requested for one source
-    never scans or surfaces another project's patterns.
-
-    Args:
-        source_id: Code source this analysis is scoped to (Issue #12372).
-        project_root: Resolved filesystem root to scan for this source (required, #20513).
-
-    Returns:
-        CrossLanguageAnalysis or None if analysis fails
-    """
-    try:
-        detector = CrossLanguagePatternDetector(
-            project_root=str(project_root),
-            source_id=source_id,
-            scan_limit_s=TIMEOUT_HTTP_LONG,  # the wait below; LLM and cache are on by default
-        )
-
-        analysis = await asyncio.wait_for(
-            detector.run_analysis(),
-            timeout=TIMEOUT_HTTP_LONG,  # 2 minute timeout
-        )
-
-        logger.info(
-            "Cross-language analysis: %d patterns, %d DTO mismatches, %d API mismatches",
-            analysis.total_patterns,
-            len(analysis.dto_mismatches),
-            len(analysis.api_contract_mismatches),
-        )
-        return analysis
-    except asyncio.TimeoutError:
-        logger.warning("Cross-language analysis timed out")
-        return None
-    except Exception as e:
-        logger.error("Cross-language analysis failed: %s", e, exc_info=True)
-        return None
+async def _get_cross_language_analysis(source_id: str) -> CrossLanguageSection:
+    """The source's stored cross-language analysis as a report section (#24520); nothing is scanned here."""
+    return await stored_section(source_id)
 
 
 async def _get_pattern_analysis(
@@ -1969,7 +1684,7 @@ def _insert_correlation_into_bug_risk(
 def _build_analysis_sections(
     api_endpoint_analysis: APIEndpointAnalysis | None,
     duplicate_analysis: DuplicateAnalysis | None,
-    cross_language_analysis: CrossLanguageAnalysis | None,
+    cross_language_analysis: CrossLanguageSection | None,
     pattern_analysis: PatternAnalysisReport | None,
 ) -> List[str]:
     """
@@ -1998,7 +1713,7 @@ def _build_analysis_sections(
 
     # Add cross-language pattern analysis section (Issue #244)
     if cross_language_analysis:
-        lines.extend(_generate_cross_language_section(cross_language_analysis))
+        lines.extend(cross_language_analysis.lines)
 
     # Add code pattern analysis section (Issue #208)
     if pattern_analysis:
@@ -2038,7 +1753,7 @@ def _generate_markdown_report(
     bug_prediction: PredictionResult | None = None,
     api_endpoint_analysis: APIEndpointAnalysis | None = None,
     duplicate_analysis: DuplicateAnalysis | None = None,
-    cross_language_analysis: CrossLanguageAnalysis | None = None,
+    cross_language_analysis: CrossLanguageSection | None = None,
     pattern_analysis: PatternAnalysisReport | None = None,
 ) -> str:
     """
@@ -2088,9 +1803,7 @@ async def _resolve_analyses(
 ) -> dict:
     """Helper for generate_analysis_report. Resolve analysis results or quick-mode blanks. Ref: #1088.
 
-    Issue #12372: source_id/scan_root are threaded through to every
-    sub-analysis so report generation never falls back to scanning AutoBot's
-    own tree for a different source.
+    Issue #12372: source_id/scan_root reach every sub-analysis, so no report scans AutoBot's tree for another source.
     """
     if quick:
         logger.info("Quick mode: Skipping expensive analyses")
@@ -2098,7 +1811,9 @@ async def _resolve_analyses(
             "bug_prediction": None,
             "api_endpoint": None,
             "duplicate": None,
-            "cross_language": None,
+            "cross_language": (
+                await _get_cross_language_analysis(source_id) if include_cross_language_analysis else None
+            ),
             "pattern_analysis": None,
         }
     return await _run_parallel_analyses(

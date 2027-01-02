@@ -18,7 +18,7 @@ import pytest
 import memory.ownership_reassign as reassign
 import memory.transparency as transparency
 from memory.verbatim_store import VerbatimStore
-from services.knowledge.doc_index_orphans import _ids_for, drop_stale_chunks, existing_ids
+from services.knowledge.doc_index_orphans import drop_stale_chunks, existing_ids
 from services.knowledge.lineage_service import LineageService
 from tests.fixtures.paged_collection import PagedCollection
 from utils import chroma_paging
@@ -203,27 +203,23 @@ async def test_stamp_entity_version_writes_nothing_when_the_history_read_fails()
 
 @pytest.mark.parametrize("total", SIZES)
 def test_ids_for_a_file_spans_pages(total):
-    rows = [(f"id{i}", {"file_path": "a.md", "index_run": "r1"}, "") for i in range(total)]
+    rows = [(f"id{i}", {"file_path": "a.md"}, "") for i in range(total)]
     col = PagedCollection(rows + [("x", {"file_path": "b.md"}, "")])
 
     assert existing_ids(col, "a.md") == {f"id{i}" for i in range(total)}
-    assert _ids_for(col, "a.md", "r1") == {f"id{i}" for i in range(total)}
-    assert _ids_for(col, "a.md", "never-written") == set()
     assert all(c["where"] == {"file_path": "a.md"} for c in col.calls)
-    assert col.offsets() == _offsets(total) * 3  # three scans: existing_ids and the two _ids_for calls
+    assert col.offsets() == _offsets(total)
 
 
 @pytest.mark.asyncio
-async def test_drop_stale_chunks_scans_the_whole_file_before_it_deletes():
-    rows = [(f"old{i}", {"file_path": "a.md", "index_run": "r0"}, "") for i in range(6)]
-    rows += [("new0", {"file_path": "a.md", "index_run": "r1"}, "")]
-    col = PagedCollection(rows)
+async def test_drop_stale_chunks_deletes_what_was_not_stored_without_a_read():
+    col = PagedCollection([(f"old{i}", {"file_path": "a.md"}, "") for i in range(6)])
 
-    dropped = await drop_stale_chunks(col, "a.md", {f"old{i}" for i in range(6)}, "r1", [])
+    dropped = await drop_stale_chunks(col, "a.md", {f"old{i}" for i in range(6)}, {"new0"}, [])
 
     assert dropped == 6
     assert sorted(col.deleted[0]) == [f"old{i}" for i in range(6)]
-    assert col.offsets() == _offsets(7)
+    assert col.calls == []
 
 
 def test_ids_for_a_file_failure_mid_scan_raises_as_before():

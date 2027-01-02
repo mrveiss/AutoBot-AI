@@ -1088,7 +1088,12 @@
         "dryViolation": "Violation SEC",
         "semanticPatternMatches": "Correspondances de modèles sémantiques",
         "aiDetected": "IA détectée",
-        "noData": "Aucune donnée d'analyse multilingue. Cliquez sur Analyse complète pour analyser."
+        "noData": "Aucune donnée d'analyse multilingue. Cliquez sur Analyse complète pour analyser.",
+        "scanFailed": "L'analyse inter-langages a échoué.",
+        "scanLost": "L'état de l'analyse inter-langages est inconnu : il est introuvable ou illisible. Elle est peut-être encore en cours.",
+        "scanUnfinished": "La dernière analyse inter-langages ne s'est pas terminée. Elle a été arrêtée ou perdue.",
+        "incomplete": "La comparaison sémantique est incomplète : {reasons}",
+        "sectionUnread": "Impossible de lire « {section} »."
       },
       "bugPrediction": {
         "title": "Analyse de prédiction de bogues",
@@ -1675,7 +1680,9 @@
   "knowledge": {
     "mcpResources": {
       "noContent": "Aucun contenu disponible",
-      "readFailed": "Impossible de charger le contenu de la ressource."
+      "readFailed": "Impossible de charger le contenu de la ressource.",
+      "changed": "Cette ressource a peut-être changé depuis que vous l'avez ouverte.",
+      "reload": "Recharger"
     },
     "title": "Base de connaissances",
     "upload": {
@@ -2190,7 +2197,36 @@
       },
       "reasonUnknown": "raison non communiquée"
     },
+    "projectionRepair": {
+      "title": "Reconstruire les entrées des faits",
+      "description": "Ajoute depuis la base de données les entrées de recherche, listes et vecteurs manquants des faits enregistrés et corrige les compteurs. Le texte et les métadonnées enregistrés ne sont pas modifiés et rien n'est supprimé.",
+      "start": "Reconstruire",
+      "alreadyRunning": "Une reconstruction est déjà en cours.",
+      "requestFailed": "La reconstruction n'a pas pu être exécutée.",
+      "restored": "Faits traités : {count}",
+      "failed": "Faits qui n'ont pas pu être restaurés : {count}",
+      "counters": {
+        "consistent": "Les compteurs étaient déjà justes.",
+        "corrected": "Les compteurs ont été corrigés.",
+        "unchecked": "Les compteurs n'ont pas pu être vérifiés."
+      },
+      "notRestored": "Impossible à restaurer depuis la base de données :",
+      "kinds": {
+        "category_membership": "La catégorie dans laquelle un fait avait été placé",
+        "access_lists": "Listes du propriétaire, des partages, de l'organisation et des groupes"
+      }
+    },
     "connectors": {
+      "history": {
+        "title": "Historique de synchronisation",
+        "running": "En cours",
+        "sources": "Sources : {done} / {total}",
+        "failedSources": "En échec : {count}",
+        "errorCount": "Erreurs : {count}",
+        "warningCount": "Avertissements : {count}",
+        "errorsHeading": "Erreurs",
+        "warningsHeading": "Avertissements"
+      },
       "syncNotStarted": "The sync didn't start. This connector may already be syncing; try again when it finishes.",
       "title": "Connecteurs source",
       "addConnector": "Ajouter un connecteur",
@@ -2664,6 +2700,18 @@
     },
     "chromaExplorer": {
       "subtitle": "Parcourir et rechercher des collections de vecteurs"
+    },
+    "healthSummary": {
+      "qualityScore": "Score de qualité",
+      "warnings": "Avertissements",
+      "unavailable": "Indisponible",
+      "notAssessed": "Non évalué",
+      "warningsTip": "Faits qui demandent attention : non servis, non vectorisés, périmés, source disparue ou en double. Chacun compte une fois.",
+      "quarantinedTip": "En quarantaine, comptés à part : {count}."
+    },
+    "qualityScore": {
+      "title": "Score de qualité : {score}%",
+      "notAssessed": "Non évalué"
     }
   },
   "workflow": {

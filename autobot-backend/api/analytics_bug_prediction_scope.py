@@ -46,8 +46,10 @@ def check_include_pattern(pattern: str) -> str:
     return pattern
 
 
-def validate_include_pattern(include_pattern: str = Query("*.py", description="File pattern to include")) -> str:
-    """Router dependency: a bad ``include_pattern`` is a 422 before any handler runs."""
+def validate_include_pattern(include_pattern: str | None = Query(None)) -> str | None:
+    """Router dependency: a bad ``include_pattern`` is a 422 before any handler runs; none is none."""
+    if include_pattern is None:
+        return None
     try:
         return check_include_pattern(include_pattern)
     except ValueError as exc:

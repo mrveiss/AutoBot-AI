@@ -20,6 +20,7 @@ import time
 import pytest
 
 from autobot_shared.coordination.shared_runtime_bag import SharedRuntimeBag
+from autobot_shared.testkit.fake_pubsub import QueuePubSub
 from testkit.fake_redis_pipeline import FakeAsyncPipeline
 
 # ---------------------------------------------------------------------------
@@ -62,24 +63,18 @@ class _FakeRedis:
         return _FakePubSub(self._published)
 
 
-class _FakePubSub:
+class _FakePubSub(QueuePubSub):
+    """Delivers the messages pre-seeded in the ``_published`` list, once subscribed."""
+
     def __init__(self, published: list[tuple[str, str]]) -> None:
+        super().__init__()
         self._published = published
-        self._channel: str | None = None
 
     async def subscribe(self, channel: str) -> None:
-        self._channel = channel
-
-    async def unsubscribe(self, channel: str) -> None:
-        pass
-
-    async def aclose(self) -> None:
-        pass
-
-    async def listen(self):  # type: ignore[override]
+        await super().subscribe(channel)
         for ch, msg in self._published:
-            if ch == self._channel:
-                yield {"type": "message", "data": msg.encode()}
+            if ch == channel:
+                self.put(msg.encode(), ch)
 
 
 # ---------------------------------------------------------------------------
