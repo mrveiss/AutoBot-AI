@@ -45,7 +45,6 @@ export interface CollectionMap {
 
 export function useVectorProjection(collection: string) {
   const apiClient = useApiClient()
-  const base = `/api/knowledge/chroma/collections/${encodeURIComponent(collection)}`
   const mapRequests = useLatestRequest()
   const nearRequests = useLatestRequest()
 
@@ -62,7 +61,10 @@ export function useVectorProjection(collection: string) {
     mapLoading.value = true
     mapFailed.value = false
     try {
-      const found = await apiClient.post<CollectionMap>(`${base}/projection`, { method })
+      const found = await apiClient.post<CollectionMap>(
+        `/api/knowledge/chroma/collections/${encodeURIComponent(collection)}/projection`,
+        { method }
+      )
       if (mapRequests.isCurrent(token)) map.value = found
     } catch (error) {
       logger.error('Failed to load the collection map:', error)
@@ -83,7 +85,7 @@ export function useVectorProjection(collection: string) {
     nearFailed.value = false
     try {
       const found = await apiClient.get<{ neighbours: NeighbourRow[] }>(
-        `${base}/documents/${encodeURIComponent(id)}/neighbours?k=10`
+        `/api/knowledge/chroma/collections/${encodeURIComponent(collection)}/documents/${encodeURIComponent(id)}/neighbours?k=10`
       )
       if (nearRequests.isCurrent(token)) neighbours.value = found.neighbours
     } catch (error) {
