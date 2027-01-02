@@ -16,6 +16,7 @@ from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
+from chat_command_gate import refuse_command
 from constants.error_constants import ERR_WORKFLOW_NOT_FOUND
 from services.notification_service import NotificationConfig
 from services.workflow_versioning import VersionStoreUnavailable
@@ -238,6 +239,7 @@ async def create_workflow_from_chat(request: dict, current_user: dict = Depends(
     #13809: that is now the default; auto-start must be asked for explicitly.
     """
     require_command_permission(current_user)  # #19807: its steps run shell commands
+    refuse_command(request.get("user_request"))  # #24482
     try:
         user_request = request.get("user_request", "")
         session_id = request.get("session_id", "")

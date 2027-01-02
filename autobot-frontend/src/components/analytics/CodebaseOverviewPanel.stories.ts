@@ -24,15 +24,15 @@ type Story = StoryObj<Record<string, unknown>>;
 export const Default: Story = {
   args: {
     systemOverview: {
-      api_requests_per_minute: 42,
+      api_requests_total: 4200,
       average_response_time: 180,
       active_connections: 7,
       system_health: 'Healthy',
     },
     communicationPatterns: {
-      websocket_connections: 3,
-      api_call_frequency: 12,
-      data_transfer_rate: 24.5,
+      api_calls_total: 4200,
+      average_response_time: 180,
+      websocket_events: 35,
       unique_endpoints: 18,
     },
     codeQuality: {
@@ -43,9 +43,9 @@ export const Default: Story = {
     },
     performanceMetrics: {
       efficiency_score: 91,
-      memory_usage: 512,
+      memory_percent: 51,
       cpu_usage: 23,
-      load_time: 340,
+      uptime_seconds: 340,
     },
     realTimeEnabled: true,
   },
@@ -64,7 +64,7 @@ export const Empty: Story = {
 export const StaticData: Story = {
   args: {
     systemOverview: {
-      api_requests_per_minute: 0,
+      api_requests_total: 0,
       average_response_time: 0,
       active_connections: 0,
       system_health: 'Unknown',

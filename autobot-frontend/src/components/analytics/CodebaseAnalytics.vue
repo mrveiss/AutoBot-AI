@@ -55,7 +55,7 @@
         :message="$t('analytics.codebase.empty.description')"
       >
         <template #actions>
-          <BaseButton variant="success" @click="indexCodebase">
+          <BaseButton variant="primary" @click="indexCodebase">
             <Icon name="database" />
             {{ $t('analytics.codebase.buttons.indexNow') }}
           </BaseButton>
@@ -73,6 +73,9 @@
       @load-communication-patterns="loadCommunicationPatterns"
       @load-code-quality="loadCodeQuality"
       @load-performance-metrics="loadPerformanceMetrics"
+      :real-time-enabled="realTimeEnabled" @export="handleExportSection"
+      :loading="{ overview: systemOverviewLoading, communication: communicationPatternsLoading, quality: codeQualityLoading, performance: performanceMetricsLoading }"
+      :errors="{ overview: systemOverviewError, communication: communicationPatternsError, quality: codeQualityError, performance: performanceMetricsError }"
     />
 
     <!-- Traditional Analytics Section -->
@@ -84,9 +87,9 @@
           <span class="toggle-slider"></span>
           {{ $t('analytics.codebase.actions.realTimeUpdates') }}
         </label>
-        <button @click="refreshAllMetrics" class="refresh-all-btn">
+        <BaseButton variant="secondary" size="sm" @click="refreshAllMetrics">
           <Icon name="sync-alt" /> {{ $t('analytics.codebase.actions.refreshAll') }}
-        </button>
+        </BaseButton>
       </div>
 
       <!-- Issue #1579: Stats + Charts section extracted to CodebaseChartsSection -->
@@ -100,7 +103,7 @@
         :selected-category="selectedCategory"
         :available-categories="availableCategories"
         :analyzing="analyzing"
-        @export-section="handleExportSection"
+        @export-section="handleExportSection" @refresh-stats="reread('statistics', getCodebaseStats)" :stats-loading="refreshing.statistics"
         @load-unified-report="loadUnifiedReport"
         @load-chart-data="loadChartData"
         @update:selected-category="selectedCategory = $event"
@@ -119,25 +122,29 @@
         :call-graph-summary="callGraphSummary"
         :call-graph-orphaned="callGraphOrphaned"
         :call-graph-loading="callGraphLoading"
-        :call-graph-error="callGraphError"
+        :call-graph-error="callGraphError" :scan-reason="canRunSourceScan ? '' : $t('analytics.codebase.impact.needsSource')"
         @load-dependency-data="loadDependencyData"
         @load-import-tree="loadImportTreeData"
         @load-call-graph="loadCallGraphData"
         @file-navigate="handleFileNavigate"
         @function-select="handleFunctionSelect"
         @export="(fmt: string) => exportSection('dependencies', fmt as 'md' | 'json')"
+        @export-import-tree="(fmt: string) => exportSection('import-tree', fmt as 'md' | 'json')" @export-call-graph="(fmt: string) => exportSection('call-graph', fmt as 'md' | 'json')"
+        :dependency-refreshing="refreshing.dependencies" :import-tree-refreshing="refreshing.importTree"
+        @refresh-dependency-data="reread('dependencies', loadCachedDependencies)" @refresh-import-tree="reread('importTree', loadCachedImportTree)"
       />
 
       <!-- Issue #1579: Problems Report extracted to ProblemsReportSection -->
       <ProblemsReportSection
-        :problems="problemsReport" :error="problemsError"
+        :problems="problemsReport" :error="problemsError" :loading="refreshing.problems"
+        @refresh="reread('problems', getProblemsReport)"
         @export="(fmt: string) => exportSection('problems', fmt as 'md' | 'json')"
       />
 
       <!-- Code Intelligence: Anti-Pattern / Code Smells Report (#1469, #184) -->
       <CodeSmellsSection
         :smells="smellsForPanel" :error="smellsError" :loading="smellsLoading" :stale="smellsStale" :code-health-score="codeHealthScore"
-        :category="smellCategory" @update:category="selectSmellCategory"
+        :category="smellCategory" @update:category="selectSmellCategory" @refresh="loadSmellProblems" @run="runCodeSmellAnalysis" :latest-run="!!codeSmellsReport" :run-findings="codeSmellsRunFindings" :run-error="codeSmellsRunError" :health-error="codeHealthScoreError" @retry-health="getCodeHealthScore" :running="analyzingCodeSmells"
         @export="(fmt: string) => exportSection('code-smells', fmt as 'md' | 'json')"
       />
 
@@ -149,8 +156,9 @@
         :findings-loading="codeIntelFindingsLoading"
         :analysis-loading="codeIntelLoading"
         :total-findings="codeIntelTotalFindings" :exportable="!!codeFindingsExport"
-        @run-analysis="runCodeIntelligenceAnalysis"
-        @scan-file="handleFileScan"
+        @run-analysis="runCodeIntelligenceAnalysis" @retry="retryCodeIntelligence" :file-scopes="codeIntelFileScopes" :scan-reason="canRunSourceScan ? '' : $t('analytics.codebase.impact.needsSource')"
+        @scan-file="handleFileScan" :file-scanning="fileScanRunning"
+        :error="securityFindingsError || performanceFindingsError || redisOptimizationsError || fileScanError || ''"
         @export="(fmt: string) => exportSection('code-findings', fmt as 'md' | 'json')"
       />
 
@@ -165,20 +173,22 @@
       <DuplicatesSection
         :duplicates="duplicateAnalysis"
         :scan-state="duplicateScanState"
-        :loading="loadingProgress.duplicates"
+        :loading="loadingProgress.duplicates || refreshing.duplicates"
+        @refresh="reread('duplicates', loadCachedDuplicates)" @scan="getDuplicatesData"
         @export="(fmt: string) => exportSection('duplicates', fmt as 'md' | 'json')"
       />
 
       <!-- Function Declarations (#1469, #184) -->
       <DeclarationsSection
-        :declarations="declarationsForPanel" :error="declarationsError" :loading="loadingProgress.declarations"
+        :declarations="declarationsForPanel" :error="declarationsError" :loading="loadingProgress.declarations || refreshing.declarations"
+        @refresh="reread('declarations', loadDeclarations)"
         @export="(fmt: string) => exportSection('declarations', fmt as 'md' | 'json')"
       />
 
       <!-- Hardcoded Values (#5277: wire orphan data flow) -->
       <HardcodesSection
         :hardcodes="hardcodeAnalysis" :error="hardcodesError"
-        :loading="loadingProgress.hardcodes"
+        :loading="loadingProgress.hardcodes || refreshing.hardcodes" @refresh="reread('hardcodes', loadHardcodes)"
         @export="(fmt: string) => exportSection('hardcodes', fmt as 'md' | 'json')"
       />
 
@@ -187,7 +197,7 @@
         :analysis="apiEndpointAnalysis"
         :loading="loadingApiEndpoints"
         :error="apiEndpointsError"
-        @refresh="getApiEndpointCoverage"
+        @refresh="getApiEndpointCoverage" :blocked-reason="canRunSourceScan ? '' : $t('analytics.codebase.impact.needsSource')"
         @export="(fmt: string) => exportSection('api-endpoints', fmt as 'md' | 'json')"
       />
 
@@ -196,9 +206,8 @@
         :analysis="crossLanguageAnalysis"
         :loading="loadingCrossLanguage"
         :error="crossLanguageError"
-        @refresh="retryCrossLanguage"
-        @read-again="getCrossLanguageAnalysis"
-        @run-full-scan="runCrossLanguageAnalysis"
+        @refresh="retryCrossLanguage" @read-again="getCrossLanguageAnalysis"
+        @run-full-scan="runCrossLanguageAnalysis" :scanning="loadingFullScan" :blocked-reason="canRunSourceScan ? '' : $t('analytics.codebase.impact.needsSource')"
         @export="(fmt: string) => exportSection('cross-language', fmt as 'md' | 'json')"
       />
 
@@ -208,7 +217,8 @@
         :root-path="rootPath"
         :auto-load="true"
         :with-source-id="withSourceId"
-        @analysis-complete="onPatternAnalysisComplete"
+        @analysis-complete="onPatternAnalysisComplete" @results="patternResults = $event"
+        @export="(fmt: string) => exportSection('pattern-analysis', fmt as 'md' | 'json')"
         @error="onPatternAnalysisError"
       />
 
@@ -217,19 +227,19 @@
         :analysis="configDuplicatesAnalysis"
         :loading="loadingConfigDuplicates"
         :error="configDuplicatesError"
-        @refresh="loadConfigDuplicates"
+        @refresh="loadConfigDuplicates" :blocked-reason="canRunSourceScan ? '' : $t('analytics.codebase.impact.needsSource')"
         @export="(fmt: string) => exportSection('config-duplicates', fmt as 'md' | 'json')"
       />
 
             <!-- Issue #538: Bug Prediction Section (#1469: extracted to CodebaseBugPredictionPanel) -->
       <CodebaseBugPredictionPanel
         :analysis="bugPredictionAnalysis"
-        :loading="loadingBugPrediction"
-        :error="bugPredictionError"
+        :loading="loadingBugPrediction || refreshing.bugPrediction"
+        :error="bugPredictionError" :scan-failed="bugPredictionScanFailed"
         :was-interrupted="bugPredictionTask.wasInterrupted.value"
         :task-current-step="bugPredictionTask.taskStatus.value?.current_step"
         :task-progress="bugPredictionTask.taskStatus.value?.progress"
-        @refresh="loadBugPrediction"
+        @refresh="reread('bugPrediction', loadCachedBugPrediction)" @scan="loadBugPrediction" :scan-reason="canRunBugPrediction ? '' : $t('analytics.codebase.impact.needsSource')"
         @export="(fmt: string) => exportSection('bug-prediction', fmt as 'md' | 'json')"
       />
 
@@ -237,8 +247,8 @@
       <CodebaseIntelligenceScoresPanel
         :root-path="rootPath"
         :security-score="securityScore"
-        :security-loading="loadingSecurityScore"
-        :security-error="securityScoreError ?? ''"
+        :security-loading="loadingSecurityScore || refreshing.security"
+        :security-error="securityScoreError ?? ''" :security-scan-failed="securityScanFailed"
         :security-findings="securityFindings"
         :security-findings-loading="loadingSecurityFindings"
         :performance-score="performanceScore"
@@ -254,8 +264,10 @@
         :health-score="codeIntelHealthScore"
         :quality-score="codeIntelQualityScore"
         :suggestions="codeIntelSuggestions"
-        @refresh-all="() => { loadSecurityScore(); loadPerformanceScore(); loadRedisHealth() }"
-        @refresh-security="loadSecurityScore"
+        @refresh-all="() => { reread('security', loadCachedSecurityScore); loadPerformanceScore(); loadRedisHealth(); codeIntelGetHealthScore(); codeIntelGetQualityScore() }"
+        @refresh-security="reread('security', loadCachedSecurityScore)" @scan-security="loadSecurityScore" :scan-reason="canRunSourceScan ? '' : $t('analytics.codebase.impact.needsSource')"
+        :health-loading="codeIntelHealthScoreLoading" :health-error="codeIntelHealthScoreError" :quality-loading="codeIntelQualityScoreLoading" :quality-error="codeIntelQualityScoreError"
+        :security-findings-error="securityFindingsError ?? ''" :performance-findings-error="performanceFindingsError ?? ''" :redis-optimizations-error="redisOptimizationsError ?? ''" :file-scopes="codeIntelFileScopes"
         @refresh-performance="loadPerformanceScore"
         @refresh-redis="loadRedisHealth"
         @load-security-findings="loadSecurityFindings"
@@ -276,7 +288,7 @@
         :ai-filtering-model-state="aiFilteringModelState"
         :ai-filtering-priority="aiFilteringPriority"
         :llm-filtering-result="llmFilteringResult"
-        @refresh="loadEnvironmentAnalysis"
+        @refresh="loadEnvironmentAnalysis" :blocked-reason="canRunEnvironmentAnalysis ? '' : $t('analytics.codebase.sectionHeader.needsSourcePath')"
         @export="(fmt: string) => exportSection('environment', fmt as 'md' | 'json')"
         @update:use-ai-filtering="useAiFiltering = $event"
         @update:ai-filtering-priority="aiFilteringPriority = $event"
@@ -287,7 +299,7 @@
         :analysis="ownershipAnalysis"
         :loading="loadingOwnership"
         :error="ownershipError"
-        @refresh="loadOwnershipAnalysis"
+        @refresh="loadOwnershipAnalysis" :blocked-reason="canRunOwnershipAnalysis ? '' : $t('analytics.codebase.sectionHeader.needsSourcePath')"
         @export="(fmt: string) => exportSection('ownership', fmt as 'md' | 'json')"
       />
     </div>
@@ -418,14 +430,15 @@ import { BaseButton } from '@autobot/ui'
  *   useCodebaseExport      - Report/section export (pre-existing)
  */
 import Icon from '@/components/ui/Icon.vue'
-import { ref, onMounted, onUnmounted, type Ref } from 'vue'
+import { ref, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import PatternAnalysis from '@/components/analytics/PatternAnalysis.vue'
 import KnowledgeBaseOptIn from '@/components/analytics/KnowledgeBaseOptIn.vue'
 import { useNotificationBus } from '@/composables/useNotificationBus'
-import { useCodebaseExport, type SectionType } from '@/composables/analytics/useCodebaseExport'
+import { useSectionExports } from '@/composables/analytics/useSectionExports'
+import { useSectionRefresh } from '@/composables/analytics/useSectionRefresh'
 import type { ScanDefinition } from '@/composables/useAnalyticsScanRunner'
 import type { PatternAnalysisReport } from '@/composables/usePatternAnalysis'
 import { useIndexingJob } from '@/composables/analytics/useIndexingJob'
@@ -435,7 +448,6 @@ import { useProjectRepoLabels } from '@/composables/analytics/useProjectRepoLabe
 import { useAnalyticsDataFetchers } from '@/composables/analytics/useAnalyticsDataFetchers'
 import { openProjectPage } from '@/composables/analytics/openProjectPage'
 import { clearDuplicateResults } from '@/composables/analytics/duplicatePayload'
-import type { ImpactRun } from '@/composables/analytics/resultExports'
 import CodebaseProjectHeader from '@/components/analytics/CodebaseProjectHeader.vue'
 import { useCodeIntelAnalysis } from '@/composables/analytics/useCodeIntelAnalysis'
 import { useAnalyticsDebug } from '@/composables/analytics/useAnalyticsDebug'
@@ -525,7 +537,7 @@ const {
   duplicateScanState,
   declarationAnalysis,
   hardcodeAnalysis,
-  runState,
+  runState, unifiedReport,
   problemsError, declarationsError, hardcodesError,
   loadingProgress,
   chartData,
@@ -564,7 +576,7 @@ const {
   getDeclarationsData,
   getDuplicatesData,
   getHardcodesData,
-  loadCachedAnalyticsData,
+  loadCachedAnalyticsData, loadCachedDuplicates, loadCachedDependencies, loadCachedImportTree, loadHardcodes,
   runAllAnalysisScans,
 } = useAnalyticsDataFetchers({
   rootPath,
@@ -605,7 +617,7 @@ const {
   getCodeHealthScore,
   securityScore,
   loadingSecurityScore,
-  securityScoreError,
+  securityScoreError, securityScanFailed,
   performanceScore,
   loadingPerformanceScore,
   performanceScoreError,
@@ -636,7 +648,7 @@ const {
   bugPredictionTask,
   bugPredictionAnalysis,
   loadingBugPrediction,
-  bugPredictionError,
+  bugPredictionError, bugPredictionScanFailed,
   loadBugPrediction,
   loadCachedBugPrediction,
   loadCachedSecurityScore,
@@ -656,7 +668,10 @@ const {
   loadingCrossLanguage,
   crossLanguageError,
   getCrossLanguageAnalysis,
-  runCrossLanguageAnalysis, retryCrossLanguage,
+  runCrossLanguageAnalysis, retryCrossLanguage, loadStoredCrossLanguage, loadingFullScan,
+  canRunSourceScan, canRunBugPrediction, canRunEnvironmentAnalysis, canRunOwnershipAnalysis,
+  codeIntelHealthScoreLoading, codeIntelHealthScoreError, codeIntelQualityScoreLoading, codeIntelQualityScoreError, securityFindingsError, performanceFindingsError, redisOptimizationsError, fileScanError, fileScanRunning, retryCodeIntelligence, codeIntelFileScopes,
+  codeSmellsRunFindings, codeSmellsRunError, codeSmellsReport, codeHealthScoreError,
 } = useCodeIntelAnalysis({
   rootPath,
   sourceIdParam,
@@ -684,13 +699,13 @@ const {
   loadPerformanceMetrics,
   refreshAllMetrics,
   toggleRealTime,
+  systemOverviewError, communicationPatternsError, codeQualityError, performanceMetricsError, systemOverviewLoading, communicationPatternsLoading, codeQualityLoading, performanceMetricsLoading,
 } = useDashboardLoaders({
   withSourceId,
   additionalRefreshCallbacks: () => [
-    getCodebaseStats(),
-    getProblemsReport(),
-    loadDeclarations(), loadSmellProblems(),
-  ],
+    getCodebaseStats, getProblemsReport, loadDeclarations, loadSmellProblems, loadCachedDuplicates, loadHardcodes, loadChartData,
+    loadCachedDependencies, loadCachedImportTree, loadCachedBugPrediction, loadCachedSecurityScore, loadStoredCrossLanguage, async () => patternAnalysisRef.value?.loadCachedData(),
+  ].map(async (load) => { await load() }), liveReads: () => [getCodebaseStats()],
 })
 
 // =============================================
@@ -758,37 +773,14 @@ const {
 // =============================================
 // Composable 7: Export (pre-existing)
 // =============================================
-const impactRun = ref<ImpactRun | null>(null)
-const { exportReport, exportSection } = useCodebaseExport({
-  sourceName: (id) => (selectedSource.value?.id === id ? selectedSource.value?.name : undefined),
-  sectionData: {
-    'bug-prediction': bugPredictionAnalysis as Ref<unknown>,
-    'code-smells': smellsExport as Ref<unknown>,
-    'problems': problemsReport as Ref<unknown>,
-    'duplicates': duplicateAnalysis as Ref<unknown>,
-    'declarations': declarationAnalysis as Ref<unknown>,
-    'api-endpoints': apiEndpointAnalysis as Ref<unknown>,
-    'cross-language': crossLanguageAnalysis as Ref<unknown>,
-    'config-duplicates': configDuplicatesAnalysis as Ref<unknown>,
-    'code-intelligence': intelligenceScoresExport as Ref<unknown>,
-    'code-findings': codeFindingsExport as Ref<unknown>,
-    'dependencies': dependencyData as Ref<unknown>,
-    'change-impact': impactRun as Ref<unknown>,
-    'environment': environmentAnalysis as Ref<unknown>,
-    'statistics': codebaseStats as Ref<unknown>,
-    'ownership': ownershipAnalysis as Ref<unknown>,
-    'hardcodes': hardcodeAnalysis as Ref<unknown>,
-  },
-  exportingReport,
-  progressStatus, reportStatus,
-  withSourceId,
-  notify,
-  t,
+const { exportReport, exportSection, handleExportSection, impactRun, patternResults } = useSectionExports({
+  selectedSource, exportingReport, progressStatus, reportStatus, withSourceId, notify, t,
+  bugPredictionAnalysis, smellsExport, problemsReport, duplicateAnalysis, declarationAnalysis, apiEndpointAnalysis,
+  crossLanguageAnalysis, configDuplicatesAnalysis, intelligenceScoresExport, codeFindingsExport, dependencyData,
+  environmentAnalysis, codebaseStats, ownershipAnalysis, hardcodeAnalysis, systemOverview, communicationPatterns, codeQuality, performanceMetrics, chartData, unifiedReport, importTreeData, callGraphData, callGraphSummary,
+  callGraphOrphaned,
 })
-
-// Typed wrapper for @export-section event handler (section is string from emit but SectionType at runtime)
-const handleExportSection = (section: string, fmt: 'md' | 'json') =>
-  exportSection(section as SectionType, fmt)
+const { refreshing, reread } = useSectionRefresh()
 
 // =============================================
 // Orchestration: Event Handlers + Lifecycle
@@ -819,7 +811,7 @@ const codeIntelFullScans = (): ScanDefinition[] => [
 
 // Issue #208: Pattern Analysis component ref
 interface PatternAnalysisComponent {
-  runAnalysis: () => Promise<void>
+  runAnalysis: () => Promise<void>; loadCachedData: () => Promise<boolean>
   error?: string
 }
 const patternAnalysisRef = ref<PatternAnalysisComponent | null>(null)
@@ -921,6 +913,10 @@ onUnmounted(() => {
   /* #10750 C2: fill scrolling parent; drop inner overflow to avoid double scroll */
   min-height: 100%;
   overflow-x: hidden;
+  /* One card radius on this screen, the mockup's, for its own cards and the kit's (#24015) */
+  --radius-lg: var(--card-radius);
+  --radius-xl: var(--card-radius);
+  --aui-radius-lg: var(--card-radius);
 }
 
 .empty-state-container {
@@ -988,21 +984,8 @@ onUnmounted(() => {
   transform: translateX(var(--spacing-5));
 }
 
-.refresh-all-btn {
-  background: var(--chart-indigo);
-  color: var(--text-on-primary);
-  border: none;
-  padding: var(--spacing-2) var(--spacing-4);
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  transition: all var(--duration-200);
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-}
-
-.refresh-all-btn:hover {
-  background: var(--chart-indigo-dark);
+.real-time-controls [data-slot='button'] {
+  min-height: var(--btn-height-sm);
 }
 
 /* Issue #3436: Per-project sub-tab bar */
@@ -1042,14 +1025,14 @@ onUnmounted(() => {
 }
 
 .project-sub-tab-active {
-  color: var(--info-fg);
-  border-bottom-color: var(--color-info);
+  color: var(--text-primary);
+  border-bottom-color: var(--color-primary);
   background-color: transparent;
 }
 
 .project-sub-tab-active:hover {
-  color: var(--info-fg);
-  background-color: var(--color-info-bg);
+  color: var(--text-primary);
+  background-color: var(--bg-tertiary);
 }
 
 .sub-tab-icon {

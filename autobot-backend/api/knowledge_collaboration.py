@@ -460,10 +460,11 @@ async def unshare_knowledge(
             updated_metadata = await _unshare_fact_by_entity(
                 fact_id, entity_id, entity_type, metadata, kb.ownership_manager
             )
-            await _write_fact_metadata(kb, fact_id, updated_metadata)
-            # #16664: unshare_fact bumped before the write; a search in between cached the old
-            # metadata under the revoked principal's new-epoch key, so orphan it again now.
-            await asyncio.to_thread(bump_acl_epoch, kb.ownership_manager.redis_client)
+            try:
+                await _write_fact_metadata(kb, fact_id, updated_metadata)
+            finally:  # also when saved with search behind (#24338). #16664: unshare_fact bumped before the write; a
+                # search in between cached the old metadata under the revoked principal's new-epoch key: orphan it.
+                await asyncio.to_thread(bump_acl_epoch, kb.ownership_manager.redis_client)
 
         logger.info("Unshared fact %s from %s %s", fact_id, entity_type, entity_id)
 

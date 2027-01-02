@@ -124,16 +124,18 @@ describe('CodeQualityDashboard when its socket closes (#21548)', () => {
 
   it('keeps showing the page when the live score holds no recommendations', async () => {
     const data = vi.mocked(useCodeQualityData)()
+    const fetchHealthScore = vi.fn().mockResolvedValue({
+      overall: 70, grade: 'C', trend: 1, breakdown: {}, components: {}, recommendations: ['Improve tests'],
+    })
     vi.mocked(useCodeQualityData).mockReturnValue({
       ...data,
-      fetchHealthScore: vi.fn().mockResolvedValue({
-        overall: 70, grade: 'C', trend: 1, breakdown: {}, components: {}, recommendations: ['Improve tests'],
-      }),
+      fetchHealthScore,
       noDataState: ref({ noData: false, message: null }),
     } as unknown as ReturnType<typeof useCodeQualityData>)
     wrapper = await mountDashboard()
     expect(wrapper.text()).toContain('Improve tests')
 
+    fetchHealthScore.mockReturnValue(new Promise(() => {})) // what a live score asks for is still being read
     const live = { type: 'snapshot', data: { health_score: { overall: 81, grade: 'B', breakdown: {} } } }
     socketOptions.onMessage!(JSON.stringify(live))
     await nextTick()

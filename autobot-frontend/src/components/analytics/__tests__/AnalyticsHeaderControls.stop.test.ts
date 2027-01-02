@@ -16,8 +16,8 @@ import AnalyticsHeaderControls from '../AnalyticsHeaderControls.vue'
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
 const label = en.analytics.codebase.actions.stop
 
-function stopButton(stopDisabled: boolean) {
-  const wrapper = mount(AnalyticsHeaderControls, {
+function header(stopDisabled: boolean) {
+  return mount(AnalyticsHeaderControls, {
     props: {
       analyzing: true,
       stopDisabled,
@@ -31,7 +31,10 @@ function stopButton(stopDisabled: boolean) {
     },
     global: { plugins: [i18n], stubs: { 'router-link': true } },
   })
-  return wrapper.findAll('button').find((b) => b.text().includes(label))
+}
+
+function stopButton(stopDisabled: boolean) {
+  return header(stopDisabled).findAll('button').find((b) => b.text().includes(label))
 }
 
 describe('AnalyticsHeaderControls stop (#20513)', () => {
@@ -43,5 +46,14 @@ describe('AnalyticsHeaderControls stop (#20513)', () => {
     const button = stopButton(false)
     expect(button).toBeDefined()
     expect(button?.attributes('disabled')).toBeUndefined()
+  })
+})
+
+describe('AnalyticsHeaderControls main button (#24015)', () => {
+  it('is "Analyze All" alone, as in the mockup; indexing is neutral', () => {
+    const primary = header(true).findAll('button.aui-btn--primary').map((b) => b.text())
+    expect(primary).toEqual([en.analytics.codebase.buttons.analyzing])
+    const index = header(true).findAll('button').find((b) => b.text() === en.analytics.codebase.buttons.indexing)
+    expect(index?.classes()).toEqual(expect.arrayContaining(['aui-btn', 'aui-btn--secondary']))
   })
 })

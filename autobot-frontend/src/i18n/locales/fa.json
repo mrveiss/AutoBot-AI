@@ -335,7 +335,9 @@
   "knowledge": {
     "mcpResources": {
       "noContent": "محتوایی موجود نیست",
-      "readFailed": "محتوای منبع بارگیری نشد."
+      "readFailed": "محتوای منبع بارگیری نشد.",
+      "changed": "ممکن است این منبع پس از باز کردن آن تغییر کرده باشد.",
+      "reload": "بارگیری دوباره"
     },
     "graph": {
       "switchTo3d": "تغییر به نمای سه‌بعدی",
@@ -352,7 +354,38 @@
       },
       "reasonUnknown": "دلیلی گزارش نشد"
     },
+    "projectionRepair": {
+      "title": "بازسازی مدخل‌های واقعیت‌ها",
+      "description": "مدخل‌های جستجو، فهرست‌ها و بردارهای ناموجود واقعیت‌های ذخیره‌شده را از پایگاه داده اضافه می‌کند و شمارنده‌ها را اصلاح می‌کند. متن و فراداده ذخیره‌شده تغییر نمی‌کند و چیزی حذف نمی‌شود.",
+      "start": "بازسازی",
+      "alreadyRunning": "یک بازسازی در حال اجرا است.",
+      "requestFailed": "بازسازی اجرا نشد.",
+      "restored": "واقعیت‌های پردازش‌شده: {count}",
+      "failed": "واقعیت‌هایی که بازیابی نشدند: {count}",
+      "counters": {
+        "consistent": "شمارنده‌ها از قبل درست بودند.",
+        "corrected": "شمارنده‌ها اصلاح شدند.",
+        "unchecked": "شمارنده‌ها بررسی نشدند."
+      },
+      "notRestored": "از پایگاه داده قابل بازیابی نیست:",
+      "kinds": {
+        "category_membership": "دسته‌ای که واقعیت در آن قرار داده شده بود",
+        "access_lists": "فهرست‌های مالک، اشتراکی، سازمان و گروه"
+      }
+    },
     "connectors": {
+      "loadingHistory": "در حال بارگذاری تاریخچه...",
+      "noSyncHistory": "هنوز تاریخچهٔ همگام‌سازی وجود ندارد.",
+      "history": {
+        "title": "تاریخچهٔ همگام‌سازی",
+        "running": "در حال اجرا",
+        "sources": "{done} از {total} منبع",
+        "failedSources": "ناموفق: {count}",
+        "errorCount": "خطاها: {count}",
+        "warningCount": "هشدارها: {count}",
+        "errorsHeading": "خطاها",
+        "warningsHeading": "هشدارها"
+      },
       "syncNotStarted": "The sync didn't start. This connector may already be syncing; try again when it finishes."
     },
     "entries": {
@@ -497,6 +530,18 @@
     },
     "chromaExplorer": {
       "subtitle": "مرور و جستجو در مجموعه‌های بردار"
+    },
+    "healthSummary": {
+      "qualityScore": "امتیاز کیفیت",
+      "warnings": "هشدارها",
+      "unavailable": "در دسترس نیست",
+      "notAssessed": "ارزیابی نشده",
+      "warningsTip": "واقعیت‌هایی که نیاز به توجه دارند: ارائه نمی‌شوند، برداری نشده‌اند، قدیمی‌اند، منبعشان از بین رفته یا تکراری‌اند. هر کدام یک بار شمرده می‌شود.",
+      "quarantinedTip": "در قرنطینه، جداگانه شمرده‌شده: {count}."
+    },
+    "qualityScore": {
+      "title": "امتیاز کیفیت: {score}%",
+      "notAssessed": "ارزیابی نشده"
     }
   },
   "workflow": {

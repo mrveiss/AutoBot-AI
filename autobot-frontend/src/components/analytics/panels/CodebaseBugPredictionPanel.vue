@@ -5,36 +5,27 @@
 <!-- Issue #1469: Extracted from CodebaseAnalytics.vue — Bug Prediction section (#538) -->
 <template>
   <div class="bug-prediction-section analytics-section">
-    <h3>
-      <Icon name="bug" /> {{ $t('analytics.codebase.bugPrediction.title') }}
-      <span v-if="analysis" class="total-count">
-        ({{ $t('analytics.codebase.shared.filesNeedAttention', { count: atRiskCount }, atRiskCount) }})
-      </span>
-      <button
-        @click="emit('refresh')"
-        :disabled="loading"
-        class="refresh-btn"
-        style="margin-left: 10px;"
-      >
-        <Icon :name="loading ? 'spinner' : 'sync-alt'" :spin="loading" />
-      </button>
-      <div class="section-export-buttons" v-if="analysis">
-        <button
-          @click="emit('export', 'md')"
-          class="export-btn"
-          :title="$t('analytics.codebase.actions.exportMarkdown')"
-        >
-          <Icon name="file-alt" /> MD
-        </button>
-        <button
-          @click="emit('export', 'json')"
-          class="export-btn"
-          :title="$t('analytics.codebase.actions.exportJson')"
-        >
-          <Icon name="file-code" /> JSON
-        </button>
-      </div>
-    </h3>
+    <AnalyticsSectionHeader
+      icon="bug"
+      :title="$t('analytics.codebase.bugPrediction.title')"
+      :count="analysis ? `(${$t('analytics.codebase.shared.filesNeedAttention', { count: atRiskCount }, atRiskCount)})` : ''"
+      :loading="loading"
+      :refresh-reason="scanReason"
+      :export-reason="analysis ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
+      @refresh="emit('refresh')"
+      @export="(fmt) => emit('export', fmt)"
+    >
+      <template #actions>
+        <SectionButton
+          class="section-scan-btn"
+          icon="search"
+          :label="$t('analytics.codebase.sectionHeader.newScan')"
+          :reason="scanReason"
+          :disabled="loading"
+          @click="emit('scan')"
+        />
+      </template>
+    </AnalyticsSectionHeader>
 
     <!-- Loading State -->
     <div v-if="loading" class="loading-state">
@@ -50,21 +41,23 @@
     <div v-if="!loading && wasInterrupted" class="interrupted-state">
       <Icon name="info-circle" />
       {{ $t('analytics.codebase.bugPrediction.interrupted') }}
-      <button @click="emit('refresh')" class="rerun-btn">
+      <button @click="emit('scan')" class="rerun-btn" :disabled="!!scanReason" :title="scanReason || undefined">
         <Icon name="redo" /> {{ $t('analytics.codebase.actions.retry') }}
       </button>
     </div>
 
-    <!-- Error State -->
-    <div v-else-if="!loading && error" class="error-state">
-      <Icon name="exclamation-triangle" /> {{ error }}
-      <button @click="emit('refresh')" class="btn-link">
-        {{ $t('analytics.codebase.actions.retry') }}
-      </button>
-    </div>
+    <SectionStatus v-else-if="!loading && error" :error="error" :has-content="!!analysis?.files.length" @retry="scanFailed ? emit('scan') : emit('refresh')" />
 
     <!-- Analysis Results -->
-    <div v-else-if="analysis && analysis.files.length > 0">
+    <div v-if="analysis && analysis.files.length > 0">
+      <p v-if="analysis.partial" class="partial-coverage" role="status">
+        <Icon name="exclamation-triangle" />
+        {{ $t('analytics.codebase.bugPrediction.partialCoverage', {
+          analyzed: analysis.analyzed_files.toLocaleString(),
+          total: analysis.total_files.toLocaleString(),
+        }) }}
+      </p>
+
       <div class="summary-cards">
         <div class="summary-card total">
           <div class="summary-value">{{ analysis.analyzed_files }}</div>
@@ -292,7 +285,7 @@
     </div>
 
     <div
-      v-else-if="analysis && analysis.files.length === 0"
+      v-else-if="!loading && !error && !wasInterrupted && analysis && analysis.files.length === 0"
       class="success-state"
     >
       <Icon name="check-circle" />
@@ -300,7 +293,7 @@
     </div>
 
     <EmptyState
-      v-else
+      v-else-if="!loading && !error && !wasInterrupted"
       icon="bug"
       :message="$t('analytics.codebase.bugPrediction.noData')"
     />
@@ -314,28 +307,15 @@ import { ref, computed } from 'vue'
 import { useExpansion } from '@/composables/useExpansion'
 import { useI18n } from 'vue-i18n'
 import EmptyState from '@/components/ui/EmptyState.vue'
+import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
+import SectionStatus from '@/components/analytics/SectionStatus.vue'
+import SectionButton from '@/components/analytics/SectionButton.vue'
 import { useShowMore, ownValue } from '@autobot/ui'
 import TruncationNotice from '../TruncationNotice.vue'
+import type { BugPredictionFile, BugPredictionResult } from '@/composables/analytics/codeIntelTypes'
 import { createDateFormatter } from '@/utils/formatHelpers'
 
 const { t } = useI18n()
-
-interface BugPredictionFile {
-  file_path: string
-  risk_score: number
-  risk_level: string
-  factors: Record<string, number>
-  prevention_tips?: string[]
-  suggested_tests?: string[]
-}
-
-interface BugPredictionResult {
-  timestamp: string
-  total_files: number
-  analyzed_files: number
-  high_risk_count: number
-  files: BugPredictionFile[]
-}
 
 const props = defineProps<{
   analysis: BugPredictionResult | null
@@ -344,10 +324,14 @@ const props = defineProps<{
   wasInterrupted: boolean
   taskCurrentStep?: string | null
   taskProgress?: number
+  /** Why a new scan cannot start (no source), or empty. `scanFailed`: the shown failure is a scan's. */
+  scanReason?: string
+  scanFailed?: boolean
 }>()
 
 const emit = defineEmits<{
   refresh: []
+  scan: []
   export: [format: 'md' | 'json']
 }>()
 
@@ -425,7 +409,6 @@ const topRiskFactors = computed((): TopRiskFactor[] => {
       severity: getSeverityForFactor(name, count),
     }))
     .sort((a, b) => b.count - a.count)
-    .slice(0, 4)
 })
 
 function setFilter(filter: 'high' | 'medium' | 'low'): void {
@@ -500,20 +483,6 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
   border-radius: var(--radius-xl);
   border: 1px solid var(--border-default);
   contain: layout style;}
-
-.bug-prediction-section h3 {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-  color: var(--text-primary);
-  margin-bottom: var(--spacing-4);
-  font-size: 1.2em;
-  font-weight: 600;
-}
-
-.bug-prediction-section h3 .icon {
-  color: var(--alert-text);
-}
 
 /* Risk Files List */
 .bug-prediction-section .risk-files-list {
@@ -681,7 +650,7 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
 .risk-factor-card .factor-icon { width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; background: var(--bg-tertiary); border-radius: var(--radius-lg); }
 .risk-factor-card .factor-icon .icon { width: 1.1em; height: 1.1em; color: var(--text-muted); }
 .risk-factor-card.critical .factor-icon .icon { color: var(--alert-text); }
-.risk-factor-card.high .factor-icon .icon { color: var(--chart-orange-light); }
+.risk-factor-card.high .factor-icon .icon { color: var(--warn-fg); }
 .risk-factor-card .factor-details { flex: 1; }
 .risk-factor-card .factor-name { color: var(--text-primary); font-weight: 600; font-size: 0.95em; margin-bottom: var(--spacing-1); }
 .risk-factor-card .factor-count { color: var(--warn-fg); font-size: 0.85em; font-weight: 500; margin-bottom: var(--spacing-1); }
@@ -746,7 +715,7 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
 .tips-list li, .tests-list li { display: flex; align-items: flex-start; gap: var(--spacing-2-5); padding: var(--spacing-2-5) var(--spacing-3); background: var(--bg-secondary); border-radius: var(--radius-md); margin-bottom: var(--spacing-1-5); font-size: 0.85em; line-height: 1.4; }
 .tips-list li .icon { color: var(--warn-fg); margin-top: var(--spacing-0-5); }
 .tips-list li { color: var(--text-secondary); border-left: 3px solid var(--color-warning-light); }
-.tests-list li .icon { color: var(--chart-purple-light); margin-top: var(--spacing-0-5); }
+.tests-list li .icon { color: var(--text-secondary); margin-top: var(--spacing-0-5); }
 .tests-list li { color: var(--text-secondary); border-left: 3px solid var(--chart-purple-light); }
 
 /* Issue #538: Code Intelligence Scores Section */

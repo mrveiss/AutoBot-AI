@@ -5,14 +5,17 @@
 """The HTTP probes of ``npu_performance_measurement.py``: the NPU Worker and the backend's search API."""
 
 import time
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 import aiohttp
 import numpy as np
 
+from autobot_shared.http_egress_guard import assert_egress_policy
 from autobot_shared.logging_manager import get_llm_logger
 
 logger = get_llm_logger("npu_performance_measurement")
+
+_MADE_UP = "the worker did not confirm that a model computed this answer"
 
 
 class NPUHttpProbes:
@@ -77,6 +80,32 @@ class NPUHttpProbes:
                 "response_time_ms": (time.time() - start_time) * 1000,
             }
 
+    async def _ask_worker(
+        self, session, path: str, body: Any, params: Dict[str, str]
+    ) -> Tuple[Dict[str, Any] | None, str]:
+        """The worker's answer, or None and the reason it is no measurement (#24342).
+
+        The routes take their lists in the body and everything else in the query.
+        """
+        url = f"{self.npu_worker_url}{path}"
+        await assert_egress_policy(url)
+        async with session.post(url, json=body, params=params, allow_redirects=False) as response:
+            if response.status != 200:
+                return None, f"HTTP {response.status}"
+            answer = await response.json()
+        return (answer, "") if answer.get("mock") is False else (None, _MADE_UP)
+
+    async def _ask_for_embeddings(
+        self, session, texts: List[str], optimization_level: str, use_cache: bool = False
+    ) -> Tuple[Dict[str, Any] | None, str]:
+        """``_ask_worker`` for the vectors of *texts*."""
+        params = {
+            "model_name": "nomic-embed-text",
+            "use_cache": str(use_cache).lower(),
+            "optimization_level": optimization_level,
+        }
+        return await self._ask_worker(session, "/embedding/generate", texts, params)
+
     async def _test_single_npu_embedding(
         self,
         session,
@@ -87,31 +116,17 @@ class NPUHttpProbes:
         Helper for _test_npu_embedding_generation (#825).
         """
         start_time = time.time()
-        async with session.post(
-            f"{self.npu_worker_url}/embedding/generate",
-            json={
-                "texts": [text],
-                "model_name": "nomic-embed-text",
-                "use_cache": False,
-                "optimization_level": "speed",
-            },
-        ) as response:
-            if response.status == 200:
-                result = await response.json()
-                elapsed = (time.time() - start_time) * 1000
-                return {
-                    "text": text,
-                    "processing_time_ms": elapsed,
-                    "npu_time_ms": result.get("processing_time_ms", 0),
-                    "device_used": result.get("device", "unknown"),
-                    "embedding_dimension": len(result.get("embeddings", [])),
-                    "success": True,
-                }
-            return {
-                "text": text,
-                "error": f"HTTP {response.status}",
-                "success": False,
-            }
+        result, refusal = await self._ask_for_embeddings(session, [text], "speed")
+        if result is None:
+            return {"text": text, "error": refusal, "success": False}
+        return {
+            "text": text,
+            "processing_time_ms": (time.time() - start_time) * 1000,
+            "npu_time_ms": result.get("processing_time_ms", 0),
+            "device_used": result.get("device", "unknown"),
+            "embedding_dimension": len(next(iter(result.get("embeddings", [])), [])),
+            "success": True,
+        }
 
     async def _test_npu_batch_embedding(
         self,
@@ -124,30 +139,18 @@ class NPUHttpProbes:
         """
         batch_texts = [f"Batch test sentence {i}" for i in range(batch_size)]
         start_time = time.time()
-        async with session.post(
-            f"{self.npu_worker_url}/embedding/generate",
-            json={
-                "texts": batch_texts,
-                "model_name": "nomic-embed-text",
-                "use_cache": False,
-                "optimization_level": "balanced",
-            },
-        ) as response:
-            if response.status == 200:
-                result = await response.json()
-                elapsed = (time.time() - start_time) * 1000
-                return {
-                    "total_time_ms": elapsed,
-                    "npu_time_ms": result.get("processing_time_ms", 0),
-                    "per_text_ms": elapsed / batch_size,
-                    "device_used": result.get("device", "unknown"),
-                    "texts_processed": result.get("texts_processed", 0),
-                    "success": True,
-                }
-            return {
-                "error": f"HTTP {response.status}",
-                "success": False,
-            }
+        result, refusal = await self._ask_for_embeddings(session, batch_texts, "balanced")
+        if result is None:
+            return {"error": refusal, "success": False}
+        elapsed = (time.time() - start_time) * 1000
+        return {
+            "total_time_ms": elapsed,
+            "npu_time_ms": result.get("processing_time_ms", 0),
+            "per_text_ms": elapsed / batch_size,
+            "device_used": result.get("device", "unknown"),
+            "texts_processed": result.get("texts_processed", 0),
+            "success": True,
+        }
 
     async def _test_npu_embedding_generation(self, session: aiohttp.ClientSession) -> Dict[str, Any]:
         """Test NPU Worker embedding generation."""
@@ -223,40 +226,29 @@ class NPUHttpProbes:
         ]
         results = []
 
+        documents = {
+            "document_embeddings": document_embeddings,
+            "document_metadata": [{"text": doc} for doc in test_documents],
+        }
+
         for query in test_queries:
             start_time = time.time()
-            async with session.post(
-                f"{self.npu_worker_url}/search/semantic",
-                json={
-                    "query_text": query,
-                    "document_embeddings": document_embeddings,
-                    "document_metadata": [{"text": doc} for doc in test_documents],
-                    "top_k": 3,
-                    "similarity_threshold": 0.5,
-                },
-            ) as search_response:
-                if search_response.status == 200:
-                    search_result = await search_response.json()
-                    elapsed = (time.time() - start_time) * 1000
-                    results.append(
-                        {
-                            "query": query,
-                            "total_time_ms": elapsed,
-                            "npu_time_ms": search_result.get("processing_time_ms", 0),
-                            "documents_searched": search_result.get("documents_searched", 0),
-                            "results_returned": search_result.get("results_returned", 0),
-                            "device_used": search_result.get("device", "unknown"),
-                            "success": True,
-                        }
-                    )
-                else:
-                    results.append(
-                        {
-                            "query": query,
-                            "error": f"HTTP {search_response.status}",
-                            "success": False,
-                        }
-                    )
+            params = {"query_text": query, "top_k": "3", "similarity_threshold": "0.5"}
+            found, refusal = await self._ask_worker(session, "/search/semantic", documents, params)
+            if found is None:
+                results.append({"query": query, "error": refusal, "success": False})
+                continue
+            results.append(
+                {
+                    "query": query,
+                    "total_time_ms": (time.time() - start_time) * 1000,
+                    "npu_time_ms": found.get("processing_time_ms", 0),
+                    "documents_searched": found.get("documents_searched", 0),
+                    "results_returned": found.get("results_returned", 0),
+                    "device_used": found.get("device", "unknown"),
+                    "success": True,
+                }
+            )
 
         return results
 
@@ -273,34 +265,23 @@ class NPUHttpProbes:
                 "Redis database optimization and management",
             ]
 
-            async with session.post(
-                f"{self.npu_worker_url}/embedding/generate",
-                json={
-                    "texts": test_documents,
-                    "model_name": "nomic-embed-text",
-                    "use_cache": True,
-                    "optimization_level": "balanced",
-                },
-            ) as response:
-                if response.status == 200:
-                    embedding_result = await response.json()
-                    doc_embeddings = embedding_result.get("embeddings", [])
+            embedded, refusal = await self._ask_for_embeddings(session, test_documents, "balanced", use_cache=True)
+            if embedded is None:
+                search_results["error"] = refusal
+                return search_results
 
-                    search_results["search_tests"] = await self._run_semantic_search_queries(
-                        session,
-                        doc_embeddings,
-                        test_documents,
-                    )
-
-                    successful = [r for r in search_results["search_tests"] if r["success"]]
-                    if successful:
-                        times = [r["total_time_ms"] for r in successful]
-                        search_results["performance_metrics"] = {
-                            "avg_search_time_ms": np.mean(times),
-                            "min_search_time_ms": np.min(times),
-                            "max_search_time_ms": np.max(times),
-                            "success_rate": (len(successful) / len(search_results["search_tests"]) * 100),
-                        }
+            search_results["search_tests"] = await self._run_semantic_search_queries(
+                session, embedded.get("embeddings", []), test_documents
+            )
+            successful = [r for r in search_results["search_tests"] if r["success"]]
+            if successful:
+                times = [r["total_time_ms"] for r in successful]
+                search_results["performance_metrics"] = {
+                    "avg_search_time_ms": np.mean(times),
+                    "min_search_time_ms": np.min(times),
+                    "max_search_time_ms": np.max(times),
+                    "success_rate": (len(successful) / len(search_results["search_tests"]) * 100),
+                }
 
         except Exception as e:
             logger.error("NPU semantic search test failed: %s", e)

@@ -5,7 +5,8 @@
 """What a connector notes in Redis about the sources it has read, so that a run reads only what it must.
 
 * The checkpoint (#8146): the sources read since the last run without an error. The next run leaves them
-  out. Each has the version that was read, so a source that changed since then is read again (#24183).
+  out. Each has the version that was read, so a source that changed since then is read again (#24183). A source
+  without a version is marked with the time instead, and left out only for ``UNVERSIONED_MARK_SECONDS`` (#24392).
 * The last-modified time of each source (#12659), by which a connector finds what changed. It is written
   when the source's text is stored: a source whose reading failed is found again by the next run (#24189).
 """
@@ -13,10 +14,13 @@
 from __future__ import annotations
 
 import logging
+import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Dict, Iterator, Mapping
 
+from autobot_shared.env_registry_connectors import UNVERSIONED_MARK_BOUNDS_SECONDS, UNVERSIONED_MARK_DEFAULT_SECONDS
+from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.redis_utils import decode_redis_value
 from knowledge.connectors.models import ChangeInfo, ConnectorConfig
 
@@ -26,6 +30,13 @@ _CHECKPOINT_TTL_SECONDS = 86400
 # Issue #12659: TTL for per-source last-modified timestamps (_store_ts()/_load_ts()).
 _TS_REDIS_TTL_SECONDS = 86400 * 30  # 30 days
 
+# Issue #24392: how long the mark of a source without a version counts. Nothing tells whether it changed.
+UNVERSIONED_MARK_SECONDS = env_int_clamped(
+    "AUTOBOT_CONNECTOR_UNVERSIONED_MARK_SECONDS", UNVERSIONED_MARK_DEFAULT_SECONDS, *UNVERSIONED_MARK_BOUNDS_SECONDS
+)
+#: Starts the stored value of such a mark, before the time it was written. No version holds a NUL.
+_UNVERSIONED = "\x00"
+
 _noted_ts: ContextVar[Dict[str, str] | None] = ContextVar("connector_noted_ts", default=None)
 
 
@@ -34,6 +45,14 @@ def was_read(change: ChangeInfo, checkpoint: Mapping[str, str]) -> bool:
     if change.change_type == "deleted" or change.source_id not in checkpoint:
         return False
     return checkpoint[change.source_id] == (change.version or "")
+
+
+def _counted_version(stored: str) -> str | None:
+    """The version a checkpoint entry still stands for; None for a mark without one that is too old or undated."""
+    if stored and not stored.startswith(_UNVERSIONED):
+        return stored
+    written = stored[len(_UNVERSIONED) :]
+    return "" if written and time.time() - float(written) < UNVERSIONED_MARK_SECONDS else None
 
 
 @contextmanager
@@ -71,13 +90,14 @@ class SyncMarks:
             redis = await get_async_redis_client()
             if redis is None:
                 return
-            await redis.hset(self._checkpoint_key(), source_id, version or "")
+            mark = version or "%s%d" % (_UNVERSIONED, time.time())
+            await redis.hset(self._checkpoint_key(), source_id, mark)
             await redis.expire(self._checkpoint_key(), _CHECKPOINT_TTL_SECONDS)
         except Exception as exc:
             self.logger.warning("checkpoint write failed for %s: %s", source_id, exc)
 
     async def _read_checkpoint(self) -> Dict[str, str]:
-        """The processed sources, each with the version that was read."""
+        """The processed sources that still count, each with the version that was read (``""`` for none)."""
         try:
             from autobot_shared.redis_client import get_async_redis_client
 
@@ -85,7 +105,8 @@ class SyncMarks:
             if redis is None:
                 return {}
             stored = await redis.hgetall(self._checkpoint_key())
-            return {decode_redis_value(k): decode_redis_value(v) for k, v in stored.items()}
+            marks = {decode_redis_value(k): _counted_version(decode_redis_value(v)) for k, v in stored.items()}
+            return {name: version for name, version in marks.items() if version is not None}
         except Exception as exc:
             self.logger.warning("checkpoint read failed: %s", exc)
             return {}

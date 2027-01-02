@@ -27,6 +27,7 @@ from services.kb_cleanup_proposals import BLOCKING_STATUSES
 from testkit.approval_chain import approval_chain  # noqa: F401 -- fixture
 from testkit.fake_approval_session import ApprovalClaimSession, apply_update_claim
 from testkit.fake_async_session import FakeAsyncSession
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 from testkit.fake_result import FakeResult
 
 _ARMOUR = "-----{} PRIVATE " + "KEY-----"

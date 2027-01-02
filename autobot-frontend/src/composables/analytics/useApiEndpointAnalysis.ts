@@ -12,6 +12,7 @@
  * single useFetchEndpoint instance (Issue #5208).
  */
 
+import { computed } from 'vue'
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
 import { runTimed } from '@/composables/api/useTimedNotify'
 import type {
@@ -42,7 +43,7 @@ export function useApiEndpointAnalysis(deps: UseCodeIntelAnalysisDeps) {
   )
 
   // Silent cached load — callers read endpoint.data reactively.
-  const loadApiEndpointAnalysis = () => endpoint.load()
+  const loadApiEndpointAnalysis = () => endpoint.loadOutcome()
 
   // User-initiated coverage refresh — identical endpoint, adds a timed
   // success/error toast with coverage metrics.
@@ -80,6 +81,26 @@ export function useApiEndpointAnalysis(deps: UseCodeIntelAnalysisDeps) {
       },
     )
 
+  // #24631: the GET answers from the server's cache, so a refresh rebuilds that first.
+  let rescanStarted = 0
+  const rescan = useFetchEndpoint<{ status: string }, true>(
+    {
+      path: '/api/analytics/codebase/refresh-endpoint-cache',
+      method: 'POST',
+      scopeToSource: true,
+      requireSource: true,
+      pickData: () => true,
+      onError: (error) => notify(t('analytics.codebase.notify.apiAnalysisFailed', { error, time: Date.now() - rescanStarted }), 'error'),
+      label: 'Endpoint cache refresh',
+    },
+    { withSourceId },
+  )
+  const afterRescan = async <T>(read: () => Promise<T>) => {
+    rescanStarted = Date.now()
+    const outcome = await rescan.loadOutcome()
+    return outcome.ok ? read() : outcome
+  }
+
   const getCoverageClass = (percentage: number): string => {
     if (!percentage || percentage < 50) return 'critical'
     if (percentage < 75) return 'warning'
@@ -89,10 +110,10 @@ export function useApiEndpointAnalysis(deps: UseCodeIntelAnalysisDeps) {
 
   return {
     apiEndpointAnalysis: endpoint.data,
-    loadingApiEndpoints: endpoint.loading,
-    apiEndpointsError: endpoint.error,
-    loadApiEndpointAnalysis,
-    getApiEndpointCoverage,
+    loadingApiEndpoints: computed(() => rescan.loading.value || endpoint.loading.value),
+    apiEndpointsError: computed(() => rescan.error.value || endpoint.error.value),
+    loadApiEndpointAnalysis: () => afterRescan(loadApiEndpointAnalysis),
+    getApiEndpointCoverage: () => afterRescan(getApiEndpointCoverage),
     getCoverageClass,
   }
 }

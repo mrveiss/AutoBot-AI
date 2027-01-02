@@ -122,7 +122,7 @@ async def add_tags_to_fact(
             "fact_id": fact_id,
             "tags": result["tags"],
             "added_count": len(result["tags_added"]),
-            "message": "Tags added successfully",
+            "message": result["message"] if result.get("search_stale") else "Tags added successfully",
         }
     else:
         _raise_fact_error(result.get("message", "Unknown error"))
@@ -176,7 +176,7 @@ async def remove_tags_from_fact(
             "fact_id": fact_id,
             "tags": result["tags"],
             "removed_count": len(result["tags_removed"]),
-            "message": "Tags removed successfully",
+            "message": result["message"] if result.get("search_stale") else "Tags removed successfully",
         }
     else:
         _raise_fact_error(result.get("message", "Unknown error"))

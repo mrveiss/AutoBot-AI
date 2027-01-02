@@ -184,12 +184,10 @@ class TestGetDocumentOverview:
         assert offsets[0] == 0 and len(offsets) == 1 + sections // 2 + 1
 
     @pytest.mark.asyncio
-    async def test_overview_error_returns_empty(self, service, mock_chromadb):
+    async def test_overview_read_failure_raises(self, service, mock_chromadb):
         mock_chromadb.get_collection.side_effect = Exception("DB down")
-        doc_id = uuid4()
-        overview = await service.get_document_overview(doc_id)
-        assert overview["document_summary"] is None
-        assert overview["section_summaries"] == []
+        with pytest.raises(Exception, match="DB down"):
+            await service.get_document_overview(uuid4())
 
 
 # --- Drill Down ---
@@ -237,8 +235,8 @@ class TestDrillDown:
     @pytest.mark.asyncio
     async def test_drill_down_error(self, service, mock_chromadb):
         mock_chromadb.get_collection.side_effect = Exception("fail")
-        result = await service.drill_down(uuid4())
-        assert result["summary"] is None
+        with pytest.raises(Exception, match="fail"):
+            await service.drill_down(uuid4())
 
 
 # --- Result Formatting ---

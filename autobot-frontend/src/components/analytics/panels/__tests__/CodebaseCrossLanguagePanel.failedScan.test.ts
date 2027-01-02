@@ -31,7 +31,7 @@ const panel = (props: { loading: boolean; error: string; analysis: typeof analys
 describe('CodebaseCrossLanguagePanel with a failed scan (#22612)', () => {
   it('shows the error and the earlier results', () => {
     const wrapper = panel({ loading: false, error: 'scan failed', analysis })
-    expect(wrapper.find('.error-state').text()).toContain('scan failed')
+    expect(wrapper.find('[data-testid="section-failed"]').text()).toContain('scan failed')
     expect(wrapper.find('.summary-cards').exists()).toBe(true)
   })
 
@@ -52,23 +52,24 @@ describe('CodebaseCrossLanguagePanel with a failed scan (#22612)', () => {
     expect(complete.find('.unread-section').exists()).toBe(false)
   })
 
-  it('only reads again on the refresh icon; Retry alone asks for a retry', async () => {
+  it('only reads again on Refresh; Retry alone asks for a retry', async () => {
     const wrapper = panel({ loading: false, error: 'scan failed', analysis })
-    await wrapper.find('.refresh-btn').trigger('click')
+    await wrapper.find('.section-refresh-btn').trigger('click')
     expect(wrapper.emitted('read-again')).toHaveLength(1)
     expect(wrapper.emitted('refresh')).toBeUndefined()
-    await wrapper.find('.error-state button').trigger('click')
+    await wrapper.find('[data-testid="section-retry"]').trigger('click')
     expect(wrapper.emitted('refresh')).toHaveLength(1)
   })
 
-  it('shows only the running state while a scan runs', () => {
+  it('keeps the earlier results while a scan runs', () => {
     const wrapper = panel({ loading: true, error: '', analysis })
-    expect(wrapper.find('.loading-state').exists()).toBe(true)
-    expect(wrapper.find('.summary-cards').exists()).toBe(false)
+    expect(wrapper.find('.summary-cards').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="section-loading"]').exists()).toBe(false)
   })
 
   it('does not call a failed first scan "no data"', () => {
     const wrapper = panel({ loading: false, error: 'scan failed', analysis: null })
-    expect(wrapper.findComponent({ name: 'EmptyState' }).exists()).toBe(false)
+    expect(wrapper.find('[data-testid="section-failed"]').exists()).toBe(true)
+    expect(wrapper.html()).not.toContain(en.analytics.codebase.crossLanguage.noData)
   })
 })

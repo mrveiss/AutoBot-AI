@@ -275,6 +275,34 @@ async def deactivate_organization(
         )
 
 
+@router.post(
+    "/{org_id}/activate",
+    response_model=OrganizationResponse,
+    summary="Activate organization",
+    description="Turn a deactivated organization on again. Sign-ins ended by the deactivation stay ended.",
+    dependencies=[
+        Depends(user_management_route_marker),
+        Depends(require_platform_admin),
+    ],
+)
+async def activate_organization(
+    org_id: uuid.UUID,
+    org_service: OrganizationService = Depends(get_organization_service),
+):
+    """The other half of ``/deactivate``, refused and answered the same way (#24094)."""
+    try:
+        await org_service.activate_organization(org_id)
+        await commit_or_503(org_service.session)  # a failed membership-epoch bump is answered too (#20443)
+        org = await org_service.get_organization(org_id)
+        return _org_to_response(org)
+
+    except OrganizationNotFoundError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Organization {org_id} not found",
+        )
+
+
 # -------------------------------------------------------------------------
 # Statistics Endpoint
 # -------------------------------------------------------------------------

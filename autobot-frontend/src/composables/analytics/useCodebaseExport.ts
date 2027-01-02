@@ -183,7 +183,7 @@ export function useCodebaseExport(deps: {
     }
 
     // Build filename from section type
-    const nameMap: Record<SectionType, string> = {
+    const nameMap: Partial<Record<SectionType, string>> = { // one not named here is its own file name
       'bug-prediction': 'bug-prediction', 'code-smells': 'code-smells',
       'problems': 'problems-report', 'duplicates': 'duplicate-analysis',
       'declarations': 'declarations', 'api-endpoints': 'api-endpoints',
@@ -193,7 +193,7 @@ export function useCodebaseExport(deps: {
       'hardcodes': 'hardcoded-values', 'code-findings': 'code-intelligence-findings',
       'dependencies': 'dependencies', 'change-impact': 'change-impact',
     }
-    const baseName = ownValue(nameMap, section, section)
+    const baseName = ownValue(nameMap, section, section) ?? section
     const ext = format === 'json' ? '.json' : '.md'
     const filename = `${baseName}-${timestamp}${ext}`
 

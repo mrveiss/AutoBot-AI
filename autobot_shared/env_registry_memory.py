@@ -219,6 +219,32 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_KB_QUALITY_RETRY_SECONDS",
+        type=int,
+        default=30,
+        description=(
+            "Seconds the knowledge quality figures stay unavailable after a computation failed, before it is tried "
+            "again (knowledge/quality_figures.py); 0 tries on every request."
+        ),
+        component="knowledge",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KB_QUALITY_TTL_SECONDS",
+        type=int,
+        default=300,
+        description=(
+            "Seconds the knowledge quality score and warnings count are kept before they are computed again "
+            "(knowledge/quality_figures.py); 0 computes them on every request."
+        ),
+        component="knowledge",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_FACT_AGGREGATE_TTL_SECONDS",
         type=int,
         default=30,

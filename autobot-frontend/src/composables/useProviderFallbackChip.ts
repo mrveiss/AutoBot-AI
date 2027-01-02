@@ -57,6 +57,8 @@ export interface UseProviderFallbackChipReturn {
 export function useProviderFallbackChip(): UseProviderFallbackChipReturn {
   const { subscribeToFallbackEvents } = useProviderFallbackApi()
 
+  // No resync listener (#24556): a chip marks the message a fallback answered when it happened. The
+  // status route does not say which message that was, so there is nothing to read the chips back from.
   function start(resolve: ResolveTargetMessageId): () => void {
     return subscribeToFallbackEvents((payload: ProviderFallbackPayload) => {
       // No model switch happened for a caller-credential failure, so there is nothing to chip (#22265).

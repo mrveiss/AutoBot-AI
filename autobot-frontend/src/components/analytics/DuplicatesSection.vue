@@ -1,24 +1,20 @@
 <template>
   <div class="duplicates-section analytics-section plain-section">
-    <h3>
-      <Icon name="copy" /> {{ $t('analytics.duplicates.title') }}
-      <span v-if="duplicates && duplicates.length > 0" class="total-count">
-        ({{ totalCount.toLocaleString() }} {{ $t('analytics.duplicates.clusters') }})
-      </span>
-      <div v-if="duplicates && duplicates.length > 0" class="section-export-buttons">
-        <button @click="emit('export', 'md')" class="export-btn" :title="$t('analytics.codebase.actions.exportMarkdown')">
-          <Icon name="file-alt" /> MD
-        </button>
-        <button @click="emit('export', 'json')" class="export-btn" :title="$t('analytics.codebase.actions.exportJson')">
-          <Icon name="file-code" /> JSON
-        </button>
-      </div>
-    </h3>
-    <div v-if="loading" class="section-loading">
-      <Icon name="spinner" class="animate-spin" />
-      <span>{{ $t('analytics.codebase.actions.loading') }}</span>
-    </div>
-    <div v-else-if="duplicates && duplicates.length > 0" class="section-content">
+    <AnalyticsSectionHeader
+      icon="copy"
+      :title="$t('analytics.duplicates.title')"
+      :count="duplicates?.length ? `(${totalCount.toLocaleString()} ${$t('analytics.duplicates.clusters')})` : ''"
+      :loading="loading"
+      :export-reason="duplicates?.length ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
+      @refresh="emit('refresh')"
+      @export="(fmt) => emit('export', fmt)"
+    >
+      <template #actions>
+        <SectionButton class="section-scan-btn" icon="search" :label="$t('analytics.codebase.sectionHeader.newScan')" :disabled="loading" @click="emit('scan')" />
+      </template>
+    </AnalyticsSectionHeader>
+    <SectionStatus v-if="loading" loading :has-content="!!duplicates?.length" />
+    <div v-if="duplicates && duplicates.length > 0" class="section-content">
       <StaleResultNotice kind="duplicates" />
       <!-- Similarity Summary Cards -->
       <div class="summary-cards">
@@ -103,12 +99,16 @@
     </div>
     <!-- #17983: a failed or never-run scan is not "no duplicates found" -->
     <EmptyState
-      v-else-if="scanState === 'failed'"
+      v-else-if="!loading && scanState === 'failed'"
       icon="exclamation-triangle"
       :message="$t('analytics.duplicates.scanFailed')"
-    />
+    >
+      <template #actions>
+        <BaseButton variant="link" size="sm" @click="emit('refresh')">{{ $t('analytics.codebase.actions.retry') }}</BaseButton>
+      </template>
+    </EmptyState>
     <EmptyState
-      v-else-if="scanState === 'not_scanned'"
+      v-else-if="!loading && scanState === 'not_scanned'"
       icon="search"
       :message="$t('analytics.duplicates.notScanned')"
     />
@@ -118,7 +118,6 @@
       <EmptyState
         icon="check-circle"
         :message="$t('analytics.duplicates.emptyMessage')"
-        variant="success"
       />
     </template>
   </div>
@@ -138,12 +137,15 @@
  */
 
 import Icon from '@/components/ui/Icon.vue'
-import { useShowMore } from '@autobot/ui'
+import { BaseButton, useShowMore } from '@autobot/ui'
 import TruncationNotice from './TruncationNotice.vue'
 import StaleResultNotice from './StaleResultNotice.vue'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import EmptyState from '@/components/ui/EmptyState.vue'
+import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
+import SectionStatus from '@/components/analytics/SectionStatus.vue'
+import SectionButton from '@/components/analytics/SectionButton.vue'
 import type { DuplicateScanState } from '@/composables/analytics/duplicatePayload'
 import { useAggregationMemo } from '@/composables/useComputedMemo'
 import { useExpansion } from '@/composables/useExpansion'
@@ -183,6 +185,8 @@ const PAGE_SIZE = 20
 const { visible, shown, showMore } = useShowMore(PAGE_SIZE, () => props.duplicates)
 const emit = defineEmits<{
   export: [format: 'md' | 'json']
+  refresh: []
+  scan: []
 }>()
 
 const groupExpansion = useExpansion<string>()
@@ -219,9 +223,4 @@ const formatSimilarityGroup = (similarity: string): string => {
 <style scoped src="@/components/analytics/styles/analysis-panel-shared.css"></style>
 
 <style scoped>
-/** Issue #704: Migrated to design tokens */
-
-.section-loading .icon {
-  color: var(--info-fg);
-}
 </style>

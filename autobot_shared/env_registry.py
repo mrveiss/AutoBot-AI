@@ -30,6 +30,7 @@ from autobot_shared import (  # noqa: F401
     env_registry_chat_lease,
     env_registry_code_execution,
     env_registry_config_overrides,
+    env_registry_connectors,
     env_registry_credentials,
     env_registry_deployment,
     env_registry_embedding,
@@ -167,8 +168,6 @@ register_env_var(
         component="system",
     )
 )
-
-# --- auth: env_registry_security.py ---
 
 # --- kb (knowledge base) ----------------------------------------------------
 

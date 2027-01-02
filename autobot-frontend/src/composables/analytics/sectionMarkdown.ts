@@ -23,6 +23,7 @@ import type {
 } from '@/composables/analytics/codeIntelTypes'
 import type { SmellsExport } from '@/composables/analytics/codeSmellSummary'
 import type { CodeFindingsExport, DependencyExport, ImpactRun, IntelligenceScoresExport } from './resultExports'
+import { pageSectionGenerators, type PageSectionDataMap } from './sectionMarkdownPage'
 import { generateCodeFindingsMd, generateDependenciesMd, generateImpactMd, generateScoresMd } from './sectionMarkdownResults'
 
 export type SectionType = keyof SectionDataMap
@@ -69,7 +70,7 @@ interface EnvExportData {
  * What each section's export reads: the same value the section's panel renders
  * (`CodebaseAnalytics.vue` wires each `sectionData` ref to the panel's source).
  */
-export interface SectionDataMap {
+export interface SectionDataMap extends PageSectionDataMap {
   'bug-prediction': BugPredictionResult
   'code-smells': SmellsExport
   'problems': Problem[]
@@ -97,7 +98,8 @@ function _mdHeader(section: SectionType): string {
 
 function _generateBugPredictionMd(bp: SectionDataMap['bug-prediction']): string {
   let md = `## Summary\n\n`
-  md += `- **Total Files Analyzed:** ${bp.total_files || 0}\n`
+  md += `- **Total Files Analyzed:** ${bp.analyzed_files || 0}\n`
+  if (bp.partial) md += `- **Matching Files Not Analyzed:** ${bp.total_files - bp.analyzed_files}\n`
   md += `- **High Risk Files:** ${bp.high_risk_count || 0}\n\n`
   if (bp.files && bp.files.length > 0) {
     md += `## Files by Risk\n\n| File | Risk Score | Risk Level |\n|------|------------|------------|\n`
@@ -386,6 +388,7 @@ const sectionGenerators: { [S in SectionType]: (data: SectionDataMap[S]) => stri
   'change-impact': generateImpactMd,
   'ownership': _generateOwnershipMd,
   'hardcodes': _generateHardcodesMd,
+  ...pageSectionGenerators,
 }
 
 /**

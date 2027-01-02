@@ -59,6 +59,11 @@ const chartSeries = computed(() => [
   }
 ])
 
+/** One step of the scale: tiles of *from* to *to* uses in *color*. */
+function usageRange(from: number, to: number, color: string) {
+  return { from, to, color, foreColor: getCssVar('--text-primary', '#e2e8f0') }
+}
+
 // Issue #704: Using design tokens with fallbacks for SSR compatibility
 const chartOptions = computed<ApexOptions>(() => ({
   chart: {
@@ -67,29 +72,18 @@ const chartOptions = computed<ApexOptions>(() => ({
   legend: {
     show: false
   },
-  colors: [
-    getCssVar('--chart-blue', '#3b82f6'),
-    getCssVar('--color-success', '#10b981'),
-    getCssVar('--color-warning', '#f59e0b'),
-    getCssVar('--chart-purple', '#8b5cf6'),
-    getCssVar('--chart-cyan', '#06b6d4'),
-    getCssVar('--chart-pink', '#ec4899'),
-    getCssVar('--chart-orange', '#f97316'),
-    getCssVar('--chart-lime', '#84cc16'),
-    getCssVar('--chart-indigo', '#6366f1'),
-    getCssVar('--chart-teal', '#14b8a6')
-  ],
+  // The design's tints, each made to carry the text colour: the status fills left white words at 2.4:1 (#24014)
+  colors: [getCssVar('--surface2', '#1e293b')],
+  stroke: { width: 1, colors: [getCssVar('--border-strong', '#475569')] },
   plotOptions: {
     treemap: {
-      distributed: true,
-      enableShades: true,
-      shadeIntensity: 0.3,
+      enableShades: false,
       colorScale: {
         ranges: [
-          { from: 0, to: 10, color: getCssVar('--chart-blue', '#3b82f6') },
-          { from: 11, to: 25, color: getCssVar('--color-success', '#10b981') },
-          { from: 26, to: 50, color: getCssVar('--color-warning', '#f59e0b') },
-          { from: 51, to: 100, color: getCssVar('--color-error', '#ef4444') }
+          usageRange(0, 10, getCssVar('--surface2', '#1e293b')),
+          usageRange(11, 25, getCssVar('--i1t', '#1e293b')),
+          usageRange(26, 50, getCssVar('--i2t', '#1e293b')),
+          usageRange(51, Number.MAX_SAFE_INTEGER, getCssVar('--i3t', '#1e293b'))
         ]
       }
     }
@@ -98,8 +92,10 @@ const chartOptions = computed<ApexOptions>(() => ({
     enabled: true,
     style: {
       fontSize: '12px',
-      fontWeight: 600
+      fontWeight: 600,
+      colors: [getCssVar('--text-primary', '#e2e8f0')]
     },
+    background: { enabled: false },
     formatter: (text: string | number | (string | number)[], op?: ApexFormatterOpts) => {
       // apexcharts 5.14 dropped the `[key: string]: any` index signature from
       // ApexFormatterOpts; the treemap data-point `value` is still provided at

@@ -5,51 +5,20 @@
 <!-- Issue #1469: Extracted from CodebaseAnalytics.vue — API Endpoint Coverage section (#527) -->
 <template>
   <div class="api-endpoints-section analytics-section">
-    <h3>
-      <Icon name="plug" /> {{ $t('analytics.codebase.apiCoverage.title') }}
-      <span v-if="analysis" class="total-count">
-        ({{ $t('analytics.codebase.shared.coveragePercent', { percent: analysis.coverage_percentage?.toFixed(1) || 0 }) }})
-      </span>
-      <button
-        @click="emit('refresh')"
-        :disabled="loading"
-        class="refresh-btn"
-        style="margin-left: 10px;"
-      >
-        <i :class="loading ? 'fas fa-spinner fa-spin' : 'fas fa-sync-alt'"></i>
-      </button>
-      <div class="section-export-buttons">
-        <button
-          @click="emit('export', 'md')"
-          class="export-btn"
-          :title="$t('analytics.codebase.actions.exportMarkdown')"
-          :disabled="!analysis"
-        >
-          <Icon name="file-alt" /> MD
-        </button>
-        <button
-          @click="emit('export', 'json')"
-          class="export-btn"
-          :title="$t('analytics.codebase.actions.exportJson')"
-          :disabled="!analysis"
-        >
-          <Icon name="file-code" /> JSON
-        </button>
-      </div>
-    </h3>
+    <AnalyticsSectionHeader
+      icon="plug"
+      :title="$t('analytics.codebase.apiCoverage.title')"
+      :count="analysis ? `(${$t('analytics.codebase.shared.coveragePercent', { percent: analysis.coverage_percentage?.toFixed(1) || 0 })})` : ''"
+      :loading="loading"
+      :refresh-reason="blockedReason"
+      :export-reason="analysis ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
+      @refresh="emit('refresh')"
+      @export="(fmt) => emit('export', fmt)"
+    />
 
-    <div v-if="loading" class="loading-state">
-      <Icon name="spinner" :spin="true" /> {{ $t('analytics.codebase.apiCoverage.scanning') }}
-    </div>
+    <SectionStatus v-if="loading || error" :loading="loading" :error="error" :has-content="!!analysis" @retry="emit('refresh')" />
 
-    <div v-else-if="error" class="error-state">
-      <Icon name="exclamation-triangle" /> {{ error }}
-      <button @click="emit('refresh')" class="btn-link">
-        {{ $t('analytics.codebase.actions.retry') }}
-      </button>
-    </div>
-
-    <div v-else-if="analysis">
+    <div v-if="analysis">
       <div class="summary-cards">
         <div class="summary-card total">
           <div class="summary-value">{{ analysis.backend_endpoints || 0 }}</div>
@@ -219,7 +188,7 @@
     </div>
 
     <EmptyState
-      v-else
+      v-else-if="!loading && !error"
       icon="plug"
       :message="$t('analytics.codebase.apiCoverage.noData')"
     />
@@ -228,6 +197,8 @@
 
 <script setup lang="ts">
 import EmptyState from '@/components/ui/EmptyState.vue'
+import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
+import SectionStatus from '@/components/analytics/SectionStatus.vue'
 import { useShowMore } from '@autobot/ui'
 import TruncationNotice from '../TruncationNotice.vue'
 import { useExpansion } from '@/composables/useExpansion'
@@ -268,6 +239,8 @@ const props = defineProps<{
   analysis: ApiEndpointAnalysisResult | null
   loading: boolean
   error: string | null
+  /** Why it cannot be read (no source); empty when it can. */
+  blockedReason?: string
 }>()
 
 // #12741: a capped list is expandable; the notice below it is the control.
@@ -304,20 +277,6 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
   border-radius: var(--radius-xl);
   border: 1px solid var(--border-default);
   contain: layout style;}
-
-.api-endpoints-section h3 {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-  margin: var(--spacing-0) var(--spacing-0) var(--spacing-5) var(--spacing-0);
-  color: var(--text-secondary);
-  font-size: 1.1rem;
-  font-weight: 600;
-}
-
-.api-endpoints-section h3 i {
-  color: var(--chart-blue);
-}
 
 /* Coverage Bar */
 .coverage-bar-container {

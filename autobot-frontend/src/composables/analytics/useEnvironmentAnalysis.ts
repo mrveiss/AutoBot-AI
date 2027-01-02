@@ -139,6 +139,7 @@ export function useEnvironmentAnalysis(
 
     const queryExtras: Record<string, string> = {
       path: rootPath.value,
+      refresh: 'true', // #24631: ask for a current answer, not the server's cached one
     }
     if (useAiFiltering.value) {
       queryExtras['use_llm_filter'] = 'true'
@@ -148,7 +149,7 @@ export function useEnvironmentAnalysis(
       queryExtras['filter_priority'] = aiFilteringPriority.value
     }
 
-    await endpoint.load(queryExtras)
+    return endpoint.loadOutcome(queryExtras)
   }
 
   return {
@@ -162,5 +163,6 @@ export function useEnvironmentAnalysis(
     aiFilteringPriority,
     llmFilteringResult,
     loadEnvironmentAnalysis,
+    canRunEnvironmentAnalysis: computed(() => Boolean(rootPath.value && deps.sourceIdQuery.value.source_id)),
   }
 }

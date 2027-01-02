@@ -19,8 +19,8 @@ import HardcodesSection from '../HardcodesSection.vue'
 
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
 const EmptyState = {
-  props: ['message'],
-  template: '<div class="empty-state">{{ message }}</div>',
+  props: ['message', 'description'],
+  template: '<div class="empty-state">{{ message }}{{ description }}</div>',
 }
 const mountIt = (comp: object, props: Record<string, unknown>) =>
   mount(comp as never, { props, global: { plugins: [i18n], stubs: { EmptyState } } })

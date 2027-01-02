@@ -33,6 +33,24 @@ describe("ds-z-index-literal (#19907)", () => {
     expect(found.every((d) => d.severity === "block")).toBe(true);
   });
 
+  it("TRIPS on a value on the next line and behind a comment", async () => {
+    const file = await scratch("split.vue", ".a {\n  z-index:\n    5;\n}\n/* on top */ .b { z-index: 6; }");
+    expect((await rule.check(file)).map((d) => d.line)).toEqual([2, 5]);
+  });
+
+  it("TRIPS on a number behind a double quote that closes no style attribute", async () => {
+    const file = await scratch(
+      "quoted.vue",
+      ['const a = `z-index: ${top ? "10" : "1"}`', 'const b = "z-index: " + "12"'].join("\n"),
+    );
+    expect((await rule.check(file)).map((d) => d.line)).toEqual([1, 2]);
+  });
+
+  it("PASSES on a style attribute with a token, whatever the text after it says", async () => {
+    const file = await scratch("attr.vue", '<p style="z-index: var(--z-modal)">\n  12\n</p>');
+    expect(await rule.check(file)).toEqual([]);
+  });
+
   it("PASSES on tokens, keywords and look-alike names", async () => {
     const file = await scratch(
       "b.css",
@@ -43,7 +61,7 @@ describe("ds-z-index-literal (#19907)", () => {
         "  --z-10: 10;",
         ".d { max-z-index: 4; }",
         "/* z-index: 5 is documented here */",
-        " * z-index: 6",
+        "/**\n * z-index: 6\n */",
       ].join("\n"),
     );
     expect(await rule.check(file)).toEqual([]);

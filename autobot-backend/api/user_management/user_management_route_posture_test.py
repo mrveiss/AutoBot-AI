@@ -107,6 +107,7 @@ _EXPECTED_POSTURE = {
     ("PATCH", "/user-management/organizations/{org_id}"): _ADMIN,
     ("DELETE", "/user-management/organizations/{org_id}"): _ADMIN,
     ("POST", "/user-management/organizations/{org_id}/deactivate"): _ADMIN,
+    ("POST", "/user-management/organizations/{org_id}/activate"): _ADMIN,  # #24094
     ("GET", "/user-management/organizations/{org_id}/stats"): _AUTHENTICATED,
 }
 

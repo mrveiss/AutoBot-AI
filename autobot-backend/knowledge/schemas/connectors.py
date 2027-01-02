@@ -158,6 +158,7 @@ class ConnectorHistoryEntry(BaseModel):
     deleted: int | None = None
     # Issue #8149: was scalar error count; now structured list.
     errors: List[str] | int | None = None
+    warnings: List[str] | None = None  # #24337: absent on entries stored before it
     duration_seconds: float | None = None
     sources_total: int | None = None
     sources_done: int | None = None
