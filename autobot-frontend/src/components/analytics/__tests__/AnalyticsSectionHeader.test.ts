@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import en from '@/i18n/locales/en.json'
+import { RESULT_TIMES_KEY, type ResultKey } from '@/composables/analytics/resultTimes'
 import AnalyticsSectionHeader from '../AnalyticsSectionHeader.vue'
 
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
@@ -75,5 +76,22 @@ describe('AnalyticsSectionHeader', () => {
     expect(w.find('[data-testid="result-time"]').exists()).toBe(false)
     expect(w.text()).toContain('A newer run is going.')
     expect(w.find('[data-testid="section-retry"]').exists()).toBe(false)
+  })
+  it('names no time when one of several lists has rows without a known time (#20491)', () => {
+    const resultText = (untimed: boolean) =>
+      mount(AnalyticsSectionHeader, {
+        props: { icon: 'bug', title: 'Title', resultOf: ['security_findings', 'redis_findings'] },
+        global: {
+          plugins: [i18n],
+          stubs: { Icon: true },
+          provide: {
+            [RESULT_TIMES_KEY as symbol]: (key: ResultKey) =>
+              key === 'redis_findings' ? { untimed } : { completedAt: '2027-01-02T13:05:00Z' },
+          },
+        },
+      }).find('[data-testid="result-time"]')
+
+    expect(resultText(false).text()).toContain('Result of ')
+    expect(resultText(true).exists()).toBe(false)
   })
 })

@@ -99,6 +99,7 @@ function analysisEntries({ intel, callGraph }: CodebaseLastResultsDeps): LastRes
     {
       section: 'call_graph',
       current: () => callGraph.data.value,
+      beside: () => callGraph.orphaned.value,
       busy: () => callGraph.loading.value,
       apply: (result) => {
         if (!result.call_graph) return

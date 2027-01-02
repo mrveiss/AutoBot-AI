@@ -21,4 +21,5 @@
 /* A note about the result, not a failure */
 .section-status-compact--note {
   border-color: var(--info-fg);
+  color: var(--info-fg);
 }

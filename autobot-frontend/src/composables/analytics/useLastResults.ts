@@ -8,7 +8,8 @@
  *
  * Reads the last finished result of each section and hands it to the section. Nothing is scanned.
  * A stored answer is applied only for the chosen source and while the section is idle. It goes into
- * an empty section, over a stored result, or over one this page produced when it finished later.
+ * an empty section or over a stored result. A value this page produced stays, unless the section is
+ * asked for by name.
  */
 
 import { getCurrentScope, onScopeDispose, ref, shallowRef, watch } from 'vue'
@@ -25,6 +26,8 @@ export interface LastResultEntry {
   apply: (result: Record<string, unknown>, force?: boolean) => void
   /** What the section holds now; a change means a newer result arrived. */
   current: () => unknown
+  /** Rows the section shows beside that value; they count as content. */
+  beside?: () => unknown
   /** The section is loading or a run is going. */
   busy: () => boolean
 }
@@ -48,18 +51,20 @@ function isEmpty(value: unknown): boolean {
 
 const holdsRows = (value: unknown) => Array.isArray(value) && value.length > 0
 
-/** What was said per section, and when a value arrived from somewhere other than a stored answer. */
+const isBlank = (entry: LastResultEntry) => isEmpty(entry.current()) && !holdsRows(entry.beside?.())
+
+/** What was said per section, and which sections hold a value that did not come from a stored answer. */
 function sectionMemory(entries: LastResultEntry[]) {
   const said = shallowRef<Partial<Record<AnalysisSection, Said>>>({})
-  const ownSince = new Map<AnalysisSection, number>()
+  const own = new Set<AnalysisSection>()
   let applying = false
   for (const entry of entries) {
-    const remember = (value: unknown) => {
+    const remember = () => {
       if (applying) return
-      if (isEmpty(value)) ownSince.delete(entry.section)
-      else ownSince.set(entry.section, Date.now())
+      if (isBlank(entry)) own.delete(entry.section)
+      else own.add(entry.section)
     }
-    watch(() => entry.current(), remember, { flush: 'sync' })
+    watch([() => entry.current(), () => entry.beside?.()], remember, { flush: 'sync' })
   }
   const say = (section: AnalysisSection, value?: Said) => {
     said.value = { ...said.value, [section]: value }
@@ -69,9 +74,12 @@ function sectionMemory(entries: LastResultEntry[]) {
     const before = said.value[section]
     say(section, { ...(before && before.held === held ? before : {}), ...flags, held })
   }
-  const mayReplace = (section: AnalysisSection, completedAt?: string | null) => {
-    const since = ownSince.get(section)
-    return since === undefined || Date.parse(completedAt || '') > since
+  const mayReplace = (section: AnalysisSection) => !own.has(section)
+  /** Nothing is stored now: the time of a stored result that is still shown stays. */
+  const keepTime = (section: AnalysisSection, held: unknown) => {
+    const before = said.value[section]
+    const timed = before?.held === held && before?.completedAt
+    say(section, timed ? { completedAt: before.completedAt, stale: before.stale, held } : undefined)
   }
   function apply(entry: LastResultEntry, answer: LastAnswer, force: boolean): void {
     const held = entry.current()
@@ -83,24 +91,24 @@ function sectionMemory(entries: LastResultEntry[]) {
     }
     const now = entry.current()
     if (now === held) return
-    ownSince.delete(entry.section)
+    own.delete(entry.section)
     say(entry.section, { completedAt: answer.completed_at, stale: answer.stale, held: now })
   }
   function take(entry: LastResultEntry, answer: LastAnswer, force: boolean): void {
     const { section } = entry
     const held = entry.current()
-    const replaces = force || mayReplace(section, answer.completed_at)
+    const replaces = force || mayReplace(section)
     if (answer.status === 'success' && answer.result) {
       if (replaces) apply(entry, answer, force)
     } else if (answer.status === 'too_large') {
-      if (replaces) add(section, held, { tooLarge: true, overShown: !isEmpty(held) })
+      if (replaces) add(section, held, { tooLarge: true, overShown: !isBlank(entry) })
     } else {
-      say(section)
+      keepTime(section, held)
     }
   }
   const forget = () => {
     said.value = {}
-    ownSince.clear()
+    own.clear()
   }
   return { said, add, take, forget }
 }

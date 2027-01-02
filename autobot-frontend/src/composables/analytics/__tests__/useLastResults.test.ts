@@ -8,11 +8,16 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { effectScope, nextTick, ref } from 'vue'
-import { flushPromises } from '@vue/test-utils'
+import { defineComponent, effectScope, nextTick, ref } from 'vue'
+import { flushPromises, mount } from '@vue/test-utils'
 import apiClient from '@/utils/ApiClient'
 import { useLastResults, type LastResultEntry } from '../useLastResults'
-import { lastResultEntries, READ_ELSEWHERE, type CodebaseLastResultsDeps } from '../useCodebaseLastResults'
+import {
+  lastResultEntries,
+  READ_ELSEWHERE,
+  useCodebaseLastResults,
+  type CodebaseLastResultsDeps,
+} from '../useCodebaseLastResults'
 
 vi.mock('@/utils/ApiClient', () => ({ default: { call: vi.fn() } }))
 
@@ -85,18 +90,25 @@ describe('useLastResults (#20491)', () => {
     expect(results.time('ownership')?.completedAt).toBeUndefined()
   })
 
-  it('replaces it with a result that finished later, or when asked by name', async () => {
+  it('keeps it on "Refresh All" and replaces it when asked by name', async () => {
     const { data, results } = setup()
     await flushPromises()
     data.value = { value: 'from this page' }
     call.mockResolvedValue(answer({ completed_at: '2999-01-01T00:00:00Z' }))
     await results.load()
-    expect(data.value).toEqual({ value: 'stored' })
+    expect(data.value).toEqual({ value: 'from this page' })
 
-    data.value = { value: 'from this page' }
-    call.mockResolvedValue(answer({ completed_at: EARLIER }))
     await results.load(['ownership'], true)
     expect(data.value).toEqual({ value: 'stored' })
+  })
+
+  it('keeps the time of a shown result when a later read finds none', async () => {
+    const { results } = setup()
+    await flushPromises()
+    call.mockResolvedValue(answer({ status: 'no_data', result: undefined, completed_at: undefined }))
+    await results.load()
+
+    expect(results.time('ownership')?.completedAt).toBe(COMPLETED)
   })
 
   it('keeps the time of a shown result when a later read finds one too large', async () => {
@@ -211,6 +223,61 @@ describe('how the custom entries apply a stored result (#20491)', () => {
     expect(callGraph.data.value).toEqual({ nodes: [{ id: 'a' }], edges: [] })
     expect(callGraph.summary.value).toEqual({ total: 1 })
     expect(callGraph.orphaned.value).toEqual(['a'])
+  })
+
+  it('counts unconnected functions of a graph without a node as content', async () => {
+    const callGraph = { data: ref<unknown>(null), summary: ref<unknown>(null), orphaned: ref<unknown>([]), loading: ref(false) }
+    const deps = { intel: page().intel, callGraph, sourceId: () => 'src' } as unknown as CodebaseLastResultsDeps
+    const entry = lastResultEntries(deps).find((e) => e.section === 'call_graph')!
+    call.mockReset()
+    call.mockResolvedValue(answer({ status: 'no_data', result: undefined }))
+    const results = effectScope().run(() => useLastResults([entry], () => 'src'))!
+    await flushPromises()
+    callGraph.data.value = { nodes: [], edges: [] }
+    callGraph.orphaned.value = ['lonely']
+    call.mockResolvedValue(answer({ result: { call_graph: { nodes: [{ id: 'a' }], edges: [] } } }))
+    await results.load()
+
+    expect(callGraph.orphaned.value).toEqual(['lonely'])
+    expect(callGraph.data.value).toEqual({ nodes: [], edges: [] })
+  })
+
+  it('reads the findings by name, so each is handed over as asked for', async () => {
+    const takeStoredFindings = vi.fn()
+    const refs = new Map<string | symbol, unknown>()
+    const intel = new Proxy(
+      { takeStoredFindings },
+      {
+        get: (target, key) => {
+          if (key === 'takeStoredFindings') return target.takeStoredFindings
+          if (!refs.has(key)) refs.set(key, ref<unknown>(null))
+          return refs.get(key)
+        },
+      },
+    )
+    const stored = { status: 'success', findings: [] }
+    call.mockReset()
+    call.mockResolvedValue(answer({ status: 'no_data', result: undefined }))
+    let reread: () => Promise<void> = async () => undefined
+    mount(
+      defineComponent({
+        setup() {
+          const callGraph = { data: ref(null), summary: ref(null), orphaned: ref([]), loading: ref(false) }
+          const deps = { intel, callGraph, sourceId: () => 'src' } as unknown as CodebaseLastResultsDeps
+          reread = useCodebaseLastResults(deps).rereadFindings
+          return () => null
+        },
+      }),
+    )
+    await flushPromises()
+    call.mockResolvedValue(answer({ result: stored }))
+    await reread()
+
+    expect(takeStoredFindings.mock.calls).toEqual([
+      ['security', stored, true],
+      ['performance', stored, true],
+      ['redis', stored, true],
+    ])
   })
 
   it('hands stored findings over, with whether they were asked for by name', () => {
