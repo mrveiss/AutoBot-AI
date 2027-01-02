@@ -10,11 +10,11 @@ such as ``AUTOBOT_REDIS_PASSWORD=autobot123`` bypasses that source. Once the ser
 enforces a password (#16628), it either locks clients out or leaves a guessable
 credential in place.
 
-**Scope.** Every git-tracked ``*.sh`` file, including heredoc bodies, because the two
+**Scope.** Every git-tracked shell script, with or without a suffix, including heredoc bodies, because the two
 scripts #16686 found wrote their literal inside a ``cat > .env << EOF`` block. A line
 counts when it assigns ``AUTOBOT_REDIS_PASSWORD=`` a value that neither starts with
 ``$`` (an expansion) nor is empty. It cannot see a password assembled from pieces,
-written to another variable name, or kept in a non-``.sh`` script. Those are the
+written to another variable name, or kept in a file that is not a shell script. Those are the
 declared blind spots.
 
 **Measured 2026-09-14:** 2 literal assignments on ``main``, one in the ``update_backend_config``
@@ -28,7 +28,7 @@ import re
 
 from repo_tests._paths import repo_root
 
-from tools.lint._scan_helpers import tracked_paths
+from tools.lint._scan_helpers import tracked_shell_scripts
 
 REPO_ROOT = repo_root()
 _LITERAL = re.compile(r"""^\s*(?:export\s+)?AUTOBOT_REDIS_PASSWORD=(?!\$|["']\$|["']?["']?\s*$)\S""")
@@ -40,7 +40,7 @@ def literal_redis_passwords(text: str) -> list[int]:
 
 
 def test_no_shell_script_assigns_a_literal_redis_password():
-    scripts = tracked_paths(REPO_ROOT, "*.sh")
+    scripts = tracked_shell_scripts(REPO_ROOT)
     assert len(scripts) > 100, f"only {len(scripts)} tracked shell scripts -- did the enumeration break?"
     found = {
         rel: lines

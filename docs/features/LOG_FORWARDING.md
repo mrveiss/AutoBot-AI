@@ -5,197 +5,140 @@
 
 ## Overview
 
-AutoBot's Log Forwarding feature enables centralized log aggregation by forwarding logs from all distributed services to external logging platforms. Configure and manage log destinations through the GUI Settings panel.
+AutoBot can send its log lines to logging systems an administrator names. Nothing leaves the host by default: a
+line is sent only once an enabled destination with an address has been saved and forwarding has been started (or
+auto-start switched on). The screen is **Settings → Log Forwarding** in the administration console.
 
-## Supported Destinations
+## What is forwarded
 
-| Destination | Protocol | Use Case |
-|-------------|----------|----------|
-| **Seq** | HTTP/CLEF | Structured logging with web UI, .NET ecosystem |
-| **Elasticsearch** | HTTP/Bulk API | Full-text search, Kibana dashboards |
-| **Grafana Loki** | HTTP/Push API | Lightweight, native Grafana integration |
-| **Syslog** | UDP/TCP/TCP+TLS | Traditional Unix logging, network devices |
-| **Webhook** | HTTP POST | Custom integrations (Slack, Discord, PagerDuty) |
-| **File** | Local filesystem | Backup/archive, compliance requirements |
+| Source | Name at the destination |
+|--------|-------------------------|
+| `backend.log`, `frontend.log`, `system.log` in the application log directory (`AUTOBOT_LOGS_DIR`) | `Backend-File`, `Frontend-File`, `System-File` |
+| AutoBot containers, when Docker is reachable | `Docker-<container>` |
 
-## Quick Start
+Only lines written after forwarding starts are sent; rotated files are followed, and a container started later is
+picked up within 30 seconds. Credentials are masked in every line and its properties before a destination sees them
+(`autobot_shared/secret_redaction.py`). A private key block is masked as long as its lines look like one, and one
+marker is sent where a block opens. Whether forwarding starts inside a block is judged from the last 64 KiB of a file
+or the last 1000 lines of a container. Of a line over 64 KiB only the start is sent, with a marker saying
+so. A line that cannot be processed is skipped and counted in the backend log.
 
-### 1. Access Log Forwarding Settings
+## Destinations
 
-Navigate to **Settings** → **Log Forwarding** tab in the AutoBot web interface.
+| Type | Address | Notes |
+|------|---------|-------|
+| `seq` | URL | CLEF to `/api/events/raw`; optional API key |
+| `elasticsearch` | URL | Bulk API, index `{index}-YYYY.MM.DD`; optional user and password |
+| `loki` | URL | Push API, labels `source` and `level`; optional user and password |
+| `webhook` | URL | POST of `{"logs": [...], "source": "AutoBot", "timestamp": ...}`; optional bearer key |
+| `syslog` | `host:port` (port 514 when none is given) | `udp`, `tcp` or `tcp_tls`; TCP uses octet counting |
+| `file` | `file_path` | JSON lines below `<log directory>/forwarded/`; no rotation of its own |
 
-### 2. Add a Destination
+Each destination has a minimum level (`Debug`, `Information`, `Warning`, `Error`, `Fatal`), a batch size and
+timeout, a retry count and delay, and a scope: `global`, or `per_host` with host names (`*` wildcards).
 
-1. Click **Add Destination**
-2. Select destination type (Seq, Elasticsearch, Loki, Syslog, Webhook, or File)
-3. Configure connection settings
-4. Click **Test Connection** to verify
-5. Save the destination
+A scope or syslog protocol other than the ones named here is refused. A destination whose saved settings hold one
+is not used, and its last error says which; the others go on. Save a known value to use it again (the screen has no
+scope field: remove the destination and add it anew).
 
-### 3. Start Forwarding
+An `elasticsearch` bulk answer can refuse single entries: those count as failed and are not sent again. When it
+refuses all of them, the batch is retried. An answer that does not say what was taken counts the batch as failed.
 
-Toggle the **Service Status** switch to start forwarding logs to all enabled destinations.
+A syslog record is one line: newlines in a message become spaces. A UDP record over 65507 bytes is cut.
 
-## Configuration Guide
+A test of a `webhook` sends one real test line, as a webhook has no health check. A destination shows as not
+healthy, with no error, until something has been sent to it or it has been tested.
 
-### Seq
+In an answer the user name, password, every query value and the fragment of a URL are masked; a path is shown as
+saved, so a token written into a path is visible to administrators. An update that sends a masked key, password or
+unchanged masked URL keeps the stored one. A URL that was edited and still holds the mask is refused: enter it whole.
 
-Seq is a structured logging server ideal for .NET applications and CLEF format logs.
+## Which addresses are allowed
 
-```
-Name: production-seq
-Type: Seq
-URL: http://seq-server:5341
-API Key: (optional, for authentication)
-Min Level: Information
-```
+The HTTP types (`seq`, `elasticsearch`, `loki`, `webhook`) go through the guarded HTTP client, with the policy for
+an operator-configured host:
 
-**Features:**
-- Real-time log streaming
-- Powerful query language
-- Dashboards and alerts
-- Signal-based filtering
+- public addresses are allowed;
+- private network addresses need `AUTOBOT_CONNECTOR_PRIVATE_NETWORK_EGRESS=true` (off by default);
+- loopback and link-local addresses are refused, and redirects are not followed.
 
-### Elasticsearch
+Syslog is not HTTP: private and loopback servers are allowed, link-local and cloud metadata addresses are not. With `AUTOBOT_DISABLE_EXTERNAL_APIS` on, a public
+address is refused for every type.
 
-Send logs to Elasticsearch for full-text search and Kibana visualization.
+## When a destination is down
 
-```
-Name: elk-cluster
-Type: Elasticsearch
-URL: http://elasticsearch:9200
-Index: autobot-logs
-Username: elastic (optional)
-Password: ******* (optional)
-Min Level: Information
-```
+Each destination has its own queue of at most `AUTOBOT_LOG_FORWARDING_QUEUE_SIZE` lines (default 10000). A batch
+is retried as configured and then dropped; lines past a full queue are dropped. Both count as failed. One connect
+or send takes at most `AUTOBOT_LOG_FORWARDING_SEND_TIMEOUT_S` seconds (default 10). Stopping sends what is queued,
+once, within that time; lines given up then count as failed.
 
-**Index Pattern:** Logs are indexed as `{index}-YYYY.MM.DD` for daily rotation.
+## Start, stop and auto-start
 
-### Grafana Loki
+Start and Stop are saved in the settings file and hold until changed, whether made on the screen or on the command
+line. A restart of one backend worker process changes neither: after Stop, nothing is sent again until Start.
 
-Lightweight log aggregation designed for Grafana.
+After a restart of the backend service, forwarding runs only when auto-start is on, whatever was started or stopped
+before. With auto-start off, press Start again. This also replaces a command-line Start or Stop made while the
+backend was down, or before its first worker had finished starting.
 
-```
-Name: loki-prod
-Type: Loki
-URL: http://loki:3100
-Min Level: Debug
-```
+Removing or disabling the last destination that applies to this host, or emptying its address, switches forwarding
+off in the same save. A destination saved later sends nothing until Start. The answer to that change says so.
 
-**Labels Applied:**
-- `job`: autobot
-- `source`: (container name or log file)
-- `level`: (log level)
+**A Stop that cannot be saved** (full or unwritable data directory, unreadable settings file): the worker that took
+it sends nothing, holds the forwarding lock as soon as it is free so that no other takes over, and saves the Stop as
+soon as it can. This lasts only as long as that worker: if it ends before the save, the saved state still says on, so
+press Stop again once the file can be written. If another worker was the one forwarding, it goes on until the Stop is saved, unless the file cannot be read, when no
+worker forwards. The answer and the screen say that the Stop was not saved. While it is not saved the status can
+still say running.
 
-### Syslog
+## Several backend worker processes
 
-Traditional syslog forwarding with UDP, TCP, or TCP+TLS support.
+The worker processes share one settings file, and only one of them forwards. A start, stop or change made through
+any of them reaches the others within about a second, and if the forwarding worker dies another takes over. Lines
+written in between are not sent.
 
-```
-Name: syslog-server
-Type: Syslog
-Host: 192.168.168.49
-Port: 514
-Protocol: UDP | TCP | TCP+TLS
-Min Level: Warning
-```
+The forwarding worker writes its counters, queue size and each destination's health to `log_forwarding.status.json`
+beside the settings, when they change and at most every 5 seconds, so every worker answers with the same numbers.
+Counters start at zero when another worker takes over. The result of a test run by any worker is written there too;
+the newer of the test and the last send is shown. With nobody forwarding, no counters are shown, and health and
+last error are those of the last test.
 
-**Protocol Options:**
+## Settings file
 
-| Protocol | Port | Use Case |
-|----------|------|----------|
-| UDP | 514 | Fast, fire-and-forget, LAN only |
-| TCP | 514 | Reliable delivery, no encryption |
-| TCP+TLS | 6514 | Secure, encrypted transmission |
+`<data directory>/log_forwarding.json` (`AUTOBOT_DATA_DIR`), readable by the service user only. It holds the
+destinations' credentials in clear text; their storage is tracked in
+[#22635](https://github.com/mrveiss/AutoBot-AI/issues/22635). API answers never contain a credential or a part of
+one. A file that cannot be read is left untouched and saving is refused. An enabled `file` destination with a path
+outside `forwarded/` (possible only in an older or hand-edited file) can be saved once it is disabled. A file left by the former command line
+script (`log_forwarding.json` under `autobot-infrastructure/shared/config/`) is not read: copy it to the data
+directory to keep it.
 
-**TLS Configuration (TCP+TLS only):**
-- **CA Certificate**: Path to CA cert for server verification
-- **Client Certificate**: Path to client cert for mutual TLS
-- **Client Key**: Path to client private key
-- **Verify SSL**: Enable/disable certificate verification
+## Command line
 
-### Webhook
+In the backend's directory, with the backend's environment (virtual environment and `.env`):
 
-Send logs as JSON payloads to any HTTP endpoint.
-
-```
-Name: slack-alerts
-Type: Webhook
-URL: https://hooks.slack.com/services/XXX/YYY/ZZZ
-Min Level: Error
-```
-
-**Payload Format:**
-```json
-{
-  "timestamp": "2025-01-06T12:00:00.000Z",
-  "level": "Error",
-  "message": "Connection timeout to database",
-  "source": "Backend-Main",
-  "properties": {
-    "host": "autobot-main",
-    "service": "api"
-  }
-}
+```bash
+python -m services.log_forwarding.cli --list
+python -m services.log_forwarding.cli --add-syslog collector.example:6514 --syslog-protocol tcp_tls
+python -m services.log_forwarding.cli --add-seq https://seq.example
+python -m services.log_forwarding.cli --test-destinations
+python -m services.log_forwarding.cli --start
 ```
 
-### File
-
-Write logs to local files for archival or compliance.
-
-```
-Name: archive-logs
-Type: File
-Path: /var/log/autobot/forwarded.log
-Min Level: Information
-```
-
-**Features:**
-- Automatic rotation (configurable size/time)
-- Compression support
-- Retention policies
-
-## Scope Configuration
-
-### Global Scope
-
-Forward logs from **all AutoBot hosts** to the destination.
-
-```
-Scope: Global
-```
-
-Hosts included:
-- autobot-main (<backend-ip>) - Backend API
-- autobot-frontend (<frontend-ip>) - Web interface
-- autobot-npu-worker (<npu-ip>) - NPU acceleration
-- autobot-redis (<database-ip>) - Redis data layer
-- autobot-ai-stack (<aiml-ip>) - AI processing
-- autobot-browser (<browser-ip>) - Browser automation
-
-### Per-Host Scope
-
-Forward logs from **selected hosts only**.
-
-```
-Scope: Per-Host
-Target Hosts: [autobot-main, autobot-ai-stack]
-```
-
-Use cases:
-- Separate production/development logs
-- Route critical services to premium logging
-- Reduce log volume for cost optimization
+Run it as the user the backend service runs as: the settings file and its lock files are that user's. It edits the
+same settings file as the screen. `--start` refuses when forwarding is already running; otherwise it marks
+forwarding as started. If a backend worker takes the forwarding first, the command says so and ends, and forwarding
+stays on; if the command forwards itself, interrupting it saves a Stop. Certificates are verified unless `--no-ssl-verify` is given.
 
 ## API Reference
 
-### Endpoints
+All endpoints need an administrator.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/log-forwarding/destinations` | List all destinations |
 | POST | `/api/log-forwarding/destinations` | Create destination |
+| GET | `/api/log-forwarding/destinations/{name}` | One destination |
 | PUT | `/api/log-forwarding/destinations/{name}` | Update destination |
 | DELETE | `/api/log-forwarding/destinations/{name}` | Delete destination |
 | POST | `/api/log-forwarding/destinations/{name}/test` | Test connectivity |
@@ -203,137 +146,47 @@ Use cases:
 | GET | `/api/log-forwarding/status` | Get service status |
 | POST | `/api/log-forwarding/start` | Start forwarding |
 | POST | `/api/log-forwarding/stop` | Stop forwarding |
+| GET/PUT | `/api/log-forwarding/auto-start` | Read or set auto-start |
 | GET | `/api/log-forwarding/destination-types` | List supported types |
 | GET | `/api/log-forwarding/known-hosts` | List AutoBot hosts |
 
-### Example: Create Syslog Destination
+A destination body:
 
-```bash
-curl -X POST http://localhost:8001/api/log-forwarding/destinations \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "central-syslog",
-    "type": "syslog",
-    "host": "192.168.168.49",
-    "port": 514,
-    "syslog_protocol": "udp",
-    "min_level": "Information",
-    "scope": "global",
-    "enabled": true
-  }'
-```
-
-### Example: Test Connection
-
-```bash
-curl -X POST http://localhost:8001/api/log-forwarding/destinations/central-syslog/test
-```
-
-Response:
 ```json
 {
-  "success": true,
-  "message": "Connection successful",
-  "latency_ms": 12.5
+  "name": "central-syslog",
+  "type": "syslog",
+  "url": "collector.example:514",
+  "syslog_protocol": "udp",
+  "min_level": "Information",
+  "scope": "global",
+  "enabled": true
 }
 ```
 
+A test answers `{"name": ..., "healthy": ..., "last_error": ..., "message": ...}`.
+
+## TLS for syslog
+
+Use `tcp_tls` on untrusted networks. `ssl_ca_cert` names the CA to verify against; `ssl_client_cert` and
+`ssl_client_key` together enable mutual TLS. Each must be a readable file, without `..` in its path. TLS below 1.2
+is refused. Turning `ssl_verify` off accepts any server certificate.
+
 ## Troubleshooting
 
-### Connection Failed
-
-**Symptoms:** Test connection fails, destination shows unhealthy.
-
-**Solutions:**
-1. Verify URL/host is reachable: `nc -zv host port`
-2. Check firewall rules allow outbound traffic
-3. Verify credentials are correct
-4. For TLS: Ensure certificates are valid and paths are correct
-
-### Logs Not Appearing
-
-**Symptoms:** Forwarding is running but no logs in destination.
-
-**Solutions:**
-1. Check min level filter (Debug logs won't appear if set to Warning)
-2. Verify destination is enabled
-3. Check batch settings (logs are batched before sending)
-4. Review error count in destination status
-
-### High Memory Usage
-
-**Symptoms:** Log forwarder consuming excessive memory.
-
-**Solutions:**
-1. Reduce batch size
-2. Increase batch timeout to send more frequently
-3. Add destinations with faster response times
-4. Filter by higher log level to reduce volume
-
-### SSL/TLS Errors
-
-**Symptoms:** TCP+TLS connections fail with certificate errors.
-
-**Solutions:**
-1. Verify CA certificate path is correct
-2. Ensure certificate is not expired: `openssl x509 -in cert.pem -noout -dates`
-3. For self-signed certs, disable SSL verification (not recommended for production)
-4. Check certificate chain is complete
-
-## Architecture
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│                    AutoBot Log Sources                       │
-├─────────────┬─────────────┬─────────────┬──────────────────┤
-│   Docker    │  Log Files  │   Backend   │   Frontend       │
-│ Containers  │  (*.log)    │   Process   │   (Console)      │
-└──────┬──────┴──────┬──────┴──────┬──────┴────────┬─────────┘
-       │             │             │               │
-       └─────────────┴──────┬──────┴───────────────┘
-                            │
-                   ┌────────▼────────┐
-                   │  Log Forwarder  │
-                   │    Service      │
-                   │  (Queue-based)  │
-                   └────────┬────────┘
-                            │
-       ┌──────────┬─────────┼─────────┬──────────┐
-       │          │         │         │          │
-┌──────▼───┐ ┌────▼────┐ ┌──▼──┐ ┌────▼────┐ ┌───▼───┐
-│   Seq    │ │Elastic- │ │Loki │ │ Syslog  │ │Webhook│
-│  (CLEF)  │ │ search  │ │     │ │UDP/TCP  │ │ HTTP  │
-└──────────┘ └─────────┘ └─────┘ └─────────┘ └───────┘
-```
-
-## Security Considerations
-
-### Credentials
-
-- API keys and passwords are stored encrypted in configuration
-- Credentials are masked in API responses (show only last 4 characters)
-- Use environment variables for sensitive values in production
-
-### TLS/SSL
-
-- Always use TCP+TLS for syslog over untrusted networks
-- Verify server certificates to prevent MITM attacks
-- Use mutual TLS (client certificates) for high-security environments
-
-### Path Validation
-
-- Certificate paths are validated to prevent directory traversal
-- Only paths within allowed directories are accepted
-- Symlinks are resolved and validated
+1. **Not started:** no enabled destination has an address (a URL, or a file path) that applies to this host.
+2. **"refused by the egress policy":** see *Which addresses are allowed*.
+3. **Nothing arrives:** check the minimum level, that the destination is enabled and applies to this host, and its
+   failed count and last error.
+4. **Certificate errors:** check the CA path and the certificate's validity.
 
 ## Files
 
 | File | Purpose |
 |------|---------|
-| `scripts/logging/log_forwarder.py` | Core forwarding service |
+| `autobot-backend/services/log_forwarding/` | The forwarder and its command line |
 | `autobot-backend/api/log_forwarding.py` | REST API endpoints |
-| `autobot-frontend/src/components/settings/LogForwardingSettings.vue` | GUI component |
-| `config/log_forwarding.json` | Persistent configuration (auto-generated) |
+| `autobot-slm-frontend/src/views/settings/admin/LogForwardingSettings.vue` | Settings screen |
 
 ## Related
 

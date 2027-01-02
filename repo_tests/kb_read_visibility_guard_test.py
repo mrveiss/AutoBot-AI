@@ -186,10 +186,10 @@ MIN_READS_FOUND = 40
 #: already filtered that read (no allowlist entry), so removing it changes nothing
 #: this scan counts.
 #: Then 95 -> 96 (#17546): the watch folder learned to remove a deleted file's document,
-#: and that removal resolves a file_path to fact ids through search_by_metadata. It is
-#: classified NOT_USER_FACING rather than filtered -- see _WATCH_RECONCILE in the
-#: allowlist for why a visibility filter would make a reconciliation delete *wrong*,
-#: not safer.
+#: and that removal resolved a file_path to fact ids through search_by_metadata,
+#: classified NOT_USER_FACING rather than filtered. #24407 moved the lookup to the
+#: fact store (`watched_file_facts`, the read the ingest already used), so the entry
+#: and one read are gone.
 #: Then 94 -> 87 (#16664 slice 1): ``advanced_search`` takes a required ``principal`` and filters every
 #: leg itself. The detector was deliberately widened in two places -- an ``advanced_search(...)`` call
 #: with a ``principal=`` keyword counts as filtered (agentic_search x2, cag_service, graph_rag_service,
@@ -223,8 +223,8 @@ MIN_READS_FOUND = 40
 #: classified _SCOPED_ADMIN_ROUTER: ``get_knowledge_categories``, ``get_knowledge_entries``, ``get_detailed_stats``,
 #: ``get_man_pages_summary``. A measured widening, not new debt.
 #: Then 70 -> 72 (#20028): knowledge_sync_removal_proposals live_fact_ids and _remove_one, both NOT_USER_FACING.
-#: Then 73 (#22384, _set_mark, NOT_USER_FACING); 71 (#16654: the GPU search and claim classifier filter); 69 (man-page, hybrid).
-UNFILTERED_READ_CEILING = 69
+#: Then 73 (#22384, _set_mark); 71 (#16654: GPU search, claim classifier); 69 (man, hybrid); 68 (#24407).
+UNFILTERED_READ_CEILING = 68
 
 _REASON_PREFIXES = ("TRACKED_GAP #", "SCOPED: ", "NOT_USER_FACING: ", "IMPL: ", "ADMIN_ONLY: ")
 _NESTED = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)

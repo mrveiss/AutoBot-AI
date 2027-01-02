@@ -16,6 +16,10 @@ import {
 import { applyLocale, forgetStoredLocale, setLocale, startingLocale } from '@/i18n'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
+import {
+  languageOnAccount, languageOwner, readAccountLanguage, rememberLanguageOnAccount, rememberLanguageOwner,
+  writeAccountLanguage,
+} from '@/composables/accountLanguage'
 import { getApiBase } from '@/config/ssot-config'
 import { useUiMode, type UiMode, type UiStart } from '@/composables/useUiMode'
 import { useThemeVariant, hasStoredThemeVariant } from '@/composables/useThemeVariant'
@@ -41,14 +45,6 @@ interface AccountAppearance {
   ui_mode: UiMode
   ui_start: UiStart
   theme_variant: string
-}
-
-/** Backend response for the active personality profile (#753 language sync). */
-interface PersonalityActiveResponse {
-  data?: {
-    id?: string
-    language_code?: string
-  }
 }
 
 // Preference types
@@ -105,6 +101,15 @@ let _initialized = false
 const languageChosen = ref(false)
 // What the saved preferences hold. Only a choice or a reset changes it, so an unknown value stays.
 let _preferenceLanguage: string | undefined
+// #24362: who is signed in, and how many times the person has chosen or reset the language.
+let _account: string | null = null
+let _languageChoices = 0
+
+/** True once another tab has signed a different person in: the stored language is then theirs. */
+function anotherPersonTookOver(): boolean {
+  const owner = languageOwner()
+  return !!_account && !!owner && owner !== _account
+}
 
 /** Take the starting language: `saved` from the preferences, else what i18n starts in. */
 function adoptStartingLanguage(saved?: string): void {
@@ -117,13 +122,85 @@ function adoptStartingLanguage(saved?: string): void {
 /** Show the language, storing it only when chosen; English, unstored, if its file will not load. */
 async function showLanguage(): Promise<void> {
   try {
-    await (languageChosen.value ? setLocale : applyLocale)(language.value)
+    if (languageChosen.value) await setLocale(language.value, () => !anotherPersonTookOver())
+    else await applyLocale(language.value)
   } catch (error) {
     logger.warn('Language could not be loaded, showing English', error)
     language.value = 'en'
     languageChosen.value = false
     await applyLocale('en').catch((fallbackError) => logger.error('English could not be loaded', fallbackError))
   }
+}
+
+/**
+ * Show and store a language on this device; false when a newer request overtook this one.
+ * In a tab another person has taken over it is only shown.
+ */
+async function keepLanguage(code: string): Promise<boolean> {
+  let applied: boolean
+  try {
+    applied = await setLocale(code, () => !anotherPersonTookOver())
+  } catch (error) {
+    // This request may have overtaken one still loading: ask for the current language again.
+    void showLanguage()
+    throw error
+  }
+  if (!applied) return false
+  language.value = code
+  languageChosen.value = true
+  _preferenceLanguage = code
+  savePreferences()
+  // Asked again here: another tab may have signed someone in while the file loaded.
+  if (!anotherPersonTookOver()) rememberLanguageOwner(_account)
+  return true
+}
+
+/** Drop the language this device holds, so the browser's decides again. */
+function dropDeviceLanguage(): void {
+  forgetStoredLocale()
+  rememberLanguageOnAccount(null)
+  rememberLanguageOwner(_account)
+  adoptStartingLanguage()
+  void showLanguage()
+  savePreferences()
+}
+
+/**
+ * The account holds no language. A device value that it did hold was reset elsewhere and is
+ * dropped; one that never reached the account stays.
+ */
+function dropResetLanguage(): void {
+  const wasOnAccount = languageChosen.value && language.value === languageOnAccount()
+  if (wasOnAccount && !anotherPersonTookOver()) dropDeviceLanguage()
+}
+
+/**
+ * Take the language of the person who signed in (#24362). Another person's choice is dropped
+ * first, so it stays gone if the read fails. A fresh sign-in applies the account's value. A
+ * session restore keeps a device value recorded as this person's; with no such record, or no
+ * chosen language, it reads the account and applies what it holds. A choice made meanwhile wins.
+ */
+async function loadLanguageFromAccount(account: string, opts: { freshSignIn?: boolean } = {}): Promise<void> {
+  const owner = languageOwner()
+  _account = account
+  if (owner && owner !== account) dropDeviceLanguage()
+  // Recorded even with nothing chosen, so that another tab can tell who is signed in.
+  rememberLanguageOwner(account)
+  if (!opts.freshSignIn && owner === account && languageChosen.value) return
+  const choices = _languageChoices
+  const stored = await readAccountLanguage()
+  if (stored === undefined || choices !== _languageChoices || _account !== account) return
+  try {
+    if (!stored) dropResetLanguage()
+    else if ((await keepLanguage(stored)) && !anotherPersonTookOver()) rememberLanguageOnAccount(stored)
+  } catch (error) {
+    logger.warn('Account language could not be applied', error)
+  }
+}
+
+/** Signed out: a later choice belongs to nobody's account. */
+function leaveAccount(): void {
+  _account = null
 }
 
 /**
@@ -157,6 +234,11 @@ function loadPreferences(): void {
   adoptStartingLanguage(savedLanguage)
 }
 
+/** The language in the saved preferences as they are now. */
+function storedLanguage(): string | undefined {
+  return (JSON.parse(localStorage.getItem(PREFERENCES_STORAGE_KEY) ?? '{}') as Partial<UserPreferences>).language
+}
+
 /**
  * Save preferences to localStorage
  */
@@ -168,7 +250,7 @@ function savePreferences(): void {
       layoutDensity: layoutDensity.value,
       voiceDisplayMode: voiceDisplayMode.value,
       // Undefined until saved or chosen, so left out of the JSON (#24230).
-      language: _preferenceLanguage,
+      language: anotherPersonTookOver() ? storedLanguage() : _preferenceLanguage,
       contextOverflowMode: contextOverflowMode.value,
       reasoningEffort: reasoningEffort.value
     }
@@ -214,42 +296,9 @@ function applyAccentColor(color: AccentColor): void {
 }
 
 /**
- * Sync language preference to backend personality profile
- */
-function syncLanguageToBackend(code: string): void {
-  apiClient.get<PersonalityActiveResponse>(`${getApiBase()}/personality/active`).then((res) => {
-    if (res.data && res.data.id) {
-      apiClient.put(
-        `${getApiBase()}/personality/profiles/${res.data.id}`,
-        { language_code: code }
-      )
-    }
-  }).catch((error) => {
-    logger.warn('Could not sync language to backend', error)
-  })
-}
-
-/**
  * Main composable function
  */
 export function usePreferences() {
-  /**
-   * Fetch language preference from backend personality profile and apply it.
-   * Called after login to enable cross-device language sync.
-   */
-  async function loadLanguageFromBackend(): Promise<void> {
-    try {
-      const res = await apiClient.get<PersonalityActiveResponse>(`${getApiBase()}/personality/active`)
-      const code: string | undefined = res.data?.language_code
-      if (code && code !== language.value) {
-        await setLanguage(code)
-        logger.debug(`Language loaded from backend: ${code}`)
-      }
-    } catch (error) {
-      logger.warn('Could not load language from backend', error)
-    }
-  }
-
   // Theme owns base mode / accent / preset; usePreferences owns density / fontSize.
   // Both are persisted together to the account so choices follow the user (#8988).
   const theme = useTheme()
@@ -432,20 +481,9 @@ export function usePreferences() {
    * when a newer request or a reset overtook this one, throws when the file will not load.
    */
   async function setLanguage(code: string): Promise<boolean> {
-    let applied: boolean
-    try {
-      applied = await setLocale(code)
-    } catch (error) {
-      // This request may have overtaken one still loading: ask for the current language again.
-      void showLanguage()
-      throw error
-    }
-    if (!applied) return false
-    language.value = code
-    languageChosen.value = true
-    _preferenceLanguage = code
-    savePreferences()
-    syncLanguageToBackend(code)
+    _languageChoices++
+    if (!(await keepLanguage(code))) return false
+    if (_account && !anotherPersonTookOver()) void writeAccountLanguage(code, _account)
     return true
   }
 
@@ -460,11 +498,13 @@ export function usePreferences() {
     voiceDisplayMode.value = DEFAULT_PREFERENCES.voiceDisplayMode
     contextOverflowMode.value = DEFAULT_PREFERENCES.contextOverflowMode
     reasoningEffort.value = DEFAULT_PREFERENCES.reasoningEffort
-    forgetStoredLocale()
-    adoptStartingLanguage()
-    void showLanguage()
-    // The watchers fire only for values that changed; the language must go regardless.
-    savePreferences()
+    _languageChoices++
+    // Also saves: the watchers fire only for values that changed, and the language must go regardless.
+    if (anotherPersonTookOver()) savePreferences()
+    else {
+      dropDeviceLanguage()
+      if (_account) void writeAccountLanguage(null, _account)
+    }
     logger.debug('Preferences reset to defaults')
   }
 
@@ -488,7 +528,8 @@ export function usePreferences() {
     setLanguage,
     setContextOverflowMode,
     setReasoningEffort,
-    loadLanguageFromBackend,
+    loadLanguageFromAccount,
+    leaveAccount,
     loadAppearanceFromBackend,
     saveAppearanceToBackend,
     resetPreferences

@@ -148,10 +148,14 @@ async def stop_connector_and_skill_schedulers(app: FastAPI, report: "_ShutdownRe
 
 
 async def drain_source_delete_cleanups(report: "_ShutdownReport") -> None:
-    """Let deleted code sources' cleanups finish while their stores are still up (#23514)."""
-    from api.codebase_analytics.source_service import drain_source_cleanups
+    """Codebase Analytics stops its scan and lets deleted sources' cleanups finish, stores still up (#14102, #23514)."""
 
-    await report.run("Source delete cleanup drain", drain_source_cleanups())
+    async def _stop() -> None:
+        from api.codebase_analytics.background_work import stop_background_work  # a failed import lands in the report
+
+        await stop_background_work()
+
+    await report.run("Codebase analytics background work stop", _stop())
 
 
 async def stop_vector_store_workers(app: FastAPI, report: "_ShutdownReport") -> None:
@@ -414,6 +418,9 @@ async def stop_background_loops(app: FastAPI, report: "_ShutdownReport") -> None
     await report.run("Code-graph backfill stop", backfill)
     # #23426: the startup IVFPQ build runs on its own task too.
     await report.run("IVFPQ build task cancel", _cancelled(lambda: [getattr(app.state, "ivfpq_build_task", None)]))
+    # #13421: the copy of older skill approvals reads the skills store, which is disposed after this step.
+    skill_copy = _cancelled(lambda: [getattr(app.state, "skill_approval_copy_task", None)])
+    await report.run("Skill approval copy task cancel", skill_copy)
     # #16965: cancel the presence-registry sync loop.
     presence = _cancelled(lambda: [getattr(app.state, "agent_presence_sync_task", None)])
     await report.run("Agent presence sync task cancel", presence)
@@ -467,9 +474,8 @@ async def dispose_skills_engine(report: "_ShutdownReport") -> None:
 
 
 async def stop_log_forwarder(report: "_ShutdownReport") -> None:
-    """Stop the log forwarder threads, if one was created."""
-    # Issue #11638: Stop log forwarder threads if one was created
-    # (off-loop: LogForwarder.stop() drains its queue synchronously)
+    """Stop log forwarding, if a forwarder was created."""
+    # Issue #11638: stop sends what is queued, within the send timeout
     try:
         from api.log_forwarding import stop_forwarder_if_running
 

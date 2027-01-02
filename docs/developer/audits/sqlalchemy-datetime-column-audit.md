@@ -100,6 +100,8 @@ For the 4 files / 13 naive columns, three options:
 
 This converts 8 of 13 naive columns to aware (`skills/models.py` 5 + `process_run.py` 3), leaving 5 columns (`heartbeat.py` 4 + `approval.py` 1) on documented naive convention.
 
+**Superseded (#24504):** option (b) does not work for a column that is written with `now_utc()`. On PostgreSQL the asyncpg driver does not strip the time zone, it refuses the value. `approval.py` (#17043) and `heartbeat.py` (#24504) now use `DateTime(timezone=True)`, and `tests/migrations/test_orm_columns_match_migrations_17996.py` fails for a model column without it.
+
 ## Phase B4 ordering implication
 
 Once this audit's recommendations are implemented:

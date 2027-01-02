@@ -550,13 +550,6 @@ async def get_sync_history(limit: int = 20):
         raise_kb_error("KB_0004")
 
 
-# Integration with AutoBot's main application
-def register_sync_service_routes(app) -> None:
-    """Register sync service routes with the main FastAPI app."""
-    app.include_router(router)
-    logger.info("Knowledge sync service routes registered")
-
-
 async def initialize_sync_service():
     """Initialize the sync service for the main application."""
     try:

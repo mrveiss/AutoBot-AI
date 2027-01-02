@@ -28,6 +28,7 @@ from ..adapters import get_adapter_for_agent
 from ..models.activity import ActorType
 from ..models.enums import LLCRunStatus, stored_run_statuses
 from ..models.heartbeat_run import LLCHeartbeatRun
+from ..scheduler.run_status import consume_wakeup
 from ..services.run_checkouts import ReleaseWhy, drop_released_fences, release_checkouts_for_run
 from ._common import acting_user_id
 
@@ -150,7 +151,8 @@ async def cancel_run(
     """Manual run cancel (board only).
 
     Sets run status = cancelled, calls adapter.cancel() best-effort,
-    and releases every work-item checkout the run made (and their Redis fences).
+    and releases every work-item checkout the run made (and their Redis fences). The wakeup request the run was
+    for is used up with it, so a run cancelled before it started is not started again.
     """
     try:
         run_uuid = uuid.UUID(run_id)
@@ -188,6 +190,7 @@ async def cancel_run(
 
     # Every checkout this run made, by the run's own key: the DB claim and, after the commit, its fence.
     released = await release_checkouts_for_run(session, run, _cancel_release(_current_user))
+    await session.execute(consume_wakeup(run.id, run.agent_id))
 
     await session.commit()
     await drop_released_fences(released)

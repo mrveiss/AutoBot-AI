@@ -7,17 +7,18 @@
 
 import hashlib
 import re
+from contextlib import aclosing
 from dataclasses import dataclass
-from typing import AsyncIterator, Callable
+from typing import AsyncGenerator, AsyncIterator, Callable
 
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
+from llm_shared.models import INCOMPLETE_FINISH_REASON
 from services.chat_budget_gate import ChatBudgetExceeded
 from services.llm_fallback_chain import ProviderNotAllowed
 from transcriber.util import format_timestamp as _fmt_ts
+from utils.async_stream_processor import LIMIT_REACHED, PARTIAL_ANSWER_ERROR
 
-#: Shown when only a service nobody selected could answer; the exception's own text goes to the log.
-SELECTED_MODEL_UNAVAILABLE = "The selected language model is not reachable, and nothing was sent to another service."
 _LANGUAGE_CODE = re.compile(r"[a-z]{2,3}(-[A-Za-z]+)?")
 
 
@@ -72,14 +73,6 @@ class Transcript(str):
         return made
 
 
-def chosen_llm_provider() -> str:
-    """The LLM provider the user has selected in settings: the only external one a transcript may go to."""
-    from config import config_manager
-    from config.model_config import resolve_active_llm
-
-    return resolve_active_llm(config_manager.get_llm_config())[0]
-
-
 def time_ranges(ranges: list) -> str:
     return ", ".join(f"{_fmt_ts(start)}-{_fmt_ts(end)}" for start, end in ranges)
 
@@ -114,6 +107,18 @@ _MERGE_NOTE = (
     "Combine them into one result for the whole. Keep every decision and action item with its speaker and time. "
     "Do not add anything that is not in them."
 )
+
+
+async def whole_answer(
+    stream: Callable[..., AsyncGenerator[str, None]], messages: list[dict], **kwargs
+) -> AsyncIterator[str]:
+    """``stream``'s chunks; an answer our size limit cut raises after them, as any broken answer does (#24603)."""
+    sink: dict = {}
+    async with aclosing(stream(messages, usage_sink=sink, **kwargs)) as chunks:
+        async for chunk in chunks:
+            yield chunk
+    if sink.get("done_reason") == INCOMPLETE_FINISH_REASON:
+        raise RuntimeError(f"{PARTIAL_ANSWER_ERROR}: {LIMIT_REACHED}")
 
 
 async def _collect(ask: Ask, system_prompt: str, text: str) -> str | None:

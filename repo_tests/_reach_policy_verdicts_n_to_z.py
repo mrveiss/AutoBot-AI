@@ -372,6 +372,11 @@ N_TO_Z: dict[str, tuple[str, str, str]] = {
         "Non-test Python, ten text extensions and the environment files outside docs/ and repo_tests/, a subset "
         "of tracked files; the test share and the other extensions grow at their own rate.",
     ),
+    "service-start-targets-24343": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Unit files and the Ansible tree, a subset of tracked files; the other trees grow at their own rate.",
+    ),
     "ssot-rehardcode-scan-19730": (
         ABSOLUTE,
         "SUBSET_DRIFTS",

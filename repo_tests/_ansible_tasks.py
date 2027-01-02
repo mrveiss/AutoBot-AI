@@ -29,6 +29,7 @@ import jinja2.meta
 import pytest
 import yaml
 from repo_tests._paths import repo_root
+from repo_tests._tracked import tracked_paths_under
 
 from tools.lint._comment_syntax import code_text
 
@@ -120,7 +121,7 @@ _INCLUDES = tuple(
 
 def ansible_yaml_files(root: Path) -> list[Path]:
     """Every YAML file under *root*; Ansible reads both suffixes."""
-    return sorted(p for p in root.rglob("*") if p.suffix in (".yml", ".yaml") and p.is_file())
+    return sorted(p for p in tracked_paths_under(root) if p.suffix in (".yml", ".yaml"))
 
 
 def without_comment_lines(text: str) -> str:

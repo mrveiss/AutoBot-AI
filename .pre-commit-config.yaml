@@ -318,7 +318,7 @@ repos:
         name: 'Shell port fallbacks agree with the SSOT, and hosts have none (#14198, #19316)'
         entry: tools/lint/check_port_fallbacks_match_ssot.py
         language: python
-        files: (\.sh|ssot_config\.py)$
+        files: (\.sh|ssot_config\.py|(^|/)[^./]+)$
         pass_filenames: false
         stages: [pre-commit]
         description: "A ${AUTOBOT_*_PORT:-N} fallback that disagrees with ssot_config.py points at the wrong service whenever the shell library fails to load"
@@ -377,7 +377,7 @@ repos:
         name: "Asking git for the repo root must scrub GIT_DIR first (#15176, #15245)"
         entry: tools/lint/check_git_toplevel_env_scrubbed.py
         language: python
-        files: \.(py|sh)$
+        files: (\.(py|sh)|(^|/)[^./]+)$
         stages: [pre-commit]
         description: "An inherited GIT_DIR makes --show-toplevel answer with the caller's CWD; resolve the root with autobot_shared.paths.git_repo_root() (Python) or scripts/lib/git-root.sh's git_repo_root() (shell)"
 

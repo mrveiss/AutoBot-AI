@@ -17,6 +17,9 @@ under user-chosen names -- sets an INSTANCE attribute and is exempt by that
 mechanism alone.  The converse (every enum member has a provider) is not
 asserted: ``AZURE``, ``LOCAL``, ``MOCK``, ``GOOGLE`` and others are deliberate
 members with no registered class, so it would be a name list in disguise.
+
+``ephemeral_provider_classes()`` is the second place that names providers: a run's own credentials are looked up
+in it by the same name the registry uses, so each key must be its class's ``provider_name``.
 """
 
 from __future__ import annotations
@@ -27,6 +30,7 @@ from pathlib import Path
 
 from autobot_shared.status_enums import LLMProvider
 from llm_shared.base_provider import BaseProvider
+from llm_shared.ephemeral_providers import ephemeral_provider_classes
 from llm_shared.providers.custom_openai import CustomOpenAIProvider
 
 #: Read from disk: the backend conftest may stub the ``bootstrap`` module object.
@@ -51,6 +55,11 @@ def _names_outside_enum(classes: list[type]) -> list[str]:
     return sorted(c.__name__ for c in classes if c.provider_name not in _ENUM_VALUES)
 
 
+def _wrong_keys(classes_by_name: dict[str, type]) -> list[str]:
+    """Names of a name-to-class mapping that are not in the enum, or not the name the class itself uses."""
+    return sorted(n for n, c in classes_by_name.items() if n not in _ENUM_VALUES or n != c.provider_name)
+
+
 def _bootstrap_classes() -> list[type]:
     return _registered_classes(_BOOTSTRAP.read_text(encoding="utf-8"))
 
@@ -71,6 +80,21 @@ def test_a_registration_under_an_unknown_name_fails_the_guard() -> None:
     source = "from llm_shared.providers.custom_openai import CustomOpenAIProvider\n"
     unknown = type("UnknownProvider", (BaseProvider,), {"provider_name": "not_a_member"})
     assert _names_outside_enum([*_registered_classes(source), unknown]) == ["UnknownProvider"]
+
+
+def test_every_provider_built_for_a_run_is_found_under_its_own_name() -> None:
+    classes = ephemeral_provider_classes()
+    assert len(classes) >= _MIN_REGISTERED, f"the mapping holds only {len(classes)} provider classes"
+    assert _wrong_keys(classes) == []
+
+
+def test_a_key_that_is_not_the_class_name_or_not_a_member_fails_the_guard() -> None:
+    """Contrast: a made-up key and a member's key on another provider's class are both caught."""
+    right = {CustomOpenAIProvider.provider_name: CustomOpenAIProvider}
+    assert _wrong_keys({**right, "not_a_member": CustomOpenAIProvider, "groq": CustomOpenAIProvider}) == [
+        "groq",
+        "not_a_member",
+    ]
 
 
 def test_the_instance_name_override_is_the_only_exempt_mechanism() -> None:

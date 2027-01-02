@@ -115,6 +115,18 @@ TIMESTAMPTZ_MARKERS: dict[str, tuple[tuple[str, str], ...]] = {
         ("user_voice_bundle", "updated_at"),
         ("workflow_audit_log", "updated_at"),
     ),
+    # 20270101_143 adds a column and gives these a time zone; the column alone would stamp it on a schema whose times
+    # still refuse what the code writes (#24504). Its created_at/updated_at of Base are not listed: a schema built
+    # from the older models has those with a time zone already, which would read as half applied.
+    "20270101_143": (
+        ("agent_runtime_state", "last_heartbeat_at"),
+        ("agent_runtime_state", "paused_at"),
+        ("agent_runtime_state", "error_at"),
+        ("heartbeat_runs", "created_at"),
+        ("heartbeat_runs", "started_at"),
+        ("heartbeat_runs", "finished_at"),
+        ("agent_wakeup_requests", "consumed_at"),
+    ),
 }
 
 # Structural markers for index-only revisions: they create no table and no column, so the AST probe sees
@@ -144,6 +156,13 @@ INDEX_MARKERS: dict[str, tuple[tuple[str, str], ...]] = {
     "20261228_142": (
         ("approvals", "uq_approvals_pending_env_secret_copy_removal"),  # pragma: allowlist secret
         ("approvals", "uq_approvals_pending_field_seal_reseal"),
+    ),
+    "20270101_144": (
+        ("approvals", "uq_approvals_pending_mcp_tokens_rekey"),
+        ("approvals", "uq_approvals_pending_connector_vault_import"),
+        ("approvals", "uq_approvals_pending_slm_secret_vault_migrate"),  # pragma: allowlist secret
+        ("approvals", "uq_approvals_pending_slm_secret_remote_copy_remove"),  # pragma: allowlist secret
+        ("approvals", "uq_approvals_pending_slm_sso_config_reseal"),
     ),
     "20261205_129": (("approvals", "uq_approvals_pending_kb_sync_removal"),),
     "20261208_130": (
@@ -400,6 +419,7 @@ def autogenerate_diff_empty(url: str) -> bool:
         from sqlalchemy import MetaData
 
         import canvas.models  # noqa: F401 — registers canvas tables on Base
+        import models.heartbeat  # noqa: F401 — registers the heartbeat tables (#24484)
         import models.process_run  # noqa: F401 — registers process_runs et al.
         import user_management.models  # noqa: F401 — registers all UM models
         from llc.models.activity import LLCBase

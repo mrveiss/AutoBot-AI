@@ -1297,11 +1297,13 @@
           register: backend_media_pip
           changed_when: false
           failed_when: false
+        # The end of the error text, from a whole word on: the admin panel shows it (#23756).
         - name: "[PLAY 2] Backend | Warn that the media libraries are missing (#23661)"
           ansible.builtin.debug:
             msg: >-
               WARNING: optional media libraries were not installed on {{ inventory_hostname }}; the next
-              update retries. {{ (backend_media_pip.stderr | default('', true))[-300:] }}
+              update retries.
+              {{ (' ' ~ backend_media_pip.stderr | default('', true))[-300:] | regex_replace('^[^ ]*', '') | trim }}
           when: backend_media_pip is not skipped and backend_media_pip.rc | default(1) != 0
         - name: "[PLAY 2] Backend | Note the media result for the summary (#23661)"
           ansible.builtin.set_fact:
