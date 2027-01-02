@@ -150,14 +150,20 @@ def _collection_names(listed: List[Any]) -> List[str]:
     return sorted(c if isinstance(c, str) else c.name for c in listed)
 
 
-async def _shown_code_indexes(client: Any, names: List[str]) -> Tuple[List[str], frozenset]:
-    """*names* without the generations nothing reads, and the sources whose rows in the old collection are stale
-    (#24434): a source is shown from its live generation, every other one still from the old collection."""
+async def _shown_code_indexes(client: Any, names: List[str]) -> Tuple[List[str], frozenset, bool]:
+    """*names* without the generations nothing reads, the sources whose rows in the old collection are stale
+    (#24434), and whether that could not be told: a source is shown from its live generation, every other one
+    still from the old collection. Without the pointers neither kind is shown (#24541)."""
     if not any(parse_generation_name(n) for n in names):
-        return names, frozenset()
-    live = await live_generations(client)
+        return names, frozenset(), False
+    try:
+        live = await live_generations(client)
+    except Exception as exc:  # the other sections do not depend on the pointers
+        logger.warning("Live code indexes unreadable, the code section is incomplete: %s", exc)
+        shown = [n for n in names if not parse_generation_name(n) and n != LEGACY_COLLECTION]
+        return shown, frozenset(), True
     shown = [n for n in names if not parse_generation_name(n) or n in live.values()]
-    return shown, frozenset(live)
+    return shown, frozenset(live), False
 
 
 def _preview(document: str | None) -> str:
@@ -336,7 +342,9 @@ async def build_bucket_sections(
     report: List[Dict[str, Any]] = []
     unmapped: List[str] = []
     by_section: Dict[str, List[str]] = {}
-    names, moved = await _shown_code_indexes(client, _collection_names(await client.list_collections()))
+    names, moved, code_unreadable = await _shown_code_indexes(
+        client, _collection_names(await client.list_collections())
+    )
     for name in names:
         section = _section_in(name, kb)
         if section is None:
@@ -355,7 +363,10 @@ async def build_bucket_sections(
         nodes.extend(new_nodes)
         edges.extend(new_edges)
         report.append(entry)
-    return {"nodes": nodes, "edges": edges, "sections": report, "unmapped": unmapped}
+    built = {"nodes": nodes, "edges": edges, "sections": report, "unmapped": unmapped}
+    if code_unreadable:
+        mark_section_failed(built, CODE_SECTION_KEY)
+    return built
 
 
 def attach_section_nodes(
