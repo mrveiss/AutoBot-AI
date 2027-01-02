@@ -31,6 +31,7 @@ from tasks.analytics_tasks import run_dependency_analysis
 from utils.cancel_tokens import new_cancel_token, raise_if_cancelled, run_cancellable
 from utils.celery_task_status import known_task_status_or_404, store_latest_task_id
 from utils.chroma_shared_read import read_rows_shared
+from utils.io_executor import run_in_analytics_executor
 
 from ..import_graph import find_import_loops, iter_import_statements, read_source_tree
 from ..run_status import with_run_state
@@ -395,24 +396,24 @@ async def _load_modules_from_chromadb(
     wrong project (fail-closed -- the safe direction). Those pre-scoping
     records don't reappear until their source is reindexed.
     """
-    # #24541: the store read and the pass over every row block, so neither runs on the event loop.
-    await asyncio.to_thread(_read_modules, code_collection, modules, source_id)
-
-
-def _read_modules(code_collection, modules: Dict[str, Dict], source_id: str) -> None:
-    """The blocking half of :func:`_load_modules_from_chromadb`."""
     # #17758/#20513: no unscoped branch; a missing source is an error, not a skipped query.
     source_id = require_source_id(source_id, "dependency module query")
     try:
         type_filter = {"type": {"$in": ["function", "class"]}}
         where = {"$and": [type_filter, {"source_id": source_id}]}
         results = await read_rows_shared(code_collection, where)
-        seen_files: set = set()
-        for metadata in results.get("metadatas", []):
-            _process_chromadb_metadata(metadata, modules, seen_files)
+        # #24541: the pass over every row blocks too, so it does not run on the event loop.
+        await run_in_analytics_executor(_modules_from_rows, results.get("metadatas", []), modules)
         logger.info("Found %s modules in ChromaDB", len(modules))
     except Exception as chroma_error:
         logger.warning("ChromaDB query failed: %s", chroma_error)
+
+
+def _modules_from_rows(rows, modules: Dict[str, Dict]) -> None:
+    """Add the module of every stored row to *modules*."""
+    seen_files: set = set()
+    for metadata in rows:
+        _process_chromadb_metadata(metadata, modules, seen_files)
 
 
 async def _scan_filesystem_imports(
