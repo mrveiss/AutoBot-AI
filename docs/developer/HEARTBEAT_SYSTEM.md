@@ -65,12 +65,14 @@ The frontend receives them over a single WebSocket connection managed by
 | Company OS cannot start | `HeartbeatScheduler` (next section) | the same `HeartbeatScheduler` |
 
 `initialization/heartbeat_connections.py` connects the routes and the budget rules. A
-connection that fails is logged as an error; it does not start the other scheduler. The
+connection that fails is logged as an error; it does not start the other scheduler. Budget
+rules that got no database at the start ask for it again at each pause. The
 default budget policy is created only when Company OS cannot start.
 
 `DelegatedHeartbeat` owns no loop. Enabling or disabling an agent changes only its state.
 `POST /{agent_id}/trigger` starts a Company OS run of an `active` agent, or answers `409`
-with the reason, for example that the agent is already running.
+with the reason, for example that the agent is already running, or that its provider asked
+it to wait and that time is not over.
 
 `POST /{agent_id}/wakeup` stores a request and tries to start a run for it at once. When
 that is not possible the request stays pending, and the poll of the Company OS scheduler
@@ -84,8 +86,10 @@ switched on or resumed.
   the same transaction. If the run loses the claim to another run, or never starts, the
   request stays pending. Cancelling a run that has not started uses up its request.
 - While an agent's runs fail before they are claimed, the poll waits longer after each one:
-  2 seconds, doubled each time, at most 10 minutes. After a rate limit it waits until the
-  `retry_after` of that run. An explicit trigger does not wait.
+  2 seconds, doubled each time, at most 10 minutes. An explicit trigger does not wait.
+- After a rate limit, three starts wait for the `retry_after` of that run: a wakeup request,
+  `POST /{agent_id}/trigger`, and the schedule, which puts the agent back for that time. The
+  Company OS run route and its event wakes do not read it.
 - The claim reads the stop again: a run whose agent was paused, put in error or terminated
   after the run was made is closed as `skipped`, and its request stays pending.
 - A wakeup that would never be run answers 409: the agent is terminated, or Company OS does
@@ -95,8 +99,11 @@ switched on or resumed.
   request is still pending, so it gets a new run. One that is unchanged for longer than
   `LLC_RUN_STALL_TIMEOUT_SECONDS` is not recovered and does not put its agent on the schedule:
   the stalled-run sweep (`llc/scheduler/stalled_run_sweep.py`) closes it with its reason.
-- A budget pause deletes the requests that are pending at that moment
-  (`services/budget_policy.py::pause_agent`). Requests made during the pause stay.
+- A budget pause deletes the requests that are pending when the pause begins
+  (`services/budget_policy.py::pause_agent`). Requests made during the pause stay, also when
+  a rule pauses the agent again.
+- The poll offers the pending requests of all agents one agent after the other, and the next
+  look at the schedule comes after that.
 
 The Company OS dispatch gate (`llc/scheduler/dispatch_gate.py`) reads the state kept here:
 

@@ -254,6 +254,7 @@ async def test_a_wakeup_is_kept_when_the_run_cannot_be_made(factory) -> None:  #
     node = await _agent(factory, ACTIVE)
     runner = MagicMock(
         is_busy=AsyncMock(return_value=False),
+        waits_for_provider=AsyncMock(return_value=False),
         backs_off=AsyncMock(return_value=False),
         trigger_manual=AsyncMock(side_effect=ConnectionError("db down")),
     )

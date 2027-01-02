@@ -24,11 +24,11 @@ from llc.api import runs as runs_api
 from llc.models.enums import LLCRunStatus
 from llc.models.heartbeat_run import LLCHeartbeatRun
 from llc.scheduler import run_status, session_checkpointer
-from llc.scheduler.run_status import RunSuperseded, mark_running
+from llc.scheduler.run_status import RunSuperseded, mark_running, rate_limited_run_of
 from llc.services.run_liveness import stall_timeout_seconds
 from llc.tests import test_heartbeat_controls_24484 as _controls
 from models.heartbeat import STOPPED_STATUSES
-from services.delegated_heartbeat import BUSY, DelegatedHeartbeat
+from services.delegated_heartbeat import BUSY, RATE_LIMITED, DelegatedHeartbeat
 from testkit.fake_async_session import FakeAsyncSession
 
 ACTIVE = _controls.ACTIVE
@@ -212,9 +212,7 @@ async def test_the_poll_waits_as_long_as_the_provider_asked(
     assert len(dispatched) == runs
 
 
-async def test_a_later_run_does_not_end_the_wait_the_provider_asked_for(
-    factory, dispatched, controls  # noqa: ANN001
-) -> None:
+async def test_no_start_shortens_the_wait_the_provider_asked_for(factory, dispatched, controls) -> None:  # noqa: ANN001
     node = await _agent(factory, ACTIVE)
     await controls.wakeup(node.agent_id)
     ((_, refused, _),) = dispatched
@@ -223,12 +221,64 @@ async def test_a_later_run_does_not_end_the_wait_the_provider_asked_for(
     await _change(
         factory, refused, status=LLCRunStatus.RATE_LIMITED.value, retry_after=now_utc() + timedelta(seconds=60)
     )
-    assert await controls.trigger_now(node.agent_id) is None  # an explicit trigger does not wait
-    await _change(factory, dispatched[1][1], status=LLCRunStatus.SKIPPED.value)
 
+    assert await controls.trigger_now(node.agent_id) == RATE_LIMITED
     await controls.wakeup(node.agent_id)
+    assert len(dispatched) == 1
 
-    assert len(dispatched) == 2
+    await _change(factory, refused, retry_after=now_utc() - timedelta(seconds=1))
+    assert await controls.trigger_now(node.agent_id) is None
+
+
+async def test_the_schedule_waits_for_an_older_run_whose_wait_is_not_over(
+    factory, dispatched, controls  # noqa: ANN001
+) -> None:
+    """It asks what the trigger asks: a newer limited run whose wait is over does not hide the open one."""
+    node = await _agent(factory, ACTIVE)
+    limited, over = LLCRunStatus.RATE_LIMITED.value, now_utc() - timedelta(seconds=1)
+    for index in range(2):
+        assert await controls.trigger_now(node.agent_id) is None
+        made = now_utc() + timedelta(seconds=index)  # the database's own clock may give both the same second
+        await _change(factory, dispatched[index][1], status=limited, retry_after=over, created_at=made)
+    older, newer = (run_id for _, run_id, _ in dispatched)
+    async with factory() as session:
+        assert (await rate_limited_run_of(session, node.agent_id)).id == newer
+
+    await _change(factory, older, retry_after=now_utc() + timedelta(seconds=60))
+
+    async with factory() as session:
+        assert (await rate_limited_run_of(session, node.agent_id)).id == older
+
+
+@pytest.mark.parametrize("ended", [LLCRunStatus.CANCELLED.value, LLCRunStatus.INTERRUPTED.value])
+async def test_a_failed_claim_keeps_what_ended_the_run_in_the_meantime(
+    factory, dispatched, controls, monkeypatch, ended  # noqa: ANN001
+) -> None:
+    node = await _agent(factory, ACTIVE)
+    await controls.wakeup(node.agent_id)
+    ((_, run_id, _),) = dispatched
+
+    async def _ended_then_down(*_args) -> None:  # noqa: ANN002
+        await _change(factory, run_id, status=ended)
+        raise ConnectionError("db down")
+
+    monkeypatch.setattr(run_status, "_claim_or_supersede", _ended_then_down)
+    assert await mark_running(factory, run_id) is None
+    assert await _status(factory, run_id) == ended
+
+
+@pytest.mark.parametrize(("queued_for", "busy"), [(60, True), (stall_timeout_seconds() + 60, False)])
+async def test_a_resumed_run_keeps_its_agent_busy_from_when_it_was_queued_again(
+    factory, dispatched, controls, queued_for, busy  # noqa: ANN001
+) -> None:
+    node = await _agent(factory, ACTIVE)
+    await controls.wakeup(node.agent_id)
+    ((_, resumed, _),) = dispatched
+    first_attempt = now_utc() - timedelta(seconds=stall_timeout_seconds() * 2)
+    queued_again = now_utc() - timedelta(seconds=queued_for)
+    await _change(factory, resumed, created_at=first_attempt, started_at=first_attempt, updated_at=queued_again)
+
+    assert (await controls.trigger_now(node.agent_id) == BUSY) is busy
 
 
 @pytest.mark.parametrize("stop", sorted(STOPPED_STATUSES))

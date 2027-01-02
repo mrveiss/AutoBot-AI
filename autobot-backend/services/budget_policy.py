@@ -15,8 +15,8 @@ from datetime import timedelta
 from typing import List, Optional, Tuple
 
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy import delete
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.logging_manager import get_logger
@@ -383,16 +383,22 @@ async def _emit_breach_audit(result: PolicyEvalResult, agent_id: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _write_pause(session: AsyncSession, state: AgentRuntimeState | None, agent_id: str, reason: str, by: str) -> bool:
+def _sessions() -> async_sessionmaker:
+    """The sessions handed over at startup; asked for here when that failed, so a rule pauses once it is there."""
+    if _session_factory is None:
+        from user_management.database import get_async_session_factory
+
+        return get_async_session_factory()
+    return _session_factory
+
+
+def _write_pause(state: AgentRuntimeState, reason: str, by: str) -> bool:
     """Put the agent under this pause; False when nothing changed: *by* already paused it, so that pause and the
     approval asked for it stay valid (#8734), or the agent is terminated."""
-    if state is not None and state.status == HeartbeatStatus.TERMINATED.value:
+    if state.status == HeartbeatStatus.TERMINATED.value:
         return False
-    if state is not None and state.status == HeartbeatStatus.PAUSED.value and state.paused_by == by:
+    if state.status == HeartbeatStatus.PAUSED.value and state.paused_by == by:
         return False
-    if state is None:
-        state = AgentRuntimeState(id=uuid.uuid4(), agent_id=agent_id, status=HeartbeatStatus.DISABLED.value)
-        session.add(state)
     state.pre_pause_status = status_before_stop(state)
     state.status = HeartbeatStatus.PAUSED.value
     state.paused_reason = reason
@@ -406,25 +412,24 @@ async def pause_agent(agent_id: str, reason: str, paused_by: str = BUDGET_PAUSER
     """
     Pause an agent: set AgentRuntimeState.status='paused', drain wakeup queue,
     and emit governance audit event (GH#6470).
+
+    The queue is drained when the pause begins. A request made while the agent is paused waits for its end, whatever
+    pauses the agent again in between (#24484).
     """
-    if _session_factory is None:
-        logger.error("pause_agent called before configure_session_factory; cannot pause agent=%s", agent_id)
-        return
+    from services.heartbeat_scheduler import _get_or_create_state  # here: the cost tracker loads this module early
 
     try:
-        async with _session_factory() as session:
-            state_result = await session.execute(
-                select(AgentRuntimeState).where(AgentRuntimeState.agent_id == agent_id).with_for_update()
-            )
-            paused_now = _write_pause(session, state_result.scalar_one_or_none(), agent_id, reason, paused_by)
-
-            # Drain un-consumed wakeup requests so the agent doesn't wake immediately
-            await session.execute(
-                delete(AgentWakeupRequest).where(
-                    AgentWakeupRequest.agent_id == agent_id,
-                    AgentWakeupRequest.consumed_at.is_(None),
+        async with _sessions()() as session:
+            state = await _get_or_create_state(session, agent_id, for_update=True)
+            was_paused = state.status == HeartbeatStatus.PAUSED.value
+            paused_now = _write_pause(state, reason, paused_by)
+            if paused_now and not was_paused:
+                await session.execute(
+                    delete(AgentWakeupRequest).where(
+                        AgentWakeupRequest.agent_id == agent_id,
+                        AgentWakeupRequest.consumed_at.is_(None),
+                    )
                 )
-            )
             await session.commit()
 
         if not paused_now:

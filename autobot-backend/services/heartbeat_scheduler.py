@@ -18,6 +18,7 @@ import uuid
 from typing import Any, Dict, Tuple
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from autobot_shared.async_compat import fire_and_forget
@@ -493,13 +494,20 @@ async def _get_or_create_state(session: AsyncSession, agent_id: str, *, for_upda
 
     Write paths only: a read uses ``_find_state``. A created row starts with the heartbeat off (#21992).
     *for_update* takes the row lock, so a second control on the same agent waits for the first to commit
-    and then reads the state it left (#21375).
+    and then reads the state it left (#21375). Two first writes of one agent both find no row to lock: the second
+    insert waits for the first to commit, fails on the agent's id, and reads that row instead (#24484).
     """
     state = await _find_state(session, agent_id, for_update=for_update)
-    if state is None:
-        state = AgentRuntimeState(id=uuid.uuid4(), agent_id=agent_id)
-        session.add(state)
-        await session.flush()
+    if state is not None:
+        return state
+    state = AgentRuntimeState(id=uuid.uuid4(), agent_id=agent_id, status=HeartbeatStatus.DISABLED.value)
+    try:
+        async with session.begin_nested():  # only the insert is undone when it fails
+            session.add(state)
+    except IntegrityError:
+        state = await _find_state(session, agent_id, for_update=for_update)
+        if state is None:
+            raise
     return state
 
 
