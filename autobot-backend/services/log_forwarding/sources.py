@@ -228,7 +228,7 @@ class _ContainerStreams:
     def _follow(self, container: Any, loop: asyncio.AbstractEventLoop, stopping: threading.Event) -> None:
         try:
             mask, seen = PrivateKeyMask(), self._seen
-            after = seen.get(container.id, self._started)  # what is not later was sent, or is too old
+            after = max(seen.get(container.id, self._started), self._started)  # not later: sent, or too old
             # One stream for what was there and what follows, so that nothing falls between the two.
             stream = container.logs(stream=True, follow=True, timestamps=True, tail=_LOOKBACK_LINES)
             if not stopping.is_set():

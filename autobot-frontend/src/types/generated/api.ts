@@ -63004,7 +63004,7 @@ export interface components {
             /** Failed Count */
             failed_count: number;
             /** Scope */
-            scope: string;
+            scope: ("global" | "per_host") | null;
         } & {
             [key: string]: unknown;
         };

@@ -189,9 +189,11 @@ async def test_a_container_stream_in_pieces_sends_each_new_line_once() -> None:
     assert got == ["after a restart of the container"]
 
 
-async def test_key_lines_after_another_writers_line_stay_masked(tmp_path) -> None:
+@pytest.mark.parametrize("prefix", ["", "2027-01-01 12:00:00 INFO worker: ", "Jan  1 12:00:00 host app[1]: "])
+async def test_key_lines_after_another_writers_line_stay_masked(tmp_path, prefix: str) -> None:
     other = "2027-01-01 12:00:00 - other - INFO - tick"
-    written = "\n".join((_BEGIN, _BODY, other, _BODY, _BODY, _LAST, _END, "done", "next", ""))
+    rest = (f"{prefix}{line}" for line in (_BODY, _BODY, _LAST))
+    written = "\n".join((_BEGIN, _BODY, other, *rest, _END, "done", "next", ""))
 
     lines = await asyncio.to_thread(_after_start, tmp_path, "", written)
 
@@ -212,7 +214,7 @@ async def test_ordinary_lines_after_an_interrupted_block_are_forwarded(tmp_path)
         "commit " + "0a1b2c3d" * 5 + " merged",
         "0a1b2c3d" * 5,
         "/srv/data/services/log/forwarding/workers/python3/queue/handlers",
-        "the digest is " + _BODY,
+        "the digest is " + _BODY + " here",
     ]
     written = "\n".join((_BEGIN, "tick", *ordinary, ""))
 

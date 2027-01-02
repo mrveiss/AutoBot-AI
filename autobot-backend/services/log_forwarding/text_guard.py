@@ -36,9 +36,14 @@ _HEADER = re.compile(r"(?:Proc-Type|DEK-Info|Version|Comment|Charset|MessageID|H
 _PREFIX_ONLY = re.compile(r"(?:[-|:\]>]|\b(?:DEBUG|INFO|WARNING|ERROR))$")
 
 
-#: For this many lines after an ordinary line ended a block, a line that is key material as a whole is masked.
+#: For this many lines after an ordinary line ended a block, a line that ends in key material is masked.
 _WATCHED_LINES = 200
 _WHOLE_RUN = re.compile(r"[A-Za-z0-9+/]{40,}={0,2}")
+
+
+def _last_word(line: str) -> str:
+    """The last word of what ``line`` says, whatever log prefix it has; of a JSON record, of its message."""
+    return (_said(line).rsplit(None, 1) or [""])[-1]
 
 
 def _said(line: str) -> str:
@@ -55,13 +60,13 @@ def _said(line: str) -> str:
     return text.replace("\\/", "/")
 
 
-def _is_full_line(text: str) -> bool:
-    """Whether ``text`` is one long run of base64 and nothing else, mixed as a key's is.
+def _is_full_line(word: str) -> bool:
+    """Whether ``word`` is one long run of base64, mixed as a key's is.
 
-    A hash has no capitals or no small letters, a sentence has spaces, and a path seldom has all three kinds.
+    A hash has no capitals or no small letters, and a path seldom has all three kinds.
     """
-    mixed = any(map(str.isupper, text)) and any(map(str.islower, text)) and any(map(str.isdigit, text))
-    return mixed and _WHOLE_RUN.fullmatch(text) is not None
+    mixed = any(map(str.isupper, word)) and any(map(str.islower, word)) and any(map(str.isdigit, word))
+    return mixed and _WHOLE_RUN.fullmatch(word) is not None
 
 
 def _is_short_end(token: str) -> bool:
@@ -83,7 +88,7 @@ class PrivateKeyMask:
 
     The block ends at its END line, or before the first line that is none of: an armour header (directly after
     BEGIN), an empty line, a line with a full run of base64, the one shorter line after such a line, a checksum.
-    The block is not forgotten there: for a while, lines that are key material as a whole stay masked.
+    The block is not forgotten there: for a while, lines that end in key material stay masked.
     """
 
     def __init__(self):
@@ -129,11 +134,11 @@ class PrivateKeyMask:
         if end:
             self._watched = 0
             return line[end.end() :]
-        said = _said(line)
-        if _is_full_line(said):
+        last = _last_word(line)
+        if _is_full_line(last):
             self._after_full = True
             return ""
-        return "" if after_full and _is_short_end(said) else line
+        return "" if after_full and _is_short_end(last) else line
 
     def mask(self, line: str) -> str:
         """What of ``line`` may be sent; empty when nothing."""

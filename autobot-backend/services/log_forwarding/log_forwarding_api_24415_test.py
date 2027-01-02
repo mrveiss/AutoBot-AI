@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 
 import httpx
 import pytest
@@ -122,6 +123,17 @@ async def test_an_unknown_protocol_or_scope_is_refused(forwarder, choice: dict) 
     assert (refused.status_code, changed.status_code) == (422, 422)
     saved = forwarder.destinations["s"].config
     assert (saved.scope.value, saved.syslog_protocol.value) == ("global", "udp")
+
+
+async def test_an_unknown_saved_scope_is_null_in_the_list_and_in_the_status(forwarder, tmp_path) -> None:
+    saved = {"destinations": [{"name": "s", "type": "syslog", "url": "collector.example", "scope": "per-host"}]}
+    path = tmp_path / "log_forwarding.json"
+    await asyncio.to_thread(path.write_text, json.dumps(saved), encoding="utf-8")
+    async with _client() as client:
+        listed = (await client.get("/log-forwarding/destinations")).json()
+        status = (await client.get("/log-forwarding/status")).json()["destinations"]
+
+    assert [item["scope"] for item in listed + status] == [None, None]
 
 
 def _no_access(*_args):

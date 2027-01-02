@@ -348,7 +348,12 @@ async def get_status(
         numbers, queue_size = await forwarder.views()
         destinations = forwarder.destinations
         shown = [
-            {**dest.stats, **numbers[name], "enabled": dest.config.enabled, "scope": dest.config.scope.value}
+            {
+                **dest.stats,
+                **numbers[name],
+                "enabled": dest.config.enabled,
+                "scope": dest.config.to_dict_sanitized()["scope"],
+            }
             for name, dest in destinations.items()
         ]
 

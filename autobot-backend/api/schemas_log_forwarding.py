@@ -165,7 +165,7 @@ class LogFwdDestinationStatusItem(BaseModel):
     last_error: str | None = None
     sent_count: int
     failed_count: int
-    scope: str
+    scope: LogFwdScope | None = Field(..., description="Null when the saved value is not a known one")
 
 
 class LogFwdStatusResponse(BaseModel):
