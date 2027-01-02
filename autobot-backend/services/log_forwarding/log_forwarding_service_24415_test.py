@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 
 import pytest
 
@@ -181,3 +182,45 @@ async def test_a_mask_sent_back_keeps_the_stored_value_and_an_edited_one_is_refu
         merged_destination(stored, {"url": shown["url"].replace("a.example", "b.example")})
     with pytest.raises(ValueError):
         new_destination({"name": "n", "type": "seq", "password": REDACTED_PLACEHOLDER})
+
+
+def _bulk_answering(monkeypatch, answer) -> list:
+    """An Elasticsearch destination whose server answers 200 with ``answer``; returns what was posted."""
+    posted: list = []
+
+    class _Response:
+        status = 200
+
+        async def json(self, **_options):
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+    @contextlib.asynccontextmanager
+    async def _request(self, method, url, **kwargs):
+        posted.append(kwargs["data"])
+        yield _Response()
+
+    monkeypatch.setattr(http_destinations.ElasticsearchDestination, "_request", _request)
+    return posted
+
+
+@pytest.mark.parametrize(
+    ("answer", "may_resend", "sent", "failed"),
+    [
+        ({"errors": False, "items": []}, False, 2, 0),
+        ({"errors": True, "items": [{"index": {"status": 201}}, {"index": {"status": 400}}]}, False, 1, 1),
+        ({"errors": True, "items": [{"index": {"status": 429}}, {"index": {"status": 429}}]}, True, 0, 0),
+        (ValueError("not JSON"), False, 0, 2),
+    ],
+    ids=["all-taken", "one-refused", "all-refused", "unreadable"],
+)
+async def test_a_bulk_answer_counts_what_was_refused(monkeypatch, answer, may_resend, sent, failed) -> None:
+    _bulk_answering(monkeypatch, answer)
+    config = DestinationConfig(name="e", type=DestinationType.ELASTICSEARCH, url="http://search.example")
+    destination = create_destination(config)
+
+    done = await destination.send([ForwardedEntry.build(f"line {n}", "info", "test", None) for n in range(2)])
+
+    assert done is not may_resend
+    assert (destination.stats["sent_count"], destination.stats["failed_count"]) == (sent, failed)

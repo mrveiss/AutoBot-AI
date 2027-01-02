@@ -60,9 +60,11 @@ def saved_version(path: Path) -> Optional[Tuple[int, int, int]]:
 
 def read_saved(path: Path) -> Dict[str, Any]:
     """The saved state, empty when nothing was saved; raises when the file cannot be read."""
-    if not path.exists():
-        return {}
-    data = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}  # only a file that is not there is empty; any other failure raises
+    data = json.loads(text)
     if not isinstance(data, dict) or not isinstance(data.get("destinations", []), list):
         raise ValueError("the saved log forwarding settings are not in their form")
     return data

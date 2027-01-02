@@ -18,8 +18,11 @@ auto-start switched on). The screen is **Settings → Log Forwarding** in the ad
 
 Only lines written after forwarding starts are sent; rotated files are followed, and a container started later is
 picked up within 30 seconds. Credentials are masked in every line and its properties before a destination sees them
-(`autobot_shared/secret_redaction.py`). A private key block is masked from its `BEGIN` to its `END` line; a block
-whose end never comes hides at most 200 lines. Of a line over 64 KiB only the start is sent, with a marker saying
+(`autobot_shared/secret_redaction.py`). A private key block is masked from its `BEGIN` to its `END` line, however long
+it is; where a block opens, one marker says that lines are missing. A block whose `END` line never comes masks that
+file or container until forwarding is stopped and started again. Whether forwarding starts inside a block is judged
+from the last 64 KiB of a file or the last 1000 lines of a container: a block that began before that is not
+recognised. Of a line over 64 KiB only the start is sent, with a marker saying
 so. A line that cannot be processed is skipped and counted in the backend log.
 
 ## Destinations
@@ -35,6 +38,13 @@ so. A line that cannot be processed is skipped and counted in the backend log.
 
 Each destination has a minimum level (`Debug`, `Information`, `Warning`, `Error`, `Fatal`), a batch size and
 timeout, a retry count and delay, and a scope: `global`, or `per_host` with host names (`*` wildcards).
+
+A scope or syslog protocol other than the ones named here is refused. A destination whose saved settings hold one
+is not used, and its last error says which; the others go on. Save a known value to use it again (the screen has no
+scope field: remove the destination and add it anew).
+
+An `elasticsearch` bulk answer can refuse single entries: those count as failed and are not sent again. When it
+refuses all of them, the batch is retried. An answer that does not say what was taken counts the batch as failed.
 
 A syslog record is one line: newlines in a message become spaces. A UDP record over 65507 bytes is cut.
 

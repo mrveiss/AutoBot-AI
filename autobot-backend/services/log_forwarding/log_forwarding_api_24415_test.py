@@ -16,6 +16,7 @@ import api.log_forwarding as api
 from auth_middleware import check_admin_permission
 from autobot_shared.eventually import eventually
 from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER
+from services.log_forwarding import store
 from services.log_forwarding.service import LogForwarder
 from services.log_forwarding.sources import LogSources
 
@@ -108,3 +109,37 @@ async def test_a_file_destination_outside_the_forwarded_folder_is_refused(forwar
 
     assert answer.status_code == 400
     assert forwarder.destinations == {}
+
+
+@pytest.mark.parametrize("choice", [{"syslog_protocol": "tcp-tls"}, {"scope": "per-host"}], ids=["protocol", "scope"])
+async def test_an_unknown_protocol_or_scope_is_refused(forwarder, choice: dict) -> None:
+    body = {"name": "s", "type": "syslog", "url": "collector.example"}
+    async with _client() as client:
+        refused = await client.post("/log-forwarding/destinations", json={**body, **choice})
+        assert (await client.post("/log-forwarding/destinations", json=body)).status_code == 200
+        changed = await client.put("/log-forwarding/destinations/s", json=choice)
+
+    assert (refused.status_code, changed.status_code) == (422, 422)
+    saved = forwarder.destinations["s"].config
+    assert (saved.scope.value, saved.syslog_protocol.value) == ("global", "udp")
+
+
+def _no_access(*_args):
+    raise PermissionError("no access")
+
+
+async def test_stop_works_while_the_settings_cannot_be_looked_at(forwarder, monkeypatch, tmp_path) -> None:
+    body = {"name": "s", "type": "syslog", "url": "127.0.0.1:9"}
+    async with _client() as client:
+        assert (await client.post("/log-forwarding/destinations", json=body)).status_code == 200
+        assert (await client.post("/log-forwarding/start")).status_code == 200
+        assert forwarder.running
+        with monkeypatch.context() as broken:
+            broken.setattr(store, "saved_version", _no_access)
+            broken.setattr(store, "update_saved", _no_access)
+            answer = await client.post("/log-forwarding/stop")
+            assert answer.status_code == 200 and "could not be saved" in answer.json()["message"]
+            assert not forwarder.running
+
+    await eventually(lambda: forwarder._unsaved_stop is None)  # saved by the retry
+    assert not (await asyncio.to_thread(store.read_saved, tmp_path / "log_forwarding.json"))["forwarding"]

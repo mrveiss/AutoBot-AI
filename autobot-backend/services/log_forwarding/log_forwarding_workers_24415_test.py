@@ -13,7 +13,10 @@ from __future__ import annotations
 import asyncio
 import json
 
+import pytest
+
 from services.log_forwarding import status, store
+from services.log_forwarding.changes import merged_destination
 from services.log_forwarding.destination_config import DestinationConfig, DestinationType
 from services.log_forwarding.service import LogForwarder
 
@@ -235,3 +238,81 @@ async def test_a_status_file_that_cannot_be_written_does_not_fail_a_save(tmp_pat
     await _worker(tmp_path).save_destination("a", lambda _existing: _destination("a"))
 
     assert [raw["name"] for raw in (await _saved(tmp_path))["destinations"]] == ["a"]
+
+
+def _no_access(*_args):
+    raise PermissionError("no access")
+
+
+@pytest.mark.parametrize("step", ["saved_version", "read_saved"])
+async def test_settings_that_cannot_be_read_stop_the_forwarding(tmp_path, monkeypatch, step: str) -> None:
+    first = _worker(tmp_path)
+    await first.tick()
+    await first.save_destination("a", lambda _existing: _destination("a"))
+    assert await first.request_start()
+    await asyncio.to_thread(store.update_saved, first.config_path, lambda data: data.update(auto_start=False))
+
+    with monkeypatch.context() as broken:
+        broken.setattr(store, step, _no_access)
+        await first.tick()
+        assert not first.running
+    await first.tick()
+
+    assert first.running  # readable again, without a change to the file
+    await first.close()
+
+
+async def test_a_stop_saved_while_the_lock_is_taken_holds(tmp_path, monkeypatch) -> None:
+    first, second = await _forwarding_pair(tmp_path)
+    await first.close()
+    take, started = store.take_forwarding_lock, []
+
+    def _stopped_meanwhile(path):
+        store.update_saved(path, lambda data: data.update(forwarding=False))
+        return take(path)
+
+    async def _start() -> None:
+        started.append(True)
+
+    monkeypatch.setattr(store, "take_forwarding_lock", _stopped_meanwhile)
+    monkeypatch.setattr(second._sources, "start", _start)
+    await second.tick()
+
+    assert not second.running and not started
+    assert await asyncio.to_thread(take, second.config_path) is not None  # the lock was given up
+
+
+async def test_an_unsaved_stop_by_a_worker_that_never_read_the_settings_is_saved(tmp_path, monkeypatch) -> None:
+    first, _second = await _forwarding_pair(tmp_path)
+    await first.close()
+    unread = _worker(tmp_path)
+
+    with monkeypatch.context() as broken:
+        broken.setattr(store, "read_saved", _no_access)
+        broken.setattr(store, "update_saved", _no_access)
+        assert not await unread.request_stop()
+    await unread.tick()
+
+    assert (await _saved(tmp_path))["forwarding"] is False
+
+
+async def test_a_saved_unknown_value_stops_only_its_own_destination_and_says_why(tmp_path) -> None:
+    good = {"name": "good", "type": "file", "file_path": "good.log"}
+    odd = {"name": "odd", "type": "syslog", "url": "collector.example", "syslog_protocol": "tcp-tls"}
+    far = {"name": "far", "type": "syslog", "url": "collector.example", "scope": "per-host"}
+    path = tmp_path / "log_forwarding.json"
+    await asyncio.to_thread(path.write_text, json.dumps({"destinations": [good, odd, far]}), encoding="utf-8")
+    worker = _worker(tmp_path)
+    await worker.tick()
+    assert await worker.request_start()
+
+    assert set(worker._workers) == {"good"}
+    assert await worker.test_destinations(only="odd") == {"odd": False}
+    numbers, _ = await worker.views()
+    assert "syslog_protocol is not known" in numbers["odd"]["last_error"]
+    assert "scope is not known" in numbers["far"]["last_error"]
+    await worker.save_destination("odd", lambda existing: merged_destination(existing, {"enabled": False}))
+    assert (await _saved(tmp_path))["destinations"][1]["syslog_protocol"] == "tcp-tls"
+    await worker.save_destination("odd", lambda existing: merged_destination(existing, {"syslog_protocol": "tcp"}))
+    assert worker.destinations["odd"].config.problem is None
+    await worker.close()

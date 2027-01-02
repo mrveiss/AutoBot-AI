@@ -28,6 +28,14 @@ class DeliveryError(Exception):
     """A failure whose text is written here, so it may be shown and logged."""
 
 
+class PartlyRejected(DeliveryError):
+    """The destination took some entries and refused ``rejected`` of them: none is to be sent again."""
+
+    def __init__(self, text: str, rejected: int):
+        super().__init__(text)
+        self.rejected = rejected
+
+
 class LogDestination(ABC):
     """Abstract base class for log destinations."""
 
@@ -47,10 +55,20 @@ class LogDestination(ABC):
     async def _probe(self) -> None:
         """Ask the destination whether it is there; raise when it is not."""
 
+    def _refuse_unusable(self) -> None:
+        if problem := self.config.problem:
+            raise DeliveryError(problem)
+
     async def send(self, entries: List[ForwardedEntry]) -> bool:
-        """Send log entries to destination."""
+        """Send log entries to destination; False when all of them may be sent again."""
         try:
+            self._refuse_unusable()
             await self._deliver(entries)
+        except PartlyRejected as exc:
+            self._sent_count += len(entries) - exc.rejected
+            self.record_failed(exc.rejected)
+            self._note_failure(exc)
+            return True
         except Exception as exc:
             self._note_failure(exc)
             return False
@@ -63,6 +81,7 @@ class LogDestination(ABC):
     async def health_check(self) -> bool:
         """Check if destination is healthy."""
         try:
+            self._refuse_unusable()
             await self._probe()
         except Exception as exc:
             self._note_failure(exc)

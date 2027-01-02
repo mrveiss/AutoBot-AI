@@ -7,12 +7,15 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 
 import pytest
 
 from autobot_shared.eventually import eventually
-from services.log_forwarding.sources import FileTail, LogSources
-from services.log_forwarding.text_guard import CUT_MARKER, MAX_LINE_BYTES
+from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER
+from services.log_forwarding.destination_config import level_rank
+from services.log_forwarding.sources import FileTail, LogSources, _ContainerStreams, parse_log_line
+from services.log_forwarding.text_guard import CUT_MARKER, KEY_OPEN_MARKER, MAX_LINE_BYTES
 
 _BEGIN = "-----BEGIN " + "PRIVATE KEY-----"
 _END = "-----END " + "PRIVATE KEY-----"
@@ -78,12 +81,55 @@ async def test_a_tail_that_starts_inside_a_private_key_hides_the_rest_of_it(tmp_
     assert lines == ["next"]
 
 
-async def test_a_key_that_never_ends_does_not_hide_the_log_for_good(tmp_path) -> None:
-    written = f"{_BEGIN}\n" + "filler\n" * 300 + "still read\n"
+async def test_a_key_block_stays_masked_until_its_end(tmp_path) -> None:
+    body = "x" * 12
+    written = f"{_BEGIN}\n" + f"{body}\n" * 300 + f"{_END}\nnext\n"
 
     lines = await asyncio.to_thread(_after_start, tmp_path, "", written)
 
-    assert lines[-1] == "still read"
+    assert lines == [REDACTED_PLACEHOLDER + KEY_OPEN_MARKER, "next"]
+
+
+async def test_a_key_block_without_an_end_is_marked_once(tmp_path) -> None:
+    written = f"{_BEGIN}\n" + "filler\n" * 300
+
+    lines = await asyncio.to_thread(_after_start, tmp_path, "", written)
+
+    assert lines == [REDACTED_PLACEHOLDER + KEY_OPEN_MARKER]
+
+
+async def test_a_container_followed_from_inside_a_key_block_keeps_it_masked() -> None:
+    body = "x" * 12
+    got: list = []
+
+    class _Stream(list):
+        def close(self) -> None:
+            return None
+
+    class _Image:
+        tags: list = []
+
+    class _Container:
+        id, name, image = "c" * 12, "autobot-x", _Image()
+
+        def logs(self, **options):
+            if not options.get("stream"):
+                return f"{_BEGIN}\n{body}\n".encode()
+            return _Stream(f"2027-01-01T00:00:00Z {line}".encode() for line in (body, _END, "next"))
+
+    streams = _ContainerStreams(lambda message, *_rest: got.append(message))
+    await asyncio.to_thread(streams._follow, _Container(), asyncio.get_running_loop(), threading.Event())
+
+    assert got == ["next"]
+
+
+@pytest.mark.parametrize("name", ["FATAL", "CRITICAL", "Fatal:", "[critical]"])
+async def test_a_plain_text_fatal_line_is_fatal(name: str) -> None:
+    assert level_rank(parse_log_line(f"app {name} disk gone")[1]) == level_rank("Fatal")
+
+
+async def test_a_word_that_only_contains_a_level_name_is_not_fatal() -> None:
+    assert parse_log_line("a non-critical retry")[1] == "Information"
 
 
 async def test_only_the_start_of_an_over_long_line_is_forwarded(tmp_path) -> None:

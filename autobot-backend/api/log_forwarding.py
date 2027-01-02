@@ -58,14 +58,20 @@ _forwarder_lock = asyncio.Lock()
 _SWITCHED_OFF = ". Forwarding is switched off, as no destination is left to send to: press Start to send again"
 
 
-async def _get_forwarder() -> LogForwarder:
-    """The log forwarder, with what is saved now."""
+async def _this_forwarder() -> LogForwarder:
+    """This process's log forwarder; the saved settings are not looked at."""
     global _forwarder
     async with _forwarder_lock:
         if _forwarder is None:
             _forwarder = LogForwarder(service_start=await asyncio.to_thread(store.service_start_id))
-    await _forwarder.refresh()
     return _forwarder
+
+
+async def _get_forwarder() -> LogForwarder:
+    """The log forwarder, with what is saved now."""
+    forwarder = await _this_forwarder()
+    await forwarder.refresh()
+    return forwarder
 
 
 async def stop_forwarder_if_running() -> bool:
@@ -403,11 +409,12 @@ async def stop_forwarding(
     Issue #744: Requires admin authentication.
     """
     try:
-        forwarder = await _get_forwarder()
+        forwarder = await _this_forwarder()  # a stop never waits for the settings to be read
 
         was_running = await forwarder.is_forwarding()
         # Stops whatever the status says: a stop never depends on a question answering.
         if not await forwarder.request_stop():
+            forwarder.supervise()  # which tries the save again
             return {
                 "message": "The stop could not be saved. This worker sends nothing and retries; another may still "
                 "send until it is saved. Check the settings file and its directory."

@@ -29,6 +29,7 @@ _SECRETS = ("api_key", "password")
 
 _MASKED_URL = "the address still holds the mask it was shown with: enter the whole address, or leave it as it was"
 _MASK_AS_VALUE = "a new destination needs the real key or password, not the mask"
+_UNKNOWN_CHOICE = "Invalid scope or syslog protocol"
 
 
 def parsed_destination(raw: Any) -> Optional[DestinationConfig]:
@@ -50,9 +51,12 @@ def new_destination(raw: Dict[str, Any]) -> DestinationConfig:
     if any(raw.get(name) == REDACTED_PLACEHOLDER for name in _SECRETS):
         raise ValueError(_MASK_AS_VALUE)
     try:
-        return DestinationConfig.from_dict(raw)
+        made = DestinationConfig.from_dict(raw)
     except ValueError:
         raise ValueError(f"Invalid destination type: {raw.get('type')}") from None
+    if made.rejected:
+        raise ValueError(_UNKNOWN_CHOICE)
+    return made
 
 
 def merged_destination(existing: DestinationConfig, update: Dict[str, Any]) -> DestinationConfig:
@@ -73,5 +77,6 @@ def merged_destination(existing: DestinationConfig, update: Dict[str, Any]) -> D
         if "syslog_protocol" in changes:
             changes["syslog_protocol"] = SyslogProtocol(changes["syslog_protocol"])
     except ValueError:
-        raise ValueError("Invalid scope or syslog protocol") from None
-    return replace(existing, **{**changes, "name": existing.name, "type": existing.type})
+        raise ValueError(_UNKNOWN_CHOICE) from None
+    rejected = {key: value for key, value in existing.rejected.items() if key not in changes}
+    return replace(existing, **{**changes, "name": existing.name, "type": existing.type, "rejected": rejected})

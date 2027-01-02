@@ -11,16 +11,17 @@ and no redirects.
 
 from __future__ import annotations
 
+import contextlib
 import json
 from collections import defaultdict
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, AsyncIterator, Dict, List, Optional
 
 import aiohttp
 
 from autobot_shared.http_client import get_http_client
 from knowledge.connectors.egress import instance_host_egress
-from services.log_forwarding.base import DeliveryError, LogDestination
+from services.log_forwarding.base import DeliveryError, LogDestination, PartlyRejected
 from services.log_forwarding.entry import ForwardedEntry
 from services.log_forwarding.settings import SEND_TIMEOUT_S
 
@@ -28,7 +29,8 @@ from services.log_forwarding.settings import SEND_TIMEOUT_S
 class _HttpDestination(LogDestination):
     """A destination reached by HTTP."""
 
-    async def _status(self, method: str, url: str, **kwargs: Any) -> int:
+    @contextlib.asynccontextmanager
+    async def _request(self, method: str, url: str, **kwargs: Any) -> AsyncIterator[aiohttp.ClientResponse]:
         async with get_http_client().tracked_request(
             method,
             url,
@@ -37,6 +39,10 @@ class _HttpDestination(LogDestination):
             suppress_error_log=True,
             **kwargs,
         ) as response:
+            yield response
+
+    async def _status(self, method: str, url: str, **kwargs: Any) -> int:
+        async with self._request(method, url, **kwargs) as response:
             return response.status
 
     async def _expect_ok(self, url: str, **kwargs: Any) -> None:
@@ -75,6 +81,20 @@ class SeqDestination(_HttpDestination):
         await self._expect_ok(f"{self._base_url()}/api")
 
 
+def _refused_entries(answer: Any, total: int) -> Optional[int]:
+    """How many of ``total`` entries a bulk answer refused; None when it does not say."""
+    if not isinstance(answer, dict) or not isinstance(answer.get("errors"), bool):
+        return None
+    if not answer["errors"]:
+        return 0
+    items = answer.get("items")
+    if not isinstance(items, list) or len(items) != total:
+        return None
+    results = [next(iter(item.values()), None) if isinstance(item, dict) and item else None for item in items]
+    refused = sum(1 for r in results if not (isinstance(r, dict) and r.get("status") in (200, 201)))
+    return refused or None
+
+
 class ElasticsearchDestination(_HttpDestination):
     """Elasticsearch log destination."""
 
@@ -84,13 +104,26 @@ class ElasticsearchDestination(_HttpDestination):
         for entry in entries:
             lines.append(json.dumps({"index": {"_index": index}}))
             lines.append(json.dumps(entry.to_elasticsearch_format()))
-        await self._post(
-            f"{self._base_url()}/_bulk",
-            (200, 201),
-            headers={"Content-Type": "application/x-ndjson"},
-            auth=self._basic_auth(),
-            data="\n".join(lines) + "\n",
-        )
+        await self._bulk("\n".join(lines) + "\n", len(entries))
+
+    async def _bulk(self, payload: str, total: int) -> None:
+        """One bulk request: it can be accepted as a whole and still refuse entries."""
+        headers = {"Content-Type": "application/x-ndjson"}
+        url = f"{self._base_url()}/_bulk"
+        async with self._request("POST", url, headers=headers, auth=self._basic_auth(), data=payload) as response:
+            if response.status not in (200, 201):
+                raise DeliveryError(f"HTTP {response.status}")
+            try:
+                answer = await response.json(content_type=None)
+            except Exception:  # cut off, or not JSON: what was taken is not known
+                answer = None
+        refused = _refused_entries(answer, total)
+        if refused is None:
+            raise PartlyRejected("the answer does not say which entries were taken", total)
+        if refused == total:
+            raise DeliveryError(f"all {total} entries were refused")  # none was taken: safe to send again
+        if refused:
+            raise PartlyRejected(f"{refused} of {total} entries were refused", refused)
 
     async def _probe(self) -> None:
         await self._expect_ok(f"{self._base_url()}/_cluster/health", auth=self._basic_auth())

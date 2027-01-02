@@ -19,6 +19,7 @@ from autobot_shared.log_dir import resolve_logs_dir
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_constants import TimingConstants
+from services.log_forwarding.destination_config import level_in_text
 from services.log_forwarding.settings import SEND_TIMEOUT_S
 from services.log_forwarding.text_guard import (
     CUT_MARKER,
@@ -36,18 +37,10 @@ _CONTAINER_WORDS = ("redis", "seq", "playwright", "npu", "ai-stack")
 _POLL_S = 0.2
 _CHUNK_BYTES = 65536
 _RESCAN_S = TimingConstants.SHORT_TIMEOUT  # how often containers started since are looked for
+_LOOKBACK_LINES = 1000  # of a container's earlier output, read to know whether it is inside a private key
 
 #: message, level, source, properties
 Emit = Callable[[str, str, str, Dict[str, Any]], None]
-
-
-def _level_in_text(line: str) -> str:
-    upper = line.upper()
-    if any(word in upper for word in ("ERROR", "EXCEPTION", "FATAL", "FAILED")):
-        return "Error"
-    if "WARN" in upper:
-        return "Warning"
-    return "Debug" if "DEBUG" in upper else "Information"
 
 
 def _guarded(line: bytes, mask: PrivateKeyMask) -> str:
@@ -69,7 +62,7 @@ def parse_log_line(line: str) -> Tuple[str, str, Dict[str, Any]]:
             level = data.get("level", data.get("levelname", "Information"))
             rest = {k: v for k, v in data.items() if k not in ("message", "level", "levelname")}
             return str(data.get("message", line)), str(level), rest
-    return line, _level_in_text(line), {}
+    return line, level_in_text(line), {}
 
 
 class FileTail:
@@ -181,7 +174,7 @@ class _ContainerStreams:
         image = container.image.tags[0] if container.image.tags else "unknown"
         properties = {"ContainerID": container.id[:12], "ContainerName": container.name, "Image": image}
         properties["LogType"] = "DockerContainer"
-        handed = self._accept(stopping, message, _level_in_text(message), f"Docker-{container.name}", properties)
+        handed = self._accept(stopping, message, level_in_text(message), f"Docker-{container.name}", properties)
         # Waiting for the loop keeps a chatty container from piling up lines.
         try:
             asyncio.run_coroutine_threadsafe(handed, loop).result(SEND_TIMEOUT_S)
@@ -189,8 +182,9 @@ class _ContainerStreams:
             logger.warning("Log forwarding: the backend is busy, still following %s", container.name)
 
     def _follow(self, container: Any, loop: asyncio.AbstractEventLoop, stopping: threading.Event) -> None:
-        mask = PrivateKeyMask()
         try:
+            before = container.logs(tail=_LOOKBACK_LINES).decode("utf-8", errors="replace")
+            mask = PrivateKeyMask(inside=ends_inside_key(before))
             stream = container.logs(stream=True, follow=True, timestamps=True, tail=0)
             if not stopping.is_set():
                 self._followed[container.id] = stream

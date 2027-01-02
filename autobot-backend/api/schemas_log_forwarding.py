@@ -8,9 +8,9 @@ The response models declare every field the routes return, so the published Open
 contract is the shape the frontends read.
 """
 
-from typing import Any, Dict, List, Literal
+from typing import Any, Dict, List, Literal, get_args
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
 # ---------------------------------------------------------------------------
 # log_forwarding.py schemas  (Issue #5912)
@@ -71,7 +71,19 @@ class LogForwardingDestinationsListResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class LogFwdDestinationCreate(BaseModel):
+class _KnownChoices(BaseModel):
+    """An unknown scope or syslog protocol is refused; the published type stays a string."""
+
+    @field_validator("scope", "syslog_protocol", check_fields=False)
+    @classmethod
+    def _known_choice(cls, value: str | None, info: ValidationInfo) -> str | None:
+        allowed = get_args(LogFwdScope if info.field_name == "scope" else LogFwdSyslogProtocol)
+        if value is not None and value not in allowed:
+            raise ValueError(f"{info.field_name} is one of: {', '.join(allowed)}")
+        return value
+
+
+class LogFwdDestinationCreate(_KnownChoices):
     name: str = Field(..., description="Unique name for the destination")
     type: str = Field(
         ...,
@@ -98,7 +110,7 @@ class LogFwdDestinationCreate(BaseModel):
     ssl_client_key: str | None = Field(None, description="Path to client key")
 
 
-class LogFwdDestinationUpdate(BaseModel):
+class LogFwdDestinationUpdate(_KnownChoices):
     enabled: bool | None = None
     url: str | None = None
     api_key: str | None = None

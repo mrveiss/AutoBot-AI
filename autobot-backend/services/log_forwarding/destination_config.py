@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass, field, fields
 from enum import Enum
 from typing import Any, Dict, List, Optional
@@ -34,6 +35,25 @@ _LEVEL_ALIASES = {
 def normalize_level(value: object) -> str:
     """``value`` as one of :data:`LOG_LEVELS`; an unknown spelling is ``Information``."""
     return _LEVEL_ALIASES.get(str(value).strip().lower(), "Information")
+
+
+#: The names that mean ``Fatal``, as whole words ("non-critical" is none).
+_FATAL_WORDS = re.compile(
+    r"(?<![\w-])(?:%s)(?![\w-])" % "|".join(name for name, level in _LEVEL_ALIASES.items() if level == "Fatal"),
+    re.IGNORECASE,
+)
+
+
+def level_in_text(line: str) -> str:
+    """The level of a plain text line, by the level names and failure words in it."""
+    if _FATAL_WORDS.search(line):
+        return "Fatal"
+    upper = line.upper()
+    if any(word in upper for word in ("ERROR", "EXCEPTION", "FATAL", "FAILED")):
+        return "Error"
+    if "WARN" in upper:
+        return "Warning"
+    return "Debug" if "DEBUG" in upper else "Information"
 
 
 def level_rank(level: object) -> int:
@@ -67,11 +87,18 @@ class SyslogProtocol(str, Enum):
     TCP_TLS = "tcp_tls"  # TCP with SSL/TLS
 
 
-def _enum_or(kind: type, value: Any, default: Enum) -> Enum:
-    try:
-        return kind(value)
-    except ValueError:
+def _read_choice(values: Dict[str, Any], key: str, default: Enum, stand_in: Enum, rejected: Dict[str, Any]) -> Enum:
+    """``values[key]`` as a member of the default's kind.
+
+    An unknown value is kept in ``rejected`` and ``stand_in`` takes its place: the destination is not used.
+    """
+    if key not in values:
         return default
+    try:
+        return type(default)(values[key])
+    except ValueError:
+        rejected[key] = values[key]
+        return stand_in
 
 
 def _shown_query(query: str) -> str:
@@ -126,27 +153,36 @@ class DestinationConfig:
     ssl_ca_cert: Optional[str] = None  # Path to CA certificate
     ssl_client_cert: Optional[str] = None  # Path to client certificate (mutual TLS)
     ssl_client_key: Optional[str] = None  # Path to client key (mutual TLS)
+    #: Saved values this version does not know, by field. They are saved back as they are.
+    rejected: Dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "DestinationConfig":
         """Create config from dictionary; an absent or null field takes its default."""
-        known = {f.name for f in fields(cls)}
+        known = {f.name for f in fields(cls)} - {"rejected"}
         values = {key: value for key, value in data.items() if key in known and value is not None}
         values.setdefault("name", "unnamed")
         values["type"] = DestinationType(values.get("type", "seq"))
-        values["scope"] = _enum_or(DestinationScope, values.get("scope"), DestinationScope.GLOBAL)
-        values["syslog_protocol"] = _enum_or(SyslogProtocol, values.get("syslog_protocol"), SyslogProtocol.UDP)
-        return cls(**values)
+        rejected: Dict[str, Any] = {}
+        values["scope"] = _read_choice(values, "scope", DestinationScope.GLOBAL, DestinationScope.PER_HOST, rejected)
+        values["syslog_protocol"] = _read_choice(
+            values, "syslog_protocol", SyslogProtocol.UDP, SyslogProtocol.TCP_TLS, rejected
+        )
+        return cls(**values, rejected=rejected)
 
     def to_dict(self) -> Dict[str, Any]:
         """Every setting, credentials included: for the saved file only."""
+        return {**self._settings(), **self.rejected}
+
+    def _settings(self) -> Dict[str, Any]:
         data = asdict(self)
+        del data["rejected"]
         data.update(type=self.type.value, scope=self.scope.value, syslog_protocol=self.syslog_protocol.value)
         return data
 
     def to_dict_sanitized(self) -> Dict[str, Any]:
         """The settings as an API answer may show them: no stored credential, not even a part of one."""
-        data = self.to_dict()
+        data = self._settings()
         for name in ("api_key", "password"):
             if data.get(name):
                 data[name] = REDACTED_PLACEHOLDER
@@ -158,6 +194,17 @@ class DestinationConfig:
     def has_address(self) -> bool:
         """True when this destination says where to send: a file for a file destination, else a URL."""
         return bool(self.file_path if self.type == DestinationType.FILE else self.url)
+
+    @property
+    def problem(self) -> Optional[str]:
+        """Why this destination cannot be used, in words safe to show; None when it can."""
+        if not self.rejected:
+            return None
+        return f"the saved {' and '.join(sorted(self.rejected))} is not known, so nothing is sent"
+
+    def usable_on(self, hostname: str) -> bool:
+        """True when lines of the host ``hostname`` are sent to this destination."""
+        return self.enabled and self.has_address and not self.problem and self.applies_to_host(hostname)
 
     def applies_to_host(self, hostname: str) -> bool:
         """Check if this destination applies to the given host."""
