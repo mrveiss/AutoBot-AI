@@ -346,7 +346,6 @@
 1|other|autobot-backend/orchestration/workflow_documentation.py|"user"
 1|other|autobot-backend/orchestration/workflow_documentation.py|10
 1|other|autobot-backend/orchestrator.py|"user"
-1|other|autobot-backend/plugin_manager.py|100
 1|other|autobot-backend/prompt_manager.py|100
 1|other|autobot-backend/resources/knowledge/tools/forensics_tools.yaml|https://github.com/volatilityfoundation/volatility3.git
 1|other|autobot-backend/resources/knowledge/tools/rss_tools.yaml|https://feeds.feedburner.com/TechCrunch

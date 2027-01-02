@@ -224,13 +224,11 @@ async def stop_gateway(app: FastAPI, report: "_ShutdownReport") -> None:
 
 async def stop_event_client_senders(report: "_ShutdownReport") -> None:
     """Cancel and await every per-client event writer task (#23255)."""
-    from event_manager import get_event_manager
     from live_event_manager import get_live_event_manager
 
     try:
-        # Each shutdown() drains its queued events (bounded by the send timeout) before stopping writers.
+        # shutdown() drains the queued events (bounded by the send timeout) before stopping the writers.
         await get_live_event_manager().shutdown()
-        await get_event_manager().shutdown()
         logger.info("✅ Event client senders stopped")
     except Exception as sender_error:
         report.failed("Event client sender shutdown", sender_error)
