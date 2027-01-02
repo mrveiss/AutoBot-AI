@@ -27,11 +27,12 @@ Data flow:
 7. Return GroundedResponse with full provenance
 """
 
+import json
 import re
 import time
 from typing import Any, Dict, List
 
-from api.knowledge_grounding_models import Conflict, ConflictResolution
+from api.knowledge_grounding_models import ConflictResolution
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
@@ -39,13 +40,14 @@ from autobot_shared.ssot_config import CLAIM_VERIFICATION_ENABLED
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
 from knowledge.search_filters import filter_for_user_id
 from knowledge_factory import get_or_create_knowledge_base
+from llm_shared.json_utils import extract_json_object
 from llm_shared.response_failure import response_failed
 from llm_shared.types import LLMType
-from services.ai_stack_client import get_ai_stack_client
 from services.causal_inference_engine import CausalInferenceEngine
 from services.grounded_agent_models import (
     CausalTrace,
     GroundedResponse,
+    partition_claims,
 )
 from services.grounding_stats import record_conflict_resolved, record_grounding_stats
 from services.knowledge_grounding_models import (
@@ -54,6 +56,7 @@ from services.knowledge_grounding_models import (
     VerificationMethod,
     VerifiedClaim,
 )
+from services.llm_service import get_llm_service
 
 logger = get_logger(__name__)
 
@@ -85,7 +88,7 @@ class GroundedAgent:
         """Initialize GroundedAgent with optional FastAPI app."""
         self.app = app
         self.kb = None
-        self.llm_service = None
+        self.llm_service: Any = None
         self.causal_engine = None
         self.redis_client = None
 
@@ -94,7 +97,7 @@ class GroundedAgent:
         if self.kb is None and self.app:
             self.kb = await get_or_create_knowledge_base(self.app, force_refresh=False)
         if self.llm_service is None:
-            self.llm_service = get_ai_stack_client()
+            self.llm_service = get_llm_service()
         if self.redis_client is None:
             self.redis_client = await get_async_redis_client()
         if self.causal_engine is None:
@@ -142,32 +145,13 @@ class GroundedAgent:
 
         # 1. Extract claims
         claims = await self._extract_claims(user_query, agent_response)
+        extraction_failed = claims is None  # #24275: a failed extraction is not "no claims"
+        claims = claims or []
         logger.info("Extracted %d claims from response", len(claims))
 
         # 2. Classify claims against KB
-        verified_claims = []
-        unverified_claims = []
-        conflicts = []
-
-        for claim in claims:
-            verified = await self._classify_and_verify_claim(claim, user_id)
-            # UNKNOWN = not found in KB / needs research — it must count as
-            # unverified, not verified (#11834: _classify_and_verify_claim
-            # returns UNKNOWN, never UNVERIFIABLE, so unknown claims were
-            # silently reported as verified with confidence 0.0).
-            if verified.kb_status in (ClaimStatus.UNVERIFIABLE, ClaimStatus.UNKNOWN):
-                unverified_claims.append(claim)
-            elif verified.kb_status == ClaimStatus.CONTRADICTS:
-                conflicts.append(
-                    Conflict(
-                        claim_1_id=claim.claim_id,
-                        description=f"Claim contradicts KB: {claim.claim_text}",
-                        severity="high",
-                    )
-                )
-                unverified_claims.append(claim)
-            else:
-                verified_claims.append(verified)
+        checked = [(claim, await self._classify_and_verify_claim(claim, user_id)) for claim in claims]
+        verified_claims, unverified_claims, conflicts = partition_claims(checked)
 
         logger.info(
             "Classified: %d verified, %d unverified, %d conflicts",
@@ -190,7 +174,7 @@ class GroundedAgent:
         )
 
         # 6. Determine if review needed
-        requires_review = len(unverified_claims) > 0 or len(conflicts) > 0 or overall_confidence < 0.6
+        requires_review = bool(unverified_claims or conflicts) or extraction_failed or overall_confidence < 0.6
 
         # Build response
         grounded = GroundedResponse(
@@ -203,6 +187,7 @@ class GroundedAgent:
             causal_trace=causal_trace,
             confidence_overall=overall_confidence,
             requires_human_review=requires_review,
+            claim_extraction_failed=extraction_failed,
             metadata=context or {},
         )
 
@@ -213,12 +198,13 @@ class GroundedAgent:
             requires_review,
         )
 
-        await self._record_grounding_stats(
-            claims_extracted=len(claims),
-            verified_claims=verified_claims,
-            conflicts_created=len(conflicts),
-            overall_confidence=overall_confidence,
-        )
+        if not extraction_failed:  # nothing was grounded: keep it out of the averages
+            await self._record_grounding_stats(
+                claims_extracted=len(claims),
+                verified_claims=verified_claims,
+                conflicts_created=len(conflicts),
+                overall_confidence=overall_confidence,
+            )
 
         return grounded
 
@@ -237,7 +223,7 @@ class GroundedAgent:
             self.redis_client, claims_extracted, verified_claims, conflicts_created, overall_confidence
         )
 
-    async def _extract_claims(self, query: str, response: str) -> List[Claim]:
+    async def _extract_claims(self, query: str, response: str) -> List[Claim] | None:
         """
         Extract atomic claims from response using LLM.
 
@@ -249,7 +235,7 @@ class GroundedAgent:
             response: Agent response
 
         Returns:
-            List of extracted Claim objects
+            The extracted claims, or None when the model call or its reply failed
         """
         prompt = f"""Extract individual factual claims from this response.
 
@@ -275,29 +261,27 @@ Format as JSON array of objects with fields: claim_text, subject, predicate, obj
                 structured_output=True,  # #10599 §3.4: prevent silent JSON drops
             )
             if response_failed(response_obj, what="claim extraction"):
-                return []
+                return None
             return self._parse_claims(response_obj.content)
         except Exception as e:
             logger.error("Error extracting claims: %s", e)
-            return []
+            return None
 
-    def _parse_claims(self, content: str) -> List[Claim]:
-        """Parse the extraction response into Claim objects; unparsable JSON yields none."""
-        # Parse JSON response — structured_output=True asks the provider for
-        # valid JSON; the fence-stripping fallback in _extract_json_object
-        # covers providers that ignore the flag (#10672).
-        import json
-
-        from judges import _extract_json_object
-
+    def _parse_claims(self, content: str) -> List[Claim] | None:
+        """Parse the extraction reply into Claim objects; None when it is not a JSON array of usable claims."""
         try:
-            claims_data = _extract_json_object(content)
+            claims_data = extract_json_object(content)
         except json.JSONDecodeError:
-            logger.warning("Failed to parse claim extraction JSON")
-            claims_data = []
+            claims_data = None
+        if not isinstance(claims_data, list):
+            logger.warning("Claim extraction reply is not a JSON array")
+            return None
 
-        built = (self._build_claim(item) for item in claims_data)
-        return [claim for claim in built if claim is not None]
+        claims = [claim for claim in map(self._build_claim, claims_data) if claim is not None]
+        if claims_data and not claims:
+            logger.warning("Claim extraction reply holds no usable claim")
+            return None
+        return claims
 
     @staticmethod
     def _build_claim(item) -> "Claim | None":

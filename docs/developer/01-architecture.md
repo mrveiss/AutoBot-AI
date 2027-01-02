@@ -91,7 +91,7 @@ backend/
 │   ├── llm.py            # LLM management endpoints
 │   ├── chat.py           # Chat interaction endpoints
 │   ├── agent.py          # Agent control endpoints
-│   └── websockets.py     # Real-time communication
+│   └── websockets.py     # Test and NPU-worker sockets; events go over live_events.py
 ├── services/              # Business logic layer
 ├── models/               # Data models and schemas
 └── utils/                # Utility functions

@@ -11,6 +11,10 @@ backend surface.
 
 Each preset specifies agents, skills, connectors, a starter system
 prompt, and a recommended LLM tier.
+
+A preset names only what is registered (#24557): agents from
+``DEFAULT_AGENT_CONFIGS``, skills from the skill registry that work without
+configuration or a secret, connector types from ``ConnectorRegistry``.
 """
 
 from __future__ import annotations
@@ -31,9 +35,9 @@ _PRESETS: list[dict] = [
             "Automate routine ops tasks: log triage, service health checks, "
             "disk-space alerts, and runbook execution via natural language."
         ),
-        "agents": ["orchestrator", "terminal-agent", "scheduler-agent"],
-        "skills": ["bash-executor", "log-parser", "system-monitor"],
-        "connectors": ["ssh", "systemd"],
+        "agents": ["orchestrator", "system_commands"],
+        "skills": [],
+        "connectors": [],
         "system_prompt": (
             "You are an expert sysadmin assistant. Execute commands safely, "
             "explain what each step does, and always ask before destructive "
@@ -45,9 +49,9 @@ _PRESETS: list[dict] = [
         "name": "deep-research",
         "title": "Deep Research",
         "description": ("Web search, source evaluation, and multi-step summarisation " "for in-depth research tasks."),
-        "agents": ["orchestrator", "research-agent", "knowledge-agent"],
-        "skills": ["web-search", "web-scraper", "knowledge-ingest"],
-        "connectors": ["chromadb"],
+        "agents": ["orchestrator", "research", "kb_librarian"],
+        "skills": ["web-fetch", "github-search"],
+        "connectors": [],
         "system_prompt": (
             "You are a rigorous research assistant. Cite every claim, "
             "evaluate source credibility, and synthesise findings into "
@@ -62,9 +66,9 @@ _PRESETS: list[dict] = [
             "Lightweight vulnerability scanning, CVE look-ups, and "
             "dependency audit for codebases and infrastructure."
         ),
-        "agents": ["orchestrator", "security-agent", "terminal-agent"],
-        "skills": ["bash-executor", "cve-lookup", "file-scanner"],
-        "connectors": ["ssh"],
+        "agents": ["orchestrator", "security_scanner", "system_commands"],
+        "skills": [],
+        "connectors": [],
         "system_prompt": (
             "You are a security analyst. Identify risks, explain severity "
             "using CVSS, and recommend remediation steps without executing "
@@ -78,9 +82,9 @@ _PRESETS: list[dict] = [
         "description": (
             "Bulk-import documents, wikis, and web pages into the knowledge " "base for semantic search and RAG."
         ),
-        "agents": ["orchestrator", "knowledge-agent"],
-        "skills": ["knowledge-ingest", "web-scraper", "pdf-parser"],
-        "connectors": ["chromadb"],
+        "agents": ["orchestrator", "kb_librarian"],
+        "skills": ["web-fetch", "document-analysis"],
+        "connectors": [],
         "system_prompt": (
             "You are a knowledge librarian. Ingest content, extract key "
             "concepts, deduplicate entries, and keep the knowledge base "
@@ -94,9 +98,9 @@ _PRESETS: list[dict] = [
         "description": (
             "Cron-triggered health checks with alerting — monitor URLs, " "services, or custom scripts on a schedule."
         ),
-        "agents": ["orchestrator", "scheduler-agent", "terminal-agent"],
-        "skills": ["http-probe", "bash-executor", "system-monitor"],
-        "connectors": ["redis"],
+        "agents": ["orchestrator", "system_commands"],
+        "skills": [],
+        "connectors": [],
         "system_prompt": (
             "You are an automated monitoring agent. Run checks on schedule, "
             "report anomalies concisely, and escalate only when thresholds "
@@ -110,9 +114,9 @@ _PRESETS: list[dict] = [
         "description": (
             "AI pair-programmer: code review, refactoring suggestions, " "test generation, and repo-wide search."
         ),
-        "agents": ["orchestrator", "code-agent", "terminal-agent"],
-        "skills": ["code-search", "bash-executor", "file-scanner"],
-        "connectors": ["git"],
+        "agents": ["orchestrator", "code_analysis", "system_commands"],
+        "skills": [],
+        "connectors": [],
         "system_prompt": (
             "You are an expert software engineer. Review code for correctness "
             "and maintainability, suggest idiomatic improvements, and always "

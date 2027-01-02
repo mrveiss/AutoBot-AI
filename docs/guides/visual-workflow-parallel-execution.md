@@ -1386,8 +1386,8 @@ for all three upgrades.
 
 ### WebSocket Live Events
 
-The backend publishes workflow events via the `event_manager`. These are forwarded to
-connected WebSocket clients. The frontend composable `useWorkflowBuilder.ts` establishes
+The backend publishes workflow events on the `workflow:{id}` channel. The clients subscribed to
+it on `/api/ws/live` receive them. The frontend composable `useWorkflowBuilder.ts` establishes
 a WebSocket connection to receive live updates:
 
 ```typescript
@@ -1397,12 +1397,15 @@ import { getAuthToken } from '@/utils/fetchWithAuth';
 function connectWorkflowWebSocket(workflowId: string) {
     const wsUrl = getBackendWsUrl();
     const token = getAuthToken();
-    const ws = new WebSocket(`${wsUrl}/api/ws?token=${token}`);
+    const ws = new WebSocket(`${wsUrl}/api/ws/live?token=${token}`);
+    ws.onopen = () => ws.send(JSON.stringify({ action: 'subscribe', channel: `workflow:${workflowId}` }));
 
     ws.onmessage = (event: MessageEvent) => {
-        const data = JSON.parse(event.data);
+        const frame = JSON.parse(event.data);
+        if (frame.type !== 'live_event') return;
+        const data = frame.payload;
 
-        switch (data.type) {
+        switch (frame.event_type) {
             case 'workflow_step_started':
                 // A step has begun execution
                 // data.step_id, data.step_index, data.total_steps

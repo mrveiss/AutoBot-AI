@@ -248,7 +248,7 @@ def _gated_exit(args: argparse.Namespace, report: RegressionReport) -> int:
         # the gate is claiming to protect something, so "could not measure"
         # must not pass.
         logger.error(
-            "%d trajectory/ies could not be scored (evaluator returned no verdict). "
+            "%d trajectory/ies could not be scored (the report gives each reason). "
             "This is not a pass and not a regression — the run could not judge them.",
             report.total_unmeasured,
         )

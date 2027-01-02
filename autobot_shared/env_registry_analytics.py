@@ -253,6 +253,20 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_VOICE_REALTIME_CALL_SWEEP_SECONDS",
+        type=float,
+        default=5.0,
+        description=(
+            "How often each backend worker looks for realtime voice calls that have reached their time limit and "
+            "ends them (voice_realtime_calls.py)."
+        ),
+        component="voice",
+        range=(1.0, 60.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_CODE_INTEL_ANALYSIS_TTL_SECONDS",
         type=int,
         default=2592000,
@@ -516,5 +530,16 @@ register_env_var(
         description="Seconds a per-root anti-pattern report is kept; matches the debt result lifetime (#22359).",
         component="backend",
         range=(1, 31104000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODE_ANALYSIS_MAX_FILE_BYTES",
+        type=int,
+        default=1_000_000,
+        description="A larger file is left out of code analyses and counted as left out (#24409).",
+        component="analytics",
+        range=(1_000, 100_000_000),
     )
 )

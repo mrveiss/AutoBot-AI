@@ -68,6 +68,7 @@ NOT_A_GATE: frozenset[str] = frozenset(
         "check_dangerous_patterns",
         "check_password_weakness",
         "chroma_client_auth_kwargs",
+        "composed_line_refusal",  # screens a command line (#15449), not an identity
         "decode_jwt",
         "decode_jwt_no_verify_exp",
         "encode_jwt",

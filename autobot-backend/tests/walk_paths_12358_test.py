@@ -4,14 +4,13 @@
 # Author: mrveiss
 """The architecture and development-speedup routes stay inside the project and out of source checkouts (#12358)."""
 
-import re
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from agents import npu_code_search_agent
+from agents import npu_code_search_agent, npu_code_search_scan
 from agents.development_speedup_agent import DevelopmentSpeedupAgent
 from api import analytics_architecture, dev_speedup_analysis, development_speedup
 from api.analytics_architecture import ArchitectureAnalyzer
@@ -182,10 +181,10 @@ async def _read_back(agent, root, name):
     """What each search reader, and the context reader with no root, returns for one indexed file."""
     entry = agent._build_file_index_data(name, "python", "", {}, str(root))
     element = {"file_path": name, "root_path": str(root), "line_number": 2}
-    result = await agent._element_result(element, "functions", "f", None)
+    result = await agent._element_result(element, "functions", "f")
     return [
         await agent._search_file_exact(entry, "return", None),
-        await agent._search_file_regex(entry, re.compile("return"), "return", None),
+        await npu_code_search_scan.read_entry(agent, entry),
         await agent._search_file_semantic(entry, "return", ["return"], None),
         result.context_lines,
         await agent._get_file_context(str(root / name), 2),

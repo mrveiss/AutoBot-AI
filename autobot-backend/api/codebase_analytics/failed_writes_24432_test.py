@@ -114,7 +114,8 @@ async def test_a_run_with_a_failed_write_is_recorded_failed_and_switches_nothing
     monkeypatch.setattr(run_status, "get_run_collection_async", storage.get_run_collection_async)
     monkeypatch.setattr(run_status, "_source_exists", AsyncMock(return_value=True))
     monkeypatch.setattr(index_fence, "run_ownership", AsyncMock(return_value=True))
-    monkeypatch.setattr(index_fence, "holds_local_claim", lambda *_: True)
+    owned = MagicMock(eval=AsyncMock(return_value=1), zrem=AsyncMock())  # every in-flight mark is accepted
+    monkeypatch.setattr(index_fence, "claim_redis", AsyncMock(return_value=owned))
     monkeypatch.setattr(problem_storage, "CHROMADB_BATCH_SIZE", 2)
     for name in ("_register_task", "_save_task_to_redis_bound", "_verify_chromadb_storage", "_run_cross_file_rules"):
         monkeypatch.setattr(scanner, name, AsyncMock())

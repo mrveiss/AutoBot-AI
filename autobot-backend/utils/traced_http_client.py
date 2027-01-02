@@ -19,7 +19,7 @@ Usage:
 
     async with TracedHttpClient() as client:
         response = await client.post(
-            f"{ServiceURLs.AI_STACK}/api/process",
+            f"{ServiceURLs.AI_STACK_SERVICE}/api/process",
             json={"data": "payload"}
         )
 """
@@ -223,7 +223,7 @@ async def traced_http_client(
         from constants.network_constants import ServiceURLs
 
         async with traced_http_client() as client:
-            response = await client.get(f"{ServiceURLs.AI_STACK}/api/status")
+            response = await client.get(f"{ServiceURLs.AI_STACK_SERVICE}/api/status")
 
     Args:
         timeout: Per-request timeout in seconds.

@@ -96,7 +96,7 @@ sudo ip addr add 127.0.0.7/8 dev lo
 ```javascript
 // Vue ssot-config.ts — co-located values
 BASE_URL: 'https://127.0.0.3:8443'
-WS_BASE_URL: 'wss://127.0.0.3:8443/ws'
+WS_BASE_URL: 'wss://127.0.0.3:8443/api/ws/live'
 PLAYWRIGHT_VNC_URL: 'http://127.0.0.4:6080/vnc.html'
 ```
 
