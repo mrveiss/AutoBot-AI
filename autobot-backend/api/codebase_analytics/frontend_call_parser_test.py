@@ -51,6 +51,15 @@ _CASES = {
         "await fetch('/api/a', { 'method': 'POST' })\nawait fetch('/api/b', { \"method\": \"PUT\" })\n",
         [(1, "POST", "/api/a"), (2, "PUT", "/api/b")],
     ),
+    "a-body-longer-than-the-window": (
+        f"await fetch('/api/a', {{ method: 'POST', body: JSON.stringify({{ text: '{'x' * 2500}' }}) }})\n"
+        f"await fetch('/api/b', {{ body: JSON.stringify({{ text: '{'x' * 2500}' }}) }})\n",
+        [(1, "POST", "/api/a"), (2, "UNKNOWN", "/api/b")],
+    ),
+    "a-bracket-in-a-pattern": (
+        "await fetch('/api/a', { method: 'POST', body: s.replace(/\\(/g, '') })\n",
+        [(1, "POST", "/api/a")],
+    ),
     "method-as-a-value-is-no-key": (
         "await fetch('/api/a', { mode: x ? 'method' : 'POST', body: req.method })\n",
         [(1, "GET", "/api/a")],

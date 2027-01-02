@@ -79,12 +79,13 @@ def _object_method(window: str, start: int, default: str | None) -> str | None:
     """The verb the options object at *start* ends up with; *default* when it names none.
 
     The last ``method`` counts, as in the language. A spread can hold one, so the
-    verb is unknown after it until a later key names it.
+    verb is unknown after it until a later key names it. When the end of the object
+    is not found, only a verb that a key has named counts, never the default.
     """
     opening = _OBJECT_START_RE.match(window, start)
     if opening is None:
         return default if _CALL_END_RE.match(window, start) else None
-    depth, verb = 1, default
+    depth, verb, has_key = 1, default, False
     for token in _OPTION_TOKEN_RE.finditer(window, opening.end()):
         kind = token.lastgroup
         if kind == "open":
@@ -98,8 +99,8 @@ def _object_method(window: str, start: int, default: str | None) -> str | None:
         elif depth == 1 and _is_method_key(window, token):
             value = _METHOD_VALUE_RE.match(window, token.end())
             named = value.group(1).upper() if value else None
-            verb = named if named in _VERBS else None
-    return None
+            verb, has_key = named if named in _VERBS else None, True
+    return verb if has_key else None
 
 
 def _options_method(content: str, start: int, default: str | None) -> str | None:
