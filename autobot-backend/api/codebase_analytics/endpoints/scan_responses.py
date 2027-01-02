@@ -54,6 +54,13 @@ class ScanTimedOut(ScanUnavailable):
         self.deadline_seconds = deadline_seconds
 
 
+class ScanStopped(ScanUnavailable):
+    """The scan was told to stop before it finished, for example by server shutdown (#14102)."""
+
+    def __init__(self) -> None:
+        super().__init__("the duplicate scan was stopped before it finished")
+
+
 @dataclass
 class ScanHolder:
     """Who holds the single-flight lock, kept so a refusal can say for how long."""
@@ -93,10 +100,23 @@ def build_busy_response(elapsed_seconds: float | None) -> dict:
     }
 
 
+def build_stopped_response() -> dict:
+    """The scan was told to stop before it finished."""
+    return {
+        "status": "partial",
+        "message": "The duplicate scan was stopped before it finished. Run it again.",
+        "duplicates": [],
+        "total_count": 0,
+        "storage_type": "stopped",
+    }
+
+
 def response_for(exc: ScanUnavailable) -> dict:
     """The terminal payload for a scan that produced no analysis."""
     if isinstance(exc, ScanBusy):
         return build_busy_response(exc.elapsed_seconds)
     if isinstance(exc, ScanTimedOut):
         return build_timeout_response(exc.deadline_seconds)
+    if isinstance(exc, ScanStopped):
+        return build_stopped_response()
     raise TypeError(f"no response defined for {type(exc).__name__}") from exc

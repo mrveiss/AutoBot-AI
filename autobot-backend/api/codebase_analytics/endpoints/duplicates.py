@@ -53,6 +53,7 @@ from .scan_responses import (
     ORPHAN_LEASE_SECONDS,
     ScanBusy,
     ScanHolder,
+    ScanStopped,
     ScanTimedOut,
     ScanUnavailable,
     response_for,
@@ -150,13 +151,24 @@ def _abandon_scan(lock: threading.Lock, future, cancel_token, reason: str) -> No
     future.add_done_callback(lambda _f: lock.release())
 
 
+async def stop_duplicate_scan() -> None:
+    """Tell the scan in flight to stop: a step of server shutdown (#14102).
+
+    The lock is held exactly while ``_duplicate_scan_cancel`` belongs to a scan
+    that has not exited, so the token of a finished scan is never signalled.
+    """
+    if _duplicate_scan_cancel is not None and _duplicate_scan_lock.locked():
+        signal_cancel_token("duplicate_detection", _duplicate_scan_cancel, "server shutdown")
+
+
 async def _run_standard_analysis(project_root: str, min_similarity: float, background: bool = False):
     """
     Run standard duplicate analysis in the analytics executor.
 
-    Returns the analysis, or raises ``ScanBusy`` (a scan is already in flight)
-    or ``ScanTimedOut`` (it ran and exceeded its deadline). Two conditions that
-    used to share one ``None`` (#18013).
+    Returns the analysis, or raises ``ScanBusy`` (a scan is already in flight),
+    ``ScanTimedOut`` (it ran and exceeded its deadline) or ``ScanStopped`` (it
+    was told to stop, so what it returned is not a whole result). Busy and
+    timed out used to share one ``None`` (#18013).
 
     ``background`` is the Celery task: it is bounded by
     ``BACKGROUND_SCAN_TIMEOUT_SECONDS`` instead of the request deadline, which
@@ -189,6 +201,8 @@ async def _run_standard_analysis(project_root: str, min_similarity: float, backg
         analysis = await asyncio.wait_for(asyncio.shield(future), timeout=deadline)
         lock.release()
         released = True
+        if cancel_token.is_set():
+            raise ScanStopped()
         return analysis
     except asyncio.TimeoutError:
         _abandon_scan(lock, future, cancel_token, f"exceeded its {deadline}s deadline")

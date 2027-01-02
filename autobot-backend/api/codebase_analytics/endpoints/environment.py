@@ -26,7 +26,7 @@ from autobot_shared.ssot_config import QUALITY_MODEL
 from autobot_shared.status_enums import Severity
 
 from ..analyzers import normalize_hardcode_record
-from .shared import resolve_scan_root
+from .shared import log_refused_scan_path, resolve_scan_root
 
 logger = get_logger(__name__)
 
@@ -66,16 +66,12 @@ def _validate_env_path_security(path: str, project_root: str) -> JSONResponse | 
         JSONResponse error if validation fails, None if valid
     """
     from autobot_shared.security.path_validator import validate_source_path
-    from autobot_shared.security.redaction import sanitize_log_value
 
     try:
         validate_source_path(path, project_root, opened_as_sent=True)
         return None
     except ValueError:
-        # #13602: `path` is request-supplied and reaches a log store other
-        # systems read. Interpolating it raw lets its author write their own
-        # records (CRLF), drive a terminal (ANSI) or pad the line out.
-        logger.warning("Path traversal attempt blocked: %s", sanitize_log_value(path))
+        log_refused_scan_path(path, project_root, logger)
         return JSONResponse(
             {
                 "status": "error",
