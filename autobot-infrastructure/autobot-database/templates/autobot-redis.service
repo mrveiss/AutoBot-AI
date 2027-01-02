@@ -1,5 +1,5 @@
 # AutoBot Redis Stack - Systemd Service Unit
-# Deploys to: 172.16.168.23 (DB Stack VM)
+# Deploys to: the database node
 # Runs Redis Stack with modules (RediSearch, RedisJSON, etc.)
 #
 # Prerequisites:

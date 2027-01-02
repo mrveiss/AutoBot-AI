@@ -6,6 +6,7 @@
  * Shift+Up/Down changes the height, and Esc restores the pre-grab state.
  * Every change is announced through `announcement`.
  */
+import { ownValue } from '@autobot/ui'
 import { ref, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -71,7 +72,7 @@ export function useDashboardGrabMode<T extends DashboardWidget>(
   // so span 8 (1.5 per row) steps by 1, not 2.
   function move(id: string, key: string) {
     const rowStep = Math.max(1, Math.floor(GRID_COLUMNS / (widgets.value[indexOf(id)].span || GRID_COLUMNS)))
-    const delta = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -rowStep, ArrowDown: rowStep }[key] ?? 0
+    const delta = ownValue({ ArrowLeft: -1, ArrowRight: 1, ArrowUp: -rowStep, ArrowDown: rowStep }, key, 0)
     widgets.value = moveWidget(widgets.value, indexOf(id), delta)
     announcePosition(id, 'dashboardGrid.announce.moved')
   }

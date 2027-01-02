@@ -17,7 +17,7 @@ never from the NodeRole rows node_roles itself is built from.
 
 from types import SimpleNamespace
 
-from api.setup_wizard import _apply_role_host_vars, _sanitize_ansible_name
+from api.setup_wizard import _apply_role_host_vars, _build_host_entries, _sanitize_ansible_name
 
 
 def test_apply_role_host_vars_stamps_via_sanitized_key():
@@ -76,3 +76,19 @@ def test_apply_role_host_vars_declared_defaults_empty_when_no_roles():
     _apply_role_host_vars(hosts, [node], [])
 
     assert hosts[host_key]["node_roles_declared"] == []
+
+
+def test_the_wizard_inventory_carries_the_name_the_slm_shows():
+    """#24628: the scrape labels read it."""
+    node = SimpleNamespace(
+        node_id="n1",
+        ip_address="node.example.test",
+        ssh_user="svc",
+        ssh_port=22,
+        ansible_target="desk-1",
+        hostname="Desk one",
+    )
+
+    hosts, _, _ = _build_host_entries([node], set())
+
+    assert hosts["desk_1"]["node_hostname"] == "Desk one"

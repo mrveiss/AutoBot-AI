@@ -141,7 +141,10 @@ _KNOWN_OFFENDERS = {
     # now assert. test_fact_type_classification and test_fact_filtering in
     # agents/atomic_facts_extraction_test.py; test_knowledge_base_optimization and
     # test_chunker_optimization_status in knowledge/kb_optimization_test.py.
-    "autobot-backend": (71, 18000),
+    # 71 -> 35 with #23563: the live-backend e2e files (live_workflow, simple_terminal's sessions API,
+    # workflow_api, control_panel, playwright_integration, settings_debug, monitoring_alerts) assert on the
+    # result instead of returning a verdict pytest discards; 36 counted returns gone (5 + 3 + 5 + 8 + 3 + 8 + 4).
+    "autobot-backend": (35, 18000),
     # 121 -> 118 with #15255: three more swallowing drivers in
     # shared/scripts/test_configuration.py lost their `except Exception:
     # return False` wrappers, so their assertions propagate and stop being
