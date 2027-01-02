@@ -9,7 +9,7 @@ request names no source (dev mode, #20513). The deployed backend runs several wo
 processes (``backend_workers`` defaults to 4), and the running/queued state in
 ``scanner.py`` is process-local, so the claim on a source is a fenced claim of the claim registry
 (``autobot_shared.coordination.claim_fencing``, #23236), in the ``analytics`` database the index writes to.
-The process-local dict here mirrors it, so a single process still dedups when Redis is unreachable.
+The process-local dict here mirrors it. Redis is required: without it no claim is given (#23734).
 
 A claim is only as good as the job behind it. It has a short TTL that the running job
 refreshes (``start_keepalive``), and a holder counts only while its task is live
@@ -35,7 +35,6 @@ from autobot_shared.env_utils import env_float, env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
-from autobot_shared.ssot_config import config
 from constants.path_constants import PATH
 
 logger = get_logger(__name__)
@@ -88,8 +87,6 @@ _LAST_PREFIX = "codebase:index_last:"
 _INFLIGHT_PREFIX = "codebase:index_inflight:"  # sorted set of a source's marked Chroma writes, scored by expiry (ms)
 
 _running: dict[str, str] = {}  # source key -> task_id
-#: Claims taken while Redis was unavailable: this process alone owns them, so they are checked here, not failed closed.
-_local_only: dict[str, str] = {}  # source key -> task_id
 _local_tasks: dict[str, asyncio.Task] = {}  # task_id -> its task, this process only
 _keepalives: dict[str, asyncio.Task] = {}
 
@@ -132,13 +129,8 @@ async def run_claim_holder(key: str):
     try:
         return decode_redis_value(await redis.get(f"{_RUN_PREFIX}{key}"))
     except Exception as exc:
-        _warn_per_process(key, exc)
+        _warn_redis_unavailable(key, exc)
         return UNREADABLE
-
-
-def holds_local_claim(key: str, task_id: str) -> bool:
-    """Whether ``task_id`` holds ``key`` by a claim taken without Redis (process-local, nothing shared to mark)."""
-    return _local_only.get(key) == task_id
 
 
 def graph_key(source_id: str) -> str:
@@ -155,10 +147,10 @@ def entry_key(entry: dict) -> str:
     return source_key(entry.get("source_id"), entry.get("root_path"))
 
 
-def _warn_per_process(key: str, reason: object) -> None:
-    """The one place Redis being unreachable is reported: dedup degrades to this process."""
+def _warn_redis_unavailable(key: str, reason: object) -> None:
+    """The one place Redis being unreachable is reported: claims are refused until it answers."""
     logger.warning(
-        "Index dedup for %s: Redis unavailable (%s): per-process dedup only, cross-worker duplicates possible",
+        "Index dedup for %s: Redis unavailable (%s): no claim is given until it answers",
         key,
         reason,
     )
@@ -168,10 +160,10 @@ async def _redis(key: str):
     try:
         redis = await get_async_redis_client(database=INDEX_CLAIMS.database)
     except Exception as exc:
-        _warn_per_process(key, exc)
+        _warn_redis_unavailable(key, exc)
         return None
     if redis is None:
-        _warn_per_process(key, "no client")
+        _warn_redis_unavailable(key, "no client")
     return redis
 
 
@@ -211,7 +203,7 @@ async def _beat_is_fresh(task_id: str) -> bool:
     try:
         return bool(await redis.get(f"{_BEAT_PREFIX}{task_id}"))
     except Exception as exc:
-        _warn_per_process(task_id, exc)
+        _warn_redis_unavailable(task_id, exc)
         return False
 
 
@@ -274,17 +266,16 @@ async def _acquire_outcome(key: str, task_id: str, won, *, retried: bool) -> boo
     return bool(won)
 
 
-async def _try_set(key: str, task_id: str) -> bool | str | None:
+async def _try_set(key: str, task_id: str) -> bool | str:
     """Claim the source and record its last owner in one script.
 
-    True = won, False = held, None = Redis is disabled by config (the only case that may claim locally). With Redis
-    enabled, no client (breaker open, unreachable) or an acquire that fails twice is ``CONTENDED``: the source may
-    be held by a worker this one cannot see, so the request is refused and retried, never given a process-local
-    claim (#22435).
+    True = won, False = held. No client (breaker open, unreachable) or an acquire that fails twice is
+    ``CONTENDED``: the source may be held by a worker this one cannot see, so the request is refused and retried,
+    never given a process-local claim (#22435).
     """
     redis = await _redis(key)
     if redis is None:
-        return None if not config.redis.enabled else CONTENDED
+        return CONTENDED
     failure: Exception | None = None
     for attempt in (1, 2):
         if attempt == 2:
@@ -306,8 +297,7 @@ async def _try_set(key: str, task_id: str) -> bool | str | None:
 async def claim_run(key: str, task_id: str) -> str | None:
     """Atomically claim the right to run this source. None = claimed, else the holder's task id (or CONTENDED).
 
-    The process-local claim stands in only when Redis is disabled by config; a SET that Redis answered
-    with "no", or could not answer, never becomes a claim, however often it is retried.
+    A SET that Redis answered with "no", or could not answer, never becomes a claim, however often it is retried.
     """
     for _ in range(2):  # a holder that expired between the failed SET and the read gets one retry
         if holder := await running_task_for(key):
@@ -317,8 +307,6 @@ async def claim_run(key: str, task_id: str) -> str | None:
             return CONTENDED
         if won is not False:
             _running[key] = task_id
-            if won is None:
-                _local_only[key] = task_id
             return None
     return await _redis_holder(key) or CONTENDED
 
@@ -366,8 +354,6 @@ async def refresh_run(key: str, task_id: str) -> bool | None:
     write (``holds_run``, ``index_fence.InflightWrite``). A claim that lapsed is taken again only when no other
     task claimed the source since (#22435). The task state in Redis is never written here: the worker owns it.
     """
-    if _local_only.get(key) == task_id:
-        return True  # claimed without Redis: process-local ownership, nothing shared to confirm
     redis = await _redis(key)
     if redis is None:
         logger.warning("Index claim on %s by task %s cannot be renewed (no Redis client): retrying", key, task_id)
@@ -389,8 +375,6 @@ async def run_ownership(key: str, task_id: str) -> bool | None:
     job's keepalive re-claims it or cancels the job. An unreachable Redis is None: ownership cannot be confirmed,
     and a run cut off from Redis but not from Chroma must not write beside the worker that claims the source next.
     """
-    if _local_only.get(key) == task_id:
-        return True  # claimed without Redis: process-local ownership, nothing shared to confirm
     redis = await _redis(key)
     if redis is None:
         _warn_unverifiable(key, task_id, "no Redis client")
@@ -453,8 +437,6 @@ async def release_run(key: str, task_id: str) -> None:
     """Release this source's run claim if ``task_id`` still holds it."""
     if _running.get(key) == task_id:
         del _running[key]
-    if _local_only.get(key) == task_id:
-        del _local_only[key]
     _local_tasks.pop(task_id, None)
     if beat := _keepalives.pop(task_id, None):
         beat.cancel()
@@ -496,7 +478,7 @@ async def claim_admission(key: str) -> str | None:
     try:
         won = await claim_fencing.try_mark(redis, INDEX_CLAIMS, key, token, ttl_s=INDEX_ENQUEUE_MARK_TTL_S)
     except Exception as exc:
-        _warn_per_process(key, exc)
+        _warn_redis_unavailable(key, exc)
         return token  # the mark may be stored with this token: its release must still find it
     return token if won else None
 

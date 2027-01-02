@@ -7,10 +7,8 @@
 Split out of ``facts.py`` rather than added to it: that module is a
 grandfathered large file whose exemption freezes the size it was granted for
 (#14236), and sharing facts between users is a distinct concern from the
-CRUD/dedup lifecycle the rest of that module covers -- these methods only
-touch the ``fact:<id>`` hash's ``metadata`` field and the
-``user:shared_facts:<user_id>`` index, never the durable row or the dedup
-content-hash keys.
+CRUD/dedup lifecycle the rest of that module covers. A share is decided inside
+the fact's claim and saved through ``update_fact`` (#24316).
 """
 
 import asyncio
@@ -20,6 +18,8 @@ from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
+from knowledge.fact_claim import LIST_KEYS, FactNotWritten, fact_claim
+from knowledge.search_filters import can_write_fact
 
 logger = get_logger(__name__)
 
@@ -32,6 +32,7 @@ class FactSharingMixin:
         fact_ids: List[str],
         shared_with: List[str],
         shared_by: str,
+        current_user: Dict,
     ) -> Dict[str, Any]:
         """Share specific facts with other users.
 
@@ -42,47 +43,57 @@ class FactSharingMixin:
             fact_ids: List of fact IDs to share
             shared_with: List of user IDs to share with
             shared_by: User ID of the person sharing
+            current_user: The signed-in user; a fact is shared only if they may write it (#18795)
 
         Returns:
             Dict with sharing results
         """
         shared_count = 0
-        errors = []
+        errors, warnings = [], []
 
         for fact_id in fact_ids:
             try:
-                await self._share_single_fact(fact_id, shared_with, shared_by)
+                if stale := await self._share_single_fact(fact_id, shared_with, shared_by, current_user):
+                    warnings.append({"fact_id": fact_id, "warning": stale})
                 shared_count += 1
+            except FactNotWritten as refused:
+                errors.append({"fact_id": fact_id, "error": refused.reason})
             except Exception as e:
                 logger.error("Failed to share fact %s: %s", fact_id, e)
                 errors.append({"fact_id": fact_id, "error": "Fact sharing failed"})
 
-        return {
-            "shared_count": shared_count,
-            "errors": errors,
-        }
+        answer = {"shared_count": shared_count, "errors": errors}
+        return {**answer, "warnings": warnings} if warnings else answer
 
-    async def _share_single_fact(self, fact_id: str, shared_with: List[str], shared_by: str) -> None:
+    async def _share_single_fact(
+        self, fact_id: str, shared_with: List[str], shared_by: str, current_user: Dict
+    ) -> str | None:
         """Share a single fact with users. Helper for share_facts (#689).
         #16709: routes through the canonical share_fact() index, not a second one
-        that never set visibility=SHARED."""
-        fact_key = "fact:%s" % fact_id
-        raw = await asyncio.to_thread(self.redis_client.hget, fact_key, "metadata")
-        if not raw:
-            raise ValueError("Fact %s not found" % fact_id)
-
-        raw_str = decode_redis_value(raw)
-        metadata = json.loads(raw_str) if isinstance(raw_str, str) else raw_str
-
+        that never set visibility=SHARED. Returns the warning of a share saved while search is behind."""
         ownership_manager = getattr(self, "ownership_manager", None)
         if ownership_manager is None:
             raise ValueError("Ownership management not available")
 
-        metadata = await ownership_manager.share_fact(fact_id, user_ids=shared_with, fact_metadata=metadata)
-        metadata["shared_by"] = shared_by
-        metadata["shared_at"] = datetime.now(tz=timezone.utc).isoformat()
+        async with fact_claim(fact_id):  # read, authorize, change and save as one step (#24316)
+            raw = await asyncio.to_thread(self.redis_client.hget, "fact:%s" % fact_id, "metadata")
+            if not raw:
+                raise ValueError("Fact %s not found" % fact_id)
+            raw_str = decode_redis_value(raw)
+            metadata = json.loads(raw_str) if isinstance(raw_str, str) else raw_str
+            if not can_write_fact(metadata, current_user):
+                raise PermissionError("Only the owner or an admin may share fact %s" % fact_id)
 
-        await asyncio.to_thread(self.redis_client.hset, fact_key, "metadata", json.dumps(metadata))
+            metadata = await ownership_manager.share_fact(fact_id, user_ids=shared_with, fact_metadata=metadata)
+            changed = {key: metadata[key] for key in (*LIST_KEYS, "visibility") if key in metadata}
+            changed["shared_by"] = shared_by
+            changed["shared_at"] = datetime.now(tz=timezone.utc).isoformat()
+            result = await self.update_fact(fact_id, metadata=changed)
+            if result.get("search_stale"):  # saved; update_fact's fixed text says what lags
+                return result["message"]
+            if result.get("status") != "success":
+                raise RuntimeError("Share of fact %s was not saved" % fact_id)
+            return None
 
     async def get_shared_facts(self, user_id: str) -> List[Dict[str, Any]]:
         """Get all facts shared with a user (#689).

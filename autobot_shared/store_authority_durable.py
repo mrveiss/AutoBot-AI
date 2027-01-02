@@ -175,6 +175,23 @@ DURABLE_CONCEPTS: dict[str, Concept] = {
         "(owner decision 2026-12-23, #23514). Pruning records a re-index no longer produces is projection "
         "maintenance and needs no #17038 approval.",
     ),
+    "code_search_index": Concept(
+        name="code_search_index",
+        system_of_record=Store.DISK,
+        projections=(Store.REDIS,),
+        write_sites=(
+            "autobot-backend/agents/npu_code_search_agent.py",
+            "autobot-backend/agents/npu_code_search_store.py",
+            "autobot-backend/agents/npu_code_search_reader.py",
+        ),
+        rebuilt_by="NPUCodeSearchAgent.index_codebase(root, force_reindex=True, source_id=...) reads the files "
+        "again (POST /api/code-search/index); a cached search is made again by the next search.",
+        note="The files of the indexed folder are the record. One source's index record, file entries, "
+        "language and element sets are derived from them, and cached searches from those (a semantic one may "
+        "instead hold knowledge base results); each has a TTL (#24409). "
+        "The agent also keeps, in process memory, whether a source's last search used the NPU: a restart "
+        "forgets it until that source is searched again.",
+    ),
     "codebase_analytics": Concept(
         name="codebase_analytics",
         system_of_record=Store.CHROMADB,

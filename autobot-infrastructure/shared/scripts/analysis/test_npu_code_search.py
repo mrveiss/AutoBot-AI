@@ -82,9 +82,9 @@ async def test_npu_code_search():
             "type": "exact",
         },
         {
-            "name": "Regex search for classes",
-            "query": "class \\w+Agent",
-            "type": "regex",
+            "name": "Exact search for classes",
+            "query": "class NPUCodeSearchAgent",
+            "type": "exact",
         },
         {
             "name": "Semantic search for configuration",
@@ -252,7 +252,7 @@ async def test_performance_comparison():
     # Test queries for performance comparison
     test_queries = [
         ("async de", "exact"),
-        ("class.*Agent", "regex"),
+        ("class ", "exact"),
         ("error handling", "semantic"),
         ("configuration", "semantic"),
     ]

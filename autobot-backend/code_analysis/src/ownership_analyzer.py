@@ -332,7 +332,7 @@ class OwnershipAnalyzer(AsyncRedisAttributeMixin):
                 current_email = line[12:].strip().strip("<>")
             elif line.startswith("author-time "):
                 try:
-                    current_date = datetime.fromtimestamp(int(line[12:].strip()))
+                    current_date = datetime.fromtimestamp(int(line[12:].strip()), tz=timezone.utc)
                 except (ValueError, OSError):
                     current_date = None
             elif line.startswith("\t") and current_author not in (

@@ -96,7 +96,6 @@ autobot-backend/api/user_management/users.py::delete_user::HTTPException::f19883
 autobot-backend/api/vnc_host_actions.py::run_on_host::return-dict::f198836b
 autobot-backend/api/vnc_host_target.py::_checked_host::HTTPException::f198836b
 autobot-backend/api/voice.py::voice_transcribe_api::HTTPException::f198836b
-autobot-backend/api/websockets.py::_handle_command_approval::ws-send::6738efd3
 autobot-backend/canvas/rich_payload.py::validate_and_sanitize_rich_payload::HTTPException::f198836b
 autobot-backend/code_analysis/auto-tools/playwright_sanitizer.py::PlaywrightSecurityFixer.fix_playwright_report::return-dict::e5072067
 autobot-backend/code_analysis/auto-tools/security_deep_sanitizer.py::DeepSecurityFixAgent.fix_file::return-dict::e5072067
@@ -141,8 +140,6 @@ autobot-backend/orchestration/orchestrator_legacy_api.py::_DeprecatedRequestMixi
 autobot-backend/orchestration/workflow_executor.py::LegacyWorkflowExecutor.execute_coordinated_workflow::return-dict::760f6653
 autobot-backend/orchestration/workflow_executor.py::LegacyWorkflowExecutor.request_plan_approval::return-dict::0cf7275c
 autobot-backend/orchestrator.py::Orchestrator.run_workflow::return-dict::760f6653
-autobot-backend/plugin_manager.py::approve_plugin_capabilities::HTTPException::df251880
-autobot-backend/plugin_manager.py::update_plugin_config::HTTPException::f198836b
 autobot-backend/prompt_manager.py::PromptManager._scan_for_injection::return-dict::760f6653
 autobot-backend/security/domain_security.py::DomainSecurityManager._validate_network_access::return-dict::484531c6
 autobot-backend/security/input_validator.py::WebResearchInputValidator.sanitize_web_content::return-dict::5ba93aef

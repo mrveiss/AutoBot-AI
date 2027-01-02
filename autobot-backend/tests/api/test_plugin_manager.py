@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
-from plugin_manager import get_plugin_env_status, load_plugin
+from api.plugins import get_plugin_env_status, load_plugin
 
 
 @pytest.mark.asyncio
@@ -31,7 +31,7 @@ async def test_env_status_endpoint_returns_status_for_loaded_plugin():
         }
     }
 
-    with patch("plugin_manager.get_plugin_loader", return_value=fake_loader):
+    with patch("api.plugins.get_plugin_loader", return_value=fake_loader):
         result = await get_plugin_env_status(
             plugin_name="my-plugin",
             admin_check=True,
@@ -51,7 +51,7 @@ async def test_env_status_endpoint_404_for_unknown_plugin():
     fake_loader = MagicMock()
     fake_loader.get_env_status.return_value = None
 
-    with patch("plugin_manager.get_plugin_loader", return_value=fake_loader):
+    with patch("api.plugins.get_plugin_loader", return_value=fake_loader):
         with pytest.raises(HTTPException) as exc_info:
             await get_plugin_env_status(
                 plugin_name="does-not-exist",
@@ -67,7 +67,7 @@ async def test_env_status_endpoint_returns_empty_for_plugin_without_required_env
     fake_loader = MagicMock()
     fake_loader.get_env_status.return_value = {}
 
-    with patch("plugin_manager.get_plugin_loader", return_value=fake_loader):
+    with patch("api.plugins.get_plugin_loader", return_value=fake_loader):
         result = await get_plugin_env_status(
             plugin_name="simple-plugin",
             admin_check=True,
@@ -126,7 +126,7 @@ async def test_env_status_endpoint_with_real_loader_no_mock(monkeypatch):
     # Real loader, no mocks
     real_loader = PluginLoader([])
 
-    with patch("plugin_manager.get_plugin_loader", return_value=real_loader):
+    with patch("api.plugins.get_plugin_loader", return_value=real_loader):
         result = await get_plugin_env_status(
             plugin_name="real-plugin-integration",
             admin_check=True,
@@ -148,7 +148,7 @@ async def test_env_status_endpoint_with_real_loader_no_mock(monkeypatch):
 # --- Issue #17420: manual plugin-load path -------------------------------
 #
 # Regression coverage for a two-part defect:
-#   1. Signature mismatch — plugin_manager.load_plugin passed
+#   1. Signature mismatch — api/plugins.load_plugin passed
 #      grant_capabilities= to loader.load_plugin, which accepts no such
 #      argument, so every manual load raised TypeError.
 #   2. #9049 auto-grant contract — official plugins should auto-grant on
@@ -194,10 +194,10 @@ async def test_load_plugin_endpoint_does_not_pass_grant_capabilities_kwarg():
     loader, _, _ = _make_load_endpoint_mocks(TrustTier.COMMUNITY, [PluginCapability.KB_READ])
 
     with (
-        patch("plugin_manager.get_plugin_loader", return_value=loader),
-        patch("plugin_manager._save_plugin_config", new=AsyncMock()),
-        patch("plugin_manager.require_enabled", new=AsyncMock()),  # an admin enabled it (#17421)
-        patch("plugin_manager.CapabilityChecker"),
+        patch("api.plugins.get_plugin_loader", return_value=loader),
+        patch("api.plugins._save_plugin_config", new=AsyncMock()),
+        patch("api.plugins.require_enabled", new=AsyncMock()),  # an admin enabled it (#17421)
+        patch("api.plugins.CapabilityChecker"),
     ):
         await load_plugin(plugin_name="test-plugin", config=None, admin_check=True)
 
@@ -217,10 +217,10 @@ async def test_load_plugin_endpoint_auto_grants_official_plugin_capabilities():
     loader, manifest, _ = _make_load_endpoint_mocks(TrustTier.OFFICIAL, granted)
 
     with (
-        patch("plugin_manager.get_plugin_loader", return_value=loader),
-        patch("plugin_manager._save_plugin_config", new=AsyncMock()),
-        patch("plugin_manager.require_enabled", new=AsyncMock()),  # an admin enabled it (#17421)
-        patch("plugin_manager.CapabilityChecker") as checker_cls,
+        patch("api.plugins.get_plugin_loader", return_value=loader),
+        patch("api.plugins._save_plugin_config", new=AsyncMock()),
+        patch("api.plugins.require_enabled", new=AsyncMock()),  # an admin enabled it (#17421)
+        patch("api.plugins.CapabilityChecker") as checker_cls,
     ):
         checker_instance = checker_cls.return_value
         result = await load_plugin(plugin_name="test-plugin", config=None, admin_check=True)
@@ -241,10 +241,10 @@ async def test_load_plugin_endpoint_does_not_auto_grant_community_plugin():
     loader, _, _ = _make_load_endpoint_mocks(TrustTier.COMMUNITY, [PluginCapability.KB_READ])
 
     with (
-        patch("plugin_manager.get_plugin_loader", return_value=loader),
-        patch("plugin_manager._save_plugin_config", new=AsyncMock()),
-        patch("plugin_manager.require_enabled", new=AsyncMock()),  # an admin enabled it (#17421)
-        patch("plugin_manager.CapabilityChecker") as checker_cls,
+        patch("api.plugins.get_plugin_loader", return_value=loader),
+        patch("api.plugins._save_plugin_config", new=AsyncMock()),
+        patch("api.plugins.require_enabled", new=AsyncMock()),  # an admin enabled it (#17421)
+        patch("api.plugins.CapabilityChecker") as checker_cls,
     ):
         checker_instance = checker_cls.return_value
         result = await load_plugin(plugin_name="test-plugin", config=None, admin_check=True)
@@ -263,9 +263,9 @@ async def test_load_plugin_endpoint_unloads_a_plugin_whose_activation_fails():
     loader.unload_plugin = AsyncMock(return_value=True)
 
     with (
-        patch("plugin_manager.get_plugin_loader", return_value=loader),
-        patch("plugin_manager.require_enabled", new=AsyncMock()),
-        patch("plugin_manager.CapabilityChecker"),
+        patch("api.plugins.get_plugin_loader", return_value=loader),
+        patch("api.plugins.require_enabled", new=AsyncMock()),
+        patch("api.plugins.CapabilityChecker"),
         pytest.raises(HTTPException) as failed,
     ):
         await load_plugin(plugin_name="test-plugin", config=None, admin_check=True)
@@ -286,9 +286,9 @@ async def test_a_load_that_failed_for_good_says_a_worker_restart_is_required(fai
     loader.load_plugin = AsyncMock(return_value=None)
 
     with (
-        patch("plugin_manager.get_plugin_loader", return_value=loader),
-        patch("plugin_manager.require_enabled", new=AsyncMock()),
-        patch("plugin_manager.is_failed_file_load", return_value=failed_once),
+        patch("api.plugins.get_plugin_loader", return_value=loader),
+        patch("api.plugins.require_enabled", new=AsyncMock()),
+        patch("api.plugins.is_failed_file_load", return_value=failed_once),
         pytest.raises(HTTPException) as raised,
     ):
         await load_plugin(plugin_name="test-plugin", config=None, admin_check=True)

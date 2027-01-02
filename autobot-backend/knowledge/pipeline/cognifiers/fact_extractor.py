@@ -20,13 +20,13 @@ from knowledge.pipeline.base import BaseCognifier, PipelineContext
 from knowledge.pipeline.cognifiers.llm_utils import (
     batched_chunk_extract,
     literal_prompt_list,
-    parse_llm_json_response,
     render_prompt_sentinels,
 )
 from knowledge.pipeline.models.chunk import ProcessedChunk
 from knowledge.pipeline.models.fact import FactType, PipelineAtomicFact
 from knowledge.pipeline.registry import TaskRegistry
 from llm_shared.admission import AdmissionPriority
+from llm_shared.json_utils import extract_json_object
 from llm_shared.response_failure import response_failed
 from llm_shared.types import LLMType
 from services.llm_service import get_llm_service
@@ -300,7 +300,7 @@ class FactExtractor(BaseCognifier):
             return []
         if response_failed(response, what="Fact extraction"):
             return []
-        parsed = parse_llm_json_response(response.content, strict=True)
+        parsed = extract_json_object(response.content)
         raw_facts = parsed if isinstance(parsed, list) else []
         return self._convert_to_facts(raw_facts, chunk, context.document_id)
 

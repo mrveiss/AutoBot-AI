@@ -655,12 +655,12 @@ class WorkflowRunner:
           surfaces it as a failed task. This is the explicit ADR-006 choice
           per #7431 Q3 — fail the step, don't re-route at execute time.
         - Skill ``execute`` raises → propagate up; same handler.
-        - Skill ``execute`` times out → propagate ``asyncio.TimeoutError``;
-          same handler.
+        - Skill ``execute`` times out → propagate ``asyncio.TimeoutError``; same handler.
         """
-        # Lazy import — avoids circular dep if skills imports orchestration
+        from skills.manager import get_skill_manager  # lazy: avoids a cycle if skills imports orchestration
         from skills.registry import get_skill_registry
 
+        await get_skill_manager().refresh_state()
         registry = get_skill_registry()
         skill = registry.get(task.skill_name)
         if skill is None:
