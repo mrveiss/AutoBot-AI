@@ -40,6 +40,15 @@ from transcriber.draft import (
 from transcriber.handover_run import fetch_source, handover_of
 from transcriber.models import RecordingStatus
 from transcriber.per_turn import RecordingRoute, draft_per_turn, engine_hung_in
+from transcriber.run_progress import (
+    STAGE_SAVING,
+    STAGE_SEPARATING,
+    STAGE_TRANSCRIBING,
+    report_duration,
+    report_stage,
+    tracking_run,
+    transcribing_whole_file,
+)
 from transcriber.turn_language import TurnLanguageRoute
 from transcriber.turns import speaker_of
 from voice_processing.language_detection import SOURCE_DEFAULT, detect_audio_language
@@ -109,7 +118,8 @@ class TranscriberOrchestrator:
             raise ValueError(refusal)
         beat = asyncio.create_task(self._heartbeats(recording_id, run_id))
         try:
-            return await self._run(recording, run_id)
+            with tracking_run(recording_id, run_id):
+                return await self._run(recording, run_id)
         finally:
             beat.cancel()
 
@@ -144,6 +154,7 @@ class TranscriberOrchestrator:
         recording_id = recording["id"]
         duration = await self.ffmpeg_service.get_audio_duration(wav_path)
         await self.db.update_recording_duration(recording_id, duration)
+        report_duration(duration)
         logger.info("Recording %d: audio duration=%.2fs", recording_id, duration)
         has_video = await self.ffmpeg_service.has_video_stream(recording["filepath"])
         await self.db.update_recording_fields(recording_id, has_video=None if has_video is None else int(has_video))
@@ -175,6 +186,7 @@ class TranscriberOrchestrator:
         self, recording_id: int, run_id: int, draft: Draft, models: list, language: str | None, start_ts: float
     ) -> bool:
         """Store the draft as a new version, then point the recording at it; False when it may no longer be shown."""
+        report_stage(STAGE_SAVING)
         await self.db.keep_current_version(recording_id)
         version, speaker_count = await store_draft(self.db, recording_id, draft, language)
         done = {
@@ -211,6 +223,7 @@ class TranscriberOrchestrator:
         """Separate speakers; the result says whether it ran (#23661)."""
         if not is_diarization_available():
             return library_missing()
+        report_stage(STAGE_SEPARATING)
         return await run_separation(self.diarization_service, wav_path, expected_speakers)
 
     async def _providers_for(self, language: str) -> list:
@@ -238,6 +251,7 @@ class TranscriberOrchestrator:
         separate = not local_only or bool(expected)
         session, whole, failure = ExternalSession(given_up=local_only), None, None
         if separate and await self._provider_separates(routing):
+            report_stage(STAGE_TRANSCRIBING)
             try:
                 whole = await self.provider_registry.transcribe_with_fallback(wav_path, routing, session)
             except TranscriptionUnavailableError as exc:
@@ -253,11 +267,17 @@ class TranscriberOrchestrator:
             return await draft_per_turn(self.provider_registry, wav_path, separation, route, session)
         if failure is not None:
             raise failure  # no turns to try instead
-        only = session if local_only else None
-        whole = whole or await self.provider_registry.transcribe_with_fallback(wav_path, routing, only)
+        whole = await self._whole_file(wav_path, routing, session if local_only else None, whole)
         if provider_diarizes(whole.provider, whole.segments):
             return draft_from_provider(whole.provider, whole.segments)
         return draft_from_whole_file(whole.provider, whole.segments, separation)
+
+    async def _whole_file(self, wav_path: str, routing: str, only: ExternalSession | None, whole):
+        """The whole-file result: *whole* when a provider already returned one, else transcribed now (#18746)."""
+        if whole is None:
+            with transcribing_whole_file():
+                whole = await self.provider_registry.transcribe_with_fallback(wav_path, routing, only)
+        return whole
 
     def _turn_route(self, recording: dict, wav_path: str, routing: str, language: str | None):
         """A language the user asked for holds for every turn; otherwise each turn is heard (#23663)."""

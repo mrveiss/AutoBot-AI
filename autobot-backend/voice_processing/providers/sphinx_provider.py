@@ -8,7 +8,7 @@ from importlib.util import find_spec
 from typing import List
 
 from voice_processing.providers.generic_provider import GenericProvider
-from voice_processing.speech_recognition import SpeechRecognitionEngine
+from voice_processing.speech_recognition import SpeechRecognitionEngine, local_unavailable_reason
 
 
 class SphinxProvider(GenericProvider):
@@ -23,6 +23,12 @@ class SphinxProvider(GenericProvider):
     def is_available(self) -> bool:
         """True when both SpeechRecognition and pocketsphinx are installed."""
         return super().is_available() and find_spec("pocketsphinx") is not None
+
+    def _unavailable_reason(self) -> str:
+        """The library first; with it there, what is missing is pocketsphinx (#24379)."""
+        if not super().is_available():
+            return "Sphinx (local): the SpeechRecognition library is not available"
+        return local_unavailable_reason()
 
     @property
     def provider_name(self) -> str:
