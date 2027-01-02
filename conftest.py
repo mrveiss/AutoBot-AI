@@ -50,6 +50,17 @@ def _empty_log_flood_counts():
         guard.reset()
 
 
+@pytest.fixture(autouse=True)
+def _no_remembered_worker_task_types():
+    """No test inherits what another's NPU worker said it takes (#24465).
+
+    The list is kept per URL for the whole process, and many tests call their fake worker by the same one.
+    """
+    requests = sys.modules.get("autobot_shared.npu.worker_requests")
+    if requests is not None:
+        requests._task_types.clear()
+
+
 @pytest.fixture
 def default_redis_port(monkeypatch):
     """Opt in: the Redis port a clean environment yields (#22975).
