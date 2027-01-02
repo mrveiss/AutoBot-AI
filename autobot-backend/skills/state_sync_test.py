@@ -8,12 +8,12 @@ import asyncio
 import logging
 
 import pytest
-from fastapi import HTTPException
 
 from skills import state_sync
 from skills.base_skill import SkillConfigField, SkillManifest
 from skills.manager import SkillManager
 from skills.registry import SkillRegistry
+from tests._behaviour_app import behaviour_client, build_app
 
 
 class _Store:
@@ -195,16 +195,33 @@ async def test_the_api_answers_from_the_stored_state(store, monkeypatch):
 
     first, second = _worker(), _worker()
     monkeypatch.setattr(skills_api, "get_skill_manager", lambda: second)
+    overrides = {
+        skills_api.get_current_user: lambda: {"username": "root", "role": "admin"},
+        skills_api.check_admin_permission: lambda: True,
+    }
+    client = behaviour_client(build_app(skills_api.router, "/api/skills", overrides))
     await first.set_enabled("alpha", True)
 
-    await skills_api._follow_stored_state()
+    listed = await asyncio.to_thread(client.get, "/api/skills/", params={"enabled_only": True})
 
-    assert _enabled(second, "alpha")
+    assert listed.status_code == 200 and "alpha" in listed.text
     store.down = True
-    with pytest.raises(HTTPException) as refused:
-        skills_api._changed(await second.set_enabled("alpha", False))
-    assert refused.value.status_code == 503
+    refused = await asyncio.to_thread(client.post, "/api/skills/alpha/disable")
+    assert refused.status_code == 503
     assert _enabled(second, "alpha")
+
+
+@pytest.mark.asyncio
+async def test_a_flag_that_was_removed_no_longer_holds_on_another_worker(store):
+    worker = _worker()
+    store.data["skills:enabled:alpha"] = "true"
+    await worker.refresh_state()
+    assert _enabled(worker, "alpha")
+
+    del store.data["skills:enabled:alpha"]
+    await worker.refresh_state()
+
+    assert not _enabled(worker, "alpha")
 
 
 @pytest.mark.asyncio

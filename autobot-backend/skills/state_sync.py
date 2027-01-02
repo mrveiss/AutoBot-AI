@@ -48,6 +48,8 @@ class SkillStateSync:
         #: Name -> (the instance the stored config was given to, that config).
         self._applied_config: Dict[str, tuple[BaseSkill, Any]] = {}
         self._refused: Dict[str, str] = {}
+        #: Name -> whether the skill was on before this worker first applied a stored flag to it.
+        self._before_record: Dict[str, bool] = {}
 
     def invalidate(self, name: str | None = None) -> None:
         """Read the store again on next use; forget what was applied for *name* (every skill when None)."""
@@ -110,8 +112,11 @@ class SkillStateSync:
 
     async def recorded_enabled(self, name: str) -> bool | None:
         """The stored flag of one skill, read now; None when none is recorded. Raises when unreadable."""
-        client = await self._client()
-        raw = await asyncio.wait_for(client.get(f"{REDIS_SKILL_ENABLED_PREFIX}{name}"), SKILL_STATE_READ_TIMEOUT_S)
+
+        async def _get() -> Any:
+            return await (await self._client()).get(f"{REDIS_SKILL_ENABLED_PREFIX}{name}")
+
+        raw = await asyncio.wait_for(_get(), SKILL_STATE_READ_TIMEOUT_S)  # the client is waited for too
         return None if raw is None else bool(json.loads(raw))
 
     async def write(self, key: str, name: str, value: Any) -> bool:
@@ -166,7 +171,10 @@ class SkillStateSync:
             try:
                 self._apply_config(skill, name, config)
                 if flag is not None:
+                    self._before_record.setdefault(name, skill.enabled)
                     wanted[name] = (skill, bool(json.loads(flag)))
+                elif name in self._before_record:  # the record was removed: back to what it was without one
+                    wanted[name] = (skill, self._before_record.pop(name))
             except Exception as exc:  # noqa: BLE001 -- one bad record must not stop the others
                 logger.warning("Stored state of skill %s not applied: %s", name, type(exc).__name__)
         self._apply_enabled(wanted)

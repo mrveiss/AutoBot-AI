@@ -198,8 +198,18 @@ class SkillManager:
         return await self._state.recorded_enabled(skill_name)
 
     async def restore_enabled(self, skill_name: str, recorded: bool | None, was_enabled: bool) -> bool:
-        """Undo an enable: put the stored flag back as it was (none, if none was) and the skill off if it was."""
-        if recorded is None:
+        """Undo an enable: put the stored flag back as it was (none, if none was) and the skill off if it was.
+
+        A flag that reads as disabled by now was switched off elsewhere meanwhile, and stays.
+        """
+        try:
+            current = await self._state.recorded_enabled(skill_name)
+        except Exception as exc:  # noqa: BLE001 -- what cannot be read is not overwritten
+            logger.warning("Stored state of skill %s unreadable: %s", skill_name, type(exc).__name__)
+            return False
+        if current is False:
+            saved = True
+        elif recorded is None:
             saved = await self._state.forget_enabled(skill_name)
         else:
             saved = await self.persist_skill_enabled(skill_name, recorded)

@@ -268,7 +268,7 @@ Format as JSON array of objects with fields: claim_text, subject, predicate, obj
             return None
 
     def _parse_claims(self, content: str) -> List[Claim] | None:
-        """Parse the extraction reply into Claim objects; None when it is not a JSON array."""
+        """Parse the extraction reply into Claim objects; None when it is not a JSON array of usable claims."""
         try:
             claims_data = extract_json_object(content)
         except json.JSONDecodeError:
@@ -277,8 +277,11 @@ Format as JSON array of objects with fields: claim_text, subject, predicate, obj
             logger.warning("Claim extraction reply is not a JSON array")
             return None
 
-        built = (self._build_claim(item) for item in claims_data)
-        return [claim for claim in built if claim is not None]
+        claims = [claim for claim in map(self._build_claim, claims_data) if claim is not None]
+        if claims_data and not claims:
+            logger.warning("Claim extraction reply holds no usable claim")
+            return None
+        return claims
 
     @staticmethod
     def _build_claim(item) -> "Claim | None":

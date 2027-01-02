@@ -47,8 +47,9 @@ async def test_claims_come_from_the_language_model_service():
         {"side_effect": ConnectionError("down")},
         {"return_value": _reply("", error="provider unavailable")},
         {"return_value": _reply("not json")},
+        {"return_value": _reply(json.dumps([None, 42, {"claim_text": "x", "confidence": "high"}]))},
     ],
-    ids=["raises", "error_response", "unparsable"],
+    ids=["raises", "error_response", "unparsable", "no_usable_claim"],
 )
 async def test_a_failed_extraction_is_reported_in_the_answer(chat):
     answer = (await _ground(_model(**chat))).to_dict()

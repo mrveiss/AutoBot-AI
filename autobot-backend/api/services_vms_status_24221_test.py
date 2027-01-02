@@ -4,12 +4,13 @@
 # Author: mrveiss
 """GET /vms/status answers from the SLM node registry (#24221)."""
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
 
 from api import services
+from services import fleet_registry
 
 _FETCH = "services.fleet_registry._fetch_registry_nodes"
 
@@ -42,3 +43,21 @@ async def test_an_empty_registry_is_not_reported_healthy():
         answer = await services.get_vms_status(admin_check=True)
 
     assert (answer["total_count"], answer["overall_status"]) == (0, "unknown")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("payload", [{}, {"nodes": None}, {"nodes": [_node("a", "online"), "broken"], "total": 2}])
+async def test_a_reply_that_is_no_node_list_is_not_a_fleet(payload):
+    response = MagicMock(json=AsyncMock(return_value=payload))
+    session = MagicMock()
+    session.get.return_value.__aenter__ = AsyncMock(return_value=response)
+    client = MagicMock(_get_session=AsyncMock(return_value=session))
+
+    with (
+        patch("services.slm_client.get_slm_client", return_value=client),
+        patch.object(fleet_registry, "assert_egress_policy", AsyncMock()),
+        pytest.raises(HTTPException) as refused,
+    ):
+        await services.get_vms_status(admin_check=True)
+
+    assert refused.value.status_code == 503

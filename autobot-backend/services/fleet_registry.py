@@ -203,8 +203,10 @@ async def _fetch_registry_nodes() -> list[dict]:
         async with session.get(url, params=params, allow_redirects=False) as response:
             response.raise_for_status()
             payload = await response.json()
-        batch = payload.get("nodes") or []
-        collected.extend(node for node in batch if isinstance(node, dict))
+        batch = payload.get("nodes")
+        if not isinstance(batch, list) or not all(isinstance(node, dict) for node in batch):
+            raise ValueError("The registry reply is not a list of node records")  # unreadable, not a smaller fleet
+        collected.extend(batch)
         total = payload.get("total")
         if not batch or not isinstance(total, int) or len(collected) >= total:
             break

@@ -73,7 +73,8 @@ async def apply_preset(body: ApplyPresetRequest) -> DataResponse:
     All Redis key writes are issued inside a single MULTI/EXEC pipeline
     (``transaction=True``), so a partial failure leaves no half-written
     state in Redis (#6577). Skills this run switched on are switched off
-    again if the Redis transaction fails. A skill that could not be enabled
+    again if enabling stops with an error, or the Redis transaction fails or
+    Redis is not available. A skill that could not be enabled
     is listed with its reason under ``applied.skills_refused`` (#24534).
     """
     preset = get_preset(body.preset_name)
@@ -92,6 +93,7 @@ async def apply_preset(body: ApplyPresetRequest) -> DataResponse:
         activated_skills, refused_skills = await _activate_skills(skill_names, skill_rollback)
     except Exception as exc:
         logger.error("Skill activation failed for '%s': %s", body.preset_name, exc)
+        await _rollback_skills(skill_rollback)
         raise HTTPException(
             status_code=500,
             detail=safe_http_detail(exc, f"Failed to activate skills for preset '{body.preset_name}'"),
@@ -111,16 +113,12 @@ async def apply_preset(body: ApplyPresetRequest) -> DataResponse:
         from autobot_shared.redis_client import get_async_redis_client
 
         redis = await get_async_redis_client(database="main")
-        if redis:
-            pipe = redis.pipeline(transaction=True)
-            for key, value in redis_writes.items():
-                pipe.set(key, value)
-            await pipe.execute()
-        else:
-            logger.warning(
-                "Redis unavailable — skipping config persistence for preset '%s'",
-                body.preset_name,
-            )
+        if not redis:
+            raise ConnectionError("Redis is not available")  # a preset applied in part is rolled back
+        pipe = redis.pipeline(transaction=True)
+        for key, value in redis_writes.items():
+            pipe.set(key, value)
+        await pipe.execute()
     except Exception as exc:
         logger.error(
             "Redis transaction failed for preset '%s': %s — rolling back skills",

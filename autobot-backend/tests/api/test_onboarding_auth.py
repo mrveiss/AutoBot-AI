@@ -318,6 +318,29 @@ class TestApplyPresetTransaction:
 class TestApplyPresetSkills:
     """A preset's skills are enabled through ``SkillManager.set_enabled`` (#24534)."""
 
+    def test_without_redis_for_the_config_the_skills_are_switched_off_again(self, skill_workers):
+        app = _build_app()
+        _grant_admin(app)
+
+        resp = _apply(app, ["fresh"], None)
+
+        assert resp.status_code == 500
+        assert not skill_workers.registry.get("fresh").enabled
+        assert "skills:enabled:fresh" not in skill_workers.store.data
+
+    def test_a_rollback_leaves_a_disable_made_meanwhile(self, skill_workers):
+        pipe = _make_mock_pipe()
+
+        async def _disabled_elsewhere():
+            skill_workers.store.data["skills:enabled:fresh"] = "false"
+            raise RuntimeError("Redis EXEC failed")
+
+        pipe.execute = AsyncMock(side_effect=_disabled_elsewhere)
+
+        _apply(TestApplyPresetTransaction()._app(), ["fresh"], _make_mock_redis(pipe))
+
+        assert skill_workers.store.data["skills:enabled:fresh"] == "false"
+
     def test_the_skills_are_stored_and_refusals_are_answered(self, skill_workers):
         app = _build_app()
         _grant_admin(app)
