@@ -765,7 +765,7 @@ async def populate_autobot_docs(background_tasks: BackgroundTasks, request: dict
     }
 
 
-_DOC_INDEX_INCOMPLETE = "Documentation indexing did not complete; the server log names what failed"
+_DOC_INDEX_INCOMPLETE = "Documentation indexing did not complete: %d stored, %d failed. The server log names them."
 
 
 async def _index_autobot_docs_background(task_id: str, force_reindex: bool):
@@ -809,7 +809,8 @@ async def _index_autobot_docs_background(task_id: str, force_reindex: bool):
         elapsed = time.time() - start_time
         if not index_run_completed(result):
             logger.error("[%s] Indexing incomplete: %d indexed, %d failed", task_id, result.success, result.failed)
-            await TaskStatusManager.fail_task(task_id=task_id, error_message=_DOC_INDEX_INCOMPLETE)
+            incomplete = _DOC_INDEX_INCOMPLETE % (result.success, result.failed)
+            await TaskStatusManager.fail_task(task_id=task_id, error_message=incomplete)
             return
 
         # Mark task as completed

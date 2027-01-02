@@ -461,6 +461,16 @@ async def test_a_rebuild_keeps_the_rows_when_the_hash_file_is_unwritable(indexer
     assert indexer._embed_model.asked == []
 
 
+async def test_a_rebuild_keeps_the_rows_when_the_hash_file_cannot_be_read(indexer) -> None:
+    indexer._initialized = True
+    doc_indexer.doc_index_hashes(doc_indexer.HASH_CACHE_FILE).mkdir(parents=True)  # reading a folder raises OSError
+
+    result = await indexer.rebuild_from_scratch()
+
+    assert result.failed == 1 and "hash file hashes.json not written" in result.errors[0]
+    indexer._client.delete_collection.assert_not_called()
+
+
 async def test_the_step_after_an_attempt_gets_every_result_an_attempt_returned(factory, monkeypatch) -> None:
     monkeypatch.setattr(runs, "RUN_ATTEMPTS", 3)
     failed, done = IndexResult(failed=1), IndexResult(success=1)

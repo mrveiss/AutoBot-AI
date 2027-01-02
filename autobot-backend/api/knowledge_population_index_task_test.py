@@ -40,7 +40,8 @@ async def _run(monkeypatch, result: IndexResult) -> None:
 async def test_an_incomplete_run_fails_the_task(manager, monkeypatch, result: IndexResult) -> None:
     await _run(monkeypatch, result)
 
-    manager["fail_task"].assert_awaited_once_with(task_id="task-1", error_message=pop._DOC_INDEX_INCOMPLETE)
+    message = pop._DOC_INDEX_INCOMPLETE % (result.success, result.failed)
+    manager["fail_task"].assert_awaited_once_with(task_id="task-1", error_message=message)
     manager["complete_task"].assert_not_awaited()
 
 

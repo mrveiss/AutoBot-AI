@@ -232,9 +232,10 @@ def _save_hash_cache(hashes: Dict[str, str]) -> None:
 
 
 def _rewrite_hash_cache() -> None:
-    """Save the hash file as it is. Blocking; raises OSError when a run could not write it either."""
-    with exclusive_file_lock(doc_index_hashes(HASH_CACHE_FILE)):
-        _save_hash_cache(_load_hash_cache())
+    """Save the hash file's own text again. Blocking; raises OSError when it can be neither read nor written."""
+    path = doc_index_hashes(HASH_CACHE_FILE)
+    with exclusive_file_lock(path):
+        write_atomically(path, path.read_text(encoding="utf-8", errors="replace") if path.exists() else "{}")
 
 
 def _normalize_path(file_path: str, root_dir: Path) -> Tuple[str, str]:

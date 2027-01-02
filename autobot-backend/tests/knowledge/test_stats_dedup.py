@@ -131,7 +131,7 @@ class TestBothEndpointsShareSameSource:
             patch("api.knowledge.fetch_kb_core_stats", fetch_mock),
             patch("api.knowledge.get_or_create_knowledge_base", AsyncMock(return_value=kb)),
             patch("api.knowledge.RAG_AVAILABLE", False),
-            patch("api.knowledge.run_status", AsyncMock(return_value=_RUN)),
+            patch("api.knowledge.doc_index_run_status", AsyncMock(return_value=_RUN)),
         ):
             from api.knowledge import get_knowledge_stats
 
