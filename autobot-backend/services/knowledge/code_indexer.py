@@ -461,6 +461,7 @@ class CodeIndexer:
             logger.exception("code_indexer: could not read or parse %s, continuing with the other files", rel_path)
             result.failed += 1
             result.errors.append(f"{rel_path}: could not be read or parsed")
+            await drained(asyncio.to_thread(self._forget_file, rel_path))  # a forced rebuild leaves the old hash
             return None
         if extracted.get("dep_error"):
             result.failed += 1

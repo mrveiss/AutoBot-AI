@@ -30,6 +30,7 @@ IndexTrigger = Literal["backfill", "post-sync", "route"]
 
 _SOURCE_ID_REFUSED = "source_id is required: 1-128 letters, digits, '.', '_' or '-'"
 _RUN_FAILED = "Code indexing failed; the backend log has the details"
+_NOTHING_INDEXED = "Code indexing failed: nothing could be indexed, {failed} failed; the backend log has the details"
 
 
 def _coverage_note(unsupported: dict) -> str:
@@ -69,6 +70,16 @@ async def _report_success(task_id: str, root_dir: str, result, elapsed: float) -
         dict(sorted(unsupported.items())) or "none",
         elapsed,
     )
+
+
+async def _report_result(task_id: str, root_dir: str, result, elapsed: float) -> bool:
+    """Record how the run ended; False when nothing was indexed or skipped and something failed (#24572)."""
+    if result.failed and not (result.success or result.skipped):
+        logger.error("[%s] Code indexing read nothing: root=%s failed=%d", task_id, root_dir, result.failed)
+        await _fail_quietly(task_id, _NOTHING_INDEXED.format(failed=result.failed))
+        return False
+    await _report_success(task_id, root_dir, result, elapsed)
+    return True
 
 
 async def resolve_code_index_request(source_id: "str | None", user: "dict | None") -> tuple[str, str]:
@@ -141,13 +152,13 @@ async def _init_indexer(task_id: str, source_id: str):
 
 
 async def _fail_quietly(task_id: str, message: str) -> None:
-    """Record a terminal status while the task is being cancelled; a store failure is logged, never masks the cancel."""
+    """Record a failed status; a store failure is logged, never masks a cancel being handled."""
     from services.knowledge.task_status_manager import TaskStatusManager
 
     try:
         await TaskStatusManager.fail_task(task_id=task_id, error_message=message)
     except Exception as exc:  # noqa: BLE001 -- the CancelledError being handled must still propagate
-        logger.warning("[%s] Could not record the cancelled status: %s", task_id, exc)
+        logger.warning("[%s] Could not record the failed status: %s", task_id, exc)
 
 
 def _log_start(task_id: str, source_id: str, trigger: IndexTrigger, force: bool) -> None:
@@ -170,9 +181,7 @@ async def run_code_index(task_id: str, source_id: str, root_dir: str, force: boo
         if code_indexer is None:
             return False
         result = await code_indexer.index_directory(root_dir, force)
-        # #13510: name the code this run could not read. Without it the caller sees
-        await _report_success(task_id, root_dir, result, time.time() - start_time)
-        return True
+        return await _report_result(task_id, root_dir, result, time.time() - start_time)
     except asyncio.CancelledError:
         # The keepalive cancels a build that lost its claim, a shutdown cancels the rest: either way the row
         # must end terminal or the client polls "running" forever (#22435). The cancellation still propagates.
