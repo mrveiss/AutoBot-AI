@@ -2029,6 +2029,37 @@
     },
     "patterns": {
       "title": "Code Pattern Analysis",
+      "run": {
+        "skipped": "{what}: {why}.",
+        "skippedUnknown": "One step of the analysis was left out.",
+        "stoppedDuring": "The analysis stopped after {limit} while {step}.",
+        "stopped": "The analysis stopped after {limit}.",
+        "minutes": "{count} minute | {count} minutes",
+        "seconds": "{count} second | {count} seconds",
+        "missing": {
+          "files": "{count} file was not analyzed | {count} files were not analyzed",
+          "someFiles": "Some files were not analyzed",
+          "clone_detection": "Clone detection was left out",
+          "near_miss_detection": "The search for near-identical code was left out",
+          "storing_patterns": "The analysis is complete, but the search for similar patterns does not hold its findings"
+        },
+        "why": {
+          "time_limit": "the limit of {limit} was reached",
+          "no_time_left": "no time was left",
+          "failed": "the step failed",
+          "unavailable": "the step is not available",
+          "search_unavailable": "the similarity search is not available"
+        },
+        "doing": {
+          "batches": "analyzing the files",
+          "clone_detection": "detecting clones",
+          "near_miss_detection": "searching for near-identical code",
+          "storing_patterns": "storing the patterns",
+          "starting": "starting",
+          "scanning_files": "scanning the files",
+          "finalizing": "finalizing the result"
+        }
+      },
       "storageStatsFailed": "Loading the pattern storage statistics failed",
       "storageClearFailed": "Clearing the stored patterns failed",
       "reportFetchFailed": "Report fetch failed",

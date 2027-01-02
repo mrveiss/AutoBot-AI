@@ -9,6 +9,7 @@
  */
 import i18n from '@/i18n'
 import type { PageExport } from './sectionExportData'
+import { skippedStepSentences, type SkippedStep } from './patternRunNotes'
 
 export interface PageSectionDataMap {
   'system-overview': object
@@ -43,9 +44,10 @@ function fields(data: object, depth: number): string {
 }
 
 function generatePageSectionMd(data: object): string {
-  const { shortfalls = [], ...rest } = data as Partial<PageExport>
+  const { shortfalls = [], skipped_steps: skipped, ...rest } = data as Partial<PageExport>
   const notes = shortfalls.map((s) => `> ${s.list}: ${i18n.global.t('analytics.codebase.export.held', { held: s.held, found: s.found })}\n`)
-  return notes.join('') + fields(rest, 2)
+  const leftOut = skippedStepSentences(skipped as SkippedStep[] | undefined).map((note) => `> ${note}\n`)
+  return [...leftOut, ...notes].join('') + fields(rest, 2)
 }
 
 export const pageSectionGenerators: { [S in keyof PageSectionDataMap]: (data: PageSectionDataMap[S]) => string } = {

@@ -22,6 +22,7 @@ import apiClient from '@/utils/ApiClient'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { createLogger } from '@/utils/debugUtils'
 import { usePollingJob } from '@/composables/usePollingJob'
+import { failedRunMessage } from '@/composables/analytics/patternRunNotes'
 import { taskWaitOptions } from '@/composables/taskWait'
 import { CLEAR_STUCK_FORBIDDEN_MESSAGE, isClearStuckForbidden } from '@/composables/usePatternClearStuck'
 
@@ -264,7 +265,7 @@ export function useBackgroundTask(baseUrl: string, clearStuckUrl?: string) {
                 wasInterrupted.value = true
                 error.value = 'Previous task was interrupted by a server restart.'
               } else {
-                error.value = data.error || 'Task failed'
+                error.value = failedRunMessage(data, 'Task failed')
               }
               running.value = false
               return { done: true, outcome: orphaned ? 'orphaned' : 'failed' }

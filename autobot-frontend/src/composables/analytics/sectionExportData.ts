@@ -10,6 +10,7 @@
 import type { ChartData, DependencyGraph, ImportTreeNode, OrphanedFunction } from './analyticsTypes'
 import { importTreeTotal } from './importTreeTotal'
 import { OMITTED_FIELDS } from './resultExports'
+import type { WithSkippedSteps } from './patternRunNotes'
 
 /** A list of which the file holds `held` of the `found` rows. */
 export interface Shortfall {
@@ -26,7 +27,7 @@ export interface PageExport {
 
 /** What the pattern analysis section holds. */
 export interface PatternResults {
-  report: { analysis_summary?: { total_patterns_found?: number } } | null
+  report: (WithSkippedSteps & { analysis_summary?: { total_patterns_found?: number } }) | null
   duplicates: unknown[]
   regex: unknown[]
   complexity: unknown[]
@@ -92,6 +93,7 @@ export function buildPatternExport(results: PatternResults | null): PageExport |
   const held = duplicates.length + regex.length + complexity.length
   return {
     shortfalls: short('patterns', held, report?.analysis_summary?.total_patterns_found),
+    ...(report?.skipped_steps?.length ? { skipped_steps: report.skipped_steps } : {}),
     ...(withoutQuotedCode({ summary: report?.analysis_summary ?? null, duplicates, regex, complexity, refactoring }) as object),
     omitted_fields: QUOTED_CODE,
   }

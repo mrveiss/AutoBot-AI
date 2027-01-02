@@ -62,7 +62,7 @@
 
     <!-- Results (shown alongside progress bar when partial results arrive) -->
     <div v-if="hasResults" class="section-content">
-      <!-- Summary Cards -->
+      <SectionStatus v-for="note in skippedStepSentences(analysisReport?.skipped_steps)" :key="note" :error="note" has-content verbatim :retryable="false" />
       <div class="pattern-summary-cards">
         <div class="summary-card">
           <div class="summary-value">{{ analysisReport?.analysis_summary?.files_analyzed || 0 }}</div>
@@ -271,6 +271,8 @@
 import Icon from '@/components/ui/Icon.vue'
 import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
 import SectionButton from '@/components/analytics/SectionButton.vue'
+import SectionStatus from '@/components/analytics/SectionStatus.vue'
+import { skippedStepSentences } from '@/composables/analytics/patternRunNotes'
 import type { PatternResults } from '@/composables/analytics/sectionExportData'
 import { BaseButton, EmptyState, useShowMore } from '@autobot/ui'
 import TruncationNotice from './TruncationNotice.vue'
@@ -284,10 +286,8 @@ import { createDateFormatter } from '@/utils/formatHelpers'
 const { t } = useI18n()
 const { confirm } = useConfirmDialog()
 
-// Props
 const props = defineProps<{ rootPath: string; autoLoad?: boolean; withSourceId: (url: string) => string }>()
 
-// Emits
 const emit = defineEmits<{
   (e: 'analysis-complete', report: PatternAnalysisReport): void
   (e: 'error', message: string): void
