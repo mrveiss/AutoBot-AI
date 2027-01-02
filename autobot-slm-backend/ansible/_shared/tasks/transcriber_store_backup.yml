@@ -1,0 +1,73 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+#
+# The transcriber's part of backup-node-data.yml (#24151, #20489): its database through SQLite's
+# backup API and its recordings, under `<backup_path>/transcriber`, readable by their owner only.
+# A failure does not stop the other components: it marks this backup and fails the play at its end
+# (`transcriber_backup_failed`). So does a run that found less than there should be
+# (`transcriber_suspect`), whose backup is kept. Neither counts as a complete backup, so neither
+# pushes an older one out. `transcriber_store_emptied=true` accepts a loss the operator caused.
+---
+
+- name: "Transcriber store | Back up the database and recordings"
+  block:
+    - name: "Transcriber store | Find it"
+      ansible.builtin.include_tasks: transcriber_store_locate.yml
+
+    - name: "Transcriber store | A check run copies nothing"
+      ansible.builtin.debug:
+        msg: "Check mode: the transcriber's database and recordings are not copied"
+      when: ansible_check_mode
+
+    - name: "Transcriber store | Copy it"
+      when: not ansible_check_mode
+      block:
+        - name: "Transcriber store | Send the tool"
+          ansible.builtin.include_tasks: transcriber_store_ship.yml
+
+        - name: "Transcriber store | Run the backup"
+          ansible.builtin.command:
+            argv: >-
+              {{ ['python3', '-B', transcriber_tool.path ~ '/transcriber_store_archive.py', 'backup',
+              '--places=' ~ (transcriber_places | to_json | b64encode), '--backup=' ~ backup_path,
+              '--min-free-gb=' ~ transcriber_min_free_gb, '--buffer-percent=' ~ transcriber_buffer_percent,
+              '--service-user=' ~ transcriber_service_user, '--handover-dir=' ~ transcriber_handover_dir]
+              + (['--accept-loss'] if transcriber_store_emptied | default(false) | bool else []) }}
+          register: transcriber_backup
+          changed_when: "'BACKED UP:' in transcriber_backup.stdout"
+
+        - name: "Transcriber store | Report"
+          ansible.builtin.debug:
+            msg: "{{ transcriber_backup.stdout_lines }}"
+
+        - name: "Transcriber store | Remember that something may be lost"
+          ansible.builtin.set_fact:
+            transcriber_suspect: true
+          when: "'SUSPECT:' in transcriber_backup.stdout"
+
+        - name: "Transcriber store | Update the manifest"
+          ansible.builtin.lineinfile:
+            path: "{{ backup_path }}/manifest.yml"
+            insertafter: "components:"
+            line: "  - name: transcriber\n    path: transcriber/"
+          when: "'BACKED UP:' in transcriber_backup.stdout"
+
+  rescue:
+    - name: "Transcriber store | Mark this backup as lacking the transcriber's data"
+      ansible.builtin.copy:
+        dest: "{{ backup_path }}/transcriber.FAILED"
+        content: "{{ ansible_failed_result.stdout | default(ansible_failed_result.msg | default('failed'), true) }}\n"
+        mode: '0600'
+
+    - name: "Transcriber store | Remember the failure"
+      ansible.builtin.set_fact:
+        transcriber_backup_failed: true
+
+  always:
+    - name: "Transcriber store | Remove the tool"
+      ansible.builtin.file:
+        path: "{{ transcriber_tool.path }}"
+        state: absent
+      when: transcriber_tool.path is defined

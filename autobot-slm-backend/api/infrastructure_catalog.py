@@ -345,6 +345,18 @@ AVAILABLE_PLAYBOOKS: list[PlaybookInfo] = [
         estimated_duration="10-30 minutes (depends on data size)",
         requires_confirmation=True,
     ),
+    PlaybookInfo(
+        id="restore-transcriber-store",
+        name="Restore Transcriber Store",
+        description="Puts the transcriber's database and recordings back from a node backup, only where "
+        "nothing is stored. Stops the backend and its worker while it does.",
+        category=PlaybookCategory.STORAGE,
+        playbook_file="restore-transcriber-store.yml",
+        target_hosts=["all"],
+        variables={"target_host": "", "backup_path": ""},
+        estimated_duration="5-30 minutes (depends on data size)",
+        requires_confirmation=True,
+    ),
     # =========================================================================
     # SYSTEM UPDATE PLAYBOOKS (Package updates)
     # =========================================================================

@@ -184,7 +184,6 @@ ansible/
 │   └── configs/             # Static configuration files
 └── utils/
     ├── backup.sh            # Backup utilities
-    ├── restore.sh           # Restore utilities
     ├── health-check.sh      # Health checking script
     └── migration-helper.sh  # Data migration helper
 ```
@@ -297,7 +296,48 @@ All logs are centralized on the backend role's machine:
 
 ## Backup & Recovery
 
-### Automated Backups
+### Node backup
+
+`backup-node-data.yml` (the SLM's infrastructure playbook `backup-node-data`) backs up one host into
+`<install root>/backups/<node>-<epoch>`. It includes the transcriber's database, taken with SQLite's backup API by
+the service user, and its recordings (`transcriber/`, readable by their owner only), from the store the backend uses
+and from every other place that still has a store's files. All databases are copied first and the files after them,
+so an upload during the run is included. A handed-over link that was not fetched yet has no file and is counted apart.
+
+**Space.** Before anything is written it adds up everything it reads, uncompressed, and fails when that plus
+`buffer_percent` (default 20) does not leave `min_free_gb` (default 10) free. Free space, move backups elsewhere
+(those without `BACKUP.COMPLETE` first), or point `backup_dir` at a larger disk. Archives are compressed, so the
+estimate is high: `backup_space_estimate_percent` (default 100) sets the share of it to count, and 0 skips this
+check. The LLM models archive is awaited for at most an hour (`include_models=false` leaves it out); one that fails or takes
+longer leaves the backup incomplete.
+
+**Complete and pruning.** A run in which every part succeeded writes `BACKUP.COMPLETE`. A folder older than
+`backup_retention_days` (default 30, 0 disables) is removed, at the start of a run, only when at least
+`backup_keep_complete` (default 2) newer complete backups of the same node exist. A run that is not complete writes `BACKUP.INCOMPLETE`
+naming the parts; while that holds back pruning, the next run says so and names them.
+
+**Transcriber markers.** `transcriber.FAILED`: its data is not in the folder, and the play fails.
+`transcriber.SUSPECT`: the data is kept but holds less than expected (a configured folder or database is not there; a
+database of the backup before is gone, has no row or lists no recording; files without a database; recordings that
+backup holds are no longer on disk; none of its files are there any more), and the play fails. When the store really
+was emptied, run once with `transcriber_store_emptied=true`. `transcriber.NONE`: the node has no store.
+
+`verify-backup-restore.yml` checks such a folder. It reports the row counts, the number of missing recordings (listed
+in `transcriber/store.json`) and fails when any are missing unless `allow_missing_recordings=true`. It fails on
+`transcriber.FAILED`, on `transcriber.SUSPECT`, and on a folder that says nothing about the transcriber; a backup
+made before it had a transcriber part needs `allow_no_transcriber_part=true`.
+
+The infrastructure playbook `restore-transcriber-store` (`target_host`, `backup_path`) puts that data back. It
+restores only what was lost: a database with rows and a folder with files are kept as they are, and with nothing lost
+it is refused. It stops the backend and its worker while it does and starts those that were running or enabled. What
+was there is renamed to `<name>.before-restore`, a corrupt database to `<name>.corrupt-<date>`. A destination that is
+a mount point is refused before anything is stopped. When a run stops part way, also by being cancelled, run it again
+with the same `backup_path`: it finishes and starts the services. When the store is left half swapped the services
+stay stopped. `/var/lib/autobot-transcriber-restore/record.json` on the node lists each staged copy and destination.
+
+### Hand-run backup tool
+
+Nothing schedules or calls `utils/backup.sh`: it runs only when an operator runs it.
 
 ```bash
 # Full system backup
@@ -318,13 +358,8 @@ stored secrets. Keep a copy of `secrets.key` somewhere else: without it the secr
 
 ### Recovery Procedures
 
-```bash
-# Full system restore
-./utils/restore.sh --full --from-backup=/path/to/backup
-
-# Service-specific restore
-./utils/restore.sh --redis --from-backup=/path/to/redis-backup
-```
+There is no `utils/restore.sh`. The transcriber's data is restored by `restore-transcriber-store` (above); the other
+components have no restore playbook (#15212).
 
 ## Troubleshooting
 
