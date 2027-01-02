@@ -11,6 +11,7 @@
  * Migrated from useAnalyticsFetch to useFetchEndpoint (Issue #5208).
  */
 
+import { computed } from 'vue'
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
 import type {
   UseCodeIntelAnalysisDeps,
@@ -81,7 +82,7 @@ export function useOwnershipAnalysis(deps: UseCodeIntelAnalysisDeps) {
 
   const loadOwnershipAnalysis = async () => {
     if (!rootPath.value) return
-    await endpoint.load({ path: rootPath.value })
+    return endpoint.loadOutcome({ path: rootPath.value, refresh: 'true' }) // #24631: not the cached answer
   }
 
   return {
@@ -89,5 +90,6 @@ export function useOwnershipAnalysis(deps: UseCodeIntelAnalysisDeps) {
     loadingOwnership: endpoint.loading,
     ownershipError: endpoint.error,
     loadOwnershipAnalysis,
+    canRunOwnershipAnalysis: computed(() => Boolean(rootPath.value && deps.sourceIdQuery.value.source_id)),
   }
 }

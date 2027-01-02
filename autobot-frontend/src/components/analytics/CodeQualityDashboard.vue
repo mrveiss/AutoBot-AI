@@ -448,6 +448,7 @@ import { useCodeQualityData } from '@/composables/analytics/useCodeQualityData';
 import type { QualityDrillDown } from '@/composables/analytics/useCodeQualityData';
 import { readHealthScore, readLiveMetric } from '@/composables/analytics/qualityReaders';
 import type { QualityHealthScore, QualityMetric } from '@/composables/analytics/qualityReaders';
+import { useLiveScoreReload } from '@/composables/analytics/useLiveScoreReload';
 import { useUnwiredTrackers } from '@/composables/analytics/useUnwiredTrackers';
 import UnwiredTrackerTile from '@/components/analytics/UnwiredTrackerTile.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
@@ -733,11 +734,11 @@ const trendStats = computed(() => {
   };
 });
 
-// Removed lastUpdated computed - always recalculating is inefficient
-// Use reactive lastUpdated ref instead, updated only on data refresh
+// Set on a data refresh only.
 const lastUpdated = ref(formatLocalTime(new Date()));
 
 // Methods
+const liveScore = useLiveScoreReload(() => Promise.all([loadHealthScore(), loadMetrics()]));
 async function refreshData(): Promise<void> {
   loading.value = true;
   try {
@@ -763,6 +764,7 @@ async function loadHealthScore(): Promise<void> {
   const data = await fetchHealthScore();
   if (data) {
     healthScore.value = data;
+    liveScore.noteLoaded(data);
   }
 }
 
@@ -803,15 +805,11 @@ async function exportReport(format: string): Promise<void> {
   const data = await fetchExport(format);
   if (data) {
     if (format === 'json') {
-      downloadFile(JSON.stringify(data, null, 2), `quality-report-${Date.now()}.json`, 'application/json');
+      saveTextFile(JSON.stringify(data, null, 2), `quality-report-${Date.now()}.json`, 'application/json');
     } else if (format === 'csv') {
-      downloadFile(data.content as string, `quality-report-${Date.now()}.csv`, 'text/csv');
+      saveTextFile(data.content as string, `quality-report-${Date.now()}.csv`, 'text/csv');
     }
   }
-}
-
-function downloadFile(content: string, filename: string, type: string): void {
-  saveTextFile(content, filename, type);
 }
 
 function closeExportMenu(): void {
@@ -829,6 +827,7 @@ function handleWebSocketMessage(message: QualityWsMessage): void {
       if (message.data.health_score) {
         // The live score is the short form: overall, grade and breakdown. The rest stays as it was read.
         healthScore.value = readHealthScore(message.data.health_score as Record<string, unknown>, healthScore.value);
+        liveScore.checkLive(healthScore.value);
       }
       break;
     case 'metric_update':

@@ -2,30 +2,31 @@
 // SPDX-License-Identifier: Apache-2.0
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
+/** #24631: "Scan File" runs the chosen kinds and fills the lists the page shows. */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref, computed } from 'vue'
 
-const scanFile = vi.fn()
-
-vi.mock('@/composables/useCodeIntelligence', () => ({
-  useCodeIntelligence: () => ({
-    isLoading: ref(false),
-    suggestions: ref([]),
-    healthScore: ref(null),
-    qualityScore: ref(null),
-    analysisHistory: ref([]),
-    analyzeCode: vi.fn(),
-    getSuggestions: vi.fn(),
-    getHealthScore: vi.fn(),
-    getQualityScore: vi.fn(),
-    getAnalysisHistory: vi.fn(),
-    scanFile: (...args: unknown[]) => scanFile(...args),
-  }),
-}))
+const fetchWithAuth = vi.fn()
+vi.mock('@/utils/fetchWithAuth', () => ({ fetchWithAuth: (...a: unknown[]) => fetchWithAuth(...a) }))
+vi.mock('@/config/AppConfig.js', () => ({ default: { getServiceUrl: async () => 'http://backend' } }))
 
 import { useCodeIntelAnalysis } from '../useCodeIntelAnalysis'
 
-const types = { security: true, performance: true, redis: true }
+const all = { security: true, performance: true, redis: true }
+const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body })
+const row = { severity: 'high', file_path: 'a.py', line_start: 3, description: 'd' }
+
+/** Answers each scan-file route with `total` findings; every other read with no data. */
+function answer(total: number | undefined, failing = '') {
+  fetchWithAuth.mockImplementation(async (url: string) => {
+    if (!url.includes('/scan-file')) return ok({ status: 'no_data' })
+    if (failing && url.includes(`/${failing}/`)) return { ok: false, status: 500, json: async () => ({}) }
+    const rows = total ? [row] : []
+    return ok({ status: 'success', total_findings: total, findings: rows, optimizations: rows })
+  })
+}
+
+const scanCalls = () => fetchWithAuth.mock.calls.map((c) => String(c[0])).filter((u) => u.includes('/scan-file'))
 
 function setup() {
   const notify = vi.fn()
@@ -42,24 +43,46 @@ function setup() {
   return { notify, analysis: useCodeIntelAnalysis(deps) }
 }
 
-describe('handleFileScan issue count', () => {
-  beforeEach(() => { scanFile.mockReset() })
+describe('handleFileScan (#24631)', () => {
+  beforeEach(() => { fetchWithAuth.mockReset() })
 
-  it('reports no issues only for a numeric zero', async () => {
-    scanFile.mockResolvedValue({ statistics: { issues_found: 0 } })
+  it('scans only the chosen kinds and lists their findings', async () => {
+    answer(1)
+    const { analysis } = setup()
+    await analysis.handleFileScan('a.py', { security: true, performance: false, redis: true })
+    expect(scanCalls()).toEqual([
+      'http://backend/api/code-intelligence/security/scan-file',
+      'http://backend/api/code-intelligence/redis/scan-file',
+    ])
+    expect(analysis.codeIntelSecurityFindings.value).toHaveLength(1)
+    expect(analysis.codeIntelRedisFindings.value).toHaveLength(1)
+    expect(analysis.codeIntelPerformanceFindings.value).toHaveLength(0)
+    expect(analysis.codeIntelTotalFindings.value).toBe(2)
+  })
+
+  it('reports no issues only when every chosen kind counted zero', async () => {
+    answer(0)
     const { notify, analysis } = setup()
-    await analysis.handleFileScan('a.py', types)
+    await analysis.handleFileScan('a.py', all)
     expect(notify).toHaveBeenCalledWith('analytics.codebase.notify.fileScanNoIssues', 'success')
   })
 
-  it.each([[{}], [{ issues_found: 'many' }], [{ issues_found: null }]])(
-    'never shows the no-issues success toast for an unknown count %j',
-    async (statistics) => {
-      scanFile.mockResolvedValue({ statistics })
-      const { notify, analysis } = setup()
-      await analysis.handleFileScan('a.py', types)
-      expect(notify).toHaveBeenCalledWith('analytics.codebase.notify.fileScanFailed', 'error')
-      expect(notify).not.toHaveBeenCalledWith('analytics.codebase.notify.fileScanNoIssues', 'success')
-    },
-  )
+  it.each([
+    ['one kind failed', 0, 'performance'],
+    ['the count is missing', undefined, ''],
+  ])('never reports no issues when %s', async (_name, total, failing) => {
+    answer(total, failing)
+    const { notify, analysis } = setup()
+    await analysis.handleFileScan('a.py', all)
+    expect(notify).toHaveBeenCalledWith('analytics.codebase.notify.fileScanFailed', 'error')
+    expect(notify).not.toHaveBeenCalledWith('analytics.codebase.notify.fileScanNoIssues', 'success')
+    expect(analysis.fileScanError.value).not.toBe('')
+  })
+
+  it('says so when no kind is chosen', async () => {
+    const { notify, analysis } = setup()
+    await analysis.handleFileScan('a.py', { security: false, performance: false, redis: false })
+    expect(notify).toHaveBeenCalledWith('analytics.codebase.notify.fileScanNoKinds', 'warning')
+    expect(scanCalls()).toEqual([])
+  })
 })

@@ -274,6 +274,26 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
       },
     )
 
+  // #24631: a full scan shows that it runs and is not started a second time.
+  const loadingFullScan = ref(false)
+  const startFullScan = async () => {
+    if (loadingFullScan.value) return
+    loadingFullScan.value = true
+    try {
+      return await runCrossLanguageAnalysis()
+    } finally {
+      loadingFullScan.value = false
+    }
+  }
+
+  // The stored result without a toast, for Refresh All and the live timer.
+  const loadStoredCrossLanguage = async () => {
+    await summaryEndpoint.load()
+    if (summaryEndpoint.error.value || !summaryEndpoint.data.value) return
+    crossLanguageAnalysis.value = _mapCrossLanguageSummary(summaryEndpoint.data.value) as CrossLanguageAnalysisResult
+    await loadCrossLanguageDetails()
+  }
+
   const getCrossLanguageSeverityClass = (severity: string): string => {
     switch (severity?.toLowerCase()) {
       case 'critical':
@@ -295,7 +315,9 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
     crossLanguageError,
     expandedCrossLanguageGroups,
     getCrossLanguageAnalysis,
-    runCrossLanguageAnalysis,
+    runCrossLanguageAnalysis: startFullScan,
+    loadingFullScan,
+    loadStoredCrossLanguage,
     getCrossLanguageSeverityClass,
   }
 }

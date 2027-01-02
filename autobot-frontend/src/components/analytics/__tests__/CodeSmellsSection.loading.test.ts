@@ -48,7 +48,7 @@ describe('CodeSmellsSection loading behaviour (#21784)', () => {
   it('the previous category rows are not shown, nor exportable, while the next category loads', () => {
     const w = mountIt({ loading: true, stale: true })
     expect(w.find('.section-content').exists()).toBe(false)
-    expect(exportButtons(w)).toHaveLength(0)
+    expect(exportButtons(w).every((b) => b.attributes('disabled') !== undefined)).toBe(true)
     expect(w.find('.empty-state').exists()).toBe(false)
   })
 

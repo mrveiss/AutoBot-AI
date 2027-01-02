@@ -19,7 +19,7 @@
  * The file no longer imports `fetchWithAuth` or `appConfig`.
  */
 
-import { computed, ref } from 'vue'
+import { computed, ref, type Ref } from 'vue'
 import i18n from '@/i18n'
 import { useTaskLoader } from '@/composables/useTaskLoader'
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
@@ -190,6 +190,15 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
     findingsRuns.value = { ...findingsRuns.value, [list]: { ...findingsRuns.value[list], failed: true } }
   }
 
+  // #24631: one scanned file's findings take the place of that list's rows.
+  const takeFileFindings = (list: FindingsList, rows: unknown[], raw: { timestamp?: string; total_findings?: number }) => {
+    const lists = { security: securityFindingsEndpoint, performance: performanceFindingsEndpoint, redis: redisOptimizationsEndpoint }
+    const target = lists[list] as unknown as { data: Ref<unknown>; reset: () => void }
+    target.reset()
+    target.data.value = rows
+    recordRun(list, raw, raw.total_findings, 1)
+  }
+
   const securityFindingsEndpoint = useFetchEndpoint<
     Schemas['SecurityAnalyzeResultResponse'],
     SecurityFindingDetail[]
@@ -345,7 +354,8 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
   return {
     // Scores
     securityScore,
-    loadingSecurityScore,
+    // The stored read counts as loading too, so its refresh button spins (#24631).
+    loadingSecurityScore: computed(() => loadingSecurityScore.value || cachedSecurityScoreEndpoint.loading.value),
     securityScoreError,
     performanceScore: performanceScoreEndpoint.data,
     loadingPerformanceScore: performanceScoreEndpoint.loading,
@@ -359,6 +369,11 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
     // Detailed findings
     securityFindings: securityFindingsEndpoint.data,
     loadingSecurityFindings: securityFindingsEndpoint.loading,
+    securityFindingsError: securityFindingsEndpoint.error,
+    performanceFindingsError: performanceFindingsEndpoint.error,
+    redisOptimizationsError: redisOptimizationsEndpoint.error,
+    takeFileFindings,
+    recordFileScanFailure: recordFailure,
     showSecurityDetails,
     performanceFindings: performanceFindingsEndpoint.data,
     loadingPerformanceFindings: performanceFindingsEndpoint.loading,

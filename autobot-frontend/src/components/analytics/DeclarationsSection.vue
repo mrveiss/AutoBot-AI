@@ -1,19 +1,14 @@
 <template>
   <div class="declarations-section analytics-section plain-section">
-    <h3>
-      <Icon name="code" /> {{ $t('analytics.declarations.title') }}
-      <span v-if="declarations && declarations.length > 0" class="total-count">
-        ({{ declarations.length.toLocaleString() }} {{ $t('analytics.declarations.total') }})
-      </span>
-      <div v-if="declarations && declarations.length > 0" class="section-export-buttons">
-        <button @click="emit('export', 'md')" class="export-btn" :title="$t('analytics.codebase.actions.exportMarkdown')">
-          <Icon name="file-alt" /> MD
-        </button>
-        <button @click="emit('export', 'json')" class="export-btn" :title="$t('analytics.codebase.actions.exportJson')">
-          <Icon name="file-code" /> JSON
-        </button>
-      </div>
-    </h3>
+    <AnalyticsSectionHeader
+      icon="code"
+      :title="$t('analytics.declarations.title')"
+      :count="declarations?.length ? `(${declarations.length.toLocaleString()} ${$t('analytics.declarations.total')})` : ''"
+      :loading="loading"
+      :export-reason="declarations?.length ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
+      @refresh="emit('refresh')"
+      @export="(fmt) => emit('export', fmt)"
+    />
     <div v-if="loading" class="section-loading">
       <Icon name="spinner" :spin="true" />
       <span>{{ $t('analytics.codebase.actions.loading') }}</span>
@@ -22,7 +17,11 @@
       v-else-if="error"
       icon="exclamation-triangle"
       :message="$t('analytics.codebase.sectionLoadFailed', { error })"
-    />
+    >
+      <template #actions>
+        <BaseButton variant="link" size="sm" @click="emit('refresh')">{{ $t('analytics.codebase.actions.retry') }}</BaseButton>
+      </template>
+    </EmptyState>
     <div v-else-if="declarations && declarations.length > 0" class="section-content">
       <!-- Type Summary Cards -->
       <div class="summary-cards">
@@ -105,11 +104,12 @@
  */
 
 import { useI18n } from 'vue-i18n'
-import { useShowMore } from '@autobot/ui'
+import { BaseButton, useShowMore } from '@autobot/ui'
 import TruncationNotice from './TruncationNotice.vue'
 import { useGroupingMemo } from '@/composables/useComputedMemo'
 import { useExpansion } from '@/composables/useExpansion'
 import EmptyState from '@/components/ui/EmptyState.vue'
+import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
 import Icon from '@/components/ui/Icon.vue'
 
 const { t } = useI18n()
@@ -137,6 +137,7 @@ const PAGE_SIZE = 30
 const { visible, shown, showMore } = useShowMore(PAGE_SIZE, () => props.declarations)
 const emit = defineEmits<{
   export: [format: 'md' | 'json']
+  refresh: []
 }>()
 
 const typeExpansion = useExpansion<string>()

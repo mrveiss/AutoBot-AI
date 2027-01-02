@@ -51,12 +51,18 @@ export function readMessage(raw: Record<string, unknown>): string | undefined {
   return typeof raw.message === 'string' ? raw.message : undefined
 }
 
-const isRecord = (value: unknown): value is Record<string, number> =>
+const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
 const numberOr = (value: unknown, known: number): number => (typeof value === 'number' ? value : known)
 const wordOr = (value: unknown, known: string): string => (typeof value === 'string' && value ? value : known)
-const recordOr = (value: unknown, known: Record<string, number>) => (isRecord(value) ? value : known)
+/** The numbers of a record; a value of another kind is left out. */
+const recordOr = (value: unknown, known: Record<string, number>): Record<string, number> =>
+  isRecord(value)
+    ? Object.fromEntries(Object.entries(value).filter((e): e is [string, number] => typeof e[1] === 'number'))
+    : known
+const linesOr = (value: unknown, known: string[]): string[] =>
+  Array.isArray(value) ? value.filter((line): line is string => typeof line === 'string') : known
 
 /** The score in *raw*; a part it does not hold is the one of *known*. */
 export function readHealthScore(raw: Record<string, unknown>, known: QualityHealthScore = NO_SCORE): QualityHealthScore {
@@ -68,7 +74,7 @@ export function readHealthScore(raw: Record<string, unknown>, known: QualityHeal
     trend: numberOr(raw.trend, known.trend),
     breakdown: recordOr(raw.breakdown, known.breakdown),
     components: recordOr(raw.components, known.components),
-    recommendations: Array.isArray(raw.recommendations) ? raw.recommendations : known.recommendations,
+    recommendations: linesOr(raw.recommendations, known.recommendations),
   }
 }
 

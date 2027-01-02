@@ -81,29 +81,6 @@
   }
 }
 
-.dependency-section .section-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: var(--spacing-5);
-  padding-bottom: var(--spacing-3);
-  border-bottom: 1px solid var(--border-default);
-}
-
-.dependency-section .section-header h3 {
-  margin: var(--spacing-0);
-  color: var(--text-secondary);
-  font-size: var(--text-xl);
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-}
-
-.dependency-section .section-header h3 i {
-  color: var(--text-secondary);
-}
-
 .dependency-grid {
   display: flex;
   flex-direction: column;
@@ -217,27 +194,6 @@
   border: 1px solid var(--border-default);
 }
 
-.import-tree-section .section-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: var(--spacing-5);
-}
-
-.import-tree-section .section-header h3 {
-  margin: var(--spacing-0);
-  color: var(--text-secondary);
-  font-size: 1.1rem;
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-}
-
-.import-tree-section .section-header h3 i {
-  color: var(--info-fg);
-}
-
 .import-tree-section .section-error {
   display: flex;
   align-items: center;
@@ -269,27 +225,6 @@
   background: var(--bg-card);
   border-radius: var(--radius-xl);
   border: 1px solid var(--border-default);
-}
-
-.call-graph-section .section-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: var(--spacing-5);
-}
-
-.call-graph-section .section-header h3 {
-  margin: var(--spacing-0);
-  color: var(--text-secondary);
-  font-size: 1.1rem;
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-}
-
-.call-graph-section .section-header h3 i {
-  color: var(--text-secondary);
 }
 
 .call-graph-section .section-error {

@@ -5,36 +5,27 @@
 <!-- Issue #1469: Extracted from CodebaseAnalytics.vue — Bug Prediction section (#538) -->
 <template>
   <div class="bug-prediction-section analytics-section">
-    <h3>
-      <Icon name="bug" /> {{ $t('analytics.codebase.bugPrediction.title') }}
-      <span v-if="analysis" class="total-count">
-        ({{ $t('analytics.codebase.shared.filesNeedAttention', { count: atRiskCount }, atRiskCount) }})
-      </span>
-      <button
-        @click="emit('refresh')"
-        :disabled="loading"
-        class="refresh-btn"
-        style="margin-left: 10px;"
-      >
-        <Icon :name="loading ? 'spinner' : 'sync-alt'" :spin="loading" />
-      </button>
-      <div class="section-export-buttons" v-if="analysis">
-        <button
-          @click="emit('export', 'md')"
-          class="export-btn"
-          :title="$t('analytics.codebase.actions.exportMarkdown')"
-        >
-          <Icon name="file-alt" /> MD
-        </button>
-        <button
-          @click="emit('export', 'json')"
-          class="export-btn"
-          :title="$t('analytics.codebase.actions.exportJson')"
-        >
-          <Icon name="file-code" /> JSON
-        </button>
-      </div>
-    </h3>
+    <AnalyticsSectionHeader
+      icon="bug"
+      :title="$t('analytics.codebase.bugPrediction.title')"
+      :count="analysis ? `(${$t('analytics.codebase.shared.filesNeedAttention', { count: atRiskCount }, atRiskCount)})` : ''"
+      :loading="loading"
+      :refresh-reason="scanReason"
+      :export-reason="analysis ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
+      @refresh="emit('refresh')"
+      @export="(fmt) => emit('export', fmt)"
+    >
+      <template #actions>
+        <SectionButton
+          class="section-scan-btn"
+          icon="search"
+          :label="$t('analytics.codebase.sectionHeader.newScan')"
+          :reason="scanReason"
+          :disabled="loading"
+          @click="emit('scan')"
+        />
+      </template>
+    </AnalyticsSectionHeader>
 
     <!-- Loading State -->
     <div v-if="loading" class="loading-state">
@@ -50,7 +41,7 @@
     <div v-if="!loading && wasInterrupted" class="interrupted-state">
       <Icon name="info-circle" />
       {{ $t('analytics.codebase.bugPrediction.interrupted') }}
-      <button @click="emit('refresh')" class="rerun-btn">
+      <button @click="emit('scan')" class="rerun-btn" :disabled="!!scanReason" :title="scanReason || undefined">
         <Icon name="redo" /> {{ $t('analytics.codebase.actions.retry') }}
       </button>
     </div>
@@ -64,7 +55,15 @@
     </div>
 
     <!-- Analysis Results -->
-    <div v-else-if="analysis && analysis.files.length > 0">
+    <div v-if="analysis && analysis.files.length > 0">
+      <p v-if="analysis.partial" class="partial-coverage" role="status">
+        <Icon name="exclamation-triangle" />
+        {{ $t('analytics.codebase.bugPrediction.partialCoverage', {
+          analyzed: analysis.analyzed_files.toLocaleString(),
+          total: analysis.total_files.toLocaleString(),
+        }) }}
+      </p>
+
       <div class="summary-cards">
         <div class="summary-card total">
           <div class="summary-value">{{ analysis.analyzed_files }}</div>
@@ -292,7 +291,7 @@
     </div>
 
     <div
-      v-else-if="analysis && analysis.files.length === 0"
+      v-else-if="!loading && !error && !wasInterrupted && analysis && analysis.files.length === 0"
       class="success-state"
     >
       <Icon name="check-circle" />
@@ -300,7 +299,7 @@
     </div>
 
     <EmptyState
-      v-else
+      v-else-if="!loading && !error && !wasInterrupted"
       icon="bug"
       :message="$t('analytics.codebase.bugPrediction.noData')"
     />
@@ -314,28 +313,14 @@ import { ref, computed } from 'vue'
 import { useExpansion } from '@/composables/useExpansion'
 import { useI18n } from 'vue-i18n'
 import EmptyState from '@/components/ui/EmptyState.vue'
+import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
+import SectionButton from '@/components/analytics/SectionButton.vue'
 import { useShowMore, ownValue } from '@autobot/ui'
 import TruncationNotice from '../TruncationNotice.vue'
+import type { BugPredictionFile, BugPredictionResult } from '@/composables/analytics/codeIntelTypes'
 import { createDateFormatter } from '@/utils/formatHelpers'
 
 const { t } = useI18n()
-
-interface BugPredictionFile {
-  file_path: string
-  risk_score: number
-  risk_level: string
-  factors: Record<string, number>
-  prevention_tips?: string[]
-  suggested_tests?: string[]
-}
-
-interface BugPredictionResult {
-  timestamp: string
-  total_files: number
-  analyzed_files: number
-  high_risk_count: number
-  files: BugPredictionFile[]
-}
 
 const props = defineProps<{
   analysis: BugPredictionResult | null
@@ -344,10 +329,13 @@ const props = defineProps<{
   wasInterrupted: boolean
   taskCurrentStep?: string | null
   taskProgress?: number
+  /** Why a new scan cannot start (no source); empty when it can. */
+  scanReason?: string
 }>()
 
 const emit = defineEmits<{
   refresh: []
+  scan: []
   export: [format: 'md' | 'json']
 }>()
 
@@ -499,20 +487,6 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
   border-radius: var(--radius-xl);
   border: 1px solid var(--border-default);
   contain: layout style;}
-
-.bug-prediction-section h3 {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-  color: var(--text-primary);
-  margin-bottom: var(--spacing-4);
-  font-size: 1.2em;
-  font-weight: 600;
-}
-
-.bug-prediction-section h3 .icon {
-  color: var(--alert-text);
-}
 
 /* Risk Files List */
 .bug-prediction-section .risk-files-list {

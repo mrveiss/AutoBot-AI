@@ -1359,6 +1359,18 @@
     "title": "Analytics",
     "dashboard": "Dashboard",
     "codebase": {
+      "sectionHeader": {
+        "newScan": "New scan",
+        "nothingToExport": "Nothing to export yet.",
+        "stillLoading": "Wait until loading has finished.",
+        "notStored": "Nothing is stored for this section. Run Analyze instead.",
+        "needsSourcePath": "Select a code source with a checkout path first.",
+        "findings": "findings",
+        "impactNotRun": "Enter a node id to see what calls it."
+      },
+      "smells": {
+        "latestRun": "Latest code smell run"
+      },
       "title": "Real-time Codebase Analytics",
       "sectionLoadFailed": "This section could not be loaded, so this is not a result: {error}",
       "scanRunner": {
@@ -1458,10 +1470,10 @@
         "analyzingSmells": "Analyzing Code Smells..."
       },
       "overview": {
+        "apiRequestsTotal": "API requests (total since start)",
         "title": "System Overview",
         "live": "Live",
         "static": "Static",
-        "apiRequestsPerMin": "API Requests/min",
         "avgResponseTime": "Avg Response Time",
         "activeConnections": "Active Connections",
         "systemHealth": "System Health",
@@ -1469,9 +1481,7 @@
       },
       "communication": {
         "title": "Communication Patterns",
-        "websocketConnections": "WebSocket Connections",
-        "apiCallFrequency": "API Call Frequency",
-        "dataTransferRate": "Data Transfer Rate",
+        "websocketEvents": "WebSocket events (total since start)",
         "uniqueEndpoints": "Unique Endpoints",
         "noData": "No communication data available."
       },
@@ -1485,11 +1495,11 @@
         "noMetrics": "No code quality metrics available."
       },
       "performance": {
+        "uptime": "Monitoring uptime",
         "title": "Performance Metrics",
         "efficiency": "Efficiency",
         "memoryUsage": "Memory Usage",
         "cpuUsage": "CPU Usage",
-        "loadTime": "Load Time",
         "noData": "No performance data available."
       },
       "stats": {
@@ -1673,6 +1683,7 @@
         "lastAnalysis": "Last analysis",
         "noFilesAnalyzed": "No files analyzed - all files are within acceptable risk thresholds.",
         "noData": "No bug prediction data available.",
+        "partialCoverage": "Only {analyzed} of {total} matching files were analyzed. These results do not cover the rest.",
         "interrupted": "Previous bug prediction analysis was interrupted by a server restart.",
         "factors": {
           "complexity": "High cyclomatic complexity - break down into smaller functions",
@@ -1784,6 +1795,7 @@
         "panelsLoaded": "Analysis panels loaded: {loaded} / {total}"
       },
       "notify": {
+        "fileScanNoKinds": "Choose at least one kind of scan.",
         "codeIntelComplete": "Code Intelligence analysis complete: {count} suggestions",
         "codeIntelPartial": "Code Intelligence analysis partially complete: {count} suggestions (some scans failed — check console)",
         "codeIntelFailed": "Code Intelligence analysis failed",

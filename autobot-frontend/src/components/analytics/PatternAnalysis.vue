@@ -1,13 +1,26 @@
 <template>
   <div class="pattern-analysis-section analytics-section">
-    <h3>
-      <Icon name="puzzle-piece" /> {{ $t('analytics.patterns.title') }}
-      <span v-if="totalPatterns > 0" class="total-count">({{ $t('analytics.patterns.patternsCount', { count: totalPatterns }) }})</span>
-      <BaseButton variant="primary" size="sm" :disabled="analyzing || !rootPath" @click="runAnalysis">
-        <Icon :name="analyzing ? 'spinner' : 'search'" :spin="analyzing" />
-        {{ analyzing ? $t('analytics.patterns.analyzing') : $t('analytics.patterns.analyzePatterns') }}
-      </BaseButton>
-    </h3>
+    <AnalyticsSectionHeader
+      icon="puzzle-piece"
+      :title="$t('analytics.patterns.title')"
+      :count="totalPatterns > 0 ? `(${$t('analytics.patterns.patternsCount', { count: totalPatterns })})` : ''"
+      :loading="loading"
+      :export-reason="hasResults ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
+      @refresh="loadCachedData"
+      @export="(fmt) => emit('export', fmt)"
+    >
+      <template #actions>
+        <SectionButton
+          variant="primary"
+          class="section-scan-btn"
+          icon="search"
+          :label="analyzing ? $t('analytics.patterns.analyzing') : $t('analytics.patterns.analyzePatterns')"
+          :loading="analyzing"
+          :reason="rootPath ? '' : $t('analytics.codebase.sectionHeader.needsSourcePath')"
+          @click="runAnalysis"
+        />
+      </template>
+    </AnalyticsSectionHeader>
 
     <!-- Progress Bar (shown above results while analyzing) -->
     <div v-if="analyzing" class="loading-state">
@@ -257,6 +270,9 @@
 
 <script setup lang="ts">
 import Icon from '@/components/ui/Icon.vue'
+import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
+import SectionButton from '@/components/analytics/SectionButton.vue'
+import type { PatternResults } from '@/composables/analytics/sectionExportData'
 import { BaseButton, EmptyState, useShowMore } from '@autobot/ui'
 import TruncationNotice from './TruncationNotice.vue'
 import { watch, onMounted, reactive } from 'vue'
@@ -275,6 +291,8 @@ const props = defineProps<{ rootPath: string; autoLoad?: boolean; withSourceId: 
 const emit = defineEmits<{
   (e: 'analysis-complete', report: PatternAnalysisReport): void
   (e: 'error', message: string): void
+  (e: 'results', results: PatternResults | null): void
+  (e: 'export', format: 'md' | 'json'): void
 }>()
 
 // Use composable
@@ -417,6 +435,15 @@ watch(() => isSectionExpanded('refactoring'), async (expanded) => {
   }
 })
 
+// The page exports what this panel holds (#24514).
+watch(
+  [analysisReport, duplicatePatterns, regexOpportunities, complexityHotspots, refactoringSuggestions],
+  ([report, duplicates, regex, complexity, refactoring]) => {
+    emit('results', hasResults.value ? { report, duplicates, regex, complexity, refactoring } : null)
+  },
+  { immediate: true },
+)
+
 // Auto-load on mount - use fast cached loading (Issue #208)
 onMounted(async () => {
   if (props.autoLoad) {
@@ -465,30 +492,6 @@ defineExpose({
   border-radius: var(--radius-lg);
   padding: var(--spacing-4);
   margin-bottom: var(--spacing-4);
-}
-
-.pattern-analysis-section h3 {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-  margin: 0 0 var(--spacing-4) 0;
-  font-size: var(--text-lg);
-  color: var(--text-primary);
-}
-
-.pattern-analysis-section h3 .icon {
-  color: var(--text-secondary);
-}
-
-.total-count {
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-  font-weight: var(--font-normal);
-}
-
-.pattern-analysis-section h3 [data-slot='button'] {
-  margin-left: auto;
-  min-height: var(--btn-height-sm);
 }
 
 .loading-state {

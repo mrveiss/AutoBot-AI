@@ -5,10 +5,15 @@
 <!-- Issue #13506: "what breaks if I change this" over the resolved code graph. -->
 <template>
   <div class="impact-panel analytics-section">
-    <h3>
-      <Icon name="sitemap" /> {{ $t('analytics.codebase.impact.title') }}
-      <SectionExportButtons v-if="lastRun" @export="(fmt) => emit('export', fmt)" />
-    </h3>
+    <AnalyticsSectionHeader
+      icon="sitemap"
+      :title="$t('analytics.codebase.impact.title')"
+      :loading="loading"
+      :refresh-reason="nodeId.trim() ? '' : $t('analytics.codebase.impact.needsNodeId')"
+      :export-reason="lastRun ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
+      @refresh="run"
+      @export="(fmt) => emit('export', fmt)"
+    />
     <p class="section-hint">{{ $t('analytics.codebase.impact.hint') }}</p>
 
     <!-- #21366: the code graph this panel reads has one trigger; it is here, beside the answer that needs it. -->
@@ -31,6 +36,7 @@
     <div v-if="error" class="impact-error">
       <Icon name="exclamation-triangle" />
       <span>{{ error }}</span>
+      <BaseButton variant="link" size="sm" @click="run">{{ $t('analytics.codebase.actions.retry') }}</BaseButton>
     </div>
 
     <!-- "The graph was never built" is a different answer from "no callers",
@@ -41,6 +47,8 @@
       :title="$t('analytics.codebase.impact.notIndexedTitle')"
       :message="$t('analytics.codebase.impact.notIndexedBody')"
     />
+
+    <SectionStatus v-else-if="loading" loading />
 
     <div v-else-if="result" class="impact-result">
       <!-- #13468: the whole point of the contract. A depth-capped or
@@ -114,6 +122,8 @@
         </ul>
       </details>
     </div>
+
+    <EmptyState v-else icon="sitemap" :message="$t('analytics.codebase.sectionHeader.impactNotRun')" />
   </div>
 </template>
 
@@ -122,7 +132,8 @@ import { BaseButton } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import CodeGraphRebuild from '@/components/analytics/CodeGraphRebuild.vue'
-import SectionExportButtons from '@/components/analytics/SectionExportButtons.vue'
+import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
+import SectionStatus from '@/components/analytics/SectionStatus.vue'
 import { ref, watch } from 'vue'
 import { useImpactAnalysis } from '@/composables/analytics/useImpactAnalysis'
 import type { ImpactRun } from '@/composables/analytics/resultExports'
@@ -147,12 +158,6 @@ async function run(): Promise<void> {
 <style scoped>
 .impact-panel {
   padding: var(--spacing-md, 1rem) 0;
-}
-
-.impact-panel h3 {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
 }
 
 .section-hint {

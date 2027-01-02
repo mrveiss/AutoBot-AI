@@ -5,36 +5,16 @@
 <!-- Issue #1469: Extracted from CodebaseAnalytics.vue — Environment Analysis section (#538) -->
 <template>
   <div class="environment-analysis-section analytics-section">
-    <h3>
-      <Icon name="leaf" /> {{ $t('analytics.codebase.environment.title') }}
-      <span v-if="analysis" class="total-count">
-        ({{ $t('analytics.codebase.shared.hardcodedValues', { count: analysis.total_hardcoded_values }, analysis.total_hardcoded_values) }})
-      </span>
-      <button
-        @click="emit('refresh')"
-        :disabled="loading"
-        class="refresh-btn"
-        style="margin-left: 10px;"
-      >
-        <Icon :name="loading ? 'spinner' : 'sync-alt'" :spin="loading" />
-      </button>
-      <div class="section-export-buttons" v-if="analysis">
-        <button
-          @click="emit('export', 'md')"
-          class="export-btn"
-          :title="$t('analytics.codebase.actions.exportMarkdown')"
-        >
-          <Icon name="file-alt" /> MD
-        </button>
-        <button
-          @click="emit('export', 'json')"
-          class="export-btn"
-          :title="$t('analytics.codebase.actions.exportJson')"
-        >
-          <Icon name="file-code" /> JSON
-        </button>
-      </div>
-    </h3>
+    <AnalyticsSectionHeader
+      icon="leaf"
+      :title="$t('analytics.codebase.environment.title')"
+      :count="analysis ? `(${$t('analytics.codebase.shared.hardcodedValues', { count: analysis.total_hardcoded_values }, analysis.total_hardcoded_values)})` : ''"
+      :loading="loading"
+      :export-reason="analysis ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
+      :refresh-reason="blockedReason"
+      @refresh="emit('refresh')"
+      @export="(fmt) => emit('export', fmt)"
+    />
 
     <!-- AI Filtering Toggle (#633) -->
     <div class="ai-filter-controls">
@@ -194,6 +174,7 @@ import { useShowMore } from '@autobot/ui'
 import TruncationNotice from '../TruncationNotice.vue'
 import { useI18n } from 'vue-i18n'
 import EmptyState from '@/components/ui/EmptyState.vue'
+import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
 // #5311: canonical HardcodedValue from analyticsTypes — was inline-duplicated here.
 import type { HardcodedValue } from '@/composables/analytics/analyticsTypes'
 import type { AiFilteringModelState } from '@/composables/analytics/codeIntelTypes'
@@ -231,6 +212,8 @@ const props = defineProps<{
   analysis: EnvironmentAnalysisResult | null
   loading: boolean
   error: string | null
+  /** Why it cannot be read (no checkout path); empty when it can. */
+  blockedReason?: string
   useAiFiltering: boolean
   aiFilteringModelState: AiFilteringModelState
   aiFilteringPriority: string
@@ -333,20 +316,6 @@ function formatFactorName(factor: string): string {
   border-radius: var(--radius-xl);
   border: 1px solid var(--border-default);
   contain: layout style;}
-
-.environment-analysis-section h3 {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-  color: var(--text-primary);
-  margin-bottom: var(--spacing-4);
-  font-size: 1.2em;
-  font-weight: 600;
-}
-
-.environment-analysis-section h3 .icon {
-  color: var(--ok-fg);
-}
 
 /* Categories Breakdown */
 .environment-analysis-section .categories-breakdown {

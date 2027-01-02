@@ -58,9 +58,14 @@ export function useTaskLoader<T = Record<string, unknown>>(
     body?: Record<string, unknown>,
     query?: Record<string, string>,
   ): Promise<T | null> => {
-    data.value = null
+    // #24631: the last result stays until the new one is there; a failed run leaves it.
     const ok = await task.start(body, query)
     if (ok && task.result.value) {
+      if (task.result.value.status === 'error') {
+        task.error.value = String(task.result.value.message ?? 'Task failed')
+        logger.error(`Task failed for ${baseUrl}: ${task.error.value}`)
+        return null
+      }
       if (extract) {
         const extracted = extract(task.result.value)
         data.value = extracted !== undefined ? extracted : null

@@ -4,36 +4,39 @@
       <!-- System Overview -->
       <BaseCard scrollable variant="dark" size="md">
         <template #header>
-          <div class="card-header-content">
-            <h3><Icon name="tachometer-alt" /> {{ $t('analytics.codebase.overview.title') }}</h3>
-            <div class="refresh-indicator" :class="{ active: realTimeEnabled }">
-              <Icon name="circle" />
-              {{ realTimeEnabled ? $t('analytics.codebase.overview.live') : $t('analytics.codebase.overview.static') }}
-            </div>
-          </div>
+          <AnalyticsSectionHeader
+            icon="tachometer-alt"
+            :title="$t('analytics.codebase.overview.title')"
+            :state="realTimeEnabled ? $t('analytics.codebase.overview.live') : $t('analytics.codebase.overview.static')"
+            :loading="loading?.overview"
+            :export-reason="systemOverview ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
+            @refresh="emit('load-system-overview')"
+            @export="(fmt) => emit('export', 'system-overview', fmt)"
+          />
         </template>
+        <SectionStatus v-if="(loading?.overview && !systemOverview) || errors?.overview" :loading="loading?.overview && !systemOverview" :error="errors?.overview" @retry="emit('load-system-overview')" />
         <div v-if="systemOverview" class="metrics-grid">
           <div class="metric-item">
-            <div class="metric-label">{{ $t('analytics.codebase.overview.apiRequestsPerMin') }}</div>
-            <div class="metric-value">{{ systemOverview.api_requests_per_minute || 0 }}</div>
+            <div class="metric-label">{{ $t('analytics.codebase.overview.apiRequestsTotal') }}</div>
+            <div class="metric-value">{{ systemOverview.api_requests_total ?? $t('analytics.codebase.quality.notAvailable') }}</div>
           </div>
           <div class="metric-item">
             <div class="metric-label">{{ $t('analytics.codebase.overview.avgResponseTime') }}</div>
-            <div class="metric-value">{{ systemOverview.average_response_time || 0 }}ms</div>
+            <div class="metric-value"><template v-if="systemOverview.average_response_time !== null">{{ systemOverview.average_response_time }}ms</template><template v-else>{{ $t('analytics.codebase.quality.notAvailable') }}</template></div>
           </div>
           <div class="metric-item">
             <div class="metric-label">{{ $t('analytics.codebase.overview.activeConnections') }}</div>
-            <div class="metric-value">{{ systemOverview.active_connections || 0 }}</div>
+            <div class="metric-value">{{ systemOverview.active_connections ?? $t('analytics.codebase.quality.notAvailable') }}</div>
           </div>
           <div class="metric-item">
             <div class="metric-label">{{ $t('analytics.codebase.overview.systemHealth') }}</div>
             <div class="metric-value" :class="getHealthClass(systemOverview.system_health)">
-              {{ systemOverview.system_health || $t('analytics.codebase.shared.unknown') }}
+              {{ systemOverview.system_health ?? $t('analytics.codebase.quality.notAvailable') }}
             </div>
           </div>
         </div>
         <EmptyState
-          v-else
+          v-else-if="!loading?.overview && !errors?.overview"
           icon="database"
           :message="$t('analytics.codebase.overview.noMetrics')"
         >
@@ -48,33 +51,36 @@
       <!-- Communication Patterns -->
       <BaseCard scrollable variant="dark" size="md">
         <template #header>
-          <div class="card-header-content">
-            <h3><Icon name="network-wired" /> {{ $t('analytics.codebase.communication.title') }}</h3>
-            <button @click="emit('load-communication-patterns')" class="refresh-btn">
-              <Icon name="sync" />
-            </button>
-          </div>
+          <AnalyticsSectionHeader
+            icon="network-wired"
+            :title="$t('analytics.codebase.communication.title')"
+            :loading="loading?.communication"
+            :export-reason="communicationPatterns ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
+            @refresh="emit('load-communication-patterns')"
+            @export="(fmt) => emit('export', 'communication-patterns', fmt)"
+          />
         </template>
+        <SectionStatus v-if="(loading?.communication && !communicationPatterns) || errors?.communication" :loading="loading?.communication && !communicationPatterns" :error="errors?.communication" @retry="emit('load-communication-patterns')" />
         <div v-if="communicationPatterns" class="communication-metrics">
           <div class="pattern-item">
-            <div class="pattern-label">{{ $t('analytics.codebase.communication.websocketConnections') }}</div>
-            <div class="pattern-value">{{ communicationPatterns.websocket_connections || 0 }}</div>
+            <div class="pattern-label">{{ $t('analytics.codebase.overview.apiRequestsTotal') }}</div>
+            <div class="pattern-value">{{ communicationPatterns.api_calls_total ?? $t('analytics.codebase.quality.notAvailable') }}</div>
           </div>
           <div class="pattern-item">
-            <div class="pattern-label">{{ $t('analytics.codebase.communication.apiCallFrequency') }}</div>
-            <div class="pattern-value">{{ communicationPatterns.api_call_frequency || 0 }}/min</div>
+            <div class="pattern-label">{{ $t('analytics.codebase.overview.avgResponseTime') }}</div>
+            <div class="pattern-value">{{ communicationPatterns.average_response_time === null ? $t('analytics.codebase.quality.notAvailable') : `${communicationPatterns.average_response_time} ms` }}</div>
           </div>
           <div class="pattern-item">
-            <div class="pattern-label">{{ $t('analytics.codebase.communication.dataTransferRate') }}</div>
-            <div class="pattern-value">{{ communicationPatterns.data_transfer_rate || 0 }} KB/s</div>
+            <div class="pattern-label">{{ $t('analytics.codebase.communication.websocketEvents') }}</div>
+            <div class="pattern-value">{{ communicationPatterns.websocket_events ?? $t('analytics.codebase.quality.notAvailable') }}</div>
           </div>
           <div class="pattern-item">
             <div class="pattern-label">{{ $t('analytics.codebase.communication.uniqueEndpoints') }}</div>
-            <div class="pattern-value">{{ communicationPatterns.unique_endpoints || 0 }}</div>
+            <div class="pattern-value">{{ communicationPatterns.unique_endpoints ?? $t('analytics.codebase.quality.notAvailable') }}</div>
           </div>
         </div>
         <EmptyState
-          v-else
+          v-else-if="!loading?.communication && !errors?.communication"
           icon="wifi"
           :message="$t('analytics.codebase.communication.noData')"
         />
@@ -83,13 +89,16 @@
       <!-- Code Quality -->
       <BaseCard scrollable variant="dark" size="md">
         <template #header>
-          <div class="card-header-content">
-            <h3><Icon name="code-branch" /> {{ $t('analytics.codebase.quality.title') }}</h3>
-            <button @click="emit('load-code-quality')" class="refresh-btn">
-              <Icon name="sync" />
-            </button>
-          </div>
+          <AnalyticsSectionHeader
+            icon="code-branch"
+            :title="$t('analytics.codebase.quality.title')"
+            :loading="loading?.quality"
+            :export-reason="codeQuality ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
+            @refresh="emit('load-code-quality')"
+            @export="(fmt) => emit('export', 'code-quality', fmt)"
+          />
         </template>
+        <SectionStatus v-if="(loading?.quality && !codeQuality) || errors?.quality" :loading="loading?.quality && !codeQuality" :error="errors?.quality" @retry="emit('load-code-quality')" />
         <div v-if="codeQuality" class="quality-metrics">
           <div class="quality-score" :class="getQualityClass(codeQuality.overall_score)">
             <div class="score-value">{{ codeQuality.overall_score ?? $t('analytics.codebase.quality.notAvailable') }}</div>
@@ -111,7 +120,7 @@
           </div>
         </div>
         <EmptyState
-          v-else
+          v-else-if="!loading?.quality && !errors?.quality"
           icon="star"
           :message="$t('analytics.codebase.quality.noMetrics')"
         />
@@ -120,35 +129,38 @@
       <!-- Performance Metrics -->
       <BaseCard scrollable variant="dark" size="md">
         <template #header>
-          <div class="card-header-content">
-            <h3><Icon name="bolt" /> {{ $t('analytics.codebase.performance.title') }}</h3>
-            <button @click="emit('load-performance-metrics')" class="refresh-btn">
-              <Icon name="sync" />
-            </button>
-          </div>
+          <AnalyticsSectionHeader
+            icon="bolt"
+            :title="$t('analytics.codebase.performance.title')"
+            :loading="loading?.performance"
+            :export-reason="performanceMetrics ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
+            @refresh="emit('load-performance-metrics')"
+            @export="(fmt) => emit('export', 'performance-metrics', fmt)"
+          />
         </template>
+        <SectionStatus v-if="(loading?.performance && !performanceMetrics) || errors?.performance" :loading="loading?.performance && !performanceMetrics" :error="errors?.performance" @retry="emit('load-performance-metrics')" />
         <div v-if="performanceMetrics" class="performance-metrics-content">
           <div class="performance-gauge" :class="getEfficiencyClass(performanceMetrics.efficiency_score)">
-            <div class="gauge-value">{{ performanceMetrics.efficiency_score || 0 }}%</div>
+            <div class="gauge-value"><template v-if="performanceMetrics.efficiency_score !== undefined">{{ performanceMetrics.efficiency_score }}%</template><template v-else>{{ $t('analytics.codebase.quality.notAvailable') }}</template></div>
             <div class="gauge-label">{{ $t('analytics.codebase.performance.efficiency') }}</div>
           </div>
           <div class="performance-details">
             <div class="performance-item">
               <span class="performance-label">{{ $t('analytics.codebase.performance.memoryUsage') }}:</span>
-              <span class="performance-value">{{ performanceMetrics.memory_usage || 0 }}MB</span>
+              <span class="performance-value"><template v-if="performanceMetrics.memory_percent !== undefined">{{ performanceMetrics.memory_percent }}%</template><template v-else>{{ $t('analytics.codebase.quality.notAvailable') }}</template></span>
             </div>
             <div class="performance-item">
               <span class="performance-label">{{ $t('analytics.codebase.performance.cpuUsage') }}:</span>
-              <span class="performance-value">{{ performanceMetrics.cpu_usage || 0 }}%</span>
+              <span class="performance-value"><template v-if="performanceMetrics.cpu_usage !== undefined">{{ performanceMetrics.cpu_usage }}%</template><template v-else>{{ $t('analytics.codebase.quality.notAvailable') }}</template></span>
             </div>
             <div class="performance-item">
-              <span class="performance-label">{{ $t('analytics.codebase.performance.loadTime') }}:</span>
-              <span class="performance-value">{{ performanceMetrics.load_time || 0 }}ms</span>
+              <span class="performance-label">{{ $t('analytics.codebase.performance.uptime') }}:</span>
+              <span class="performance-value"><template v-if="performanceMetrics.uptime_seconds !== undefined">{{ performanceMetrics.uptime_seconds }}s</template><template v-else>{{ $t('analytics.codebase.quality.notAvailable') }}</template></span>
             </div>
           </div>
         </div>
         <EmptyState
-          v-else
+          v-else-if="!loading?.performance && !errors?.performance"
           icon="rocket"
           :message="$t('analytics.codebase.performance.noData')"
         />
@@ -161,25 +173,20 @@ import { BaseCard } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import { useI18n } from 'vue-i18n'
 import EmptyState from '@/components/ui/EmptyState.vue'
+import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
+import SectionStatus from '@/components/analytics/SectionStatus.vue'
 import { createLogger } from '@/utils/debugUtils'
+import type {
+  CommunicationPatternsData,
+  PerformanceMetricsData,
+  SystemOverviewData,
+} from '@/composables/analytics/useDashboardLoaders'
 
 const logger = createLogger('CodebaseOverviewPanel')
 
 useI18n()
 
-interface SystemOverviewData {
-  api_requests_per_minute: number
-  average_response_time: number
-  active_connections: number
-  system_health: string
-}
-
-interface CommunicationPatternsData {
-  websocket_connections: number
-  api_call_frequency: number
-  data_transfer_rate: number
-  unique_endpoints: number
-}
+type OverviewCard = 'overview' | 'communication' | 'quality' | 'performance'
 
 interface CodeQualityData {
   overall_score: number | null
@@ -188,19 +195,14 @@ interface CodeQualityData {
   technical_debt: number | null
 }
 
-interface PerformanceMetricsData {
-  efficiency_score: number
-  memory_usage: number
-  cpu_usage: number
-  load_time: number
-}
-
 interface Props {
   systemOverview: SystemOverviewData | null
   communicationPatterns: CommunicationPatternsData | null
   codeQuality: CodeQualityData | null
   performanceMetrics: PerformanceMetricsData | null
   realTimeEnabled?: boolean
+  loading?: Partial<Record<OverviewCard, boolean>>
+  errors?: Partial<Record<OverviewCard, string>>
 }
 
 defineProps<Props>()
@@ -210,9 +212,10 @@ const emit = defineEmits<{
   'load-communication-patterns': []
   'load-code-quality': []
   'load-performance-metrics': []
+  export: [section: 'system-overview' | 'communication-patterns' | 'code-quality' | 'performance-metrics', format: 'md' | 'json']
 }>()
 
-const getHealthClass = (health: string | undefined): string => {
+const getHealthClass = (health: string | null): string => {
   logger.debug('getHealthClass called', { health })
   switch (health?.toLowerCase()) {
     case 'healthy':
@@ -226,7 +229,8 @@ const getHealthClass = (health: string | undefined): string => {
   }
 }
 
-const getEfficiencyClass = (score: number): string => {
+const getEfficiencyClass = (score: number | undefined): string => {
+  if (score === undefined) return ''
   if (score >= 80) return 'efficiency-high'
   if (score >= 60) return 'efficiency-medium'
   return 'efficiency-low'
@@ -240,89 +244,14 @@ const getQualityClass = (score: number | null): string => {
 }
 </script>
 
+<style scoped src="@/components/analytics/styles/section-header.css"></style>
+
 <style scoped>
 .enhanced-analytics-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
   gap: var(--spacing-5);
   margin-bottom: var(--spacing-8);
-}
-
-.card-header-content {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  width: 100%;
-}
-
-.card-header-content h3 {
-  margin: var(--spacing-0);
-  color: var(--text-primary);
-  font-size: 1.1em;
-  font-weight: 600;
-}
-
-.refresh-indicator {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-1-5);
-  font-size: 0.8em;
-  color: var(--text-muted);
-}
-
-.refresh-indicator.active {
-  color: var(--ok-fg);
-}
-
-.refresh-indicator .fas {
-  font-size: 0.7em;
-}
-
-.refresh-btn {
-  background: var(--bg-card);
-  border: 1px solid var(--border-default);
-  color: var(--text-primary);
-  padding: var(--spacing-1-5) var(--spacing-2);
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  transition: all var(--duration-200);
-}
-
-.refresh-btn:hover {
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-}
-
-/* Issue #609: Section Export Buttons */
-.section-export-buttons {
-  display: inline-flex;
-  gap: var(--spacing-1);
-  margin-left: var(--spacing-2-5);
-}
-
-.export-btn {
-  background: var(--bg-card);
-  border: 1px solid var(--border-default);
-  color: var(--text-primary);
-  padding: var(--spacing-1) var(--spacing-2);
-  border-radius: var(--radius-default);
-  font-size: var(--text-xs);
-  cursor: pointer;
-  transition: all var(--duration-200);
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-1);
-}
-
-.export-btn:hover {
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-  border-color: var(--border-default);
-}
-
-.export-btn .icon {
-  width: 0.7rem;
-  height: 0.7rem;
 }
 
 .metrics-grid {
@@ -442,112 +371,6 @@ const getQualityClass = (score: number | null): string => {
   color: var(--text-link-hover);
 }
 
-/* Traditional Analytics Section */
-.analytics-section {
-  background: var(--bg-card);
-  border-radius: var(--radius-xl);
-  padding: var(--spacing-6);
-  border: 1px solid var(--border-default);
-}
-
-.real-time-controls {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: var(--spacing-6);
-  padding-bottom: var(--spacing-4);
-  border-bottom: 1px solid var(--bg-tertiary);
-}
-
-.toggle-switch {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-  cursor: pointer;
-  color: var(--text-secondary);
-}
-
-.toggle-switch input {
-  display: none;
-}
-
-.toggle-slider {
-  width: 40px;
-  height: 20px;
-  background: var(--bg-tertiary);
-  border-radius: var(--radius-xl);
-  position: relative;
-  transition: all var(--duration-300);
-}
-
-.toggle-slider:before {
-  content: '';
-  width: 16px;
-  height: 16px;
-  background: var(--text-on-primary);
-  border-radius: 50%;
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  transition: all var(--duration-300);
-}
-
-.toggle-switch input:checked + .toggle-slider {
-  background: var(--chart-green);
-}
-
-.toggle-switch input:checked + .toggle-slider:before {
-  transform: translateX(20px);
-}
-
-.refresh-all-btn {
-  background: var(--color-primary);
-  color: var(--text-on-primary);
-  border: none;
-  padding: var(--spacing-2) var(--spacing-4);
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  transition: all var(--duration-200);
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-}
-
-.refresh-all-btn:hover {
-  background: var(--color-primary-hover);
-}
-
-.stats-section {
-  margin-bottom: var(--spacing-8);
-}
-
-.stats-section h3 {
-  color: var(--text-primary);
-  margin-bottom: var(--spacing-4);
-  font-size: 1.2em;
-  font-weight: 600;
-}
-
-.stats-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: var(--spacing-4);
-}
-
-.stat-value {
-  font-size: 2em;
-  font-weight: 700;
-  color: var(--text-primary);
-  margin-bottom: var(--spacing-1);
-  text-align: center;
-}
-
-.stat-label {
-  color: var(--text-muted);
-  font-size: 0.9em;
-  text-align: center;
-}
-
 .performance-metrics-content {
   display: flex;
   flex-direction: column;
@@ -559,22 +382,6 @@ const getQualityClass = (score: number | null): string => {
   }
 
   .metrics-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .real-time-controls {
-    flex-direction: column;
-    gap: var(--spacing-3);
-    align-items: stretch;
-  }
-
-  .stats-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
-}
-
-@media (max-width: 480px) {
-  .stats-grid {
     grid-template-columns: 1fr;
   }
 }

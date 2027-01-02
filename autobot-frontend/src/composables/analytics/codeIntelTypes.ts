@@ -155,6 +155,8 @@ export interface BugPredictionResult {
   timestamp: string
   total_files: number
   analyzed_files: number
+  /** Not every matching file was analysed (#24591). */
+  partial?: boolean
   high_risk_count: number
   files: BugPredictionFile[]
 }
