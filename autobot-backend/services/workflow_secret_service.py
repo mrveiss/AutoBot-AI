@@ -14,7 +14,7 @@ Issue #2153 — Secret management for workflow credentials.
 
 import re
 import sqlite3
-from typing import Dict, FrozenSet, List, Mapping, NoReturn
+from typing import Dict, FrozenSet, Iterable, List, Mapping, NoReturn
 
 from cryptography.fernet import InvalidToken
 
@@ -45,14 +45,17 @@ SECRET_STORE_ERRORS = (sqlite3.Error, OSError, ValueError, InvalidToken)
 
 
 class SecretNameAmbiguous(LookupError):
-    """A change by name fits secrets of more than one workflow, and the caller named none."""
+    """A change by name fits secrets of more than one workflow, and the caller named none.
 
-    public_detail = (
-        "More than one of your secrets has this name. Give the workflow_id of the one to change, "
-        "or an empty workflow_id for the one used by all workflows."
-    )
+    *workflow_ids* are those of the caller's own entries; the list cannot show them when all have expired.
+    """
 
-    def __init__(self) -> None:
+    def __init__(self, workflow_ids: Iterable[str]) -> None:
+        self.public_detail = (
+            "More than one of your secrets has this name. Give the workflow_id of the one to change, "
+            "or an empty workflow_id for the one used by all workflows. "
+            f"It is stored for: {', '.join(sorted(workflow_id or 'all workflows' for workflow_id in workflow_ids))}."
+        )
         super().__init__(self.public_detail)
 
 
@@ -234,8 +237,8 @@ class WorkflowSecretService:
         """
         if workflow_id is not None:
             return self._of_workflow(rows, workflow_id)
-        if len({self._build_chat_id(row["chat_id"]) for row in rows}) > 1:
-            raise SecretNameAmbiguous()
+        if len(stored_for := {row["chat_id"] or "" for row in rows}) > 1:
+            raise SecretNameAmbiguous(stored_for)
         return rows
 
     def _for_run(self, name: str, owner_id: str, workflow_id: str | None) -> Dict | None:

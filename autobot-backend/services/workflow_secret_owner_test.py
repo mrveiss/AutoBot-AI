@@ -196,17 +196,23 @@ def test_a_delete_removes_and_records_every_row_of_the_one_workflow(store) -> No
         assert "deactivated" in [entry["action"] for entry in store.get_audit_log(secret_id)]
 
 
+def _alices(store) -> list:
+    return [r for r in store.list_secrets(scope=WORKFLOW_SCOPE, include_expired=True) if r["created_by"] == _ALICE]
+
+
 def test_a_delete_of_a_name_that_only_has_expired_entries_needs_the_workflow_when_they_differ(store) -> None:
     past = (now_utc() - timedelta(minutes=1)).isoformat()
     _first, second = (_store_row(store, "old", _ALICE, chat_id=w, expires_at=past) for w in ("wf-1", "wf-2"))
+    _store_row(store, "value-b", _BOB, chat_id="wf-3")
     service = WorkflowSecretService(secrets_service=store)
 
-    with pytest.raises(SecretNameAmbiguous):
+    with pytest.raises(SecretNameAmbiguous) as refused:
         service.delete_secret(_NAME, _ALICE)
+    assert refused.value.public_detail.endswith("It is stored for: wf-1, wf-2.")  # Alice's only, all expired
     assert service.delete_secret(_NAME, _ALICE, "wf-1") is True
-    assert [row["id"] for row in store.list_secrets(scope=WORKFLOW_SCOPE, include_expired=True)] == [second]
+    assert [row["id"] for row in _alices(store)] == [second]
     assert service.delete_secret(_NAME, _ALICE) is True
-    assert store.list_secrets(scope=WORKFLOW_SCOPE, include_expired=True) == []
+    assert _alices(store) == []
 
 
 def test_a_run_and_an_update_take_the_oldest_of_two_entries_for_one_workflow(store) -> None:
