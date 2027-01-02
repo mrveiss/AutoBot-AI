@@ -273,9 +273,6 @@ route:autobot-backend/api/code_intelligence.py:GET /security/findings	#10603
 route:autobot-backend/api/code_intelligence.py:GET /security/report	#10603
 route:autobot-backend/api/code_intelligence.py:GET /security/score/status/{task_id}	#10603
 route:autobot-backend/api/code_intelligence.py:GET /security/vulnerability-types	#10603
-route:autobot-backend/api/code_intelligence.py:POST /performance/scan-file	#10603
-route:autobot-backend/api/code_intelligence.py:POST /redis/scan-file	#10603
-route:autobot-backend/api/code_intelligence.py:POST /security/scan-file	#10603
 route:autobot-backend/api/code_intelligence.py:POST /security/score/analyze	#10603
 route:autobot-backend/api/code_search.py:GET /analytics/stats	#10603
 route:autobot-backend/api/code_search.py:POST /analytics/declarations	#10603
