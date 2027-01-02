@@ -13,10 +13,11 @@ from __future__ import annotations
 import asyncio
 import json
 from datetime import datetime, timezone
-from typing import Any, Dict
+from typing import Any, Dict, Iterable
 
 from autobot_shared.content_digest import fact_dedup_key
 from autobot_shared.redis_utils import decode_redis_value
+from knowledge.fact_claim import claimed_write, raise_refusal
 from knowledge.ownership_index import index_ownership
 from knowledge.vector_metadata_sync import SEARCH_BEHIND
 
@@ -93,9 +94,19 @@ def with_search_note(answer: Dict[str, Any], behind: Any) -> Dict[str, Any]:
 async def save_fact_change(kb: Any, fact_id: str, metadata: Dict[str, Any]) -> bool:
     """Merge *metadata* into the fact through ``update_fact``, leaving ``updated_at``; raises when not saved.
 
-    ``True`` when it is saved and search is not updated.
+    ``True`` when it is saved and search is not updated. Raises ``FactNotWritten`` when the claim was refused.
     """
     result = await kb.update_fact(fact_id, metadata=metadata, touch=False)
+    raise_refusal(result)
     if not is_saved(result):
         raise ValueError("Fact %s not found or not saved" % fact_id)
     return bool(result.get("search_stale"))
+
+
+async def file_under_tags(redis_client: Any, fact_id: str, before: Iterable[str], after: Iterable[str]) -> None:
+    """Move the fact from the sets of the tags *before* to those of the tags *after*; inside the entry's claim."""
+    old, new = set(before), set(after)
+    for tag in sorted(new):
+        await claimed_write(redis_client.sadd, f"tag:{tag}", fact_id)
+    for tag in sorted(old - new):
+        await claimed_write(redis_client.srem, f"tag:{tag}", fact_id)

@@ -22,7 +22,6 @@ DURABLE_CONCEPTS: dict[str, Concept] = {
             _FACTS,
             "autobot-backend/knowledge/fact_store.py",
             "autobot-backend/knowledge/fact_entries.py",  # the projections a store, update or rebuild writes
-            "autobot-backend/knowledge/fact_claim.py",  # a metadata change of a hash, inside the entry's claim
             # #17545: writes the source-liveness observation columns only --
             # never content, and never `source_gone_at`, which is an event.
             "autobot-backend/knowledge/source_liveness.py",

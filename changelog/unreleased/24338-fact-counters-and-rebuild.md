@@ -3,7 +3,7 @@ type: fix
 scope: knowledge
 issue: 24338
 ---
-The fact counters stay right when a fact is stored again while its old copy is being deleted, and the fact stored again keeps the category of the old copy. Tags and a reverted version are saved in the database and in Redis; a change that is saved while search cannot be updated says so. The routes that read the tags of a fact, search facts by tags and list all tags answer them. A revert leaves who may see the fact as it is.
+The fact counters stay right when a fact is stored again while its old copy is being deleted, and the fact stored again keeps the category of the old copy. Tags and a reverted version are saved in the database and in Redis; a change that is saved while search cannot be updated says so. The routes that read the tags of a fact, search facts by tags and list all tags answer them. A revert leaves who may see the fact as it is, and lists the fact under the tags it then has.
 
 An administrator can add missing lookup entries, lists and vectors of stored facts from the database, and correct the counters, under the knowledge health tools. The report says what cannot be restored, such as which category a fact was in. The rebuild changes no stored text or metadata and deletes no fact, and only one runs at a time. Without a vector store to ask, the vector counters are left as they are and the report says so.
 

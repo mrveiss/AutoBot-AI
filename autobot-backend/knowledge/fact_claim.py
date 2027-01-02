@@ -13,7 +13,6 @@ that stops leaves a claim that expires by itself.
 
 import asyncio
 import functools
-import json
 import uuid
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
@@ -76,6 +75,13 @@ class FactClaimUnavailable(FactNotWritten):
 def fact_refusal(refused: FactNotWritten) -> Dict:
     """The error answer a knowledge-base method gives for *refused*."""
     return {"status": "error", "message": refused.reason, refused.flag: True}
+
+
+def raise_refusal(answer: Dict) -> None:
+    """Raise the refusal *answer* carries, as ``fact_refusal`` wrote it; nothing for any other answer."""
+    for refusal in (FactBusy, FactClaimUnavailable):
+        if answer.get(refusal.flag):
+            raise refusal()
 
 
 async def claimed_write(write: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
@@ -145,24 +151,6 @@ async def share_write(fact_id: str, authorize: Callable[[], Awaitable[Dict]]) ->
         raise HTTPException(status_code=409, detail=detail) from None
     except FactClaimUnavailable:
         raise HTTPException(status_code=503, detail=UNAVAILABLE) from None
-
-
-async def change_stored_metadata(
-    redis_client: Any, fact_id: str, change: Callable[[Dict], Any], *, create: bool = False
-) -> bool:
-    """Apply *change* to the metadata Redis holds and write it, inside the claim; ``False`` when not written.
-
-    *change* edits the dict in place and returns ``False`` to leave the entry alone. An entry without
-    metadata is skipped unless *create*. Raises ``FactNotWritten``.
-    """
-    key = f"fact:{fact_id}"
-    async with fact_claim(fact_id):
-        raw = await asyncio.to_thread(redis_client.hget, key, "metadata")
-        metadata = json.loads(raw) if raw else ({} if create else None)
-        if metadata is None or change(metadata) is False:
-            return False
-        await claimed_write(redis_client.hset, key, "metadata", json.dumps(metadata))
-        return True
 
 
 def under_fact_claim(update_fact: Callable[..., Awaitable[Dict]]) -> Callable[..., Awaitable[Dict]]:
