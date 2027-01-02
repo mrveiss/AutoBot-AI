@@ -41,6 +41,7 @@ import FullTreeDriftPanel from '@/components/FullTreeDriftPanel.vue' // #16310
 import CodeRollbackPanel from '@/components/CodeRollbackPanel.vue' // #20214
 import ReleaseNotesPanel from '@/components/ReleaseNotesPanel.vue' // #23171
 import UpdateProgressPanel from '@/components/UpdateProgressPanel.vue' // #20254
+import UpdateReportPanel from '@/components/UpdateReportPanel.vue' // #23756
 import { useCodeSource } from '@/composables/useCodeSource'
 
 const logger = createLogger('CodeSyncView')
@@ -330,10 +331,7 @@ async function handleSyncNode(node: PendingNode): Promise<void> {
   syncProgress.value.clear()
   syncStage.value = null
 
-  const options: SyncOptions = {
-    restart: restartAfterSync.value,
-    strategy: syncStrategy.value,
-  }
+  const options: SyncOptions = { restart: restartAfterSync.value, strategy: syncStrategy.value }
 
   const result = await codeSync.syncNode(node.node_id, options)
 
@@ -1073,6 +1071,7 @@ onUnmounted(() => {
       </div>
     </div>
     <UpdateProgressPanel :active="updateAllIsRunning" :since="updateAllJob?.created_at" class="mb-6" />
+    <UpdateReportPanel :job="updateAllJob" class="mb-6" />
     <!-- #12593/#20201: reconnecting / lost-contact / gave-up / session-expired banner -->
     <UpdateAllPollBanner
       :reconnecting="updateAllReconnecting"

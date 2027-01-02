@@ -127,4 +127,6 @@ async def _fetch_all_problems(source_id: str, source_root: Path) -> list[dict]:
     if not collection:
         logger.warning("_fetch_all_problems: ChromaDB collection unavailable for source=%s", source_id)
         return []
-    return _fetch_problems_from_chromadb(collection, problem_type=None, source_id=source_id, source_root=source_root)
+    return await _fetch_problems_from_chromadb(
+        collection, problem_type=None, source_id=source_id, source_root=source_root
+    )
