@@ -13,7 +13,7 @@
 - Worktree: `.worktrees/issue-10472`, branch `issue-10472`. Base/PR target: `Dev_new_gui`.
 - Python line length 120; functions ≤30 lines; `encoding="utf-8"` explicit; logging via `get_logger(__name__)` (no `print`).
 - Frontend: no `console.*` (use `createLogger`); strict CSP (`style-src 'self'`, no `unsafe-inline`) — runtime CSS must use `adoptedStyleSheets`, never inline `<style>` or cross-origin `<link>`.
-- Admin gate = `from auth_middleware import check_admin_permission` (`Depends(check_admin_permission)`), as used by `plugin_manager.py`.
+- Admin gate = `from auth_middleware import check_admin_permission` (`Depends(check_admin_permission)`), as used by `api/plugins.py`.
 - Route error wrapper = `from autobot_shared.error_boundaries import ErrorCategory, with_error_handling` (decorator BELOW `@router.*`).
 - Copyright header `# Copyright 2025-2026 mrveiss` + `# SPDX-License-Identifier: Apache-2.0` on new Python files; `// Copyright …` on new TS/Vue files.
 - Commit format: `<type>(scope): <desc> (#10472)`.
@@ -687,7 +687,7 @@ async def serve_theme_asset(theme_id: str, rel: str):
 
 - [ ] **Step 4: Register the router**
 
-In `autobot-backend/initialization/router_registry/core_routers.py`: near the existing `from plugin_manager import router as plugin_manager_router` (line ~109) add `from api.themes import router as themes_router`. In the registration tuple list (near line ~503 where `(plugin_manager_router, "", ["plugins"], "plugin_manager")` is) add `(themes_router, "", ["themes"], "themes")` (the router already carries its `/api/themes` prefix, so mount prefix is `""`).
+In `autobot-backend/initialization/router_registry/core_routers.py`: near the existing `from api.plugins import router as plugin_manager_router` (line ~109) add `from api.themes import router as themes_router`. In the registration tuple list (near line ~503 where `(plugin_manager_router, "", ["plugins"], "plugin_manager")` is) add `(themes_router, "", ["themes"], "themes")` (the router already carries its `/api/themes` prefix, so mount prefix is `""`).
 
 - [ ] **Step 5: Run tests**
 
