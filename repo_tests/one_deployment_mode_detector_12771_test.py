@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
+from repo_tests._tracked import tracked_paths_under
 
 from autobot_shared.service_registry_core import DeploymentMode as M
 from autobot_shared.service_registry_core import detect_deployment_mode
@@ -99,7 +100,7 @@ def _forking_detectors(source: str) -> list[str]:
 
 def _scanned_files(root: Path) -> list[str]:
     """Every .py file under the scanned trees; empty on a tree that lacks them."""
-    return sorted(str(p.relative_to(root)) for r in _SCAN if (root / r).is_dir() for p in (root / r).rglob("*.py"))
+    return sorted(str(p.relative_to(root)) for r in _SCAN for p in tracked_paths_under(root / r, "*.py"))
 
 
 #: Files the no-second-decision-body sweep reads -- a scan of ~0 files is a broken glob.
@@ -117,7 +118,7 @@ MIN_DETECTORS_SEEN = 2  # backend registry + scripts registry, each still define
 def test_no_second_decision_body_in_tree() -> None:
     offenders, scanned, seen = [], 0, 0
     for root in _SCAN:
-        for path in (_ROOT / root).rglob("*.py"):
+        for path in tracked_paths_under(_ROOT / root, "*.py"):
             scanned += 1
             text = path.read_text(encoding="utf-8")
             if "_detect_deployment_mode" not in text:

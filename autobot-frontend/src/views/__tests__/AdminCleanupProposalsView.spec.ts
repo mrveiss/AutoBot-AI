@@ -57,7 +57,7 @@ describe('AdminCleanupProposalsView.vue', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('Found: 2.')
     const buttons = wrapper.findAll('button')
-    expect(buttons).toHaveLength(3)
+    expect(buttons).toHaveLength(4)
     expect(buttons[1].attributes('disabled')).toBeDefined()
   })
 
@@ -70,6 +70,19 @@ describe('AdminCleanupProposalsView.vue', () => {
     await wrapper.findAll('button')[2].trigger('click')
     await flushPromises()
     expect(mockPost).toHaveBeenCalledWith('/api/admin/log-env-override-purge/requests')
+  })
+
+  it('the client-token card counts the older tokens and proposes through its own requests route (#22818)', async () => {
+    mockPost.mockResolvedValue({ approval_id: 'a3', status: 'pending', action: 'mcp_tokens_rekey' })
+    const wrapper = mountView()
+    await flushPromises()
+    expect(mockGet).toHaveBeenCalledWith('/api/mcp/token-rekey')
+    const card = wrapper.get('[data-testid="cleanup-mcpTokens"]')
+    expect(card.text()).toContain('Found: 2.')
+    await card.get('button').trigger('click')
+    await flushPromises()
+    expect(mockPost).toHaveBeenCalledWith('/api/mcp/token-rekey/requests')
+    expect(card.text()).toContain(en.admin.cleanup.proposed)
   })
 
   it('proposing reports the review queue and calls the requests route', async () => {
@@ -123,7 +136,7 @@ describe('AdminCleanupProposalsView.vue', () => {
     expect(wrapper.text()).toContain('Duplicated stored credentials')
     expect(wrapper.text()).toContain('Review them on the Secrets page')
     expect(wrapper.get('[data-testid="cleanup-secretDuplicates"]').findAll('button')).toHaveLength(0)
-    expect(wrapper.findAll('button')).toHaveLength(3) // only the three decided cleanups propose here
+    expect(wrapper.findAll('button')).toHaveLength(4) // only the four decided cleanups propose here
     expect(mockGet.mock.calls.some(([url]) => String(url).includes('secret-duplicates'))).toBe(false)
   })
 })

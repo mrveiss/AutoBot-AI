@@ -136,6 +136,17 @@ _GRANT_SCOPE_SPEC = importlib.util.spec_from_file_location(
 sys.modules[_GRANT_SCOPE_SPEC.name] = importlib.util.module_from_spec(_GRANT_SCOPE_SPEC)
 _GRANT_SCOPE_SPEC.loader.exec_module(sys.modules[_GRANT_SCOPE_SPEC.name])
 
+# #24624: the listener waits through the shared helper. Load it for real, with its one
+# setting given, so no pydantic settings are read.
+_redis_config_mod = MagicMock()
+_redis_config_mod.SOCKET_TIMEOUT_S = 5.0
+sys.modules["autobot_shared.redis_management.config"] = _redis_config_mod
+_SUBSCRIPTION_SPEC = importlib.util.spec_from_file_location(
+    "autobot_shared.redis_subscription", _SHARED_ROOT / "redis_subscription.py"
+)
+sys.modules[_SUBSCRIPTION_SPEC.name] = importlib.util.module_from_spec(_SUBSCRIPTION_SPEC)
+_SUBSCRIPTION_SPEC.loader.exec_module(sys.modules[_SUBSCRIPTION_SPEC.name])
+
 # Load the module under test. The restore block MUST run even if exec_module()
 # raises, or a bad stub here (or a future import added to rbac_middleware.py)
 # leaks these MagicMocks into every test collected afterward (#13312).

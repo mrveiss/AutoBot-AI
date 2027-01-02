@@ -6,23 +6,29 @@
 Cross-Language Pattern Detection API endpoints (Issue #244)
 
 Provides endpoints to:
-- Run cross-language pattern analysis
+- Start a cross-language pattern analysis and follow it (#22612: it runs as a Celery task)
 - Get DTO mismatches between backend/frontend
 - Get validation duplications
 - Get API contract mismatches
 - Get semantic pattern matches
+
+The read routes serve the last successful analysis of the requested source (#12356), from
+whichever worker answers; see ``utils.cross_language_runs``. A store that cannot be read is a 503,
+not "no analysis".
 """
 
 import asyncio
-from pathlib import Path
+from typing import Any, Awaitable
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 
-from api.source_scope import SourceIdQuery, require_source_id
+from api.source_scope import SourceIdQuery
+from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
-from code_intelligence.cross_language_patterns import CrossLanguagePatternDetector
+from tasks.cross_language_tasks import run_cross_language_analysis_task
+from utils import cross_language_runs as runs
 
 from .shared import resolve_scan_root
 
@@ -30,57 +36,45 @@ logger = get_logger(__name__)
 
 router = APIRouter()
 
-# The limit of one analysis request; the file scan stops at it too (#22621).
-_ANALYZE_LIMIT_S = 60.0
-
-# Cache for analysis results.
-# Issue #12356: Keyed by source_id (never a shared sentinel, #20513) to prevent cross-project
-# leakage -- a single global "latest" entry returned one project's cross-language
-# patterns for every other selected source.
-_analysis_cache: dict = {}
-# Lock for thread-safe access to _analysis_cache (Issue #559)
-_analysis_cache_lock = asyncio.Lock()
+_STORE_UNAVAILABLE = "The analysis task store is unavailable"
+_NOT_STARTED = "The analysis could not be started"
 
 
-def _cache_key(source_id: str) -> str:
-    """Cache key for a source. Issue #12356: scope per project, never a shared sentinel (#20513)."""
-    return require_source_id(source_id, "cross-language cache key")
+async def _enqueue(task_id: str, source_id: str, use_llm: bool, use_cache: bool) -> None:
+    """Hand the claimed run to Celery; give the claim back when the broker refuses it."""
+    try:
+        await asyncio.to_thread(
+            run_cross_language_analysis_task.apply_async,
+            args=[source_id, use_llm, use_cache],
+            task_id=task_id,
+            expires=runs.QUEUE_SECONDS,
+        )
+    except asyncio.CancelledError:
+        await runs.abandon_analysis(source_id, task_id)
+        raise
+    except Exception as exc:
+        logger.error("Cross-language analysis not enqueued: %s", type(exc).__name__)
+        await runs.abandon_analysis(source_id, task_id)
+        raise HTTPException(status_code=503, detail=_NOT_STARTED) from None
+    await runs.keep_queued(source_id, task_id)
 
 
-def _get_detector(
-    project_root: Path | None = None,
-    source_id: str | None = None,
-    use_llm: bool = True,
-    use_cache: bool = True,
-) -> CrossLanguagePatternDetector:
-    """Get or create the pattern detector instance.
-
-    Issue #12356: Bind the detector to the requested source's clone path and
-    scope tag so it scans the selected project and keys its ChromaDB pattern
-    collection/query + embedding cache per source, rather than defaulting to
-    AutoBot's own root and a shared, unscoped collection.
-    """
-    return CrossLanguagePatternDetector(
-        project_root=str(project_root) if project_root else None,
-        use_llm=use_llm,
-        use_cache=use_cache,
-        source_id=source_id,
-        scan_limit_s=_ANALYZE_LIMIT_S,
-    )
+async def _read_store(read: Awaitable[Any]) -> Any:
+    """The answer of a run-store read; 503 when the store cannot be read."""
+    try:
+        return await read
+    except Exception as exc:
+        logger.error("Cross-language run store not read: %s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail=_STORE_UNAVAILABLE) from None
 
 
-async def _get_cached_analysis(source_id: str):
-    """Return the cached analysis for a source, or None (Issue #12356).
-
-    Reads only the requested source's entry so one project's cached patterns
-    are never returned for another selected source.
-    """
-    async with _analysis_cache_lock:
-        return _analysis_cache.get(_cache_key(source_id))
+async def _stored_analysis(source_id: str) -> "dict | None":
+    """The stored analysis the read routes serve, or None when there is none."""
+    return await _read_store(runs.latest_analysis(source_id, strict=True))
 
 
 @router.post("/cross-language/analyze")
-@bounded(_ANALYZE_LIMIT_S)
+@bounded(60.0)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="run_cross_language_analysis",
@@ -92,47 +86,66 @@ async def run_cross_language_analysis(
     use_cache: bool = True,
 ) -> JSONResponse:
     """
-    Run full cross-language pattern analysis.
+    Start a cross-language pattern analysis and return its task at once (#22612).
 
-    Analyzes Python backend and TypeScript/Vue frontend for:
-    - DTO/type mismatches
-    - Validation duplications
-    - API contract mismatches
-    - Semantic pattern similarities
+    While one runs for the source, no second one is started: the running task is returned
+    with ``already_running: true``. Follow it on ``/cross-language/status/{task_id}``.
 
     Args:
         use_llm: Whether to use LLM for semantic analysis (default: True)
         use_cache: Whether to cache results (default: True)
-        source_id: Scope the scan and cache to the selected code source
-            (Issue #12356). Falls back to AutoBot's own root only when no source
-            is resolvable.
-
-    Returns:
-        Complete analysis results with all detected patterns
+        source_id: The code source to scan (Issue #12356)
     """
-    # Issue #12356: scan the requested source's clone path (not AutoBot's own
-    # root) and key both the detector and this cache entry per source.
-    scan_root = await resolve_scan_root(source_id)
-    detector = _get_detector(
-        project_root=scan_root,
-        source_id=source_id,
-        use_llm=use_llm,
-        use_cache=use_cache,
-    )
-
-    analysis = await detector.run_analysis()
-
-    # Cache the result per source (thread-safe, Issue #559 / #12356)
-    async with _analysis_cache_lock:
-        _analysis_cache[_cache_key(source_id)] = analysis
-
+    await resolve_scan_root(source_id)  # an unresolvable source is a 404 now, not a failed task later
+    try:
+        task_id, claimed = await runs.claim_analysis(source_id)
+    except runs.RunStoreUnavailable:
+        raise HTTPException(status_code=503, detail=_STORE_UNAVAILABLE) from None
+    if claimed:
+        await _enqueue(task_id, source_id, use_llm, use_cache)
     return JSONResponse(
-        {
-            "status": "success",
-            "source_id": source_id,
-            "analysis": analysis.to_dict(),
-        }
+        {"status": "running", "task_id": task_id, "source_id": source_id, "already_running": not claimed}
     )
+
+
+@router.get("/cross-language/status/{task_id}", dependencies=[Depends(get_current_user)])
+@bounded(60.0)
+@with_error_handling(
+    category=ErrorCategory.SERVER_ERROR,
+    operation="get_cross_language_status",
+    error_code_prefix="CODEBASE",
+)
+async def get_cross_language_status(task_id: str, source_id: SourceIdQuery) -> JSONResponse:
+    """State of an analysis task of this source: running, completed, failed or unknown."""
+    try:
+        return JSONResponse(await runs.analysis_status(task_id, source_id))
+    except runs.RunStoreUnavailable:
+        raise HTTPException(status_code=503, detail=_STORE_UNAVAILABLE) from None
+
+
+def _summary_of(analysis: dict) -> dict:
+    """The summary block of a stored analysis (``CrossLanguageAnalysis.to_dict``)."""
+    statistics = analysis["statistics"]
+    return {
+        "analysis_id": analysis["analysis_id"],
+        "scan_timestamp": analysis["scan_timestamp"],
+        "files_analyzed": analysis["files_analyzed"],
+        "issues": {
+            "critical": statistics["critical_issues"],
+            "high": statistics["high_issues"],
+            "medium": statistics["medium_issues"],
+            "low": statistics["low_issues"],
+            "total": statistics["total_patterns"],
+        },
+        "findings": {
+            "dto_mismatches": len(analysis["dto_mismatches"]),
+            "validation_duplications": len(analysis["validation_duplications"]),
+            "api_contract_mismatches": len(analysis["api_contract_mismatches"]),
+            "semantic_matches": len(analysis["pattern_matches"]),
+        },
+        "performance": analysis["performance"],
+        "incomplete": analysis.get("incomplete", []),  # absent in results stored earlier
+    }
 
 
 @router.get("/cross-language/summary")
@@ -148,12 +161,15 @@ async def get_cross_language_summary(
     """
     Get summary of latest cross-language analysis.
 
-    Returns cached results if available, otherwise returns empty status.
+    Returns the last analysis if there is one, otherwise empty status; ``running_task_id`` names
+    the run in progress, if any (#22612).
     Use POST /cross-language/analyze to trigger a new analysis.
     Issue #12356: Reads only the selected source's cached analysis.
     """
-    # Check cache first (thread-safe, Issue #559 / #12356: per-source)
-    analysis = await _get_cached_analysis(source_id)
+    analysis = await _stored_analysis(source_id)
+    running_task_id = await _read_store(runs.analysis_holder(source_id))
+    # "failed", "timed_out", "unfinished" or None: how the last run ended; nothing is said while one is going.
+    problem = None if running_task_id else await _read_store(runs.last_run_problem(source_id))
     if analysis is None:
         # Return empty status instead of auto-running full analysis
         # Full analysis can take minutes and should only be triggered
@@ -164,6 +180,8 @@ async def get_cross_language_summary(
                 "source_id": source_id,
                 "message": "No analysis available. Click 'Full Scan' to run analysis.",
                 "has_cached_data": False,
+                "running_task_id": running_task_id,
+                "last_run_problem": problem,
             }
         )
 
@@ -172,39 +190,9 @@ async def get_cross_language_summary(
             "status": "success",
             "source_id": source_id,
             "has_cached_data": True,
-            "summary": {
-                "analysis_id": analysis.analysis_id,
-                "scan_timestamp": analysis.scan_timestamp.isoformat(),
-                "files_analyzed": {
-                    "python": analysis.python_files_analyzed,
-                    "typescript": analysis.typescript_files_analyzed,
-                    "vue": analysis.vue_files_analyzed,
-                    "total": (
-                        analysis.python_files_analyzed
-                        + analysis.typescript_files_analyzed
-                        + analysis.vue_files_analyzed
-                    ),
-                },
-                "issues": {
-                    "critical": analysis.critical_issues,
-                    "high": analysis.high_issues,
-                    "medium": analysis.medium_issues,
-                    "low": analysis.low_issues,
-                    "total": analysis.total_patterns,
-                },
-                "findings": {
-                    "dto_mismatches": len(analysis.dto_mismatches),
-                    "validation_duplications": len(analysis.validation_duplications),
-                    "api_contract_mismatches": len(analysis.api_contract_mismatches),
-                    "semantic_matches": len(analysis.pattern_matches),
-                },
-                "performance": {
-                    "analysis_time_ms": analysis.analysis_time_ms,
-                    "embeddings_generated": analysis.embeddings_generated,
-                    "cache_hits": analysis.cache_hits,
-                    "cache_misses": analysis.cache_misses,
-                },
-            },
+            "running_task_id": running_task_id,
+            "last_run_problem": problem,
+            "summary": _summary_of(analysis),
         }
     )
 
@@ -225,8 +213,7 @@ async def get_dto_mismatches(
     Returns mismatches where Python models and TypeScript interfaces differ.
     Issue #12356: Reads only the selected source's cached analysis.
     """
-    # Check cache (thread-safe, Issue #559 / #12356: per-source)
-    analysis = await _get_cached_analysis(source_id)
+    analysis = await _stored_analysis(source_id)
     if analysis is None:
         return JSONResponse(
             {
@@ -241,8 +228,8 @@ async def get_dto_mismatches(
         {
             "status": "success",
             "source_id": source_id,
-            "total": len(analysis.dto_mismatches),
-            "mismatches": [m.to_dict() for m in analysis.dto_mismatches],
+            "total": len(analysis["dto_mismatches"]),
+            "mismatches": analysis["dto_mismatches"],
         }
     )
 
@@ -263,8 +250,7 @@ async def get_validation_duplications(
     Returns validation rules that exist in both Python and TypeScript.
     Issue #12356: Reads only the selected source's cached analysis.
     """
-    # Check cache (thread-safe, Issue #559 / #12356: per-source)
-    analysis = await _get_cached_analysis(source_id)
+    analysis = await _stored_analysis(source_id)
     if analysis is None:
         return JSONResponse(
             {
@@ -279,8 +265,8 @@ async def get_validation_duplications(
         {
             "status": "success",
             "source_id": source_id,
-            "total": len(analysis.validation_duplications),
-            "duplications": [v.to_dict() for v in analysis.validation_duplications],
+            "total": len(analysis["validation_duplications"]),
+            "duplications": analysis["validation_duplications"],
         }
     )
 
@@ -304,8 +290,7 @@ async def get_api_contract_mismatches(
 
     Issue #12356: Reads only the selected source's cached analysis.
     """
-    # Check cache (thread-safe, Issue #559 / #12356: per-source)
-    analysis = await _get_cached_analysis(source_id)
+    analysis = await _stored_analysis(source_id)
     if analysis is None:
         return JSONResponse(
             {
@@ -316,18 +301,19 @@ async def get_api_contract_mismatches(
             status_code=400,
         )
 
-    orphaned = [m for m in analysis.api_contract_mismatches if m.mismatch_type == "orphaned_endpoint"]
-    missing = [m for m in analysis.api_contract_mismatches if m.mismatch_type == "missing_endpoint"]
+    mismatches = analysis["api_contract_mismatches"]
+    orphaned = [m for m in mismatches if m["mismatch_type"] == "orphaned_endpoint"]
+    missing = [m for m in mismatches if m["mismatch_type"] == "missing_endpoint"]
 
     return JSONResponse(
         {
             "status": "success",
             "source_id": source_id,
-            "total": len(analysis.api_contract_mismatches),
+            "total": len(mismatches),
             "orphaned_count": len(orphaned),
             "missing_count": len(missing),
-            "orphaned": [m.to_dict() for m in orphaned],
-            "missing": [m.to_dict() for m in missing],
+            "orphaned": orphaned,
+            "missing": missing,
         }
     )
 
@@ -355,8 +341,7 @@ async def get_semantic_matches(
         limit: Maximum number of matches to return (default: 50)
         source_id: Scope to the selected code source (Issue #12356)
     """
-    # Check cache (thread-safe, Issue #559 / #12356: per-source)
-    analysis = await _get_cached_analysis(source_id)
+    analysis = await _stored_analysis(source_id)
     if analysis is None:
         return JSONResponse(
             {
@@ -368,10 +353,10 @@ async def get_semantic_matches(
         )
 
     # Filter by similarity threshold
-    filtered_matches = [m for m in analysis.pattern_matches if m.similarity_score >= min_similarity]
+    filtered_matches = [m for m in analysis["pattern_matches"] if m["similarity_score"] >= min_similarity]
 
     # Sort by similarity (highest first)
-    filtered_matches.sort(key=lambda x: x.similarity_score, reverse=True)
+    filtered_matches.sort(key=lambda x: x["similarity_score"], reverse=True)
 
     # Limit results
     filtered_matches = filtered_matches[:limit]
@@ -382,7 +367,7 @@ async def get_semantic_matches(
             "source_id": source_id,
             "total": len(filtered_matches),
             "min_similarity": min_similarity,
-            "matches": [m.to_dict() for m in filtered_matches],
+            "matches": filtered_matches,
         }
     )
 
@@ -409,8 +394,7 @@ async def get_patterns_by_category(
         limit: Maximum patterns to return (default: 100)
         source_id: Scope to the selected code source (Issue #12356)
     """
-    # Check cache (thread-safe, Issue #559 / #12356: per-source)
-    analysis = await _get_cached_analysis(source_id)
+    analysis = await _stored_analysis(source_id)
     if analysis is None:
         return JSONResponse(
             {
@@ -421,14 +405,14 @@ async def get_patterns_by_category(
             status_code=400,
         )
 
-    patterns = analysis.patterns
+    patterns = analysis["patterns"]
 
     # Apply filters
     if category:
-        patterns = [p for p in patterns if p.category.value == category]
+        patterns = [p for p in patterns if p["category"] == category]
 
     if severity:
-        patterns = [p for p in patterns if p.severity.value == severity]
+        patterns = [p for p in patterns if p["severity"] == severity]
 
     # Limit results
     patterns = patterns[:limit]
@@ -442,7 +426,7 @@ async def get_patterns_by_category(
                 "category": category,
                 "severity": severity,
             },
-            "patterns": [p.to_dict() for p in patterns],
+            "patterns": patterns,
         }
     )
 
@@ -464,9 +448,10 @@ async def clear_cross_language_cache(
     Issue #12356: Clears only the requested source's entry so clearing one
     project's cache does not evict another project's cached analysis.
     """
-    # Clear cache (thread-safe, Issue #559 / #12356: per-source)
-    async with _analysis_cache_lock:
-        _analysis_cache.pop(_cache_key(source_id), None)
+    try:
+        await runs.clear_latest(source_id)
+    except runs.RunStoreUnavailable:
+        raise HTTPException(status_code=503, detail=_STORE_UNAVAILABLE) from None
 
     return JSONResponse(
         {

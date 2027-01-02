@@ -118,6 +118,8 @@ UNSCOPED = frozenset(
         # #21071: every tracked non-test .py, wherever a hand-rolled log-once flag could be written; no prefix
         # describes it.
         "log-once-hand-rolled-sweep-21071",
+        # #24624: every tracked non-test .py, wherever a subscriber could wait on its own; no prefix describes it.
+        "one-subscription-wait-sweep",
         "chromadb-bind-host-override-candidates",
         "chromadb-bind-launch-sites",
         "chromadb-compose-port-sites",

@@ -313,6 +313,8 @@ class CrossLanguageAnalysis:
 
     # Errors
     errors: List[str] = field(default_factory=list)
+    # Steps of the semantic comparison that failed; the other findings are still complete
+    incomplete: List[str] = field(default_factory=list)
 
     def calculate_stats(self) -> None:
         """Calculate statistics from patterns."""
@@ -361,4 +363,5 @@ class CrossLanguageAnalysis:
             "api_contract_mismatches": [a.to_dict() for a in self.api_contract_mismatches],
             "pattern_matches": [m.to_dict() for m in self.pattern_matches],
             "errors": self.errors,
+            "incomplete": self.incomplete,
         }

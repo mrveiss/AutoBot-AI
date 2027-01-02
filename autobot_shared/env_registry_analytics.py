@@ -56,9 +56,8 @@ register_env_var(
         type=int,
         default=5000,
         description=(
-            "Maximum duplicate clusters a scan RETURNS (0 = unlimited). The count and the "
-            "statistics always describe every cluster found; the analysis reports "
-            "`truncated` when the list is shorter (#18067)."
+            "Maximum duplicate clusters a scan RETURNS (0 = unlimited). The count and the statistics always "
+            "describe every cluster found; the analysis reports `truncated` when the list is shorter (#18067)."
         ),
         component="backend",
     )
@@ -314,9 +313,8 @@ register_env_var(
         type=int,
         default=256,
         description=(
-            "Longest filename (characters) a code-intelligence analysis request may carry; never below 6, "
-            "the length of the stored name inline "
-            "(code_intelligence_analysis_store.py, #18748)."
+            "Longest filename (characters) a code-intelligence analysis request may carry; never below 6, the "
+            "length of the stored name inline (code_intelligence_analysis_store.py, #18748)."
         ),
         component="analytics",
         range=(6, 1024),
@@ -533,6 +531,63 @@ register_env_var(
     )
 )
 
+# --- cross-language analysis run (#22612) -------------------------------------
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CROSS_LANGUAGE_LEASE_SECONDS",
+        type=int,
+        default=120,
+        description="Seconds a running cross-language analysis keeps its source after its last renewal.",
+        component="analytics",
+        range=(20, 3600),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CROSS_LANGUAGE_TIMEOUT_SECONDS",
+        type=int,
+        default=3600,
+        description="Longest one cross-language analysis may run (scan and model calls) before it fails as timed out.",
+        component="analytics",
+        range=(60, 21600),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CROSS_LANGUAGE_QUEUE_SECONDS",
+        type=int,
+        default=3600,
+        description="Seconds a cross-language analysis may wait for a Celery worker before it counts as lost.",
+        component="analytics",
+        range=(60, 86400),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CROSS_LANGUAGE_SEMANTIC_SECONDS",
+        type=int,
+        default=1800,
+        description="Longest the semantic comparison may take; default half the run limit, at most three quarters.",
+        component="analytics",
+        range=(10, 16200),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CROSS_LANGUAGE_RESULT_SECONDS",
+        type=int,
+        default=86400,
+        description="Seconds a cross-language result and run outcome are kept; no longer than Celery keeps results.",
+        component="analytics",
+        range=(60, 2592000),
+    )
+)
+
 register_env_var(
     EnvVarSpec(
         name="AUTOBOT_CODE_ANALYSIS_MAX_FILE_BYTES",
@@ -541,38 +596,5 @@ register_env_var(
         description="A larger file is left out of code analyses and counted as left out (#24409).",
         component="analytics",
         range=(1_000, 100_000_000),
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_ANALYTICS_SLOW_ANSWER_SECONDS",
-        type=float,
-        default=5.0,
-        description="A problems or declarations request this slow logs its parts at INFO, else DEBUG (#24627).",
-        component="analytics",
-        range=(0.0, 600.0),
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_SHARED_ROWS_KEEP_SECONDS",
-        type=float,
-        default=300.0,
-        description="How long each worker keeps the rows of a completed run after reading them (#24627).",
-        component="backend",
-        range=(1.0, 3600.0),
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_SHARED_ROWS_KEEP_SLOTS",
-        type=int,
-        default=2,
-        description="For how many sources each worker keeps the rows of a completed run (#24627).",
-        component="backend",
-        range=(1, 16),
     )
 )

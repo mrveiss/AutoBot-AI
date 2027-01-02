@@ -17,10 +17,17 @@ from typing import Any, Awaitable, Callable, Dict, List
 
 from autobot_shared.content_digest import content_digest
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.message_content import image_count
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import CategoryDefaults
 from llm_shared.cache import CachedResponse
-from llm_shared.models import THINK_OFF_IF_CAPABLE, LLMRequest, LLMResponse
+from llm_shared.models import (
+    INCOMPLETE_FINISH_REASON,
+    THINK_OFF_IF_CAPABLE,
+    UNKNOWN_FINISH_REASON,
+    LLMRequest,
+    LLMResponse,
+)
 from llm_shared.run_credentials import AnsweringCredential, watch_answering_credential
 from llm_shared.structured_output import SCHEMA_NAME_KEY
 
@@ -144,7 +151,8 @@ class LLMResponseCacheMixin:
         Only near-deterministic, safely-reusable requests qualify: caching must
         be enabled, the response cache present, and the request must not stream,
         use tools, request extended thinking, run at a temperature above the
-        configured determinism threshold, or carry a system prompt with the time
+        configured determinism threshold, carry an image (private, and its answer
+        is about that one picture), or carry a system prompt with the time
         to the second (#23829). Forced structured output IS cacheable
         (#10665) — it's deterministic JSON and is part of the cache key, so a
         structured request never reuses a free-text response.
@@ -157,7 +165,7 @@ class LLMResponseCacheMixin:
             return False
         if request.metadata.get("api_kwargs"):  # extended-thinking / provider-specific knobs
             return False
-        if _holds_live_clock(request.messages):
+        if image_count(request.messages) or _holds_live_clock(request.messages):
             return False
         return temperature is not None and temperature <= config.llm_cache_max_temperature
 
@@ -218,6 +226,7 @@ class LLMResponseCacheMixin:
             request_id=request.request_id,
             cached=True,
             metadata=cached.metadata or {},
+            finish_reason=cached.finish_reason or UNKNOWN_FINISH_REASON,
         )
         self._calculate_cache_hit_rate(response)
         return response, slot
@@ -232,6 +241,8 @@ class LLMResponseCacheMixin:
         """
         if not slot or response.error or response.fallback_used or not response.content:
             return
+        if response.finish_reason == INCOMPLETE_FINISH_REASON:  # stopped early: never served again (#24603)
+            return
         cache_key, *keyed_for, sent = slot
         answered_by = [provider.provider_name, request.model_name, _answering(request, provider)]
         if [*answered_by, _answered_on(provider, sent)] != keyed_for:
@@ -244,6 +255,7 @@ class LLMResponseCacheMixin:
                 tokens_used=response.tokens_used,
                 processing_time=response.processing_time,
                 metadata={"request_id": request.request_id},
+                finish_reason=response.finish_reason,
             ),
         )
 

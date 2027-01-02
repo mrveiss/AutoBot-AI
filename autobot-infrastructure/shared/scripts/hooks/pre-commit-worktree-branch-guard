@@ -32,6 +32,12 @@ source "$SCRIPT_DIR/lib/_common.sh" || {
     exit 1
 }
 
+# shellcheck source=../../../../scripts/lib/git-root.sh
+source "$SCRIPT_DIR/../../../../scripts/lib/git-root.sh" || {
+    echo "FATAL: cannot load scripts/lib/git-root.sh — refusing to report clean" >&2
+    exit 1
+}
+
 main() {
     current_branch=$(git branch --show-current 2>/dev/null)
 
@@ -55,7 +61,10 @@ main() {
     }
 
     # Asked once, not per worktree (#24335).
-    main_wt=$(git rev-parse --show-toplevel 2>/dev/null)
+    main_wt=$(git_repo_root) || {
+        echo "FATAL: not inside a git working tree — refusing to report clean" >&2
+        exit 1
+    }
 
     conflict=""
     while IFS= read -r line; do

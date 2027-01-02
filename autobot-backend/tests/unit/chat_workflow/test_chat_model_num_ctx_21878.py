@@ -216,7 +216,8 @@ def test_an_unset_toggle_is_off_in_the_request_exactly_as_the_gui_shows_it():
     [(["thinking"], False, {"think": False}), (["completion"], False, {}), (None, False, {})],
 )
 async def test_the_capability_comes_from_the_runtime_not_the_model_name(monkeypatch, capabilities, toggle, expected):
-    from chat_workflow import reasoning_kwargs, vision_capability
+    from chat_workflow import reasoning_kwargs
+    from llm_shared import vision_capability
 
     async def _caps(model, endpoint):
         return None if capabilities is None else frozenset(capabilities)
@@ -227,12 +228,13 @@ async def test_the_capability_comes_from_the_runtime_not_the_model_name(monkeypa
 
 @pytest.mark.asyncio
 async def test_the_continuation_payload_interpretation_and_provider_agree_on_think(monkeypatch, llm_shared_real):
-    from chat_workflow import reasoning_kwargs, vision_capability
+    from chat_workflow import reasoning_kwargs
 
-    async def _caps(model, endpoint):
-        return frozenset({"thinking"})
+    async def _thinks(model, endpoint):
+        return True
 
-    monkeypatch.setattr(vision_capability, "resolve_model_capabilities", _caps)
+    # The name reasoning_kwargs bound at collection: the fixture's fresh llm_shared is not the one it calls.
+    monkeypatch.setattr(reasoning_kwargs, "resolve_model_supports_thinking", _thinks)
     kwargs = await reasoning_kwargs.build_reasoning_api_kwargs({"thinking_mode_enabled": False}, CHAT, "http://o", "s1")
     handler = LLMHandlerMixin.__new__(LLMHandlerMixin)
     interpretation = await handler._interpretation_think(CHAT, "http://o", "s1")
@@ -247,7 +249,8 @@ async def test_the_continuation_payload_interpretation_and_provider_agree_on_thi
 
 @pytest.mark.asyncio
 async def test_a_context_without_the_toggle_sends_think_false_and_an_explicit_on_sends_true(monkeypatch):
-    from chat_workflow import reasoning_kwargs, vision_capability
+    from chat_workflow import reasoning_kwargs
+    from llm_shared import vision_capability
 
     async def _caps(model, endpoint):
         return frozenset({"thinking"})

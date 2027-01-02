@@ -47,7 +47,7 @@ not a credential; the secret is.
 > For HTTP clients, prefer admin-minted tokens from the MCP token API over this
 > long-lived shared secret.
 
-Available scopes: `kb`, `memory`, `agents`, `code`. `code` is opt-in (it is not in the default stdio scopes): it is per source: `source_id` is required, and only sources readable without an owner identity (unowned and public) are served, until the token records its minting principal (#22437). An owned source that is private or shared is refused.
+Available scopes: `kb`, `memory`, `agents`, `code`. `code` is opt-in (it is not in the default stdio scopes): it is per source, and `source_id` is required. A code tool checks the person who minted the token at each call (#22437): they must be an administrator at that moment and may read the source. A token that names no minter (the shared secret, or an older one) reads only unowned and public sources. A token whose minter is not an account id (one minted while sign-in was off) reads nothing while sign-in is on. The token list marks both, when they have the `code` scope, as ones to create again. Only a token with the `code` scope needs an AutoBot account to be minted. A token that is not in the list is refused.
 
 Pass the full `<secret>:<scopes>` token as `Authorization: Bearer <token>` for HTTP.
 For stdio, set `AUTOBOT_MCP_TOKEN` (secret) and optionally `AUTOBOT_MCP_STDIO_SCOPES`.

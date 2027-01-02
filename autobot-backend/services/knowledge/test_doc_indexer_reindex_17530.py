@@ -31,8 +31,9 @@ def _service(old_sections):
 async def test_a_failing_embed_keeps_the_old_rows() -> None:
     svc = _service(["New name"])
     before = list(svc._collection.ids)
-    svc._embed_model.get_text_embedding = MagicMock(side_effect=RuntimeError("embed down"))
-    await svc._index_file_chunks("/repo/" + REL, BODY, REL, 1)
+    svc._embed_model.get_text_embedding_batch = MagicMock(side_effect=RuntimeError("embed down"))
+    with pytest.raises(RuntimeError):
+        await svc._index_file_chunks("/repo/" + REL, BODY, REL, 1)
     assert svc._collection.ids == before, "a failed embed must not cost the file its old rows"
 
 

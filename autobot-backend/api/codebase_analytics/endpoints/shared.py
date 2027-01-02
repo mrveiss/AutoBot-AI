@@ -33,7 +33,12 @@ from autobot_shared.code_graph import (
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import project_root
 from autobot_shared.security.path_http import require_contained_relative_path
-from autobot_shared.security.path_validator import enters_code_sources, stays_in_root, validate_source_path
+from autobot_shared.security.path_validator import (
+    canonicalize_path,
+    enters_code_sources,
+    stays_in_root,
+    validate_source_path,
+)
 from utils.chroma_shared_read import SharedRows
 from utils.file_categorization import SKIP_DIRS
 
@@ -59,6 +64,7 @@ __all__ = [
     "file_verdicts",
     "filter_problems_by_file_existence",
     "get_project_root",
+    "refused_scan_path_message",
     "require_source_access",
     "resolve_git_repo_root",
     "resolve_scan_root",
@@ -66,6 +72,48 @@ __all__ = [
     "UnresolvedSourceError",
     "trigger_auto_index_if_unindexed",
 ]
+
+
+def _escapes_root(path: str, scan_root: str) -> bool:
+    """True only when ``path`` is inside ``scan_root`` at some point and its ``..`` lead OUT of it (#13602).
+
+    The refusal is judged on the same form of the path as the check: as sent and as
+    ``canonicalize_path`` returns it. A path that cannot be resolved counts as one.
+    Reads the file system: not for the event loop.
+    """
+    try:
+        return any(_climbs_out(form, scan_root) for form in (path, canonicalize_path(path)))
+    except (OSError, ValueError):
+        return True
+
+
+def _climbs_out(path: str, scan_root: str) -> bool:
+    """Judge one form of a path by its text and by where it points; a relative one starts at the root."""
+    requested = Path(scan_root, path)
+    points_out = not requested.resolve().is_relative_to(Path(scan_root).resolve())
+    root = Path(os.path.normpath(scan_root)).parts
+    at: list[str] = []
+    entered = inside = False
+    for part in requested.parts:
+        if part != "..":
+            at.append(part)
+        elif len(at) > 1:
+            at.pop()
+        inside = tuple(at[: len(root)]) == root
+        entered = entered or inside
+    return entered and (not inside or (points_out and ".." in requested.parts))
+
+
+def refused_scan_path_message(path: str, scan_root: str) -> str:
+    """What to log for a refused analysis path (#13602); the caller sanitises it, as it can hold the path.
+
+    A path that climbs out of the source's folder is a traversal attempt and is
+    named. A path that is merely outside it is that, and is not named. The folder
+    itself is never named.
+    """
+    if _escapes_root(path, scan_root):
+        return f"Path traversal attempt blocked: {path}"
+    return "Rejected a path outside the resolved scan root for this source"
 
 
 async def resolve_source_root(source_id: "str | None") -> "Path | None":

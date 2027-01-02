@@ -20,7 +20,7 @@ from unittest.mock import patch
 import pytest
 from fastapi import HTTPException
 
-from api.knowledge_office_upload import OFFICE_EXTENSIONS, extract_office_upload, verified_upload_extension
+from knowledge.upload_office import OFFICE_EXTENSIONS, extract_office_upload, verified_upload_extension
 
 
 def _ooxml_bytes(part: str) -> bytes:
@@ -35,7 +35,7 @@ _XLSX = _ooxml_bytes("xl/workbook.xml")
 
 
 def test_the_allowlist_gained_the_formats_the_parsers_already_read():
-    from api.knowledge import ALLOWED_EXTENSIONS
+    from knowledge.upload_content import ALLOWED_EXTENSIONS
 
     assert OFFICE_EXTENSIONS <= ALLOWED_EXTENSIONS
     assert {".xlsx", ".pptx", ".odt", ".ods", ".odp"} <= ALLOWED_EXTENSIONS
@@ -47,7 +47,7 @@ def test_the_legacy_binary_formats_stay_out():
     Advertising them would accept a valid file and then call it corrupt — #16786, which
     needs an owner call on whether to add a real OLE2 reader or stop advertising it.
     """
-    from api.knowledge import ALLOWED_EXTENSIONS
+    from knowledge.upload_content import ALLOWED_EXTENSIONS
 
     assert ".doc" not in ALLOWED_EXTENSIONS
     assert ".ppt" not in ALLOWED_EXTENSIONS
@@ -66,10 +66,10 @@ def test_a_non_archive_upload_keeps_its_name():
 
 
 def test_an_office_upload_is_routed_to_the_parser():
-    from api.knowledge import _extract_file_content
+    from knowledge.upload_content import extract_file_content
 
-    with patch("api.knowledge.extract_office_upload", return_value="sheet text") as office:
-        content, extracted = _extract_file_content("budget.xlsx", _XLSX)
+    with patch("knowledge.upload_content.extract_office_upload", return_value="sheet text") as office:
+        content, extracted = extract_file_content("budget.xlsx", _XLSX)
 
     assert (content, extracted) == ("sheet text", None)
     assert office.call_args.args[2] == ".xlsx"
@@ -77,19 +77,19 @@ def test_an_office_upload_is_routed_to_the_parser():
 
 def test_a_mislabeled_office_upload_reaches_the_right_parser():
     """The failure the allowlist widening must not reintroduce: trusting the name."""
-    from api.knowledge import _extract_file_content
+    from knowledge.upload_content import extract_file_content
 
-    with patch("api.knowledge.extract_office_upload", return_value="sheet text") as office:
-        content, _ = _extract_file_content("notes.txt", _XLSX)
+    with patch("knowledge.upload_content.extract_office_upload", return_value="sheet text") as office:
+        content, _ = extract_file_content("notes.txt", _XLSX)
 
     assert content == "sheet text"
     assert office.call_args.args[2] == ".xlsx"
 
 
 def test_a_plain_text_upload_is_untouched():
-    from api.knowledge import _extract_file_content
+    from knowledge.upload_content import extract_file_content
 
-    assert _extract_file_content("notes.txt", b"hello there") == ("hello there", None)
+    assert extract_file_content("notes.txt", b"hello there") == ("hello there", None)
 
 
 def test_extract_office_upload_returns_the_parsed_text():

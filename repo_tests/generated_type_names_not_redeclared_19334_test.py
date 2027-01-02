@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
+from repo_tests._tracked import tracked_paths_under
 
 _GENERATED = "autobot-frontend/src/types/_generated/workflow.ts"
 #: The main GUI only: the generated file is its own, and the SLM GUI cannot import it (its ``Role``
@@ -44,7 +45,7 @@ def _sources(root: Path) -> list[Path]:
         if base.is_dir():
             found += [
                 p
-                for p in sorted(base.rglob("*"))
+                for p in tracked_paths_under(base)
                 if p.suffix in (".ts", ".vue") and not _EXCLUDED.search("/" + p.relative_to(root).as_posix())
             ]
     return found

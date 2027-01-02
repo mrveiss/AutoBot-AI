@@ -29,6 +29,7 @@ from pathlib import Path
 import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
+from repo_tests._tracked import tracked_paths_under
 
 from tools.lint import _parse_cache as parse_cache
 
@@ -53,7 +54,7 @@ _WRAPPERS = frozenset({"set", "frozenset", "tuple", "list"})
 def _modules(root: Path) -> list[Path]:
     return sorted(
         p
-        for p in (root / _ROOT).rglob("*.py")
+        for p in tracked_paths_under(root / _ROOT, "*.py")
         if not {"tests", "__pycache__", "venv", ".venv", "node_modules"} & set(p.parts)
         and not p.name.endswith("_test.py")
         and not p.name.startswith("test_")
