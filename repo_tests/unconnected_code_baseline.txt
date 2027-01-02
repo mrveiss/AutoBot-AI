@@ -102,7 +102,6 @@ module:autobot_shared/agent_registry_protocol.py	#10603
 module:autobot_shared/api_routing/mount_graph.py	#10603
 module:autobot_shared/declared_egress.py	#10603
 module:autobot_shared/delta_engine.py	#10603
-module:autobot_shared/eventually.py	#10603
 module:autobot_shared/isolated_git.py	#10603
 module:autobot_shared/paperclip_client.py	#10603
 module:autobot_shared/perf_work_budget.py	#10603

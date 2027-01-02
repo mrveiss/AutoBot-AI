@@ -18,6 +18,13 @@ ABSOLUTE = "ABSOLUTE"
 CONVERTIBLE = "CONVERTIBLE"
 
 _A_TO_M: dict[str, tuple[str, str, str]] = {
+    "approval-waiting-rooms": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Every tracked non-test .py file of the three backend trees (#13421), swept for waiting state kept outside "
+        "the approvals table; that is the whole class, so there is no larger file class to take a share of, and "
+        "every PR adds Python files, which an exact floor would fail.",
+    ),
     "load-module-one-home-22192": (
         ABSOLUTE,
         "SUBSET_DRIFTS",

@@ -36,7 +36,7 @@ def refuse_revision_without_reviser(source: str | None) -> None:
         raise ValueError(f"an approval of source {source!r} cannot be sent back for revision: nobody revises it")
 
 
-def is_admin_only_source(source: str | None) -> bool:
+def is_restricted_source(source: str | None) -> bool:
     """Whether only an administrator may see and decide an approval of *source*."""
     return source in ADMIN_ONLY_SOURCES
 
