@@ -626,7 +626,6 @@ route:autobot-backend/api/transcripts.py:POST /transcripts/{transcript_id}/kb-pu
 route:autobot-backend/api/transcripts.py:WEBSOCKET /transcripts/{transcript_id}/analyze	#10603
 route:autobot-backend/api/triggers.py:DELETE /triggers/{trigger_id}	#10603
 route:autobot-backend/api/usage.py:GET /by-user/{user_id}	#10603
-route:autobot-backend/api/user_management/organizations.py:GET /slug/{slug}	#10603
 route:autobot-backend/api/user_provider_credentials.py:DELETE /{provider_name}	#10603
 route:autobot-backend/api/user_provider_credentials.py:GET 	#10603
 route:autobot-backend/api/user_provider_credentials.py:POST 	#10603
