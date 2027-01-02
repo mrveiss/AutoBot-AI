@@ -11,7 +11,12 @@ from typing import Any, Dict, Optional
 
 from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER
 from services.log_forwarding.catalogue import destination_type_catalogue
-from services.log_forwarding.destination_config import DestinationConfig, DestinationScope, SyslogProtocol, shown_url
+from services.log_forwarding.destination_config import (
+    DestinationConfig,
+    DestinationScope,
+    SyslogProtocol,
+    masked_destination_url,
+)
 
 #: Fields an update may set to null (the catalogue's, less the ones with a default); for any other, null
 #: leaves the stored value.
@@ -59,7 +64,7 @@ def merged_destination(existing: DestinationConfig, update: Dict[str, Any]) -> D
     for name in _SECRETS:
         if changes.get(name) == REDACTED_PLACEHOLDER:
             del changes[name]
-    if existing.url and changes.get("url") == shown_url(existing.url):
+    if existing.url and changes.get("url") == masked_destination_url(existing.url):
         del changes["url"]
     _refuse_mask_in_url(changes.get("url"))
     try:

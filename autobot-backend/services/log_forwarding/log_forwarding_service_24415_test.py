@@ -15,7 +15,7 @@ from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER
 from services.log_forwarding import http_destinations, service, settings
 from services.log_forwarding.base import LogDestination
 from services.log_forwarding.changes import merged_destination, new_destination
-from services.log_forwarding.destination_config import DestinationConfig, DestinationType, shown_url
+from services.log_forwarding.destination_config import DestinationConfig, DestinationType, masked_destination_url
 from services.log_forwarding.entry import ForwardedEntry
 from services.log_forwarding.factory import create_destination
 from services.log_forwarding.service import LogForwarder
@@ -164,7 +164,7 @@ async def test_a_long_datagram_is_cut_and_a_newline_makes_no_second_record() -> 
     ],
 )
 async def test_an_address_is_shown_without_any_part_that_can_be_a_token(url: str, hidden: str) -> None:
-    assert not any(part in shown_url(url) for part in hidden.split())
+    assert not any(part in masked_destination_url(url) for part in hidden.split())
 
 
 async def test_a_mask_sent_back_keeps_the_stored_value_and_an_edited_one_is_refused() -> None:

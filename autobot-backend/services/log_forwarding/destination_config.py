@@ -79,7 +79,7 @@ def _shown_query(query: str) -> str:
     return "&".join(f"{name}={REDACTED_PLACEHOLDER}" if sep else REDACTED_PLACEHOLDER for name, sep, _ in parts)
 
 
-def shown_url(url: str) -> str:
+def masked_destination_url(url: str) -> str:
     """``url`` as an answer may show it: no user name, password, query value or fragment.
 
     Any of them can be a token, whatever its name, so none is judged by name.
@@ -151,7 +151,7 @@ class DestinationConfig:
             if data.get(name):
                 data[name] = REDACTED_PLACEHOLDER
         if data.get("url"):
-            data["url"] = shown_url(data["url"])
+            data["url"] = masked_destination_url(data["url"])
         return data
 
     @property
