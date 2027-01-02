@@ -13,8 +13,8 @@ import aiohttp
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from tests._live_backend_flows import COMMAND_REQUEST, chat_reply, orchestrated_workflow
 from tests.test_helpers import live_auth_headers, live_backend_url
+from tests.test_live_backend_flows import COMMAND_REQUEST, chat_reply, orchestrated_workflow
 
 CONVERSATIONAL_REQUESTS = ["hello", "thank you"]
 COMMAND_REQUESTS = [COMMAND_REQUEST, "show the disk usage of this machine"]

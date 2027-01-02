@@ -17,8 +17,8 @@ sys.path.append(config.project_root)
 
 from agents.network_discovery_agent import network_discovery_agent
 from agents.security_scanner_agent import security_scanner_agent
-from tests._live_backend_flows import orchestrated_workflow
 from tests.test_helpers import live_auth_headers
+from tests.test_live_backend_flows import orchestrated_workflow
 
 
 def _assert_outcome(result: dict, success_keys: tuple[str, ...]) -> None:

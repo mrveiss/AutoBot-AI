@@ -15,8 +15,8 @@ import aiohttp
 from autobot_shared.ssot_config import config
 
 sys.path.insert(0, str(Path(__file__).parent))
-from tests._live_backend_flows import chat_reply, orchestrated_workflow
 from tests.test_helpers import live_auth_headers, live_backend_url
+from tests.test_live_backend_flows import chat_reply, orchestrated_workflow
 
 
 def _browser_url(path: str) -> str:

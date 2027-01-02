@@ -9,8 +9,8 @@ test. The chat turn and the plans need an LLM provider behind the backend; witho
 
 import aiohttp
 
-from tests._live_backend_flows import COMMAND_REQUEST, chat_reply, orchestrated_workflow
 from tests.test_helpers import live_auth_headers, live_backend_url
+from tests.test_live_backend_flows import COMMAND_REQUEST, chat_reply, orchestrated_workflow
 
 
 async def test_simple_query():

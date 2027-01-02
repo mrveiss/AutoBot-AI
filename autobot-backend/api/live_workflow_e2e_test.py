@@ -14,8 +14,8 @@ from pathlib import Path
 import aiohttp
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from tests._live_backend_flows import COMMAND_REQUEST, chat_reply, orchestrated_workflow
 from tests.test_helpers import live_auth_headers, live_backend_url
+from tests.test_live_backend_flows import COMMAND_REQUEST, chat_reply, orchestrated_workflow
 
 
 async def test_live_workflow_system():
