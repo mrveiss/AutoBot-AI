@@ -44,8 +44,14 @@ _FATAL_WORDS = re.compile(
 )
 
 
+#: A level name in capitals, as log formats write a line's own level.
+_WRITTEN_LEVEL = re.compile(r"(?<![\w-])(%s)(?![\w-])" % "|".join(name.upper() for name in _LEVEL_ALIASES))
+
+
 def level_in_text(line: str) -> str:
-    """The level of a plain text line, by the level names and failure words in it."""
+    """The level of a plain text line: the first one written in capitals, else by the words in it."""
+    if written := _WRITTEN_LEVEL.search(line):
+        return _LEVEL_ALIASES[written.group(1).lower()]
     if _FATAL_WORDS.search(line):
         return "Fatal"
     upper = line.upper()

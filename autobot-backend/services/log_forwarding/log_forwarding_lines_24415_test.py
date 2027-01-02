@@ -19,6 +19,9 @@ from services.log_forwarding.text_guard import CUT_MARKER, KEY_OPEN_MARKER, MAX_
 
 _BEGIN = "-----BEGIN " + "PRIVATE KEY-----"
 _END = "-----END " + "PRIVATE KEY-----"
+_BODY = "Ab3+" * 16  # a full line of base64, as a key's is
+_LAST = "Qk9h"
+_MASKED = REDACTED_PLACEHOLDER + KEY_OPEN_MARKER
 
 
 def _append(path, text: str) -> None:
@@ -64,43 +67,88 @@ async def test_no_line_is_lost_when_the_log_is_rotated(tmp_path) -> None:
 
 
 async def test_the_body_of_a_private_key_is_not_forwarded(tmp_path) -> None:
-    body = "x" * 12
-    written = f"key follows {_BEGIN}\n{body}\n{body}\n{_END} done\nnext\n"
+    written = f"key follows {_BEGIN}\n{_BODY}\n{_BODY}\n{_END} done\nnext\n"
 
     lines = await asyncio.to_thread(_after_start, tmp_path, "old\n", written)
 
-    assert body not in " ".join(lines)
+    assert _BODY not in " ".join(lines)
     assert lines[-2:] == ["done", "next"]
 
 
 async def test_a_tail_that_starts_inside_a_private_key_hides_the_rest_of_it(tmp_path) -> None:
-    body = "x" * 12
+    before, after = f"{_BEGIN}\n{_BODY}\n", f"{_BODY}\n{_LAST}\n{_END}\nnext\n"
 
-    lines = await asyncio.to_thread(_after_start, tmp_path, f"{_BEGIN}\n{body}\n", f"{body}\n{_END}\nnext\n")
+    lines = await asyncio.to_thread(_after_start, tmp_path, before, after)
 
     assert lines == ["next"]
 
 
-async def test_a_key_block_stays_masked_until_its_end(tmp_path) -> None:
-    body = "x" * 12
-    written = f"{_BEGIN}\n" + f"{body}\n" * 300 + f"{_END}\nnext\n"
+async def test_a_long_key_block_stays_masked_until_its_end(tmp_path) -> None:
+    written = f"{_BEGIN}\n" + f"{_BODY}\n" * 300 + f"{_LAST}\n{_END}\nnext\n"
 
     lines = await asyncio.to_thread(_after_start, tmp_path, "", written)
 
-    assert lines == [REDACTED_PLACEHOLDER + KEY_OPEN_MARKER, "next"]
+    assert lines == [_MASKED, "next"]
 
 
-async def test_a_key_block_without_an_end_is_marked_once(tmp_path) -> None:
-    written = f"{_BEGIN}\n" + "filler\n" * 300
+async def test_a_quoted_begin_marker_does_not_take_the_lines_after_it(tmp_path) -> None:
+    written = f"missing {_BEGIN} header\ndone\nok\nserver started\n"
 
     lines = await asyncio.to_thread(_after_start, tmp_path, "", written)
 
-    assert lines == [REDACTED_PLACEHOLDER + KEY_OPEN_MARKER]
+    assert lines == ["missing " + _MASKED, "done", "ok", "server started"]
 
 
-async def test_a_container_followed_from_inside_a_key_block_keeps_it_masked() -> None:
-    body = "x" * 12
+@pytest.mark.parametrize("word", ["done", "Done", "disk full"])
+async def test_the_first_line_unlike_a_key_ends_the_block_and_is_forwarded(tmp_path, word: str) -> None:
+    written = f"{_BEGIN}\n{_BODY}\n{word}\n"
+
+    lines = await asyncio.to_thread(_after_start, tmp_path, "", written)
+
+    assert lines == [_MASKED, word]
+
+
+async def test_armour_headers_and_the_empty_line_belong_to_the_block(tmp_path) -> None:
+    headers = "Proc-Type: 4,ENCRYPTED\nDEK-Info: AES-256-CBC,0A1B\n\n"
+    written = f"{_BEGIN}\n{headers}{_BODY}\n=Ab3d\n{_END}\nnext\n"
+
+    lines = await asyncio.to_thread(_after_start, tmp_path, "", written)
+
+    assert lines == [_MASKED, "next"]
+
+
+async def test_a_key_written_behind_log_prefixes_is_masked(tmp_path) -> None:
+    prefix = "2027-01-01 12:00:00 - worker - INFO - "
+    written = "".join(f"{prefix}{line}\n" for line in (_BEGIN, _BODY, _BODY, _LAST, _END, "next"))
+
+    lines = await asyncio.to_thread(_after_start, tmp_path, "", written)
+
+    assert lines == [prefix + _MASKED, prefix + "next"]
+
+
+async def test_an_empty_line_behind_a_log_prefix_stays_in_the_block(tmp_path) -> None:
+    prefix = "2027-01-01 12:00:00 - worker - INFO - "
+    lines_written = (_BEGIN, "Proc-Type: 4,ENCRYPTED", "", _BODY, _END, "next")
+    written = "".join(f"{prefix}{line}\n" for line in lines_written)
+
+    lines = await asyncio.to_thread(_after_start, tmp_path, "", written)
+
+    assert lines == [prefix + _MASKED, prefix + "next"]
+
+
+async def test_a_start_after_a_quoted_begin_marker_forwards_the_next_line(tmp_path) -> None:
+    before = f"see {_BEGIN}\nan ordinary line\n"
+
+    lines = await asyncio.to_thread(_after_start, tmp_path, before, "next\n")
+
+    assert lines == ["next"]
+
+
+async def test_one_container_stream_sends_only_new_lines_and_masks_from_the_earlier_ones() -> None:
     got: list = []
+    asked: list = []
+    earlier = ["2000-01-01T00:00:00.100000001Z old", f"2000-01-01T00:00:01.1Z {_BEGIN}"]
+    later = [f"2999-01-01T00:00:00.1Z {_BODY}", f"2999-01-01T00:00:00.2Z {_END}", "2999-01-01T00:00:00.3Z next"]
 
     class _Stream(list):
         def close(self) -> None:
@@ -113,14 +161,22 @@ async def test_a_container_followed_from_inside_a_key_block_keeps_it_masked() ->
         id, name, image = "c" * 12, "autobot-x", _Image()
 
         def logs(self, **options):
-            if not options.get("stream"):
-                return f"{_BEGIN}\n{body}\n".encode()
-            return _Stream(f"2027-01-01T00:00:00Z {line}".encode() for line in (body, _END, "next"))
+            asked.append(options)
+            return _Stream(f"{line}\n".encode() for line in earlier + later + ["unstamped line"])
 
     streams = _ContainerStreams(lambda message, *_rest: got.append(message))
     await asyncio.to_thread(streams._follow, _Container(), asyncio.get_running_loop(), threading.Event())
 
-    assert got == ["next"]
+    assert got == ["next", "line"]
+    assert len(asked) == 1 and asked[0]["follow"] and asked[0]["tail"] > 0
+
+
+@pytest.mark.parametrize(
+    ("line", "level"),
+    [("x - INFO - the critical path", "Information"), ("x - CRITICAL - disk gone", "Fatal")],
+)
+async def test_the_level_a_line_is_written_with_decides(line: str, level: str) -> None:
+    assert parse_log_line(line)[1] == level
 
 
 @pytest.mark.parametrize("name", ["FATAL", "CRITICAL", "Fatal:", "[critical]"])
@@ -179,9 +235,8 @@ async def test_the_first_line_after_an_over_long_unfinished_one_is_read(tmp_path
 
 @pytest.mark.parametrize("before_marker", [MAX_LINE_BYTES - 5, 2 * MAX_LINE_BYTES - 5], ids=["cut", "chunk-border"])
 async def test_a_key_whose_marker_is_parted_is_still_hidden(tmp_path, before_marker: int) -> None:
-    body = "x" * 12
-    written = "a" * before_marker + f"{_BEGIN}\n{body}\n{_END}\nnext\n"
+    written = "a" * before_marker + f"{_BEGIN}\n{_BODY}\n{_END}\nnext\n"
 
     lines = await asyncio.to_thread(_after_start, tmp_path, "", written)
 
-    assert body not in " ".join(lines) and lines[-1] == "next"
+    assert _BODY not in " ".join(lines) and lines[-1] == "next"
