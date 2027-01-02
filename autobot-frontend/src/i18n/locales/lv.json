@@ -1109,7 +1109,7 @@
         "aiDetected": "AI konstatēts",
         "noData": "Nav starpvalodu analīzes datu. Lai analizētu, noklikšķiniet uz Pilna skenēšana.",
         "scanFailed": "Starpvalodu analīze neizdevās.",
-        "scanLost": "Starpvalodu analīze netika pabeigta: tās statusu neizdevās atrast vai nolasīt. Palaidiet to vēlreiz.",
+        "scanLost": "Starpvalodu analīzes stāvoklis nav zināms: tās statusu neizdevās atrast vai nolasīt. Iespējams, tā vēl darbojas.",
         "incomplete": "Semantiskā salīdzināšana ir nepilnīga: {reasons}",
         "sectionUnread": "Neizdevās nolasīt „{section}”."
       },

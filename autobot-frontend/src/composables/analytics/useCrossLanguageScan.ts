@@ -18,10 +18,13 @@ import { usePollingJob } from '@/composables/usePollingJob'
 const CROSS_LANGUAGE_PATH = '/api/analytics/codebase/cross-language'
 
 const POLL_INTERVAL_MS = 2000
-const MAX_UNREAD_STATUSES = 5
+/** How long the status may stay unreadable (a restart, a network gap) before following ends. */
+const MAX_UNREAD_MS = 5 * 60_000
+/** The wait between unreadable reads doubles from the poll interval up to this. */
+const MAX_RETRY_WAIT_MS = 30_000
 
 /**
- * `lost`: the task will never finish, or its status cannot be read.
+ * `lost`: the task's state is not known: the server does not know it, or its status cannot be read.
  * `stopped`: nobody is waiting any more (page left, or another source).
  */
 export type CrossLanguageScanOutcome = 'completed' | 'failed' | 'timedOut' | 'lost' | 'stopped'
@@ -34,6 +37,8 @@ interface StatusRaw {
 export function useCrossLanguageScan(withSourceId: (url: string) => string) {
   let scope = ''
   let unread = 0
+  let unreadSince = 0
+  let nextReadAt = 0
   let current: { taskId: string; done: Promise<CrossLanguageScanOutcome> } | null = null
   let settle: ((outcome: CrossLanguageScanOutcome) => void) | null = null
 
@@ -43,8 +48,19 @@ export function useCrossLanguageScan(withSourceId: (url: string) => string) {
     current = null
   }
 
+  /** Wait longer after each unreadable read; `lost` once the outage has lasted too long. */
+  const afterUnreadRead = (): 'lost' | null => {
+    const now = Date.now()
+    if (unread === 0) unreadSince = now
+    if (now - unreadSince >= MAX_UNREAD_MS) return 'lost'
+    nextReadAt = now + Math.min(POLL_INTERVAL_MS * 2 ** unread, MAX_RETRY_WAIT_MS)
+    unread += 1
+    return null
+  }
+
   const readStatus = async (taskId: string): Promise<CrossLanguageScanOutcome | null> => {
     if (withSourceId(CROSS_LANGUAGE_PATH) !== scope) return 'stopped'
+    if (Date.now() < nextReadAt) return null
     const endpoint = useFetchEndpoint<StatusRaw, StatusRaw>(
       {
         path: `/api/analytics/codebase/cross-language/status/${encodeURIComponent(taskId)}`,
@@ -57,10 +73,7 @@ export function useCrossLanguageScan(withSourceId: (url: string) => string) {
     )
     await endpoint.load()
     const status = endpoint.data.value?.status
-    if (!status) {
-      unread += 1
-      return unread >= MAX_UNREAD_STATUSES ? 'lost' : null
-    }
+    if (!status) return afterUnreadRead()
     unread = 0
     if (status === 'running') return null
     if (status === 'failed' && endpoint.data.value?.reason === 'timeout') return 'timedOut'
@@ -80,6 +93,7 @@ export function useCrossLanguageScan(withSourceId: (url: string) => string) {
     finish('stopped')
     scope = withSourceId(CROSS_LANGUAGE_PATH)
     unread = 0
+    nextReadAt = 0
     const done = new Promise<CrossLanguageScanOutcome>((resolve) => {
       settle = resolve
     })

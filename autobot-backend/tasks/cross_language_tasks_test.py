@@ -119,3 +119,13 @@ async def test_a_claim_that_expired_under_a_live_run_is_taken_again(monkeypatch,
         assert (renewed if still_held else retaken).wait(timeout=10)
 
     assert retaken.is_set() is not still_held  # leaving the block waited for the renewer's last turn
+
+
+def test_a_replaced_task_leaves_the_newer_runs_outcome(claim, monkeypatch):
+    claim.hold_analysis.return_value = False
+
+    _run(monkeypatch, AsyncMock())
+
+    claim.note_run_outcome.assert_not_awaited()
+    claim.publish_result.assert_not_awaited()
+    claim.release_analysis.assert_not_awaited()

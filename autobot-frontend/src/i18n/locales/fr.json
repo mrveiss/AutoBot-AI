@@ -1090,7 +1090,7 @@
         "aiDetected": "IA détectée",
         "noData": "Aucune donnée d'analyse multilingue. Cliquez sur Analyse complète pour analyser.",
         "scanFailed": "L'analyse inter-langages a échoué.",
-        "scanLost": "L'analyse inter-langages ne s'est pas terminée : son état est introuvable ou illisible. Relancez-la.",
+        "scanLost": "L'état de l'analyse inter-langages est inconnu : il est introuvable ou illisible. Elle est peut-être encore en cours.",
         "incomplete": "La comparaison sémantique est incomplète : {reasons}",
         "sectionUnread": "Impossible de lire « {section} »."
       },

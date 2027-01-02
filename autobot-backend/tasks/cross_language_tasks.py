@@ -46,6 +46,8 @@ class _ReleasesRunClaim(Task):
 
     def after_return(self, status, retval, task_id, args, kwargs, einfo):
         refused = isinstance(retval, dict) and retval.get("status") == "error"
+        if refused and retval.get("replaced"):
+            return  # the source's claim and last outcome belong to the run that took over
         run_in_worker_loop(_finish_run(args[0], task_id, status == "SUCCESS" and not refused))
 
 
@@ -66,7 +68,7 @@ async def _run_detector(root, source_id: str, use_llm: bool, use_cache: bool):
 async def _analyse(task_id: str, source_id: str, use_llm: bool, use_cache: bool, started: str) -> dict:
     """Run the analysis under the source's claim; a refusal or failure is a ``status: error`` dict."""
     if not await runs.hold_analysis(source_id, task_id):
-        return {"status": "error", "message": "Another analysis of this source took over"}
+        return {"status": "error", "message": "Another analysis of this source took over", "replaced": True}
     root, refusal = await _scan_root_or_refusal(source_id)
     if refusal is not None:
         return refusal

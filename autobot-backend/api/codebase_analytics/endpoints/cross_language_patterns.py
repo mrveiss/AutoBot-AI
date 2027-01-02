@@ -168,6 +168,8 @@ async def get_cross_language_summary(
     """
     analysis = await _stored_analysis(source_id)
     running_task_id = await _read_store(runs.analysis_holder(source_id))
+    # "failed", "unfinished" or None: how the last run ended; nothing is said while one is going.
+    problem = None if running_task_id else await _read_store(runs.last_run_problem(source_id))
     if analysis is None:
         # Return empty status instead of auto-running full analysis
         # Full analysis can take minutes and should only be triggered
@@ -179,6 +181,7 @@ async def get_cross_language_summary(
                 "message": "No analysis available. Click 'Full Scan' to run analysis.",
                 "has_cached_data": False,
                 "running_task_id": running_task_id,
+                "last_run_problem": problem,
             }
         )
 
@@ -188,6 +191,7 @@ async def get_cross_language_summary(
             "source_id": source_id,
             "has_cached_data": True,
             "running_task_id": running_task_id,
+            "last_run_problem": problem,
             "summary": _summary_of(analysis),
         }
     )

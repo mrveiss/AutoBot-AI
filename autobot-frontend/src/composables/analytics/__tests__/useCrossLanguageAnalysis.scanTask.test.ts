@@ -171,6 +171,67 @@ describe('useCrossLanguageAnalysis scan task (#22612)', () => {
   })
 
   it.each([
+    ['failed', 'analytics.codebase.crossLanguage.scanFailed'],
+    ['unfinished', 'analytics.codebase.crossLanguage.scanUnfinished'],
+  ])('says a %s last run above the earlier result, and retry runs it again', async (problem, message) => {
+    const { api } = mount()
+    fetchWithAuth.mockImplementation(async (url: string) => {
+      if (url.includes('/analyze')) return ok({ task_id: 't1' })
+      if (url.includes('/status/')) return ok({ status: 'running' })
+      if (url.includes('/summary')) return ok({ status: 'success', summary: {}, last_run_problem: problem })
+      return ok({ status: 'success' })
+    })
+    await api.getCrossLanguageAnalysis()
+    expect(api.crossLanguageError.value).toBe(message)
+    expect(api.crossLanguageAnalysis.value).not.toBeNull()
+    void api.retryCrossLanguage()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(starts()).toBe(1)
+    expect(api.crossLanguageError.value).toBe('')
+  })
+
+  it('keeps following through an outage of a minute', async () => {
+    const { api } = mount()
+    const run = api.runCrossLanguageAnalysis()
+    status = '' // unreadable
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(api.loadingCrossLanguage.value).toBe(true)
+    status = 'completed'
+    await vi.advanceTimersByTimeAsync(40_000)
+    await run
+    expect(api.crossLanguageError.value).toBe('')
+  })
+
+  it('says the state is unknown after a long outage, and follows the same task again', async () => {
+    const { api } = mount()
+    const run = api.runCrossLanguageAnalysis()
+    status = ''
+    await vi.advanceTimersByTimeAsync(6 * 60_000)
+    await run
+    expect(api.crossLanguageError.value).toBe('analytics.codebase.crossLanguage.scanLost')
+    status = 'running'
+    runningTaskId = 't1'
+    const before = statusReads()
+    await api.getCrossLanguageAnalysis()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(statusReads()).toBeGreaterThan(before)
+    expect(api.loadingCrossLanguage.value).toBe(true)
+    expect(api.crossLanguageError.value).toBe('')
+    expect(starts()).toBe(1)
+  })
+
+  it("picks up the new source's running task before the old scan is dropped", async () => {
+    const { api } = mount()
+    void api.runCrossLanguageAnalysis()
+    await vi.advanceTimersByTimeAsync(2000)
+    source = 's2'
+    runningTaskId = 't2'
+    await api.getCrossLanguageAnalysis() // no timer tick: the old scan still counts as scanning
+    await vi.advanceTimersByTimeAsync(0)
+    expect(urls().some((u) => u.includes('/cross-language/status/t2'))).toBe(true)
+  })
+
+  it.each([
     ['the page is left', (scope: ReturnType<typeof effectScope>) => scope.stop()],
     ['the source changes', () => { source = 's2' }],
   ])('stops polling when %s', async (_name, leave) => {

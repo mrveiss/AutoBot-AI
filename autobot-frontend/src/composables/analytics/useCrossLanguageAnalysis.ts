@@ -38,6 +38,7 @@ interface CrossLanguageSummaryRaw {
   summary?: Record<string, unknown>
   message?: string
   running_task_id?: string | null
+  last_run_problem?: 'failed' | 'unfinished' | null
 }
 
 function _mapCrossLanguageSummary(
@@ -120,6 +121,8 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
   let endedTaskId: string | null = null
   let tracking: { source: string; done: Promise<unknown> } | null = null
   let latestRun = 0
+  let scanLost = false // the shown scan error says only that the state is not known
+  const lastRunProblem = ref<CrossLanguageSummaryRaw['last_run_problem']>(null)
 
   // --- Summary endpoint (#5253) --------------------------------------------
 
@@ -133,6 +136,7 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
       requireSource: true,
       pickData: (r) => {
         runningTaskId = r.running_task_id ?? null
+        lastRunProblem.value = r.last_run_problem ?? null
         return r.status === 'success' && r.summary ? r.summary : null
       },
       onNoData: () => {
@@ -149,7 +153,16 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
   )
 
   const loadingCrossLanguage = computed(() => scanning.value || summaryEndpoint.loading.value)
-  const crossLanguageError = computed(() => scanError.value || summaryEndpoint.error.value)
+  /** A run that ended badly while nobody followed it (the summary says which). */
+  const lastRunText = computed(() => {
+    if (scanning.value || !lastRunProblem.value) return ''
+    return lastRunProblem.value === 'failed'
+      ? t('analytics.codebase.crossLanguage.scanFailed')
+      : t('analytics.codebase.crossLanguage.scanUnfinished')
+  })
+  const crossLanguageError = computed(
+    () => scanError.value || summaryEndpoint.error.value || lastRunText.value,
+  )
 
   const loadCrossLanguageDetails = async () => {
     if (!crossLanguageAnalysis.value) return
@@ -211,10 +224,12 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
         // A failed scan belongs to the source it ran for, not to the one read now.
         if (tracking?.source !== withSourceId('')) scanError.value = ''
         runningTaskId = null // the next summary names its own
+        lastRunProblem.value = null
         await summaryEndpoint.load()
         if (summaryEndpoint.error.value) {
           throw new Error(summaryEndpoint.error.value)
         }
+        if (scanLost) scanError.value = '' // this read says what the state is
         if (summaryEndpoint.data.value) {
           crossLanguageAnalysis.value = _mapCrossLanguageSummary(
             summaryEndpoint.data.value,
@@ -248,7 +263,7 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
       },
     ).then(() => {
       // A run started elsewhere, or before a reload: show it and follow it.
-      if (runningTaskId && runningTaskId !== endedTaskId && !scanning.value) {
+      if (runningTaskId && runningTaskId !== endedTaskId) {
         const taskId = runningTaskId
         void trackScan(async () => taskId)
       }
@@ -308,12 +323,15 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
     let problem = '' // how the task ended; a scan that never got one says only that it failed
     scanning.value = true
     scanError.value = ''
+    scanLost = false
+    lastRunProblem.value = null
     const done = runTimed(
       async () => {
         const taskId = await begin()
         if (replaced() || elsewhere()) return 'stopped' as const
         const outcome = await scan.follow(taskId)
-        if (outcome !== 'stopped') endedTaskId = taskId
+        scanLost = outcome === 'lost' // its task may still run: a later read follows it again
+        if (outcome !== 'stopped' && !scanLost) endedTaskId = taskId
         if (outcome === 'failed' || outcome === 'timedOut' || outcome === 'lost') {
           problem = scanProblem(outcome)
           throw new Error(problem)
@@ -353,7 +371,7 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
 
   /** The panel's retry and refresh: a scan that failed is run again, else the results are re-read. */
   const retryCrossLanguage = () =>
-    scanError.value ? runCrossLanguageAnalysis() : getCrossLanguageAnalysis()
+    scanError.value || lastRunProblem.value ? runCrossLanguageAnalysis() : getCrossLanguageAnalysis()
 
   const getCrossLanguageSeverityClass = (severity: string): string => {
     switch (severity?.toLowerCase()) {

@@ -275,3 +275,48 @@ async def test_a_summary_without_the_claim_registry_is_a_503(redis, monkeypatch)
         await clp.get_cross_language_summary(source_id="A")
 
     assert refused.value.status_code == 503
+
+
+async def _summary(source_id="A") -> dict:
+    return json.loads((await clp.get_cross_language_summary(source_id=source_id)).body)
+
+
+@pytest.mark.parametrize("stored", [False, True])
+async def test_the_summary_says_how_the_last_run_ended(redis, celery_states, enqueued, stored):
+    if stored:
+        celery_states["t-old"] = ("SUCCESS", {"result": _stored_analysis()})
+        await runs.publish_result("A", "t-old")
+    task_id = (await _start())["task_id"]
+    assert (await _summary())["last_run_problem"] is None, "a run is going"
+
+    await runs.release_analysis("A", task_id)  # as when the claim of a killed run expires
+    body = await _summary()
+    assert body["last_run_problem"] == "unfinished" and body["has_cached_data"] is stored
+    await runs.note_run_outcome("A", False)
+    assert (await _summary())["last_run_problem"] == "failed"
+    await runs.note_run_outcome("A", True)
+    assert (await _summary())["last_run_problem"] is None
+
+
+@pytest.mark.parametrize("broken", ["get", "result backend"])
+async def test_a_status_that_cannot_be_read_is_a_503(redis, celery_states, enqueued, monkeypatch, broken):
+    task_id = (await _start())["task_id"]
+    failing = MagicMock(side_effect=ConnectionError(_RAW_CAUSE))
+    if broken == "get":
+        monkeypatch.setattr(redis, "get", failing)
+    else:
+        monkeypatch.setattr("utils.celery_task_status.AsyncResult", failing)
+
+    with pytest.raises(HTTPException) as refused:
+        await _status(task_id)
+
+    assert refused.value.status_code == 503 and _RAW_CAUSE not in str(refused.value.detail)
+
+
+async def test_a_cache_that_cannot_be_cleared_is_a_503(redis, monkeypatch):
+    monkeypatch.setattr(redis, "delete", MagicMock(side_effect=ConnectionError(_RAW_CAUSE)))
+
+    with pytest.raises(HTTPException) as refused:
+        await clp.clear_cross_language_cache(source_id="A")
+
+    assert refused.value.status_code == 503 and _RAW_CAUSE not in str(refused.value.detail)

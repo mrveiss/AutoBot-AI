@@ -1351,6 +1351,8 @@ All under `/api/analytics/codebase/cross-language`, all with `?source_id=`.
 
 The analysis runs on the Celery `analytics` queue. One run may take up to `AUTOBOT_CROSS_LANGUAGE_TIMEOUT_SECONDS` (1 hour). A task that waits longer than `AUTOBOT_CROSS_LANGUAGE_QUEUE_SECONDS` (1 hour) for a worker is discarded and does not run. A successful result stays readable for 24 hours.
 
+The summary route also returns `last_run_problem`: `failed`, `unfinished` (the run noted no end and is no longer running) or `null`. It is `null` while a run is going and after a newer success.
+
 ---
 
 ## 7. Code Source Registry

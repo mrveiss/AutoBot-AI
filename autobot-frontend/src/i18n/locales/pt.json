@@ -1108,7 +1108,7 @@
         "aiDetected": "IA detectada",
         "noData": "Não há dados de análise entre idiomas. Clique em Verificação completa para analisar.",
         "scanFailed": "A análise entre linguagens falhou.",
-        "scanLost": "A análise entre linguagens não terminou: não foi possível encontrar nem ler o seu estado. Execute-a novamente.",
+        "scanLost": "O estado da análise entre linguagens é desconhecido: não foi possível encontrá-lo nem lê-lo. Ela pode ainda estar em execução.",
         "incomplete": "A comparação semântica está incompleta: {reasons}",
         "sectionUnread": "Não foi possível ler «{section}»."
       },

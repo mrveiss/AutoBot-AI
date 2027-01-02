@@ -23,7 +23,7 @@ import asyncio
 import contextlib
 import threading
 import uuid
-from typing import Any, AsyncIterator, Dict, Tuple
+from typing import Any, AsyncIterator, Dict, Iterator, Tuple
 
 from celery import states
 
@@ -74,7 +74,19 @@ TIMED_OUT_MESSAGE = "Cross-language analysis timed out"
 
 
 class RunStoreUnavailable(RuntimeError):
-    """Redis cannot be reached, so no run can be claimed or looked up."""
+    """Redis or the result backend cannot be reached, so no run can be claimed or looked up."""
+
+
+@contextlib.contextmanager
+def _store_errors(failure: str) -> Iterator[None]:
+    """Any failure of the block is logged and raised as :class:`RunStoreUnavailable`."""
+    try:
+        yield
+    except RunStoreUnavailable:
+        raise
+    except Exception as exc:
+        logger.error("Cross-language run store: %s: %s", failure, type(exc).__name__)
+        raise RunStoreUnavailable(failure) from exc
 
 
 def _scope(source_id: str) -> str:
@@ -299,8 +311,9 @@ async def latest_analysis(source_id: str, *, strict: bool = False) -> "Dict[str,
 
 async def clear_latest(source_id: str) -> None:
     """Stop serving *source_id*'s last analysis (the clear-cache route)."""
-    redis = await _redis()
-    await redis.delete(f"{source_scoped_prefix(RESULT_PREFIX, source_id)}latest_task_id")
+    with _store_errors("the stored result could not be cleared"):
+        redis = await _redis()
+        await redis.delete(f"{source_scoped_prefix(RESULT_PREFIX, source_id)}latest_task_id")
 
 
 async def analysis_status(task_id: str, source_id: str) -> Dict[str, Any]:
@@ -309,6 +322,12 @@ async def analysis_status(task_id: str, source_id: str) -> Dict[str, Any]:
     ``unknown`` covers a task that never existed, expired, belongs to another source, or whose
     process died: none of them will ever finish.
     """
+    with _store_errors("the run status could not be read"):
+        return await _read_status(task_id, source_id)
+
+
+async def _read_status(task_id: str, source_id: str) -> Dict[str, Any]:
+    """The body of :func:`analysis_status`."""
     redis = await _redis()
     if decode_redis_value(await redis.get(_record_key(task_id))) != source_id:
         return {"task_id": task_id, "status": "unknown"}
