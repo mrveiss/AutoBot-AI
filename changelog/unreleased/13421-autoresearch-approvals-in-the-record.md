@@ -1,5 +1,5 @@
 ---
-type: change
+type: feat
 scope: backend
 issue: 13421
 ---
