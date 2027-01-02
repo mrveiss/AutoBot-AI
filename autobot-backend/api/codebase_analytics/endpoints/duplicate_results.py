@@ -15,6 +15,7 @@ from pathlib import Path
 from api.source_scope import require_source_id
 from autobot_shared.logging_manager import get_logger
 from utils.chroma_shared_read import read_rows_shared
+from utils.io_executor import run_in_analytics_executor
 
 from ..storage import get_code_collection
 
@@ -67,6 +68,20 @@ def _make_relative_path(path: str, project_root: str) -> str:
         return path
 
 
+def _duplicates_from_rows(rows) -> list:
+    """The stored rows as the fallback answer lists them."""
+    return [
+        {
+            "file1": metadata.get("file1", ""),
+            "file2": metadata.get("file2", ""),
+            "similarity": float(metadata.get("similarity", 0)),
+            "lines": int(metadata.get("lines", 0)),
+            "code_snippet": metadata.get("code_snippet", ""),
+        }
+        for metadata in rows
+    ]
+
+
 async def _get_chromadb_fallback(error_msg: str, source_id: str) -> dict | None:
     """
     Get cached duplicates from ChromaDB as fallback.
@@ -89,17 +104,7 @@ async def _get_chromadb_fallback(error_msg: str, source_id: str) -> dict | None:
         where_filter = {"$and": [{"type": "duplicate"}, {"source_id": source_id}]}
         results = await read_rows_shared(code_collection, where_filter)
 
-        all_duplicates = []
-        for metadata in results.get("metadatas", []):
-            all_duplicates.append(
-                {
-                    "file1": metadata.get("file1", ""),
-                    "file2": metadata.get("file2", ""),
-                    "similarity": float(metadata.get("similarity", 0)),
-                    "lines": int(metadata.get("lines", 0)),
-                    "code_snippet": metadata.get("code_snippet", ""),
-                }
-            )
+        all_duplicates = await run_in_analytics_executor(_duplicates_from_rows, results.get("metadatas", []))
 
         return {
             "status": "success",
