@@ -150,13 +150,27 @@ def test_the_native_playbook_takes_the_npu_worker_from_its_role() -> None:
 
 
 def test_the_native_playbook_copies_source_only_and_from_a_path_it_can_read() -> None:
-    """``synchronize`` runs no shell, so ``${...}`` in ``src`` stays as written; settings and data stay behind."""
+    """``synchronize`` runs no shell, so ``${...}`` in ``src`` stays as written; settings, keys and data stay behind."""
     text = (_ROOT / _ANSIBLE / "playbooks" / "deploy-native-services.yml").read_text(encoding="utf-8")
     copies = [task["synchronize"] for play in yaml.safe_load(text) for task in play["tasks"] if "synchronize" in task]
     assert len(copies) == 3, "the sweep no longer finds the source copies"
     assert {copy["src"] for copy in copies} == {"{{ controller_src_root }}/"}
+    names = [".git", "data", ".env", "*.env", ".env.*", "/config/settings.json", "/config/*.yaml", "service-keys"]
+    names += [".slm_keys", "*.pem", "*.key", "*.db", "*.sqlite*"]
     for copy in copies:
-        assert {f"--exclude={name}" for name in (".git", "data", ".env", "*.env", ".env.*")} <= set(copy["rsync_opts"])
+        assert {f"--exclude={name}" for name in names} <= set(copy["rsync_opts"])
+
+
+def test_the_browser_server_finds_its_packages_before_it_starts() -> None:
+    """``require`` looks beside ``playwright-server.js``; a global install is not found."""
+    text = (_ROOT / _ANSIBLE / "playbooks" / "deploy-native-services.yml").read_text(encoding="utf-8")
+    (tasks,) = [play["tasks"] for play in yaml.safe_load(text) if play.get("hosts") == "browser"]
+    names = [task["name"] for task in tasks]
+    (packages,) = [at for at, task in enumerate(tasks) if "npm" in task]
+    assert tasks[packages]["npm"]["path"] == "{{ deployed_src_root }}/autobot-browser-worker"
+    (copied,) = [at for at, task in enumerate(tasks) if "synchronize" in task]
+    (browser,) = [at for at, task in enumerate(tasks) if "playwright install" in str(task.get("command"))]
+    assert copied < packages < browser < names.index("Start browser services")
 
 
 def test_a_tagged_run_prepares_only_the_hosts_of_that_group() -> None:

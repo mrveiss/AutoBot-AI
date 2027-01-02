@@ -16,7 +16,7 @@
     deployed_src_root: "{{ autobot.base_dir }}/src"
     # The tree on the controller that the source syncs send, named as the other playbooks name it. `synchronize`
     # runs no shell, so a shell expansion in `src` would stay as written (#24343).
-    controller_src_root: "{{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}"
+    controller_src_root: "{{ code_source_dir | default(autobot.base_dir ~ '/code_source', true) }}"
 
   tasks:
     # #24343: a tagged run (`--tags npu`) prepares the hosts of that group only, never every node.
@@ -426,7 +426,8 @@
         recursive: true
         owner: false
         group: false
-        # Source only: no history, built files, settings or stored data of the controller (#24343).
+        # Source only (#24343): history, built files, settings, key and data files stay on the controller.
+        # A leading `/` is the top of the copied tree; files of the same name further down are tracked source.
         rsync_opts: &source_sync_opts
           - "--chmod=o-w"  # #19503
           - "--exclude=.git"
@@ -442,6 +443,15 @@
           - "--exclude=*.env"
           - "--exclude=.env.*"
           - "--exclude=.envrc"
+          - "--exclude=/config/settings.json"
+          - "--exclude=/config/*.yaml"
+          - "--exclude=/autobot-backend/config/npu_workers.yaml"
+          - "--exclude=service-keys"
+          - "--exclude=.slm_keys"
+          - "--exclude=*.pem"
+          - "--exclude=*.key"
+          - "--exclude=*.db"
+          - "--exclude=*.sqlite*"
       delegate_to: localhost
 
     - name: Set ownership of source code for NPU Worker
@@ -651,12 +661,6 @@
       ansible.builtin.include_role:
         name: nodejs
 
-    - name: Install Playwright
-      shell: |
-        npm install -g playwright
-        playwright install
-      become_user: autobot-service
-
     - name: Copy AutoBot source code
       synchronize:
         src: "{{ controller_src_root }}/"
@@ -674,6 +678,21 @@
         owner: autobot-service
         group: autobot-service
         recurse: true
+
+    # playwright-server.js requires its packages from its own folder (#24343). Chromium goes to the service
+    # user's cache, where the unit, which runs as that user, looks for it.
+    - name: Install the browser worker's Node.js packages
+      npm:
+        path: "{{ deployed_src_root }}/autobot-browser-worker"
+        state: present
+      become_user: autobot-service
+
+    - name: Install the Chromium its Playwright version uses
+      command:
+        cmd: node_modules/.bin/playwright install chromium
+        chdir: "{{ deployed_src_root }}/autobot-browser-worker"
+      become_user: autobot-service
+      changed_when: true
 
     # #16562: the worker loads no page without its egress proxy, which needs the worker venv and the
     # autobot_shared the copy above brought. Same tasks as the browser role, not a second copy of them.
