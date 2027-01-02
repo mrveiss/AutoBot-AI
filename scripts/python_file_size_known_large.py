@@ -300,7 +300,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/services/agent_terminal/service.py": 852,
     "autobot-backend/services/ai_stack_client.py": 759,
     "autobot-backend/services/analytics_service.py": 835,
-    "autobot-backend/services/autoresearch/auto_research_agent.py": 1056,
+    "autobot-backend/services/autoresearch/auto_research_agent.py": 1053,
     "autobot-backend/services/autoresearch/auto_research_agent_test.py": 823,
     "autobot-backend/services/autoresearch/routes.py": 660,
     "autobot-backend/services/autoresearch/routes_test.py": 615,

@@ -53,7 +53,7 @@ from constants.ttl_constants import TTL_7_DAYS, TTL_24_HOURS
 from services.plateau_detector import plateau_reached
 from services.web_search_privacy import outbound_query
 
-from .approval_gate import ApprovalGate, settle_held_experiment
+from .approval_gate import ApprovalGate, settle_held_experiment, settle_if_cancelled
 from .config import AutoResearchConfig
 from .hypothesis_helpers import _extract_themes, _summarise_prior_results, _themes_to_hyperparams
 from .models import Experiment, ExperimentResult, HyperParams
@@ -654,7 +654,8 @@ class AutoResearchAgent(AsyncRedisClientMixin):
 
         # 7. Approval gate for significant improvements
         if self._needs_approval(metrics, approval_threshold_pct):
-            await self._handle_approval_gate(session, experiment, metrics)
+            handling = self._handle_approval_gate(session, experiment, metrics)
+            await settle_if_cancelled(handling, self.store, experiment, metrics)
 
     async def _review_hypothesis(
         self, session: ExperimentSession, iteration: int, hypothesis: ResearchHypothesis
@@ -861,11 +862,7 @@ class AutoResearchAgent(AsyncRedisClientMixin):
         experiment: Experiment,
         metrics: ImprovementMetrics,
     ) -> None:
-        """Ask for approval of a held experiment and settle it with the answer.
-
-        The wait is bounded by ApprovalGate.wait_for_approval. The experiment is kept, and the
-        baseline moves, only on ``approved``.
-        """
+        """Ask for approval of a held experiment; kept, and the baseline moved, only on ``approved``."""
         details: Dict[str, Any] = {
             "topic": session.topic,
             "iteration": session.iterations_completed,
@@ -892,7 +889,7 @@ class AutoResearchAgent(AsyncRedisClientMixin):
                 experiment.id,
                 decision,
             )
-        await settle_held_experiment(self.store, experiment, metrics, approved=decision == "approved")
+        await asyncio.shield(settle_held_experiment(self.store, experiment, metrics, decision == "approved"))
 
     async def _notify_approval_needed(
         self, session: ExperimentSession, experiment: Experiment, metrics: ImprovementMetrics

@@ -65,10 +65,14 @@ async def _expire(approval_id: uuid.UUID, deadline: datetime) -> str:
     return await _read(approval_id, deadline)
 
 
+async def _withdraw_row(approval_id: uuid.UUID) -> None:
+    async with get_async_session_factory()() as db:
+        await ApprovalGateService(db).withdraw(approval_id)
+
+
 async def _withdraw(approval_id: uuid.UUID) -> None:
     try:
-        async with get_async_session_factory()() as db:
-            await ApprovalGateService(db).withdraw(approval_id)
+        await asyncio.wait_for(_withdraw_row(approval_id), timeout=_MIN_CALL_SECONDS)
     except Exception:
         logger.warning("Could not withdraw approval %s; it expires at its deadline", approval_id, exc_info=True)
 

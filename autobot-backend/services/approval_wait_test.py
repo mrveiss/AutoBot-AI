@@ -85,3 +85,19 @@ async def test_a_cancelled_wait_withdraws_its_row(service, monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         await waiter
     service.withdraw.assert_awaited_once_with(approval_id)
+
+
+@pytest.mark.asyncio
+async def test_a_stalled_withdraw_does_not_hold_a_cancelled_wait(service, monkeypatch):
+    monkeypatch.setattr(approval_wait, "_MIN_CALL_SECONDS", 0.05)
+    status = AsyncMock(return_value="pending")
+    monkeypatch.setattr(approval_wait, "_status_of", status)
+    service.withdraw.side_effect = _stall
+    waiter = asyncio.create_task(approval_wait.wait_for_decision(uuid.uuid4(), _in(30), 30))
+    await eventually(lambda: status.await_count, watch=waiter)
+
+    waiter.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(waiter, timeout=30)
+    service.withdraw.assert_awaited_once()

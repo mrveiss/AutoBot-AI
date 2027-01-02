@@ -11,13 +11,15 @@ inbox shows it and any process can take the decision. The run that asked reads i
 
 from __future__ import annotations
 
+import asyncio
 import time
 from datetime import timedelta
-from typing import Any, Dict
+from typing import Any, Awaitable, Dict
 
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.risk_tier import RiskTier
+from autobot_shared.ssot_constants import TimingConstants
 from autobot_shared.time_utils import now_utc
 from models.approval import Approval, ApprovalSource, ApprovalStatus, ApprovalType
 from services.approval_gate_service import ApprovalGateService
@@ -36,6 +38,8 @@ APPROVAL_WAIT_SECONDS: float = env_float_clamped(
 SOURCE = ApprovalSource.AUTORESEARCH.value
 #: Generic on purpose: the title travels on the ``global`` event, which reaches every client.
 TITLE = "Autoresearch experiment waiting for approval"
+#: The most a cancelled run spends on discarding its held experiment.
+_CANCEL_SETTLE_SECONDS: float = TimingConstants.MEDIUM_DELAY
 
 
 async def settle_held_experiment(store: ExperimentStore, experiment: Experiment, metrics: Any, approved: bool) -> None:
@@ -54,6 +58,21 @@ async def settle_held_experiment(store: ExperimentStore, experiment: Experiment,
         experiment.state = ExperimentState.DISCARDED
     metrics.state = experiment.state.value
     await store.save_experiment(experiment, old_state=ExperimentState.COMPLETED)
+
+
+async def settle_if_cancelled(
+    handling: Awaitable[None], store: ExperimentStore, experiment: Experiment, metrics: Any
+) -> None:
+    """Await *handling*; a cancel discards the experiment still held, then goes on."""
+    try:
+        await handling
+    except asyncio.CancelledError:
+        try:
+            settling = settle_held_experiment(store, experiment, metrics, approved=False)
+            await asyncio.shield(asyncio.wait_for(settling, timeout=_CANCEL_SETTLE_SECONDS))
+        except Exception:
+            logger.warning("Could not discard cancelled experiment %s", experiment.id, exc_info=True)
+        raise
 
 
 class ApprovalGate:

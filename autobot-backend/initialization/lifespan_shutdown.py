@@ -416,6 +416,9 @@ async def stop_background_loops(app: FastAPI, report: "_ShutdownReport") -> None
     await report.run("Code-graph backfill stop", backfill)
     # #23426: the startup IVFPQ build runs on its own task too.
     await report.run("IVFPQ build task cancel", _cancelled(lambda: [getattr(app.state, "ivfpq_build_task", None)]))
+    # #13421: the copy of older skill approvals reads the skills store, which is disposed after this step.
+    skill_copy = _cancelled(lambda: [getattr(app.state, "skill_approval_copy_task", None)])
+    await report.run("Skill approval copy task cancel", skill_copy)
     # #16965: cancel the presence-registry sync loop.
     presence = _cancelled(lambda: [getattr(app.state, "agent_presence_sync_task", None)])
     await report.run("Agent presence sync task cancel", presence)

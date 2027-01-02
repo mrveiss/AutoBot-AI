@@ -299,7 +299,7 @@ class ExperimentRunner:
             self._running = False
             self._current_process = None
             # Single save with old_state=RUNNING → final state (no intermediate saves)
-            await self.store.save_experiment(experiment, old_state=old_state)
+            await self.store.save_experiment(experiment, old_state=ExperimentState.RUNNING)
 
         return experiment
 

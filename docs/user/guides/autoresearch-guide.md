@@ -285,7 +285,8 @@ canonical.
 When an approval is required:
 - The experiment stays `completed` and the baseline stays as it is while the request is open.
 - Only an approval makes the experiment `kept` and its val_bpb the baseline (unless a better baseline was set
-  in the meantime). A rejection, an expired wait or a request that cannot be written makes it `discarded`.
+  in the meantime). A rejection, an expired wait, a cancelled run or a request that cannot be written makes it
+  `discarded`. A process that is killed during the wait leaves it `completed`, with the baseline unchanged.
 - A pending request with source `autoresearch` and risk tier `medium` is written to the `approvals` table.
   If it cannot be written, the experiment is not approved.
 - A notification is dispatched via the notification service (Slack, email, or

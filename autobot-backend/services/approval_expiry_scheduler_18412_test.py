@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from initialization import lifespan_shutdown
 from services import approval_expiry_scheduler as mod
 from services.approval_gate_service import ApprovalGateService
 
@@ -108,7 +109,9 @@ async def test_background_workers_starts_it(monkeypatch):
     ):
         monkeypatch.setattr(bw, name, lambda app: asyncio.sleep(0))
     monkeypatch.setattr(bw, "wire_llm_service", lambda app: None)
-    monkeypatch.setattr(bw, "copy_skill_approvals_into_record", AsyncMock())
+    copy_running = asyncio.Event()  # never set: the copy is still running when shutdown comes
+    copy = AsyncMock(side_effect=copy_running.wait)
+    monkeypatch.setattr(bw, "copy_skill_approvals_into_record", copy)
     backfilled = []
     monkeypatch.setattr("initialization.code_graph_backfill.start_code_graph_backfill", backfilled.append)
     ivfpq_started = []
@@ -128,6 +131,22 @@ async def test_background_workers_starts_it(monkeypatch):
     proposing.assert_awaited_once_with(app)
     assert backfilled == [app]  # #21010: the code-graph backfill is wired into startup
     assert ivfpq_started == [app]  # #23426: the IVFPQ build is wired into startup (and awaited by nothing here)
+    copy.assert_called_once_with()  # #13421: launched by the start, which did not wait for it
+    copy_task = app.state.skill_approval_copy_task
+    assert not copy_task.done()
+
+    await lifespan_shutdown.stop_background_loops(app, SimpleNamespace(run=_run_only_the_skill_copy_step))
+
+    assert copy_task.cancelled()
+
+
+async def _run_only_the_skill_copy_step(name, step):
+    """A shutdown report that runs the one step under test and drops the others unstarted."""
+    if name != "Skill approval copy task cancel":
+        step.close()
+        return False
+    await step
+    return True
 
 
 def test_the_interval_is_an_env_backed_registered_constant():
