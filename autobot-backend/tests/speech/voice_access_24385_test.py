@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 import auth_middleware
 from api import voice_access
 from api.voice import router as voice_router
+from autobot_shared.api_routing.router_routes import effective_routes
 from security_layer import SecurityLayer
 from services.tts_client import TTSClient
 from testkit.canonical_gate import no_user_middleware, real_admin_gate
@@ -224,9 +225,9 @@ def test_every_route_states_its_own_gate() -> None:
     assert not voice_router.dependencies
     gates = {admin, signed_in, listing}
     stated = {
-        (method, route.path): gates & _gates(route.dependant)
-        for route in voice_router.routes
-        for method in route.methods
+        (method, mounted.path): gates & _gates(mounted.route.dependant)
+        for mounted in effective_routes(voice_router)
+        for method in mounted.methods
     }
     assert stated == expected
 
