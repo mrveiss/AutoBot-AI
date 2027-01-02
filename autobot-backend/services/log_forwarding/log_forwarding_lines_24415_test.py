@@ -7,7 +7,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import threading
+from datetime import datetime, timezone
 
 import pytest
 
@@ -144,11 +146,17 @@ async def test_a_start_after_a_quoted_begin_marker_forwards_the_next_line(tmp_pa
     assert lines == ["next"]
 
 
-async def test_one_container_stream_sends_only_new_lines_and_masks_from_the_earlier_ones() -> None:
+async def test_a_container_stream_in_pieces_sends_each_new_line_once() -> None:
     got: list = []
     asked: list = []
-    earlier = ["2000-01-01T00:00:00.100000001Z old", f"2000-01-01T00:00:01.1Z {_BEGIN}"]
-    later = [f"2999-01-01T00:00:00.1Z {_BODY}", f"2999-01-01T00:00:00.2Z {_END}", "2999-01-01T00:00:00.3Z next"]
+    lines = [
+        "2026-12-31T23:59:59.100000001Z old",
+        f"2026-12-31T23:59:59.2Z {_BEGIN}",
+        f"2027-01-01T00:00:05.1Z {_BODY}",
+        f"2027-01-01T00:00:05.2Z {_END}",
+        "2027-01-01T00:00:05.3Z written before this attach",
+        "unstamped line",
+    ]
 
     class _Stream(list):
         def close(self) -> None:
@@ -162,18 +170,78 @@ async def test_one_container_stream_sends_only_new_lines_and_masks_from_the_earl
 
         def logs(self, **options):
             asked.append(options)
-            return _Stream(f"{line}\n".encode() for line in earlier + later + ["unstamped line"])
+            whole = "".join(f"{line}\n" for line in lines).encode()
+            first_two = whole.index(b"\n", whole.index(b"\n") + 1) + 1
+            return _Stream([whole[:first_two], *(bytes([byte]) for byte in whole[first_two:])])
 
     streams = _ContainerStreams(lambda message, *_rest: got.append(message))
-    await asyncio.to_thread(streams._follow, _Container(), asyncio.get_running_loop(), threading.Event())
+    streams._started = datetime(2027, 1, 1, tzinfo=timezone.utc)
+    loop = asyncio.get_running_loop()
+    await asyncio.to_thread(streams._follow, _Container(), loop, threading.Event())
 
-    assert got == ["next", "line"]
-    assert len(asked) == 1 and asked[0]["follow"] and asked[0]["tail"] > 0
+    assert got == ["written before this attach", "unstamped line"]
+    assert asked[0]["follow"] and asked[0]["tail"] > 0
+
+    got.clear()
+    lines[-1] = "2027-01-01T00:00:06Z after a restart of the container"
+    await asyncio.to_thread(streams._follow, _Container(), loop, threading.Event())
+
+    assert got == ["after a restart of the container"]
+
+
+async def test_key_lines_after_another_writers_line_stay_masked(tmp_path) -> None:
+    other = "2027-01-01 12:00:00 - other - INFO - tick"
+    written = "\n".join((_BEGIN, _BODY, other, _BODY, _BODY, _LAST, _END, "done", "next", ""))
+
+    lines = await asyncio.to_thread(_after_start, tmp_path, "", written)
+
+    assert lines == [_MASKED, other, "done", "next"]
+
+
+async def test_key_lines_after_an_empty_json_message_stay_masked(tmp_path) -> None:
+    messages = (_BEGIN, "Proc-Type: 4,ENCRYPTED", "", _BODY, _BODY, _END)
+    written = "".join(json.dumps({"message": message}) + "\n" for message in messages) + "next\n"
+
+    lines = await asyncio.to_thread(_after_start, tmp_path, "", written)
+
+    assert _BODY not in " ".join(lines) and json.dumps({"message": ""}) in lines and lines[-1] == "next"
+
+
+async def test_ordinary_lines_after_an_interrupted_block_are_forwarded(tmp_path) -> None:
+    ordinary = [
+        "commit " + "0a1b2c3d" * 5 + " merged",
+        "0a1b2c3d" * 5,
+        "/srv/data/services/log/forwarding/workers/python3/queue/handlers",
+        "the digest is " + _BODY,
+    ]
+    written = "\n".join((_BEGIN, "tick", *ordinary, ""))
+
+    lines = await asyncio.to_thread(_after_start, tmp_path, "", written)
+
+    assert lines == [_MASKED, "tick", *ordinary]
+
+
+async def test_the_watch_after_an_interrupted_block_ends_after_200_lines(tmp_path) -> None:
+    written = "\n".join((_BEGIN, "tick", *["tick"] * 199, _BODY, _BODY, ""))
+
+    lines = await asyncio.to_thread(_after_start, tmp_path, "", written)
+
+    assert lines.count(_BODY) == 1 and lines[-1] == _BODY
 
 
 @pytest.mark.parametrize(
     ("line", "level"),
-    [("x - INFO - the critical path", "Information"), ("x - CRITICAL - disk gone", "Fatal")],
+    [
+        ("x - INFO - the critical path", "Information"),
+        ("x - CRITICAL - disk gone", "Fatal"),
+        ("INFO loaded 3 critical alert rules", "Information"),
+        ("Backup FAILED, rerun with LOG_LEVEL=DEBUG", "Error"),
+        ("2027-01-01 12:00:00,123 - a.b - WARNING - an error ahead", "Warning"),
+        ("[2027-01-01 12:00:00 +0000] [123] [INFO] failed logins: 0", "Information"),
+        ("INFO:     failed logins: 0", "Information"),
+        ("INFO 2027-01-01 12:00:00 failed logins: 0", "Information"),
+        ("1:M 01 Jan 2027 12:00:00.000 # WARNING an error ahead", "Warning"),
+    ],
 )
 async def test_the_level_a_line_is_written_with_decides(line: str, level: str) -> None:
     assert parse_log_line(line)[1] == level

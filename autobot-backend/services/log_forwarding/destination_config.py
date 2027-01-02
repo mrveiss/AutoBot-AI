@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from dataclasses import asdict, dataclass, field, fields
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit, urlunsplit
 
 from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER, redact_url_userinfo
@@ -44,14 +44,37 @@ _FATAL_WORDS = re.compile(
 )
 
 
-#: A level name in capitals, as log formats write a line's own level.
-_WRITTEN_LEVEL = re.compile(r"(?<![\w-])(%s)(?![\w-])" % "|".join(name.upper() for name in _LEVEL_ALIASES))
+#: A level name in capitals, bare or in brackets, as a log line's prefix holds it.
+_WRITTEN_LEVEL = re.compile(
+    r"\[?(%s)(?![\w-])\]?(?::(?:[\w.]{1,64}:)?)?[ \t]{0,16}" % "|".join(name.upper() for name in _LEVEL_ALIASES)
+)
+#: One other part of a log line's prefix. Each is bounded, so a long line costs no more than its length.
+_PREFIX_PART = re.compile(
+    r"(?:(?:\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}:\d{2})?"
+    r"|\d{1,2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2}|\d{2}:\d{2}:\d{2})"
+    r"(?:[.,]\d{1,9})?(?:Z|[+-]\d{2}:?\d{2})?"  # a time
+    r"|\[[^\[\]]{0,64}\]"  # something in brackets
+    r"|\d{1,10}:[XCSM](?= )|[*#](?= )"  # Redis: process and role, then its mark
+    r"|[\w.-]{1,64}(?= {1,8}[-|] )"  # a logger's or container's name ahead of a separator
+    r"|[-|](?=[ \t]|$))[ \t]{0,16}"
+)
+
+
+def read_log_prefix(line: str) -> Tuple[str, str]:
+    """(the level name written in the line's prefix, "" when none; what follows the prefix)."""
+    level, at = "", 0
+    while True:
+        if not level and (found := _WRITTEN_LEVEL.match(line, at)):
+            level = found.group(1)
+        elif not (found := _PREFIX_PART.match(line, at)):
+            return level, line[at:]
+        at = found.end()
 
 
 def level_in_text(line: str) -> str:
-    """The level of a plain text line: the first one written in capitals, else by the words in it."""
-    if written := _WRITTEN_LEVEL.search(line):
-        return _LEVEL_ALIASES[written.group(1).lower()]
+    """The level of a plain text line: the one its prefix names, else by the words in it."""
+    if written := read_log_prefix(line)[0]:
+        return _LEVEL_ALIASES[written.lower()]
     if _FATAL_WORDS.search(line):
         return "Fatal"
     upper = line.upper()

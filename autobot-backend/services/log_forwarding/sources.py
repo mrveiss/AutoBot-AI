@@ -14,7 +14,7 @@ import re
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, BinaryIO, Callable, Dict, List, Optional, Tuple
+from typing import Any, BinaryIO, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 
 from autobot_shared.log_dir import resolve_logs_dir
 from autobot_shared.logging_manager import get_logger
@@ -38,7 +38,7 @@ _CONTAINER_WORDS = ("redis", "seq", "playwright", "npu", "ai-stack")
 _POLL_S = 0.2
 _CHUNK_BYTES = 65536
 _RESCAN_S = TimingConstants.SHORT_TIMEOUT  # how often containers started since are looked for
-_LOOKBACK_LINES = 1000  # of a container's earlier output, read first, for the key mask only
+_LOOKBACK_LINES = 1000  # of a container's earlier output, read again at each attach
 
 #: message, level, source, properties
 Emit = Callable[[str, str, str, Dict[str, Any]], None]
@@ -66,13 +66,41 @@ def parse_log_line(line: str) -> Tuple[str, str, Dict[str, Any]]:
     return line, level_in_text(line), {}
 
 
-def _written_before(stamp: bytes, moment: datetime) -> bool:
-    """Whether a Docker log stamp (RFC 3339, nanoseconds) is before ``moment``; one not understood is not."""
+def _stamped(line: bytes) -> Tuple[Optional[datetime], bytes]:
+    """(time, text) of a Docker log line; without a time stamp in front, all of it is the text."""
+    word, _, text = line.partition(b" ")
     try:
-        text = re.sub(r"(\.\d{6})\d+", r"\1", stamp.decode("ascii")).replace("Z", "+00:00")
-        return datetime.fromisoformat(text) < moment
-    except (ValueError, TypeError):
-        return False
+        written = re.sub(r"(\.\d{6})\d+", r"\1", word.decode("ascii")).replace("Z", "+00:00")
+        moment = datetime.fromisoformat(written)
+    except ValueError:
+        return None, line
+    return (moment, text) if moment.tzinfo else (None, line)
+
+
+def _whole_lines(pieces: Iterable[bytes], mask: PrivateKeyMask) -> Iterator[bytes]:
+    """The lines of a stream that may give them in pieces (a container with a terminal does).
+
+    An over-long one is given up to the limit; ``mask`` only follows the rest of it.
+    """
+    held, dropping = bytearray(), False
+    for piece in pieces:
+        while piece:
+            head, newline, piece = piece.partition(b"\n")
+            if dropping:
+                mask.skim(head.decode("utf-8", errors="replace"))
+                if newline:
+                    dropping = False
+                    mask.end_line()
+                continue
+            held += head
+            if newline or len(held) > MAX_LINE_BYTES:
+                yield bytes(held)
+                if not newline:
+                    mask.skim(held[-MARKER_OVERLAP:].decode("utf-8", errors="replace"))
+                    dropping = True
+                held.clear()
+    if held:
+        yield bytes(held)
 
 
 class FileTail:
@@ -163,6 +191,8 @@ class _ContainerStreams:
         self._stopping = threading.Event()
         self._scanner: Optional[asyncio.Task] = None
         self._unreachable_told = False
+        self._started = datetime.now(timezone.utc)  # lines written before forwarding started are not sent
+        self._seen: Dict[str, datetime] = {}  # container id -> the latest time stamp read from it
 
     def _find(self) -> list:
         try:
@@ -197,7 +227,8 @@ class _ContainerStreams:
 
     def _follow(self, container: Any, loop: asyncio.AbstractEventLoop, stopping: threading.Event) -> None:
         try:
-            mask, attached = PrivateKeyMask(), datetime.now(timezone.utc)
+            mask, seen = PrivateKeyMask(), self._seen
+            after = seen.get(container.id, self._started)  # what is not later was sent, or is too old
             # One stream for what was there and what follows, so that nothing falls between the two.
             stream = container.logs(stream=True, follow=True, timestamps=True, tail=_LOOKBACK_LINES)
             if not stopping.is_set():
@@ -205,13 +236,15 @@ class _ContainerStreams:
             if stopping.is_set():  # stopped while the stream was opening
                 stream.close()
                 return
-            for raw in stream:
+            for raw in _whole_lines(stream, mask):
                 if stopping.is_set():
                     break
                 try:
-                    stamp, _, text = raw.strip().partition(b" ")
+                    stamp, text = _stamped(raw.strip())
+                    if stamp:
+                        seen[container.id] = max(stamp, seen.get(container.id, stamp))
                     # An earlier line goes through the mask and is not sent.
-                    if (message := _guarded(text, mask)) and not _written_before(stamp, attached):
+                    if (message := _guarded(text, mask)) and (stamp is None or stamp > after):
                         self._hand_over(container, message, loop, stopping)
                 except Exception as exc:
                     logger.warning("Log forwarding skipped a container line: %s", describe_failure(exc))
@@ -233,7 +266,7 @@ class _ContainerStreams:
 
     async def start(self) -> None:
         self._stopping = threading.Event()  # each start has its own, so an old thread stays stopped
-        self._followed = {}
+        self._followed, self._seen, self._started = {}, {}, datetime.now(timezone.utc)
         self._scanner = asyncio.create_task(self._scan(self._stopping))
 
     async def stop(self) -> None:
