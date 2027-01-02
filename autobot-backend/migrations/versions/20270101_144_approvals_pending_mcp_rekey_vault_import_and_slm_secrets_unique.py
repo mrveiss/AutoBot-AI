@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""One PENDING proposal each: MCP token re-key, credential vault import, the two SLM secret actions (#17038).
+"""One PENDING proposal each: MCP token re-key, credential vault import, the SLM secret actions (#17038).
 
 The propose routes read for an open proposal and then create one, so two requests can both create. A partial unique
 index makes the second insert fail, and the route then answers with the winner:
@@ -10,7 +10,8 @@ index makes the second insert fail, and the route then answers with the winner:
 - ``mcp_tokens_rekey`` (#22818) and ``connector_vault_import`` (#22646) cover everything they are about and carry a
   ``scope`` marker with one value, so one proposal may be pending per action;
 - ``slm_secret_vault_migrate`` and ``slm_secret_remote_copy_remove`` (#22655) carry the digest of their key names in
-  ``node_id``, so one may be pending per action and key set, and another key set still gets its own.
+  ``node_id``, so one may be pending per action and key set, and another key set still gets its own;
+- ``slm_sso_config_reseal`` (#22655) names the root key it re-seals under in ``node_id``: one per root key.
 
 Chain: descends from ``20270101_143``. A single head is required, so this one is re-parented if another revision
 lands first.
@@ -48,6 +49,7 @@ _INDEXES = (
         "slm_secret_remote_copy_remove",  # pragma: allowlist secret
         ("(context ->> 'node_id')",),
     ),
+    ("uq_approvals_pending_slm_sso_config_reseal", "slm_sso_config_reseal", ("(context ->> 'node_id')",)),
 )
 
 

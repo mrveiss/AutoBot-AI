@@ -2,13 +2,20 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Revision 20270101_144: one pending proposal per target for four actions (#22818, #22646, #22655)."""
+"""Revision 20270101_144: one pending proposal per target for five actions (#22818, #22646, #22655)."""
 
 import pytest
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
 
-from autobot_shared.slm_credential_actions import SLM_SECRET_MIGRATE, SLM_SECRET_REMOTE_COPY_REMOVE, batch_id
+from autobot_shared.slm_credential_actions import (
+    ACTIONS,
+    SLM_SECRET_MIGRATE,
+    SLM_SECRET_REMOTE_COPY_REMOVE,
+    SLM_SSO_CONFIG_RESEAL,
+    batch_id,
+    sso_reseal_subject,
+)
 from migrations.baseline import INDEX_MARKERS
 from migrations.pending_unique import pending_where
 from models import approval as model
@@ -26,6 +33,7 @@ from testkit.pending_index_upgrade import (
 
 _NAME = "20270101_144_approvals_pending_mcp_rekey_vault_import_and_slm_secrets_unique.py"
 _MIGRATE, _REMOVE = SLM_SECRET_MIGRATE.name, SLM_SECRET_REMOTE_COPY_REMOVE.name
+_RESEAL = SLM_SSO_CONFIG_RESEAL.name
 _ONE_SET, _OTHER_SET = {"node_id": batch_id(["a", "b"])}, {"node_id": batch_id(["a", "c"])}
 _IMPORT_ALL = {SCOPE_KEY: SCOPE}
 #: (the model's index name, its predicate, the action, the context key it is unique on)
@@ -34,11 +42,13 @@ _DECLARED = (
     (model.PENDING_CONNECTOR_VAULT_IMPORT_INDEX, model.PENDING_CONNECTOR_VAULT_IMPORT_WHERE, VAULT_IMPORT, SCOPE_KEY),
     (model.PENDING_SLM_SECRET_MIGRATE_INDEX, model.PENDING_SLM_SECRET_MIGRATE_WHERE, _MIGRATE, "node_id"),
     (model.PENDING_SLM_REMOTE_COPY_INDEX, model.PENDING_SLM_REMOTE_COPY_WHERE, _REMOVE, "node_id"),
+    (model.PENDING_SLM_SSO_RESEAL_INDEX, model.PENDING_SLM_SSO_RESEAL_WHERE, _RESEAL, "node_id"),
 )
 _TARGETS = [
     (model.PENDING_CONNECTOR_VAULT_IMPORT_INDEX, VAULT_IMPORT, _IMPORT_ALL),
     (model.PENDING_SLM_SECRET_MIGRATE_INDEX, _MIGRATE, _ONE_SET),
     (model.PENDING_SLM_REMOTE_COPY_INDEX, _REMOVE, _ONE_SET),
+    (model.PENDING_SLM_SSO_RESEAL_INDEX, _RESEAL, {"node_id": sso_reseal_subject("key-1")}),
 ]
 
 
@@ -69,6 +79,11 @@ def test_the_model_declares_what_the_migration_builds() -> None:
     for index, where, action, key in _DECLARED:
         assert where == pending_where(action)
         assert _index_expression(index) == f"context ->> '{key}'"
+
+
+def test_every_action_an_slm_proposes_has_its_index() -> None:
+    predicates = {str(i.dialect_options["postgresql"]["where"]) for i in model.Approval.__table__.indexes if i.unique}
+    assert {pending_where(action) for action in ACTIONS} <= predicates
 
 
 @pytest.mark.parametrize("index, action, target", _TARGETS)

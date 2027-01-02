@@ -470,3 +470,13 @@ Index(
     unique=True,
     postgresql_where=text(PENDING_SLM_REMOTE_COPY_WHERE),
 ).ddl_if(dialect="postgresql")
+
+#: One PENDING re-seal of the SLM's SSO credentials per root key (#22655): ``node_id`` names the key.
+PENDING_SLM_SSO_RESEAL_INDEX = "uq_approvals_pending_slm_sso_config_reseal"
+PENDING_SLM_SSO_RESEAL_WHERE = "status = 'pending' AND context ->> 'action' = 'slm_sso_config_reseal'"
+Index(
+    PENDING_SLM_SSO_RESEAL_INDEX,
+    Approval.context["node_id"].astext,
+    unique=True,
+    postgresql_where=text(PENDING_SLM_SSO_RESEAL_WHERE),
+).ddl_if(dialect="postgresql")
