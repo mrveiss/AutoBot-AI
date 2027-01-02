@@ -19,7 +19,7 @@ import prompt_reload
 from api.system import reload_prompts
 from autobot_shared.eventually import eventually
 from initialization import lifespan
-from tests.helpers._fake_pubsub_redis import FakeRedis
+from tests.helpers._fake_pubsub_redis import FakePubSub, FakeRedis
 
 
 @pytest.fixture
@@ -89,13 +89,29 @@ async def test_without_a_listener_the_other_workers_are_not_claimed(prompts, red
 
 
 @pytest.mark.asyncio
-async def test_a_silent_worker_fails_the_call(prompts, listener, redis, monkeypatch):
+async def test_a_silent_worker_fails_the_call_and_the_log_counts_it(prompts, listener, redis, monkeypatch, caplog):
     monkeypatch.setattr(prompt_reload, "PROMPT_RELOAD_ACK_TIMEOUT_SECONDS", 0.05)
     await redis.pubsub().subscribe(prompt_reload.RELOAD_CHANNEL)  # listening, but never answers
 
     answer = await reload_prompts(admin_check=True)
 
     assert answer.status_code == 503
+    assert "1 of 2 workers acked in time" in caplog.text
+    assert not [record for record in caplog.records if record.exc_info], "a late worker is no error with a traceback"
+
+
+@pytest.mark.asyncio
+async def test_a_failure_while_closing_keeps_a_confirmed_reload(prompts, listener, redis, monkeypatch):
+    class _FailsToClose(FakePubSub):
+        async def aclose(self):
+            await super().aclose()
+            raise ConnectionError("close failed")
+
+    monkeypatch.setattr(redis, "pubsub", lambda: _FailsToClose(redis))
+
+    answer = await reload_prompts(admin_check=True)
+
+    assert answer["status"] == "success"
 
 
 @pytest.mark.asyncio
@@ -108,14 +124,15 @@ async def test_without_redis_the_other_workers_are_not_claimed(prompts, monkeypa
 
 
 @pytest.mark.asyncio
-async def test_a_second_worker_that_fails_to_reload_fails_the_call(prompts, listener, redis):
+@pytest.mark.parametrize("ok", [False, "false"], ids=["failed", "not-a-yes"])
+async def test_a_second_worker_that_fails_to_reload_fails_the_call(prompts, listener, redis, ok):
     other = redis.pubsub()
     await other.subscribe(prompt_reload.RELOAD_CHANNEL)
 
     async def _refuse():
         async for message in other.listen():
             request_id = json.loads(message["data"])["request_id"]
-            await redis.publish(prompt_reload.ACK_PREFIX + request_id, json.dumps({"ok": False}))
+            await redis.publish(prompt_reload.ACK_PREFIX + request_id, json.dumps({"ok": ok}))
 
     refusing = asyncio.create_task(_refuse())
     try:

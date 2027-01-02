@@ -30,7 +30,7 @@ from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
-from autobot_shared.worker_ask import ask_every_worker, close_subscription
+from autobot_shared.worker_ask import LISTENER_FIELD, ask_every_worker, close_subscription
 
 logger = get_logger(__name__)
 
@@ -63,6 +63,7 @@ def _decode(raw: Any) -> dict:
 
 async def _serve(pubsub: Any, redis: Any, session_id: str, on_cancel: LocalCancel) -> None:
     """Handle cancels published for *session_id* until cancelled."""
+    listener = uuid.uuid4().hex  # not the worker's id: two turns of one session can run here
     async for message in pubsub.listen():
         if message.get("type") != "message":
             continue
@@ -70,7 +71,7 @@ async def _serve(pubsub: Any, redis: Any, session_id: str, on_cancel: LocalCance
             request = _decode(message["data"])
             own = request["origin"] == WORKER_ID
             cancelled = 0 if own else await on_cancel(session_id, request["reason"])
-            ack = json.dumps({"worker": WORKER_ID, "cancelled": cancelled})
+            ack = json.dumps({"worker": WORKER_ID, LISTENER_FIELD: listener, "cancelled": cancelled})
             await redis.publish(ACK_PREFIX + request["request_id"], ack)
         except Exception as exc:  # noqa: BLE001 - one bad message must not end the listener
             logger.warning("turn-cancel request for session %s failed: %s", session_id, exc)
@@ -100,7 +101,7 @@ async def listening(session_id: str, on_cancel: LocalCancel) -> AsyncIterator[No
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
         if pubsub is not None:
-            await close_subscription(pubsub, channel, "turn-cancel")
+            await close_subscription(pubsub, "turn-cancel")
 
 
 async def _publish_and_collect(session_id: str, reason: str, origin: str) -> tuple[int, bool]:
@@ -109,11 +110,12 @@ async def _publish_and_collect(session_id: str, reason: str, origin: str) -> tup
         CHANNEL_PREFIX + session_id,
         ACK_PREFIX,
         {"origin": origin, "reason": reason},
+        read=lambda ack: int(ack["cancelled"]),
         timeout=CHAT_TURN_CANCEL_ACK_TIMEOUT_SECONDS,
         what="turn-cancel",
     )
     # No listener is a confirmed nothing; no Redis is not.
-    return sum(int(ack["cancelled"]) for ack in replies.answers), replies.all_answered
+    return sum(replies.answers), replies.all_answered
 
 
 async def request_cancel(

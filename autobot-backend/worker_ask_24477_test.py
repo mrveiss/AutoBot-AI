@@ -6,13 +6,11 @@
 
 import asyncio
 import json
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 
 from autobot_shared.eventually import eventually
-from autobot_shared.worker_ask import WorkerReplies, ask_every_worker, close_subscription
+from autobot_shared.worker_ask import LISTENER_FIELD, WorkerReplies, ask_every_worker
 from tests.helpers._fake_pubsub_redis import FakePubSub, FakeRedis
 
 _CHANNEL = "test:ask"
@@ -22,6 +20,8 @@ _REPLY = "test:ask-ack:"
 class _PubSub(FakePubSub):
     """Like redis-py, the asker's subscription yields a confirmation before any message."""
 
+    _closing = False
+
     async def subscribe(self, channel):
         await super().subscribe(channel)
         if channel.startswith(_REPLY):
@@ -29,13 +29,24 @@ class _PubSub(FakePubSub):
             if self._redis.fail_subscribe:
                 raise ConnectionError("subscribe failed")
 
+    async def unsubscribe(self, channel):
+        if not self._closing:
+            await asyncio.Event().wait()  # as redis-py waits for a reconnect while Redis is away
+        await super().unsubscribe(channel)
+
+    async def aclose(self):
+        self._closing = True  # the stand-in's way to drop its channels
+        await super().aclose()
+        if self._redis.fail_close:
+            raise ConnectionError("close failed")
+
 
 class _Redis(FakeRedis):
     """Records who listened for the answers when the request went out."""
 
-    def __init__(self, *, fail_subscribe=False, fail_publish=False):
+    def __init__(self, *, fail_subscribe=False, fail_publish=False, fail_close=False):
         super().__init__()
-        self.fail_subscribe, self.fail_publish = fail_subscribe, fail_publish
+        self.fail_subscribe, self.fail_publish, self.fail_close = fail_subscribe, fail_publish, fail_close
         self.heard_at_publish: list[int] = []
 
     def pubsub(self):
@@ -49,8 +60,8 @@ class _Redis(FakeRedis):
         return await super().publish(channel, data)
 
 
-async def _worker(redis, answer):
-    """A listening worker: answers each request with *answer*, or stays silent when it is None."""
+async def _worker(redis, answer, times):
+    """A listening worker: answers each request *times* times with *answer*, or stays silent when it is None."""
     pubsub = redis.pubsub()
     await pubsub.subscribe(_CHANNEL)
 
@@ -59,15 +70,17 @@ async def _worker(redis, answer):
             request = json.loads(message["data"])
             if answer is not None:
                 reply = {**answer, "asked": request}
-                await redis.publish(_REPLY + request["request_id"], json.dumps(reply))
+                for _ in range(times):
+                    await redis.publish(_REPLY + request["request_id"], json.dumps(reply))
 
     return asyncio.create_task(_serve())
 
 
-async def _ask(redis, answers, timeout=5.0):
-    tasks = [await _worker(redis, answer) for answer in answers]
+async def _ask(redis, answers, timeout=5.0, *, fields=None, read=lambda answer: answer, times=1):
+    tasks = [await _worker(redis, answer, times) for answer in answers]
+    fields = fields or {"origin": "a"}
     try:
-        return await ask_every_worker(redis, _CHANNEL, _REPLY, {"origin": "a"}, timeout=timeout, what="test")
+        return await ask_every_worker(redis, _CHANNEL, _REPLY, fields, read=read, timeout=timeout, what="test")
     finally:
         for task in tasks:
             task.cancel()
@@ -105,7 +118,7 @@ async def test_nobody_listening_is_told_apart_from_an_answer():
 
 @pytest.mark.asyncio
 async def test_without_redis_nothing_was_asked():
-    replies = await ask_every_worker(None, _CHANNEL, _REPLY, {}, timeout=5.0, what="test")
+    replies = await ask_every_worker(None, _CHANNEL, _REPLY, {}, read=dict, timeout=5.0, what="test")
 
     assert replies == WorkerReplies((), None) and not replies.all_answered
 
@@ -134,7 +147,7 @@ async def test_an_answer_that_is_not_json_is_raised_and_leaves_no_listener():
     task = asyncio.create_task(_answer())
     try:
         with pytest.raises(json.JSONDecodeError):
-            await ask_every_worker(redis, _CHANNEL, _REPLY, {}, timeout=5.0, what="test")
+            await ask_every_worker(redis, _CHANNEL, _REPLY, {}, read=dict, timeout=5.0, what="test")
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
@@ -146,7 +159,7 @@ async def test_an_answer_that_is_not_json_is_raised_and_leaves_no_listener():
 async def test_a_cancelled_ask_leaves_no_listener():
     redis = _Redis()
     await redis.pubsub().subscribe(_CHANNEL)  # listening, never answers
-    asking = asyncio.create_task(ask_every_worker(redis, _CHANNEL, _REPLY, {}, timeout=60.0, what="test"))
+    asking = asyncio.create_task(ask_every_worker(redis, _CHANNEL, _REPLY, {}, read=dict, timeout=60.0, what="test"))
     await eventually(lambda: redis.heard_at_publish == [1], watch=asking)
 
     asking.cancel()
@@ -157,10 +170,41 @@ async def test_a_cancelled_ask_leaves_no_listener():
 
 
 @pytest.mark.asyncio
-async def test_a_cancel_during_unsubscribe_still_closes():
-    pubsub = SimpleNamespace(unsubscribe=AsyncMock(side_effect=asyncio.CancelledError), aclose=AsyncMock())
+async def test_an_answer_that_arrives_twice_does_not_stand_in_for_a_silent_worker():
+    replies = await _ask(_Redis(), [{"n": 1, LISTENER_FIELD: "one"}, None], timeout=0.05, times=2)
 
-    with pytest.raises(asyncio.CancelledError):
-        await close_subscription(pubsub, "channel", "test")
+    assert replies.listening == 2 and [a["n"] for a in replies.answers] == [1]
+    assert not replies.all_answered
 
-    pubsub.aclose.assert_awaited_once()
+
+@pytest.mark.asyncio
+async def test_two_subscriptions_are_two_answers():
+    replies = await _ask(_Redis(), [{"n": 1, LISTENER_FIELD: "one"}, {"n": 1, LISTENER_FIELD: "two"}], times=2)
+
+    assert replies.all_answered and len(replies.answers) == 2
+
+
+@pytest.mark.asyncio
+async def test_an_answer_the_caller_cannot_read_is_raised_without_waiting_for_the_others():
+    redis = _Redis()
+
+    async with asyncio.timeout(5):
+        with pytest.raises(KeyError):
+            await _ask(redis, [{"n": 1}, None], timeout=60.0, read=lambda answer: answer["cancelled"])
+
+    assert redis.listeners(_REPLY) == 0
+
+
+@pytest.mark.asyncio
+async def test_a_field_of_the_caller_does_not_replace_the_request_id():
+    replies = await _ask(_Redis(), [{"n": 1}], timeout=0.5, fields={"request_id": "other"})
+
+    assert replies.all_answered
+
+
+@pytest.mark.asyncio
+async def test_closing_sends_no_further_command_and_its_failure_keeps_the_answers():
+    async with asyncio.timeout(5):  # the stand-in's unsubscribe never ends by itself
+        replies = await _ask(_Redis(fail_close=True), [{"n": 1}])
+
+    assert replies.all_answered and [a["n"] for a in replies.answers] == [1]

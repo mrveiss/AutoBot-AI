@@ -41,7 +41,7 @@ from autobot_shared.prompt_files import YAML_PROMPT_EXTENSIONS, is_prompt_file
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_constants import TTL_10_MINUTES
-from autobot_shared.worker_ask import ask_every_worker
+from autobot_shared.worker_ask import LISTENER_FIELD, ask_every_worker
 
 logger = get_logger(__name__)
 
@@ -145,11 +145,12 @@ async def _ask_the_others() -> bool:
         RELOAD_CHANNEL,
         ACK_PREFIX,
         {"origin": WORKER_ID},
+        read=lambda answer: answer["ok"] is True,
         timeout=PROMPT_RELOAD_ACK_TIMEOUT_SECONDS,
         what="prompt reload",
     )
     # Nobody listening means not even this worker is, so the others cannot be known.
-    return bool(replies.listening) and replies.all_answered and all(answer["ok"] for answer in replies.answers)
+    return bool(replies.listening) and replies.all_answered and all(replies.answers)
 
 
 async def reload_in_all_workers() -> ReloadOutcome:
@@ -164,11 +165,11 @@ async def reload_in_all_workers() -> ReloadOutcome:
     return ReloadOutcome(True, 200, "Prompts reloaded successfully") if confirmed else _UNCONFIRMED
 
 
-async def _answer(redis: Any, data: Any) -> None:
-    """Reload for one request, unless it is our own, and publish the result."""
+async def _answer(redis: Any, data: Any, listener: str) -> None:
+    """Reload for one request, unless it is our own, and publish the result as subscription *listener*."""
     request = json.loads(decode_redis_value(data))
     ok = True if request["origin"] == WORKER_ID else await reload_this_process()
-    await redis.publish(ACK_PREFIX + request["request_id"], json.dumps({"ok": ok}))
+    await redis.publish(ACK_PREFIX + request["request_id"], json.dumps({"ok": ok, LISTENER_FIELD: listener}))
 
 
 class _Outage:
@@ -224,7 +225,7 @@ class _CatchUp:
 
 async def _listen(redis: Any, outage: _Outage, catch_up: _CatchUp) -> None:
     """Answer reload requests until the subscription ends; one bad request does not end it."""
-    pubsub = redis.pubsub()
+    pubsub, listener = redis.pubsub(), uuid.uuid4().hex
     try:
         await pubsub.subscribe(RELOAD_CHANNEL)
         if outage.over():
@@ -240,7 +241,7 @@ async def _listen(redis: Any, outage: _Outage, catch_up: _CatchUp) -> None:
             if message.get("type") != "message":
                 continue
             try:
-                await _answer(redis, message["data"])
+                await _answer(redis, message["data"], listener)
             except Exception:
                 logger.warning("A prompt reload request could not be answered", exc_info=True)
     finally:
