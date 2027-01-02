@@ -97,6 +97,7 @@ class WorkflowDemo:
         logger.info("🔍 Testing Backend Connectivity")
         logger.info("-" * 40)
 
+        # raw-session: short one-shot demo; a pool gains nothing and would need closing
         async with aiohttp.ClientSession() as session:
             try:
                 async with session.get(f"{self.base_url}/api/hello") as response:
@@ -131,6 +132,7 @@ class WorkflowDemo:
         logger.info(f"   Expected: {scenario['expected']}")
         logger.info("   " + "-" * 60)
 
+        # raw-session: short one-shot demo; a pool gains nothing and would need closing
         async with aiohttp.ClientSession() as session:
             try:
                 # Execute workflow
@@ -264,6 +266,7 @@ class WorkflowDemo:
         logger.info(f'Request: "{request_text}"')
         logger.info("-" * 50)
 
+        # raw-session: short one-shot demo; a pool gains nothing and would need closing
         async with aiohttp.ClientSession() as session:
             try:
                 workflow_request = {
