@@ -29,7 +29,3 @@ frontend:autobot-frontend/src/views/DesktopView.vue
 frontend:autobot-frontend/src/views/SlmNoVncView.vue
 frontend:autobot-frontend/src/views/slm/ThemeManagerView.vue
 frontend:autobot-slm-frontend/src/components/DeploymentLogViewer.vue
-frontend:autobot-slm-frontend/src/components/DeploymentWizard.vue
-frontend:autobot-slm-frontend/src/components/fleet/FleetToolsTab.vue
-frontend:autobot-slm-frontend/src/composables/useFleetHealth.ts
-frontend:autobot-slm-frontend/src/composables/useNodeHealth.ts

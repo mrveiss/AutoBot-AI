@@ -595,29 +595,14 @@ class SystemValidator:
         return selected_model
 
     async def _validate_performance_tracking(self, component: str, optimizer, model_name: str) -> None:
-        """Validate performance tracking (Issue #333 - extracted helper)."""
-        try:
-            await optimizer.track_model_performance(
-                model_name=model_name,
-                response_time=2.5,
-                response_tokens=150,
-                success=True,
-            )
-            self._add_result(
-                component,
-                "Performance Tracking",
-                ValidationSeverity.SUCCESS,
-                True,
-                "Model performance tracking working",
-            )
-        except Exception as e:
-            self._add_result(
-                component,
-                "Performance Tracking",
-                ValidationSeverity.WARNING,
-                False,
-                f"Performance tracking error: {str(e)}",
-            )
+        """Record nothing: a made-up measurement would change which model is picked (#24407)."""
+        self._add_result(
+            component,
+            "Performance Tracking",
+            ValidationSeverity.INFO,
+            True,
+            "Not exercised: a test measurement would enter the model ranking data",
+        )
 
     async def _validate_optimization_suggestions(self, component: str, optimizer) -> None:
         """Validate optimization suggestions (Issue #333 - extracted helper)."""
@@ -1037,7 +1022,7 @@ class SystemValidator:
 
         try:
             from utils.model_optimizer import (
-                TaskComplexity,
+                ModelCapabilityTier,
                 TaskRequest,
                 get_model_optimizer,
             )
@@ -1053,7 +1038,7 @@ class SystemValidator:
                 return self._get_component_results(component)
 
             # Test 3: Task complexity analysis (uses helper)
-            self._validate_complexity_analysis(component, optimizer, TaskComplexity, TaskRequest)
+            self._validate_complexity_analysis(component, optimizer, ModelCapabilityTier, TaskRequest)
 
             # Test 4: Model selection (uses helper)
             selected_model = await self._validate_model_selection(component, optimizer, TaskRequest)

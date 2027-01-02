@@ -64,6 +64,7 @@ signal to split them out rather than to keep widening this module.
 
 from typing import Any, Dict, List
 
+from autobot_shared.message_content import content_text
 from autobot_shared.ssot_constants import CategoryDefaults
 from type_defs.common import MessageTypes
 
@@ -116,27 +117,6 @@ def message_type(message: Dict[str, Any], default: str = "default") -> str:
     return str(message.get("messageType") or message.get("type") or default)
 
 
-def _resolved_body(value: Any) -> str:
-    """One key's value as a string: joined part-list, plain string, or ``""``.
-
-    Anything that is neither (``None``, ``0``, ``False``, a stray dict) resolves
-    to ``""`` rather than being ``str()``-ed, which would put the literal
-    ``"False"`` in front of the model.
-
-    ``isinstance(part.get("text"), str)`` is load-bearing, not defensive: a part
-    with ``text: None`` is a shape providers genuinely emit, and it 500'd the
-    live chat path once (#14065). Lifted from the version that survived that
-    incident rather than re-derived.
-    """
-    if isinstance(value, list):
-        return " ".join(
-            part["text"]
-            for part in value
-            if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str)
-        ).strip()
-    return value if isinstance(value, str) else ""
-
-
 def message_text(message: Dict[str, Any]) -> str:
     """The body, from either schema.
 
@@ -177,7 +157,7 @@ def message_text(message: Dict[str, Any]) -> str:
     chat context builders, the shared-link viewer), not on the overflow token
     path, which was already on these semantics.
     """
-    return _resolved_body(message.get("content")) or _resolved_body(message.get("text"))
+    return content_text(message.get("content")) or content_text(message.get("text"))
 
 
 def llm_role(message: Dict[str, Any], default: str = CategoryDefaults.ROLE_USER) -> str:

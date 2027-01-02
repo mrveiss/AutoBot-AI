@@ -461,7 +461,7 @@ async def test_expiry_and_withdrawal_release_the_facts(tmp_path, world, how):
     _stored(world, f1={"superseded_pending": True})
     service = ApprovalGateService(world.session)
     if how == "expire":
-        await service._expire_if_pending(approval.id)
+        await service.expire_if_pending(approval.id)
     else:
         await service.withdraw(approval.id)
     world.kb.update_fact.assert_awaited_once_with("f1", metadata={"superseded_pending": False}, touch=False)

@@ -197,6 +197,7 @@
       "saveAsDocument": "Save as document",
       "toolOutputToggle": "Show tool output ({count} characters)",
       "tokens": "{count} tokens",
+      "incompleteAnswer": "This answer is incomplete: it stopped before the model finished.",
       "thinking": {
         "badge": "🧠 Extended thinking ({count} tokens)",
         "tooltip": "This response used extended thinking mode to reason through the problem step-by-step"
@@ -1010,7 +1011,9 @@
       "truncated": "\"{filename}\" is long, so only the first {used} of {total} characters were used.",
       "truncated_legacy": "\"{filename}\" is long, so only the start of it was used.",
       "over_budget": "The attached files reached the size limit, so \"{filename}\" was not used.",
-      "over_window": "The conversation is too long for the model's window, so some earlier text may not reach it."
+      "over_window": "The conversation is too long for the model's window, so some earlier text may not reach it.",
+      "screenshot": "The screenshot was not sent to the model. A screenshot goes only to a model that reads images, on this installation or from the selected provider.",
+      "screenshot_unresolved": "The screenshot was not sent to the model, because the address of the model server could not be resolved. Check the address in the settings."
     },
     "header": {
       "voiceControls": "Voice controls",
@@ -1102,10 +1105,10 @@
     },
     "appearanceDesc": "Customize the look and feel of your workspace",
     "voiceDesc": "Configure text-to-speech voice and voice profiles",
-    "languageDesc": "Choose your preferred language for the interface and AI responses",
+    "languageDesc": "Choose your preferred language for the interface and voice conversations",
     "languageTitle": "Language Preferences",
     "languageSelect": "Interface Language",
-    "languageHint": "Select your preferred language. The interface will switch immediately if translations are available. AI responses will also use this language.",
+    "languageHint": "Select your preferred language. The interface switches immediately, and the choice is kept with your account. In voice conversations, except in realtime mode, the assistant is asked to answer in this language. Typed chat follows the language set in the assistant's personality.",
     "languageChanged": "Language updated successfully",
     "languageChangeFailed": "Failed to update language",
     "webResearch": {
@@ -11162,6 +11165,7 @@
         "label": "Name",
         "labelHint": "Name the client that will use the token.",
         "noLabel": "No name",
+        "mintAgain": "Create this token again",
         "scopes": "Access",
         "createdAt": "Created",
         "lastUsed": "Last used",
@@ -11176,7 +11180,7 @@
           "kb": "Search and read the knowledge base",
           "memory": "Look up what AutoBot remembers and how it connects",
           "agents": "List the agents and read summaries of their work",
-          "code": "Read indexed code, only from public sources and sources without an owner"
+          "code": "Read indexed code that you may read, for as long as you are an administrator"
         },
         "noExpiry": "The token does not expire. It works until it is revoked.",
         "create": "Create token",
@@ -11226,6 +11230,10 @@
         "title": "Credential values in old rotated logs",
         "description": "Older backend log lines recorded mapped environment overrides with their values. Approving removes those lines from rotated log files only; the live log is skipped until it rotates. Rotating the credentials stays a manual step. Values are never shown.",
         "files": "In {count} rotated file(s)."
+      },
+      "mcpTokens": {
+        "title": "Older MCP client tokens",
+        "description": "Token secrets are stored as a digest. Approving stores the older tokens that way too. Every token keeps working. Secrets are never shown."
       },
       "secretDuplicates": {
         "title": "Duplicated stored credentials",
@@ -12296,7 +12304,10 @@
     "errors": {
       "fetchExperiments": "Failed to fetch experiments",
       "fetchExperimentStats": "Failed to fetch experiment stats",
-      "fetchOptimizerStatus": "Failed to fetch optimizer status"
+      "fetchOptimizerStatus": "Failed to fetch optimizer status",
+      "decisionClosed": "This request expired or was already decided. The list has been updated.",
+      "decisionRefused": "You are not allowed to decide this request.",
+      "decisionFailed": "Could not record the decision."
     },
     "noHypothesis": "No hypothesis"
   }

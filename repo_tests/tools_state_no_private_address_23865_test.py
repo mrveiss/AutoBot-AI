@@ -31,7 +31,6 @@ _ALLOWED = {
     "analysis/demo_secure_web_research.py": "an address the web research guard must refuse",
     "analysis/test_web_research_security.py": "an address the web research guard must refuse",
     "utilities/test-authentication-security.py": "a made-up client address given to the check",
-    "logging/log_forwarder.py": "the example in an option's help text",
     "generate-env-files.py": "the container network, written to a deployment's .env",
     "hooks/pre-commit-hardcoded-values_test.py": "input for the hardcoded value hook",
 }

@@ -75,8 +75,6 @@ _EXECUTOR = "autobot-backend/services/workflow_automation/executor.py"
 
 #: Sites the name "approval" catches that are not an approval row, or not a column of one.
 NOT_APPROVAL_ROWS = {
-    # SkillApproval, a table of its own
-    ("autobot-backend/api/skills_governance.py", "decide_approval", "status"): 1,
     # an in-memory workflow plan, never stored in an approval table
     (_EXECUTOR, "present_plan_for_approval", "status"): 1,
     (_EXECUTOR, "wait_for_plan_approval", "status"): 1,

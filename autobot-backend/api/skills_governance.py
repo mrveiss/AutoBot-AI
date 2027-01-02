@@ -6,7 +6,7 @@
 
 from typing import Any, Dict, List
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,10 +25,21 @@ from api.schemas_code import (
     SkillsGovernanceConfigResponse,
     SkillsGovernanceUpdateResponse,
 )
+from api.user_management.dependencies import get_db_session
+from api.user_management.human_decider import classify_author_type
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
+from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc
+from services.approval_gate_service import ApprovalGateService
+from skills.approval_rows import (
+    HUB_REQUESTER,
+    find_skill_record,
+    pending_skill_approvals,
+    skill_record_decisions,
+    skill_record_id,
+)
 from skills.db import skills_session_context
 from skills.generator import SkillGenerator
 from skills.models import (
@@ -47,9 +58,10 @@ logger = get_logger(__name__)
 router = APIRouter(dependencies=[Depends(get_current_user)])
 
 _GOVERNANCE_SINGLETON_ID = 1
-_STATUS_PENDING = "pending"
+#: An approved row of the older ``skill_approvals`` table still allows its promotion.
 _STATUS_APPROVED = "approved"
 _STATUS_REJECTED = "rejected"
+_STATUS_PENDING = "pending"
 
 
 async def _get_skill_draft(session: AsyncSession, skill_id: str) -> SkillPackage:
@@ -61,13 +73,28 @@ async def _get_skill_draft(session: AsyncSession, skill_id: str) -> SkillPackage
     return skill
 
 
-async def _get_approval(session: AsyncSession, approval_id: str) -> SkillApproval:
-    """Look up a SkillApproval by id; raise 404 if not found."""
-    result = await session.execute(select(SkillApproval).where(SkillApproval.id == approval_id))
-    approval = result.scalar_one_or_none()
-    if approval is None:
-        raise HTTPException(status_code=404, detail=f"Approval {approval_id} not found")
-    return approval
+async def _is_approved(session: AsyncSession, db: AsyncSession, skill_id: str) -> bool:
+    """Whether a promotion request for this skill is approved and neither store holds a rejection of it."""
+    approved, rejected = await skill_record_decisions(db, skill_id)
+    older = await session.execute(
+        select(SkillApproval)
+        .where(SkillApproval.skill_id == skill_id)
+        .where(SkillApproval.requested_by != HUB_REQUESTER)
+    )
+    for row in older.scalars():
+        if row.status == _STATUS_APPROVED:
+            approved.add(skill_record_id(row.id))
+        elif row.status == _STATUS_REJECTED:
+            rejected.add(skill_record_id(row.id))
+    return bool(approved - rejected)
+
+
+async def _refuse_if_decided_in_older_store(record_id: str) -> None:
+    """409 when the older row this record row is a copy of is no longer pending: that decision stands."""
+    async with skills_session_context() as session:
+        older = await session.get(SkillApproval, record_id)
+    if older is not None and older.status != _STATUS_PENDING:
+        raise fixed_refusal(status.HTTP_409_CONFLICT)
 
 
 def _governance_default() -> Dict[str, Any]:
@@ -184,6 +211,7 @@ async def test_draft(
 async def promote_draft(
     skill_id: str,
     _: None = Depends(check_admin_permission),
+    db: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
     """Promote an approved draft skill to the builtin skills directory."""
     async with skills_session_context() as session:
@@ -197,17 +225,11 @@ async def promote_draft(
         cfg_row = await session.scalar(select(GovernanceConfig))
         mode = cfg_row.mode if cfg_row else GovernanceMode.SEMI_AUTO
 
-        if mode == GovernanceMode.SEMI_AUTO:
-            approval = await session.scalar(
-                select(SkillApproval)
-                .where(SkillApproval.skill_id == skill_id)
-                .where(SkillApproval.status == _STATUS_APPROVED)
+        if mode == GovernanceMode.SEMI_AUTO and not await _is_approved(session, db, skill_id):
+            raise HTTPException(
+                status_code=403,
+                detail="Governance is SEMI_AUTO: skill must be approved before promotion",
             )
-            if approval is None:
-                raise HTTPException(
-                    status_code=403,
-                    detail="Governance is SEMI_AUTO: skill must be approved before promotion",
-                )
 
         try:
             promoted_path = await SkillPromoter().promote(
@@ -231,22 +253,12 @@ async def promote_draft(
     operation="list_approvals",
     error_code_prefix="SKILLS_GOVERNANCE",
 )
-async def list_approvals(_: None = Depends(check_admin_permission)) -> List[Dict[str, Any]]:
-    """Return all SkillApproval records with status 'pending'."""
-    async with skills_session_context() as session:
-        result = await session.execute(select(SkillApproval).where(SkillApproval.status == _STATUS_PENDING))
-        approvals = result.scalars().all()
-    return [
-        {
-            "id": a.id,
-            "skill_id": a.skill_id,
-            "requested_by": a.requested_by,
-            "requested_at": a.requested_at,
-            "reason": a.reason,
-            "status": a.status,
-        }
-        for a in approvals
-    ]
+async def list_approvals(
+    _: None = Depends(check_admin_permission),
+    db: AsyncSession = Depends(get_db_session),
+) -> List[Dict[str, Any]]:
+    """Return the pending skill approvals."""
+    return await pending_skill_approvals(db)
 
 
 @router.post(
@@ -263,16 +275,27 @@ async def decide_approval(
     approval_id: str,
     body: SkillApprovalDecision,
     _: None = Depends(check_admin_permission),
+    current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
     """Update an approval record with an approve or reject decision."""
-    async with skills_session_context() as session:
-        approval = await _get_approval(session, approval_id)
-        approval.status = _STATUS_APPROVED if body.approved else _STATUS_REJECTED
-        approval.notes = body.notes
-        approval.reviewed_at = now_utc()
-
-    logger.info("Approval %s set to: %s", approval_id, approval.status)
-    return {"approval_id": approval_id, "status": approval.status}
+    record = await find_skill_record(db, approval_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail=f"Approval {approval_id} not found")
+    await _refuse_if_decided_in_older_store(str(record.id))
+    service = ApprovalGateService(db)
+    decide = service.approve if body.approved else service.reject
+    try:
+        decided = await decide(
+            record.id,
+            current_user["username"],
+            body.notes or None,
+            author_type=classify_author_type(current_user),
+        )
+    except ValueError:  # already decided: the first decision stands
+        raise fixed_refusal(status.HTTP_409_CONFLICT)
+    logger.info("Approval %s set to: %s", approval_id, decided.status)
+    return {"approval_id": approval_id, "status": decided.status}
 
 
 @router.get("/", summary="Get current governance configuration", response_model=SkillsGovernanceConfigResponse)

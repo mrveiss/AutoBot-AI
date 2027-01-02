@@ -83,6 +83,9 @@ DECISION_FUNCTIONS: dict[tuple[str, str], str] = {
     ("autobot-backend/context_aware_decision/decision_engine.py", "_requires_approval"): (
         "other plane: the decision engine's recommendation to a person, not an enforcement"
     ),
+    ("autobot-backend/services/autoresearch/auto_research_agent.py", "_needs_approval"): (
+        "other plane: whether a research result may become the baseline, not whether an agent may act (#13421)"
+    ),
 }
 
 
