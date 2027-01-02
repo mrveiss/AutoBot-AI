@@ -38,8 +38,12 @@ _REQUOTE_RE = re.compile(r'\\.|"', re.DOTALL)
 #: The start of a reply that is itself JSON; prose in brackets (``[Note: ...]``) is not.
 _STARTS_AS_JSON_RE = re.compile(r"""\s*(?:\{|\[\s*(?:["'{\[\d-]|(?:null|true|false)\s*[,\]]))""")
 
-#: A string where JSON may hold one: after a bracket, comma or colon. Group 2 is its closing quote, if it has one.
-_VALUE_STRING_RE = re.compile(r"""[{\[,:]\s*(["'])(?:(?!\1)[^\\]|\\.)*(\1|\\?\Z)""", re.DOTALL)
+#: A string where JSON may hold one (after a bracket, comma or colon; group 2 is its closing quote, if it has one),
+#: or a bracket outside such a string.
+_VALUE_TOKEN_RE = re.compile(r"""[{\[,:]\s*(["'])(?:(?!\1)[^\\]|\\.)*(\1|\\?\Z)|[{\[}\]]""", re.DOTALL)
+
+#: What a token's first character does to the nesting depth.
+_DEPTH_CHANGE = {"{": 1, "[": 1, "}": -1, "]": -1}
 
 
 def _escape_controls_in_strings(text: str) -> str:
@@ -103,14 +107,17 @@ def _repaired(text: str) -> Iterator[str]:
 
     The bare-key regex can touch colon-bearing string values, so it runs only
     when the trailing-comma fix alone was not enough. Single-quoted strings
-    (python-repr text) are rewritten after that, and plain quotes swapped last.
+    (python-repr text) are rewritten after that, and plain quotes swapped last;
+    either text is tried as it is before its commas and keys are repaired.
     """
     yield text
     yield (escaped := _escape_controls_in_strings(text))
     yield (without_commas := _TRAILING_COMMA_RE.sub("", escaped))
     yield _BARE_KEY_RE.sub(r'\1"\2"\3', without_commas)
-    yield repair_json_syntax(_escape_controls_in_strings(_single_to_double_quotes(text)))
-    yield repair_json_syntax(escaped.replace("'", '"'))
+    yield (converted := _escape_controls_in_strings(_single_to_double_quotes(text)))
+    yield repair_json_syntax(converted)
+    yield (swapped := escaped.replace("'", '"'))
+    yield repair_json_syntax(swapped)
 
 
 def _parse_with_repairs(text: str) -> Any:
@@ -133,18 +140,30 @@ def _fenced_block(text: str) -> str:
     return block[4:].strip() if block.lower().startswith("json") else block
 
 
+def _first_value_has_open_string(text: str, end: int) -> bool:
+    """Whether a string of the first object or array in *text* is still open at *end*; text behind it is not read."""
+    depth = 0
+    for token in _VALUE_TOKEN_RE.finditer(text, 0, end):
+        if token[2] != token[1]:
+            return True
+        depth += _DEPTH_CHANGE.get(token[0][0], 0)
+        if depth == 0:
+            return False
+    return False
+
+
 def _candidates(text: str) -> list[str]:
     """The texts to try, in order (#17274).
 
     A reply that starts as an object or array is tried whole first. When its first
-    fence stands inside a string, that fence is text and no block is taken from it.
+    fence stands inside a string of that value, it is text and no block is taken from it.
     """
     fence = text.find("```")
     if fence < 0:
         return [text]
     if not _STARTS_AS_JSON_RE.match(text):
         return [_fenced_block(text)]
-    if any(string[2] != string[1] for string in _VALUE_STRING_RE.finditer(text, 0, fence)):
+    if _first_value_has_open_string(text, fence):
         return [text]
     return [text, _fenced_block(text)]
 

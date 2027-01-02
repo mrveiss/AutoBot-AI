@@ -278,19 +278,14 @@ def test_extract_json_never_returns_the_block_inside_a_cut_off_string(raw: str) 
         "[true story, 'draft]",
         "[1] don't use the first one",
         '{"note": "done"} and the rest:',
+        '{"note": "done"}\n[Note: \'draft]',
+        '{"note": ["a]", "b"]}, \'draft',
     ],
 )
 def test_extract_json_takes_the_block_after_a_bracketed_note(prose: str) -> None:
     from .json_utils import extract_json_object
 
     assert extract_json_object(f'{prose}\n```json\n[{{"name": "a"}}]\n```') == [{"name": "a"}]
-
-
-def test_extract_json_reads_mismatched_and_escaped_quotes() -> None:
-    from .json_utils import extract_json_object
-
-    assert extract_json_object("{\"a': 1}") == {"a": 1}
-    assert extract_json_object('{"a": "it\\\'s"}') == {"a": "it's"}
 
 
 @pytest.mark.parametrize(
@@ -300,9 +295,13 @@ def test_extract_json_reads_mismatched_and_escaped_quotes() -> None:
         ("{'a': \"it's\"}", "it's"),
         (r"{'a': 'it\'s'}", "it's"),
         ("{'a': 'say \"hi\"'}", 'say "hi"'),
+        ("{'a': 'say \"hi\", }'}", 'say "hi", }'),
+        ('{"a\': "x, }"}', "x, }"),
+        ("{\"a': 1}", 1),
+        ('{"a": "it\\\'s"}', "it's"),
     ],
 )
-def test_extract_json_rewrites_single_quoted_strings_without_changing_their_text(raw: str, value: str) -> None:
+def test_extract_json_rewrites_single_quoted_strings_without_changing_their_text(raw: str, value: object) -> None:
     from .json_utils import extract_json_object
 
     assert extract_json_object(raw) == {"a": value}
