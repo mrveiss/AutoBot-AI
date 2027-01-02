@@ -36,7 +36,7 @@ from autobot_shared.ssot_config import config
 from autobot_shared.time_utils import utc_timestamp
 from llm_shared.response_failure import response_failed
 from llm_shared.types import LLMType
-from services.mysql_driver import load_mysql_driver
+from services.mysql_driver import failure_text, load_mysql_driver
 
 logger = get_logger(__name__)
 
@@ -415,7 +415,7 @@ class NLDatabaseService:
             return results, None
         except Exception as exc:
             logger.error("Query execution failed: %s", _cause(exc))
-            return [], _QUERY_FAILED
+            return [], failure_text(exc, _QUERY_FAILED)
 
     async def _audit_query(
         self,
@@ -583,7 +583,7 @@ class NLDatabaseService:
             ddl = await self._fetch_external_schema(db_url, db_type)
         except Exception as exc:
             logger.error("Failed to fetch schema for %s: %s", db_id, _cause(exc))
-            return {"success": False, "error": _SCHEMA_FAILED, "db_id": db_id}
+            return {"success": False, "error": failure_text(exc, _SCHEMA_FAILED), "db_id": db_id}
 
         await self._train_on_ddl(db_id, ddl)
         table_count = ddl.count("CREATE TABLE") + ddl.count("CREATE VIEW")
