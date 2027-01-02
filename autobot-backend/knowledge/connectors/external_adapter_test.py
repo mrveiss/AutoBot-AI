@@ -518,6 +518,10 @@ def test_a_short_value_under_a_secret_name_is_masked(name) -> None:
     assert _PIN[:5] not in known_value_mask({"source_config": {name: _PIN[:5]}})("was %s" % _PIN[:5])
 
 
+def test_a_text_under_a_count_name_is_masked() -> None:
+    assert _PIN not in known_value_mask({"max_tokens": _PIN})("was %s" % _PIN)
+
+
 def test_a_stream_is_known_by_its_own_name() -> None:
     adapter = _configured_adapter()
 

@@ -68,6 +68,9 @@ def kb(monkeypatch) -> _KB:
     async def _load(fact_id):
         return held.rows.get(fact_id)
 
+    async def _delete(fact_id):
+        return held.rows.pop(fact_id, None) is not None
+
     async def _delete_as_checked(fact_id, checked, before_delete):
         await before_delete()
         held.rows.pop(fact_id, None)
@@ -75,6 +78,7 @@ def kb(monkeypatch) -> _KB:
 
     monkeypatch.setattr("knowledge.fact_store.load_fact", _load)
     monkeypatch.setattr("knowledge.fact_store.delete_fact_as_checked", _delete_as_checked)
+    monkeypatch.setattr("knowledge.fact_store.delete_fact", _delete)
     monkeypatch.setattr("knowledge.fact_store.while_stored", AsyncMock(return_value=False))
     monkeypatch.setattr(maintenance, "get_or_create_knowledge_base", AsyncMock(return_value=held))
     return held

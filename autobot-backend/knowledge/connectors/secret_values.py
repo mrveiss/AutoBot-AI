@@ -23,7 +23,7 @@ import re
 from typing import Any, Callable, Iterator, Mapping, Tuple
 from urllib.parse import quote, urlsplit
 
-from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER, MatchPolicy, is_credential_field, is_quantity_field
+from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER, MatchPolicy, is_credential_entry, is_quantity_field
 from autobot_shared.secret_redaction_vocabulary import name_tokens
 
 _NAMED_LENGTH = 4
@@ -58,19 +58,22 @@ _HARMLESS_FIELDS = frozenset(
 _DATE_OR_TIME = re.compile(r"\d{4}-\d{2}-\d{2}([T ][\d:.+\-]*Z?)?")
 
 
-def _names_a_secret(key: str) -> bool:
+def _names_a_secret(key: str, value: Any) -> bool:
+    """Whether *value*, stored under *key*, is a credential. A number under a quantity name is a count."""
     words = name_tokens(key)
     name = "_".join(words)
-    if not words or is_quantity_field(name) or (words[-1] in ("key", "keys") and set(words[:-1]) & _PLAIN_KEY_WORDS):
+    if not words or (words[-1] in ("key", "keys") and set(words[:-1]) & _PLAIN_KEY_WORDS):
         return False
-    return words[-1] in _MORE_SECRET_WORDS or is_credential_field(name, MatchPolicy.PRECISE)
+    if is_quantity_field(name) and type(value) in (int, float):
+        return False
+    return words[-1] in _MORE_SECRET_WORDS or is_credential_entry(name, value, MatchPolicy.PRECISE)
 
 
 def _leaves(node: Any, named: bool, field: str = "") -> Iterator[Tuple[str, bool, str]]:
     """Every text and number under *node*: whether a credential-named key leads to it, and its own field."""
     if isinstance(node, Mapping):
         for key, value in node.items():
-            yield from _leaves(value, named or _names_a_secret(str(key)), str(key).lower())
+            yield from _leaves(value, named or _names_a_secret(str(key), value), str(key).lower())
     elif isinstance(node, (list, tuple)):
         for value in node:
             yield from _leaves(value, named, field)

@@ -19,7 +19,6 @@ from api import knowledge_collaboration as collaboration
 from api import knowledge_tags as tag_routes
 from api import knowledge_verification as verification
 from auth_middleware import check_admin_permission
-from knowledge.fact_sharing import FactSharingMixin
 from knowledge.facts import FactsMixin
 from knowledge.ownership import KnowledgeOwnership
 from knowledge.tags import TagsMixin
@@ -32,7 +31,7 @@ _BEHIND = "Saved; search has not been updated yet."
 _OWNER = {"user_id": "u1", "role": "user"}
 
 
-class _KB(TagsMixin, FactSharingMixin, FactsMixin):
+class _KB(TagsMixin, FactsMixin):
     """The real writers and the real ``update_fact``; *saved* says whether the row takes the change."""
 
     def __init__(self, saved: bool = True) -> None:
