@@ -50,6 +50,8 @@ class HuggingFaceProvider(BaseProvider):
     """
 
     provider_name = ProviderType.HUGGINGFACE.value
+    #: The image part of a request goes out as it is: this API takes the same format.
+    image_input = True
 
     def _resolve_base_url(self) -> str:
         """The server every request goes to: the ``base_url`` setting, else the public Inference API (#23874)."""

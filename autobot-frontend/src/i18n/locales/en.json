@@ -197,6 +197,7 @@
       "saveAsDocument": "Save as document",
       "toolOutputToggle": "Show tool output ({count} characters)",
       "tokens": "{count} tokens",
+      "incompleteAnswer": "This answer is incomplete: it stopped before the model finished.",
       "thinking": {
         "badge": "🧠 Extended thinking ({count} tokens)",
         "tooltip": "This response used extended thinking mode to reason through the problem step-by-step"
@@ -1010,7 +1011,9 @@
       "truncated": "\"{filename}\" is long, so only the first {used} of {total} characters were used.",
       "truncated_legacy": "\"{filename}\" is long, so only the start of it was used.",
       "over_budget": "The attached files reached the size limit, so \"{filename}\" was not used.",
-      "over_window": "The conversation is too long for the model's window, so some earlier text may not reach it."
+      "over_window": "The conversation is too long for the model's window, so some earlier text may not reach it.",
+      "screenshot": "The screenshot was not sent to the model. A screenshot goes only to a model that reads images, on this installation or from the selected provider.",
+      "screenshot_unresolved": "The screenshot was not sent to the model, because the address of the model server could not be resolved. Check the address in the settings."
     },
     "header": {
       "voiceControls": "Voice controls",

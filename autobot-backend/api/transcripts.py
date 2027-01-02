@@ -40,17 +40,21 @@ from knowledge.upload_rejections import UploadRejection
 from knowledge.write_scope import server_source_type
 from llm_shared.run_credentials import llm_principal_scope_for
 from services.chat_budget_gate import ChatBudgetExceeded
-from services.llm_fallback_chain import ProviderNotAllowed, only_external
+from services.llm_fallback_chain import (
+    SELECTED_MODEL_UNAVAILABLE,
+    ProviderNotAllowed,
+    chosen_llm_provider,
+    only_external,
+)
 from services.llm_service import get_llm_service
 from services.llm_usage_recording import spend_attribution
 from transcriber.ai.context import (
-    SELECTED_MODEL_UNAVAILABLE,
     Transcript,
     analyse_parts,
-    chosen_llm_provider,
     main_language,
     split_into_parts,
     time_ranges,
+    whole_answer,
 )
 from transcriber.ai.prompts import ANALYSIS_MAX_TOKENS, get_system_prompt, language_instruction
 from transcriber.deps import can_access_transcriber_row, resolve_user_id
@@ -143,8 +147,9 @@ def _llm_ask(user_id: str | None, recording_id: int | None):
     provider = chosen_llm_provider()
 
     def ask(messages):
-        return get_llm_service().stream(
-            messages, provider_name=provider, max_tokens=ANALYSIS_MAX_TOKENS, metadata=attribution
+        stream = get_llm_service().stream
+        return whole_answer(
+            stream, messages, provider_name=provider, max_tokens=ANALYSIS_MAX_TOKENS, metadata=attribution
         )
 
     return provider, ask

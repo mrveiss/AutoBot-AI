@@ -32,6 +32,7 @@ from pathlib import Path
 import pytest
 from repo_tests import cross_module_symbol_binding as xmod
 from repo_tests._reach import declare
+from repo_tests._tracked import tracked_paths_under
 from repo_tests.embedded_python_dependency_declared_test import _is_declared
 
 from autobot_shared.testfile_names import is_test_filename
@@ -56,7 +57,7 @@ def _product_files(root: Path) -> list[Path]:
     """The backend python files whose function bodies are swept."""
     backend = root / "autobot-backend"
     found = []
-    for path in sorted(backend.rglob("*.py")):
+    for path in tracked_paths_under(backend, "*.py"):
         rel = path.relative_to(backend)
         if not xmod.SKIP.intersection(rel.parts) and not _is_test_file(rel):
             found.append(path)

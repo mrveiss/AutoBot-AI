@@ -26,6 +26,15 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from api.compat_stream import (
+    OPENAI_ERROR_LINE,
+    delta_chunk_sse,
+    failed_usage_fields,
+    openai_finish_reason,
+    record_quietly,
+    streamed_finish_reason,
+    text_until_failure,
+)
 from api.schemas_code import (
     ChatCompletionChunk,
     ChatCompletionRequest,
@@ -35,7 +44,6 @@ from api.schemas_code import (
     OAIDeltaMessage,
     OAIModelCard,
     OAIModelListResponse,
-    OAIStreamChoice,
     OAIUsage,
 )
 from auth_middleware import get_current_user
@@ -244,6 +252,7 @@ def _build_llm_request(body: ChatCompletionRequest, resolved_model: str | None =
         presence_penalty=body.presence_penalty,
         stop=body.stop,
         stream=body.stream,
+        usage_sink={},  # a streamed answer's finish reason comes back here (#24603)
     )
 
 
@@ -258,19 +267,6 @@ def _estimate_tokens(text: str) -> int:
     counts per chunk.
     """
     return estimate_nonzero(text)
-
-
-def _delta_chunk_sse(
-    completion_id: str, created: int, model_name: str, delta: OAIDeltaMessage, finish_reason: str | None
-) -> str:
-    """Render one delta chunk as an SSE line (helper for _stream_generator)."""
-    chunk = ChatCompletionChunk(
-        id=completion_id,
-        created=created,
-        model=model_name,
-        choices=[OAIStreamChoice(index=0, delta=delta, finish_reason=finish_reason)],
-    )
-    return f"data: {chunk.model_dump_json()}\n\n"
 
 
 def _usage_chunk_sse(
@@ -332,46 +328,50 @@ async def _stream_generator(
     completion_text_parts: List[str] = []
 
     def _sse(delta: OAIDeltaMessage, finish_reason: str | None = None) -> str:
-        return _delta_chunk_sse(completion_id, created, model_name, delta, finish_reason)
+        return delta_chunk_sse(completion_id, created, model_name, delta, finish_reason)
 
     # Opening chunk — role delta
     yield _sse(OAIDeltaMessage(role="assistant"))
 
-    async for text_chunk in provider.stream_completion(llm_request):
-        if not text_chunk:
-            continue
+    failures: List[Exception] = []
+    async for text_chunk in text_until_failure(provider.stream_completion(llm_request), failures):
         completion_text_parts.append(text_chunk)
         yield _sse(OAIDeltaMessage(content=text_chunk))
-
-    # Terminal chunk
-    yield _sse(OAIDeltaMessage(), "stop")
 
     prompt_tokens = _estimate_tokens(prompt_text)
     completion_tokens = _estimate_tokens("".join(completion_text_parts))
     tracker = get_cost_tracker()
     cost_usd = tracker.calculate_cost(model_name, prompt_tokens, completion_tokens)
 
+    async def record() -> None:
+        await _record_key_spend(api_key_record, model_name, prompt_tokens, completion_tokens, cost_usd)
+        # #16845: the per-key stream above is telemetry keyed by API key; budget policy reads LLMUsageRecords,
+        # so this is written unconditionally -- gateway traffic without an API key record still spends.
+        await record_token_usage(
+            provider=getattr(provider, "provider_name", "") or "",
+            model=model_name,
+            input_tokens=prompt_tokens,
+            output_tokens=completion_tokens,
+            endpoint="/v1/chat/completions",
+            metadata=dict(ESTIMATED_TOKENS),
+            **failed_usage_fields(failures),
+        )
+
+    if failures and completion_text_parts:  # before the error, on which clients hang up; no text is no spend
+        await record_quietly(record())
+    # Terminal chunk
+    finish_reason = openai_finish_reason(streamed_finish_reason(llm_request))
+    yield OPENAI_ERROR_LINE if failures else _sse(OAIDeltaMessage(), finish_reason)
+
     usage_line = _usage_chunk_sse(
         completion_id, created, model_name, include_usage, prompt_tokens, completion_tokens, cost_usd
     )
-    if usage_line is not None:
+    if usage_line is not None and not failures:
         yield usage_line
 
     yield "data: [DONE]\n\n"
-
-    await _record_key_spend(api_key_record, model_name, prompt_tokens, completion_tokens, cost_usd)
-
-    # #16845: the per-key stream above is telemetry keyed by API key; budget policy
-    # reads LLMUsageRecords, and nothing on this path was writing one. Recorded
-    # unconditionally -- gateway traffic without an API key record still spends.
-    await record_token_usage(
-        provider=getattr(provider, "provider_name", "") or "",
-        model=model_name,
-        input_tokens=prompt_tokens,
-        output_tokens=completion_tokens,
-        endpoint="/v1/chat/completions",
-        metadata=dict(ESTIMATED_TOKENS),
-    )
+    if not failures:
+        await record()
 
 
 # ---------------------------------------------------------------------------
@@ -418,7 +418,7 @@ async def _completion_json_response(
                     role="assistant",
                     content=llm_response.content,
                 ),
-                finish_reason=llm_response.finish_reason or "stop",
+                finish_reason=openai_finish_reason(llm_response.finish_reason),
             )
         ],
         usage=usage,

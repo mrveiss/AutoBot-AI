@@ -54,6 +54,10 @@
     </div>
     <div v-else class="message-text wrap-anywhere" v-html="html" @click="handleContentClick"></div>
 
+    <p v-if="message.metadata?.finish_reason === 'incomplete'" class="mt-2 text-xs text-autobot-text-muted" role="status">
+      {{ $t('chat.message.incompleteAnswer') }}
+    </p>
+
     <!-- Mockup: model, tokens and time as one mono line, advanced mode only -->
     <div v-if="message.metadata && showMetadata" class="message-metadata adv">
       <div class="metadata-items">

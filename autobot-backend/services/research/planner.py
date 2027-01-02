@@ -100,7 +100,7 @@ def _parse_subquestions(raw_content: str, fallback_text: str) -> List[SubQuestio
     raw_list = payload.get("sub_questions", [])
     if not isinstance(raw_list, list):
         return [SubQuestion(text=fallback_text, expected_value=1.0)]
-    subs = [s for s in (_to_subquestion(raw) for raw in raw_list) if s is not None]
+    subs = [s for s in (_to_subquestion(raw) for raw in raw_list if isinstance(raw, dict)) if s is not None]
     return subs or [SubQuestion(text=fallback_text, expected_value=1.0)]
 
 
