@@ -63,6 +63,9 @@ _STAND_INS = {
         '[ "$*" = "--configure -a" ] && printf ok > "$STATE/dpkg"; exit 0'
     ),
     "apt-get": _APT_GET,
+    # #23030: the candidate check after the update; every package has a candidate here.
+    "apt-cache": 'echo "  Candidate: 1.0"',
+    "grep": f'exec {shutil.which("grep")} "$@"',
 }
 
 
