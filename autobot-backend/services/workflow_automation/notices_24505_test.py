@@ -287,7 +287,6 @@ async def test_a_failing_control_is_answered_and_the_socket_stays(manager, monke
                 "workflow_id": "wf-1",
                 "action": "approve_step",
                 "reason": "failed",
-                "notice_id": ANY,
             }
         ]
         assert await manager.messenger.send_message(SESSION, PAUSED) is True

@@ -330,6 +330,7 @@ def test_creating_without_an_owner_is_logged_not_silent(caplog):
 
     manager = WorkflowAutomationManager.__new__(WorkflowAutomationManager)
     manager.active_workflows = {}
+    manager.messenger = manager._owner_records = Mock()  # the links to the other processes
 
     with caplog.at_level(logging.WARNING):
         asyncio.run(

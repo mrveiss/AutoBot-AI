@@ -85,7 +85,7 @@ async def test_a_change_reaches_a_subscriber_of_another_process(redis, monkeypat
 
         await manager.publish_change(URI, "modified", {})
 
-        await eventually(lambda: _events(ws), message="the change did not arrive")
+        await eventually(lambda: _events(ws))
         assert _events(ws)[0]["event_type"] == "mcp_resource_changed"
 
 

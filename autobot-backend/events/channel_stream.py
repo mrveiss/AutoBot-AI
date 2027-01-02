@@ -111,7 +111,7 @@ class ChannelEventStream:
         return f"{CHANNEL_STREAM_KEY_PREFIX}{channel}"
 
     @classmethod
-    def keys(cls, channel: str) -> tuple[str, str, str]:
+    def redis_keys(cls, channel: str) -> tuple[str, str, str]:
         """The sequence, replay stream and lost-write keys of ``channel``, for the relay's scripts (#24508)."""
         return cls._seq_key(channel), cls._stream_key(channel), cls._broken_key(channel)
 

@@ -20,8 +20,8 @@ not deliver them a second time. A task worker never listens; it only publishes.
 When a publish goes wrong:
 
 * Redis wrote nothing (no client, or it refused the script): the caller delivers in its own process,
-  as before, and the other processes are told to resync. Nothing is owed to them where Redis is
-  switched off by configuration, or where there is no client and no listener was started.
+  as before, and the other processes are told to resync. Nothing is owed to them where
+  there is no client and no listener was started.
 * Redis recorded the event but refused to publish it: the caller delivers it, under that number.
 * No answer came (a refused connection too): nobody knows whether the script ran, so the event is not
   sent again. The publishing process delivers it to its own clients at once, without a number, unless
@@ -55,7 +55,6 @@ from autobot_shared.logging_once import log_once, rearm_once
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_subscription import subscription_messages
 from autobot_shared.redis_utils import decode_redis_value
-from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import TTL_1_MINUTE
 from constants.event_stream_constants import (
     CHANNEL_STREAM_KEY_PREFIX,
@@ -187,7 +186,7 @@ class LiveEventRelay:
         direct = not self.listening
         redis = await self._client()
         if redis is None:
-            if self._task is not None and config.redis.enabled:  # not reachable now, as opposed to never
+            if self._task is not None:  # this process listens, so the others are told once Redis answers
                 self._owe_event(channel, message, mark=True)
             return None
         token = uuid.uuid4().hex
@@ -263,7 +262,7 @@ class LiveEventRelay:
         return await redis.eval(
             _NUMBER_RECORD_AND_PUBLISH,
             4,
-            *ChannelEventStream.keys(channel),
+            *ChannelEventStream.redis_keys(channel),
             f"{CHANNEL_STREAM_KEY_PREFIX}published:{token}",
             _encode(message),
             _relay_channel(redis),
@@ -315,7 +314,7 @@ class LiveEventRelay:
                 raise ConnectionError("no Redis client")
             frame = self._frame(_GAP, {"channel": channel})
             if mark:
-                sequence, _stream, broken = ChannelEventStream.keys(channel)
+                sequence, _stream, broken = ChannelEventStream.redis_keys(channel)
                 await redis.eval(
                     _MARK_LOST_AND_ANNOUNCE,
                     2,

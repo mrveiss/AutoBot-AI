@@ -11,7 +11,6 @@ the numbering script, the replay stream and pub/sub are the real code paths.
 import asyncio
 import logging
 from contextlib import asynccontextmanager
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import fakeredis
@@ -280,7 +279,7 @@ async def _watched(server):
 
 
 async def _recorded(link):
-    return await link.client.xlen(stream_module.ChannelEventStream.keys(CHANNEL)[1])
+    return await link.client.xlen(stream_module.ChannelEventStream.redis_keys(CHANNEL)[1])
 
 
 async def test_a_refused_script_delivers_here_once_and_tells_the_others_to_resync(server):
@@ -361,7 +360,7 @@ async def test_a_script_the_client_library_sends_twice_counts_once(server):
 
 async def test_an_event_that_cannot_be_recorded_is_delivered_and_breaks_the_replay(server):
     async with _watched(server) as (a, link, _on_a, on_b):
-        _sequence, stream, broken = stream_module.ChannelEventStream.keys(CHANNEL)
+        _sequence, stream, broken = stream_module.ChannelEventStream.redis_keys(CHANNEL)
         await link.client.set(stream, "not a stream")
 
         await a.publish(CHANNEL, "step", {}, durable=True)
@@ -471,16 +470,6 @@ async def test_a_publish_that_failed_on_this_side_is_owed_too(server):
         await eventually(lambda: on_a.frames and "resync" in _kinds(on_b))
 
         assert _kinds(on_a) == ["live_event"]
-
-
-async def test_with_redis_switched_off_nothing_is_owed(server, monkeypatch):
-    monkeypatch.setattr(relay_module, "config", SimpleNamespace(redis=SimpleNamespace(enabled=False)))
-    async with _watched(server) as (a, link, _on_a, _on_b):
-        link.down = True
-
-        await a.publish(CHANNEL, "step", {}, durable=True)
-
-        assert (a.relay._owed, a.relay._settling) == ({}, None)
 
 
 async def test_with_no_listener_and_no_client_nothing_is_owed(server):
