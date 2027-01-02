@@ -350,7 +350,7 @@ onMounted(() => {
 }
 
 .header-content h2 .icon {
-  color: var(--chart-cyan);
+  color: var(--info-fg);
   margin-right: var(--spacing-2);
 }
 
@@ -433,8 +433,8 @@ onMounted(() => {
 }
 
 .metric-icon.messages {
-  background: var(--chart-purple-bg);
-  color: var(--chart-purple);
+  background: var(--idle-bg);
+  color: var(--idle-fg);
 }
 
 .metric-icon.satisfaction {
@@ -453,8 +453,8 @@ onMounted(() => {
 }
 
 .metric-icon.resolution {
-  background: rgba(6, 182, 212, 0.2);
-  color: var(--chart-cyan);
+  background: var(--info-bg);
+  color: var(--info-fg);
 }
 
 .metric-value {
@@ -507,7 +507,7 @@ onMounted(() => {
 
 .panel-header h3 .icon {
   margin-right: var(--spacing-2);
-  color: var(--chart-cyan);
+  color: var(--info-fg);
 }
 
 .count-badge {
@@ -876,7 +876,7 @@ onMounted(() => {
 .loading-state {
   text-align: center;
   padding: var(--spacing-16);
-  color: var(--chart-cyan);
+  color: var(--info-fg);
 }
 
 .loading-state p {

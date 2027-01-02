@@ -12,19 +12,6 @@ export type {
   CodeAnalysisResult,
 } from '@/composables/useCodeIntelligence'
 
-export interface SecurityScoreResult {
-  security_score: number
-  grade: string
-  risk_level: string
-  status_message: string
-  total_findings: number
-  critical_issues: number
-  high_issues: number
-  files_analyzed: number
-  severity_breakdown: Record<string, number>
-  owasp_breakdown: Record<string, number>
-}
-
 export interface PerformanceScoreResult {
   performance_score: number
   grade: string
@@ -44,6 +31,7 @@ export interface RedisHealthResult {
 }
 
 export type {
+  SecurityScoreResult,
   SecurityFindingDetail,
   PerformanceFindingDetail,
   RedisOptimization,

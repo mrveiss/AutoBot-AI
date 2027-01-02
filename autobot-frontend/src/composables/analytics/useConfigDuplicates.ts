@@ -24,6 +24,12 @@ interface ConfigDuplicatesRaw {
   report?: string
 }
 
+/** The result inside an answer of the route; the stored answer has the same shape (#20491). */
+export const toConfigDuplicates = (r: ConfigDuplicatesRaw): ConfigDuplicatesResult | null =>
+  r.status === 'success'
+    ? { duplicates_found: r.duplicates_found ?? 0, duplicates: r.duplicates ?? [], report: r.report ?? '' }
+    : null
+
 export function useConfigDuplicates(deps: UseCodeIntelAnalysisDeps) {
   const { withSourceId } = deps
 
@@ -32,14 +38,7 @@ export function useConfigDuplicates(deps: UseCodeIntelAnalysisDeps) {
       path: '/api/analytics/codebase/config-duplicates',
       scopeToSource: true,
       requireSource: true,
-      pickData: (r) =>
-        r.status === 'success'
-          ? {
-              duplicates_found: r.duplicates_found ?? 0,
-              duplicates: r.duplicates ?? [],
-              report: r.report ?? '',
-            }
-          : null,
+      pickData: toConfigDuplicates,
     },
     { withSourceId },
   )

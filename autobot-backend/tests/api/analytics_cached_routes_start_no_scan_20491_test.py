@@ -11,7 +11,11 @@ route module would call, so "not called" is a statement about the route and not 
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import fakeredis.aioredis
 import pytest
+
+from testkit.redis_standin import hand_out
+from utils import last_analysis_results
 
 SOURCE = "atlas"
 
@@ -38,8 +42,10 @@ async def test_cached_security_score_starts_no_scan():
 
 
 @pytest.mark.asyncio
-async def test_cached_security_score_without_a_result_still_starts_no_scan():
+async def test_cached_security_score_without_a_result_still_starts_no_scan(monkeypatch):
     from api import code_intelligence as mod
+
+    hand_out(monkeypatch, fakeredis.aioredis.FakeRedis(), last_analysis_results)  # readable, and nothing is kept
 
     with (
         patch.object(mod, "get_latest_task_result", AsyncMock(return_value=None)),

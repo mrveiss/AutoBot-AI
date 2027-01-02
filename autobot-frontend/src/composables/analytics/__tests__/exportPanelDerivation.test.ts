@@ -11,15 +11,10 @@
  *  - code smells: the real `useCodeSmellProblems` (fetch layer mocked) loads
  *    findings; `smellsForPanel` is what the cards show, `smellsExport` is what
  *    the export carries.
- *  - declarations: `useAnalyticsDataFetchers` pulls in the app config and the
- *    background-task stack, so it is not drivable with the fetch layer alone.
- *    The panel rows come from the pure `toDeclarationPanelRows`, driven here,
- *    plus a source assertion that the fetcher derives `declarationsForPanel`
- *    from `declarationAnalysis` through it.
+ *  - declarations: the panel rows come from the pure `toDeclarationPanelRows`,
+ *    driven here; the section and the export read `useDeclarationPages`, whose own
+ *    spec covers them.
  */
-import { readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref, type Ref } from 'vue'
 
@@ -124,11 +119,4 @@ describe('declarations: the panel rows are derived from the loaded declarations 
     ])
   })
 
-  it('the fetcher derives declarationsForPanel from declarationAnalysis through it', () => {
-    const here = dirname(fileURLToPath(import.meta.url))
-    const src = readFileSync(resolve(here, '../useAnalyticsDataFetchers.ts'), 'utf-8')
-    expect(src).toMatch(
-      /const declarationsForPanel = computed\(\(\) => toDeclarationPanelRows\(declarationAnalysis\.value\)\)/,
-    )
-  })
 })

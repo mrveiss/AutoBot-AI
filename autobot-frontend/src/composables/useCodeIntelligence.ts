@@ -124,7 +124,7 @@ export interface CodeHealthScore {
 /** Wire shape of GET /api/code-intelligence/health-score (bare JSON). */
 type CodeHealthScoreResponse = components['schemas']['CodeIntelHealthScoreResultResponse']
 
-function toCodeHealthScore(raw: CodeHealthScoreResponse): CodeHealthScore {
+export function toCodeHealthScore(raw: CodeHealthScoreResponse): CodeHealthScore {
   const count = (severity: string): number => Number(raw.severity_breakdown?.[severity] ?? 0)
   return {
     health_score: raw.health_score,

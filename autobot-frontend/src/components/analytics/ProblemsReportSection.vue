@@ -1,36 +1,16 @@
 <template>
   <div class="problems-section analytics-section plain-section">
-    <h3>
-      <Icon name="exclamation-triangle" /> {{ $t('analytics.problems.title') }}
-      <span v-if="problems && problems.length > 0" class="total-count">
-        ({{ problems.length.toLocaleString() }} {{ $t('analytics.problems.total') }})
-      </span>
-      <!-- Issue #609: Section Export Buttons -->
-      <div class="section-export-buttons">
-        <button
-          @click="emit('export', 'md')"
-          class="export-btn"
-          :disabled="!problems || problems.length === 0"
-          :title="$t('analytics.problems.exportMarkdown')"
-        >
-          <Icon name="file-alt" /> MD
-        </button>
-        <button
-          @click="emit('export', 'json')"
-          class="export-btn"
-          :disabled="!problems || problems.length === 0"
-          :title="$t('analytics.problems.exportJson')"
-        >
-          <Icon name="file-code" /> JSON
-        </button>
-      </div>
-    </h3>
-    <EmptyState
-      v-if="error"
+    <AnalyticsSectionHeader
       icon="exclamation-triangle"
-      :message="$t('analytics.codebase.sectionLoadFailed', { error })"
+      :title="$t('analytics.problems.title')"
+      :count="problems?.length ? `(${problems.length.toLocaleString()} ${$t('analytics.problems.total')})` : ''"
+      :loading="loading"
+      :export-reason="problems?.length ? '' : $t('analytics.codebase.sectionHeader.nothingToExport')"
+      @refresh="emit('refresh')"
+      @export="(fmt) => emit('export', fmt)"
     />
-    <div v-else-if="problems && problems.length > 0" class="section-content">
+    <SectionStatus v-if="loading || error" :loading="loading" :error="error" :has-content="!!problems?.length" @retry="emit('refresh')" />
+    <div v-if="problems && problems.length > 0" class="section-content">
       <!-- Severity Summary Cards -->
       <div class="summary-cards">
         <div class="summary-card total">
@@ -103,10 +83,9 @@
       </div>
     </div>
     <EmptyState
-      v-else
+      v-else-if="!loading && !error"
       icon="check-circle"
       :message="$t('analytics.problems.emptyMessage')"
-      variant="success"
     />
   </div>
 </template>
@@ -130,6 +109,8 @@ import TruncationNotice from './TruncationNotice.vue'
 import { useGroupingMemo } from '@/composables/useComputedMemo'
 import { useExpansion } from '@/composables/useExpansion'
 import EmptyState from '@/components/ui/EmptyState.vue'
+import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
+import SectionStatus from '@/components/analytics/SectionStatus.vue'
 
 interface Problem {
   severity: string
@@ -148,6 +129,7 @@ interface Props {
   problems: Problem[]
   /** A failed load is not "no problems detected" -- show it as a failure. */
   error?: string
+  loading?: boolean
 }
 
 const props = defineProps<Props>()
@@ -157,6 +139,7 @@ const PAGE_SIZE = 20
 const { visible, shown, showMore } = useShowMore(PAGE_SIZE, () => props.problems)
 const emit = defineEmits<{
   export: [format: string]
+  refresh: []
 }>()
 
 const typeExpansion = useExpansion<string>()

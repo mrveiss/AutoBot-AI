@@ -25,6 +25,7 @@ from api.source_scope import SourceIdQuery, require_source_id
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from utils.cancel_tokens import new_cancel_token, run_cancellable
+from utils.last_analysis_results import AnalysisSection, remember_result
 
 from ..api_endpoint_scanner import APIEndpointChecker
 from ..models import APIEndpointAnalysis
@@ -64,7 +65,23 @@ def _get_checker(
     return APIEndpointChecker(project_root=project_root, cancel_token=cancel_token)
 
 
+def _full_analysis_body(source_id: str, analysis: APIEndpointAnalysis) -> dict:
+    """What ``/endpoint-analysis`` answers, and what is kept as the source's last result (#20491)."""
+    return {"status": "success", "source_id": source_id, "analysis": analysis.model_dump(mode="json")}
+
+
+async def _keep_analysis(source_id: str, analysis: APIEndpointAnalysis) -> dict:
+    """Keep *analysis* as the source's last result; the body that was kept."""
+    body = _full_analysis_body(source_id, analysis)
+    await remember_result(AnalysisSection.API_ENDPOINTS, source_id, body)
+    return body
+
+
 async def _get_or_run_analysis(source_id: str) -> APIEndpointAnalysis:
+    return (await _analysis_and_body(source_id))[0]
+
+
+async def _analysis_and_body(source_id: str) -> tuple[APIEndpointAnalysis, dict | None]:
     """Return cached analysis for a source, or run it scoped to that source.
 
     Issue #12330: Both the cache lookup and a cache-miss analysis are scoped to
@@ -76,7 +93,7 @@ async def _get_or_run_analysis(source_id: str) -> APIEndpointAnalysis:
     async with _analysis_cache_lock:
         cached = _analysis_cache.get(key)
     if cached is not None:
-        return cached
+        return cached, None
 
     cancel_token = new_cancel_token()
     checker = _get_checker(root, cancel_token=cancel_token)
@@ -91,7 +108,7 @@ async def _get_or_run_analysis(source_id: str) -> APIEndpointAnalysis:
 
     async with _analysis_cache_lock:
         _analysis_cache[key] = analysis
-    return analysis
+    return analysis, await _keep_analysis(source_id, analysis)
 
 
 @router.get("/api-endpoints")
@@ -226,15 +243,9 @@ async def get_endpoint_analysis_full(
     Use /endpoint-coverage for a summary only.
     Issue #12330: Scoped and cached per source.
     """
-    analysis = await _get_or_run_analysis(source_id)
+    analysis, body = await _analysis_and_body(source_id)
 
-    return JSONResponse(
-        {
-            "status": "success",
-            "source_id": source_id,
-            "analysis": analysis.model_dump(),
-        }
-    )
+    return JSONResponse(body or _full_analysis_body(source_id, analysis))
 
 
 @router.get("/orphaned-endpoints")
@@ -368,6 +379,7 @@ async def refresh_endpoint_cache(
     # Update cache (thread-safe, Issue #559)
     async with _analysis_cache_lock:
         _analysis_cache[_cache_key(source_id)] = analysis
+    await _keep_analysis(source_id, analysis)
 
     return JSONResponse(
         {

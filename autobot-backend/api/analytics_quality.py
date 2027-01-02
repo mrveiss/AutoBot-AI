@@ -40,7 +40,7 @@ from api.schemas_analytics import (
     QualityTrendsResponse,
 )
 from api.schemas_common import DataResponse
-from api.source_scope import SourceIdQuery, require_source_id
+from api.source_scope import SourceIdQuery, kept_answer, require_source_id
 from api.ws_security import open_authenticated_ws
 from auth_middleware import check_admin_permission
 from autobot_shared.client_disconnect import PEER_CLOSED_ERRORS
@@ -49,6 +49,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import Severity
 from autobot_shared.time_utils import now_utc, parse_utc_iso
+from utils.last_analysis_results import AnalysisSection, remember_result
 
 logger = get_logger(__name__)
 
@@ -1011,20 +1012,9 @@ async def get_health_score(
     source_root = await _resolve_source_root_or_404(source_id)
     data = await get_quality_data_from_storage(source_root=source_root, source_id=source_id)
 
-    # Issue #543: Handle no data case
-    if data is None:
-        return no_data_response(
-            "No analysis data. Run codebase indexing first.",
-            metrics={},
-            patterns=[],
-            complexity={},
-            stats={},
-            trends=[],
-        )
-
-    metrics = data.get("metrics", {})
+    metrics = (data or {}).get("metrics", {})
     if not metrics:
-        return no_data_response(
+        empty = no_data_response(
             "No analysis data. Run codebase indexing first.",
             metrics={},
             patterns=[],
@@ -1032,10 +1022,11 @@ async def get_health_score(
             stats={},
             trends=[],
         )
+        return {**empty, **(await kept_answer(source_id, AnalysisSection.QUALITY_SCORE) or {})}  # #20491
 
     health = calculate_health_score(metrics)
 
-    return {
+    answer = {
         "status": "success",
         "overall": health.overall,
         "grade": health.grade.value,
@@ -1044,6 +1035,8 @@ async def get_health_score(
         "recommendations": health.recommendations,
         "timestamp": datetime.now(tz=timezone.utc).isoformat(),
     }
+    await remember_result(AnalysisSection.QUALITY_SCORE, source_id, answer)
+    return answer
 
 
 @router.get("/metrics", response_model=QualityMetricsResponse)

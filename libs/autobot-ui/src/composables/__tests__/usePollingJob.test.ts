@@ -409,4 +409,53 @@ describe('usePollingJob', () => {
     expect(fetcher).toHaveBeenCalledTimes(7) // 3 more at 200ms: t=400, 600, 800
     stop()
   })
+
+  it('fires onExhausted once, with the last answer, when maxAttempts is reached', async () => {
+    const onExhausted = vi.fn()
+    const fetcher = vi.fn().mockResolvedValue({ status: 'PENDING' })
+    const { start, isPolling } = usePollingJob(fetcher, { intervalMs: 1000, maxAttempts: 3, onExhausted })
+
+    start('task')
+    await vi.advanceTimersByTimeAsync(10_000)
+
+    expect(fetcher).toHaveBeenCalledTimes(3)
+    expect(onExhausted).toHaveBeenCalledTimes(1)
+    expect(onExhausted).toHaveBeenCalledWith({ status: 'PENDING' })
+    expect(isPolling.value).toBe(false)
+  })
+
+  it('does not fire onExhausted when the last attempt completes', async () => {
+    const onExhausted = vi.fn()
+    const onDone = vi.fn()
+    const { start } = usePollingJob(vi.fn().mockResolvedValue({ status: 'SUCCESS' }), {
+      maxAttempts: 1,
+      isComplete: () => true,
+      onDone,
+      onExhausted,
+    })
+
+    start('task')
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(onDone).toHaveBeenCalledTimes(1)
+    expect(onExhausted).not.toHaveBeenCalled()
+  })
+
+  it('does not fire onExhausted after stop() or after too many errors', async () => {
+    const onExhausted = vi.fn()
+    const stopped = usePollingJob(vi.fn().mockResolvedValue({}), { intervalMs: 1000, maxAttempts: 5, onExhausted })
+    const failing = usePollingJob(vi.fn().mockRejectedValue(new Error('404')), {
+      intervalMs: 1000,
+      maxAttempts: 3,
+      consecutiveErrorLimit: 3,
+      onExhausted,
+    })
+
+    stopped.start('a')
+    stopped.stop()
+    failing.start('b')
+    await vi.advanceTimersByTimeAsync(10_000)
+
+    expect(onExhausted).not.toHaveBeenCalled()
+  })
 })

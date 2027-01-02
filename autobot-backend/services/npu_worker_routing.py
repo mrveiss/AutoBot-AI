@@ -19,9 +19,11 @@ from typing import Any, Dict, Iterator, List, Tuple
 import aiohttp
 
 from autobot_shared.egress_allowlist import register_internal_origin_provider
+from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.npu.worker_requests import taking
 
 logger = get_logger(__name__)
 
@@ -52,6 +54,13 @@ async def _paired_worker_origins() -> List[str]:
 register_internal_origin_provider(_paired_worker_origins)
 
 
+class _Unconfirmed(str):
+    """The configured address, listed after the registry's workers: not known to be a worker of its own (#24454).
+
+    It may be one of them under another spelling, so no attempt is shortened to leave it time.
+    """
+
+
 async def npu_worker_urls(configured_url: str) -> List[str]:
     """Healthy paired workers in dispatch order, then the configured URL.
 
@@ -71,7 +80,7 @@ async def npu_worker_urls(configured_url: str) -> List[str]:
         logger.warning("NPU worker registry unreadable, using the configured URL: %s", exc)
         return [configured_url]
     urls = [w.config.url.rstrip("/") for w in _spread(workers)]
-    return urls if configured_url in urls else [*urls, configured_url]
+    return urls if configured_url in urls else [*urls, _Unconfirmed(configured_url)]
 
 
 async def _post_inference(url: str, request_data: Dict[str, Any], timeout_seconds: float) -> Dict[str, Any]:
@@ -80,7 +89,7 @@ async def _post_inference(url: str, request_data: Dict[str, Any], timeout_second
     async with await http_client.post(
         f"{url}/inference",
         json=request_data,
-        timeout=aiohttp.ClientTimeout(total=timeout_seconds),
+        timeout=attempt_timeout(timeout_seconds),
         guard_egress=EGRESS_POLICY,
     ) as response:
         if response.status != 200:
@@ -91,23 +100,48 @@ async def _post_inference(url: str, request_data: Dict[str, Any], timeout_second
     return result_data.get("result", {})
 
 
+#: Of the time left, what an attempt gets while another worker waits behind it; the last gets all that is left.
+_ATTEMPT_SHARE = env_float_clamped("AUTOBOT_NPU_ATTEMPT_SHARE", 2 / 3, min_v=0.5, max_v=0.9)
+#: How long a connection to a worker may take, so that a host that is gone does not cost a whole attempt.
+_CONNECT_LIMIT_S = env_float_clamped("AUTOBOT_NPU_CONNECT_TIMEOUT_SECONDS", 5.0, min_v=0.5)
+
+
 def worker_attempts(urls: List[str], total_seconds: float) -> Iterator[Tuple[str, float]]:
-    """Each worker with the time left, so a hung worker cannot multiply the caller's timeout."""
+    """Each worker with its time, all within *total_seconds* (#24454).
+
+    A worker that hangs must leave time for the next, and a worker that is slow but working must not be cut off early:
+    large embedding batches run one text after another. So an attempt is shortened only when another worker the
+    registry found healthy waits behind it, and then gets most of what is left, not an equal part. Any other attempt,
+    a single worker's too, gets all of it.
+    """
     deadline = time.monotonic() + total_seconds
-    for url in urls:
+    for position, url in enumerate(urls, start=1):
         left = deadline - time.monotonic()
         if left <= 0:
             logger.warning("NPU request ran out of time before trying %s", url)
             return
-        yield url, left
+        backup = any(other != url and not isinstance(other, _Unconfirmed) for other in urls[position:])
+        yield url, left * _ATTEMPT_SHARE if backup else left
+
+
+def attempt_timeout(seconds: float) -> aiohttp.ClientTimeout:
+    """The limits of one attempt: *seconds* in all, and a short one for the connection."""
+    return aiohttp.ClientTimeout(total=seconds, sock_connect=min(seconds, _CONNECT_LIMIT_S))
 
 
 async def post_inference_with_failover(
     configured_url: str, request_data: Dict[str, Any], timeout_seconds: float
 ) -> Dict[str, Any]:
-    """Run an inference on the first worker that completes it; raise the last error if none does."""
+    """Run an inference on the first worker that completes it; raise the last error if none does.
+
+    A worker that said it does not take the task type is not sent it (#24440).
+    """
+    task_type = str(request_data.get("task_type"))
+    urls = taking(await npu_worker_urls(configured_url), task_type)
     last_error: Exception = TimeoutError("NPU inference ran out of time")
-    for url, left in worker_attempts(await npu_worker_urls(configured_url), timeout_seconds):
+    if not urls:
+        last_error = RuntimeError(f"No NPU worker takes {task_type} tasks")
+    for url, left in worker_attempts(urls, timeout_seconds):
         try:
             result = await _post_inference(url, request_data, left)
             if (

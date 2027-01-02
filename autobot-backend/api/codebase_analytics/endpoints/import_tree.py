@@ -30,6 +30,7 @@ from autobot_shared.logging_manager import get_logger
 from tasks.analytics_tasks import run_import_tree_analysis
 from utils.cancel_tokens import new_cancel_token, raise_if_cancelled, run_cancellable
 from utils.celery_task_status import known_task_status_or_404, store_latest_task_id
+from utils.last_analysis_results import AnalysisSection
 
 from ..import_graph import iter_import_statements, read_source_tree
 from ..run_marker import read_rows_as_seen
@@ -449,7 +450,7 @@ def _build_summary(import_tree: List[Dict]) -> Dict:
 @bounded(60.0)
 async def get_cached_import_tree_result(source_id: SourceIdQuery):
     """Return the latest completed import tree analysis result (#1540)."""
-    return await cached_task_result(_REDIS_PREFIX, source_id)
+    return await cached_task_result(_REDIS_PREFIX, source_id, AnalysisSection.IMPORT_TREE)
 
 
 @router.post("/analytics/import-tree/analyze")

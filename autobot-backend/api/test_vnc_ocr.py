@@ -19,7 +19,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from api.vnc_manager import _crop_to_region, _ocr_png_file
+from api.vnc_image_tools import _crop_to_region, _ocr_png_file
 from autobot_shared.temp_files import temporary_file_path
 
 Image = pytest.importorskip("PIL.Image", reason="Pillow not installed")

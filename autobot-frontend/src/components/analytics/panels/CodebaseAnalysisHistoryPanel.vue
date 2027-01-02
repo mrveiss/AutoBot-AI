@@ -9,18 +9,14 @@
 -->
 <template>
   <div class="analysis-history-section">
-    <h4>
-      <Icon name="history" />
-      {{ $t('analytics.codebase.intelligence.analysisHistoryTitle') }}
-      <button
-        class="card-refresh-btn"
-        :aria-label="$t('common.refresh')"
-        :disabled="deletingId !== null"
-        @click="refresh"
-      >
-        <Icon name="sync-alt" />
-      </button>
-    </h4>
+    <AnalyticsSectionHeader
+      icon="history"
+      :level="4"
+      :title="$t('analytics.codebase.intelligence.analysisHistoryTitle')"
+      :refresh-reason="deletingId !== null ? $t('analytics.codebase.sectionHeader.stillLoading') : ''"
+      :exportable="false"
+      @refresh="refresh"
+    />
     <EmptyState
       v-if="!analysisHistory.length"
       compact
@@ -91,6 +87,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/ui/Icon.vue'
+import AnalyticsSectionHeader from '@/components/analytics/AnalyticsSectionHeader.vue'
 import { BaseAlert, BaseButton, EmptyState } from '@autobot/ui'
 import { useCodeIntelligence } from '@/composables/useCodeIntelligence'
 import type { ComparisonResult } from '@/composables/useCodeIntelligence'

@@ -103,6 +103,19 @@ under `GET /codebase/problems`.
 - `duplicate_enum` threshold bumped 0.7 → 0.85 (#6755) to suppress severity-scale FP pairs.
 - `composable_opportunity` threshold: 5 components. Excludes `src/composables/` and `node_modules/`.
 
+## Last finished results
+
+`utils/last_analysis_results.py` keeps the last finished result of each analysis for each code source, in the
+analytics Redis, compressed. `AnalysisSection` there lists the analyses. A run that fails or does not finish writes
+nothing, and a request that narrows its answer (filters, a sub-path, other patterns) is not kept.
+
+- `GET /api/analytics/codebase/last-results/{section}?source_id=` answers `success`, `no_data` or `too_large`, and
+  503 when the store cannot be read. It needs the same access as the analysis itself.
+- The dependency, import tree, duplicate and security score `*/cached` reads fall back to it, and add
+  `latest_run: running|failed` when a newer run has no result.
+- Retention: `AUTOBOT_LAST_ANALYSIS_RESULT_TTL_SECONDS` (90 days). Size limit:
+  `AUTOBOT_LAST_ANALYSIS_RESULT_MAX_BYTES` (32 MiB of JSON). Removing a source removes its results.
+
 ## Testing
 
 Run module tests:

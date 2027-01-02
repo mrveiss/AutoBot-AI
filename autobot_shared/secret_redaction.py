@@ -68,6 +68,7 @@ from autobot_shared.secret_redaction_vocabulary import (
     QUANTITY_SUFFIXES,
     WHOLE_TOKEN_NOUNS,
     MatchPolicy,
+    credential_literal_spans,
     is_credential_file_stem,
     is_endpoint_name,
     is_quantity_field,
@@ -102,6 +103,7 @@ __all__ = [
     "redact_mapping",
     "redact_nested",
     "redact_schemeless_userinfo",
+    "redact_source_literals",
     "redact_text",
     "redact_url_credentials",
     "redact_url_userinfo",
@@ -120,12 +122,7 @@ URL_SUFFIXES: Tuple[str, ...] = ("_url", "_uri", "_dsn")
 
 
 def _is_plain_number(value: Any) -> bool:
-    """A real int/float (never bool).
-
-    A digit STRING is not a number here: ``password_limit="123456"`` or
-    ``pin_length="4821"`` is a PIN, and the type is the only thing telling it
-    apart from a count.
-    """
+    """A real int/float, never bool and never a digit STRING: ``password_limit="123456"`` is a PIN, not a count."""
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
@@ -479,20 +476,15 @@ _CREDENTIAL_PHRASE_RE = re.compile(
     re.IGNORECASE,
 )
 
-# A data: URI's base64 payload is long, high-entropy and not a credential -- excluded up front.
-# Bounded like _PEM_BLOCK_RE (CodeQL py/polynomial-redos): the unbounded media-type span would retry
-# at every "data:" occurrence.  Real MIME types are well under 255 characters.
+# A data: URI's base64 payload is long, high-entropy and not a credential -- excluded up front. Bounded like
+# _PEM_BLOCK_RE (CodeQL py/polynomial-redos); real MIME types are well under 255 characters.
 _DATA_URI_MEDIA_TYPE_MAX = 255
 _DATA_URI_RE = re.compile(rf"data:[^,\s]{{1,{_DATA_URI_MEDIA_TYPE_MAX}}};base64,[A-Za-z0-9+/=]+")
 
-# A bare, contiguous run with no whitespace, long enough to plausibly be a
-# token and short enough that a base64 image (typically hundreds+ chars) is
-# excluded by length alone even before the data: URI check above catches it.
-# Deliberately excludes ``_`` and ``/``: both are legal in some token alphabets,
-# but keeping them out of this generic fallback (prefixed formats like ``ghp_``
-# are already caught by _KNOWN_PREFIX_RE) is what keeps a snake_case constant
-# name or a URL path from reading as one long "random" run -- measured against
-# real samples, that was the single biggest source of false positives here.
+# A bare run with no whitespace, long enough to be a token and short enough that a base64 image is excluded by
+# length. Deliberately excludes ``_`` and ``/``: legal in some token alphabets (prefixed formats like ``ghp_``
+# are caught by _KNOWN_PREFIX_RE), but without them a snake_case name or a URL path does not read as one long
+# "random" run -- measured on real samples, the single biggest source of false positives here.
 _HIGH_ENTROPY_RE = re.compile(r"\b[A-Za-z0-9+-]{20,64}\b")
 _HIGH_ENTROPY_MIN_BITS_PER_CHAR = 4.0
 
@@ -583,12 +575,7 @@ def scan_content_for_credentials(text: str) -> list[ContentMatch]:
 
 
 def redact_content(text: str) -> str:
-    """Mask every credential-shaped span :func:`scan_content_for_credentials` finds.
-
-    Convenience wrapper for callers that only need the redacted text, not the
-    structured matches (e.g. logging, or a second redaction pass over content
-    a name-keyed pass already ran on).
-    """
+    """Mask every credential-shaped span :func:`scan_content_for_credentials` finds, for text-only callers."""
     matches = scan_content_for_credentials(text)
     if not matches:
         return text
@@ -596,3 +583,13 @@ def redact_content(text: str) -> str:
     for m in sorted(matches, key=lambda mm: mm.start, reverse=True):
         out = out[: m.start] + REDACTED_PLACEHOLDER + out[m.end :]
     return out
+
+
+def redact_source_literals(source: str) -> str:
+    """Mask each quoted literal that quoted source code assigns to a credential name (``SECRET_KEY = "..."``).
+
+    An unquoted right side (``token=response.token``) is code, not a value, and stays.
+    """
+    for start, end in reversed(credential_literal_spans(source)):
+        source = source[:start] + REDACTED_PLACEHOLDER + source[end:]
+    return source

@@ -149,16 +149,16 @@ describe('CodebaseAnalysisHistoryPanel (#18748)', () => {
   it('disables the refresh button while a delete is in flight', async () => {
     const wrapper = mountPanel([entry('a1', 'a.py', 90)])
     await flushPromises()
-    const refresh = wrapper.find('button.card-refresh-btn')
+    const refresh = wrapper.find('button.section-refresh-btn')
     let finish: (ok: boolean) => void = () => {}
     client.deleteAnalysis.mockReturnValue(new Promise<boolean>(resolve => { finish = resolve }))
     client.confirm.mockResolvedValue(true)
     await wrapper.find(`button[aria-label="${intel.analysisHistoryDelete}"]`).trigger('click')
     await flushPromises()
-    expect(refresh.attributes('disabled')).toBeDefined()
+    expect(refresh.attributes('aria-disabled')).toBe('true')
     finish(true)
     await flushPromises()
-    expect(refresh.attributes('disabled')).toBeUndefined()
+    expect(refresh.attributes('aria-disabled')).toBeUndefined()
   })
 
   it('drops a compare result that finishes after the selection changed', async () => {

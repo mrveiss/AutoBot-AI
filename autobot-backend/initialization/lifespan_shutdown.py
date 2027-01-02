@@ -232,11 +232,13 @@ async def stop_gateway(app: FastAPI, report: "_ShutdownReport") -> None:
 
 async def stop_event_client_senders(report: "_ShutdownReport") -> None:
     """Cancel and await every per-client event writer task (#23255)."""
+    from knowledge.change_events import stop_change_events
     from live_event_manager import get_live_event_manager
 
     try:
-        # shutdown() drains the queued events (bounded by the send timeout) before stopping the writers.
-        await get_live_event_manager().shutdown()
+        manager = get_live_event_manager()
+        manager.at_shutdown("knowledge-changes", stop_change_events)  # noted changes go out before the writers stop
+        await manager.shutdown()  # drains the queues, bounded by the send timeout
         logger.info("✅ Event client senders stopped")
     except Exception as sender_error:
         report.failed("Event client sender shutdown", sender_error)
@@ -245,11 +247,10 @@ async def stop_event_client_senders(report: "_ShutdownReport") -> None:
 async def drain_llc_monitors_and_mesh_scheduler(app: FastAPI, report: "_ShutdownReport") -> None:
     """Drain the LLC liveness, budget and checkpointer loops; stop MeshBrainScheduler."""
     # GH#9028: Stop LLC liveness monitor
-    # #13085: aclose() — stop() only *requests* cancellation and returns, so
-    # the poll task could still be mid-tick (holding an AsyncSession) when
-    # close_database() disposes the engine further down, and its interval
-    # wait was left for whoever tore the event loop down. aclose() drains it
-    # here, where shutdown can observe it.
+    # #13085: aclose() — stop() only *requests* cancellation and returns, so the poll task could still
+    # be mid-tick (holding an AsyncSession) when close_database() disposes the engine further down, and its
+    # interval wait was left for whoever tore the event loop down. aclose() drains it here, where
+    # shutdown can observe it.
     #
     # #13203: each drain is guarded individually, for the same reason the
     # MeshBrainScheduler stop below is — see the comment there. stop() was

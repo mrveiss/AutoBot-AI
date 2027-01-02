@@ -588,8 +588,8 @@ onMounted(() => {
 }
 
 .stat-icon.refactor {
-  background: var(--chart-purple-bg);
-  color: var(--chart-purple);
+  background: var(--idle-bg);
+  color: var(--idle-fg);
 }
 
 .stat-icon.tokens {

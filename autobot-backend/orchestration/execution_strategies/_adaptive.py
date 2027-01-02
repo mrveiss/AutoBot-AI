@@ -85,9 +85,8 @@ class AdaptiveStrategy(BaseExecutionStrategy):
 
     async def _execute_parallel_batch(self, pending_tasks: list, results: Dict[str, Any]) -> Tuple[int, int]:
         """Execute tasks in parallel batch."""
-        batch_size = min(self.max_parallel_tasks, len(pending_tasks))
-        batch_tasks = pending_tasks[:batch_size]
-        ready_tasks = [t for t in batch_tasks if self._parallel._dependencies_met(t, results)]
+        ready = [t for t in pending_tasks if self._parallel._dependencies_met(t, results)]
+        ready_tasks = ready[: self.max_parallel_tasks]
 
         batch_results = await asyncio.gather(*[self._safe_execute(task, results) for task in ready_tasks])
 

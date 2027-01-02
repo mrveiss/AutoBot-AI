@@ -3,6 +3,7 @@
 import type { Meta } from '@storybook/vue3';
 import type { StoryObj } from '@storybook/vue3';
 import DeclarationsSection from './DeclarationsSection.vue';
+import { DECLARATION_TYPES, useDeclarationPages } from '@/composables/analytics/useDeclarationPages';
 
 const sampleDeclarations = [
   {
@@ -35,12 +36,29 @@ const sampleDeclarations = [
   },
 ];
 
+// A filled pages object: the story has no source, so nothing is requested.
+function pagesOf(rows: typeof sampleDeclarations) {
+  const pages = useDeclarationPages(() => '');
+  const of = (type: string) =>
+    rows.filter((row) => row.declaration_type === type).map((row) => ({ ...row, type }));
+  for (const type of DECLARATION_TYPES) {
+    Object.assign(pages.groups[type], { rows: of(type), loaded: true });
+  }
+  pages.totals.value = {
+    total: DECLARATION_TYPES.reduce((sum, type) => sum + of(type).length, 0),
+    functions: of('function').length,
+    classes: of('class').length,
+    variables: of('variable').length,
+  };
+  return pages;
+}
+
 const meta = {
   title: 'Components/Analytics/DeclarationsSection',
   component: DeclarationsSection,
   tags: ['autodocs'],
   argTypes: {
-    declarations: { control: 'object' },
+    pages: { control: false },
     loading: { control: 'boolean' },
   },
 } as Meta<typeof DeclarationsSection>;
@@ -51,34 +69,36 @@ type Story = StoryObj<Record<string, unknown>>;
 
 export const Default: Story = {
   args: {
-    declarations: sampleDeclarations,
+    pages: pagesOf(sampleDeclarations),
     loading: false,
   },
 };
 
 export const Loading: Story = {
   args: {
-    declarations: [],
+    pages: pagesOf([]),
     loading: true,
   },
 };
 
 export const Empty: Story = {
   args: {
-    declarations: [],
+    pages: pagesOf([]),
     loading: false,
   },
 };
 
 export const LargeDataset: Story = {
   args: {
-    declarations: Array.from({ length: 50 }, (_, i) => ({
-      name: `function_${i}`,
-      file_path: `module_${i % 5}/file.py`,
-      line_number: (i + 1) * 10,
-      is_exported: i % 3 === 0,
-      declaration_type: ['function', 'class', 'variable', 'type'][i % 4],
-    })),
+    pages: pagesOf(
+      Array.from({ length: 50 }, (_, i) => ({
+        name: `function_${i}`,
+        file_path: `module_${i % 5}/file.py`,
+        line_number: (i + 1) * 10,
+        is_exported: i % 3 === 0,
+        declaration_type: DECLARATION_TYPES[i % 3],
+      })),
+    ),
     loading: false,
   },
 };

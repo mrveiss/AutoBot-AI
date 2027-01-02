@@ -39,7 +39,7 @@ export function canvasChannel(canvasId: string): string {
   return `canvas:${canvasId}`
 }
 
-export function useCanvasWebSocket(canvasId: string) {
+export function useCanvasWebSocket(canvasId: string, onResync?: () => void) {
   const store = useCanvasStore()
   const { subscribe, isConnected, connect, disconnect } = useEventBus()
 
@@ -53,6 +53,8 @@ export function useCanvasWebSocket(canvasId: string) {
       const msg = { ...(event.payload as Omit<CanvasWsMessage, 'type'>), type: 'canvas_cell' } as CanvasWsMessage
 
       if (store.conflict?.cellId === msg.cellId) {
+        // The echo of the user's own save is not a second version to keep.
+        if (store.cells.find(c => c.id === msg.cellId)?.content === msg.content) return
         store.addCell('agent')
         const newId = store.cells[store.cells.length - 1].id
         store.upsertStreamCell({ ...msg, cellId: newId })
@@ -65,7 +67,7 @@ export function useCanvasWebSocket(canvasId: string) {
     }
   }
 
-  const unsubscribe = subscribe(canvasChannel(canvasId), handleEvent)
+  const unsubscribe = subscribe(canvasChannel(canvasId), handleEvent, onResync)
 
   // The bus is shared, so this composable unsubscribes its own channel rather
   // than disconnecting the socket other views are also using.

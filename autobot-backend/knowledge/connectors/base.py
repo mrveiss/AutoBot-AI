@@ -427,6 +427,7 @@ class AbstractConnector(SyncMarks, ABC):
             return False
         self._validate_metadata(content, result)
         await self._ingest_content(content)
+        result.warnings.extend("source_id=%s: not read: %s" % (change.source_id, part) for part in content.unread)
         for source_id, ts in noted.items():
             await self._store_ts(source_id, ts)
         return True

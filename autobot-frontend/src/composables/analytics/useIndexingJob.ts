@@ -79,7 +79,7 @@ export interface UseIndexingJobDeps {
   /** Refs that get cleared/updated during intermediate polling. */
   problemsReport: Ref<unknown[]>
   codebaseStats: Ref<Record<string, unknown> | null>
-  declarationAnalysis: Ref<unknown[]>
+  declarationPages: { reset: () => void }
   duplicateAnalysis: Ref<unknown[]>
   hardcodeAnalysis: Ref<unknown[]>
   chartData: Ref<unknown | null>
@@ -535,7 +535,7 @@ export function useIndexingJob(deps: UseIndexingJobDeps) {
     // Clear previous analysis data
     deps.problemsReport.value = []
     deps.codebaseStats.value = null
-    deps.declarationAnalysis.value = []
+    deps.declarationPages.reset()
     clearDuplicateResults(deps.duplicateAnalysis)
     deps.hardcodeAnalysis.value = []
     deps.chartData.value = null

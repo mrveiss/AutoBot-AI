@@ -12,14 +12,18 @@ The reported total is the visible total: it never counts a fact the caller canno
 and a short page means the end, not a filtered-out page.
 """
 
+import asyncio
 import json
 from dataclasses import dataclass, field, replace
 from typing import Any, Dict, List
 
+from autobot_shared.fact_key_families import fact_keys_only
 from constants.threshold_constants import CategoryDefaults
 from knowledge.graph_limits import GRAPH_RAW_SCAN_BUDGET, GRAPH_SCAN_LIMIT, SCAN_BATCH
+from knowledge.quarantine import not_quarantined
 from knowledge.root_read import AdminReadLedger
 from knowledge.search_filters import filter_search_results_by_permission
+from knowledge.serving import not_superseded
 
 
 @dataclass(frozen=True)
@@ -65,8 +69,7 @@ async def _readable_batch(kb: Any, category_filter: str | None, offset: int, siz
     else:
         # #19727: listed, not a search for "*", which the keyword fallback matches nothing for; quarantine stays out
         raw = await kb.get_all_facts(limit=size, offset=offset)
-        category_of = lambda fact: (fact.get("metadata") or {}).get("category", CategoryDefaults.GENERAL)  # noqa: E731
-        facts = [{**fact, "id": fact.get("fact_id"), "category": category_of(fact)} for fact in raw]
+        facts = [{**fact, "id": fact.get("fact_id"), "category": _category_of(fact)} for fact in raw]
         advance, more = len(raw), len(raw) >= size
     readable = await filter_search_results_by_permission(
         facts,
@@ -77,6 +80,35 @@ async def _readable_batch(kb: Any, category_filter: str | None, offset: int, siz
         is_admin=bool(is_admin),  # the ledger records only the returned page, not the whole scan
     )
     return advance, more, readable
+
+
+def _category_of(fact: Dict[str, Any]) -> str:
+    return (fact.get("metadata") or {}).get("category", CategoryDefaults.GENERAL)
+
+
+async def _named_facts(kb: Any, fact_ids: List[str], who: tuple) -> FactsPage:
+    """The facts of *fact_ids* the caller may read, as a page of the listing would give them (#23560).
+
+    What the listing leaves out is left out here too (quarantined, superseded, unreadable to the caller),
+    and an id that is left out answers like one that does not exist.
+    """
+    user_id, user_org_id, user_group_ids, is_admin = who
+    keys = fact_keys_only([f"fact:{fact_id}" for fact_id in dict.fromkeys(fact_ids)])
+    wanted = [key.split(":", 1)[1] for key in keys]
+    found = await asyncio.to_thread(lambda: [fact for fact_id in wanted if (fact := kb.get_fact(fact_id))])
+    decoded = [{**fact, "id": fact.get("fact_id"), "metadata": decode_fact_metadata(fact)} for fact in found]
+    facts = [
+        {**fact, "category": _category_of(fact)} for fact in decoded if not_quarantined(fact) and not_superseded(fact)
+    ]
+    readable = await filter_search_results_by_permission(
+        facts,
+        user_id=user_id,
+        user_org_id=user_org_id,
+        user_group_ids=user_group_ids,
+        ownership_manager=getattr(kb, "ownership_manager", None),
+        is_admin=bool(is_admin),
+    )
+    return FactsPage(readable, None, False, None, True)
 
 
 async def _more_visible(kb: Any, category_filter: str | None, position: int, who: tuple) -> bool:
@@ -165,15 +197,18 @@ async def visible_facts_page(
     user_group_ids: List[str],
     is_admin: Any,
     cursor: str | None = None,
+    fact_ids: List[str] | None = None,
 ) -> FactsPage:
     """The page of facts *user_id* may read, with the visible total (#16665: filtered before counted).
 
     With a *cursor* the scan resumes there instead (``offset`` is ignored for facts; no total is computed).
     Without one, the first ``GRAPH_SCAN_LIMIT`` records are scanned and, when the cap cut the listing short,
-    the returned ``cursor`` continues after them.
+    the returned ``cursor`` continues after them. With *fact_ids* those facts are read instead of a page.
     """
     who = (user_id, user_org_id, user_group_ids, is_admin)
-    if cursor:
+    if fact_ids is not None:
+        page = await _named_facts(kb, fact_ids, who)
+    elif cursor:
         page = await _page_from_cursor(kb, category_filter, max_facts, who, cursor)
     else:
         page = await _page_from_start(kb, category_filter, max_facts, offset, who)
