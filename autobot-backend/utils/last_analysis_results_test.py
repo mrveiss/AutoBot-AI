@@ -171,7 +171,7 @@ async def test_a_task_keeps_only_a_finished_whole_answer(redis, result, keep, ke
     async def work():
         return result
 
-    assert await _kept(SECTION, "src-a", work(), keep) is result
+    assert await _kept(SECTION, "src-a", work(), lambda _answer: keep) is result
     assert (await store.last_analysis_result(SECTION, "src-a") is not None) is kept
 
 
