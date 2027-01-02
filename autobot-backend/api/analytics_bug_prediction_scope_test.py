@@ -11,7 +11,6 @@ had selected. Each test names one way that could come back.
 from __future__ import annotations
 
 import asyncio
-import subprocess
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -25,7 +24,7 @@ from api.analytics_bug_prediction_scope import scan_root, scoped_key
 from api.codebase_analytics.endpoints import shared
 from api.source_scope import source_scoped_prefix
 from autobot_shared.eventually import eventually
-from autobot_shared.paths import scrubbed_git_env
+from autobot_shared.isolated_git import git, make_repo
 from autobot_shared.status_enums import Severity
 
 #: Routes that are not about one source: a task id, the static factor list, the stuck-task reset.
@@ -434,15 +433,6 @@ async def test_a_git_that_does_not_finish_is_unknown_and_one_that_refuses_is_emp
     stopped.assert_awaited_once()
 
 
-def _git(root, *args):
-    subprocess.run(
-        ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
-        cwd=root,
-        env=scrubbed_git_env(),
-        check=True,
-    )
-
-
 @pytest.mark.asyncio
 async def test_the_bug_history_counts_every_file_of_every_commit_that_names_one_word(tmp_path):
     def commit(message, *names):
@@ -450,11 +440,11 @@ async def test_the_bug_history_counts_every_file_of_every_commit_that_names_one_
             path = tmp_path / name
             path.parent.mkdir(exist_ok=True)
             path.write_text(message, encoding="utf-8")
-        _git(tmp_path, "add", "-A")
-        _git(tmp_path, "commit", "-q", "-m", message)
+        git(tmp_path, "add", "-A")
+        git(tmp_path, "commit", "-q", "-m", message)
 
     def history():
-        _git(tmp_path, "init", "-q")
+        make_repo(tmp_path)
         commit("Fix the parser", "a.py", "web/b.ts", "\u0101.py")
         commit("BUG in a/b", "a.py")
         commit("add a feature", "c.py")
