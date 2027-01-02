@@ -64,8 +64,8 @@ _SECURITY = [
     ("debug_mode_enabled", "DEBUG = 1\n"),
     ("debug_mode_enabled", "DEBUG: bool = True\n"),
     ("insecure_random", "value = random.randint(0, 9)\nsession_token = value\n"),
-    ("insecure_random", 'seed = random.getrandbits(64)\napi_key = f"ak_{seed}"\n'),
-    ("insecure_random", "raw = random.getrandbits(64)\ntoken = hashlib.sha256(str(raw).encode()).hexdigest()\n"),
+    ("insecure_random", 'seed = random.randint(0, 999999)\napi_key = f"ak_{seed}"\n'),
+    ("insecure_random", "raw = random.randint(0, 999999)\ntoken = hashlib.sha256(str(raw).encode()).hexdigest()\n"),
 ]
 
 # Text, and names handed to other calls, that are not what the rules look for.
