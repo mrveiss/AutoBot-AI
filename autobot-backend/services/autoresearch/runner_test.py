@@ -348,7 +348,7 @@ class TestRunExperiment:
         assert updated.started_at is not None
         assert updated.completed_at is not None
         # Store should be called twice: once for RUNNING, once for final state
-        assert store.save_experiment.call_count == 2
+        assert [call.kwargs["old_state"] for call in store.save_experiment.await_args_list] == ["pending", "running"]
 
     @pytest.mark.asyncio
     async def test_failed_run_sets_failed_state(self) -> None:

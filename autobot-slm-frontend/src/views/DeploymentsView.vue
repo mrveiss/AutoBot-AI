@@ -9,8 +9,12 @@
  * Unified view for standard and blue-green deployments (Issue #726).
  */
 
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import AddNodeModal from '@/components/AddNodeModal.vue'
+import { useDeployRoles } from '@/composables/useDeployRoles'
+import { useDeployTarget } from '@/composables/useDeployTarget'
+import { deploymentStatusClass as getStatusClass, deploymentStatusIcon as getStatusIcon } from '@/utils/deploymentStatus'
 import { useSlmApi } from '@/composables/useSlmApi'
 import { useSlmWebSocket } from '@/composables/useSlmWebSocket'
 import { useFleetStore } from '@/stores/fleet'
@@ -25,6 +29,7 @@ const logger = createLogger('DeploymentsView')
 const api = useSlmApi()
 const ws = useSlmWebSocket()
 const fleetStore = useFleetStore()
+const { roles: deployRoles, rolesMayBeOld, loadRoles, toggled } = useDeployRoles()
 const route = useRoute()
 const router = useRouter()
 
@@ -93,6 +98,8 @@ const newDeployment = ref<{
   force: false,
 })
 const isCreatingDeployment = ref(false)
+const showAddNode = ref(false)
+const { handleNodeAdded } = useDeployTarget(showWizard, newDeployment)
 
 // Standard stats
 const standardStats = computed(() => ({
@@ -133,11 +140,11 @@ const newBgDeployment = ref<BlueGreenDeploymentCreate>({
 })
 
 // Available roles
-const availableRoles = computed(() => fleetStore.availableRoles.map(r => r.name))
+const availableRoles = computed(() => deployRoles.value.map(r => r.name))
 
 // Role categories with descriptions and compatibility info
 const roleCategories = computed(() => {
-  const roles = fleetStore.availableRoles
+  const roles = deployRoles.value
   const categories: Record<string, {
     label: string
     description: string
@@ -226,10 +233,19 @@ const bgStats = computed(() => ({
 const nodeOptions = computed(() =>
   fleetStore.nodeList.map(node => ({
     value: node.node_id,
-    label: `${node.hostname} (${node.ip_address})`,
+    label: `${node.hostname} (${node.ip_address}) - ${node.status}`,
     roles: node.roles,
   }))
 )
+
+// The dialog reads both again each time it opens: they may have changed since the page was loaded.
+watch(showWizard, async (open) => {
+  if (!open) return
+  loadRoles()
+  const read = await fleetStore.fetchNodes().then(() => true, (err) => (logger.warn('Failed to refresh nodes:', err), false))
+  // A target chosen earlier may be gone; only a complete list says so.
+  if (read && !fleetStore.incomplete && !fleetStore.getNode(newDeployment.value.node_id)) newDeployment.value.node_id = ''
+})
 
 // ===== LIFECYCLE =====
 onMounted(async () => {
@@ -237,7 +253,7 @@ onMounted(async () => {
     fetchDeployments(),
     fetchBgDeployments(),
     fleetStore.fetchNodes(),
-    fleetStore.fetchRoles(),
+    loadRoles(),
     fetchRoleOwners(),
   ])
 
@@ -549,45 +565,11 @@ function resetDeploymentForm(): void {
 }
 
 function toggleDeploymentRole(role: string): void {
-  const index = newDeployment.value.roles.indexOf(role)
-  if (index >= 0) {
-    newDeployment.value.roles.splice(index, 1)
-  } else {
-    newDeployment.value.roles.push(role)
-  }
+  if (isCreatingDeployment.value) return
+  newDeployment.value.roles = toggled(newDeployment.value.roles, role)
 }
 
 // ===== SHARED HELPERS =====
-function getStatusClass(status: string): string {
-  switch (status) {
-    case 'completed': return 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg'
-    case 'active': return 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg'
-    case 'in_progress':
-    case 'borrowing':
-    case 'deploying':
-    case 'verifying':
-    case 'monitoring':
-    case 'switching': return 'bg-autobot-pill-info-bg text-autobot-pill-info-fg'
-    case 'pending': return 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
-    case 'failed': return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
-    case 'rolling_back':
-    case 'rolled_back': return 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
-    case 'cancelled': return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
-    default: return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
-  }
-}
-
-function getStatusIcon(status: string): string {
-  switch (status) {
-    case 'completed': return 'M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z'
-    case 'in_progress': return 'M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z'
-    case 'pending': return 'M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z'
-    case 'failed': return 'M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z'
-    case 'rolled_back': return 'M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6'
-    default: return 'M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z'
-  }
-}
-
 function getNodeHostname(nodeId: string): string {
   const node = fleetStore.getNode(nodeId)
   return node?.hostname || nodeId
@@ -1128,7 +1110,7 @@ function getNodeHostname(nodeId: string): string {
 
     <!-- Standard Deployment Wizard Dialog -->
     <BaseModal
-      :close-on-esc="!isCreatingDeployment"
+      :locked="isCreatingDeployment"
       v-model="showWizard"
       :title="$t('deploymentsView.newDeployment')"
       width="32rem"
@@ -1142,7 +1124,7 @@ function getNodeHostname(nodeId: string): string {
         <div>
           <label class="block text-sm font-medium text-autobot-text-secondary mb-1">{{ $t('deploymentsView.targetNode') }}</label>
           <select
-            v-model="newDeployment.node_id"
+            v-model="newDeployment.node_id" :disabled="isCreatingDeployment"
             class="w-full px-3 py-2 border border-autobot-border-strong rounded-md focus:ring-autobot-primary focus:border-autobot-primary"
           >
             <option value="">{{ $t('deploymentsView.selectANode') }}</option>
@@ -1150,6 +1132,9 @@ function getNodeHostname(nodeId: string): string {
               {{ opt.label }}
             </option>
           </select>
+          <button type="button" data-testid="deploy-add-node" :disabled="isCreatingDeployment" class="mt-2 text-sm text-autobot-text-link hover:underline disabled:opacity-50" @click="showAddNode = true">
+            {{ $t('fleetOverview.addNode') }}
+          </button>
         </div>
 
         <!-- Node Info (if selected) -->
@@ -1172,10 +1157,11 @@ function getNodeHostname(nodeId: string): string {
         <!-- Roles Selection by Category -->
         <div>
           <label class="block text-sm font-medium text-autobot-text-secondary mb-2">{{ $t('deploymentsView.rolesToDeploy') }}</label>
+          <BaseAlert v-if="rolesMayBeOld" variant="warning" size="compact" class="mb-2" data-testid="roles-may-be-old" :message="$t('deploymentsView.roleListMayBeOld')" />
           <p v-if="availableRoles.length === 0" class="text-sm text-autobot-text-tertiary">
             {{ $t('deploymentsView.loadingAvailableRoles') }}
           </p>
-          <div v-else class="space-y-3">
+          <div v-else :aria-disabled="isCreatingDeployment" :class="['space-y-3', { 'pointer-events-none opacity-50': isCreatingDeployment }]">
             <template v-for="(category, _catKey) in roleCategories" :key="_catKey">
               <div v-if="category.roles.length > 0" class="border border-autobot-border rounded-lg overflow-hidden">
                 <!-- Category Header -->
@@ -1267,7 +1253,7 @@ function getNodeHostname(nodeId: string): string {
           <input
             type="checkbox"
             id="force-deploy"
-            v-model="newDeployment.force"
+            v-model="newDeployment.force" :disabled="isCreatingDeployment"
             class="w-4 h-4 text-autobot-primary border-autobot-border-strong rounded-sm focus:ring-autobot-primary"
           />
           <label for="force-deploy" class="text-sm text-autobot-text-secondary">{{ $t('deploymentsView.forceDeploymentSkipChecksAndRedeploy') }}</label>
@@ -1279,6 +1265,7 @@ function getNodeHostname(nodeId: string): string {
       <template #actions>
         <button
           @click="showWizard = false; resetDeploymentForm()"
+          :disabled="isCreatingDeployment"
           class="px-4 py-2 text-sm font-medium text-autobot-text-secondary bg-autobot-bg-tertiary rounded-md hover:bg-autobot-bg-active"
         >{{ $t('deploymentsView.cancel') }}</button>
         <button
@@ -1289,6 +1276,9 @@ function getNodeHostname(nodeId: string): string {
           <div v-if="isCreatingDeployment" class="animate-spin w-4 h-4 border-2 border-white border-t-transparent rounded-full"></div>{{ $t('deploymentsView.startDeployment') }}</button>
       </template>
     </BaseModal>
+
+    <!-- Mounted when asked, so it paints above the deploy dialog -->
+    <AddNodeModal v-if="showAddNode" visible @close="showAddNode = false" @added="handleNodeAdded" />
 
     <!-- Blue-Green Create Dialog -->
     <BaseModal
@@ -1322,6 +1312,7 @@ function getNodeHostname(nodeId: string): string {
         <!-- Roles Selection -->
         <div>
           <label class="block text-sm font-medium text-autobot-text-secondary mb-2">{{ $t('deploymentsView.rolesToMigrate') }}</label>
+          <BaseAlert v-if="rolesMayBeOld" variant="warning" size="compact" class="mb-2" data-testid="roles-may-be-old" :message="$t('deploymentsView.roleListMayBeOld')" />
           <div class="flex flex-wrap gap-2">
             <button
               v-for="role in availableRoles"

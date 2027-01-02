@@ -64,7 +64,7 @@ async def upload_rejection_handler(_request, exc: UploadRejection) -> JSONRespon
 def no_text_rejection(extracted: "ExtractedDocument | None") -> UploadRejection:
     """Explain *why* no text was extracted, not merely that none was (#13884).
 
-    Consumes the extraction ``_extract_file_content`` already performed
+    Consumes the extraction ``extract_file_content`` already performed
     instead of re-parsing the file: a second ``extract_pdf`` call doubled
     parse cost on a user-triggerable path and used a different dispatch route
     (magic-byte sniffing) than the extension-based one above it, which could

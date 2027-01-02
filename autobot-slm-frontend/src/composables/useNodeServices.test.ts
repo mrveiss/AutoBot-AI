@@ -9,7 +9,7 @@
  *
  * The defect #15620 fixed was not a crash. `getLogs()` caught the failure and
  * returned an empty string, and its only caller renders a falsy result as
- * "No logs available" (`FleetToolsTab.vue`) — so a journal fetch cut short by
+ * "No logs available" (`ToolsView.vue`) — so a journal fetch cut short by
  * its own ceiling told the operator, in words, that the node had nothing to
  * say. Reverting the `throw err` to `return ''` restores that exactly, and
  * every other assertion in this repository still passes.
@@ -17,7 +17,7 @@
  * The composable had no test file at all, which is why the rethrow was
  * asserted only by reading the diff. These pin the contract at the seam; the
  * user-visible half is pinned at the sink in
- * `components/fleet/FleetToolsTab.logsError.test.ts`.
+ * `views/ToolsView.test.ts`.
  */
 
 import { describe, it, expect, vi } from 'vitest'
