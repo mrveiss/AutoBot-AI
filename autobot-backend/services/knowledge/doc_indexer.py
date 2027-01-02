@@ -20,7 +20,7 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Tuple
 
@@ -36,19 +36,19 @@ if TYPE_CHECKING:
 from autobot_shared.ssot_config import get_ollama_url
 from constants.path_constants import PATH
 from constants.threshold_constants import CategoryDefaults
-from knowledge.chunk_identity import carry_store_id, stamp_chunk_id
-from knowledge.platform_docs import PLATFORM_DOCS_GRANT, PLATFORM_DOCS_GRANT_VERSION
+from knowledge.chunk_identity import carry_store_id
+from knowledge.platform_docs import PLATFORM_DOCS_GRANT_VERSION
 from knowledge.query_sanitizer import sanitize_document as _sanitize_document
 from knowledge.source_file import entry_name
+from services.knowledge import doc_index_batches
 from services.knowledge import doc_index_store_guard as store_guard
-from services.knowledge.doc_index_orphans import chunk_base_id, drop_collection, reindex_file, resolve_collection
+from services.knowledge.doc_index_orphans import drop_collection, reindex_file, resolve_collection
 from services.knowledge.doc_markdown_chunks import (
     _chunk_markdown,
     _extract_tags,
     _parse_frontmatter,
 )
 from services.knowledge.doc_taxonomy import category_of
-from services.knowledge.sync_queue_in_work import writing_under_claim
 from services.knowledge.synthesis_schema_loader import SynthesisSchema, load_synthesis_schema
 
 logger = get_logger(__name__)
@@ -388,7 +388,10 @@ class DocIndexerService:
             # Embed model is created first so the collection guard can probe the
             # model's true dimension when it is not in _KNOWN_DIMS (#10420).
             self._embed_model = OllamaEmbedding(
-                model_name=embed_model_name, base_url=ollama_url, client_kwargs={"headers": store_guard.caller_tag()}
+                model_name=embed_model_name,
+                base_url=ollama_url,
+                embed_batch_size=doc_index_batches.BATCH_SIZE,  # one request per batch (#24626)
+                client_kwargs={"headers": store_guard.caller_tag()},
             )
 
             embed_dim = await asyncio.to_thread(
@@ -577,147 +580,9 @@ class DocIndexerService:
 
         return result
 
-    @staticmethod
-    def _is_oversized_error(exc: Exception) -> bool:
-        """Return True if *exc* indicates the embedding model rejected an oversized input.
-
-        Covers error messages from Ollama, OpenAI, and similar providers that surface
-        token/context-length violations as plain-text exceptions.
-        """
-        msg = str(exc).lower()
-        _OVERSIZED_KEYWORDS = (
-            "too large",
-            "too long",
-            "token",
-            "sequence length",
-            "context length",
-            "input length",
-            "max_length",
-            "exceeds",
-            "truncat",
-            "overflow",
-        )
-        return any(kw in msg for kw in _OVERSIZED_KEYWORDS)
-
     _embed_progress = store_guard.EmbedProgress()  # reset per index_all run (#20886)
     _store = ""  # where initialize() opened the vector store; set per instance (#20886)
     embedding_model_name: str | None = None  # set by initialize(); class default keeps __new__-built fixtures safe
-
-    def _embed_and_upsert(self, content: str, chunk_id: str, metadata: Dict[str, Any]) -> None:
-        """Embed *content* and upsert into ChromaDB. Raises on failure."""
-        embedding = self._embed_model.get_text_embedding(content)
-        with writing_under_claim():  # this runs in a thread, which the cancel of a lost claim does not end (#24247)
-            self._collection.upsert(
-                ids=[chunk_id],
-                embeddings=[embedding],
-                documents=[content],
-                metadatas=[stamp_chunk_id(metadata, chunk_id)],  # #18142: the Chroma id is also the stored chunk_id
-            )
-        self._embed_progress.tick()
-
-    def _split_and_embed(
-        self,
-        content: str,
-        chunk_id: str,
-        metadata: Dict[str, Any],
-        rel_path: str,
-        depth: int = 0,
-        max_depth: int = 4,
-    ) -> bool:
-        """Recursively split oversized content and embed each piece (#4702).
-
-        Attempts to embed *content* directly.  If the model rejects it as
-        oversized and *depth* < *max_depth*, the content is split in half and
-        each half is retried recursively (up to 1/16th of the original at
-        depth 4).  Returns True when at least one sub-chunk is stored.
-        """
-        if not content:
-            return False
-        try:
-            self._embed_and_upsert(content, chunk_id, metadata)
-            return True
-        except Exception as e:
-            if not self._is_oversized_error(e) or depth >= max_depth:
-                logger.warning("Dropping chunk %s (depth=%d, chars=%d): %s", chunk_id, depth, len(content), e)
-                return False
-
-        logger.warning(
-            "Oversized chunk — splitting at depth %d " "(doc=%s, chunk_id=%s, chars=%d)",
-            depth,
-            rel_path,
-            chunk_id,
-            len(content),
-        )
-        mid = len(content) // 2
-        left = content[:mid].strip()
-        right = content[mid:].strip()
-        left_ok = self._split_and_embed(
-            left,
-            f"{chunk_id}_L{depth}",
-            {**metadata, "chunk_id_parent": chunk_id, "split_depth": depth},
-            rel_path,
-            depth + 1,
-            max_depth,
-        )
-        right_ok = self._split_and_embed(
-            right,
-            f"{chunk_id}_R{depth}",
-            {**metadata, "chunk_id_parent": chunk_id, "split_depth": depth},
-            rel_path,
-            depth + 1,
-            max_depth,
-        )
-        return left_ok or right_ok
-
-    def _index_chunk(
-        self,
-        chunk: Dict[str, Any],
-        chunk_index: int,
-        total_chunks: int,
-        rel_path: str,
-        file_tags: List[str],
-        tier: int,
-        index_run: str = "",
-    ) -> bool:
-        """Index a single chunk into ChromaDB.
-
-        If the embedding model rejects the chunk as oversized, the content is
-        split recursively up to max_depth=4 (at most 1/16th of original size).
-        A WARNING is logged when splitting occurs so the failure is always
-        visible (fixes #4665 — chunks were previously dropped silently with no
-        diagnostic; #4702 — single-level split could still drop large halves).
-
-        Returns True when at least one (sub-)chunk was stored successfully.
-        """
-        priority_map = {1: "critical", 2: "high", 3: "medium"}
-        chunk_id = chunk_base_id(rel_path, chunk["section"], chunk_index)
-
-        metadata: Dict[str, Any] = {
-            "source": "autobot_documentation",
-            **PLATFORM_DOCS_GRANT,  # #16664: stamped at write so reads need no special case
-            "doc_type": chunk["doc_type"],
-            "category": chunk["category"],
-            "priority": priority_map.get(tier, "low"),
-            "tier": str(tier),
-            "file_path": rel_path,
-            "section": chunk["section"],
-            "subsection": chunk.get("subsection") or "",
-            "title": chunk["title"],
-            "tags": ",".join(str(t) for t in file_tags),
-            "indexed_at": datetime.now(tz=timezone.utc).isoformat(),
-            "index_run": index_run,
-            "chunk_index": chunk_index,
-            "total_chunks": total_chunks,
-            # Issue #4681: evolutionary lineage fields.
-            # lineage_parent_id and lineage_source_run_id are populated by
-            # LineageService.stamp_upsert() after synthesis runs; seeded with
-            # defaults on initial index so callers can always read them.
-            "lineage_parent_id": "",
-            "lineage_version": 1,
-            "lineage_source_run_id": "",
-        }
-
-        return self._split_and_embed(chunk["content"], chunk_id, metadata, rel_path)
 
     def _check_hash_and_update_cache(self, file_str: str, force: bool) -> bool:
         """Check incremental hash cache; update cache entry if changed. Issue #2735.
@@ -754,7 +619,9 @@ class DocIndexerService:
         file_tags = _extract_tags(body, file_str)
         file_tags = list(dict.fromkeys(fm_tags + fm_aliases + file_tags))[:20]
         # Ids hash the section name: a renamed section leaves an orphan, dropped only once the new chunks are stored.
-        indexed = await reindex_file(self._collection, self._index_chunk, chunks, rel_path, file_tags, tier)
+        prepare = partial(doc_index_batches.pieces_for, chunks, rel_path, file_tags, tier)
+        store = partial(doc_index_batches.store_batch, self, rel_path)
+        indexed = await reindex_file(self._collection, prepare, store, rel_path)
         return indexed, len(chunks)
 
     async def index_file(self, file_path: Path, tier: int = 3, force: bool = False) -> IndexResult:

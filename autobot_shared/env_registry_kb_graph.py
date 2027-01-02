@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Knowledge-graph bucket-section AUTOBOT_* environment variable registrations (#20945), plus the Chroma
 write-lease ones (#20992), the category quarantine index rebuild one (#21957) and the category stale-id
-sweep ones (#22223), the paged-read / IVFPQ-build ones (#23426) and the documentation orphan ones (#24433).
+sweep ones (#22223), the paged-read / IVFPQ-build ones (#23426), the documentation orphan ones (#24433)
+and the documentation index batch and retry ones (#24626, #24613).
 
 Sibling of ``env_registry_knowledge`` (which sat at the 600-line ceiling), imported by
 ``env_registry`` itself like every split module, so registration happens whenever it loads.
@@ -346,5 +347,19 @@ register_env_var(
         description="Orphaned files up to this count are removed whatever their share of the index (#24433).",
         component="knowledge",
         range=(0, 100),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_DOC_INDEX_BATCH_SIZE",
+        type=int,
+        default=32,
+        description=(
+            "Pieces of one document the documentation indexer embeds in one model request and stores in "
+            "one vector-store call (services/knowledge/doc_index_batches.py, #24626)."
+        ),
+        component="knowledge",
+        range=(1, 512),
     )
 )

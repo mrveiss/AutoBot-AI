@@ -28,6 +28,9 @@ FEATURES = "docs/features"
 
 
 class _Embedder:
+    def get_text_embedding_batch(self, texts: list[str]) -> list[list[float]]:
+        return [self.get_text_embedding(text) for text in texts]
+
     def get_text_embedding(self, _text: str) -> list[float]:
         return [0.1] * 8
 

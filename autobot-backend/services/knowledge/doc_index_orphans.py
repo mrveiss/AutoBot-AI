@@ -17,6 +17,7 @@ from autobot_shared.async_compat import finish_through_cancel
 from autobot_shared.logging_manager import get_logger
 from knowledge.chunk_identity import DOC_ID_LENGTH, doc_chunk_id
 from knowledge.retrieval_invalidation import invalidates_retrieval_caches
+from services.knowledge.doc_index_batches import Piece, batches
 from services.knowledge.sync_queue_in_work import raise_if_claim_lost, writing_under_claim
 
 logger = get_logger(__name__)
@@ -110,21 +111,22 @@ async def drop_collection(client: Any, name: str) -> None:
 @invalidates_retrieval_caches("doc_indexed")
 async def reindex_file(
     collection: Any,
-    index_chunk: Callable[..., bool],
-    chunks: List[dict],
+    prepare: Callable[[str], List[Piece]],
+    store_batch: Callable[[List[Piece]], Set[str]],
     rel_path: str,
-    file_tags: List[str],
-    tier: int,
 ) -> int:
-    """Index every chunk of *rel_path*, then drop its stale rows; returns how many chunks were stored."""
+    """Store every piece of *rel_path* in batches, then drop its stale rows; returns how many were stored.
+
+    *prepare* gets the run's token and returns the pieces; *store_batch* blocks and returns the
+    chunk ids it stored.
+    """
     old_ids = await asyncio.to_thread(existing_ids, collection, rel_path)
-    run_token, indexed, failed = uuid.uuid4().hex, 0, []
-    for i, chunk in enumerate(chunks):
+    run_token = uuid.uuid4().hex
+    pieces, stored = prepare(run_token), set()
+    for batch in batches(pieces):
         await raise_if_claim_lost()  # a queue worker that lost the document writes nothing more (#24247)
-        if await asyncio.to_thread(index_chunk, chunk, i, len(chunks), rel_path, file_tags, tier, run_token):
-            indexed += 1
-        else:
-            failed.append(chunk_base_id(rel_path, chunk["section"], i))
+        stored |= await asyncio.to_thread(store_batch, batch)
+    failed = [piece.base for piece in pieces if piece.base not in stored]
     await raise_if_claim_lost()
     await drop_stale_chunks(collection, rel_path, old_ids, run_token, failed)
-    return indexed
+    return len(pieces) - len(failed)
