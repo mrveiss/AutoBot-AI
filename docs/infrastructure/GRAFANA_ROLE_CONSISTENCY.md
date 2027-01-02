@@ -33,10 +33,18 @@ Both roles deploy the same 14 AutoBot dashboards:
 - `autobot-system.json` - System overview
 - `autobot-overview.json` - General metrics
 - `autobot-performance.json` - Performance metrics
-- `autobot-multi-machine.json` - Fleet-wide monitoring
+- `autobot-multi-machine.json` - Fleet-wide monitoring: one row for each machine the `node` job of Prometheus measures,
+  named from the `node_name` and `node_roles` labels. A machine added or removed changes the dashboard once the
+  monitoring role has written the Prometheus configuration again (Update All does that).
+  A deploy of the monitoring role to one machine writes that machine only; the next Update All writes all of them.
 - `autobot-redis.json` - Redis metrics
 - `autobot-api-health.json` - API health
 - Plus 8 additional specialized dashboards
+
+Update All refreshes these dashboards on hosts that already have at least one of them. It writes all of them, also one
+that is missing or was removed there; `grafana_deploy_dashboards: false` for a host keeps it from writing any. A replaced
+file is kept beside it in `/var/lib/grafana/dashboards` as a backup ending in `~`, which holds any change made to the
+file on that host.
 
 ---
 
