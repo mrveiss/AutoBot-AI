@@ -107,20 +107,13 @@ class TestCrossLanguageCacheScoping:
 _CAUSE = "boom /srv/private/tree"
 
 
-class _Collection:
+def _collection(broken=""):
     """A ChromaDB collection whose ``add`` or ``query`` fails when *broken* names it."""
 
-    def __init__(self, broken=""):
-        self.broken = broken
+    def _call(name, answer=None):
+        return AsyncMock(return_value=answer, side_effect=RuntimeError(_CAUSE) if broken == name else None)
 
-    async def add(self, **kwargs):
-        if self.broken == "add":
-            raise RuntimeError(_CAUSE)
-
-    async def query(self, **kwargs):
-        if self.broken == "query":
-            raise RuntimeError(_CAUSE)
-        return {"distances": [[]], "ids": [[]]}
+    return types.SimpleNamespace(add=_call("add"), query=_call("query", {"distances": [[]], "ids": [[]]}))
 
 
 async def _incomplete_after(monkeypatch, step) -> list:
@@ -152,8 +145,8 @@ class TestDetectorGapsAreListed:
     )
     async def test_chromadb_calls(self, monkeypatch, broken, listed):
         async def _step(detector):
-            await detector._store_patterns_in_chromadb(_Collection(broken), [_PATTERN])
-            await detector._query_cross_language_matches(_Collection(broken), [_PATTERN], [])
+            await detector._store_patterns_in_chromadb(_collection(broken), [_PATTERN])
+            await detector._query_cross_language_matches(_collection(broken), [_PATTERN], [])
 
         assert await _incomplete_after(monkeypatch, _step) == listed
 

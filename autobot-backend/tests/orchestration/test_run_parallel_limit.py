@@ -33,7 +33,7 @@ class _Peaks:
         self.running, self.peak, self.done = {}, {}, []
         self.shared = asyncio.Semaphore(_CONFIGURED)
 
-    async def execute(self, task, _context):
+    async def run_task(self, task, _context):
         async with self.shared:  # as _execute_single_agent_task does
             return await self._count(task)
 
@@ -56,7 +56,7 @@ def _met(task, results):
 
 def _handler(peaks, configured=_CONFIGURED):
     deps = WorkflowDependencies(
-        execute_single_task=peaks.execute,
+        execute_single_task=peaks.run_task,
         topological_sort_tasks=lambda tasks, _graph: tasks,
         dependencies_met=_met,
         group_pipeline_stages=lambda tasks, _graph: [tasks],
