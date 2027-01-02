@@ -119,7 +119,7 @@ window.rumApiStats = () => {
   const apiCalls = metrics.apiCalls
 
   // Group by endpoint over the RECENT calls RumAgent keeps (a window, not the session; rumStats() has the totals).
-  const endpointStats: Record<string, EndpointStats> = {}
+  const endpointStats: Record<string, EndpointStats> = Object.create(null)
   apiCalls.forEach((call: ApiCall) => {
     const endpoint = call.url
     if (!endpointStats[endpoint]) {

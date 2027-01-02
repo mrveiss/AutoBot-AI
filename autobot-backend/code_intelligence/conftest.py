@@ -65,7 +65,7 @@ _stubs.adopt_package("code_intelligence", _ci_dir)
 _stubs.evict("code_intelligence.security", only_stubs=True)
 _stubs.evict("code_intelligence.shared", only_stubs=True)
 _stubs.import_real("code_intelligence.security")
-# cross_language_patterns has colocated tests too (#22621); its stub is a bare mock package.
+# cross_language_patterns has colocated tests too (#22621); its stub answers with mocks.
 _stubs.evict("code_intelligence.cross_language_patterns", only_stubs=True)
 
 

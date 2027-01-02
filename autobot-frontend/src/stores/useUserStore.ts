@@ -4,6 +4,7 @@ import { ref, computed, watch } from 'vue'
 import { ROLE_PERMISSIONS } from '@/types/_generated/workflow'
 import type { Role } from '@/types/_generated/workflow'
 import { defineStore } from 'pinia'
+import { ownValue } from '@autobot/ui'
 import { createLogger } from '@/utils/debugUtils'
 import { browserSpeechFor } from '@/composables/browserSpeech'
 import { clearMediaTickets } from '@/utils/clearMediaTickets'
@@ -121,7 +122,7 @@ export const useUserStore = defineStore('user', () => {
   // Fail-safe: unknown role → false (hidden).
   const hasServiceManagement = computed(() => {
     const role = currentUser.value?.role as Role | undefined
-    const granted = role ? ROLE_PERMISSIONS[role] : undefined
+    const granted = ownValue(ROLE_PERMISSIONS, role, undefined)
     return !!granted && granted.includes('service.management')
   })
 
