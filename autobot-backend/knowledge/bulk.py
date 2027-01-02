@@ -1161,6 +1161,7 @@ class BulkOperationsMixin:
         """Update category for multiple facts using parallel processing (Issue #398: refactored)."""
         try:
             semaphore = asyncio.Semaphore(50)
+            fact_ids = list(dict.fromkeys(fact_ids))  # a fact named twice would refuse itself
 
             async def bounded_update(fact_id: str) -> Dict[str, Any]:
                 async with semaphore:
@@ -1226,9 +1227,8 @@ class BulkOperationsMixin:
         return empty_ids, malformed_ids
 
     async def _find_orphaned_tags(self) -> list[str]:
-        """Return names of tags that have zero associated facts."""
-        result = await self.list_all_tags()
-        return [t["tag"] for t in result.get("tags", []) if t.get("fact_count", 1) == 0]
+        """Tags with no facts — implemented in TagsMixin."""
+        raise NotImplementedError("Should be implemented in composed class")
 
     async def cleanup(
         self,
@@ -1339,7 +1339,7 @@ class BulkOperationsMixin:
         """Verify stats consistency - implemented in stats mixin"""
         raise NotImplementedError("Should be implemented in composed class")
 
-    async def list_all_tags(self) -> Dict[str, Any]:
+    async def list_all_tags(self, prefix: str | None = None, limit: int | None = None) -> Dict[str, Any]:
         """List all tags with fact counts — implemented in TagsMixin."""
         raise NotImplementedError("Should be implemented in composed class")
 

@@ -872,10 +872,8 @@ Do NOT conclude the task or provide a final summary - just explain this specific
                 timeout=aiohttp.ClientTimeout(total=INTERPRETATION_TIMEOUT_SECONDS),
             ) as interp_response:
                 async for line in interp_response.content:
-                    line_str = line.decode("utf-8").strip()
-                    if not line_str:
+                    if not (line_str := line.decode("utf-8").strip()):
                         continue
-
                     try:
                         data = json.loads(line_str)
                     except json.JSONDecodeError:
@@ -893,10 +891,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
                         yield WorkflowMessage(
                             type="stream",
                             content=chunk,
-                            metadata={
-                                "message_type": "command_interpretation",
-                                "streaming": True,
-                            },
+                            metadata={"message_type": "command_interpretation", "streaming": True},
                         )
 
                     if data.get("done"):

@@ -498,8 +498,7 @@ async def _generate_response_planned(
     # Issue #13295 (review B3): append unconditionally. iteration_count increments every pass, so a skipped append
     # would desync all_responses[idx] from iteration=idx+1 and misfile later tool output under the wrong prose.
     # (_build_final_response_entry already no-ops on empty content.)
-    all_responses = list(state.get("all_llm_responses", []))
-    all_responses.append(llm_response or "")
+    all_responses = [*state.get("all_llm_responses", []), llm_response or ""]
 
     tool_calls = tool_calls or []
     for tc in tool_calls:

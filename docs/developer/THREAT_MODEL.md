@@ -54,9 +54,9 @@ Two postures, one validator (#14016): the contract is the docstring of [`securit
 `spec_from_file_location` (:547) fallback). No load-time sandbox exists or is intended.
 
 **Canonical enforcement:** every route in
-[`autobot-backend/plugin_manager.py`](../../autobot-backend/plugin_manager.py) carries a
+[`autobot-backend/api/plugins.py`](../../autobot-backend/api/plugins.py) carries a
 `Depends` on [`auth_middleware.py`](../../autobot-backend/auth_middleware.py)
-`check_admin_permission` (:886).
+`check_admin_permission` (:885).
 Archive safety lives in [`autobot-backend/archive_safety.py`](../../autobot-backend/archive_safety.py)
 — `validate_zip_metadata` (:29), `safe_extract` (:60), `MAX_UPLOAD_BYTES` (:21).
 

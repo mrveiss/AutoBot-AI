@@ -198,6 +198,20 @@ def test_archival_files_are_not_scanned():
     assert ".session/" in checker._ARCHIVAL
 
 
+def test_the_file_of_one_release_is_archival_but_an_unreleased_entry_is_scanned(tmp_path):
+    """A release file quotes commit subjects such as "Move the prune into scripts/lib/x.sh (#1)"."""
+    subject = "Move the prune into scripts/lib/x.sh (#1)\n"
+    (tmp_path / "scripts/lib").mkdir(parents=True)
+    (tmp_path / "scripts/lib/x.sh").write_text("true\n", encoding="utf-8")
+    (tmp_path / "changelog/unreleased").mkdir(parents=True)
+    (tmp_path / "changelog/v9.9.9.md").write_text(subject, encoding="utf-8")
+    (tmp_path / "changelog/unreleased/1-x.md").write_text(subject, encoding="utf-8")
+    _init_repo(tmp_path)
+    _stage_all(tmp_path)
+    problems = checker.find_disagreements(tmp_path)
+    assert [problem.split(":")[0] for problem in problems] == ["changelog/unreleased/1-x.md"]
+
+
 def test_a_yaml_comment_naming_a_script_is_not_an_invocation(tmp_path):
     """A rationale comment that NAMES a script must not be read as running it.
 

@@ -215,12 +215,12 @@ class TestFrontendSurface:
         """The realtime WebSocket the UI subscribes to is served.
 
         The original dialled ``/api/websocket/chat`` and fell back to ``/ws``;
-        neither is registered. ``api.websockets`` mounts ``/ws`` at the ``/api``
-        prefix, so the served route is ``/api/ws``.
+        neither is registered. The event socket is ``api.live_events``' ``/ws/live``
+        at the ``/api`` prefix (#14822).
         """
         await _assert_websocket_route_served(
-            _websocket_url("/api/ws"),
-            probe={"type": "ping", "data": "connectivity_test"},
+            _websocket_url("/api/ws/live"),
+            probe={"action": "ping"},
         )
 
     async def test_core_ui_components(self, http_session: aiohttp.ClientSession) -> None:

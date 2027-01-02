@@ -133,7 +133,6 @@
 1|other|autobot-backend/api/knowledge_metadata.py|10
 1|other|autobot-backend/api/knowledge_metadata.py|50
 2|other|autobot-backend/api/knowledge_ownership.py|50
-1|other|autobot-backend/api/knowledge_ownership.py|offset=0
 1|other|autobot-backend/api/knowledge_population.py|https://github.com/user/repo.git
 2|other|autobot-backend/api/knowledge_tags.py|offset=0
 1|other|autobot-backend/api/logs.py|100
@@ -344,7 +343,6 @@
 1|other|autobot-backend/orchestration/workflow_documentation.py|"user"
 1|other|autobot-backend/orchestration/workflow_documentation.py|10
 1|other|autobot-backend/orchestrator.py|"user"
-1|other|autobot-backend/plugin_manager.py|100
 1|other|autobot-backend/prompt_manager.py|100
 1|other|autobot-backend/resources/knowledge/tools/forensics_tools.yaml|https://github.com/volatilityfoundation/volatility3.git
 1|other|autobot-backend/resources/knowledge/tools/rss_tools.yaml|https://feeds.feedburner.com/TechCrunch

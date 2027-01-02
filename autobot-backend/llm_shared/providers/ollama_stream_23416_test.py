@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import json
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 from urllib.parse import urlsplit
 
 import pytest
@@ -218,3 +218,15 @@ async def test_a_blocking_turn_whose_stream_failed_after_text_carries_the_error_
     assert (response.content, response.error, response.finish_reason) == ("Hel", "model runner stopped", "incomplete")
     executor.streaming_manager.record_failure.assert_called_once_with("m")
     executor.streaming_manager.record_success.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_plain_answer_cut_at_the_token_limit_says_length():
+    executor = _executor(_Wire([]))
+    executor.streaming_manager.should_use_streaming.return_value = False
+    body = {"message": {"content": ""}, "done": True, "done_reason": "length"}
+    executor.non_streaming_request = AsyncMock(return_value=body)
+
+    response = await executor.chat_completion(_request())
+
+    assert (response.content, response.error, response.finish_reason) == ("", None, "length")

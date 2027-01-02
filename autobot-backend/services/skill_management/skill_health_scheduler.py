@@ -13,8 +13,7 @@ import asyncio
 from typing import Any, Dict
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_client import RedisDatabase, get_redis_client
-from autobot_shared.ssot_constants import TTL_90_DAYS
+from skills.manager import get_skill_manager
 from skills.registry import get_skill_registry
 
 from .skill_metrics import SkillMetrics
@@ -76,6 +75,7 @@ class SkillHealthScheduler:
         Returns:
             Dictionary with health check results
         """
+        await get_skill_manager().refresh_state()
         registry = get_skill_registry()
         skills = registry.list_skills()
 
@@ -108,15 +108,13 @@ class SkillHealthScheduler:
 
                 # Check if skill should be auto-disabled
                 if health_score < HEALTH_THRESHOLD and metrics["invocations"] > 0:
-                    await self._disable_skill(skill_id)
-                    result["action"] = "disabled"
                     result["reason"] = f"health_score={health_score} < {HEALTH_THRESHOLD}"
-                    results["disabled"] += 1
-                    logger.warning(
-                        "Auto-disabled skill %s (health=%.2f)",
-                        skill_id,
-                        health_score,
-                    )
+                    if await self._disable_skill(skill_id):
+                        result["action"] = "disabled"
+                        results["disabled"] += 1
+                        logger.warning("Auto-disabled skill %s (health=%.2f)", skill_id, health_score)
+                    else:
+                        result["action"] = "disable_failed"
                 elif health_score >= HEALTH_THRESHOLD:
                     result["action"] = "healthy"
                     results["healthy"] += 1
@@ -146,7 +144,7 @@ class SkillHealthScheduler:
         return results
 
     async def _disable_skill(self, skill_id: str) -> bool:
-        """Disable a skill in the registry.
+        """Disable a skill through the one write path, so the stored state says so too.
 
         Args:
             skill_id: Unique skill identifier
@@ -155,14 +153,10 @@ class SkillHealthScheduler:
             True if disabled successfully
         """
         try:
-            registry = get_skill_registry()
-            result = registry.disable_skill(skill_id)
-            if result.get("success"):
-                # Persist to Redis
-                redis = get_redis_client(RedisDatabase.MAIN)
-                redis.set(f"skills:enabled:{skill_id}", "false", ex=TTL_90_DAYS)
-                return True
-            return False
+            result = await get_skill_manager().set_enabled(skill_id, False)
+            if not result["success"]:
+                logger.warning("Skill %s was not auto-disabled: %s", skill_id, result.get("error"))
+            return result["success"]
         except Exception as e:
             logger.error("Failed to disable skill %s: %s", skill_id, e)
             return False

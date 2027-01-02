@@ -86,16 +86,6 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
-        name="AUTOBOT_REDIS_ENABLED",
-        type=bool,
-        default=True,
-        description="Use Redis.",
-        component="backend",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
         name="AUTOBOT_REDIS_DB_TASKS",
         type=int,
         default=None,

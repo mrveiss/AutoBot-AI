@@ -153,6 +153,32 @@ def _build_llm_request(body: AnthropicRequest, resolved_model: str | None = None
     )
 
 
+async def _record_streamed_usage(
+    provider,
+    model_name: str,
+    api_key_record: LLMApiKeyRecord | None,
+    prompt_tokens: int,
+    completion_tokens: int,
+    cost_usd: float,
+) -> None:
+    """Record the spend and the usage of one streamed answer (helper for _stream_generator_anthropic)."""
+    if api_key_record is not None:
+        svc = get_llm_api_key_service()
+        await svc.record_spend(api_key_record, cost_usd)
+        await svc.publish_usage_event(api_key_record, model_name, prompt_tokens, completion_tokens, cost_usd)
+    # #16845: the per-key stream above is telemetry keyed by API key; budget policy
+    # reads LLMUsageRecords, and nothing on this path was writing one. Recorded
+    # unconditionally -- gateway traffic without an API key record still spends.
+    await record_token_usage(
+        provider=getattr(provider, "provider_name", "") or "",
+        model=model_name,
+        input_tokens=prompt_tokens,
+        output_tokens=completion_tokens,
+        endpoint="/v1/messages",
+        metadata=dict(ESTIMATED_TOKENS),
+    )
+
+
 async def _stream_generator_anthropic(
     provider,
     llm_request: LLMRequest,
@@ -223,22 +249,7 @@ async def _stream_generator_anthropic(
     cost_usd = tracker.calculate_cost(model_name, prompt_tokens, completion_tokens)
 
     async def record() -> None:
-        # Record per-key spend and publish usage event
-        if api_key_record is not None:
-            svc = get_llm_api_key_service()
-            await svc.record_spend(api_key_record, cost_usd)
-            await svc.publish_usage_event(api_key_record, model_name, prompt_tokens, completion_tokens, cost_usd)
-        # #16845: the per-key stream above is telemetry keyed by API key; budget policy
-        # reads LLMUsageRecords, and nothing on this path was writing one. Recorded
-        # unconditionally -- gateway traffic without an API key record still spends.
-        await record_token_usage(
-            provider=getattr(provider, "provider_name", "") or "",
-            model=model_name,
-            input_tokens=prompt_tokens,
-            output_tokens=completion_tokens,
-            endpoint="/v1/messages",
-            metadata=dict(ESTIMATED_TOKENS),
-        )
+        await _record_streamed_usage(provider, model_name, api_key_record, prompt_tokens, completion_tokens, cost_usd)
 
     if failures:
         if completion_text_parts:  # before the error, on which clients hang up; no text is no spend

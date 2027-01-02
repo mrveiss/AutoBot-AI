@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from skills.bundles import SkillBundle, enable_bundle, get_bundle, list_bundles
+from skills.manager import SkillManager
 
 # ---------------------------------------------------------------------------
 # list_bundles
@@ -94,55 +95,46 @@ def anyio_backend():
     return "asyncio"
 
 
-def _make_registry(skill_ids: list[str], fail_ids: list[str] | None = None) -> MagicMock:
-    """Build a mock registry whose enable_skill succeeds for skill_ids."""
+def _make_manager(skill_ids: list[str], fail_ids: list[str] | None = None) -> MagicMock:
+    """A manager whose set_enabled succeeds for skill_ids."""
     fail_ids = fail_ids or []
-    registry = MagicMock()
 
-    def _enable(name: str):
+    async def _set_enabled(name: str, enabled: bool):
         if name in fail_ids:
             return {"success": False, "error": f"dependency missing for {name}"}
         if name not in skill_ids:
             return {"success": False, "error": f"Skill '{name}' not found"}
         return {"success": True}
 
-    registry.enable_skill.side_effect = _enable
-    return registry
-
-
-def _make_manager() -> MagicMock:
-    manager = MagicMock()
-    manager.persist_skill_enabled = AsyncMock(return_value=True)
+    manager = MagicMock(spec=SkillManager)
+    manager.set_enabled = AsyncMock(side_effect=_set_enabled)
     return manager
 
 
 @pytest.mark.anyio
 async def test_enable_bundle_calls_enable_for_each_member():
-    """enable_bundle calls registry.enable_skill once per member skill."""
+    """enable_bundle calls manager.set_enabled once per member skill."""
     bundle = get_bundle("research")
-    registry = _make_registry(bundle.member_skill_ids)
-    manager = _make_manager()
+    manager = _make_manager(bundle.member_skill_ids)
 
-    result = await enable_bundle("research", registry=registry, manager=manager)
+    result = await enable_bundle("research", manager=manager)
 
     assert result["bundle_id"] == "research"
     assert set(result["enabled"]) == set(bundle.member_skill_ids)
     assert result["skipped"] == []
     assert result["failed"] == {}
-    assert registry.enable_skill.call_count == len(bundle.member_skill_ids)
+    assert manager.set_enabled.await_count == len(bundle.member_skill_ids)
 
 
 @pytest.mark.anyio
 async def test_enable_bundle_persists_each_enabled_skill():
-    """enable_bundle calls manager.persist_skill_enabled for every successfully enabled skill."""
+    """enable_bundle enables through the manager's one write path, which persists."""
     bundle = get_bundle("engineering")
-    registry = _make_registry(bundle.member_skill_ids)
-    manager = _make_manager()
+    manager = _make_manager(bundle.member_skill_ids)
 
-    await enable_bundle("engineering", registry=registry, manager=manager)
+    await enable_bundle("engineering", manager=manager)
 
-    assert manager.persist_skill_enabled.call_count == len(bundle.member_skill_ids)
-    persisted = {call.args[0] for call in manager.persist_skill_enabled.call_args_list}
+    persisted = {call.args[0] for call in manager.set_enabled.await_args_list}
     assert persisted == set(bundle.member_skill_ids)
 
 
@@ -151,10 +143,9 @@ async def test_enable_bundle_skips_unregistered_skills():
     """Skills absent from the registry are reported in 'skipped', not 'failed'."""
     # Only provide 2 of the 3 knowledge skills in the mock registry
     partial_ids = ["document-analysis", "note-taking"]
-    registry = _make_registry(partial_ids)
-    manager = _make_manager()
+    manager = _make_manager(partial_ids)
 
-    result = await enable_bundle("knowledge", registry=registry, manager=manager)
+    result = await enable_bundle("knowledge", manager=manager)
 
     assert set(result["enabled"]) == set(partial_ids)
     assert "calendar-integration" in result["skipped"]
@@ -166,10 +157,9 @@ async def test_enable_bundle_records_non_notfound_failures():
     """Dependency failures are reported in 'failed', not 'skipped'."""
     bundle = get_bundle("engineering")
     # code-review will fail with a dependency error (not "not found")
-    registry = _make_registry(bundle.member_skill_ids, fail_ids=["code-review"])
-    manager = _make_manager()
+    manager = _make_manager(bundle.member_skill_ids, fail_ids=["code-review"])
 
-    result = await enable_bundle("engineering", registry=registry, manager=manager)
+    result = await enable_bundle("engineering", manager=manager)
 
     assert "code-review" in result["failed"]
     assert "code-review" not in result["enabled"]
@@ -179,8 +169,7 @@ async def test_enable_bundle_records_non_notfound_failures():
 @pytest.mark.anyio
 async def test_enable_bundle_unknown_id_raises():
     """enable_bundle raises ValueError for an unknown bundle id."""
-    registry = _make_registry([])
-    manager = _make_manager()
+    manager = _make_manager([])
 
     with pytest.raises(ValueError, match="Unknown bundle id 'bogus'"):
-        await enable_bundle("bogus", registry=registry, manager=manager)
+        await enable_bundle("bogus", manager=manager)
