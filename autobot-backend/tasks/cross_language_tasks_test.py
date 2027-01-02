@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 import threading
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -48,7 +49,7 @@ def test_a_finished_run_publishes_and_releases(claim, monkeypatch):
 
     assert result.result["result"] == {"analysis_id": "cla_1"}
     claim.publish_result.assert_awaited_once_with("A", "t1")
-    claim.note_run_outcome.assert_awaited_once_with("A", True)
+    claim.note_run_outcome.assert_awaited_once_with("A", True, timed_out=False)
     claim.release_analysis.assert_awaited_once_with("A", "t1")
 
 
@@ -66,7 +67,7 @@ def test_errors_the_detector_swallowed_are_a_failure_without_their_text(claim, m
 
     assert result.result == {"status": "error", "message": runs.FAILED_MESSAGE}
     claim.publish_result.assert_not_awaited()
-    claim.note_run_outcome.assert_awaited_once_with("A", False)
+    claim.note_run_outcome.assert_awaited_once_with("A", False, timed_out=False)
     claim.release_analysis.assert_awaited_once_with("A", "t1")
 
 
@@ -90,6 +91,7 @@ def test_a_run_over_its_time_limit_says_so_and_releases(claim, monkeypatch):
     result = _run(monkeypatch, AsyncMock(side_effect=TimeoutError()))
 
     assert result.result == {"status": "error", "message": runs.TIMED_OUT_MESSAGE}
+    claim.note_run_outcome.assert_awaited_once_with("A", False, timed_out=True)
     claim.release_analysis.assert_awaited_once_with("A", "t1")
 
 
@@ -129,3 +131,46 @@ def test_a_replaced_task_leaves_the_newer_runs_outcome(claim, monkeypatch):
     claim.note_run_outcome.assert_not_awaited()
     claim.publish_result.assert_not_awaited()
     claim.release_analysis.assert_not_awaited()
+
+
+def _real_detector(monkeypatch):
+    """``_run_detector`` with the real detector, its file scan stubbed to find nothing."""
+    from code_intelligence.cross_language_patterns import detector as detector_module
+
+    package = sys.modules["code_intelligence.cross_language_patterns"]  # a stub under the root conftest
+    real = detector_module.CrossLanguagePatternDetector
+    monkeypatch.setattr(package, "CrossLanguagePatternDetector", real, raising=False)
+    scan = MagicMock(python_patterns=[], typescript_patterns=[], vue_patterns=[])
+    monkeypatch.setattr(real, "_scan_tree", AsyncMock(return_value=scan))
+    return real
+
+
+async def _hang(*_args, **_kwargs):
+    await asyncio.Event().wait()
+
+
+async def test_a_semantic_step_over_its_limit_keeps_the_other_findings(monkeypatch, tmp_path):
+    real = _real_detector(monkeypatch)
+    monkeypatch.setattr(real, "_find_semantic_matches", _hang)
+    monkeypatch.setattr(runs, "SEMANTIC_TIMEOUT_SECONDS", 0.05)
+    found = [MagicMock()]
+    monkeypatch.setattr(real, "_find_dto_mismatches", AsyncMock(return_value=found))
+    monkeypatch.setattr(real, "_convert_to_cross_language_patterns", MagicMock())
+
+    analysis = await asyncio.wait_for(module._run_detector(tmp_path, "A", True, False), timeout=30)
+
+    assert analysis.errors == [] and analysis.dto_mismatches == found and analysis.pattern_matches == []
+    assert analysis.incomplete == ["Semantic comparison did not finish in its time limit"]
+
+
+async def test_a_run_over_its_limit_is_cut_off(monkeypatch, tmp_path):
+    real = _real_detector(monkeypatch)
+    monkeypatch.setattr(real, "_find_dto_mismatches", _hang)
+    monkeypatch.setattr(runs, "RUN_TIMEOUT_SECONDS", 0.05)
+
+    run = asyncio.ensure_future(module._run_detector(tmp_path, "A", False, False))
+    done, _ = await asyncio.wait({run}, timeout=30)
+
+    assert done, "the run's own limit did not cut it off"
+    with pytest.raises((asyncio.TimeoutError, TimeoutError)):
+        run.result()

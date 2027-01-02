@@ -1349,9 +1349,9 @@ All under `/api/analytics/codebase/cross-language`, all with `?source_id=`.
 | `GET /status/{task_id}` | `running` (`stage`: `queued` or `analyzing`), `completed` (the results are read through the other routes), `failed` (a fixed sentence; `reason: "timeout"` when it ran out of time) or `unknown` (never existed, expired, another source's, or its process died). |
 | `GET /summary` | The last successful analysis, and `running_task_id` when one is going. |
 
-The analysis runs on the Celery `analytics` queue. One run may take up to `AUTOBOT_CROSS_LANGUAGE_TIMEOUT_SECONDS` (1 hour). A task that waits longer than `AUTOBOT_CROSS_LANGUAGE_QUEUE_SECONDS` (1 hour) for a worker is discarded and does not run. A successful result stays readable for 24 hours.
+The analysis runs on the Celery `analytics` queue. One run may take up to `AUTOBOT_CROSS_LANGUAGE_TIMEOUT_SECONDS` (1 hour). A task that waits longer than `AUTOBOT_CROSS_LANGUAGE_QUEUE_SECONDS` (1 hour) for a worker is discarded and does not run. The semantic comparison has its own limit, `AUTOBOT_CROSS_LANGUAGE_SEMANTIC_SECONDS` (half the run limit, at most three quarters of it); past it the run completes with the other findings and names the step in `incomplete`. A successful result stays readable for `AUTOBOT_CROSS_LANGUAGE_RESULT_SECONDS` (24 hours), and never longer than Celery keeps task results.
 
-The summary route also returns `last_run_problem`: `failed`, `unfinished` (the run noted no end and is no longer running) or `null`. It is `null` while a run is going and after a newer success.
+The summary route also returns `last_run_problem`: `failed`, `timed_out`, `unfinished` (the run noted no end and is no longer running) or `null`. It is `null` while a run is going and after a newer success.
 
 ---
 

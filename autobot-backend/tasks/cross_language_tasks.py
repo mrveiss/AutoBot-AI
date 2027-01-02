@@ -28,11 +28,11 @@ _SOFT_LIMIT_SECONDS = runs.RUN_TIMEOUT_SECONDS + 300
 _HARD_LIMIT_SECONDS = _SOFT_LIMIT_SECONDS + 60
 
 
-async def _finish_run(source_id: str, task_id: str, succeeded: bool) -> None:
+async def _finish_run(source_id: str, task_id: str, succeeded: bool, timed_out: bool) -> None:
     """Publish a successful run's stored result, then give the source's claim back."""
     try:
         published = succeeded and await runs.publish_result(source_id, task_id)
-        await runs.note_run_outcome(source_id, published)
+        await runs.note_run_outcome(source_id, published, timed_out=timed_out)
     finally:
         await runs.release_analysis(source_id, task_id)
 
@@ -48,7 +48,8 @@ class _ReleasesRunClaim(Task):
         refused = isinstance(retval, dict) and retval.get("status") == "error"
         if refused and retval.get("replaced"):
             return  # the source's claim and last outcome belong to the run that took over
-        run_in_worker_loop(_finish_run(args[0], task_id, status == "SUCCESS" and not refused))
+        timed_out = refused and retval.get("message") == runs.TIMED_OUT_MESSAGE
+        run_in_worker_loop(_finish_run(args[0], task_id, status == "SUCCESS" and not refused, timed_out))
 
 
 async def _run_detector(root, source_id: str, use_llm: bool, use_cache: bool):
@@ -61,6 +62,7 @@ async def _run_detector(root, source_id: str, use_llm: bool, use_cache: bool):
         use_cache=use_cache,
         source_id=source_id,
         scan_limit_s=runs.RUN_TIMEOUT_SECONDS,
+        semantic_limit_s=runs.SEMANTIC_TIMEOUT_SECONDS,
     )
     return await asyncio.wait_for(detector.run_analysis(), timeout=runs.RUN_TIMEOUT_SECONDS)
 

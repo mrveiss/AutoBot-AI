@@ -65,7 +65,9 @@ async def test_no_stored_analysis_is_said(monkeypatch):
 
 
 @pytest.mark.parametrize("earlier", [None, _ANALYSIS])
-@pytest.mark.parametrize("problem, said", [("failed", "run failed"), ("unfinished", "run did not finish")])
+@pytest.mark.parametrize(
+    "problem, said", [("failed", "run failed"), ("unfinished", "run did not finish"), ("timed_out", "run timed out")]
+)
 async def test_a_last_run_without_a_result_is_said(monkeypatch, earlier, problem, said):
     text = await _text(monkeypatch, analysis=earlier, problem=problem)
 

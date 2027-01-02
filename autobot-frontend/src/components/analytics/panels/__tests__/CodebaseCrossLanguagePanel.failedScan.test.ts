@@ -52,6 +52,15 @@ describe('CodebaseCrossLanguagePanel with a failed scan (#22612)', () => {
     expect(complete.find('.unread-section').exists()).toBe(false)
   })
 
+  it('only reads again on the refresh icon; Retry alone asks for a retry', async () => {
+    const wrapper = panel({ loading: false, error: 'scan failed', analysis })
+    await wrapper.find('.refresh-btn').trigger('click')
+    expect(wrapper.emitted('read-again')).toHaveLength(1)
+    expect(wrapper.emitted('refresh')).toBeUndefined()
+    await wrapper.find('.error-state button').trigger('click')
+    expect(wrapper.emitted('refresh')).toHaveLength(1)
+  })
+
   it('shows only the running state while a scan runs', () => {
     const wrapper = panel({ loading: true, error: '', analysis })
     expect(wrapper.find('.loading-state').exists()).toBe(true)

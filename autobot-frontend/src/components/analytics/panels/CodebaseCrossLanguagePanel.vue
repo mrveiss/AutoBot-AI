@@ -9,7 +9,7 @@
       <Icon name="language" /> {{ $t('analytics.codebase.crossLanguage.title') }}
       <span v-if="analysis" class="total-count">({{ $t('analytics.codebase.shared.patterns', { count: analysis.total_patterns }, analysis.total_patterns) }})</span>
       <button
-        @click="emit('refresh')"
+        @click="emit('read-again')"
         :disabled="loading"
         class="refresh-btn"
         style="margin-left: 10px;"

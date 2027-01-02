@@ -37,18 +37,23 @@ _LATEST_TASK_KEY_TTL = 86400  # 24 h
 
 
 def _latest_task_key_ttl() -> int:
+    """The default life of a latest task id."""
+    return capped_to_result_life(_LATEST_TASK_KEY_TTL)
+
+
+def capped_to_result_life(wanted: int) -> int:
     """Never longer than Celery keeps the result: an expired result reads as PENDING, like a queued task (#23729).
 
     Celery's Redis backend keeps results for ever when ``result_expires`` is 0. The id then still goes after the
-    default time, and the next read starts a new task. The default also stands in for a value that is negative or
-    no number.
+    wanted time, and the next read starts a new task. The wanted time also stands in for a value that is negative
+    or no number.
     """
     expires = current_app.conf.result_expires
     try:
         seconds = int(expires.total_seconds() if isinstance(expires, timedelta) else expires)
     except (TypeError, ValueError, OverflowError):
-        return _LATEST_TASK_KEY_TTL
-    return min(_LATEST_TASK_KEY_TTL, seconds) if seconds > 0 else _LATEST_TASK_KEY_TTL
+        return wanted
+    return min(wanted, seconds) if seconds > 0 else wanted
 
 
 def task_result(task_id: str) -> AsyncResult:
@@ -76,11 +81,13 @@ async def _analytics_redis() -> Any:
     return redis
 
 
-async def store_latest_task_id(prefix: str, task_id: str) -> bool:
+async def store_latest_task_id(prefix: str, task_id: str, ttl_s: int | None = None) -> bool:
     """Persist *task_id* under ``{prefix}latest_task_id``; False when it could not be: reads do not find the task."""
     try:
         redis = await _analytics_redis()
-        await redis.set(f"{prefix}latest_task_id", task_id, ex=_latest_task_key_ttl())
+        await redis.set(
+            f"{prefix}latest_task_id", task_id, ex=capped_to_result_life(ttl_s) if ttl_s else _latest_task_key_ttl()
+        )
         return True
     except Exception as exc:
         logger.warning("Could not store the id of task %s, so reads do not find it: %s", task_id, type(exc).__name__)
