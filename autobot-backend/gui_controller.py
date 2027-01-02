@@ -34,6 +34,16 @@ logger = get_logger(__name__)
 CANONICAL_DISPLAY = NetworkConstants.DESKTOP_DISPLAY
 
 
+async def _input_refusal() -> Dict[str, Any] | None:
+    """The answer to give instead of sending input, per the desktop control lock; None when input may be sent."""
+    # Imported here: a worker loads this module at start, and the API modules are not needed until input is.
+    from api.desktop_control_lock import input_refusal
+    from api.vnc_host_target import DESKTOP_VM_HOST_ID
+
+    refused = await input_refusal(DESKTOP_VM_HOST_ID)
+    return None if refused is None else {"status": "error", "message": refused}
+
+
 class GUIController:
     def __init__(self):
         """Initialize the GUIController with safety settings, attached to
@@ -82,10 +92,7 @@ class GUIController:
         Xvfb/Xtigervnc. The X server for the canonical display is owned and
         started by api.vnc_manager.start_vnc_server().
 
-        #11506 T1 (control-lock) will hook in here — the agent (this
-        controller) and the human (noVNC on the same display) need to
-        arbitrate simultaneous input on this shared display. Not implemented
-        in this change; scope is display convergence only.
+        The methods that send input ask the desktop control lock first (#12002).
         """
         os.environ["DISPLAY"] = CANONICAL_DISPLAY
         config.display = CANONICAL_DISPLAY
@@ -176,8 +183,10 @@ class GUIController:
             logger.error("Error reading text from region (%s,%s,%s,%s): %s", x, y, width, height, e)
             return {"status": "error", "message": "Operation failed", "text": ""}
 
-    async def click_at(self, x, y):
-        """Simulate a mouse click at the specified coordinates."""
+    async def click_at(self, x, y) -> Dict[str, Any] | None:
+        """Simulate a mouse click at the specified coordinates; return the refusal when the lock forbids it."""
+        if refusal := await _input_refusal():
+            return refusal
         try:
             await asyncio.to_thread(pyautogui.click, x, y)
             logger.debug("Clicked at (%s, %s)", x, y)
@@ -204,6 +213,8 @@ class GUIController:
                     "status": "error",
                     "message": f"Element not found for image: {image_path}",
                 }
+            if refusal := await _input_refusal():  # asked after the search, right before the click
+                return refusal
             await asyncio.to_thread(
                 pyautogui.click,
                 location.x,
@@ -225,9 +236,11 @@ class GUIController:
         returns a status dict, required by task_handlers/gui_handlers.py's
         GUITypeTextHandler (``result.get("status", ...)``).
         """
+        if refusal := await _input_refusal():
+            return refusal
         try:
             await asyncio.to_thread(pyautogui.write, text, interval=interval)
-            logger.debug("Typed text: %s", text)
+            logger.debug("Typed %d characters", len(text))
             return {"status": "success", "message": "GUI text type completed"}
         except Exception as e:
             logger.error("Error typing text: %s", e)
@@ -239,6 +252,8 @@ class GUIController:
         Interface parity with gui_controller_dummy.DummyGUIController.move_mouse,
         required by task_handlers/gui_handlers.py's GUIMoveMouseHandler.
         """
+        if refusal := await _input_refusal():
+            return refusal
         try:
             await asyncio.to_thread(pyautogui.moveTo, x, y, duration=duration)
             logger.debug("Moved mouse to (%s, %s)", x, y)
@@ -256,6 +271,8 @@ class GUIController:
         gui_controller_dummy.DummyGUIController.bring_window_to_front, required
         by task_handlers/gui_handlers.py's GUIBringWindowToFrontHandler.
         """
+        if refusal := await _input_refusal():
+            return refusal
         try:
             result = await asyncio.to_thread(
                 execute_command_sync,
@@ -290,13 +307,17 @@ class GUIController:
             logger.error("Error locating element by image %s: %s", image_path, e)
             return None
 
-    async def draw_visual_feedback(self, x, y, duration=2):
-        """Draw visual feedback at the specified location (optional, for debugging)."""
+    async def draw_visual_feedback(self, x, y, duration=2) -> Dict[str, Any] | None:
+        """Draw visual feedback at the specified location (optional, for debugging); return a refusal if one."""
+        if refusal := await _input_refusal():
+            return refusal
         try:
             # Simulate visual feedback by moving mouse to location and back
             original_pos = await asyncio.to_thread(pyautogui.position)
             await asyncio.to_thread(pyautogui.moveTo, x, y)
             await asyncio.sleep(duration)
+            if refusal := await _input_refusal():  # asked again: the wait is long enough for the lock to change
+                return refusal
             await asyncio.to_thread(pyautogui.moveTo, original_pos)
             logger.debug("Drew visual feedback at (%s, %s)", x, y)
         except Exception as e:

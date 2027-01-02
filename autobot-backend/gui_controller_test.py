@@ -25,6 +25,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+import api.desktop_control_lock as control_lock
+from api.desktop_control_lock_test import FakeAsyncRedis
+from api.vnc_host_target import DESKTOP_VM_HOST_ID
+
 
 def _make_pyautogui_stub() -> types.ModuleType:
     """Build a minimal pyautogui stand-in exposing the API gui_controller uses."""
@@ -39,6 +43,14 @@ def _make_pyautogui_stub() -> types.ModuleType:
     mod.position = MagicMock(return_value=(0, 0))
     mod.locateCenterOnScreen = MagicMock(return_value=None)
     return mod
+
+
+@pytest.fixture(autouse=True)
+def lock_store(monkeypatch):
+    """The desktop control lock's store: free unless a test takes the lock."""
+    redis = FakeAsyncRedis()
+    monkeypatch.setattr(control_lock, "get_async_redis_client", AsyncMock(return_value=redis))
+    return redis
 
 
 @pytest.fixture
@@ -270,3 +282,71 @@ class TestGUIControllerHandlerParity:
 
         assert result["status"] == "error"
         assert "xdotool" in result["message"]
+
+
+_SENDS = {
+    "type_text": ("a",),
+    "click_element": ("button.png",),
+    "click_at": (1, 2),
+    "move_mouse": (1, 2),
+    "bring_window_to_front": ("My App",),
+    "draw_visual_feedback": (1, 2, 0),
+}
+
+
+async def _send(module, method: str):
+    """Call *method*; return its answer and every input it sent."""
+    controller = module.GUIController()
+    controller.locate_element_by_image = AsyncMock(return_value=MagicMock(x=10, y=20))
+    finished = MagicMock(returncode=0, stdout=b"", stderr=b"")
+    with patch("utils.command_utils.subprocess.run", return_value=finished) as run:
+        answer = await getattr(controller, method)(*_SENDS[method])
+    gui = module.pyautogui
+    return answer, gui.click.call_args_list + gui.write.call_args_list + gui.moveTo.call_args_list + run.call_args_list
+
+
+@pytest.mark.parametrize("method", sorted(_SENDS))
+class TestInputAsksTheControlLock:
+    """#12002: every method that sends input asks the desktop control lock first."""
+
+    async def test_sends_nothing_while_a_person_holds_the_lock(self, gui_controller_module, display_active, method):
+        await control_lock.acquire_human_control(DESKTOP_VM_HOST_ID, "alice")
+
+        answer, sent = await _send(gui_controller_module, method)
+
+        assert answer == {"status": "error", "message": control_lock.MUTED_BY_PERSON}
+        assert sent == []
+
+    async def test_sends_nothing_when_the_lock_cannot_be_read(
+        self, gui_controller_module, display_active, monkeypatch, method
+    ):
+        monkeypatch.setattr(control_lock, "get_async_redis_client", AsyncMock(return_value=None))
+
+        answer, sent = await _send(gui_controller_module, method)
+
+        assert answer == {"status": "error", "message": control_lock.LOCK_UNREADABLE}
+        assert sent == []
+
+    async def test_sends_when_the_lock_is_free(self, gui_controller_module, display_active, method):
+        _answer, sent = await _send(gui_controller_module, method)
+
+        assert sent
+
+
+async def test_the_pointer_is_not_moved_back_once_a_person_takes_the_lock(
+    gui_controller_module, display_active, lock_store
+):
+    key = control_lock._lock_key(DESKTOP_VM_HOST_ID)
+    move = gui_controller_module.pyautogui.moveTo
+    move.side_effect = lambda *_: lock_store._store.update({key: '{"owner": "alice"}'})
+
+    await gui_controller_module.GUIController().draw_visual_feedback(1, 2, 0)
+
+    move.assert_called_once_with(1, 2)
+
+
+async def test_typed_text_is_not_logged(gui_controller_module, display_active):
+    with patch.object(gui_controller_module.logger, "debug") as debug:
+        await gui_controller_module.GUIController().type_text("private words")
+
+    assert "private words" not in str(debug.call_args_list)

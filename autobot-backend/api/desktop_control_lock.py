@@ -20,7 +20,7 @@ Architecture note: human input reaches the desktop over the raw VNC/RFB
 WebSocket proxy (api.vnc_proxy.websocket_proxy), which forwards binary
 protocol frames straight to the VNC server -- it never calls into
 api.vnc_manager's xdotool endpoints. Gating therefore only needs to happen
-on the AGENT's actuation entrypoints (api.vnc_manager, api.vnc_mcp); human
+on the AGENT's actuation entrypoints (api.vnc_manager, api.vnc_mcp, gui_controller); human
 input is never routed through those functions and is never gated.
 
 Auto-detection of "human is actively sending RFB frames" would require
