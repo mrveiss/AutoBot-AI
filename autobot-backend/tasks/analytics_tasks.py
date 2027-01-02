@@ -134,13 +134,13 @@ def _wrap(result: object, started: str) -> dict:
     }
 
 
-async def _kept(section: AnalysisSection, source_id: "str | None", work, keep: bool = True):
+async def _kept(section: AnalysisSection, source_id: "str | None", work, covers_source=lambda result: True):
     """Await *work* and keep a finished answer as the section's last result; a refusal is not kept (#20491).
 
-    ``keep`` is False for a run whose parameters narrow the answer.
+    ``covers_source`` is asked with the answer: one that a parameter narrowed is not kept.
     """
     result = await work
-    if keep and result.get("status") not in ("error", "no_data"):
+    if result.get("status") not in ("error", "no_data") and covers_source(result):
         await remember_result(section, source_id, result)
     return result
 
@@ -397,7 +397,7 @@ def run_pattern_analysis(self, request_data: dict) -> dict:
 
 @celery_app.task(bind=True, name="analytics.run_bug_prediction_analysis")
 @_binds_task_id
-def run_bug_prediction_analysis(self, source_id: str, include_pattern: str, limit: int) -> dict:
+def run_bug_prediction_analysis(self, source_id: str, include_pattern: str | None, limit: int | None) -> dict:
     """Celery wrapper for bug prediction background analysis of ONE source (#6505, #18030)."""
     started = datetime.now(tz=timezone.utc).isoformat()
     _progress(self, "Gathering file data", 5.0, started)
@@ -412,7 +412,7 @@ def run_bug_prediction_analysis(self, source_id: str, include_pattern: str, limi
 
     return _wrap(
         _run_async(
-            _kept(AnalysisSection.BUG_PREDICTION, source_id, _work(), include_pattern == "*.py" and limit == 10000)
+            _kept(AnalysisSection.BUG_PREDICTION, source_id, _work(), lambda result: result.get("whole_source"))
         ),
         started,
     )
